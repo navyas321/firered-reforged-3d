@@ -152,6 +152,8 @@ pub(super) struct Scenes {
     out: PathBuf,
     /// The scene built last begins with a step into its trigger line, not yet made.
     walks: bool,
+    /// The scene built last begins with this wild battle, not yet started.
+    wild: Option<state_maker::Wild>,
 }
 
 impl Scenes {
@@ -162,7 +164,8 @@ impl Scenes {
         std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
         let first = format!("{file}#{}", ids[0]);
         let walks = state_maker::walks_into_line(&first);
-        Ok((Self { chain: Chain::new(ids, QUIET), file, out, walks }, first))
+        let wild = state_maker::wild_of(&first);
+        Ok((Self { chain: Chain::new(ids, QUIET), file, out, walks, wild }, first))
     }
 
     fn log(&self, line: &str) {
@@ -215,6 +218,14 @@ pub(super) fn drive(
             _ => scenes.log(&format!("{}: no trigger line to step into", game.map)),
         }
     }
+    // A wild battle by recipe: started here, once the place is taken in.
+    if !field.entering() && !s.dirty && !field.active() && !s.game.script_locked && !battle.active {
+        if let Some(wild) = scenes.wild.take() {
+            if let Err(e) = field_screen::begin_wild_battle(&wild.species, wild.level, 0, &mut field, &mut s, &mut session, &mut battle) {
+                scenes.log(&format!("the wild {} did not start: {e}", wild.species));
+            }
+        }
+    }
     let stands = format!("{} ({}, {}) facing ({}, {})", s.game.map, s.game.position.0, s.game.position.1, s.game.facing.0, s.game.facing.1);
     let asked = scenes.chain.frame(Frame {
         ready: !field.entering() && !s.dirty,
@@ -237,6 +248,7 @@ pub(super) fn drive(
     match state_maker::scene(&spec, &mut s.game, &world, welcome.intro()) {
         Ok(made) => {
             scenes.walks = state_maker::walks_into_line(&spec);
+            scenes.wild = state_maker::wild_of(&spec);
             *session = made;
             super::swap_in(&mut p, &mut s, &mut field, &mut battle, &mut session);
         }

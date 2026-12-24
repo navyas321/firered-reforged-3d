@@ -9,11 +9,12 @@ import anchors
 # the behaviours FireRed's table answers (metatile_scripts.rs ROWS)
 ACTS = frozenset(range(0x81, 0x84)) | frozenset(range(0x85, 0xA4)) - {0x9C, 0x9D}
 FACING_NORTH = frozenset((0x86, 0x87, 0x88, 0x8D, 0x8E))  # answer only one who faces north
-PC = 0x83
+PC, COMPUTER = 0x83, 0x97
 FALL, TALL_GRASS = 0x66, 0x02  # MB_FALL_WARP, MB_TALL_GRASS
 HUNG = frozenset((0x85, 0x8E, 0x93, 0x94, 0x96, 0x98))  # what FireRed hangs on a wall: the region map, boards, a picture, the telephone, a poster (BUG-893e1a13)
 ON_A_WALL = HUNG | frozenset((0x8D, 0x97, 0xA3))  # and the screens, made as a Let's Go wall screen
 SMALL = frozenset((0x8C, 0x90, 0x99, 0x9B))  # what lies on something: dishes, a cup, fruit, a kettle (BUG-1a24b07d)
+PLANTS = frozenset(("plant", "planter"))
 HOLDERS = frozenset(("table", "desk", "counter", "kitchen", "kitchenset"))  # words of a part that holds a small thing
 # FireRed's behaviour -> the words of Let's Go's part names that are that kind (a name's words: `bm_shelf05_1` holds bm and shelf)
 KINDS = {0x81: "bookshelf books shelf woodshelf", 0x82: "shelf showcase shelfglass", 0x83: "pc", 0x85: "map", 0x86: "tv", 0x89: "shelf woodshelf kitchenset",
@@ -36,10 +37,17 @@ def holders(furniture):
     return {tuple(c) for f in furniture if HOLDERS & set(re.findall("[a-z]+", f["name"].lower().split("/")[-1])) for c in f["cells"]}
 
 
+def _own(place, cells):
+    """Of FireRed's cells, those of this half of a place Let's Go cuts in two (split.py `walked_part`): the other half's are the other zone's."""
+    x0, z0, x1, z1 = place.get("walked_part") or (0, 0, len(place["tiles"][0]), 1 << 30)
+    return [c for c in cells if x0 <= c[0] < x1 and z0 <= c[1] < z1]
+
+
 def _pieces(place):
     """Touching cells of one behaviour are one piece."""
     width = len(place["tiles"][0])
     cells = {(i % width, i // width): b for i, b in enumerate(place["behaviors"]) if b in ACTS}
+    cells = {c: cells[c] for c in _own(place, cells)}
     out = []
     while cells:
         first = min(cells)
@@ -69,7 +77,7 @@ def grass(place, zone, walked, pairs, ways=()):
     """FireRed's tall grass on a zone where Let's Go has none: each cell moved as its nearest anchored thing was (`pairs`: (FireRed's cell,
     the plan's)), then the nearest walked cell no grass lies on yet, never a door's or one of `ways`' (warps, where one arrives). -> [[x, z]]."""
     width = len(place["tiles"][0])
-    theirs = [(i % width, i // width) for i, b in enumerate(place["behaviors"]) if b == TALL_GRASS]
+    theirs = _own(place, [(i % width, i // width) for i, b in enumerate(place["behaviors"]) if b == TALL_GRASS])
     if zone.get("grass") or not pairs:
         return []
     free, out = set(walked) - set(ways) - {tuple(c) for d in zone.get("doors", []) for c in d["cells"]}, []
@@ -93,7 +101,8 @@ def currents(place, rows, part=None):
     water cell. -> [[x, z, way]]."""
     width = len(place["tiles"][0])
     ways = {(i % width, i // width): CURRENTS[b] for i, b in enumerate(place["behaviors"]) if b in CURRENTS}
-    theirs = {(i % width, i // width) for i, t in enumerate(place.get("terrains") or ()) if t == 2} | set(ways)
+    ways = {c: ways[c] for c in _own(place, ways)}
+    theirs = set(_own(place, [(i % width, i // width) for i, t in enumerate(place.get("terrains") or ()) if t == 2])) | set(ways)
     x0, z0, x1, z1 = part or (0, 0, max(map(len, rows)), len(rows))
     ours = [(x, z) for z in range(z0, min(z1, len(rows))) for x in range(x0, min(x1, len(rows[z]))) if rows[z][x] == "~"]
     if not ways or not ours:
@@ -124,7 +133,7 @@ def land(place, rows, cells, part=None):
     shape, round the plan cell of a thing on it, else as far between the zone's (or its part's) ends as it lies between FireRed's.
     `rows`: the zone's cell rows; `cells`: event id -> plan cell. -> (land [[x, z]], the tall grass among them)."""
     width, height = len(place["tiles"][0]), len(place["tiles"])
-    dry = {(i % width, i // width) for i, c in enumerate(place["cells"]) if not (c >> 10) & 3 and (place.get("terrains") or [0] * len(place["cells"]))[i] != 2}
+    dry = set(_own(place, [(i % width, i // width) for i, c in enumerate(place["cells"]) if not (c >> 10) & 3 and (place.get("terrains") or [0] * len(place["cells"]))[i] != 2]))
     things = {tuple(n["at"]): "npc:%d" % n["local_id"] for n in place.get("npcs", [])}
     things.update({tuple(s["at"]): "sign:%d,%d" % tuple(s["at"]) for s in place.get("signs", [])})
     things.update({tuple(s["at"]): "hidden:%d,%d" % tuple(s["at"]) for s in place.get("hidden_items", [])})
@@ -207,6 +216,7 @@ def lay(place, grid, spots, spot_of, at, fr_walked, fr_entrance, zone_entrance, 
     busy = {tuple(c) for f in furniture if re.search("window|picture|icebox|fridge", f["name"].lower().split("/")[-1]) for c in f["cells"]}
 
     walls = {tuple(c) for f in furniture if "wall" in f["name"].lower().split("/")[-1] for c in f["cells"]}
+    doors = {tuple(c) for f in furniture if re.search("shutter|door", f["name"].lower().split("/")[-1]) for c in f["cells"]}
 
     def unbacked(cell):
         """No wall behind it: up its shut cells one comes to floor, not to the room's edge or a wall (a sofa, a cooker, a fountain)."""
@@ -251,9 +261,10 @@ def lay(place, grid, spots, spot_of, at, fr_walked, fr_entrance, zone_entrance, 
         elif behavior in ON_A_WALL:  # onto a wall's face, never onto furniture
             pool -= covered
         elif behavior in SMALL:  # onto a table's top, where the room has one
-            pool = holders(furniture) & shut or pool
+            planted = {tuple(c) for f in furniture if PLANTS & set(re.findall("[a-z]+", f["name"].lower().split("/")[-1])) for c in f["cells"]}
+            pool = holders(furniture) & shut or (pool - planted) or pool
         cell = min((c for c in shut - taken if _beside(c, floor, sides)),
-                   key=lambda c: (behavior in ON_A_WALL and not theirs[behavior] and unbacked(c), c not in pool, behavior in HUNG and c in busy, abs(c[0] - want[0]) + abs(c[1] - want[1]), c[0] != want[0], c[1], c[0]), default=None)  # in its column: in front
+                   key=lambda c: (behavior in ON_A_WALL and c in doors, behavior in ON_A_WALL and not theirs[behavior] and unbacked(c), c not in pool, behavior in HUNG and c in busy, abs(c[0] - want[0]) + abs(c[1] - want[1]), c[0] != want[0], c[1], c[0]), default=None)  # in its column: in front
         if cell is None:
             left.append({"behavior": behavior, "from": list(piece[0])})
         else:

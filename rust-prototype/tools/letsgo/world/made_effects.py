@@ -1,7 +1,6 @@
 """Let's Go's environment effects (cave drips, mists, torch fires, a fountain's jet): where its placement list 9 sets them down, as a zone file
 writes them (`effects`), and their particle files read by the reader the moves' effects use, as world/effects.json and world/effects/pictures."""
 import json
-import mmap
 import os
 
 from .zones import CELL
@@ -38,12 +37,86 @@ def named(world):
     return out
 
 
-def make(romfs, world, log=print):
-    """world/effects.json: {"effects": {name: {"emitters": the form of the moves' effects.json `particles`}}, "pictures": {stem: {file, w, h}},
-    "not_made": [names]}, for every effect a zone places."""
-    import import_letsgo_effects      # the reader the moves' effects use: needs the tool folder on the path
+def shapes_elsewhere(particles, data, r, out_dir):
+    """The second picture of each emitter that names one lying in another particle file (`lg_particle`'s `unnamed`), saved in
+    `out_dir`: ({emitter's number: its slot, with its `file`}, {picture name: its row})."""
     import lg_particle
-    folder = os.path.join(world, 'effects', 'pictures')
+    import import_letsgo_effects
+    from moves import made
+    ids = {i for e in r['emitters'] for k, i in e.get('unnamed', ()) if k == 1}
+    held, rows = {}, {}
+    for i, (path, picture) in made.holders(particles, ids).items() if ids else ():
+        with open(path, 'rb') as f:
+            other = f.read()
+        reading = lg_particle.read(other)
+        if picture in reading['pictures'] and reading['bntx']:
+            held[picture] = (other, reading)
+            rows[i] = (picture, reading['pictures'][picture])
+    out, infos = {}, {}
+    for n, e in enumerate(lg_particle.read(data, rows)['emitters'] if rows else ()):
+        for slot in e['slots']:
+            if slot['slot'] != 1 or slot['picture'] not in held or not any(k == 1 for k, _i in r['emitters'][n].get('unnamed', ())):
+                continue
+            other, reading = held[slot['picture']]
+            files = import_letsgo_effects.export_pictures(other, reading, {(slot['picture'], '')}, out_dir, {}, {})
+            out[n] = dict(slot, file=files.get((slot['picture'], '')))
+            infos[slot['picture']] = reading['pictures'][slot['picture']]
+    return out, infos
+
+
+def grain(made, e, slots, infos, out_dir):
+    """A card of two pictures, one a shape and one a tiling grain, is drawn as the one laid over the other. Where the first is a shape
+    drawn once (the forest's light shafts) the grain lies over it; where the first tiles and the second is a sheet of several shapes
+    (Pokemon Tower's mist) the sheet's cells are what is drawn, each broken by the grain. One picture alone is a solid beam with cut
+    ends, or a slab with straight edges. How Let's Go slides the grain and what its third picture does are not read: the grain lies still."""
+    from PIL import Image, ImageChops
+    picture = e.get('picture')
+    if not picture or 'mesh' in e or 'trail' in e or len(slots) < 2 or not slots[1].get('file'):
+        return
+    first, second = slots[0], slots[1]
+
+    def load(name, slot):
+        info = infos.get(slot['picture'])
+        with Image.open(os.path.join(out_dir, name)) as img:
+            return made.mapped(img, info['map']) if info and info['map'] != made.SAME else img.convert('RGBA')
+
+    tiles = ['repeat', 'repeat']
+    if first.get('wrap') == ['clamp', 'clamp'] and second.get('wrap') == tiles:
+        with Image.open(os.path.join(out_dir, picture['file'])) as img:
+            shape = img.convert('RGBA')
+        out = ImageChops.multiply(shape, load(os.path.join('pictures', second['file'] + '.png'), second).resize(shape.size))
+        over = second['file']
+    elif first.get('wrap') == tiles and first.get('cells', 1) == 1 and second.get('cells', 1) > 1:
+        shape = load(os.path.join('pictures', second['file'] + '.png'), second)
+        across, down = second.get('across') or 1, second.get('down') or 1
+        cell = (shape.width // across, shape.height // down)
+        with Image.open(os.path.join(out_dir, picture['file'])) as img:
+            noise = img.convert('RGBA').resize(cell)
+        cover = Image.new('RGBA', shape.size)
+        for x in range(across):
+            for y in range(down):
+                cover.paste(noise, (x * cell[0], y * cell[1]))
+        out = ImageChops.multiply(shape, cover)
+        over = second['file']
+        picture.update(across=across, down=down, frames=second.get('frames') or 1)
+        picture.pop('tiles', None)
+    else:
+        return
+    rel = 'made/pictures/%s-over-%s.png' % (picture['file'].rsplit('/', 1)[-1][:-len('.png')], over)
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    out.save(os.path.join(out_dir, rel))
+    picture['file'] = rel
+
+
+def make(romfs, world, log=print):
+    """world/effects.json: {"effects": {name: {"emitters": the made moves' form of a particle file (moves/FORM.md, "Particle files"),
+    each with its set's name}}, "not_made": [names]}, for every effect a zone places; their pictures under world/effects, which an
+    emitter's `picture.file` is said from."""
+    import lg_particle
+    import import_letsgo_effects      # the reader and the maker's steps the moves' effects use: need the tool folder on the path
+    from moves import lg_particles, made
+    out_dir = os.path.join(world, 'effects')
+    folder = os.path.join(out_dir, 'pictures')
     effects, seen, saved, not_made = {}, {}, {}, []
     for name, file in sorted(named(world).items()):
         path = os.path.join(romfs, *file.split('/'))
@@ -51,18 +124,33 @@ def make(romfs, world, log=print):
             log('world: the effect %s: no file %s, not made' % (name, file))
             not_made.append(name)
             continue
-        os.makedirs(folder, exist_ok=True)
-        with open(path, 'rb') as f:
-            m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
         try:
-            r = lg_particle.read(m)
+            os.makedirs(folder, exist_ok=True)
+            with open(path, 'rb') as f:
+                data = f.read()
+            r = lg_particle.read(data)
             wanted = {(s['picture'], import_letsgo_effects.form_of(s)) for e in r['emitters'] for s in e['slots']}
-            files = import_letsgo_effects.export_pictures(m, r, wanted, folder, seen, saved) if wanted and r['bntx'] else {}
-        finally:
-            m.close()
-        effects[name] = {'emitters': [dict({k: e[k] for k in ('set', 'name', 'unnamed') if k in e},
-                                           slots=[dict(s, file=files.get((s['picture'], import_letsgo_effects.form_of(s)))) for s in e['slots']])
-                                      for e in r['emitters']]}
-    pictures = {stem: dict(file='effects/pictures/%s.png' % stem, **info) for stem, info in saved.items() if info}
+            files = import_letsgo_effects.export_pictures(data, r, wanted, folder, seen, saved) if wanted and r['bntx'] else {}
+            told = [dict(e, slots=[dict(s, file=files.get((s['picture'], import_letsgo_effects.form_of(s)))) for s in e['slots']]) for e in r['emitters']]
+            key = name + '.ptcl'
+            lent = made.give_borrowed(os.path.join(romfs, *PARTICLES.split('/')[:-1]), data, out_dir, infos := dict(r['pictures']))
+            laid = made.merge(0, {key: lg_particles.read(data, world=True)}, {key: {'emitters': told}})['files']
+            for (i, emitter), picture in lent.items():
+                if i < len(laid[key]) and laid[key][i]['name'] == emitter:
+                    laid[key][i]['picture'] = dict(picture)
+            made.lay(laid, {key: infos}, out_dir)
+            shapes, more = shapes_elsewhere(os.path.join(romfs, *PARTICLES.split('/')[:-1], 'particle'), data, r, folder)
+            for i, e in enumerate(laid[key]):
+                if i < len(told) and told[i]['name'] == e['name']:
+                    slots = sorted(told[i]['slots'] + [shapes[i]], key=lambda s: s.get('slot', 0)) if i in shapes else told[i]['slots']
+                    grain(made, e, slots, {**r['pictures'], **more}, out_dir)
+            made.square_ends(laid, out_dir)
+            made.open_cards(laid, out_dir)
+            effects[name] = {'emitters': [dict(e, set=t['set']) for e, t in zip(laid[key], r['emitters'])]}
+        except MemoryError:
+            raise
+        except Exception as e:      # that effect is not drawn; the world stage goes on
+            log('world: the effect %s: not made: %s: %s' % (name, type(e).__name__, e))
+            not_made.append(name)
     with open(os.path.join(world, 'effects.json'), 'w', encoding='utf-8', newline='\n') as f:
-        json.dump({'effects': effects, 'pictures': pictures, 'not_made': not_made}, f, separators=(',', ':'))
+        json.dump({'effects': effects, 'not_made': not_made}, f, separators=(',', ':'))

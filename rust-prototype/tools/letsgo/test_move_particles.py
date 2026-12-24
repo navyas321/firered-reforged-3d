@@ -250,7 +250,7 @@ def test_a_materials_further_pictures_multiply_the_first_tiled_as_they_are_scale
     assert bd_particles.multiplied({}) == []
 
 
-def primitive_file(points, uvs, indices):
+def primitive_file(points, uvs, indices, uv=(0x0512, '2e')):
     """A made-up FRES of one model of one mesh, holding only what the reader asks: its vertex list, its mesh, its buffers."""
     base, rlt = 0x400, 0x300
     b = bytearray(base)
@@ -265,7 +265,7 @@ def primitive_file(points, uvs, indices):
     struct.pack_into('<Q', b, 0x140 + 0x10, 0x1a0)                              # attributes
     struct.pack_into('<QQ', b, 0x140 + 0x38, 0x1d0, 0x1e0)                      # buffer sizes, strides
     struct.pack_into('<IBBHI', b, 0x140 + 0x50, 8, 2, 1, 0, len(points))        # the buffer's place, past the indices
-    for k, (name, form, at) in enumerate(((b'_p0', 0x0518, 0), (b'_u0', 0x0512, 12))):
+    for k, (name, form, at) in enumerate(((b'_p0', 0x0518, 0), (b'_u0', uv[0], 12))):
         text = 0x280 + 8 * k
         struct.pack_into('<H', b, text, len(name))
         b[text + 2:text + 2 + len(name)] = name
@@ -277,7 +277,7 @@ def primitive_file(points, uvs, indices):
     struct.pack_into('<IIII', b, 0x200 + 0x20, 0, 3, 1, len(indices))           # face buffer, triangles, two bytes, how many
     struct.pack_into('<QIIII', b, rlt + 0x10 + 24, 0, base, 0, 0, 0)            # the second section: the buffers
     faces = struct.pack('<%dH' % len(indices), *indices).ljust(8, b'\0')
-    verts = b''.join(struct.pack('<3f2e', *p, *u) for p, u in zip(points, uvs))
+    verts = b''.join(struct.pack('<3f' + uv[1], *p, *u).ljust(16, b'\0') for p, u in zip(points, uvs))
     return bytes(b) + faces + verts
 
 
@@ -288,6 +288,16 @@ def test_an_emitters_primitive_is_read_and_flattened_as_its_size_says():
                     'tris': [0, 1, 2]}
     assert lg_particles.flattened(mesh, [2.0, 2.0, 0.2])['pos'][1] == [0.0, 100.0, 5.0]
     assert lg_particles.primitives(b'FRES    ' + bytes(20)) == []
+
+
+def test_a_meshs_picture_places_held_as_whole_numbers_are_read():
+    # Tail Whip's, Sand Attack's, String Shot's and Confusion's meshes hold them as shares of a whole number. Not read, every point
+    # took the picture's corner: the whole mesh wore one dot of its picture.
+    points = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 0.0)]
+    for form, stored, full in ((0x0109, '2B', 255), (0x0209, '2b', 127), (0x0112, '2H', 65535), (0x0212, '2h', 32767)):
+        data = primitive_file(points, [(0, 0), (full, 0), (0, full)], [0, 1, 2], uv=(form, stored))
+        mesh, = lg_particles.primitives(data)
+        assert mesh['uv'] == [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], hex(form)
 
 
 def one_colour(r, g, b, a=1.0):
@@ -477,8 +487,11 @@ def test_a_stretched_grid_square_neither_way_takes_the_pictures_grid_from_the_no
         return e['picture'], 'unread' in e
     assert settled(said) == ({'across': 8, 'down': 1, 'quarter': True, 'reversed': True}, False)
     assert settled({('p', 8): {(1, 8)}}) == ({'across': 1, 'down': 8}, False)
-    for grids in ({}, {('p', 8): {(8, 1), (1, 8)}}, {('p', 8): {(4, 2)}}):
+    for grids in ({('p', 8): {(8, 1), (1, 8)}}, {('p', 8): {(4, 2)}}):
         assert settled(grids) == ({'across': 1, 'down': 8}, True), grids
+    # Said by no other: a strip one cell wide runs along the particle's length (the pictures of the twenty such show their cells side by
+    # side), so it is turned as any other stretched one is.
+    assert settled({}) == ({'across': 8, 'down': 1, 'quarter': True, 'reversed': True}, False)
 
 def with_part(data, tag, body):
     """`vfxb`'s file with one plugin part on its first emitter."""
@@ -557,15 +570,17 @@ def test_a_dissolve_keeps_its_first_picture_whole():
 
 
 def test_the_alpha_expression_says_whether_the_second_alpha_joins():
-    """`_AlphaExpression`: ComboAMulA0 (0), ComboAMulA0MulA1 (1), and three that are not drawn."""
+    """`_AlphaExpression`: ComboAMulA0 (0), ComboAMulA0MulA1 (1), and the three others."""
     colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
     of = lambda n, expression=2: bd_particles.emitter('made', system(CustomDataModule=colours),
                                                       {'_AlphaExpression': float(n), '_ColorTextureExpression': float(expression)})
     assert 'alpha_gain' not in of(0) and 'unread' not in of(0)
     assert of(1)['alpha_gain'] is True and 'unread' not in of(1)
     assert of(1, expression=1)['alpha_2'] and 'colour_2' not in of(1, expression=1), 'its alpha stays where its colour is not used'
-    # (2, ComboAMinusOneMinusA0MulTwo, is drawn since the player cuts it per texel; 3 and 4 are still held)
-    assert all(of(n)['unread'] == ['alpha expression'] and bd_particles.holds('alpha expression') for n in (3, 4))
+    # (2, ComboAMinusOneMinusA0MulTwo, is drawn since the player cuts it per texel; 3 and 4 were held until the player
+    # learned to wear a picture away (`alpha_erode`): they are read now, and only a number past the shader's five is held)
+    assert all('unread' not in of(n) and of(n)['alpha_erode'] in (1, 4) for n in (3, 4))
+    assert of(5)['unread'] == ['alpha expression'] and bd_particles.holds('alpha expression')
 
 
 def test_a_particle_that_lives_for_ever_is_read():
@@ -597,6 +612,17 @@ def test_the_cut_alpha_expression_is_said_for_the_player():
     read as the shader's other expressions do: Mul before Minus)."""
     e = bd_particles.emitter('made', system(), {'_AlphaExpression': 2.0})
     assert e['alpha_cut'] is True and 'unread' not in e and 'alpha_gain' not in e
+
+
+def test_the_eroding_alpha_expressions_are_said_for_the_player():
+    """`_AlphaExpression` 3, ComboAMinusA0MulA1, and 4, ClampComboAMinusA0MulFourMulA1: the first colour's alpha A0 is taken off the
+    pictures' (in the game's emitters it grows from 0 to 1 over a particle's life: they wear away), then A1, the second colour's alpha,
+    multiplies; 4 multiplies what is left by four first. The second colour's alpha stays, which the other expressions drop."""
+    for said, times in ((3.0, 1), (4.0, 4)):
+        colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
+        e = bd_particles.emitter('made', system(CustomDataModule=colours), {'_AlphaExpression': said})
+        assert e['alpha_erode'] == times and 'unread' not in e and 'alpha_cut' not in e
+        assert 'alpha_2' in e, e
 
 
 def test_a_lets_go_emitter_not_marked_to_fire_once_goes_on_every_so_often():
@@ -652,19 +678,23 @@ def test_a_colour_the_file_holds_no_number_for_holds_its_move():
     json.dumps([e[k] for k in e if k.startswith(('colour', 'alpha', 'tint'))], allow_nan=False)
 
 
-def test_a_flipbook_whose_picture_the_material_scales_holds_its_move():
-    """How a flipbook's cell and the picture's scale meet is not read."""
-    assert 'picture scale' in bd_particles.HOLDS
+def test_a_flipbook_whose_picture_the_material_scales_shows_in_each_frame_that_part_of_the_placed_picture():
+    """(This test first held such a move: how the frame and the scale meet was taken for unread. It is Unity's order: the frame is
+    cut first and the material's scale applied after, so the placed picture cut into the emitter's grid is what each frame shows.)
+    A grid of 2 with a scale of 2 is no flipbook: each frame shows the whole picture."""
+    from PIL import Image
+    one = Image.new('L', (2, 1))
+    one.putpixel((1, 0), 255)
+    sheet = bd_particles.placed(one, (2.0, 1.0), (0.0, 0.0), (0, 0))
+    assert [sheet.getpixel((x, 0)) for x in range(4)] == [0, 255, 0, 255]
+    assert 'picture scale' not in bd_particles.HOLDS
 
 
-def test_what_is_found_unread_after_an_emitter_is_read_joins_what_it_already_said():
-    """Two moves stopped being read: what an emitter left unread is a sorted list by then, not a set."""
-    e = {'unread': ['sheet time']}
-    bd_particles.also_unread(e, 'picture scale')
-    assert e['unread'] == ['picture scale', 'sheet time']
-    e = {}
-    bd_particles.also_unread(e, 'picture scale')
-    assert e['unread'] == ['picture scale']
+def test_a_placed_picture_grows_no_wider_than_a_card_needs():
+    from PIL import Image
+    wide = bd_particles.placed(Image.new('L', (512, 64)), (8.0, 1.0), (0.0, 0.0), (0, 0))
+    assert wide.size == (2048, 64)
+
 
 
 def test_a_material_that_fades_by_how_it_faces_the_eye_holds_its_move():
@@ -673,3 +703,52 @@ def test_a_material_that_fades_by_how_it_faces_the_eye_holds_its_move():
     assert bd_particles.holds('fresnel')
     assert bd_particles.holds(*bd_particles.emitter('made', system(), {'_FresnelAlphaType': 1.0})['unread'])
     assert 'fresnel' not in bd_particles.emitter('made', system(), {'_FresnelAlphaType': 0.0}).get('unread', ())
+
+
+def test_a_pictures_repeat_and_slide_are_read_for_its_first_two_pictures():
+    # Tail Whip, Sand Attack, String Shot, Confusion: a mesh wears a picture laid several times over it, sliding, and the second
+    # picture moves on its own. Per picture: times across and down, then how far across and down it slides a frame (a reading).
+    e = lg_particles.emitter('made', block(floats=[(0x2e0, 1.0), (0x2e4, 3.0), (0x330, 2.0), (0x334, 1.0), (0x360, -0.005), (0x364, -0.025)]))
+    assert e['slide'] == [[1.0, 3.0, 0.0, 0.0], [2.0, 1.0, -0.005, -0.025]]
+    plain = [(0x2e0, 1.0), (0x2e4, 1.0), (0x330, 1.0), (0x334, 1.0)]
+    assert 'slide' not in lg_particles.emitter('made', block(floats=plain))
+    assert 'slide' not in lg_particles.emitter('made', block())            # a picture that says nothing lies once and stands
+    # only a mesh is drawn sliding: a card's is left out, so that no card is held for it
+    assert 'slide' not in lg_particles.cards_stand({'slide': [[1.0, 1.0, 0.0, 0.1]] * 2})
+    assert 'slide' in lg_particles.cards_stand({'slide': [[1.0, 1.0, 0.0, 0.1]] * 2, 'mesh': {}})
+
+
+def test_an_emitter_without_depth_test_says_so():
+    # Flash's glow (148) and Crunch's teeth (242) are laid over whatever stands before them; the byte at 0x899 is the depth test.
+    assert lg_particles.emitter('made', block())['through'] is True
+    assert 'through' not in lg_particles.emitter('made', block(bytes_=[(0x899, 1)]))
+
+
+def test_a_half_turn_at_birth_turns_the_card_half_way_round():
+    # Changed: this held the move. Crunch (242): the lower jaw's teeth are the upper's picture, born turned half way round about
+    # the line of sight. The hold took Hyper Fang too, which was seen right, so the turn is played: the card's turn at birth.
+    for turn in (3.14159, -3.14159):
+        teeth = lg_particles.emitter('made', block(floats=[(0x708, turn)]))
+        assert teeth['rotation'] == 3.1416 and 'unread' not in teeth
+    for floats in ([], [(0x708, 0.7854)], [(0x700, 1.5708), (0x708, 3.14159)]):
+        e = lg_particles.emitter('made', block(floats=floats))
+        assert 'rotation' not in e and 'unread' not in e
+
+
+def test_a_half_turn_the_player_cannot_give_holds_its_move():
+    # The player turns a mesh about the upright only. A card stretched along its flight it turns end for end since it learned to
+    # (CELEBRATE's shafts of light), so that one is played.
+    for drawn in ({'mesh': {}},):
+        e = lg_particles.half_turned({'rotation': 3.1416, **drawn})
+        assert e['unread'] == ['starting half turn'] and bd_particles.holds('starting half turn')
+    for drawn in ({}, {'draw': 'flat'}, {'draw': 'upright'}, {'draw': 'stretched'}):
+        assert 'unread' not in lg_particles.half_turned({'rotation': 3.1416, **drawn})
+    assert 'unread' not in lg_particles.half_turned({'mesh': {}})
+
+
+def test_brilliant_diamonds_material_with_its_depth_test_off_says_so():
+    # Imprison (286), Block (335) and Psycho Boost (354): _ZTest 0 is Unity's "no depth test"; 4 is the usual "less or equal".
+    of = lambda numbers: bd_particles.emitter('made', system(), numbers).get('through', False)
+    assert of({'_ZTest': 0.0}) is True
+    assert of({'_ZTest': 4.0}) is False
+    assert of({}) is False

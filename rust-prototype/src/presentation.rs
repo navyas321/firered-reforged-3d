@@ -6816,7 +6816,7 @@ pub(super) fn rebuild(
     a: Res<Art>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut old: Query<(Entity, Option<&MapPiece>, Option<&PersonModel>, &mut Transform), (With<Geometry>, Without<LetsGoScene>, Without<super::zone_scene::Stood>)>,
-    mut last_settings: Local<Option<(bool, bool)>>,
+    mut last_settings: Local<(Option<(bool, bool)>, Option<(String, Cell)>)>,
     preferences: Res<Preferences>,
     catalog: Res<models::Catalog>,
     scenery: Res<models::Scenery>,
@@ -6829,6 +6829,12 @@ pub(super) fn rebuild(
     (mut trees, fade, mut ahead, mut scene_ahead, mut border_ahead): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>, ResMut<BorderAhead>),
 ) {
     let _slow = Slow::new("rebuild");
+    // A door between the two grids of a place that stand apart draws the other one (world_layer.rs `about`).
+    let part = s.world.laid.as_deref().and_then(|laid| laid.part_on(&s.game.map, s.game.position));
+    if part != last_settings.1 {
+        last_settings.1 = part;
+        s.dirty = true;
+    }
     if !s.dirty {
         return;
     }
@@ -6857,8 +6863,8 @@ pub(super) fn rebuild(
     // still in view and moves it by the step the origin takes; only maps newly in view are made. Any other
     // rebuild (a door, a setting, a new game) makes everything again, as before.
     let settings = (preferences.letsgo_scenery, preferences.source_art);
-    let crossing = !inside && shift.1 != m.id && maps.iter().any(|(id, _)| *id == shift.1) && *last_settings == Some(settings);
-    *last_settings = Some(settings);
+    let crossing = !inside && shift.1 != m.id && maps.iter().any(|(id, _)| *id == shift.1) && last_settings.0 == Some(settings);
+    last_settings.0 = Some(settings);
     if let Some((_, back)) = maps.iter().find(|(id, _)| *id == shift.1) {
         shift.0 = *back;   // where the previous map now sits; camera and models carry over
     } else {
@@ -7106,7 +7112,11 @@ pub(super) fn rebuild(
             // FORM.md's `sea`: the sides that end in water with nothing past them.
             if let Some(folder) = folder {
                 let sides: Vec<_> = drawn.iter().flat_map(|(zone, _)| firered_native_prototype::world_zone::sea(folder, zone)).collect();
-                if let Some(out) = super::zone_scene::sea_out(s.world.map(&id), &sides) {
+                if let Some((level, strip)) = super::zone_scene::sea_out(s.world.map(&id), &sides) {
+                    // A neighbour's sea is not carried over another drawn zone's ground.
+                    let lie: Vec<_> = std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned())
+                        .map(|(zone, at)| { let zone = s.world.map(&zone); (at, zone.width() as i32, zone.height() as i32) }).collect();
+                    let out = (level, super::zone_scene::outside_zones(strip, offset, &lie));
                     // The sea carried past a zone's side wears that zone's own water, where its model holds it.
                     let own = drawn.iter().map(|(zone, _)| zone).find(|zone| holding.contains(zone) && !firered_native_prototype::world_zone::sea(folder, zone).is_empty());
                     spawn_pond_sheets(&mut c, &a, &mut meshes, &[out], own.map_or(donor, |zone| zone.as_str()), "zone");
@@ -7125,7 +7135,7 @@ pub(super) fn rebuild(
         standing.entry(thing.0.clone()).or_default().push(e);
     }
     if let (true, Some(zones)) = (zone, &zones) {
-        super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref(), &mut standing);
+        super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref(), &mut standing, s.game.position);
     }
     for e in standing.into_values().flatten() {
         c.entity(e).despawn();
@@ -7181,7 +7191,7 @@ pub(super) fn rebuild(
     let plan = m.indoor.then(|| room.as_ref().map(|(_, p)| p.clone()).unwrap_or_else(|| firered_native_prototype::rooms::plan(m)));
     let people = firered_native_prototype::people_models::table();
     // A thing the made zone's own piece stands for is drawn by that piece alone (zone_scene::show_things).
-    let stood = zones.as_ref().filter(|_| zone).map(|z| super::zone_scene::stood_for(z, m, s.world.laid.as_deref(), field.line_map(&m.id))).unwrap_or_default();
+    let stood = zones.as_ref().filter(|_| zone).map(|z| super::zone_scene::stood_for(z, m, s.world.laid.as_deref(), field.line_map(&m.id), s.game.position)).unwrap_or_default();
     for n in &m.npcs {
         if n.invisible || stood.contains(&n.local_id) && !people.is_person(&n.graphics) {
             continue;
@@ -7220,13 +7230,16 @@ pub(super) fn rebuild(
             continue;
         }
         let pkey = (cur_tag, n.local_id);
-        let spot = cell_position(n.at) + Vec3::Y * (0.025 + scenery.ground(preferences.letsgo_scenery, &m.id, n.at.0 as f32, n.at.1 as f32));
+        // Where her layer says she stands off her cell's middle (a keeper behind a counter).
+        let [x, z] = s.world.laid.as_deref().map_or([0.; 2], |laid| laid.off(&m.id, n.local_id));
+        let stands = cell_position(n.at) + Vec3::new(x, 0., z);
+        let spot = stands + Vec3::Y * (0.025 + scenery.ground(preferences.letsgo_scenery, &m.id, n.at.0 as f32, n.at.1 as f32));
         // (a model that stood as a neighbour's person until now, or was made ahead: it is this person now)
         let standing = kept_people.iter().find(|(k, e)| *k == pkey && !claimed.contains(e)).map(|(_, e)| *e);
         if let Some(entity) = standing {
             claimed.push(entity);
             carry_person(&mut c, &mut roles, entity, n.local_id, spot);
-            character(&mut c, &a, cell_position(n.at), false, n.local_id, Some(entity));
+            character(&mut c, &a, stands, false, n.local_id, Some(entity));
             continue;
         }
         sp.people_made += 1;
@@ -7235,7 +7248,7 @@ pub(super) fn rebuild(
             c.entity(entity).try_insert((Geometry, PersonModel(pkey)));
             entity
         });
-        character(&mut c, &a, cell_position(n.at), false, n.local_id, model);
+        character(&mut c, &a, stands, false, n.local_id, model);
     }
     // The models carried over that nobody stands for any more (a person who is gone, or hidden by its flag) go.
     for (_, e) in &kept_people {
@@ -11702,5 +11715,18 @@ mod solid_camera_tests {
         assert!(crown.get(&Cell(at.x.round() as i32, at.z.round() as i32)).is_none_or(|top| at.y > *top), "and the eye is out: {at:?}");
         let cliff = [(Cell(5, 8), 4.)].into();
         assert_eq!(out_of_solid(&cliff, target, 0., pitch, boom), pitch, "hidden is not inside");
+    }
+}
+
+#[cfg(test)]
+mod room_pitch_tests {
+    /// The maker builds a room's walls for the angles its dress file names; the camera holds the same two.
+    #[test]
+    fn the_room_camera_s_angles_are_the_dress_file_s() {
+        let dress: serde_json::Value = serde_json::from_str(include_str!("../tools/letsgo/world/dress.json")).unwrap();
+        let degrees = |key: &str| (dress[key].as_f64().unwrap() as f32).to_radians();
+        let unmeasured = firered_native_prototype::riding::view_of("no such place", Some(true)).unwrap();
+        assert!((super::ROOM_PITCH_MOST - degrees("room_pitch_most")).abs() < 1e-4, "the steepest a room is raised to");
+        assert!((unmeasured.pitch - degrees("room_pitch")).abs() < 1e-4, "a room with no measured camera: {}", unmeasured.pitch.to_degrees());
     }
 }

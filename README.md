@@ -200,7 +200,7 @@ Each version's changes are in its [release notes](https://github.com/navyas321/f
 **What doesn't work yet?**
 
 
-The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
+Seen something wrong? [Report it](SUPPORT.md): press F8 in the game.
 
 ## Credits and legal
 

@@ -9,7 +9,7 @@
 use super::*;
 use bevy::math::Affine2;
 use bevy::gltf::{GltfAssetLabel, GltfMaterialExtras};
-use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
+use bevy::image::{ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::render::render_resource::{AsBindGroup, DepthBiasState, ShaderType, TextureFormat};
 use bevy::shader::ShaderRef;
@@ -108,8 +108,8 @@ const TUNE: Vec4 = Vec4::new(1.7, 0.6, 0.93, 1.0);
 /// the surface's colour, as strong as the outline against grass needs); z: overall gain.
 const CHAR_TUNE: Vec4 = Vec4::new(0.95, 0.8, 0.93, 1.0);
 
-/// How people and Pokemon are shaded. The default is classic-colour (D-54): classic lighting, the shaded
-/// side's colour from the texture. Hidden switches, with no Settings row: `--char-shading classic` (the
+/// How people and Pokemon are shaded (`char_flags`). By default a Pokemon is classic-colour (D-54: classic lighting, the shaded
+/// side's colour from the texture) and a person Let's Go's own way. Hidden switches, with no Settings row: `--char-shading classic` (the
 /// 0.4.0 look, grey in the shade) and `--char-shading letsgo` (Let's Go's own shading, D-48).
 #[derive(Resource, Clone, Copy, PartialEq, Debug)]
 pub(super) struct CharShading {
@@ -158,6 +158,21 @@ pub(super) struct LookOnly(pub Option<String>);
 /// LEye...) and of a person (eye) has "eye" in its name.
 fn is_eye_material(name: Option<&str>) -> bool {
     name.is_some_and(|n| n.to_ascii_lowercase().contains("eye"))
+}
+
+/// Which shading a person's or a Pokemon's material takes. A person takes Let's Go's own (their colour as bright as the scene's sun-lit white, their
+/// shade colour turned away): by the standard lighting they stood in grey shade beside a world lit its own way (BUG-3bfe5ac0). A Pokemon keeps the
+/// classic brightness in its own colour. `--char-shading classic` is the 0.4.0 look for both, `letsgo` Let's Go's for both.
+fn char_flags(kind: u32, pokemon: bool, shading: &CharShading) -> u32 {
+    if kind != KIND_CHAR {
+        0
+    } else if shading.letsgo || (shading.classic_colour && !pokemon) {
+        F_LETSGO_CHAR
+    } else if shading.classic_colour {
+        F_CLASSIC_COLOUR
+    } else {
+        0
+    }
 }
 
 /// Whether a material's painted darks are kept (F_PAINTED_DARKS): a Pokemon's (Let's Go's Pokemon shaders all start with
@@ -257,6 +272,8 @@ pub(super) struct LgParams {
     stripe_middle: Vec4,
     /// The highlight's colour and strength (make_zone: `gleam`); zero, none.
     gleam: Vec4,
+    /// The material's own mip bias (make_zone: `mip_bias`), added to the level every picture of its is read at; 0 none.
+    mip_bias: f32,
 }
 
 /// S-12: the fade's line, in ONE buffer every field material reads (a = eye and strength, b = head and radius): the system
@@ -360,6 +377,8 @@ impl LgExt {
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
 #[bind_group_data(LgKey)]
 pub(super) struct LgExt {
+    /// Let's Go's forest shade card: it casts its shadow and is not itself drawn (`only_casts`). No flag bit is left for it.
+    caster: bool,
     #[uniform(100)]
     p: LgParams,
     #[texture(101)]
@@ -392,11 +411,13 @@ pub(super) struct LgExt {
 pub(super) struct LgKey {
     decal: bool,
     lowered: bool,
+    caster: bool,
+    sea: bool,
 }
 
 impl From<&LgExt> for LgKey {
     fn from(e: &LgExt) -> Self {
-        LgKey { decal: e.p.flags & F_DECAL != 0, lowered: e.p.flags & F_LOWERED != 0 }
+        LgKey { decal: e.p.flags & F_DECAL != 0, lowered: e.p.flags & F_LOWERED != 0, caster: e.caster, sea: sea_bias(e.p.kind, e.p.flags) != 0. }
     }
 }
 
@@ -487,6 +508,40 @@ fn is_overlay_decal(kind: u32, blend5: bool, mode: AlphaMode) -> bool {
 /// the coplanar surface everywhere (a blended one still writes no depth).
 const DECAL_BIAS: DepthBiasState = DepthBiasState { constant: 4, slope_scale: 2.0, clamp: 0.0 };
 
+/// Where a made world's sea stands in the order of the see-through things: before them all.
+/// Past the highest `priority` (3), so no see-through ground of the zone is drawn before it.
+const SEA_FIRST: f32 = -8.;
+fn sea_bias(kind: u32, flags: u32) -> f32 {
+    if kind == KIND_WATER && flags & F_OWN_WATER != 0 { SEA_FIRST } else { 0. }
+}
+
+/// The sea's pipeline: what it has drawn hides what comes after it from below.
+fn sea_writes_depth(descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor) {
+    if let Some(depth) = descriptor.depth_stencil.as_mut() {
+        depth.depth_write_enabled = true;
+    }
+}
+
+/// make_zone's `lg.caster`: a card that only casts a shadow.
+fn caster_says(lg: &serde_json::Value) -> bool {
+    lg["caster"].as_u64() == Some(1)
+}
+
+/// A shade card's pipelines: a pass with a colour to write (the camera's) writes neither colour nor depth; the sun's shadow pass, depth
+/// alone, is left as it is, so the card's cut-out picture throws its flecks.
+fn only_casts(descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor) {
+    let Some(fragment) = descriptor.fragment.as_mut() else { return };
+    if fragment.targets.iter().all(Option::is_none) {
+        return;
+    }
+    for target in fragment.targets.iter_mut().flatten() {
+        target.write_mask = bevy::render::render_resource::ColorWrites::empty();
+    }
+    if let Some(depth) = descriptor.depth_stencil.as_mut() {
+        depth.depth_write_enabled = false;
+    }
+}
+
 impl MaterialExtension for LgExt {
     fn fragment_shader() -> ShaderRef {
         "shaders/letsgo_field.wgsl".into()
@@ -501,6 +556,12 @@ impl MaterialExtension for LgExt {
         // (the forward pass, the shadows and the depth prepass alike)
         if key.bind_group_data.lowered {
             descriptor.vertex.shader = LOWERED;
+        }
+        if key.bind_group_data.caster {
+            only_casts(descriptor);
+        }
+        if key.bind_group_data.sea {
+            sea_writes_depth(descriptor);
         }
         if key.bind_group_data.decal {
             if let Some(depth) = descriptor.depth_stencil.as_mut() {
@@ -613,7 +674,7 @@ impl GlbTextures {
             match self.infos.get(&f, &root.join(f.replace('\\', "/"))) {
                 Some(info) => {
                     held += 1;
-                    self.files.insert(f, HeldFile { tex: vec![None; info.count], named: info.named, ramps: info.ramps, own: info.own, ..default() });
+                    self.files.insert(f, HeldFile { tex: vec![None; info.count], named: info.named, ramps: info.ramps, own: info.own, wraps: info.wraps, ..default() });
                 }
                 None if self.infos.failed.contains_key(&f) => {}
                 None => {
@@ -731,6 +792,8 @@ struct HeldFile {
     registered: bool,
     /// Textures whose load failed: over, not waited for (ssanne-deck-pictures), named once on stderr.
     lost: HashSet<usize>,
+    /// The wrap each of those is read with (`ask_picture`).
+    wraps: HashMap<usize, [u64; 2]>,
 }
 
 /// A file whose textures are all taken and held: what its Let's Go materials name is registered as seen (its ramps as clamped), the
@@ -808,6 +871,22 @@ fn texture_asset(file: &str, own: &HashMap<usize, String>, i: usize) -> bevy::as
     own.get(&i)
         .and_then(|uri| bevy::asset::AssetPath::from(file.to_owned()).resolve_embed(uri).ok())
         .unwrap_or_else(|| GltfAssetLabel::Texture(i).from_asset(file.to_owned()))
+}
+
+/// Asks for texture `i` of `file` where the game asks for it itself. A picture beside the file is read with the file's own wrap:
+/// Bevy's loader keeps such a picture only while a material of the file holds it, so one that only `extras` names is read here, and
+/// read without its wrap it would be clamped.
+fn ask_picture(server: &AssetServer, file: &str, own: &HashMap<usize, String>, wraps: &HashMap<usize, [u64; 2]>, i: usize) -> Handle<Image> {
+    let path = texture_asset(file, own, i);
+    let Some(wrap) = wraps.get(&i).copied() else { return crate::models::load_glb(server, path) };
+    server.load_with_settings(path, move |settings: &mut ImageLoaderSettings| {
+        let mode = |gl: u64| match gl {
+            33071 => ImageAddressMode::ClampToEdge,
+            33648 => ImageAddressMode::MirrorRepeat,
+            _ => ImageAddressMode::Repeat,
+        };
+        settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor { address_mode_u: mode(wrap[0]), address_mode_v: mode(wrap[1]), ..ImageSamplerDescriptor::linear() });
+    })
 }
 
 /// Whether the load of a texture has failed (the file's read landed without it, or the label is not in the file).
@@ -939,6 +1018,8 @@ pub(super) struct GlbInfo {
     ramps: Vec<usize>,
     /// {texture: its image's `uri`} for the textures whose picture is a file of its own.
     own: HashMap<usize, String>,
+    /// {texture: its sampler's (wrapS, wrapT)} for those.
+    wraps: HashMap<usize, [u64; 2]>,
 }
 pub(super) fn glb_info(path: &std::path::Path) -> Result<GlbInfo, String> {
     use std::io::Read;
@@ -961,6 +1042,9 @@ pub(super) fn glb_info(path: &std::path::Path) -> Result<GlbInfo, String> {
         let uri = texture["source"].as_u64().and_then(|s| v["images"][s as usize]["uri"].as_str());
         if let Some(uri) = uri.filter(|u| !u.starts_with("data:")) {
             info.own.insert(i, uri.to_owned());
+            // (glTF's default is repeat, both ways)
+            let sampler = texture["sampler"].as_u64().map(|s| &v["samplers"][s as usize]);
+            info.wraps.insert(i, ["wrapS", "wrapT"].map(|way| sampler.and_then(|s| s[way].as_u64()).unwrap_or(10497)));
         }
     }
     for m in v["materials"].as_array().into_iter().flatten() {
@@ -984,6 +1068,7 @@ pub(super) fn glb_info(path: &std::path::Path) -> Result<GlbInfo, String> {
             KIND_TREE => [1, 3, 4].into_iter().filter_map(slot).collect(),
             KIND_CHAR => slot(3).into_iter().collect(),
             _ if own_shading(lg) > 1.5 => [3, 4].into_iter().filter_map(slot).collect(),
+            _ if glint_slot(lg).is_some() => glint_slot(lg).and_then(slot).into_iter().collect(),
             _ => Vec::new(),
         };
         for t in ramps {
@@ -1158,7 +1243,7 @@ pub(super) fn swap(
         let key = path.to_string();
         let waiting = glb.waiting.contains(&key);
         let file = glb.files.get_mut(&key);
-        let own = file.as_ref().map(|f| f.own.clone()).unwrap_or_default();
+        let (own, wraps) = file.as_ref().map(|f| (f.own.clone(), f.wraps.clone())).unwrap_or_default();
         let wanted: Vec<i64> = (0..6).map(|i| *slots.get(i).unwrap_or(&-1)).chain([if sky { lg["cloud"].as_i64().unwrap_or(-1) } else { -1 }]).collect();
         let found: Vec<Option<Tex>> = wanted.iter().map(|&i| (i >= 0).then(|| texture_source(file.as_deref(), waiting, i as usize))).collect();
         if found.iter().any(|t| matches!(t, Some(Tex::Wait))) {
@@ -1170,7 +1255,7 @@ pub(super) fn swap(
         let mut got: Vec<Option<Handle<Image>>> = wanted.iter().zip(found).map(|(&i, t)| match t? {
             Tex::Held(h) => Some(h),
             Tex::Gone => None,
-            _ => Some(crate::models::load_glb(&server, texture_asset(&key, &own, i as usize))),
+            _ => Some(ask_picture(&server, &key, &own, &wraps, i as usize)),
         }).collect();
         let cloud = got.pop().flatten();
         let tex = got;
@@ -1178,6 +1263,9 @@ pub(super) fn swap(
         lg_images.shown.extend(tex.iter().flatten().chain(cloud.iter()).map(|t| t.id()));
         if own_shading(lg) > 1.5 {
             lg_images.clamp.extend([&tex[3], &tex[4]].into_iter().flatten().map(|t| t.id()));      // the two ramps are read clamped
+        }
+        if let Some(at) = glint_slot(lg) {
+            lg_images.clamp.extend(tex[at].iter().map(|t| t.id()));
         }
         if kind == KIND_TREE || kind == KIND_CHAR {
             for t in [&tex[1], &tex[3], &tex[4]].into_iter().flatten().filter(|_| kind == KIND_TREE).chain(tex[3].iter().filter(|_| kind == KIND_CHAR)) {
@@ -1190,8 +1278,7 @@ pub(super) fn swap(
         if blend5 { flags |= F_BLEND5; }
         if lg["side_uv"].as_u64() == Some(1) { flags |= F_SIDE_UV1; }
         if cloud.is_some() { flags |= F_CLOUD; }
-        if kind == KIND_CHAR && shading.letsgo { flags |= F_LETSGO_CHAR; }
-        if kind == KIND_CHAR && shading.classic_colour { flags |= F_CLASSIC_COLOUR; }
+        flags |= char_flags(kind, keeps_painted_darks(kind, lg["shader"].as_str().unwrap_or("")), &shading);
         if kind == KIND_CHAR { flags |= look.mode; }
         let eye = kind == KIND_CHAR && is_eye_material(material_name.map(|n| n.0.as_str()));
         if eye { flags |= F_EYE; }
@@ -1214,7 +1301,7 @@ pub(super) fn swap(
         if turn { flags |= F_V_TURNED; }
         std.uv_transform = turned_uv_transform(turn, std.uv_transform);
         std.alpha_mode = whole_water(kind, std.alpha_mode);
-        std.depth_bias += priority_bias(lg);
+        std.depth_bias += priority_bias(lg) + band_bias(kind) + sea_bias(kind, flags);
         if eye {
             std.reflectance = 0.;
         }
@@ -1249,6 +1336,7 @@ pub(super) fn swap(
         let handle = field.add(FieldMaterial {
             base: std,
             extension: LgExt {
+                caster: caster_says(lg),
                 p: LgParams {
                     kind,
                     flags,
@@ -1261,13 +1349,14 @@ pub(super) fn swap(
                     deep: v4(&lg["deep_color"], edge_says(lg)),
                     scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
                     scroll_b,
-                    tune: if kind == KIND_CHAR && shading.letsgo { CHAR_TUNE } else { TUNE },
+                    tune: if flags & F_LETSGO_CHAR != 0 { CHAR_TUNE } else { TUNE },
                     white: Vec4::new(0., 0., 0., ground_mix(lg)),
                     stripe: Vec4::ZERO,
                     stripe_field: Vec4::ZERO,
                     stripe_edge: Vec4::ZERO,
                     stripe_middle: Vec4::ZERO,
                     gleam: gleam_of(lg),
+                    mip_bias: mip_bias_of(lg),
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
@@ -1359,6 +1448,7 @@ pub(super) fn fade_made_rock(
                             stripe_edge: Vec4::ZERO,
                             stripe_middle: Vec4::ZERO,
                             gleam: Vec4::ZERO,
+                            mip_bias: 0.,
                         },
                         fade: fade_buffer.0.clone(),
                         ..default()
@@ -1519,6 +1609,7 @@ pub(super) fn pool_water(
             field.add(FieldMaterial {
                 base: StandardMaterial { base_color: Color::srgba(0.55, 0.85, 0.92, 0.8), perceptual_roughness: 0.3, reflectance: 0.5, alpha_mode: AlphaMode::Blend, ..default() },
                 extension: LgExt {
+                    caster: false,
                     p: LgParams {
                         kind: KIND_WATER,
                         flags: F_POOL | if p.letsgo_shading { F_ON } else { 0 },
@@ -1538,6 +1629,7 @@ pub(super) fn pool_water(
                         stripe_edge: Vec4::ZERO,
                         stripe_middle: Vec4::ZERO,
                         gleam: Vec4::ZERO,
+                        mip_bias: 0.,
                     },
                     t0: None,
                     t1: None,
@@ -1684,6 +1776,11 @@ fn own_water(lg: &serde_json::Value) -> u32 {
     if lg["water_own"].as_u64() == Some(1) { F_OWN_WATER } else { 0 }
 }
 
+/// make_zone's `lg.mip_bias`: Let's Go's MipMapBias of the material, 0 when it names none.
+fn mip_bias_of(lg: &serde_json::Value) -> f32 {
+    lg["mip_bias"].as_f64().unwrap_or(0.) as f32
+}
+
 /// 2.0.0: a made world's soil layer whose edges are Let's Go's own (make_zone: `soil_mask`): the shader takes its alpha down where BlendTex (slot 5,
 /// at the second coordinates) lays grass over it. 1 is carried in `rim.w`, which no kind reads otherwise (every flag bit is taken).
 fn soil_mask(lg: &serde_json::Value) -> f32 {
@@ -1716,16 +1813,23 @@ fn flat_says(lg: &serde_json::Value) -> f32 {
     if lg["flat"].as_u64() == Some(1) { 2. } else { 1. }
 }
 
+/// 2.0.0: the slot of a flat-ramp rock's or cliff's light ramp (make_zone puts it in 2, which no cliff's shading reads otherwise).
+fn glint_slot(lg: &serde_json::Value) -> Option<usize> {
+    (lg["flat"].as_u64() == Some(1) && lg["kind"].as_u64() == Some(2)).then_some(2)
+}
+
 /// 2.0.0, BUG-352e0dbe: Let's Go's ground lays a second picture over the first by its blend picture (GrassBlendTex, slot 4): a made world's
 /// grass layer says 1 (GrassTex02, slot 1), its soil layer 2 (GroundTex02, slot 3), and an object material with a see-through second picture 3
-/// (slot 1) (make_zone: `mix`). Carried in `white.w`, which nothing else writes. An object's second picture of light (`mix` 4, slot 2) is below
-/// zero, so none of the readers that ask above takes it.
+/// (slot 1) (make_zone: `mix`), and a battle arena's floor 5 (slot 1, the blend picture at the second coordinates; battle_floor). Carried in
+/// `white.w`, which nothing else writes. An object's second picture of light (`mix` 4, slot 2) is below zero, so none of the readers that ask
+/// above takes it.
 fn ground_mix(lg: &serde_json::Value) -> f32 {
     match lg["mix"].as_u64() {
         Some(1) => 1.,
         Some(2) => 2.,
         Some(3) => 3.,
         Some(4) => -1.,
+        Some(5) => 4.,
         _ => 0.,
     }
 }
@@ -1734,6 +1838,18 @@ fn ground_mix(lg: &serde_json::Value) -> f32 {
 /// over the lower, and of two blended ones it is drawn after. As `depth_bias`, which is both. No other import says it.
 fn priority_bias(lg: &serde_json::Value) -> f32 {
     lg["priority"].as_u64().unwrap_or(0) as f32
+}
+
+/// The bank's white band (Let's Go's wave kind) lies a few millimetres over the water's sheet; both are blended and placed at one point, so
+/// nothing said which is drawn after: where the sheet was, it covered the foam.
+fn band_bias(kind: u32) -> f32 {
+    // A sheet of water is drawn before every other blended surface (the sort is by one point of each mesh, so glass standing in it
+    // was painted out), the bank's band after it.
+    match kind {
+        KIND_WATER => -64.,
+        KIND_WAVE => 8.,
+        _ => 0.,
+    }
 }
 
 /// Whether a tree is drawn from its second picture as a colour ramp, read by height: a Let's Go broadleaf tree
@@ -1817,8 +1933,10 @@ pub(super) fn soil_lawns(
             c.entity(entity).try_insert(SoilSeen);
             continue;
         };
-        let kind = serde_json::from_str::<serde_json::Value>(&extras.value).ok().and_then(|j| j["lg"]["kind"].as_u64()).unwrap_or(0) as u32;
-        if !is_soil_layer(kind, name) {
+        let said = serde_json::from_str::<serde_json::Value>(&extras.value).unwrap_or_default();
+        let kind = said["lg"]["kind"].as_u64().unwrap_or(0) as u32;
+        // lawn-band (BUG-352e0dbe): a made world's zone (`lg_world`) holds Let's Go's own blend weights, drawn as they are.
+        if said.get("lg_world").is_some() || !is_soil_layer(kind, name) {
             c.entity(entity).try_insert(SoilSeen);
             continue;
         }
@@ -1872,10 +1990,10 @@ pub(super) fn soil_edge_material(
 
 /// PICTURES-FROM-THE-BOTTOM-1221, point 1: the Let's Go field shaders whose models count V from the bottom of the picture (every Let's Go model does;
 /// glTF and the game count from the top). A tiled plain picture (ground, cliff, rock, water, forest shadow, arena floor) cannot tell which way is right and
-/// is left alone; so are people, effects and the sky (kind), whatever their shader is called.
+/// is left alone; so are people and effects (kind), whatever their shader is called. The sky dome is turned: its picture has a bottom, the clouds.
 fn turned_family(shader: &str, kind: u32) -> bool {
     let family = ["FieldObjectShader", "FieldDefaultShader", "FieldWindowShader", "FieldTreeShader", "FieldGrassShader", "FieldEncGrassShader"];
-    family.iter().any(|f| shader.starts_with(f)) && matches!(kind, 0 | KIND_TREE | KIND_BLEND2)
+    family.iter().any(|f| shader.starts_with(f)) && matches!(kind, 0 | KIND_TREE | KIND_BLEND2 | KIND_SKY)
 }
 
 /// Point 2: a grass card or tuft picture is a bake the importer already turned (gf2glb `_cut_card_texture`, `decoration_texture`, `_tuft_atlas_texture`);
@@ -2498,6 +2616,16 @@ mod outside_tests {
         assert!(frames[first_clear..].iter().all(|(over, _)| !over), "the rings do not come back over the field");
     }
 
+    /// A cave's battle on a made place showed a plain pale-blue day behind its arena (Mt. Moon).
+    #[test]
+    fn a_made_caves_arena_has_dark_behind_it() {
+        use super::*;
+        assert!(open_arena_under_a_roof(true, true, true), "a made cave or room, its battle's stage up");
+        assert!(!open_arena_under_a_roof(false, true, true), "a made route's arena has its sky");
+        assert!(!open_arena_under_a_roof(true, false, true), "an old map's far set closes over by itself");
+        assert!(!open_arena_under_a_roof(true, true, false), "the field itself is decided as before");
+    }
+
     /// C8: a battle in any room or cave never shows the sky, whether it stands on the map's world (black round it) or on the far set (a cave's
     /// rock or a room's walls).
     #[test]
@@ -2592,6 +2720,11 @@ pub(super) fn dim_models(look: Res<super::daynight_scene::DayLook>, mut field: R
     *seen = (want, field.len());
 }
 
+/// A made place's battle stands on a Let's Go arena with no roof and, under one, no far ring and no sky (battle_stage::stage_scenes):
+/// what is past it is that arena's dark, never the field's sky.
+pub(super) fn open_arena_under_a_roof(closed_over: bool, made: bool, scene_up: bool) -> bool {
+    closed_over && made && scene_up
+}
 pub(super) fn sky(
     mut c: Commands,
     p: Res<Preferences>,
@@ -2618,7 +2751,9 @@ pub(super) fn sky(
     if !shots.probe() {
         // A battle on the far stage has its own sky; a battle on the world of a room or a cave keeps the black (C8: never a sky under the ground).
         // The black stays while the field is what shows: the opening's rings and smear are the FIELD's picture (`scene_up` is false until they have covered it).
-        let want = outside_at(black_round(indoor, super::battle_stage::scene_up(&battle, &director), super::battle_stage::world_battle()), cave, look.sky());
+        let up = super::battle_stage::scene_up(&battle, &director);
+        let dark = cave || open_arena_under_a_roof(indoor, !map.heights.is_empty(), up);
+        let want = outside_at(black_round(indoor, up, super::battle_stage::world_battle()), dark, look.sky());
         if clear.0 != want {
             clear.0 = want;
         }
@@ -2670,7 +2805,7 @@ mod tests {
     #[test]
     fn the_shader_reads_the_cloud_picture_it_is_given() {
         let shader = include_str!("../shaders/letsgo_field.wgsl");
-        assert!(shader.contains("@binding(113) var cloud_tex") && shader.contains("textureSample(cloud_tex, cloud_smp,"));
+        assert!(shader.contains("@binding(113) var cloud_tex") && shader.contains("textureSampleBias(cloud_tex, cloud_smp,"));
         assert!(shader.contains("out.color.rgb * cloud_factor(in, pbr_input)"));
     }
 
@@ -3318,6 +3453,53 @@ mod texture_count_tests {
         assert_eq!(super::texture_asset(file, &info.own, 0), bevy::asset::AssetPath::from("letsgo/world/pictures/ab.ktx2"), "as paths: Windows writes its own slashes");
         assert_eq!(super::texture_asset(file, &info.own, 1).to_string(), "letsgo/world/models/town.glb#Texture1");
     }
+    /// 2.0.0, the flat ponds: a picture beside a model that no material of the file's own holds (the water's nets, the lawn's blend,
+    /// the clouds) is let go as the file's read ends, and the game then reads it itself. It must be read with the wrap the file says:
+    /// read without, it is clamped, and a picture meant to repeat shows its edge row drawn out into streaks.
+    #[test]
+    fn a_picture_beside_the_glb_is_read_with_the_wrap_its_file_says() {
+        use bevy::asset::AssetApp;
+        // A white picture of one point.
+        const PNG: [u8; 68] = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 11, 73, 68, 65, 84, 120, 156, 99, 248, 15, 4, 0, 9, 251, 3, 253, 251, 94, 107, 43, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-own-wrap-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        for name in ["p.png", "q.png"] {
+            std::fs::write(dir.join(name), PNG).expect("picture");
+        }
+        glb_with(br#"{"asset":{"version":"2.0"},"textures":[{"source":0,"sampler":0},{"source":1,"sampler":1}],"images":[{"uri":"p.png"},{"uri":"q.png"}],"samplers":[{"wrapS":10497,"wrapT":10497},{"wrapS":33071,"wrapT":33648}]}  "#, &dir.join("town.glb"));
+        let info = super::glb_info(&dir.join("town.glb")).expect("facts");
+        let mut app = bevy::app::App::new();
+        app.add_plugins((bevy::MinimalPlugins, bevy::asset::AssetPlugin { file_path: dir.to_string_lossy().into(), ..Default::default() }))
+            .init_asset::<bevy::image::Image>()
+            .register_asset_loader(bevy::image::ImageLoader::new(bevy::image::CompressedImageFormats::NONE));
+        let server = app.world().resource::<bevy::asset::AssetServer>().clone();
+        let asked: Vec<_> = (0..2).map(|i| super::ask_picture(&server, "town.glb", &info.own, &info.wraps, i)).collect();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while asked.iter().any(|h| !server.is_loaded(h)) {
+            assert!(std::time::Instant::now() < until, "the pictures did not load");
+            app.update();
+        }
+        let wraps: Vec<_> = asked.iter().map(|h| match &app.world().resource::<bevy::asset::Assets<bevy::image::Image>>().get(h).expect("picture").sampler {
+            bevy::image::ImageSampler::Descriptor(d) => Some((d.address_mode_u, d.address_mode_v)),
+            bevy::image::ImageSampler::Default => None,
+        }).collect();
+        use bevy::image::ImageAddressMode::{ClampToEdge, MirrorRepeat, Repeat};
+        assert_eq!(wraps, [Some((Repeat, Repeat)), Some((ClampToEdge, MirrorRepeat))]);
+        drop(app);
+        let _ = std::fs::remove_dir_all(&*dir);
+    }
+
+    /// water-pattern (BUG-14ec6ab9): the white net of Let's Go's light picture was drawn whole, thick lines in large cells: its two reads
+    /// stood at one place (both speeds 0 in the files), so their product was the picture itself. Let's Go shows short flecks: the second read is
+    /// taken at twice the repeat (a reading; the files give the second light picture no place of its own).
+    #[test]
+    fn the_waters_second_light_read_has_a_place_of_its_own() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn own_water_colour(").nth(1).expect("own_water_colour").split("\n}\n").next().unwrap();
+        let crest = body.split("let crest =").nth(1).expect("the crest").split(';').next().unwrap();
+        assert!(crest.contains("uv * 2.0 + lg.scroll_b.xy * t"), "{crest}");
+    }
+
     /// 12-14 (`counting 0 new files` up to 170 ms a frame): a read under way is polled without asking the file system for the file's length
     /// and time, which the read took itself. Here the file is gone by the time the read is polled: its facts are given all the same (the
     /// poll asked nothing), where the stamp taken each frame used to see a changed file and read it again.
@@ -4319,13 +4501,19 @@ mod picture_turn_tests {
         assert_eq!(turned_uv_transform(false, own), own);
     }
 
-    /// 4. Ground, cliff, rock, water, forest shadow, arena floor and the sky are tiled or not told by a picture: left as written.
+    /// The sky dome's picture has a bottom (its clouds) and top (deep blue), counted from the bottom like every Let's Go model's: read as
+    /// written, the clouds stood overhead and the horizon was deep blue.
+    #[test]
+    fn the_sky_dome_is_turned_like_every_lets_go_model() {
+        assert!(turn_of("FieldObjectShader", KIND_SKY, "cloud01_btl_sky|cloud01_btl_sky", "letsgo/battle/btl_sky.glb", &Upright::default()));
+    }
+
+    /// 4. Ground, cliff, rock, water, forest shadow and arena floor are tiled: left as written.
     #[test]
     fn ground_cliff_rock_water_and_sky_are_left_as_written() {
         for (shader, kind) in [
             ("FieldGroundShader01", 0), ("FieldCliffShader01", 0), ("FieldCliffShader02", 0), ("FieldRockShader", 0), ("FieldRockShader02", 0),
             ("FieldWaterShader01", KIND_WATER), ("FieldWaterShader02", KIND_WAVE), ("FieldForestShadowShader", 0), ("FieldBattleShader01", 0),
-            ("FieldObjectShader", KIND_SKY),
         ] {
             assert!(!turn_of(shader, kind, "x|x", "letsgo/viridian_5.glb", &Upright::default()), "{shader} kind {kind}");
         }
@@ -4441,6 +4629,17 @@ mod picture_turn_tests {
         assert!(shader.contains("let strength = clamp(file_strength, 0.0, 1.0) * lg.tune.y"), "and it is what the rim is drawn at");
     }
 
+    /// `l.turn` is 1 less the half-lambert (0: facing the light). The shade tint and the highlight stepped on it as it stood, so the
+    /// tint lay on the side turned to the light (a brown wall or floor went olive) and the highlight on the side turned away.
+    #[test]
+    fn the_shade_tint_and_the_highlight_know_which_side_the_light_is_on() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        for name in ["fn shade_tinted(", "fn gleam("] {
+            let body = shader.split(name).nth(1).expect(name).split("\n}\n").next().unwrap();
+            assert!(body.contains("min(smoothstep(0.35, 0.65, 1.0 - l.turn), l.open)"), "{name} {body}");
+        }
+    }
+
     /// material-parts (b): a made material that carries Let's Go's shade tint says so (make_zone: `tint`), and the shader lays it on the
     /// shaded side of what the standard lighting draws (cliffs, rocks, ground), its hue only.
     #[test]
@@ -4453,6 +4652,29 @@ mod picture_turn_tests {
 
     /// material-parts (c): a made material that names a highlight picture and a light colour says `gleam` (make_zone: the colour and the
     /// strength), and the shader adds it where the picture says, on the lit side.
+    /// The file's rim is told by where it begins and ends (RimLight_Min, RimLight_Max): outside that it adds nothing. A cube of the
+    /// angle alone washed the Center's counter top pale (its rim begins at 0.8).
+    #[test]
+    fn a_made_objects_rim_light_lies_between_the_files_two_edges() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(shader.contains("smoothstep(lg.rim.x, lg.rim.y, 1.0 - ndv)"), "the object's rim by the file's edges");
+    }
+
+    /// BUG-3bfe5ac0: a person stood in grey shade indoors and out, lit by the standard lighting while the made world is lit its own way. A person is
+    /// drawn by Let's Go's character shading (lit: their own colour as bright as the scene's sun-lit white; turned away: their shade colour).
+    #[test]
+    fn a_person_is_lit_lets_gos_way_and_a_pokemon_keeps_its_colour_shading() {
+        use super::{char_flags, CharShading, F_CLASSIC_COLOUR, F_LETSGO_CHAR, KIND_CHAR, KIND_TREE};
+        let by_default = CharShading::default();
+        assert_eq!(char_flags(KIND_CHAR, false, &by_default), F_LETSGO_CHAR, "a person");
+        assert_eq!(char_flags(KIND_CHAR, true, &by_default), F_CLASSIC_COLOUR, "a Pokemon");
+        assert_eq!(char_flags(KIND_TREE, false, &by_default), 0);
+        let classic = CharShading { letsgo: false, classic_colour: false, effects: true };
+        assert_eq!((char_flags(KIND_CHAR, false, &classic), char_flags(KIND_CHAR, true, &classic)), (0, 0), "--char-shading classic");
+        let letsgo = CharShading { letsgo: true, classic_colour: false, effects: true };
+        assert_eq!((char_flags(KIND_CHAR, false, &letsgo), char_flags(KIND_CHAR, true, &letsgo)), (F_LETSGO_CHAR, F_LETSGO_CHAR));
+    }
+
     #[test]
     fn a_material_s_highlight_picture_is_added_in_its_light_colour_on_the_lit_side() {
         assert_eq!(gleam_of(&serde_json::json!({"gleam": [0.1, 0.2, 0.3, 1.2]})), Vec4::new(0.1, 0.2, 0.3, 1.2));
@@ -4472,7 +4694,7 @@ mod picture_turn_tests {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF) && lg.white.w > 0.5) {"), "the second ground on a cliff's top");
         let band = shader.split("if (lg.deep.w > 1.5) {").nth(1).expect("the edge band").split('}').next().unwrap();
-        assert!(band.contains("textureSample(t5_tex, t5_smp, in.uv_b)") && band.contains("base_color.rgb * band.rgb, band.a"), "{band}");
+        assert!(band.contains("textureSampleBias(t5_tex, t5_smp, in.uv_b, lg.mip_bias)") && band.contains("base_color.rgb * band.rgb, band.a"), "{band}");
     }
 
     /// material-parts (e): where a material's shadow ramp is flat white (make_zone: `flat`), Let's Go shades no face by its direction:
@@ -4484,7 +4706,22 @@ mod picture_turn_tests {
         assert!(shader.contains("} else if (lg.base.w > 1.5) {"), "a way of its own, ahead of the standard lighting");
         let body = shader.split("fn flat_shading(").nth(1).expect("flat_shading").split("\n}\n").next().unwrap();
         assert!(body.contains("mix(lg.shadow.rgb, vec3<f32>(1.0), l.open)") && body.contains("l.full / lg.light_ref"), "{body}");
-        assert!(!body.contains("l.turn") && !body.contains("l.facing"), "nothing of the face's direction: {body}");
+        // (Changed with the rocks' light ramp: a light colour is ADDED on faces turned at the light, so the turn is read for that term alone;
+        // nothing is taken from a face for its direction.)
+        assert!(body.contains("return (base + col * lg.deep.rgb * high * l.open) * (l.full / lg.light_ref);"), "{body}");
+        let without: String = body.lines().filter(|line| !line.contains("high = srgb_encode(textureSampleLevel(t2_tex")).collect();
+        assert!(!without.contains("l.turn") && !without.contains("l.facing"), "nothing of the face's direction: {body}");
+    }
+
+    /// material-parts, the light ramp: a rock or a cliff with a flat shadow ramp that names a light ramp has it in slot 2 (make_zone), read
+    /// clamped, and adds its light colour (`deep`) where the ramp says: on faces turned almost straight at the light.
+    #[test]
+    fn a_rock_s_light_ramp_adds_its_light_colour_where_it_says() {
+        assert_eq!(glint_slot(&serde_json::json!({"flat": 1, "kind": 2})), Some(2));
+        assert_eq!((glint_slot(&serde_json::json!({"kind": 2})), glint_slot(&serde_json::json!({"flat": 1, "kind": 0}))), (None, None));
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn flat_shading(").nth(1).expect("flat_shading").split("\n}\n").next().unwrap();
+        assert!(body.contains("textureSampleLevel(t2_tex, t2_smp") && body.contains("1.0 - l.turn") && body.contains("col * lg.deep.rgb * high * l.open"), "{body}");
     }
 
     /// The Center counter's gold ball is its material's second picture, laid over the first at the second coordinates.
@@ -4493,7 +4730,7 @@ mod picture_turn_tests {
         assert_eq!(super::ground_mix(&serde_json::json!({"mix": 3})), 3.);
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let block = shader.split("if (lg.kind == 0u && lg.white.w > 2.5) {").nth(1).expect("the second picture").split("\n    }").next().unwrap();
-        assert!(block.contains("textureSample(t1_tex, t1_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y))"), "{block}");
+        assert!(block.contains("textureSampleBias(t1_tex, t1_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y), lg.mip_bias)"), "{block}");
         assert!(block.contains("over.a"), "laid by its own alpha: {block}");
     }
 
@@ -4535,7 +4772,7 @@ mod picture_turn_tests {
     #[test]
     fn an_objects_second_picture_is_multiplied_over_its_first() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        let (head, rest) = shader.split_once("let over = textureSample(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y));").expect("the second picture's read");
+        let (head, rest) = shader.split_once("let over = textureSampleBias(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y), lg.mip_bias);").expect("the second picture's read");
         assert!(head.rsplit("\n    if ").next().unwrap().starts_with("(lg.kind == 0u && (lg.flags & F_T2) != 0u)"), "an object with slot 2 only");
         assert!(rest.split("\n    }\n").next().unwrap().contains("pbr_input.material.base_color.rgb * mix(vec3<f32>(1.0), over.rgb, over.a)"), "multiplied, by its alpha");
     }
@@ -4546,24 +4783,25 @@ mod picture_turn_tests {
     fn an_objects_second_picture_of_light_is_added_to_its_first() {
         assert_eq!(super::ground_mix(&serde_json::json!({"mix": 4})), -1., "below zero: every other reader of white.w asks above");
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        let rest = shader.split_once("let over = textureSample(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y));").expect("the second picture's read").1;
+        let rest = shader.split_once("let over = textureSampleBias(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y), lg.mip_bias);").expect("the second picture's read").1;
         let block = rest.split("\n    }\n").next().unwrap();
         let added = block.split_once("if (lg.white.w < -0.5) {").expect("a way of its own").1;
         assert!(added.contains("pbr_input.material.base_color.rgb + over.rgb * over.a"), "{block}");
     }
 
-    /// trees-mint (seen beside Let's Go: crowns and firs far lighter and harsher): a crown is lit by its material's own light table, read by the
-    /// half-lambert, and in shade the leaf is multiplied by the material's Shadow_Color; ours lit every face turned half to the sun in full.
+    /// trees-mint (seen beside Let's Go: crowns and firs far lighter and harsher): a crown is shaded by its material's own table, read by
+    /// the half-lambert, and in shade the leaf is multiplied by the material's Shadow_Color; ours lit every face turned half to the sun in full.
+    /// (Changed for the dark bush: the table is the ShadowToonTable alone. A lightToonTable is a highlight, black but at its lit end, and read
+    /// as the shade it drew a fir all in shade, near black.)
     #[test]
-    fn a_crown_is_lit_by_its_materials_own_light_table_and_shaded_by_its_shadow_colour() {
+    fn a_crown_is_shaded_by_its_materials_shadow_table_never_its_light_table() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let body = shader.split("fn foliage_shading(").nth(1).expect("foliage_shading").split("\n}\n").next().unwrap();
-        let (head, rest) = body.split_once("(F_T3 | F_T4)").expect("a branch for a crown with a light table");
+        let (head, rest) = body.split_once("(lg.flags & F_T3) != 0u").expect("a branch for a crown with a shadow table");
         assert!(head.rsplit('\n').next().unwrap().contains("KIND_TREE"), "a tree only, not the grass or the hedge");
         let crown = rest.split("\n    }\n").next().unwrap();
         assert!(crown.contains("1.0 - l.turn"), "read by the half-lambert, a cast shadow included: {crown}");
-        let (first, second) = (crown.find("t4_tex").expect("the light table"), crown.find("t3_tex").expect("the shadow table"));
-        assert!(first < second, "the material's light table where it has one, else its shadow table: {crown}");
+        assert!(crown.contains("t3_tex") && !crown.contains("t4_tex"), "the shadow table alone: {crown}");
         assert!(crown.contains("mix(lg.shadow.rgb, vec3<f32>(1.0), high)"), "shade is the file's Shadow_Color times the leaf: {crown}");
         assert!(crown.contains("level"), "in the scene's light: {crown}");
     }
@@ -4690,6 +4928,53 @@ mod made_rock_tests {
         let handle = app.world().get::<MeshMaterial3d<FieldMaterial>>(e).expect("a field material: the fade still thins it").0.clone();
         let made = app.world().resource::<Assets<FieldMaterial>>().get(&handle).unwrap();
         assert_eq!((made.base.base_color.to_linear(), made.base.reflectance, made.base.double_sided), (LinearRgba::BLACK, 0., true));
+    }
+
+    /// Viridian Forest's floor lay as bright as a lawn: Let's Go's shade card hangs over the trees and only casts, its holes the sun's flecks.
+    /// A made world's sea and the see-through layers of its ground stand at one place in the order of what is see-through (all the
+    /// meshes of a zone's model have its origin), so a floor's see-through layer under the water was drawn over it in squares. The sea
+    /// is drawn first of them and writes its depth: what lies under it is then behind it, and what is above it is drawn over it.
+    #[test]
+    fn a_see_through_layer_under_the_made_sea_is_not_drawn_over_it() {
+        use bevy::render::render_resource::{CompareFunction, DepthStencilState, RenderPipelineDescriptor, TextureFormat};
+        let flags = own_water(&serde_json::json!({"water_own": 1}));
+        // Before every see-through ground, one of the highest priority too (1 to 3).
+        assert!(sea_bias(KIND_WATER, flags) < -priority_bias(&serde_json::json!({"priority": 3})));
+        assert_eq!((sea_bias(KIND_WATER, 0), sea_bias(1, flags)), (0., 0.), "the older maps' water and the ground are as they were");
+        let sea = LgExt { p: LgParams { kind: KIND_WATER, flags, ..Default::default() }, ..Default::default() };
+        assert!(LgKey::from(&sea).sea, "it has a pipeline of its own");
+        assert!(!LgKey::from(&LgExt::default()).sea);
+        let depth = DepthStencilState { format: TextureFormat::Depth32Float, depth_write_enabled: false, depth_compare: CompareFunction::Greater, stencil: default(), bias: default() };
+        let mut d = RenderPipelineDescriptor { depth_stencil: Some(depth), ..Default::default() };
+        sea_writes_depth(&mut d);
+        assert!(d.depth_stencil.expect("depth").depth_write_enabled);
+    }
+
+    /// Drawn first, the sea changes nothing for a see-through thing above it (a fall's spray, glass, a bridge's rail): those keep their
+    /// place in the order and their pipelines, and against the sea's depth they pass, being nearer than its surface to a camera over it.
+    #[test]
+    fn a_see_through_piece_above_the_made_sea_is_as_it_was() {
+        let flags = own_water(&serde_json::json!({"water_own": 1}));
+        for kind in [0, KIND_BLEND2, KIND_WAVE, KIND_FIRE] {
+            assert_eq!(sea_bias(kind, flags), 0., "kind {kind} keeps its place");
+            assert!(!LgKey::from(&LgExt { p: LgParams { kind, flags, ..Default::default() }, ..Default::default() }).sea, "kind {kind} writes no depth of the sea's");
+        }
+    }
+
+    #[test]
+    fn a_shade_card_casts_its_shadow_and_is_not_drawn() {
+        use bevy::render::render_resource::{ColorTargetState, ColorWrites, CompareFunction, DepthStencilState, FragmentState, RenderPipelineDescriptor, TextureFormat};
+        assert!(LgKey::from(&LgExt { caster: caster_says(&serde_json::json!({"caster": 1})), ..Default::default() }).caster);
+        assert!(!caster_says(&serde_json::json!({})));
+        let depth = DepthStencilState { format: TextureFormat::Depth32Float, depth_write_enabled: true, depth_compare: CompareFunction::Greater, stencil: default(), bias: default() };
+        let drawn = |colour: bool| {
+            let targets = if colour { vec![Some(ColorTargetState { format: TextureFormat::Rgba16Float, blend: None, write_mask: ColorWrites::ALL })] } else { Vec::new() };
+            let mut d = RenderPipelineDescriptor { fragment: Some(FragmentState { targets, ..Default::default() }), depth_stencil: Some(depth.clone()), ..Default::default() };
+            only_casts(&mut d);
+            (d.fragment.unwrap().targets.into_iter().flatten().map(|t| t.write_mask).collect::<Vec<_>>(), d.depth_stencil.unwrap().depth_write_enabled)
+        };
+        assert_eq!(drawn(true), (vec![ColorWrites::empty()], false), "the camera sees nothing of it");
+        assert_eq!(drawn(false), (vec![], true), "the sun's shadow pass writes its depth");
     }
 
     /// Rule C (BUG-74a32a17): made rock that carries its ground is lowered and not thinned; the rule of the vertex stage, held here as the shader writes it.
@@ -4906,6 +5191,26 @@ mod soil_edge_tests {
         let hc = app.world().entity(c).get::<MeshMaterial3d<FieldMaterial>>().unwrap().0.id();
         assert_eq!(ha, hc, "one edged material for both lawn layers");
     }
+
+    /// lawn-band (BUG-352e0dbe): a zone of the made world (its materials carry `lg_world`) holds Let's Go's own blend weights in its vertex
+    /// colours: our edge rule, which cuts a weight between SOIL_LO and SOIL_HI, turned Pallet's 0.72 to 0.91 into the whole second ground, a
+    /// hard yellow band along the path.
+    #[test]
+    fn a_made_worlds_ground_keeps_lets_gos_own_blend_weights() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>().init_asset::<FieldMaterial>()
+            .init_resource::<super::cpu_copies::MeshBounds>().init_resource::<LgOwners>()
+            .add_systems(Update, (soil_lawns, soil_edge_material).chain());
+        let lawn = app.world_mut().resource_mut::<Assets<Mesh>>().add(layer([0.18, 0.72, 0.91]));
+        let shared = app.world_mut().resource_mut::<Assets<FieldMaterial>>().add(ground(1, true));
+        let extras = GltfMaterialExtras { value: serde_json::json!({"lg": {"kind": 1}, "lg_world": {"colors": {}}}).to_string() };
+        let name = bevy::gltf::GltfMaterialName("grass01_com_grass04_com_soil".to_string());
+        let made = app.world_mut().spawn((Mesh3d(lawn), MeshMaterial3d(shared.clone()), extras, name)).id();
+        app.update();
+        app.update();
+        let h = app.world().entity(made).get::<MeshMaterial3d<FieldMaterial>>().unwrap().0.clone();
+        assert_eq!(app.world().resource::<Assets<FieldMaterial>>().get(&h).unwrap().extension.p.flags & F_SOIL, 0, "its weights are drawn as they are");
+    }
 }
 
 #[cfg(test)]
@@ -5110,7 +5415,7 @@ mod own_water_tests {
         // (Changed with the water drawn by its own function: the third slot is its crests, two slides of it, read by this water alone.)
         assert!(shader.contains("if (lg.kind == KIND_WATER && !own_water)"), "the made world's water alone");
         assert!(shader.contains("if ((lg.flags & F_T2) != 0u)"), "and only with a picture");
-        assert!(shader.contains("textureSample(t2_tex, t2_smp, uv + lg.scroll_b.xy * t)"));
+        assert!(shader.contains("textureSampleBias(t2_tex, t2_smp, uv * 2.0 + lg.scroll_b.xy * t, lg.mip_bias)"));
     }
 }
 
@@ -5143,7 +5448,7 @@ mod soil_mask_tests {
         assert!(with_soil_edge(&layer).is_none(), "Let's Go's own mask is the edge");
         let shader = include_str!("../shaders/letsgo_field.wgsl");
         assert!(shader.contains("if (lg.kind == 1u && lg.rim.w > 0.5) {"));
-        assert!(shader.contains("pbr_input.material.base_color.a *= 1.0 - textureSample(t5_tex, t5_smp, in.uv_b).a;"));
+        assert!(shader.contains("pbr_input.material.base_color.a *= 1.0 - textureSampleBias(t5_tex, t5_smp, in.uv_b, lg.mip_bias).a;"));
     }
 }
 
@@ -5151,16 +5456,29 @@ mod soil_mask_tests {
 mod ground_mix_tests {
     use super::*;
 
+    /// cave-walls-colour: a cliff's top is darkened by its vertex colours (Mt. Moon: half), and the second ground laid over it without
+    /// them was as light as the walls. The same for a battle floor's far ring.
+    #[test]
+    fn a_second_ground_keeps_the_vertex_shade_of_a_cliff_top_and_a_battle_floor() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let block = shader.split("second = textureSampleBias(t1_tex, t1_smp, in.uv, lg.mip_bias).rgb;").nth(1).expect("the second ground").split("mix(pbr_input.material.base_color.rgb, second, n)").next().unwrap();
+        assert!(block.contains("#ifdef VERTEX_COLORS") && block.contains("if (lg.kind == KIND_CLIFF || lg.white.w > 3.5) {") && block.contains("second = second * in.color.rgb;"), "{block}");
+    }
+
     /// Pallet's lawn was one pale picture: Let's Go lays GrassTex02 over GrassTex01 (GroundTex02 over GroundTex01 in the soil) by GrassBlendTex.
     #[test]
     fn a_made_world_s_ground_lays_its_second_picture_by_its_blend_picture() {
         let of = |v: serde_json::Value| ground_mix(&v);
         assert_eq!((of(serde_json::json!({"mix": 1})), of(serde_json::json!({"mix": 2})), of(serde_json::json!({}))), (1., 2., 0.));
-        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        // Read with one kind of line end: a checkout may write two bytes for it, and the lines below are matched across a break.
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         // A cliff's top takes the second ground as a ground does (material-parts d), so the line names both kinds.
         assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF) && lg.white.w > 0.5) {"), "only a ground or a cliff that says so");
-        assert!(shader.contains("srgb_encode(textureSample(t4_tex, t4_smp, in.world_position.xz * GROUND_MIX_SCALE).rgb).r"), "the blend picture's own value");
-        assert!(shader.contains("second = textureSample(t1_tex, t1_smp, in.uv).rgb;") && shader.contains("second = textureSample(t3_tex, t3_smp, in.uv).rgb;"));
+        assert!(shader.contains("var at = in.world_position.xz * GROUND_MIX_SCALE;") && shader.contains("srgb_encode(textureSampleBias(t4_tex, t4_smp, at, lg.mip_bias).rgb).r"), "the blend picture's own value");
+        assert!(shader.contains("if (lg.white.w > 3.5) {\n            at = in.uv_b;"), "a battle floor's at its second coordinates");
+        // (5, not 4: a made world's object names its second picture of light 4.)
+        assert_eq!(of(serde_json::json!({"mix": 5})), 4.);
+        assert!(shader.contains("second = textureSampleBias(t1_tex, t1_smp, in.uv, lg.mip_bias).rgb;") && shader.contains("second = textureSampleBias(t3_tex, t3_smp, in.uv, lg.mip_bias).rgb;"));
     }
 }
 
@@ -5177,5 +5495,49 @@ mod toon_tests {
         let shader = include_str!("../shaders/letsgo_field.wgsl");
         assert!(shader.contains("fn object_shading("));
         assert!(shader.contains("lg.kind == 0u && lg.rim.w > 1.5"));
+    }
+}
+
+#[cfg(test)]
+mod foam_order_tests {
+    /// Of the sheet and the band over it, both blended and at one point, the band is drawn after: `depth_bias` is what says so.
+    #[test]
+    fn the_banks_white_band_is_drawn_after_the_water_under_it() {
+        use super::{band_bias, priority_bias, KIND_WATER, KIND_WAVE};
+        assert!(band_bias(KIND_WAVE) > priority_bias(&serde_json::json!({"priority": 3})), "over any sheet's own priority");
+        // (Changed with the gym's glass walkway: the water itself is now drawn before the other blended surfaces.)
+        assert_eq!(band_bias(0), 0.);
+    }
+
+    /// The sea read near its lighter blue: it was lit at the scene's white level itself (LIGHT_REF, 1.2), where every other surface is
+    /// divided by that level and then takes the overall gain (tune.z).
+    #[test]
+    fn water_takes_the_same_light_level_as_every_other_surface() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("out.color = vec4<f32>(water.rgb * (char_light(pbr_input).full / lg.light_ref) * lg.tune.z, water.a);"), "the sea's light level");
+    }
+
+    /// Cerulean gym: the glass walkway stands 0.28 over the pool and both are blended; the pool, one wide sheet, was drawn after the
+    /// tiles behind its middle and painted them out (dim shapes under a pale pool). Water is drawn before every other blended surface.
+    #[test]
+    fn water_is_drawn_before_the_glass_that_stands_in_it() {
+        use super::{band_bias, KIND_WATER};
+        assert!(band_bias(KIND_WATER) <= -64., "{}", band_bias(KIND_WATER));
+    }
+}
+
+#[cfg(test)]
+mod mip_bias_tests {
+    use super::*;
+
+    /// Let's Go's ground, cliffs and many objects name MipMapBias -2: their pictures are read two levels sharper (make_zone: `mip_bias`). Read at the
+    /// game's own level the lawn's grain was lost.
+    #[test]
+    fn a_materials_own_mip_bias_is_read_with_every_picture_of_its() {
+        assert_eq!(mip_bias_of(&serde_json::json!({"mip_bias": -2})), -2.);
+        assert_eq!(mip_bias_of(&serde_json::json!({})), 0.);
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(!shader.contains("textureSample(t") && !shader.contains("textureSample(cloud"), "a picture read at the game's level alone");
+        assert!(shader.contains("textureSampleBias(pbr_bindings::base_color_texture") && shader.contains("view.mip_bias + lg.mip_bias"), "the first picture");
     }
 }

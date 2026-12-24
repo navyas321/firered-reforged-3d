@@ -118,6 +118,9 @@ def test_the_stage_makes_firered_s_added_places_and_then_their_second_dress(tmp_
 
     steps = (read, lambda world, data: 'laid', stage.added, lambda romfs, world, work, log: None, stage.dress)
     assert stage.make('romfs', out, say=lambda line: None, steps=steps, second='made/up') == []
+    with open(os.path.join(out, 'world', 'zones', place['id'] + '.json'), encoding='utf-8') as f:
+        born = json.load(f)
+    assert 'cave' in born['floor_kinds'].values() and born['walls'][0] == 'r' * 6      # born with its cell table (world/added_cells.py)
     world = os.path.join(out, 'world')
     assert sorted(os.listdir(os.path.join(world, 'zones'))) == ['tanoby_ruins_monean_chamber.json']
     with open(os.path.join(world, 'zones', 'tanoby_ruins_monean_chamber.json')) as f:
@@ -293,3 +296,14 @@ def test_a_run_of_the_world_ends_by_counting_what_is_walked_over_nothing(tmp_pat
     stage.make('romfs', game(tmp_path), say=said.append, steps=fakes([], []))
     assert said[-3:] == ['world: walked cells with nothing drawn under them: 0 in all', 'world: land walked or not with no land drawn under it: 0 in all',
                         'world: zones the game would refuse or choke on: 0']
+
+
+def test_beside_other_importers_the_world_claims_what_its_largest_place_takes(tmp_path, monkeypatch):
+    """Setup runs Brilliant Diamond's models and Let's Go's other steps beside the world: their gates leave it its memory."""
+    claims = str(tmp_path / 'claims')
+    monkeypatch.setenv(stage.par.CLAIMS_ENV, claims)
+    seen = []
+    steps = list(fakes([]))
+    steps[0] = lambda romfs, world, say: seen.append(stage.par.read_figure(stage.par.claim_file(claims, os.getpid())))
+    stage.make('romfs', game(tmp_path), say=lambda line: None, steps=steps)
+    assert seen == [stage.LARGEST] and not os.path.exists(stage.par.claim_file(claims, os.getpid()))

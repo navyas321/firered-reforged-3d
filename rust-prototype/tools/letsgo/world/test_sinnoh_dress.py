@@ -1,10 +1,12 @@
 """The second dress of one kind of place, on a made-up Brilliant Diamond room: no game files."""
 import json
 import os
+import struct
 import sys
 
 from PIL import Image
 
+import made_ground
 import sinnoh_dress
 from test_make_zone import box_of
 
@@ -162,3 +164,102 @@ def test_a_grade_b_room_stands_the_set_s_own_pillar_on_each_cell_shut_inside_it(
     assert not [p for p in wall[1] if 3 < p[0] < 4 and 2 < p[2] < 3] and not [p for p in wall[1] if p == (3, 1.2, 2)], 'no block under it'
     bare = sinnoh_dress.tiled(dict(zone='c', cells=cells), pieces[:2], meshes.__getitem__)
     assert any(p == (3, 1.2, 2) for p in bare[1][1]), 'a set with no pillar keeps the block'
+
+
+def test_the_second_dress_has_the_first_dresss_walls_in_the_sets_pictures():
+    """A place with levels keeps them in the second dress: its floor lies at the cell's heights and every side of the first dress's made ground is
+    there, in the set's floor and wall pictures."""
+    zone = dict(zone='c', kind='cave', cells=['##', '..', '..'], walls=['rr', '  ', '  '], heights=[[100] * 2, [100] * 2, [50] * 2])
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)]
+    out = {o[0]['name']: o for o in sinnoh_dress.tiled(zone, pieces, MESHES.__getitem__)}
+    floor, wall = out['m_P_D_004_Floor_01_1F_02'], out['m_P_D_004_Wall_01_1F_02']
+    assert {p[1] for p in floor[1]} == {1.0, 0.5}      # both levels, under the walked cells
+    faces = made_ground.faces(zone, {'r': 1.2})
+    asked = {tuple(map(tuple, q)) for role in ('wall', 'lid') for q in faces.get(role, ())}
+    got = {tuple(map(tuple, wall[1][i:i + 4])) for i in range(0, len(wall[1]), 4)}
+    assert got == asked and any(len({p[1] for p in q}) > 1 for q in got)
+    assert max(p[1] for p in wall[1]) == 2.2      # a mass stands its height over the floor beside it
+
+
+def test_ice_and_thin_ice_cells_wear_the_floor_s_picture_made_a_sheet_of_ice(tmp_path):
+    """No set has a sheet of its own, so a slide cell would look like any floor cell: its picture is the floor's mixed pale."""
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    zone = dict(zone='c', kind='cave', width=3, height=1, origin=[0, 0], cells=['...'], floor_kinds={'f': 'ground', 'i': 'ice', 'n': 'thin_ice'}, floor=['fin'])
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)]
+    drawn = sinnoh_dress.tiled(zone, pieces, MESHES.__getitem__)
+    cells = lambda name: {int(sum(p[0] for p in m[1][i:i + 4]) // 4) for m in drawn if m[0]['name'] == name for i in range(0, len(m[1]), 4)
+                          if len({p[1] for p in m[1][i:i + 4]}) == 1}
+    assert cells('m_P_D_004_Floor_01_1F_02') == {0} and cells('ice_made') == {1, 2}
+    model, settings = sinnoh_dress.as_model(drawn, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255)), str(tmp_path))
+    with Image.open(tmp_path / 'ice_made.png') as sheet:
+        r, g, b = sheet.convert('RGB').getpixel((0, 0))
+        assert r > 150 and g > 170 and b > 180      # the made-up floor's (90, 80, 70) turned pale blue
+
+
+def test_a_pillar_on_a_shut_cell_of_a_high_floor_stands_on_that_floor():
+    """The free cell is drawn as floor at its height (made_ground): a pillar left at height 0 would be buried under it."""
+    cells = ['#######', '#.....#', '#..#..#', '#.....#', '#######']
+    meshes = dict(MESHES)
+    meshes[4] = plate(-0.4, 0.4, 1.5, -0.4, 0.4)
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2), piece('P_D_004_Piller_01', 4, at=(20, 3, 20))]
+    out = sinnoh_dress.tiled(dict(zone='c', cells=cells, heights=[[150] * 7 for _ in cells]), pieces, meshes.__getitem__)
+    stood_ = next(o for o in out if o[0]['name'] == 'm_P_D_004_Piller_01')
+    assert abs(sinnoh_dress.box(stood_[1])[0][1] - 1.5) < 1e-6
+
+
+def test_the_floor_is_drawn_under_a_prop_on_a_free_cell():
+    """The prop does not fill its cell: with no floor under it the cell was a black square."""
+    cells = ['#######', '#.....#', '#..#..#', '#.....#', '#######']
+    meshes = dict(MESHES)
+    meshes[4] = plate(-0.4, 0.4, 1.5, -0.4, 0.4)
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2), piece('P_D_004_Piller_01', 4, at=(20, 3, 20))]
+    out = sinnoh_dress.tiled(dict(zone='c', cells=cells), pieces, meshes.__getitem__)
+    floor = next(o for o in out if o[0]['name'] == 'm_P_D_004_Floor_01_1F_02')
+    assert any(all(3 <= p[0] <= 4 and 2 <= p[2] <= 3 for p in floor[1][i:i + 4]) for i in range(0, len(floor[1]), 4))
+
+
+def test_the_wall_s_top_is_closed_at_its_corners():
+    """A shut cell that touches the room by a corner alone was not drawn: a square hole in the walls' top at every corner."""
+    cells = ['#####', '#...#', '#...#', '#####']
+    out = sinnoh_dress.tiled(dict(zone='c', cells=cells), [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)], MESHES.__getitem__)
+    tops = {(int(min(q[i][0] for i in range(4))), int(min(q[i][2] for i in range(4))))
+            for o in out for q in (o[1][i:i + 4] for i in range(0, len(o[1]), 4)) if {p[1] for p in q} == {1.2}}
+    assert tops >= {(0, 0), (4, 0), (0, 3), (4, 3)}
+
+
+def test_a_pocket_in_the_walls_top_is_filled():
+    """A shut cell two cells from the room with drawn wall on two sides was a black notch in the top."""
+    cells = ['#######', '#.###.#', '#.###.#', '#.....#', '#######']
+    out = sinnoh_dress.tiled(dict(zone='c', cells=cells), [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)], MESHES.__getitem__)
+    tops = {(int(min(q[i][0] for i in range(4))), int(min(q[i][2] for i in range(4))))
+            for o in out for q in (o[1][i:i + 4] for i in range(0, len(o[1]), 4)) if {p[1] for p in q} == {1.2}}
+    assert (3, 1) in tops
+
+
+def test_a_prop_that_stands_on_the_ice_stands_on_ice():
+    """Its own cell is shut and names no floor: it takes the floor around it, or it sat on a dark square in the sheet."""
+    cells = ['#######', '#.....#', '#..#..#', '#.....#', '#######']
+    zone = dict(zone='c', cells=cells, floor=['iiiiiii', 'iiiiiii', 'iii.iii', 'iiiiiii', 'iiiiiii'], floor_kinds={'i': 'ice'})
+    meshes = dict(MESHES)
+    meshes[4] = plate(-0.4, 0.4, 1.5, -0.4, 0.4)
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2), piece('P_D_004_Piller_01', 4, at=(20, 3, 20))]
+    ice = next(o for o in sinnoh_dress.tiled(zone, pieces, meshes.__getitem__) if o[0]['name'] == 'ice_made')
+    assert any(all(3 <= p[0] <= 4 and 2 <= p[2] <= 3 for p in ice[1][i:i + 4]) for i in range(0, len(ice[1]), 4))
+
+
+def test_a_wall_picture_that_is_an_atlas_gives_only_its_straight_courses(tmp_path):
+    """A set's wall picture laid whole over every top and side showed its corner pieces and their black corner: black wedges over the rooms."""
+    atlas = Image.new('RGBA', (64, 64), (90, 80, 70, 255))
+    atlas.paste((0, 0, 0, 255), (0, 0, 16, 16))
+    atlas.paste((10, 200, 10, 255), (0, 32, 64, 64))      # the straight courses
+    plain = Image.new('RGBA', (64, 64), (90, 80, 70, 255))
+    for name, picture, height, colour in (('atlas', atlas, 32, (10, 200, 10, 255)), ('plain', plain, 64, (90, 80, 70, 255))):
+        drawn = [(dict(name=name, pictures={slot: name for slot in sinnoh_dress.PICTURE}), [(0, 0, 0), (1, 0, 0), (1, 0, 1)], [(0, 1, 0)] * 3,
+                  [(0.0, 0.0), (1.0, 0.0), (1.0, 0.5)], [(0, 1, 2)])]
+        (tmp_path / name).mkdir()
+        model, settings = sinnoh_dress.as_model(drawn, lambda p: picture, str(tmp_path / name))
+        with Image.open(tmp_path / name / (name + '.png')) as made:
+            assert made.size == (64, height) and made.getpixel((2, 2)) == colour, name
+        data = model['meshes'][0]['data']
+        assert struct.unpack_from('<8f', data, 64)[7] == (1.0 if name == 'atlas' else 0.5), name      # as large on the wall as before

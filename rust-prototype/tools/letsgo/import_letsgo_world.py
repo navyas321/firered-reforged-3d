@@ -23,6 +23,7 @@ after each zone the stage reads what the PC can still give and stops with a plai
 import collections
 import json
 import os
+import contextlib
 import re
 import shutil
 import sys
@@ -38,6 +39,25 @@ for folder in ('layers', 'world'):
 # What a step must be able to take before it starts. The largest single zone seen (a route or town of the real world, read on a dozen zones)
 # held 1.5 GB: that is what a PC must be able to give, and twice it is asked, for the zones not read.
 NEEDS = 3 << 30
+LARGEST = 3 << 29
+
+
+@contextlib.contextmanager
+def claimed():
+    """The world runs one place at a time and has no gate of its own: beside the other importers it claims what its largest place takes
+    in their folder of claims (par.CLAIMS_ENV), so their gates leave it that."""
+    claims = os.environ.get(par.CLAIMS_ENV, '').strip()
+    if not claims:
+        yield
+        return
+    mine = par.claim_file(claims, os.getpid())
+    with contextlib.suppress(OSError), par.claims_lock(claims):
+        par.write_figure(mine, LARGEST)
+    try:
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(mine)
 
 
 def room():
@@ -80,6 +100,7 @@ def added(world, data, say):
     import alias
     import wall_kinds
     from added import copy, make as maker_of_added
+    from world import added_cells
     from world.read import light_keys
     with open(os.path.join(data, 'world.json'), encoding='utf-8') as f:
         game = json.load(f)
@@ -111,6 +132,8 @@ def added(world, data, say):
         zone.update(light_keys(zone['kind'], sets))
         if name not in rooms and zone['kind'] in ('town', 'route'):
             zone['walls'] = wall_kinds.of(maps[name], zone['cells'])
+        if name not in rooms:      # its ground's kind, its heights and a cave's walls, by FireRed's own cells (world/added_cells.py)
+            zone = added_cells.applied(maps[name], zone)
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(zone, f)
     say('world: %d places Let\'s Go lacks made (%d of them copies of its rooms), %d with a fault' % (len(lacking), len(rooms), len(faults)))
@@ -214,6 +237,7 @@ def forget(world, areas):
             os.remove(record)
 
 
+@claimed()
 def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), second=None, only=None):
     """The world under `out`/world; `second`: Brilliant Diamond's unpacked files, where the player has them. Returns the zones that could not
     be made."""

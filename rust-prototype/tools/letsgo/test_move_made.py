@@ -519,16 +519,72 @@ def test_a_card_whose_picture_still_shows_at_its_border_holds_its_move(tmp_path)
     assert 'a card open at its edge' not in made.lacks(move, {'a': emitters[1:3]}, {})
 
 
+def test_a_camera_files_solid_card_is_a_tint_over_the_whole_view(tmp_path):
+    """LEER's two dark cards: a solid picture a camera file lays before the lens covers the view, so no edge of it is seen."""
+    from PIL import Image
+    (tmp_path / 'pictures').mkdir()
+    Image.new('RGBA', (8, 8), (255, 255, 255, 255)).save(tmp_path / 'pictures' / 'solid.png')
+    Image.new('RGBA', (8, 8), (255, 255, 255, 120)).save(tmp_path / 'pictures' / 'half.png')
+    solid, half = {'file': 'pictures/solid.png'}, {'file': 'pictures/half.png'}
+    files = {'ew000_cam.ptcl': [{'picture': solid}, {'picture': half}], 'ew000_hit.ptcl': [{'picture': solid}]}
+    made.open_cards(files, str(tmp_path))
+    assert [bool(e.get('open_card')) for es in files.values() for e in es] == [False, True, True]
+
+
+def test_a_mesh_that_slides_wears_its_two_pictures_each_as_it_lies(tmp_path):
+    from PIL import Image
+    slot = lambda n, stem, wrap, repeat: {'slot': n, 'picture': stem, 'file': stem, 'across': 1, 'down': 1, 'frames': 1,
+                                          'wrap': wrap, 'repeat': repeat}
+    manifest = {'f': {'emitters': [{'name': 'a', 'slots': [slot(0, 'grain', ['repeat', 'repeat'], [1, 1]),
+                                                           slot(1, 'shape', ['mirror', 'clamp'], [2, 1])]}]}}
+    record = {'name': 'a', 'mesh': {}, 'slide': [[1.0, 3.0, 0.0, 0.0], [2.0, 1.0, -0.005, -0.025]]}
+    e, = made.merge({'steps': []}, {'f': [record]}, manifest)['files']['f']
+    # the slot's own "twice across" lays the second picture twice as often; the record read from the file is left as it was
+    assert e['slide'] == [[1.0, 3.0, 0.0, 0.0], [4.0, 1.0, -0.005, -0.025]] and record['slide'][1][0] == 2.0
+    assert e['picture']['second'] == {'file': 'pictures/shape.png', 'across': 1, 'down': 1, 'frames': 1}
+    assert e['picture']['wrap'] == [['repeat', 'repeat'], ['mirror', 'clamp']] and 'mask' not in e['picture']
+    # the second picture is sampled as the game samples it too
+    os.makedirs(tmp_path / 'pictures')
+    for stem in ('grain', 'shape'):
+        Image.new('RGBA', (2, 1), (200, 100, 50, 255)).save(tmp_path / 'pictures' / (stem + '.png'))
+    made.lay({'f': [e]}, {'f': {'shape': {'map': (2, 2, 2, 2), 'fmt': 6}}}, str(tmp_path))
+    assert e['picture']['second']['file'] == 'made/pictures/shape.png'
+    assert e['picture']['file'] == 'pictures/grain.png'
+
+
+def test_a_sliding_mesh_that_takes_from_what_is_behind_it_holds_its_move():
+    # The player lays two pictures on an added or a plain blended mesh only.
+    move = {'steps': [{'do': 'particle', 'file': 'f'}], 'unread': []}
+    mesh = {'mesh': {}, 'slide': [[1.0, 1.0, 0.0, 0.01]] * 2, 'blend': 'add'}
+    assert 'a sliding mesh of that blend' not in made.lacks(move, {'f': [mesh]}, {})
+    assert 'a sliding mesh of that blend' in made.lacks(move, {'f': [dict(mesh, blend='subtract')]}, {})
+
+
+def test_a_screened_card_shows_nothing_where_its_picture_is_black(tmp_path):
+    """The player draws a screen blend as an added one, so black adds nothing: a glow that fades to black is no card with edges."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    img = Image.new('RGBA', (8, 8), (0, 0, 0, 255))
+    img.paste((255, 255, 255, 255), (2, 2, 6, 6))
+    img.save(tmp_path / 'pictures' / 'p.png')
+    emitters = [{'picture': {'file': 'pictures/p.png'}, 'blend': 'screen'}]
+    made.open_cards({'a': emitters}, str(tmp_path))
+    assert not emitters[0].get('open_card')
+
+
 def test_a_mesh_worn_with_a_sheet_that_tiles_holds_its_move():
     """Seen as grey sheets up to the sky and a faceted dome (numbers 93, 94): the mesh's first picture repeats both ways, so what
-    shapes and fades it is in the further pictures, which are not read."""
+    shapes and fades it is in the further pictures. Changed: the player now wears the second one over it, so such a mesh is held
+    only where that one is not there to wear."""
     wraps = lambda *ws: [{'slot': i, 'file': 'p%d' % i, 'wrap': [w, w]} for i, w in enumerate(ws)]
     manifest = {'f': {'emitters': [{'name': 'a', 'slots': wraps('repeat', 'repeat')}, {'name': 'b', 'slots': wraps('clamp', 'repeat')},
                                    {'name': 'c', 'slots': wraps('repeat')}]}}
     files = made.merge({}, {'f': [{'name': 'a', 'mesh': {}}, {'name': 'b', 'mesh': {}}, {'name': 'c', 'mesh': {}}]}, manifest)['files']['f']
     assert [bool(e['picture'].get('tiles')) for e in files] == [True, False, False]
     move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'f'}]}
-    assert 'a mesh whose picture tiles' in made.lacks(move, {'f': files[:1]}, {})
+    assert 'a mesh whose picture tiles' not in made.lacks(move, {'f': files[:1]}, {})
+    bare = dict(files[0], picture={k: v for k, v in files[0]['picture'].items() if k != 'second'})
+    assert 'a mesh whose picture tiles' in made.lacks(move, {'f': [bare]}, {})
     assert 'a mesh whose picture tiles' not in made.lacks(move, {'f': files[1:]}, {})
     assert 'a mesh whose picture tiles' not in made.lacks(move, {'f': [{'picture': {'file': 'x', 'tiles': True}}]}, {})
 
@@ -543,3 +599,33 @@ def test_a_streak_stretched_along_its_way_is_not_an_open_card(tmp_path):
     emitters = [{'picture': picture, 'draw': 'stretched'}, {'picture': picture}]
     made.open_cards({'a': emitters}, str(tmp_path))
     assert [bool(e.get('open_card')) for e in emitters] == [False, True]
+
+
+def test_a_black_part_with_no_picture_holds_its_move():
+    # Sharpen (159): its highlight's part names a black colour and no picture and no edge light; drawn, it is a solid black block.
+    def part(colour, **switches):
+        return {'name': 'm', 'shader': 'FxMulti01', 'colors': {'ConstantColor01': colour}, 'switches': switches, 'values': {}}
+    held = {'glint': {'source': 'glint/glint.gfbmdl'}}
+    models = {'glint.gfbmdl': 'models/glint.glb'}
+    black = lambda materials: made.black_part(models, held, lambda source: materials)
+    assert black([part((0.0, 0.0, 0.0))])
+    assert not black([part((1.0, 1.0, 1.0))])
+    assert not black([part((0.0, 0.0, 0.0), Tex01Enable=True)])
+    assert not black([part((0.0, 0.0, 0.0), FresnelEnable=True)])
+    move = {'unread': [], 'steps': []}
+    assert made.lacks(move, {}, {}, black=True) == ['a black part with no picture']
+    assert made.lacks(move, {}, {}) == []
+
+
+def test_a_lit_part_whose_shade_table_is_not_read_holds_its_move():
+    # Celebrate (606): its box is a plain white picture shaded by the material's shade table; drawn without it the box's sides are
+    # lost in the white light behind it. A plain effect model (a light table only) is not held.
+    def part(*slots):
+        return {'name': 'm', 'shader': 'FxDefault02', 'colors': {}, 'switches': {'Tex01Enable': True}, 'values': {}, 'maps': [(s, 0) for s in slots]}
+    held = {'box': {'source': 'box/box.gfbmdl'}}
+    models = {'box.gfbmdl': 'models/box.glb'}
+    shaded = lambda materials: made.unshaded_part(models, held, lambda source: materials)
+    assert shaded([part('Tex01WRAP', 'LightTableTex', 'ShadowToonTable')])
+    assert not shaded([part('Tex01WRAP', 'LightTableTex')])
+    move = {'unread': [], 'steps': []}
+    assert made.lacks(move, {}, {}, unshaded=True) == ['a lit part whose shade table is not read']

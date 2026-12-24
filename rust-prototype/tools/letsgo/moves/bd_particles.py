@@ -141,8 +141,7 @@ BLENDS = {(5, 1, 0): ('add', None), (5, 10, 0): ('over', None), (5, 1, 2): ('sub
           (4, 1, 0): ('screen', None), (1, 0, 0): ('over', 'solid'), (1, 10, 0): ('over', 'premultiplied'), (1, 1, 0): ('add', 'solid')}
 # What the reader does not read, by name. HOLDS: the move keeps our look (moves/made.py `lacks`). Every other name is only said.
 HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sheet time', 'sub-emitter', 'trail', 'primitive colour',
-         'primitive alpha', 'alpha expression', 'picture scale',
-         'fresnel')
+         'primitive alpha', 'alpha expression', 'fresnel', 'starting half turn')
 # The names a material's keywords may carry (the shader's own): these start the ones whose number is read, or asks nothing we miss...
 KEYWORD_STARTS = ('_ALPHAEXPRESSION_', '_ALPHAPRIMITIVE', '_COLORPRIMITIVE', '_ALPHATEXTURE', '_COLORTEXTURE', '_MULTITEXTUREMODE_',
                   '_DISTORTION_', '_FRESNELALPHATYPE_', '_SOFTPARTICLESENABLED_', '_MESHENABLED_', '_MULCOLORENABLED_', '_ALPHATEST_',
@@ -321,6 +320,8 @@ def emitter(name, t, material=None, renderer=None, picture=None):
         e['fall'] = fall
     if material:
         e['blend'] = 'add' if material.get('_DestColor') == 1.0 else 'over'
+        if material.get('_ZTest') == 0:          # Unity's depth test switched off: laid over whatever stands before it
+            e['through'] = True
         pair = (int(material.get('_SrcColor', 5)), int(material.get('_DestColor', 10)), int(material.get('_BlendOpColor', 0)))
         if pair in BLENDS:
             e['blend'], also = BLENDS[pair]
@@ -370,9 +371,11 @@ def emitter(name, t, material=None, renderer=None, picture=None):
         e['alpha_gain'] = True
     elif said == 2:                     # ComboAMinusOneMinusA0MulTwo: read as the shader's other expressions, Mul before Minus
         e['alpha_cut'] = True
+    elif said in (3, 4):                # ComboAMinusA0MulA1, ClampComboAMinusA0MulFourMulA1: the pictures' alpha less the first
+        e['alpha_erode'] = 4 if said == 4 else 1        # colour's (four times over in 4), times the second's (the game's keys: A0 grows)
     elif said:
         e['unread'].add('alpha expression')
-    if expression in (0, 1) and said != 1:
+    if expression in (0, 1) and said not in (1, 3, 4):
         for k in ('alpha_2', 'alpha_2_low'):
             e.pop(k, None)
     # A combiner is not drawn yet: its stand-in is the first picture whole times the first colour.
@@ -382,7 +385,7 @@ def emitter(name, t, material=None, renderer=None, picture=None):
         if combiner.startswith('dissolve'):
             e['combine'] = 'picture'
             e.pop('mix', None)
-            for k in ('colour_2', 'colour_2_low', 'alpha_2', 'alpha_2_low', 'alpha_gain', 'alpha_cut'):    # the first alpha alone
+            for k in ('colour_2', 'colour_2_low', 'alpha_2', 'alpha_2_low', 'alpha_gain', 'alpha_cut', 'alpha_erode'):    # the first alpha alone
                 e.pop(k, None)
     renderer_said(e, renderer or {})
     if start.get('rotation3D') and e.get('draw') == 'mesh':      # Unity's own three, in its order (z, x, y): the player mirrors them
@@ -458,7 +461,8 @@ def placed(image, scale, offset, wrap):
     if tuple(scale) == (1, 1) and tuple(offset) == (0, 0):
         return image
     w, h = image.size
-    width, height = w * max(1, round(abs(scale[0]))), h * max(1, round(abs(scale[1])))
+    # (a flipbook's frame is cut from this first and the scale applied after, Unity's order, so its grid is cut from the placed picture)
+    width, height = (min(max(n, 2048), n * max(1, round(abs(by)))) for n, by in zip((w, h), scale))
     across = [min(w - 1, int(wrapped((x + 0.5) / width * scale[0] + offset[0], wrap[0]) * w)) for x in range(width)]
     down = [min(h - 1, int((1.0 - wrapped((1.0 - (y + 0.5) / height) * scale[1] + offset[1], wrap[1])) * h)) for y in range(height)]
     columns = Image.new(image.mode, (width, h))
@@ -589,11 +593,6 @@ def renderer_mesh(bundles, renderer, t):
     return mesh_of(h.m_Vertices, [(u[0], u[1]) for u in h.m_UV0], tris)
 
 
-def also_unread(e, name):
-    """Adds `name` to what a read emitter left unread (a sorted list, or none)."""
-    e['unread'] = sorted({*e.get('unread', ()), name})
-
-
 def fires(e):
     """Whether a read emitter gives any particle at all."""
     return any(k in e for k in ('count', 'rate', 'per_unit'))
@@ -649,8 +648,9 @@ def grid_said(grids, picture, t, renderer):
 
 def settle(files, grids):
     """A stretched particle's sheet square neither way (`grid_of`: its picture's name and the grid as said) takes the grid that
-    emitters which are not stretched say of the same picture and cell count (a reading that a picture has one layout); said both
-    ways or by none, it stays unread. `files`: {particle file: its made records}."""
+    emitters which are not stretched say of the same picture and cell count (a reading that a picture has one layout). Said by
+    none, a strip one cell wide runs along the particle's length (its pictures show the cells side by side); said both ways, another
+    shape, or wider and said by none, it stays unread. `files`: {particle file: its made records}."""
     for emitters in files.values():
         for e in emitters:
             of = e.pop('grid_of', None)
@@ -658,7 +658,7 @@ def settle(files, grids):
                 continue
             name, across, down = of
             ways = grids.get((name, across * down))
-            if ways == {(down, across)} and 'picture' in e:
+            if (ways == {(down, across)} or not ways and across == 1) and 'picture' in e:
                 e['picture'] = dict(e['picture'], across=down, down=across, quarter=True, reversed=True)
             elif ways != {(across, down)}:
                 continue
@@ -708,15 +708,13 @@ def read(data, shared=(), images=None, grids=None):
             picture = held.m_Name + suffix + more
             linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
             images.setdefault(picture, image)
-        worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size, raw, moved
+        worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size, raw
     out = []
     for o in bundles.of_type('ParticleSystem'):
         t = bundles.typetree(o)
         go = names.get(t['m_GameObject']['m_PathID'])
-        floats, picture, linear, mesh, renderer, size, raw, moved = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None, None, None, None, False))
+        floats, picture, linear, mesh, renderer, size, raw = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None, None, None, None))
         made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size)
-        if moved and made.get('sheet', [1, 1]) != [1, 1]:     # how a flipbook's cell and the picture's scale meet is not read
-            also_unread(made, 'picture scale')
         if grids is not None:
             grid_said(grids, raw, t, renderer)
             if raw and 'sheet grid' in made.get('unread', ()) and renderer.get('m_RenderMode') == 1:

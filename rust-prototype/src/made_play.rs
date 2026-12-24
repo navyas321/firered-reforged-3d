@@ -184,8 +184,15 @@ pub(super) struct Made {
     /// The meshes of mesh particles, by particle file and emitter.
     meshes: HashMap<(String, usize), Handle<Mesh>>,
     materials: HashMap<(String, u32, [u8; 4], Blend), Handle<StandardMaterial>>,
-    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8), Handle<TwoColour>>,
+    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8, [u8; 2], [i16; 8]), Handle<TwoColour>>,
     bends: HashMap<(String, u32, u8), Handle<Bend>>,
+}
+
+/// How a made move's picture is read from its file (`linear`: its stored values as they are).
+pub(super) fn picture_settings(linear: bool, s: &mut ImageLoaderSettings) {
+    s.is_srgb = !linear;
+    // The game's loader reads a picture without a sampler of its own as nearest (its pixel art): these are smooth pictures.
+    s.sampler = bevy::image::ImageSampler::linear();
 }
 
 /// A made move's picture, in the kit's own list, so a grey picture is widened and it is let go with the battle's others.
@@ -195,13 +202,22 @@ pub(super) fn image_of(kit: &mut Kit, server: &AssetServer, root: &str, picture:
     let path = format!("{root}/{}", picture.file);
     kit.external
         .entry(format!("made:{path}"))
-        .or_insert_with(|| if linear { server.load_with_settings(path, |s: &mut ImageLoaderSettings| s.is_srgb = false) } else { server.load(path) })
+        .or_insert_with(|| server.load_with_settings(path, move |s: &mut ImageLoaderSettings| picture_settings(linear, s)))
         .clone()
 }
 
 /// How a particle's quad stands: facing the eye (`eye`: the camera's turn) and turned by its own turn; `flat` in the ground
 /// plane; `upright` facing the eye and staying upright; `stretched` with its long side along its flight as seen (still: up).
 /// `pivot` moves it by shares of its size; `quarter` turns the picture's across to run along its length.
+/// What is said in the lens's own space (x right, y up, z ahead) put into the world as the camera stands.
+fn through_lens(pos: &mut [f32; 3], along: &mut Option<[f32; 3]>, strip: &mut [([f32; 3], [f32; 4])], camera: &Transform) {
+    let way = |[x, y, z]: [f32; 3]| camera.rotation * Vec3::new(x, y, -z);
+    let place = |p: [f32; 3]| (camera.translation + way(p)).to_array();
+    *pos = place(*pos);
+    *along = along.map(|a| way(a).to_array());
+    strip.iter_mut().for_each(|point| point.0 = place(point.0));
+}
+
 fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye: Quat) -> Transform {
     let [wide, long] = s.size;
     let back = eye * Vec3::Z;
@@ -211,7 +227,7 @@ fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye:
         "stretched" => {
             let way = s.along.map_or(Vec3::Y, Vec3::from);
             let up = (way - back * way.dot(back)).try_normalize().unwrap_or(eye * Vec3::Y);
-            Quat::from_mat3(&Mat3::from_cols(up.cross(back), up, back))
+            Quat::from_mat3(&Mat3::from_cols(up.cross(back), up, back)) * Quat::from_rotation_z(s.turn)
         }
         _ => eye * Quat::from_rotation_z(s.turn),
     };
@@ -379,7 +395,12 @@ pub(super) fn draw(
     }
 
     // The particles, on the entities of the frame before as far as they go.
-    let drawn = m.sprites(frame, anchor).into_iter().map(|s| (s, &m.files));
+    let drawn = m.sprites(frame, anchor).into_iter().map(|mut s| {
+        if s.lens {
+            through_lens(&mut s.pos, &mut s.along, &mut s.strip, &camera.0);
+        }
+        (s, &m.files)
+    });
     lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", drawn, camera.0.rotation, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), ());
 }
 
@@ -410,6 +431,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             _ if strip => (meshes.add(strip_mesh(&s, turned * Vec3::Z)), Transform::from_translation(Vec3::from(s.pos))),
             Some(data) => {
                 let rotation = s.turn3.map_or_else(|| Quat::from_rotation_y(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z));
+                // Before the lens a mesh turns with the camera.
+                let rotation = if s.lens { turned * rotation } else { rotation };
                 (
                     made.meshes.entry((s.file.clone(), s.emitter)).or_insert_with(|| meshes.add(particle_mesh(data))).clone(),
                     Transform { translation: Vec3::from(s.pos), rotation, scale: Vec3::splat(s.size[0]) },
@@ -445,7 +468,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         // Two colours are laid on by the own material, as is every particle whose colours are screen values (the picture and
         // the colours meet there before they are made linear); subtracting and multiplying ones keep their one colour.
         let second = s.second.filter(|_| matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
-        let own = !strip && (second.is_some() || (s.screen || s.cut) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        let own = !strip && (second.is_some() || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -458,16 +481,24 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                 _ => 1,
             };
             let dark = second.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
+            // A wearing picture: which way (2 once, 3 four times over) and the alpha that multiplies what is left, in 64ths.
+            let worn_as: [u8; 2] = s.erode.map_or([0, 0], |[times, fade]| [if times > 1. { 3 } else { 2 }, (fade.clamp(0., 3.9) * 64.).round() as u8]);
+            // A sliding picture's place, in steps of a 64th of it: one material for each step it stands at.
+            let lie = s.lie.unwrap_or([[1., 1., 0., 0.]; 2]);
+            let stands: [i16; 8] = std::array::from_fn(|i| (lie[i / 4][i % 4] * 64.).round() as i16);
             let material = made
                 .two
-                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut)))
+                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through), worn_as, stands))
                 .or_insert_with(|| {
                     let image = image_of(kit, server, root, picture);
                     let (size, corner) = cell_of(picture, s.cell);
                     let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
                     let [x, y, z] = dark.map(|v| f32::from(v) / 16.);
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, 1.), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), f32::from(u8::from(s.cut))) };
-                    twos.add(TwoColour { particle, picture: image })
+                    let worn = picture.second.as_deref().filter(|_| s.lie.is_some()).map(|second| image_of(kit, server, root, second));
+                    let [one, over] = std::array::from_fn(|k| Vec4::from_array(std::array::from_fn(|i| f32::from(stands[4 * k + i]) / 64.)));
+                    let wrap = if s.lie.is_some() { Vec4::from_array(picture.wraps()) } else { Vec4::ZERO };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap };
+                    twos.add(TwoColour { particle, picture: image, worn, through: s.through })
                 })
                 .clone();
             match entities_two.next() {
@@ -561,7 +592,31 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
 
 #[cfg(test)]
 mod tests {
+    /// A particle's picture is drawn far larger than its pixels: read with the loader's own default (nearest) its edges are steps.
+    #[test]
+    fn a_made_moves_picture_is_read_smoothed() {
+        for linear in [false, true] {
+            let mut settings = bevy::image::ImageLoaderSettings::default();
+            super::picture_settings(linear, &mut settings);
+            let bevy::image::ImageSampler::Descriptor(d) = &settings.sampler else { panic!("the picture names its own sampler") };
+            assert_eq!((d.mag_filter, d.min_filter), (bevy::image::ImageFilterMode::Linear, bevy::image::ImageFilterMode::Linear));
+            assert_eq!(settings.is_srgb, !linear);
+        }
+    }
+
     use super::*;
+
+    #[test]
+    fn what_stands_before_the_lens_goes_with_the_camera() {
+        // The camera looks along +x from (1, 2, 3): ahead of it is +x, its right is +z.
+        let camera = Transform::from_xyz(1., 2., 3.).looking_to(Vec3::X, Vec3::Y);
+        let (mut pos, mut along, mut strip) = ([0.1, 0.2, 0.5], Some([0., 0., 1.]), vec![([0., 0., 1.], [1.; 4])]);
+        through_lens(&mut pos, &mut along, &mut strip, &camera);
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-4);
+        assert!(near(pos, [1.5, 2.2, 3.1]), "{pos:?}");
+        assert!(near(along.expect("it flies"), [1., 0., 0.]), "{along:?}");
+        assert!(near(strip[0].0, [2., 2., 3.]), "{strip:?}");
+    }
 
     #[test]
     fn a_number_stands_at_the_models_own_point_of_its_name() {

@@ -49,12 +49,15 @@ pub(super) fn draw(
         return;
     }
     let map = s.world.map(&s.game.map);
-    if state.place != map.id {
-        state.place.clone_from(&map.id);
+    // (a place whose two grids stand apart draws the one stood on: its own key)
+    let part = s.world.laid.as_deref().and_then(|laid| laid.part_on(&map.id, s.game.position)).map_or_else(String::new, |(zone, _)| zone);
+    let place = format!("{} {part}", map.id);
+    if state.place != place {
+        state.place = place;
         state.placed = if map.heights.is_empty() {
             Vec::new()
         } else {
-            super::zone_scene::shown(map, s.world.laid.as_deref()).into_iter().flat_map(|(zone, offset): (String, Cell)| world_effects::placed(folder, &zone, offset)).collect()
+            super::zone_scene::shown(map, s.world.laid.as_deref(), s.game.position).into_iter().flat_map(|(zone, offset): (String, Cell)| world_effects::placed(folder, &zone, offset)).collect()
         };
     }
     state.secs += time.delta_secs();

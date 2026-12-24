@@ -32,11 +32,11 @@ def fixed(name, value):
     return Node({0: name, 1: 1, 2: Node({0: value})})
 
 
-def read(monkeypatch, clip, tracks):
+def read(monkeypatch, clip, tracks, **more):
     root = Node({2: Node({0: [Node({0: 'eye', 2: tracks})]})})
     monkeypatch.setattr(eye_steps.anim_names, 'file_indexes', lambda files, hashes: {clip: 0})
     monkeypatch.setattr(eye_steps, 'T', lambda d, at: root)
-    return eye_steps.closed_steps([(0, b'\x00' * 8)], {})
+    return eye_steps.closed_steps([(0, b'\x00' * 8)], {}, **more)
 
 
 SHEET = ((0, 0.0), (20, 0.25), (40, 0.5), (60, 0.75))
@@ -54,9 +54,31 @@ def test_a_pokemon_s_clip_is_read_as_before(monkeypatch):
     assert read(monkeypatch, 'eye01', [v]) == {}
 
 
+def test_a_pokemon_whose_clip_holds_one_axis_still_blinks(monkeypatch):
+    # WEEZING and EXEGGCUTE: the clip steps V and holds U fixed.
+    u, v = fixed('ColorUVTranslateU', 1.0), keyed('ColorUVTranslateV', (0, 0.0), (20, 0.5))
+    assert read(monkeypatch, 'eye01', [u, v]) == {'eye': (0.0, 0.5)}
+    assert read(monkeypatch, 'eye01', [u, v], absolute=True) == {'eye': (1.0, 0.5)}
+
+
 def test_a_person_whose_pack_holds_no_eye_clip_shuts_his_eyes_as_the_others_do(monkeypatch):
     monkeypatch.setattr(eye_steps.anim_names, 'file_indexes', lambda files, hashes: {})
     assert eye_steps.closed_steps([], {}, people=True) == {'eye': (0.0, 0.5)}
     assert eye_steps.closed_steps([], {}) == {}, 'a Pokemon with no clip has no eyelid to show'
     # A clip that moves nothing is the game's own: he does not blink there either.
     assert read(monkeypatch, 'zz9999_eye01', [fixed('L0UVTranslateU', 0.0), fixed('L0UVTranslateV', 0.0)]) == {}
+
+
+def test_the_shut_cell_of_an_eye_on_a_sheet_of_two_columns_is_the_games_own():
+    # Ivysaur blinked from one open picture to another. His sheet is two columns by four rows and his material lays the eye twice
+    # across (scale 2), at translate 1. The clip's translate is added to the raw place BEFORE that scale: its frames 0, 10, 20, 30 are
+    # then one column's open, half shut, shut and lowered; added after it they are open, another eye's arc, open and an empty cell.
+    # So the shut place is (raw + closed) x scale, and the step from where the model was written is closed x scale - translate.
+    assert eye_steps.shut_step((0.0, 0.5), (1.0, 0.5), (2.0, 1.0), (1.0, 0.0)) == (1.0, 0.5)
+    # an axis the sheet is laid once along keeps the clip's own difference, whatever the eye rests at
+    assert eye_steps.shut_step((0.5, -0.25), (0.5, -0.25), (1.0, 1.0), (0.3, 0.1)) == (0.5, -0.25)
+
+
+def test_the_clips_own_shut_place_is_read_beside_the_step(monkeypatch):
+    u, v = keyed('ColorUVTranslateU', (0, 1.0), (20, 1.0)), keyed('ColorUVTranslateV', (0, 0.0), (20, 0.5))
+    assert read(monkeypatch, 'eye01', [u, v], absolute=True) == {'eye': (1.0, 0.5)}

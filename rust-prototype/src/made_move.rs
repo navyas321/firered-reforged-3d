@@ -148,6 +148,24 @@ pub struct Picture {
     /// Its move's colours are screen values: the picture is taken as it is stored, whoever loads it first. Set as the move reads.
     #[serde(skip)]
     pub screen: bool,
+    /// Let's Go, a mesh: the picture worn over this one, and both their wraps (`mirror`, `repeat`, `clamp`; across, down).
+    #[serde(default)]
+    pub second: Option<Box<Picture>>,
+    #[serde(default)]
+    pub wrap: Vec<[String; 2]>,
+}
+
+impl Picture {
+    /// The two pictures' wraps as the shader counts them, across and down of the first, then of the second: 0 as the sampler
+    /// has it, 1 mirrored, 2 repeated, 3 the edge drawn out.
+    pub fn wraps(&self) -> [f32; 4] {
+        std::array::from_fn(|i| match self.wrap.get(i / 2).map(|w| w[i % 2].as_str()) {
+            Some("mirror") => 1.,
+            Some("repeat") => 2.,
+            Some("clamp") => 3.,
+            _ => 0.,
+        })
+    }
 }
 
 /// How a particle's picture is laid on what is behind it.
@@ -233,6 +251,8 @@ pub struct Emitter {
     /// Radians at birth, and the share they may fall short.
     pub rotation: f32,
     pub rotation_random: f32,
+    /// Let's Go: `[times across, times down, across a frame, down a frame]` of the first two pictures (`laid`); empty: once, still.
+    pub slide: Vec<[f32; 4]>,
     /// Brilliant Diamond: particles a frame where it fires steadily, bursts after the first (`[frame, count]`), and whether it
     /// starts over.
     pub rate: f32,
@@ -275,6 +295,13 @@ pub struct Emitter {
     /// Brilliant Diamond: the particle's alpha less twice what the picture's lacks of one, texel by texel (`_AlphaExpression`).
     #[serde(default)]
     pub alpha_cut: bool,
+    /// Brilliant Diamond: 1 or 4: the first colour's alpha wears the picture away, the second's multiplies what is left
+    /// (`_AlphaExpression`); 0 none.
+    #[serde(default)]
+    pub alpha_erode: u8,
+    /// Let's Go: no depth test, so it is laid over whatever stands before it (moves/FORM.md, `through`).
+    #[serde(default)]
+    pub through: bool,
     /// Brilliant Diamond: what the finished colour and alpha are multiplied by over a life (nothing: white).
     pub tint: Vec<[f32; 4]>,
     pub tint_low: Vec<[f32; 4]>,
@@ -483,6 +510,15 @@ pub struct Camera {
     pub smooth: bool,
 }
 
+/// How the first two pictures of `slide` lie at `age` frames: `[times across, times down, slid across, slid down]`, the slide kept
+/// within two pictures, so that a mirrored wrap comes round as well as a repeated one.
+pub fn laid(slide: &[[f32; 4]], age: f32) -> [[f32; 4]; 2] {
+    std::array::from_fn(|i| {
+        let [across, down, x, y] = slide.get(i).copied().unwrap_or([1., 1., 0., 0.]);
+        [across, down, (x * age).rem_euclid(2.), (y * age).rem_euclid(2.)]
+    })
+}
+
 /// One particle as it is drawn.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sprite {
@@ -507,8 +543,16 @@ pub struct Sprite {
     pub turn3: Option<[f32; 3]>,
     /// Its alpha is cut texel by texel (`alpha_cut`).
     pub cut: bool,
+    /// Its picture wears away (`alpha_erode`): how many times what is left is taken, and the alpha that then multiplies it.
+    pub erode: Option<[f32; 2]>,
+    /// Drawn with no depth test (`through`).
+    pub through: bool,
+    /// Its places are the lens's own (x right, y up, z ahead of the camera), not the world's (`before_lens`).
+    pub lens: bool,
     /// A trail: its points in the world from head to tail with their colours; `size[0]` is its width. Empty: a particle.
     pub strip: Vec<([f32; 3], [f32; 4])>,
+    /// A mesh whose pictures are laid more than once or slide: how each lies now (`laid`).
+    pub lie: Option<[[f32; 4]; 2]>,
 }
 
 impl Sprite {
@@ -732,6 +776,9 @@ impl Made {
         let (screen, mut files) = (game == "bdsp", file.files);
         for picture in files.values_mut().flatten().filter_map(|e| e.picture.as_mut()) {
             picture.screen = screen;
+            if let Some(second) = picture.second.as_mut() {
+                second.screen = screen;
+            }
         }
         Ok(Made { screen, rate, end, steps, hits, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None })
     }
@@ -1207,13 +1254,21 @@ impl Made {
         self.steps.iter().rev().find(|p| kind == "particle" && p.what == "particle_follow_model" && p.handle == handle && p.at <= frame).filter(|p| p.model >= 0)
     }
 
+    /// Whether a particle step's effect stands in the lens's own space: a camera file's (`_cam`), which the game puts a hand's
+    /// breadth ahead of the camera, and which no Pokemon's point places.
+    fn before_lens(&self, s: &Step) -> bool {
+        s.file.contains("_cam") && !self.steps.iter().any(|p| p.handle == s.handle && matches!(p.what.as_str(), "particle_place" | "particle_follow_model"))
+    }
+
     /// Every particle alive at a frame. `anchor` gives a Pokemon's point (the user 0, the target 1; the game's node number).
     pub fn sprites(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Sprite> {
         let mut out = Vec::new();
         for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && frame <= s.to.max(s.at)) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
+            let lens = self.before_lens(s);
+            let middle = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
             let origin = |f: f32| {
-                let (mut world, facing) = self.placed("particle", s.handle, f, &anchor);
+                let (mut world, facing) = if lens { self.placed("particle", s.handle, f, &middle) } else { self.placed("particle", s.handle, f, &anchor) };
                 let held = |what: &'static str| self.steps.iter().rev().find(move |p| p.what == what && p.handle == s.handle && p.at <= f);
                 // Turned to a Pokemon, it faces that one's point from where it stands; otherwise it keeps the way of its place,
                 // turned by its latest turn.
@@ -1245,12 +1300,14 @@ impl Made {
             };
             // Stopped, it fires no more; what is in the air lives on.
             let last = self.steps.iter().find(|p| p.what == "particle_stop" && p.handle == s.handle && p.at >= s.at).map_or(s.to, |p| p.at.min(s.to));
+            let first = out.len();
             for (n, e) in emitters.iter().enumerate() {
                 if last < s.to && last <= s.at + e.delay {
                     continue;
                 }
                 self.emit(frame, s, n, emitters, &origin, last, &mut out);
             }
+            out[first..].iter_mut().for_each(|one| one.lens = lens);
         }
         out
     }
@@ -1411,7 +1468,14 @@ impl Made {
             let gain = || if e.alpha_gain { alpha(&e.alpha_2, &e.alpha_2_low) } else { 1. };
             let tinted_by: [f32; 3] = std::array::from_fn(|i| colour(&e.tint, &e.tint_low, i + 1));
             let own: [f32; 3] = std::array::from_fn(|i| colour(&e.colour, &e.colour_low, i + 1) * bright * tinted_by[i]);
-            let rgba = [own[0] * over[0], own[1] * over[1], own[2] * over[2], if e.solid { 1. } else { alpha(&e.alpha, &e.alpha_low) * alpha(&e.tint_alpha, &e.tint_alpha_low) * gain() } * over[3]];
+            let mut rgba = [own[0] * over[0], own[1] * over[1], own[2] * over[2], if e.solid { 1. } else { alpha(&e.alpha, &e.alpha_low) * alpha(&e.tint_alpha, &e.tint_alpha_low) * gain() } * over[3]];
+            // A wearing picture: the particle's own alpha says how much is worn; every fade multiplies what is left.
+            let erode = (e.alpha_erode > 0 && !e.solid).then(|| {
+                let worn = alpha(&e.alpha, &e.alpha_low);
+                let fade = alpha(&e.alpha_2, &e.alpha_2_low) * alpha(&e.tint_alpha, &e.tint_alpha_low) * over[3];
+                rgba[3] = worn;
+                [f32::from(e.alpha_erode), fade]
+            });
             let cell = e.picture.as_ref().map_or(0, |p| {
                 let cells = (p.across * p.down).max(1);
                 // A quarter-turned sheet's cells count from the far end (a reading).
@@ -1434,6 +1498,8 @@ impl Made {
             });
             let spin = e.spin + (r(11) - 0.5) * e.spin_random;
             let turn = e.turn_random * r(9) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0 + turned;
+            // A card stretched along its flight stands by that flight: only a half turn at birth turns it, end for end.
+            let turn = if e.draw != "stretched" { turn } else if e.rotation.cos() < -0.999 { std::f32::consts::PI } else { 0. };
             // The material's word says whether the second colour is used; without it, a mask picture's or a mixing material's.
             let (combine, used) = match e.combine.as_str() {
                 "add" => (Combine::Add, true),
@@ -1463,7 +1529,7 @@ impl Made {
             let [x, y, _]: [f32; 3] = std::array::from_fn(|a| three[a][0] * (1. - three[a][1] * r(16 + a as u32)));
             [x, -y, -turn]
         });
-        let sprite = Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, strip: Vec::new() };
+        let sprite = Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
@@ -1483,7 +1549,7 @@ impl Made {
                 })
                 .collect();
             let wide = sprite.size[0] * trail.width;
-            out.push(Sprite { strip, size: [wide, wide], rgba: [1.; 4], second: None, combine: Combine::Product, along: None, turn3: None, cut: false, ..sprite.clone() });
+            out.push(Sprite { strip, size: [wide, wide], rgba: [1.; 4], second: None, combine: Combine::Product, along: None, turn3: None, cut: false, erode: None, ..sprite.clone() });
         }
         // Past its life only a trail that stays is left.
         if e.draw != "none" && age < life {
@@ -1517,8 +1583,14 @@ pub fn read(assets: &std::path::Path) -> HashMap<&'static str, Made> {
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         match Made::parse(&text) {
             Ok(mut made) => {
-                for wave in made.steps.iter_mut().flat_map(|s| s.waves.iter_mut()) {
-                    *wave = assets.join("letsgo_effects").join(wave.as_str()).to_string_lossy().into_owned();
+                for step in &mut made.steps {
+                    for wave in &mut step.waves {
+                        *wave = assets.join("letsgo_effects").join(wave.as_str()).to_string_lossy().into_owned();
+                    }
+                    // A file that is not there would leave its step silent: the step counts as not made, and ours play.
+                    if !step.waves.iter().all(|w| std::path::Path::new(w).is_file()) {
+                        step.waves.clear();
+                    }
                 }
                 if made.sounds_unmade() {
                     eprintln!("{name}: its own sounds are not made; this game's play (Setup's next effects import makes them)");
@@ -1544,6 +1616,28 @@ pub fn plays(move_id: &str, charging: bool) -> Option<&'static Made> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pictures_wraps_reach_the_shader_in_its_own_order() {
+        let p: Picture = serde_json::from_str(r#"{"file":"a.png","across":1,"down":1,"frames":1,"wrap":[["repeat","mirror"],["clamp","repeat"]],
+            "second":{"file":"b.png","across":1,"down":1,"frames":1}}"#).unwrap();
+        assert_eq!(p.wraps(), [2., 1., 3., 2.]);
+        assert_eq!(p.second.as_ref().map(|s| s.file.as_str()), Some("b.png"));
+        assert_eq!(p.second.unwrap().wraps(), [0.; 4]);
+    }
+
+    #[test]
+    fn a_picture_that_slides_lies_as_often_as_it_says_and_moves_by_its_age() {
+        // Two pictures, each [times across, times down, across a frame, down a frame]: the second slides up and back.
+        let slide = [[1., 3., 0., 0.], [2., 1., -0.005, -0.025]];
+        let [first, second] = laid(&slide, 60.);
+        assert_eq!(first, [1., 3., 0., 0.]);
+        assert_eq!([second[0], second[1]], [2., 1.]);
+        // the slide is kept within two pictures, so a mirrored wrap comes round as well as a repeated one
+        assert!((second[2] - 1.7).abs() < 1e-4 && (second[3] - 0.5).abs() < 1e-4, "{second:?}");
+        // nothing said: once, standing
+        assert_eq!(laid(&[], 9.), [[1., 1., 0., 0.]; 2]);
+    }
 
     #[test]
     fn of_the_two_cameras_numbered_112_and_113_the_nearer_one_plays() {
@@ -1637,11 +1731,15 @@ mod tests {
     }
 
     /// A move that brings its own sounds gives each at its step's time, by the folder they lie in; one that lacks a wave
-    /// for any of them gives none, so that ours plays.
+    /// for any of them gives none, so that ours plays. A wave is made when its file is in the folder: the files are written
+    /// here since the reader began asking for them (before, the names alone did).
     #[test]
     fn a_move_brings_its_own_sounds_only_when_every_one_is_made() {
         let dir = std::env::temp_dir().join(format!("made-sounds-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        std::fs::create_dir_all(dir.join("letsgo_effects/made/sounds")).expect("folder");
+        for n in 1..=3 {
+            std::fs::write(dir.join(format!("letsgo_effects/made/sounds/lg-{n}.wav")), b"wave").expect("file");
+        }
         std::fs::write(dir.join("letsgo_effects/made/26.json"), r#"{"format":1,"move":{"rate":60,"end":60,"steps":[
             {"at":0,"to":0,"do":"sound","cue":"a","waves":["made/sounds/lg-1.wav"]},
             {"at":30,"to":30,"do":"sound","cue":"b","waves":["made/sounds/lg-2.wav","made/sounds/lg-3.wav"]}]},"files":{}}"#).expect("file");
@@ -1656,6 +1754,22 @@ mod tests {
         // Said once, as the folder is read: the one that lacks a wave, not the whole one.
         assert!(found["MOVE_FLAMETHROWER"].sounds_unmade() && !found["MOVE_JUMP_KICK"].sounds_unmade() && !made().sounds_unmade());
         assert_eq!(made().own_sounds(0), None, "a move with no sound of its own");
+    }
+
+    /// A wave the made file names that is not in the folder is no wave: the step counts as not made and our sounds play,
+    /// where the move's own step would have been silent.
+    #[test]
+    fn a_wave_whose_file_is_not_there_leaves_the_move_with_our_sounds() {
+        let dir = std::env::temp_dir().join(format!("made-wave-gone-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made/sounds")).expect("folder");
+        std::fs::write(dir.join("letsgo_effects/made/sounds/lg-1.wav"), b"wave").expect("file");
+        std::fs::write(dir.join("letsgo_effects/made/26.json"), r#"{"format":1,"move":{"rate":60,"end":60,"steps":[
+            {"at":0,"to":0,"do":"sound","cue":"a","waves":["made/sounds/lg-1.wav"]},
+            {"at":30,"to":30,"do":"sound","cue":"b","waves":["made/sounds/lg-2.wav"]}]},"files":{}}"#).expect("file");
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        assert_eq!(found["MOVE_JUMP_KICK"].own_sounds(0), None);
+        assert!(found["MOVE_JUMP_KICK"].sounds_unmade());
     }
 
     /// The screen's feedback: nothing before it is on, a setting reached over its frames, gone when off, fresh when on again; a
@@ -2772,6 +2886,50 @@ mod tests {
     }
 
     /// `_AlphaExpression` ComboAMinusOneMinusA0MulTwo: the sprite says so, and the particle's own shader cuts it texel by texel.
+    /// Let's Go's emitters with no depth test are laid over everything: the sprite says so.
+    #[test]
+    fn a_through_emitters_sprites_say_so() {
+        let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"alpha":[[0,0.5]]{more}}}"#)).sprites(0., anchor)[0].through;
+        assert_eq!((of(""), of(r#","through":true"#)), (false, true));
+    }
+
+    /// `_AlphaExpression` 3 and 4: the first colour's alpha wears the picture away and the second's fades what is left, so the two are
+    /// handed on apart, with how many times the rest is taken (1, or 4).
+    #[test]
+    fn an_eroding_emitters_sprites_hand_the_two_alphas_apart() {
+        let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"alpha":[[0,0.25]],"alpha_2":[[0,0.5]]{more}}}"#)).sprites(0., anchor)[0].clone();
+        assert_eq!(of("").erode, None);
+        let eroded = of(r#","alpha_erode":4"#);
+        assert_eq!(eroded.erode, Some([4., 0.5]));
+        assert!((eroded.rgba[3] - 0.25).abs() < 1e-6, "{:?}", eroded.rgba);
+    }
+
+    /// A card stretched along its flight takes no turn of its own but the half turn at birth, which lays its picture end for end.
+    #[test]
+    fn a_stretched_card_takes_the_half_turn_and_no_other_turn() {
+        let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"draw":"stretched"{more}}}"#)).sprites(0., anchor)[0].turn;
+        assert_eq!(of(""), 0.);
+        assert_eq!(of(r#","turn_random":6.2832"#), 0.);
+        assert!((of(r#","rotation":3.1416"#) - std::f32::consts::PI).abs() < 1e-3);
+    }
+
+    /// A camera file's particle that no Pokemon places stands in the lens's own space: so far ahead of the camera, wherever the Pokemon are.
+    #[test]
+    fn a_camera_files_particle_stands_before_the_lens() {
+        let of = |file: &str, how: &str| {
+            let text = format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":60,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"{file}"}},
+                  {{"at":0,"to":0,"do":"{how}","handle":1,"who":1,"node":2,"pos":[0,0,16],"relative":1}}]}},"files":{{"{file}":[{{"count":1,"life":20,"size":[1,1,1]}}]}}}}"#
+            );
+            let s = Made::parse(&text).expect("the made-up move reads").sprites(0., anchor).remove(0);
+            (s.lens, s.pos)
+        };
+        assert_eq!(of("ew000_cam.ptcl", "particle_move"), (true, [0., 0., 0.16]));
+        assert_eq!(of("ew000_cam_line.ptcl", "particle_move"), (true, [0., 0., 0.16]));
+        assert!(!of("ew000_hit.ptcl", "particle_move").0);
+        assert!(!of("ew000_cam.ptcl", "particle_place").0);
+    }
+
     #[test]
     fn a_cut_emitters_sprites_say_their_alpha_is_cut() {
         let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"alpha":[[0,0.5]]{more}}}"#)).sprites(0., anchor)[0].cut;
