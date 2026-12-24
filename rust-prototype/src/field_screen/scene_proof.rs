@@ -322,7 +322,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             };
             app.world_mut().resource_mut::<Field>().answer_choice(value, true);
         }
-        let press = asked.is_none() && n % 4 == 0 && app.world().resource::<Simulation>().game.dialogue.is_some();
+        // (A too while a script waits on a screen of its own, the Hall of Fame's: no line of the field's is up then)
+        let screen = matches!(app.world().resource::<Field>().waiting, Some(Host::WaitState));
+        let press = asked.is_none() && n % 4 == 0 && (screen || app.world().resource::<Simulation>().game.dialogue.is_some());
         run_frame(&mut app, press);
         // (a walk the script gave the player is moved by the game's own ticks)
         if app.world().resource::<Simulation>().game.motion.is_some() {
