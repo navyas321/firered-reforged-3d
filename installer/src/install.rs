@@ -2376,6 +2376,20 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
     result.map(|()| added)
 }
 
+/// The folders of `assets/letsgo` that the scripts write, when none of them writes beside them (the field and spawns scripts write at its
+/// top, among the scenery's files); None then, and the whole folder is copied there and back.
+fn letsgo_parts(_scripts: &[&str]) -> Option<Vec<&'static str>> {
+    None
+}
+
+/// The finished work copy put into the game: each written folder alone where the scripts say which, else the whole of `letsgo`.
+fn put_letsgo(made: &Path, game: &Path, parts: Option<&[&str]>) -> Result<(), String> {
+    match parts {
+        Some(parts) => parts.iter().try_for_each(|p| replace_dir(&made.join(p), &game.join(p))),
+        None => replace_dir(made, game),
+    }
+}
+
 /// Whether the work copy's whole scenery is emptied before the scripts run: when the scenery is made and no map list says it is made for
 /// some maps only (the field importer clears the files of the maps it makes itself).
 /// setup-remake-named: and the field script runs: a scenery made only for a stage a row names (battle, kit, spawns) empties nothing of the maps.
@@ -4875,6 +4889,27 @@ mod tests {
             super::drop_bd_leftovers(t.path(), bd_made, ended_well);
             assert_eq!(made.exists(), stays, "made {bd_made}, ended well {ended_well}");
         }
+    }
+
+    /// A run that makes only the made world copies and replaces that folder alone: the old scenery's files are not rewritten.
+    #[test]
+    fn a_run_that_writes_one_folder_of_the_scenery_replaces_that_folder_alone() {
+        assert_eq!(super::letsgo_parts(&["import_letsgo_world.py"]), Some(vec!["world"]));
+        assert_eq!(super::letsgo_parts(&["import_letsgo_rooms.py", "import_letsgo_pokemon.py", "import_letsgo_world.py"]), Some(vec!["rooms", "world"]));
+        assert_eq!(super::letsgo_parts(&["import_letsgo_field.py", "import_letsgo_world.py"]), None, "the field script writes at the top");
+        assert_eq!(super::letsgo_parts(&["import_letsgo_spawns.py"]), None);
+        let root = std::env::temp_dir().join(format!("fr3d-parts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (made, game) = (root.join("made"), root.join("game"));
+        std::fs::create_dir_all(made.join("world")).unwrap();
+        std::fs::create_dir_all(game.join("world")).unwrap();
+        std::fs::write(made.join("world/index.json"), "new").unwrap();
+        std::fs::write(game.join("world/index.json"), "old").unwrap();
+        std::fs::write(game.join("a_0.glb"), "an old map").unwrap();
+        super::put_letsgo(&made, &game, super::letsgo_parts(&["import_letsgo_world.py"]).as_deref()).unwrap();
+        assert_eq!(std::fs::read_to_string(game.join("world/index.json")).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(game.join("a_0.glb")).unwrap(), "an old map", "what no script wrote stays where it is");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
