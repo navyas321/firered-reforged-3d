@@ -300,3 +300,11 @@ def test_the_made_cottages_rows_lay_firereds_machines_on_lets_gos_doors():
         rows = json.load(f)["rows"]
     assert {tuple(r["named"]): r["to"] for r in rows if "named" in r} == {(3, 3): [6, 4], (10, 3): [10, 4]}
     assert [r["cell"] for r in rows if r.get("event") == "npc:2"] == [[10, 6]]
+
+
+def test_a_walk_from_off_the_map_onto_it_is_followed():
+    """Cinnabar's Seagallop: a script sets the boat past the map's edge and sails it in toward the shore."""
+    parts = {"Made_OnTransition": [("setobjectxyperm", (2, 1), (2, 24), (2, 6)), ("end",)],
+             "Made_EventScript_Scene": [move(1, "Made_Movement_Step"), ("end",)], "Made_Movement_Step": [LEFT, LEFT, LEFT, LEFT, LEFT, 0xFE]}
+    here = wide(npcs=[{"local_id": 1, "at": [1, 1], "script": "0x0"}], warps=[{"at": [3, 1], "map": "made_town"}])
+    assert ends_of(here, parts, 1) == {"Made_Movement_Step": [((24, 6), (19, 6))]}

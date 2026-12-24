@@ -144,7 +144,8 @@ def _explore(field, entry, player, talked, templates, grid, walks, named, seen, 
                 walk = walks.setdefault((who, movement), {"kind": kind(moved), "steps": moved, "ends": set()})
                 if moved and who in at:
                     x, z = _after(at[who], moved)
-                    if not (0 <= x < grid[0] and 0 <= z < grid[1]):
+                    inside = lambda c: 0 <= c[0] < grid[0] and 0 <= c[1] < grid[1]  # one a script set past the edge (the boat) sails there
+                    if not inside((x, z)) and inside(at[who]):
                         # No actor walks off his map: this path started him where the script never does. His place is not followed further on it.
                         at = {k: v for k, v in at.items() if k != who}
                     else:
