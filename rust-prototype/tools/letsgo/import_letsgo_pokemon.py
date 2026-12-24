@@ -180,8 +180,9 @@ def clips_from_named(named):
             clips[name] = named[name]
     # The sleep look: the pack's own sleeping motion (kw21_sleepA, 19 kinds), under its own short name after everything above; the game
     # looks it up by name and a kind without it idles slowly. (kw20_drowseA, 79 kinds, keeps the eyes open: not used.)
-    if p('kw21_sleepA') is not None:
-        clips['Sleep'] = p('kw21_sleepA')
+    # (SNORLAX has none: the sleep it lies in on the road is its event's own loop, ev9999_sleep01_loop.)
+    if p('kw21_sleepA', 'ev9999_sleep01_loop') is not None:
+        clips['Sleep'] = p('kw21_sleepA', 'ev9999_sleep01_loop')
     return clips
 
 

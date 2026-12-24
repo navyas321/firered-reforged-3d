@@ -51,6 +51,15 @@ def test_the_helper_is_never_a_joint_and_todays_eight_clips_stay_first():
     assert keys[8:] == ['ba20_buturi01', 'ba20_buturi02', 'ba21_tokusyu01'], keys
 
 
+def test_snorlax_sleeps_by_the_roads_own_clip():
+    """Its pack has no kw21_sleepA: the lying sleep on the road is the event's loop, not its end and not the open-eyed drowse."""
+    import import_letsgo_pokemon as ip
+    named = {n: n for n in ('ba10_waitA01', 'ev9999_sleep01_end', 'ev9999_sleep01_loop', 'kw20_drowseA01')}
+    assert ip.clips_from_named(named)['Sleep'] == 'ev9999_sleep01_loop'
+    assert ip.clips_from_named(dict(named, kw21_sleepA01='kw21_sleepA01'))['Sleep'] == 'kw21_sleepA01'
+    assert 'Sleep' not in ip.clips_from_named({'ba10_waitA01': 'w', 'kw20_drowseA01': 'd'})
+
+
 def test_with_no_scale_it_is_the_plain_product():
     rng = np.random.default_rng(3)
     bones = [dict(name='n%d' % i, parent=i - 1) for i in range(5)]
