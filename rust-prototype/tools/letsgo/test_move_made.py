@@ -768,6 +768,27 @@ def test_a_lets_go_second_picture_joins_as_its_block_says(tmp_path):
     assert alone[0]['picture']['file'] == 'pictures/p.png'
 
 
+def test_a_lets_go_sliding_mesh_says_how_its_second_pictures_alpha_joins(tmp_path):
+    """A mesh whose two pictures slide apart cannot be joined into one: the player joins them, so the record says how (the second's alpha
+    added or taken away). A colour that does not multiply still holds the move; a third picture is not worn, as before."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name in ('p', 'q', 'r'):
+        Image.new('RGBA', (2, 1), (100, 100, 100, 100)).save(tmp_path / 'pictures' / (name + '.png'))
+    infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in 'pqr'}
+    one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1}
+
+    def laid(said):
+        e = {'name': 'a', 'mesh': {}, 'said': said, 'picture': {**one('p'), 'frames': 1, 'second': one('q')}, 'pictures': {1: one('q'), 2: one('r')}}
+        made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
+        return e['picture']['second'].get('join'), e.get('sliding_join', False)
+
+    assert laid({'_AlphaTexture1BlendType': 1, '_AlphaTexture2BlendType': 1, '_ColorTexture2BlendType': 1}) == ('add', False)
+    assert laid({'_AlphaTexture1BlendType': 2}) == ('subtract', False)
+    assert laid({'_AlphaTexture1BlendType': 0}) == (None, False)
+    assert laid({'_ColorTexture1BlendType': 1, '_AlphaTexture1BlendType': 1}) == (None, True)
+
+
 def test_a_trail_that_fades_out_at_its_tail_is_not_held_for_that_end(tmp_path):
     """D-1668: the picture's right end lies at the trail's tail; where the file fades the strip to nothing there, a picture solid to that
     edge ends in nothing seen. A long side still shows."""
