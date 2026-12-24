@@ -35,6 +35,7 @@ This release fixes how many places look, among them Victory Road's torches, the 
 **Game**
 
 - THUNDERBOLT and ten other moves show both of their colors.
+- With Brilliant Diamond, FLAME WHEEL, OVERHEAT, ERUPTION and the other moves whose flames tear apart are drawn from the game's own effect.
 - The Trainer Card shows its badges in their colors, each with its name under it.
 - Seven more moves are made as Let's Go made them, and CROSS POISON's two cuts cross.
 - A move's target is seen past a big Pokémon that uses it.
