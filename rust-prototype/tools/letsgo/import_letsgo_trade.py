@@ -70,6 +70,11 @@ def camera(root_dir, stem):
     return camera_of(open(os.path.join(root_dir, stem + '.gfbcama'), 'rb').read(), stem)
 
 
+def in_metres(value):
+    """A lens number in metres: one, or one a frame where its track moves."""
+    return [v * CM for v in value] if isinstance(value, list) else value * CM
+
+
 def camera_of(d, stem):
     """`camera` of a .gfbcama file's bytes (`stem` names it in a fault)."""
     import gfbanm
@@ -90,7 +95,7 @@ def camera_of(d, stem):
     pos = gfbanm._vec_track(move.scalar(2, 'B'), move.table(3), frames)
     assert rot and pos, f'{stem}: a transform track is missing'
     fov = lens_value(4)
-    return dict(fps=fps, frames=frames, near=lens_value(0) * CM, far=lens_value(2) * CM, fov=round(fov, 6) if isinstance(fov, float) else [round(v, 6) for v in fov],
+    return dict(fps=fps, frames=frames, near=in_metres(lens_value(0)), far=in_metres(lens_value(2)), fov=round(fov, 6) if isinstance(fov, float) else [round(v, 6) for v in fov],
                 position=[[round(c * CM, 5) for c in v] for _f, v in expand(pos, frames)],
                 rotation=[[round(c, 6) for c in q] for _f, q in expand(rot, frames)])
 
