@@ -61,7 +61,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 55
 ROOMS = 1      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 17      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 18      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -2403,15 +2403,16 @@ def bordered(zone, tile, zones, dress):
     wide, deep = zone['width'] + 2 * reach, zone['height'] + reach + skirt.BORDER_REACH_SOUTH
     grid, walls, heights = [['~'] * wide for _ in range(deep)], [[' '] * wide for _ in range(deep)], [[0] * wide for _ in range(deep)]
     sea = set()
-    rises = made_ground.rises(zone) if zone.get('kind') in OPEN else {}
+    tops_, field = made_ground.rock_field(zone) if zone.get('kind') in OPEN else ({}, {})
     w, h = zone['width'], zone['height']
     for x, z, letter, height in cells:
         i, k = x + reach, z + reach
-        if letter == 'r' and rises:      # the rock goes on rising past the grid; the ring's block already stands one cell over its foot
+        if letter == 'r':      # past a top the top goes on at its height, past a face the face's last height (the ring's block stands a cell high)
             edge = min(max(x, 0), w - 1), min(max(z, 0), h - 1)
-            steps = made_ground.RISES.index(rises[edge]) + 1 if rises.get(edge) else 0
-            past_it = max(-x, x - w + 1, -z, z - h + 1)
-            height += max(made_ground.RISES[min(steps + past_it, len(made_ground.RISES)) - 1] - 1.0, 0)
+            corners = [field[q][0] for q in ((i_, j_) for i_ in (2 * edge[0], 2 * edge[0] + 1) for j_ in (2 * edge[1], 2 * edge[1] + 1)) if q in field]
+            last = tops_[edge] if edge in tops_ else sum(map(sum, corners)) / (4 * len(corners)) if corners else None
+            if last is not None:
+                height = max(last - 1.0, height)
         heights[k][i] = round(height * 100)
         if letter == '~':
             sea |= {side for side, past_it in (('west', x < 0), ('east', x >= zone['width']), ('north', z < 0), ('south', z >= zone['height'])) if past_it}
