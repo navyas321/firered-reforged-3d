@@ -968,8 +968,12 @@ def test_a_model_whose_material_names_pictures_its_file_holds_none_of_is_said(tm
     glb('crack.glb', [])
     glb('hand.glb', [])
     glb('coin.glb', [{'uri': 'a.png'}])
-    materials = {'crack': [{'maps': [('Tex01WRAP', 0), ('MaskTexWRAP', 1)]}], 'hand': [{'maps': [('LightTableTex', 0)]}],
-                 'coin': [{'maps': [('Tex01WRAP', 0)]}]}
+    glb('bone.glb', [])
+    materials = {'crack': [{'shader': 'FxMulti01', 'maps': [('Tex01WRAP', 0), ('MaskTexWRAP', 1)]}],
+                 'hand': [{'shader': 'FxMulti01', 'maps': [('LightTableTex', 0)]}],
+                 'coin': [{'shader': 'FxMulti01', 'maps': [('Tex01WRAP', 0)]}],
+                 # A plain body: the reader has read its picture and given it the colour the file names (BONE CLUB's bone).
+                 'bone': [{'shader': 'FxDefault01', 'maps': [('Tex01WRAP', 0), ('LightTableTex', 1)]}]}
     models = {n + '.gfbmdl': n + '.glb' for n in materials}
     held = {n: {'source': n} for n in materials}
     assert made.bare_models(models, str(tmp_path), held, materials.get) == ['crack.gfbmdl']
