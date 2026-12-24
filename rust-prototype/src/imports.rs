@@ -22,7 +22,7 @@ pub(super) fn stale_items(assets: &Path) -> Option<String> {
 /// (world_zone::folder), so the game shows FireRed's own places instead. Shown at every start while it is true.
 pub(super) fn maps_unfinished(setting: Option<std::ffi::OsString>, assets: &Path) -> Option<String> {
     let unfinished = setting.is_none() && assets.join("letsgo").is_dir() && firered_native_prototype::world_zone::folder(None, assets).is_none();
-    unfinished.then(|| "The new maps are not finished, so the game is showing FireRed's own places: open FireRed Reforged 3D Setup from the Start menu to finish them.".to_string())
+    unfinished.then(|| "The new maps are not finished, so the game shows FireRed's own places. Run Setup again to finish them (FireRed Reforged 3D Setup in the Start menu).".to_string())
 }
 
 #[cfg(test)]
@@ -40,7 +40,7 @@ mod tests {
         std::fs::create_dir_all(&world).unwrap();
         std::fs::write(world.join("index.json"), "{}").unwrap();
         let line = maps_unfinished(None, &assets).expect("a world without its mark");
-        assert!(line.contains("not finished") && line.contains("Setup"), "{line}");
+        assert!(line.contains("not finished") && line.contains("Run Setup again"), "{line}");
         assert_eq!(maps_unfinished(Some("0".into()), &assets), None, "the player's own setting asks for the other maps");
         std::fs::write(world.join("whole"), "").unwrap();
         assert_eq!(maps_unfinished(None, &assets), None, "a whole world says nothing");
