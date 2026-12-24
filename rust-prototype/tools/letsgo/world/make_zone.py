@@ -1686,7 +1686,7 @@ def dressed(zone, dress, taken=(), busy=(), ground=True):
             h = height(min(int(x), len(cells[0]) - 1), min(int(z), len(cells) - 1))
             up = edge.get('rises', {}).get(uri, 1)
             if edge['top'] and 'foot' not in edge:      # a cliff's flat foot goes under the floor and the sea: it stood out of the water in teeth
-                h, up = h - FOOT_SINK, up * (edge['top'] + FOOT_SINK) / edge['top']
+                h, up = h - FOOT_SINK, up * (edge['top'] + FOOT_SINK - TOP_UNDER) / edge['top']
             out.append(dict(model=uri, at=[x, round(h + lift * up, 4), z], turn=turn, scale=[scale, round(up, 4), 1], dress=True))
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
@@ -1896,6 +1896,9 @@ STEP_FACE = 1.2      # cells a piece of carried ground hangs down its sides: mor
 
 
 FOOT_SINK = 0.2      # cells a cliff length stands under its floor: the sea's sheet lies 0.12 under the ground
+
+
+TOP_UNDER = 0.005      # cells a cliff length's top stays under the ground laid on the rock: at one height the two fought
 
 
 def ground_tile(own, materials, pictures, world):
@@ -2726,11 +2729,16 @@ def furnished_cells(zone):
     return {(cx, cz) for row in rows if 'rule' not in row for x, z, w, d in [row['cells']] for cx in range(x, x + w) for cz in range(z, z + d)}
 
 
+THIN_ICE = (0x26, 0x27)      # FireRed's thin and cracked ice (metatile behaviours)
+
+
 def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
     out, files = [], set()
     furnished = furnished_cells(zone)
     for (x, z), behavior in made_furniture.lacking([a for what, a in asked if what == 'act'], zone):
+        if behavior in THIN_ICE:      # an act of the floor: cell_things() lays the ice
+            continue
         if behavior in made_furniture.MADE_BY_RULE:
             made = pieces.by_rule(made_furniture.MADE_BY_RULE[behavior])
         else:
