@@ -533,7 +533,10 @@ impl Laid {
             None => walk.ends.iter().min_by_key(|e| (e.from.0 - from.0).abs() + (e.from.1 - from.1).abs())?.to,
         };
         let at = route::At { map: place.to_owned(), cell: from, elevation };
-        route::route(world, &at, place, Some(to))
+        match him.filter(|_| actor != 0xff) {
+            Some(him) => route::route_past(world, &at, place, Some(to), him),
+            None => route::route(world, &at, place, Some(to)),
+        }
     }
 
     /// `walk`, for one who comes to the player at `him`.
@@ -2189,6 +2192,26 @@ mod tests {
         let goes = |movement: u32, him: Cell| laid.walk_to(&world, "town", 1, movement, Cell(0, 1), 3, him).unwrap_or_default().iter().fold(Cell(0, 1), |at, d| at.offset(*d));
         assert_eq!((goes(40, Cell(3, 1)), goes(40, Cell(4, 2))), (Cell(3, 2), Cell(4, 3)), "beside him, on whichever cell");
         assert_eq!(goes(50, Cell(3, 1)), Cell(2, 3), "a walk that says none goes to its written end");
+    }
+
+    /// BUG-57e9ab0a: a person a script walks goes round the player, never through his cell (FireRed's RivalExit lists step aside first).
+    #[test]
+    fn a_scripted_walk_goes_round_the_player() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 1, "movement": 50, "kind": "turn", "steps": ["up"], "ends": [{"from": [0, 1], "to": [0, 3]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let him = Cell(0, 2);
+        let way = laid.walk_to(&world, "town", 1, 50, Cell(0, 1), 3, him).expect("a way");
+        let mut at = Cell(0, 1);
+        for d in way {
+            at = at.offset(d);
+            assert_ne!(at, him, "through the player");
+        }
+        assert_eq!(at, Cell(0, 3), "and still to its end");
     }
 
     /// Wave 0 with the layer on, as far as a library test goes: the real six zones take FireRed's ids and are walked from the bedroom to
