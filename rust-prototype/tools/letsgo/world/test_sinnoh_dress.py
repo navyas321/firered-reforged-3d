@@ -216,3 +216,12 @@ def test_the_floor_is_drawn_under_a_prop_on_a_free_cell():
     out = sinnoh_dress.tiled(dict(zone='c', cells=cells), pieces, meshes.__getitem__)
     floor = next(o for o in out if o[0]['name'] == 'm_P_D_004_Floor_01_1F_02')
     assert any(all(3 <= p[0] <= 4 and 2 <= p[2] <= 3 for p in floor[1][i:i + 4]) for i in range(0, len(floor[1]), 4))
+
+
+def test_the_wall_s_top_is_closed_at_its_corners():
+    """A shut cell that touches the room by a corner alone was not drawn: a square hole in the walls' top at every corner."""
+    cells = ['#####', '#...#', '#...#', '#####']
+    out = sinnoh_dress.tiled(dict(zone='c', cells=cells), [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)], MESHES.__getitem__)
+    tops = {(int(min(q[i][0] for i in range(4))), int(min(q[i][2] for i in range(4))))
+            for o in out for q in (o[1][i:i + 4] for i in range(0, len(o[1]), 4)) if {p[1] for p in q} == {1.2}}
+    assert tops >= {(0, 0), (4, 0), (0, 3), (4, 3)}

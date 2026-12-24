@@ -124,7 +124,7 @@ def tiled(zone, pieces, mesh_of):
     open_ = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# ~']
     near = set(open_) | {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
     walls = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row)
-             if c == '#' and any((x + dx, z + dz) in near for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))]
+             if c == '#' and any((x + dx, z + dz) in near for dx in (-1, 0, 1) for dz in (-1, 0, 1))]      # by a corner too: the tops close
     out = []
     free = inside(cells, walls)
     own = props(pieces, mesh_of) if free else []
