@@ -219,6 +219,33 @@ def reach(grids, frames, seeds):
     return seen
 
 
+def landed(grids, frames, walked, stood):
+    """{zone: cells} more that are walked: the piece of ground a story Pokemon of Let's Go stands on, not come to, when some cell of it
+    lies beside water that joins, over water only, water beside a walked cell (a surfer lands on it; D-1727). `stood`: [(zone, x, z)]."""
+    sides, out = ((0, 1), (0, -1), (1, 0), (-1, 0)), {}
+    for zone, x, y in stood:
+        g = grids[zone]
+        water = lambda c: 0 <= c[1] < len(g['water']) and 0 <= c[0] < len(g['water'][c[1]]) and bool(g['water'][c[1]][c[0]])
+        if (int(x), int(y)) in walked[zone]:
+            continue
+        piece = {c for c in reach(grids, frames, [(zone, x, y)])[zone] if c not in walked[zone] and not water(c)}
+        if (int(x), int(y)) not in piece:
+            continue
+        todo = [n for c in piece for n in ((c[0] + dx, c[1] + dz) for dx, dz in sides) if water(n)]
+        seen, ashore = set(todo), False
+        while todo and not ashore:
+            c = todo.pop()
+            for n in ((c[0] + dx, c[1] + dz) for dx, dz in sides):
+                if n in walked[zone] and not water(n):
+                    ashore = True
+                elif water(n) and n not in seen:
+                    seen.add(n)
+                    todo.append(n)
+        if ashore:
+            out.setdefault(zone, set()).update(piece)
+    return out
+
+
 def write_rows(grid, walked):
     """(cells, floor_kinds, floor) as FORM.md writes them: a free cell that is not in `walked` is blocked."""
     kinds = sorted({k for row in grid['floor'] for k in row if k})

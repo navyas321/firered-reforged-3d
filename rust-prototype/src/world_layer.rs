@@ -1354,12 +1354,13 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         stand_things_on_forms(&mut new, layer)?;
         shut_gates(&mut new, layer, place);
         crate::teleporter_scene::lay_machines(&mut new, &layer.named, place);
-        // Where a place is entered with no cell named stands on no shut gate: the walked cell nearest it (a world is refused for a blocked one).
+        // Where a place is entered with no cell named stands on nothing that is shut (a gate, a rock FireRed needs there): the walked cell
+        // nearest it (a world is refused for a blocked one, the whole floor with it).
         if shut_start {
             if let Some(line) = crate::world_zone::started(&mut new) {
                 eprintln!("{line}");
             }
-        } else if !new.terrain_walkable(new.spawn) && layer.gates.iter().any(|g| g.cells.contains(&new.spawn)) {
+        } else if !new.terrain_walkable(new.spawn) {
             let (at, width) = (new.spawn, new.width() as i32);
             let open = (0..new.cells.len() as i32).map(|i| Cell(i % width, i / width)).filter(|c| new.terrain_walkable(*c));
             if let Some(near) = open.min_by_key(|c| (c.0 - at.0).abs() + (c.1 - at.1).abs()) {
@@ -1658,6 +1659,35 @@ mod tests {
         assert!(map.set_layout(279), "the script's layout is there");
         assert_eq!(pushed(&map), [false, true]);
         assert_eq!((map.elevation(Cell(0, 0)), map.encounter_type(Cell(0, 0))), (1, 2), "still water");
+    }
+
+    /// Seafoam's channel as the layers lay it (D-1727 step 6): a surfer set on the head cell is on the end cell when the carrying is
+    /// over; with the current stopped he stays; a script's named cell stays on water.
+    #[test]
+    fn a_surfer_on_a_laid_channel_is_carried_to_its_end() {
+        let floor = zone("mt", &["#~#", "#~#", "#~#", "#~#", "#.#"]);
+        let zones = ZonePlaces(vec![floor]).world(&|_, _| true).unwrap();
+        let layers: Vec<Layer> = serde_json::from_value(json!([{"zone": "mt", "firered": "tower", "named": [[8, 0, 1, 3]],
+            "currents": [[1, 0, "south"], [1, 1, "south"], [1, 2, "south"]]}])).unwrap();
+        let mut tower = place("tower", json!([]), json!([]));
+        tower["warps"] = json!([]);
+        tower["alt_layouts"] = json!([{"name": "current_stopped", "id": 279, "tiles": [], "cells": [], "behaviors": [], "encounter_types": []}]);
+        let present: World = serde_json::from_value(json!({"maps": [tower], "respawns": []})).unwrap();
+        let mut world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let rides = |world: &World| {
+            let mut g = crate::Game::new(world, "tower");
+            (g.position, g.elevation) = (Cell(1, 0), world.map("tower").elevation(Cell(1, 0)));
+            g.surf = Some(crate::surf::Surfer { species: 131, slot: 0, pid: 1 });
+            for _ in 0..80 {
+                g.tick(world, crate::Input::default());
+            }
+            g.position
+        };
+        assert_eq!(rides(&world), Cell(1, 3));
+        let named = world.script_cell("tower", Cell(8, 0)).unwrap();
+        assert!(world.map("tower").water(named), "{named:?}");
+        world.maps.iter_mut().find(|m| m.id == "tower").unwrap().set_layout(279);
+        assert_eq!(rides(&world), Cell(1, 0), "the current is stopped");
     }
 
     /// A script's cell that the layer does not name is not set: its place is not known.
@@ -1986,7 +2016,7 @@ mod tests {
             (json!({"zone": "mr", "firered": "cellar", "cells": {}, "doors_made": [{"cell": [0, 0], "event": "warp:7,7"}]}), "no warp"),
             (json!({"zone": "mr", "firered": "cellar", "stands": [[9, 9]]}), "past the zone"),
             (json!({"zone": "mr", "firered": "cellar", "also": [{"zone": "mr", "firered": "attic"}]}), "no part"),
-            (json!({"zone": "mr", "firered": "cellar", "stands": [[0, 0]]}), "Blocked spawn"),
+            (json!({"zone": "mr", "firered": "cellar", "stands": [[0, 0], [1, 0]]}), "Blocked spawn"),
         ];
         for (row, cause) in kinds {
             let (zones, layers, mut present) = made();
@@ -2047,6 +2077,19 @@ mod tests {
         let town = world.map("town");
         assert_eq!(town.spawn, Cell(1, 0));
         assert!(town.terrain_walkable(town.spawn) && !town.terrain_walkable(Cell(0, 0)), "nothing but what the layer opens");
+    }
+
+    /// Cerulean Cave 2F (t004d0102): a ring rock FireRed stands on the zone's first walked cell, where the place starts, left the whole floor out.
+    #[test]
+    fn a_start_a_layer_s_rock_shuts_moves_to_the_nearest_walked_cell() {
+        let (_, mut layers, present) = made();
+        let zones = ZonePlaces(vec![zone("mt", &["..."])]).world(&|_, _| true).unwrap();
+        layers.truncate(1);
+        layers[0] = serde_json::from_value(json!({"zone": "mt", "firered": "town", "blocked": [{"cell": [0, 0], "what": "rock"}]})).unwrap();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).expect("laid");
+        let town = world.map("town");
+        assert_eq!(town.spawn, Cell(1, 0));
+        assert!(!town.terrain_walkable(Cell(0, 0)), "the rock stands");
     }
 
     /// FORM.md's `blocked`: a way FireRed shuts with one thing and Let's Go leaves open is shut, in a cut place's second grid too.

@@ -61,7 +61,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 56
 ROOMS = 1      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 25      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 26      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -3392,6 +3392,8 @@ def made_blocked(rows, zone, pieces, log, hops=None):
     for row in rows:
         (x, z), what = row['cell'], row['what']
         if what == UNDER_COMPUTER:      # the computer's desk lies over it (layers/centre.py under): nothing more is drawn
+            continue
+        if what == 'truck':      # the dock's truck lies over it: Let's Go's own, which the game stands on the object (truck_draw.rs)
             continue
         hop = what == 'fence' and HOPS.get((hops or {}).get((x, z)))
         if hop:      # BUG-4e661329: a ledge's hop: Let's Go's own step where its ground has one, else its own ledge lip, never our fence

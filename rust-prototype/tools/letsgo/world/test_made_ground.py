@@ -1,7 +1,13 @@
 """The made ground of an added place (made_ground.py), on a made-up place: a mesa of rock, a raised floor behind a ledge, rock stairs and a pond."""
+import math
+import os
 import struct
+import sys
 
 import made_ground
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import gf2glb  # noqa: E402
 
 # 6 x 4: a mass of rock north, a raised floor with a ledge and stairs down, a pond south. Heights in hundredths, as the cell table writes them.
 ZONE = {'kind': 'route', 'width': 6, 'height': 4,
@@ -662,3 +668,36 @@ def test_two_strips_cover_a_pool_s_corner():
     headland = rock_zone(['.~', '~~'], [[31, 0], [0, 0]])
     faces = made_ground.faces(headland, {'r': 1.0}, lambda role: 'grass')
     assert [(role, high) for role, high in at(flats(faces), 1.1, 1.1) if high > 0] == [('grass', 0.31)]
+
+
+def test_a_half_course_s_top_band_stays_rock_at_an_inside_corner():
+    """Cape Brink (9.25, 22.75): two half-course sides meet, their 45-degree bands add to an up-part of 0.82 and wore the lawn's picture."""
+    one = ([(0, 0.0, 2.0), (0, 0.5, 1.5)], [(2, 0.0, 2.0), (2.5, 0.5, 1.5)])      # faces south
+    two = ([(2, 0.0, 2.0), (2.5, 0.5, 1.5)], [(2, 0.0, 4.0), (2.5, 0.5, 4.0)])      # faces west
+    half = a_profile(0.5, backs=(0.0, 1.0), ups=(0.0, 1.0))
+    mesh = made_ground.course_mesh({'course_grass': [one, two]}, {'course_grass': (None, dict(whole=None, half=dict(half, material=0)), 1.0)})
+    points = list(struct.iter_unpack('<12f4B', mesh['data']))
+    assert max(p[4] for p in points) <= 0.6 + 1e-6
+    assert all(abs(math.hypot(p[3], p[4], p[5]) - 1) < 1e-5 for p in points)
+    rock = dict(maps=[('CliffTex01', 0), ('GroundTex01', 1)], values={})
+    for poly in mesh['polys']:
+        for i in range(0, len(poly['faces']), 3):
+            up = sum(points[v][4] for v in poly['faces'][i:i + 3]) / 3
+            assert gf2glb.choose('FieldCliffShader01', rock, None, up, 0.0)[0] == 'CliffTex01'
+
+
+def _pool(top):
+    """A pool of three cells in a route's lawn with sand on its east side; `top` is the row north of it."""
+    cells = [top, '.~~~.', '.....']
+    return dict(kind='route', zone='t', cells=cells, walls=['     '] * 3, heights=[[0] * 5] * 3, tops=['     '] * 3,
+                floor=['ggggg', 'ggggs', 'ggggg'], floor_kinds={'g': 'grass', 's': 'sand'}, entrances=[])
+
+
+def test_a_closed_pool_s_walls_all_wear_one_row():
+    shapes = made_ground.faces(_pool('.....'), {}, lambda role: role)
+    assert shapes['bank_grass'] and 'bank_sand' not in shapes
+
+
+def test_water_that_reaches_the_edge_keeps_each_side_s_own_row():
+    shapes = made_ground.faces(_pool('..~..'), {}, lambda role: role)
+    assert shapes['bank_grass'] and shapes['bank_sand']

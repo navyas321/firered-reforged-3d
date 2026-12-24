@@ -1,4 +1,7 @@
 {"zone": "r025r0101", "firered": "route25_sea_cottage", "rows": [
   {"event": "sign:4,5", "cell": [4, 6], "why": "Let's Go's computer is the desk with the screen; the sign fell on a box between the machines"},
+  {"named": [3, 3], "to": [6, 4], "why": "FireRed's left machine is two cells left of Let's Go's: BILL steps out of the door that opens, and walks clear of the desk"},
+  {"named": [10, 3], "to": [10, 4], "why": "FireRed's right machine, the same: the door BILL the Pokemon walks into"},
+  {"event": "npc:2", "cell": [10, 6], "why": "he waits two cells under that door and walks straight up into it"},
   {"walk": "Route25_SeaCottage_Movement_BillWalkToMiddleOfRoom", "actor": 1, "to": [8, 6], "why": "Let's Go's BILL stands between the two machines, not on the carpet at the far right"}
 ]}

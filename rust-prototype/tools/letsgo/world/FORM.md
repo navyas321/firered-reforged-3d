@@ -105,7 +105,7 @@ grid on that side lands on that cell of `to`, if it is walked there. Joined grid
 | `heal` | where one wakes after a heal | `facing` |
 | `helper` | a Pokemon Let's Go itself places to help (a Center's Chansey): scenery on a shut cell, says nothing | `model` (`pm0113_00`), `turn`, `scale` |
 | `object` | a placed thing: a cut tree, a rock, a switch door, a pad, a machine | `model`: its name |
-| `mover` | a moving floor's tile | `way`: 0 carries north, 1 south, 2 west, 3 east, 4 stops (arrows: seen in Let's Go's own picture of Viridian's gym); `type`: 0 a floor's arrow, 1 a water current (not confirmed by that picture) |
+| `mover` | a moving floor's tile | `way`: 0 carries north, 1 south, 2 west, 3 east, 4 stops (arrows: seen in Let's Go's own picture of Viridian's gym); `type`: 0 a floor's arrow, 1 a water current (not confirmed by that picture); `half`: the box it moves over, half each way, in cells |
 | `plant` | flowers and grass tufts, look only | `model` |
 
 Of two things Let's Go puts in one spot for its two versions (the bedroom's dolls) a zone holds the Pikachu game's alone (D-1542): a row marked for the Eevee game is left out.
@@ -216,6 +216,8 @@ To check in the game's code (seat of the game): that a zone with no `models/<zon
 - A fall is no shore: each pool takes its level from its land, and the fall is one slope of water from the upper pool to the lower (`added_cells.table`, `made_ground.surface`).
 - Over water the ground and its shore face reach the upright wall, 0.2 cells out from the cell's line.
 - A step with sand on top wears the bare rock's rows and the sand's wall: Let's Go has no sand cliff.
+- A course's stored normal points up by 0.6 at most (`COURSE_UP`): flatter, the piece writer gives its top band the ground's picture at an inside corner.
+- Water that touches no edge of the zone is a pool: all its walls wear one row, that of most of its wet sides (sand loses a tie).
 
 **A made cave's walls** are built as Let's Go builds them: the kind by FireRed's tileset (`cave_sets`), the wall piece its low course (`cliff001_01`). A shut cell stands one course at 1 or 2 steps from a walked cell, two at 3, three from 4 on (`COURSES`), and the top goes on past the grid (`skirt.BORDER_REACH`). Its side is a slope from its foot to a back line half a cell in (upright at a door), the cut course standing by its top line on that back line; at an inside corner the two courses are cut a lean longer and mitred on the diagonal. A flight of steps is a slope of the floor.
 

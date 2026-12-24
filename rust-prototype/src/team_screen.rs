@@ -1990,6 +1990,7 @@ mod tests {
         let mut game = Game::new(&world, "pallet");
         let mut trail = follower::Trail::default();
         follow_field::look(&mut trail, &world, &game, [game.position.0 as f32, game.position.1 as f32]);
+        assert_ne!(trail.at(), [game.position.0 as f32, game.position.1 as f32], "the first look sets it beside him, not on his cell");
         assert!(!world.map("pallet").connections.iter().any(|c| c.map == "pewter"), "pallet and pewter are not joined by an edge");
         game.map = "pewter".into();
         game.position = Cell(6, 8);

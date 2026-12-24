@@ -35,6 +35,16 @@ def test_a_way_round_a_cut_tree_is_earlier_than_firered():
     assert earlier[("a", "npc:2")] == (0, cut) and not later
 
 
+def test_a_finished_layer_names_the_tree_walked_round_and_no_other():
+    """A tree across the way of a room: alone on a plain zone it is walked round; with the rows beside it walled it is not."""
+    maps = {"a": place("a", ["....."], npcs=[thing(1, 2, 0, "OBJ_EVENT_GFX_CUT_TREE"), thing(2, 4, 0)], warps=[{"at": [0, 0], "map": "b"}])}
+    zones = {"z": dict(zone("z", [".....", "....."]), doors=[{"id": "d", "cells": [[0, 0]], "to": "y", "arrive": [0, 0]}])}
+    layer = {"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [2, 0], "npc:2": [4, 0]}, "trees": []}
+    walled = dict(layer, blocked=[{"cell": [x, 1], "what": "wall"} for x in range(5)])
+    assert [(p, k) for p, k, _ in close.walked_round(maps, zones, [layer], {})] == [("a", "cut")]
+    assert close.walked_round(maps, zones, [walled], {}) == []
+
+
 def test_a_plan_that_needs_surf_for_a_dry_way_is_later():
     maps = {"a": place("a", ["..."], npcs=[thing(1, 2, 0)])}
     zones = {"z": zone("z", [".~#."])}

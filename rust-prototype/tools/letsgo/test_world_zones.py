@@ -195,3 +195,14 @@ def test_a_hinge_box_that_touches_a_cells_middle_by_its_edge_still_takes_the_doo
     """Cerulean, Vermilion, the hotel: a box a quarter into its cell held that cell by its edge, while the way back sets one down half a cell west."""
     assert zones.door_cells([9.25, 1.5], [0.5, 0.5], on(HINGED), front=(-0.5, 1.0)) == ([[8, 2]], 'north')
     assert zones.door_cells([9.25, 1.5], [0.5, 0.5], on(HINGED), front=(-0.1, 1.0)) == ([[9, 2]], 'north'), 'a two-leaf door is set down in line'
+
+
+def test_a_door_into_a_wing_with_no_way_out_of_its_own_takes_the_way_back_of_the_room_one_arrives_in():
+    """Pewter's museum, the side door: it names a zone that has no warp at all, and sets one down in the hall's grid. RED entered beside the door."""
+    boxes = {'town': area(0, 0, 12, 3, 't'), 'hall': area(0, 0, 12, 12, 'h'), 'wing': area(20, 0, 4, 4, 'h')}
+    warps = {'town': [dict(at=(910.0, 150.0), size=(50.0, 50.0), yaw=180.0, to='wing', arrive=(350.0, 350.0), face=0.0)],
+             'hall': [dict(at=(350.0, 450.0), size=(50.0, 50.0), yaw=0.0, to='town', arrive=(850.0, 250.0), face=0.0)]}
+    origins = {name: box['origin'] for name, box in boxes.items()}
+    walked = lambda name, x, z: on(HINGED)(x, z) if name == 'town' else True
+    out = zones.doors(['town', 'hall', 'wing'], warps, origins, walked, boxes)
+    assert out['town'][0]['cells'] == [[8, 2]]
