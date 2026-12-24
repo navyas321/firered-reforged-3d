@@ -132,7 +132,7 @@ def grain(made, e, slots, infos, out_dir):
         # The puffs stand on the floor, which cuts each card along its middle: Let's Go fades them there by depth, the game draws no
         # depth fade, so the fade is in the picture (whole in the top quarter, nothing from the middle down) and the card stays upright.
         # (a card that lies flat on the floor is not cut by it)
-        if e.get('draw') != 'flat':
+        if e.get('draw') != 'flat' and not e.get('soft'):
             fade = Image.new('L', (1, cell[1]))
             fade.putdata([round(255 * min(1.0, max(0.0, (0.5 - (y + 0.5) / cell[1]) / 0.25))) for y in range(cell[1])])
             noise = ImageChops.multiply(noise, Image.merge('RGBA', [fade.resize(cell)] * 4))
@@ -143,7 +143,7 @@ def grain(made, e, slots, infos, out_dir):
             for y in range(down):
                 cover.paste(noise, (x * cell[0], y * cell[1]))
         out = ImageChops.multiply(shape, cover)
-        over = second['file'] if e.get('draw') == 'flat' else second['file'] + '-soft'      # (its own name: the flat card wrote over it)
+        over = second['file'] if e.get('draw') == 'flat' or e.get('soft') else second['file'] + '-soft'      # (its own name: the flat card wrote over it)
         picture.update(across=across, down=down, frames=second.get('frames') or 1)
         picture.pop('tiles', None)
     elif _shows_edges(os.path.join(out_dir, picture['file'])) and not _edges(load(os.path.join('pictures', second['file'] + '.png'), second)):
@@ -228,6 +228,8 @@ def make(romfs, world, log=print):
             shapes, more = shapes_elsewhere(os.path.join(romfs, *PARTICLES.split('/')[:-1], 'particle'), data, r, folder)
             for i, e in enumerate(laid[key]):
                 if i < len(told) and told[i]['name'] == e['name']:
+                    if told[i].get('soft'):      # the game fades this card by the scene behind it
+                        e['soft'] = told[i]['soft']
                     slots = sorted(told[i]['slots'] + [shapes[i]], key=lambda s: s.get('slot', 0)) if i in shapes else told[i]['slots']
                     grain(made, e, slots, {**r['pictures'], **more}, out_dir)
             steps = tables(data, r)

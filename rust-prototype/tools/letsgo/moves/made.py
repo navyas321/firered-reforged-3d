@@ -565,7 +565,6 @@ STAND_INS = {6: ('glint',),             # PAY DAY
              63: ('0x8c', 'open'),      # HYPER BEAM: its three screen-blur cards
              87: ('open',),             # THUNDER: its background clouds
              125: ('glint',),           # BONE CLUB
-             152: ('glint',),           # CRABHAMMER
              159: ('black', 'glint')}   # SHARPEN
 
 

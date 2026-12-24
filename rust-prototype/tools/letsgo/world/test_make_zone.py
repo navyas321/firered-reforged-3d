@@ -1932,7 +1932,7 @@ def test_firered_s_computer_is_the_centers_pc_on_its_desk_at_their_own_size():
     zone = {'zone': 'made', 'cells': ['###', '#.#', '...'], 'heights': [[50] * 3] * 3}
     for asked in [('act', {'cell': [1, 0], 'behavior': 0x83})], [('pc', [1, 0])]:
         out, files = make_zone.make_things(asked, zone, None, None, None, Fake(), 'nowhere', print)
-        assert [(p['model'], p['at'], p['scale']) for p in out] == [('computer', [1.5, 0.5, 0.5], [1, 1, 1])]
+        assert [(p['model'], p['at'], p['scale']) for p in out] == [('computer', [1.88, 0.5, 0.5], [1, 1, 1])]
         assert {'computer', 'pictures/screen.png'} <= set(files)
 
 
@@ -1948,7 +1948,7 @@ def test_a_computer_stands_clear_of_the_counter_beside_it():
     def lay(left, right):
         return [(p['at'], p['scale']) for p in make_zone.computer(Fake(), 12, 4, 0.0, 0, (left, right))[0]]
 
-    assert lay(9.0, 16.0) == [([12.5, 0.0, 4.5], [1, 1, 1])]                     # free on both sides
+    assert lay(9.0, 16.0) == [([12.88, 0.0, 4.5], [1, 1, 1])]                    # free: it lies over its cell and the next
     assert lay(12.43, 15.0) == [([13.31, 0.0, 4.5], [1, 1, 1])]                  # Viridian's counter reaches 12.43
     assert lay(9.0, 13.0) == [([12.12, 0.0, 4.5], [1, 1, 1])]
     assert lay(12.43, 13.0) == [([13.31, 0.0, 4.5], [1, 1, 1])]                  # no room: clear of the counter first
@@ -3538,6 +3538,11 @@ def shore_place(**more):
     return dict(zone='p', kind='town', cells=['...', '###', '~~~'], walls=['   ', 'rrr', '   '], heights=[[131] * 3, [131] * 3, [0] * 3], **more)
 
 
+def topped_shore():
+    """shore_place() with its rock a flat top a course over a walk at 0.31: the only rock that still has a side."""
+    return dict(shore_place(), tops=['   ', 'TTT', '   '], heights=[[31] * 3, [31] * 3, [0] * 3])
+
+
 SHORE_DRESS = dict(floor={'ground': 'floor'}, wall='wall', edges={'r': dict(model='cliff', length=1, top=1.0, lift=-1)})
 
 
@@ -3553,7 +3558,7 @@ def test_a_bank_takes_no_rock_its_ground_does_not_raise():
 
 
 def test_a_bank_s_rock_covers_the_whole_bank_and_sinks_its_fringe_under_the_sea():
-    rows = rock_rows(shore_place(), turn=0)
+    rows = rock_rows(topped_shore(), turn=0)
     assert rows
     for foot, top, stretch in rows:
         assert foot < 0 and top == round(1.31 - make_zone.TOP_UNDER, 3), (foot, top)
@@ -3568,7 +3573,7 @@ def test_a_tall_bank_takes_the_cut_made_for_it_not_a_low_one_drawn_long():
     """One Island's pier: a 1.71 face wore a 1.0 cliff stretched 1.7 times, and its two lips read as rows of long dark teeth."""
     edge = dict(SHORE_DRESS['edges']['r'], raised={'cliff': ('raised', -1)}, heights={'cliff': 1.0, 'raised': 2.0})
     dress = dict(SHORE_DRESS, edges={'r': edge})
-    rows = [r for r in make_zone.dressed(shore_place(), dress, set(), set(), ground=False) if r['model'] in ('cliff', 'raised') and r['turn'] == 0]
+    rows = [r for r in make_zone.dressed(topped_shore(), dress, set(), set(), ground=False) if r['model'] in ('cliff', 'raised') and r['turn'] == 0]
     assert rows and {r['model'] for r in rows} == {'raised'}
     assert all(0.75 <= r['scale'][1] <= make_zone.RAISE for r in rows)
 
@@ -3835,11 +3840,57 @@ DONOR_WIDTHS = {('t008r0101', 'shelf06'): 1.24, ('t008r0201', 'showcase_01'): 1.
                 ('t001r0201', 'bm_picture01'): 0.79, ('r005r0101', 'machine05_01'): 0.59, ('t003r0101', 'display_screen'): 0.56, ('t007r0401', 'poster02'): 0.99,
                 ('r012r0101', 'teaset01_01'): 0.3, ('r002g0101', 'dustbox01'): 0.45, ('r002r0101', 'cup01_01'): 0.3, ('r025r0101', 'toolbox_bottom'): 0.49,
                 ('r012r0101', 'cutting_board'): 0.42, ('t009gym01', 'tv01'): 1.14, ('r012r0101', 'kitchenset'): 0.34, ('r004d0101', 'signboard_keiziban'): 0.95}
-AWAITING_A_PICK = {0x85, 0x8E, 0x93}      # FireRed's map and whiteboard: no Let's Go piece of the kind fits
+AT_OWN_SIZE = {0x85, 0x8E, 0x93}      # FireRed's map and whiteboard: laid at their own size (below)
 
 
 def test_no_piece_of_firered_s_furniture_is_shrunk_under_eight_tenths_of_its_size():
     """A donor over 1.25 cells wide was scaled to 1 over its width: a showcase at a third, a shelf at a quarter (the owner's sunk PC was one)."""
     from world import made_furniture
-    wide = {hex(b): v for b, v in made_furniture.FROM.items() if v != 'pc' and b not in AWAITING_A_PICK and DONOR_WIDTHS.get(v, 9) > 1.25}
+    wide = {hex(b): v for b, v in made_furniture.FROM.items() if v != 'pc' and b not in AT_OWN_SIZE and DONOR_WIDTHS.get(v, 9) > 1.25}
     assert wide == {}
+
+
+@pytest.mark.parametrize('behavior, span, donor, at', [
+    (0x85, 1, 'com_pc_map_01', 1.5), (0x85, 2, 'com_pc_map_01', 2.0),
+    (0x93, 2, 'whiteboard', 2.0), (0x8E, 3, 'whiteboard', 2.5),
+    (0x93, 1, 'signboard_keiziban', 1.5)])
+def test_a_map_and_a_wide_board_hang_at_their_own_size_on_the_middle_of_their_cells(behavior, span, donor, at):
+    """The region map is never shrunk to a cell; a board FireRed draws over two cells or more is Let's Go's whiteboard whole, one cell's is
+    the notice board."""
+    widths = {'com_pc_map_01': 1.52, 'whiteboard': 2.23, 'signboard_keiziban': 0.95}
+
+    class Fake:
+        low, size, wide = {}, {}, {}
+
+        def part(self, zone, word, one=False):
+            return word, [], widths[word], True
+
+    zone = {'zone': 'made', 'cells': ['#####', '.....'], 'heights': [[0] * 5] * 2}
+    asked = [('act', {'cell': [1 + i, 0], 'behavior': behavior}) for i in range(span)]
+    out, _ = make_zone.make_things(asked, zone, None, None, None, Fake(), 'nowhere', print)
+    assert [(p['model'], p['at'][0], p['scale']) for p in out] == [(donor, at, [1, 1, 1])]
+
+
+def test_water_outside_every_zone_s_box_goes_to_the_nearest_zone():
+    """Cerulean's inlet: Let's Go's sea lay there, in no zone's box, so no zone drew it and the cliff stood over sky."""
+    def zone(x, z, w, h, pack='a/one', kind='town'):
+        return dict(origin=[x, z], width=w, height=h, kind=kind, source=dict(pack=pack))
+    zones = dict(left=zone(0, 0, 4, 4), right=zone(8, 0, 4, 4, 'a/two', 'route'), room=zone(0, 0, 99, 99, 'a/three', 'room'), far=zone(0, 0, 99, 99, 'b/one'))
+    cells = lambda name: [(x, z) for x0, z0, w, h in make_zone.water_boxes(zones, name, 2) for x in range(x0, x0 + w) for z in range(z0, z0 + h)]
+    left, right = cells('left'), cells('right')
+    assert len(left) == len(set(left)) and len(right) == len(set(right)) and not set(left) & set(right), 'no water twice'
+    assert set(left) | set(right) == {(x, z) for x in range(-2, 14) for z in range(-2, 6)}, 'none of it left out'
+    assert make_zone.water_boxes(zones, 'left', 2)[0] == (0, 0, 4, 4)
+    assert (5, 1) in left and (6, 1) in right
+
+
+def test_the_cell_under_the_computer_is_shut_with_nothing_more_drawn():
+    """The desk is what stands there: no wall block beside it."""
+    class Fake:
+        made = {}
+
+        def __getattr__(self, name):
+            raise AssertionError('something is made on the cell: ' + name)
+
+    zone = {'zone': 'made', 'kind': 'room', 'cells': ['..'], 'heights': [[0, 0]]}
+    assert make_zone.made_blocked([{'cell': [1, 0], 'what': 'under the computer'}], zone, Fake(), print) == ([], set())
