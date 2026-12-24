@@ -178,6 +178,10 @@ fn unseen_after(facts: &[Fact], people: &[(u16, Cell)], player: Cell, stood: Cel
 fn still_the_player_s<'a>(facts: impl Iterator<Item = &'a Fact>, stood: Cell, walked: bool) -> Vec<Fact> {
     facts.filter(|f| f.who.is_some() || walked && !f.cells.contains(&stood)).map(|f| Fact { who: f.who, cells: f.cells.clone(), beside: f.beside }).collect()
 }
+/// The people a scene's facts speak of are its start map's: after a warp the same numbers are other people's (Pallet's OAK was asked of the lab's person 3).
+fn asked<'a>(people: &'a [(u16, Cell)], map: &str, start: &str) -> &'a [(u16, Cell)] {
+    if map == start { people } else { &[] }
+}
 /// Who stands on the cell of a bad step, on which map: what the fault's own line does not say.
 fn bump_line(map: &str, who: u16, to: Cell, here: &[(u16, Cell)], player: Cell) -> String {
     let on: Vec<u16> = here.iter().filter(|p| p.0 != who && p.1 == to).map(|p| p.0).collect();
@@ -532,7 +536,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 return End::Failed(why);
             }
             let left = left_to_ask(facts, sim.game.position, &trail, stood_at.1);
-            let off = unheld(&still_the_player_s(left.iter(), stood_last.unwrap_or(sim.game.position), walked), &people, sim.game.position);
+            let off = unheld(&still_the_player_s(left.iter(), stood_last.unwrap_or(sim.game.position), walked), asked(&people, &sim.game.map, &stood_at.0), sim.game.position);
             return match off.first() {
                 Some((_, why)) => End::Unlisted { why: format!("{why} (the walk began at {},{})", stood_at.1 .0, stood_at.1 .1), who: off.iter().map(|o| o.0).collect(), did },
                 None => End::Ran(did),
@@ -897,6 +901,13 @@ fn where_people_are_seen_after_a_scene_is_read_from_the_list() {
     assert!(unseen(facts, &[(3, Cell(16, 13))], Cell(1, 1)).expect("player off").contains("the player"));
 }
 
+#[test]
+fn a_person_is_not_asked_of_another_map_s_people_after_a_warp() {
+    let facts = [Fact { who: Some(3), cells: vec![Cell(1, 1)], beside: false }];
+    let lab = [(3, Cell(16, 16))];
+    assert!(unheld(&facts, asked(&lab, "pallet", "pallet"), Cell(0, 0)).len() == 1);
+    assert!(unheld(&facts, asked(&lab, "lab", "pallet"), Cell(0, 0)).is_empty());
+}
 #[test]
 fn a_person_s_step_off_the_floor_or_onto_another_is_told() {
     assert_eq!(bad_step(1, Cell(1, 1), true, &[Cell(2, 2)]), None);
