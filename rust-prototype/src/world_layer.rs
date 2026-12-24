@@ -440,8 +440,9 @@ impl Laid {
     /// How far aside of his cell one is drawn who stands on `cell` facing `facing`, in cells: across his facing, onto the point the thing
     /// in front of him is drawn at (`shown`), a cell at most. So he stands before the thing that goes where things are closer than cells.
     pub fn aside(&self, place: &str, cell: Cell, facing: Cell) -> (f32, f32) {
-        let _ = (place, cell, facing);
-        (0., 0.)
+        let front = Cell(cell.0 + facing.0, cell.1 + facing.1);
+        let point = self.layers.iter().filter(|l| l.firered == place).find_map(|l| l.shown.iter().find(|(id, _)| l.cells.get(*id) == Some(&front)).map(|(_, p)| *p));
+        point.map_or((0., 0.), |[x, _, z]| if facing.0 == 0 { ((x - 0.5 - front.0 as f32).clamp(-1., 1.), 0.) } else { (0., (z - 0.5 - front.1 as f32).clamp(-1., 1.)) })
     }
 
     /// The place a zone is in this world.
