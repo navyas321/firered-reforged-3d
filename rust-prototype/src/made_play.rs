@@ -263,6 +263,9 @@ fn node_height(node: u32) -> f32 {
     }
 }
 
+/// A move's soft card thins where it meets the scene, as a field effect's does.
+const MOVES_FADE: bool = true;
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
     mut c: Commands,
@@ -312,20 +315,30 @@ pub(super) fn draw(
         let key = director.player.kind_on(b, director.directing(), &screen.battle);
         if catalog.has(&key) { catalog.height(&key) } else { HEIGHT_M }
     });
+    // Beside each point the way its node faces (its own forward in the model's file).
+    let mut ways = [[None; 8]; 2];
+    let mut who = 0;
     let points = sides.map(|b| {
         let mut at = [None; 8];
         if let Some((root, _)) = pokemon.iter().find(|(_, ch)| ch.battle_side() == Some(b) && !ch.is_trainer()) {
             for (name, place) in parts.iter_descendants(root).filter_map(|e| bones.get(e).ok()) {
                 if let Some(n) = point_of(name.as_str()) {
                     at[n] = Some(place.translation());
+                    ways[who][n] = Some(place.rotation() * Vec3::Z);
                 }
             }
         }
+        who += 1;
         at
     });
     let anchor = |who: usize, node: u32| {
         let who = who.min(1);
-        anchor_at(layout.battler(sides[who]), sides[who], heights[who], node, points[who].get(node as usize).copied().flatten())
+        let (ahead, node) = (node & made_move::AHEAD != 0, node & !made_move::AHEAD);
+        let mut at = anchor_at(layout.battler(sides[who]), sides[who], heights[who], node, points[who].get(node as usize).copied().flatten());
+        if let Some(way) = ways[who].get(node as usize).copied().flatten().filter(|_| ahead) {
+            at.pos = (Vec3::from(at.pos) + way).to_array();
+        }
+        at
     };
     // A camera is placed by the points that hold still: one that rode a head's idle motion would sway.
     let still = |who: usize, node: u32| {
@@ -408,7 +421,7 @@ pub(super) fn draw(
         }
         (s, &m.files)
     });
-    lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", drawn, camera.0.rotation, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), false));
+    lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", drawn, camera.0.rotation, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), MOVES_FADE));
 }
 
 /// What a particle's entity is asked for by the query that moves it again.
@@ -439,12 +452,10 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let (shape, place) = match &emitter.mesh {
             _ if strip => (meshes.add(strip_mesh(&s, turned * Vec3::Z)), Transform::from_translation(Vec3::from(s.pos))),
             Some(data) => {
-                let rotation = s.turn3.map_or_else(|| Quat::from_rotation_y(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z));
-                // Before the lens a mesh turns with the camera.
-                let rotation = if s.lens { turned * rotation } else { rotation };
+                let rotation = mesh_turn(&emitter.draw, &s, turned);
                 (
                     made.meshes.entry((s.file.clone(), s.emitter)).or_insert_with(|| meshes.add(particle_mesh(data))).clone(),
-                    Transform { translation: Vec3::from(s.pos), rotation, scale: Vec3::splat(s.size[0]) },
+                    Transform { translation: Vec3::from(s.pos), rotation, scale: mesh_scale(&s) },
                 )
             }
             None => (quad.clone(), drawn(&emitter.draw, emitter.pivot, picture.quarter, &s, turned)),
@@ -601,8 +612,53 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
     }
 }
 
+/// How large a particle's mesh is made: each of Let's Go's three sizes its own way (a beam grows ten times as long as it grows wide); a file of
+/// Brilliant Diamond's (`screen`) keeps the one size it was looked at with.
+fn mesh_scale(s: &made_move::Sprite) -> Vec3 {
+    if s.screen { Vec3::splat(s.size[0]) } else { Vec3::new(s.size[0], s.size[1], s.deep) }
+}
+
+/// How a particle's mesh is turned: about the upright, or as its whole start turn says; a stretched one is made along +y and
+/// lies along its flight (which the camera has already turned, where it flies before the lens).
+fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat) -> Quat {
+    let rotation = s.turn3.map_or_else(|| Quat::from_rotation_y(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z));
+    if let Some(way) = s.along.filter(|_| draw == "stretched") {
+        return Quat::from_rotation_arc(Vec3::Y, Vec3::from(way)) * rotation;
+    }
+    // Before the lens a mesh turns with the camera.
+    if s.lens { eye * rotation } else { rotation }
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_mesh_is_made_as_large_as_its_file_says_each_way() {
+        use super::{made_move, mesh_scale};
+        use bevy::prelude::Vec3;
+        let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+            {"count":1,"life":60,"size":[100,300,200],"draw":"stretched"}]}}"#;
+        let mut s = made_move::Made::parse(text).expect("the made-up move reads").sprites(10., |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. }).remove(0);
+        s.screen = false;
+        assert!(mesh_scale(&s).abs_diff_eq(Vec3::new(1., 3., 2.), 1e-4), "{:?}", mesh_scale(&s));
+        s.screen = true;
+        assert!(mesh_scale(&s).abs_diff_eq(Vec3::ONE, 1e-4), "{:?}", mesh_scale(&s));
+    }
+
+    #[test]
+    fn a_stretched_mesh_lies_along_its_flight() {
+        use super::{made_move, mesh_turn};
+        use bevy::prelude::{Quat, Vec3};
+        // HYPER BEAM's and HYDRO PUMP's beams: made along +y, "stretched", flying along z: they stood upright on the target.
+        let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+            {"count":1,"life":60,"size":[1,1,1],"draw":"stretched","speed":0.005,"direction":[0,0,1]}]}}"#;
+        let made = made_move::Made::parse(text).expect("the made-up move reads");
+        let mut s = made.sprites(10., |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. }).remove(0);
+        s.along = Some([0., 0., 1.]);
+        let end = mesh_turn("stretched", &s, Quat::IDENTITY) * Vec3::Y;
+        assert!(end.abs_diff_eq(Vec3::Z, 1e-4), "{end:?}");
+        assert!((mesh_turn("mesh", &s, Quat::IDENTITY) * Vec3::Y).abs_diff_eq(Vec3::Y, 1e-4), "one that is not stretched stands as made");
+    }
     /// A particle's picture is drawn far larger than its pixels: read with the loader's own default (nearest) its edges are steps.
     #[test]
     fn a_made_moves_picture_is_read_smoothed() {
@@ -621,7 +677,7 @@ mod tests {
     #[test]
     fn a_card_in_its_emitters_plane_does_not_turn_with_the_eye() {
         let s = made_move::Sprite {
-            file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 1.], rgba: [1.; 4], cell: 0, turn: 0.5, blend: made_move::Blend::Over,
+            file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 1.], deep: 1., rgba: [1.; 4], cell: 0, turn: 0.5, blend: made_move::Blend::Over,
             second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false,
             lens: false, strip: Vec::new(), lie: None,
         };
@@ -647,7 +703,7 @@ mod tests {
             mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
             let files = std::collections::HashMap::from([("mist".to_string(), vec![made_move::Emitter { picture: Some(picture), soft, ..Default::default() }])]);
-            let sprite = made_move::Sprite { file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
+            let sprite = made_move::Sprite { file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
                 second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, lens: false, strip: Vec::new(), lie: None };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), Quat::IDENTITY,
@@ -662,7 +718,8 @@ mod tests {
     fn a_soft_emitter_s_sprite_wears_the_own_material_with_its_distance() {
         assert_eq!(laid_soft(Some(1.), true), (1., true));
         assert_eq!(laid_soft(None, true), (0., true));
-        assert_eq!(laid_soft(Some(1.), false), (0., true), "a move's particles do not fade");
+        assert_eq!(laid_soft(Some(1.), false), (0., true));
+        assert_eq!(laid_soft(Some(1.), MOVES_FADE), (1., true), "a move's soft card thins where it meets the ground, as the game's does");
     }
 
     #[test]
