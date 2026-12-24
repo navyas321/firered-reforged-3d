@@ -501,8 +501,9 @@ def leaders(place, cells, spots, walked):
     out = {}
     for n in place.get("npcs", []):
         ident = "npc:%d" % n["local_id"]
-        if own and ident in cells and str(n.get("graphics", "")).endswith(LEADERS) and not any(tuple(s["cell"]) == tuple(cells[ident]) for s in own):
-            free = [s for s in own if tuple(s["cell"]) not in {tuple(c) for c in cells.values()}]
+        # already at the back: on a leader spot no more than two rows below the northmost (Celadon's second one is by the door)
+        if own and ident in cells and str(n.get("graphics", "")).endswith(LEADERS) and not any(tuple(s["cell"]) == tuple(cells[ident]) and s["cell"][1] <= own[0]["cell"][1] + 2 for s in own):
+            free = [s for s in own if tuple(s["cell"]) not in {tuple(c) for i, c in cells.items() if i != ident}]
             if free:
                 cells[ident], out[ident] = tuple(free[0]["cell"]), free[0]["id"]
     return out
