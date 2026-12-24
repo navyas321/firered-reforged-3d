@@ -16,7 +16,7 @@ import gf2glb
 import make_zone
 import made_land
 import made_gates
-from test_door_leaves import clip as door_clip, fixed_trans, rot_track
+from test_door_leaves import clip as door_clip, fixed_trans, rot_track, trans_track
 from test_material_anim import build, clip, track
 from test_make_materials import Table, flatbuffer
 
@@ -385,6 +385,35 @@ def test_a_placed_machine_keeps_each_of_its_motion_files_as_a_clip_by_its_suffix
     piece, = json.loads((world / 'models' / 'A.json').read_text())['pieces']
     j, _ = read((world / piece['model']).read_bytes())
     assert [a['name'] for a in j['animations']] == ['l', 's'] and [n['name'] for n in j['nodes']] == ['ball_joint1']
+
+
+def test_the_healing_machine_says_where_its_balls_and_cards_stand_and_what_its_screen_does(tmp_path, monkeypatch):
+    """The machine's model names six places for the balls (bones `poke0N_posi`), a second model holds the six cards that fly up before its screen,
+    one motion file a card, and the heal's clip `_s` slides the screen's pictures: the piece's row says all three."""
+    corners = [(0, 0, 0), (10, 0, 0), (0, 10, 0)]
+    data = b''.join(struct.pack('<3f2f4B', x, y, z, 0.25, 0.75, 0, 0, 0, 0) for x, y, z in corners)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=11, fmt=3, count=4)]
+    bones = [part(), dict(part((46.0, 73.0, 62.0)), name='poke02_posi', parent=0), dict(part((-46.0, 73.0, 62.0)), name='poke01_posi', parent=0)]
+    model = dict(textures=['brick'], materials=[dict(name='wall', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=bones, meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+    settings = [dict(name='wall', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='brick', sampler={})])]
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    motions = tmp_path / 'romfs' / 'bin' / 'field' / 'model' / 'anm'
+    motions.mkdir(parents=True)
+    for name, joint, to in (('pc_poke01', 'joint1', (-93.0, 237.0, 117.0)), ('pc_poke02', 'joint2', (1.0, 237.0, 117.0))):
+        (motions / (name + '.gfbanm')).write_bytes(door_clip([(joint, trans_track([0, 1, 4], [(0.0, -84.0, 10.0), to, to]))], frames=5))
+    screen = dict(frames=60, fps=30, materials={'box_sha': {'Tex01_Translate_U': dict(kind=2, keys=[[0, 0.0625], [59, 1.0]])}})
+    monkeypatch.setattr(make_zone, 'screen_tracks', lambda romfs: screen)
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    spot = dict(id='A:object:0', kind='object', cell=[1, 1], at=[1, 0, 1], model='pc_machine.gfbmdl')
+    (world / 'zones' / 'A.json').write_text(json.dumps(dict(origin=[0, 0], width=4, height=4, spots=[spot])))
+    assert make_zone.make_world(str(tmp_path / 'romfs'), str(world), str(tmp_path), log=lambda line: None) == ['A']
+    piece, = json.loads((world / 'models' / 'A.json').read_text())['pieces']
+    heal = piece['heal']
+    assert heal['balls'] == [[-0.46, 0.73, 0.62], [0.46, 0.73, 0.62]], 'in the order of their numbers, from the piece'
+    assert heal['cards'] == [[-0.93, 2.37, 1.17], [0.01, 2.37, 1.17]], "each card where its own clip leaves it"
+    assert heal['screen'] == screen
 
 
 def test_a_joint_under_a_turned_part_turns_about_that_part_s_axes():
@@ -897,7 +926,8 @@ def test_furniture_that_answers_and_has_no_piece_is_stood_on_its_cell(tmp_path, 
     (tmp_path / 'zones' / 'z.json').write_text(json.dumps(dict(zone='z', origin=[0, 0], width=4, height=3, cells=['####', '#..#', '####'],
                                                               spots=[], furniture=[dict(name='bm_tv01', cells=[[2, 0]])])))
     (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(acts=[dict(cell=[0, 1], behavior=0x94), dict(cell=[2, 0], behavior=0x86)],
-                                                                also=[dict(acts=[dict(cell=[1, 0], behavior=0x9C)])])))
+                                                                also=[dict(acts=[dict(cell=[1, 0], behavior=0x9C), dict(cell=[1, 1], behavior=0x26),
+                                                                                  dict(cell=[2, 1], behavior=0x27)])])))
     said = []
     make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=said.append)
     pieces = json.loads((tmp_path / 'models' / 'z.json').read_text())['pieces']
@@ -905,6 +935,7 @@ def test_furniture_that_answers_and_has_no_piece_is_stood_on_its_cell(tmp_path, 
     assert [(p['at'], p['turn'], p['scale']) for p in made] == [([0.5, 0.0, 1.5], 90, [0.5, 0.5, 0.5])], said
     # (every answering kind has a piece now, so the example is a behaviour outside the answering set: it is still named, not passed over)
     assert any('0x9c' in line.lower() for line in said), 'a kind nothing is made of yet is named'
+    assert not any('0x26' in line or '0x27' in line for line in said), 'thin ice is the floor (cell_things), no furniture'
 
 
 def test_every_answering_kind_of_firered_s_furniture_has_a_thing_to_stand_there():
@@ -3020,3 +3051,21 @@ def test_no_doorway_stands_on_a_way_between_two_places_under_the_sky():
             return 'pieces/frame.glb', set(), 0.1
     rows = make_zone.buildings(zone, {'isle': zone, 'far': dict(kind='town'), 'cave': dict(kind='cave')}, Doors())[0]
     assert [r['way'] for r in rows] == ['isle:door:1']
+
+
+def test_a_thing_stands_on_no_walked_cell_in_front_of_it(tmp_path, monkeypatch):
+    """FireRed lets the front of its furniture be walked: a thing laid over those cells stood round the player."""
+    table = {'furnished': {'a_room': [{'cells': [1, 1, 2, 3], 'from': 'r', 'part': 'desk'}, {'cells': [4, 2, 1, 1], 'from': 'r', 'part': 'desk'},
+                                      {'cells': [0, 2, 1, 2], 'from': 'r', 'part': 'desk'}]}}
+    (tmp_path / 'dress.json').write_text(json.dumps(table))
+    monkeypatch.setattr(make_zone, 'DRESS', str(tmp_path / 'dress.json'))
+
+    class Desks(make_zone.Pieces):
+        def part(self, zone, part):
+            self.size['desk'] = [2.0, 3.0]
+            return 'desk', set(), 0, True
+    cells = ['......', '.##...', '.##...', '......', '......']
+    rows, _, taken = make_zone.furnished(dict(zone='a_room', width=6, height=5, cells=cells), Desks('', str(tmp_path), str(tmp_path)), print)
+    assert rows[0]['at'] == [2.0, 0.0, 2.0] and rows[0]['scale'] == [1.0, 1, round(2 / 3, 4)] and taken == {(1, 1), (2, 1), (1, 2), (2, 2)}
+    assert rows[1]['at'] == [4.5, 0.0, 2.5]      # one that stands wholly on walked floor stays where it is named
+    assert rows[2]['at'] == [0.5, 0.0, 3.0]      # and so does one with no shut cells behind (a stair, a seat)

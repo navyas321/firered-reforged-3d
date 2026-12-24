@@ -56,7 +56,7 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 54
+MADE = 55
 UNITS = 100.0                                   # Let's Go units in one cell
 # pieces that only cast a shadow are not drawn (Viridian Forest's shade card is written, marked to cast alone: `SHADE_CARD`)
 SKIPPED = gf2glb.SKIP_SHADERS
@@ -1333,6 +1333,22 @@ class Pieces:
         write(os.path.join(self.world, uri), data)
         return uri, worn(data), []
 
+    def heal(self):
+        """What the healing machine's piece says of the heal, from the piece's own origin in cells: the six places its model names for the balls
+        (bones `poke01_posi` to `poke06_posi`), where each of the six cards of `pc_poke`'s own clips ends up before the screen, and the screen's
+        slides (screen_tracks)."""
+        found = self.source[0]('pc_machine.gfbmdl')
+        bones = found[0]['bones'] if found else []
+        at = {b['name']: placed(bones, i, (0, 0, 0)) for i, b in enumerate(bones)}
+        balls = [[round(c / UNITS, 2) for c in at[n]] for n in ('poke%02d_posi' % k for k in range(1, 7)) if n in at]
+        cards = []
+        motions = motions_of(self.romfs, 'pc_poke.gfbmdl')
+        for k in range(1, 7):
+            keys = (motions.get('%02d' % k, {}).get('bones', {}).get('joint%d' % k) or {}).get('trans')
+            if keys:
+                cards.append([round(c / UNITS, 2) for c in keys[-1][1]])
+        return dict(balls=balls, cards=cards, screen=screen_tracks(self.romfs))
+
     def piece(self, name, parts=None, opens=False):
         """(the piece's path in the world folder, the pictures it names, the pictures it misses), or None when the files hold no model `name`.
         `parts`: the beginnings of the names of the parts taken, all when None. `opens`: with the model's own motion files, where the files hold
@@ -1362,6 +1378,18 @@ class Pieces:
         write(os.path.join(self.world, uri), data)
         self.made[key] = uri, worn(data), missing
         return self.made[key]
+
+
+def screen_tracks(romfs):
+    """The heal's screen: of the healing machine's clip `_s`, the slides of the first pictures across (`Tex01_Translate_U`), as the game plays a
+    material's clip (scene_anim.rs): {frames, fps, materials}; None where the files hold no such clip."""
+    path = os.path.join(romfs, 'bin', 'field', 'model', 'anm', 'pc_machine_s.gfbanm')
+    if not os.path.isfile(path):
+        return None
+    with open(path, 'rb') as f:
+        read = material_anim.decode(f.read())
+    kept = {m: {t: v for t, v in tracks.items() if re.fullmatch(r'Tex01_Translate_U', t)} for m, tracks in read['materials'].items()}
+    return dict(frames=read['frames'], fps=read['fps'], materials={m: t for m, t in kept.items() if t})
 
 
 def write(path, data):
@@ -1685,7 +1713,9 @@ def dressed(zone, dress, taken=(), busy=(), ground=True):
                 continue
             h = height(min(int(x), len(cells[0]) - 1), min(int(z), len(cells) - 1))
             up = edge.get('rises', {}).get(uri, 1)
-            out.append(dict(model=uri, at=[x, round(h + lift * up, 4), z], turn=turn, scale=[scale, up, 1], dress=True))
+            if edge['top'] and 'foot' not in edge:      # a cliff's flat foot goes under the floor and the sea: it stood out of the water in teeth
+                h, up = h - FOOT_SINK, up * (edge['top'] + FOOT_SINK - TOP_UNDER) / edge['top']
+            out.append(dict(model=uri, at=[x, round(h + lift * up, 4), z], turn=turn, scale=[scale, round(up, 4), 1], dress=True))
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
             deep = 'wall_scale' in dress and walls and walls[z][x] == 't'      # a wood: a tree on every cell of it, not only its edge
@@ -1780,6 +1810,12 @@ def furnished(zone, pieces, log):
     for row in rows:
         x, z, w, d = row['cells']
         turn = row.get('turn', 0)
+        if not (row.get('rule') or row.get('wall') or row.get('sunk')):      # FireRed lets its furniture's front be walked: it stands behind that
+            back = d
+            while back > 1 and all(cells[z + back - 1][cx] == '.' for cx in range(x, x + w)):
+                back -= 1
+            if all(cells[cz][cx] == '#' for cz in range(z, z + back) for cx in range(x, x + w)):      # a stair or a seat walked through stays
+                d = back
         if 'rule' in row:
             kind = row['rule']
             length = row.get('length', (d if turn in (90, 270) else w) if kind in made_gates.LONG else 1)
@@ -1885,6 +1921,12 @@ def carried(zone, under, tile, zones=None):
 
 
 STEP_FACE = 1.2      # cells a piece of carried ground hangs down its sides: more than one level of the ground, so no step shows the sky
+
+
+FOOT_SINK = 0.2      # cells a cliff length stands under its floor: the sea's sheet lies 0.12 under the ground
+
+
+TOP_UNDER = 0.005      # cells a cliff length's top stays under the ground laid on the rock: at one height the two fought
 
 
 def ground_tile(own, materials, pictures, world):
@@ -2295,7 +2337,8 @@ def room_wear(romfs, world, work, asked):
     if not source:
         return None
     model, settings, texdir = source[:3]
-    found = material_of(model, asked['material'])
+    named = [asked['material']] if isinstance(asked['material'], str) else asked['material']      # the wallpaper first, then the trim
+    found = next((i for i in (material_of(model, name) for name in named) if i is not None), None)
     out = worn_of(world, model, settings, texdir, found) if found is not None else None
     let_go(source)
     return out
@@ -2714,11 +2757,16 @@ def furnished_cells(zone):
     return {(cx, cz) for row in rows if 'rule' not in row for x, z, w, d in [row['cells']] for cx in range(x, x + w) for cz in range(z, z + d)}
 
 
+THIN_ICE = (0x26, 0x27)      # FireRed's thin and cracked ice (metatile behaviours)
+
+
 def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
     out, files = [], set()
     furnished = furnished_cells(zone)
     for (x, z), behavior in made_furniture.lacking([a for what, a in asked if what == 'act'], zone):
+        if behavior in THIN_ICE:      # an act of the floor: cell_things() lays the ice
+            continue
         if behavior in made_furniture.MADE_BY_RULE:
             made = pieces.by_rule(made_furniture.MADE_BY_RULE[behavior])
         else:
@@ -2891,7 +2939,8 @@ def place(zone, pieces, log, shut=None, taken=None, idle=()):
         gate = (shut or {}).get(spot.get('id'))
         gone = (taken or {}).get(spot.get('id'))
         out += [dict(model=uri, at=a, turn=spot.get('turn', 0), scale=spot.get('scale', [1, 1, 1]), **({'gate': gate} if gate else {}),
-                     **({'removable': gone} if gone else {})) for a in at]
+                     **({'removable': gone} if gone else {}),
+                     **({'heal': pieces.heal()} if spot['model'] == 'pc_machine.gfbmdl' else {})) for a in at]
     for door in zone.get('doors', []):      # a door's leaf, where the zone file names one: the piece says whose it is, so the game can open it
         leaf = door.get('leaf')
         made = leaf and pieces.piece(leaf['model'], opens=True)

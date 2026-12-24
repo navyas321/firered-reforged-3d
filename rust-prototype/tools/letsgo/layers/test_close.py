@@ -511,3 +511,18 @@ def test_a_sign_one_side_cannot_read_while_the_gate_stands_is_no_reason_to_leave
     shut = {tuple(one["layer"]["cells"]["npc:1"])}
     sides = [close._flood(floor(".......") - shut, {at}) for at in ways.values()]
     assert not sides[0] & sides[1] and any(close._touches(tuple(one["layer"]["cells"]["sign:1,0"]), side) for side in sides)
+
+
+def test_a_gate_house_s_two_corridors_stay_two_though_the_way_through_one_is_checked():
+    """Route 16: FireRed walls the upper corridor from the lower; Let's Go's one hall joins them, round the Snorlax on the road."""
+    room = floor("......", "......", "......")
+    ways = {"warp:0,0": (0, 0), "warp:5,0": (5, 0), "warp:0,2": (0, 2), "warp:5,2": (5, 2)}
+    connected = {"warp:0,0": {"warp:0,0", "warp:5,0"}, "warp:5,0": {"warp:0,0", "warp:5,0"}, "warp:0,2": {"warp:0,2"}, "warp:5,2": {"warp:5,2"}}
+    upper, lower = ["warp:0,0", "warp:5,0"], ["warp:0,2", "warp:5,2"]
+    never = {(a, b) for a in upper for b in lower} | {(b, a) for a in upper for b in lower}
+    one = case("bike", room, {"cells": {}, "triggers": [{"events": ["trigger:3,2"], "cells": [[3, 2]]}]}, ways, {}, connected, never=never, lines={"trigger:3,2"}, place="route16_gate_1f")
+    one["layer"]["cells"]["trigger:3,2"] = [3, 2]
+    close.widen([one])
+    shut = {tuple(b["cell"]) for b in one["layer"]["blocked"]}
+    walked = close._flood(room - shut, {(0, 0)})
+    assert (5, 0) in walked and (0, 2) not in walked and (5, 2) not in walked

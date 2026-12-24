@@ -1,1 +1,6 @@
-{"zone": "town006", "firered": "vermilion", "rows": []}
+{"zone": "town006", "firered": "vermilion", "rows": [
+  {"line": ["trigger:22,33", "trigger:23,33"], "cells": [[43, 36], [44, 36]],
+   "why": "the ticket check stands on the pier, three cells wide as FireRed's, not across the whole water front"},
+  {"line": ["trigger:22,32", "trigger:23,32"], "cells": [[43, 35], [44, 35]], "why": "the step just inland of the check"},
+  {"event": "npc:6", "cell": [45, 36], "why": "the sailor stands at the end of the check, as FireRed has him"}
+]}
