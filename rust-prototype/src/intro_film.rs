@@ -277,6 +277,11 @@ pub fn puffs(frame: u32) -> Vec<(u32, f32)> {
     (0..14).filter_map(|k| frame.checked_sub(lands + 2 * (k / 2)).map(|age| (k, age as f32 / 60.)).filter(|(_, age)| *age <= 0.7)).collect()
 }
 
+/// How far up GENGAR's bob has it, FireRed px: once each 30 frames from shot 9, held while it swipes.
+pub fn bob(_frame: u32) -> f32 {
+    0.
+}
+
 pub fn replay_due(idle_frames: u32) -> bool {
     idle_frames >= REPLAY_AFTER
 }
@@ -394,6 +399,14 @@ mod tests {
         assert_eq!(puffs(lands).len(), 2, "one pair");
         assert_eq!(puffs(lands + 13).len(), 14, "seven pairs along the slide");
         assert!(puffs(lands + 80).is_empty(), "and they are gone");
+    }
+
+    #[test]
+    fn gengar_bobs_every_30_frames_from_where_it_comes_in_and_holds_while_it_swipes() {
+        let come = start_of(9);
+        assert_eq!((bob(come - 1), bob(come)), (0., 0.));
+        assert!(bob(come + 15) > 1. && bob(come + 30) < 0.01 && bob(come + 45) > 1.);
+        assert!((start_of(11)..start_of(12)).all(|f| bob(f) == 0.));
     }
 
     #[test]
