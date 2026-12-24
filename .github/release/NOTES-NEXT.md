@@ -44,6 +44,7 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 - The title screen keeps its song when your last save was made on the bicycle or surfing.
 - A Pokémon knocked back by a move blinks.
 - A way blocked by a person opens once they have moved on.
+- People walking out of a door or up to someone during a scene stay on the floor.
 
 **Maps and story**
 
