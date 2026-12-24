@@ -916,9 +916,10 @@ fn a_walk_counts_a_push_as_one_press_and_asks_for_surf_at_the_water() {
     assert!(!at_the_water(1, 1, false) && !at_the_water(3, 3, false) && !at_the_water(3, 1, true));
 }
 #[test]
-fn a_wild_battle_does_not_take_the_walk_as_a_script_does() {
-    assert!(met_wild(true, true));
-    assert!(!met_wild(false, true) && !met_wild(true, false) && !met_wild(false, false));
+fn a_puzzle_walk_is_played_with_repel_on() {
+    let mut events = firered_native_prototype::core::Events::default();
+    keep_wild_off(&mut events);
+    assert_eq!(events.var_get(0x4020).ok(), Some(9999));
 }
 #[test]
 fn a_person_s_step_off_the_floor_or_onto_another_is_told() {
@@ -1101,9 +1102,10 @@ fn pushed(before: Option<u16>, now: Option<u16>) -> bool {
 fn at_the_water(here: u8, ahead: u8, mounted: bool) -> bool {
     ahead == 1 && here != 1 && !mounted
 }
-/// A battle with no script behind it: a wild one, met on a step.
-fn met_wild(idle: bool, battle: bool) -> bool {
-    idle && battle
+/// FireRed's REPEL count for the whole of a walk (VAR_REPEL_STEP_COUNT), the party's lead above every wild one: a wild battle met on a
+/// step ended the walk's line, its other presses were dropped and every later line began short.
+fn keep_wild_off(events: &mut firered_native_prototype::core::Events) {
+    events.var_set(0x4020, 9999).unwrap();
 }
 /// The bot's script `lines` fed to the rig from the start `spec`. A walk ends early where a script takes over, as the bot's does.
 fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
@@ -1111,6 +1113,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
         Ok(stood) => stood,
         Err(end) => return end,
     };
+    keep_wild_off(&mut app.world_mut().resource_mut::<Session>().state.events);
     let before = events(&app);
     let place = |app: &App| {
         let game = &app.world().resource::<Simulation>().game;
@@ -1139,10 +1142,6 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                         continue;
                     }
                     let moved = place(&app) != from;
-                    // (a wild battle is fought and the line goes on: its other presses were dropped, and every later line began short)
-                    if met_wild(idle(&app), battle_on(&app)) {
-                        end_battle(&mut app, 0);
-                    }
                     let taken = !idle(&app) || battle_on(&app);
                     settled(&mut app);
                     if taken {
@@ -1174,6 +1173,10 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                         stopped_at.get_or_insert(format!("line {}: the way is blocked at {} {},{}", number + 1, at.0, at.1 .0, at.1 .1));
                         break;
                     }
+                }
+                if std::env::var_os("FR3D_PROOF_TRACE").is_some() {
+                    let at = place(&app);
+                    println!("PROOF AT {spec} line {} {way:?} x{steps} | {} {},{}", number + 1, at.0, at.1 .0, at.1 .1);
                 }
             }
             Line::Face(way) => app.world_mut().resource_mut::<Simulation>().game.facing = way,
