@@ -47,7 +47,8 @@ def test_an_added_route_s_rock_wears_let_s_go_s_cliff_along_its_run_with_ground_
     pieces = json.loads((tmp_path / 'models' / 'isle.json').read_text())['pieces']
     worn_by = {p['model']: tuple(box_of(tmp_path / p['model'])[1]) for p in pieces}
     cliffs = [(p['at'], p['turn'], p['scale']) for p in pieces if 'cliff01_com_grass01_com' in worn_by[p['model']]]
-    assert ([2.0, 0.0, 1], 0, [1.0, 1, 1]) in cliffs      # one length under the four rock cells, facing the floor
+    assert ([2.0, -0.2, 1], 0, [1.0, 1.2, 1]) in cliffs      # one length under the four rock cells, facing the floor: its flat foot sunk under
+    # the floor and the water (it lay over the sea as saw teeth), its top still a cell up
     lid = [corners for p in pieces if p['at'] == [0, 0, 0] for _, corners in make_zone.made_triangles((tmp_path / p['model']).read_bytes())
            if all(abs(c[1] - 1.0) < 1e-4 for c in corners)]      # the made ground's top of the rock (made_ground.py)
     assert lid and {(min(c[0] for c in t), max(c[0] for c in t)) for t in lid} == {(0, 1), (1, 2), (2, 3), (3, 4)}
