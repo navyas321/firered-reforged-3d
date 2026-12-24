@@ -38,6 +38,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 - Signs at Pokémon Centers, shops and routes, and posters and shelves, stand at their proper size where you read them.
 - Shores and steps on the Sevii Islands are whole: no loose pieces of bank on the grass, and the steps have closed sides.
+- The ice in Icefall Cave is a real sheet of ice, with frost at its edges and cracks where you step on thin ice.
 - The Trainer Tower's lobby is made on every install.
 - A person the story swaps in no longer shows another person's name above their words.
 - Victory Road's torches burn in flames, not in stacks of orange squares.
