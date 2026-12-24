@@ -231,8 +231,8 @@ def with_pictures(emitters, slots):
 
 
 # Who the sequence's motions move, and the pack the game keeps each in (bin/archive/). The partner's two (bd0001, bd0002) have no
-# entry: FireRed's player has no partner beside him here.
-ACTORS = {'tr0001': 'chara/data/tr/tr0001_00_hero', 'tr0002': 'chara/data/tr/tr0002_00_heroine',
+# entry: FireRed's player has no partner beside him here. The two players are FireRed's own, RED and GREEN, as the field draws them.
+ACTORS = {'tr0001': 'chara/data/tr/tr0022_00_red', 'tr0002': 'chara/data/tr/tr0023_00_green',
           'tr0006': 'chara/data/tr/tr0006_00_masaki', 'pm0033': 'pokemon/pm0033_00'}
 # FireRed's Pokemon is CLEFAIRY: it takes the path Let's Go's NIDORINO is moved on, with its own motions (their bones differ).
 STANDS = {'pm0033': 'pokemon/pm0035_00'}
@@ -293,6 +293,31 @@ def stand_clips(named):
     return {'Idle': clips['FieldIdle'] or clips['Idle'], 'Walk': clips['Walk']}
 
 
+def worn_by(motion, waist, own):
+    """A scene's motion for a person it was not made for: the turns are the skeleton's they share, its Waist is raised by what the body is
+    taller (`waist`: this body's height of it, `own`: the height the motion was made for), and no other joint is moved off its own body."""
+    bones = {}
+    for name, track in motion['bones'].items():
+        keys = track.get('trans')
+        if name == 'Waist' and keys:
+            keys = [(f, (v[0], v[1] * waist / own, v[2])) for f, v in keys]
+        elif name != 'Origin':
+            keys = None
+        bones[name] = dict(track, trans=keys)
+    return dict(motion, bones=bones)
+
+
+# How high the Waist of the two players stands whom the scene's motions were made for (tr0001, tr0002).
+PLAYER_WAIST = 58.7
+
+
+def waist_of(pack):
+    import gfbmdl
+    import gfpak
+    model = next(gfbmdl.load(d) for _, d in gfpak.read(pack) if d[:4] == b'\x20\x00\x00\x00')
+    return next(b for b in model['bones'] if b['name'] == 'Waist')['trans'][1]
+
+
 def actor(pack, motion, out_path):
     """One of the scene's people or Pokemon: the game's own pack (model and pictures) with the scene's motion for it, to .glb; with
     no motion, its own standing and walking ones."""
@@ -305,7 +330,10 @@ def actor(pack, motion, out_path):
     else:
         with open(motion, 'rb') as f:
             clips = {'Play': gfbanm.load(f.read())}
-    return char2glb.convert(pack, out_path, clips=clips)
+        if any(player in motion for player in ('tr0001', 'tr0002')):
+            clips = {'Play': worn_by(clips['Play'], waist_of(pack), PLAYER_WAIST)}
+    # Its Origin goes where the scene takes it: BILL comes out of the smoke, the player runs from the computer.
+    return char2glb.convert(pack, out_path, clips=clips, travels=motion is not None)
 
 
 def cell_waves(romfs, out_dir, cues, sounds=None):

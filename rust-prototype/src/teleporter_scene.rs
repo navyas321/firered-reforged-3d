@@ -319,7 +319,7 @@ impl Scene {
     }
     /// A machine is at work (its housing's task): a door that opens for BILL is not yet the separation.
     pub fn separating(&self) -> bool {
-        self.running()
+        self.housing.iter().any(Option::is_some)
     }
     /// The machines the tasks found.
     pub fn machines(&self) -> Option<&Machines> {
