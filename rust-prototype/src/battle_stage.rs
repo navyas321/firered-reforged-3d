@@ -4126,3 +4126,20 @@ mod no_stage_tests {
         assert_eq!((super::no_stage_reason(true, 3), super::no_stage_reason(false, 0)), (None, None));
     }
 }
+
+#[cfg(test)]
+mod model_piece_view_tests {
+    use bevy::prelude::{Transform, Vec3};
+
+    /// BONE CLUB's bone as its file places it (0.8 up, 2.5 m ahead of the target) stands inside the home view. The view a move's
+    /// model piece is lost in is a close one by one Pokemon, not this one.
+    #[test]
+    fn the_home_view_holds_where_bone_club_stands_its_bone() {
+        let bone = super::SINGLE_SPOTS[1] + Vec3::Y * 0.8 + super::facing(1) * Vec3::Z * 2.5;
+        let wide = super::WIDE_SINGLE;
+        let camera = Transform::from_translation(wide.eye()).looking_at(wide.look, Vec3::Y);
+        let seen = camera.rotation.inverse() * (bone - wide.eye());
+        let half = (wide.lens.to_radians() * 0.5).tan();
+        assert!(seen.z < 0. && seen.y.abs() < half * -seen.z && seen.x.abs() < half * 16. / 9. * -seen.z, "{seen:?}");
+    }
+}
