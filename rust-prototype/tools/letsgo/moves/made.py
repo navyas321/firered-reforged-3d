@@ -224,6 +224,28 @@ def mapped(img, channels):
     return Image.merge('RGBA', [Image.new('L', img.size, 255 * c) if c < 2 else stored[c - 2] for c in channels])
 
 
+def _at(keys, t, channel):
+    """A colour table's channel at `t` of the life, as the game reads its keys [t, r, g, b]: straight lines between them, the first
+    key's value ahead of it and the last one's after it; a missing table is white."""
+    if not keys:
+        return 1.0
+    for a, b in zip(keys, keys[1:]):
+        if a[0] <= t <= b[0]:
+            return a[channel] + (b[channel] - a[channel]) * ((t - a[0]) / (b[0] - a[0]) if b[0] > a[0] else 0.0)
+    return keys[0][channel] if t < keys[0][0] else keys[-1][channel]
+
+
+_SAID = set()       # the pictures Setup's log has said it of
+
+
+def two_colours(e):
+    """Whether a Let's Go emitter mixes its two colours by its picture: it has a picture, no word of its own, and a second
+    colour that differs from the first somewhere in its life (a reading: moves/FORM.md, `combine`)."""
+    if not e.get('picture') or e.get('combine') or e.get('mix') or not e.get('colour_2'):
+        return False
+    return any(abs(_at(e.get('colour'), k / 10, c) - _at(e['colour_2'], k / 10, c)) > 0.02 for k in range(11) for c in (1, 2, 3))
+
+
 def lay(files, infos, out_dir):
     """The pictures of `files` that the game samples other than as stored (one channel as colour and alpha, two as colour and
     alpha) get their own copy under made/pictures; `infos` {particle file: {texture: {map, fmt}}}."""
@@ -233,20 +255,29 @@ def lay(files, infos, out_dir):
             picture = e.get('picture')
             if not picture:
                 continue
+            mixed = two_colours(e)
+            if mixed:
+                e['combine'] = 'mix'
             mask = picture.pop('mask', None)
             for one in (picture, picture.get('second')):
                 if one:
-                    sampled(one, infos.get(name, {}), out_dir)
+                    sampled(one, infos.get(name, {}), out_dir, mixed)
             if mask:
                 shape(picture, mask, infos.get(name, {}).get(mask.split('-')[0]), out_dir)
 
 
-def sampled(one, infos, out_dir):
-    """The picture `one` as the game samples it: its own copy under made/pictures where that is not as stored."""
+def sampled(one, infos, out_dir, mixed=False):
+    """The picture `one` as the game samples it: its own copy under made/pictures where that is not as stored, and where two
+    colours are mixed by it and its values are not sRGB ones (a copy, not a mark: the game loads a file once, with its first
+    asker's setting, and other emitters wear the shared one)."""
     from PIL import Image
     stem = one['file'].rsplit('/', 1)[-1][:-len('.png')]
     info = infos.get(stem.split('-')[0])      # a stem is the texture's name, then '-' and what was done to it
-    if info and info['map'] != SAME:
+    data = mixed and info and info['map'] == SAME and info['fmt'] & 0xff != 6
+    if mixed and info and info['map'] == SAME and stem not in _SAID:
+        _SAID.add(stem)
+        print('  two colours by a picture stored as is: %s format 0x%04x map %s -> %s' % (stem, info['fmt'], info['map'], 'copied linear' if data else 'left as stored'))
+    if info and (info['map'] != SAME or data):
         os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
         with Image.open(os.path.join(out_dir, one['file'])) as img:
             mapped(img, info['map']).save(os.path.join(out_dir, 'made', 'pictures', stem + '.png'))
