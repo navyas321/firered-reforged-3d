@@ -3091,6 +3091,43 @@ def idle(world, zone, taken):
             and s['id'] not in taken and zone['cells'][s['cell'][1]][s['cell'][0]] != '#'}
 
 
+MOORED, ADRIFT = 4.0, 1.0      # cells: a thing on the water this wide is moored; open water this narrow between it and its pier is closed
+
+
+def moored(cells, spot, path):
+    """Where a thing moored on the water stands (its `spot`, its made piece at `path`): against the last walked cell of its pier. Let's Go's own
+    place for it is by its own dock; FireRed's pier may end short of its side. Every other thing, and one further off, stands where it is."""
+    at, (cx, cz) = spot['at'], spot.get('cell') or (-1, -1)
+    if not (0 <= cz < len(cells) and 0 <= cx < len(cells[cz]) and cells[cz][cx] == '~' and os.path.isfile(path)):
+        return at
+    with open(path, 'rb') as f:
+        hull = [three for _, three in made_triangles(f.read(), at, spot.get('turn', 0), spot.get('scale', [1, 1, 1]))]
+    points = [c for three in hull for c in three]
+    if not points or max(max(p[i] for p in points) - min(p[i] for p in points) for i in (0, 2)) < MOORED:
+        return at
+    water = [t for t in hull if any(-0.6 <= p[1] <= 0.6 for p in t)]
+    walked = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# ~'}
+    best = None      # (gap, axis, way)
+    for axis in (0, 2):
+        for way in (1, -1):      # the thing lies this way of the pier
+            gaps = []
+            for x, z in walked:
+                along, across = (x, z) if axis == 0 else (z, x)
+                if ((x + way, z) if axis == 0 else (x, z + way)) in walked:
+                    continue
+                side = [min(way * p[axis] for p in t) for t in water      # a long hull has few corners within a pier's own width
+                        if min(p[2 - axis] for p in t) <= across + 1.5 and max(p[2 - axis] for p in t) >= across - 0.5]
+                if side:
+                    gaps.append(min(side) - way * (along + (1 if way > 0 else 0)))
+            gap = min(gaps, default=None)
+            if gap is not None and 0 < gap <= ADRIFT and (best is None or gap < best[0]):
+                best = gap, axis, way
+    if not best:
+        return at
+    gap, axis, way = best
+    return [round(c - way * gap, 4) if i == axis else c for i, c in enumerate(at)]
+
+
 def place(zone, pieces, log, shut=None, taken=None, idle=()):
     """(the pieces of models/<zone>.json, the files they are made of) for a zone file's spots that name a model."""
     out, files, stood = [], set(), set()
@@ -3105,7 +3142,7 @@ def place(zone, pieces, log, shut=None, taken=None, idle=()):
         if missing:
             log('world: %s names picture(s) its files do not hold: %s' % (spot['model'], ', '.join(missing)))
         files.update([uri], pictures)
-        at = [spot['at']]
+        at = [moored(zone.get('cells', []), spot, os.path.join(pieces.world, uri)) if spot.get('kind') == 'object' else spot['at']]
         if spot.get('cells'):      # a patch of tall grass: the clump on every cell of it, once, on that cell's floor
             cells = [tuple(c) for c in spot['cells'] if (spot['model'], *c) not in stood]
             stood.update((spot['model'], *c) for c in cells)

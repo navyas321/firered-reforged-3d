@@ -3338,3 +3338,25 @@ def test_a_tall_bank_takes_the_cut_made_for_it_not_a_low_one_drawn_long():
     low = dict(shore_place(), heights=[[31] * 3, [31] * 3, [0] * 3])
     rows = [r for r in make_zone.dressed(low, dress, set(), set(), ground=False) if r['model'] in ('cliff', 'raised') and r['turn'] == 180]
     assert rows and {r['model'] for r in rows} == {'cliff'}      # a 1.0 step from the lawn behind: the cut as it is
+
+
+def test_a_moored_thing_is_stood_against_the_last_walked_cell_of_its_pier(tmp_path, monkeypatch):
+    """Vermilion's harbour: the ship stood where Let's Go has its own dock, 0.69 of a cell of open water off the pier's end."""
+    cells = ['~~#...#~~'] * 5 + ['~~~~~~~~~'] * 4
+
+    def hull(x0, x1, z0, z1):      # its waterline, its rounded end a cell nearer than its side away from the pier
+        return lambda data, at=(0, 0, 0), turn=0, scale=(1, 1, 1): [('h', [(x0 + at[0], 0.0, z1 + at[2]), (x1 + at[0], 0.0, z1 + at[2]), (4.0 + at[0], 0.0, z0 + at[2])])]
+
+    class Pieces:
+        world = str(tmp_path)
+
+        def piece(self, model, opens=False):
+            (tmp_path / 'ship').write_bytes(b'')
+            return 'ship', set(), []
+    zone = dict(zone='h', cells=cells, spots=[dict(id='o', kind='object', model='ship', cell=[1, 7], at=[0.5, -0.5, 7.5])])
+    monkeypatch.setattr(make_zone, 'made_triangles', hull(-1.0, 7.0, -1.8, 1.0))      # its end at z 5.7, the pier's at 5
+    placed, _ = make_zone.place(zone, Pieces(), print)
+    assert placed[0]['at'] == [0.5, -0.5, 6.8]
+    for width, near in ((8.0, -0.4), (8.0, -3.0), (1.0, -1.8)):      # under the deck already, far off it on purpose, and a small thing
+        monkeypatch.setattr(make_zone, 'made_triangles', hull(3.0 if width == 1.0 else -1.0, 4.0 if width == 1.0 else 7.0, near, 1.0))
+        assert make_zone.place(zone, Pieces(), print)[0][0]['at'] == [0.5, -0.5, 7.5], (width, near)
