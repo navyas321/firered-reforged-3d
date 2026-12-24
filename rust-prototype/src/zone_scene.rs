@@ -691,6 +691,42 @@ fn swing(player: &mut AnimationPlayer, node: AnimationNodeIndex, open: bool, end
     }
 }
 
+/// The next zones' files, asked before the player is across and held until they are drawn or he turns away.
+#[derive(Resource, Default)]
+pub(super) struct ZonesAhead {
+    of: Option<(String, String)>,
+    held: Vec<Handle<Scene>>,
+}
+
+/// Asks for the models and pieces of the zones a walk over the nearest border would bring into view.
+pub(super) fn ask_zones_ahead(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, server: Res<AssetServer>, mut ahead: ResMut<ZonesAhead>,
+    mut at: Local<Option<(String, i32, i32)>>) {
+    let Some((folder, name)) = zones.as_ref().and_then(|z| z.0.as_ref()) else { return };
+    let cell = s.game.position;
+    let state = (s.game.map.clone(), cell.0, cell.1);
+    if at.as_ref() == Some(&state) {
+        return;
+    }
+    *at = Some(state);
+    let map = s.world.map(&s.game.map);
+    let held_via = ahead.of.as_ref().map(|of| of.1.as_str());
+    let via = (!map.indoor && !map.heights.is_empty()).then(|| super::presentation::border_ahead(&s.world, &map.id, (cell.0, cell.1), held_via)).flatten();
+    let of = via.map(|via| (map.id.clone(), via));
+    if of == ahead.of {
+        return;
+    }
+    let laid = s.world.laid.as_deref();
+    let drawn = |id: &str, from: Cell| shown(s.world.map(id), laid, from).into_iter().map(|(zone, _)| zone).collect::<std::collections::BTreeSet<_>>();
+    let files: std::collections::BTreeSet<String> = of.as_ref().map(|(here, via)| {
+        drawn(via, Cell::default()).difference(&drawn(here, cell))
+            .flat_map(|zone| drawing(folder, zone, Cell::default()).unwrap_or_default())
+            .map(|p| format!("{name}/{}", p.file)).collect()
+    }).unwrap_or_default();
+    // (the same paths `spawn` asks, so what has landed is what it draws)
+    ahead.held = files.into_iter().map(|file| server.load(GltfAssetLabel::Scene(0).from_asset(file))).collect();
+    ahead.of = of;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -815,6 +851,30 @@ mod tests {
             app.update();
         }
         (app, dir)
+    }
+
+    /// The crossing's pause: the next zone's model is not first asked on the frame he steps over.
+    #[test]
+    fn the_next_zones_model_is_asked_before_he_is_across() {
+        let dir = firered_native_prototype::TestPath::new(format!("zone-ahead-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(dir.join("world").join("models")).unwrap();
+        for zone in ["pallet", "route1"] {
+            std::fs::write(dir.join("world").join("models").join(format!("{zone}.glb")), b"fixture").unwrap();
+        }
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for map in world.maps.iter_mut().filter(|m| m.id == "pallet" || m.id == "route1") {
+            map.heights = vec![0.; map.width() * map.height()];
+        }
+        let (mut app, _dir) = five_frames_of(world, "pallet", Default::default(), dir);
+        app.init_resource::<ZonesAhead>().add_systems(Update, ask_zones_ahead);
+        let mut held_at = |x: i32, y: i32| {
+            app.world_mut().resource_mut::<crate::Simulation>().game.position = firered_native_prototype::Cell(x, y);
+            app.update();
+            let server = app.world().resource::<AssetServer>();
+            app.world().resource::<ZonesAhead>().held.iter().filter_map(|h| server.get_path(h.id()).map(|p| p.path().to_string_lossy().replace('\\', "/"))).collect::<Vec<_>>()
+        };
+        assert_eq!(held_at(12, 19), Vec::<String>::new(), "no border within sixteen cells: nothing is asked");
+        assert_eq!(held_at(12, 2), ["world/models/route1.glb"], "Route 1 lies two cells north");
     }
 
     /// Thin ice is seen: a `shown` row may name the state of an ice cell, and the piece of the live state alone is drawn.

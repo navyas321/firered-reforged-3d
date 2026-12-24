@@ -26,8 +26,15 @@ fn around(balls: &[[f32; 3]]) -> firered_native_prototype::floor_geom::Rect {
     firered_native_prototype::floor_geom::Rect { lo, hi }
 }
 
-/// How many times wider than the row of balls the close view is (the row spans a third of the picture's width).
-const ROW_IN_VIEW: f32 = 2.;
+/// The machine a made room's rows give the nurse on `nurse`: the nearest within a room's reach of her that says where its balls stand.
+fn made_machine<'a>(rows: impl Iterator<Item = &'a firered_native_prototype::world_zone::Heal>, nurse: Cell) -> Option<(Machine, &'a firered_native_prototype::world_zone::Heal)> {
+    let near = Vec3::new(nurse.0 as f32, 0., nurse.1 as f32);
+    let flat = |h: &firered_native_prototype::world_zone::Heal| Vec3::new(h.at[0], 0., h.at[2]).distance(near);
+    rows.filter(|h| flat(h) < HEAL_REACH && !h.balls.is_empty())
+        .min_by(|a, b| flat(a).total_cmp(&flat(b)))
+        .map(|h| (Machine { rect: around(&h.balls), front: firered_native_prototype::floor_geom::Side::South }, h))
+}
+
 /// A ball is put down over this many frames (it grows from nothing to its size).
 const POP: f32 = 6.;
 /// How far above the machine's top a Let's Go ball stands (a hair, so it never sinks into it).
@@ -53,27 +60,6 @@ fn pad_lie(machine: &heal_scene::Machine, tops: Option<&firered_native_prototype
     let slope = (t.at(0.5, 0.85) - t.at(0.5, 0.15)) / (0.7 * deep.max(1e-3));
     let normal = Vec3::new(-slope * f.0 as f32, 1., -slope * f.1 as f32).normalize();
     (Quat::from_rotation_arc(Vec3::Y, normal), t.at(0.5, 0.5))
-}
-
-/// The close view of the machine's balls: the camera on the machine's front side looking along it, the box of the machine's SIX places
-/// (and the balls' own size) widened so that the row spans a third of the picture's width, from slightly above. The same framing
-/// whatever the team's size (as Let's Go's own healing shot): one function gives the six places, the view is made from all six.
-pub(super) fn balls_view(machine: &heal_scene::Machine, top: f32, aspect: f32) -> super::exhibit::Closeup {
-    let spots = heal_scene::places(machine, heal_scene::PLACES);
-    let front = machine.front.step();
-    let ahead = Vec3::new(-(front.0 as f32), 0., -(front.1 as f32)).normalize_or_zero();
-    let right = ahead.cross(Vec3::Y).normalize_or_zero();
-    let (mut across, mut deep) = ((f32::MAX, f32::MIN), (f32::MAX, f32::MIN));
-    for at in &spots {
-        let p = Vec3::new(at[0], 0., at[1]);
-        let (a, d) = (p.dot(right), p.dot(ahead));
-        across = (across.0.min(a), across.1.max(a));
-        deep = (deep.0.min(d), deep.1.max(d));
-    }
-    let (a, d) = ((across.0 + across.1) / 2., (deep.0 + deep.1) / 2.);
-    let centre = right * a + ahead * d + Vec3::Y * (top + LIFT + BALL_RADIUS);
-    let dims = Vec3::new((across.1 - across.0 + 2. * BALL_RADIUS) * ROW_IN_VIEW, 2. * BALL_RADIUS, deep.1 - deep.0 + 2. * BALL_RADIUS);
-    super::exhibit::frame_box(centre, ahead, dims, aspect)
 }
 
 /// The model of each ball the team was caught in, by the ball's item number: Let's Go's for the kinds that have one, the
@@ -125,8 +111,6 @@ struct Show {
     /// The way she faces while the machine works.
     face: Cell,
     machine: Machine,
-    /// The close view: only at a machine whose place says no spots of its own for the balls (the plan's machine).
-    close: bool,
     top: f32,
     spots: Vec<[f32; 2]>,
     balls: Vec<Ball>,
@@ -165,8 +149,6 @@ pub(super) struct Heal {
     warm: (String, Vec<u16>, Vec<Handle<Scene>>),
     /// The scene of the effect under way has been made (or found not to be: no machine): once for each effect.
     begun: bool,
-    /// The camera is on the machine (the effect is playing): given back when it ends or is cut.
-    framed: bool,
 }
 
 fn glow_material(materials: &mut Assets<StandardMaterial>) -> Handle<StandardMaterial> {
@@ -186,7 +168,7 @@ pub(super) fn update(
     sound: Res<SoundPlayer>,
     session: Res<Session>,
     (s, catalog, time): (Res<Simulation>, Res<models::Catalog>, Res<Time>),
-    (mut meshes, mut materials, mut exhibit, windows): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>, ResMut<super::exhibit::View>, Query<&Window, With<bevy::window::PrimaryWindow>>),
+    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     mut placed: Query<(&mut Transform, &mut Visibility), (With<HealPart>, Without<models::Character>)>,
     mut lights: Query<&mut PointLight, With<HealPart>>,
     mut people: Query<(&models::Character, &mut Transform), Without<HealPart>>,
@@ -226,27 +208,14 @@ pub(super) fn update(
     if heal.scene.is_none() && !heal.begun && frame.is_some() {
         heal.begun = true;
         if let Some(nurse) = nurse_of(map, field.selected_person()).filter(|_| map.indoor) {
-            // A made place's machine says where its balls and cards stand: the machine nearest the nurse, within a room's reach of her.
-            let near = Vec3::new(nurse.at.0 as f32, 0., nurse.at.1 as f32);
-            let flat = |h: &ZoneHeal| Vec3::new(h.0.at[0], 0., h.0.at[2]).distance(near);
-            let said = screens.iter().map(|(h, _)| h).filter(|h| flat(h) < HEAL_REACH && !h.0.balls.is_empty()).min_by(|a, b| flat(a).total_cmp(&flat(b))).map(|h| h.0.clone());
-            let machine = match &said {
-                Some(h) => Some(Machine { rect: around(&h.balls), front: firered_native_prototype::floor_geom::Side::South }),
-                None => heal_scene::machine(map, nurse.at),
-            };
-            if let Some(machine) = machine {
+            // A made place's machine says where its balls and cards stand; a nurse with none has no scene (no old room builder is asked).
+            if let Some((machine, said)) = made_machine(screens.iter().map(|(h, _)| &h.0), nurse.at) {
                 let keys = ball_models(&team, &|k| catalog.has(k));
                 let timeline = Timeline::new(team.len());
-                let spots = match &said {
-                    Some(h) => h.balls.iter().take(timeline.mons).map(|b| [b[0], b[2]]).collect(),
-                    None => heal_scene::places(&machine, timeline.mons),
-                };
+                let spots: Vec<[f32; 2]> = said.balls.iter().take(timeline.mons).map(|b| [b[0], b[2]]).collect();
                 // BL-3269: each ball stands on the machine's surface where it lies (its back panel is higher than its tray); the machine's
                 // highest point only where its surface is not known (an import from before).
-                let levels = match &said {
-                    Some(h) => h.balls.iter().take(spots.len()).map(|b| b[1] - LIFT).collect(),
-                    None => heal_scene::heights(&machine, None, &spots, FLAT_TOP),
-                };
+                let levels: Vec<f32> = said.balls.iter().take(spots.len()).map(|b| b[1] - LIFT).collect();
                 let top = if levels.is_empty() { FLAT_TOP } else { levels.iter().sum::<f32>() / levels.len() as f32 };
                 heal.seen = Seen { started: true, keys: keys.clone(), top, centre: machine.rect.centre(), ..default() };
                 let [cx, cz] = machine.rect.centre();
@@ -267,7 +236,8 @@ pub(super) fn update(
                     balls.push(Ball { plain: keys.get(k).copied().flatten().is_none(), root, halo, halo_material });
                 }
                 let mut cards = Vec::new();
-                if let Some(h) = &said {
+                {
+                    let h = said;
                     let kinds = card_kinds(&session.data, &session.state.party);
                     for (kind, spot) in kinds.iter().zip(&h.cards).take(timeline.mons) {
                         let (picture, half) = match super::portraits::fallback(&server, kind) {
@@ -296,7 +266,7 @@ pub(super) fn update(
                     ))
                     .id();
                 let [nx, nz] = [nurse.at.0 as f32, nurse.at.1 as f32];
-                heal.scene = Some(Show { timeline, map: s.game.map.clone(), nurse: nurse.local_id, face: heal_scene::facing_toward([nx, nz], [cx, cz]), machine, cards, close: said.is_none(), top, spots, balls, pad, pad_material, light });
+                heal.scene = Some(Show { timeline, map: s.game.map.clone(), nurse: nurse.local_id, face: heal_scene::facing_toward([nx, nz], [cx, cz]), machine, cards, top, spots, balls, pad, pad_material, light });
             }
         }
     }
@@ -312,21 +282,6 @@ pub(super) fn update(
         if let Some(bound) = root.bound.as_mut() {
             bound.start = now - running.map_or(0., |s| s.min(end));
         }
-    }
-    // The camera is on the balls while the effect plays, from the first ball put down to the jingle's end: the museum exhibit's framing
-    // (exhibit.rs `frame_box`) of the balls' own box (at the counter's view six true-size balls are dots), and the counter's view again
-    // when the effect ends or is cut (the sound player's own clock says which: no frame, no close view).
-    match (frame, heal.scene.as_ref()) {
-        (Some(_), Some(sc)) if sc.close => {
-            let aspect = windows.single().map_or(16. / 9., |w| w.width() / w.height().max(1.));
-            exhibit.framed = Some(balls_view(&sc.machine, sc.top, aspect));
-            heal.framed = true;
-        }
-        _ if heal.framed => {
-            exhibit.framed = None;
-            heal.framed = false;
-        }
-        _ => {}
     }
     // The balls, the glow and the machine's pulse at this frame of the effect.
     if let (Some(sc), Some(f)) = (&heal.scene, frame) {
@@ -408,24 +363,17 @@ pub(super) fn update(
 mod tests {
     use super::*;
 
-    /// The close view: the camera is on the machine's front side, above the balls, and every ball is in the picture with the row about a
-    /// third of its width, the same for any team (the view is of the six places).
+    /// A nurse's machine is the made room's own: with none within her reach there is no scene, and nothing asks the old room builder.
     #[test]
-    fn the_close_view_has_the_row_of_balls_a_third_of_the_picture_wide() {
-        let m = heal_scene::Machine { rect: firered_native_prototype::floor_geom::Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }, front: firered_native_prototype::floor_geom::Side::South };
-        let top = 0.945;
-        let look = balls_view(&m, top, 16. / 9.);
-        // The view is the same whatever the team's size; each ball a team puts down is in the picture.
-        for n in 1..=6 {
-            let spots = heal_scene::places(&m, n);
-            assert!(look.eye.z > spots[0][1] && look.eye.y > top, "on the machine's front side, above");
-            let xs: Vec<f32> = spots.iter().map(|at| super::super::exhibit::ndc(look.eye, look.target, seat(top, *at) + Vec3::Y * BALL_RADIUS, 16. / 9.).expect("in front of the camera").x).collect();
-            let span = xs.iter().cloned().fold(f32::MIN, f32::max) - xs.iter().cloned().fold(f32::MAX, f32::min);
-            assert!(xs.iter().all(|x| x.abs() < 1.), "every ball is in the picture: {xs:?}");
-            if n == 6 {
-                assert!((0.5..=0.9).contains(&span), "the row spans {span} of the picture's width (0 to 2): about a third of it");
-            }
-        }
+    fn a_nurse_reaches_only_a_made_machine() {
+        let row = |x: f32| firered_native_prototype::world_zone::Heal { at: [x, 0., 2.], balls: vec![[x, 1., 2.]], cards: vec![], screen: None };
+        let nurse = Cell(5, 2);
+        assert!(made_machine([].into_iter(), nurse).is_none());
+        let far = row(40.);
+        assert!(made_machine([&far].into_iter(), nurse).is_none());
+        let (near, further) = (row(4.), row(8.));
+        let (machine, said) = made_machine([&further, &near].into_iter(), nurse).expect("hers");
+        assert_eq!((said.at[0], machine.rect.centre()), (4., [4., 2.]));
     }
 
     /// One to six balls on the machine: each at a place of the rule, its bottom on the machine's top (a plain ball's centre one

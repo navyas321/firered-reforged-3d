@@ -5760,6 +5760,11 @@ fn scene_maps_via(world: &firered_native_prototype::World, map: &str, via: &str,
     let here: Vec<String> = in_view(world, map).0.into_iter().map(|(id, _)| id).collect();
     in_view(world, via).0.into_iter().map(|(id, _)| id).filter(|id| !here.contains(id) && !world.map(id).indoor && has_scene(id)).collect()
 }
+/// The neighbour across the nearest border a player at `at` on `map` is within `AHEAD_FAR` tiles of; `held_via`'s own border is let go
+/// only beyond `AHEAD_FAR_DROP`.
+pub(super) fn border_ahead(world: &firered_native_prototype::World, map: &str, at: (i32, i32), held_via: Option<&str>) -> Option<String> {
+    nearest_border(world, map, at, held_via, &|via| if held_via == Some(via) { AHEAD_FAR_DROP } else { AHEAD_FAR })
+}
 /// The maps whose scene files are asked ahead for a player at `at` on `map`: those in view of the neighbour across the NEAREST border he is
 /// within its line of (`limit_for`: 16 to ask, 20 to let go, per border), not in view of `map`, that have scene files. Nothing indoors.
 /// Returns the neighbour and the maps.
