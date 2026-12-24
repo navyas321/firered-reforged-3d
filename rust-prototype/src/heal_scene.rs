@@ -10,7 +10,8 @@
 //!
 //! Where the balls stand is a rule, not a list of rooms: the machine is the plan's piece of kind "healing machine"
 //! (rooms.rs, by the metatile FireRed's map has for it) and the balls take six places on its top, two rows of three.
-use crate::rooms::{self, Rect, Side};
+use crate::floor_geom::{Rect, Side};
+use crate::rooms;
 use crate::{Cell, Map};
 
 /// Frames between one ball put down and the next (PokeballGlowEffect_PlaceBalls: sTimer = 25).

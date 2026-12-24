@@ -250,6 +250,7 @@ pub mod teleporter_scene;
 pub mod ss_anne_scene;
 pub mod people_spacing;
 pub mod room_needs;
+pub mod floor_geom;
 pub mod rooms;
 pub mod reach;
 pub mod diploma;
