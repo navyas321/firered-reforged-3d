@@ -103,3 +103,37 @@ def test_a_shaft_s_shape_is_broken_by_the_grain_that_lies_over_it(tmp_path, monk
     with Image.open(world / 'effects' / e['picture']['file']) as img:
         assert img.convert('RGBA').size == (8, 8)
         assert img.convert('RGBA').getpixel((3, 3)) == (40, 40, 40, 200)      # a fifth of the light, the shape's own outline
+
+
+def test_a_mist_s_grain_takes_its_shape_from_the_sheet_of_another_file(tmp_path, monkeypatch):
+    """A card whose first picture tiles (Pokemon Tower's mist: a soft noise) and whose shapes are a sheet of puffs that lies in
+    another particle file: the puff is what is drawn, broken by the grain. The noise alone was drawn, a slab with straight edges."""
+    from PIL import Image
+    romfs, world = tmp_path / 'romfs', tmp_path / 'world'
+    folder = romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a'
+    folder.mkdir(parents=True)
+    (folder / 'ef_a.ptcl').write_bytes(one_emitter())
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'one.json').write_text(json.dumps({'effects': [{'name': 'ef_a', 'file': 'bin/field/effect/particle/a/ef_a.ptcl'}]}))
+    reading = lg_particle.read(one_emitter())
+    reading['emitters'][0]['slots'] = [{'picture': 'noise', 'slot': 0, 'cells': 1, 'wrap': ['repeat', 'repeat']}]
+    reading['emitters'][0]['unnamed'] = [(1, 7)]
+    reading['bntx'] = (0, 0)
+    monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: reading)
+
+    def export(m, r, wanted, out_dir, seen, saved):
+        Image.new('RGBA', (4, 4), (51, 51, 51, 51)).save(out_dir + '/noise.png')
+        return {(name, form): name for name, form in wanted}
+
+    def elsewhere(particles, data, r, out_dir):
+        Image.new('RGBA', (8, 8), (200, 200, 200, 200)).save(out_dir + '/puffs.png')
+        return {0: {'picture': 'puffs', 'slot': 1, 'file': 'puffs', 'cells': 4, 'across': 2, 'down': 2, 'frames': 4}}, {}
+
+    monkeypatch.setattr(import_letsgo_effects, 'export_pictures', export)
+    monkeypatch.setattr(made_effects, 'shapes_elsewhere', elsewhere)
+    made_effects.make(str(romfs), str(world), log=lambda line: None)
+    e, = json.loads((world / 'effects.json').read_text())['effects']['ef_a']['emitters']
+    assert (e['picture']['across'], e['picture']['down'], e['picture']['frames']) == (2, 2, 4), e['picture']
+    with Image.open(world / 'effects' / e['picture']['file']) as img:
+        assert img.convert('RGBA').size == (8, 8)
+        assert img.convert('RGBA').getpixel((5, 5)) == (40, 40, 40, 40)
