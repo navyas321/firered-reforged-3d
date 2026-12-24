@@ -48,8 +48,9 @@ def test_an_added_route_s_rock_wears_let_s_go_s_cliff_along_its_run_with_ground_
     worn_by = {p['model']: tuple(box_of(tmp_path / p['model'])[1]) for p in pieces}
     cliffs = [(p['at'], p['turn'], p['scale']) for p in pieces if 'cliff01_com_grass01_com' in worn_by[p['model']]]
     assert ([2.0, 0.0, 1], 0, [1.0, 1, 1]) in cliffs      # one length under the four rock cells, facing the floor
-    tops = sorted(p['at'][0] for p in pieces if worn_by[p['model']] == ('grass01_com_soil01_com',) and p['at'][1] == 1.0)
-    assert tops == [0.5, 1.5, 2.5, 3.5]
+    lid = [corners for p in pieces if p['at'] == [0, 0, 0] for _, corners in make_zone.made_triangles((tmp_path / p['model']).read_bytes())
+           if all(abs(c[1] - 1.0) < 1e-4 for c in corners)]      # the made ground's top of the rock (made_ground.py)
+    assert lid and {(min(c[0] for c in t), max(c[0] for c in t)) for t in lid} == {(0, 1), (1, 2), (2, 3), (3, 4)}
     trees = [p for p in pieces if 'tree004_sha' in worn_by[p['model']]]
     assert len(trees) == 6      # the one wall cell of the first row that is a tree, and the last row's five: none on rock
 
@@ -214,3 +215,38 @@ def test_a_wall_s_length_is_cut_from_both_its_materials_floor_to_top_and_never_f
     assert found and all(at[1] <= 0 for _, at in found), 'no length made of the trim alone'
     worn = {p['material'] for m in found[0][0]['meshes'] for p in m['polys']}
     assert worn == {0, 1}, 'the wall and the trim above it in one length'
+
+
+def test_no_point_of_a_cut_lies_outside_its_length_and_height():
+    """A donor's wall is a few big triangles: kept whole by their middles, a length of two carried faces ten cells long and lost the cliff's
+    lower half (torn strips with sky under them)."""
+    corners = [(p, (0, 0, 1)) for p in ((0, 0, 5), (10, 0, 5), (10, 3, 5), (0, 0, 5), (10, 3, 5), (0, 3, 5))]
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3)]
+    mesh = dict(polys=[dict(material=0, faces=list(range(6)))], attrs=attrs, data=b''.join(struct.pack('<6f', *[v * 100 for v in p], *n) for p, n in corners))
+    model = dict(materials=[dict(name='cliff01_com', shader='FieldObjectShader')], bones=[part()], meshes=[mesh], groups=[dict(bone=0, mesh=0)])
+    found = made_edges.straights(model, at_cells(model), 'cliff0', 2, 1)
+    assert found, 'a long face still makes a length'
+    cut, (mid, level, _) = found[0]
+    assert cut['height'] == 3.0, 'the cliff taken whole, its height said'
+    out = cut['meshes'][0]
+    used = {v for p in out['polys'] for v in p['faces']}
+    points = [at_cells(model)(0, struct.unpack_from('<3f', out['data'], v * 24)) for v in used]
+    assert points and all(mid - 1 - 1e-4 <= x <= mid + 1 + 1e-4 and level - 1e-4 <= y <= level + 3 + 1e-4 for x, y, _ in points)
+    assert abs(max(x for x, _, _ in points) - min(x for x, _, _ in points) - 2) < 1e-4, 'the whole length is covered'
+
+
+def test_a_bush_is_taken_whole_not_cut_at_the_cell_s_bounds():
+    """A hedge of round bushes cut a cell long was two half shells, open where the cut went: the whole bush is one run of faces that share
+    corners, with the leaf cards that stick about it."""
+    def quad(x, z, wide):
+        a, b, c, d = (x, 0, z), (x + wide, 0, z), (x + wide, 1, z), (x, 1, z)
+        return [a, b, c, a, c, d]
+    corners = quad(2.6, 5, 0.4) + quad(3.0, 5, 0.4) + quad(3.1, 5, 0.1) + quad(7, 5, 0.3)      # one bush of two, its card, another's scrap
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3)]
+    data = b''.join(struct.pack('<6f', *[v * 100 for v in p], 0, 0, 1) for p in corners)
+    mesh = dict(polys=[dict(material=0, faces=list(range(len(corners))))], attrs=attrs, data=data)
+    model = dict(materials=[dict(name='tree05_01', shader='FieldObjectShader')], bones=[part()], meshes=[mesh], groups=[dict(bone=0, mesh=0)])
+    cut, (mx, low, mz) = made_edges.clump(model, at_cells(model), 'tree05')
+    kept = [i for m in cut['meshes'] for p in m['polys'] for i in p['faces']]
+    assert sorted(kept) == list(range(18)) and (round(mx, 2), low, round(mz, 2)) == (3.0, 0, 5.0) and cut['height'] == 1
+    assert made_edges.clump(model, at_cells(model), 'nothing') is None

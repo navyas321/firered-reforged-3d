@@ -7112,7 +7112,11 @@ pub(super) fn rebuild(
             // FORM.md's `sea`: the sides that end in water with nothing past them.
             if let Some(folder) = folder {
                 let sides: Vec<_> = drawn.iter().flat_map(|(zone, _)| firered_native_prototype::world_zone::sea(folder, zone)).collect();
-                if let Some(out) = super::zone_scene::sea_out(s.world.map(&id), &sides) {
+                if let Some((level, strip)) = super::zone_scene::sea_out(s.world.map(&id), &sides) {
+                    // A neighbour's sea is not carried over another drawn zone's ground.
+                    let lie: Vec<_> = std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned())
+                        .map(|(zone, at)| { let zone = s.world.map(&zone); (at, zone.width() as i32, zone.height() as i32) }).collect();
+                    let out = (level, super::zone_scene::outside_zones(strip, offset, &lie));
                     // The sea carried past a zone's side wears that zone's own water, where its model holds it.
                     let own = drawn.iter().map(|(zone, _)| zone).find(|zone| holding.contains(zone) && !firered_native_prototype::world_zone::sea(folder, zone).is_empty());
                     spawn_pond_sheets(&mut c, &a, &mut meshes, &[out], own.map_or(donor, |zone| zone.as_str()), "zone");
@@ -11708,5 +11712,18 @@ mod solid_camera_tests {
         assert!(crown.get(&Cell(at.x.round() as i32, at.z.round() as i32)).is_none_or(|top| at.y > *top), "and the eye is out: {at:?}");
         let cliff = [(Cell(5, 8), 4.)].into();
         assert_eq!(out_of_solid(&cliff, target, 0., pitch, boom), pitch, "hidden is not inside");
+    }
+}
+
+#[cfg(test)]
+mod room_pitch_tests {
+    /// The maker builds a room's walls for the angles its dress file names; the camera holds the same two.
+    #[test]
+    fn the_room_camera_s_angles_are_the_dress_file_s() {
+        let dress: serde_json::Value = serde_json::from_str(include_str!("../tools/letsgo/world/dress.json")).unwrap();
+        let degrees = |key: &str| (dress[key].as_f64().unwrap() as f32).to_radians();
+        let unmeasured = firered_native_prototype::riding::view_of("no such place", Some(true)).unwrap();
+        assert!((super::ROOM_PITCH_MOST - degrees("room_pitch_most")).abs() < 1e-4, "the steepest a room is raised to");
+        assert!((unmeasured.pitch - degrees("room_pitch")).abs() < 1e-4, "a room with no measured camera: {}", unmeasured.pitch.to_degrees());
     }
 }

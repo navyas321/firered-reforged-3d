@@ -351,3 +351,32 @@ def test_a_gate_house_door_walked_to_from_another_way_leads_through_too():
     zones = {"z": zone("z", [".....", "....."])}
     layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "warp:1,0": [1, 0], "warp:4,0": [4, 0], "npc:1": [0, 1], "npc:2": [3, 0]}}]
     assert held.leaks(maps, zones, layers, {}) == {}
+
+
+def test_firereds_own_pad_within_a_place_leads_on_firereds_side_too():
+    """Silph Co 8F: a warp pad whose way out is on the same floor joins two sections in FireRed as Let's Go's own pad does."""
+    maps = {"a": place("a", [".#..", ".#.."], npcs=[thing(1, 3, 1, "OBJ_EVENT_GFX_CUT_TREE"), thing(2, 3, 0)],
+                       warps=[{"at": [0, 0], "map": "a", "to": [2, 0]}])}
+    zones = {"z": zone("z", [".#..", ".#.."])}
+    zones["z"]["doors"] = [{"id": "d", "cells": [[0, 0]], "to": "z", "arrive": [2, 0]}]
+    layer = {"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [3, 1], "npc:2": [3, 0]}}
+    assert held.leaks(maps, zones, [layer], {}) == {}
+
+
+def test_who_goes_only_with_a_later_beat_still_stands_when_a_gate_is_judged():
+    """Route 12: the Snorlax stands beside what the cut trees keep; its cell is no floor to reach it from, for Cut comes before the flute."""
+    maps = {"a": place("a", [".....", "#####", "....."], warps=[{"at": [0, 0], "map": "b", "to": [0, 0]}],
+                       npcs=[thing(1, 1, 0, "OBJ_EVENT_GFX_CUT_TREE"), thing(2, 3, 0), thing(3, 0, 1, "OBJ_EVENT_GFX_SNORLAX")])}
+    zones = {"z": zone("z", [".....", ".....", "....."])}
+    layers = [{"zone": "z", "firered": "a", "trees": [[3, 1]], "cells": {"warp:0,0": [0, 0], "npc:1": [2, 0], "npc:2": [3, 0], "npc:3": [4, 0]}}]
+    assert held.leaks(maps, zones, layers, {}).get(("a", "cut")) is None
+
+
+def test_a_gate_from_before_surf_is_not_hidden_by_the_water_way_round_it():
+    """Routes 12 and 16: a Snorlax in open ground is walked round though water, surfed later, also leads past it."""
+    rows = [".....", "~~~~~"]
+    maps = {"a": place("a", rows, npcs=[thing(1, 2, 0, "OBJ_EVENT_GFX_SNORLAX"), thing(2, 4, 0)],
+                       warps=[{"at": [0, 0], "map": "b", "to": [0, 0]}])}
+    zones = {"z": zone("z", [".....", ".....", "~~~~~"])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [2, 0], "npc:2": [4, 0]}}]
+    assert held.leaks(maps, zones, layers, {}) == {("a", "flute"): ["warp:0,0 reaches npc:2"]}

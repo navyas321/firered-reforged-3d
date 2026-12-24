@@ -301,7 +301,13 @@ def widen_one(case):
                     return False
             return True
 
-        held = next((list(h) for h in itertools.combinations(gaps, min(len(case["people"]), len(gaps))) if keeps(h)), None)  # nearest first
+        # what is read from both sides wants a wall of the gap that both sides stand beside: the holders take other cells of it
+        sides = [_flood(full - set(gaps), mine, pads) for mine in cells]
+        read = [[i for i, g in enumerate(members) if set(g) & reaching] for ident, reaching in case["things"].items() if ident.startswith(("sign:", "hidden:"))]
+        both = [own for own in read if len(own) > 1]
+        hangs = lambda held: all(any(all(_touches(w, sides[i]) for i in own) for w in set(gaps) - set(held)) for own in both)
+        fitting = [list(h) for h in itertools.combinations(gaps, min(len(case["people"]), len(gaps))) if keeps(h)]  # nearest first
+        held = next((h for h in fitting if hangs(h)), fitting[0] if fitting else None)
         if held is None:
             return cannot
         gaps = held + [c for c in gaps if c not in held]
@@ -336,6 +342,14 @@ def widen_one(case):
         at = tuple(layer["cells"][ident])
         own = [i for i, g in enumerate(members) if set(g) & reaching]
         region = set().union(*(regions[i] for i in own)) if own else pocket
+        if ident.startswith(("sign:", "hidden:")) and len(own) > 1 and not all(_touches(at, regions[i]) for i in own):
+            # read from both sides in FireRed (the sign beside Route 12's Snorlax): it hangs on a shut cell both sides stand beside
+            walls = case["walls"] | {tuple(b["cell"]) for b in layer.get("blocked", [])}
+            both = [c for c in walls - {tuple(v) for v in layer["cells"].values()} if all(_touches(c, regions[i]) for i in own)]
+            if both:
+                layer["cells"][ident] = list(min(both, key=lambda c: (abs(c[0] - at[0]) + abs(c[1] - at[1]), c[1], c[0])))
+                taken.add(tuple(layer["cells"][ident]))
+                continue
         elsewhere = set().union(*(r for i, r in enumerate(regions) if i not in own)) - region if regions else set()  # unparted ways are one side
         if _touches(at, region) and not _touches(at, elsewhere) and at not in more:
             continue
@@ -343,6 +357,17 @@ def widen_one(case):
         ledges = case.get("ledges", set())  # one who stands is not put where only ledges lie around
         fits = [c for c in (region if standing else case["walls"]) if c not in taken and _touches(c, region) and not _touches(c, elsewhere)
                 and not (standing and ledges and (c in ledges or not any((c[0] + dx, c[1] + dy) in region - ledges - _shut(case, layer) for dx, dy in STEPS)))]
+        if not fits and standing and ident.startswith(("sign:", "hidden:")):  # what is read hangs on a wall of its side where no floor is free
+            fits = [c for c in case["walls"] if c not in taken and c not in more and _touches(c, region) and not _touches(c, elsewhere)]
+        if not fits and not reaching and standing and ident.startswith(("npc:", "hidden:")) and not take and not held_by_nothing:
+            # FireRed keeps it behind rocks from every way and no wall parts it here: a rock that holds no gap stands before it, rock round it
+            ring = sorted(c for c in ((at[0] + dx, at[1] + dy) for dx, dy in STEPS) if c in case["floor"] and c not in more)
+            spare = case["people"][len(gaps):]
+            if ring and spare and not set(ring) & (taken | at_ways):
+                layer["cells"][spare[0]] = list(ring[0])
+                layer.setdefault("blocked", []).extend({"cell": list(c), "what": "rock"} for c in ring[1:])
+                taken |= set(ring)
+                continue
         if not fits:
             left.append("%s has no cell on its own side" % ident)
         else:
@@ -441,6 +466,9 @@ def widen(cases):
                 case["layer"]["cells"][ident] = list(case["layer"]["cells"][who])
             orphaned = _orphans(case, before, case["layer"], was)
             lost = _lost(case, case["layer"], was) - had
+            # a sign is no way: one side reads it once the gate is open (_orphans holds it to that), while another side reads it now
+            read = {i for i, ways in case["things"].items() if (_holders(case) or (0, 0))[1] is None and i.startswith("sign:") and len({w for w in ways if (w, i) not in lost}) > 0}
+            lost = {(w, i) for w, i in lost if i not in read}
             if not orphaned and not lost and (not first or case["layer"] != before):
                 if case.get("gate") == case["kind"]:
                     old = {tuple(c) for g in before.get("gates", []) for c in g["cells"]}

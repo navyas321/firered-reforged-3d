@@ -188,6 +188,13 @@ pub(super) struct Made {
     bends: HashMap<(String, u32, u8), Handle<Bend>>,
 }
 
+/// How a made move's picture is read from its file (`linear`: its stored values as they are).
+pub(super) fn picture_settings(linear: bool, s: &mut ImageLoaderSettings) {
+    s.is_srgb = !linear;
+    // The game's loader reads a picture without a sampler of its own as nearest (its pixel art): these are smooth pictures.
+    s.sampler = bevy::image::ImageSampler::linear();
+}
+
 /// A made move's picture, in the kit's own list, so a grey picture is widened and it is let go with the battle's others.
 pub(super) fn image_of(kit: &mut Kit, server: &AssetServer, root: &str, picture: &made_move::Picture) -> Handle<Image> {
     // Its stored values as they are: a mask's, and every picture whose colours are screen values.
@@ -195,7 +202,7 @@ pub(super) fn image_of(kit: &mut Kit, server: &AssetServer, root: &str, picture:
     let path = format!("{root}/{}", picture.file);
     kit.external
         .entry(format!("made:{path}"))
-        .or_insert_with(|| if linear { server.load_with_settings(path, |s: &mut ImageLoaderSettings| s.is_srgb = false) } else { server.load(path) })
+        .or_insert_with(|| server.load_with_settings(path, move |s: &mut ImageLoaderSettings| picture_settings(linear, s)))
         .clone()
 }
 
@@ -585,6 +592,18 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
 
 #[cfg(test)]
 mod tests {
+    /// A particle's picture is drawn far larger than its pixels: read with the loader's own default (nearest) its edges are steps.
+    #[test]
+    fn a_made_moves_picture_is_read_smoothed() {
+        for linear in [false, true] {
+            let mut settings = bevy::image::ImageLoaderSettings::default();
+            super::picture_settings(linear, &mut settings);
+            let bevy::image::ImageSampler::Descriptor(d) = &settings.sampler else { panic!("the picture names its own sampler") };
+            assert_eq!((d.mag_filter, d.min_filter), (bevy::image::ImageFilterMode::Linear, bevy::image::ImageFilterMode::Linear));
+            assert_eq!(settings.is_srgb, !linear);
+        }
+    }
+
     use super::*;
 
     #[test]

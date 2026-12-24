@@ -289,6 +289,7 @@ def across_counters(place, cells, spots, walked, grid, furniture, fr_walked=None
     width, height = len(place["tiles"][0]), len(place["tiles"])
     counter = {tuple(c) for f in furniture if any(w in f["name"].lower() for w in COUNTERS) for c in f["cells"]}
     own = {tuple(s["cell"]) for s in spots if s["kind"] == "person"}
+    stood = {tuple(c) for f in furniture if not any(w in f["name"].lower() for w in COUNTERS + ("floor",)) for c in f["cells"]} - own  # a shop's stand on it
 
     def at(c):
         return grid[c[1]][c[0]] if 0 <= c[1] < len(grid) and 0 <= c[0] < len(grid[c[1]]) else " "
@@ -309,11 +310,51 @@ def across_counters(place, cells, spots, walked, grid, furniture, fr_walked=None
         if not ways or here is None:
             continue
         taken = {c for i, c in cells.items() if i != ident}
-        found = [((c, s), (c not in own, c in counter, s not in ways, abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
+        found = [((c, s), (c not in own, c in stood, c in counter, s not in ways, abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
                  for c in ((x2, y2) for y2 in range(len(grid)) for x2 in range(len(grid[y2]))) if c not in taken for s in SIDE_STEPS if serves(c, s)]
-        if found:
-            best = next(((here, s) for s in ways + list(SIDE_STEPS) if serves(here, s)), None) or min(found, key=lambda f: f[1])[0]
+        walked_up_to = here in own and any((here[0] + dx, here[1] + dy) in walked for dx, dy in SIDE_STEPS.values())
+        if found and not (walked_up_to and all(f[0][0] in stood for f in found)):  # his own seller's spot, rather than stood on a shop's stand
+            best = next(((here, s) for s in ways + list(SIDE_STEPS) if here not in stood and serves(here, s)), None) or min(found, key=lambda f: f[1])[0]
             cells[ident], out[ident] = best
+    return out
+
+
+TALL = ("shelf", "rack", "locker", "cabinet")  # words of a part that stands higher than the player
+
+
+def unhidden(place, cells, walked, furniture, movers):
+    """One a script walks (a story person) stands where the player who talks to him from the south is seen: not on a cell whose south
+    neighbour has a tall thing behind it, the camera looking north over it (BUG-794da801). Moves `cells`; -> the events moved."""
+    tall = {tuple(c) for f in furniture if any(w in f["name"].lower().split("/")[-1] for w in TALL) for c in f["cells"]}
+    hidden = lambda c: (c[0], c[1] + 1) in walked and (c[0], c[1] + 2) in tall
+    out = []
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        here = cells.get(ident)
+        if n["local_id"] not in movers or here is None or not hidden(here):
+            continue
+        taken = {tuple(c) for i, c in cells.items() if i != ident}
+        near = [(here[0] + d, here[1]) for d in (-1, 1, -2, 2)]
+        spot = next((c for c in near if c in walked and c not in taken and (c[0], c[1] + 1) in walked and not hidden(c)), None)
+        if spot is not None:
+            cells[ident] = spot
+            out.append(ident)
+    return out
+
+
+def keepers_off(place, cells, spot_of, spots):
+    """-> {event: [dx, dz]}: how far from his cell's middle a nurse or a clerk on Let's Go's own spot is drawn, where the spot is not in it
+    (BUG-966780a2: a counter's middle lies on the line between two cells)."""
+    at = {s["id"]: s for s in spots}
+    out = {}
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        spot = at.get(spot_of.get(ident))
+        if spot is None or "at" not in spot or not str(n.get("graphics", "")).endswith(("_CLERK", "_NURSE")) or tuple(cells.get(ident, ())) != tuple(spot["cell"]):
+            continue
+        off = [round(spot["at"][i * 2] - cells[ident][i] - 0.5, 2) for i in (0, 1)]
+        if any(off) and max(map(abs, off)) <= 0.5:
+            out[ident] = off
     return out
 
 
@@ -350,6 +391,41 @@ def workable(place, cells, walked, entrance, held=(), keep=()):
         near = sorted((c for c in walked - taken if serves(c)), key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
         cell = next((c for c in near if (parted(c) - parted(None) == was if was else len(set(distances(walked - taken - {c}, entrance))) >= len(reached) - 1)), None)
         if cell is not None:
+            cells[ident] = cell
+            out.append(ident)
+    return out
+
+
+BOX, SLACK = 4, 3  # cells: a step box this near one in FireRed is his scene's; he is left where he is only this much farther from it
+
+
+def by_boxes(place, cells, walked, grid, furniture, entrance, held=(), keep=(), scenes=None):
+    """One whose scene a step box starts stands by that box, the offset FireRed gives him, on a walked cell (BUG-4496652c: Pewter's gym
+    guide spoke from 50 cells away); Let's Go's own person spots are for the others. Moves `cells`; -> the events moved."""
+    boxes = [tuple(c["at"]) for c in place.get("coords", []) if "trigger:%d,%d" % tuple(c["at"]) in cells]
+    under = furnished(furniture)
+    floor = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "." and (x, y) in walked}
+    steps = lambda a, b: abs(a[0] - b[0]) + abs(a[1] - b[1])
+    out = []
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        here, at = cells.get(ident), tuple(n["at"])
+        if here is None or ident in keep or not boxes or str(n.get("graphics", "")).endswith(THINGS + OBSTACLES):
+            continue
+        mine = [b for b in boxes if n["local_id"] in (scenes or {}).get(b, ())]  # the boxes whose script walks him, else those beside him
+        mine = mine or [b for b in boxes if steps(b, at) <= BOX]
+        if not mine:
+            continue
+        box = min(mine, key=lambda b: (steps(b, at), b))
+        ours = tuple(cells["trigger:%d,%d" % box])
+        if steps(ours, here) <= steps(box, at) + SLACK:
+            continue
+        want = (ours[0] + at[0] - box[0], ours[1] + at[1] - box[1])
+        taken = {tuple(c) for i, c in cells.items() if i != ident} | {tuple(c) for c in held} | {tuple(entrance)}
+        reached = set(distances(floor - taken, entrance))
+        free = sorted(floor - under - taken, key=lambda c: (steps(c, want), steps(c, ours), c[1], c[0]))
+        cell = next((c for c in free if len(set(distances(floor - taken - {c}, entrance))) >= len(reached) - 1), None)
+        if cell is not None and steps(ours, cell) < steps(ours, here):
             cells[ident] = cell
             out.append(ident)
     return out

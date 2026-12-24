@@ -22,6 +22,7 @@ STAGES = [("the start", []), ("the Pokedex", ["dex"]), ("BROCK's badge", ["badge
 THINGS = {"OBJ_EVENT_GFX_CUT_TREE": "cut", "OBJ_EVENT_GFX_ROCK_SMASH_ROCK": "smash", "OBJ_EVENT_GFX_PUSHABLE_BOULDER": "strength",
           "OBJ_EVENT_GFX_SNORLAX": "flute"}
 # people who stand in a way until the story moves them: by their flag, or by their script's name
+THINGS_ONLY = ("cut", "smash", "strength")  # no person: a gate is judged with these gone
 FLAGS = {"FLAG_HIDE_SAFFRON_ROCKETS": "silph", "FLAG_HIDE_CERULEAN_ROCKET": "ticket", "FLAG_HIDE_CERULEAN_CAVE_GUARD": "champion"}
 PEOPLE = {"CeruleanCity_EventScript_Policeman": "ticket"}
 BADGES = ["Boulder", "Cascade", "Thunder", "Rainbow", "Soul", "Marsh", "Volcano", "Earth"]
@@ -453,6 +454,11 @@ def puzzles(maps, zones, layers):
     return out
 
 
+def _beat(need):
+    """The step of the story's order that brings `need` (STAGES)."""
+    return next(i for i, (_, adds) in enumerate(STAGES) if need in adds)
+
+
 def late(maps, zones, layers):
     """The whole world walked from Pallet's two doors (and every harbour once there is a ferry; Fly left out): what the layers' plan reaches
     later than FireRed, or never. -> {(place, id): (FireRed's step, the plan's step or None)}; those nobody talks to and who see nobody need no way."""
@@ -495,11 +501,20 @@ def leaks(maps, zones, layers, gates, cases=None):
             kinds.add(gate_needs(name))
         for kind in sorted(k for k in kinds if k):
             have = everything - {kind}
+            # a gate from before SURF is judged on foot: the water way round it is not there yet, in FireRed or here
+            if _beat(kind) < _beat("surf"):
+                have.discard("surf")
             mine = [x for x in layers if x["zone"] == zone]
-            fr_grids, _, fr_events = fr_world({name: place}, gates, have)
+            fr_grids, fr_edges, fr_events = fr_world({name: place}, gates, have)
+            # FireRed's own pads within the place (Silph Co's) lead on there as the zone's doors to itself do here
+            fr_own = {name: [e for e in fr_edges.get(name, []) if e[1] == name]}
             grids, edges, events = plan_world(maps, {zone: zones[zone]}, mine, have)
             walked, ledges = fr_grids[name]
             ground, plan_ledges = grids[zone]
+            # the cell of a person who goes only with a later beat is no floor to reach from at this gate's (Route 12's Snorlax, when Cut is new)
+            ground = ground - {tuple(layer["cells"]["npc:%d" % n["local_id"]]) for n in place.get("npcs", [])
+                               if needs(n) and needs(n) not in THINGS_ONLY and _beat(needs(n)) > _beat(kind) and "npc:%d" % n["local_id"] in layer["cells"]}
+            grids[zone] = (ground, plan_ledges)
             own = {zone: [e for e in edges.get(zone, []) if e[1] == zone]}
             ways = {}
             for w in place.get("warps", []):
@@ -537,7 +552,7 @@ def leaks(maps, zones, layers, gates, cases=None):
                 todo, through = list(theirs), set()
                 while todo:  # and on through a gate house, from any of its doors walked to
                     for cell in todo:
-                        fr_far.update(reach({name: (walked, ledges)}, {}, [(name, cell)]).get(name, {}))
+                        fr_far.update(reach({name: (walked, ledges)}, fr_own, [(name, cell)]).get(name, {}))
                     on = {b for door, others in rounds.items() if door in ways and (door == a or got(fr_far, ways[door][0])) for b in others if b in ways} - through
                     through |= on
                     todo = [c for b in sorted(on) for c in ways[b][0]]
@@ -546,7 +561,7 @@ def leaks(maps, zones, layers, gates, cases=None):
                 connected[a] = {a} | {b for b, (t, _) in ways.items() if got(fr_far, t)}
                 whole = {}
                 for cell in theirs:
-                    whole.update(reach({name: opened}, {}, [(name, c) for c in [cell, *((cell[0] + dx, cell[1] + dy) for dx, dy in STEPS)] if c == cell or c in opened[0]]).get(name, {}))
+                    whole.update(reach({name: opened}, fr_own, [(name, c) for c in [cell, *((cell[0] + dx, cell[1] + dy) for dx, dy in STEPS)] if c == cell or c in opened[0]]).get(name, {}))
                 never |= {(a, b) for b, (t, _) in ways.items() if b != a and not any(c in whole or any((c[0] + dx, c[1] + dy) in whole for dx, dy in STEPS) for c in t)}
                 for ident in reaching:
                     if got(fr_far, targets[ident][0]):

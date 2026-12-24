@@ -645,6 +645,9 @@ struct Piece {
 /// One condition of a piece that appears (FORM.md, the form of a gate's `opens`): a flag set or clear, or a variable against a value.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct When {
+    /// The ice cell whose state `ice` names (`whole`, `cracked` or `broken`): the zone's own cell in the file, the place's once read.
+    pub cell: Option<Cell>,
+    pub ice: Option<String>,
     pub flag: Option<u16>,
     pub set: Option<bool>,
     pub var: Option<u16>,
@@ -715,13 +718,16 @@ pub fn removable(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3
 }
 
 /// The zone's pieces that a script makes appear (`shown`): where each stands, as `drawing` places it, and when it is shown.
-pub fn appearing(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], Vec<When>)>, String> {
+pub fn appearing(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<(String, [f32; 3], Vec<When>)>, String> {
     let list = folder.join("models").join(format!("{zone}.json"));
     if !list.is_file() {
         return Ok(Vec::new());
     }
     let pieces: Pieces = parsed(&list)?;
-    Ok(pieces.shown.into_iter().map(|p| (placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]), p.shown_when)).collect())
+    Ok(pieces.shown.into_iter().map(|p| {
+        let at = placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]);
+        (p.model, at, p.shown_when.into_iter().map(|w| When { cell: w.cell.map(|c| c.offset(offset)), ..w }).collect())
+    }).collect())
 }
 
 #[cfg(test)]
@@ -1381,6 +1387,31 @@ mod tests {
             game.elevation = world.map("shore").elevation(game.position);
             assert_eq!(game.stop_surfing(&world, WEST), low, "off onto a bank {deck} cm up");
         }
+    }
+
+    /// An added place (a zone with no Let's Go model) stands its people, things and the player on its own cells' heights.
+    #[test]
+    fn a_person_on_a_raised_cell_of_an_added_zone_stands_at_its_height() {
+        let mut mesa = zone("mesa", &["...", "...", "..."]);
+        mesa.heights = vec![vec![0, 0, 0], vec![0, 100, 100], vec![0, 100, 100]];
+        let world = ZonePlaces(vec![mesa]).world(&|_, _| true).unwrap();
+        let map = world.map("mesa");
+        assert_eq!(height_at(map, 2., 2.), Some(1.), "on the raised cell");
+        assert_eq!(height_at(map, 0., 0.), Some(0.), "on the ground");
+    }
+
+    /// Two levels of an added zone are walked between by stairs and left by a hop off a ledge.
+    #[test]
+    fn rock_stairs_join_two_levels_of_an_added_zone() {
+        let mut slope = zone("slope", &["...", "...", "vv.", "..."]);
+        slope.heights = vec![vec![100; 3], vec![100; 3], vec![50, 50, 50], vec![0; 3]];
+        let world = ZonePlaces(vec![slope]).world(&|_, _| true).unwrap();
+        let at = |x, y, way| collision(&world, "slope", Cell(x, y), 3, way);
+        assert_eq!(at(2, 1, SOUTH), Collision::None, "down the stairs");
+        assert_eq!(at(2, 2, SOUTH), Collision::None, "off their foot");
+        assert_eq!(at(2, 2, NORTH), Collision::None, "up them");
+        assert_eq!(at(0, 1, SOUTH), Collision::Ledge, "the hop off the upper level");
+        assert_eq!(at(0, 3, NORTH), Collision::Impassable, "no way back up the ledge");
     }
 
     /// A ledge with no cell to land on is a wall: nobody is jumped into the rock behind it.

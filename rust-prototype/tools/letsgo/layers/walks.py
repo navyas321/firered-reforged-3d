@@ -239,6 +239,19 @@ def _came(field, lines, templates, grid, walks, named):
                 walks[key]["ends"] = pairs or after[key]
 
 
+def addressed(place, field):
+    """{a step box's cell: the local ids of the people its script walks} (a scene's own people)."""
+    templates = {n["local_id"]: tuple(n["at"]) for n in place.get("npcs", [])}
+    grid = (len(place["tiles"][0]), len(place["tiles"]))
+    out = {}
+    for c in place.get("coords", []):
+        if c.get("script") in field["labels"]:
+            walks = {}
+            _explore(field, field["labels"][c["script"]], tuple(c["at"]), None, templates, grid, walks, set(), set())
+            out[tuple(c["at"])] = {who for who, _ in walks if who in templates}
+    return out
+
+
 def read(place, field):
     """Every walk list the place's scripts play: from its triggers, from beside each person and sign, then the scripts only the map starts (from its ways in)."""
     labels = field["labels"]

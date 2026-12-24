@@ -242,3 +242,11 @@ def test_a_place_cut_in_two_gives_each_half_only_its_own_cells():
     assert acts.grass(place, zone, {(0, 0), (1, 0), (2, 0)}, [((0, 0), (0, 0))]) == []
     assert [piece for _, piece in acts._pieces(place)] == [[(0, 0)]]
     assert acts.grass(dict(place, walked_part=(3, 0, 6, 1)), zone, {(0, 0), (1, 0), (2, 0)}, [((3, 0), (0, 0))]) == [[0, 0], [1, 0]]
+
+
+def test_a_small_thing_with_no_table_is_never_put_on_a_plant():
+    """Saffron's Copycat house: FireRed's cup lay in a potted plant."""
+    grid = ["#######", "#.....#", "#.##..#", "#.....#", "###.###"]
+    furniture = [{"name": "made_obj/plant01_tree01", "cells": [[2, 0]]}, {"name": "made_obj/bm_shelf01", "cells": [[4, 0]]}]
+    got, _ = acts.lay(room({(2, 0): 0x9B}), grid, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, furniture)
+    assert got and got[0]["cell"] != [2, 0], got

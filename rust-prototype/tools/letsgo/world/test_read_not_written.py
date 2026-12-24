@@ -16,7 +16,8 @@ ShaderType Tex00_UV Tex01_UV Tex02_UV Tex03_UV TexAlpha TexBlendType TextureBlen
 UVset""".split()
 # A written name: the value that says something, and the one that says nothing.
 PROBES = dict(DiscardEnable=(1, 0), TextureAlphaTestEnable=(1, 0), CastShadow=(0, 1), ReceiveShadow=(0, 1), NormalMap=(1, 0), RimLight=(1, 0),
-              BlendMode=(5, 0), CullMode=(2, 0), Priority=(2, 0), Tex01_UV=(1, 0))
+              BlendMode=(5, 0), CullMode=(2, 0), Priority=(2, 0), Tex01_UV=(1, 0),
+              MipMapBias=(-2, 0))
 
 
 def made(tmp_path, common_switches=None, common_values=None, render=None):

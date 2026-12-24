@@ -328,7 +328,7 @@ def older_import(letsgo_dir, rows=None):
 BD_GROUP = 'bdsp_pokemon'
 BD_WORDS = ('none', 'numbers', 'moves')
 # The made world's rows name its places as Let's Go does (road001, town001, t001r0101), besides FireRed's map ids.
-WORLD_GROUP, ZONE_CODE = 'letsgo_world', re.compile(r'(town|road)\d{3}|[a-z]\d{3}[a-z]{1,3}\d{2,4}')
+WORLD_GROUP, ZONE_CODE = 'letsgo_world', re.compile(r'((town|road)\d{3}|[a-z]\d{3}[a-z]{1,5}\d{2,4})(_\d{1,2})?|(forest|gogo_park|gogo_play|safari|underground)\d{2,3}(_\d{2})?')
 
 
 def row_faults(table, maps):

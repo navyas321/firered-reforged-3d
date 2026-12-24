@@ -118,6 +118,9 @@ def test_the_stage_makes_firered_s_added_places_and_then_their_second_dress(tmp_
 
     steps = (read, lambda world, data: 'laid', stage.added, lambda romfs, world, work, log: None, stage.dress)
     assert stage.make('romfs', out, say=lambda line: None, steps=steps, second='made/up') == []
+    with open(os.path.join(out, 'world', 'zones', place['id'] + '.json'), encoding='utf-8') as f:
+        born = json.load(f)
+    assert 'cave' in born['floor_kinds'].values() and born['walls'][0] == 'r' * 6      # born with its cell table (world/added_cells.py)
     world = os.path.join(out, 'world')
     assert sorted(os.listdir(os.path.join(world, 'zones'))) == ['tanoby_ruins_monean_chamber.json']
     with open(os.path.join(world, 'zones', 'tanoby_ruins_monean_chamber.json')) as f:

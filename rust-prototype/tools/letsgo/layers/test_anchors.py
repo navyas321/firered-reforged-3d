@@ -438,3 +438,75 @@ def test_a_boulder_that_parts_a_thing_off_goes_on_parting_it_where_it_can_be_pus
     cells = {"npc:1": (2, 2), "npc:2": (2, 1)}
     anchors.workable(fr, cells, walked, (1, 4), (), ())
     assert cells["npc:1"] == (2, 3), "pushed east and west at the passage's mouth, and the item still behind it"
+
+
+def test_one_whose_scene_a_step_box_starts_stands_by_that_box():
+    """Pewter's gym guide stood 50 cells from his step boxes on one of Let's Go's person spots: the voice spoke and nobody was there."""
+    grid = ["############"] + ["#..........#"] * 4 + ["############"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    fr = place(npcs=[npc(5, (4, 2)), npc(6, (20, 2))], tiles=[[0] * 30] * 6)
+    fr["coords"] = [{"at": [4, 3]}, {"at": [4, 4]}]
+    cells = {"npc:5": (1, 1), "npc:6": (1, 2), "trigger:4,3": (9, 3), "trigger:4,4": (9, 4)}
+    moved = anchors.by_boxes(fr, cells, walked, grid, [], (1, 4), ())
+    assert moved == ["npc:5"] and cells["npc:5"] == (9, 2), "one cell north of the box, as FireRed has him"
+    assert cells["npc:6"] == (1, 2), "one with no box within four cells stays on Let's Go's spot"
+    cells["npc:5"] = (8, 2)
+    assert anchors.by_boxes(fr, cells, walked, grid, [], (1, 4), ()) == [] and cells["npc:5"] == (8, 2), "one already near is left"
+
+
+def test_one_a_box_s_script_walks_stands_by_it_however_far_fire_red_has_him():
+    """Cerulean's rival: six cells from his boxes in FireRed, sixteen in the made world."""
+    grid = ["################"] + ["#..............#"] * 4 + ["################"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    fr = place(npcs=[npc(8, (10, 3))], tiles=[[0] * 30] * 6)
+    fr["coords"] = [{"at": [4, 3]}]
+    cells = {"npc:8": (14, 4), "trigger:4,3": (2, 1)}
+    assert anchors.by_boxes(fr, dict(cells), walked, grid, [], (1, 4), ()) == []
+    assert anchors.by_boxes(fr, cells, walked, grid, [], (1, 4), (), scenes={(4, 3): {8}}) == ["npc:8"] and cells["npc:8"] == (8, 1)
+
+
+def test_a_keeper_behind_a_counter_stands_where_let_s_go_s_own_keeper_does():
+    """Pewter's Center: Let's Go's nurse stands on the line between two cells, under the emblem; her cell's middle is half a cell right of it."""
+    place = {"npcs": [{"local_id": 1, "graphics": "OBJ_EVENT_GFX_NURSE"}, {"local_id": 2, "graphics": "OBJ_EVENT_GFX_CLERK"},
+                      {"local_id": 3, "graphics": "OBJ_EVENT_GFX_BOY"}, {"local_id": 4, "graphics": "OBJ_EVENT_GFX_CLERK"}]}
+    spots = [{"id": "n", "cell": [9, 5], "at": [9.0, 0.0, 5.5]}, {"id": "c", "cell": [3, 3], "at": [3.5, 0.0, 3.5]},
+             {"id": "b", "cell": [1, 1], "at": [1.0, 0.0, 1.5]}, {"id": "m", "cell": [6, 6], "at": [6.0, 0.0, 6.5]}]
+    cells = {"npc:1": (9, 5), "npc:2": (3, 3), "npc:3": (1, 1), "npc:4": (7, 6)}  # the last was moved off his spot
+    assert anchors.keepers_off(place, cells, {"npc:1": "n", "npc:2": "c", "npc:3": "b", "npc:4": "m"}, spots) == {"npc:1": [-0.5, 0.0]}
+
+
+def test_a_clerk_behind_a_counter_stands_on_no_shop_stand_where_a_free_cell_serves():
+    """Celadon's 5th floor: the cell the clerk was anchored on serves over the counter but a figure stands on it; the next one is free."""
+    behaviors = [0] * 64
+    behaviors[3 * 8 + 3] = anchors.COUNTER
+    fr = place(npcs=[npc(1, (2, 3), graphics="OBJ_EVENT_GFX_CLERK")], tiles=[[0] * 8] * 8, behaviors=behaviors)
+    grid = ["########", "#......#", "#.#....#", "#.#....#", "#......#", "#......#", "#......#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    furniture = [{"name": "floor_1", "cells": [[x, y] for x in range(8) for y in range(8)]}, {"name": "made/counter02", "cells": [[2, 2], [2, 3]]},
+                 {"name": "bodySkin3", "cells": [[1, 3]]}]
+    cells = {"npc:1": (1, 3)}
+    assert anchors.across_counters(fr, cells, [], walked, grid, furniture) == {"npc:1": "east"} and cells["npc:1"] == (1, 2)
+
+
+def test_a_clerk_on_let_s_go_s_own_spot_stays_there_where_only_a_shop_stand_would_serve():
+    """Celadon's 5th floor: the display tables are too deep to sell across from a free cell; Let's Go's own seller beside them is walked up to."""
+    behaviors = [0] * 64
+    behaviors[3 * 8 + 3] = anchors.COUNTER
+    fr = place(npcs=[npc(1, (2, 3), graphics="OBJ_EVENT_GFX_CLERK")], tiles=[[0] * 8] * 8, behaviors=behaviors)
+    grid = ["########", "#......#", "#..#...#", "#.##...#", "#..#...#", "#......#", "#......#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    furniture = [{"name": "made/counter02", "cells": [[3, 3]]}, {"name": "bodySkin3", "cells": [[2, 3]]}]
+    cells = {"npc:1": (6, 6)}
+    got = anchors.across_counters(fr, cells, [{"id": "p", "kind": "person", "cell": (6, 6)}], walked, grid, furniture)
+    assert got == {} and cells["npc:1"] == (6, 6)
+
+
+def test_one_a_script_walks_stands_where_the_player_talking_to_him_is_seen_past_the_bookshelf():
+    """Oak's lab, the Pokedex scene: the player before him stood behind a bookshelf, only the cap seen; one place to the left is open."""
+    grid = [".....", ".....", ".....", "..###", "....."]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    furniture = [{"name": "floor_1", "cells": [[x, y] for x in range(5) for y in range(5)]}, {"name": "obj/woodshelf1", "cells": [[2, 3], [3, 3], [4, 3]]}]
+    fr = place(npcs=[npc(4, (2, 1)), npc(5, (0, 1))])
+    cells = {"npc:4": (2, 1), "npc:5": (4, 1)}
+    assert anchors.unhidden(fr, cells, walked, furniture, {4}) == ["npc:4"]
+    assert cells == {"npc:4": (1, 1), "npc:5": (4, 1)}, "the nearest place left of him; one no script walks stays"

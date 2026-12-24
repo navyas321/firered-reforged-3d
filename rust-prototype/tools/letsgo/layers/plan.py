@@ -48,6 +48,7 @@ class Place(NamedTuple):
     land: list = []  # FireRed land with something on it, where Let's Go has sea: [[x, z]]
     currents: list = []  # FireRed's currents and waterfall on the zone's water: [[x, z, way]]
     currents_stopped: list = []  # those its current_stopped layout keeps
+    off: dict = {}  # keepers drawn off their cell's middle, where Let's Go's own stands: {event: [dx, dz]}
 
 
 class Plan(NamedTuple):
@@ -209,7 +210,13 @@ def _lay(key, place, table, zone_id, data, firered, field):
     ids = {i for line in banded for i in line["events"]}
     triggers = banded + [dict(t, cells=[c for c in t["cells"] if c not in used] or t["cells"]) for t in triggers if not ids & set(t["events"])]
     faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers, floors.reach(data, zone_id, zone_from))
+    for ident in anchors.by_boxes(place, made.cells, zone["walked"], data[zone_id]["cells"], data[zone_id].get("furniture", ()), tuple(zone_from),
+                                  [c for c, _ in blocked] + list(stands), set(served), walks.addressed(place, field) if field else None):  # before the walks: a walk is from his cell
+        made.spot_of.pop(ident, None)
     found_walks = walks.read(place, field) if field else walks.Found([], [], {})
+    if data[zone_id].get("kind", "room") == "room":  # a story person is seen by the one who talks to him; a walk is from his cell
+        for ident in anchors.unhidden(place, made.cells, zone["walked"], data[zone_id].get("furniture", ()), {w["actor"] for w in found_walks.walks}):
+            made.spot_of.pop(ident, None)
     laid = walks.lay(found_walks, place, zone, made, file["rows"]) if field else walks.Laid([], [], [])
     ground = data[zone_id]["cells"]
     if part:  # the zone's other place has its own half
@@ -268,7 +275,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
                                    + [((n[0], n[1]), (n[2], n[3])) for n in laid.named],
                                    ways)[:max(0, place["behaviors"].count(acts.TALL_GRASS) - len(tall))],
                  land, acts.currents(place, data[zone_id]["cells"], part),
-                 acts.currents_stopped(place, data[zone_id]["cells"], part))
+                 acts.currents_stopped(place, data[zone_id]["cells"], part),
+                 off=anchors.keepers_off(place, made.cells, made.spot_of, data[zone_id]["spots"]))
 
 
 LEDGE = {">": (1, 0), "<": (-1, 0), "v": (0, 1), "^": (0, -1)}
@@ -420,6 +428,8 @@ def write(got, folder):
             made["grass"] = p.grass
         if p.land:
             made["land"] = p.land
+        if p.off:
+            made["off"] = p.off
         if p.currents:
             made["currents"] = p.currents
         if p.currents_stopped:

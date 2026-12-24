@@ -1,0 +1,7 @@
+{
+  "id": "pokemon-blink-shut-eyes",
+  "areas": "all",
+  "changes": "A Pokémon's blink showed a second open eye; it shows its shut eyes now, and so does a sleeping one",
+  "gains": "Pokémon whose eyes close",
+  "at": "2.0.0"
+}
