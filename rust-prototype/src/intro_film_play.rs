@@ -303,3 +303,71 @@ pub(super) fn fight(
     director.player.lunge[1] = 0.;
     director.player.running = [slid.0 != 0., slid.1 != 0., false, false];
 }
+
+/// The clump of grass that crosses the lens and the dust where NIDORINO slides: made here, taken away with the film.
+pub(super) fn bits(
+    film: Res<Film>,
+    screen: Res<Screen>,
+    director: Res<super::battle_director::Director>,
+    mut c: Commands,
+    camera: Query<Entity, With<super::SceneCamera>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut made: Local<Option<(Entity, Vec<(Entity, Handle<StandardMaterial>)>)>>,
+    mut parts: Query<(&mut Transform, &mut Visibility)>,
+) {
+    let (Some(frame), Some(_)) = (film.frame(), screen.film) else {
+        if let Some((tuft, puffs)) = made.take() {
+            c.entity(tuft).despawn();
+            for (e, _) in puffs {
+                c.entity(e).despawn();
+            }
+        }
+        return;
+    };
+    if made.is_none() {
+        let Ok(eye) = camera.single() else { return };
+        let tuft = c.spawn((Transform::default(), Visibility::Hidden, ChildOf(eye))).id();
+        let blade = meshes.add(Cuboid::new(0.035, 0.55, 0.004));
+        for i in 0..11 {
+            let k = i as f32 - 5.;
+            let green = materials.add(StandardMaterial { base_color: Color::srgb(0.16 + 0.02 * (i % 3) as f32, 0.45 + 0.05 * (i % 4) as f32, 0.14), unlit: true, fog_enabled: false, ..default() });
+            let at = Transform::from_xyz(k * 0.04, -0.03 * k.abs(), 0.004 * k).with_rotation(Quat::from_rotation_z(-k * 0.11));
+            c.spawn((Mesh3d(blade.clone()), MeshMaterial3d(green), at, ChildOf(tuft)));
+        }
+        let ball = meshes.add(Sphere::new(0.5));
+        let puffs = (0..14)
+            .map(|_| {
+                let material = materials.add(StandardMaterial { base_color: Color::NONE, unlit: true, fog_enabled: false, alpha_mode: AlphaMode::Blend, ..default() });
+                (c.spawn((Mesh3d(ball.clone()), MeshMaterial3d(material.clone()), Transform::default(), Visibility::Hidden)).id(), material)
+            })
+            .collect();
+        *made = Some((tuft, puffs));
+        return;
+    }
+    let Some((tuft, puffs)) = made.as_ref() else { return };
+    if let Ok((mut at, mut seen)) = parts.get_mut(*tuft) {
+        let x = numbers::tuft(frame);
+        *seen = if x.is_some() { Visibility::Inherited } else { Visibility::Hidden };
+        at.translation = Vec3::new(x.unwrap_or(0.) * 0.9, -0.3, -1.2);
+    }
+    // The dust stands where NIDORINO slides: at its feet on the stage.
+    let feet = super::battle_stage::Layout::of(&screen).battler(1) + director.player.slide[1];
+    let feet = Vec3::new(feet.x, feet.y, feet.z + director.player.body[1].z);
+    let alive = numbers::puffs(frame);
+    for (k, (e, material)) in puffs.iter().enumerate() {
+        let Ok((mut at, mut seen)) = parts.get_mut(*e) else { continue };
+        let piece = alive.iter().find(|p| p.0 == k as u32).and_then(|p| firered_native_prototype::field_fx::piece(firered_native_prototype::field_fx::Kind::Dust, p.0, 14, p.1));
+        match piece {
+            Some(piece) => {
+                *seen = Visibility::Inherited;
+                // (a puff stays near the feet: the field's ring is as wide as a rock's)
+                *at = Transform::from_translation(feet + Vec3::from(piece.offset) * 0.45).with_scale(Vec3::splat(piece.size));
+                if let Some(m) = materials.get_mut(material) {
+                    m.base_color = Color::srgba(piece.colour[0], piece.colour[1], piece.colour[2], piece.alpha);
+                }
+            }
+            None => *seen = Visibility::Hidden,
+        }
+    }
+}
