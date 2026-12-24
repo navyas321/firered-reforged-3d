@@ -74,6 +74,22 @@ def test_a_way_firered_only_drops_down_is_gated_until_the_holder_s_flag():
     assert "gates" not in bare["layer"], "nobody posted until a flag: no gate"
 
 
+def test_the_whole_far_side_is_gated_the_join_the_town_never_reaches_too():
+    """FireRed numbers one open south side as two joins and walks nowhere from the second; on the zone it is the same way out."""
+    floor_ = floor(".......",
+                   ".......",
+                   ".......",
+                   ".......",
+                   ".......")
+    one = case("ticket", floor_, {}, {"warp:0,0": (0, 0), "the west join": (0, 1), "the south join 1": (6, 4), "the south join 2": (6, 2), "the east join": (6, 0)}, {},
+               connected={"warp:0,0": {"warp:0,0", "the west join"}, "the west join": {"the west join", "warp:0,0"}, "the south join 2": {"the south join 2"},
+                          "the south join 1": {"the south join 1", "the east join", "the west join"}, "the east join": {"the east join", "the south join 1", "the west join"}}, until=0x234)
+    one["layer"]["cells"] = {}
+    close._drop_gate(one)
+    shut = {tuple(c) for c in one["layer"]["gates"][0]["cells"]}
+    assert not close._walk(floor_ - shut, {(0, 1)}, {(6, 4), (6, 2), (6, 0)}, ())
+
+
 def test_a_guard_s_line_is_widened_and_the_house_behind_him_stays_behind():
     lines = [{"events": ["trigger:3,0"], "cells": [[3, 0]]}]
     one = case("badge1", ROOM, {"triggers": lines, "cells": {"trigger:3,0": [3, 0], "sign:9,9": [5, 1]}},

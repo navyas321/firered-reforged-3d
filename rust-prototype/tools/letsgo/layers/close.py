@@ -637,13 +637,17 @@ def _drop_gate(case):
     drops = [(w, m) for w, m in pairs if w.startswith("the ") and m.startswith("the ") and connected.get(m, set()) - {m} and m in connected.get(w, ()) and w not in connected.get(m, ())]
     far = {w for w, _ in drops}
     near = {m for _, m in drops} - far
+    # one open side of the zone is cut by FireRed's numbering into several joins: the rest of a far side that the town never reaches goes with it
+    far |= {w for w in ways if w.startswith("the ") and not any(w in connected.get(m, ()) for m in near) and any(w.rsplit(" ", 1)[0] == f.rsplit(" ", 1)[0] for f in far)}
     if not near or not far:
         return
     reached = lambda some: set().union(set(), *(connected.get(w, set()) for w in some))
     # the town side whole: its joins, its doors and everything FireRed reaches from them; no barrier shuts any of that off
     doors = {w for w in ways if not w.startswith("the ") and not (w in reached(far) and w not in reached(near))}
     things = lambda keep: {tuple(layer["cells"][i]) for i, by in case["things"].items() if i in layer["cells"] and keep(set(by))} & floor
-    sources = on(near | doors) | things(lambda by: by & near)
+    # a town's thing that lies at a far way (a sign at the south exit) does not hold that way open: it waits behind the barrier with it
+    at_far = {(c[0] + dx, c[1] + dy) for c in on(far) for dx, dy in ((0, 0), *STEPS, *((2 * x, 2 * y) for x, y in STEPS))}
+    sources = on(near | doors) | (things(lambda by: by & near) - at_far)
     # a way beside the town's own on the zone (one open edge cut in two by FireRed's numbering) is parted from it by no barrier
     ends = [on({b}) for b in far] + [{c} for c in things(lambda by: by & far and not by & near)]
     sinks = set().union(set(), *(e for e in ends if not e & sources and _walk(floor, sources, e, (), pads) and cut(floor, sources, e, floor - stay - sources - e, pads)))
