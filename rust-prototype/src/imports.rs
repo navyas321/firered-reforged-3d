@@ -21,7 +21,9 @@ pub(super) fn stale_items(assets: &Path) -> Option<String> {
 /// The line while the new maps are not finished: the Let's Go part of Setup has made files here, and the made world has no `whole` mark
 /// (world_zone::folder), so the game shows FireRed's own places instead. Shown at every start while it is true.
 pub(super) fn maps_unfinished(setting: Option<std::ffi::OsString>, assets: &Path) -> Option<String> {
-    let unfinished = setting.is_none() && assets.join("letsgo").is_dir() && firered_native_prototype::world_zone::folder(None, assets).is_none();
+    // (a first install that stopped holds none of Let's Go's files: only what Setup kept for its next run)
+    let begun = assets.join("letsgo").is_dir() || assets.parent().is_some_and(|install| install.join(".setup-cache").is_dir());
+    let unfinished = setting.is_none() && begun && firered_native_prototype::world_zone::folder(None, assets).is_none();
     unfinished.then(|| "The new maps are not finished, so the game shows FireRed's own places. Run Setup again to finish them (FireRed Reforged 3D Setup in the Start menu).".to_string())
 }
 
