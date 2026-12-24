@@ -92,6 +92,18 @@ def grain(made, e, slots, infos, out_dir):
         cell = (shape.width // across, shape.height // down)
         with Image.open(os.path.join(out_dir, picture['file'])) as img:
             noise = img.convert('RGBA').resize(cell)
+        # (the grain the file names a second time lies over it too: one grain alone left the floor covered, not wisps on it)
+        if len(slots) > 2 and slots[2].get('file') and slots[2].get('wrap') == tiles and slots[2].get('cells', 1) == 1:
+            noise = ImageChops.multiply(noise, load(os.path.join('pictures', slots[2]['file'] + '.png'), slots[2]).resize(cell))
+        # The puffs stand on the floor, which cuts each card along its middle: Let's Go fades them there by depth, the game draws no
+        # depth fade, so the fade is in the picture (whole in the top quarter, nothing from the middle down) and the card stays upright.
+        # (a card that lies flat on the floor is not cut by it)
+        if e.get('draw') != 'flat':
+            fade = Image.new('L', (1, cell[1]))
+            fade.putdata([round(255 * min(1.0, max(0.0, (0.5 - (y + 0.5) / cell[1]) / 0.25))) for y in range(cell[1])])
+            noise = ImageChops.multiply(noise, Image.merge('RGBA', [fade.resize(cell)] * 4))
+            for key in ('turn_random', 'spin', 'spin_random'):
+                e.pop(key, None)
         cover = Image.new('RGBA', shape.size)
         for x in range(across):
             for y in range(down):
