@@ -542,3 +542,13 @@ def test_a_gym_leader_on_a_spot_by_the_door_goes_to_the_one_at_the_back():
     fr = place(npcs=[npc(1, (3, 1), graphics="OBJ_EVENT_GFX_ERIKA")], tiles=[[0] * 8] * 11)
     cells = {"npc:1": (4, 8)}
     assert anchors.leaders(fr, cells, spots, floor) == {"npc:1": "z:person:0"} and cells["npc:1"] == (4, 1)
+
+
+def test_a_clipboard_that_is_a_letter_on_the_table_lies_on_let_s_go_s_paper():
+    """BUG-893e1a13, Saffron's house: FireRed's letter is a clipboard object on a sign's cell; ours stood as a lit tablet on the bare floor."""
+    fr = place(npcs=[dict(npc(4, (5, 4), graphics="OBJ_EVENT_GFX_CLIPBOARD"), script="0x0")], signs=[{"at": [5, 4]}], tiles=[[0] * 8] * 6)
+    spots = [{"id": "z:object:0", "kind": "object", "cell": [7, 5], "at": [7.32, 0.65, 5.2], "model": "obj_paper01.gfbmdl"}]
+    cells = {"npc:4": (4, 5)}
+    assert anchors.papers(fr, cells, spots) == {"npc:4": [7.32, 0.65, 5.2]} and cells["npc:4"] == (7, 5)
+    cells = {"npc:4": (4, 5)}
+    assert anchors.papers(fr, cells, []) == {} and cells["npc:4"] == (4, 5), "a room with no paper keeps it where it was"
