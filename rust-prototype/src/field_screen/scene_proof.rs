@@ -214,7 +214,12 @@ fn ground(zones: Option<std::path::PathBuf>) -> Ground {
 
 fn run_frame(app: &mut App, press: bool) {
     frame(app, press);
-    // (surf_field.rs `drive` is not in the rig: the people of the room move a boulder that was pushed, as it does)
+    // (surf_field.rs `drive` is not in the rig: STRENGTH and the surfer are kept by the game's own rule, and the people of the room move a
+    // boulder that was pushed, as it does)
+    let world = app.world().resource::<Simulation>().world.clone();
+    app.world_mut().resource_scope::<Session, _>(|app_world, session| {
+        firered_native_prototype::surf::keep(&mut app_world.resource_mut::<Simulation>().game, &world, &session.data, &session.state, &|_| true);
+    });
     let pushed = app.world_mut().resource_mut::<Simulation>().game.pending_push.take();
     if let Some((at, way)) = pushed {
         if !app.world_mut().resource_mut::<Field>().actors.push_boulder(at, way) {
@@ -914,7 +919,8 @@ fn used(app: &mut App, item: &str) -> Result<(), String> {
         };
     }
     let mut game = sim.game.clone();
-    crate::ride_field::answer(&mut game, &sim.world, &party, &session.data, &|_| None, crate::ride_field::Ask::Bicycle, "refused".into());
+    // (the model catalogue, which says how fast a mount goes, is not in the rig: the BICYCLE is one of them)
+    crate::ride_field::answer(&mut game, &sim.world, &party, &session.data, &|_| Some(1.), crate::ride_field::Ask::Bicycle, "refused".into());
     if game.dialogue.is_some() || game.mount.is_some() == sim.game.mount.is_some() {
         return Err(format!("the BICYCLE is refused at {place}"));
     }
