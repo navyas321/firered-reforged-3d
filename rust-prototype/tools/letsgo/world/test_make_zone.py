@@ -512,6 +512,31 @@ def test_a_grass_card_takes_its_shape_from_its_second_picture_read_by_the_second
     assert material['name'] == 'edge|grass__leaves__cards'
 
 
+def test_a_soft_soil_card_is_its_own_soil_all_over_and_fades_out_at_its_rim(tmp_path):
+    """Routes 2, 4 and 10: straight-edged pale cobble patches in the dirt road. The card's inside was drawn with its soil picture and its rim
+    with that picture's mean colour, so the inside's triangles showed as a shape. It is one soil all over, as see-through at each corner as
+    the mask says."""
+    data = b''.join(struct.pack('<3f2f2f', x, 0, z, 0.25, 0.75, u, v) for x, z, u, v in ((100, 100, 0.1, 0.8), (200, 100, 0.3, 0.2), (100, 200, 0.3, 0.2)))
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=4, fmt=0, count=2)]
+    maps = [('TextureMap01', 0), ('green_hikari', 1)]
+    values = {'BlendMode': 5}
+    model = dict(textures=['soil', 'mask'], materials=[dict(name='rockmask', shader='FieldGrassShader02', maps=maps, switches={}, values=values, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+    settings = [dict(name='rockmask', shader='FieldGrassShader02', switches={}, values=values, colors={}, render={},
+                     maps=[dict(slot='TextureMap01', picture='soil', sampler={}), dict(slot='green_hikari', picture='mask', sampler={})])]
+    tex = folder(tmp_path / 'tex', soil=(150, 130, 90, 255), mask=(255, 255, 255, 0))
+    shape = Image.new('RGBA', (8, 8), (255, 255, 255, 0))
+    shape.paste((255, 255, 255, 255), (0, 4, 8, 8))      # solid where v is under a half (V from the picture's bottom)
+    shape.save(os.path.join(tex, 'mask.png'))
+    j, rows = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    primitive, = j['meshes'][0]['primitives']
+    material = j['materials'][primitive['material']]
+    assert j['images'][j['textures'][material['pbrMetallicRoughness']['baseColorTexture']['index']]['source']]['name'] == 'soil'
+    assert material['alphaMode'] == 'BLEND'
+    assert [round(c[3], 2) for c in rows(primitive['attributes']['COLOR_0'])] == [0.0, 1.0, 1.0]
+    assert rows(primitive['attributes']['TEXCOORD_0'])[0] == pytest.approx((0.25, 0.75))
+
+
 def test_window_glass_is_the_material_s_sky_colour_with_its_picture_as_light_on_it(tmp_path):
     """Let's Go's window shader: the picture is a grey streak on black, the glass's colour is Color02. Drawn as the picture it was black."""
     colours = {'Color01': (0.63, 0.79, 1.0), 'Color02': (0.4, 0.8, 1.0)}

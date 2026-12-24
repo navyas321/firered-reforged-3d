@@ -767,8 +767,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                 ground = shader.startswith('FieldGroundShader')
                 first = gf2glb.choose(shader, source, model, up, 0.0)[0]      # the ground: the grass under every face
                 shape = card(poly['material']) if 4 in cols else None
-                if shape and not (shape[1] and gf2glb.split_mask_card(tri, lambda v: cols[4][v], shape[1])[0]):
-                    first = shape[0]      # (a soft edge's inside is plain ground, laid as it was)
+                if shape and not shape[1]:
+                    first = shape[0]      # (a soft card is its own soil all over: its mask is its corners' alpha, below)
                 joint = leaf_bone(cols, tri) if jointed else None
                 # BUG-69834ce4: paving's stones lie on the flat where the third coordinates lay their mask; the ground is the layer over them
                 paved = up > 0.65 and 5 in cols and paving(poly['material']) and max(cols[5][v][0] for v in tri) > NO_FRINGE
@@ -798,7 +798,11 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                     if turns and kind == 3:      # the second set stays the file's: the game's shader turns it where it reads it
                         values = [(u, 1.0 - w) for u, w in values]
                     attributes[name] = acc(values, width, target=34962)
-            if colours:
+            soft = card(index)[1] if 4 in cols and card(index) else None
+            if soft:      # one soil all over, as see-through at each corner as the mask says: a second picture for the rim showed the inside's shape
+                attributes['COLOR_0'] = acc([(*(colours[v][:3] if colours else (1.0, 1.0, 1.0)), (colours[v][3] if colours else 1.0) * soft(*cols[4][v][:2]) / 255.0)
+                                             for v in order], 4, target=34962)
+            elif colours:
                 attributes['COLOR_0'] = acc([(*colours[v][:3], max(0.0, min(1.0, colours[v][0])) if soil else colours[v][3]) for v in order], 4,
                                             target=34962)
             if card(index) and first == card(index)[0]:
