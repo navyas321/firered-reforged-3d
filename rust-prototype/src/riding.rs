@@ -199,13 +199,13 @@ const IN_A_ROOM: View = View { pitch: CAMERA_PITCH_ROOM, boom: CAMERA_BOOM_ROOM,
 const IN_A_HOUSE: View = View { measured: true, ..IN_A_ROOM };
 const IN_A_CENTER: View = View { pitch: 15. * std::f32::consts::PI / 180., boom: 5.5, fov: CAMERA_FOV_MADE, measured: true };
 const IN_OAK_S_LAB: View = View { pitch: 30. * std::f32::consts::PI / 180., boom: 6.3, fov: CAMERA_FOV_MADE, measured: true };
-const IN_A_GYM: View = View { pitch: 20. * std::f32::consts::PI / 180., boom: 6.9, fov: CAMERA_FOV_MADE, measured: true };
+const IN_A_GYM: View = View { pitch: 30. * std::f32::consts::PI / 180., boom: 8.5, fov: CAMERA_FOV_MADE, measured: true };
 /// Rocket Hideout's and Silph Co.'s floors, measured from five of Let's Go's own pictures of them (floor grid and wall uprights: 48
 /// degrees, within 2; 9 cells, within 1; the usual lens).
 const MAZE_OR_OFFICE: View = View { pitch: 48. * std::f32::consts::PI / 180., boom: 9., fov: CAMERA_FOV_MADE, measured: true };
 /// The places measured to be seen otherwise than their kind. A row is added when a measurement confirms it, never before (the forest
 /// measures as out of doors; the caves' reading is weak and has no row yet).
-const PLACES: &[(&str, View)] = &[("rocket_hideout_", MAZE_OR_OFFICE), ("silph_co_", MAZE_OR_OFFICE), ("ssanne_deck", View { pitch: 48. * std::f32::consts::PI / 180., boom: 13.7, fov: CAMERA_FOV_MADE, measured: true })];
+const PLACES: &[(&str, View)] = &[("rocket_hideout_", MAZE_OR_OFFICE), ("silph_co_", MAZE_OR_OFFICE), ("cerulean_gym", View { pitch: 34.5 * std::f32::consts::PI / 180., boom: 11.4, fov: CAMERA_FOV_MADE, measured: true }), ("vermilion_gym", View { pitch: 20. * std::f32::consts::PI / 180., boom: 6.9, fov: CAMERA_FOV_MADE, measured: true }), ("ssanne_deck", View { pitch: 48. * std::f32::consts::PI / 180., boom: 13.7, fov: CAMERA_FOV_MADE, measured: true })];
 /// The view of the place `place`; `made`: None on the old maps, else whether the zone is a room.
 pub fn view_of(place: &str, made: Option<bool>) -> Option<View> {
     let room = made?;
@@ -405,12 +405,26 @@ mod room_view_tests {
 
     /// Let's Go's camera in Rocket Hideout and Silph Co. is measured from its pictures: 48 degrees down from 9 cells; a house's from 26
     /// and 6.
-    /// Every gym: Let's Go's own pictures of Viridian's, Pewter's and Cinnabar's show a low camera with RED in full view.
+    /// Each gym is seen as its own Let's Go picture is, where one is held at full size with a floor to read; a gym with none takes the
+    /// middle of those. A thumbnail's reading is no measurement.
     #[test]
-    fn a_gym_is_seen_from_let_s_go_s_low_gym_camera() {
-        for place in ["pewter_gym", "cerulean_gym", "vermilion_gym", "celadon_gym", "fuchsia_gym", "saffron_gym", "cinnabar_gym", "viridian_gym"] {
-            let view = view_of(place, Some(true)).unwrap();
-            assert_eq!((view.pitch.to_degrees().round(), view.boom, view.measured), (20., 6.9, true), "{place}");
+    fn a_gym_is_seen_from_its_own_let_s_go_picture_or_the_gyms_middle_one() {
+        // (gym, degrees down, cells from the player): the picture read
+        let read: [(&str, f32, f32); 3] = [
+            ("pewter_gym", 30., 8.5),      // serebii's 31-gym: the two side walls
+            ("cerulean_gym", 34.5, 11.4),  // serebii's 32-gym: the pool's tiles
+            ("vermilion_gym", 20., 6.9),   // the official site's gym picture and serebii's 33-gym, the floor's tiles: they agree
+        ];
+        let middle = |of: fn(&(&str, f32, f32)) -> f32| {
+            let mut all = read.iter().map(of).collect::<Vec<_>>();
+            all.sort_by(f32::total_cmp);
+            all[all.len() / 2]
+        };
+        let none = ["celadon_gym", "fuchsia_gym", "saffron_gym", "cinnabar_gym", "viridian_gym"].map(|gym| (gym, middle(|r| r.1), middle(|r| r.2)));
+        for (gym, degrees, cells) in read.into_iter().chain(none) {
+            let view = view_of(gym, Some(true)).unwrap();
+            assert!((view.pitch.to_degrees() - degrees).abs() < 0.01, "{gym}: {} degrees", view.pitch.to_degrees());
+            assert_eq!((view.boom, view.measured), (cells, true), "{gym}");
         }
         assert_eq!(view_of("viridian_gym", Some(false)), view_of("route1", Some(false)), "a gym's row is for rooms");
     }
