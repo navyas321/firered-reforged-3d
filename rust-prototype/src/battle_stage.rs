@@ -148,6 +148,8 @@ pub(super) struct Stages {
     files: HashMap<String, String>,
     by_map: HashMap<String, String>,
     sky: Option<String>,
+    /// {arena: its far ring's file} (battle.json `far`): firs, hills and forest round the arena.
+    far: HashMap<String, String>,
     /// Let's Go's waiting clips of the arena (`battle/waiting.json`); none where Setup made none.
     waiting: Vec<battle_waiting::Clip>,
     /// Its send-out and entrance tracks (the same file).
@@ -276,14 +278,19 @@ fn read_stages(manifest: &serde_json::Value) -> Stages {
         for m in entry["maps"].as_array().into_iter().flatten().filter_map(|m| m.as_str()) {
             stages.by_map.insert(m.to_owned(), name.clone());
         }
+        if let Some(far) = entry["far"].as_str() {
+            stages.far.insert(name.clone(), far.to_owned());
+        }
         stages.files.insert(name.clone(), file.to_owned());
     }
     stages
 }
 
-/// The scenes of an arena's battle: the arena and, under an open sky only, the sky (never a sky in a room or under the ground).
+/// The scenes of an arena's battle: the arena and, under an open sky only, its far ring and the sky (neither in a room or under the ground).
 fn stage_scenes<'a>(stages: &'a Stages, name: &str, set: FarSet) -> impl Iterator<Item = &'a String> {
-    stages.files.get(name).or_else(|| stages.files.values().next()).into_iter().chain(stages.sky.iter().filter(move |_| set == FarSet::Outdoor))
+    let outdoor = set == FarSet::Outdoor;
+    stages.files.get(name).or_else(|| stages.files.values().next()).into_iter()
+        .chain(stages.far.get(name).into_iter().chain(stages.sky.iter()).filter(move |_| outdoor))
 }
 
 pub(super) fn enabled(p: &Preferences, stages: &Stages) -> bool {
@@ -1856,9 +1863,30 @@ pub(super) fn camera(
     // (the director's `View::Ball`); the flight, a send-out and a return keep the wide view.
     if director.player.view == Some(super::battle_director::View::Ball) && director.player.ball.is_some() {
         if let Some((_, b)) = ball.iter().find(|(p, _)| p.0 == 0) {
-            let (eye, aim) = catch_view(frame.to_stage(b.translation), STAGE + MAIN_EYE, safe_bottom());
+            let ball = frame.to_stage(b.translation);
+            let (mut eye, mut aim) = catch_view(ball, STAGE + MAIN_EYE, safe_bottom());
+            let mut fov = CATCH_FOV_DEGREES.to_radians();
+            // The arena's catch has Let's Go's own camera for the ball's fall, shakes and click, where Setup made it; a break-out, the
+            // world's floor and BATTLE CAMERA STATIC keep the close view above.
+            let own = director.player.ball_clip.filter(|_| !battle_strip::in_world() && director.player.battle_camera).and_then(|(clip, t)| {
+                use super::battle_director::BallClip;
+                let name = match clip {
+                    BallClip::Fall => "catch_fall",
+                    BallClip::Rock(n) => ["catch_rock1", "catch_rock2", "catch_rock3"][usize::from(n.min(2))],
+                    BallClip::Click => "catch_click",
+                    _ => return None,
+                };
+                let track = stages.views.iter().find(|c| c.name == name)?;
+                let spot = ball - Vec3::Y * BALL_RADIUS;
+                Some(battle_waiting::at_ball(track, t * track.fps, spot.to_array(), (STAGE + MAIN_EYE - ball).to_array()))
+            });
+            if let Some(p) = own {
+                eye = Vec3::from(p.eye);
+                aim = eye + Vec3::from(p.forward);
+                fov = p.fov;
+            }
             *camera.0 = Transform::from_translation(world(eye)).looking_at(world(aim), Vec3::Y);
-            *camera.1 = Projection::Perspective(PerspectiveProjection { fov: CATCH_FOV_DEGREES.to_radians(), near: 0.01, far: 600., ..default() });
+            *camera.1 = Projection::Perspective(PerspectiveProjection { fov, near: 0.01, far: 600., ..default() });
             return;
         }
     }
@@ -1970,11 +1998,14 @@ pub(super) fn camera(
     }
     // Between moves the arena plays Let's Go's own waiting clips, where Setup made them (D-1564 is the decision; our arc stands in without
     // them, on the world's floor, and with BATTLE CAMERA STATIC). The clip's clock runs where the arc's does, and holds with it.
+    // While the battle waits the clip wins over the arc's lean; at a faint or a catch the arc's closer view has the camera and the
+    // clip starts again after it.
+    let event = state.arc.answer.closer_on();
     let clip = if battle_strip::in_world() || !director.player.battle_camera {
         None
     } else {
         let StageState { wait, wait_clips, wait_ok, .. } = &mut *state;
-        wait.pose(wait_clips, wait_ok, if running { dt } else { 0. })
+        wait.beside(event, wait_clips, wait_ok, if running { dt } else { 0. })
     };
     // A send-out, and a legendary's arrival, have Let's Go's own camera: it cuts there, told from the Pokemon it is about.
     let own = (!battle_strip::in_world() && director.player.battle_camera).then(|| {
@@ -2558,8 +2589,13 @@ pub(super) fn on_the_field(map: &firered_native_prototype::Map) -> bool {
 /// The arena a made zone's battle is fought in, None for the far set drawn in the game's own shapes.
 pub(super) fn made_arena(map: &firered_native_prototype::Map, cell: usize, surfing: bool, made: impl Fn(&str) -> bool) -> Option<String> {
     let ground = map.arenas.at(cell, surfing).filter(|n| made(n)).or_else(|| map.arenas.other.as_deref().filter(|n| made(n)));
-    // Out of doors with neither made: grass. A room or a cave then takes its far set, never grass under a roof.
-    ground.or_else(|| (far_set(map) == FarSet::Outdoor && made("btl_N_grass")).then_some("btl_N_grass")).map(str::to_string)
+    // Neither made: Let's Go's nearest of the place's kind that is (never grass under a roof). None of those: the far set.
+    let kin: &[&str] = match far_set(map) {
+        FarSet::Outdoor => &["btl_N_grass", "btl_N_road"],
+        FarSet::Room => &["btl_N_indoorB", "btl_N_house", "btl_N_indoorD"],
+        FarSet::Cave => &["btl_N_cave", "btl_N_caveH", "btl_N_mountain"],
+    };
+    ground.or_else(|| kin.iter().copied().find(|n| made(n))).map(str::to_string)
 }
 
 /// Holds the reveal of the stage until every scene of it is in (or has failed: a battle never waits for a file that will not come).
@@ -3011,9 +3047,30 @@ mod tests {
         assert_eq!(arena("MAP_TYPE_INDOOR", 0, false, &["btl_N_grass"]), None, "a room takes its far set, never grass");
     }
 
+    /// Setup leaves out an arena it could not make: a place whose own are missing is fought in Let's Go's nearest of its kind that is
+    /// there, a room in a room's, a cave in a cave's, and only with none of those in the game's drawn far set.
+    #[test]
+    fn a_place_whose_arena_is_not_made_takes_the_nearest_of_its_kind() {
+        let arena = |kind: &str, made: &[&str]| {
+            let mut map = firered_native_prototype::Map::empty("place", vec![".".into()], firered_native_prototype::Cell(0, 0));
+            (map.map_type, map.indoor, map.heights) = (kind.into(), kind == "MAP_TYPE_INDOOR", vec![0.]);
+            map.arenas = firered_native_prototype::Arenas { names: vec![String::new(), "btl_N_nibi".into()], cells: vec![1], water: None, other: Some("btl_N_tokiwa".into()) };
+            made_arena(&map, 0, false, |n| made.contains(&n))
+        };
+        assert_eq!(arena("MAP_TYPE_INDOOR", &["btl_N_grass", "btl_N_cave", "btl_N_indoorB"]).as_deref(), Some("btl_N_indoorB"));
+        assert_eq!(arena("MAP_TYPE_INDOOR", &["btl_N_grass", "btl_N_house"]).as_deref(), Some("btl_N_house"), "the next room");
+        assert_eq!(arena("MAP_TYPE_UNDERGROUND", &["btl_N_grass", "btl_N_indoorB", "btl_N_cave"]).as_deref(), Some("btl_N_cave"));
+        assert_eq!(arena("MAP_TYPE_UNDERGROUND", &["btl_N_grass", "btl_N_mountain"]).as_deref(), Some("btl_N_mountain"), "rock, not grass");
+        assert_eq!(arena("MAP_TYPE_ROUTE", &["btl_N_cave", "btl_N_road"]).as_deref(), Some("btl_N_road"), "grass not made: the road");
+    }
+
     /// A made gym or cave is fought in its arena with no sky over it.
     #[test]
     fn only_an_arena_under_the_open_sky_has_the_sky() {
+        let ringed = read_stages(&serde_json::json!({ "btl_sky": { "path": "sky.glb" }, "btl_N_grass": { "path": "grass.glb", "far": "ring.glb" } }));
+        let of = |set| stage_scenes(&ringed, "btl_N_grass", set).map(String::as_str).collect::<Vec<_>>();
+        assert_eq!(of(FarSet::Outdoor), ["grass.glb", "ring.glb", "sky.glb"], "the arena's far ring stands where its sky does");
+        assert_eq!(of(FarSet::Cave), ["grass.glb"]);
         let stages = read_stages(&serde_json::json!({ "btl_sky": { "path": "sky.glb" }, "btl_N_cave": { "path": "cave.glb" } }));
         let of = |set| stage_scenes(&stages, "btl_N_cave", set).map(String::as_str).collect::<Vec<_>>();
         assert_eq!(of(FarSet::Outdoor), ["cave.glb", "sky.glb"]);

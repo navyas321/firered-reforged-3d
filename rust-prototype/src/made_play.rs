@@ -184,8 +184,15 @@ pub(super) struct Made {
     /// The meshes of mesh particles, by particle file and emitter.
     meshes: HashMap<(String, usize), Handle<Mesh>>,
     materials: HashMap<(String, u32, [u8; 4], Blend), Handle<StandardMaterial>>,
-    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8), Handle<TwoColour>>,
+    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8, [u8; 2], [i16; 8]), Handle<TwoColour>>,
     bends: HashMap<(String, u32, u8), Handle<Bend>>,
+}
+
+/// How a made move's picture is read from its file (`linear`: its stored values as they are).
+pub(super) fn picture_settings(linear: bool, s: &mut ImageLoaderSettings) {
+    s.is_srgb = !linear;
+    // The game's loader reads a picture without a sampler of its own as nearest (its pixel art): these are smooth pictures.
+    s.sampler = bevy::image::ImageSampler::linear();
 }
 
 /// A made move's picture, in the kit's own list, so a grey picture is widened and it is let go with the battle's others.
@@ -195,7 +202,7 @@ pub(super) fn image_of(kit: &mut Kit, server: &AssetServer, root: &str, picture:
     let path = format!("{root}/{}", picture.file);
     kit.external
         .entry(format!("made:{path}"))
-        .or_insert_with(|| if linear { server.load_with_settings(path, |s: &mut ImageLoaderSettings| s.is_srgb = false) } else { server.load(path) })
+        .or_insert_with(|| server.load_with_settings(path, move |s: &mut ImageLoaderSettings| picture_settings(linear, s)))
         .clone()
 }
 
@@ -445,7 +452,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         // Two colours are laid on by the own material, as is every particle whose colours are screen values (the picture and
         // the colours meet there before they are made linear); subtracting and multiplying ones keep their one colour.
         let second = s.second.filter(|_| matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
-        let own = !strip && (second.is_some() || (s.screen || s.cut) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        let own = !strip && (second.is_some() || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -458,16 +465,24 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                 _ => 1,
             };
             let dark = second.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
+            // A wearing picture: which way (2 once, 3 four times over) and the alpha that multiplies what is left, in 64ths.
+            let worn_as: [u8; 2] = s.erode.map_or([0, 0], |[times, fade]| [if times > 1. { 3 } else { 2 }, (fade.clamp(0., 3.9) * 64.).round() as u8]);
+            // A sliding picture's place, in steps of a 64th of it: one material for each step it stands at.
+            let lie = s.lie.unwrap_or([[1., 1., 0., 0.]; 2]);
+            let stands: [i16; 8] = std::array::from_fn(|i| (lie[i / 4][i % 4] * 64.).round() as i16);
             let material = made
                 .two
-                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut)))
+                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through), worn_as, stands))
                 .or_insert_with(|| {
                     let image = image_of(kit, server, root, picture);
                     let (size, corner) = cell_of(picture, s.cell);
                     let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
                     let [x, y, z] = dark.map(|v| f32::from(v) / 16.);
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, 1.), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), f32::from(u8::from(s.cut))) };
-                    twos.add(TwoColour { particle, picture: image })
+                    let worn = picture.second.as_deref().filter(|_| s.lie.is_some()).map(|second| image_of(kit, server, root, second));
+                    let [one, over] = std::array::from_fn(|k| Vec4::from_array(std::array::from_fn(|i| f32::from(stands[4 * k + i]) / 64.)));
+                    let wrap = if s.lie.is_some() { Vec4::from_array(picture.wraps()) } else { Vec4::ZERO };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap };
+                    twos.add(TwoColour { particle, picture: image, worn, through: s.through })
                 })
                 .clone();
             match entities_two.next() {
@@ -561,6 +576,18 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
 
 #[cfg(test)]
 mod tests {
+    /// A particle's picture is drawn far larger than its pixels: read with the loader's own default (nearest) its edges are steps.
+    #[test]
+    fn a_made_moves_picture_is_read_smoothed() {
+        for linear in [false, true] {
+            let mut settings = bevy::image::ImageLoaderSettings::default();
+            super::picture_settings(linear, &mut settings);
+            let bevy::image::ImageSampler::Descriptor(d) = &settings.sampler else { panic!("the picture names its own sampler") };
+            assert_eq!((d.mag_filter, d.min_filter), (bevy::image::ImageFilterMode::Linear, bevy::image::ImageFilterMode::Linear));
+            assert_eq!(settings.is_srgb, !linear);
+        }
+    }
+
     use super::*;
 
     #[test]

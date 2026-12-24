@@ -140,6 +140,13 @@ def test_the_rows_are_setups():
     bd = lambda group: {'recipes': [{'group': group, 'rows': [{'id': 'x-none', 'areas': 'none'}, {'id': 'x-num', 'areas': ['numbers']}, {'id': 'x-kinds', 'areas': ['282', '351']}, {'id': 'x-moves', 'areas': ['moves']}]}]}
     assert scenery_kinds.row_faults(bd('bdsp_pokemon'), maps) == []
     assert len(scenery_kinds.row_faults(bd('letsgo_scenery'), maps)) == 5, 'no other group may name them'
+    # The made world's zone codes are legal for its group only.
+    zones = lambda group: {'recipes': [{'group': group, 'rows': [{'id': 'x-zones', 'areas': ['road001', 'town001', 't001r0101', 'r003pc01', 't009gym01']}]}]}
+    assert scenery_kinds.row_faults(zones('letsgo_world'), maps) == []
+    assert len(scenery_kinds.row_faults(zones('letsgo_scenery'), maps)) == 5, 'no other group may name them'
+    # The other forms Let's Go's zones have: a part of a zone, the champion's rooms and the zones named by a word.
+    more = {'recipes': [{'group': 'letsgo_world', 'rows': [{'id': 'x-more', 'areas': ['road002_2', 'r020d0104_1', 't010champ01', 'gogo_park01', 'forest001', 'underground01']}]}]}
+    assert scenery_kinds.row_faults(more, maps) == []
     # Setup's own table.
     table = scenery_kinds.recipe_table()
     if table is None:

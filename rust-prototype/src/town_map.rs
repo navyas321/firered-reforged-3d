@@ -241,10 +241,16 @@ pub fn player_icon(world: &World, map_id: &str, position: (i32, i32), escape: Op
     let town = world.town_map.as_ref().ok_or("the world has no town map")?;
     let find = |id: &str| world.maps.iter().find(|m| m.id == id).ok_or_else(|| format!("no map {id}"));
     let here = find(map_id)?;
+    // A made zone's cell is shown where FireRed's own cell of it lies: the box is divided by FireRed's map.
+    let own = |m: &crate::Map, x: i32, y: i32| {
+        let made = world.laid.as_deref().and_then(|laid| laid.firered_at(&m.id, Cell(x, y)));
+        made.map_or((x, y, m.width(), m.height()), |(c, w, h)| (c.0, c.1, w, h))
+    };
     let via = |warp: Option<&(String, Cell)>, what: &str| -> Result<(String, i32, i32, usize, usize), String> {
         let (id, cell) = warp.ok_or_else(|| format!("map {map_id} ({}) needs the {what}, which this game does not have", here.map_type))?;
         let m = find(id)?;
-        Ok((m.region_section.clone(), cell.0, cell.1, m.width(), m.height()))
+        let (x, y, w, h) = own(m, cell.0, cell.1);
+        Ok((m.region_section.clone(), x, y, w, h))
     };
     let (section, x, y, width, height) = match here.map_type.as_str() {
         "MAP_TYPE_UNDERGROUND" | "MAP_TYPE_UNKNOWN" => via(escape, "escape warp")?,
@@ -257,7 +263,10 @@ pub fn player_icon(world: &World, map_id: &str, position: (i32, i32), escape: Op
                 via(dynamic, "dynamic warp")?
             }
         }
-        _ => (here.region_section.clone(), position.0, position.1, here.width(), here.height()),
+        _ => {
+            let (x, y, w, h) = own(here, position.0, position.1);
+            (here.region_section.clone(), x, y, w, h)
+        }
     };
     let [bx, by, bw, bh] = *town.boxes.get(&section).ok_or_else(|| format!("section {section} has no box in sMapSectionDimensions"))?;
     if bw <= 0 || bh <= 0 {
@@ -736,6 +745,18 @@ mod tests {
             assert!(missing.unwrap_err().contains(if by_dynamic { "dynamic warp" } else { "escape warp" }), "{}", m.id);
         }
         assert!(seen.iter().any(|(t, s)| t == "MAP_TYPE_INDOOR" && !s) && seen.iter().any(|(t, _)| t == "MAP_TYPE_UNDERGROUND"), "{seen:?}");
+    }
+
+    #[test]
+    fn on_a_made_zone_the_town_map_shows_firered_s_own_position() {
+        // The zone's grid is not FireRed's (wider, another origin, two zones under each other): scaled by it, the head stood in the wrong cell.
+        let (world, _) = real();
+        let by = Cell(40, 7);
+        let made = crate::made_grids::laid(&world, &["route4"], by);
+        for x in [2, 50, 100] {
+            let plain = player_icon(&world, "route4", (x, 9), None, None).unwrap();
+            assert_eq!(player_icon(&made, "route4", (x + by.0, 9 + by.1), None, None).unwrap(), plain, "x {x}");
+        }
     }
 
     /// Routes whose boxes are several cells, on the real data, worked by hand from region_map.c 3157-3170 (divisor = map size / box size, the

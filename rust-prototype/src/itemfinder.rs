@@ -54,7 +54,7 @@ pub fn search(world: &World, actors: &Data, map: &str, at: Cell, flag: &dyn Fn(u
     let mut best: Option<(i32, i32)> = None;
     if let Some(m) = actors.maps.get(map) {
         for h in &m.hidden {
-            if flag(h.flag) {
+            if flag(h.flag) || world.laid.as_deref().is_some_and(|laid| !laid.one_ground(map, at, h.at)) {
                 continue;
             }
             let (dx, dy) = (h.at.0 - at.0, h.at.1 - at.1);

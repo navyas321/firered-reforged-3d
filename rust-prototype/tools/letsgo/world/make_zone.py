@@ -39,6 +39,8 @@ import made_gates  # noqa: E402
 import made_helpers  # noqa: E402
 import made_land  # noqa: E402
 import made_water  # noqa: E402
+import made_ground  # noqa: E402
+import made_rooms  # noqa: E402
 import skirt  # noqa: E402
 import make_materials  # noqa: E402
 from world import made_furniture  # noqa: E402
@@ -54,9 +56,11 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 41
+MADE = 55
 UNITS = 100.0                                   # Let's Go units in one cell
-SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
+# pieces that only cast a shadow are not drawn (Viridian Forest's shade card is written, marked to cast alone: `SHADE_CARD`)
+SKIPPED = gf2glb.SKIP_SHADERS
+SHADE_CARD = 'FieldForestShadowShader'      # a cut-out over the trees: its holes are the sun's flecks on the forest's floor
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
 OBJECT_SHADERS = ('FieldObjectShader', 'FieldObjectShader_room', 'FieldDefaultShader')
 # A vertex attribute's kind in the source, and its name and width in the made file.
@@ -179,7 +183,41 @@ def blends(name):
     return scenery_kinds.is_glass(name) or scenery_kinds.is_soft_card(name) or scenery_kinds.is_shadow_decal(name)
 
 
+def soft_card(path):
+    """Whether what a picture draws is hardly anywhere whole: under a fifth of its pixels with any alpha are solid (Route 2's stones: 2%)."""
+    if not os.path.exists(path):
+        return False
+    from PIL import Image
+    with Image.open(path) as im:
+        counts = im.convert('RGBA').getchannel('A').histogram()
+    drawn = sum(counts[1:])
+    return drawn > 0 and sum(counts[250:]) * 5 < drawn
+
+
 NO_FRINGE = -0.04      # a face with no edge band has the third coordinate u at -0.05 on every corner
+
+
+def tint_sheet(path):
+    """Whether a second picture is a sheet of tints: solid all over, many colours and mostly no white (Silph's floor swatches; a dirt sheet is
+    mostly white)."""
+    if not os.path.exists(path):
+        return False
+    from PIL import Image
+    with Image.open(path) as im:
+        pixels = list(im.convert('RGBA').resize((64, 64), Image.NEAREST).getdata())
+    return all(p[3] >= 250 for p in pixels) and len(set(pixels)) >= 16 and sum(min(p[:3]) >= 250 for p in pixels) * 2 < len(pixels)
+
+
+def twice(texdir, name):
+    """The name of `name`'s picture multiplied by itself, written beside it."""
+    from PIL import Image, ImageChops
+    made = name + '__twice'
+    with Image.open(os.path.join(texdir, name + '.png')) as im:
+        rgb = im.convert('RGB')
+        out = ImageChops.multiply(rgb, rgb)
+        out.putalpha(im.convert('RGBA').getchannel('A'))
+    out.save(os.path.join(texdir, made + '.png'))
+    return made
 
 
 def flat_white(path):
@@ -226,7 +264,7 @@ NOT_WRITTEN = dict(
     **{name: _OWN_UV for name in 'Emission_UV ReflectionMap_UV Tex00_UV Tex02_UV Tex03_UV UV UVSet0 UVSet01 UV_tex0 UV_tex01 UV_tex02 UV_tex03 UVset'.split()},
     **{name: _BLEND for name in 'GroundBlend ParallaxTexBlendType PreMultiplieMode TexAlpha TexBlendType TextureBlendType'.split()},
     DepthWrite='on in every material, as the game draws', DepthTest='on in every material, as the game draws',
-    LightSetNo='the game lights every material alike until it draws Let\'s Go\'s own lights', MipMapBias='the made pictures are read at the game\'s level',
+    LightSetNo='the game lights every material alike until it draws Let\'s Go\'s own lights',
     AutoShadow='what it switches is not found out', ShadowMapPrevEnable='what it switches is not found out', ShaderType='what it chooses is not found out',
     CloudEnable='the cloud picture is drawn whenever named', VertexColor='vertex colours are always taken', FogEnable='the game has its own air',
     Overlay='what it switches is not found out', MayaPreviewEnable='the tool Let\'s Go was built in', Wireframe='the tool Let\'s Go was built in',
@@ -246,11 +284,224 @@ class Textures:
         return at
 
 
-def zone_glb(model, materials, pictures, zone, boxes, motion=None):
+SHEET = 2.1      # model units: a ground this little above another lies on it
+
+
+def laid_on(model):
+    """{ground material: the ground it lies on}: a sheet of ground just over another one wherever it goes (Mt. Moon's paths, Rock Tunnel's),
+    where that one is soil (its vertex weight, red)."""
+    tris = {}      # ground material -> [(corners, the corners' soil weights)]
+    for group in model['groups']:
+        mesh = model['meshes'][group['mesh']]
+        if not any((model['materials'][p['material']]['shader'] or '').startswith('FieldGroundShader') for p in mesh['polys']):
+            continue
+        _, cols = gf2glb.decode_vertices(mesh)
+        area = stood_all(model['bones'], group['bone'], cols[0])
+        for poly in mesh['polys']:
+            if (model['materials'][poly['material']]['shader'] or '').startswith('FieldGroundShader') and 7 in cols:
+                f = poly['faces']
+                tris.setdefault(poly['material'], []).extend(([area[v] for v in f[t:t + 3]], [cols[7][v][0] / 255.0 for v in f[t:t + 3]])
+                                                             for t in range(0, len(f) - 2, 3))
+    if len(tris) < 2:
+        return {}
+    grid = {}      # (cell x, cell z) -> [(material, corners, weights)]
+    for index, of_it in tris.items():
+        for c, w in of_it:
+            for x in range(int(min(p[0] for p in c) // UNITS), int(max(p[0] for p in c) // UNITS) + 1):
+                for z in range(int(min(p[2] for p in c) // UNITS), int(max(p[2] for p in c) // UNITS) + 1):
+                    grid.setdefault((x, z), []).append((index, c, w))
+
+    def within(x, z, c):
+        side = [(c[(i + 1) % 3][0] - c[i][0]) * (z - c[i][2]) - (c[(i + 1) % 3][2] - c[i][2]) * (x - c[i][0]) for i in range(3)]
+        return min(side) >= -1e-6 or max(side) <= 1e-6
+
+    out = {}
+    for index, of_it in tris.items():
+        sample = of_it[::max(1, len(of_it) // 60)]
+        under = {}      # the other material -> [samples lying on it, their soil weights' sum]
+        for c, _ in sample:
+            x, y, z = (sum(p[i] for p in c) / 3 for i in range(3))
+            found = {other: sum(w) / 3 for other, o, w in grid.get((int(x // UNITS), int(z // UNITS)), ())
+                     if other != index and 0.05 <= y - max(p[1] for p in o) <= SHEET and within(x, z, o)}
+            for other, weight in found.items():
+                got = under.setdefault(other, [0, 0.0])
+                got[0] += 1
+                got[1] += weight
+        best = max(under, key=lambda k: under[k][0], default=None)
+        if best is not None and under[best][0] > 0.9 * len(sample) and under[best][1] > 0.5 * under[best][0]:
+            out[index] = best
+    return out
+
+
+# The shaders whose picture the game itself reads from the bottom (letsgo_material::turned_family, on kinds 0, TREE and BLEND2).
+KIND_FIRE = 9                                   # letsgo_material::KIND_FIRE
+GAME_TURNED = ('FieldObjectShader', 'FieldDefaultShader', 'FieldWindowShader', 'FieldTreeShader', 'FieldGrassShader', 'FieldEncGrassShader')
+
+
+def game_turns(made):
+    """Whether the made material `made` has its picture's V turned by the game (letsgo_material::picture_turn): then the maker writes the
+    file's V as it is. A baked card (`__cards`, `__tufts`) is turned by nobody: its picture was turned as it was baked."""
+    lg = made.get('extras', {}).get('lg', {})
+    baked = made['name'].partition('|')[2].endswith(('__cards', '__tufts'))
+    return baked or ((lg.get('shader') or '').startswith(GAME_TURNED) and lg.get('kind', 0) in (0, gf2glb.KIND_TREE, gf2glb.KIND_BLEND2, gf2glb.KIND_SKY))
+
+
+def game_blends(lg, made):
+    """The blend the game gives a material whatever its file says, written into the file too (letsgo_material: water is never cut into holes;
+    BlendMode 5 blends the laid-on cards, water, foam and flame): one answer."""
+    if (lg['kind'] == gf2glb.KIND_WATER and made.get('alphaMode') == 'MASK'
+            or lg.get('blend5') and lg['kind'] in (gf2glb.KIND_BLEND2, gf2glb.KIND_WATER, gf2glb.KIND_WAVE, KIND_FIRE)):
+        made['alphaMode'] = 'BLEND'
+        made.pop('alphaCutoff', None)
+
+
+# What makes ground; how near its cell's height a face is the ground walked on, and how far above it one hides the player. Cells.
+GROUND_SHADERS = ('FieldGroundShader', 'FieldCliffShader', 'FieldRockShader')
+AT_WALK, OVERHEAD = 0.3, 0.9
+
+
+def walk_of(zones, zone):
+    """{(x, z) in the area's cells: height in Let's Go units}: the walked cells of every zone of `zone`'s area."""
+    return {(z['origin'][0] + x, z['origin'][1] + y): z['heights'][y][x] for z in zones.values() if z.get('area') == zone.get('area') and 'heights' in z
+            for y, row in enumerate(z.get('cells', [])) for x, c in enumerate(row) if c not in '# '}
+
+
+def middle_of(area, tri):
+    """(the walk cell under the triangle's middle, the middle's height) in Let's Go units and cells."""
+    mid = [sum(area[v][c] for v in tri) / 3 for c in range(3)]
+    return (math.floor(mid[0] / UNITS), math.floor(mid[2] / UNITS)), mid[1]
+
+
+def ground_at_walk(model, walk, fits=lambda over: abs(over) <= AT_WALK * UNITS):
+    """The walked cells whose ground the model draws at their height: a ground, cliff or rock face covers the cell's middle there. `fits` asks
+    another height over the walk."""
+    found = set()
+    for group in model['groups']:
+        mesh = model['meshes'][group['mesh']]
+        polys = [p for p in mesh['polys'] if (model['materials'][p['material']]['shader'] or '').startswith(GROUND_SHADERS)]
+        if not polys:
+            continue
+        area = stood_all(model['bones'], group['bone'], gf2glb.decode_vertices(mesh)[1][0])
+        for poly in polys:
+            for t in range(0, len(poly['faces']) - 2, 3):
+                (ax, ay, az), (bx, by, bz), (cx, cy, cz) = (area[v] for v in poly['faces'][t:t + 3])
+                d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+                if not d:
+                    continue
+                for x in range(math.ceil(min(ax, bx, cx) / UNITS - 0.5), math.floor(max(ax, bx, cx) / UNITS - 0.5) + 1):
+                    for z in range(math.ceil(min(az, bz, cz) / UNITS - 0.5), math.floor(max(az, bz, cz) / UNITS - 0.5) + 1):
+                        if (x, z) not in walk:
+                            continue
+                        px, pz = (x + 0.5) * UNITS, (z + 0.5) * UNITS
+                        u = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / d
+                        v = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / d
+                        if u >= -1e-6 and v >= -1e-6 and u + v <= 1 + 1e-6 and fits(u * ay + v * by + (1 - u - v) * cy - walk[x, z]):
+                            found.add((x, z))
+    return found
+
+
+def owners_ground(model, walk, zones, name, read):
+    """The walked cells `model` draws raised ground over without ground of its own there, whose own zone's model draws it (road020's under
+    road020_2's cliffs): `read(source)` gives that model. A neighbour is read only when such a cell is its."""
+    bare_ = ground_at_walk(model, walk, lambda over: over > OVERHEAD * UNITS) - ground_at_walk(model, walk)
+    found = set()
+    for other, z in sorted(zones.items()):
+        if not bare_ - found or other == name or z.get('area') != zones[name].get('area') or 'pack' not in (z.get('source') or {}) or z['source'] == zones[name].get('source'):
+            continue
+        theirs = {(z['origin'][0] + x, z['origin'][1] + y) for y, row in enumerate(z.get('cells', [])) for x, c in enumerate(row) if c not in '# '}
+        if theirs & (bare_ - found):
+            found |= ground_at_walk(read(z['source']), {c: walk[c] for c in theirs & bare_})
+    return found
+
+
+WATER_SHADERS = 'FieldWaterShader'
+UNDER_BANK = 0.3      # cells: ground this far over a water cell's surface is a bank a surfer would go into
+
+
+def heights_at(a, b, c, cells):
+    """(cell, height) for each of `cells` whose middle the face of corners a, b, c (x, height, z in cells) covers."""
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = a, b, c
+    d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+    if not d:
+        return
+    for x in range(math.ceil(min(ax, bx, cx) - 0.5), math.floor(max(ax, bx, cx) - 0.5) + 1):
+        for z in range(math.ceil(min(az, bz, cz) - 0.5), math.floor(max(az, bz, cz) - 0.5) + 1):
+            if (x, z) in cells:
+                u = ((bz - cz) * (x + 0.5 - cx) + (cx - bx) * (z + 0.5 - cz)) / d
+                v = ((cz - az) * (x + 0.5 - cx) + (ax - cx) * (z + 0.5 - cz)) / d
+                if u >= -1e-6 and v >= -1e-6 and u + v <= 1 + 1e-6:
+                    yield (x, z), u * ay + v * by + (1 - u - v) * cy
+
+
+def under_a_bank(zone, faces, model, surfaces=None):
+    """The water cells ('~') of `zone` with ground drawn more than UNDER_BANK over their water's surface (0 where the model draws no water
+    there). `faces`: triangles() of the model drawn for it, in the zone's cells. `surfaces` takes each one's water height."""
+    wet = {(x, z) for z, row in enumerate(zone.get('cells', ())) for x, c in enumerate(row) if c == '~'}
+    water, land = {}, {}
+    for material, corners, _ in faces:
+        shader = model['materials'][material]['shader'] or ''
+        into = water if shader.startswith(WATER_SHADERS) else land if shader.startswith(GROUND_SHADERS) else None
+        if into is None:
+            continue
+        for cell, high in heights_at(*corners, wet):
+            into[cell] = max(into.get(cell, -1e9), high)
+    under = {c for c, high in land.items() if high - water.get(c, 0.0) > UNDER_BANK}
+    if surfaces is not None:
+        surfaces.update({c: water.get(c, 0.0) for c in under})
+    return under
+
+
+def joined_cells(cells):
+    """The runs of cells next to one another in `cells` (a set)."""
+    left, out = set(cells), []
+    while left:
+        todo = [left.pop()]
+        run = set(todo)
+        while todo:
+            x, z = todo.pop()
+            for c in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if c in left:
+                    left.discard(c)
+                    run.add(c)
+                    todo.append(c)
+        out.append(run)
+    return out
+
+
+def shut_water(cells, under, named):
+    """(the cell rows with the water cells `under` shut, the runs of them left open): a cell stays open where shutting it would cut the ways by
+    its cells (two cells joined before and no longer, or a stretch of an edge of the grid with no way off it any more). A run of them that
+    cuts none is shut whole; of one that does, each cell that cuts none."""
+    open_ = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# '}
+    wide, deep = max((len(r) for r in cells), default=0), len(cells)
+    edges = [lambda c: c[0] == 0, lambda c: c[0] == wide - 1, lambda c: c[1] == 0, lambda c: c[1] == deep - 1]
+    shut, kept = set(), set()
+
+    def cuts(run):
+        now, then = open_ - shut, open_ - shut - run
+        if any(len([p for p in joined_cells(then) if p <= whole]) > 1 for whole in joined_cells(now)):
+            return True
+        return any(not stretch - run for side in edges for stretch in joined_cells({c for c in now if side(c)}))
+
+    for run in sorted(joined_cells(set(under) - set(named)), key=min):
+        if not cuts(run):
+            shut |= run
+            continue
+        for cell in sorted(run):
+            (kept if cuts({cell}) else shut).add(cell)
+    kept = sorted(sorted(run) for run in joined_cells(kept))
+    return [''.join('#' if (x, z) in shut else c for x, c in enumerate(row)) for z, row in enumerate(cells)], kept
+
+
+def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False, walk=None, below=(), banks=None):
     """(the bytes of models/<zone>.glb, the names of the pictures it could not find). `model`: gfbmdl.load's; `materials`: make_materials.settings
     of the same file; `boxes`: {zone: (x0, z0, width, height) in the area's cells} of every zone drawn from this model. `motion` ({clip name:
     gfbanm.load of one of the model's own motion files}): the triangles go to one node per joint they are bound to, standing at the joint, and
-    each file's clip is written as the animation of that name."""
+    each file's clip is written as the animation of that name. `v_from_bottom`: the model's picture coordinates count V from the bottom of its
+    pictures (every model of the placed pack, buildmodel.gfpak), so each V of the first set is written as 1 - V, as glTF counts it, of every
+    material the game does not turn itself (`game_turns`). `walk` (walk_of): the area's walked cells and their heights: ground drawn
+    overhead of one that has its ground at the walk is left out (`ground_at_walk`; `below`: cells whose own zone's model has it, `owners_ground`). `banks` ({(x, z) in the zone's cells: the water's
+    height}): water cells left open under a bank (`shut_water`): the ground over them is left out, so whoever surfs there is seen."""
     ox, oz = boxes[zone][:2]
     j = dict(asset=dict(version='2.0'), scene=0, scenes=[dict(nodes=[])], nodes=[], meshes=[], materials=[], textures=[], images=[], samplers=[],
              accessors=[], bufferViews=[])
@@ -321,28 +572,46 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
         pane = glass_picture(source, pictures.texdir, first)
         base = texture(pane, worn.get(first, (10497, 10497))) if pane else -1
         switches, values = said(s, 'switches'), said(s, 'values')
-        mask = bool(switches.get('DiscardEnable') or switches.get('TextureAlphaTestEnable') or values.get('BlendMode', 0) == 5)
+        mask = bool(shader == SHADE_CARD or switches.get('DiscardEnable') or switches.get('TextureAlphaTestEnable') or values.get('BlendMode', 0) == 5)
         ramp = next((m for m in s['maps'] if m['slot'] == 'ShadowToonTable' and m['picture']), None)
         if (ramp and shader not in OBJECT_SHADERS and 'foliage' not in lg and lg['kind'] in (gf2glb.KIND_PLAIN, gf2glb.KIND_GROUND, gf2glb.KIND_CLIFF)
                 and flat_white(os.path.join(pictures.texdir, ramp['picture'] + '.png'))):
             lg['flat'] = 1      # the ramp darkens no face (letsgo_field.wgsl, flat_shading)
+            # A rock's or cliff's light ramp goes in slot 2 and its light colour in `deep`: black where the file adds none.
+            glow = next((m for m in s['maps'] if m['slot'] == 'lightToonTable' and m['picture']), None)
+            light = s['colors'].get('lightColor') if said(s, 'switches').get('LightDir_Hilight') else None
+            lg['deep_color'] = [0.0, 0.0, 0.0]
+            if glow and light and lg['kind'] == gf2glb.KIND_CLIFF:
+                lg['tex'][2] = texture(glow['picture'], (mips.CLAMP_TO_EDGE,) * 2)
+                lg['deep_color'] = list(light[:3])
         shine = next((m for m in s['maps'] if m['slot'] in ('HighlightMap', 'HightlightMap') and m['picture']), None)
         light = s['colors'].get('lightColor')
-        if shine and light and lg['kind'] in (gf2glb.KIND_PLAIN, gf2glb.KIND_CLIFF):      # slot 3 of a cliff or a rock, 5 of the rest (letsgo_field.wgsl, gleam)
+        # With the highlight from the light's direction on, its colour lies where the light catches (no light ramp: nowhere to say).
+        if shine and light and not switches.get('LightDir_Hilight') and lg['kind'] in (gf2glb.KIND_PLAIN, gf2glb.KIND_CLIFF):      # slot 3 of a cliff or a rock, 5 of the rest (letsgo_field.wgsl, gleam)
             at = texture(shine['picture'], wraps_of(shine['sampler']))
             if at >= 0:
                 lg['tex'][3 if lg['kind'] == gf2glb.KIND_CLIFF else 5] = at
                 lg['gleam'] = [*light[:3], values.get('HighrightMap_Val', values.get('Hilight_Strength', 1.0))]
+        if values.get('MipMapBias'):      # how much sharper the material's pictures are read (the game: `mip_bias`)
+            lg['mip_bias'] = values['MipMapBias']
         pbr = dict(metallicFactor=0.0, roughnessFactor=1.0)
         if base >= 0:
             pbr['baseColorTexture'] = dict(index=base)
         elif 'Base_Color2' in s['colors']:      # lift the deep base colour towards the bright in-game surface tone (gf2glb)
             pbr['baseColorFactor'] = [min(1.0, 0.35 + 0.6 * v) for v in s['colors']['Base_Color2']] + [1.0]
+        # A still material that moves its first picture along the width (a screen is one column of a blue-to-orange picture): Let's Go
+        # takes the move from the coordinate. Whole turns come back to the same place. A reading; the height is left alone (not read).
+        moved = values.get('Tex01_Translate_U', 0.0) % 1.0
+        if base >= 0 and shader.startswith('FieldObjectShader') and min(moved, 1.0 - moved) > 1e-3:
+            pbr['baseColorTexture']['extensions'] = {'KHR_texture_transform': {'offset': [-round(moved, 6), 0.0]}}
+            j['extensionsUsed'] = ['KHR_texture_transform']
         # a baked card picture is already turned: the material says so by name, as the importer's does (letsgo_material `baked_upside_down`)
         name = '%s|%s' % (s['name'], first) if cards.get(index) and first == cards[index][0] else s['name']
         out = dict(name=name, pbrMetallicRoughness=pbr, doubleSided=gf2glb.two_sided(source, mask),
                    extras=dict(lg=lg, lg_world=dict(s, maps=maps)))
         ramps = {m_['slot']: m_ for m_ in s['maps'] if m_['slot'] in ('ShadowToonTable', 'lightToonTable') and m_['picture']}
+        if shader == SHADE_CARD:
+            lg['caster'] = 1
         if 'Shadow_Color' in s['colors']:      # the file's own shade tint, not the colour lg_extras fills in
             lg['tint'] = 1
         if shader in OBJECT_SHADERS:      # Let's Go's own object shading (letsgo_material: `toon`): slot 3 the shadow ramp, 4 the light ramp; neither need be named
@@ -363,12 +632,19 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                 and values.get('TextureBlendType', 0) == 0 and values.get('Tex02_UV') == 1 and has_clear_part(os.path.join(pictures.texdir, second['picture'] + '.png'))):
             lg['tex'][1] = texture(second['picture'], wraps_of(second['sampler']))
             lg['mix'] = 3      # laid over the first by its own alpha at the second coordinates (the Center counter's gold ball)
-        # A wall's trim: the second picture, laid over the first by its own alpha at the second coordinates (TextureBlend, type 2, a reading of
-        # the type: every such picture is a flat colour with its shape in the alpha). Slot 2 (letsgo_field.wgsl).
+        # A second picture at slot 2 (letsgo_field.wgsl), at the second coordinates, as strongly as its own alpha says. Type 2 multiplies the
+        # first (dirt and shadow sheets, white where they say nothing); type 1 is light on black and is added (`mix` 4: a gate house's window
+        # light, the Mansion carpet's glow). Both are readings of the types.
         trim = next((m for m in s['maps'] if m['slot'] == 'Texture02' and m['picture']), None)
         if (trim and shader.startswith('FieldObjectShader') and lg['kind'] == gf2glb.KIND_PLAIN and switches.get('TextureBlend')
-                and values.get('TextureBlendType') == 2 and values.get('Tex02_UV') == 1):
-            lg['tex'][2] = texture(trim['picture'], wraps_of(trim['sampler']))
+                and values.get('TextureBlendType') in (1, 2) and values.get('Tex02_UV') == 1):
+            picture = trim['picture']
+            # a room's sheet of tints shows twice as strong in Let's Go as one multiply of it (Silph's slate, read off its pictures)
+            if values['TextureBlendType'] == 2 and shader == 'FieldObjectShader_room' and tint_sheet(os.path.join(pictures.texdir, picture + '.png')):
+                picture = twice(pictures.texdir, picture)
+            lg['tex'][2] = texture(picture, wraps_of(trim['sampler']))
+            if values['TextureBlendType'] == 1:
+                lg['mix'] = 4
         normal = next((m for m in s['maps'] if m['slot'] == 'NormalMap' and m['picture']), None)
         if normal and switches.get('NormalMap') and lg['kind'] != gf2glb.KIND_WATER:      # water reads its own through extras.lg
             at = texture(normal['picture'], wraps_of(normal['sampler']), linear=True)
@@ -394,11 +670,14 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
         if light:      # light laid over the room: added (letsgo_material::lg_blend), its black adds nothing; it casts no shadow
             lg.update(blend='add', blend5=False, no_cast=1)
             out['alphaMode'] = 'BLEND'
-        elif mask and blends(s['name']):
+        elif mask and (blends(s['name']) or shader.startswith('FieldObjectShader') and values.get('BlendMode', 0) == 5 and first
+                       and soft_card(os.path.join(pictures.texdir, first + '.png'))):
             out['alphaMode'] = 'BLEND'
         elif mask:
             out['alphaMode'] = 'MASK'
-            out['alphaCutoff'] = min(lg['discard'] if lg['discard'] > 0 else 0.5, 0.6)
+            # the game's own height for a cut (letsgo_material: the file's discard value between 0.35 and 0.6)
+            out['alphaCutoff'] = min(max(lg['discard'], 0.35), 0.6) if lg['discard'] > 0 else 0.5
+        game_blends(lg, out)
         made[index, sampler] = len(j['materials'])
         j['materials'].append(out)
         return made[index, sampler]
@@ -407,6 +686,11 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
         """A cliff or rock material with an edge band to lay: its second ground's kind of shader and a BorderTex picture."""
         return (model['materials'][index]['shader'] or '').startswith(('FieldCliffShader', 'FieldRockShader')) and any(
             m_['slot'] == 'BorderTex' and m_['picture'] for m_ in materials[index]['maps'])
+
+    def paving(index):
+        """A rock ground whose BorderTex is its Rock_tex picture's own mask (flagstonesmask01 beside flagstones01): stones under a masked ground."""
+        named = {m_['slot']: m_['picture'] for m_ in materials[index]['maps']}
+        return fringed(index) and bool(named.get('Rock_tex')) and named['BorderTex'].replace('mask', '') == named['Rock_tex']
 
     cards = {}      # source material -> (the baked picture of its shape, the mask's reader for a soft edge) or None
 
@@ -422,6 +706,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
             cards[index] = bake and (bake, gf2glb.mask_alpha_at(os.path.join(pictures.texdir, bake + '.png')) if soft else None)
         return cards[index]
 
+    on = laid_on(model)
+    floored_ = ground_at_walk(model, walk) | set(below) if walk else set()
     for group in model['groups']:
         mesh = model['meshes'][group['mesh']]
         n, cols = gf2glb.decode_vertices(mesh)
@@ -454,6 +740,16 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                 mid = [sum(area[v][c] for v in tri) / 3 / UNITS for c in (0, 2)]
                 if not takes(boxes, zone, *mid):
                     continue
+                if banks and shader.startswith(GROUND_SHADERS):
+                    a_, b_, c_ = ((area[v][0] / UNITS - ox, area[v][1] / UNITS, area[v][2] / UNITS - oz) for v in tri)
+                    cell_, high = middle_of(area, tri)
+                    over = [(banks.get((cell_[0] - ox, cell_[1] - oz)), high / UNITS)] + [(banks[c], h) for c, h in heights_at(a_, b_, c_, banks)]
+                    if any(water is not None and h - water > UNDER_BANK for water, h in over):
+                        continue
+                if floored_ and shader.startswith(GROUND_SHADERS):      # ground overhead of a walked cell hides who walks it
+                    cell_, high = middle_of(area, tri)
+                    if cell_ in floored_ and high - walk[cell_] > OVERHEAD * UNITS:
+                        continue
                 up = sum(normals[v][1] for v in tri) / 3
                 ground = shader.startswith('FieldGroundShader')
                 first = gf2glb.choose(shader, source, model, up, 0.0)[0]      # the ground: the grass under every face
@@ -461,7 +757,11 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                 if shape and not (shape[1] and gf2glb.split_mask_card(tri, lambda v: cols[4][v], shape[1])[0]):
                     first = shape[0]      # (a soft edge's inside is plain ground, laid as it was)
                 joint = leaf_bone(cols, tri) if jointed else None
-                prims.setdefault((poly['material'], first, False, joint), []).extend(tri)
+                # BUG-69834ce4: paving's stones lie on the flat where the third coordinates lay their mask; the ground is the layer over them
+                paved = up > 0.65 and 5 in cols and paving(poly['material']) and max(cols[5][v][0] for v in tri) > NO_FRINGE
+                if paved:
+                    first = 'Rock_tex'
+                prims.setdefault((poly['material'], first, 'paved' if paved else False, joint), []).extend(tri)
                 if fringed(poly['material']) and 5 in cols and max(cols[5][v][0] for v in tri) > NO_FRINGE:
                     prims.setdefault((poly['material'], 'GroundTex01', 'edge', joint), []).extend(tri)
                 if ground and colours and max(colours[v][0] for v in tri) > 0.02:      # D-505: the soil over it, by the soil weight at each vertex
@@ -471,16 +771,20 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
             off = (0.0, 0.0, 0.0) if joint is None else stands(joint)
             order = sorted(set(corners))      # this primitive's own vertices alone
             at = {v: i for i, v in enumerate(order)}
-            edge = soil == 'edge'
+            edge, paved = soil == 'edge', soil == 'paved'
             soil = soil is True
             lift = gf2glb.SOIL_LIFT / UNITS if soil else 0.0
             out_by = gf2glb.SOIL_LIFT / UNITS if edge else 0.0      # off its own face, along the face's normal (a side's is level)
+            turns = v_from_bottom and not game_turns(j['materials'][material(index, first)])
             attributes = dict(POSITION=acc([tuple(pos[v][c] + normals[v][c] * out_by + (lift if c == 1 else 0.0) - off[c] for c in range(3)) for v in order],
                                            3, target=34962, minmax=True),
                               NORMAL=acc([normals[v] for v in order], 3, target=34962))
             for kind, (name, width) in ATTRIBUTES.items():
                 if kind in cols:
-                    attributes[name] = acc([tuple(cols[kind][v][:width]) for v in order], width, target=34962)
+                    values = [tuple(cols[kind][v][:width]) for v in order]
+                    if turns and kind == 3:      # the second set stays the file's: the game's shader turns it where it reads it
+                        values = [(u, 1.0 - w) for u, w in values]
+                    attributes[name] = acc(values, width, target=34962)
             if colours:
                 attributes['COLOR_0'] = acc([(*colours[v][:3], max(0.0, min(1.0, colours[v][0])) if soil else colours[v][3]) for v in order], 4,
                                             target=34962)
@@ -491,6 +795,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                     and source['values'].get('Tex01_UV', 0) == 1 and 4 in cols):
                 # BUG-b9977181: a wall's picture is laid by the side set at every corner (turned over, as the game reads it), never by the ground's
                 attributes['TEXCOORD_0'] = acc([(cols[4][v][0], 1.0 - cols[4][v][1]) for v in order], 2, target=34962)
+            if paved:      # the stones by their mask's own coordinates
+                attributes['TEXCOORD_0'] = acc([(cols[5][v][0], 1.0 - cols[5][v][1]) for v in order], 2, target=34962)
             mid_ = material(index, first)
             if edge:
                 attributes['TEXCOORD_1'] = acc([(cols[5][v][0], 1.0 - cols[5][v][1]) for v in order], 2, target=34962)
@@ -503,6 +809,17 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                     made[mid_, 'edge'] = len(j['materials'])
                     j['materials'].append(layer)
                 mid_ = made[mid_, 'edge']
+            if soil is False and not edge and index in on:      # BUG-1d1559bc: under a sheet's cut soil is the floor's soil, as round it
+                low = model['materials'][on[index]]
+                mid_ = material(on[index], gf2glb.choose(low['shader'], low, model, 1.0, 1.0)[0])
+                if (mid_, 'under') not in made:
+                    lg = {k: v for k, v in j['materials'][mid_]['extras']['lg'].items() if k != 'mix'}
+                    if lg['tex'][3] >= 0 and lg['tex'][4] >= 0:
+                        lg['mix'] = 2
+                    made[mid_, 'under'] = len(j['materials'])
+                    j['materials'].append(dict(j['materials'][mid_], name=j['materials'][mid_]['name'] + '_under',
+                                               extras=dict(j['materials'][mid_]['extras'], lg=lg)))
+                mid_ = made[mid_, 'under']
             if soil and opened_by(index):
                 attributes['TEXCOORD_1'] = acc([(cols[5][v][0], 1.0 - cols[5][v][1]) for v in order], 2, target=34962)
             if soil:
@@ -895,6 +1212,26 @@ class Pieces:
                     self.made[key] = uri, worn(data), 0, True
         return self.made[key]
 
+    def boulder(self, zone, which):
+        """One of the boulders of a Let's Go cave zone (`boulders`), as part() gives one; None where the world or the model holds none."""
+        key = ('boulders', zone)
+        if key not in self.made:
+            self.made[key] = []
+            path = os.path.join(self.world, 'zones', zone + '.json')
+            source = None
+            if os.path.isfile(path):
+                with open(path, encoding='utf-8') as f:
+                    source = json.load(f).get('source')
+            if source:
+                model, materials, texdir = read_source(self.romfs, source, self.work)
+                for cut, (mx, mz), low in boulders(model):
+                    data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': (mx, mz, 1, 1)})
+                    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+                    write(os.path.join(self.world, uri), data)
+                    self.made[key].append((uri, worn(data), footprint(cut), False))
+                    self.low[uri] = low
+        return self.made[key][which % len(self.made[key])] if self.made[key] else None
+
     def part(self, zone, word):
         """(the piece's path, its pictures, its width in cells, whether it hangs) of the part named `word` of a Let's Go zone's room model,
         about its own middle at the height it has there; None where the world or the model holds none."""
@@ -996,6 +1333,22 @@ class Pieces:
         write(os.path.join(self.world, uri), data)
         return uri, worn(data), []
 
+    def heal(self):
+        """What the healing machine's piece says of the heal, from the piece's own origin in cells: the six places its model names for the balls
+        (bones `poke01_posi` to `poke06_posi`), where each of the six cards of `pc_poke`'s own clips ends up before the screen, and the screen's
+        slides (screen_tracks)."""
+        found = self.source[0]('pc_machine.gfbmdl')
+        bones = found[0]['bones'] if found else []
+        at = {b['name']: placed(bones, i, (0, 0, 0)) for i, b in enumerate(bones)}
+        balls = [[round(c / UNITS, 2) for c in at[n]] for n in ('poke%02d_posi' % k for k in range(1, 7)) if n in at]
+        cards = []
+        motions = motions_of(self.romfs, 'pc_poke.gfbmdl')
+        for k in range(1, 7):
+            keys = (motions.get('%02d' % k, {}).get('bones', {}).get('joint%d' % k) or {}).get('trans')
+            if keys:
+                cards.append([round(c / UNITS, 2) for c in keys[-1][1]])
+        return dict(balls=balls, cards=cards, screen=screen_tracks(self.romfs))
+
     def piece(self, name, parts=None, opens=False):
         """(the piece's path in the world folder, the pictures it names, the pictures it misses), or None when the files hold no model `name`.
         `parts`: the beginnings of the names of the parts taken, all when None. `opens`: with the model's own motion files, where the files hold
@@ -1020,11 +1373,23 @@ class Pieces:
             return None
         self.wide[name, parts] = footprint(found[0])
         motion = motions_of(self.romfs, name) if opens else None
-        data, missing = zone_glb(*found, pictures, 'piece', {'piece': (0, 0, 1, 1)}, motion=motion)
+        data, missing = zone_glb(*found, pictures, 'piece', {'piece': (0, 0, 1, 1)}, motion=motion, v_from_bottom=True)
         uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
         write(os.path.join(self.world, uri), data)
         self.made[key] = uri, worn(data), missing
         return self.made[key]
+
+
+def screen_tracks(romfs):
+    """The heal's screen: of the healing machine's clip `_s`, the slides of the first pictures across (`Tex01_Translate_U`), as the game plays a
+    material's clip (scene_anim.rs): {frames, fps, materials}; None where the files hold no such clip."""
+    path = os.path.join(romfs, 'bin', 'field', 'model', 'anm', 'pc_machine_s.gfbanm')
+    if not os.path.isfile(path):
+        return None
+    with open(path, 'rb') as f:
+        read = material_anim.decode(f.read())
+    kept = {m: {t: v for t, v in tracks.items() if re.fullmatch(r'Tex01_Translate_U', t)} for m, tracks in read['materials'].items()}
+    return dict(frames=read['frames'], fps=read['fps'], materials={m: t for m, t in kept.items() if t})
 
 
 def write(path, data):
@@ -1216,6 +1581,8 @@ def buildings(zone, zones, pieces, log=print, warps=()):
     for door in zone.get('doors', []):
         if door.get('dir') not in WAYS or door['id'] in housed or not door.get('cells'):
             continue
+        if zone.get('kind') in ('town', 'route') and zones.get(door.get('to'), {}).get('kind') in ('town', 'route'):
+            continue      # a path out into the next place: no wall stands round a doorway there, and from behind it is a white slab
         found = pieces.doorway()
         if not found:
             log('world: %s: no doorway is cut: the way through %s stands bare' % (zone['zone'], door['id']))
@@ -1270,9 +1637,21 @@ def buildings(zone, zones, pieces, log=print, warps=()):
     return rows, files, cells
 
 
-def dressed(zone, dress, taken=()):
+def busy_of(world, zone):
+    """The cells of an added place where FireRed's own things are: every event layers/<zone>.json lays, and what it asks to stand."""
+    path = os.path.join(world, 'layers', zone + '.json')
+    if not os.path.isfile(path):
+        return set()
+    with open(path, encoding='utf-8') as f:
+        cells = json.load(f).get('cells', {})
+    return {tuple(c) for c in cells.values()} | {tuple(c) for what, c in asked_of(world, zone) if what == 'stand'}
+
+
+def dressed(zone, dress, taken=(), busy=(), ground=True):
     """(FORM.md, "Added zones") The pieces of a place Let's Go lacks: a floor piece in every cell that is not '#' or water, its floor kind's,
-    and a wall piece in every '#' cell beside one by a side that is not `taken` (a building stands there). `dress`: {"floor": {floor kind: piece}, "wall": piece}."""
+    and a wall piece in every '#' cell beside one by a side that is not `taken` (a building stands there). `dress`: {"floor": {floor kind: piece}, "wall": piece}.
+    `busy`: cells where something stands or answers, which take no litter (`litter`). Without `ground` the place wears a made ground
+    (made_ground.py): no floor piece and no lid; a path's cells that meet grass keep their edge tile, laid a hair over the made one."""
     cells, out = zone.get('cells', []), []
     open_ = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# ~'}
     wet = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
@@ -1285,7 +1664,11 @@ def dressed(zone, dress, taken=()):
                         if 0 <= z + dz < len(cells) and 0 <= x + dx < len(cells[z + dz]) and cells[z + dz][x + dx] != '~'
                         and zone['floor_kinds'].get(zone['floor'][z + dz][x + dx]) != 'path')
             model = dress['path_sides'].get(sides, model)
-        out.append(dict(model=model, at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1], dress=True))
+        if ground or model in dress.get('path_sides', {}).values():
+            out.append(dict(model=model, at=[x + 0.5, height(x, z) if ground else round(height(x, z) + 0.01, 4), z + 0.5], turn=0, scale=[1, 1, 1], dress=True))
+    if dress.get('litter'):
+        kept = set(busy) | {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', [])} | {tuple(t['cell']) for t in zone.get('spots', [])}
+        out += litter(zone, dress['litter'], open_, kept, height)
     edges, walls = dress.get('edges', {}), zone.get('walls')
     if not walls and dress.get('rock') and edges:      # a cave: every shut cell is rock
         walls = [''.join('r' if c == '#' else ' ' for c in row) for row in cells]
@@ -1310,10 +1693,11 @@ def dressed(zone, dress, taken=()):
     every = {(x, z) for z, row in enumerate(cells) for x in range(len(row))}
     for letter, edge in edges.items():
         mine = sorted((c for c, k in worn_as.items() if k == letter), key=lambda c: (c[1], c[0]))
-        out += [dict(model=floor, at=[x + 0.5, round(height(x, z) + edge['top'], 4), z + 0.5], turn=0, scale=[1, 1, 1], dress=True) for x, z in mine]
+        if ground:
+            out += [dict(model=floor, at=[x + 0.5, round(height(x, z) + edge['top'], 4), z + 0.5], turn=0, scale=[1, 1, 1], dress=True) for x, z in mine]
         # a raised length shows wherever its kind ends; one at the ground, only to the floor and the water
         low = every - set(mine) if edge['top'] else open_ | wet
-        if not edge['model']:
+        if not edge['model'] or edge.get('lengths') == {}:      # no cut of this cliff fits the side: the made wall shows
             continue
         if edge.get('lengths'):      # the run's shape chooses: corners, and the longest length that fits, a different cut from place to place
             stood = []
@@ -1328,10 +1712,14 @@ def dressed(zone, dress, taken=()):
             if 'faces' in edge and turn not in edge['faces']:
                 continue
             h = height(min(int(x), len(cells[0]) - 1), min(int(z), len(cells) - 1))
-            out.append(dict(model=uri, at=[x, round(h + lift, 4), z], turn=turn, scale=[scale, 1, 1], dress=True))
+            up = edge.get('rises', {}).get(uri, 1)
+            if edge['top'] and 'foot' not in edge:      # a cliff's flat foot goes under the floor and the sea: it stood out of the water in teeth
+                h, up = h - FOOT_SINK, up * (edge['top'] + FOOT_SINK - TOP_UNDER) / edge['top']
+            out.append(dict(model=uri, at=[x, round(h + lift * up, 4), z], turn=turn, scale=[scale, round(up, 4), 1], dress=True))
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
-            if c == '#' and (x, z) not in worn_as and (x, z) not in taken and any((x + dx, z + dz) in open_ | wet for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+            deep = 'wall_scale' in dress and walls and walls[z][x] == 't'      # a wood: a tree on every cell of it, not only its edge
+            if c == '#' and (x, z) not in worn_as and (x, z) not in taken and (deep or any((x + dx, z + dz) in open_ | wet for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))):
                 size = dress.get('wall_scale', 1)
                 out.append(dict(model=dress['wall'], at=[x + 0.5, round(height(x, z) + dress.get('wall_lift', 0), 4) if 'wall_lift' in dress else height(x, z), z + 0.5],
                                 turn=0, scale=[size, size, size], dress=True))
@@ -1343,6 +1731,62 @@ def dressed(zone, dress, taken=()):
                         out.append(dict(model=uri, at=[round(x + 0.5 + 0.54 * dx, 4), round(height(x, z) + lift * cut['low'], 4), round(z + 0.5 + 0.54 * dz, 4)],
                                         turn=turn, scale=[1, cut['low'], 1], dress=True))
     return out
+
+
+def litter(zone, pieces, open_, kept, height):
+    """A cave's litter (dress.json `litter`), placed by a fixed number of the cell, so the same every run: `spot` (piece, lift) on some open
+    cells beside the rock, `patch` (piece, lift, its (width, depth) in cells) on some inner floor its whole footprint is free on. Flat on the
+    ground; no cell's walking changes."""
+    cells, out = zone['cells'], []
+    shut = lambda c: any(0 <= c[1] + dz < len(cells) and 0 <= c[0] + dx < len(cells[0]) and cells[c[1] + dz][c[0] + dx] == '#'
+                         for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+    number = lambda x, z: int(hashlib.sha256(b'litter %d %d' % (x, z)).hexdigest()[:8], 16)
+    inner = {c for c in open_ - kept if not shut(c)}
+    lain = set()
+    for x, z in sorted(open_ - kept, key=lambda c: (c[1], c[0])):
+        n = number(x, z)
+        if shut((x, z)):
+            if n % 4 == 0:
+                uri, lift = pieces['spot']
+                out.append(dict(model=uri, at=[x + 0.5, round(height(x, z) + lift, 4), z + 0.5], turn=n // 4 % 4 * 90, scale=[1, 1, 1], dress=True))
+            continue
+        uri, lift, (wide, deep) = pieces['patch']
+        x0, z0 = x - wide // 2, z - deep // 2
+        under = {(cx, cz) for cx in range(x0, x0 + wide) for cz in range(z0, z0 + deep)}
+        if n % 12 == 0 and under <= inner - lain and len({height(*c) for c in under}) == 1:
+            lain |= under
+            out.append(dict(model=uri, at=[x0 + wide / 2, round(height(x, z) + lift, 4), z0 + deep / 2], turn=0, scale=[1, 1, 1], dress=True))
+    return out
+
+
+def litter_pieces(romfs, world, work, asked):
+    """(dress.json `litter` as dressed() takes it, its files): one of Let's Go's own floor-rock spots and one of its floor patches, each the
+    smallest of its material in the named zone's model; (None, set()) where the world or the model lacks one."""
+    path = os.path.join(world, 'zones', asked['from'] + '.json')
+    if not os.path.isfile(path):
+        return None, set()
+    with open(path, encoding='utf-8') as f:
+        source = json.load(f).get('source')
+    if not source:
+        return None, set()
+    model, settings, texdir = read_source(romfs, source, work)
+    pictures, made, files = Pictures(world, texdir), {}, set()
+    for part in ('spot', 'patch'):
+        found = one_piece(model, asked[part])
+        if not found:
+            return None, set()
+        cut, (mx, mz), low = found
+        data, _ = zone_glb(cut, settings, pictures, 'piece', {'piece': (mx, mz, 1, 1)})
+        uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+        write(os.path.join(world, uri), data)
+        lift = round(0.012 - low, 4)      # its foot a hair above the floor piece
+        if part == 'spot':
+            made[part] = uri, lift
+        else:
+            points = [c for _, corners, _ in triangles(cut, (0, 0)) for c in corners]
+            made[part] = uri, lift, tuple(math.ceil(round(max(p[i] for p in points) - min(p[i] for p in points), 2)) for i in (0, 2))
+        files |= {uri, *worn(data)}
+    return made, files
 
 
 # A market stall's goods (`walls`): the letter -> Let's Go's own thing that looks like FireRed's tile (a room zone, its part), one object on the
@@ -1366,6 +1810,12 @@ def furnished(zone, pieces, log):
     for row in rows:
         x, z, w, d = row['cells']
         turn = row.get('turn', 0)
+        if not (row.get('rule') or row.get('wall') or row.get('sunk')):      # FireRed lets its furniture's front be walked: it stands behind that
+            back = d
+            while back > 1 and all(cells[z + back - 1][cx] == '.' for cx in range(x, x + w)):
+                back -= 1
+            if all(cells[cz][cx] == '#' for cz in range(z, z + back) for cx in range(x, x + w)):      # a stair or a seat walked through stays
+                d = back
         if 'rule' in row:
             kind = row['rule']
             length = row.get('length', (d if turn in (90, 270) else w) if kind in made_gates.LONG else 1)
@@ -1404,8 +1854,8 @@ def mounds(zone, kind, pieces, log):
         for x, c in enumerate(row):
             if c != '#' or not all(open_at(x + dx, z + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
                 continue
-            word = lone['parts'][(x + z) % len(lone['parts'])]
-            made = pieces.part(lone['from'], word)
+            word = 'boulder' if lone.get('boulder') else lone['parts'][(x + z) % len(lone['parts'])]
+            made = pieces.boulder(lone['from'], x + z) if lone.get('boulder') else pieces.part(lone['from'], word)
             if not made:
                 log('world: %s: no %s of %s, the mound at %s stays wall' % (zone['zone'], word, lone['from'], [x, z]))
                 continue
@@ -1470,10 +1920,19 @@ def carried(zone, under, tile, zones=None):
     return [dict(model=tile, at=[x + 0.5, y, z + 0.5], turn=0, scale=[1, 1, 1]) for x, z, y in cells], sea
 
 
+STEP_FACE = 1.2      # cells a piece of carried ground hangs down its sides: more than one level of the ground, so no step shows the sky
+
+
+FOOT_SINK = 0.2      # cells a cliff length stands under its floor: the sea's sheet lies 0.12 under the ground
+
+
+TOP_UNDER = 0.005      # cells a cliff length's top stays under the ground laid on the rock: at one height the two fought
+
+
 def ground_tile(own, materials, pictures, world):
     """(the piece's path, its files) of one cell of the zone's own ground, about its middle; (None, set()) where it has none."""
     flat = dict(cells=['...'] * 3, heights=[[0] * 3] * 3)
-    model = made_land.islet(own, [(1, 1)], flat)
+    model = made_land.islet(own, [(1, 1)], flat, deep=STEP_FACE)
     if not model:
         return None, set()
     data, _ = zone_glb(model, materials, pictures, 'piece', {'piece': (1.5, 1.5, 1, 1)})
@@ -1544,7 +2003,7 @@ def commonest_cluster(faces):
 
 def one_tree(model, trunk, crown):
     """(a model of one tree alone, the middle of its trunk in cells (x, z), its lowest height) from a forest merged into one mesh: the first trunk
-    (triangles that share a corner) of material `trunk`, with the triangles of `crown` within TREE_REACH of it; None where there is none."""
+    (triangles that share a corner) of material `trunk`, with the triangles of `crown` within TREE_REACH of it that reach over it; None where there is none."""
     index = {m['name']: i for i, m in enumerate(model['materials'])}
     faces = []      # (mesh, poly, face corners, material, points in cells)
     for group in model['groups']:
@@ -1567,18 +2026,32 @@ def one_tree(model, trunk, crown):
     for n, f in enumerate(trunks):
         for p in f[4]:
             at.setdefault(near(p), []).append(n)
-    start = min(range(len(trunks)), key=lambda n: (trunks[n][4][0][2], trunks[n][4][0][0]))
-    seen, todo = {start}, [start]
-    while todo:
-        for p in trunks[todo.pop()][4]:
-            for n in at[near(p)]:
-                if n not in seen:
-                    seen.add(n)
-                    todo.append(n)
-    one = [trunks[n] for n in seen]
-    points = [p for f in one for p in f[4]]
-    mx, mz = ((min(p[i] for p in points) + max(p[i] for p in points)) / 2 for i in (0, 2))
-    one += [f for f in faces if f[3] == index.get(crown) and all(math.hypot(p[0] - mx, p[2] - mz) <= TREE_REACH for p in f[4])]
+    crowns = [f for f in faces if f[3] == index.get(crown)]
+    first, left = None, set(range(len(trunks)))
+    for start in sorted(left, key=lambda n: (trunks[n][4][0][2], trunks[n][4][0][0])):      # trunk by trunk, until one wears the crown
+        if start not in left:
+            continue
+        seen, todo = {start}, [start]
+        while todo:
+            for p in trunks[todo.pop()][4]:
+                for n in at[near(p)]:
+                    if n not in seen:
+                        seen.add(n)
+                        todo.append(n)
+        left -= seen
+        one = [trunks[n] for n in seen]
+        points = [p for f in one for p in f[4]]
+        mx, mz = ((min(p[i] for p in points) + max(p[i] for p in points)) / 2 for i in (0, 2))
+        worn_ = [f for f in crowns if all(math.hypot(p[0] - mx, p[2] - mz) <= TREE_REACH for p in f[4])]
+        if trunk == crown:
+            first = first or (one + worn_, mx, mz)
+        # a tree is a trunk with its crown over it: what reaches no higher than the trunk is a sprig at its foot
+        if worn_ and (trunk == crown or max(p[1] for f in worn_ for p in f[4]) > max(p[1] for p in points)):
+            first = (one + worn_, mx, mz)
+            break
+    if not first:
+        return None
+    one, mx, mz = first
     if trunk == crown:      # one material (Viridian Forest's canopy, loose clusters at many heights): one cluster, of the commonest shape
         one = commonest_cluster(trunks)
     kept = {}
@@ -1588,18 +2061,17 @@ def one_tree(model, trunk, crown):
     return dict(model, meshes=meshes), (mx, mz), min(p[1] for f in one for p in f[4])
 
 
-def one_piece(model, material):
-    """(the faces of the smallest run of `material`'s triangles that share corners, as a model of their own, its middle (x, z) in cells, its
-    lowest height), from a model with many such in one mesh; None where it has none."""
-    index = next((i for i, m in enumerate(model['materials']) if m['name'] == material), None)
-    faces = []      # (mesh, poly, face corners, points in cells)
-    for group in model['groups']:
+def runs_of(model, groups, material=None):
+    """(the faces of `groups` of `model` (of the material numbered `material` alone, where given) as (mesh, poly, face corners, points in
+    cells), [the runs of them that share corners, each a set of their numbers])."""
+    faces = []
+    for group in groups:
         mesh = model['meshes'][group['mesh']]
-        if not any(p['material'] == index for p in mesh['polys']):
+        if material is not None and not any(p['material'] == material for p in mesh['polys']):
             continue
         _, cols = gf2glb.decoded(mesh)
         for k, poly in enumerate(mesh['polys']):
-            if poly['material'] == index:
+            if material is None or poly['material'] == material:
                 for t in range(0, len(poly['faces']) - 2, 3):
                     face = poly['faces'][t:t + 3]
                     faces.append((group['mesh'], k, list(face), [[c / UNITS for c in placed(model['bones'], group['bone'], cols[0][v][:3])] for v in face]))
@@ -1621,9 +2093,12 @@ def one_piece(model, material):
                         todo.append(n)
         seen |= run
         runs.append(run)
-    if not runs:
-        return None
-    one = [faces[n] for n in sorted(min(runs, key=len))]
+    return faces, runs
+
+
+def alone(model, faces, run):
+    """(the faces `run` of `faces` as a model of their own, its middle (x, z) in cells, its lowest height)."""
+    one = [faces[n] for n in sorted(run)]
     points = [p for f in one for p in f[3]]
     mx, mz = ((min(p[i] for p in points) + max(p[i] for p in points)) / 2 for i in (0, 2))
     kept = {}
@@ -1631,6 +2106,36 @@ def one_piece(model, material):
         kept.setdefault((mesh_, poly), []).extend(face)
     meshes = [dict(mesh, polys=[dict(p, faces=kept[i, k]) for k, p in enumerate(mesh['polys']) if (i, k) in kept]) for i, mesh in enumerate(model['meshes'])]
     return dict(model, meshes=meshes), (round(mx, 4), round(mz, 4)), round(min(p[1] for p in points), 4)
+
+
+def one_piece(model, material):
+    """(the faces of the smallest run of `material`'s triangles that share corners, as a model of their own, its middle (x, z) in cells, its
+    lowest height), from a model with many such in one mesh; None where it has none."""
+    index = next((i for i, m in enumerate(model['materials']) if m['name'] == material), None)
+    if index is None:
+        return None
+    faces, runs = runs_of(model, model['groups'], index)
+    return alone(model, faces, min(runs, key=len)) if runs else None
+
+
+BOULDER_WIDE, BOULDER_HIGH = (0.6, 1.6), (0.45, 2.0)      # cells: what stands as one rock
+
+
+def boulders(model):
+    """Up to two of Let's Go's own boulders out of a cave model's merged rock meshes (parts named iwa or stone), as `alone` gives one, the
+    tallest first, no two of one size: a run of faces sharing corners, about a cell wide, that stands up."""
+    found = {}
+    for group in model['groups']:
+        name = made_furniture.furniture.name_of(model['bones'], group['bone'])
+        if 'iwa' not in name and 'stone' not in name:
+            continue
+        faces, runs = runs_of(model, [group])
+        for run in runs:
+            points = [p for n in run for p in faces[n][3]]
+            wide, high, deep = (max(p[i] for p in points) - min(p[i] for p in points) for i in range(3))
+            if BOULDER_WIDE[0] <= wide <= BOULDER_WIDE[1] and BOULDER_WIDE[0] <= deep <= BOULDER_WIDE[1] and BOULDER_HIGH[0] <= high <= BOULDER_HIGH[1]:
+                found.setdefault((round(high, 1), round(wide, 1), len(run)), (faces, run))
+    return [alone(model, *found[key]) for key in sorted(found, reverse=True)[:2]]
 
 
 def own_dress(zone):
@@ -1729,7 +2234,209 @@ def kind_dress(romfs, world, work, kind):
             extra.update(edges={'r': dict(made, top=entry['rock']['top'], **({'faces': entry['rock']['faces']} if 'faces' in entry['rock'] else {}),
                                                **({'low': entry['rock']['low']} if 'low' in entry['rock'] else {}))}, rock=True)
             files |= theirs
+    if 'litter' in entry:
+        made, theirs = litter_pieces(romfs, world, work, entry['litter'])
+        if made:
+            extra['litter'] = made
+            files |= theirs
+    if not kind.startswith('room'):
+        extra['ground'] = ground_wear(romfs, world, work, entry, table)
+    elif 'rock' in entry:
+        extra['room_wall'] = room_wear(romfs, world, work, entry['rock'])
     return dict(floor={'ground': uris['floor'], **({'path': uris['path']} if 'path' in uris else {})}, wall=uris['wall'], **extra), files
+
+
+def worn_of(world, model, settings, texdir, material):
+    """What a made model needs of a donor to wear one of its materials: (textures and materials alone, settings, pictures), the material's
+    number and its picture's repeat over a cell. The donor's meshes are not held."""
+    donor = dict(textures=model['textures'], materials=model['materials'])
+    return (donor, settings, Pictures(world, texdir)), material, repeat_of(triangles(model, (0, 0)), material)
+
+
+def material_of(model, prefix):
+    """The number of the material of `model` whose name begins `prefix` (a name, or a list of names) that has the most triangles; None where
+    none does."""
+    prefix = tuple([prefix] if isinstance(prefix, str) else prefix)
+    counts = {}
+    for material, _, _ in triangles(model, (0, 0)):
+        if model['materials'][material]['name'].startswith(prefix):
+            counts[material] = counts.get(material, 0) + 1
+    return max(counts, key=counts.get) if counts else None
+
+
+def kind_ground(romfs, world, work, entry, table):
+    """[(donor, {role: (material, rows, repeat)})] of the ground kinds Let's Go lays itself (sand, plank, mountain rock, ice): the material under
+    the kind's own donor's cells of that floor kind, else dress.json `ground_from`'s. Ice with no sheet of its own (the same material as the
+    cave's floor) is made from the rock's picture and named in a line."""
+    out, stairs = [], None
+    for kind, asked in table.get('ground_from', {}).items():
+        sheet, found = asked.get('sheet'), None
+        for name in (entry['from'], asked['from']):
+            source = edge_source(romfs, world, work, dict(asked, **{'from': name}))
+            if not source:
+                continue
+            model, settings, texdir = source[:3]
+            with open(os.path.join(world, 'zones', name + '.json'), encoding='utf-8') as f:
+                zone = json.load(f)
+            found = made_land.under_cells(triangles(model, zone['origin']), zone, kind) if zone.get('floor') else None
+            if found is not None and sheet and model['materials'][found]['name'] == entry.get('floor'):      # that is the plain floor
+                found = None
+            if found is None and name == asked['from']:
+                found = material_of(model, asked['material'])
+                if found is not None and sheet:
+                    made, made_settings, folder_ = made_land.ice_sheet(settings[found], texdir, print)
+                    donor = (made, made_settings, Pictures(world, folder_))
+                    out.append((donor, {role: (0, None, 1.0) for role in ('ice', 'thin_ice')}))
+                    let_go(source)
+                    break
+            if found is None:
+                let_go(source)
+                continue
+            said = made_land.sample(model, lambda m, wanted=model['materials'][found]['name']: m['name'] == wanted)
+            donor, material, repeat = worn_of(world, model, settings, texdir, found)
+            worn_ = material, said and said[1], repeat
+            out.append((donor, {role: worn_ for role in ((kind, 'thin_ice') if sheet else (kind,))}))
+            let_go(source)
+            break
+    return out
+
+
+def ground_wear(romfs, world, work, entry, table):
+    """[(donor, {role: (material, rows, repeat)})] of a kind's made ground: the floor's and the path's from the kind's own zone, the walls,
+    lids and shores from the zone its rock (else the rows of `edges`) is cut from."""
+    out = []
+    source = edge_source(romfs, world, work, dict(entry, **{'from': entry['from']}))
+    if source:
+        model, settings, texdir = source[:3]
+        ground, roles = None, {}
+        for role, name in (('ground', entry['floor']), ('path', entry.get('path'))):
+            found = name and material_of(model, name)
+            if found is None:
+                continue
+            said = made_land.sample(model, lambda m, name=model['materials'][found]['name']: m['name'] == name)
+            ground, material, repeat = worn_of(world, model, settings, texdir, found)
+            roles[role] = material, said and said[1], repeat
+        if roles:
+            out.append((ground, roles))
+        let_go(source)
+    asked = entry.get('rock') or table.get('edges', {}).get('r')
+    source = asked and edge_source(romfs, world, work, asked)
+    if source:
+        model, settings, texdir = source[:3]
+        found = material_of(model, asked['material'])
+        if found is not None:
+            donor, material, repeat = worn_of(world, model, settings, texdir, found)
+            out.append((donor, {role: (material, None, repeat) for role in ('wall', 'lid', 'shore', 'stairs')}))
+        let_go(source)
+    return out + kind_ground(romfs, world, work, entry, table)
+
+
+def room_wear(romfs, world, work, asked):
+    """(donor, material, repeat) of the donor room's wall, or None."""
+    source = edge_source(romfs, world, work, asked)
+    if not source:
+        return None
+    model, settings, texdir = source[:3]
+    named = [asked['material']] if isinstance(asked['material'], str) else asked['material']      # the wallpaper first, then the trim
+    found = next((i for i in (material_of(model, name) for name in named) if i is not None), None)
+    out = worn_of(world, model, settings, texdir, found) if found is not None else None
+    let_go(source)
+    return out
+
+
+def made_piece(world, model, donor, zone):
+    """(the placed piece, its files) of a model made for the whole of an added zone."""
+    _, settings, pictures = donor
+    data, _ = zone_glb(model, settings, pictures, 'piece', {'piece': (0, 0, len(zone['cells'][0]), len(zone['cells']))})
+    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+    write(os.path.join(world, uri), data)
+    return dict(model=uri, at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress=True), {uri, *worn(data)}
+
+
+def ground_of_place(world, zone, dress, under=()):
+    """(the pieces of an added place's made ground, their files); ([], set()) where its kind has none."""
+    placed_, files = [], set()
+    tops = {'r': 1.0, **{letter: edge['top'] for letter, edge in dress.get('edges', {}).items() if edge.get('top')}}
+    zone = made_ground.closed(zone)
+    if under:      # a building stands on those cells: floor under it, no mass whose top shows inside its arch
+        cells = zone['cells']      # a hall may reach over water or past the zone: its shut cells alone
+        shut = {(x, z) for x, z in under if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#'}
+        zone = dict(zone, cells=floored(cells, shut))
+    shapes = made_ground.faces(zone, tops) if dress.get('ground') else {}
+    chosen = {}      # role -> (donor, how it is worn): a later row of the dress says more than an earlier one
+    for donor, wear in dress.get('ground') or ():
+        chosen.update({role: (donor, worn_) for role, worn_ in wear.items()})
+    plain = chosen.get('ground')
+    by_donor = {}
+    for role in shapes:
+        found = chosen.get(role) or (plain if role not in ('wall', 'lid', 'shore') else None)      # a kind with no row of its own wears the floor
+        if found:
+            by_donor.setdefault(id(found[0]), (found[0], {}))[1][role] = found[1]
+    for donor, wear in by_donor.values():
+        piece, theirs = made_piece(world, made_ground.model_of({role: shapes[role] for role in wear}, wear, donor[0]), donor, zone)
+        placed_.append(piece)
+        files |= theirs
+    return placed_, files
+
+
+def cell_things(zone, pieces):
+    """(pieces, `shown` rows, files) of an added place's cells that are more than ground: a ladder's opening, a pit, thin ice's three states
+    (the game shows the row its cell's ice is in)."""
+    placed_, shown, files = [], [], set()
+    kinds = zone.get('floor_kinds', {})
+
+    def stand(kind, x, z, **more):
+        uri, used, _, _ = pieces.by_rule(kind)
+        files.update([uri], used)
+        floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+        return dict(model=uri, at=[x + 0.5, floor, z + 0.5], turn=0, scale=[1, 1, 1], **more)
+    for z, row in enumerate(zone.get('floor', ())):
+        for x, letter in enumerate(row):
+            kind = kinds.get(letter)
+            if zone['cells'][z][x] in '#~ ':
+                continue
+            if kind in ('ladder', 'ladder_up', 'pit'):
+                placed_.append(stand({'ladder': 'ladder_down', 'ladder_up': 'ladder_up', 'pit': 'floor_hole'}[kind], x, z))
+            elif kind == 'thin_ice':
+                shown += [stand(piece, x, z, shown_when=[dict(cell=[x, z], ice=state)])
+                          for piece, state in (('ice_whole', 'whole'), ('ice_cracked', 'cracked'), ('floor_hole', 'broken'))]
+    return placed_, shown, files
+
+
+def outline(cells):
+    """The shut cells of a room's outline: those joined to the zone's edge."""
+    seen = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#' and (x in (0, len(row) - 1) or z in (0, len(cells) - 1))]
+    found = set(seen)
+    while seen:
+        x, z = seen.pop()
+        for (dx, dz), _ in made_edges.SIDES:
+            n = x + dx, z + dz
+            if n not in found and 0 <= n[1] < len(cells) and 0 <= n[0] < len(cells[n[1]]) and cells[n[1]][n[0]] == '#':
+                found.add(n)
+                seen.append(n)
+    return found
+
+
+def lift_dress(romfs, world, work, name, zones, dress):
+    """`dress` for the zone `name`: a lift is a room of its building, and wears the wall of the room behind its door (made_rooms.donor)."""
+    row = made_rooms.donor(name, zones) if name.endswith('_elevator') else None
+    wall = row and room_wear(romfs, world, work, row)
+    return dict(dress, room_wall=wall) if wall else dress
+
+
+def room_walls(world, zone, dress, cells):
+    """(the piece of a room's walls by rule (made_rooms.py) over the outline of `cells`, its files, the outline) or ([], set(), set())."""
+    worn_, height = dress.get('room_wall'), dress.get('edges', {}).get('r', {}).get('tall')
+    found = outline(cells)
+    if not (worn_ and height and found):
+        return [], set(), set()
+    donor, material, repeat = worn_
+    rows = [''.join('#' if (x, z) in found else '.' for x in range(len(row))) for z, row in enumerate(cells)]
+    with open(DRESS, encoding='utf-8') as f:
+        pitch = json.load(f)['room_pitch']
+    model, settings = made_rooms.model_of(made_rooms.walls(rows, height, pitch, repeat), material, (donor[0], donor[1]))
+    piece, files = made_piece(world, model, (donor[0], settings, donor[2]), zone)
+    return [piece], files, found
 
 
 def edge_source(romfs, world, work, asked):
@@ -1751,7 +2458,7 @@ def edge_source(romfs, world, work, asked):
 
 def let_go(source):
     """What gf2glb has kept of a source model an edge was cut from, dropped once its cuts are made: the whole zone's decoded vertices."""
-    for mesh in source[0]['meshes'] if source else ():
+    for mesh in source[0].get('meshes', ()) if source else ():
         gf2glb._DECODED.pop(id(mesh), None)
 
 
@@ -1768,7 +2475,8 @@ def edge_piece(romfs, world, work, asked):
     """(the piece's path, its files, the level it was cut at) of the straight length `asked` (a row of dress.json's `edges`) cut from its zone
     (made_edges.straight), its middle at the piece's own; None where the world or the model has none."""
     source = edge_source(romfs, world, work, asked)
-    found = source and made_edges.straight(source[0], source[3], asked['material'], asked['length'])
+    found = source and (made_edges.clump(source[0], source[3], asked['material']) if asked.get('whole')      # a round bush is not cut
+                        else made_edges.straight(source[0], source[3], asked['material'], asked['length']))
     if not found:
         let_go(source)
         return None
@@ -1782,23 +2490,37 @@ def edge_shapes(romfs, world, work, asked):
     each length from different places, and the outer corner; (None, set()) where the world or the model has no length at all."""
     source = edge_source(romfs, world, work, asked)
     lengths, files, corner = {}, set(), None
+    spare, rises, tall = {}, {}, None      # every cut, fitting or not (a wall the layers shut wears one); uri -> its stretch to the side; a wall's height
+
+    def fits(cut, uri):
+        top = asked.get('top')
+        if not top or asked.get('foot') is not None:      # a room's wall, a lip at the ground: no side to fit
+            return True
+        high = cut['height']
+        if not (high and 0.75 * top - 1e-6 <= high and (high <= 1.25 * top + 1e-6)):
+            return False
+        rises[uri] = round(top / high, 4)
+        return True
     for length in asked['lengths'] if source else []:
         material = asked['material'] if isinstance(asked['material'], str) else tuple(asked['material'])
         for found in made_edges.straights(source[0], source[3], material, length, asked.get('variants', 1), asked.get('tall', 1.2), asked.get('foot')):
             uri, theirs, lift = edge_model(world, source, found)
-            lengths.setdefault(length, []).append((uri, lift))
+            spare.setdefault(length, []).append((uri, lift))
+            tall = tall or found[0].get('height')
+            if fits(found[0], uri):
+                lengths.setdefault(length, []).append((uri, lift))
             files |= theirs
-    if not lengths:
+    if not spare:
         let_go(source)
         return None, set()
     found = asked.get('corner') and made_edges.corner(source[0], source[3], asked['material'])
     if found:
         uri, theirs, lift = edge_model(world, source, found)
-        corner = uri, lift
+        corner = (uri, lift) if fits(found[0], uri) else None
         files |= theirs
     let_go(source)
-    model, lift = lengths[max(lengths)][0]      # what a wall the layers shut wears (made_blocked)
-    return dict(model=model, lift=lift, length=max(lengths), lengths=lengths, corner=corner), files
+    model, lift = spare[max(spare)][0]      # what a wall the layers shut wears (made_blocked)
+    return dict(model=model, lift=lift, length=max(spare), lengths=lengths, corner=corner, rises=rises, **({'tall': tall} if tall else {})), files
 
 
 def footprint(model):
@@ -1921,6 +2643,7 @@ def shown_pieces(zone, world, pieces):
         files |= {uri, *used}
     return rows, files
 # The layers' word for what shuts a cell -> the edge of dress.json that stands on it in a town or on a route ('wall' there is a hedge)
+LAND_BOULDER = 'r023d0101'      # whose boulder stands on a cell the layers shut with rock on land (Route 23's own mountain)
 SHUT_EDGES = {'fence': 'f', 'rock': 'w', 'made_rock': 'w', 'bush': 'b', 'wall': 'b'}
 
 
@@ -1941,7 +2664,21 @@ def wall_material(world, name):
     return max(sorted(faces), key=faces.get) if faces else None
 
 
-def made_blocked(rows, zone, pieces, log):
+HOPS = {0x3B: ((0, 1), 0), 0x38: ((1, 0), 90), 0x3A: ((0, -1), 180), 0x39: ((-1, 0), 270)}      # MB_JUMP_*: (the way hopped, a piece's turn)
+STEP = 25      # hundredths of a cell: ground this much lower across a hop is a step one sees
+
+
+def steps_down(zone, cell, way):
+    """Whether Let's Go's own ground is lower beyond `cell` than before it, going `way` (the zone's `heights`, two cells either side)."""
+    heights = zone.get('heights')
+    if not heights:
+        return False
+    sides = [[heights[z][x] for k in (1, 2) for x, z in [(cell[0] + side * k * way[0], cell[1] + side * k * way[1])]
+              if 0 <= z < len(heights) and 0 <= x < len(heights[z]) and heights[z][x] is not None] for side in (-1, 1)]
+    return bool(sides[0] and sides[1]) and max(sides[0]) - min(sides[1]) >= STEP
+
+
+def made_blocked(rows, zone, pieces, log, hops=None):
     """(pieces, files) for the layers' `blocked` rows: nothing blocks unseen. In a town or on a route a tree is the town's tree and a fence, rock,
     bush or wall Let's Go's own length of it, joined in runs; in a room or a cave each is that kind's wall block (a fence keeps its own length).
     Another `what` is that model; what cannot be had is a wall block, never nothing."""
@@ -1958,9 +2695,34 @@ def made_blocked(rows, zone, pieces, log):
 
     out, files, lines = [], set(), {}
     outdoor = zone.get('kind') in ('town', 'route')
+    cells = zone.get('cells') or ()
+    wet = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '~'
+    dry = lambda x, z: not any(wet(x + dx, z + dz) for dx, dz in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)))
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
     for row in rows:
         (x, z), what = row['cell'], row['what']
+        hop = what == 'fence' and HOPS.get((hops or {}).get((x, z)))
+        if hop:      # BUG-4e661329: a ledge's hop: Let's Go's own step where its ground has one, else its own ledge lip, never our fence
+            way, turn = hop
+            if steps_down(zone, (x, z), way):
+                continue
+            if 'floor' in zone and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'tile':      # the lip is soil and grass: paving wears a low kerb
+                made = pieces.by_rule('kerb')
+                out.append(dict(model=made[0], at=[x + 0.5, height(x, z), z + 0.5], turn=turn, scale=[1, 1, 1]))
+                files.update([made[0], *made[1]])
+                continue
+            lip = (outdoor or zone.get('kind') == 'cave') and dress('town').get('edges', {}).get('l' if outdoor else 'c', {})
+            if lip and lip.get('model'):
+                out.append(dict(model=lip['model'], at=[x + 0.5, round(height(x, z) + lip.get('lift', 0), 4), z + 0.5], turn=turn, scale=[1, 1, 1]))
+                continue
+        if outdoor and what in ('rock', 'made_rock') and dry(x, z):      # on land a boulder: the sea's rocks lie half sunk, splinters in a lawn
+            found = pieces.boulder(LAND_BOULDER, x + z)
+            if found:
+                uri, used, wide, _ = found
+                scale = min(1, round(1 / wide, 4)) if wide else 1
+                out.append(dict(model=uri, at=[x + 0.5, round(height(x, z) - pieces.low.get(uri, 0) * scale, 4), z + 0.5], turn=0, scale=[scale] * 3))
+                files.update([uri, *used])
+                continue
         letter = SHUT_EDGES.get(what)
         if letter and (outdoor or what == 'fence') and dress('town').get('edges', {}).get(letter, {}).get('model'):
             lines.setdefault(letter, []).append((x, z))
@@ -1990,14 +2752,31 @@ def made_blocked(rows, zone, pieces, log):
     return out, files
 
 
+def furnished_cells(zone):
+    """The cells the zone's own furniture rows (dress.json `furnished`, not those made by rule) stand on."""
+    with open(DRESS, encoding='utf-8') as f:
+        furnishing = json.load(f).get('furnished', {})
+    rows = furnishing.get(zone.get('zone'), [])
+    rows = furnishing[rows] if isinstance(rows, str) else rows
+    return {(cx, cz) for row in rows if 'rule' not in row for x, z, w, d in [row['cells']] for cx in range(x, x + w) for cz in range(z, z + d)}
+
+
+THIN_ICE = (0x26, 0x27)      # FireRed's thin and cracked ice (metatile behaviours)
+
+
 def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
     out, files = [], set()
+    furnished = furnished_cells(zone)
     for (x, z), behavior in made_furniture.lacking([a for what, a in asked if what == 'act'], zone):
+        if behavior in THIN_ICE:      # an act of the floor: cell_things() lays the ice
+            continue
         if behavior in made_furniture.MADE_BY_RULE:
             made = pieces.by_rule(made_furniture.MADE_BY_RULE[behavior])
         else:
-            source = made_furniture.FROM.get(behavior)
+            source = made_furniture.source(behavior, (x, z), zone, furnished)
+            if source is None and behavior == made_furniture.acts.COMPUTER:
+                continue
             if source in THINGS:
                 stood = pieces.piece(*THINGS[source])
                 made = stood and (stood[0], stood[1], pieces.wide[THINGS[source]], False)
@@ -2014,7 +2793,8 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
         floor = round(floor + made_furniture.lift(behavior, (x, z), zone, pieces.low.get(uri, 0) * scale), 4)
         out.append(dict(model=uri, at=[x + 0.5 + dx * edge, floor, row + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
         files.update([uri], used)
-    blocked, theirs = made_blocked([row for what, row in asked if what == 'blocked'], zone, pieces, log)
+    blocked, theirs = made_blocked([row for what, row in asked if what == 'blocked'], zone, pieces, log,
+                                   {tuple(row['cell']): row['behavior'] for what, row in asked if what == 'act'})
     out += blocked
     files.update(theirs)
     land = [tuple(cell) for what, cell in asked if what == 'land']
@@ -2022,7 +2802,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
         top = made_land.level(zone)
         islet = model and made_land.islet(model, land, zone)
         if islet:
-            data, _ = zone_glb(islet, materials, pictures, 'piece', {'piece': (0, 0, zone['width'], zone['height'])})
+            data, _ = zone_glb(islet, materials, pictures, 'piece', {'piece': (0, 0, len(zone['cells'][0]), len(zone['cells']))})
             uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
             write(os.path.join(world, uri), data)
             out.append(dict(model=uri, at=[0, 0, 0], turn=0, scale=[1, 1, 1]))
@@ -2032,11 +2812,13 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
             out += [dict(model=dress['floor']['ground'], at=[x + 0.5, top, z + 0.5], turn=0, scale=[1, 1, 1]) for x, z in land]
             files.update(theirs)
     laid = [cell for what, cell in asked if what == 'grass']
+    if not zone.get('source'):      # a place Let's Go lacks: its own tall grass, where FireRed rolls land encounters
+        laid += [cell for cell in zone.get('grass', []) if cell not in laid]
     if laid:      # FireRed's tall grass the zone has none of: Let's Go's own clump, the zone's kind where it has grass elsewhere
-        model = next((s['model'] for s in zone.get('spots', []) if s.get('cells') and s.get('model')), TALL_GRASS)
-        made = pieces.piece(model, opens=True)
+        clump = next((s['model'] for s in zone.get('spots', []) if s.get('cells') and s.get('model')), TALL_GRASS)
+        made = pieces.piece(clump, opens=True)
         if not made:
-            log('world: %s: no model %s for the laid grass' % (zone.get('zone'), model))
+            log('world: %s: no model %s for the laid grass' % (zone.get('zone'), clump))
         for x, z in laid if made else []:
             floor = made_land.level(zone) if (x, z) in land else zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
             out.append(dict(model=made[0], at=[x + 0.5, floor, z + 0.5], turn=0, scale=[1, 1, 1]))
@@ -2125,11 +2907,25 @@ def removable(world, zone):
     return out
 
 
-def place(zone, pieces, log, shut=None, taken=None):
+def idle(world, zone, taken):
+    """The spot ids of Let's Go's cut trees and boulders that do not stand: where FireRed lays on a zone its own objects are the things, drawn on
+    its cells; one of Let's Go's that no object is (`taken`, removable) stood beside them for good and was walked through. A shut cell's stays."""
+    path = os.path.join(world, 'layers', zone['zone'] + '.json') if zone.get('zone') else ''
+    if not os.path.isfile(path) or not zone.get('cells'):
+        return set()
+    with open(path, encoding='utf-8') as f:
+        layer = json.load(f)
+    if not any(each.get('firered') for each in [layer] + layer.get('also', [])):
+        return set()
+    return {s['id'] for s in zone.get('spots', []) if str(s.get('model', '')).startswith(('iaigiri_tree', 'kairiki_rock'))
+            and s['id'] not in taken and zone['cells'][s['cell'][1]][s['cell'][0]] != '#'}
+
+
+def place(zone, pieces, log, shut=None, taken=None, idle=()):
     """(the pieces of models/<zone>.json, the files they are made of) for a zone file's spots that name a model."""
     out, files, stood = [], set(), set()
     for spot in zone.get('spots', []):
-        if not spot.get('model'):
+        if not spot.get('model') or spot.get('id') in idle:
             continue
         made = pieces.piece(spot['model'], opens=True)
         if made is None:
@@ -2147,7 +2943,8 @@ def place(zone, pieces, log, shut=None, taken=None):
         gate = (shut or {}).get(spot.get('id'))
         gone = (taken or {}).get(spot.get('id'))
         out += [dict(model=uri, at=a, turn=spot.get('turn', 0), scale=spot.get('scale', [1, 1, 1]), **({'gate': gate} if gate else {}),
-                     **({'removable': gone} if gone else {})) for a in at]
+                     **({'removable': gone} if gone else {}),
+                     **({'heal': pieces.heal()} if spot['model'] == 'pc_machine.gfbmdl' else {})) for a in at]
     for door in zone.get('doors', []):      # a door's leaf, where the zone file names one: the piece says whose it is, so the game can open it
         leaf = door.get('leaf')
         made = leaf and pieces.piece(leaf['model'], opens=True)
@@ -2228,12 +3025,10 @@ def ground_drawn(model, origin):
 
 
 def never_shown(world, name, zone):
-    """A zone the game leaves out (no walked cell, none its layer could open) that holds no place of FireRed's (no layers file): Let's Go's GO
-    Park pens. Nothing of it is made. A world with no layers folder is made whole."""
+    """A zone that holds no place of FireRed's (no layers file): Let's Go's GO Park pens and meadow. The player is never there, so nothing of it
+    is made, walked ground or not. A zone with no cells (a model alone) and a world with no layers folder are made."""
     layers = os.path.join(world, 'layers')
-    cells = zone.get('cells')
-    return (bool(cells) and not any('.' in row for row in cells) and not zone.get('shut')
-            and os.path.isdir(layers) and not os.path.isfile(os.path.join(layers, name + '.json')))
+    return bool(zone.get('cells')) and os.path.isdir(layers) and not os.path.isfile(os.path.join(layers, name + '.json'))
 
 
 def zones_of(world):
@@ -2327,7 +3122,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                 count()
             continue
         for name in left:
-            shut_rows = None
+            shut_rows, ice_rows = None, []
             try:
                 forget_kept(world, name)
                 files = set()
@@ -2342,14 +3137,38 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                         if area not in waters:
                             waters[area] = water_of(romfs, area, work)
                         whole, wears = with_water(own, materials, texdir, waters[area], boxes[name])
-                    data, missing = zone_glb(whole, wears, pictures, name, boxes, motion=motion)
+                    zone, banks = zones[name], {}
+                    if any('~' in row for row in zone.get('cells', ())):      # no way by water runs into a bank Let's Go draws over it
+                        layer = {}
+                        path = os.path.join(world, 'layers', name + '.json')
+                        if os.path.isfile(path):
+                            with open(path, encoding='utf-8') as f:
+                                layer = json.load(f)
+                        named = {tuple(c) for d in zone.get('doors', []) for c in d['cells']} | {tuple(c['cell']) for c in zone.get('spots', [])}
+                        for each in [layer] + layer.get('also', []):
+                            named |= {tuple(c) for c in each.get('cells', {}).values()} | {tuple(c) for c in each.get('open', [])}
+                            named |= {tuple(c) for row in each.get('triggers', []) + each.get('gates', []) for c in row['cells']}
+                        surfaces = {}
+                        under = under_a_bank(zone, list(triangles(whole, zone['origin'])), whole, surfaces)
+                        rows, open_still = shut_water(zone['cells'], under, named)
+                        banks = {c: surfaces[c] for c in under if rows[c[1]][c[0]] == '~'}
+                        if banks:
+                            log('world: %s: the bank is left out over %d water cells a way needs or a layer names: %s' % (name, len(banks), sorted(banks)))
+                        if rows != zone['cells']:
+                            zones[name] = zone = dict(zone, cells=rows)
+                            write(os.path.join(world, 'zones', name + '.json'), json.dumps(zone).encode())
+                            shut_rows = rows
+                    walk = walk_of(zones, zones[name])
+                    below = owners_ground(own, walk, zones, name, lambda source: read_source(romfs, source, work)[0]) if 'pack' in said_ else set()
+                    data, missing = zone_glb(whole, wears, pictures, name, boxes, motion=motion, walk=walk, below=below, banks=banks)
                     write(os.path.join(world, 'models', name + '.glb'), data)
                     files.update(['models/%s.glb' % name], worn(data))
                     files.update(moving(romfs, json.loads(key), os.path.join(world, 'models', name + '.glb'), log, carried=bool(motion)))
                     if missing:
                         log('world: %s names picture(s) its files do not hold: %s' % (name, ', '.join(missing)))
                 shut = {g['spot']: g['cells'] for what, g in asked[name] if what == 'gate' and g.get('model') and g.get('spot')}
-                placed_, used = place(zones[name], pieces, log, shut=shut, taken=removable(world, zones[name]))
+                taken_ = removable(world, zones[name])
+                placed_, used = place(zones[name], pieces, log, shut=shut, taken=taken_, idle=idle(world, zones[name], taken_))
                 for gate, cells in built:
                     zone = zones[name]
                     middle = [zone['origin'][i] + sum(c[i] for c in cells) / len(cells) + 0.5 for i in (0, 1)]
@@ -2371,6 +3190,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                         dresses[kind] = kind_dress(romfs, world, work, kind) or plain_dress(world)
                     dress, worn_dress = dresses[kind]
                     houses, their_files, taken = buildings(zone, zones, pieces, log, warps=warps_of(world, name))
+                    housed = set(taken)
                     stall, stall_files, stocked = goods(zone, pieces, log)
                     room, room_files, filled = furnished(zone, pieces, log)
                     rocks, rock_files, mounded = mounds(zone, kind, pieces, log)
@@ -2378,12 +3198,23 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     rocks = [r for r in rocks if (int(r['at'][0]), int(r['at'][2])) not in filled]      # where a row's thing stands, no mound
                     placed_, worn_dress, filled = placed_ + rocks, worn_dress | rock_files, filled | mounded
                     taken = taken | stairwells(zone)
+                    busy = busy_of(world, name)
+                    walled_in = lift_dress(romfs, world, work, name, zones, dress)
+                    def whole(cells):      # the place's pieces over one layout of its cells: the dress's, on the made ground or between the made walls
+                        laid = dict(zone, cells=floored(cells, filled))
+                        base, theirs = ground_of_place(world, laid, dress, under=housed)
+                        walls_, their_walls, walled = room_walls(world, laid, walled_in, laid['cells'])
+                        return base + walls_ + dressed(laid, dress, set(taken) | walled, busy, ground=not base), theirs | their_walls
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
-                        of_form = dressed(dict(zone, cells=floored(other['cells'], filled)), dress, taken) + placed_
+                        of_form, theirs = whole(other['cells'])
+                        files |= theirs
+                        of_form = of_form + placed_
                         solid = solid_of(world, dict(zone, cells=other['cells']), None, of_form)
                         write(os.path.join(world, 'models', '%s@%s.json' % (name, form)), json.dumps(dict(pieces=of_form, **({'solid': solid} if solid else {}))).encode())
                         files.add('models/%s@%s.json' % (name, form))
-                    placed_, used = dressed(dict(zone, cells=floored(zone['cells'], filled)), dress, taken) + placed_, used | worn_dress
+                    of_place, theirs = whole(zone['cells'])
+                    cell_pieces, ice_rows, cell_files = cell_things(zone, pieces)
+                    placed_, used = of_place + cell_pieces + placed_, used | worn_dress | theirs | cell_files
                 water = None      # every water cell under a sheet, Let's Go's or one made in its form: the game lays none of its own
                 wet = {(x, z) for z, row in enumerate(zone.get('cells', ())) for x, c in enumerate(row) if c == '~'}
                 if wet:
@@ -2392,10 +3223,12 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     if piece:
                         placed_, used = placed_ + [dict(model=piece[0], at=[0, 0, 0], turn=0, scale=[1, 1, 1])], used | piece[1]
                     water = 1 if piece or not missing else None
-                tops = stand.tops(triangles(own, zone['origin']), zone['cells'], zone.get('heights')) if key and zone.get('cells') else []
+                outdoor = zone.get('kind') in skirt.OUTDOOR and zone.get('cells')
+                faces = list(triangles(own, zone['origin'])) if key and zone.get('cells') else []      # read once: the tops and the skirt
+                tops = stand.tops(faces, zone['cells'], zone.get('heights')) if faces else []
                 sea = []
-                if zone.get('kind') in skirt.OUTDOOR and zone.get('cells'):      # D-1557: a side nothing lies past is carried on
-                    under = skirt.covered(triangles(own, zone['origin'])) if key else set()
+                if outdoor:      # D-1557: a side nothing lies past is carried on
+                    under = skirt.covered(faces)
                     if key:
                         tile, theirs = ground_tile(own, materials, pictures, world)
                     else:
@@ -2405,7 +3238,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                         placed_, used = placed_ + out_there, used | (theirs if out_there else set())
                 solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)      # D-1561
                 shown, theirs = shown_pieces(zone, world, pieces)
-                used = used | theirs
+                shown, used = shown + ice_rows, used | theirs
                 if placed_ or tops or sea or solid or water or shown:
                     write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}), **({'sea': sea} if sea else {}),
                                                                                         **({'solid': solid} if solid else {}), **({'water': water} if water else {}),
@@ -2442,16 +3275,24 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
 
 
 def main(argv):
-    """python world/make_zone.py <world folder>: the models of every zone file of that folder (the reader's), from Let's Go's files at
-    FIRERED_LETSGO_ROMFS. The folder is the one argument: a game's <game>/assets/letsgo/world as well as a developer's own."""
-    if len(argv) != 1:
+    """python world/make_zone.py <world folder> [--only zone,zone]: the models of every zone file of that folder (the reader's), from
+    Let's Go's files at FIRERED_LETSGO_ROMFS. A game's <game>/assets/letsgo/world as well as a developer's own. --only: those places'
+    records go and they alone are made, so that a mend of the maker's own code (no record knows of it) reaches them."""
+    only = None
+    if len(argv) == 3 and argv[1] == '--only':
+        argv, only = argv[:1], [name for name in argv[2].split(',') if name]
+    if len(argv) != 1 or only == []:
         print(main.__doc__)
         return 2
     work = os.path.join(argv[0], '.work')
     os.makedirs(work, exist_ok=True)
     said = []
+    for name in only or ():
+        record = os.path.join(argv[0], '.made', name + '.json')
+        if os.path.isfile(record):
+            os.remove(record)
     try:
-        make_world(os.environ['FIRERED_LETSGO_ROMFS'], argv[0], work, log=lambda line: (said.append(line), print(line, flush=True)))
+        make_world(os.environ['FIRERED_LETSGO_ROMFS'], argv[0], work, log=lambda line: (said.append(line), print(line, flush=True)), only=only)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return 1 if any(' refused: ' in line for line in said) else 0

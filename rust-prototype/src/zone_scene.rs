@@ -4,7 +4,8 @@ use super::Simulation;
 use bevy::gltf::GltfAssetLabel;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
-use firered_native_prototype::world_zone::{Heard, drawing, gate_pieces, leaves, removable, Side};
+use bevy::camera::visibility::RenderLayers;
+use firered_native_prototype::world_zone::{Heard, appearing, drawing, gate_pieces, leaves, removable, Side, When};
 use std::path::{Path, PathBuf};
 
 /// Where the made world lies: on disk, and as the asset server names it. None with the zones off, or the folder outside the assets.
@@ -130,36 +131,81 @@ pub(super) fn retry_failed_zone_files(mut c: Commands, time: Res<Time<bevy::time
 }
 const TRIES: u8 = 3;
 
-/// How many of the zones' models and pieces drawn for the place tagged `tag` are not yet placed in the world; one where none is
-/// spawned yet. The door's darkness waits for them (fade.rs), as the walker's signal does.
-pub(super) fn not_placed(pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, spawner: &bevy::scene::SceneSpawner, tag: u64) -> usize {
+/// The cells of a sea strip (a zone's frame, the zone lying at `at`) that lie in none of the drawn zones `zones` (where each lies,
+/// its width and height, in the place's frame).
+pub(super) fn outside_zones(mut cells: Vec<(i32, i32)>, at: Cell, zones: &[(Cell, i32, i32)]) -> Vec<(i32, i32)> {
+    cells.retain(|&(x, z)| {
+        let (x, z) = (x + at.0, z + at.1);
+        !zones.iter().any(|&(from, width, height)| x >= from.0 && z >= from.1 && x < from.0 + width && z < from.1 + height)
+    });
+    cells
+}
+
+/// A model or piece of a zone that only meets the place stood on: its meshes are not drawn until they are dressed.
+#[derive(Component)]
+pub(super) struct Neighbour;
+
+#[derive(Component)]
+pub(super) struct HeldPlain;
+
+/// A neighbour's mesh that still wears the file's plain material is on no camera's layer until `letsgo_material::swap` has
+/// dressed it (walked toward over an edge, with no darkness to wait behind, it stood there as a flat plain thing). One
+/// that has become the place stood on is drawn as it is: ground walked on is never missing.
+pub(super) fn hold_plain_neighbours(mut c: Commands, plain: super::scenery_loaded::UnswappedMeshes, held: Query<(Entity, Has<super::letsgo_material::LgSeen>, Has<super::letsgo_material::LgUnswappable>), With<HeldPlain>>,
+    parents: Query<&ChildOf>, near: Query<(), With<Neighbour>>) {
+    let beside = |e: Entity| std::iter::successors(Some(e), |e| parents.get(*e).ok().map(ChildOf::parent)).take(65).any(|e| near.contains(e));
+    for (entity, dressed, never) in &held {
+        if dressed || never || !beside(entity) {
+            c.entity(entity).try_remove::<(HeldPlain, RenderLayers)>();
+        }
+    }
+    for (entity, ..) in &plain {
+        if !held.contains(entity) && beside(entity) {
+            c.entity(entity).try_insert((HeldPlain, RenderLayers::none()));
+        }
+    }
+}
+
+/// Whether `entity` is (under) a zone's model or piece drawn for the place tagged `tag`.
+pub(super) fn in_zone(entity: Entity, parents: &Query<&ChildOf>, pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, tag: u64) -> bool {
+    std::iter::successors(Some(entity), |e| parents.get(*e).ok().map(ChildOf::parent)).take(65).any(|e| pieces.get(e).is_ok_and(|(piece, _, given_up)| piece.0 == tag && !given_up))
+}
+
+/// How many of the zones' models and pieces drawn for the place tagged `tag` are not yet placed in the world, one where none is
+/// spawned yet, and how many of their meshes still wear the file's plain material (`letsgo_material::swap` leaves a mesh so while its
+/// pictures are on their way: a hedge without its leaves). The door's darkness waits for them (fade.rs).
+pub(super) fn not_placed(pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, plain: &super::scenery_loaded::UnswappedMeshes, parents: &Query<&ChildOf>, spawner: &bevy::scene::SceneSpawner, tag: u64) -> usize {
     let mut mine = pieces.iter().filter(|(piece, ..)| piece.0 == tag).peekable();
     if mine.peek().is_none() {
         return 1;
     }
     mine.filter(|(_, instance, given_up)| !given_up && !instance.is_some_and(|i| spawner.instance_is_ready(**i))).count()
+        + plain.iter().filter(|(entity, ..)| in_zone(*entity, parents, pieces, tag)).count()
 }
 
+/// The made harbour's own ship, and where she stands along x at her berth: the departure slides her from there (ss_anne_screen).
+#[derive(Component)]
+pub(super) struct ZoneShip(pub f32);
+
 /// The zones that are drawn where the player stands in `m`, each with where it lies from it.
-pub(super) fn shown(m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>) -> Vec<(String, Cell)> {
-    let mut places = vec![(m.id.clone(), Cell::default())];
-    places.extend(m.joined.iter().cloned());
+pub(super) fn shown(m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>, at: Cell) -> Vec<(String, Cell)> {
     // A laid place goes by FireRed's id in the game, its files by its zones' names; one Let's Go cuts in two has both, each where it lies.
     match laid {
-        Some(laid) => places.iter().flat_map(|(place, offset)| laid.drawn(place, *offset)).collect(),
-        None => places,
+        // (of two grids stood apart only the one stood on; a neighbour of a place cut in two draws only the zone it meets)
+        Some(laid) => laid.about(&m.id, at, &m.joined, (m.width() as i32, m.height() as i32)),
+        None => std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()).collect(),
     }
 }
 
 /// A zone's own drawing: its model and pieces, and those of the zones that meet it. `presentation::rebuild` asks for it in place of
 /// everything it builds from FireRed's cells, after it has cleared what stood before.
 pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>,
-    standing: &mut std::collections::HashMap<String, Vec<Entity>>) {
+    standing: &mut std::collections::HashMap<String, Vec<Entity>>, at: Cell) {
     let Some((folder, name)) = &zones.0 else { return };
     // A gate with a model is the zone's own object, which stands there as a piece.
     let gates: Vec<_> = laid.into_iter().flat_map(|l| l.gates(&m.id)).filter(|g| g.model.is_some())
         .map(|g| (Vec3::from(firered_native_prototype::world_zone::placed(g.at)), g.cells.clone())).collect();
-    let shown = shown(m, laid);
+    let shown = shown(m, laid, at);
     // Two places of one zone are drawn by the same model: once.
     let mut seen = std::collections::HashSet::new();
     for (zone, offset) in shown.into_iter().filter(|s| seen.insert(s.clone())) {
@@ -182,8 +228,16 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     Vec::new()
                 });
                 let healers = firered_native_prototype::world_zone::machines(folder, &zone, offset);
+                let heals = firered_native_prototype::world_zone::heals(folder, &zone, offset).unwrap_or_else(|e| {
+                    error!("zone {zone}: its healing machine's heal: {e}");
+                    Vec::new()
+                });
                 let taken = removable(folder, &zone, offset).unwrap_or_else(|e| {
                     error!("zone {zone}: its removable things: {e}");
+                    Vec::new()
+                });
+                let later = appearing(folder, &zone, offset).unwrap_or_else(|e| {
+                    error!("zone {zone}: the pieces that appear: {e}");
                     Vec::new()
                 });
                 let sky = firered_native_prototype::world_zone::light(folder, &zone).as_deref() == Some("default");
@@ -191,22 +245,42 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     error!("zone {zone}: its gates: {e}");
                     Vec::new()
                 }).into_iter().map(|(at, cells)| (Vec3::from(at), cells)).collect();
+                // A zone that only meets the place stood on (`hold_plain_neighbours`); a place's own two halves are not.
+                let beside = laid.map_or(zone.as_str(), |l| l.place_of(&zone)) != m.id;
                 let pieces = placed.iter().filter(|p| p.file != model).count();
                 let missing = if pieces == placed.len() { " (no such file)" } else { "" };
                 eprintln!("[zones] {zone}: {model}{missing}, {pieces} pieces placed");
+                let ship = laid.is_some_and(|l| l.place_of(&zone) == "ssanne_exterior")
+                    .then(|| firered_native_prototype::world_zone::ship(folder, &zone, offset)).flatten().map(|s| s.file);
                 for p in placed {
                     let key = format!("{zone} {} {:.3} {:.3} {:.3} {:.3} {:?}", p.file, p.at[0] - offset.0 as f32, p.at[1], p.at[2] - offset.1 as f32, p.turn, p.scale);
                     let gate = barred.iter().chain(&gates).find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01);
                     let door = doors.iter().find(|(stand, _)| *stand == p.at);
                     let thing = taken.iter().find(|(stand, _)| p.file != model && Vec3::from(*stand).distance(Vec3::from(p.at)) < 0.01)
                         .map(|(_, cell)| ZoneThing { cell: *cell, at: Vec3::from(p.at) });
+                    let appears = later.iter().find(|(name, stand, _)| *name == p.file && Vec3::from(*stand).distance(Vec3::from(p.at)) < 0.01)
+                        .map(|(_, _, when)| ZoneAppears(when.clone()));
                     if let Some(e) = standing.get_mut(&key).and_then(Vec::pop) {
                         // It stands already: only where it lies from the player's place, and the cells named from there, are new.
                         let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                         let mut root = c.entity(e);
                         root.insert((at, ZonePiece(super::presentation::map_tag(&m.id))));
+                        if beside {
+                            root.insert(Neighbour);
+                        } else {
+                            root.remove::<Neighbour>();
+                        }
                         if let Some(thing) = thing {
                             root.insert(thing);
+                        }
+                        if let Some(appears) = appears {
+                            root.insert(appears);
+                        }
+                        if let Some(heal) = heals.iter().find(|h| p.file != model && Vec3::from(h.at).distance(Vec3::from(p.at)) < 0.01) {
+                            root.insert(ZoneHeal(heal.clone()));
+                        }
+                        if ship.as_ref() == Some(&p.file) {
+                            root.insert(ZoneShip(p.at[0]));
                         }
                         if let Some((_, cells)) = gate {
                             // (the cells alone: its motion, if it has one, goes on as it was)
@@ -221,8 +295,18 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
                     let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                     let mut root = c.spawn((super::presentation::geo(), ZonePiece(super::presentation::map_tag(&m.id)), Stood(key), SceneRoot(scene), at));
+                    if beside {
+                        root.insert(Neighbour);
+                    }
                     if let Some(thing) = thing {
                         root.insert(thing);
+                    }
+                    if let Some(appears) = appears {
+                        // (hidden until `show_appearing` reads its conditions)
+                        root.insert((appears, Visibility::Hidden));
+                    }
+                    if ship.as_ref() == Some(&p.file) {
+                        root.insert((ZoneShip(p.at[0]), Visibility::default()));
                     }
                     if sky {
                         root.insert(UnderSky);
@@ -239,6 +323,16 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                         let steps = firered_native_prototype::world_zone::motions(&folder.join(&p.file));
                         let steps = (0..steps.len()).map(|i| server.load(GltfAssetLabel::Animation(i).from_asset(format!("{name}/{}", p.file)))).collect();
                         root.insert(ZoneMachine(steps)).observe(machine_ready);
+                    }
+                    if let Some(heal) = heals.iter().find(|h| p.file != model && Vec3::from(h.at).distance(Vec3::from(p.at)) < 0.01) {
+                        root.insert(ZoneHeal(heal.clone()));
+                        // The screen's clip is bound with the piece; heal_screen.rs holds it at rest and runs it from the jingle.
+                        let screen = heal.screen.as_ref().and_then(|text| {
+                            super::scene_anim::parse(text).map_err(|e| error!("zone {zone}: the heal's screen: {e}")).ok()
+                        });
+                        if let Some(data) = screen.filter(|d| !d.materials.is_empty()) {
+                            root.insert(super::scene_anim::SceneAnimRoot { data: std::sync::Arc::new(data), bound: None, clock_start: None }).observe(super::scene_anim::ready);
+                        }
                     }
                     if let Some(data) = clip.as_ref().filter(|_| p.file == model) {
                         root.insert(super::scene_anim::SceneAnimRoot { data: data.clone(), bound: None, clock_start: None }).observe(super::scene_anim::ready);
@@ -258,10 +352,10 @@ use firered_native_prototype::Cell;
 
 /// The people of `m` whose thing a removable piece of its zones stands for: the game draws the piece, so not the object's own.
 pub(super) fn stood_for(zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>,
-    data: Option<&firered_native_prototype::actors::Map>) -> std::collections::HashSet<u16> {
+    data: Option<&firered_native_prototype::actors::Map>, at: Cell) -> std::collections::HashSet<u16> {
     let (Some((folder, _)), Some(data)) = (&zones.0, data) else { return Default::default() };
     let drawn = match laid {
-        Some(laid) => laid.drawn(&m.id, Cell::default()),
+        Some(laid) => laid.about(&m.id, at, &[], (0, 0)),
         None => vec![(m.id.clone(), Cell::default())],
     };
     let cells: Vec<Cell> = drawn.iter().flat_map(|(zone, offset)| removable(folder, zone, *offset).unwrap_or_default()).map(|(_, cell)| cell).collect();
@@ -291,6 +385,29 @@ pub(super) fn show_things(s: Res<Simulation>, field: Res<super::field_screen::Fi
         if at.translation != want {
             at.translation = want;
         }
+    }
+}
+
+/// A piece a script makes appear: what must hold for it to be shown.
+#[derive(Component)]
+pub(super) struct ZoneAppears(Vec<When>);
+
+pub(super) fn show_appearing(session: Res<super::persistence::Session>, s: Res<Simulation>, mut pieces: Query<(&ZoneAppears, &mut Visibility)>) {
+    use firered_native_prototype::specials_rest::{CRACKED_ICE, ICE_HOLE};
+    let events = &session.state.events;
+    let map = s.world.map(&s.game.map);
+    // What an ice cell is now: a cell no script has changed is whole.
+    let ice = |cell: Cell| match map.cell(cell) & 0x3ff {
+        CRACKED_ICE => "cracked",
+        ICE_HOLE => "broken",
+        _ => "whole",
+    };
+    for (appears, mut visible) in &mut pieces {
+        let on = appears.0.iter().all(|w| match (w.cell, w.ice.as_deref()) {
+            (Some(cell), Some(state)) => ice(cell) == state,
+            _ => w.holds(&|flag| events.flag_get(flag), &|var| events.var_get(var).ok()),
+        });
+        visible.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
     }
 }
 
@@ -361,20 +478,38 @@ pub(super) struct LeafNode(AnimationNodeIndex);
 #[derive(Resource, Default)]
 pub(super) struct ZoneSolid {
     pub tops: std::collections::HashMap<Cell, f32>,
-    read: Option<(String, Option<String>)>,
+    /// A made room's one angle (presentation::room_pitch), worked out when the room is come into.
+    pub room: Option<f32>,
+    read: Option<(String, Option<String>, Option<String>)>,
+}
+
+/// The one angle of the made room `map`, from what is drawn in it and the cells he can stand on (presentation::room_pitch).
+/// -> (pitch, the cells still hidden at it, how many cells he can stand on).
+pub(super) fn room_view(folder: &std::path::Path, world: &firered_native_prototype::World, map: &firered_native_prototype::Map) -> (f32, Vec<Cell>, usize) {
+    let drawn = world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.drawn(&map.id, Cell::default()));
+    let cells: Vec<(Cell, f32)> = (0..map.height() as i32)
+        .flat_map(|y| (0..map.width() as i32).map(move |x| Cell(x, y)))
+        .filter(|c| map.terrain_walkable(*c))
+        .map(|c| (c, map.heights[c.1 as usize * map.width() + c.0 as usize]))
+        .collect();
+    let (west, east) = cells.iter().fold((i32::MAX, i32::MIN), |(w, e), (c, _)| (w.min(c.0), e.max(c.0)));
+    let (pitch, hidden) = super::presentation::room_pitch(&firered_native_prototype::world_zone::solid_triangles(folder, &drawn), &cells, west, east, firered_native_prototype::riding::view_of(&map.id, Some(true)).expect("a room has a view"));
+    (pitch, hidden, cells.len())
 }
 
 pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut solid: ResMut<ZoneSolid>) {
     let map = s.world.map(&s.game.map);
     let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path()).filter(|_| !map.heights.is_empty());
-    let place = folder.map(|_| (map.id.clone(), map.layout_showing().map(str::to_owned)));
+    let part = s.world.laid.as_deref().and_then(|laid| laid.part_on(&map.id, s.game.position)).map(|(zone, _)| zone);
+    let place = folder.map(|_| (map.id.clone(), map.layout_showing().map(str::to_owned), part));
     if solid.read == place {
         return;
     }
     solid.tops = folder.map_or_else(Default::default, |folder| {
-        let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.drawn(&map.id, Cell::default()));
+        let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.about(&map.id, s.game.position, &[], (0, 0)));
         firered_native_prototype::world_zone::solid(folder, &drawn, map.layout_showing())
     });
+    solid.room = folder.filter(|_| map.indoor).map(|folder| room_view(folder, &s.world, map).0);
     solid.read = place;
 }
 
@@ -486,6 +621,10 @@ fn machine_ready(event: On<bevy::scene::SceneInstanceReady>, machines: Query<&Zo
     }
 }
 
+/// A healing machine's piece with what it says of the heal (world_zone.rs `Heal`): where the balls and the team's cards stand.
+#[derive(Component)]
+pub(super) struct ZoneHeal(pub firered_native_prototype::world_zone::Heal);
+
 /// A healing machine as it stands: its steps.
 #[derive(Component)]
 pub(super) struct ZoneMachine(Vec<Handle<AnimationClip>>);
@@ -504,24 +643,22 @@ pub(super) fn play_machines(field: Option<Res<super::field_screen::Field>>, mut 
     *was = heals;
 }
 
-/// How near a door's cell the player is for its leaf to be out of the way, in tiles: on it or beside it.
-const AT_DOOR: f32 = 1.2;
-
-/// A door's leaf shuts the doorway until the player comes to it: one with a motion swings or slides open and back, one without is taken
-/// out of the way.
+/// A door's leaf shuts the doorway but while the player walks in or out through it, as FireRed's door: one with a motion swings or
+/// slides open and back, one without is taken out of the way.
 pub(super) fn open_doors(s: Res<Simulation>, mut leaves: Query<(Entity, &ZoneLeaf, &mut Visibility)>, children: Query<&Children>,
     mut players: Query<(&mut AnimationPlayer, &LeafNode)>, clips: Option<Res<Assets<AnimationClip>>>) {
-    let at = Vec2::new(s.displayed.x, s.displayed.z);
+    use firered_native_prototype::door_anim::Door;
     for (e, leaf, mut visibility) in &mut leaves {
-        let near = leaf.cells.iter().any(|c| Vec2::new(c.0 as f32, c.1 as f32).distance(at) < AT_DOOR);
+        let door = s.game.door_moving(&|c| leaf.cells.contains(&c));
+        let opening = matches!(door, Door::Opening(_) | Door::Open);
         let Some(motion) = &leaf.motion else {
-            visibility.set_if_neq(if near { Visibility::Hidden } else { Visibility::Inherited });
+            visibility.set_if_neq(if door != Door::Closed { Visibility::Hidden } else { Visibility::Inherited });
             continue;
         };
         let end = clips.as_ref().and_then(|all| all.get(motion)).map_or(f32::INFINITY, |clip| clip.duration());
         for part in children.iter_descendants(e) {
             if let Ok((mut player, node)) = players.get_mut(part) {
-                swing(&mut player, node.0, near, end);
+                swing(&mut player, node.0, opening, end);
             }
         }
     }
@@ -561,7 +698,7 @@ mod tests {
             "objects": [{"local_id": 7, "at": [3, 4], "elevation": 3, "flag": 0, "movement": 0, "graphics": "g", "script": "s", "trainer_type": 0, "trainer_sight": 0},
                 {"local_id": 8, "at": [5, 4], "elevation": 3, "flag": 0, "movement": 0, "graphics": "g", "script": "s", "trainer_type": 0, "trainer_sight": 0}]})).unwrap();
         let zones = ZoneScenes(Some((dir.to_path_buf(), "w".into())));
-        assert_eq!(stood_for(&zones, world.map("pallet"), None, Some(&data)), [7].into_iter().collect());
+        assert_eq!(stood_for(&zones, world.map("pallet"), None, Some(&data), Cell::default()), [7].into_iter().collect());
         let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 
@@ -672,6 +809,69 @@ mod tests {
         (app, dir)
     }
 
+    /// Thin ice is seen: a `shown` row may name the state of an ice cell, and the piece of the live state alone is drawn.
+    #[test]
+    fn a_cracked_cell_shows_its_cracked_piece_and_a_broken_one_its_hole() {
+        use firered_native_prototype::specials_rest::{CRACKED_ICE, ICE_HOLE};
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            let row = |name: &str, state: &str, x: f32| format!(r#"{{"model": "pieces/{name}.glb", "at": [{x}, 0, 3.5], "shown_when": [{{"cell": [3, 3], "ice": "{state}"}}]}}"#);
+            let rows = [row("whole", "whole", 3.5), row("cracked", "cracked", 3.5), row("hole", "broken", 3.5)].join(",");
+            std::fs::write(world.join("models").join("pallet.json"), format!(r#"{{"pieces": [], "shown": [{rows}]}}"#)).unwrap();
+        });
+        app.add_systems(PostUpdate, show_appearing).insert_resource(HeldStill);
+        let shown = |app: &mut App, ice: Option<u16>| {
+            if let Some(metatile) = ice {
+                app.world_mut().resource_mut::<Simulation>().world.maps.iter_mut().find(|m| m.id == "pallet").unwrap().set_metatile(Cell(3, 3), metatile, false);
+            }
+            app.update();
+            let w = app.world_mut();
+            let mut pieces = w.query_filtered::<(&Stood, &Visibility), With<ZoneAppears>>();
+            let mut out: Vec<String> = pieces.iter(w).filter(|(_, v)| **v != Visibility::Hidden).map(|(s, _)| s.0.split(' ').nth(1).unwrap().to_owned()).collect();
+            out.sort();
+            out
+        };
+        assert_eq!(shown(&mut app, None), ["pieces/whole.glb"]);
+        assert_eq!(shown(&mut app, Some(CRACKED_ICE)), ["pieces/cracked.glb"]);
+        assert_eq!(shown(&mut app, Some(ICE_HOLE)), ["pieces/hole.glb"]);
+    }
+
+    /// A zone's sea is carried out past its sides, and a neighbour's must not lie over this zone's own ground at the sea's height.
+    #[test]
+    fn a_neighbour_s_sea_leaves_the_cells_of_the_other_drawn_zones() {
+        // The neighbour lies 3 east of a 4 by 4 place: its strip to the west, in the place's frame, runs back over it.
+        let strip = vec![(-3, 0), (-1, 0), (-4, 1), (0, -1)];
+        assert_eq!(outside_zones(strip, Cell(3, 0), &[(Cell(0, 0), 4, 4)]), [(-4, 1), (0, -1)]);
+    }
+
+    /// Walked toward over an edge there is no darkness: a zone that meets the place is not drawn in the file's plain material
+    /// while its pictures are on their way. The place stood on is drawn as ever.
+    #[test]
+    fn a_neighbour_s_plain_meshes_are_not_drawn_until_dressed() {
+        use bevy::camera::visibility::RenderLayers;
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |pallet, world| {
+            pallet.joined = vec![("route1".into(), Cell(0, pallet.height() as i32))];
+            std::fs::write(world.join("models").join("route1.glb"), b"fixture").unwrap();
+        });
+        app.add_systems(PostUpdate, hold_plain_neighbours);
+        let mut roots = app.world_mut().query_filtered::<(Entity, &Stood, Has<Neighbour>), With<ZonePiece>>();
+        let roots: Vec<(Entity, String, bool)> = roots.iter(app.world()).map(|(e, s, n)| (e, s.0.split(' ').next().unwrap().to_owned(), n)).collect();
+        let mut marked: Vec<(&str, bool)> = roots.iter().map(|(_, z, n)| (z.as_str(), *n)).collect();
+        marked.sort();
+        assert_eq!(marked, [("pallet", false), ("route1", true)]);
+        let mesh = |app: &mut App, zone: &str| {
+            let root = roots.iter().find(|r| r.1 == zone).unwrap().0;
+            app.world_mut().spawn((ChildOf(root), MeshMaterial3d(Handle::<StandardMaterial>::default()), bevy::gltf::GltfMaterialExtras { value: "{}".into() })).id()
+        };
+        let (near, own) = (mesh(&mut app, "route1"), mesh(&mut app, "pallet"));
+        app.update();
+        let held = |app: &App, e: Entity| app.world().get::<RenderLayers>(e) == Some(&RenderLayers::none());
+        assert!(held(&app, near), "a neighbour's plain mesh is drawn");
+        assert!(!held(&app, own), "the place stood on is held back");
+        app.world_mut().entity_mut(near).insert(crate::letsgo_material::LgSeen);
+        app.update();
+        assert!(app.world().get::<RenderLayers>(near).is_none(), "dressed, it is drawn");
+    }
+
     /// The maker stands Let's Go's door leaf as a piece that names its door (FORM.md); its own clip moves bones no made model has, so the
     /// game takes it out of the doorway while the player is at the door.
     #[test]
@@ -687,17 +887,30 @@ mod tests {
         }
     }
 
+    /// Puts the door at (3, 4) of the drawn map where FireRed's door sequence would have it; None: no sequence is under way.
+    fn walking_through(app: &mut App, door: Option<firered_native_prototype::door_anim::Door>) {
+        use firered_native_prototype::{Cell, DoorExit, door_anim};
+        let game = &mut app.world_mut().resource_mut::<crate::Simulation>().game;
+        game.door_exit = door.map(|door| {
+            let mut exiting = door_anim::Exiting::new(door_anim::DoorSound::Normal);
+            exiting.door = door;
+            DoorExit { map: game.map.clone(), cell: Cell(3, 4), out: Cell(3, 5), exiting }
+        });
+    }
+
     #[test]
-    fn a_doors_leaf_is_out_of_the_way_while_the_player_is_at_the_door() {
+    fn a_doors_leaf_is_out_of_the_way_only_while_he_walks_through() {
         use crate::{Simulation, presentation};
+        use firered_native_prototype::door_anim;
         let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
             std::fs::create_dir_all(world.join("zones")).unwrap();
             std::fs::write(world.join("zones").join("pallet.json"), r#"{"doors": [{"id": "pallet:door:0", "cells": [[3, 4]]}]}"#).unwrap();
             std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [{"model": "pieces/leaf.glb", "at": [3.5, 0, 4.0], "door": "pallet:door:0"}, {"model": "pieces/tree.glb", "at": [8.5, 0, 4.5]}]}"#).unwrap();
         });
         app.add_systems(PostUpdate, open_doors);
-        let mut hidden_with_him_at = |app: &mut App, at: Vec3| {
+        let mut hidden_with_him_at = |app: &mut App, at: Vec3, door: Option<door_anim::Door>| {
             app.world_mut().resource_mut::<Simulation>().displayed = at;
+            walking_through(app, door);
             app.update();
             let w = app.world_mut();
             let mut out: Vec<(String, bool)> = w.query_filtered::<(&SceneRoot, &Visibility), With<presentation::Geometry>>().iter(w)
@@ -706,17 +919,20 @@ mod tests {
             out.sort();
             out.into_iter().map(|(_, hidden)| hidden).collect::<Vec<_>>()
         };
-        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 8.)), [false, false], "four cells off: the door is shut");
-        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 5.)), [true, false], "before it: the leaf is out of the way, the tree stands");
-        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 4.)), [true, false], "in it");
-        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 8.)), [false, false], "gone again: shut");
+        use door_anim::Door::{Closing, Open, Opening};
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 8.), None), [false, false], "four cells off: the door is shut");
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 5.), None), [false, false], "standing before it: still shut");
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 5.), Some(Opening(0))), [true, false], "walking in: the leaf is out of the way, the tree stands");
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 4.), Some(Open)), [true, false], "in it");
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 4.), Some(Closing(0))), [true, false], "not yet shut");
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 5.), None), [false, false], "out and past it: shut");
     }
 
     /// FORM.md: where Let's Go's files hold the leaf's motion, its model has one animation, `open`: the game plays it as the player comes
     /// to the door and back as he goes, and the leaf stays in the picture.
     #[test]
     fn a_leaf_with_a_motion_swings_open_and_shut() {
-        use crate::Simulation;
+        use firered_native_prototype::door_anim;
         let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
             std::fs::create_dir_all(world.join("zones")).unwrap();
             std::fs::create_dir_all(world.join("pieces")).unwrap();
@@ -737,16 +953,17 @@ mod tests {
         // The player and its motion are what the loaded model brings (no model loads in a test).
         let node = AnimationNodeIndex::new(1);
         let moving = w.spawn((AnimationPlayer::default(), LeafNode(node), ChildOf(leaf))).id();
-        let mut with_him_at = |app: &mut App, at: Vec3| {
-            app.world_mut().resource_mut::<Simulation>().displayed = at;
+        let mut with_the_door = |app: &mut App, door: Option<door_anim::Door>| {
+            walking_through(app, door);
             app.update();
             let w = app.world();
             (w.get::<AnimationPlayer>(moving).unwrap().animation(node).map(|a| a.speed()), *w.get::<Visibility>(leaf).unwrap() == Visibility::Hidden)
         };
-        assert_eq!(with_him_at(&mut app, Vec3::new(3., 0., 8.)), (None, false), "four cells off: nothing has moved");
-        assert_eq!(with_him_at(&mut app, Vec3::new(3., 0., 5.)), (Some(1.), false), "before it: it opens, and is seen to");
-        assert_eq!(with_him_at(&mut app, Vec3::new(3., 0., 8.)), (Some(-1.), false), "gone again: it shuts");
-        assert_eq!(with_him_at(&mut app, Vec3::new(3., 0., 4.)), (Some(1.), false), "back: it opens again");
+        use door_anim::Door::{Closing, Opening};
+        assert_eq!(with_the_door(&mut app, None), (None, false), "nobody going through: nothing has moved");
+        assert_eq!(with_the_door(&mut app, Some(Opening(0))), (Some(1.), false), "he walks in: it opens, and is seen to");
+        assert_eq!(with_the_door(&mut app, Some(Closing(0))), (Some(-1.), false), "behind him: it shuts");
+        assert_eq!(with_the_door(&mut app, Some(Opening(0))), (Some(1.), false), "out again: it opens again");
         // Run out past its end, then turned round: it goes back from the end.
         let mut run_out = AnimationPlayer::default();
         run_out.play(node).set_seek_time(1.02);
@@ -829,6 +1046,35 @@ mod tests {
         let heights: Vec<f32> = w.query::<(&presentation::NpcPart, &Transform)>().iter(w).filter(|(p, _)| p.id == 1).map(|(_, t)| t.translation.y).collect();
         assert_eq!(heights.len(), 1, "the ball is drawn once");
         assert!((heights[0] - (0.49 + 0.25)).abs() < 0.01, "on the table: {}", heights[0]);
+    }
+
+    /// A keeper stands where her layer says, off her cell's middle: a Center's counter has its middle on the line between two cells.
+    #[test]
+    fn a_keeper_is_drawn_off_her_cell_s_middle_where_her_layer_says() {
+        use bevy::prelude::*;
+        use crate::presentation;
+        use firered_native_prototype::world_zone::{PlaceSource, Zone, ZonePlaces};
+        use firered_native_prototype::{world_layer, Cell, World};
+        let dir = firered_native_prototype::TestPath::new(format!("zone-keeper-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(dir.join("world").join("models")).unwrap();
+        std::fs::write(dir.join("world").join("models").join("mr.glb"), b"fixture").unwrap();
+        let rows = ["....", "....", "....", "...."];
+        let zone = Zone { zone: "mr".into(), kind: "room".into(), cells: rows.iter().map(|r| r.to_string()).collect(), heights: rows.iter().map(|r| vec![0; r.len()]).collect(), ..Default::default() };
+        let zones = ZonePlaces(vec![zone]).world(&|_, _| true).unwrap();
+        let layers: Vec<world_layer::Layer> = serde_json::from_str(r#"[{"zone": "mr", "firered": "town", "cells": {"npc:1": [2, 1]}, "off": {"npc:1": [-0.5, 0]}}]"#).unwrap();
+        let nurse = serde_json::json!({"local_id": 1, "at": [3, 0], "name": "", "lines": [], "script": "S", "elevation": 3, "movement": "", "graphics": "OBJ_EVENT_GFX_NURSE"});
+        let present: World = serde_json::from_value(serde_json::json!({"maps": [{"id": "town", "name": "town", "spawn": [0, 0], "tiles": [".........."], "cells": [0,0,0,0,0,0,0,0,0,0],
+            "behaviors": [0,0,0,0,0,0,0,0,0,0], "encounter_types": [0,0,0,0,0,0,0,0,0,0], "indoor": true, "allow_running": false, "music": 7, "props": [], "npcs": [nurse], "signs": [],
+            "warps": [], "connections": [], "source": "MAP_town", "bush_metatiles": [], "fence_metatiles": [], "stone_metatiles": []}],
+            "respawns": [{"map": "town", "x": 0, "y": 0}]})).unwrap();
+        let world = world_layer::lay(zones, layers, &present, &Default::default(), &Default::default()).unwrap();
+        let (mut app, _dir) = five_frames_of(world, "town", Default::default(), dir);
+        let w = app.world_mut();
+        let parts: Vec<Vec3> = w.query::<(&presentation::NpcPart, &Transform)>().iter(w).filter(|(p, _)| p.id == 1).map(|(_, t)| t.translation).collect();
+        // Her stand-in's parts are placed evenly about her.
+        let (low, high) = parts.iter().fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p.x), h.max(p.x)));
+        let middle = crate::cell_position(Cell(2, 1)).x;
+        assert!(((low + high) / 2. - (middle - 0.5)).abs() < 0.01, "half a cell west of her cell's middle {middle}: {low} to {high}");
     }
 
     /// The nurse's heal plays the machine's steps (`l`, `r`, `s`) once each time; nothing else moves them.
@@ -919,6 +1165,26 @@ mod tests {
         set(&mut app, [false, false]);
         assert_eq!(stood(&mut app, "bars"), [false], "open: it is gone");
         assert_eq!(stood(&mut app, "post"), [true], "a gate that names no cell is an ordinary piece");
+    }
+
+    /// The arrows, stones and screens a script makes appear: not there before their flag, there after it.
+    #[test]
+    fn a_piece_a_script_makes_appear_is_shown_once_its_flag_is_set() {
+        use crate::{persistence, presentation};
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [], "shown": [{"model": "pieces/arrow.glb", "at": [3.5, 0, 4.5], "shown_when": [{"flag": 1823, "set": true}]}]}"#).unwrap();
+        });
+        app.add_systems(PostUpdate, show_appearing);
+        let shown = |app: &mut App| {
+            app.update();
+            let w = app.world_mut();
+            w.query_filtered::<(&SceneRoot, &Visibility), With<presentation::Geometry>>().iter(w)
+                .filter(|(r, _)| r.0.path().is_some_and(|p| p.to_string().contains("arrow")))
+                .map(|(_, v)| *v != Visibility::Hidden).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&mut app), [false]);
+        app.world_mut().resource_mut::<persistence::Session>().state.events.flag_set(1823);
+        assert_eq!(shown(&mut app), [true]);
     }
 
     /// A floor showing another of its layouts is drawn by that layout's model.
@@ -1181,7 +1447,7 @@ mod tests {
             assert_eq!(app.world().get::<GivenUp>(root).is_some(), bad == 99, "given up only when every try failed");
             if bad == 99 {
                 let left = app.world_mut()
-                    .run_system_once(|pieces: Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, spawner: Res<bevy::scene::SceneSpawner>| not_placed(&pieces, &spawner, 7))
+                    .run_system_once(|pieces: Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, plain: crate::scenery_loaded::UnswappedMeshes, parents: Query<&ChildOf>, spawner: Res<bevy::scene::SceneSpawner>| not_placed(&pieces, &plain, &parents, &spawner, 7))
                     .unwrap();
                 assert_eq!(left, 0, "nothing waits for what was given up");
             }
@@ -1205,7 +1471,7 @@ mod tests {
         let tag = crate::presentation::map_tag("pallet");
         let left = |app: &mut App, tag: u64| {
             app.world_mut()
-                .run_system_once(move |pieces: Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, spawner: Res<bevy::scene::SceneSpawner>| not_placed(&pieces, &spawner, tag))
+                .run_system_once(move |pieces: Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, plain: crate::scenery_loaded::UnswappedMeshes, parents: Query<&ChildOf>, spawner: Res<bevy::scene::SceneSpawner>| not_placed(&pieces, &plain, &parents, &spawner, tag))
                 .unwrap()
         };
         assert_eq!((left(&mut app, tag), left(&mut app, tag ^ 1)), (1, 1), "the model on its way; a place with nothing spawned");
@@ -1214,6 +1480,16 @@ mod tests {
         app.update();
         app.update();
         assert_eq!(left(&mut app, 7), 0, "a placed piece is not waited for");
+        // One whose mesh still wears the file's plain material is (a hedge without its leaves, a tree torn): until the swap has dressed it.
+        let piece = app.world_mut().spawn(ZonePiece(8)).id();
+        let placed = app.world_mut().resource_mut::<Assets<Scene>>().add(Scene::new(World::new()));
+        app.world_mut().entity_mut(piece).insert(SceneRoot(placed));
+        let mesh = app.world_mut().spawn((ChildOf(piece), MeshMaterial3d(Handle::<StandardMaterial>::default()), bevy::gltf::GltfMaterialExtras { value: "{}".into() })).id();
+        app.update();
+        app.update();
+        assert_eq!(left(&mut app, 8), 1, "its mesh is still plain");
+        app.world_mut().entity_mut(mesh).insert(crate::letsgo_material::LgSeen);
+        assert_eq!(left(&mut app, 8), 0, "dressed");
     }
 
     /// The word on a long darkness is in the game's own type, as every other word on the screen.

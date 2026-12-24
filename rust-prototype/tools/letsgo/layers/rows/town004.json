@@ -1,1 +1,4 @@
-{"zone": "town004", "firered": "cerulean", "rows": []}
+{"zone": "town004", "firered": "cerulean", "rows": [
+  {"line": ["trigger:22,6", "trigger:23,6", "trigger:24,6"], "cells": [[24, 8], [6, 8], [7, 8], [25, 8], [8, 8], [26, 8], [27, 8]],
+   "why": "the rival comes down from the north on the player: across the north road and the river beside it (SURF), not the town's wide middle with a wall behind it"}
+]}

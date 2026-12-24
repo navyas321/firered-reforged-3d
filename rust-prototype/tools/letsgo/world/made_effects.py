@@ -1,7 +1,6 @@
 """Let's Go's environment effects (cave drips, mists, torch fires, a fountain's jet): where its placement list 9 sets them down, as a zone file
 writes them (`effects`), and their particle files read by the reader the moves' effects use, as world/effects.json and world/effects/pictures."""
 import json
-import mmap
 import os
 
 from .zones import CELL
@@ -39,11 +38,14 @@ def named(world):
 
 
 def make(romfs, world, log=print):
-    """world/effects.json: {"effects": {name: {"emitters": the form of the moves' effects.json `particles`}}, "pictures": {stem: {file, w, h}},
-    "not_made": [names]}, for every effect a zone places."""
-    import import_letsgo_effects      # the reader the moves' effects use: needs the tool folder on the path
+    """world/effects.json: {"effects": {name: {"emitters": the made moves' form of a particle file (moves/FORM.md, "Particle files"),
+    each with its set's name}}, "not_made": [names]}, for every effect a zone places; their pictures under world/effects, which an
+    emitter's `picture.file` is said from."""
     import lg_particle
-    folder = os.path.join(world, 'effects', 'pictures')
+    import import_letsgo_effects      # the reader and the maker's steps the moves' effects use: need the tool folder on the path
+    from moves import lg_particles, made
+    out_dir = os.path.join(world, 'effects')
+    folder = os.path.join(out_dir, 'pictures')
     effects, seen, saved, not_made = {}, {}, {}, []
     for name, file in sorted(named(world).items()):
         path = os.path.join(romfs, *file.split('/'))
@@ -51,18 +53,28 @@ def make(romfs, world, log=print):
             log('world: the effect %s: no file %s, not made' % (name, file))
             not_made.append(name)
             continue
-        os.makedirs(folder, exist_ok=True)
-        with open(path, 'rb') as f:
-            m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
         try:
-            r = lg_particle.read(m)
+            os.makedirs(folder, exist_ok=True)
+            with open(path, 'rb') as f:
+                data = f.read()
+            r = lg_particle.read(data)
             wanted = {(s['picture'], import_letsgo_effects.form_of(s)) for e in r['emitters'] for s in e['slots']}
-            files = import_letsgo_effects.export_pictures(m, r, wanted, folder, seen, saved) if wanted and r['bntx'] else {}
-        finally:
-            m.close()
-        effects[name] = {'emitters': [dict({k: e[k] for k in ('set', 'name', 'unnamed') if k in e},
-                                           slots=[dict(s, file=files.get((s['picture'], import_letsgo_effects.form_of(s)))) for s in e['slots']])
-                                      for e in r['emitters']]}
-    pictures = {stem: dict(file='effects/pictures/%s.png' % stem, **info) for stem, info in saved.items() if info}
+            files = import_letsgo_effects.export_pictures(data, r, wanted, folder, seen, saved) if wanted and r['bntx'] else {}
+            told = [dict(e, slots=[dict(s, file=files.get((s['picture'], import_letsgo_effects.form_of(s)))) for s in e['slots']]) for e in r['emitters']]
+            key = name + '.ptcl'
+            lent = made.give_borrowed(os.path.join(romfs, *PARTICLES.split('/')[:-1]), data, out_dir, infos := dict(r['pictures']))
+            laid = made.merge(0, {key: lg_particles.read(data, world=True)}, {key: {'emitters': told}})['files']
+            for (i, emitter), picture in lent.items():
+                if i < len(laid[key]) and laid[key][i]['name'] == emitter:
+                    laid[key][i]['picture'] = dict(picture)
+            made.lay(laid, {key: infos}, out_dir)
+            made.square_ends(laid, out_dir)
+            made.open_cards(laid, out_dir)
+            effects[name] = {'emitters': [dict(e, set=t['set']) for e, t in zip(laid[key], r['emitters'])]}
+        except MemoryError:
+            raise
+        except Exception as e:      # that effect is not drawn; the world stage goes on
+            log('world: the effect %s: not made: %s: %s' % (name, type(e).__name__, e))
+            not_made.append(name)
     with open(os.path.join(world, 'effects.json'), 'w', encoding='utf-8', newline='\n') as f:
-        json.dump({'effects': effects, 'pictures': pictures, 'not_made': not_made}, f, separators=(',', ':'))
+        json.dump({'effects': effects, 'not_made': not_made}, f, separators=(',', ':'))

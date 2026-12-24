@@ -47,6 +47,22 @@ def test_the_reader_then_the_layers_then_the_maker_and_no_work_folder_left(tmp_p
     assert not [line for line in said if line.startswith('STOPPED')]
 
 
+def test_the_world_is_marked_whole_only_when_the_run_went_through(tmp_path):
+    out = game(tmp_path)
+    mark = os.path.join(out, 'world', 'whole')
+    stage.make('romfs', out, say=lambda line: None, steps=fakes([]))
+    assert os.path.isfile(mark)
+
+    def stops(world, data, say):
+        assert not os.path.exists(mark), 'taken away before anything of the world is written anew'
+        raise MemoryError()
+    steps = list(fakes([]))
+    steps[2] = stops
+    with pytest.raises(MemoryError):
+        stage.make('romfs', out, say=lambda line: None, steps=tuple(steps))
+    assert not os.path.exists(mark)
+
+
 def test_a_zone_refused_is_named_as_setup_names_a_stopped_map(tmp_path):
     said = []
     lines = ['world: b refused: ValueError: no floor', 'world: c made (1 files, 0 objects placed)']
@@ -102,6 +118,9 @@ def test_the_stage_makes_firered_s_added_places_and_then_their_second_dress(tmp_
 
     steps = (read, lambda world, data: 'laid', stage.added, lambda romfs, world, work, log: None, stage.dress)
     assert stage.make('romfs', out, say=lambda line: None, steps=steps, second='made/up') == []
+    with open(os.path.join(out, 'world', 'zones', place['id'] + '.json'), encoding='utf-8') as f:
+        born = json.load(f)
+    assert 'cave' in born['floor_kinds'].values() and born['walls'][0] == 'r' * 6      # born with its cell table (world/added_cells.py)
     world = os.path.join(out, 'world')
     assert sorted(os.listdir(os.path.join(world, 'zones'))) == ['tanoby_ruins_monean_chamber.json']
     with open(os.path.join(world, 'zones', 'tanoby_ruins_monean_chamber.json')) as f:

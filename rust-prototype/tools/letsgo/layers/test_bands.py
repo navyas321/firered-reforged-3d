@@ -50,3 +50,40 @@ def test_a_gate_house_with_two_ways_through_is_cut_only_in_the_way_the_line_stan
     cells = {"warp:0,0": (0, 0), "warp:0,3": (0, 3), "warp:8,3": (8, 3), "trigger:4,3": (4, 3), "trigger:4,4": (4, 4)}
     lines = bands.lay(p, zone, plan(cells), upper | lower, (0, 0), (0, 0))
     assert [sorted(line["cells"]) for line in lines] == [[(4, 3), (4, 4)]]
+
+
+def test_a_check_s_guard_stands_before_his_own_line():
+    """Route 23's Marsh guard stood beyond his line: talked to only after the badge he asks for."""
+    walked = {(x, z) for x in range(8) for z in range(30)}
+    zone = {"walked": walked, "water": set(), "spots": []}
+    p = place({})
+    p["npcs"] = [{"local_id": 5, "at": [2, 9], "graphics": "OBJ_EVENT_GFX_POLICEMAN", "script": "Route_EventScript_ThunderBadgeGuard"}]
+    cells = {"npc:5": (2, 3)}
+    cells.update({"trigger:%d,%d" % tuple(c["at"]): (0, 0) for c in p["coords"]})
+    made = plan(cells)
+    lines = bands.lay(p, zone, made, FR, (1, 19), (1, 29))
+    z = [line["cells"][0][1] for line in lines]
+    assert z[1] < made.cells["npc:5"][1] < z[0], (z, made.cells["npc:5"])
+
+
+def test_a_thing_moved_into_its_band_lands_dry_where_firered_has_it_on_land():
+    """Route 23's Marsh guard was put on the water nearest him; the shore rule then carried him back beyond his line."""
+    walked = {(x, z) for x in range(8) for z in range(30)}
+    water = {(x, z) for x in range(8) for z in range(10, 13)}
+    zone = {"walked": walked - water, "water": water, "spots": []}
+    p = place({1: (2, 8)})
+    p["cells"], p["tiles"] = [0] * 80, [[0] * 4] * 20
+    cells = {"npc:1": (2, 11)}  # the plan has him on the water, beyond the line he stands behind
+    cells.update({"trigger:%d,%d" % tuple(c["at"]): (0, 0) for c in p["coords"]})
+    made = plan(cells)
+    bands.lay(p, zone, made, FR, (1, 19), (1, 29))
+    assert made.cells["npc:1"] not in water, made.cells["npc:1"]
+
+
+def test_a_check_s_guard_with_no_dry_ground_in_his_band_stands_on_made_land():
+    """Route 23's Marsh guard: Let's Go's stretch between the two lines is all water."""
+    p = {"npcs": [{"local_id": 5, "at": [2, 9], "script": "Route_EventScript_ThunderBadgeGuard"}, {"local_id": 6, "at": [1, 9], "script": "Route_EventScript_Swimmer"}],
+         "tiles": [[0] * 4] * 20, "terrains": [0] * 80}
+    rows = ["....", "~~~~", "~~~~"]
+    assert bands.pedestals(p, rows, {"npc:5": (2, 1), "npc:6": (1, 2)}) == [[2, 1]]
+    assert bands.pedestals(p, rows, {"npc:5": (2, 0)}) == []

@@ -135,6 +135,7 @@ not give, or the reader does not know in that game, is left out.
 | `combine` | Brilliant Diamond: `colour` (the first, the picture white), `picture` (the first times the picture), `mix` (that plus the second times one less the picture), `add` (that plus the second) (the shader's own four, by `_ColorTextureExpression`) |
 | `draw`, `pivot` | when not a billboard (Let's Go: `upright`, `flat`, `stretched` by its own byte; a picture that tiles is shaped by the clamped one laid over it, made into one by `made.lay`): `stretched` (along its flight), `flat` (in the ground plane), `upright` (faces the eye, stays upright), `mesh`, `none` (no sprite); `pivot` the quad moved by these shares of its size |
 | `stretch` | Brilliant Diamond, `stretched`: `[length, speed]`: its length in its own sizes, and the frames of flight added |
+| `slide` | Let's Go: `[[times across, times down, across a frame, down a frame]]` of the first two pictures, where either lies more than once or moves (a reading). A mesh only: it wears the two multiplied (`picture.second`, with both wraps in `picture.wrap`), each laid that often and sliding by its own steps with the particle's age; over, added and screen blends |
 | `turn3` | Brilliant Diamond, a mesh: the start turn `[[x, share], [y, share], [z, share]]` in radians, Unity's own values (turned z, then x, then y; the player mirrors them) |
 | `velocity`, `radial`, `orbit` | Brilliant Diamond: units a frame along the emitter's axes, units a frame out from it, radians a frame about its axes |
 | `speed_share` | Brilliant Diamond: each particle keeps between this share and the whole of its speed |
@@ -142,9 +143,11 @@ not give, or the reader does not know in that game, is left out.
 | `reversed` | Brilliant Diamond, with `quarter`: the cells count from the far end of the sheet (a reading) |
 | `alpha_gain` | Brilliant Diamond: the second colour's alpha multiplies the alpha too (`_AlphaExpression` ComboAMulA0MulA1) |
 | `alpha_cut` | Brilliant Diamond: the alpha is the particle's less twice what the picture's lacks of 1 (`_AlphaExpression` ComboAMinusOneMinusA0MulTwo, the order read from the names) |
+| `alpha_erode` | Brilliant Diamond: 1 or 4: the alpha is the pictures' less the first colour's (times this), clamped, times the second colour's (`_AlphaExpression` ComboAMinusA0MulA1, ClampComboAMinusA0MulFourMulA1; read from the names and from the keys, whose first alpha grows from 0) |
+| `through` | no depth test: laid over whatever stands before it (a camera flash, the jaws of a bite) |
 | `combiner` | Brilliant Diamond: the material's combiner, by its keyword's name; it keeps the move's look until it has a drawing |
 | `play`, `first` | how a sheet's cells are played when not once through: `held` (the cell `first`), `random` (one cell a particle) |
-| `unread` | the names of what the file says and the reader does not read. The move keeps our look for `colour state`, `combine`, `blend pair`, `render mode`, `sheet grid`, `picture scale`, `fresnel`, `sub-emitter`, `trail`, `primitive colour`, `primitive alpha`, `alpha expression`, `combiner <name>` and `keyword <name>` (a material keyword the reader has no row for); the others are only said |
+| `unread` | the names of what the file says and the reader does not read. The move keeps our look for `colour state`, `combine`, `blend pair`, `render mode`, `sheet grid`, `fresnel`, `sub-emitter`, `trail`, `primitive colour`, `primitive alpha`, `alpha expression`, `combiner <name>` and `keyword <name>` (a material keyword the reader has no row for); the others are only said |
 | `born_of` | a child emitter: `{emitter, at, inherit}`: its parent's place in the list, the share of each parent particle's life at which this one starts from it (0 as it is born, 1 as it dies), and what it takes over then (`rotation`, `colour` with its alpha, `size`); its own delay, count, `every` and bursts run from there, at where that particle then is. Let's Go: the start share and what it takes over are readings, and it goes on as long as the parent particle lives |
 
 The pictures and their sheet of cells are read by `lg_particle.py` (Let's Go).

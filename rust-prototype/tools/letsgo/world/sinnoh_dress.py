@@ -13,6 +13,8 @@ import tempfile
 
 import made_buildings
 import made_gates
+import made_ground
+import made_land
 import make_zone
 
 # a set of dress2 -> its bundle (the zone table, plan-bdsp section 7); turnback: the room shape Turnback Cave repeats
@@ -122,42 +124,84 @@ def tiled(zone, pieces, mesh_of):
     open_ = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# ~']
     near = set(open_) | {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
     walls = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row)
-             if c == '#' and any((x + dx, z + dz) in near for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))]
+             if c == '#' and any((x + dx, z + dz) in near for dx in (-1, 0, 1) for dz in (-1, 0, 1))]      # by a corner too: the tops close
+    shut = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#'} - set(walls)
+    while True:      # a shut cell with drawn cells on two sides is a pocket in the walls' top, not past the outline
+        more = {(x, z) for x, z in shut if sum(n in near or n in walls for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))) > 1}
+        if not more:
+            break
+        walls, shut = walls + sorted(more), shut - more
     out = []
     free = inside(cells, walls)
     own = props(pieces, mesh_of) if free else []
     if own:      # a shut cell standing free in the room wears one of the set's own things, not a block
         walls = [c for c in walls if c not in free]
         for n, (x, z) in enumerate(sorted(free, key=lambda c: (c[1], c[0]))):
-            out += stood_on(own[n % len(own)], x, z)
-    for role, where, low, high in (('floor', open_, -0.02, 0.0), ('wall', walls, 0.0, 1.2)):
-        material, repeat = worn[role]
+            out += stood_on(own[n % len(own)], x, z, zone['heights'][z][x] / make_zone.UNITS if 'heights' in zone else 0.0)
+    # the first dress's made ground (made_ground.py) in the set's two pictures: a level's floor under the walked cells, a mass on every shut
+    # cell that is no prop's, every side between two heights
+    laid = [''.join('.' if (x, z) in free and own else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
+    floor = [list(row) for row in zone.get('floor', ())]
+    for x, z in free if own and floor else ():      # a prop's cell names no floor: the one around it, so ice stays ice under a rock
+        around = [floor[b][a] for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if (a, b) in near]
+        if around:
+            floor[z][x] = max(sorted(set(around)), key=around.count)
+    shapes = made_ground.faces(dict(zone, **({'floor': [''.join(row) for row in floor]} if floor else {}), cells=laid, walls=[''.join('r' if c == '#' else ' ' for c in row) for row in laid]), {'r': 1.2})
+    drawn = set(walls) | near | (set(free) if own else set())      # past the outline nothing is drawn (black, as before); under a prop, its floor
+
+    def beside(quad):
+        x, z = (sum(p[i] for p in quad) / 4 for i in (0, 2))
+        flat = len({p[1] for p in quad}) == 1
+        ways = [(0, 0)] if flat else [(-0.2, 0), (0.2, 0)] if quad[0][0] == quad[1][0] else [(0, -0.2), (0, 0.2)]
+        return any((math.floor(x + dx), math.floor(z + dz)) in drawn for dx, dz in ways)
+    ice = [r for r in ('ice', 'thin_ice') if r in shapes]      # no set has a sheet of its own: the floor's picture, made one (as_model)
+    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', *ice)]), ('ice', ice), ('wall', [r for r in ('wall', 'lid', 'shore') if r in shapes])):
+        if not roles:
+            continue
+        material, repeat = worn['floor' if role == 'ice' else role]
+        if role == 'ice':
+            material = dict(material, name='ice_made', iced=True)
         positions, normals, uvs, triangles = [], [], [], []
-        for x, z in where:
-            for normal, corners in made_gates.faces(x, x + 1, low, high, z, z + 1):
-                at = len(positions)
-                positions += corners
-                normals += [normal] * 4
-                uvs += [(repeat * u, repeat * v) for u, v in ((0, 0), (1, 0), (1, 1), (0, 1))]
-                triangles += [(at, at + 1, at + 2), (at, at + 2, at + 3)]
+        for quad in (q for r in roles for q in shapes[r] if beside(q)):
+            u, v = [quad[1][i] - quad[0][i] for i in range(3)], [quad[2][i] - quad[0][i] for i in range(3)]
+            normal = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+            length = math.sqrt(sum(n * n for n in normal)) or 1.0
+            flat = len({p[1] for p in quad}) == 1
+            along, top = 0 if quad[0][0] != quad[1][0] else 2, max(p[1] for p in quad)
+            at = len(positions)
+            positions += [tuple(p) for p in quad]
+            normals += [tuple(n / length for n in normal)] * 4
+            uvs += [(repeat * p[0], repeat * p[2]) if flat else (repeat * p[along], repeat * (top - p[1])) for p in quad]
+            triangles += [(at, at + 1, at + 2), (at, at + 2, at + 3)]
         out.append((material, positions, normals, uvs, triangles))
     return out
+
+
+def atlas(picture):
+    """A set's picture of several pieces cut out of black: its top left corner holds none. Laid whole over a wall it showed them."""
+    corner = picture.convert('RGB').crop((0, 0, max(1, picture.width // 32), max(1, picture.height // 32)))
+    return max(high for _, high in corner.getextrema()) < 8
 
 
 def as_model(drawn, picture_of, folder):
     """(model, settings) as gfbmdl.load and make_materials.settings give them, of `built`'s surfaces; its pictures written into `folder`."""
     names = list(dict.fromkeys(m['name'] for m, *_ in drawn))
-    of = {m['name']: pictured(m) for m, *_ in drawn}
+    of = {m['name']: m for m, *_ in drawn}
+    cropped = set()
     for name in names:
-        picture_of(of[name]).save(os.path.join(folder, name + '.png'))
+        picture = picture_of(pictured(of[name]))
+        if atlas(picture):      # its straight courses alone, the lower half
+            picture = picture.crop((0, picture.height // 2, picture.width, picture.height))
+            cropped.add(name)
+        (made_land.iced(picture) if of[name].get('iced') else picture).save(os.path.join(folder, name + '.png'))
     materials = [dict(name=n, shader='FieldObjectShader', maps=[('Texture01', i)], switches={}, values={}, colors={}) for i, n in enumerate(names)]
     settings = [dict(name=n, shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture=n, sampler={})]) for n in names]
     meshes = []
     attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
     for material, positions, normals, uvs, triangles in drawn:
         data = bytearray()
-        for p, n, uv in zip(positions, normals, uvs):
-            data += struct.pack('<8f', *[c * make_zone.UNITS for c in p], *n, *uv)
+        for p, n, (u, v) in zip(positions, normals, uvs):
+            data += struct.pack('<8f', *[c * make_zone.UNITS for c in p], *n, u, v * 2 if material['name'] in cropped else v)      # half as high
         meshes.append(dict(polys=[dict(material=names.index(material['name']), faces=[v for t in triangles for v in t])], attrs=attrs, data=bytes(data)))
     model = dict(textures=names, materials=materials, bones=[made_gates.BONE], meshes=meshes, groups=[dict(bone=0, mesh=i) for i in range(len(meshes))])
     return model, settings
@@ -225,13 +269,13 @@ def props(pieces, mesh_of):
     return out
 
 
-def stood_on(prop, x, z):
+def stood_on(prop, x, z, floor=0.0):
     """A prop on the cell (x, z): its middle on the cell's, its foot on the floor, shrunk to the cell where it is wider."""
     positions = prop[0][1]
     low, high = box(positions)
     k = min(1.0, 1.0 / max(high[0] - low[0], high[2] - low[2], 1e-9))
     mid = (low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2
-    at = x + 0.5, 0.0, z + 0.5
+    at = x + 0.5, floor, z + 0.5
     moved = [tuple(at[i] + k * (q[i] - mid[i]) for i in range(3)) for q in positions]
     return [(m, moved, normals, uvs, triangles) for m, _, normals, uvs, triangles in prop]
 

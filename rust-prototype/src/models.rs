@@ -1286,6 +1286,7 @@ impl Scenery {
         self.sea_edges.retain(|id, _| kept(id));
         self.sea_reach.retain(|id, _| kept(id));
         self.door_panels.retain(|id, _| kept(id));
+        self.berths.retain(|id, _| kept(id));
         // These name a scene by its number: a zone's scene of the same number is another thing.
         self.gone_with.retain(|k, _| kept(&k.0));
         self.layouts.retain(|k, _| kept(&k.0));
@@ -2404,12 +2405,22 @@ fn fit_scenery(scenery: &mut Scenery, world: &firered_native_prototype::World) {
     scenery.slopes = fit.slopes;
     scenery.fit_edges(world);
 }
+const HARBOUR: &str = "ssanne_exterior";
+/// The berth of the ship the made harbour's own zone stands (`world_zone::ship`): no scene of the import's (`scene` names none).
+fn zone_berth(world: &firered_native_prototype::World, folder: &std::path::Path) -> Option<Berth> {
+    let ship = world.laid.as_ref()?.drawn(HARBOUR, Default::default()).into_iter().find_map(|(zone, offset)| firered_native_prototype::world_zone::ship(folder, &zone, offset))?;
+    let (at, lo, hi) = (ship.at, ship.lo, ship.hi);
+    Some(Berth { scene: usize::MAX, at: [at[0] + (lo[0] + hi[0]) / 2., at[2] + lo[2]], length: hi[0] - lo[0], depth: hi[2] - lo[2], top: at[1] + hi[1] })
+}
 /// Fills the base heights once the world is there (S2a).
-pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>, rooms: Res<RoomArt>) {
+pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>, rooms: Res<RoomArt>, zones: Option<Res<super::zone_scene::ZoneScenes>>) {
     if scenery.bases_done {
         return;
     }
     fit_scenery(&mut scenery, &s.world);
+    if let Some(berth) = zones.and_then(|z| z.0.as_ref().and_then(|(folder, _)| zone_berth(&s.world, folder))) {
+        scenery.berths.insert(HARBOUR.to_string(), berth);
+    }
     // FA-8: the pieces one stands on in the built rooms.
     let mut built = 0;
     for m in s.world.maps.iter().filter(|m| m.indoor && m.heights.is_empty()) {
@@ -3713,6 +3724,12 @@ pub(super) fn update(
                         };
                         let at = thing.map_or(at, |t| [at[0] + t.shift.x, at[1] + t.shift.y]);
                         transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::rooms::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
+                        // A keeper is drawn where her layer says, off her cell's middle; her cell is where she is talked to.
+                        if let Some(laid) = s.world.laid.as_deref().filter(|_| thing.is_none()) {
+                            let [x, z] = laid.off(&s.game.map, id);
+                            transform.translation.x += x;
+                            transform.translation.z += z;
+                        }
                         // BUG-e08b971d: a person on a chair or a stool sits, where his model has the chair loop (an older import's has none: he stands on it as before).
                         let sits = thing.is_none() && p.character_animation && gltfs.get(&catalog.gltf(&root.key)).is_some_and(|g| g.named_animations.contains_key("Sit"));
                         // (Only while he stands: one who walks over a chair walks over its seat, never through it; review of #1702.)
@@ -4826,13 +4843,15 @@ pub(super) struct EyeStep {
     by: Vec2,
     open: Handle<Mesh>,
     shut: Option<Handle<Mesh>>,
+    /// No shut copy could be made of this part, and that has been said.
+    warned: bool,
 }
 /// A mesh part looked at once for an `eye_closed`.
 #[derive(Component)]
 pub(super) struct EyeScanned;
 impl EyeStep {
     fn new(by: Vec2, open: Handle<Mesh>) -> Self {
-        EyeStep { by, open, shut: None }
+        EyeStep { by, open, shut: None, warned: false }
     }
 }
 
@@ -4860,6 +4879,11 @@ fn set_eyes(step: &mut EyeStep, mesh: &mut Mesh3d, meshes: &mut Assets<Mesh>, sh
     if shut {
         if step.shut.is_none() {
             step.shut = meshes.get(&step.open).and_then(|m| shifted(m, step.by)).map(|m| meshes.add(m));
+            if step.shut.is_none() && !step.warned {
+                step.warned = true;
+                let why = if meshes.get(&step.open).is_none() { "its mesh is not held in memory" } else { "its picture coordinates are not two floats" };
+                eprintln!("models: eyes stay open: {why}");
+            }
         }
         if let Some(h) = &step.shut {
             if mesh.0 != *h {
@@ -5212,6 +5236,32 @@ mod tests {
         }
     }
     use super::bow_clip_frame;
+
+    /// A part as a loaded model brings it (the material's extras as the maker writes them beside its mesh) is found and blinks.
+    #[test]
+    fn a_part_with_the_makers_extras_is_found_and_blinks() {
+        use super::{eye_scan, sleep_eyes, Character, EyeStep, Role};
+        use bevy::prelude::*;
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>().init_resource::<Time>().add_systems(Update, (eye_scan, sleep_eyes).chain());
+        let eye = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[2.5f32, -0.9], [3.4, -0.9], [2.5, -0.8]]);
+        let open = app.world_mut().resource_mut::<Assets<Mesh>>().add(eye);
+        let extras = bevy::gltf::GltfMaterialExtras { value: r#"{"lg":{"kind":8,"eye_closed":[1.0,-0.5]}}"#.into() };
+        let mut character = Character::new("ivysaur", Role::Battle(0));
+        character.ready = true;
+        let part = app.world_mut().spawn((extras, Mesh3d(open.clone()))).id();
+        let root = app.world_mut().spawn(character).id();
+        app.world_mut().entity_mut(root).add_child(part);
+        app.update();
+        assert!(app.world().get::<EyeStep>(part).is_some(), "the part is found by its extras");
+        let seed = root.to_bits();
+        let at = (0..1200u32).map(|f| f as f32 / 120.).find(|&t| firered_native_prototype::sleep_look::blinking(t, seed)).unwrap();
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(at + 0.001));
+        app.update();
+        assert_ne!(app.world().get::<Mesh3d>(part).unwrap().0, open, "it blinks");
+    }
 
     /// A sleeping battler's eye state is closed, and it is open again the moment it wakes: through the system that runs in the game,
     /// on a model whose eye part carries the importer's closed step. Closed, the eye's picture coordinates sit the step along (the
@@ -6768,6 +6818,20 @@ mod tests {
         }
         let doors = super::door_cells_on(scenery, &world);
         assert_eq!(doors.keys().collect::<Vec<_>>(), ["route1"]);
+    }
+    /// The import's berth is FireRed's harbour: a zone's ship is found in the zone's own pieces.
+    #[test]
+    fn a_made_zone_takes_no_berth_of_fireds_map() {
+        use super::Scenery;
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let pallet = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        pallet.heights = vec![0.; pallet.width() * pallet.height()];
+        let mut scenery = Scenery::default();
+        for id in ["pallet", "route1"] {
+            scenery.berths.insert(id.to_string(), super::Berth { scene: 0, at: [0.; 2], length: 1., depth: 1., top: 1. });
+        }
+        super::fit_scenery(&mut scenery, &world);
+        assert_eq!(scenery.berths.keys().collect::<Vec<_>>(), ["route1"]);
     }
     /// The entries that name a scene of FireRed's drawing by its number must not fall on a zone's scene of the same number.
     #[test]

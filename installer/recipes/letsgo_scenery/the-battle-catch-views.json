@@ -1,0 +1,9 @@
+{
+  "id": "the-battle-catch-views",
+  "areas": [
+    "battle"
+  ],
+  "changes": "A catch was watched from one close view of our own. Let's Go's own cameras for the ball's fall, its shakes and its click are read from your files now.",
+  "gains": "Let's Go's own views of a catch",
+  "at": "2.0.0"
+}

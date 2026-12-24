@@ -546,6 +546,11 @@ fn main() {
     }
     // A smoke's old result file goes before anything can fail, so it cannot pass for this run's.
     smoke_report::clear(&base, &args);
+    let asset_root = if base.join("assets").is_dir() {
+        base.join("assets")
+    } else {
+        PathBuf::from("assets")
+    };
     let path = firered_native_prototype::data_file(&base, "world.json");
     let data_from = std::time::Instant::now();
     // A shot run plays no story, yet its pictures show the people a new game's story shows (Data::new_game_people).
@@ -553,8 +558,8 @@ fn main() {
         use firered_native_prototype::{actors, core, field};
         actors::Data::source().new_game_people(&core::Data::source(), &field::Data::source()).expect("a new game's people")
     });
-    // 2.0.0: the one way places reach the game (world_zone.rs); off unless FR3D_WORLD_ZONES names a folder, and off is world.json as before.
-    let zones = firered_native_prototype::world_zone::setting(std::env::var_os(firered_native_prototype::world_zone::SETTING));
+    // 2.0.0: the made world Setup makes is read where it stands (world_zone::folder); FR3D_WORLD_ZONES names another folder, "0" none.
+    let zones = firered_native_prototype::world_zone::folder(std::env::var_os(firered_native_prototype::world_zone::SETTING), &asset_root);
     let world = match firered_native_prototype::world_zone::places(zones.as_deref(), &path, &|map, n| n.always_there() || people.as_ref().is_some_and(|p| p.contains(&(map.to_string(), n.local_id)))) {
         Ok(w) => w,
         Err(e) => {
@@ -602,11 +607,6 @@ fn main() {
     if let Some(code) = state_maker::run(&args, &world, &intro) {
         firered_native_prototype::log_out::exit(code);
     }
-    let asset_root = if base.join("assets").is_dir() {
-        base.join("assets")
-    } else {
-        PathBuf::from("assets")
-    };
     // D-1522: the moves Setup made as their own games made them (letsgo_effects/made).
     firered_native_prototype::made_move::install(&asset_root);
     // O4 (MO-37, MO-39): a player with Let's Go has its effects manifest Setup made on this PC (assets/letsgo_effects): the rows it dresses are
@@ -1461,8 +1461,10 @@ fn main() {
         .add_systems(Update, models::dress_player.before(models::update))
         .insert_resource(zone_scene::ZoneScenes::new(zones.as_deref(), &asset_root))
         .add_systems(Startup, zone_scene::heights.after(models::setup))
+        .add_systems(PostUpdate, zone_scene::hold_plain_neighbours.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         .add_systems(PostUpdate, zone_scene::show_things.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         .add_systems(PostUpdate, zone_scene::show_gates.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
+        .add_systems(PostUpdate, zone_scene::show_appearing.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         .add_systems(PostUpdate, zone_scene::open_doors.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         .add_systems(Startup, battle_screen::setup)
         .add_systems(Startup, battle_stage::setup)

@@ -19,6 +19,19 @@ def _lines(place):
     return out
 
 
+def pedestals(place, rows, cells):
+    """A check's guard FireRed has on land stands on land: where his band is all water, his own cell is made ground. -> [[x, z]]."""
+    out = []
+    for n in place.get("npcs", []):
+        cell = cells.get("npc:%d" % n["local_id"])
+        x, y = n["at"]
+        if not cell or not CHECKS.search(n.get("script") or "") or place["terrains"][y * len(place["tiles"][0]) + x] == 2:
+            continue
+        if rows[cell[1]][cell[0]] == "~":
+            out.append(list(cell))
+    return out
+
+
 def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None):
     """Sets each line's events and each thing on the wrong side of one in `plan.cells`; -> [{"events", "cells"}], none where no line cuts
     FireRed's way (it is walked round there too)."""
@@ -53,6 +66,10 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
     for k in range(len(order), -1, -1):
         far = walk(set().union(set(), *(cuts[n] for n in order[k:])))
         band.update({ident: k for ident, at in things.items() if near(at, far)})
+    for n in place.get("npcs", []):  # a check's guard stands before his own line, or he is met only once it is passed
+        ident, need = "npc:%d" % n["local_id"], held.line_needs(n.get("script")) if CHECKS.search(n.get("script") or "") else None
+        if ident in things and need in order:
+            band[ident] = order.index(need)
     start = tuple(zone_entrance)
     ground = set(anchors.distances(zone["walked"] | zone.get("water", set()), start))  # the passage one comes into, no other
     here = [sign * c[axis] for c in ground]
@@ -74,9 +91,12 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
         cell = plan.cells[ident]
         low, high = rows[k - 1] if k else None, rows[k] if k < len(rows) else None
         fits = lambda c: (low is None or sign * c[axis] > low) and (high is None or sign * c[axis] < high)
-        if fits(cell) or ident.startswith("warp:"):
+        # FireRed's water under it, or the water the plan has where FireRed says nothing: one on land is never left on water (acts.ashore would
+        # carry it off its band)
+        x, y = things[ident]
+        water = place["terrains"][y * len(place["tiles"][0]) + x] == 2 if place.get("terrains") else False
+        if ident.startswith("warp:") or fits(cell) and (water or cell not in zone.get("water", set())):
             continue
-        water = cell in zone.get("water", set())
         free = [c for c in ground - taken if fits(c)]
         if free:
             new = min(free, key=lambda c: ((c in zone.get("water", set())) != water, abs(c[0] - cell[0]) + abs(c[1] - cell[1]), c[1], c[0]))
