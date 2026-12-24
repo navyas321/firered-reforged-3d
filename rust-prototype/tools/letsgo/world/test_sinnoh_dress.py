@@ -7,6 +7,7 @@ import sys
 from PIL import Image
 
 import made_ground
+import make_zone
 import sinnoh_dress
 from test_make_zone import box_of
 
@@ -56,19 +57,14 @@ def test_a_chamber_wears_one_sinnoh_room_with_its_floor_under_the_walked_cells(t
     assert json.loads((tmp_path / 'zones' / 'chamber.json').read_text()) == zone
 
 
-def test_a_room_smaller_than_the_plan_gives_its_floor_and_wall_to_the_plan_s_own_shape(tmp_path):
+def test_a_room_smaller_than_the_plan_gives_its_floor_to_the_plan_s_own_shape(tmp_path):
     """Grade B (plan-bdsp section 2): FireRed's chambers are 21 x 14 walked cells, the Sinnoh room has 11 open squares."""
     cells = ['#' * 12] + ['#' + '.' * 10 + '#'] * 2 + ['#' * 12]
     done, said, _ = made(tmp_path, cells, [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)])
     assert done and any('does not fit' in line for line in said)
     box, names = box_of(tmp_path / 'models' / 'chamber.glb')
-    assert sorted(names) == ['m_P_D_004_Floor_01_1F_02', 'm_P_D_004_Wall_01_1F_02']
-    assert abs(box[0] - 0.0) < 1e-4 and abs(box[1] - 12.0) < 1e-4      # the plan's own shape, not the room's
-
-
-def test_a_room_with_no_wall_picture_dresses_nothing_and_says_so(tmp_path):
-    done, said, _ = made(tmp_path, ['#' * 12] + ['#' + '.' * 10 + '#'] * 2 + ['#' * 12], [piece('P_D_004_Floor_01_1F_02', 1)])
-    assert not done and any('no wall' in line for line in said) and not (tmp_path / 'models' / 'chamber.glb').exists()
+    assert names == ['m_P_D_004_Floor_01_1F_02']
+    assert abs(box[0] - 1.0) < 1e-4 and abs(box[1] - 11.0) < 1e-4      # the plan's own shape, not the room's
 
 
 def test_turnback_cave_dresses_a_lost_cave_on_its_own_shape_with_the_layer_pictures(tmp_path):
@@ -87,8 +83,8 @@ def test_turnback_cave_dresses_a_lost_cave_on_its_own_shape_with_the_layer_pictu
                                                     MESHES.__getitem__, lambda p: Image.new('RGBA', (8, 8), (p, 0, 0, 255))))
     assert sinnoh_dress.make(str(tmp_path), 'lost', scene, said.append), said
     box, names = box_of(tmp_path / 'models' / 'lost.glb')
-    assert asked == ['prefab_map/d17r0102'] and sorted(names) == ['m_P_D_021_Floor_02', 'm_P_D_021_Wall_01']
-    assert abs(box[0]) < 1e-4 and abs(box[1] - 4.0) < 1e-4      # the plan's cells and the blocks beside them, not the room's 8
+    assert asked == ['prefab_map/d17r0102'] and names == ['m_P_D_021_Floor_02']
+    assert abs(box[0] - 1.0) < 1e-4 and abs(box[1] - 3.0) < 1e-4      # the plan's own open cells, not the room's 8
 
 
 def test_every_set_the_layers_name_has_its_bundle():
@@ -160,29 +156,50 @@ def test_a_grade_b_room_stands_the_set_s_own_pillar_on_each_cell_shut_inside_it(
     assert len(stood_) == 1
     low, high = sinnoh_dress.box(stood_[0][1])
     assert abs(low[0] - 3.0) < 1e-6 and abs(high[0] - 4.0) < 1e-6 and abs(low[2] - 2.0) < 1e-6 and abs(high[2] - 3.0) < 1e-6 and abs(low[1]) < 1e-6
-    wall = next(o for o in out if o[0]['name'] == 'm_P_D_004_Wall_01_1F_02')
-    assert not [p for p in wall[1] if 3 < p[0] < 4 and 2 < p[2] < 3] and not [p for p in wall[1] if p == (3, 1.2, 2)], 'no block under it'
-    bare = sinnoh_dress.tiled(dict(zone='c', cells=cells), pieces[:2], meshes.__getitem__)
-    assert any(p == (3, 1.2, 2) for p in bare[1][1]), 'a set with no pillar keeps the block'
+    assert not [o for o in out if o[0]['name'] == 'm_P_D_004_Wall_01_1F_02']
 
 
-def test_the_second_dress_has_the_first_dresss_walls_in_the_sets_pictures():
-    """A place with levels keeps them in the second dress: its floor lies at the cell's heights and every side of the first dress's made ground is
-    there, in the set's floor and wall pictures."""
+def test_the_second_dress_lays_the_floor_on_the_first_dresss_ground_and_draws_no_wall():
+    """D-1665: a second dress lays floor, ice and props; the walls and their tops stay Let's Go's. A place with levels keeps them."""
     zone = dict(zone='c', kind='cave', cells=['##', '..', '..'], walls=['rr', '  ', '  '], heights=[[100] * 2, [100] * 2, [50] * 2])
     pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)]
     out = {o[0]['name']: o for o in sinnoh_dress.tiled(zone, pieces, MESHES.__getitem__)}
-    floor, wall = out['m_P_D_004_Floor_01_1F_02'], out['m_P_D_004_Wall_01_1F_02']
-    assert {p[1] for p in floor[1]} == {1.0, 0.5}      # both levels, under the walked cells
-    faces = made_ground.faces(zone, {'r': 1.2})
-    asked = {tuple(map(tuple, q)) for role in ('wall', 'lid') for q in faces.get(role, ())}
-    got = {tuple(map(tuple, wall[1][i:i + 4])) for i in range(0, len(wall[1]), 4)}
-    assert got == asked and any(len({p[1] for p in q}) > 1 for q in got)
-    assert max(p[1] for p in wall[1]) == 2.2      # a mass stands its height over the floor beside it
+    assert list(out) == ['m_P_D_004_Floor_01_1F_02'] and {p[1] for p in out['m_P_D_004_Floor_01_1F_02'][1]} == {1.0, 0.5}
 
 
-def test_ice_and_thin_ice_cells_wear_the_floor_s_picture_made_a_sheet_of_ice(tmp_path):
-    """No set has a sheet of its own, so a slide cell would look like any floor cell: its picture is the floor's mixed pale."""
+def test_the_second_dress_draws_nothing_over_a_stair_that_goes_down():
+    cells = ['######', '#....#', '##...#', '######']
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)]
+    over = lambda zone: {(int(sum(p[0] for p in m[1][i:i + 4]) / 4), int(sum(p[2] for p in m[1][i:i + 4]) / 4))
+                         for m in sinnoh_dress.tiled(dict(zone, cells=cells), pieces, MESHES.__getitem__) for i in range(0, len(m[1]), 4)}
+    assert (1, 2) not in over(dict(zone='c')) and (1, 1) in over(dict(zone='c'))
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        sunk = [row['cells'] for row in json.load(f)['furnished']['trainer_tower_1f'] if row.get('sunk')]
+    x, z = sunk[0][0], sunk[0][1]
+    tower = dict(zone='trainer_tower_1f', cells=['.' * 18] * 12)
+    got = {(int(sum(p[0] for p in m[1][i:i + 4]) / 4), int(sum(p[2] for p in m[1][i:i + 4]) / 4))
+           for m in sinnoh_dress.tiled(tower, pieces, MESHES.__getitem__) for i in range(0, len(m[1]), 4)}
+    assert (x, z) not in got and (x - 1, z) in got
+
+
+def test_the_dress_keeps_the_first_dresss_walls(tmp_path):
+    (tmp_path / 'models').mkdir()
+    rows = [dict(model='pieces/floor.glb', at=[1.5, 0.0, 1.5], turn=0, scale=[1, 1, 1], dress=True),
+            dict(model='pieces/wall.glb', at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress='wall')]
+    (tmp_path / 'models' / 'chamber.json').write_text(json.dumps(dict(pieces=rows)))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'zones' / 'chamber.json').write_text(json.dumps(dict(zone='chamber', origin=[0, 0], width=6, height=4, cells=['######', '#....#', '#....#', '######'])))
+    (tmp_path / 'layers' / 'chamber.json').write_text(json.dumps(dict(dress2=dict(set='ruin_room', grade='B'))))
+    said = []
+    assert sinnoh_dress.make(str(tmp_path), 'chamber', lambda bundle: ([piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)], MESHES.__getitem__,
+                             lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255))), said.append), said
+    assert [p['model'] for p in json.loads((tmp_path / 'models' / 'chamber.json').read_text())['pieces']] == ['pieces/wall.glb']
+
+
+def test_ice_and_thin_ice_cells_wear_the_one_made_ice(tmp_path):
+    """The dress that is seen wore the floor's picture made pale: flat tiles. Both dresses wear the ice made by rule."""
+    import made_ice
     (tmp_path / 'zones').mkdir()
     (tmp_path / 'layers').mkdir()
     zone = dict(zone='c', kind='cave', width=3, height=1, origin=[0, 0], cells=['...'], floor_kinds={'f': 'ground', 'i': 'ice', 'n': 'thin_ice'}, floor=['fin'])
@@ -190,11 +207,13 @@ def test_ice_and_thin_ice_cells_wear_the_floor_s_picture_made_a_sheet_of_ice(tmp
     drawn = sinnoh_dress.tiled(zone, pieces, MESHES.__getitem__)
     cells = lambda name: {int(sum(p[0] for p in m[1][i:i + 4]) // 4) for m in drawn if m[0]['name'] == name for i in range(0, len(m[1]), 4)
                           if len({p[1] for p in m[1][i:i + 4]}) == 1}
-    assert cells('m_P_D_004_Floor_01_1F_02') == {0} and cells('ice_made') == {1, 2}
+    assert cells('m_P_D_004_Floor_01_1F_02') == {0} and cells('ice_made') == {1, 2} and cells('ice_frost') <= {1, 2} and cells('ice_frost')
     model, settings = sinnoh_dress.as_model(drawn, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255)), str(tmp_path))
     with Image.open(tmp_path / 'ice_made.png') as sheet:
-        r, g, b = sheet.convert('RGB').getpixel((0, 0))
-        assert r > 150 and g > 170 and b > 180      # the made-up floor's (90, 80, 70) turned pale blue
+        assert sheet.convert('RGBA').tobytes() == made_ice.sheet_picture().convert('RGBA').tobytes()
+    worn = next(s for s in settings if s['name'] == 'ice_made')
+    assert worn['shader'] == 'FieldObjectShader_Emission' and any(m['slot'] == 'EmissionMap' for m in worn['maps'])
+
 
 
 def test_a_pillar_on_a_shut_cell_of_a_high_floor_stands_on_that_floor():
@@ -217,24 +236,6 @@ def test_the_floor_is_drawn_under_a_prop_on_a_free_cell():
     out = sinnoh_dress.tiled(dict(zone='c', cells=cells), pieces, meshes.__getitem__)
     floor = next(o for o in out if o[0]['name'] == 'm_P_D_004_Floor_01_1F_02')
     assert any(all(3 <= p[0] <= 4 and 2 <= p[2] <= 3 for p in floor[1][i:i + 4]) for i in range(0, len(floor[1]), 4))
-
-
-def test_the_wall_s_top_is_closed_at_its_corners():
-    """A shut cell that touches the room by a corner alone was not drawn: a square hole in the walls' top at every corner."""
-    cells = ['#####', '#...#', '#...#', '#####']
-    out = sinnoh_dress.tiled(dict(zone='c', cells=cells), [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)], MESHES.__getitem__)
-    tops = {(int(min(q[i][0] for i in range(4))), int(min(q[i][2] for i in range(4))))
-            for o in out for q in (o[1][i:i + 4] for i in range(0, len(o[1]), 4)) if {p[1] for p in q} == {1.2}}
-    assert tops >= {(0, 0), (4, 0), (0, 3), (4, 3)}
-
-
-def test_a_pocket_in_the_walls_top_is_filled():
-    """A shut cell two cells from the room with drawn wall on two sides was a black notch in the top."""
-    cells = ['#######', '#.###.#', '#.###.#', '#.....#', '#######']
-    out = sinnoh_dress.tiled(dict(zone='c', cells=cells), [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)], MESHES.__getitem__)
-    tops = {(int(min(q[i][0] for i in range(4))), int(min(q[i][2] for i in range(4))))
-            for o in out for q in (o[1][i:i + 4] for i in range(0, len(o[1]), 4)) if {p[1] for p in q} == {1.2}}
-    assert (3, 1) in tops
 
 
 def test_a_prop_that_stands_on_the_ice_stands_on_ice():
@@ -263,3 +264,20 @@ def test_a_wall_picture_that_is_an_atlas_gives_only_its_straight_courses(tmp_pat
             assert made.size == (64, height) and made.getpixel((2, 2)) == colour, name
         data = model['meshes'][0]['data']
         assert struct.unpack_from('<8f', data, 64)[7] == (1.0 if name == 'atlas' else 0.5), name      # as large on the wall as before
+
+
+def test_icefall_s_floor_is_snow_and_its_thin_ice_a_bluer_sheet(tmp_path):
+    """FireRed draws Icefall's plain floor icy, though only its thin cells behave as ice: the set's dark floor left the cave with no ice at all."""
+    import made_ice
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    zone = dict(zone='icefall_cave_1f', kind='cave', width=3, height=1, origin=[0, 0], cells=['...'], floor_kinds={'c': 'cave', 'n': 'thin_ice'}, floor=['ccn'])
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)]
+    drawn = sinnoh_dress.tiled(zone, pieces, MESHES.__getitem__)
+    names = [m[0]['name'] for m in drawn]
+    assert 'ice_snow' in names and 'm_P_D_004_Floor_01_1F_02' not in names and 'ice_made' in names
+    sinnoh_dress.as_model(drawn, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255)), str(tmp_path))
+    mean = lambda name: Image.open(tmp_path / name).convert('RGB').resize((1, 1)).getpixel((0, 0))
+    snow, sheet = mean('ice_snow.png'), mean('ice_made.png')
+    assert min(snow) > 200 and snow[2] >= snow[0]      # pale, never yellow
+    assert snow[0] - sheet[0] >= 30, 'the thin sheet is seen on the snow'

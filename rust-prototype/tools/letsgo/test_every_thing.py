@@ -1,5 +1,5 @@
 """Every FireRed thing outdoors has a piece of its own kind, and no loose piece stands where FireRed has nothing.
-usage: python -m pytest test_every_thing.py; FR3D_MADE_FILES=<folders of assets/letsgo, `;` between> runs the census over an import's files."""
+usage: python -m pytest test_every_thing.py"""
 import glob
 import json
 import os
@@ -12,16 +12,9 @@ import doorless_houses
 import game_data
 import loose_things
 import pylons
-import thing_census
 import world_fit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-
-
-def test_a_thing_something_else_holds_covered_is_named_and_one_with_its_piece_is_not():
-    fm = dict(tiles=['XXXX.'], cells=[20, 20, 20, 20, 1], tree_metatiles=[20])
-    heights = dict(cover=[[1.0, 1.0, 1.0, 0.2, 0.0]], fill=[dict(cell=[1, 0], kind='tree')])
-    assert thing_census.missing(fm, heights, {(2, 0): {'tree'}, (0, 0): {'building'}}) == {(0, 0): 'tree'}
 
 
 def test_a_tree_or_a_fence_nothing_of_its_kind_stands_on_is_opened_to_the_fill_and_a_buildings_cell_is_not():
@@ -30,23 +23,6 @@ def test_a_tree_or_a_fence_nothing_of_its_kind_stands_on_is_opened_to_the_fill_a
     cover = [[1.0, 1.0, 1.0, 0.8, 1.0, 1.0, 0.0]]
     pieces = {(0, 0): {'paving'}, (1, 0): {'tree'}, (2, 0): {'building'}, (3, 0): {'prop'}}
     assert area_rules.things_without_a_piece(fm, cover, pieces, {(4, 0)}) == [(0, 0), (3, 0)]
-
-
-def test_every_thing_of_every_map_of_the_made_files():
-    made = [d for d in os.environ.get('FR3D_MADE_FILES', '').split(';') if d]
-    path = game_data.data_file('world.json', os.path.join(HERE, '..', '..'))
-    if not made or not os.path.exists(path):
-        pytest.skip('no made files named')
-    maps = {m['id']: m for m in json.load(open(path, encoding='utf-8'))['maps']}
-    bad = {}
-    for mid, fm in maps.items():
-        if fm.get('indoor') or fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
-            continue
-        doors = {tuple(c) for e in world_fit.entries(fm, maps) for c in e['cells']}
-        got = next((g for g in (thing_census.census(d, mid, fm, doors) for d in made) if g), None)
-        if got and (got[0] or got[1]):
-            bad[mid] = (sorted(got[0].items())[:6], got[1])
-    assert not bad, '\n'.join(f'{m}: missing {a}; {n} loose triangle(s)' for m, (a, n) in sorted(bad.items()))
 
 
 def test_a_pylon_of_firereds_stands_as_a_red_mast_on_its_own_cell(tmp_path):

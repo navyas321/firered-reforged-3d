@@ -1,0 +1,12 @@
+{
+  "id": "made-ice",
+  "areas": [
+    "icefall_cave_1f",
+    "icefall_cave_b1f",
+    "icefall_cave_back",
+    "icefall_cave_entrance"
+  ],
+  "changes": "Icefall Cave's floor is snow and its thin ice a sheet of ice with frost at its edges and cracks where it is stepped on",
+  "gains": "Ice that looks like ice in Icefall Cave",
+  "at": "2.0.2"
+}

@@ -28,9 +28,6 @@ rust-prototype/data/*.json
 !rust-prototype/data/move-screen-tasks.json
 # FLING's item table made by tools/gen_fling.py from the pinned simulator's items.ts (small): tracked, compiled in
 !rust-prototype/data/fling-powers.json
-letsgo-pipeline/out/
-letsgo-pipeline/tex/
-letsgo-pipeline/work*/
 # Generated / build output
 **/generated/*.c
 **/generated/*.cpp

@@ -445,6 +445,15 @@ pub fn plan(graphics: &str, room_has_it: bool, has: impl Fn(&str) -> bool) -> Pl
 pub fn pic_key(pic: &str) -> Option<&'static str> {
     table().pics.get(pic).and_then(Row::key)
 }
+/// What a placed thing's model is drawn at, of its own size, where it lies (`rest` high over the floor, `indoor`: in a room).
+pub fn resting_scale(graphics: &str, indoor: bool, rest: f32) -> f32 {
+    if graphics == "OBJ_EVENT_GFX_ITEM_BALL" && indoor && rest > ON_FURNITURE { BALL_ON_FURNITURE } else { 1. }
+}
+/// Higher than this over the floor, a thing lies on furniture.
+const ON_FURNITURE: f32 = 0.2;
+/// A ball lying on furniture, of the ball lying on the floor. Let's Go's own balls in Oak's lab (models/t001r0301.glb, material
+/// ball01_t001r03) are 0.191 across, on stands 0.268 across; ours on the floor is 0.351.
+const BALL_ON_FURNITURE: f32 = 0.191 / 0.351;
 /// The catalog key that draws a picture.
 pub fn model_key(graphics: &str) -> Option<&'static str> {
     match table().drawn(graphics) {
@@ -850,6 +859,18 @@ mod tests {
         for kind in &placed {
             assert!(t.kinds.contains_key(*kind), "{kind} is placed and has no row");
         }
+    }
+    /// Oak's lab, beside the owner's photo of Let's Go: the three balls on the table were 1.7 times its size. A ball on furniture in a room
+    /// is drawn at that; one on the floor, out of doors, or any other thing keeps its size.
+    #[test]
+    fn a_ball_on_furniture_in_a_room_is_the_size_lets_go_shows_it() {
+        let ball = "OBJ_EVENT_GFX_ITEM_BALL";
+        let on_the_table = resting_scale(ball, true, 0.49);
+        // Let's Go's lab model holds its own balls: 0.191 across. The item ball's file is 8.5 cm, drawn 4.13 times that on the floor.
+        assert!((on_the_table * 0.085 * 4.13 - 0.191).abs() < 0.002, "{on_the_table}");
+        assert_eq!(resting_scale(ball, true, 0.), 1., "on the floor");
+        assert_eq!(resting_scale(ball, false, 0.49), 1., "a rock out of doors");
+        assert_eq!(resting_scale("OBJ_EVENT_GFX_CLIPBOARD", true, 0.49), 1.);
     }
     /// The keys follow the rule at the top of this file (the importer's model_key is the same rule).
     #[test]

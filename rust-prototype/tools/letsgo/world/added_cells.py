@@ -5,8 +5,10 @@ import re
 
 MB_TALL_GRASS, MB_MOUNTAIN_TOP, MB_SHALLOW_WATER, MB_SAND, MB_ICE, MB_THIN_ICE, MB_ROCK_STAIRS = 0x02, 0x0C, 0x17, 0x21, 0x23, 0x26, 0x2A
 MB_LADDER, MB_FALL_WARP = 0x61, 0x66
+MB_WATERFALL = 0x13
 BY_BEHAVIOUR = {MB_TALL_GRASS: 'tallgrass', MB_SHALLOW_WATER: 'sand', MB_SAND: 'sand', MB_MOUNTAIN_TOP: 'rock', MB_ROCK_STAIRS: 'stairs',
-                MB_ICE: 'ice', MB_THIN_ICE: 'thin_ice', MB_LADDER: 'ladder', MB_FALL_WARP: 'pit'}
+                MB_ICE: 'ice', MB_THIN_ICE: 'thin_ice', MB_LADDER: 'ladder', MB_FALL_WARP: 'pit',
+                MB_WATERFALL: 'waterfall'}
 BLOCKED_SIDE = {0x30: (1, 0), 0x31: (-1, 0), 0x32: (0, -1), 0x33: (0, 1)}      # a behaviour that lets nobody cross that side of its cell
 # FireRed's metatiles by tileset: the Sevii piers' planks, the sand it draws with no sand behaviour, a mountain's bare rock.
 PLANKS = {'primary/general': frozenset((0x1BD, 0x1BE, 0x1BF, 0x1C5, 0x1C6, 0x1C7)), 'secondary/sevii_islands_123': frozenset((692, 693, 694)),
@@ -18,10 +20,11 @@ METATILE = 0x3FF
 # the ground of a place where no rule names another
 PLAIN = {'town': 'grass', 'route': 'grass', 'cave': 'cave'}
 LETTERS = {'grass': 'g', 'tallgrass': 't', 'sand': 's', 'path': 'p', 'rock': 'r', 'stairs': 'x', 'plank': 'k', 'ice': 'i', 'thin_ice': 'n',
-           'cave': 'c', 'ground': 'f', 'ladder': 'l', 'ladder_up': 'u', 'pit': 'o'}
+           'cave': 'c', 'ground': 'f', 'ladder': 'l', 'ladder_up': 'u', 'pit': 'o', 'waterfall': 'a'}
 DROPS = {'>': (1, 0), '<': (-1, 0), '^': (0, -1), 'v': (0, 1)}      # a ledge's letter in `cells` -> the way down
 LEDGE_CLIMB, LEDGE_STEP = 25, 50      # in hundredths of a cell: a ledge's high side stands this far over its low one, else it is set the step over it
-FLIGHT_CLIMB, FLIGHT_STEP = 50, 100      # the same for the head of a flight of rock stairs
+FLIGHT_CLIMB, FLIGHT_STEP = 50, 100      # the same for the head of a flight of rock stairs in a cave
+OPEN_STEP = 50      # in a town or on a route a flight climbs this for each cell of its length (Let's Go's ramps)
 BANK = 31      # how far the land of a place with water lies over it: made_water's SINK and the band's rise
 SIDES = ((0, -1), (1, 0), (0, 1), (-1, 0))
 
@@ -123,6 +126,13 @@ def _raised(asked):
     return heights
 
 
+def _climbs(zone, cells):
+    """(climb, step) of a flight `cells` long."""
+    if zone.get('kind') in ('town', 'route'):
+        return OPEN_STEP * cells, OPEN_STEP * cells
+    return FLIGHT_CLIMB, FLIGHT_STEP
+
+
 def _walked_heights(place, zone, walked, ledges, stairs):
     """{walked cell: height in hundredths, 0 the lowest land}."""
     level = _levels(place, zone['width'], walked - set(ledges) - stairs)
@@ -130,7 +140,7 @@ def _walked_heights(place, zone, walked, ledges, stairs):
     for x, z0, z1 in _flights(stairs):
         low, high = level.get((x, z1 + 1)), level.get((x, z0 - 1))
         if low is not None and high is not None and low != high:
-            asked.append((low, high, FLIGHT_CLIMB, FLIGHT_STEP))
+            asked.append((low, high, *_climbs(zone, z1 - z0 + 1)))
     for (x, z), (dx, dz) in sorted(ledges.items()):
         low, high = level.get((x + dx, z + dz)), level.get((x - dx, z - dz))
         if low is not None and high is not None and low != high:
@@ -139,8 +149,9 @@ def _walked_heights(place, zone, walked, ledges, stairs):
     out = {c: raised.get(n, 0) for c, n in level.items()}
     for x, z0, z1 in _flights(stairs):
         low, high = out.get((x, z1 + 1)), out.get((x, z0 - 1))
-        south = low if low is not None else (high - FLIGHT_STEP if high is not None else 0)
-        north = high if high is not None else south + FLIGHT_STEP
+        step = _climbs(zone, z1 - z0 + 1)[1]
+        south = low if low is not None else (high - step if high is not None else 0)
+        north = high if high is not None else south + step
         for z in range(z0, z1 + 1):      # the cell's middle on the slope
             out[(x, z)] = round(south + (north - south) * (z1 - z + 0.5) / (z1 - z0 + 1))
     for (x, z), (dx, dz) in sorted(ledges.items()):
@@ -177,15 +188,18 @@ def table(place, zone):
         for body in _bodies(wet):
             shore = [heights[n] for c in body for n in _around(c) if n in heights and n not in wet]
             heights.update({c: max(min(shore) - BANK, 0) if shore else 0 for c in body})
-    ring = set(heights)
-    while ring:      # outwards, a ring at a time
-        found = {}
-        for a in ring:
-            for c in _around(a):
-                if 0 <= c[0] < width and 0 <= c[1] < height and c not in heights:
-                    found[c] = max(found.get(c, 0), heights[a])
-        heights.update(found)
-        ring = set(found)
+    walls = zone.get('walls')
+    # outwards, a ring at a time: first from the walked cells through the shut ones, then from the water what no walk reaches (a rock in the sea)
+    for ring, reaches in ((set(heights) - wet, lambda c: not (walls and walls[c[1]][c[0]] == 'w')), (None, lambda c: True)):
+        ring = set(heights) if ring is None else ring
+        while ring:
+            found = {}
+            for a in ring:
+                for c in _around(a):
+                    if 0 <= c[0] < width and 0 <= c[1] < height and c not in heights and reaches(c):
+                        found[c] = max(found.get(c, 0), heights[a])
+            heights.update(found)
+            ring = set(found)
     plain = PLAIN.get(zone.get('kind'), 'ground')
     letters = [[' ' if rows[z][x] == '#' else LETTERS[kinds.get((x, z), plain)] for x in range(width)] for z in range(height)]
     used = {c for row in letters for c in row} - {' '}

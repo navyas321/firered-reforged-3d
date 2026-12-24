@@ -5,8 +5,15 @@ import math
 import struct
 
 import added_cells
+import made_ice
+import skirt
 
 UNITS = 100.0
+COURSES = (1, 1, 2, 3)      # D-1665: how many courses a cave's rock stands, by its step from the walk (the fourth and on: three)
+RISES = (0.5, 1.5, 2.0, 2.5, 3.0)      # cells: how high the rock of a town or a route stands over its base, by its step from what is no rock
+RIM = 4      # cells: a run of rock this long or shorter between two heights is the side of the step, not a mass on it
+LEAN = 0.5      # cells: how far back from its foot a cave's wall runs
+PIT = 1.0      # cells: how deep the pit of a ladder down lies
 BED = 0.4      # cells: how far under the water's height its bed lies
 EDGE = 1e-6
 
@@ -63,6 +70,130 @@ def closed(zone):
 
 BANK = 0.5      # cells above the water from which a shut shore cell's bank is face enough
 
+def laid(zone, under=(), taken=(), wells=()):
+    """`zone` as its ground and its rock are laid: closed(), and floor under the cells `under` a building stands on, so no mass shows inside its
+    arch (a hall may reach over water or past the zone: its shut cells alone), and under the cells `taken` by furniture; no face at all over the
+    cells `wells` (a stair down)."""
+    zone = closed(zone)
+    cells = zone.get('cells', [])
+    shut = {(x, z) for x, z in (*under, *taken) if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#'}
+    if shut:
+        zone = dict(zone, cells=[''.join('.' if (x, z) in shut else c for x, c in enumerate(row)) for z, row in enumerate(cells)])
+    return dict(zone, wells=sorted(wells)) if wells else zone
+
+
+def flights(zone):
+    """{(x, z) of a walked cell of a flight: (its middle's height, what the cell climbs)}."""
+    kinds, floor = zone.get('floor_kinds', {}), zone.get('floor')
+    plain = added_cells.PLAIN.get(zone.get('kind'), 'ground')
+    stairs = {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c not in '#~ ' and floor and kinds.get(floor[z][x], plain) == 'stairs'}
+    heights = zone.get('heights') or [[0] * len(row) for row in zone['cells']]
+    return {(x, z): (heights[z][x] / 100, stair_rise(zone, stairs, x, z)) for x, z in stairs}
+
+
+def carried(zone):
+    """{(x, z) outside the grid: the edge cell it lies past} where a cave's rock goes on to where the camera stops seeing: past a shut edge
+    cell alone."""
+    cells = zone['cells']
+    if zone.get('kind') != 'cave' or not cells:
+        return {}
+    w, h = len(cells[0]), len(cells)
+    out = {}
+    for z in range(-skirt.BORDER_REACH, h + skirt.BORDER_REACH_SOUTH):
+        for x in range(-skirt.BORDER_REACH, w + skirt.BORDER_REACH):
+            cx, cz = min(max(x, 0), w - 1), min(max(z, 0), h - 1)
+            if (x, z) != (cx, cz) and cells[cz][cx] == '#':
+                out[x, z] = cx, cz
+    return out
+
+
+def steps(zone, past):
+    """{(x, z) of a shut cell, in the grid or past it: its steps through shut cells from a cell that is not shut}."""
+    cells = zone['cells']
+    shut = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#'} | set(past)
+    edge = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c != '#']
+    out, n = {}, 0
+    while edge:
+        n += 1
+        new = []
+        for x, z in edge:
+            for cell in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if cell in shut and cell not in out:
+                    out[cell] = n
+                    new.append(cell)
+        edge = new
+    return out
+
+
+def rises(zone):
+    """{(x, z) of a rock cell of a town or a route: cells it rises over its base}. A cell of a short run of rock (RIM), along its row or its
+    column, that ends on two different heights is the step between them and rises nothing."""
+    cells, walls = zone['cells'], zone.get('walls')
+    if not walls:
+        return {}
+    heights = zone.get('heights') or [[0] * len(row) for row in cells]
+    rock = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#' and walls[z][x] == 'r'}
+    end = lambda x, z: heights[z][x] if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] != '#' else None
+    rim = set()
+    for x, z in rock:
+        for dx, dz in ((1, 0), (0, 1)):
+            if (x - dx, z - dz) in rock:
+                continue
+            run = [(x, z)]
+            while (run[-1][0] + dx, run[-1][1] + dz) in rock:
+                run.append((run[-1][0] + dx, run[-1][1] + dz))
+            ends = end(x - dx, z - dz), end(run[-1][0] + dx, run[-1][1] + dz)
+            if len(run) <= RIM and None not in ends and ends[0] != ends[1]:
+                rim.update(run)
+    far = {}
+    edge, n = [(x, z) for z, row in enumerate(cells) for x in range(len(row)) if (x, z) not in rock], 0
+    while edge:
+        n += 1
+        new = []
+        for x, z in edge:
+            for cell in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if cell in rock and cell not in far:
+                    far[cell] = n
+                    new.append(cell)
+        edge = new
+    return {cell: 0 if cell in rim else RISES[min(far.get(cell, len(RISES)), len(RISES)) - 1] for cell in rock}
+
+
+def doorways(zone):
+    """The cells of a place's doors: a cave's wall stands upright beside one."""
+    return {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', [])}
+
+
+def pier_heads(zone):
+    """The cells of a building's front (`walls` 'h') that a walked pier runs into (One Island's harbour, below a south door): planks, no bush."""
+    cells, walls, floor, kinds = zone.get('cells', []), zone.get('walls'), zone.get('floor'), zone.get('floor_kinds', {})
+    if not (walls and floor):
+        return set()
+    pier = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.' and kinds.get(floor[z][x]) == 'plank'}
+    return {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row)
+            if c == '#' and walls[z][x] == 'h' and any(n in pier for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)))}
+
+
+def tops_of(dress):
+    """{letter: cells its mass rises} of a dress."""
+    return {'r': 1.0, **{letter: edge['top'] for letter, edge in dress.get('edges', {}).items() if edge.get('top')}}
+
+
+def rocks(zone):
+    """{(x, z)}: the rock cells of a town or a route. A cave's mass comes down by its corners instead (faces())."""
+    walls = zone.get('walls')
+    if not walls or zone.get('kind') not in ('town', 'route'):
+        return set()
+    return {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c == '#' and walls[z][x] == 'r'}
+
+
+def lean_of(high, low, low_role):
+    """How far back from its line the top of an open-air rock side lies: half its height, at most LEAN; over water, half its height over the
+    land's own level at that water (the part below stands upright)."""
+    foot = low + BED + added_cells.BANK / UNITS if low_role == 'bed' else low
+    return max(0.0, min(LEAN, round((high - foot) / 2, 4)))
+
+
 def surface(zone, tops):
     """{(i, j) of a half cell: (height in cells, role)}. A role is a kind of ground, 'lid' (the top of a mass: a shut cell whose letter has a
     height in `tops` {letter: cells}; in a cave a shut cell of no letter is rock too) or 'bed'."""
@@ -71,10 +202,23 @@ def surface(zone, tops):
     plain = added_cells.PLAIN.get(zone.get('kind'), 'ground')
     floor = zone.get('floor')
     kind_at = lambda x, z: kinds.get(floor[z][x], plain) if floor else plain
-    stairs = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '#~ ' and kind_at(x, z) == 'stairs'}
+    cave = zone.get('kind') == 'cave'
+    stairs = flights(zone)
+    past = carried(zone)
+    far = steps(zone, past) if cave else {}
+    course = lambda cell: COURSES[min(far.get(cell, len(COURSES)), len(COURSES)) - 1]
+    wells = {tuple(c) for c in zone.get('wells', ())}
+    heads = pier_heads(zone)
+    rise = rises(zone) if zone.get('kind') in ('town', 'route') else {}
     out = {}
+    for (x, z), (cx, cz) in past.items():
+        here = round(heights[cz][cx] / 100 + tops.get('r', 0) * course((x, z)), 4), 'lid'
+        for i in (2 * x, 2 * x + 1):
+            out[i, 2 * z] = out[i, 2 * z + 1] = here
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
+            if (x, z) in wells:
+                continue
             h = heights[z][x] / 100
             if c == '~':
                 here = [(h - BED, 'bed')] * 2
@@ -82,18 +226,63 @@ def surface(zone, tops):
                 letter = walls[z][x] if walls else ' '
                 if letter == ' ' and zone.get('kind') == 'cave':
                     letter = 'r'
-                top = tops.get(letter, 0)
-                if z + 1 < len(cells) and cells[z + 1][x] == '~' and heights[z][x] - heights[z + 1][x] >= BANK * 100:
+                top = rise[x, z] if (x, z) in rise else tops.get(letter, 0) * (course((x, z)) if cave and letter == 'r' else 1)
+                if (x, z) not in rise and any(0 <= n < len(cells) and 0 <= m < len(cells[n]) and cells[n][m] == '~' and heights[z][x] - heights[n][m] >= BANK * 100
+                                              for m, n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))):
                     top = 0      # a bank a step above the water is that cell's face already: no block stands on it
-                here = [(h + top, 'lid') if top else (h, plain)] * 2
-            elif (x, z) in stairs:      # two treads, the north one higher; the cell's middle height between them
-                quarter = stair_rise(zone, stairs, x, z) / 4
-                here = [(h + quarter, 'stairs'), (h - quarter, 'stairs')]
+                here = [(h + top, 'lid') if top else (h, 'plank' if (x, z) in heads else plain)] * 2
+            elif (x, z) in stairs:      # the north half higher; the cell's middle height between them
+                quarter = stairs[x, z][1] / 4
+                here = [(h + quarter, plain), (h - quarter, plain)]      # a flight is a slope of the ground
             else:
                 here = [(h, kind_at(x, z))] * 2
+                if cave and kind_at(x, z) == 'ladder':      # a ladder down stands in a pit in the cell's north half
+                    here = [(h - PIT, 'pit'), (h, plain)]
             for half, (high, role) in enumerate(here):
                 for i in (2 * x, 2 * x + 1):
                     out[i, 2 * z + half] = round(high, 4), role
+    return out
+
+
+def sides(zone, tops, half=None):
+    """Every side between two half cells of different height, as dict(cell (of the high side), turn (it faces, made_edges.SIDES), line and start
+    (where it runs, cells), length, low, high, low_role, high_role, foot, lean). `foot` is `low`. `lean`: how far back from `line` the side's
+    top lies (rock, but at a door)."""
+    half = surface(zone, tops) if half is None else half
+    cells = zone['cells']
+    wide, deep = len(cells[0]) * 2, len(cells) * 2
+    none = (0.0, 'out')      # past the zone's edge: the lowest ground's height
+    cave = zone.get('kind') == 'cave'
+    slopes = flights(zone)
+    upright = doorways(zone)
+    rock = rocks(zone)
+    out = []
+    if not half:
+        return out
+    lows, highs = [min(k[n] for k in half) for n in (0, 1)], [max(k[n] for k in half) for n in (0, 1)]
+    for j in range(lows[1] - 1, highs[1] + 1):
+        for i in range(lows[0] - 1, highs[0] + 1):
+            here = half.get((i, j), none)
+            x0, x1, z0, z1 = i / 2, (i + 1) / 2, j / 2, (j + 1) / 2
+            for there, along_x, at in ((half.get((i + 1, j), none), False, (i + 1, j)), (half.get((i, j + 1), none), True, (i, j + 1))):
+                if abs(here[0] - there[0]) < EDGE:
+                    continue
+                if (here[1] == 'out' and there[0] < 0) or (there[1] == 'out' and here[0] < 0):      # a bed at the edge stays open
+                    continue
+                if (i // 2, j // 2) in slopes and (at[0] // 2, at[1] // 2) in slopes:      # a slope's own quarters meet
+                    continue
+                first = here[0] > there[0]      # the high side is this half
+                low, high = (there, here) if first else (here, there)
+                hi, lo = ((i, j), at) if first else (at, (i, j))
+                turn = (0 if first else 180) if along_x else (90 if first else 270)
+                lean = 0
+                if low[1] not in ('out', 'pit') and (lo[0] // 2, lo[1] // 2) not in upright:
+                    if cave and high[1] == 'lid':
+                        lean = LEAN
+                    elif (hi[0] // 2, hi[1] // 2) in rock:
+                        lean = lean_of(high[0], low[0], low[1])
+                out.append(dict(cell=(hi[0] // 2, hi[1] // 2), turn=turn, line=z1 if along_x else x1, start=x0 if along_x else z0, length=0.5,
+                                low=low[0], high=high[0], low_role=low[1], high_role=high[1], foot=low[0], lean=lean))
     return out
 
 
@@ -102,38 +291,126 @@ def faces(zone, tops):
     that stands in water)."""
     half = surface(zone, tops)
     out = {}
-    add = lambda role, *corners: out.setdefault(role, []).append(corners)
+
+    def add(role, *corners):
+        for n in (1, 2):      # a face a lean has drawn to nothing is no face
+            a, b, c = corners[0], corners[n], corners[n + 1]
+            u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+            if any(abs(u[i] * v[j] - u[j] * v[i]) > EDGE for i, j in ((0, 1), (1, 2), (2, 0))):
+                out.setdefault(role, []).append(corners)
+                return
     across, down = len(zone['cells'][0]), len(zone['cells'])
+    cave = zone.get('kind') == 'cave'
+    slopes = flights(zone)
+    upright = doorways(zone)
+    rock = rocks(zone)
+
+    def level(q, vj):      # a quarter's own height along the lattice line z = vj / 2: flat, but on a cave's flight
+        cell = q[0] // 2, q[1] // 2
+        if cell in slopes:
+            middle, rise = slopes[cell]
+            return round(middle + rise * (0.5 - (vj / 2 - cell[1])), 4)
+        return half[q][0]
+
+    def corner(q, vi, vj):
+        """The height of quarter `q` at the lattice point (vi, vj): a cave's mass comes down there to the lowest quarter round the point."""
+        here = level(q, vj)
+        if not cave or half[q][1] != 'lid':
+            return here
+        round_ = [(a, b) for a in (vi - 1, vi) for b in (vj - 1, vj) if (a, b) in half]
+        return min([here] + [level(o, vj) for o in round_ if half[o][1] != 'pit' and (o[0] // 2, o[1] // 2) not in upright])
+    ring = lambda i, j: ((i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j))      # a quarter's corners, round the face that looks up
+    heights = {q: tuple(corner(q, *v) for v in ring(*q)) for q in half}
+
+    def place(vi, vj, h):
+        """Where the corner at height `h` over the lattice point (vi, vj) stands: at an open-air rock side it is drawn back into the high
+        ground by the side's lean, so that the face under it slopes."""
+        x, z = vi / 2, vj / 2
+        if not rock:
+            return x, h, z
+        round_ = [(a, b) for a in (vi - 1, vi) for b in (vj - 1, vj) if (a, b) in half]
+        high = [q for q in round_ if abs(heights[q][ring(*q).index((vi, vj))] - h) < EDGE]
+        if not any((a // 2, b // 2) in rock for a, b in high):
+            return x, h, z
+        low = [(q, heights[q][ring(*q).index((vi, vj))]) for q in round_ if heights[q][ring(*q).index((vi, vj))] < h - EDGE
+               and half[q][1] != 'pit' and (q[0] // 2, q[1] // 2) not in upright]
+        if not low:
+            return x, h, z
+        back = max(lean_of(h, y, half[q][1]) for q, y in low)
+        sign = lambda n: (n > 0) - (n < 0)
+        # towards the low quarters from the high ones: at the grid's edge only one row of each stands, and it pulls no point out of the zone
+        dx = sign(sum(a for (a, _), _ in low) * len(high) - sum(a for a, _ in high) * len(low))
+        dz = sign(sum(b for (_, b), _ in low) * len(high) - sum(b for _, b in high) * len(low))
+        return x - dx * back, h, z - dz * back
+    for x, z in sorted({(i // 2, j // 2) for i, j in half}, key=lambda c: (c[1], c[0])):
+        own = [(i, j) for j in (2 * z, 2 * z + 1) for i in (2 * x, 2 * x + 1) if (i, j) in half]
+        level_ = len({h for q in own for h in heights[q]}) == 1
+        straight = level_ and all(place(i, j, heights[own[0]][0])[::2] == (i / 2, j / 2) for i in (2 * x, 2 * x + 1, 2 * x + 2) for j in (2 * z, 2 * z + 1, 2 * z + 2))
+        if len(own) == 4 and len({half[q] for q in own}) == 1 and straight:
+            h, role = heights[own[0]][0], half[own[0]][1]
+            add(role, (x, h, z), (x, h, z + 1), (x + 1, h, z + 1), (x + 1, h, z))
+            continue
+        for q in own:
+            corners = [place(*v, h) for v, h in zip(ring(*q), heights[q])]
+            ys = [p[1] for p in corners]
+            odd = next((n for n in range(4) if len(set(ys[:n] + ys[n + 1:])) == 1 and ys[n] != ys[n - 1]), 0)
+            sloped = half[q][1] == 'lid' and max(ys) - min(ys) > EDGE
+            add('wall' if sloped else half[q][1], *(corners[odd:] + corners[:odd]))      # the fold goes through the odd corner
+
+    # frost along every side where a cell of ice meets one that is none
+    iced = lambda x, z: 0 <= x < across and 0 <= z < down and half.get((2 * x, 2 * z), (0, 'out'))[1] in ('ice', 'thin_ice')
+    wide = made_ice.FROST
     for z in range(down):
         for x in range(across):
-            own = [half[i, j] for j in (2 * z, 2 * z + 1) for i in (2 * x, 2 * x + 1)]
-            if len(set(own)) == 1:
-                pieces = [(x, z, x + 1, z + 1, own[0])]
+            if not iced(x, z):
+                continue
+            up = round(half[2 * x, 2 * z][0] + 0.004, 4)
+            for (dx, dz), (x0, z0, x1, z1) in (((0, -1), (x, z, x + 1, z + wide)), ((0, 1), (x, z + 1 - wide, x + 1, z + 1)),
+                                               ((-1, 0), (x, z, x + wide, z + 1)), ((1, 0), (x + 1 - wide, z, x + 1, z + 1))):
+                if not iced(x + dx, z + dz):
+                    add('frost', (x0, up, z0), (x0, up, z1), (x1, up, z1), (x1, up, z0))
+
+    none = (0.0, 'out')
+    pairs = {(q, (q[0] + 1, q[1])) for q in half} | {(q, (q[0], q[1] + 1)) for q in half} | {((q[0] - 1, q[1]), q) for q in half} | {((q[0], q[1] - 1), q) for q in half}
+    for a, b in sorted(pairs, key=lambda p: (p[0][1], p[0][0], p[1])):
+        first, second = half.get(a, none), half.get(b, none)
+        if (first[1] == 'out' and second[0] < 0) or (second[1] == 'out' and first[0] < 0):      # a bed at the edge stays open
+            continue
+        along_x = a[1] != b[1]
+        ends = [(a[0], b[1]), (a[0] + 1, b[1])] if along_x else [(b[0], a[1]), (b[0], a[1] + 1)]
+        at = lambda q, v: heights[q][ring(*q).index(v)] if q in half else 0.0
+        both = [(at(a, v), at(b, v)) for v in ends]
+        if all(abs(m - n) < EDGE for m, n in both):
+            continue
+        a_high = sum(m - n for m, n in both) > 0
+        low, high = (second, first) if a_high else (first, second)
+        turn = (0 if a_high else 180) if along_x else (90 if a_high else 270)
+        # the ends run so that the front looks at the lower side
+        if turn in (180, 90):
+            ends, both = ends[::-1], both[::-1]
+        # each end's upright line runs through every height a quarter round that point stands at, leaning as each does: faces beside it
+        # share the line, so no gap opens between them
+        lines = []
+        for v, h in zip(ends, both):
+            round_ = [(m, n) for m in (v[0] - 1, v[0]) for n in (v[1] - 1, v[1]) if (m, n) in half]
+            between = {y for y in (heights[q][ring(*q).index(v)] for q in round_) if rock and min(h) + EDGE < y < max(h) - EDGE}
+            lines.append([place(*v, y) for y in sorted(between | set(h))])
+        left, right = lines
+        quad = [left[0], right[0], right[-1], left[-1]]
+        role = 'waterfall' if high[1] == 'waterfall' else 'pit' if low[1] == 'pit' else 'shore' if low[1] == 'bed' else 'wall'
+        if len(left) == 2 and len(right) == 2:
+            if right[0] == right[-1]:      # the face comes to a point at its far end: start at the near one, so that it says which way it looks
+                quad = quad[3:] + quad[:3]
+            add(role, *quad)
+            continue
+        m, n = 0, 0      # a strip of triangles up the two lines
+        while m < len(left) - 1 or n < len(right) - 1:
+            if n == len(right) - 1 or (m < len(left) - 1 and left[m + 1][1] <= right[n + 1][1]):
+                add(role, left[m], right[n], left[m + 1], left[m + 1])
+                m += 1
             else:
-                pieces = [(x + a / 2, z + b / 2, x + a / 2 + 0.5, z + b / 2 + 0.5, half[2 * x + a, 2 * z + b]) for b in (0, 1) for a in (0, 1)]
-            for x0, z0, x1, z1, (h, role) in pieces:
-                add(role, (x0, h, z0), (x0, h, z1), (x1, h, z1), (x1, h, z0))
-
-    def wall(a, b, low, high):
-        """A face over the side from `a` to `b` (x, z), its front to the left of the way there as seen from above with north up."""
-        add('shore' if low[1] == 'bed' else 'wall', (a[0], low[0], a[1]), (b[0], low[0], b[1]), (b[0], high[0], b[1]), (a[0], high[0], a[1]))
-
-    wide, deep = across * 2, down * 2
-    none = (0.0, 'out')      # past the zone's edge: the lowest ground's height
-    for j in range(-1, deep):
-        for i in range(-1, wide):
-            here = half.get((i, j), none)
-            x0, x1, z0, z1 = i / 2, (i + 1) / 2, j / 2, (j + 1) / 2
-            for there, inside, ends in ((half.get((i + 1, j), none), 0 <= j < deep, ((x1, z0), (x1, z1))),
-                                        (half.get((i, j + 1), none), 0 <= i < wide, ((x1, z1), (x0, z1)))):
-                if not inside or abs(here[0] - there[0]) < EDGE:
-                    continue
-                if (here[1] == 'out' and there[0] < 0) or (there[1] == 'out' and here[0] < 0):      # a bed at the edge stays open
-                    continue
-                low, high = (here, there) if here[0] < there[0] else (there, here)
-                # the ends run so that the front looks at the lower side
-                a, b = ends if here[0] < there[0] else (ends[1], ends[0])
-                wall(a, b, low, high)
+                add(role, left[m], right[n], right[n + 1], right[n + 1])
+                n += 1
     return out
 
 
@@ -149,7 +426,7 @@ def model_of(shapes, wear, donor):
             normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
             length = math.sqrt(sum(n * n for n in normal)) or 1.0
             flat = max(p[1] for p in q) - min(p[1] for p in q) < EDGE
-            along = 0 if abs(q[1][0] - q[0][0]) > EDGE else 2
+            along = 0 if abs(normal[2]) >= abs(normal[0]) else 2      # the picture runs along the side the face looks to
             high = max(p[1] for p in q)
             at = len(data) // (4 * (6 + 2 * len(kinds)))
             for p in q:

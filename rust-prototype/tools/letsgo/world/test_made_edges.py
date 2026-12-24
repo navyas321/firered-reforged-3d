@@ -32,7 +32,7 @@ def test_an_added_route_s_rock_wears_let_s_go_s_cliff_along_its_run_with_ground_
         data = b''.join(struct.pack('<3f2f', x * 100, y * 100, z * 100, 0, 0) for x, y, z in corners)
         return dict(polys=[dict(material=material, faces=list(range(len(corners))))], attrs=attrs, data=data)
 
-    face = [p for i in range(12) for x in (i / 2,) for p in ((x, 0, 5), (x + 0.5, 0, 5), (x, 1, 5))]      # six cells of straight cliff
+    face = [p for i in range(12) for x in (i / 2,) for p in ((x, 0, 5), (x + 0.5, 0, 5), (x, 0.5, 5))]      # six cells of straight half course
     meshes = [shape(0, [(1, 0, 8), (2, 0, 8), (1, 0, 9)]), shape(1, [(9, 0, 9), (9.4, 0, 9), (9, 2, 9)]), shape(2, [(9, 2, 9), (9.4, 2, 9), (9, 3, 9)]),
               shape(3, face)]
     model = dict(textures=['leaf'], materials=materials, bones=[part()], meshes=meshes, groups=[dict(bone=0, mesh=i) for i in range(4)])
@@ -47,11 +47,11 @@ def test_an_added_route_s_rock_wears_let_s_go_s_cliff_along_its_run_with_ground_
     pieces = json.loads((tmp_path / 'models' / 'isle.json').read_text())['pieces']
     worn_by = {p['model']: tuple(box_of(tmp_path / p['model'])[1]) for p in pieces}
     cliffs = [(p['at'], p['turn'], p['scale']) for p in pieces if 'cliff01_com_grass01_com' in worn_by[p['model']]]
-    assert ([2.0, -0.2, 1], 0, [1.0, 1.195, 1]) in cliffs      # one length under the four rock cells, facing the floor: its flat foot sunk under
-    # the floor and the water (it lay over the sea as saw teeth), its top a hair under the ground's (its own flat soil there fought the grass)
+    assert ([2.0, 0.0, 0.9], 0, [1, 1, 1]) in cliffs      # one half course along the four rock cells, facing the floor, never stretched,
+    # its top line a tenth back into the rock: proud of the made slope behind it
     lid = [corners for p in pieces if p['at'] == [0, 0, 0] for _, corners in make_zone.made_triangles((tmp_path / p['model']).read_bytes())
-           if all(abs(c[1] - 1.0) < 1e-4 for c in corners)]      # the made ground's top of the rock (made_ground.py)
-    assert lid and {(min(c[0] for c in t), max(c[0] for c in t)) for t in lid} == {(0, 1), (1, 2), (2, 3), (3, 4)}
+           if all(abs(c[1] - 0.5) < 1e-4 for c in corners)]      # the made ground's top of the rock (made_ground.py)
+    assert lid and (min(c[0] for t in lid for c in t), max(c[0] for t in lid for c in t)) == (0, 3.75)      # its end beside the tree leans too
     trees = [p for p in pieces if 'tree004_sha' in worn_by[p['model']]]
     assert len(trees) == 6      # the one wall cell of the first row that is a tree, and the last row's five: none on rock
 
@@ -251,3 +251,53 @@ def test_a_bush_is_taken_whole_not_cut_at_the_cell_s_bounds():
     kept = [i for m in cut['meshes'] for p in m['polys'] for i in p['faces']]
     assert sorted(kept) == list(range(18)) and (round(mx, 2), low, round(mz, 2)) == (3.0, 0, 5.0) and cut['height'] == 1
     assert made_edges.clump(model, at_cells(model), 'nothing') is None
+
+
+def test_a_leaning_cut_is_stood_by_the_line_of_its_top():
+    def quad(a, b, c, d, n):
+        return [(p, n) for p in (a, b, c, a, c, d)]
+    corners = []
+    for i in range(2):
+        corners += quad((i, 0, 2.4), (i + 1, 0, 2.4), (i + 1, 1, 2.0), (i, 1, 2.0), (0, 0, 1))
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3)]
+    data = b''.join(struct.pack('<6f', *[v * 100 for v in p], *n) for p, n in corners)
+    model = dict(materials=[dict(name='cliff01_com', shader='FieldObjectShader')], bones=[part()], groups=[dict(bone=0, mesh=0)],
+                 meshes=[dict(polys=[dict(material=0, faces=list(range(len(corners))))], attrs=attrs, data=data)])
+    found = made_edges.straight(model, at_cells(model), 'cliff0', 2)
+    assert found[1][2] == 2.0, found[1]
+
+
+def test_a_raised_cut_is_the_whole_course_with_its_lip_and_foot_at_their_own_size():
+    """Let's Go's cliff is two courses of half a cell, each with its own lip: a tall face takes the lower one, which runs the whole length, its
+    rock alone drawn longer."""
+    attrs = [dict(type=0, fmt=0, count=3)]
+    lower = [(0, 1.0, 0.3), (1, 1.0, 0.3), (0, 1.15, 0.25), (0, 1.17, 0.25), (1, 1.35, 0.1), (1, 1.33, 0.1), (0, 1.48, -0.05), (1, 1.48, -0.05), (0, 1.4, 0.0)]
+    upper = [(0, 1.5, -0.1), (0.6, 1.5, -0.1), (0, 1.98, -0.35)]
+
+    def shape(low, high):
+        data = b''.join(struct.pack('<3f', x * 100, y * 100, z * 100) for x, y, z in low + high)
+        return dict(materials=[dict(name='cliff')], bones=[part()], groups=[dict(bone=0, mesh=0)],
+                    meshes=[dict(polys=[dict(material=0, faces=list(range(len(low + high))))], attrs=attrs, data=data)])
+    placed = lambda bone, v, direction=False: tuple(c / 100 for c in v)
+    got = made_edges.raised(shape(lower, upper), placed, 1.0, 0.98, 2.0, 0.0)
+    kept = got['meshes'][0]['polys'][0]['faces']
+    points = [tuple(c / 100 for c in struct.unpack_from('<3f', got['meshes'][0]['data'], 12 * v)) for v in kept]
+    assert len(points) == len(lower) and got['height'] == 2.0
+    ys = [round(p[1], 3) for p in points]
+    assert min(ys) == 1.0 and max(ys) == 3.0
+    assert ys[2] == 1.15 and ys[6] == 3.0 and ys[8] == 2.92      # the foot and the lip at their own size
+    assert min(p[2] for p in points if p[1] > 2.99) > 0.0      # all of it in front of the face
+    assert made_edges.raised(shape(lower, upper), placed, 1.0, 0.4, 2.0, 0.0) is None      # one course: nothing to leave out
+    short = [(x * 0.5, y, z) for x, y, z in lower]
+    assert made_edges.raised(shape(short, [(1, 1.5, 0), (0, 1.5, 0), (1, 1.98, 0)]), placed, 1.0, 0.98, 2.0, 0.0) is None
+
+
+def test_the_half_of_a_side_no_neighbour_lies_beside_is_carried_on():
+    """Three Island (3,32) and Two Island (13,6): sky past the edge. The neighbour covered half the side, so the whole side counted as closed."""
+    import skirt
+    zone = dict(zone='z', kind='town', width=4, height=4, cells=['....'] * 4, joins=[dict(to='n', side='west', offset=[-9, 0])])
+    zones = dict(n=dict(width=9, height=2))
+    cells, _ = skirt.skirt(zone, skirt.open_sides(zone, set(), zones), zones=zones)
+    past = {(x, z) for x, z, _ in cells if x < 0}
+    assert {(-1, 2), (-1, 3)} <= past and not {(-1, 0), (-1, 1)} & past
+    assert 'west' not in skirt.open_sides(dict(zone, joins=[dict(to='n', side='west', offset=[-9, 0])]), set(), dict(n=dict(width=9, height=4)))
