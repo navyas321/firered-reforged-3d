@@ -178,3 +178,11 @@ def test_a_flight_of_stairs_is_drawn_with_the_edge_of_each_step():
     assert at[0][1] == at[1][1] > at[2][1] == at[3][1]      # on the two treads, the north one higher
     assert all(max(p[2] for p in q) - min(p[2] for p in q) < 0.08 for q in noses)
     assert 'nose' not in made_ground.faces(dict(zone, floor=['ggg'] * 3), {'r': 1.0})
+
+
+def test_a_waterfall_is_drawn_as_water_on_its_top_and_down_its_drop():
+    zone = dict(kind='route', cells=['~', '.', '~'], walls=[' '] * 3, floor=['g', 'a', 'g'], floor_kinds={'g': 'grass', 'a': 'waterfall'},
+                heights=[[31], [31], [0]])
+    faces = made_ground.faces(zone, {'r': 1.0})
+    assert 'waterfall' in faces and 'ground' not in faces and 'grass' not in faces
+    assert any(max(p[1] for p in q) - min(p[1] for p in q) > 0.3 for q in faces['waterfall']), 'the drop into the lower pool'

@@ -60,7 +60,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 55
 ROOMS = 0      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 7      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 9      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -2490,6 +2490,8 @@ def ground_wear(romfs, world, work, entry, table):
         let_go(source)
     steps, settings, folder_ = made_ice.step_edge()
     out.append(((steps, settings, Pictures(world, folder_)), {'nose': (0, None, 1.0)}))
+    water, settings, folder_ = made_ice.falls()
+    out.append(((water, settings, Pictures(world, folder_)), {'waterfall': (0, None, 0.5)}))
     return out + kind_ground(romfs, world, work, entry, table)
 
 
@@ -2527,7 +2529,7 @@ def ground_of_place(world, zone, dress, under=()):
     plain = chosen.get('ground')
     by_donor = {}
     for role in shapes:
-        found = chosen.get(role) or (plain if role not in ('wall', 'lid', 'shore', 'frost', 'nose') else None)      # a kind with no row of its own wears the floor
+        found = chosen.get(role) or (plain if role not in ('wall', 'lid', 'shore', 'frost', 'nose', 'waterfall') else None)      # a kind with no row of its own wears the floor
         if found:
             by_donor.setdefault(id(found[0]), (found[0], {}))[1][role] = found[1]
     for donor, wear in by_donor.values():

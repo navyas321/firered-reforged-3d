@@ -46,6 +46,8 @@ This release fixes how many places look, among them Victory Road's torches, the 
 - Holes in cave floors are dark openings, no longer framed squares.
 - Dirt roads have no straight-edged pale patches.
 - Celadon Gym has no brown box among its hedges.
+- No more open sky past the edges of Two Island and Three Island.
+- The waterfalls on the Sevii Islands are drawn as water, not grass.
 - The Trainer Tower's lobby is made on every install.
 - A person the story swaps in no longer shows another person's name above their words.
 - Caves are dim, as in Let's Go, without hard shadows across their floors and walls.
