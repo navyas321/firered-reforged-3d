@@ -11,6 +11,22 @@ use firered_native_prototype::{intro::Intro, world_zone, Cell, Game, Input, Worl
 /// Frames a scene may take (the field's own frames, never seconds).
 const CAP: u32 = 30_000;
 
+/// What a scene's script left behind: FireRed's flags it changed, and its story variables (the ones from 0x4050 up: the ones below
+/// count steps and hold what a script passes to itself, and differ with the way walked).
+#[derive(Debug, PartialEq, Default, Clone)]
+struct Changes {
+    flags: std::collections::BTreeMap<u16, bool>,
+    vars: std::collections::BTreeMap<u16, u16>,
+}
+
+/// Where the list says one of a scene's people (None is the player) is seen after it: any of the cells, or beside the player.
+#[derive(Debug, PartialEq)]
+struct Fact {
+    who: Option<u16>,
+    cells: Vec<Cell>,
+    beside: bool,
+}
+
 #[derive(Debug, PartialEq)]
 enum End {
     /// The script started, ended, and the field is quiet.
@@ -36,6 +52,30 @@ fn verdict(made: &End, firered: Option<&End>) -> Verdict {
         (End::Failed(_), Some(End::Ran) | None) => Verdict::GameFault,
         (End::Failed(_), Some(_)) => Verdict::Both,
     }
+}
+
+fn changes(before: (&[u8], &[u16]), after: (&[u8], &[u16])) -> Changes {
+    let _ = (before, after);
+    Changes::default()
+}
+fn differs(made: &Changes, firered: &Changes) -> Option<String> {
+    let _ = (made, firered);
+    None
+}
+/// The `seen after` column of the scene list, by scene id.
+fn seen_after(table: &str) -> std::collections::HashMap<String, Vec<Fact>> {
+    let _ = table;
+    Default::default()
+}
+/// The first of `facts` that does not hold where the people and the player stand.
+fn unseen(facts: &[Fact], people: &[(u16, Cell)], player: Cell) -> Option<String> {
+    let _ = (facts, people, player);
+    None
+}
+/// A person's step onto a cell that is not floor, or onto somebody.
+fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> {
+    let _ = (who, to, floor, others);
+    None
 }
 
 struct Ground {
@@ -230,4 +270,43 @@ fn a_made_up_scene_is_played_to_its_end_and_a_bad_start_is_not_judged() {
     let of = |id: &str| lines.iter().find(|(_, l)| l.split(' ').any(|w| w == id)).map(|(v, l)| (*v, l.clone())).unwrap();
     assert_eq!(of("talk").0, Verdict::Played, "{}", of("talk").1);
     assert_eq!(of("wall").0, Verdict::NotJudged, "{}", of("wall").1);
+}
+
+#[test]
+fn what_a_scene_changed_is_compared_between_the_grids() {
+    let (flags, vars) = ([0u8; 16], [0u16; 0x60]);
+    let (mut f, mut v) = (flags, vars);
+    f[0] = 1; // a map's own flag
+    f[5] = 0b10;
+    v[0x10] = 9; // passed by a script to itself
+    v[0x55] = 2;
+    let made = changes((&flags, &vars), (&f, &v));
+    assert_eq!(made.flags.into_iter().collect::<Vec<_>>(), [(41, true)]);
+    assert_eq!(made.vars.clone().into_iter().collect::<Vec<_>>(), [(0x4055, 2)]);
+    let same = changes((&flags, &vars), (&f, &v));
+    assert_eq!(differs(&same, &same), None);
+    let none = Changes::default();
+    assert!(differs(&same, &none).expect("a flag is missing").contains("flag 0x029"));
+}
+
+#[test]
+fn where_people_are_seen_after_a_scene_is_read_from_the_list() {
+    let table = "| id | scene | start | needs | seen after |\n|---|---|---|---|---|\n\
+| a-1 | T | s | n | person 3 to [16,13] facing north; person 3 to beside the player facing north; player to [16,13] or [17,12] facing north |\n\
+| a-2 | U | s | n | nobody moves: the script's text |\n";
+    let seen = seen_after(table);
+    assert!(!seen.contains_key("a-2"));
+    let facts = &seen["a-1"];
+    assert_eq!(unseen(facts, &[(3, Cell(16, 13))], Cell(17, 12)), None);
+    assert_eq!(unseen(facts, &[(3, Cell(17, 11))], Cell(17, 12)), None, "beside the player");
+    assert_eq!(unseen(facts, &[], Cell(17, 12)), None, "who left is not asked about");
+    assert!(unseen(facts, &[(3, Cell(2, 2))], Cell(17, 12)).expect("far off").contains("person 3"));
+    assert!(unseen(facts, &[(3, Cell(16, 13))], Cell(1, 1)).expect("player off").contains("the player"));
+}
+
+#[test]
+fn a_person_s_step_off_the_floor_or_onto_another_is_told() {
+    assert_eq!(bad_step(1, Cell(1, 1), true, &[Cell(2, 2)]), None);
+    assert!(bad_step(1, Cell(1, 1), false, &[]).expect("off the floor").contains("not floor"));
+    assert!(bad_step(1, Cell(2, 2), true, &[Cell(2, 2)]).expect("onto somebody").contains("somebody"));
 }
