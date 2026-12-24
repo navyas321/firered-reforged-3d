@@ -522,6 +522,11 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     // (what holds it, so that the next step is read and not guessed)
     let holds = format!("script {}, entry {}, line {}, lock {}, walking {}, sighting {}", field.active(), field.entering(), sim.game.dialogue.is_some(),
         sim.game.script_locked, sim.game.motion.is_some(), field.sighting());
+    // (held with nothing to hold him: the arrival's hold never ended, and what the game said of it: safari-meadow-frozen)
+    if field.entering() && sim.game.script_locked && !field.active() && sim.game.dialogue.is_none() {
+        return End::Failed(format!("the player was held {CAP} frames after arriving at {} {},{} and cannot move; the game said: {:?}", sim.game.map,
+            sim.game.position.0, sim.game.position.1, app.world().resource::<Session>().error));
+    }
     End::Failed(format!("did not end: {} at {} {},{} waiting on {} ({holds})", if started { "started" } else { "not started" }, sim.game.map,
         sim.game.position.0, sim.game.position.1, field.waiting_on()))
 }
