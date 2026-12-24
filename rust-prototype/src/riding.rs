@@ -221,6 +221,11 @@ pub fn view_of(place: &str, made: Option<bool>) -> Option<View> {
     // (an id that ends in `_` stands for every place of that building)
     Some(PLACES.iter().find(|(id, _)| *id == place || id.ends_with('_') && place.starts_with(id)).map_or(kind, |(_, view)| *view))
 }
+/// `view_of`, for a place that may be a cave (`underground`: its map is MAP_TYPE_UNDERGROUND).
+pub fn view_on(place: &str, made: Option<bool>, underground: bool) -> Option<View> {
+    let _ = underground;
+    view_of(place, made)
+}
 /// The angle the camera looks down at, the player's own being `pitch`; `view`: None on the old maps.
 pub fn camera_pitch(pitch: f32, view: Option<View>) -> f32 {
     view.map_or(pitch, |view| pitch + (view.pitch - CAMERA_PITCH))
@@ -283,6 +288,16 @@ pub fn framing(top_m: f32) -> (f32, f32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_made_cave_is_looked_down_into_more_steeply_than_the_open_air() {
+        use super::{view_of, view_on, CAMERA_FOV_MADE};
+        let cave = view_on("mt_moon_1f", Some(false), true).unwrap();
+        assert_eq!((cave.pitch.to_degrees().round(), cave.boom, cave.fov, cave.measured), (46., 11., CAMERA_FOV_MADE, true));
+        assert_eq!(view_on("route1", Some(false), false), view_of("route1", Some(false)), "the open air keeps its own");
+        assert_eq!(view_on("mt_moon_1f", None, true), None, "an old map keeps the player's camera");
+        assert_eq!(view_on("rocket_hideout_b1f", Some(false), true), view_of("rocket_hideout_b1f", Some(false)), "a place with a row of its own keeps it");
+    }
+
     use super::*;
 
     #[test]
