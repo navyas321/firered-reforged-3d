@@ -449,6 +449,15 @@ mod room_view_tests {
         assert_eq!(view_of("viridian_gym", Some(false)), view_of("route1", Some(false)), "a gym's row is for rooms");
     }
 
+    /// The ship goes by place, not by kind: Let's Go's picture of her first corridor looks down 20 degrees from 7 cells (carpet edges
+    /// and the hand rail), her deck 48.
+    #[test]
+    fn the_ship_s_first_corridor_is_seen_from_let_s_go_s_own_camera_there() {
+        let seen = view_of("ssanne_1f_corridor", Some(true)).unwrap();
+        assert!((seen.pitch.to_degrees() - 20.).abs() < 0.01, "{} degrees", seen.pitch.to_degrees());
+        assert_eq!((seen.boom, seen.measured), (6.9, true));
+    }
+
     #[test]
     fn the_mansion_is_seen_from_let_s_go_s_own_camera_there() {
         let seen = |place: &str| view_of(place, Some(true)).map(|v| (v.pitch.to_degrees().round(), v.boom, v.measured));
