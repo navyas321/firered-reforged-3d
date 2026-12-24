@@ -1728,6 +1728,19 @@ def test_a_door_stands_in_a_wall_never_alone_on_open_ground():
     assert [p['at'][0] for p in out] == [0.5]
 
 
+def test_a_door_is_made_only_against_a_plain_wall_of_the_room():
+    """A leaf made where the room's model draws no wall stood free in the floor (the Safari Zone's entrance), and on a hung picture it hid part
+    of it (Silph Co. 7F): both read as a board in the way."""
+    def face(material, z):      # an upright face, two cells wide and three high, looking south
+        return [(material, [(0.0, 0.0, z), (2.0, 0.0, z), (2.0, 3.0, z)]), (material, [(0.0, 0.0, z), (2.0, 3.0, z), (0.0, 3.0, z)])]
+    plain = face('wall01_room', 5.0)
+    assert make_zone.plain_wall(plain, 0, 5, 0.0)
+    assert not make_zone.plain_wall([], 0, 5, 0.0)      # no wall at all
+    assert not make_zone.plain_wall(face('wall01_room', 4.0), 0, 5, 0.0)      # the wall stands a cell behind
+    assert not make_zone.plain_wall(face('machine_room', 5.0), 0, 5, 0.0)      # something that is no wall
+    assert not make_zone.plain_wall(plain + face('picture03_room', 5.02), 0, 5, 0.0)      # a picture hangs there
+
+
 def test_a_ground_s_second_picture_and_blend_picture_are_marked_to_be_laid(tmp_path):
     """Pallet's lawn was one pale picture: Let's Go lays GrassTex02 over GrassTex01 (GroundTex02 over GroundTex01 in the soil) by GrassBlendTex."""
     data = b''

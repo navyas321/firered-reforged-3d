@@ -2766,6 +2766,25 @@ def furnished_cells(zone):
 THIN_ICE = (0x26, 0x27)      # FireRed's thin and cracked ice (metatile behaviours)
 
 
+def plain_wall(faces, x, z, floor):
+    """Whether a room's model (`faces`: (material's name, three corners in the zone's cells)) draws a plain wall on the north edge of cell
+    (x, z), where a made door's leaf stands: a wall's face at that edge, and nothing else from a little behind it to half a cell before it."""
+    wall = False
+    for name, (a, b, c) in faces:
+        u, v = [b[k] - a[k] for k in range(3)], [c[k] - a[k] for k in range(3)]
+        nx, ny, nz = u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]
+        deep = (a[2] + b[2] + c[2]) / 3 - z
+        if not nz or abs(nz) < 3 * max(abs(nx), abs(ny)) or not -0.3 <= deep <= 0.6:      # only what stands there and faces the room
+            continue
+        for px, py in ((px, py) for px in (x + 0.25, x + 0.5, x + 0.75) for py in (floor + 0.6, floor + 1.2)):
+            sides = [(q[0] - p[0]) * (py - p[1]) - (q[1] - p[1]) * (px - p[0]) for p, q in ((a, b), (b, c), (c, a))]
+            if all(s >= 0 for s in sides) or all(s <= 0 for s in sides):
+                if not name.startswith('wall') or deep > 0.15:
+                    return False
+                wall = wall or (px == x + 0.5 and abs(deep) <= 0.15)
+    return wall
+
+
 def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
     out, files = [], set()
@@ -2856,6 +2875,10 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
             rows = zone.get('cells', [])
             if what == 'door' and 0 < z <= len(rows) - 1 and rows[z - 1][x] in '.~':      # no wall to stand in: the way is walked onto, unmarked
                 continue
+            if what == 'door' and model and zone.get('kind') == 'room':      # nor in a room whose model draws no plain wall there
+                names = [each['name'] for each in model['materials']]
+                if not plain_wall([(names[n], corners) for n, corners, _ in triangles(model, zone['origin'])], x, z, floor):
+                    continue
             name, parts = THINGS[what]
             made = pieces.piece(name, parts)
             if made is None:
