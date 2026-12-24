@@ -243,7 +243,7 @@ fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye:
 
 /// How a second picture joins the first, as the shader reads it (`Particle::join`): x its alpha, y its colour.
 fn joins(second: Option<&made_move::Picture>) -> Vec4 {
-    second.map_or(Vec4::ZERO, |p| Vec4::new(p.joined(), 0., 0., 0.))
+    second.map_or(Vec4::ZERO, |p| Vec4::new(p.joined(), p.joined_colour(), 0., 0.))
 }
 
 /// The size and corner of a cell of a picture's sheet, in shares of the picture.
