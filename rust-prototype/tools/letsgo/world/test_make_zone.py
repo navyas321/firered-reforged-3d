@@ -4047,3 +4047,12 @@ def test_the_forests_setup_row_names_every_place_of_a_kind_cut_from_one_material
         areas = json.load(f)['areas']
     firs = {k for k, v in table['kinds'].items() if 'tree' in v and v['tree']['trunk'] == v['tree']['crown']}
     assert sorted(areas) == sorted(place for place, kind in table['places'].items() if kind in firs)
+
+
+def test_a_sign_is_cut_as_long_as_let_s_go_s_sign_and_stood_whole_on_its_cell():
+    """One Island's lab sign was the left half of Pallet's: its board is 1.6 cells wide and one cell's length was cut from it. Two cells are cut
+    (the whole board) and a sign on one cell stands at half the run."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        sign = json.load(f)['edges']['s']
+    assert sign['length'] == 2
+    assert make_zone.made_edges.through({(3, 4)}, sign['length']) == [((3.5, 4.5), 0, 0.5)]
