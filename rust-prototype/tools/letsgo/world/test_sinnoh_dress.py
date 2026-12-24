@@ -205,3 +205,14 @@ def test_a_pillar_on_a_shut_cell_of_a_high_floor_stands_on_that_floor():
     out = sinnoh_dress.tiled(dict(zone='c', cells=cells, heights=[[150] * 7 for _ in cells]), pieces, meshes.__getitem__)
     stood_ = next(o for o in out if o[0]['name'] == 'm_P_D_004_Piller_01')
     assert abs(sinnoh_dress.box(stood_[1])[0][1] - 1.5) < 1e-6
+
+
+def test_the_floor_is_drawn_under_a_prop_on_a_free_cell():
+    """The prop does not fill its cell: with no floor under it the cell was a black square."""
+    cells = ['#######', '#.....#', '#..#..#', '#.....#', '#######']
+    meshes = dict(MESHES)
+    meshes[4] = plate(-0.4, 0.4, 1.5, -0.4, 0.4)
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2), piece('P_D_004_Piller_01', 4, at=(20, 3, 20))]
+    out = sinnoh_dress.tiled(dict(zone='c', cells=cells), pieces, meshes.__getitem__)
+    floor = next(o for o in out if o[0]['name'] == 'm_P_D_004_Floor_01_1F_02')
+    assert any(all(3 <= p[0] <= 4 and 2 <= p[2] <= 3 for p in floor[1][i:i + 4]) for i in range(0, len(floor[1]), 4))

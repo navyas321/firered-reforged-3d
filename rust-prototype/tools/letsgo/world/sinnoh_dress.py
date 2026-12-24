@@ -136,7 +136,7 @@ def tiled(zone, pieces, mesh_of):
     # cell that is no prop's, every side between two heights
     laid = [''.join('.' if (x, z) in free and own else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
     shapes = made_ground.faces(dict(zone, cells=laid, walls=[''.join('r' if c == '#' else ' ' for c in row) for row in laid]), {'r': 1.2})
-    drawn = set(walls) | near      # past the outline nothing is drawn (black, as before)
+    drawn = set(walls) | near | (set(free) if own else set())      # past the outline nothing is drawn (black, as before); under a prop, its floor
 
     def beside(quad):
         x, z = (sum(p[i] for p in quad) / 4 for i in (0, 2))
