@@ -6534,6 +6534,11 @@ fn crosses(body: Vec3, eye: Vec3, t: [Vec3; 3]) -> bool {
     u >= 0. && v >= 0. && u + v <= 1. && along > 0.02 && along < 1.
 }
 
+/// The boom while the way behind RED is `clear()` long: in the open air the camera keeps its `distance` (D-1561).
+pub(super) fn boom_kept(open_air: bool, _room: bool, distance: f32, clear: impl FnOnce() -> f32) -> f32 {
+    if open_air { distance } else { distance.min(clear().max(MIN_BOOM)) }
+}
+
 /// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z) nor
 /// under `EYE_ABOVE_HEAD` above his head.
 pub(super) fn eye_of(target: Vec3, direction: Vec3, boom: f32, ground_at: impl Fn(f32, f32) -> f32) -> Vec3 {
@@ -7468,7 +7473,7 @@ pub(super) fn animate(
             }
         }
         // While it is still being lifted the boom is what that way gives.
-        let distance = if open_air { distance } else { distance.min(clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom).max(MIN_BOOM)) };
+        let distance = boom_kept(open_air, room.is_some(), distance, || clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom));
         // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.
         let (distance, reset) = match view.boom { Some(b) => (b, true), None => (distance, reset) };
         let boom = if reset || distance < rig.1 { distance } else { rig.1 + (distance - rig.1) * (1. - (-3.5 * dt).exp()) };
@@ -11624,6 +11629,16 @@ mod solid_camera_tests {
     const LET_S_GO_S: f32 = firered_native_prototype::riding::CAMERA_PITCH_ROOM;
     fn seen_as(place: &str) -> firered_native_prototype::riding::View {
         firered_native_prototype::riding::view_of(place, Some(true)).unwrap()
+    }
+
+    /// Cerulean's gym: something of the room stands behind RED, and the camera came in from 11.4 cells to 2.2, against the mural, with
+    /// him out of the view. A room's angle is chosen for the whole room, so its distance stays the place's too.
+    #[test]
+    fn a_made_room_keeps_its_distance_whatever_stands_behind_him() {
+        assert_eq!(super::boom_kept(false, true, 11.4, || 0.5), 11.4);
+        assert_eq!(super::boom_kept(true, false, 10.5, || 0.5), 10.5, "the open air too");
+        assert_eq!(super::boom_kept(false, false, 4.6, || 0.5), MIN_BOOM, "anywhere else the boom still comes in");
+        assert_eq!(super::boom_kept(false, false, 4.6, || 3.), 3.);
     }
 
     /// Let's Go's camera in a room stays behind the player up to the side walls, so the wall's cut edge and the dark past it show (a
