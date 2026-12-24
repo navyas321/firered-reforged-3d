@@ -10,8 +10,6 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own ru
 
 ### What you need
 
-- One Island's pier runs to the harbour house without bushes across it.
-- Caves and rooms that Let's Go never had now have walls like its own: rock that leans and rises in steps, real ladders, and full room walls.
 - A Windows PC.
 - Your own files, all optional:
   - **Pokémon FireRed:** a copy you made from a cartridge you own (USA, original or Rev 1, a .gba file). Adds the battle sprites, the music and the sounds.
@@ -38,6 +36,12 @@ This release fixes how many places look, among them Victory Road's torches, the 
 
 - THUNDERBOLT and ten other moves show both of their colors.
 - The Trainer Card shows its badges in their colors, each with its name under it.
+- Seven more moves are made as Let's Go made them, and CROSS POISON's two cuts cross.
+- A move's target is seen past a big Pokémon that uses it.
+- Rooms, caves and battles are seen from Let's Go's camera, and a room's camera keeps its distance.
+- Rocks, walls and trees no longer glow at their edges in caves and at night.
+- The sea's white band slides along the shore and no longer climbs the rocks.
+- Ship decks and the island harbours stand under the sky.
 
 **Maps and story**
 
@@ -49,7 +53,6 @@ This release fixes how many places look, among them Victory Road's torches, the 
 - Dirt roads have no straight-edged pale patches.
 - Celadon Gym has no brown box among its hedges.
 - No more open sky past the edges of the Sevii Islands, the Safari Zone, Berry Forest and Mt. Ember: trees, hedges, rock or sea stand there.
-- The waterfalls on the Sevii Islands are drawn as water, not grass.
 - The Trainer Tower's lobby is made on every install.
 - A person the story swaps in no longer shows another person's name above their words.
 - Caves are dim, as in Let's Go, without hard shadows across their floors and walls.
@@ -63,3 +66,4 @@ This release fixes how many places look, among them Victory Road's torches, the 
 
 - Setup makes the Pokémon while it makes the people, so an install takes less time.
 - An update makes again only the rooms and places a fix changed.
+- Setup's Welcome page says an install takes half an hour or more.
