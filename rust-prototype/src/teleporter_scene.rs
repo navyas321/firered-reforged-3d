@@ -179,7 +179,28 @@ impl Machines {
 
 /// A made cottage is Let's Go's room with no metatile of FireRed's: FireRed's two machines are put on it where its layer
 /// names their doors (`named`: `[FireRed x, y, zone x, z]`).
-pub fn lay_machines(_map: &mut Map, _named: &[[i32; 4]], _firered: &Map) {}
+pub fn lay_machines(map: &mut Map, named: &[[i32; 4]], firered: &Map) {
+    let Some(m) = Machines::find(firered) else { return };
+    let laid = |d: Cell| named.iter().find(|n| (n[0], n[1]) == (d.0, d.1)).map(|n| Cell(n[2], n[3]));
+    let (Some(left), Some(right)) = (laid(m.left.door), laid(m.right.door)) else { return };
+    let width = map.width();
+    let mut put = |c: Cell, id: u16| {
+        if map.in_bounds(c) {
+            let i = c.1 as usize * width + c.0 as usize;
+            map.cells[i] = map.cells[i] & !0x3ff | id;
+        }
+    };
+    for door in [left, right] {
+        put(door, metatile::DOOR);
+        put(door.offset(Cell(0, -2)), metatile::LIGHT_GREEN);
+    }
+    // FireRed's four cable cells, from the right machine to the left one.
+    for k in 1..=CABLE_CELLS as i32 {
+        let top = Cell(right.0 - k, right.1 - 2);
+        put(top, metatile::CABLE_TOP);
+        put(top.offset(Cell(0, 1)), metatile::CABLE_BOTTOM);
+    }
+}
 
 /// What the scene has shown so far, for the tests and the hidden run's report: each machine's lamps and door looks (a
 /// bit set of Lamp::bit / DoorGlow::bit, index 0 the right machine), the cable cells the ball stood on, and how open
