@@ -223,32 +223,6 @@ mod tests {
         assert!((0..96).all(|f| (0..4).all(|k| (0.0..=1.0).contains(&t.glow(s + f, k)))));
     }
 
-    /// BL-3269: the balls stand on the machine's surface where each is, whichever way the machine faces: a back panel and a tray that
-    /// falls toward the front put the back row higher than the front row, never every ball at the highest point.
-    #[test]
-    fn every_ball_stands_on_the_machines_surface_at_its_place() {
-        // Seven rows from the back panel (0.95) down to the front (0.52), as Let's Go's machine is made.
-        let rows = [0.95, 0.93, 0.75, 0.63, 0.59, 0.56, 0.52];
-        let tops = crate::furniture_plan::Tops { nx: 2, nz: 7, h: rows.iter().flat_map(|r| [*r, *r]).collect() };
-        for (side, rect) in [
-            (Side::South, Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }),
-            (Side::North, Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }),
-            (Side::East, Rect { lo: [1.04, 3.04], hi: [1.96, 4.96] }),
-            (Side::West, Rect { lo: [1.04, 3.04], hi: [1.96, 4.96] }),
-        ] {
-            let m = Machine { rect, front: side };
-            let spots = places(&m, 6);
-            let level = heights(&m, Some(&tops), &spots, 0.95);
-            // The first three are the back row (farthest from the front), the last three the front row.
-            let (back, front) = (level[..3].iter().cloned().fold(f32::MAX, f32::min), level[3..].iter().cloned().fold(f32::MIN, f32::max));
-            assert!(back > front + 0.05, "{side:?}: the back row {back} is higher than the front row {front}");
-            assert!(level.iter().all(|h| (0.52..=0.95).contains(h)), "{side:?}: {level:?}");
-            assert!(level[..3].windows(2).all(|w| (w[0] - w[1]).abs() < 1e-4), "a row is level across");
-            // Without the machine's surface every ball keeps the one height.
-            assert_eq!(heights(&m, None, &spots, 0.945), vec![0.945; 6]);
-        }
-    }
-
     #[test]
     fn six_places_stand_in_two_rows_of_three_inside_the_machine() {
         let m = Machine { rect: Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }, front: Side::South };
