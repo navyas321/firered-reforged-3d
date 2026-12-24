@@ -2701,17 +2701,17 @@ pub(super) fn give_meshes(
 
 /// `Game::door_cells` of the install in the assets folder (its scenery manifest's door records).
 pub(super) fn door_cells_of_install(world: &firered_native_prototype::World) -> HashMap<String, Vec<(firered_native_prototype::Cell, firered_native_prototype::door_anim::DoorSound)>> {
-    door_cells_on(load_scenery(), world)
+    door_cells_on(load_scenery(world), world)
 }
 fn door_cells_on(mut scenery: Scenery, world: &firered_native_prototype::World) -> HashMap<String, Vec<(firered_native_prototype::Cell, firered_native_prototype::door_anim::DoorSound)>> {
     // The import's records hold FireRed's cells: a zone of the made world has cells of its own, as the drawing does (`keep_to`).
     scenery.keep_to(world);
     scenery.door_cells()
 }
-fn load_scenery() -> Scenery {
+fn load_scenery(world: &firered_native_prototype::World) -> Scenery {
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/scenery.json");
-    scenery_from(&path)
+    scenery_for(&path, world)
 }
 /// One map's height file (and its walls file beside it) read and parsed: the part of `scenery_from` that `parse_heights` runs on worker threads.
 pub(crate) fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> Option<Heights> {
@@ -2850,12 +2850,28 @@ fn parse_heights(root: &std::path::Path, manifest: &serde_json::Value) -> HashMa
     })
 }
 /// The scenery manifest at `path` and the height files beside it, as the game reads them.
+/// `scenery_from` for `world`: in a made world a place that a zone replaces has nothing of the import read for it.
+fn scenery_for(path: &std::path::Path, world: &firered_native_prototype::World) -> Scenery {
+    // (`keep_to`'s own rule, ahead of the reading: in a made world only a map of world.json with no zone has the import's drawing)
+    if world.maps.iter().all(|m| m.heights.is_empty()) {
+        return scenery_from(path);
+    }
+    let kept: std::collections::HashSet<&str> = world.maps.iter().filter(|m| m.heights.is_empty()).map(|m| m.id.as_str()).collect();
+    scenery_of(path, &|map| kept.contains(map))
+}
 fn scenery_from(path: &std::path::Path) -> Scenery {
+    scenery_of(path, &|_| true)
+}
+/// The manifest at `path` read, for the maps `kept` says.
+fn scenery_of(path: &std::path::Path, kept: &dyn Fn(&str) -> bool) -> Scenery {
     let Ok(text) = std::fs::read_to_string(path) else { return Scenery::default() };
-    let manifest: serde_json::Value = match serde_json::from_str(&text) {
+    let mut manifest: serde_json::Value = match serde_json::from_str(&text) {
         Ok(v) => v,
         Err(e) => { eprintln!("Let's Go scenery manifest error: {e}"); return Scenery::default() }
     };
+    if let Some(entries) = manifest.as_object_mut() {
+        entries.retain(|map, _| kept(map));
+    }
     let root = path.parent().and_then(|p| p.parent()).map(|p| p.to_path_buf()).unwrap_or_default();
     let mut out = Scenery::default();
     let mut heights = parse_heights(&root, &manifest);
@@ -3120,6 +3136,7 @@ pub(super) fn setup(
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    sim: Res<super::Simulation>,
 ) {
     let from = std::time::Instant::now();
     // assets/models/slice-models.json beside the exe (written by tools/letsgo importers from the
@@ -3184,7 +3201,7 @@ pub(super) fn setup(
     }
     c.insert_resource(previews);
     c.insert_resource(catalog);
-    c.insert_resource(load_scenery());
+    c.insert_resource(load_scenery(&sim.world));
     c.insert_resource(SceneResidency::default());
     c.insert_resource(read_rooms());
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
@@ -6056,6 +6073,24 @@ mod tests {
         }
         std::fs::write(dir.join("letsgo/scenery.json"), serde_json::Value::Object(manifest).to_string()).unwrap();
         scenery_from(&dir.join("letsgo/scenery.json"));
+    }
+
+    /// A place a made zone replaces is not read: not its height file (here one the game would stop on), nothing of it kept.
+    #[test]
+    fn a_made_world_reads_nothing_for_a_place_a_zone_replaces() {
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-replaced-unread-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let mut manifest = serde_json::Map::new();
+        for (map, buildings) in [("pallet", serde_json::json!([[0.0, 1.0, 0.0, 1.0]])), ("saffron_connection", serde_json::json!([]))] {
+            let height = serde_json::json!({"res": 1, "width": 1, "height": 1, "grid": [[0.0]], "trees": [], "holes": [], "cover": [[1.0]], "buildings": buildings, "edge_tints": {}});
+            std::fs::write(dir.join(format!("letsgo/{map}_height.json")), height.to_string()).unwrap();
+            manifest.insert(map.into(), serde_json::json!({"scenes": [], "heights": format!("letsgo/{map}_height.json")}));
+        }
+        std::fs::write(dir.join("letsgo/scenery.json"), serde_json::Value::Object(manifest).to_string()).unwrap();
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        world.maps.iter_mut().find(|m| m.id == "pallet").unwrap().heights = vec![0.];
+        let scenery = super::scenery_for(&dir.join("letsgo/scenery.json"), &world);
+        assert!(scenery.heights.contains_key("saffron_connection") && !scenery.heights.contains_key("pallet"), "{:?}", scenery.heights.keys());
     }
 
     /// D-260: a cell listed in <map>_walls.json (an invisible wall: a side of a blocked cell nothing drawn shows) has no cover

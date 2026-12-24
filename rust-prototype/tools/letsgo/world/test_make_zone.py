@@ -2728,8 +2728,8 @@ def test_a_zone_the_game_never_takes_and_fire_red_holds_no_place_in_is_not_made(
         (tmp_path / 'layers' / (name + '.json')).write_text('{}')
     passed = []
     made = make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None, tick=lambda done, of: passed.append((done, of)))
-    assert sorted(made) == ['held', 'meadow', 'road']
-    assert not (tmp_path / 'models' / 'pen.glb').exists()
+    assert sorted(made) == ['held', 'meadow']      # the pens have walked ground too: with no place of FireRed's it is never seen
+    assert not (tmp_path / 'models' / 'pen.glb').exists() and not (tmp_path / 'models' / 'road.glb').exists()
     assert passed[-1] == (4, 4), 'Setup\'s bar still ends'
 
 

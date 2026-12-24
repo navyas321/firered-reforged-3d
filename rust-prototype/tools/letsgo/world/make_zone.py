@@ -2353,11 +2353,15 @@ def made_piece(world, model, donor, zone):
     return dict(model=uri, at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress=True), {uri, *worn(data)}
 
 
-def ground_of_place(world, zone, dress):
+def ground_of_place(world, zone, dress, under=()):
     """(the pieces of an added place's made ground, their files); ([], set()) where its kind has none."""
     placed_, files = [], set()
     tops = {'r': 1.0, **{letter: edge['top'] for letter, edge in dress.get('edges', {}).items() if edge.get('top')}}
     zone = made_ground.closed(zone)
+    if under:      # a building stands on those cells: floor under it, no mass whose top shows inside its arch
+        cells = zone['cells']      # a hall may reach over water or past the zone: its shut cells alone
+        shut = {(x, z) for x, z in under if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#'}
+        zone = dict(zone, cells=floored(cells, shut))
     shapes = made_ground.faces(zone, tops) if dress.get('ground') else {}
     chosen = {}      # role -> (donor, how it is worn): a later row of the dress says more than an earlier one
     for donor, wear in dress.get('ground') or ():
@@ -3021,12 +3025,10 @@ def ground_drawn(model, origin):
 
 
 def never_shown(world, name, zone):
-    """A zone the game leaves out (no walked cell, none its layer could open) that holds no place of FireRed's (no layers file): Let's Go's GO
-    Park pens. Nothing of it is made. A world with no layers folder is made whole."""
+    """A zone that holds no place of FireRed's (no layers file): Let's Go's GO Park pens and meadow. The player is never there, so nothing of it
+    is made, walked ground or not. A zone with no cells (a model alone) and a world with no layers folder are made."""
     layers = os.path.join(world, 'layers')
-    cells = zone.get('cells')
-    return (bool(cells) and not any('.' in row for row in cells) and not zone.get('shut')
-            and os.path.isdir(layers) and not os.path.isfile(os.path.join(layers, name + '.json')))
+    return bool(zone.get('cells')) and os.path.isdir(layers) and not os.path.isfile(os.path.join(layers, name + '.json'))
 
 
 def zones_of(world):
@@ -3188,6 +3190,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                         dresses[kind] = kind_dress(romfs, world, work, kind) or plain_dress(world)
                     dress, worn_dress = dresses[kind]
                     houses, their_files, taken = buildings(zone, zones, pieces, log, warps=warps_of(world, name))
+                    housed = set(taken)
                     stall, stall_files, stocked = goods(zone, pieces, log)
                     room, room_files, filled = furnished(zone, pieces, log)
                     rocks, rock_files, mounded = mounds(zone, kind, pieces, log)
@@ -3199,7 +3202,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     walled_in = lift_dress(romfs, world, work, name, zones, dress)
                     def whole(cells):      # the place's pieces over one layout of its cells: the dress's, on the made ground or between the made walls
                         laid = dict(zone, cells=floored(cells, filled))
-                        base, theirs = ground_of_place(world, laid, dress)
+                        base, theirs = ground_of_place(world, laid, dress, under=housed)
                         walls_, their_walls, walled = room_walls(world, laid, walled_in, laid['cells'])
                         return base + walls_ + dressed(laid, dress, set(taken) | walled, busy, ground=not base), theirs | their_walls
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json

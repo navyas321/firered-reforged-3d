@@ -1,6 +1,7 @@
 """The second dress of one kind of place, on a made-up Brilliant Diamond room: no game files."""
 import json
 import os
+import struct
 import sys
 
 from PIL import Image
@@ -245,3 +246,20 @@ def test_a_prop_that_stands_on_the_ice_stands_on_ice():
     pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2), piece('P_D_004_Piller_01', 4, at=(20, 3, 20))]
     ice = next(o for o in sinnoh_dress.tiled(zone, pieces, meshes.__getitem__) if o[0]['name'] == 'ice_made')
     assert any(all(3 <= p[0] <= 4 and 2 <= p[2] <= 3 for p in ice[1][i:i + 4]) for i in range(0, len(ice[1]), 4))
+
+
+def test_a_wall_picture_that_is_an_atlas_gives_only_its_straight_courses(tmp_path):
+    """A set's wall picture laid whole over every top and side showed its corner pieces and their black corner: black wedges over the rooms."""
+    atlas = Image.new('RGBA', (64, 64), (90, 80, 70, 255))
+    atlas.paste((0, 0, 0, 255), (0, 0, 16, 16))
+    atlas.paste((10, 200, 10, 255), (0, 32, 64, 64))      # the straight courses
+    plain = Image.new('RGBA', (64, 64), (90, 80, 70, 255))
+    for name, picture, height, colour in (('atlas', atlas, 32, (10, 200, 10, 255)), ('plain', plain, 64, (90, 80, 70, 255))):
+        drawn = [(dict(name=name, pictures={slot: name for slot in sinnoh_dress.PICTURE}), [(0, 0, 0), (1, 0, 0), (1, 0, 1)], [(0, 1, 0)] * 3,
+                  [(0.0, 0.0), (1.0, 0.0), (1.0, 0.5)], [(0, 1, 2)])]
+        (tmp_path / name).mkdir()
+        model, settings = sinnoh_dress.as_model(drawn, lambda p: picture, str(tmp_path / name))
+        with Image.open(tmp_path / name / (name + '.png')) as made:
+            assert made.size == (64, height) and made.getpixel((2, 2)) == colour, name
+        data = model['meshes'][0]['data']
+        assert struct.unpack_from('<8f', data, 64)[7] == (1.0 if name == 'atlas' else 0.5), name      # as large on the wall as before
