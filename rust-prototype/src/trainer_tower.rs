@@ -104,6 +104,12 @@ impl Tower {
     pub fn record(&self) -> &Record {
         &self.records[self.index()]
     }
+    /// A state made to stand on floor `floor` of a run (a scene's start): the floors under it cleared, a DOUBLE's where its box is one.
+    pub fn stand_on(&mut self, floor: u8, double: bool) {
+        self.mode = u8::from(double);
+        self.record_mut().floors_cleared = floor.saturating_sub(1);
+    }
+
     fn record_mut(&mut self) -> &mut Record {
         let i = self.index();
         &mut self.records[i]
