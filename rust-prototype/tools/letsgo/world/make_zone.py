@@ -1646,16 +1646,11 @@ def one_thing(model):
 # thing when it has one (THINGS: the model, and which of its parts), stood on the middle of the cell's floor, its own size unless that is wider
 # than the cell, then shrunk evenly to fit; when it has none (the stand), built by rule in the material of what stands beside it (stand.py).
 THINGS = {'door': ('town008_door03.gfbmdl', None)}                       # a door one cell wide (`doors_made`), its back to the wall north
-# FireRed's computer (`pc`, and every one a room's furniture lacks) is a house's of Let's Go, whole and at its own size: its desk, the monitor on it
-# and the screen's picture, three parts of one room. Let's Go's own Centers hold none. Never shrunk to the cell (owner 12-24: the Center's healing
-# machine, shrunk to a quarter, was a thin frame at the floor with no screen).
-COMPUTER_ROOM = 't011r0102'
-COMPUTER = 'bm_desk01|bm_pc01|pclight2'
-
-
-# the narrow cabinet the monitor stands on where the desk has no room, its top, and the height the monitor's foot has on the desk
-PC_STAND, PC_STAND_TOP, PC_MONITOR_FOOT = ('t001r0201', 'shelf05_1'), 0.77, 0.65
-PC_MONITOR = 'bm_pc01|pclight2'
+# FireRed's computer (`pc`, and every one a room's furniture lacks) is the PC Let's Go's Centers wore before, whole and at its own size: its
+# monitor on its low desk, two parts of one room (owner 12-24: "Why wasn't the previous pc in pkmn centers used?"; D-1288). Never shrunk to the
+# cell (the Center's healing machine, shrunk to a quarter, was a thin frame at the floor with no screen).
+COMPUTER_ROOM = 'r025r0101'
+COMPUTER = 'pc01_1|bm_desk02_1'
 
 
 def beside_free(model, zone, x, z, floor):
@@ -1678,25 +1673,14 @@ def beside_free(model, zone, x, z, floor):
 
 def computer(pieces, x, z, floor, turn=0, beside=None):
     """(the pieces of a computer on the cell's floor, their files), or None where Let's Go's room is not at hand. `beside`: beside_free()'s;
-    a desk that would stand in something is moved off it by no more than it overhangs its cell, and else the monitor stands on a cabinet."""
+    a desk that would stand in something is moved off it by as much as it takes (it is wider than one cell); with no room for it, off the left."""
     stood = pieces.part(COMPUTER_ROOM, COMPUTER)
     if not stood:
         return None
-    cx, y = x + 0.5, round(floor, 4)
-    put = lambda got, at, up=0: dict(model=got[0], at=[round(at, 4), round(y + up, 4), z + 0.5], turn=turn, scale=[1, 1, 1])
-    files = lambda *got: {f for g in got for f in [g[0], *g[1]]}
     left, right = beside if beside and turn % 180 == 0 else (x - 2, x + 3)
     half = stood[2] / 2
-    over = half - 0.5
-    off_left, off_right = max(0, left - (cx - half)), max(0, cx + half - right)
-    shifted = cx + off_left - off_right
-    if max(off_left, off_right) <= over + 1e-6 and shifted - half >= left - 1e-6 and shifted + half <= right + 1e-6:
-        return [put(stood, shifted)], files(stood)
-    stand, monitor = pieces.part(*PC_STAND), pieces.part(COMPUTER_ROOM, PC_MONITOR)
-    if not stand or not monitor:
-        return [put(stood, cx)], files(stood)
-    within = lambda wide: min(max(cx, left + wide / 2), right - wide / 2) if right - left >= wide else cx
-    return [put(stand, within(stand[2])), put(monitor, within(monitor[2]), PC_STAND_TOP - PC_MONITOR_FOOT)], files(stand, monitor)
+    at = max(left + half, min(x + 0.5, right - half))
+    return [dict(model=stood[0], at=[round(at, 2), round(floor, 4), z + 0.5], turn=turn, scale=[1, 1, 1])], {stood[0], *stood[1]}
 
 
 def asked_of(world, zone):
