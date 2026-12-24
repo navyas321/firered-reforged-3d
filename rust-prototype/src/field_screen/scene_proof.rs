@@ -303,6 +303,11 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         Err(end) => return end,
     };
     let talk = about.contains(" (press A)");
+    // A scene that pushes a boulder starts with STRENGTH already used (the recipe's badges and moves let the player; the question
+    // at the boulder is not this scene).
+    if about.contains("push the boulder") {
+        app.world_mut().resource_mut::<Session>().state.events.flag_set(firered_native_prototype::field_move::FLAG_SYS_USE_STRENGTH);
+    }
     let line = !talk && (state_maker::walks_into_line(spec) || about.contains("push the boulder"));
     let (mut facing, at) = {
         let game = &app.world().resource::<Simulation>().game;
@@ -444,6 +449,10 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             if speakers.insert(tag.clone()) {
                 println!("PROOF SPEAKER {tag} | {}", said(&app).unwrap_or_default().replace('\n', " "));
             }
+        }
+        // (a box the game itself put up, with no script behind it, is closed by the player's A, as in play: not by the field's)
+        if n % 4 == 2 && asked.is_none() && !app.world().resource::<Field>().active() && app.world().resource::<Simulation>().game.dialogue.is_some() {
+            tick(&mut app, Input { direction: None, run: false, interact: true });
         }
         // (a walk the script gave the player is moved by the game's own ticks)
         if app.world().resource::<Simulation>().game.motion.is_some() {
