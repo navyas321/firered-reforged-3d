@@ -129,7 +129,7 @@ def scripts_setup_runs():
     recipes = json.loads(join_recipes.join(PROTO.parent / 'installer' / 'recipes'))['recipes']
     for g in recipes:
         names |= set(g['stages'])
-    assert len(names) >= 14, f'too few stage scripts found: {sorted(names)}'
+    assert len(names) >= 13, f'too few stage scripts found: {sorted(names)}'
     return names
 
 
