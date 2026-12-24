@@ -10,8 +10,7 @@
 //!
 //! Where the balls stand is a rule, not a list of rooms: the machine is the plan's piece of kind "healing machine"
 //! (rooms.rs, by the metatile FireRed's map has for it) and the balls take six places on its top, two rows of three.
-use crate::floor_geom::{Rect, Side};
-use crate::rooms;
+use crate::floor_geom::{Rect, Side};
 use crate::{Cell, Map};
 
 /// Frames between one ball put down and the next (PokeballGlowEffect_PlaceBalls: sTimer = 25).
@@ -153,7 +152,7 @@ pub fn machine(map: &Map, near: Cell) -> Option<Machine> {
         let c = r.centre();
         (c[0] - here[0]).powi(2) + (c[1] - here[1]).powi(2)
     };
-    rooms::plan(map)
+    crate::furniture_plan::plan(map)
         .pieces
         .iter()
         .filter(|p| p.kind == KIND)
@@ -166,10 +165,10 @@ pub fn machine(map: &Map, near: Cell) -> Option<Machine> {
 /// The machines FireRed's blocks make: for each group of touching cells whose metatile is the machine's, the row of it
 /// nearest the south as a rectangle.
 fn blocks(map: &Map) -> Vec<Rect> {
-    let kinds = rooms::kinds();
+    let kinds = crate::cell_kinds::kinds();
     let cells: Vec<Cell> = (0..map.height() as i32)
         .flat_map(|z| (0..map.width() as i32).map(move |x| Cell(x, z)))
-        .filter(|c| kinds.by_metatile.get(&rooms::metatile(map, *c)).is_some_and(|k| k == KIND))
+        .filter(|c| kinds.by_metatile.get(&crate::cell_kinds::metatile(map, *c)).is_some_and(|k| k == KIND))
         .collect();
     let mut left = cells.clone();
     let mut out = Vec::new();
@@ -214,11 +213,11 @@ pub fn places(m: &Machine, n: usize) -> Vec<[f32; 2]> {
 /// BL-3269: the height each ball's bottom stands at: the machine's own surface at its place (the Let's Go machine has a back panel
 /// and a tray that falls toward its front, so its highest point is no place for a ball), `top` where the machine's surface is not
 /// known (an import from before, or a machine that is only FireRed's picture on its block).
-pub fn heights(m: &Machine, tops: Option<&rooms::Tops>, spots: &[[f32; 2]], top: f32) -> Vec<f32> {
+pub fn heights(m: &Machine, tops: Option<&crate::furniture_plan::Tops>, spots: &[[f32; 2]], top: f32) -> Vec<f32> {
     spots
         .iter()
         .map(|at| tops.map_or(top, |t| {
-            let (u, v) = rooms::piece_uv(&m.rect, m.front, *at);
+            let (u, v) = crate::furniture_plan::piece_uv(&m.rect, m.front, *at);
             t.at(u, v)
         }))
         .collect()
@@ -227,14 +226,14 @@ pub fn heights(m: &Machine, tops: Option<&rooms::Tops>, spots: &[[f32; 2]], top:
 /// The piece of furniture the machine's places lie over when the plan has no machine piece of its own (a Center built from Let's Go's
 /// things whose nurse's counter stands on the machine's cells, as Pewter's and Route 4's): the balls rest on ITS surface, never on the
 /// floor under it. None where the machine is a piece, or nothing stands there (a Center drawn as FireRed's flat blocks).
-pub fn piece_under<'a>(plan: &'a rooms::Plan, m: &Machine) -> Option<&'a rooms::Piece> {
+pub fn piece_under<'a>(plan: &'a crate::furniture_plan::Plan, m: &Machine) -> Option<&'a crate::cell_kinds::Piece> {
     if plan.pieces.iter().any(|p| p.kind == KIND) {
         return None;
     }
-    plan.pieces.iter().filter(|p| p.class == rooms::Class::Piece).max_by(|a, b| cover(a, m).total_cmp(&cover(b, m))).filter(|p| cover(p, m) > 0.)
+    plan.pieces.iter().filter(|p| p.class == crate::cell_kinds::Class::Piece).max_by(|a, b| cover(a, m).total_cmp(&cover(b, m))).filter(|p| cover(p, m) > 0.)
 }
 
-fn cover(p: &rooms::Piece, m: &Machine) -> f32 {
+fn cover(p: &crate::cell_kinds::Piece, m: &Machine) -> f32 {
     p.cells.iter().map(|c| m.rect.covers(*c)).sum()
 }
 
@@ -314,7 +313,7 @@ mod tests {
     fn every_ball_stands_on_the_machines_surface_at_its_place() {
         // Seven rows from the back panel (0.95) down to the front (0.52), as Let's Go's machine is made.
         let rows = [0.95, 0.93, 0.75, 0.63, 0.59, 0.56, 0.52];
-        let tops = rooms::Tops { nx: 2, nz: 7, h: rows.iter().flat_map(|r| [*r, *r]).collect() };
+        let tops = crate::furniture_plan::Tops { nx: 2, nz: 7, h: rows.iter().flat_map(|r| [*r, *r]).collect() };
         for (side, rect) in [
             (Side::South, Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }),
             (Side::North, Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }),
@@ -390,7 +389,7 @@ mod tests {
         let w = world();
         let centers: Vec<&Map> = w.maps.iter().filter(|m| m.source.ends_with("_PokemonCenter_1F")).collect();
         assert!(!centers.is_empty(), "no Center in the world");
-        let blocks: Vec<&str> = centers.iter().filter(|m| !rooms::built(m)).map(|m| m.source.as_str()).collect();
+        let blocks: Vec<&str> = centers.iter().filter(|m| !crate::furniture_plan::built(m)).map(|m| m.source.as_str()).collect();
         assert!(blocks.is_empty(), "Centers still drawn as FireRed's blocks: {blocks:?}");
     }
 
@@ -408,7 +407,7 @@ mod tests {
         let (mut built_rooms, mut block_rooms, mut named) = (0, 0, 0);
         for m in &w.maps {
             for n in m.npcs.iter().filter(|n| n.graphics == "OBJ_EVENT_GFX_NURSE" && m.service(n) == Some(Service::Heal)) {
-                if !rooms::built(m) && blocks(m).is_empty() && rooms::plan(m).pieces.iter().all(|p| p.kind != KIND) {
+                if !crate::furniture_plan::built(m) && blocks(m).is_empty() && crate::furniture_plan::plan(m).pieces.iter().all(|p| p.kind != KIND) {
                     // The decomp's own case (the doc above): no machine anywhere in the room, the effect's sprites at the fixed place beside the nurse.
                     assert!(!n.script.contains("PokemonCenter"), "{}: a Pokemon Center's nurse in a room with no machine drawn", m.source);
                     let got = machine(m, n.at).unwrap_or_else(|| panic!("{}: no place for the balls", m.source));
@@ -417,12 +416,12 @@ mod tests {
                     named += 1;
                     continue;
                 }
-                if rooms::built(m) {
+                if crate::furniture_plan::built(m) {
                     built_rooms += 1;
-                    assert!(rooms::plan(m).pieces.iter().any(|p| p.kind == KIND), "{}: a built Center with a nurse and no healing machine piece", m.source);
+                    assert!(crate::furniture_plan::plan(m).pieces.iter().any(|p| p.kind == KIND), "{}: a built Center with a nurse and no healing machine piece", m.source);
                     // 0.17.2: the PC terminal beside the nurse's counter is drawn too (the owner: the Cerulean Center's machine and PC look great; the
                     // others' were broken). Which part draws them is tools/letsgo/test_center_pieces.py's (the Cerulean Center's, in every Center).
-                    assert!(rooms::plan(m).pieces.iter().any(|p| p.kind == "PC"), "{}: a built Center with a nurse and no PC piece", m.source);
+                    assert!(crate::furniture_plan::plan(m).pieces.iter().any(|p| p.kind == "PC"), "{}: a built Center with a nurse and no PC piece", m.source);
                 } else {
                     block_rooms += 1;
                     assert!(!blocks(m).is_empty(), "{}: a room with a nurse and no machine drawn (no piece, no FireRed blocks)", m.source);
@@ -452,7 +451,7 @@ mod tests {
         let mut found_any = 0;
         for m in &w.maps {
             for n in m.npcs.iter().filter(|n| n.graphics == "OBJ_EVENT_GFX_NURSE" && m.service(n) == Some(Service::Heal)) {
-                let (plan, mach) = (rooms::plan(m), machine(m, n.at).unwrap());
+                let (plan, mach) = (crate::furniture_plan::plan(m), machine(m, n.at).unwrap());
                 let Some(under) = piece_under(&plan, &mach) else { continue };
                 found_any += 1;
                 for at in places(&mach, PLACES) {

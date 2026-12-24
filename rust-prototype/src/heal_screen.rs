@@ -17,13 +17,13 @@ use super::battle_stage::{BALL_RADIUS, BALL_SCALE};
 const HEAL_REACH: f32 = 6.;
 
 /// The rectangle of the plan around the balls' places.
-fn around(balls: &[[f32; 3]]) -> firered_native_prototype::rooms::Rect {
+fn around(balls: &[[f32; 3]]) -> firered_native_prototype::floor_geom::Rect {
     let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
     for b in balls {
         lo = [lo[0].min(b[0] - BALL_RADIUS * 2.), lo[1].min(b[2] - BALL_RADIUS * 2.)];
         hi = [hi[0].max(b[0] + BALL_RADIUS * 2.), hi[1].max(b[2] + BALL_RADIUS * 2.)];
     }
-    firered_native_prototype::rooms::Rect { lo, hi }
+    firered_native_prototype::floor_geom::Rect { lo, hi }
 }
 
 /// How many times wider than the row of balls the close view is (the row spans a third of the picture's width).
@@ -34,7 +34,7 @@ const POP: f32 = 6.;
 const LIFT: f32 = 0.004;
 /// Where the top of the machine lies in a Center drawn as FireRed's blocks (its machine cells are solid blocks there, as every
 /// solid cell of such a room is): the top of that block, never the floor beneath it.
-const FLAT_TOP: f32 = firered_native_prototype::rooms::BLOCK_TOP;
+const FLAT_TOP: f32 = firered_native_prototype::furniture_plan::BLOCK_TOP;
 /// The warm colour of the glow.
 const WARM: [f32; 3] = [1.0, 0.86, 0.35];
 
@@ -45,7 +45,7 @@ pub(super) fn seat(top: f32, at: [f32; 2]) -> Vec3 {
 
 /// BL-3269: how the machine's glow pad lies on its top: tilted along the slope of the surface (the tray falls toward the machine's front),
 /// and the height of its middle. A flat pad at `top` where the surface is not known.
-fn pad_lie(machine: &heal_scene::Machine, tops: Option<&firered_native_prototype::rooms::Tops>, top: f32) -> (Quat, f32) {
+fn pad_lie(machine: &heal_scene::Machine, tops: Option<&firered_native_prototype::furniture_plan::Tops>, top: f32) -> (Quat, f32) {
     let Some(t) = tops else { return (Quat::IDENTITY, top) };
     let f = machine.front.step();
     let [w, d] = machine.rect.size();
@@ -232,7 +232,7 @@ pub(super) fn update(
             let flat = |h: &ZoneHeal| Vec3::new(h.0.at[0], 0., h.0.at[2]).distance(near);
             let said = screens.iter().map(|(h, _)| h).filter(|h| flat(h) < HEAL_REACH && !h.0.balls.is_empty()).min_by(|a, b| flat(a).total_cmp(&flat(b))).map(|h| h.0.clone());
             let machine = match &said {
-                Some(h) => Some(Machine { rect: around(&h.balls), front: firered_native_prototype::rooms::Side::South }),
+                Some(h) => Some(Machine { rect: around(&h.balls), front: firered_native_prototype::cell_kinds::Side::South }),
                 None => heal_scene::machine(map, nurse.at),
             };
             if let Some(machine) = machine {
@@ -413,7 +413,7 @@ mod tests {
     /// third of its width, the same for any team (the view is of the six places).
     #[test]
     fn the_close_view_has_the_row_of_balls_a_third_of_the_picture_wide() {
-        let m = heal_scene::Machine { rect: firered_native_prototype::rooms::Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }, front: firered_native_prototype::rooms::Side::South };
+        let m = heal_scene::Machine { rect: firered_native_prototype::floor_geom::Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }, front: firered_native_prototype::cell_kinds::Side::South };
         let top = 0.945;
         let look = balls_view(&m, top, 16. / 9.);
         // The view is the same whatever the team's size; each ball a team puts down is in the picture.
@@ -433,7 +433,7 @@ mod tests {
     /// radius above it), all of them the game's one ball size.
     #[test]
     fn each_ball_stands_with_its_bottom_on_the_machine_at_its_place() {
-        let m = heal_scene::Machine { rect: firered_native_prototype::rooms::Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }, front: firered_native_prototype::rooms::Side::South };
+        let m = heal_scene::Machine { rect: firered_native_prototype::floor_geom::Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }, front: firered_native_prototype::cell_kinds::Side::South };
         let top = 0.945;
         for n in 1..=6 {
             let spots = heal_scene::places(&m, n);

@@ -16,7 +16,7 @@
 use super::{field_screen::Field, Simulation};
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
-use firered_native_prototype::rooms::Side;
+use firered_native_prototype::cell_kinds::Side;
 use firered_native_prototype::teleporter_scene::{Lamp, Machine, Machines};
 
 /// Where the top of a wall block of a map drawn as plain blocks lies (presentation.rs spawn_map_blocks: 0.55 high, its

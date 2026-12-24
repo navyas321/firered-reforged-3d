@@ -9,14 +9,14 @@
 //! - story: what of FireRed's story plays there, shown only when the automatic play test has played it through: every
 //!   leg of the play test that plays the area's story is `reached` in playtest-results.json (tools/playtest.ps1 -Publish);
 //!   an area whose story is in the game and not yet played through says so;
-//! - rooms: how many of the area's indoor maps the room builder makes from Let's Go's furniture (rooms::built);
+//! - rooms: how many of the area's indoor maps the room builder makes from Let's Go's furniture (crate::furniture_plan::built);
 //! - state (the owner, 2026-12-01, BL-3201): an area is Done only with all three (the story played through there, every
 //!   outdoor map wears Let's Go's scenery, every room is built), Partly done with some of them, Not done with none.
 //!   The README's table shows the state, the story, the scenery, the rooms and the wild battles; walking and
 //!   entering buildings stay in the facts file.
 //! The facts go to docs/how-far-you-can-go.json; the test fails when that file or the README's table
 //! differs from what the game says. Run with FR3D_WRITE_FACTS=1 to write both, then read the diff.
-use firered_native_prototype::{Cell, Game, Input, World, battle, core, encounter, roam, rooms};
+use firered_native_prototype::{Cell, Game, Input, World, battle, core, encounter, roam};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -309,7 +309,7 @@ fn facts() -> Vec<Row> {
             // A Sevii map made by rule from Let's Go's pieces wears Let's Go's look too (it has no Let's Go model of its own).
             let with_scenery = outdoors.iter().filter(|m| fitted.contains(&m.id) || by_rule.contains(&m.id)).count();
             let scenery = all_some_none(with_scenery, outdoors.len(), "Yes", "In part", "Not yet");
-            let built = buildings.iter().filter(|m| rooms::built(m)).count();
+            let built = buildings.iter().filter(|m| crate::furniture_plan::built(m)).count();
             let rooms_built = match (built, buildings.len()) {
                 (_, 0) => "No buildings".to_string(),
                 (0, _) => "Not yet".to_string(),

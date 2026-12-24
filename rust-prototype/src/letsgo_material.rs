@@ -2771,7 +2771,7 @@ pub(super) fn sky(
     let map = s.world.map(&s.game.map);
     // S8: a room drawn as one whole Let's Go scene (the S.S. ANNE's deck) is open air: sky and daylight, not the black of a room.
     let open = p.letsgo_scenery && super::zone_scene::open_sky(&mut seen, zones.as_deref(), &s.world, &s.game.map, s.game.position);
-    let indoor = map.closed_over() && !firered_native_prototype::rooms::under_sky(map) && !open;      // SV-7: the sky goes by the tileset
+    let indoor = map.closed_over() && !firered_native_prototype::open_sky::under_sky(map) && !open;      // SV-7: the sky goes by the tileset
     if !shots.probe() {
         // A battle on the far stage has its own sky; a battle on the world of a room or a cave keeps the black (C8: never a sky under the ground).
         // The black stays while the field is what shows: the opening's rings and smear are the FIELD's picture (`scene_up` is false until they have covered it).

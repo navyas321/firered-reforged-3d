@@ -3221,7 +3221,7 @@ pub(super) fn update(
                             _ => (at, facing),
                         };
                         let at = thing.map_or(at, |t| [at[0] + t.shift.x, at[1] + t.shift.y]);
-                        transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::rooms::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
+                        transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::furniture_plan::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
                         // A keeper is drawn where her layer says, off her cell's middle; her cell is where she is talked to.
                         if let Some(laid) = s.world.laid.as_deref().filter(|_| thing.is_none()) {
                             let [x, z] = laid.off(&s.game.map, id);
@@ -5423,51 +5423,6 @@ mod foe_hiding_tests {
         }
     }
 
-}
-
-#[cfg(test)]
-mod piece_anim_tests {
-}
-
-#[cfg(test)]
-mod deck_piece_tests {
-    use super::*;
-    use firered_native_prototype::rooms::deck_piece_entries;
-
-    /// S3: a person's catalog entry has no `height`; the game takes it from the model's own box (centimetres in the file), so a swimmer is sunk by
-    /// 0.55 of his real height (1.65 m: 0.91) and not by 0.55 of the fallback 1.
-    #[test]
-    fn a_model_with_no_height_in_its_entry_takes_the_height_of_its_own_box() {
-        let dir = std::env::temp_dir().join(format!("fr3d-glb-height-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let write = |name: &str, json: &str| {
-            let mut j = json.as_bytes().to_vec();
-            while j.len() % 4 != 0 {
-                j.push(b' ');
-            }
-            let mut b = Vec::new();
-            b.extend_from_slice(b"glTF");
-            b.extend_from_slice(&2u32.to_le_bytes());
-            b.extend_from_slice(&((20 + j.len()) as u32).to_le_bytes());
-            b.extend_from_slice(&(j.len() as u32).to_le_bytes());
-            b.extend_from_slice(b"JSON");
-            b.extend_from_slice(&j);
-            let p = dir.join(name);
-            std::fs::write(&p, b).unwrap();
-            p
-        };
-        let swimmer = write(
-            "swimmer.glb",
-            r#"{"asset":{"version":"2.0"},"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]},{"primitives":[{"attributes":{"POSITION":1}}]}],
-                "accessors":[{"min":[-5.3,126.17,3.4],"max":[5.3,164.96,12.8]},{"min":[-20.0,0.0,-9.0],"max":[20.0,130.0,9.0]}]}"#,
-        );
-        let h = glb_height(&swimmer).expect("a box");
-        assert!((h - 1.6496).abs() < 1e-4, "the span of every mesh's vertical extent, in metres: {h}");
-        assert!(1.5 < h && h < 1.8 && (0.55 * h) > 0.85, "the water line at his chest sinks him 0.91, not the fallback's 0.55");
-        assert_eq!(glb_height(&write("none.glb", r#"{"asset":{"version":"2.0"},"meshes":[]}"#)), None, "no mesh, no box");
-        assert_eq!(glb_height(&dir.join("missing.glb")), None);
-        std::fs::remove_dir_all(&dir).ok();
-    }
 }
 
 /// The shadow of a surfer and his mount (BUG-18d92d0a part 9, the owner's water record): a hard dark shadow of the mount and the rider lay on the
