@@ -27,6 +27,16 @@ def movers(spots):
     return out
 
 
+# the grounds no cut tree grows on: water, and the decks laid over it
+BARE = frozenset(("sea", "bridge", "bridge02", "waterfall", "poolice", "poolhanada"))
+
+
+def bare(data):
+    """The zone's cells of a ground no tree grows on."""
+    kinds = data.get("floor_kinds", {})
+    return {(x, z) for z, line in enumerate(data.get("floor", ())) for x, c in enumerate(line) if kinds.get(c) in BARE}
+
+
 def zone(data):
     walked, ledges, water = set(), {}, set()
     for z, line in enumerate(data["cells"]):
@@ -51,7 +61,7 @@ def zone(data):
     carried = movers(data["spots"])
     carried.update(ledges)
     ledges = carried
-    return {"id": data["zone"], "width": data["width"], "height": len(data["cells"]), "walked": walked, "water": water, "ledges": ledges, "spots": spots, "joins": data["joins"]}
+    return {"id": data["zone"], "width": data["width"], "height": len(data["cells"]), "walked": walked, "water": water, "ledges": ledges, "spots": spots, "joins": data["joins"], "bare": bare(data)}
 
 
 def _edge(walked, side):

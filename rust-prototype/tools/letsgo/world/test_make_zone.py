@@ -551,6 +551,19 @@ def test_window_glass_is_the_material_s_sky_colour_with_its_picture_as_light_on_
     assert Image.open(os.path.join(tex, name + '.png')).getpixel((0, 0)) == (122, 224, 255, 255)
 
 
+@pytest.mark.parametrize('light, laid', [('lighttable01_t', False), ('cloud01', True)])
+def test_only_a_cloud_picture_is_laid_as_a_cloud_shadow(tmp_path, light, laid):
+    """A material's light-projection picture is the drifting cloud's, but the street lamps' globes name the light table (13 of 255): laid as a
+    cloud it stood them dark grey all day."""
+    model = dict(textures=['pane', light], materials=[dict(name='globe', shader='FieldObjectShader', maps=[('Texture01', 0), ('LightProjMap', 1)], switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+    settings = [dict(name='globe', shader='FieldObjectShader', switches={}, values={}, colors={}, render={},
+                     maps=[dict(slot='Texture01', picture='pane', sampler={}), dict(slot='LightProjMap', picture=light, sampler={})])]
+    tex = folder(tmp_path / 'tex', pane=(200, 200, 200, 255), **{light: (13, 13, 13, 255)})
+    j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    assert (j['materials'][0]['extras']['lg']['cloud'] >= 0) == laid
+
+
 def test_an_added_place_is_dressed_with_a_floor_in_every_open_cell_and_a_wall_where_it_ends():
     zone = dict(zone='house', width=3, height=3, cells=['###', '#.#', '###'], floor_kinds={'f': 'ground'}, floor=['...', '.f.', '...'])
     rows = make_zone.dressed(zone, dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/wall.glb'))
@@ -3623,6 +3636,23 @@ def test_a_thing_named_by_a_word_is_one_thing_however_many_the_model_holds(tmp_p
     out, _ = make_zone.make_things([('act', dict(cell=[1, 1], behavior=0x87))], zone, None, None, None, pieces, str(tmp_path), lambda *a: None)
     sign, = out
     assert sign['scale'] == [1, 1, 1], 'one sign fits its cell at its own size'
+
+
+def test_a_sign_s_board_is_not_stood_in_a_planter_while_the_cell_beside_keeps_one(tmp_path):
+    """Viridian's Pokemon Center: FireRed's sign is two cells, and one of them fell on Let's Go's flower box: a board stood in it. The sign
+    stands on its clear cell alone; both cells still read (the layers' rows are not touched). A sign of one cell keeps its board."""
+    rows = [dict(cell=[2, 8], behavior=0x87), dict(cell=[3, 8], behavior=0x87), dict(cell=[9, 8], behavior=0x87), dict(cell=[5, 5], behavior=0x86)]
+    assert make_zone.made_furniture.unstood(rows, {(2, 8), (9, 8), (5, 5)}) == {((2, 8), 0x87)}
+    assert make_zone.made_furniture.unstood(rows, {(2, 8), (3, 8)}) == set()      # both planted: nowhere better, they stay
+    (tmp_path / 'pieces').mkdir()
+    for name, material in (('flower', 'flower03_com'), ('bench', 'roadbench')):
+        body = json.dumps(dict(materials=[dict(name=material)])).encode()
+        (tmp_path / 'pieces' / (name + '.glb')).write_bytes(struct.pack('<4sIIII', b'glTF', 2, 20 + len(body), len(body), 0x4E4F534A) + body)
+    scene = [dict(model='pieces/flower.glb', at=[2.5, 0.0, 8.5]), dict(model='pieces/bench.glb', at=[3.5, 0.0, 8.5])]
+    face = lambda name, x, z: (0, [(x, 0, z), (x + 1, 0, z), (x, 0, z + 1)])
+    model = dict(materials=[dict(name='plant01_area02'), dict(name='roadstone01')])
+    faces = [(0, [(6, 0, 4), (7, 0, 4), (6, 0, 5)]), (1, [(1, 0, 1), (2, 0, 1), (1, 0, 2)])]
+    assert make_zone.planted_cells(scene, str(tmp_path), model, faces) == {(2, 8), (6, 4)}
 
 
 def shore_place(**more):

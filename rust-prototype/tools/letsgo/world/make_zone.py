@@ -666,6 +666,10 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         else:
             first = gf2glb.tex_name(model, source, sampler) if sampler else None
         lg = gf2glb.lg_extras(shim, model, source, shader, pictures.texdir, first)
+        # LightProjMap is the drifting cloud's picture, but the lamps' globes name the light table, black nearly all over: laid as a
+        # cloud it shaded them dark grey all day.
+        if lg['cloud'] >= 0 and not (gf2glb.tex_name(model, source, 'LightProjMap') or '').startswith('cloud'):
+            lg['cloud'] = -1
         ground = shader.startswith('FieldGroundShader')
         if ground and lg['tex'][1] >= 0 and lg['tex'][4] >= 0:
             lg['mix'] = 1      # Let's Go lays GrassTex02 over the first grass by GrassBlendTex (the game: letsgo_material::ground_mix)
@@ -3540,13 +3544,39 @@ def furniture_faces(model, origin):
                 yield corners
 
 
-def make_things(asked, zone, model, materials, pictures, pieces, world, log):
+PLANTED = ('flower', 'plant')      # the materials of Let's Go's flower beds and boxes
+
+
+def planted_cells(scene, world, model, faces):
+    """The cells Let's Go's planters hold: a placed flower piece's cell (`scene`: the zone's placed rows, files under `world`), and the cells
+    whose middle lies within a face of a plant's material in the zone's own model (`faces`: (material, three corners in cells))."""
+    out, worn_by = set(), {}
+    for row in scene:
+        uri = row['model']
+        if uri not in worn_by:
+            with open(os.path.join(world, uri), 'rb') as f:
+                head = f.read(20)
+                said = json.loads(f.read(struct.unpack('<I', head[12:16])[0]))
+            worn_by[uri] = any(m.get('name', '').startswith(PLANTED) for m in said.get('materials', []))
+        if worn_by[uri]:
+            out.add((int(row['at'][0]), int(row['at'][2])))
+    for material, corners, *_ in faces:
+        if model['materials'][material]['name'].startswith(PLANTED):
+            xs, zs = [c[0] for c in corners], [c[2] for c in corners]
+            out |= {(x, z) for x in range(int(min(xs)), int(max(xs)) + 1) for z in range(int(min(zs)), int(max(zs)) + 1)
+                    if min(xs) <= x + 0.5 <= max(xs) and min(zs) <= z + 0.5 <= max(zs)}
+    return out
+
+
+def make_things(asked, zone, model, materials, pictures, pieces, world, log, planted=frozenset()):
     """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
     out, files = [], set()
     hung_at = set()      # columns of the back wall that hung things have
     furnished = furnished_cells(zone)
     answers = {(tuple(a['cell']), a['behavior']) for what, a in asked if what == 'act'}
-    for (x, z), behavior in made_furniture.lacking([a for what, a in asked if what == 'act'], zone):
+    stands = [a for what, a in asked if what == 'act']
+    drop = made_furniture.unstood(stands, planted)
+    for (x, z), behavior in made_furniture.lacking([a for a in stands if (tuple(a['cell']), a['behavior']) not in drop], zone):
         span = 1
         while behavior in made_furniture.OWN_SIZE and ((x + span, z), behavior) in answers:
             span += 1
@@ -4075,8 +4105,10 @@ class Maker:
                     zones[name] = dict(zones[name], cells=marked)
                     write(os.path.join(world, 'zones', name + '.json'), json.dumps(zones[name]).encode())
                     shut_rows = marked
+                signs = any(what == 'act' and a['behavior'] in made_furniture.SIGNS for what, a in asked[name])
+                planted = planted_cells(placed_, world, own, list(triangles(own, zones[name]['origin']))) if signs and key else frozenset()
                 things, theirs = make_things(asked[name], zones[name], model if key else None, materials if key else None,
-                                             pictures if key else None, pieces, world, log)
+                                             pictures if key else None, pieces, world, log, planted)
                 placed_, used = placed_ + things, used | theirs
                 zone = zones[name]
                 if not key and zone.get('cells'):      # a place Let's Go lacks: its floor and walls are pieces
