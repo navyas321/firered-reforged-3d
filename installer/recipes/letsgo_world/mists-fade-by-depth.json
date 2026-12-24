@@ -1,0 +1,7 @@
+{
+  "id": "mists-fade-by-depth",
+  "areas": "all",
+  "changes": "A mist Let's Go fades where it meets the ground says so, and keeps its picture whole",
+  "gains": "mists with no hard edges where they meet floors, water and walls",
+  "at": "2.0.3"
+}
