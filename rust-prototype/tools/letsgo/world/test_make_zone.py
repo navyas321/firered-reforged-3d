@@ -3869,3 +3869,16 @@ def test_a_map_and_a_wide_board_hang_at_their_own_size_on_the_middle_of_their_ce
     asked = [('act', {'cell': [1 + i, 0], 'behavior': behavior}) for i in range(span)]
     out, _ = make_zone.make_things(asked, zone, None, None, None, Fake(), 'nowhere', print)
     assert [(p['model'], p['at'][0], p['scale']) for p in out] == [(donor, at, [1, 1, 1])]
+
+
+def test_water_outside_every_zone_s_box_goes_to_the_nearest_zone():
+    """Cerulean's inlet: Let's Go's sea lay there, in no zone's box, so no zone drew it and the cliff stood over sky."""
+    def zone(x, z, w, h, pack='a/one', kind='town'):
+        return dict(origin=[x, z], width=w, height=h, kind=kind, source=dict(pack=pack))
+    zones = dict(left=zone(0, 0, 4, 4), right=zone(8, 0, 4, 4, 'a/two', 'route'), room=zone(0, 0, 99, 99, 'a/three', 'room'), far=zone(0, 0, 99, 99, 'b/one'))
+    cells = lambda name: [(x, z) for x0, z0, w, h in make_zone.water_boxes(zones, name, 2) for x in range(x0, x0 + w) for z in range(z0, z0 + h)]
+    left, right = cells('left'), cells('right')
+    assert len(left) == len(set(left)) and len(right) == len(set(right)) and not set(left) & set(right), 'no water twice'
+    assert set(left) | set(right) == {(x, z) for x in range(-2, 14) for z in range(-2, 6)}, 'none of it left out'
+    assert make_zone.water_boxes(zones, 'left', 2)[0] == (0, 0, 4, 4)
+    assert (5, 1) in left and (6, 1) in right

@@ -53,3 +53,4 @@ This release clears up small faults in caves and gyms: the thin square around ro
 - Cerulean City's fountain and the splashes under cave waterfalls break up as they fall instead of standing as a white lump.
 - Nobody stands inside a pillar or a wall any more, as the scientist by the door of Cinnabar Gym did.
 - On the Sevii Islands and in the Safari Zone, rock that nobody walks on is one brown rock face with a flat top, as FireRed draws it, not a stair of little lawns.
+- Seas and rivers go on where they stopped short of the next place: the gap with sky in it north of Cerulean City is water now.

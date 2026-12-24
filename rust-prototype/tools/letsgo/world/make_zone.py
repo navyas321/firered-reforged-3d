@@ -1203,18 +1203,47 @@ def cut_to_box(mesh, bones, bone, box):
     return dict(mesh, polys=polys, data=b''.join(struct.pack(fmt, *row) for row in rows))
 
 
-def with_water(model, materials, texdir, waters, box):
-    """(model, materials) with what of every triangle of `waters` lies in `box` (x0, z0, width, height in the area's cells; cut_to_box): sheet,
-    band and bed as the pack holds them, each with its own materials, bones and pictures (copied beside the zone's)."""
+def with_water(model, materials, texdir, waters, box, more=()):
+    """(model, materials) with what of every triangle of `waters` lies in `box` (x0, z0, width, height in the area's cells; cut_to_box) or in
+    one of the boxes `more`: sheet, band and bed as the pack holds them, each with its own materials, bones and pictures (copied beside the
+    zone's)."""
     for water, settings, theirs in waters:
-        bones, kept = water['bones'], {}
+        bones, kept = water['bones'], []
         for group in water['groups']:
-            mesh = cut_to_box(water['meshes'][group['mesh']], bones, group['bone'], box)
-            if mesh:
-                kept[group['bone'], group['mesh']] = mesh
+            for each in (box, *more):
+                mesh = cut_to_box(water['meshes'][group['mesh']], bones, group['bone'], each)
+                if mesh:
+                    kept.append((group['bone'], mesh))
         if kept:
-            model, materials = joined(model, materials, texdir, water, settings, theirs, [(bone, mesh) for (bone, _), mesh in kept.items()])
+            model, materials = joined(model, materials, texdir, water, settings, theirs, kept)
     return model, materials
+
+
+def water_boxes(zones, name, margin=skirt.BORDER_REACH):
+    """[(x0, z0, width, height)] whose water the zone `name` draws of its area's packs: its own box, then its share of the cells no open-air
+    zone of the area covers, `margin` cells round them all, each cell the nearest zone's (owner())."""
+    area = lambda z: (z.get('source') or {}).get('pack', '').split('/')[0]
+    boxes = {n: (*z['origin'], z['width'], z['height']) for n, z in zones.items()
+             if n == name or (area(z) == area(zones[name]) and z.get('kind') in skirt.OUTDOOR and 'width' in z)}
+    x0, z0 = min(b[0] for b in boxes.values()) - margin, min(b[1] for b in boxes.values()) - margin
+    x1, z1 = max(b[0] + b[2] for b in boxes.values()) + margin, max(b[1] + b[3] for b in boxes.values()) + margin
+    covered = {(x, z) for bx, bz, w, h in boxes.values() for x in range(bx, bx + w) for z in range(bz, bz + h)}
+    out, open_runs = [], {}      # (x, width) -> [z0, height] of a run that goes on row by row
+    for z in range(z0, z1 + 1):
+        mine = [x for x in range(x0, x1) if z < z1 and (x, z) not in covered and takes(boxes, name, x + 0.5, z + 0.5)]
+        runs = []
+        for x in mine:
+            if runs and runs[-1][0] + runs[-1][1] == x:
+                runs[-1][1] += 1
+            else:
+                runs.append([x, 1])
+        runs = {tuple(r) for r in runs}
+        for run in [r for r in open_runs if r not in runs]:
+            top, high = open_runs.pop(run)
+            out.append((run[0], top, run[1], high))
+        for run in runs:
+            open_runs.setdefault(run, [z, 0])[1] += 1
+    return [boxes[name], *sorted(out, key=lambda b: (b[1], b[0]))]
 
 
 SPA_DEPTH = 0.08      # a hot spring lies this far over its floor (our choice: the ankles)
@@ -3891,7 +3920,8 @@ class Maker:
                         area = said_['pack'].split('/')[0]
                         if area not in waters:
                             waters[area] = water_of(romfs, area, work)
-                        whole, wears = with_water(own, materials, texdir, waters[area], boxes[name])
+                        cut = water_boxes(zones, name) if zones[name].get('kind') in skirt.OUTDOOR else [boxes[name]]
+                        whole, wears = with_water(own, materials, texdir, waters[area], cut[0], cut[1:])
                     zone, banks = zones[name], {}
                     if any('~' in row for row in zone.get('cells', ())):      # no way by water runs into a bank Let's Go draws over it
                         layer = {}
