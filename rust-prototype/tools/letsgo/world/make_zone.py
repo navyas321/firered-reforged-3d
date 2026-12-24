@@ -1902,7 +1902,7 @@ def foot_sink(side, cut, wet):
 
 
 OPEN = ('town', 'route')      # the zone kinds whose made sides wear Let's Go's courses (cliff_courses)
-WALL_OUT, WALL_TALL = 0.2, 1.0      # cells: how far out from its line the upright wall in water stands, and how high its cut is
+WALL_OUT, WALL_TALL = made_ground.WALL_OUT, 1.0      # cells: how far out from its cell's line a side in water stands, and how high the wall's cut is
 STAIR_X = {'left': 0.4, 'middle': 0.5, 'right': 0.6, 'narrow_left': 0.15, 'narrow_right': 0.85}      # where each cut's middle lies over its cell
 
 
