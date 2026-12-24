@@ -245,6 +245,13 @@ def in_a_gap(cell, floor):
     return False
 
 
+def shuts_a_way(open_, ways, cell):
+    """Whether somebody standing on `cell` of `open_` (every gate open) parts two of `ways` that are walked between without him."""
+    names = sorted(ways)
+    return any(_walk(open_, ways[a], ways[b], ()) and not _walk(open_ - {cell}, ways[a], ways[b], ())
+               for i, a in enumerate(names) for b in names[i + 1:])
+
+
 def widen_one(case):
     """One gate of one place: the ways FireRed keeps apart are parted on the plan, then each thing stands on its own side.
     -> ["why it is left"]."""
@@ -271,6 +278,7 @@ def widen_one(case):
         held_by_nothing, now, take = True, [], None
         floor = case["floor"] | set(got[0])
     stood = {w: set().union(set(), *(({c} & floor) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & floor) for c in ways[w])) for w in ways}  # a door cell: before it
+    way_cells = stood  # (`stood` is used again below for the cells a wall takes)
     cells = [set().union(set(), *(stood[w] for w in g)) for g in members]
     apart = [set().union(*(c for j, c in enumerate(cells) if j != i), set()) for i in range(len(cells))]
     # two joins of different sides that touch on the plan: no other cell parts them, so their seam is no way's to keep
@@ -471,6 +479,11 @@ def widen_one(case):
         else:
             water = case.get("water", set())  # one on land stays on land where its side has any
             fits.sort(key=lambda c: ((c in water) != (at in water), abs(c[0] - at[0]) + abs(c[1] - at[1]), c[1], c[0]))
+            if ident.startswith("npc:"):  # one who stands never plugs a road that is walked once every gate is open
+                others = {tuple(v) for k, v in layer["cells"].items() if k.startswith("npc:") and k != ident and k not in case["people"]}
+                full = (case["floor"] | set(now)) - others - {tuple(b["cell"]) for b in layer.get("blocked", [])}
+                free = next((n for n, c in enumerate(fits) if c not in at_ways and not shuts_a_way(full, way_cells, c)), 0)
+                fits = fits[free:] + fits[:free]
             cell = next((c for c in fits if ident not in walkers or _rewalk(layer, int(ident[4:]), at, c, case["floor"] | set(now))), None)
             if cell is None:
                 left.append("%s walks and stands on the wrong side" % ident)
