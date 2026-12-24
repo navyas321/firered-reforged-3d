@@ -40,6 +40,56 @@ def only(model, faces):
     return dict(model, meshes=meshes, groups=groups)
 
 
+COURSE, LIP, SKIRT = 0.5, 0.15, 0.17      # cells: a cliff's course, and what of it keeps its own size: the lip at its top, the grass at its foot
+
+
+def raised(model, placed, level, height, tall, z_at):
+    """The lower course, the one that runs the whole length, of a two-course cliff cut (`placed` as faced() takes it, its lowest y `level`, `height` cells), `tall` cells high: the lip
+    and the foot keep their own size and only the rock between them is drawn longer, all of it in front of the face `z_at` it dresses. None for a
+    cut of one course."""
+    if height < 1.6 * COURSE:
+        return None
+    every = faced(model, placed, '')
+    mine = [f for f in every if max(p[1] for p in f[6]) <= level + COURSE + 0.01]
+    if not mine:
+        return None
+    points = [p for f in mine for p in f[6]]
+    base, top = min(p[1] for p in points), max(p[1] for p in points)
+    wide = lambda faces: max(p[0] for f in faces for p in f[6]) - min(p[0] for f in faces for p in f[6])
+    if wide(mine) < 0.95 * wide(every):      # it would leave gaps along the face
+        return None
+    if top - base <= SKIRT + LIP:
+        return None
+    ahead = z_at + 0.05 - max(p[2] for p in points if top - p[1] <= 0.03)
+
+    def moved(y):
+        if y - base <= SKIRT:
+            return level + y - base
+        if top - y <= LIP:
+            return level + tall - (top - y)
+        return level + SKIRT + (y - base - SKIRT) / (top - base - SKIRT - LIP) * (tall - SKIRT - LIP)
+    meshes, done = [dict(m, data=bytearray(m['data'])) for m in model['meshes']], set()
+    for f in mine:
+        mesh, face = f[0], f[2]
+        attrs = model['meshes'][mesh]['attrs']
+        step = struct.calcsize('<' + ''.join(gf2glb.FS[a['fmt']][0] * a['count'] for a in attrs))
+        where = struct.calcsize('<' + ''.join(gf2glb.FS[a['fmt']][0] * a['count'] for a in attrs[:next(i for i, a in enumerate(attrs) if a['type'] == 0)]))
+        bone = next(g['bone'] for g in model['groups'] if g['mesh'] == mesh)
+        origin, unit = placed(bone, (0.0, 0.0, 0.0)), placed(bone, (1.0, 1.0, 1.0))
+        for v in face:
+            if (mesh, v) in done:
+                continue
+            done.add((mesh, v))
+            at = v * step + where
+            x, y, z = struct.unpack_from('<3f', meshes[mesh]['data'], at)
+            here = placed(bone, (x, y, z))
+            struct.pack_into('<3f', meshes[mesh]['data'], at, x, (moved(here[1]) - origin[1]) / (unit[1] - origin[1]),
+                             (here[2] + ahead - origin[2]) / (unit[2] - origin[2]))
+    out = only(dict(model, meshes=[dict(m, data=bytes(m['data'])) for m in meshes]), mine)
+    out['height'] = tall
+    return out
+
+
 def clipped(model, faces, axes, bounds):
     """only() of `faces`, each cut at `bounds` (tile_clip.clip over the two coordinates `axes` of its corners): nothing of the model lies past
     them; its new vertices are the corners' own, weighed. `height`: the highest point kept."""

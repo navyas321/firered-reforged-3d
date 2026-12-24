@@ -60,7 +60,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 55
 ROOMS = 0      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 2      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 3      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -1733,6 +1733,7 @@ def busy_of(world, zone):
 
 QUAY = 1.22      # a wall block (1.2 high) sunk this far stands under the floor tile's underside
 
+RAISE, TALL = 1.25, 2.0      # a face that would draw a cut longer than RAISE takes its raised one (made_edges.raised), TALL cells high
 FITS = (0.75, 2.0)      # a cliff length is stretched no further than this to reach a side's height; else the made face shows
 
 
@@ -1761,6 +1762,7 @@ def rock_on_sides(zone, dress, edge, letter, letters, under):
         return low - sink, (high - TOP_UNDER - low + sink) / cut
 
     def fits(cuts, foot, high, wet):
+        cuts = [edge['raised'][cut[0]] if cut[0] in edge.get('raised', ()) and stretched(cut[0], foot, high, wet)[1] > RAISE else cut for cut in cuts]
         return [(uri, lift) for uri, lift in cuts if FITS[0] - 1e-6 <= stretched(uri, foot, high, wet)[1] <= FITS[1] + 1e-6]
     sides = [s for s in made_ground.sides(laid, made_ground.tops_of(dress)) if ours(s)]
     lengths = lambda foot, high, wet: [n for n, cuts in every.items() if fits(cuts, foot, high, wet)]
@@ -2636,6 +2638,7 @@ def edge_shapes(romfs, world, work, asked):
     source = edge_source(romfs, world, work, asked)
     lengths, files, corner = {}, set(), None
     heights, tall = {}, None      # uri -> the cut's height in cells, where a side is fitted to it; a wall's height
+    longer = {}      # uri -> (path, lift) of the same cut raised for a tall face
     sided = bool(asked.get('top')) and asked.get('foot') is None      # a room's wall, a lip at the ground: no side to fit
     for length in asked['lengths'] if source else []:
         material = asked['material'] if isinstance(asked['material'], str) else tuple(asked['material'])
@@ -2645,6 +2648,10 @@ def edge_shapes(romfs, world, work, asked):
             tall = tall or found[0].get('height')
             if sided and found[0].get('height'):
                 heights[uri] = round(found[0]['height'], 4)
+                up = made_edges.raised(found[0], source[3], found[1][1], found[0]['height'], TALL, found[1][2])
+                if up:
+                    other, more, its_lift = edge_model(world, source, (up, found[1]))
+                    longer[uri], heights[other], files = (other, its_lift), TALL, files | more
             files |= theirs
     if not lengths:
         let_go(source)
@@ -2658,7 +2665,7 @@ def edge_shapes(romfs, world, work, asked):
         files |= theirs
     let_go(source)
     model, lift = lengths[max(lengths)][0]      # what a wall the layers shut wears (made_blocked)
-    return dict(model=model, lift=lift, length=max(lengths), lengths=lengths, corner=corner, **({'heights': heights} if heights else {}), **({'tall': tall} if tall else {})), files
+    return dict(model=model, lift=lift, length=max(lengths), lengths=lengths, corner=corner, **({'heights': heights} if heights else {}), **({'raised': longer} if longer else {}), **({'tall': tall} if tall else {})), files
 
 
 def footprint(model):

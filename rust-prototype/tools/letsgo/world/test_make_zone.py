@@ -2912,8 +2912,9 @@ def test_every_cave_kind_stands_let_s_go_s_boulders_in_its_lone_shut_cells():
 def test_every_cut_of_a_cliff_says_its_height_for_the_side_it_stands_on(tmp_path, monkeypatch):
     """Which side a cut dresses is judged at the side (rock_on_sides): every length is kept, each with its own height."""
     monkeypatch.setattr(make_zone, 'edge_source', lambda *a: ({}, None, None, None))
-    monkeypatch.setattr(make_zone.made_edges, 'straights', lambda model, placed, material, length, *a: [({'height': {4: 3.0, 2: 0.8, 1: 1.0}[length]}, length)])
-    monkeypatch.setattr(make_zone, 'edge_model', lambda world, source, found: ('cut%d' % found[1], set(), 0.5))
+    monkeypatch.setattr(make_zone.made_edges, 'straights', lambda model, placed, material, length, *a: [({'height': {4: 3.0, 2: 0.8, 1: 1.0}[length]}, (length, 0, 0))])
+    monkeypatch.setattr(make_zone.made_edges, 'raised', lambda *a: None)
+    monkeypatch.setattr(make_zone, 'edge_model', lambda world, source, found: ('cut%d' % found[1][0], set(), 0.5))
     made, _ = make_zone.edge_shapes('romfs', str(tmp_path), str(tmp_path), dict(material='cliff', lengths=[4, 2, 1], top=1.0))
     assert sorted(made['lengths']) == [1, 2, 4] and made['heights'] == {'cut4': 3.0, 'cut2': 0.8, 'cut1': 1.0}
     assert made['model'] == 'cut4' and made['tall'] == 3.0      # a wall the layers shut still wears one
@@ -3325,3 +3326,15 @@ def test_the_risers_of_a_flight_wear_the_treads_rock(tmp_path, monkeypatch):
     riser = [q for q in zone['stairs'] if max(p[1] for p in q) - min(p[1] for p in q) > 0.1 and all(1 <= p[0] <= 2 for p in q) and len({p[2] for p in q}) == 1
              and q[0][2] == 1.5]
     assert riser, 'the face between the two treads is the stairs\' own'
+
+
+def test_a_tall_bank_takes_the_cut_made_for_it_not_a_low_one_drawn_long():
+    """One Island's pier: a 1.71 face wore a 1.0 cliff stretched 1.7 times, and its two lips read as rows of long dark teeth."""
+    edge = dict(SHORE_DRESS['edges']['r'], raised={'cliff': ('raised', -1)}, heights={'cliff': 1.0, 'raised': 2.0})
+    dress = dict(SHORE_DRESS, edges={'r': edge})
+    rows = [r for r in make_zone.dressed(shore_place(), dress, set(), set(), ground=False) if r['model'] in ('cliff', 'raised') and r['turn'] == 0]
+    assert rows and {r['model'] for r in rows} == {'raised'}
+    assert all(0.75 <= r['scale'][1] <= make_zone.RAISE for r in rows)
+    low = dict(shore_place(), heights=[[31] * 3, [31] * 3, [0] * 3])
+    rows = [r for r in make_zone.dressed(low, dress, set(), set(), ground=False) if r['model'] in ('cliff', 'raised') and r['turn'] == 180]
+    assert rows and {r['model'] for r in rows} == {'cliff'}      # a 1.0 step from the lawn behind: the cut as it is
