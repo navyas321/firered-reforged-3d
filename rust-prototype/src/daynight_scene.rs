@@ -362,6 +362,23 @@ mod tests {
         assert_eq!(at(&mut app, 12.5).0, 3400.);
     }
 
+    /// A made cave is dim (the game's cave level); a battle on an arena of its own is not fought by that light.
+    #[test]
+    fn a_battle_s_own_arena_is_not_dimmed_by_the_cave_s_light_level() {
+        let mut app = app(Rules::modern());
+        app.insert_resource(super::super::zone_scene::ZoneSun(None, false, Some(0.3)));
+        app.insert_resource(battle_screen::Screen::new(true));
+        app.world_mut().resource_mut::<Indoors>().0 = true;
+        app.world_mut().resource_mut::<persistence::Session>().state.day_time = 12 * 3600 + 1800;
+        app.world_mut().resource_mut::<battle_screen::Screen>().active = false;
+        run(&mut app, 0.);
+        assert!((sun(&mut app).0 - 3400. * daynight::CAVE_LEVEL).abs() < 0.5, "the cave itself: {}", sun(&mut app).0);
+        app.world_mut().resource_mut::<battle_screen::Screen>().active = true;
+        run(&mut app, 0.);
+        assert!((sun(&mut app).0 - 3400.).abs() < 0.5, "the arena: {}", sun(&mut app).0);
+        assert!((app.world().resource::<AmbientLight>().brightness - 350.).abs() < 0.5);
+    }
+
     /// TD-16: the hidden `--hour` switch holds the clock at the hour asked for (any way of keeping time but ALWAYS DAY), and the light is
     /// that hour's; a value that is no hour is no switch.
     #[test]
