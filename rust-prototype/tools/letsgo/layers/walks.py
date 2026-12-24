@@ -457,24 +457,28 @@ def lay(found, place, zone, plan, rows=()):
     events, walked, faults = anchors.events(place), zone["walked"], []
     fr_walked, fr_ledges = zone_form.fr_grid(place)
     currents = {c for c, m in fr_ledges.movers.items() if m[1] == "current"}
+    def past(c):  # a start a script sets past the map's edge (the boat)
+        return "tiles" in place and not (0 <= c[0] < len(place["tiles"][0]) and 0 <= c[1] < len(place["tiles"]))
+
     out = []
     for walk in found.walks:
         ends, label = [], "walk %s (%d)" % (walk["label"], walk["actor"])
         pairs = [(tuple(r["start"]), _after(r["start"], walk["steps"])) for r in rows if r.get("walk") == walk["label"] and r.get("actor") == walk["actor"] and "start" in r] or walk["ends"]
         said = next((tuple(r["to"]) for r in rows if r.get("walk") == walk["label"] and r.get("actor") == walk["actor"] and "to" in r), None)
         if pairs is walk["ends"]:  # the script walks through no wall: a start its steps cannot be walked from is not one it plays from
-            pairs = [(s, e) for s, e in pairs if _walks(s, walk["steps"], fr_walked)] or pairs
+            pairs = [(s, e) for s, e in pairs if past(s) or _walks(s, walk["steps"], fr_walked)] or pairs
         if walk["steps"] and not pairs and walk["actor"] != CAMERA:
             faults.append(label + " has no start: a hand row")
         ground = walked
         if any(_crosses(s, walk["steps"], currents) for s, _ in pairs):  # a ride on a current: over the water
             ground = walked | zone.get("water", set())
         for start, end in pairs:
-            a = _laid(start, events, plan, walked)
+            off = past(start)
+            a = _laid(start, events, plan, walked, 1 << 20 if off else NEAR)
             stays = tuple(end) == tuple(start)  # up and down again (the Day Care man): he stays on his cell, shut or not
             if stays and a is not None:
                 b = a
-            elif walk["kind"] == "short" and a is not None:  # the steps themselves: from where he is laid, not from another anchor
+            elif (off or walk["kind"] == "short") and a is not None:  # the steps themselves: from where he is laid, not from another anchor
                 b = (a[0] + end[0] - start[0], a[1] + end[1] - start[1])
             else:
                 b = _laid(end, events, plan, walked)

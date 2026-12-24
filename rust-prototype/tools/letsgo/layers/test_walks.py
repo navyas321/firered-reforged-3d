@@ -318,3 +318,14 @@ def test_a_list_several_people_walk_is_no_coming_to_the_player():
     made = anchors.Anchored({"npc:1": (4, 2), "npc:2": (5, 2), "trigger:4,6": (4, 6)}, {}, [])
     zone = {"walked": {(x, y) for x in range(17) for y in range(13)}, "spots": []}
     assert [w.get("beside") for w in walks.lay(walks.read(fr, build(parts)), fr, zone, made).walks] == [None, None]
+
+
+def test_the_boats_start_far_past_the_edge_is_laid_and_sails_its_own_steps():
+    """Cinnabar's (30, 12) lay past every anchor's reach: its start was dropped and the boat was routed from elsewhere."""
+    parts = {"Made_OnTransition": [("setobjectxyperm", (2, 1), (2, 40), (2, 6)), ("end",)],
+             "Made_EventScript_Scene": [move(1, "Made_Movement_Step"), ("end",)], "Made_Movement_Step": [LEFT, LEFT, LEFT, LEFT, LEFT, 0xFE]}
+    here = wide(npcs=[{"local_id": 1, "at": [8, 6], "script": "0x0"}], warps=[{"at": [3, 1], "map": "made_town"}])
+    zone = {"walked": {(x, y) for x in range(60) for y in range(13)}, "spots": []}
+    made = anchors.Anchored({"warp:3,1": (3, 1)}, {}, [])
+    laid = walks.lay(walks.read(here, build(parts)), here, zone, made)
+    assert {"from": [40, 6], "to": [35, 6]} in laid.walks[0]["ends"], (laid.walks, laid.faults)
