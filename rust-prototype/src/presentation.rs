@@ -682,9 +682,11 @@ pub(super) fn setup(
     // UI renders at window resolution so instructions stay readable.
     let image = images.add(super::display::new_scene_image());
     c.insert_resource(super::display::SceneTarget(image.clone()));
+    let depth = images.add(super::scene_depth::new_depth_picture(super::display::MIN_HEIGHT * 16 / 9, super::display::MIN_HEIGHT));
+    c.insert_resource(super::scene_depth::SceneDepth(depth));
     c.spawn((
         SceneCamera,
-        Camera3d::default(),
+        super::scene_depth::lender(),
         Camera {
             target: RenderTarget::Image(image.clone().into()),
             order: -1,
@@ -1179,7 +1181,7 @@ fn furniture(c: &mut Commands, a: &Art, p: &Prop) {
 /// models setting is off. `rest` is how high it lies above the ground: the top of the furniture on its cell. `at` stands on the ground.
 /// `doll`: the object is a doll (D-1122, Npc::is_doll): a Pokemon's model drawn at a doll's size, resting on its furniture as a ball does.
 /// `shift`: from the object's own cell to the cell it is drawn on (a doll in the wall row is drawn on the piece below it, D-1122).
-fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, id: u16, cell: Cell, at: Vec3, rest: f32, built: Option<&firered_native_prototype::rooms::Plan>, doll: bool, seat: Option<f32>, shift: Vec2) {
+fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, id: u16, cell: Cell, at: Vec3, rest: f32, built: Option<&firered_native_prototype::rooms::Plan>, doll: bool, seat: Option<f32>, shift: Vec2, indoor: bool) {
     use firered_native_prototype::people_models::{Plan, plan, table};
     let t = table();
     let room_has = matches!((t.room_has(graphics), built), (Some(kind), Some(p)) if firered_native_prototype::rooms::has_beside(p, kind, cell));
@@ -1187,7 +1189,7 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
     let mut pokemon = false;
     let mut model = None;
     if let Plan::Model { key, pokemon: is_pokemon } = drawn {
-        let size = if doll && is_pokemon { firered_native_prototype::people_models::doll_scale(t.foot_of_key(key), catalog.height(key)) } else if let (true, Some(width)) = (is_pokemon, seat) { firered_native_prototype::people_models::seat_scale(t.foot_of_key(key), width) } else { 1. };
+        let size = if doll && is_pokemon { firered_native_prototype::people_models::doll_scale(t.foot_of_key(key), catalog.height(key)) } else if let (true, Some(width)) = (is_pokemon, seat) { firered_native_prototype::people_models::seat_scale(t.foot_of_key(key), width) } else { firered_native_prototype::people_models::resting_scale(graphics, indoor, rest) };
         let entity = models::spawn_sized(c, catalog, key, models::Role::Npc(id), at + Vec3::Y * (firered_native_prototype::rooms::thing_lift(rest) + rest), size);
         c.entity(entity).try_insert((Geometry, models::Thing { rest, pokemon: is_pokemon, size, shift }));
         if !is_pokemon {
@@ -6450,6 +6452,13 @@ pub(super) fn eased_view(world: &firered_native_prototype::World, map: &str, sce
     (lifted, boom.max(MIN_BOOM))
 }
 
+/// What one of Let's Go's cameras adds to the place's view `row` while it is in force: the angle down (`room_turn`: what a made
+/// room's own angle had added, taken back), the boom, the lens, the point looked at up and south, and the turn about the player.
+pub(super) fn box_adds(camera: &firered_native_prototype::riding::PlaceCamera, row: firered_native_prototype::riding::View, room_turn: f32) -> [f32; 6] {
+    let view = camera.view();
+    [view.pitch - row.pitch - room_turn, view.boom - row.boom, view.fov - firered_native_prototype::riding::camera_fov(Some(row)), camera.look[0] - firered_native_prototype::riding::CAMERA_TARGET, camera.look[1], camera.eye[0].atan2(camera.eye[2])]
+}
+
 /// D-1561: the camera's angle on a made zone: raised only while the eye or the near end of its line would be inside something solid
 /// (`tops`: the highest solid point over each cell). Its distance is kept, and what only stands between it and RED moves nothing.
 pub(super) fn out_of_solid(tops: &std::collections::HashMap<Cell, f32>, target: Vec3, angle: f32, pitch: f32, boom: f32) -> f32 {
@@ -7162,7 +7171,7 @@ pub(super) fn rebuild(
         let o = maps.iter().find(|(id, _)| *id == p.map).map_or(Vec3::ZERO, |(_, o)| *o);
         let lift = scenery.ground(preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z);
         if !firered_native_prototype::people_models::table().is_person(&p.graphics) {
-            thing(&mut c, &a, &catalog, &p.graphics, 0, Cell(p.at.0, p.at.1), at + Vec3::Y * lift, 0., None, false, None, Vec2::ZERO);
+            thing(&mut c, &a, &catalog, &p.graphics, 0, Cell(p.at.0, p.at.1), at + Vec3::Y * lift, 0., None, false, None, Vec2::ZERO, false);
             continue;
         }
         let pkey = (map_tag(&p.map), p.local_id);
@@ -7223,7 +7232,7 @@ pub(super) fn rebuild(
                     rest = top.map_or(rest, |t| t - ground);
                 }
             }
-            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::new(shift.x, ground, shift.y), rest, room.as_ref().map(|(_, p)| p), n.is_doll(), seat, shift);
+            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::new(shift.x, ground, shift.y), rest, room.as_ref().map(|(_, p)| p), n.is_doll(), seat, shift, m.indoor);
             continue;
         }
         let pkey = (cur_tag, n.local_id);
@@ -7283,7 +7292,8 @@ pub(super) fn animate(
         With<SceneCamera>,
     >,
     time: Res<Time>,
-    mut rig: Local<(Option<Vec3>, f32, String, f32, f32)>,
+    // The last: what one of Let's Go's own cameras adds to the place's view (`box_adds`), eased.
+    mut rig: Local<(Option<Vec3>, f32, String, f32, f32, [f32; 6])>,
     // TS-4: the trainer of the sighting under way, and whether it was out of the picture when it saw the player.
     mut look: Local<(Option<u16>, bool)>,
     shift: Res<WorldShift>,
@@ -7429,14 +7439,26 @@ pub(super) fn animate(
         });
         let turn = pair.map_or(0., |(at, _)| pair_turn(p.angle, [s.displayed.x, s.displayed.z], at));
         rig.4 += (turn - rig.4) * (1. - (-4. * time.delta_secs().min(0.1)).exp());
-        let angle = p.angle + rig.4;
+        // Let's Go's own camera of the spot he stands on, where the place has one: our figures give way to it, eased over the step.
+        let boxed = made.and_then(|_| firered_native_prototype::riding::camera_in(&s.world.map(&s.game.map).cameras, s.game.position));
+        let wanted = boxed.zip(row).map_or([0.; 6], |(c, row)| box_adds(c, row, pitch - firered_native_prototype::riding::camera_pitch(p.pitch, Some(row)) - sky_pitch));
+        // (walking over a join is no cut: the camera eases from one box to the next)
+        let snap = cut || rig.0.is_none() || rig.2 != s.game.map && !(shift.is_changed() && shift.0 != Vec3::ZERO);
+        let part = if snap { 1. } else { 1. - (-8. * time.delta_secs().min(0.1)).exp() };
+        for (held, wanted) in rig.5.iter_mut().zip(wanted) {
+            *held += (wanted - *held) * part;
+        }
+        let [add_pitch, add_boom, add_fov, add_up, add_south, add_angle] = rig.5;
+        let (pitch, frame_boom) = (pitch + add_pitch, frame_boom + add_boom);
+        let fov = firered_native_prototype::riding::camera_fov(row) + add_fov;
+        let angle = p.angle + rig.4 + add_angle;
         let trainer = match (focus, *look) {
             (Some((id, false)), (_, true)) => field.actors.displayed(id).map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at)),
             _ => None,
         };
         // A script's camera object (Bill's scene, SpawnCameraObject) is what the camera looks at while it stands.
         let scripted = field.actors.camera_at().map(|at| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
-        let red = s.displayed + Vec3::Y * frame_height;
+        let red = s.displayed + Vec3::Y * (frame_height + add_up) + Vec3::Z * add_south;
         // A sighting shows the trainer WITH RED: the camera aims between them (a point on the drawn ground's own height, never on
         // FireRed's flat one); a script's camera object is looked at alone.
         let paired = pair.map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
@@ -7461,8 +7483,8 @@ pub(super) fn animate(
         // it would stand inside.
         let open_air = made == Some(false);
         // (a room with its one angle is looked at from that angle from every cell, at the same distance: nothing lifts or nears it)
-        let (lifted, distance) = if open_air || room.is_some() { (pitch, frame_boom) } else { eased_view(&s.world, &s.game.map, &scenery, letsgo, target, angle, pitch, frame_boom) };
-        let lifted = solid.as_deref().filter(|_| made.is_some() && room.is_none()).map_or(lifted, |solid| out_of_solid(&solid.tops, target, angle, lifted, distance));
+        let (lifted, distance) = if open_air || room.is_some() || boxed.is_some() { (pitch, frame_boom) } else { eased_view(&s.world, &s.game.map, &scenery, letsgo, target, angle, pitch, frame_boom) };
+        let lifted = solid.as_deref().filter(|_| made.is_some() && (room.is_none() || boxed.is_some())).map_or(lifted, |solid| out_of_solid(&solid.tops, target, angle, lifted, distance));
         let lift = lifted - pitch;
         rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 6. } else { 3.5 }) * dt).exp()) };
         let direction = boom_direction(angle, pitch + rig.3);
@@ -7474,7 +7496,7 @@ pub(super) fn animate(
             }
         }
         // While it is still being lifted the boom is what that way gives.
-        let distance = boom_kept(open_air, room.is_some(), distance, || clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom));
+        let distance = boom_kept(open_air, room.is_some() || boxed.is_some(), distance, || clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom));
         // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.
         let (distance, reset) = match view.boom { Some(b) => (b, true), None => (distance, reset) };
         let boom = if reset || distance < rig.1 { distance } else { rig.1 + (distance - rig.1) * (1. - (-3.5 * dt).exp()) };
@@ -7491,7 +7513,7 @@ pub(super) fn animate(
         let right = camera.0.right();
         camera.0.translation += right * pan_x - Vec3::Y * pan_y;
         *camera.1 = Projection::Perspective(PerspectiveProjection {
-            fov: firered_native_prototype::riding::camera_fov(row),
+            fov,
             near: 0.05,
             ..default()
         });
@@ -7499,7 +7521,7 @@ pub(super) fn animate(
         view.seen = Some(super::world_shots::SeenCamera::of(
             &camera.0,
             target + shake,
-            firered_native_prototype::riding::camera_fov(row),
+            fov,
             (boom, view.boom.unwrap_or(frame_boom)),
             (pitch + rig.3, pitch),
         ));
@@ -11621,6 +11643,19 @@ mod solid_camera_tests {
         assert_eq!((deck.pitch.to_degrees().round(), deck.boom), (48., 13.7), "the ship's deck is looked down on from high and far");
         assert_eq!(view_of("viridian_forest", Some(false)), view_of("route1", Some(false)), "no row before a measurement");
         assert_eq!(view_of("ssanne_deck", None), None, "the old maps keep their own camera");
+    }
+
+    /// Let's Go's camera of a spot: the place's view gives way to it whole, a made room's own angle taken back.
+    #[test]
+    fn a_spot_s_own_camera_takes_the_place_of_its_view() {
+        use firered_native_prototype::riding::{camera_fov, PlaceCamera};
+        let row = seen_as("a_house");
+        let spot = PlaceCamera { area: [0., 0., 4., 4.], eye: [0., 7., 7.], look: [1., 0.], fov: 35. };
+        let [pitch, boom, fov, up, south, turn] = box_adds(&spot, row, 0.1);
+        assert!((row.pitch + 0.1 + pitch - std::f32::consts::FRAC_PI_4).abs() < 1e-5, "45 degrees, whatever the room had added");
+        assert!((row.boom + boom - 98f32.sqrt()).abs() < 1e-5);
+        assert!((camera_fov(Some(row)) + fov - 35f32.to_radians()).abs() < 1e-5);
+        assert_eq!((up + firered_native_prototype::riding::CAMERA_TARGET, south, turn), (1., 0., 0.));
     }
 
     /// An upright wall across x `from`..`to` at depth `z`, `height` high, as the two triangles of its face.

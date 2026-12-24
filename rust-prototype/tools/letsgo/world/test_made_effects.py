@@ -76,6 +76,36 @@ def test_each_emitter_holds_what_the_player_bears_particles_by_and_its_picture(t
     assert (world / 'effects' / e['picture']['file']).is_file()      # where the game looks: under world/effects
 
 
+def test_a_sheet_s_cells_are_shown_in_the_order_its_table_gives(tmp_path, monkeypatch):
+    """The Cerulean fountain's splashes name 16 steps over 8 cells, each held a step or three. Drawn as 16 frames of an 8 cell
+    sheet, the second half of a splash's life showed the whole splash again, and the fountain was one white lump."""
+    romfs, world = tmp_path / 'romfs', tmp_path / 'world'
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a').mkdir(parents=True)
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a' / 'ef_a.ptcl').write_bytes(one_emitter())
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'one.json').write_text(json.dumps({'effects': [{'name': 'ef_a', 'file': 'bin/field/effect/particle/a/ef_a.ptcl'}]}))
+    reading = lg_particle.read(one_emitter())
+    reading['emitters'][0]['slots'] = [{'picture': 'glow', 'slot': 0, 'table': [0, 0, 0, 1]}]
+    reading['bntx'] = (0, 0)
+    monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: reading)
+    name = lg_particles.read(one_emitter(), world=True)[0]['name']
+
+    def give(folder, data, out_dir, infos):
+        from pathlib import Path
+        from PIL import Image
+        Path(out_dir, 'pictures').mkdir(parents=True, exist_ok=True)
+        Image.new('RGBA', (16, 8), (0, 0, 0, 0)).save(Path(out_dir, 'pictures/far.png'))
+        return {(0, name): {'file': 'pictures/far.png', 'across': 2, 'down': 1, 'frames': 4}}
+
+    from moves import made
+    monkeypatch.setattr(made, 'give_borrowed', give)
+    monkeypatch.setattr(import_letsgo_effects, 'export_pictures', lambda *a: {})
+    made_effects.make(str(romfs), str(world), log=lambda line: None)
+    e, = json.loads((world / 'effects.json').read_text())['effects']['ef_a']['emitters']
+    # the first cell for three quarters of the life, then the second (a place in the sheet from 0 to 1, the middle of the cell)
+    assert e['picture']['frames_at'] == [[0.0, 0.25], [0.749, 0.25], [0.75, 0.75], [0.999, 0.75]]
+
+
 def test_a_shaft_s_shape_is_broken_by_the_grain_that_lies_over_it(tmp_path, monkeypatch):
     """A card whose first picture is a shape drawn once and whose second one tiles (Viridian Forest's light shafts: a blur and a
     flow of streaks): Let's Go lays the two over each other. The shape alone was drawn, a solid white beam with cut ends."""
@@ -175,6 +205,25 @@ def test_an_emitter_whose_picture_lies_in_a_battle_effect_s_file_wears_it(tmp_pa
     made_effects.make(str(romfs), str(world), log=lambda line: None)
     e, = json.loads((world / 'effects.json').read_text())['effects']['ef_a']['emitters']
     assert e['picture'] == lent
+
+
+def test_a_soft_emitter_keeps_its_picture_whole_and_says_soft():
+    """Let's Go fades its mist by the scene's depth, and the game is to: the fade is not painted into the picture, and the card turns and sinks."""
+    import tempfile
+    from pathlib import Path
+    from PIL import Image
+    from moves import made
+    out = Path(tempfile.mkdtemp()) / 'effects'
+    (out / 'pictures').mkdir(parents=True)
+    Image.new('RGBA', (4, 4), (51, 51, 51, 51)).save(out / 'pictures' / 'noise.png')
+    Image.new('RGBA', (8, 8), (200, 200, 200, 200)).save(out / 'pictures' / 'puffs.png')
+    slots = [{'picture': 'noise', 'file': 'noise', 'slot': 0, 'cells': 1, 'wrap': ['repeat', 'repeat']},
+             {'picture': 'puffs', 'file': 'puffs', 'slot': 1, 'cells': 4, 'across': 2, 'down': 2, 'frames': 4}]
+    e = {'name': 'mist', 'draw': None, 'soft': 1.0, 'spin': 0.5, 'fall': [0.0, -0.01, 0.0], 'picture': {'file': 'pictures/noise.png'}}
+    made_effects.grain(made, e, slots, {}, str(out))
+    with Image.open(out / e['picture']['file']) as img:
+        assert img.convert('RGBA').getpixel((1, 3))[3] > 0      # nothing cut off under the middle
+    assert e['spin'] == 0.5 and e['fall'] == [0.0, -0.01, 0.0] and e['soft'] == 1.0
 
 
 def test_a_flat_floor_card_does_not_overwrite_the_faded_picture_of_an_upright_one(tmp_path):

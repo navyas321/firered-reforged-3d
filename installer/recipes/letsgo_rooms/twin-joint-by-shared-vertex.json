@@ -1,9 +1,0 @@
-{
-  "id": "twin-joint-by-shared-vertex",
-  "areas": [
-    "all"
-  ],
-  "changes": "In the rooms, the tube that joins the two mirror twins of a part (the Sea Cottage's two pods) is found by one rule: the pieces that reach the mirror plane and the piece that shares a vertex position with one of them, in place of a hand-measured range in the room's row",
-  "gains": "The Sea Cottage's machine pods keep their shipped shape with no hand-measured number in the row",
-  "at": "0.20.2"
-}

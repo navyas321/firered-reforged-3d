@@ -1,0 +1,32 @@
+{
+ "id": "pc-is-a-computer",
+ "areas": [
+  "five_island_center",
+  "four_island_center",
+  "four_island_day_care",
+  "one_island_center",
+  "r003pc01",
+  "r005r0101",
+  "r009pc01",
+  "seven_island_center",
+  "six_island_center",
+  "t002pc01",
+  "t003pc01",
+  "t004pc01",
+  "t005pc01",
+  "t006pc01",
+  "t007pc01",
+  "t008pc01",
+  "t009pc01",
+  "t010champ01",
+  "t011pc01",
+  "t011r0407",
+  "three_island_center",
+  "trainer_tower_lobby",
+  "two_island_center",
+  "two_island_game_corner"
+ ],
+ "changes": "Every computer is the Pokemon Center PC: its monitor on its low desk, at its own size, clear of the counter beside it",
+ "gains": "The PC has a screen and stands at desk height",
+ "at": "2.0.3"
+}

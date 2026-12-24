@@ -141,7 +141,7 @@ BLENDS = {(5, 1, 0): ('add', None), (5, 10, 0): ('over', None), (5, 1, 2): ('sub
           (4, 1, 0): ('screen', None), (1, 0, 0): ('over', 'solid'), (1, 10, 0): ('over', 'premultiplied'), (1, 1, 0): ('add', 'solid')}
 # What the reader does not read, by name. HOLDS: the move keeps our look (moves/made.py `lacks`). Every other name is only said.
 HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sheet time', 'sub-emitter', 'trail', 'primitive colour',
-         'primitive alpha', 'alpha expression', 'fresnel', 'starting half turn')
+         'primitive alpha', 'alpha expression', 'fresnel', 'starting half turn', 'picture channel')
 # The names a material's keywords may carry (the shader's own): these start the ones whose number is read, or asks nothing we miss...
 KEYWORD_STARTS = ('_ALPHAEXPRESSION_', '_ALPHAPRIMITIVE', '_COLORPRIMITIVE', '_ALPHATEXTURE', '_COLORTEXTURE', '_MULTITEXTUREMODE_',
                   '_DISTORTION_', '_FRESNELALPHATYPE_', '_SOFTPARTICLESENABLED_', '_MESHENABLED_', '_MULCOLORENABLED_', '_ALPHATEST_',
@@ -276,6 +276,55 @@ SHAPES = {0: 'sphere', 2: 'hemisphere', 4: 'cone', 8: 'cone', 5: 'block', 15: 'b
           6: 'mesh', 13: 'mesh', 14: 'mesh', 17: 'donut'}
 
 
+def words(e, floats, unread):
+    """The colour word and the alpha word as the game's material names them (`floats`), onto `e`: both games' emitters go through this one."""
+    # what the shader makes of the picture and the two colours: 2 is the first where it is light and the second where dark
+    expression = floats.get('_ColorTextureExpression')
+    if expression is not None:
+        if expression in COMBINES:
+            e['combine'] = COMBINES[expression]
+        else:
+            unread.add('combine')
+    if expression == 2 and 'colour_2' in e:
+        e['mix'] = True
+    elif expression in (0, 1):                          # the second colour is not used
+        for k in ('colour_2', 'colour_2_low'):
+            e.pop(k, None)
+    # `_AlphaExpression`: ComboAMulA0 is what is drawn; ComboAMulA0MulA1 multiplies by the second colour's alpha too; three more are not
+    said = int(floats.get('_AlphaExpression', 0))
+    if said == 1:
+        e['alpha_gain'] = True
+    elif said == 2:                     # ComboAMinusOneMinusA0MulTwo: read as the shader's other expressions, Mul before Minus
+        e['alpha_cut'] = True
+    elif said in (3, 4):                # ComboAMinusA0MulA1, ClampComboAMinusA0MulFourMulA1: the pictures' alpha less the first
+        e['alpha_erode'] = 4 if said == 4 else 1        # colour's (four times over in 4), times the second's (the game's keys: A0 grows)
+    elif said:
+        unread.add('alpha expression')
+    if expression in (0, 1) and said not in (1, 3, 4):
+        for k in ('alpha_2', 'alpha_2_low'):
+            e.pop(k, None)
+
+
+WEAR = [[0.0, 0.0], [1.0, 0.75]]      # ours, set by the real game's frames: the flame is torn thin as it ends
+
+
+def worn(e, keys):
+    """The stand-in for a dissolve (the shader's formula is compiled, not read): the picture wears away over the life, in the
+    player's `alpha_erode`; the fade the first colour had then multiplies what is left. It wears by as much as the second of the
+    material's keys has fallen from its first, and by `WEAR` where that one does not fall. `keys`: (first, second, _, share of the
+    life) as `_CombinerAnim0_0..7` hold them, the last one repeated to the end. False, and `e` as it was, where there are none."""
+    if not keys:
+        return False
+    at = sorted({key[3]: key[1] for key in keys}.items())
+    falls = at[0][1] > 0 and min(y for _, y in at) < at[0][1]
+    for k in ('alpha', 'alpha_low'):
+        if k in e:
+            e[k.replace('alpha', 'alpha_2')] = e.pop(k)
+    e['alpha'] = [[_n(t), _n(min(1.0, max(0.0, 1.0 - y / at[0][1])))] for t, y in at] if falls else [list(k) for k in WEAR]
+    e['alpha_erode'] = 1
+    return True
+
+
 def emitter(name, t, material=None, renderer=None, picture=None):
     """One emitter's record of a system `t`, its `material`'s numbers, its `renderer`'s record and its picture's size."""
     start, out = t['InitialModule'], t['EmissionModule']
@@ -338,8 +387,6 @@ def emitter(name, t, material=None, renderer=None, picture=None):
     if (material or {}).get('_Distortion') == 1:        # it bends what is behind it: its picture is no colour of its own
         e['distorts'] = True
         e['bend'] = [_n(material.get('_DistortionStrengthX', 0.0)), _n(material.get('_DistortionStrengthY', 0.0))]
-    # what the shader makes of the picture and the two colours: 2 is the first where it is light and the second where dark
-    expression = (material or {}).get('_ColorTextureExpression')
     turn = _ends(start['startRotation'])
     if turn[0]:
         e['rotation'], e['rotation_random'] = _n(turn[0]), turn[1]
@@ -355,30 +402,9 @@ def emitter(name, t, material=None, renderer=None, picture=None):
         elif keys:
             e['grow'] = [[at, v, v, v] for at, v in keys]
     colours(e, t)
-    if expression is not None:
-        if expression in COMBINES:
-            e['combine'] = COMBINES[expression]
-        else:
-            unread.add('combine')
-    if expression == 2 and 'colour_2' in e:
-        e['mix'] = True
-    elif expression in (0, 1):                          # the second colour is not used
-        for k in ('colour_2', 'colour_2_low'):
-            e.pop(k, None)
-    # `_AlphaExpression`: ComboAMulA0 is what is drawn; ComboAMulA0MulA1 multiplies by the second colour's alpha too; three more are not
-    said = int((material or {}).get('_AlphaExpression', 0))
-    if said == 1:
-        e['alpha_gain'] = True
-    elif said == 2:                     # ComboAMinusOneMinusA0MulTwo: read as the shader's other expressions, Mul before Minus
-        e['alpha_cut'] = True
-    elif said in (3, 4):                # ComboAMinusA0MulA1, ClampComboAMinusA0MulFourMulA1: the pictures' alpha less the first
-        e['alpha_erode'] = 4 if said == 4 else 1        # colour's (four times over in 4), times the second's (the game's keys: A0 grows)
-    elif said:
-        e['unread'].add('alpha expression')
-    if expression in (0, 1) and said not in (1, 3, 4):
-        for k in ('alpha_2', 'alpha_2_low'):
-            e.pop(k, None)
-    # A combiner is not drawn yet: its stand-in is the first picture whole times the first colour.
+    second = {k: e[k] for k in ('colour_2', 'colour_2_low') if k in e}       # as the file holds it: a dissolve keeps it
+    words(e, material or {}, unread)
+    # A combiner is not drawn: its stand-in is the first picture whole times the first colour. A dissolve with keys also wears away.
     combiner = combiner_of(material or {})
     if combiner:
         e['combiner'] = combiner
@@ -387,6 +413,12 @@ def emitter(name, t, material=None, renderer=None, picture=None):
             e.pop('mix', None)
             for k in ('colour_2', 'colour_2_low', 'alpha_2', 'alpha_2_low', 'alpha_gain', 'alpha_cut', 'alpha_erode'):    # the first alpha alone
                 e.pop(k, None)
+            if worn(e, (material or {}).get('_dissolve_keys') or ()):
+                unread.discard('combiner ' + combiner)
+                if float((material or {}).get('_ColorTextureExpression', 0)) == 2:    # the only mode that draws the second
+                    e.update(second)
+                if 'colour_2' in e:
+                    e['combine'], e['mix'] = 'mix', True
     renderer_said(e, renderer or {})
     if start.get('rotation3D') and e.get('draw') == 'mesh':      # Unity's own three, in its order (z, x, y): the player mirrors them
         three = [list(map(_n, _ends(start[k]))) if k in start else [0.0, 0.0] for k in ('startRotationX', 'startRotationY', 'startRotation')]
@@ -683,6 +715,8 @@ def read(data, shared=(), images=None, grids=None):
         tree, picture, linear, raw = bundles.typetree(material), None, False, None
         floats = dict(tree['m_SavedProperties']['m_Floats'])
         floats['_keywords'] = set(tree.get('m_ValidKeywords') or (tree.get('m_ShaderKeywords') or '').split())
+        anim = dict(tree['m_SavedProperties'].get('m_Colors') or ())
+        floats['_dissolve_keys'] = [tuple(anim[k][c] for c in 'rgba') for k in ('_CombinerAnim0_%d' % i for i in range(8)) if k in anim]
         bound, moved = main_env(tree), False
         pointer = bound and bound['m_Texture']
         texture = bundles.ref(material, pointer) if pointer and images is not None else None

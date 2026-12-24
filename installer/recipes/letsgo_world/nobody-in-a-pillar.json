@@ -1,0 +1,9 @@
+{
+  "id": "nobody-in-a-pillar",
+  "areas": [
+    "t009gym01"
+  ],
+  "changes": "The Cinnabar Gym's people stand on the floor, not in its walls and pillars",
+  "gains": "Nobody stands in a wall of the Cinnabar Gym",
+  "at": "2.0.3"
+}

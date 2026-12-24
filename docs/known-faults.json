@@ -18,9 +18,17 @@
       "in_readme": false
     },
     {
+      "id": "added-shores-unfinished-cliffs",
+      "area": "Sevii Islands",
+      "sees": "On the Sevii Islands and in the Safari Zone flat green pieces of lawn still stand out of some cliffs, and dark slivers lie in the water beside them, as at Cape Brink.",
+      "since": "2.0.2",
+      "kind": "fault",
+      "in_readme": false
+    },
+    {
       "id": "made-room-wall-hides-you",
       "area": "Maps",
-      "sees": "In some rooms a wall, a shelf or a hedge stands between the camera and you, as in Viridian City's Gym, Celadon City's Gym and the Rocket Hideout.",
+      "sees": "In a few places a wall stands between the camera and you: the Rocket Hideout's first and fourth basement floors, Cinnabar Island's and Viridian City's Gyms, and two spots on Route 23.",
       "since": "2.0.0",
       "kind": "fault",
       "in_readme": false
@@ -260,7 +268,7 @@
     {
       "id": "link-features-left-out",
       "area": "Link",
-      "sees": "Cable Club trades and battles, the Union Room, the Trade Center and Colosseum rooms, wireless minigames, Berry Crush, Mystery Gift, the e-Reader trainers and easy chat outside MAIL. The Pokémon Centers' upstairs says so.",
+      "sees": "Cable Club trades and battles, the Union Room, the Trade Center and Colosseum rooms, wireless minigames, Berry Crush, Mystery Gift, the e-Reader trainers and easy chat outside MAIL. The Pokémon Centers have no upstairs.",
       "since": "0.17.0",
       "kind": "left-out",
       "in_readme": false

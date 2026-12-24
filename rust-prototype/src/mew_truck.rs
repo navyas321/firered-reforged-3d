@@ -29,12 +29,6 @@ pub fn on_truck_ground(map: &str, cell: Cell) -> bool {
     map == DOCK && (55..=57).contains(&cell.0) && (1..=3).contains(&cell.1)
 }
 
-/// Whether STRENGTH may push the thing of this script from `at` the way `d` to `to`: a boulder as `collision` says; the truck only one tile
-/// east, onto cells of its own ground (they are blocked metatiles, the truck's own picture, which `collision` would refuse).
-pub fn push_overrides_collision(script: &str, map: &str, d: Cell, to: Cell) -> bool {
-    script == TRUCK_SCRIPT && d == Cell(1, 0) && on_truck_ground(map, to)
-}
-
 /// Whether the pier sailor lets the player onto the empty dock: only under the rules that have the later games' legends (Modern and
 /// Custom) and after the National POKeDEX.
 pub fn dock_open(state: &State) -> bool {
@@ -160,5 +154,36 @@ mod tests {
         // Once MEW is beaten or caught (its own flag) it does not wait again.
         state.events.flag_set(crate::own_scenes::term("FLAG_GAME_LEGEND_MEW").unwrap().0 as u16);
         assert!(!waits(&state), "MEW is there once");
+    }
+
+    /// On a made harbour the truck stands where the layers put it, on open floor: it still goes one way only, east, and onto its own
+    /// ground even where that is shut to walking (the layers shut it, as FireRed's metatiles are).
+    #[test]
+    fn a_truck_on_a_made_harbour_is_pushed_east_only() {
+        let (mut data, core) = (Data::source(), Core::source());
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
+        let (at, east, north) = (Cell(20, 10), Cell(21, 10), Cell(20, 9));
+        let truck = data.maps.get_mut(DOCK).unwrap().objects.iter_mut().find(|o| o.script == TRUCK_SCRIPT).unwrap();
+        truck.at = at;
+        let map = world.maps.iter_mut().find(|m| m.id == DOCK).unwrap();
+        let width = map.width();
+        for (cell, shut) in [(at, false), (north, false), (Cell(20, 11), false), (Cell(19, 10), false), (east, true)] {
+            map.cells[cell.1 as usize * width + cell.0 as usize] = 3 << 12 | if shut { 1 << 10 } else { 0 };
+        }
+        let mut state = State::new(&core, 5, 6);
+        state.rules = Some(Rules::modern());
+        state.events.flag_set(NATIONAL_DEX);
+        let mut actors = Actors::default();
+        actors.load(&data, DOCK, &state, &[]).unwrap();
+        actors.sync(&mut world, &state);
+        let mut game = Game::new(&world, DOCK);
+        game.strength = true;
+        let mut push = |from: Cell, facing: Cell| {
+            (game.position, game.facing, game.pushing, game.pending_push) = (from, facing, 0, None);
+            game.tick(&world, Input { direction: Some(facing), run: false, interact: false });
+            game.pending_push
+        };
+        assert_eq!(push(Cell(20, 11), NORTH), None, "not north, open as the floor is");
+        assert_eq!(push(Cell(19, 10), EAST), Some((at, EAST)), "east, onto its own shut ground");
     }
 }

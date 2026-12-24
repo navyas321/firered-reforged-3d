@@ -1,0 +1,7 @@
+{
+  "id": "ember-spa-grid",
+  "areas": ["kindle_road_ember_spa"],
+  "changes": "The Ember Spa's water is one sheet, without lines across it",
+  "gains": "an even pool at the spa",
+  "at": "2.0.3"
+}

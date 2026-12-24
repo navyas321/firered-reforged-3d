@@ -1,0 +1,7 @@
+{
+  "id": "gates-past-who-stands",
+  "areas": ["r023d0101", "town008"],
+  "changes": "Victory Road's barrier takes the rest of its gap, and Fuchsia's yard is judged by the walk through its house",
+  "gains": "No way round Victory Road's barrier beside it",
+  "at": "2.0.3"
+}

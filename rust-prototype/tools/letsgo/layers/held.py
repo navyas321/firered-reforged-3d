@@ -506,11 +506,59 @@ def late(maps, zones, layers):
     return {key: step for key, step in later.items() if key not in mute}
 
 
+def live_cells(maps, gates, held):
+    """FireRed's cells walked to from some door of its world with everything held: what is not (border scenery) is no way and no ground."""
+    grids, edges, _ = fr_world(maps, gates, held)
+    seeds = [(name, c) for name, place in maps.items() for w in place.get("warps", [])
+             for c in [(w["at"][0], w["at"][1]), *((w["at"][0] + dx, w["at"][1] + dy) for dx, dy in STEPS)] if c in grids[name][0]]
+    return {name: set(far) for name, far in reach(grids, edges, seeds).items()}
+
+
+def _grounds(cells, walked):
+    """`cells` in groups by the ground of `walked` they lie on."""
+    groups, left = [], set(cells)
+    while left:
+        start = min(left)
+        seen, todo = {start}, [start]
+        while todo:
+            x, z = todo.pop()
+            for dx, dz in STEPS:
+                n = (x + dx, z + dz)
+                if n in walked and n not in seen:
+                    seen.add(n)
+                    todo.append(n)
+        groups.append(left & seen)
+        left -= seen
+    return groups
+
+
+def side_ways(place, layer, side, theirs, ours, walked, live):
+    """One way for each ground of FireRed's that a side's live cells lie on: {name: (FireRed's cells, the zone's)}. A zone's cell goes to the
+    ground it stands for, else to the nearest live stretch along the side."""
+    import close
+
+    groups = _grounds([c for c in theirs if c in live], walked) or ([set(theirs)] if theirs else [])
+    if len(groups) < 2:
+        return {"the %s join" % side: (sorted(groups[0]) if groups else [], sorted(ours))}
+    along = 1 if side in ("east", "west") else 0
+    groups.sort(key=lambda g: min(c[along] for c in g))
+    stand, mine = close.stands_for(place, layer), [[] for _ in groups]
+    for cell in sorted(ours):
+        fr = stand(cell)
+        hit = next((i for i, g in enumerate(groups) if fr in g), None)
+        if hit is None:
+            at = (fr or cell)[along]
+            hit = min(range(len(groups)), key=lambda i: min(abs(c[along] - at) for c in groups[i]))
+        mine[hit].append(cell)
+    return {"the %s join %d" % (side, min(c[along] for c in g)): (sorted(g), mine[i]) for i, g in enumerate(groups)}
+
+
 def leaks(maps, zones, layers, gates, cases=None):
     """Each gate of a place alone, shut with all else held: what FireRed does not reach from one of the place's ways and the plan does.
     -> {(place, need): ["<way> reaches <thing>"]}. A way is a door or a join; the plan is walked on the place's own zone."""
     everything = {a for _, adds in STAGES for a in adds}
     out = {}
+    alive = live_cells(maps, gates, everything)
     for layer in layers:
         name, zone = layer["firered"], layer["zone"]
         place = maps.get(name)
@@ -551,7 +599,7 @@ def leaks(maps, zones, layers, gates, cases=None):
                 if side in joined:
                     theirs = checks.edge(walked, side, len(place["tiles"][0]), len(place["tiles"]))
                     ours = checks.edge(ground, side, width, len(zones[zone]["cells"]))
-                    ways["the %s join" % side] = (sorted(theirs), sorted(ours))
+                    ways.update(side_ways(place, layer, side, theirs, ours, walked, alive.get(name, set())))
             # a tree, rock, boulder or guard reached from its other side opens nothing by itself: what lies behind it is the leak
             fixed = fixtures(place, layer) - {c for _, ours in ways.values() for c in ours if isinstance(c, tuple)}
             rocks = {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if needs(n) == kind}
@@ -577,7 +625,9 @@ def leaks(maps, zones, layers, gates, cases=None):
                 while todo:  # and on through a gate house, from any of its doors walked to
                     for cell in todo:
                         fr_far.update(reach({name: (walked, ledges)}, fr_own, [(name, cell)]).get(name, {}))
-                    on = {b for door, others in rounds.items() if door in ways and (door == a or got(fr_far, ways[door][0])) for b in others if b in ways} - through
+                    # a town's door is a shut cell, walked into from beside it
+                    at_door = {d for d in rounds if d in ways and (d == a or any(anchors._met(fr_far, c) < anchors.FAR for c in ways[d][0]))}
+                    on = {b for d in at_door for b in rounds[d] if b in ways} - through
                     through |= on
                     todo = [c for b in sorted(on) for c in ways[b][0]]
                 for cell in ours:

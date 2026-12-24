@@ -1,0 +1,7 @@
+{
+  "id": "moves-dissolve-first-colour",
+  "areas": ["moves"],
+  "changes": "a move whose flames wear away keeps the one colour its file uses, not a mix with an unused second one",
+  "gains": "FLAME WHEEL and moves like it keep their flame colour",
+  "at": "2.0.3"
+}

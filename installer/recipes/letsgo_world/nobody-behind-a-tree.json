@@ -1,0 +1,13 @@
+{
+ "id": "nobody-behind-a-tree",
+ "areas": [
+  "road002_1",
+  "road012",
+  "town004",
+  "town006",
+  "town007"
+ ],
+ "changes": "Nobody stands right behind a tree the world has made",
+ "gains": "People by trees are seen whole",
+ "at": "2.0.3"
+}

@@ -189,14 +189,19 @@ def fx_colour(m, mat, texdir):
     models came out white. In this order: the colour constant ConstantColor01 where it is not white (the whips, the hands, the tail, the
     egg); else the picture in the Tex01 slot where it is not plain white (the coins, the shells), times Tex01_Multiply_Color; else that colour alone where
     the picture is plain white (the scissors, the bone); else
-    ConstantColor02 (the beams). Returns (picture name or None, colour or None)."""
+    ConstantColor02 (the beams). Where the material names its source (`Tex01_Color_Choice`, with Tex01 on) that decides: 1 the
+    constant, 0 the picture. Returns (picture name or None, colour or None)."""
     if not (mat['shader'] or '').startswith('Fx'):
         return None, None
     def constant(key):
         c = mat['colors'].get(key)
         return tuple(c[:3]) if c and min(c[:3]) < 0.99 else None
+    choice = (mat.get('values') or {}).get('Tex01_Color_Choice') if mat['switches'].get('Tex01Enable') else None
     first = constant('ConstantColor01')
-    if first:
+    if choice == 1:      # the file names the constant, white too
+        c = mat['colors'].get('ConstantColor01')
+        return None, tuple(c[:3]) if c else first
+    if first and choice != 0:
         return None, first
     if mat['switches'].get('Tex01Enable'):
         slot = next((s for s, _ in mat['maps'] if s.startswith('Tex01')), None)

@@ -431,3 +431,27 @@ def test_a_gate_from_before_cut_is_judged_with_the_tree_standing():
     zones = {"z": zone("z", [".....", "....."])}
     layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [0, 1], "npc:2": [2, 0], "npc:3": [4, 0]}, "trees": []}]
     assert ("a", "ticket") in held.leaks(maps, zones, layers, {})
+
+
+def test_a_side_on_three_grounds_is_one_way_for_each_live_one():
+    """Cerulean: FireRed's east side lies on the city's ground, on rows nobody reaches and on a pocket: one way of them all joined what it keeps apart."""
+    a = place("a", ["....", "####", "....", "####", "...."], npcs=[thing(1, 1, 0, "OBJ_EVENT_GFX_CUT_TREE")],
+              warps=[{"at": [0, 0], "map": "b", "to": [0, 0]}, {"at": [0, 2], "map": "b", "to": [0, 0]}])
+    a["connections"] = [{"direction": "right", "map": "b"}]
+    maps = {"a": a, "b": place("b", ["...."] * 5)}
+    ground = dict(zone("z", ["....", "....", "....", "....", "...."]), joins=[{"side": "east", "to": "y", "offset": [0, 0]}])
+    layers = [{"zone": "z", "firered": "a", "cells": {"npc:1": [1, 0], "warp:0,0": [0, 0], "warp:0,2": [0, 2]}}]
+    out = held.leaks(maps, {"z": ground, "y": zone("y", ["."])}, layers, {})
+    said = " | ".join(x for v in out.values() for x in v)
+    assert "the east join 0 reaches the east join 2" in said, said
+    assert "the east join 4" not in said, "a pocket nobody reaches is no way"
+
+
+def test_a_house_walked_through_from_its_front_door_on_a_wall_cell_leads_to_the_yard_behind():
+    """Fuchsia: the front door is a shut cell, walked into from before it; the house lets out in a yard FireRed's town never touches."""
+    doors = [{"at": [1, 1], "map": "h", "to": [0, 0]}, {"at": [3, 1], "map": "h", "to": [2, 0]}, {"at": [0, 0], "map": "b", "to": [0, 0]}]
+    maps = {"a": place("a", ["..#..", ".##..", "..#.."], npcs=[thing(1, 0, 2, "OBJ_EVENT_GFX_CUT_TREE"), thing(2, 4, 0)], warps=doors),
+            "h": place("h", ["..."])}
+    zones = {"z": zone("z", [".....", ".....", "....."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "warp:1,1": [1, 1], "warp:3,1": [3, 1], "npc:1": [0, 2], "npc:2": [4, 0]}}]
+    assert held.leaks(maps, zones, layers, {}) == {}
