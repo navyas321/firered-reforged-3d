@@ -657,8 +657,10 @@ fn key(app: &mut App, direction: Option<Cell>, interact: bool, press: bool) {
 }
 
 /// What holds a scene that does not end, so that the next step is read and not guessed.
-fn holds(_app: &App) -> String {
-    String::new()
+fn holds(app: &App) -> String {
+    let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
+    format!("waiting on {} (script {}, entry {}, line {}, lock {}, walking {}, sighting {}) at {} {},{}", field.waiting_on(), field.active(), field.entering(),
+        sim.game.dialogue.is_some(), sim.game.script_locked, sim.game.motion.is_some(), field.sighting(), sim.game.map, sim.game.position.0, sim.game.position.1)
 }
 
 /// Until the player stands and the field is quiet, A on what is said. False at the cap.
@@ -712,14 +714,14 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
             Line::A => key(&mut app, None, true, false),
             Line::Talk => {
                 if !settled(&mut app) {
-                    return End::Failed(format!("line {}: the talk did not end", number + 1));
+                    return End::Failed(format!("line {}: the talk did not end: {}", number + 1, holds(&app)));
                 }
             }
             Line::Wait(frames) => (0..frames.min(CAP)).for_each(|_| key(&mut app, None, false, false)),
         }
     }
     if !settled(&mut app) {
-        return End::Failed("did not end".into());
+        return End::Failed(format!("did not end: {}", holds(&app)));
     }
     let at = place(&app);
     println!("PROOF WALK {spec}: ended at {} {},{}", at.0, at.1 .0, at.1 .1);
