@@ -489,7 +489,7 @@ mod surfer_float_tests {
         let wet = (0..gym.height()).flat_map(|z| (0..width).map(move |x| Cell(x as i32, z as i32))).find(|c| gym.water(*c)).unwrap();
         gym.heights = vec![0.; width * gym.height()];
         gym.heights[wet.1 as usize * width + wet.0 as usize] = -0.28;
-        let mut sc = Scenery::default();
+        let mut sc = models::Scenery::default();
         sc.zones.insert("gym".into(), gym);
         let (x, z) = (wet.0 as f32, wet.1 as f32);
         assert!(near(sc.surface(true, "gym", x, z), -0.28), "the zone's water, not {}", sc.surface(true, "gym", x, z));
