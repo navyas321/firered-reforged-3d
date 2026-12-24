@@ -283,6 +283,12 @@ def test_a_puzzle_s_boulder_holds_no_gap_either():
     assert held.holders(holed, "strength", cells) == []
 
 
+def test_a_boulder_not_there_until_it_is_dropped_holds_no_way():
+    """Seafoam B4F: its two boulders, taken for holders, were moved and ringed ARTICUNO in rock."""
+    fallen = place("a", ["......"], npcs=[dict(thing(1, 2, 0, "OBJ_EVENT_GFX_PUSHABLE_BOULDER"), flag="FLAG_HIDE_SEAFOAM_B4F_BOULDER_1")])
+    assert held.holders(fallen, "strength", {"npc:1": [2, 0]}) == []
+
+
 def test_a_line_s_cell_on_firered_s_wall_is_judged_by_crossing_not_as_a_thing_reached():
     """A guard's line runs on into FireRed's walls (Route 23): those cells lie on Let's Go's floor, and the line is leaked only when crossed."""
     coords = [{"at": [2, y], "script": "X_EventScript_CascadeBadgeGuard"} for y in (0, 1)]

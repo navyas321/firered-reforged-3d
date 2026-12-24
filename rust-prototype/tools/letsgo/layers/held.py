@@ -200,7 +200,7 @@ def _flow(ledges, layers, climbs):
     return out
 
 
-FLAG_NEEDS = {0x234: "ticket"}  # a gate row that opens on this flag stands until the beat is held (FLAG_GOT_SS_TICKET)
+FLAG_NEEDS = {0x234: "ticket", 0x80: "flute"}  # a gate row on this flag stands until the beat is held (FLAG_GOT_SS_TICKET, FLAG_HIDE_ROUTE_16_SNORLAX)
 
 
 def flag_shut(gates, held):
@@ -449,9 +449,10 @@ def holders(place, kind, cells):
 
 
 def puzzle_stones(place):
-    """The boulders of a place with a floor switch or a hole: they stand where their push way starts and no gate moves them."""
+    """The boulders of a place with a floor switch or a hole: they stand where their push way starts and no gate moves them. One with a
+    hide flag is not there until it is dropped from the floor above (Seafoam B4F's, moved as holders, ringed ARTICUNO in rock)."""
     goals = boulders.HOLE in place.get("behaviors", ()) or any("Switch" in (c.get("script") or "") for c in place.get("coords", []))
-    return {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if goals and n.get("graphics", "").endswith("PUSHABLE_BOULDER")}
+    return {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if (goals or n.get("flag", "0") != "0") and n.get("graphics", "").endswith("PUSHABLE_BOULDER")}
 
 
 def puzzles(maps, zones, layers):

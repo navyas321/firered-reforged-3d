@@ -1,4 +1,6 @@
 """A gate Let's Go's ground is walked round is widened to the gap, and things stand on their own side (close.py); made up."""
+from types import SimpleNamespace
+
 import close
 import held
 
@@ -774,3 +776,12 @@ def test_two_joins_that_touch_on_the_plan_are_parted_on_their_seam():
     assert close.widen([one]) == []
     shut = {tuple(b["cell"]) for b in one["layer"]["blocked"]} | {tuple(one["layer"]["cells"]["npc:1"])}
     assert not close._flood(edge - shut, {(0, 0)}) & {(5, 0)} and one["layer"]["cells"]["npc:1"] == [0, 1]
+
+
+def test_one_a_row_says_stays_is_back_on_his_cell():
+    """Cerulean: the widening took the grunt out of his back yard and stood the policeman before the door for good."""
+    layers = [{"zone": "z", "cells": {"npc:1": [3, 3], "npc:2": [3, 4], "npc:3": [1, 1]}}]
+    table = SimpleNamespace(files={"z": {"rows": [{"event": "npc:1", "cell": [4, 3], "stays": True}, {"event": "npc:2", "cell": [8, 1], "stays": True},
+                                                  {"event": "npc:3", "cell": [9, 9]}, {"event": "npc:4", "cell": [0, 0], "stays": True}]}})
+    close.keep_rowed(layers, table)
+    assert layers[0]["cells"] == {"npc:1": [4, 3], "npc:2": [8, 1], "npc:3": [1, 1]}

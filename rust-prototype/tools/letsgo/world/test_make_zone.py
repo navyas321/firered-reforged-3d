@@ -4062,3 +4062,28 @@ def test_no_block_is_drawn_where_the_dock_s_truck_lies():
     """The truck's own ground was drawn as two wall blocks: one flat pale box inside the truck."""
     rows = [{'cell': [44, 8], 'what': 'truck'}, {'cell': [45, 8], 'what': 'truck'}]
     assert make_zone.made_blocked(rows, {'zone': 't'}, None, None) == ([], set())
+
+
+def test_a_glow_read_by_the_second_coordinates_says_so_to_the_game(tmp_path, monkeypatch):
+    """Victory Road's columns: Emission_UV 1, a round soft spot placed by the model's second coordinates. Read by the first it lit every
+    loose block's whole top orange, as if the blocks hung lit in the air."""
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=4, fmt=0, count=2)]
+    data = b''.join(struct.pack('<3f4f', x, 0, z, 0, 0, 0.25, 0.25) for x, z in ((100, 100), (200, 100), (100, 200)))
+    names = ('second', 'first')
+    model = dict(textures=['wood'], materials=[dict(name=n, shader='FieldObjectShader_Emission', maps=[('Texture01', 0)], switches={}, values={}, colors={}) for n in names],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=i, faces=[0, 1, 2]) for i in range(2)], attrs=attrs, data=data)])
+    maps = [dict(slot=slot, picture='wood', sampler={}) for slot in ('Texture01', 'EmissionMap')]
+    settings = [dict(name=n, shader='FieldObjectShader_Emission', switches={}, values=dict(Emission_UV=uv), colors=dict(EmissionColor=[1.0, 0.24, 0.0]), render={}, maps=maps)
+                for n, uv in (('second', 1), ('first', 0))]
+    tex = folder(tmp_path / 'tex', wood=(90, 60, 30, 255))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, tex))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'z.json').write_text(json.dumps(dict(zone='z', origin=[0, 0], width=6, height=6, source=dict(pack='made/up'), spots=[])))
+    said = []
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == ['z'], said
+    j, _ = read((world / 'models' / 'z.glb').read_bytes())
+    out = {m['name']: m for m in j['materials']}
+    assert out['second']['emissiveTexture'].get('texCoord') == 1
+    assert 'texCoord' not in out['first']['emissiveTexture']
+    assert all('TEXCOORD_1' in p['attributes'] for p in j['meshes'][0]['primitives'])

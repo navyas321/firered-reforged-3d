@@ -50,6 +50,9 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 - The title screen keeps its song when your last save was made on the bicycle or surfing.
 - A Pokémon knocked back by a move blinks.
 - A way blocked by a person opens once they have moved on.
+- The SNORLAX on Route 16 can no longer be walked past through the second gate house.
+- On Route 12 the hidden RARE CANDY needs CUT again, and on Four Island the STAR PIECE needs ROCK SMASH.
+- On Route 14 you can hop out of the west lane, but getting back in needs CUT.
 - Lavender Town's street lamps glow blue-white at night.
 - Walking from one area into the next stops for a shorter moment.
 - The swimmer in Cerulean City's Gym swims in the pool, and so does everyone else who stands in water.

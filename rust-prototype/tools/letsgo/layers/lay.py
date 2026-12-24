@@ -22,7 +22,7 @@ def lay(world, data, read, rows=alias.ROWS):
         field = json.load(f)
     got = plan.run(world, maps, rows, field)
     plan.write(got, world)
-    left = close.lay(world, maps, field)
+    left = close.lay(world, maps, field, rows)
     return "\n".join([plan.report(got)] + left + own_people.lay(world, maps))
 
 

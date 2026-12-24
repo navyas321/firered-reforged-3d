@@ -4,6 +4,7 @@ import json
 import os
 
 import anchors
+import held
 import ledges
 import zone_form
 from added import make
@@ -66,3 +67,29 @@ def test_four_island_no_surfer_lands_above_the_rock_that_keeps_the_star_piece():
     shut = {tuple(b["cell"]) for b in make.shut_rows("four_island")}
     assert shut == {(4, y) for y in range(6, 11)}, "FireRed's blocked water under the cliff: beside the walled column above the rock"
     assert make.shut_rows("five_island") == []
+
+
+# Route 16's east part, made rows 12 to 22: Let's Go's own gate house (its door at (3, 20) and (3, 21)) is a second way past the SNORLAX
+ROUTE16 = ["####.....#.#......######",
+           "###..#..................",
+           "###.....................",
+           "###.....................",
+           "###.....................",
+           "###.....................",
+           "###.....................",
+           "###.....................",
+           "###.....................",
+           "###.....................",
+           "###....................."]
+
+
+def test_route_16_lets_gos_own_gate_house_is_shut_until_the_snorlax_is_gone():
+    gate = {tuple(c) for r in rows_of("road016_2") if "gate" in r for c in r["gate"]}
+    open_ = walked(ROUTE16, 0, 12, "road016_2", (23, 21), held=False)
+    far = set(anchors.distances(open_ - gate, (23, 21)))
+    assert not {(3, 20), (3, 21)} & far, "no way to its door with the SNORLAX lying"
+    assert {(3, 20), (3, 21)} <= set(anchors.distances(open_, (23, 21))), "and it is the gate alone that shuts it"
+    assert (3, 15) in far, "the upper road's door stays CUT's"
+    assert held.flag_shut([{"cells": [[4, 20]], "opens": [{"flag": 0x80, "set": True}]}], {"cut"}) == {(4, 20)}
+    assert held.flag_shut([{"cells": [[4, 20]], "opens": [{"flag": 0x80, "set": True}]}], {"cut", "flute"}) == set()
+    assert [r["opens"] for r in rows_of("road016_2") if "gate" in r] == [[{"flag": 0x80, "set": True}]]

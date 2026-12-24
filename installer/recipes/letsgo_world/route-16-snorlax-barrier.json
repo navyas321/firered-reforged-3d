@@ -1,0 +1,7 @@
+{
+ "id": "route-16-snorlax-barrier",
+ "areas": ["road016_2"],
+ "changes": "A barrier stands before the second gate house on Route 16 while the Snorlax sleeps",
+ "gains": "The Snorlax on Route 16 can no longer be walked past through the other gate house",
+ "at": "2.1.0"
+}

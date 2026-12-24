@@ -1,0 +1,7 @@
+{
+ "id": "three-ways-behind-their-moves",
+ "areas": ["road012", "road014", "four_island"],
+ "changes": "Route 12, Route 14 and Four Island are made again with what shuts three ways",
+ "gains": "The Rare Candy on Route 12, Route 14's west lane and the Star Piece on Four Island need their moves again",
+ "at": "2.1.0"
+}

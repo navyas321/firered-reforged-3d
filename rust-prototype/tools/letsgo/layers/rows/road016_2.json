@@ -1,5 +1,6 @@
 {"zone": "road016_2", "firered": "route16", "cut": true, "rows": [
   {"event": "warp:27,6", "cell": [3, 15], "why": "the upper road's gate is Let's Go's upper house: one with the lower hall it walked round the Snorlax"},
   {"event": "npc:8", "cell": [10, 13], "why": "behind the tree in FireRed"},
-  {"event": "npc:9", "cell": [11, 13], "why": "behind the tree in FireRed"}
+  {"event": "npc:9", "cell": [11, 13], "why": "behind the tree in FireRed"},
+ {"gate": [[3, 19], [4, 20], [4, 21], [3, 22]], "opens": [{"flag": 128, "set": true}], "why": "Let's Go's own lower gate house walks past the SNORLAX: a barrier before its door until he is gone"}
 ]}
