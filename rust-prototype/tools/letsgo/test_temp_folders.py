@@ -58,7 +58,8 @@ def test_6_the_folder_of_a_killed_session_goes_at_the_next_start_and_no_other():
     ended = subprocess.Popen([sys.executable, '-c', 'pass'])
     ended.wait()
     kept = ['fr3d-tests-%d' % os.getpid(), 'tmpabcdefgh', 'fr3d-tests-words']
-    for name in kept + ['fr3d-tests-%d' % ended.pid]:
+    gone = ['fr3d-tests-%d' % ended.pid, 'fr3d-run-fixer9-1224040000-%d' % ended.pid]       # the second: tools/run-watch.sh's own
+    for name in kept + gone:
         os.makedirs(os.path.join(base, name, 'x'))
     child_run(folder, base)
     assert sorted(os.listdir(base)) == sorted(kept)

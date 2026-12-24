@@ -1516,6 +1516,16 @@ def test_a_floor_hole_is_a_soft_dark_opening_with_no_frame():
     assert ring == sorted(ring) and 30 <= ring[-1] <= 90, ring      # the dark goes over into the floor in steps, no bright rim
 
 
+def test_a_floor_hole_is_one_flat_face_with_no_edge_to_show_a_square():
+    """A block's four sides wore the whole picture squeezed into a centimetre: a thin dark line round each hole, a square."""
+    import made_gates
+    model = made_gates.own('floor_hole', 1)[0]
+    (mesh,) = model['meshes']
+    (poly,) = mesh['polys']
+    heights = {struct.unpack_from('<3f', mesh['data'], 32 * i)[1] for i in poly['faces']}
+    assert len(poly['faces']) == 6 and len(heights) == 1
+
+
 def test_every_cell_the_layers_shut_has_the_thing_it_names_standing_on_it(tmp_path, monkeypatch):
     """A layer's `blocked` rows were read by nobody: a shut cell with nothing on it, an unseen wall (49 of them on the laid places)."""
     edge = lambda name, length: dict(model='pieces/%s.glb' % name, length=length, top=0, lift=0.0, line=True)
