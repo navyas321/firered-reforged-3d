@@ -763,3 +763,13 @@ fn nothing_started_says_where() {
     let why = played("wall", "pallet: nothing at all", r#""place": {"map": "pallet", "cell": [12, 1], "facing": [0, -1]}"#);
     assert!(why.starts_with("nothing started (pallet "), "{why}");
 }
+
+/// A scene on a floor of the Trainer Tower starts in a run that stands there: a single's box on the second floor, a double's on the first.
+#[test]
+fn a_tower_floor_s_box_starts() {
+    let team = r#""party": [{"species": "SPECIES_CHARIZARD", "level": 60}, {"species": "SPECIES_LAPRAS", "level": 60}]"#;
+    assert_eq!(played("single", "trainer_tower_2f: SingleBattleTrigger (walk into the line)",
+        &format!(r#"{team}, "place": {{"map": "trainer_tower_2f", "cell": [10, 12], "facing": [0, 1]}}"#)), "ran");
+    assert_eq!(played("double", "trainer_tower_1f: DoubleBattleTriggerTop (walk into the line)",
+        &format!(r#"{team}, "place": {{"map": "trainer_tower_1f", "cell": [8, 12], "facing": [1, 0]}}"#)), "ran");
+}
