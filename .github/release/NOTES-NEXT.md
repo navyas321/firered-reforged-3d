@@ -35,6 +35,7 @@ This release fixes how many places look, among them Victory Road's torches, the 
 **Game**
 
 - THUNDERBOLT and ten other moves show both of their colors.
+- CRUNCH and other moves that burst into a ring throw the whole ring, not one piece of it.
 - The Trainer Card shows its badges in their colors, each with its name under it.
 - Seven more moves are made as Let's Go made them, and CROSS POISON's two cuts cross.
 - A move's target is seen past a big Pokémon that uses it.

@@ -822,3 +822,12 @@ def test_a_card_whose_standing_is_not_known_says_so(monkeypatch):
     monkeypatch.setattr(lg_particles, 'ON', frozenset(('own',)))
     on = lg_particles.emitter('made', own)
     assert on['draw'] == 'own' and 'unread' not in on
+
+
+def test_a_circle_cut_in_equal_parts_throws_one_particle_to_each():
+    """Shape 2 is the circle in equal parts, its number at 0x880: a burst is that many particles (Crunch's ring of spikes was one)."""
+    of = lambda shape, parts: lg_particles.emitter('made', block(bytes_=[(0x838, shape)], floats=[(0x800, 2.0)], ints=[(0x880, parts)]))['count']
+    assert of(2, 8) == 16.0
+    assert of(2, 0) == of(2, 1) == 2.0
+    assert of(1, 8) == of(0, 8) == 2.0, 'the plain circle and the point have no parts'
+
