@@ -37,9 +37,15 @@ This release clears up small faults in caves and gyms: the thin square around ro
 - A move that darkens the scene darkens the ground evenly, without a straight dark line across the screen.
 - A move's bolts and other shaped pieces point the way Let's Go points them, instead of swinging across the view.
 - CRUNCH and other moves that burst into a ring throw the whole ring, not one piece of it.
+- A target kicked by JUMP KICK slides back and returns, as in the real games.
+- A person who walks off in a scene goes round you, not through you.
+- HYDRO PUMP, HYPER BEAM, THUNDER, PAY DAY, BONE CLUB and CRABHAMMER play as in Let's Go.
+- FLAME WHEEL's flames keep their colour instead of turning brown.
+- SHARPEN shows Let's Go's cube and its glints.
 
 **Maps and story**
 
+- Gyms, the Rocket Hideout, Silph Co. and other places are seen from Let's Go's own camera for each spot.
 - Rock walls in the Sevii Islands' caves meet cleanly where they turn inward.
 - The S.S. Anne sits down in the water at Vermilion instead of resting on top of it.
 - Round holes in cave floors, as in Seafoam Islands, no longer have a thin square line around them.

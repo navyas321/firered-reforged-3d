@@ -834,6 +834,19 @@ impl Made {
         self.steps.iter().any(|s| s.who == 1 && s.at >= from && s.at <= to && (s.what == "knock_back" || (s.what == "motion" && s.motion == HURT_MOTION)))
     }
 
+    /// How far the target of `move_id` is pushed back at `frame`, in shares of its own size: 0 for a move not in `PUSHES`. Each
+    /// `knock_back` on it is a hit: out almost at once, held, and a slide back to its place.
+    pub fn push(&self, move_id: &str, turn: u8, frame: f32) -> f32 {
+        let Some(&(_, far)) = PUSHES.iter().find(|p| p.0 == move_id) else { return 0. };
+        let (from, to) = self.span(turn);
+        let at = |s: f32| {
+            let back = s - PUSH_OUT - PUSH_HELD;
+            if s < 0. { 0. } else if s < PUSH_OUT { s / PUSH_OUT } else if back < 0. { 1. } else { (1. - back / PUSH_BACK).max(0.) }
+        };
+        let hits = self.steps.iter().filter(|s| s.who == 1 && s.what == "knock_back" && s.at >= from && s.at <= to);
+        far * hits.map(|s| at((frame - s.at) / self.rate)).fold(0., f32::max)
+    }
+
     /// The camera at a frame: a step that takes no time is a cut.
     pub fn camera(&self, frame: f32) -> Camera {
         let mut now = Camera { from: None, to: None, k: 1., smooth: false };
@@ -1615,6 +1628,15 @@ pub fn plays(move_id: &str, charging: bool) -> Option<&'static Made> {
     MADE.get().filter(|_| !charging).and_then(|m| m.get(move_id))
 }
 
+/// The moves whose target is pushed back and returns, each with how far as a share of its size (D-1682, "Copy it"): seen in footage of the
+/// real games, reports\move-references-1224.md (JUMP KICK about 0.4 of the body's width; DOUBLE KICK a quarter of that on each hit; TAKE DOWN
+/// a stagger). MEGA KICK, BODY SLAM and HEADBUTT show none there. A move comes in only when footage shows its push.
+pub const PUSHES: [(&str, f32); 3] = [("MOVE_JUMP_KICK", 0.4), ("MOVE_DOUBLE_KICK", 0.1), ("MOVE_TAKE_DOWN", 0.15)];
+/// Seconds of a push: out (within 2 frames of 60), held, and the slide back.
+const PUSH_OUT: f32 = 2. / 60.;
+const PUSH_HELD: f32 = 0.3;
+const PUSH_BACK: f32 = 0.18;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1804,6 +1826,20 @@ mod tests {
         assert!((half.weight * half.weight - 0.5).abs() < 1e-6 && (half.zoom * half.zoom - 0.9).abs() < 1e-6 && half.turn == 1.);
         let still = Feedback::NEUTRAL.over(0.5);
         assert_eq!((still.zoom, still.turn, still.bright, still.contrast, still.saturation, still.hue, still.weight), (1., 0., 1., 1., 1., 0., 0.));
+    }
+
+    /// D-1682: a JUMP KICK's target is out of its place at the hit and back at it at the end; a MEGA KICK's never leaves it.
+    #[test]
+    fn a_jump_kick_pushes_its_target_back_and_a_mega_kick_does_not() {
+        let text = r#"{"format":1,"move":{"rate":60,"end":90,"steps":[{"at":9,"to":9,"do":"knock_back","who":1}]},"files":{}}"#;
+        let made = Made::parse(text).expect("the made-up move reads");
+        let far = |id: &str, frame: f32| made.push(id, 0, frame);
+        assert_eq!(far("MOVE_JUMP_KICK", 8.), 0., "not before the hit");
+        assert_eq!(far("MOVE_JUMP_KICK", 12.), 0.4, "at the hit");
+        assert_eq!(far("MOVE_JUMP_KICK", 26.), 0.4, "held");
+        assert_eq!(far("MOVE_JUMP_KICK", 45.), 0., "back in its place");
+        assert_eq!(far("MOVE_DOUBLE_KICK", 12.), 0.1);
+        assert!((0..90).all(|f| far("MOVE_MEGA_KICK", f as f32) == 0.), "MEGA KICK shows no push");
     }
 
     #[test]

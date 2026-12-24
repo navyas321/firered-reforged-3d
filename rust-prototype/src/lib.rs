@@ -677,6 +677,9 @@ pub struct Map {
     /// One height a cell, row by row, in tiles: a zone of the world (world_zone.rs). Empty for a place of world.json.
     #[serde(default)]
     pub heights: Vec<f32>,
+    /// A zone's own cameras of its parts (riding::PlaceCamera).
+    #[serde(default)]
+    pub cameras: Vec<riding::PlaceCamera>,
     #[serde(skip)]
     pub arenas: Arenas,
     /// A zone's doors say the way one faces on arriving, by the warp's place in `warps`. Empty for a place of world.json.
@@ -1046,6 +1049,7 @@ impl Map {
             warp_doors: Vec::new(),
             source: String::new(),
             heights: Vec::new(),
+            cameras: Vec::new(),
             arenas: Arenas::default(),
             door_faces: Vec::new(),
             joined: Vec::new(),
@@ -1436,6 +1440,7 @@ impl Map {
             connections: vec![],
             source: String::new(),
             heights: vec![],
+            cameras: vec![],
             arenas: Default::default(),
             door_faces: vec![],
             joined: vec![],
