@@ -354,6 +354,16 @@ def test_nobody_stands_in_a_pillar_of_a_wall_that_is_opened():
     assert cells["npc:1"] in walked - {(3, 3)}
 
 
+def test_nobody_stands_in_a_wall_piece_of_a_cell_that_is_opened():
+    """The Cinnabar Gym's stage wall and seats wall: cells the zone opens for FireRed's way, where the wall's own piece still stands."""
+    grid = ["########", "#......#", "#......#", "#..#...#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."} | {(3, 3)}
+    furniture = [{"name": "room_base/wall/stage_wall/stage_wall_1", "cells": [[3, 3]]}]
+    cells = {"npc:1": (3, 3)}
+    assert anchors.off_furniture(place(npcs=[npc(1, (3, 3))], tiles=[[0] * 8] * 5), cells, walked, grid, furniture, (1, 1)) == ["npc:1"]
+    assert cells["npc:1"] in walked - {(3, 3)}
+
+
 def test_a_guard_firered_puts_behind_a_counter_stands_behind_let_s_go_s():
     behaviors = [0] * 64
     behaviors[3 * 8 + 3] = anchors.COUNTER
