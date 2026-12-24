@@ -57,8 +57,6 @@ This release fixes how many places look, among them Victory Road's torches, the 
 - Celadon Gym has no brown box among its hedges.
 - No more open sky past the edges of the Sevii Islands, the Safari Zone, Berry Forest and Mt. Ember: trees, hedges, rock or sea stand there.
 - Cliffs on the Sevii Islands and in the Safari Zone are the sides of steps, with stone stairs up them, no longer rows of square blocks.
-- The Trainer Tower's lobby is made on every install.
-- A person the story swaps in no longer shows another person's name above their words.
 - Caves are dim, as in Let's Go, without hard shadows across their floors and walls.
 - The Ember Spa has its water.
 - Victory Road's torches burn in flames, not in stacks of orange squares.

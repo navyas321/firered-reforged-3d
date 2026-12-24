@@ -9,6 +9,7 @@ import sys
 
 import alias
 import close
+import own_people
 import plan
 
 
@@ -22,7 +23,7 @@ def lay(world, data, read, rows=alias.ROWS):
     got = plan.run(world, maps, rows, field)
     plan.write(got, world)
     left = close.lay(world, maps, field)
-    return "\n".join([plan.report(got)] + left)
+    return "\n".join([plan.report(got)] + left + own_people.lay(world, maps))
 
 
 def _read(world):
