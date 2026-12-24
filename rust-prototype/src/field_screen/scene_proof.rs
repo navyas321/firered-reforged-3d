@@ -475,6 +475,12 @@ fn line(id: &str, verdict: Verdict, made: &End, firered: Option<&End>) -> String
     line
 }
 
+/// A start of the game's own scenes (reports/own-scene-starts-*.json: a place and the `conditions` its person stands under) as
+/// the recipe the state maker reads.
+fn recipe_of(start: &serde_json::Value) -> Result<serde_json::Value, String> {
+    Ok(start.clone())
+}
+
 /// Every scene of `list` on the two grids: its id and verdict line.
 fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &std::collections::HashMap<String, Vec<Fact>>, made: &Ground, firered: Option<&Ground>) -> Vec<(Verdict, String)> {
     let text = std::fs::read_to_string(list).unwrap_or_else(|e| panic!("{list}: {e}"));
@@ -514,6 +520,24 @@ fn the_story_is_played_scene_by_scene() {
     println!("{}", line("new-game", v, &new, beside.as_ref()));
     counts[v as usize] += 1;
     println!("PROOF TOTAL played {} game-fault {} both {} not-judged {}", counts[0], counts[1], counts[2], counts[3]);
+}
+
+/// The game's own scenes are played from the conditions their people stand under, each kind of condition set as the game keeps it.
+#[test]
+fn a_start_told_by_its_conditions_is_made_a_recipe() {
+    let start = serde_json::json!({"about": "a: OwnScene_A (press A)", "place": {"map": "pallet", "cell": [1, 1], "facing": [0, -1]}, "conditions": [
+        {"flag": "FLAG_SYS_NATIONAL_DEX", "set": true}, {"flag": "FLAG_GAME_LEGEND_MEW", "set": false},
+        {"var": "VAR_GAME_MEGA_GIFT_STEP", "op": "ge", "value": 1}, {"var": "VAR_GAME_MEGA_GIFT_STEP", "op": "lt", "value": 5},
+        {"rule": "national_dex", "set": true}, {"rule": "extra_legends", "set": true}, {"caught": 150, "set": true}]});
+    let made = recipe_of(&start).expect("every kind of condition");
+    let step = &made["steps"][0];
+    let mew = firered_native_prototype::own_scenes::term("FLAG_GAME_LEGEND_MEW").unwrap().0;
+    assert_eq!((&made["about"], &made["place"]), (&start["about"], &start["place"]));
+    assert!(step["flags"].as_array().unwrap().contains(&serde_json::json!(["FLAG_SYS_NATIONAL_DEX", "0x840"])), "{step}");
+    assert_eq!(step["clear"], serde_json::json!([["FLAG_GAME_LEGEND_MEW", format!("0x{mew:X}")]]));
+    assert_eq!(step["vars"], serde_json::json!([["VAR_GAME_MEGA_GIFT_STEP", "0x40BD", 1]]));
+    assert_eq!((&step["national_dex"], &step["dex_owned"]), (&serde_json::json!(true), &serde_json::json!(150)));
+    assert!(recipe_of(&serde_json::json!({"about": "x", "place": {}, "conditions": [{"rule": "extra_legends", "set": false}]})).is_err(), "a rule a new game has on is not turned off");
 }
 
 #[test]
