@@ -171,6 +171,8 @@ pub(super) struct StageState {
     /// The clips as this battle can play them and which of them it may (`battle_waiting::fitted`), made with the arc's table.
     wait_clips: Vec<battle_waiting::Clip>,
     wait_ok: Vec<bool>,
+    /// The faces of the arena this battle stands in, which its waiting clips must see past; none on the world's floor or the far set.
+    wait_walls: Vec<[[f32; 3]; 3]>,
     started: f32,
     shake: f32,
     /// The director's hit count last seen (the camera shakes when a hit is shown, WS-2).
@@ -190,6 +192,10 @@ pub(super) struct StageState {
     /// The path of the look playing (BC-9 to BC-16): its class, its two keys, made when the look began, and `move_k`, how much of the
     /// path is in the camera (eased at the rate of `side_k`).
     path: PathState,
+    /// The view of a move whose user would hide its target (`past_the_user`), made when the look begins, and `clear_k`, how much of
+    /// it is in the camera.
+    clear: (Option<u32>, Option<(Vec3, Vec3)>),
+    clear_k: f32,
 }
 
 /// One look's camera path: key 0 and key 1 as (eye, look) in the stage's frame, fitted once when the look began (BC-16).
@@ -935,6 +941,7 @@ pub(super) fn update(
             _ if set != FarSet::Outdoor => None,
             _ => Some(stages.by_map.get(&s.game.map).cloned().unwrap_or_else(|| "btl_N_grass".into())),
         };
+        state.wait_walls = arena.as_ref().filter(|_| state.world.is_none()).and_then(|name| stages.files.get(name)).map_or_else(Vec::new, |file| firered_native_prototype::world_zone::model_faces(&super::models::asset_root().join(file)));
         if state.world.is_none() && arena.is_none() {
             spawn_far_set(&mut c, &mut meshes, &mut materials, set);
         } else if let (None, Some(name)) = (state.world, arena) {
@@ -943,6 +950,8 @@ pub(super) fn update(
                 c.spawn((StagePart, SceneRoot(scene), Transform::from_translation(STAGE).with_scale(Vec3::splat(LG_SCALE))));
             }
         }
+        // (another arena, other walls: the clips are fitted again even where the same battlers stand)
+        state.arc.key.clear();
         state.spawned = true;
         state.started = time.elapsed_secs();
         state.shake_seen = director.player.shake_serial;
@@ -1285,6 +1294,26 @@ impl Body {
         })
     }
 }
+/// The view of a move that does not hide its target: `(eye, look)` when no blocker stands before the target's middle or head,
+/// else the nearest view turned about the point looked at (and raised if need be) that shows both and keeps `keep` whole.
+pub(super) fn past_the_user(eye: Vec3, look: Vec3, blockers: &[Body], target: Body, keep: &[(Vec3, f32)], cards: Option<&CardColumns>) -> (Vec3, Vec3) {
+    let shows = |eye: Vec3| [0.5, 0.9].iter().all(|k| blockers.iter().all(|b| !b.blocks(eye, target.feet + Vec3::Y * target.height * k)));
+    if shows(eye) {
+        return (eye, look);
+    }
+    // The smallest turn first, then the smallest rise.
+    let mut tries: Vec<(f32, f32)> = (0..=9).flat_map(|turn| (0..=4).flat_map(move |rise| [1., -1.].map(move |side| (side * turn as f32 * 8., rise as f32 * 0.4)))).collect();
+    tries.sort_by(|a, b| (a.0.abs() / 8. + a.1 / 0.4).total_cmp(&(b.0.abs() / 8. + b.1 / 0.4)));
+    for (degrees, rise) in tries {
+        let from = look + Quat::from_rotation_y(degrees.to_radians()) * (eye - look) + Vec3::Y * rise;
+        let (e, l) = main_view(from, look, keep, cards);
+        if e.is_finite() && l.is_finite() && shows(e) && fits(e, l, keep, cards) && blockers.iter().all(|b| !b.near(e, 0.3)) {
+            return (e, l);
+        }
+    }
+    (eye, look)
+}
+
 /// The widest a body is taken to be, a side: the import's turning reach (RAPIDASH's is 2.7 m, flames and all) is more than the body.
 const MAX_RADIUS: f32 = 1.2;
 /// The farthest the camera stands from the middle of the stage, sideways, in a side view.
@@ -1742,6 +1771,9 @@ fn swung_v(from_eye: Vec3, from_look: Vec3, to_eye: Vec3, to_look: Vec3, k: f32,
     (Vec3::from_array(e), Vec3::from_array(l))
 }
 const PATH_EASE: f32 = 1.4;
+fn smoothstep_k(x: f32) -> f32 {
+    battle_camera::smoothstep(x)
+}
 pub(super) fn path_keys(class: battle_camera::Class, layout: Layout, heights: &[f32], who: PathWho, main: (Vec3, Vec3), side_pose: (Vec3, Vec3), others: &[Body], cards: Option<&CardColumns>) -> [(Vec3, Vec3); 2] {
     use battle_camera::Class;
     let (user, tgt) = (who.user, who.target);
@@ -1942,7 +1974,7 @@ pub(super) fn camera(
         battlers.extend((0..people_n).filter(|i| *i == 0 || heads.0[*i].is_some())
             .map(|i| battle_waiting::Battler { at: (layout.person(i) - STAGE).to_array(), yaw: turned(i == 0), height: trainer_height(heads.0[i]), own: i == 0, trainer: true }));
         let safe = battle_waiting::Safe { aspect: win_w / win_h.max(1.), bottom: safe_bottom(), cards: card_columns_for(win_w, win_h).columns };
-        (state.wait_clips, state.wait_ok) = battle_waiting::fitted(&stages.waiting, &battlers, safe);
+        (state.wait_clips, state.wait_ok) = battle_waiting::fitted(&stages.waiting, &battlers, safe, &state.wait_walls);
     }
     state.arc.mix = (state.arc.mix + dt / 0.5).min(1.);
     // The clock runs while the wide view is the camera's whole view; it eases in over two seconds after it stopped (BC-5).
@@ -2123,6 +2155,27 @@ pub(super) fn camera(
             let m = state.path.move_k;
             let k = m * m * m * (m * (m * 6. - 15.) + 10.);
             (eye, look) = swung_v(eye, look, pe, pl, k, layout.aim());
+        }
+    }
+    // THE HIDDEN TARGET RULE: a move on the other side is seen past its user. The camera's paths are still in pictures and with a small
+    // lean, so this is its own step: found once when the look begins, eased in over half a second and out when it ends.
+    {
+        let playing = director.player.look.as_ref().filter(|l| firered_native_prototype::made_move::plays(&l.move_id, l.charging).is_none() && director.player.battle_camera && director.player.shot.is_none() && !l.at_self && l.side < layout.count() && l.target < layout.count() && l.target != l.side);
+        if let Some(l) = playing {
+            if state.clear.0 != Some(l.serial) {
+                let body = |b: usize| Body::new(layout.battler(b), heights[b], None);
+                let red = Body::new(layout.person(0), trainer_height(heads.0[0]), Some(PERSON_RADIUS));
+                let (user, target) = (body(l.side), body(l.target));
+                let keep = [(user.feet, user.height), (target.feet, target.height), (red.feet, red.height)];
+                let found = past_the_user(eye, look, &[user, red], target, &keep, cards.as_ref());
+                state.clear = (Some(l.serial), (found != (eye, look)).then_some(found));
+            }
+        }
+        let want = playing.is_some() && state.clear.1.is_some();
+        let step = time.delta_secs() / 0.5;
+        state.clear_k = (state.clear_k + if want { step } else { -step }).clamp(0., 1.);
+        if let (true, Some((e, l))) = (state.clear_k > 0., state.clear.1) {
+            (eye, look) = swung_v(eye, look, e, l, smoothstep_k(state.clear_k), layout.aim());
         }
     }
     // MO-20, MO-28 (step O2): a big move's three shots (close and low on the user, wide, the target) or a moment's one, blended by the
@@ -3016,6 +3069,28 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// WOOD HAMMER by a VENUSAUR at a MANKEY: the user's body stood between the main view and the target for the whole move.
+    #[test]
+    fn a_move_s_view_shows_the_target_past_a_big_user() {
+        let layout = super::Layout::SINGLE;
+        let target = super::Body::new(layout.battler(1), 0.7, None);
+        let red = super::Body::new(layout.person(0), super::red_height(), Some(super::PERSON_RADIUS));
+        let seen = |eye: bevy::math::Vec3, blockers: &[super::Body]| [0.5, 0.9].iter().all(|k| blockers.iter().all(|b| !b.blocks(eye, target.feet + bevy::math::Vec3::Y * target.height * k)));
+        for (user_height, hidden) in [(2.0, true), (0.4, false)] {
+            let user = super::Body::new(layout.battler(0), user_height, None);
+            let keep = [(user.feet, user.height), (target.feet, target.height), (red.feet, red.height)];
+            let main = super::main_view(layout.eye(), layout.aim(), &keep, None);
+            assert_eq!(!seen(main.0, &[user, red]), hidden, "the main view with a user of {user_height}");
+            let (eye, look) = super::past_the_user(main.0, main.1, &[user, red], target, &keep, None);
+            assert!(seen(eye, &[user, red]), "user {user_height}: the target is still hidden from {eye:?}");
+            assert!(super::fits(eye, look, &keep, None), "user {user_height}: all whole");
+            assert!(!user.near(eye, 0.3), "the eye is clear of the user");
+            if !hidden {
+                assert_eq!((eye, look), main, "a view that shows the target stays");
+            }
+        }
     }
 
     use super::*;

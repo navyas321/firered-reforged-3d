@@ -71,3 +71,20 @@ def test_a_zone_whose_water_cannot_be_made_does_not_say_water(tmp_path, monkeypa
     water = sea(tmp_path, [('rock', 'FieldRockShader')])
     said, _ = made(tmp_path, monkeypatch, POND, {json.dumps({'pack': 'area02/sea_00'}, sort_keys=True): water})
     assert 'water' not in said
+
+
+def test_a_hot_spring_s_sheet_lies_over_the_floor_one_walks_on():
+    # A body's own level lies SINK under its land; a spa's cells are land, so its sheet's level is given.
+    zone = {'cells': ['..', '..'], 'heights': [[100, 100], [100, 100]]}
+    sheet, _ = made_water.shapes(zone, {(0, 0)}, {(0, 0): 1.05})
+    assert {c[0][1] for c in sheet} == {1.05}
+
+
+def test_a_hot_spring_has_no_shore_band_between_its_own_cells():
+    """Stamps 12-24 (Ember Spa): a spring's cells are floor, so each took its neighbours for land and drew a shore band on all four
+    sides: white grid lines over the pool."""
+    zone = {'cells': ['..', '..'], 'origin': [0, 0]}
+    wet = {(x, z) for x in range(2) for z in range(2)}
+    sheet, band = made_water.shapes(zone, wet, {c: 0.08 for c in wet})
+    assert not band
+    assert {round(corner[2], 4) for corner in sheet} == {made_water.ALPHA}      # no rim either: nothing but spring round it

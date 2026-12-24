@@ -305,3 +305,11 @@ def test_lets_gos_own_door_on_a_way_into_an_added_place_leads_there(tmp_path):
     ways = json.loads((tmp_path / "zones" / "road.json").read_text())["doors"]
     assert (ways[0]["to"], ways[0]["arrive"]) == ("made", [1, 12]), "the door on the way in"
     assert ways[1]["to"] == "other", "a door to a room that holds a place of FireRed's stays"
+
+
+def test_a_hot_spring_s_cells_are_named_so_water_is_laid_over_them():
+    # BUG-18d92d0a: Ember Spa had no water. FireRed walks in a hot spring (behaviour 0x28): the cell stays walked, and is named.
+    spa = dict(PLACE, behaviors=[0x28 if i == 2 * W + 2 else b for i, b in enumerate(BEHAVIORS)])
+    z = make.zone(spa, {"floor": "woodenfloor", "light": "room"})
+    assert z["hot"] == [[2, 2]] and z["cells"][2][2] == "."
+    assert "hot" not in make.zone(PLACE, {"floor": "woodenfloor", "light": "room"})

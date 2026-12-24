@@ -1073,8 +1073,13 @@ impl Map {
     /// ground (MAP_TYPE_UNDERGROUND) on a tileset that is not drawn under the open sky. The sky goes by the tileset, not the map
     /// type: Mt. Ember's summit is UNDERGROUND on the islands' outdoor tileset and stands under the sky.
     pub fn closed_over(&self) -> bool {
-        self.indoor
+        (self.indoor && !self.on_the_sea())
             || (self.map_type == "MAP_TYPE_UNDERGROUND" && !self.tilesets.get(1).is_some_and(|t| OPEN_SKY_TILESETS.contains(&t.as_str())))
+    }
+    /// A dock or a ship's deck: FireRed's map type calls it a room, but it holds the sea, and a gym's pool is not the sea.
+    pub fn on_the_sea(&self) -> bool {
+        const MB_OCEAN_WATER: u16 = 0x15;
+        self.indoor && self.behaviors.contains(&MB_OCEAN_WATER) && !self.tilesets.get(1).is_some_and(|t| t.ends_with("_gym"))
     }
     /// Inside a building: a room a doorway leads into (an indoor map, a secret base). A cave and the open air are not (FP-6: only a
     /// doorway keeps a tall Pokemon out).
@@ -2565,6 +2570,24 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// outdoors-all-have-sky (BUG-3a6e2412), OWNER: "Why is there no sky even th ur outdoors? See if any other areas have this issue and fix".
+    /// Every map of FireRed: the game takes it as under the sky exactly where the place is drawn out of doors.
+    #[test]
+    fn every_place_out_of_doors_has_the_sky() {
+        let world = World::load(&crate::game_data("world.json")).unwrap();
+        // Out of doors though FireRed's map type calls them a room (docks, the ship's deck, the roofs), or a cave type (Ember's summit).
+        let also = ["SSAnne_Exterior", "SSAnne_Deck", "OneIsland_Harbor", "TwoIsland_Harbor", "ThreeIsland_Harbor", "FourIsland_Harbor", "FiveIsland_Harbor",
+            "SixIsland_Harbor", "SevenIsland_Harbor", "NavelRock_Harbor", "BirthIsland_Harbor", "CeladonCity_Condominiums_Roof",
+            "CeladonCity_DepartmentStore_Roof", "TrainerTower_Roof", "MtEmber_Summit"];
+        let (mut dark, mut bright) = (Vec::new(), Vec::new());
+        for m in &world.maps {
+            let want = m.outdoors() || also.contains(&m.source.as_str());
+            let got = !m.closed_over() || rooms::under_sky(m);
+            if want && !got { dark.push(m.source.clone()); }
+            if got && !want { bright.push(m.source.clone()); }
+        }
+        assert!(dark.is_empty() && bright.is_empty(), "out of doors and taken as indoors: {dark:?}; indoors and taken as open: {bright:?}");
+    }
     #[test]
     fn money_is_the_sign_and_the_grouped_number() {
         assert_eq!(thousands(1240), "1,240");
@@ -2925,8 +2948,9 @@ mod tests {
             let free: Vec<u64> = all.iter().filter(|n| n["flag"] == "0").map(id).collect();
             assert_eq!(m.npcs.iter().map(|n| u64::from(n.local_id)).collect::<Vec<_>>(), free, "{}", m.id);
             flagged += all.len() - free.len();
-            // (FireRed's objects: the game's own people, which have conditions of their own, are not in the world's file.)
-            let ids: Vec<u64> = runner.maps[&m.id].objects.iter().filter(|o| o.when.is_empty()).map(|o| u64::from(o.local_id)).collect();
+            // (FireRed's objects: the game's own people are not in the world's file.)
+            let own = |local: u16| crate::own_scenes::file().people.iter().any(|p| p.map == m.id && p.local_id == local);
+            let ids: Vec<u64> = runner.maps[&m.id].objects.iter().filter(|o| !own(o.local_id)).map(|o| u64::from(o.local_id)).collect();
             assert_eq!(ids, all.iter().map(id).collect::<Vec<_>>(), "{}", m.id);
         }
         assert!(flagged > 100, "{flagged}");

@@ -1,0 +1,7 @@
+{
+  "id": "ember-spa-water",
+  "areas": ["kindle_road_ember_spa"],
+  "changes": "The Ember Spa holds its water",
+  "gains": "the spa lies in water",
+  "at": "2.0.2"
+}

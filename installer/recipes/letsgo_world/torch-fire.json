@@ -1,0 +1,7 @@
+{
+  "id": "torch-fire",
+  "areas": ["r004d0101", "r004d0102", "r004d0103", "r023d0101", "r023d0102", "r023d0103", "t010champ03", "t010champ04", "t010champ06"],
+  "changes": "A placed flame's sparks and drops wear their own picture",
+  "gains": "Torches burn in flames, not in flat orange squares",
+  "at": "2.0.2"
+}

@@ -1,0 +1,11 @@
+{
+  "id": "waterfalls",
+  "areas": [
+    "cape_brink",
+    "icefall_cave_entrance",
+    "kindle_road_ember_spa"
+  ],
+  "changes": "A waterfall's cells are falling water",
+  "gains": "Cape Brink, Icefall Cave's entrance and the Ember Spa have their waterfalls",
+  "at": "2.0.2"
+}

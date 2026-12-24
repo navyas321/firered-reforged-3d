@@ -68,3 +68,17 @@ def test_a_ladder_that_only_goes_up_has_no_opening():
               warps=[dict(at=[0, 0], map='made_cave_1f'), dict(at=[2, 0], map='made_cave_b2f')])
     got = added_cells.table(fm, zone(['...'], 'cave'))
     assert [kind_of(got, x, 0) for x in (0, 2)] == ['ladder_up', 'ladder']
+
+
+def test_a_shut_cell_takes_the_walked_level_and_a_rock_in_the_sea_the_water_s():
+    """One Island: the shut cells nearer the sea than the lawn took the sea's height, one rock mass on two bases."""
+    got = added_cells.table(place(['    '], {}), zone(['.##~']))['heights'][0]
+    assert got[1] == got[2] == got[0] > got[3], got
+    got = added_cells.table(place(['    '], {}), zone(['.~#~']))['heights'][0]
+    assert got[2] == got[1] == got[3] < got[0], got
+
+
+def test_a_waterfall_s_cells_are_falling_water_not_lawn():
+    """Cape Brink: FireRed's nine waterfall cells were made as walked grass between the two pools."""
+    got = added_cells.table(place(['...', '...', '...'], {(x, 1): 0x13 for x in range(3)}), zone(['~~~', '...', '~~~']))
+    assert [kind_of(got, x, 1) for x in range(3)] == ['waterfall'] * 3

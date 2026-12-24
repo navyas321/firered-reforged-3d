@@ -40,8 +40,12 @@ impl Game {
         if world.destination(&id, to) != Some((id.clone(), to)) || m.behavior(to) == MB_CAVE_DOOR {
             return false;
         }
-        let truck = crate::mew_truck::push_overrides_collision(&boulder.script, &id, d, to);
-        if !truck && collision(world, &id, at, boulder.elevation, d) != Collision::None {
+        // The dock's truck goes one way, east, onto its own ground, shut to walking as that is; a boulder where its own collision lets it.
+        if boulder.script == crate::mew_truck::TRUCK_SCRIPT {
+            if d != crate::EAST {
+                return false;
+            }
+        } else if collision(world, &id, at, boulder.elevation, d) != Collision::None {
             return false;
         }
         self.leaving_seen = boulder.leaving.map(|l| (at, l));

@@ -455,10 +455,20 @@ mod tests {
         assert_eq!(said, [true, true, true, true, false]);
     }
 
-    /// The commit figure is this process's own: it is read, and memory the process takes shows in it.
+    /// The commit figure is this process's own: it is read, and memory the process takes shows in it. The figure is the whole process's, so
+    /// beside the other tests what they free can hide what is taken here: it is read in a run of this test alone (a process of its own).
     #[cfg(windows)]
     #[test]
     fn the_commit_figure_follows_the_process_s_own_memory() {
+        const ALONE: &str = "FR3D_TEST_COMMIT_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let name = concat!(module_path!(), "::the_commit_figure_follows_the_process_s_own_memory");
+            let name = name.split_once("::").expect("the crate's name leads the path").1;
+            let run = std::process::Command::new(std::env::current_exe().expect("the test binary")).args([name, "--exact", "--nocapture"]).env(ALONE, "1").output().expect("the run alone starts");
+            let said = String::from_utf8_lossy(&run.stdout).into_owned() + &String::from_utf8_lossy(&run.stderr);
+            assert!(run.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
         let before = super::commit_mb().expect("Windows gives the figure");
         let held = vec![1u8; 512 << 20];
         let after = super::commit_mb().expect("Windows gives the figure");
