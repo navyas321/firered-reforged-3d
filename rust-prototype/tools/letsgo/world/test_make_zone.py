@@ -16,7 +16,7 @@ import gf2glb
 import make_zone
 import made_land
 import made_gates
-from test_door_leaves import clip as door_clip, fixed_trans, rot_track, trans_track
+from door_motion_made import clip as door_clip, fixed_trans, rot_track, trans_track
 from test_material_anim import build, clip, track
 from test_make_materials import Table, flatbuffer
 
