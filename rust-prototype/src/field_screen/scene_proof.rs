@@ -173,9 +173,9 @@ fn left_to_ask(facts: &[Fact], player: Cell, trail: &[(u16, Cell)], start: Cell)
 /// `unseen`, the player's own cell asked only where the scene walked him, on the start's map (`stood`: the last cell he stood on
 /// there), where a warp took him off it.
 fn unseen_after(facts: &[Fact], people: &[(u16, Cell)], player: Cell, stood: Cell, walked: bool) -> Option<String> {
-    unseen(&after(facts.iter(), stood, walked), people, player)
+    unseen(&still_the_player_s(facts.iter(), stood, walked), people, player)
 }
-fn after<'a>(facts: impl Iterator<Item = &'a Fact>, stood: Cell, walked: bool) -> Vec<Fact> {
+fn still_the_player_s<'a>(facts: impl Iterator<Item = &'a Fact>, stood: Cell, walked: bool) -> Vec<Fact> {
     facts.filter(|f| f.who.is_some() || walked && !f.cells.contains(&stood)).map(|f| Fact { who: f.who, cells: f.cells.clone(), beside: f.beside }).collect()
 }
 /// A person's step onto a cell that is not floor, or onto somebody.
@@ -428,7 +428,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 return End::Failed(why);
             }
             let left = left_to_ask(facts, sim.game.position, &trail, stood_at.1);
-            let off = unheld(&after(left.iter(), stood_last.unwrap_or(sim.game.position), walked), &people, sim.game.position);
+            let off = unheld(&still_the_player_s(left.iter(), stood_last.unwrap_or(sim.game.position), walked), &people, sim.game.position);
             return match off.first() {
                 Some((_, why)) => End::Unlisted { why: format!("{why} (the walk began at {},{})", stood_at.1 .0, stood_at.1 .1), who: off.iter().map(|o| o.0).collect(), did },
                 None => End::Ran(did),
@@ -1084,7 +1084,7 @@ fn a_walk_into_a_boulder_pushes_it_and_goes_on() {
     std::fs::remove_file(&list).unwrap();
     match end {
         End::Ran(_) => {}
-        End::Failed(why) | End::NotJudged(why) => panic!("{why}"),
+        End::Failed(why) | End::NotJudged(why) | End::Unlisted { why, .. } => panic!("{why}"),
     }
 }
 
@@ -1124,7 +1124,7 @@ fn the_bot_uses_the_bicycle_and_a_rod_and_saves() {
     let on = ground(None);
     let run = |name: &str, lines: &str| match walk(&format!("{}#{name}", list.display()), &bot_lines(lines).unwrap(), &on) {
         End::Ran(_) => "ran".to_owned(),
-        End::Failed(why) | End::NotJudged(why) => why,
+        End::Failed(why) | End::NotJudged(why) | End::Unlisted { why, .. } => why,
     };
     assert_eq!(run("shore", "use ITEM_SUPER_ROD\nsave\n"), "ran");
     assert_eq!(run("road", "use ITEM_BICYCLE\nwalk up 1\nuse ITEM_BICYCLE\n"), "ran");
@@ -1179,7 +1179,7 @@ fn played(name: &str, about: &str, rest: &str) -> String {
     let _ = std::fs::remove_file(list);
     match end {
         End::Ran(_) => "ran".into(),
-        End::Failed(why) | End::NotJudged(why) => why,
+        End::Failed(why) | End::NotJudged(why) | End::Unlisted { why, .. } => why,
     }
 }
 
@@ -1276,7 +1276,7 @@ fn the_nine_legendary_starts_begin_fire_red_s_own_battle() {
         match play(&format!("{}#{id}", list.display()), &about, &[], &ground(None)) {
             End::Ran(changes) if changes.battles.first().is_some_and(|b| b == battle) => {}
             End::Ran(changes) => wrong.push(format!("{id}: battles {:?}, FireRed's {battle}", changes.battles)),
-            End::Failed(why) | End::NotJudged(why) => wrong.push(format!("{id}: {why}")),
+            End::Failed(why) | End::NotJudged(why) | End::Unlisted { why, .. } => wrong.push(format!("{id}: {why}")),
         }
         let _ = std::fs::remove_file(list);
     }
@@ -1300,7 +1300,7 @@ fn an_arrival_that_only_walks_has_started() {
     let _ = std::fs::remove_file(list);
     match end {
         End::Ran(_) => {}
-        End::Failed(why) | End::NotJudged(why) => panic!("{why}"),
+        End::Failed(why) | End::NotJudged(why) | End::Unlisted { why, .. } => panic!("{why}"),
     }
 }
 
