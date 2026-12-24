@@ -335,7 +335,7 @@ def model_of(shapes, wear, donor):
             normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
             length = math.sqrt(sum(n * n for n in normal)) or 1.0
             flat = max(p[1] for p in q) - min(p[1] for p in q) < EDGE
-            along = 0 if abs(q[1][0] - q[0][0]) > EDGE else 2
+            along = 0 if abs(normal[2]) >= abs(normal[0]) else 2      # the picture runs along the side the face looks to
             high = max(p[1] for p in q)
             at = len(data) // (4 * (6 + 2 * len(kinds)))
             for p in q:

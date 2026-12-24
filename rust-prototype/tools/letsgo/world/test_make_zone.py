@@ -3506,7 +3506,7 @@ def test_a_cave_s_course_stands_on_the_back_line_of_its_slope():
     edge = dict(model='pieces/long.glb', length=2, top=1.0, lengths={2: [('pieces/long.glb', 0.0)], 1: [('pieces/one.glb', 0.0)]}, corner=None)
     dress = dict(floor={'cave': 'pieces/floor.glb'}, wall='pieces/block.glb', edges={'r': edge}, rock=True)
     stood = lambda z: {p['at'][2] for p in make_zone.dressed(z, dress, ground=False) if p['model'] != 'pieces/floor.glb' and p['turn'] == 180 and 0 < p['at'][0] < 4 and p['at'][2] < 2}      # the first course
-    assert stood(zone) == {1.5}
+    assert stood(zone) == {1.35}      # 0.15 proud of the made slope, or only its bulges show
     assert 1.0 in stood(dict(zone, doors=[dict(cells=[[0, 0]])]))
     assert stood(dict(zone, kind='town')) == {1.0}
 
