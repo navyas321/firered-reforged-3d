@@ -601,7 +601,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         let ok = if cx.stopped.is_empty() || result.is_err() {
             ok
         } else {
-            format!("{ok} {} area(s) could not be finished; the next update makes them again (the log names them).", cx.stopped.len())
+            format!("{ok} {}", stopped_sentence(&plan.dir, &cx.stopped))
         };
         finish_part(&mut cx, index, result.map(|_| ()), &ok);
         index += 1;
@@ -1630,6 +1630,11 @@ const STOPPED_MAP: &str = "STOPPED MAP ";
 const EXIT_STOPPED: i32 = 3;
 
 /// The areas of `group` the helper named as stopped: the rooms importer says step "rooms", every other step is the scenery's.
+/// The last screen's sentence about the places a helper stopped on.
+fn stopped_sentence(_game: &Path, stopped: &[(String, String)]) -> String {
+    format!("{} area(s) could not be finished; the next update makes them again (the log names them).", stopped.len())
+}
+
 fn stopped_of(group: &str, stopped: &[(String, String)]) -> Vec<String> {
     let of = |step: &str| if step == "rooms" { "letsgo_rooms" } else if step == "world" || step.starts_with("world ") { "letsgo_world" } else { "letsgo_scenery" };
     stopped.iter().filter(|(_, step)| of(step) == group).map(|(name, _)| name.clone()).collect()
@@ -3692,6 +3697,24 @@ mod tests {
         let s = super::bd_step(None, false);
         assert!(!s.refresh && s.import && s.kinds.is_none(), "the whole group");
         assert!(!super::bd_step(None, true).import, "no group: nothing");
+    }
+
+    #[test]
+    fn the_last_screen_names_the_places_that_could_not_be_finished() {
+        let dir = std::env::temp_dir().join(format!("fr3d-stopped-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        let maps: Vec<String> = (1..=7).map(|i| format!(r#"{{"id":"route{i}","name":"Route {i}"}}"#)).collect();
+        std::fs::write(dir.join("data/world.json"), format!(r#"{{"maps":[{}]}}"#, maps.join(","))).unwrap();
+        let stopped = |names: &[&str]| names.iter().map(|n| (n.to_string(), "rooms".to_string())).collect::<Vec<_>>();
+        let tail = "; the next update makes them again (the log names them).";
+        assert_eq!(super::stopped_sentence(&dir, &stopped(&["route2"])), format!("1 area(s) could not be finished (Route 2){tail}"));
+        assert_eq!(super::stopped_sentence(&dir, &stopped(&["route2", "route1", "route2"])), format!("2 area(s) could not be finished (Route 2, Route 1){tail}"), "one place, two steps: named once");
+        assert_eq!(super::stopped_sentence(&dir, &stopped(&["route1", "route2", "route3", "route4", "route5", "route6", "route7"])),
+            format!("7 area(s) could not be finished (Route 1, Route 2, Route 3, Route 4, Route 5 and 2 more){tail}"));
+        assert_eq!(super::stopped_sentence(&dir, &stopped(&["not_a_map", "route3"])), format!("2 area(s) could not be finished (Route 3 and 1 more){tail}"), "a place with no name is counted, not shown by its file's name");
+        assert_eq!(super::stopped_sentence(&dir, &stopped(&["not_a_map"])), format!("1 area(s) could not be finished{tail}"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
