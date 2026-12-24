@@ -1179,7 +1179,7 @@ fn furniture(c: &mut Commands, a: &Art, p: &Prop) {
 /// models setting is off. `rest` is how high it lies above the ground: the top of the furniture on its cell. `at` stands on the ground.
 /// `doll`: the object is a doll (D-1122, Npc::is_doll): a Pokemon's model drawn at a doll's size, resting on its furniture as a ball does.
 /// `shift`: from the object's own cell to the cell it is drawn on (a doll in the wall row is drawn on the piece below it, D-1122).
-fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, id: u16, cell: Cell, at: Vec3, rest: f32, built: Option<&firered_native_prototype::rooms::Plan>, doll: bool, seat: Option<f32>, shift: Vec2) {
+fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, id: u16, cell: Cell, at: Vec3, rest: f32, built: Option<&firered_native_prototype::rooms::Plan>, doll: bool, seat: Option<f32>, shift: Vec2, indoor: bool) {
     use firered_native_prototype::people_models::{Plan, plan, table};
     let t = table();
     let room_has = matches!((t.room_has(graphics), built), (Some(kind), Some(p)) if firered_native_prototype::rooms::has_beside(p, kind, cell));
@@ -1187,7 +1187,7 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
     let mut pokemon = false;
     let mut model = None;
     if let Plan::Model { key, pokemon: is_pokemon } = drawn {
-        let size = if doll && is_pokemon { firered_native_prototype::people_models::doll_scale(t.foot_of_key(key), catalog.height(key)) } else if let (true, Some(width)) = (is_pokemon, seat) { firered_native_prototype::people_models::seat_scale(t.foot_of_key(key), width) } else { 1. };
+        let size = if doll && is_pokemon { firered_native_prototype::people_models::doll_scale(t.foot_of_key(key), catalog.height(key)) } else if let (true, Some(width)) = (is_pokemon, seat) { firered_native_prototype::people_models::seat_scale(t.foot_of_key(key), width) } else { firered_native_prototype::people_models::resting_scale(graphics, indoor, rest) };
         let entity = models::spawn_sized(c, catalog, key, models::Role::Npc(id), at + Vec3::Y * (firered_native_prototype::rooms::thing_lift(rest) + rest), size);
         c.entity(entity).try_insert((Geometry, models::Thing { rest, pokemon: is_pokemon, size, shift }));
         if !is_pokemon {
@@ -7217,7 +7217,7 @@ pub(super) fn rebuild(
                     rest = top.map_or(rest, |t| t - ground);
                 }
             }
-            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::new(shift.x, ground, shift.y), rest, room.as_ref().map(|(_, p)| p), n.is_doll(), seat, shift);
+            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::new(shift.x, ground, shift.y), rest, room.as_ref().map(|(_, p)| p), n.is_doll(), seat, shift, m.indoor);
             continue;
         }
         let pkey = (cur_tag, n.local_id);

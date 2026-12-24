@@ -446,9 +446,14 @@ pub fn pic_key(pic: &str) -> Option<&'static str> {
     table().pics.get(pic).and_then(Row::key)
 }
 /// What a placed thing's model is drawn at, of its own size, where it lies (`rest` high over the floor, `indoor`: in a room).
-pub fn resting_scale(_graphics: &str, _indoor: bool, _rest: f32) -> f32 {
-    1.
+pub fn resting_scale(graphics: &str, indoor: bool, rest: f32) -> f32 {
+    if graphics == "OBJ_EVENT_GFX_ITEM_BALL" && indoor && rest > ON_FURNITURE { BALL_ON_FURNITURE } else { 1. }
 }
+/// Higher than this over the floor, a thing lies on furniture.
+const ON_FURNITURE: f32 = 0.2;
+/// A ball lying on furniture, of the ball lying on the floor: in Let's Go's picture of Oak's lab the one on the table's stand is 36 px
+/// across on a table 435 px long, ours 64 px on 455.
+const BALL_ON_FURNITURE: f32 = 0.59;
 /// The catalog key that draws a picture.
 pub fn model_key(graphics: &str) -> Option<&'static str> {
     match table().drawn(graphics) {
