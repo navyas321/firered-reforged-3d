@@ -17,3 +17,32 @@ pub(super) fn stale_items(assets: &Path) -> Option<String> {
         format!("This install is missing or cannot read {}{more}, so some item pictures in your bag are blank: open FireRed Reforged 3D Setup from the Start menu to make them again.", named.join(", "))
     })
 }
+
+/// The line while the new maps are not finished: the Let's Go part of Setup has made files here, and the made world has no `whole` mark
+/// (world_zone::folder), so the game shows FireRed's own places instead. Shown at every start while it is true.
+pub(super) fn maps_unfinished(_setting: Option<std::ffi::OsString>, _assets: &Path) -> Option<String> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::maps_unfinished;
+
+    /// A Setup that stopped while it made the maps leaves a game that starts on the other maps: the player is told at the start.
+    #[test]
+    fn maps_not_finished_are_said_at_the_start() {
+        let assets = std::env::temp_dir().join(format!("fr3d-maps-unfinished-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&assets);
+        std::fs::create_dir_all(&assets).unwrap();
+        assert_eq!(maps_unfinished(None, &assets), None, "no Let's Go files were given: nothing is missing");
+        let world = assets.join("letsgo").join("world");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(world.join("index.json"), "{}").unwrap();
+        let line = maps_unfinished(None, &assets).expect("a world without its mark");
+        assert!(line.contains("not finished") && line.contains("Setup"), "{line}");
+        assert_eq!(maps_unfinished(Some("0".into()), &assets), None, "the player's own setting asks for the other maps");
+        std::fs::write(world.join("whole"), "").unwrap();
+        assert_eq!(maps_unfinished(None, &assets), None, "a whole world says nothing");
+        std::fs::remove_dir_all(&assets).unwrap();
+    }
+}
