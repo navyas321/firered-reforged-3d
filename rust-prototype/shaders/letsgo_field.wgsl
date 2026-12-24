@@ -281,9 +281,9 @@ fn char_light(pbr_input: PbrInput) -> CharLight {
     var open = 0.0;
     var full = view_bindings::lights.ambient_color.rgb;
     let n = view_bindings::lights.n_directional_lights;
-    // An outdoor object's turn is read against Let's Go's own light for it (`white.z`: LightSetNo 2), not the shadow light: by the
+    // A tree's and an outdoor object's turn is read against Let's Go's own light for it (`white.z`: LightSetNo 2), not the shadow light: by the
     // shadow light a pitched roof came out lit where Let's Go shades it.
-    let own = lg.kind == 0u && lg.white.z > 0.5 && fade_data.f.x < 1.0;
+    let own = fade_data.f.x < 1.0 && (lg.kind == KIND_TREE || (lg.kind == 0u && lg.white.z > 0.5));
     for (var i: u32 = 0u; i < n; i = i + 1u) {
         let light = &view_bindings::lights.directional_lights[i];
         let w = max(dot((*light).color.rgb, LUMA), 1e-4);
@@ -1043,7 +1043,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
     }
     if (lg.kind != KIND_SKY && on && !toon && !own_water) {
-        let ndv = saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
+        // A leaf face turned from the eye is an edge, not a face with the whole rim.
+        let facing_eye = dot(normalize(pbr_input.N), normalize(pbr_input.V));
+        let ndv = saturate(select(facing_eye, abs(facing_eye), (lg.flags & F_FOLIAGE) != 0u));
         // lg.rim is (RimLight_Min, RimLight_Max, RimLight_Strength): the world's materials are drawn at the file's strength.
         let file_strength = select(lg.rim.z, lg.rim.x, lg.kind == KIND_CHAR);
         let strength = clamp(file_strength, 0.0, 1.0) * lg.tune.y * eye_rim(lg.flags) * keep;

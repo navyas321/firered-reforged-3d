@@ -4719,7 +4719,7 @@ mod picture_turn_tests {
         assert_eq!(own_light(KIND_CHAR, "FieldObjectShader"), 0.0);
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         assert!(shader.contains("const LIGHT2_TO: vec3<f32> = vec3<f32>(-0.536618, 0.768723, 0.348003);"), "the way to that light");
-        assert!(shader.contains("let own = lg.kind == 0u && lg.white.z > 0.5 && fade_data.f.x < 1.0;"), "an object under an open sky only");
+        assert!(shader.contains("let own = fade_data.f.x < 1.0 && (lg.kind == KIND_TREE || (lg.kind == 0u && lg.white.z > 0.5));"), "an object under an open sky only");
         assert!(shader.contains("0.5 + 0.5 * dot(pbr_input.N, select((*light).direction_to_light.xyz, LIGHT2_TO, own))"));
     }
 
