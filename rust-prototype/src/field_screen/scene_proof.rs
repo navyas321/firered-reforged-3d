@@ -22,6 +22,8 @@ struct Changes {
     vars: std::collections::BTreeMap<u16, u16>,
     /// The Pokemon of each battle that began, with its level.
     battles: Vec<String>,
+    /// How far each of them is from where they were first seen, by number (0: the player).
+    moved: std::collections::BTreeMap<u16, (i32, i32)>,
 }
 
 /// Where the list says one of a scene's people (None is the player) is seen after it: any of the cells, or beside the player.
@@ -39,6 +41,8 @@ enum End {
     /// A precondition failed before the first key.
     NotJudged(String),
     Failed(String),
+    /// It ran, and somebody is not where the list has them (`who`: their numbers, 0 the player).
+    Unlisted { why: String, who: Vec<u16>, did: Changes },
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -57,6 +61,7 @@ fn verdict(made: &End, firered: Option<&End>) -> Verdict {
         (End::NotJudged(_), _) => Verdict::NotJudged,
         (End::Failed(_), Some(End::Ran(_)) | None) => Verdict::GameFault,
         (End::Failed(_), Some(_)) => Verdict::Both,
+        (End::Unlisted { .. }, _) => Verdict::GameFault,
     }
 }
 
@@ -434,7 +439,7 @@ fn line(id: &str, verdict: Verdict, made: &End, firered: Option<&End>) -> String
     };
     let why = |end: &End| match end {
         End::Ran(_) => "ran".to_owned(),
-        End::NotJudged(w) | End::Failed(w) => w.clone(),
+        End::NotJudged(w) | End::Failed(w) | End::Unlisted { why: w, .. } => w.clone(),
     };
     let mut line = format!("PROOF {name} {id}");
     if !matches!(made, End::Ran(_)) {
@@ -494,6 +499,15 @@ fn a_scene_s_verdict_is_told_from_both_grids() {
     assert_eq!(verdict(&failed, Some(&ran)), Verdict::GameFault);
     assert_eq!(verdict(&failed, None), Verdict::GameFault);
     assert_eq!(verdict(&failed, Some(&failed)), Verdict::Both);
+    // The list's cells are the made world's: where FireRed's own run moves the same ones the same way, the cell is what is old.
+    let moved = |who: u16, by: (i32, i32)| Changes { moved: [(who, by)].into(), ..Default::default() };
+    let unlisted = End::Unlisted { why: "x".into(), who: vec![5], did: moved(5, (0, 0)) };
+    assert_eq!(verdict(&unlisted, Some(&End::Ran(moved(5, (0, 0))))), Verdict::Both);
+    assert_eq!(verdict(&unlisted, Some(&End::Ran(moved(5, (2, 0))))), Verdict::GameFault);
+    assert_eq!(verdict(&unlisted, Some(&ran)), Verdict::GameFault);
+    assert_eq!(verdict(&unlisted, None), Verdict::GameFault);
+    let flagged = Changes { flags: [(0x300, true)].into(), ..moved(5, (0, 0)) };
+    assert_eq!(verdict(&unlisted, Some(&End::Ran(flagged))), Verdict::GameFault, "what the script changed still differs");
 }
 
 /// On a made-up list over FireRed's own maps: a person talked to plays to the end, and a start whose cell is not walked is not judged.
