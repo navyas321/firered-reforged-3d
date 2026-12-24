@@ -1167,7 +1167,7 @@ pub struct Shown {
 }
 
 /// RC-10 (BL-3140; the trees' rule, D-347): the people drawn from the current map, `maps` being the maps drawn with
-/// their places (presentation.rs in_view). The current map's people, and the people of every drawn neighbouring
+/// their places (presentation.rs in_view). The current map's people, and the people of every drawn bordering
 /// outdoor map standing at their places, so a place shows the same people from either side of a border. Only the
 /// current map's people move, look and can be talked to; the others stand until the player is in their map.
 ///
@@ -1180,9 +1180,11 @@ pub fn people_in_view(
     seen: &dyn Fn(&str, &firered_native_prototype::Npc) -> bool,
 ) -> Vec<Shown> {
     let mut out = Vec::new();
+    // Only a map that borders the player's own stands its people: the joins laid end to end put far maps over near ones.
+    let borders = super::presentation::neighbourhood(world, current, 1);
     for (id, o) in maps {
         let m = world.map(id);
-        if id != current && (m.indoor || world.map(current).indoor) {
+        if id != current && (m.indoor || !borders.iter().any(|(near, _)| near == id)) {
             continue;
         }
         for n in m.npcs.iter().filter(|n| !n.invisible && (id == current || seen(id, n))) {

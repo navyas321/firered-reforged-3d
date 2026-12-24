@@ -4319,7 +4319,9 @@ fn people_ahead(
 ) -> Vec<AheadPersonSpec> {
     let table = firered_native_prototype::people_models::table();
     let mut out = Vec::new();
-    for (id, _) in plan {
+    // `frame` starts at the player's map: only one that borders it stands its people (world_fill::people_in_view).
+    let borders = frame.first().map(|(cur, _)| neighbourhood(world, cur, 1)).unwrap_or_default();
+    for (id, _) in plan.iter().filter(|(id, _)| borders.iter().any(|(near, _)| near == id)) {
         let Some((_, o)) = frame.iter().find(|(k, _)| k == id) else { continue };
         for n in world.map(id).npcs.iter().filter(|n| !n.invisible && seen(id.as_str(), *n) && table.is_person(&n.graphics) && model(n.graphics.as_str())) {
             out.push(AheadPersonSpec {
@@ -6231,7 +6233,7 @@ pub(super) fn rebuild(
     } else if !inside {
         eprintln!("[S1] full rebuild at {}: {} map(s) made, {ms:.1} ms", m.id, maps.len());
     }
-    // RC-10 (BL-3140): the people of every drawn neighbouring map stand at their places (world_fill::people_in_view);
+    // RC-10 (BL-3140): the people of every drawn bordering map stand at their places (world_fill::people_in_view);
     // they move once the player is in their map. Drawn with no id, so nothing moves them.
     // By the hide flag as it stands with MAP SCENES on; everyone of the exploration fixture with it off.
     let people_from = std::time::Instant::now();
