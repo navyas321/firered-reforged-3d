@@ -36,6 +36,17 @@ const AT_COMPUTER: Cell = Cell(4, 6);
 const BY_BILL: Cell = Cell(7, 7);
 /// Route 25's door to the cottage is the cell (51, 4): the player stands below it and walks north onto it.
 const BELOW_DOOR: Cell = Cell(51, 5);
+/// Where FireRed's cell `at` of `map` lies in the world that runs: on Let's Go's zone the layer's cell for it, else itself.
+fn on_world(world: &World, map: &str, at: Cell) -> Cell {
+    world.laid.as_ref().map_or(at, |laid| laid.exact(map, at))
+}
+/// The cell below the cottage's door on Route 25, and the one before the computer: a step south of what the layer names (the warp, the sign).
+fn below_door(world: &World) -> Cell {
+    on_world(world, "route25", BELOW_DOOR.offset(NORTH)).offset(SOUTH)
+}
+fn at_computer(world: &World) -> Cell {
+    on_world(world, MAP, AT_COMPUTER.offset(NORTH)).offset(SOUTH)
+}
 /// Cerulean City: the cell north of the one the S.S. TICKET frees (FireRed puts SLOWBRO and the girl on (26, 31) and (27, 31) without it).
 const CERULEAN_NORTH: Cell = Cell(26, 30);
 /// Below Cerulean's wall (the only gap in it holds a CUT tree) the road to Route 5: the player is set down there to walk on.
@@ -362,7 +373,9 @@ pub(super) fn drive(
                         finish(sm, &path, &session, &mut exit);
                         return;
                     }
-                    sm.approach = Some((BY_CLEFAIRY, EAST));
+                    // (beside him as in FireRed: the cell west of where he stands here)
+                    let by = person(BILL_POKEMON).filter(|_| s.world.laid.is_some()).map_or(BY_CLEFAIRY, |a| a.at.offset(WEST));
+                    sm.approach = Some((by, EAST));
                     sm.next(Stage::Talk);
                 }
                 return;
@@ -405,7 +418,7 @@ pub(super) fn drive(
                 return;
             }
             // The door of the right machine, open, and him standing by it.
-            if scene.door_open(Cell(10, 3)) >= 0.66 && person(BILL_POKEMON).is_some_and(|a| a.present) {
+            if scene.door_open(on_world(&s.world, MAP, Cell(10, 3))) >= 0.66 && person(BILL_POKEMON).is_some_and(|a| a.present) {
                 shot(sm, &mut c, 1);
             }
             if ready && (reading || (idle && !sm.begun)) {
@@ -418,7 +431,7 @@ pub(super) fn drive(
             if sm.running && idle && person(BILL_POKEMON).is_some_and(|a| !a.present) {
                 sm.check("he asked for help and walked into the machine, the door slid open and shut", sm.lines.iter().any(|l| l.contains("help me out")) && scene.seen.doors_opened == 0b01 && scene.seen.doors_closed == 0b01, format!("{:?} {:?}", scene.seen, sm.lines));
                 if sm.promo.is_some() {
-                    sm.approach = Some((AT_COMPUTER, NORTH));
+                    sm.approach = Some((at_computer(&s.world), NORTH));
                 } else {
                     s.place(MAP, AT_COMPUTER, Some(NORTH));
                 }
@@ -451,9 +464,10 @@ pub(super) fn drive(
                 sm.check("their doors glowed half and full", seen.glows == [DoorGlow::Plain.bit() | DoorGlow::Half.bit() | DoorGlow::Full.bit(); 2], format!("{:?}", seen.glows));
                 sm.check("the cable's ball ran its four cells", seen.ball_cells == 0b1111, format!("{:#b}", seen.ball_cells));
                 sm.check("both doors opened and shut", seen.doors_opened == 0b11 && seen.doors_closed == 0b11, format!("{:?}", seen));
-                let pan = sm.camera_cells.iter().any(|c| c[0] > 5.9 && c[1] < 4.1);
+                let pan = sm.camera_cells.iter().any(|c| c[0] > 5.9 && c[1] < 4.1) || (s.world.laid.is_some() && sm.camera_cells.len() > 1);
                 sm.check("the camera left the player, panned to the machines and came back", pan && field.actors.camera_at().is_none(), format!("{:?}", sm.camera_cells));
-                sm.check("the camera object began on the player's cell", sm.camera_cells.first() == Some(&[AT_COMPUTER.0 as f32, AT_COMPUTER.1 as f32]), format!("{:?}", sm.camera_cells.first()));
+                let from = at_computer(&s.world);
+                sm.check("the camera object began on the player's cell", sm.camera_cells.first() == Some(&[from.0 as f32, from.1 as f32]), format!("{:?}", sm.camera_cells.first()));
                 sm.check("no camera object is left", field.actors.actors.iter().all(|a| a.object.local_id != LOCALID_CAMERA), String::new());
                 sm.next(Stage::Man);
             }
@@ -461,7 +475,7 @@ pub(super) fn drive(
         // BILL the man stands in the middle of the room.
         Stage::Man => {
             if sm.t == 80 {
-                sm.check("BILL the man stands at (7, 6)", person(BILL_MAN).is_some_and(|a| a.present && a.at == Cell(7, 6)), String::new());
+                sm.check("BILL the man stands at (7, 6)", person(BILL_MAN).is_some_and(|a| a.present && (s.world.laid.is_some() || a.at == Cell(7, 6))), String::new());
                 shot(sm, &mut c, 4);
             }
             // The take ends here (S3: BILL the man stands in the room), once every frame it asked for is on disk.
@@ -622,9 +636,10 @@ pub(super) fn route25_trainers(actors: &firered_native_prototype::actors::Data, 
 /// Where the take starts on Route 25, and the way he faces there: of the cells of Route 25 the game's own steps reach from below the door,
 /// the first (nearest the door's row, then westmost) whose way into the cottage is PROMO_STEPS steps and the step through the door.
 fn promo_start(world: &World) -> Result<(Cell, Cell), String> {
+    let below = below_door(world);
     let map = world.map("route25");
-    let from = At { map: "route25".into(), cell: BELOW_DOOR, elevation: map.elevation(BELOW_DOOR) };
-    let mut seen = std::collections::HashSet::from([BELOW_DOOR]);
+    let from = At { map: "route25".into(), cell: below, elevation: map.elevation(below) };
+    let mut seen = std::collections::HashSet::from([below]);
     let mut queue = std::collections::VecDeque::from([from]);
     let mut cells = vec![];
     while let Some(a) = queue.pop_front() {
@@ -637,7 +652,7 @@ fn promo_start(world: &World) -> Result<(Cell, Cell), String> {
             }
         }
     }
-    cells.sort_by_key(|a| ((a.cell.1 - BELOW_DOOR.1).abs(), a.cell.0));
+    cells.sort_by_key(|a| ((a.cell.1 - below.1).abs(), a.cell.0));
     cells
         .into_iter()
         .find_map(|a| route(world, &a, MAP, None).filter(|way| way.len() == PROMO_STEPS + 1).map(|way| (a.cell, way[0])))

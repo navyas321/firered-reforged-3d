@@ -1,0 +1,239 @@
+//! BILL's cell separator as Let's Go plays it (bin/demo ev0330_masaki), as pure rules over `letsgo_effects/cell/cell.json`
+//! (tools/letsgo/import_letsgo_trade.py `cell_manifest`): the camera at a frame, the effects standing then, the motions begun
+//! and the sound cues passed. FireRed's lines and flags are not here: the field keeps them. CLEFAIRY stands where Let's Go
+//! has its NIDORINO; only the motion is taken.
+use serde::Deserialize;
+
+/// A lens number: one for the whole clip, or one a frame.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum PerFrame {
+    One(f32),
+    Each(Vec<f32>),
+}
+
+impl PerFrame {
+    pub fn at(&self, frame: usize) -> f32 {
+        match self {
+            PerFrame::One(v) => *v,
+            PerFrame::Each(all) => all.get(frame).or(all.last()).copied().unwrap_or(0.),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Camera {
+    pub position: Vec<[f32; 3]>,
+    pub rotation: Vec<[f32; 4]>,
+    pub fov: PerFrame,
+    pub near: PerFrame,
+    pub far: PerFrame,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Effect {
+    pub name: String,
+    pub start: u32,
+    pub end: u32,
+    pub at: [f32; 3],
+    pub scale: [f32; 3],
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Clip {
+    pub name: String,
+    pub start: u32,
+    pub track: u32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Cell {
+    pub frames: u32,
+    pub camera: Camera,
+    pub effects: Vec<Effect>,
+    pub clips: Vec<Clip>,
+    pub cues: Vec<(u32, String)>,
+    /// Each cue's waves as Setup made them from Let's Go's banks, paths under the scene's folder.
+    #[serde(default)]
+    pub waves: std::collections::HashMap<String, Vec<String>>,
+    /// A motion whose model is walked about by a path read from Let's Go's (FireRed's CLEFAIRY where NIDORINO is moved): a
+    /// place in the room, the way faced and whether it goes along, one a frame from the motion's start.
+    #[serde(default)]
+    pub paths: std::collections::HashMap<String, Vec<[f32; 5]>>,
+    /// Each effect's particle file as the moves' maker reads one: its emitters.
+    #[serde(default)]
+    pub files: serde_json::Map<String, serde_json::Value>,
+}
+
+/// The camera at one moment: its place in the game, its turn, its lens (radians) and how near and far it sees.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shot {
+    pub pos: [f32; 3],
+    pub turn: [f32; 4],
+    pub fov: f32,
+    pub near: f32,
+    pub far: f32,
+}
+
+impl Cell {
+    pub fn parse(text: &str) -> Result<Cell, String> {
+        let cell: Cell = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let c = &cell.camera;
+        if c.position.is_empty() || c.position.len() != c.rotation.len() {
+            return Err("the camera has no whole track".into());
+        }
+        Ok(cell)
+    }
+
+    /// The camera at `frame`, the frames between two kept between; the room's metres laid where the game stands them.
+    pub fn shot(&self, frame: f32) -> Shot {
+        let c = &self.camera;
+        let last = c.position.len() - 1;
+        let f = frame.clamp(0., last as f32);
+        let (i, k) = (f as usize, f.fract());
+        let j = (i + 1).min(last);
+        let pos = std::array::from_fn(|a| c.position[i][a] + (c.position[j][a] - c.position[i][a]) * k);
+        let (a, b) = (c.rotation[i], c.rotation[j]);
+        let way = if a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>() < 0. { -1. } else { 1. };
+        let mixed: [f32; 4] = std::array::from_fn(|n| a[n] + (b[n] * way - a[n]) * k);
+        let long = mixed.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
+        Shot { pos: crate::world_zone::placed(pos), turn: mixed.map(|v| v / long), fov: c.fov.at(i), near: c.near.at(i), far: c.far.at(i) }
+    }
+
+    /// The scene's particle files as a made move, so the moves' own drawer draws them (`Made::sprites`): each effect a
+    /// particle step over its frames, placed where the sequence puts it, from a Pokemon point that is the room's corner
+    /// (`anchor`).
+    pub fn particles(&self) -> Result<crate::made_move::Made, String> {
+        let mut steps = Vec::new();
+        for (handle, e) in self.effects.iter().enumerate().filter(|(_, e)| self.files.contains_key(&e.name)) {
+            let cm = e.at.map(|v| v * 100.);
+            steps.push(serde_json::json!({"at": e.start, "to": e.end.max(e.start + 1) - 1, "do": "particle", "handle": handle, "file": e.name}));
+            steps.push(serde_json::json!({"at": e.start, "to": e.start, "do": "particle_place", "handle": handle, "who": 0, "node": 0, "pos": cm}));
+            steps.push(serde_json::json!({"at": e.start, "to": e.start, "do": "particle_scale", "handle": handle, "scale": e.scale}));
+        }
+        let made = serde_json::json!({"format": 1, "move": {"rate": 60, "end": self.frames, "steps": steps}, "files": self.files});
+        crate::made_move::Made::parse(&made.to_string())
+    }
+
+    /// Where the room stands, as the drawer asks a Pokemon for its point.
+    pub fn anchor(_who: usize, _node: u32) -> crate::made_move::Anchor {
+        crate::made_move::Anchor { pos: crate::world_zone::placed([0.; 3]), yaw: 0. }
+    }
+
+    /// The effects standing at `frame`, with their places in the game.
+    pub fn effects_at(&self, frame: u32) -> impl Iterator<Item = (&Effect, [f32; 3])> {
+        self.effects.iter().filter(move |e| e.start <= frame && frame < e.end).map(|e| (e, crate::world_zone::placed(e.at)))
+    }
+
+    /// The motions each track was last asked for at `frame` (the ones asked for together all play: one track carries four).
+    pub fn clips_at(&self, frame: u32) -> Vec<&Clip> {
+        let mut out: Vec<&Clip> = Vec::new();
+        for clip in self.clips.iter().filter(|c| c.start <= frame) {
+            out.retain(|c| c.track != clip.track || c.start == clip.start);
+            out.push(clip);
+        }
+        out
+    }
+
+    /// Where the path of the motion `clip` has its model `frame` frames after its start: the place in the game, the way faced
+    /// (radians about the upright) and whether it walks. None past the path's end, or for a motion with no path.
+    pub fn stands(&self, clip: &str, frame: u32) -> Option<([f32; 3], f32, bool)> {
+        let [x, y, z, yaw, walking] = *self.paths.get(clip)?.get(frame as usize)?;
+        Some((crate::world_zone::placed([x, y, z]), yaw, walking > 0.5))
+    }
+
+    /// The waves of the cues passed going from frame `from` (None: the scene's start, frame 0's cues with it) to frame `to`.
+    pub fn waves_in(&self, from: Option<u32>, to: u32) -> impl Iterator<Item = &str> {
+        self.cues.iter().filter(move |(at, _)| from.is_none_or(|f| *at > f) && *at <= to)
+            .flat_map(|(_, name)| self.waves.get(name).into_iter().flatten().map(String::as_str))
+    }
+
+    /// The cues passed going from frame `from` to frame `to` (the one at `to` counted, the one at `from` not).
+    pub fn cues_in(&self, from: u32, to: u32) -> impl Iterator<Item = &str> {
+        self.cues.iter().filter(move |(at, _)| *at > from && *at <= to).map(|(_, name)| name.as_str())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cell() -> Cell {
+        Cell::parse(
+            r#"{"frames":1353,"camera":{"position":[[4.5,0.6,4.9],[5.5,0.6,4.9]],"rotation":[[0,0,0,1],[0,0,0,-1]],"fov":0.5,"near":[0.1,0.2],"far":100.0},
+              "effects":[{"name":"ev0330_PClight.ptcl","start":0,"end":135,"at":[2.95,1.065,5.3],"scale":[2,2,2]},
+                         {"name":"ev0330_blur.ptcl","start":714,"end":834,"at":[0,-0.2,2],"scale":[1,1,1]}],
+              "clips":[{"name":"a.gfbanmcfg","start":0,"track":5},{"name":"b.gfbanmcfg","start":834,"track":5}],
+              "cues":[[85,"Play_01"],[98,"Play_02"]]}"#,
+        )
+        .expect("reads")
+    }
+
+    #[test]
+    fn the_camera_lies_between_its_frames_where_the_room_stands() {
+        let shot = cell().shot(0.5);
+        assert_eq!(shot.pos, crate::world_zone::placed([5.0, 0.6, 4.9]));
+        assert_eq!((shot.turn, shot.fov, shot.near), ([0., 0., 0., 1.], 0.5, 0.1));
+    }
+
+    #[test]
+    fn an_effect_stands_from_its_start_to_before_its_end_at_its_place() {
+        let c = cell();
+        assert_eq!(c.effects_at(134).map(|(e, _)| e.name.as_str()).collect::<Vec<_>>(), ["ev0330_PClight.ptcl"]);
+        assert_eq!(c.effects_at(135).count(), 0);
+        assert_eq!(c.effects_at(0).next().map(|(_, at)| at), Some(crate::world_zone::placed([2.95, 1.065, 5.3])));
+    }
+
+    #[test]
+    fn motions_asked_for_together_on_one_track_all_play() {
+        let mut c = cell();
+        let start = c.clips[0].start;
+        c.clips.insert(1, Clip { name: "with_a.gfbanmcfg".into(), start, track: c.clips[0].track });
+        assert_eq!(c.clips_at(start).iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["a.gfbanmcfg", "with_a.gfbanmcfg"]);
+    }
+
+    #[test]
+    fn a_cues_waves_sound_once_from_the_first_frame_on() {
+        let mut c = cell();
+        c.waves.insert("Play_01".into(), vec!["made/sounds/lg-7.wav".into()]);
+        c.cues.insert(0, (0, "Play_01".into()));
+        assert_eq!(c.waves_in(None, 0).collect::<Vec<_>>(), ["made/sounds/lg-7.wav"]);
+        assert_eq!(c.waves_in(Some(0), 84).count(), 0);
+        assert_eq!(c.waves_in(Some(84), 85).count(), 1);
+    }
+
+    #[test]
+    fn a_path_places_its_model_from_its_start_until_it_ends() {
+        let mut c = cell();
+        c.paths.insert("b.gfbanmcfg".into(), vec![[8.0, 0.36, 4.3, -0.3, 0.0], [8.0, 0.0, 4.9, -0.3, 1.0]]);
+        assert_eq!(c.stands("b.gfbanmcfg", 0), Some((crate::world_zone::placed([8.0, 0.36, 4.3]), -0.3, false)));
+        assert_eq!(c.stands("b.gfbanmcfg", 1).map(|s| s.2), Some(true));
+        assert_eq!(c.stands("b.gfbanmcfg", 2), None);
+        assert_eq!(c.stands("a.gfbanmcfg", 0), None);
+    }
+
+    #[test]
+    fn a_track_plays_the_motion_last_asked_for_and_a_cue_sounds_once() {
+        let c = cell();
+        assert_eq!(c.clips_at(833)[0].name, "a.gfbanmcfg");
+        assert_eq!(c.clips_at(834)[0].name, "b.gfbanmcfg");
+        assert_eq!(c.cues_in(84, 85).collect::<Vec<_>>(), ["Play_01"]);
+        assert_eq!(c.cues_in(85, 97).count(), 0);
+    }
+
+    #[test]
+    fn an_effects_particles_are_drawn_at_its_place_in_the_room() {
+        let mut c = cell();
+        c.files = serde_json::from_str(r#"{"ev0330_PClight.ptcl":[{"delay":0,"duration":10,"count":1,"every":5,"life":20,"size":[10,10,10],"colour":[[0,1,1,1]]}]}"#).expect("files");
+        let made = c.particles().expect("a made move");
+        let drawn = made.sprites(2., Cell::anchor);
+        let at = crate::world_zone::placed([2.95, 1.065, 5.3]);
+        assert!(!drawn.is_empty() && drawn.iter().all(|s| (0..3).all(|a| (s.pos[a] - at[a]).abs() < 0.05)), "{:?}", drawn.first().map(|s| s.pos));
+        assert!(made.sprites(400., Cell::anchor).is_empty());
+    }
+
+    #[test]
+    fn a_camera_with_no_track_is_refused() {
+        assert!(Cell::parse(r#"{"frames":1,"camera":{"position":[],"rotation":[],"fov":1,"near":1,"far":1},"effects":[],"clips":[],"cues":[]}"#).is_err());
+    }
+}
