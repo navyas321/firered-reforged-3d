@@ -1,6 +1,6 @@
-//! The scene camera's depth, copied after the solid things are drawn and ahead of the see-through ones into a picture a material
-//! can read: a soft particle (Let's Go's mist) thins where the solid scene comes up close behind it. The copy holds exactly what was
-//! drawn, so a wall the cutaway cleared hides nothing.
+//! The scene camera's depth, copied after the see-through pass into a picture a material can read the frame after: a soft particle
+//! (Let's Go's mist) thins where the scene comes up close behind it. The sea writes its depth in that pass, so it is in the copy
+//! too. The copy holds exactly what was drawn, so a wall the cutaway cleared hides nothing.
 use super::display::SceneTarget;
 use super::made_material::TwoColour;
 use bevy::asset::RenderAssetUsages;
@@ -53,6 +53,9 @@ pub(super) fn follow(target: Option<Res<SceneTarget>>, depth: Option<Res<SceneDe
     }
 }
 
+/// The pass the copy is taken after and the one it is taken ahead of.
+const COPY_BETWEEN: (Node3d, Node3d) = (Node3d::MainTransparentPass, Node3d::EndMainPass);
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, RenderLabel)]
 struct CopyDepth;
 
@@ -82,7 +85,7 @@ impl Plugin for SceneDepthPlugin {
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render
                 .add_render_graph_node::<ViewNodeRunner<SceneDepthNode>>(Core3d, CopyDepth)
-                .add_render_graph_edges(Core3d, (Node3d::MainTransmissivePass, CopyDepth, Node3d::MainTransparentPass));
+                .add_render_graph_edges(Core3d, (COPY_BETWEEN.0, CopyDepth, COPY_BETWEEN.1));
         }
     }
 }
@@ -91,6 +94,13 @@ impl Plugin for SceneDepthPlugin {
 mod tests {
     use super::*;
     use bevy::render::render_resource::{TextureFormat, TextureUsages};
+
+    #[test]
+    fn the_copy_holds_the_sea_so_a_mist_card_over_water_thins_into_it() {
+        // The sea writes its depth in the see-through pass. A copy taken ahead of that pass held only the floor under the water:
+        // the mist did not thin, and the sea cut each card in a hard straight line.
+        assert_eq!(COPY_BETWEEN, (Node3d::MainTransparentPass, Node3d::EndMainPass));
+    }
 
     #[test]
     fn the_scene_camera_lends_its_depth() {

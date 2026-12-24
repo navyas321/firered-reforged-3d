@@ -124,6 +124,35 @@ def borrowed(own, again, export):
     return out
 
 
+def borrowed_further(own, again, export):
+    """{(emitter's number, name): [its second and third slots whose pictures lie in another file, each with its file's stem]}:
+    what gives a card its shape may be one of these (`shaper`, `wear`). `own`, `again` and `export` as for `borrowed`."""
+    out = {}
+    for i, (e, told) in enumerate(zip(own['emitters'], again['emitters'])):
+        away = {k for k, _id in e.get('unnamed', ()) if k}
+        for slot in told['slots']:
+            stem = export(slot) if slot['slot'] in away else None
+            if stem:
+                out.setdefault((i, told['name']), []).append(dict(slot, file=stem))
+    return out
+
+
+def with_further(particles, further):
+    """Setup's list of particle files with the slots of `further` {file name: `borrowed_further`} put among each emitter's own, in
+    their places; the list given is left as it was."""
+    out = dict(particles)
+    for rel, entry in particles.items():
+        extra = further.get(rel.replace('\\', '/').rsplit('/', 1)[-1])
+        if not extra:
+            continue
+        emitters = list(entry['emitters'])
+        for (i, name), slots in extra.items():
+            if i < len(emitters) and emitters[i]['name'] == name:
+                emitters[i] = dict(emitters[i], slots=sorted(list(emitters[i]['slots']) + slots, key=lambda s: s['slot']))
+        out[rel] = dict(entry, emitters=emitters)
+    return out
+
+
 def holders(folder, ids):
     """{picture id: the particle file under `folder` (the first by its path) whose table names it}."""
     found = {}
@@ -145,7 +174,7 @@ def holders(folder, ids):
     return found
 
 
-def give_borrowed(waza, data, out_dir, infos, folder=None):
+def give_borrowed(waza, data, out_dir, infos, folder=None, further=None):
     """`borrowed` for the particle file of bytes `data`, its pictures saved under `out_dir`/pictures; what `lay` needs of
     them is added to `infos` {picture name: its row}. `folder`: where the other files lie, else the moves' own."""
     import import_letsgo_effects as effects
@@ -173,7 +202,10 @@ def give_borrowed(waza, data, out_dir, infos, folder=None):
         infos[slot['picture']] = reading['pictures'][slot['picture']]
         return stem
 
-    return borrowed(own, lg_particle.read(data, rows), export)
+    again = lg_particle.read(data, rows)
+    if further is not None:
+        further.update(borrowed_further(own, again, export))
+    return borrowed(own, again, export)
 
 
 def materials_of(waza, source):
@@ -922,7 +954,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
         try:
             with open(os.path.join(waza, 'sequence', 'ew%03d.bseq' % number), 'rb') as f:
                 move = lg.read(f.read(), number)
-            records, infos, lent = {}, {}, {}
+            records, infos, lent, further = {}, {}, {}, {}
             for step in move['steps']:
                 if step['do'] == 'particle' and step['file'] not in records:
                     rel = next(r for r in manifest['particles'] if r.replace('\\', '/').rsplit('/', 1)[-1] == step['file'])
@@ -930,9 +962,10 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                         data = f.read()
                     records[step['file']] = lg_particles.read(data)
                     infos[step['file']] = dict(lg_particle.read(data)['pictures'])
-                    lent[step['file']] = give_borrowed(waza, data, out_dir, infos[step['file']])
+                    further[step['file']] = {}
+                    lent[step['file']] = give_borrowed(waza, data, out_dir, infos[step['file']], further[step['file']])
             points.bake(move, waza)
-            made = merge(move, records, manifest['particles'])
+            made = merge(move, records, with_further(manifest['particles'], further))
             for file, pictures in lent.items():
                 for (i, name), picture in pictures.items():
                     emitters = made['files'].get(file, [])
