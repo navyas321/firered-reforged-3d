@@ -143,7 +143,7 @@ pub(super) fn made_cottage() -> Built {
         let (lo, hi) = (spot(from, 0.23, 2.67), spot(to, 2.04, 3.91));
         Pod { lo, hi, front: Side::South, door: Some((lo, hi)), lamp: None }
     };
-    Built { pods: [pod(9.52, 10.94), pod(5.48, 6.90)], cable: Some((spot(5.50, 2.81, 2.67), spot(10.92, 3.04, 3.62), Side::South)) }
+    Built { pods: [pod(9.94, 10.94), pod(5.48, 6.48)], cable: Some((spot(5.50, 2.81, 2.67), spot(10.92, 3.04, 3.62), Side::South)) }
 }
 
 /// The pieces of the map `map` the lights go on, when the room is built: a machine for each of `machines`' lamps, matched by x, and
@@ -269,7 +269,8 @@ pub(super) fn update(
         if let Ok((mut t, mut v)) = placed.get_mut(e) {
             t.translation = at;
             t.scale = scale;
-            *v = if shown { Visibility::Inherited } else { Visibility::Hidden };
+            // Let's Go's scene has its own lights: these are out of it while it plays.
+            *v = if shown && scene.replica_left == 0 { Visibility::Inherited } else { Visibility::Hidden };
         }
     };
     for (i, machine) in [m.right, m.left].into_iter().enumerate() {
@@ -499,7 +500,9 @@ mod tests {
     fn the_made_cottages_glows_lie_on_its_two_machines_doors() {
         let built = made_cottage();
         let foot = built.pods.map(|p| door_spot(&p).0);
-        assert!((foot[0].x - 9.73).abs() < 0.01 && (foot[1].x - 5.69).abs() < 0.01, "right, then left: {foot:?}");
+        assert!((foot[0].x - 9.94).abs() < 0.01 && (foot[1].x - 5.48).abs() < 0.01, "right, then left: {foot:?}");
+        // Each door of the model is a metre wide: a wider sheet of light covered the pipe beside it.
+        assert!(built.pods.map(|p| door_spot(&p).1).iter().all(|w| (w - 1.0).abs() < 0.01));
         assert!(foot.iter().all(|f| (f.z - 3.42).abs() < 0.02), "{foot:?}");
     }
 
