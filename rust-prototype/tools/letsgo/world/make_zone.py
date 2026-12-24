@@ -56,7 +56,7 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 54
+MADE = 55
 UNITS = 100.0                                   # Let's Go units in one cell
 # pieces that only cast a shadow are not drawn (Viridian Forest's shade card is written, marked to cast alone: `SHADE_CARD`)
 SKIPPED = gf2glb.SKIP_SHADERS
@@ -1333,6 +1333,22 @@ class Pieces:
         write(os.path.join(self.world, uri), data)
         return uri, worn(data), []
 
+    def heal(self):
+        """What the healing machine's piece says of the heal, from the piece's own origin in cells: the six places its model names for the balls
+        (bones `poke01_posi` to `poke06_posi`), where each of the six cards of `pc_poke`'s own clips ends up before the screen, and the screen's
+        slides (screen_tracks)."""
+        found = self.source[0]('pc_machine.gfbmdl')
+        bones = found[0]['bones'] if found else []
+        at = {b['name']: placed(bones, i, (0, 0, 0)) for i, b in enumerate(bones)}
+        balls = [[round(c / UNITS, 2) for c in at[n]] for n in ('poke%02d_posi' % k for k in range(1, 7)) if n in at]
+        cards = []
+        motions = motions_of(self.romfs, 'pc_poke.gfbmdl')
+        for k in range(1, 7):
+            keys = (motions.get('%02d' % k, {}).get('bones', {}).get('joint%d' % k) or {}).get('trans')
+            if keys:
+                cards.append([round(c / UNITS, 2) for c in keys[-1][1]])
+        return dict(balls=balls, cards=cards, screen=screen_tracks(self.romfs))
+
     def piece(self, name, parts=None, opens=False):
         """(the piece's path in the world folder, the pictures it names, the pictures it misses), or None when the files hold no model `name`.
         `parts`: the beginnings of the names of the parts taken, all when None. `opens`: with the model's own motion files, where the files hold
@@ -1362,6 +1378,18 @@ class Pieces:
         write(os.path.join(self.world, uri), data)
         self.made[key] = uri, worn(data), missing
         return self.made[key]
+
+
+def screen_tracks(romfs):
+    """The heal's screen: of the healing machine's clip `_s`, the slides of the first pictures across (`Tex01_Translate_U`), as the game plays a
+    material's clip (scene_anim.rs): {frames, fps, materials}; None where the files hold no such clip."""
+    path = os.path.join(romfs, 'bin', 'field', 'model', 'anm', 'pc_machine_s.gfbanm')
+    if not os.path.isfile(path):
+        return None
+    with open(path, 'rb') as f:
+        read = material_anim.decode(f.read())
+    kept = {m: {t: v for t, v in tracks.items() if re.fullmatch(r'Tex01_Translate_U', t)} for m, tracks in read['materials'].items()}
+    return dict(frames=read['frames'], fps=read['fps'], materials={m: t for m, t in kept.items() if t})
 
 
 def write(path, data):
@@ -2911,7 +2939,8 @@ def place(zone, pieces, log, shut=None, taken=None, idle=()):
         gate = (shut or {}).get(spot.get('id'))
         gone = (taken or {}).get(spot.get('id'))
         out += [dict(model=uri, at=a, turn=spot.get('turn', 0), scale=spot.get('scale', [1, 1, 1]), **({'gate': gate} if gate else {}),
-                     **({'removable': gone} if gone else {})) for a in at]
+                     **({'removable': gone} if gone else {}),
+                     **({'heal': pieces.heal()} if spot['model'] == 'pc_machine.gfbmdl' else {})) for a in at]
     for door in zone.get('doors', []):      # a door's leaf, where the zone file names one: the piece says whose it is, so the game can open it
         leaf = door.get('leaf')
         made = leaf and pieces.piece(leaf['model'], opens=True)
