@@ -213,6 +213,8 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
                 for i, e in enumerate(line):
                     plan.cells[e["id"]] = cells[i * len(cells) // len(line)]
         if cells is None:
+            if not parted:
+                _together(place, zone, plan, line)
             cells = sorted({plan.cells[e["id"]] for e in line}, key=lambda c: (c[1], c[0]))
         else:
             for i, e in enumerate(line):
@@ -223,6 +225,21 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
         out.append({"events": [e["id"] for e in line], "cells": cells})
     _apart(out, zone, plan)
     return out
+
+
+def _together(place, zone, plan, line):
+    """Steps that touch in FireRed and shut nothing lie as FireRed has them, by the one of them laid nearest a person: each anchored
+    by its own landmark they lay rooms apart (Silph 7F), and who walks to the far one walked into a wall."""
+    people = [plan.cells[i] for i in ("npc:%d" % n["local_id"] for n in place.get("npcs", [])) if i in plan.cells]
+    far = lambda a, b: abs(a[0] - b[0]) + abs(a[1] - b[1])
+    if len(line) < 2 or not people:
+        return
+    anchor = min(line, key=lambda e: min(far(plan.cells[e["id"]], p) for p in people))
+    ax, ay = plan.cells[anchor["id"]]
+    for e in line:
+        want = (ax + e["at"][0] - anchor["at"][0], ay + e["at"][1] - anchor["at"][1])
+        if want in zone["walked"]:
+            plan.cells[e["id"]] = want
 
 
 def _apart(out, zone, plan):
