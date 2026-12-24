@@ -4,7 +4,7 @@
     "berry_forest",
     "pattern_bush"
   ],
-  "changes": "A forest made of one canopy wears a whole tree, its trunk with its leaves, in place of one leaf cluster",
+  "changes": "A forest made of one canopy wears whole firs, big where the wood is wide and small where it is thin, in place of bare trunks with a tuft",
   "gains": "Berry Forest and Pattern Bush have trees with trunks",
   "at": "2.1.0"
 }
