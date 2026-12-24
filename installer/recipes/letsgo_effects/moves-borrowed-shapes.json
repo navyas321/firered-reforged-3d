@@ -1,0 +1,7 @@
+{
+  "id": "moves-borrowed-shapes",
+  "areas": "all",
+  "changes": "A move's soft picture whose shape lies in another of Let's Go's files is shaped by it",
+  "gains": "GUST's, HAZE's and ACID ARMOR's missing pictures",
+  "at": "2.1.1"
+}

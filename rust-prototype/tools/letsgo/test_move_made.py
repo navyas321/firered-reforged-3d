@@ -977,3 +977,17 @@ def test_a_model_whose_material_names_pictures_its_file_holds_none_of_is_said(tm
     models = {n + '.gfbmdl': n + '.glb' for n in materials}
     held = {n: {'source': n} for n in materials}
     assert made.bare_models(models, str(tmp_path), held, materials.get) == ['crack.gfbmdl']
+
+
+def test_a_further_picture_that_lies_in_another_file_shapes_the_card_like_one_of_its_own():
+    grain = {'slot': 0, 'picture': 'g', 'file': 'g', 'across': 1, 'down': 1, 'frames': 1, 'wrap': ['repeat', 'repeat']}
+    shape = {'slot': 1, 'picture': 's', 'file': None, 'across': 1, 'down': 1, 'frames': 1, 'wrap': ['clamp', 'clamp']}
+    own = {'emitters': [{'name': 'smoke', 'slots': [grain], 'unnamed': [(1, 7)]}]}
+    again = {'emitters': [{'name': 'smoke', 'slots': [grain, shape]}]}
+    further = made.borrowed_further(own, again, lambda slot: slot['picture'] + '-far')
+    assert further == {(0, 'smoke'): [dict(shape, file='s-far')]}
+    held = {'x/x.ptcl': {'emitters': [{'name': 'smoke', 'slots': [grain]}]}}
+    whole = made.with_further(held, {'x.ptcl': further})
+    out = made.merge({'steps': []}, {'x.ptcl': [{'name': 'smoke'}]}, whole)
+    assert out['files']['x.ptcl'][0]['picture']['mask'] == 's-far'
+    assert held['x/x.ptcl']['emitters'][0]['slots'] == [grain]     # Setup's own list is left as it was

@@ -459,9 +459,9 @@ fn object_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     if ((lg.flags & F_T4) != 0u) {
         high = srgb_encode(textureSampleLevel(t4_tex, t4_smp, vec2<f32>(h, 0.5), 0.0).rgb).r;
     }
-    // Let's Go multiplies Shadow_Color into the picture's values as they stand; ours is linear light, so the colour is taken there first.
-    let shade = pow(lg.shadow.rgb, vec3<f32>(2.2));
-    let base = col * mix(shade, vec3<f32>(1.0), object_lit(l));
+    // In light, once, as the ground, the cliffs and the crowns take theirs: to the power 2.2 first it was about laid on twice, and a
+    // sign's board in a tree's shadow came out almost black where Let's Go's stays brown.
+    let base = col * mix(lg.shadow.rgb, vec3<f32>(1.0), object_lit(l));
     return (base + col * lg.deep.rgb * high * l.open) * (l.full / lg.light_ref);
 }
 
