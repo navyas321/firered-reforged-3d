@@ -231,7 +231,7 @@ pub(super) fn update(
             let flat = |h: &ZoneHeal| Vec3::new(h.0.at[0], 0., h.0.at[2]).distance(near);
             let said = screens.iter().map(|(h, _)| h).filter(|h| flat(h) < HEAL_REACH && !h.0.balls.is_empty()).min_by(|a, b| flat(a).total_cmp(&flat(b))).map(|h| h.0.clone());
             let machine = match &said {
-                Some(h) => Some(Machine { rect: around(&h.balls), front: firered_native_prototype::cell_kinds::Side::South }),
+                Some(h) => Some(Machine { rect: around(&h.balls), front: firered_native_prototype::floor_geom::Side::South }),
                 None => heal_scene::machine(map, nurse.at),
             };
             if let Some(machine) = machine {
@@ -412,7 +412,7 @@ mod tests {
     /// third of its width, the same for any team (the view is of the six places).
     #[test]
     fn the_close_view_has_the_row_of_balls_a_third_of_the_picture_wide() {
-        let m = heal_scene::Machine { rect: firered_native_prototype::floor_geom::Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }, front: firered_native_prototype::cell_kinds::Side::South };
+        let m = heal_scene::Machine { rect: firered_native_prototype::floor_geom::Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }, front: firered_native_prototype::floor_geom::Side::South };
         let top = 0.945;
         let look = balls_view(&m, top, 16. / 9.);
         // The view is the same whatever the team's size; each ball a team puts down is in the picture.
@@ -432,7 +432,7 @@ mod tests {
     /// radius above it), all of them the game's one ball size.
     #[test]
     fn each_ball_stands_with_its_bottom_on_the_machine_at_its_place() {
-        let m = heal_scene::Machine { rect: firered_native_prototype::floor_geom::Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }, front: firered_native_prototype::cell_kinds::Side::South };
+        let m = heal_scene::Machine { rect: firered_native_prototype::floor_geom::Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }, front: firered_native_prototype::floor_geom::Side::South };
         let top = 0.945;
         for n in 1..=6 {
             let spots = heal_scene::places(&m, n);

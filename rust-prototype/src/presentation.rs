@@ -3761,17 +3761,6 @@ impl Quads {
             _ => self.quad(quad(Vec2::new(x1, z1), Vec2::new(x1, z0)), Vec3::X, uv(z1, z0, from_z, per_z)),
         }
     }
-    /// BUG-45abca52: a wall block whose room names another wall for a side: the faces that side's wall shows go to that side's quads, with its
-    /// own picture's measure; everything else stays the room's.
-    fn block_by_sides(&mut self, r: firered_native_prototype::floor_geom::Rect, h: f32, per: f32, outer: [bool; 4], sides: &mut [Option<(Quads, f32)>; 4]) {
-        for side in 0..4 {
-            match &mut sides[side] {
-                Some((own, per)) if outer[side] => own.face(r, h, *per, side),
-                _ => self.face(r, h, per, side),
-            }
-        }
-        self.lid(r, h, per);
-    }
     /// The part of a wall block from `y0` up to `y1`: its four sides and its top, the picture running on from the block under it.
     fn upper(&mut self, r: firered_native_prototype::floor_geom::Rect, y0: f32, y1: f32, per: f32) {
         let (x0, z0, x1, z1) = (r.lo[0], r.lo[1], r.hi[0], r.hi[1]);
@@ -6679,28 +6668,6 @@ mod tests {
         for face in q.uv.chunks(4) {
             assert!(face.iter().any(|u| *u == [0.0, 0.01]) && face.iter().all(|u| (0.0..=0.7001).contains(&u[0]) && (0.0099..=0.1101).contains(&u[1])), "{face:?}");
         }
-    }
-
-    /// BUG-45abca52: a room that names a picture for each side: every outer wall shows that side's picture on its face to the room, and a
-    /// partition with floor behind it keeps the room's.
-    #[test]
-    fn each_side_of_a_room_wears_its_own_wall() {
-        use firered_native_prototype::furniture_plan::{outer_sides}; use firered_native_prototype::floor_geom::{Rect};
-        let floor: Vec<firered_native_prototype::Cell> = (0..3).flat_map(|x| (0..3).map(move |y| firered_native_prototype::Cell(x, y))).filter(|c| *c != firered_native_prototype::Cell(1, 1)).collect();
-        let at = |x0: f32, z0: f32, x1: f32, z1: f32| Rect { lo: [x0, z0], hi: [x1, z1] };
-        let walls = [at(-0.5, -1.5, 2.5, -0.5), at(2.5, -0.5, 3.5, 2.5), at(-0.5, 2.5, 2.5, 3.5), at(-1.5, -0.5, -0.5, 2.5)];
-        for (side, normal) in [Vec3::Z, Vec3::NEG_X, Vec3::NEG_Z, Vec3::X].into_iter().enumerate() {
-            let mut room = Quads::default();
-            let mut sides: [Option<(Quads, f32)>; 4] = std::array::from_fn(|_| Some((Quads::default(), 2.)));
-            room.block_by_sides(walls[side], 2.8, 4., outer_sides(walls[side], &floor), &mut sides);
-            for (k, other) in sides.iter().enumerate() {
-                let n = other.as_ref().unwrap().0.nrm.len();
-                assert_eq!(n, if k == side { 4 } else { 0 }, "side {side} into {k}");
-            }
-            assert!(sides[side].as_ref().unwrap().0.nrm.iter().all(|n| *n == normal.to_array()));
-            assert_eq!(room.nrm.len(), 16, "three sides and the top stay the room's");
-        }
-        assert_eq!(outer_sides(at(0.5, 0.5, 1.5, 1.5), &floor), [false; 4], "a partition");
     }
 
     /// 2.0.0 BUG-14d435ba: a zone's scene spawns none of its map's old files, so a pond of it must hold its OWN made water too, or it keeps the plain tint for good.
