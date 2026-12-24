@@ -3344,6 +3344,21 @@ def test_a_layer_s_ledge_on_flat_ground_is_marked_and_wears_the_lip(tmp_path, mo
     assert [(r['model'], r['at'][0], r['turn']) for r in made] == [('pieces/lip.glb', 1.5, 0)]
 
 
+def test_an_asked_step_in_a_cave_is_drawn_as_a_drop(tmp_path, monkeypatch):
+    """A one-way step a layer asks in a cave (`ledges`, no hop of the map's own): the cell is marked and wears the cave's own rock lip."""
+    edge = lambda name, length: dict(model='pieces/%s.glb' % name, length=length, top=0, lift=0.0)
+    town = dict(floor={}, wall='pieces/tree.glb', edges=dict(l=edge('lip', 1), c=edge('rocklip', 1)))
+    monkeypatch.setattr(make_zone, 'kind_dress', lambda romfs, world, work, kind: (town, set()))
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(ledges=[dict(cell=[1, 2], way='west')])))
+    pieces = make_zone.Pieces('no romfs', str(tmp_path), str(tmp_path))
+    zone = dict(zone='z', kind='cave', source=dict(pack='made/up'), cells=['.' * 9] * 5, heights=[[0] * 9 for _ in range(5)])
+    asked = make_zone.asked_of(str(tmp_path), 'z')
+    assert make_zone.ledged(zone, asked)[2] == '.<.......'
+    made, _ = make_zone.make_things(asked, zone, None, None, None, pieces, str(tmp_path), lambda line: None)
+    assert [(r['model'], r['turn'] % 360) for r in made] == [('pieces/rocklip.glb', 270)], made
+
+
 def test_two_workers_may_write_the_same_file_of_the_world(tmp_path):
     """Places are made side by side and share pictures and pieces by name: one worker's half-written or open file is no other's fault."""
     into = tmp_path / 'pieces' / 'a.glb'

@@ -388,13 +388,29 @@ def faces(zone, tops):
         # the ends run so that the front looks at the lower side
         if turn in (180, 90):
             ends, both = ends[::-1], both[::-1]
-        p = [place(*v, min(h)) for v, h in zip(ends, both)]
-        t = [place(*v, max(h)) for v, h in zip(ends, both)]
-        quad = [p[0], p[1], t[1], t[0]]
-        if p[1] == t[1]:      # the face comes to a point at its far end: start at the near one, so that it says which way it looks
-            quad = quad[3:] + quad[:3]
+        # each end's upright line runs through every height a quarter round that point stands at, leaning as each does: faces beside it
+        # share the line, so no gap opens between them
+        lines = []
+        for v, h in zip(ends, both):
+            round_ = [(m, n) for m in (v[0] - 1, v[0]) for n in (v[1] - 1, v[1]) if (m, n) in half]
+            between = {y for y in (heights[q][ring(*q).index(v)] for q in round_) if rock and min(h) + EDGE < y < max(h) - EDGE}
+            lines.append([place(*v, y) for y in sorted(between | set(h))])
+        left, right = lines
+        quad = [left[0], right[0], right[-1], left[-1]]
         role = 'waterfall' if high[1] == 'waterfall' else 'pit' if low[1] == 'pit' else 'shore' if low[1] == 'bed' else 'wall'
-        add(role, *quad)
+        if len(left) == 2 and len(right) == 2:
+            if right[0] == right[-1]:      # the face comes to a point at its far end: start at the near one, so that it says which way it looks
+                quad = quad[3:] + quad[:3]
+            add(role, *quad)
+            continue
+        m, n = 0, 0      # a strip of triangles up the two lines
+        while m < len(left) - 1 or n < len(right) - 1:
+            if n == len(right) - 1 or (m < len(left) - 1 and left[m + 1][1] <= right[n + 1][1]):
+                add(role, left[m], right[n], left[m + 1], left[m + 1])
+                m += 1
+            else:
+                add(role, left[m], right[n], right[n + 1], right[n + 1])
+                n += 1
     return out
 
 

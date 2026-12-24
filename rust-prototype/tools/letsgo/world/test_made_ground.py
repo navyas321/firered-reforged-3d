@@ -151,7 +151,7 @@ def test_a_bank_has_water_on_any_side():
 
 
 def test_the_sides_are_the_walls_the_ground_draws():
-    zone = dict(kind='town', cells=['...', '#.#', '~.~'], walls=['   ', 'r r', '   '], floor=['ggg', 'ggg', 'gkg'],
+    zone = dict(kind='town', cells=['...', '#.#', '~.~'], walls=['   ', 't t', '   '], floor=['ggg', 'ggg', 'gkg'],
                 floor_kinds={'g': 'grass', 'x': 'stairs', 'k': 'plank'}, heights=[[131] * 3, [131, 81, 131], [0, 31, 0]])
     listed = [(s['low'], s['high']) for s in made_ground.sides(zone, {'r': 1.0})]
     drawn = [(round(min(p[1] for p in q), 4), round(max(p[1] for p in q), 4)) for role, q in walls(made_ground.faces(zone, {'r': 1.0}))]

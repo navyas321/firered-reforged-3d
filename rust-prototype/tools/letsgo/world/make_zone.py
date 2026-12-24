@@ -1946,6 +1946,9 @@ def cliff_cuts(romfs, world, work, asked):
                 continue
             rows.setdefault(row, {})[part] = lengths
             found = made_edges.corner(model, placed_at, (name, 'edge_' + name), high)
+            if found and part != 'wall':
+                found = made_edges.footless(found[0], placed_at, found[1][1]), found[1]
+                found[0].setdefault('height', max(p[1] for f in made_edges.faced(found[0], placed_at, '') for p in f[6]))
             if found:
                 over = WALL_TALL - (found[0]['height'] - found[1][1]) if part == 'wall' else 0
                 rows[row][part + '_corner'] = kept(from_, found, over - found[1][1])

@@ -179,7 +179,17 @@ def straights(model, placed, prefix, length, count, tall=1.2, foot=None, high=No
 
 def course(model, placed, name, length, count, high):
     """straights() of one course of the cliff `name` and its `edge_` layer: the faces from a level to `high` above it, stood by the top line."""
-    return straights(model, placed, (name, 'edge_' + name), length, count, high=high)
+    return [(footless(cut, placed, at[1]), at) for cut, at in straights(model, placed, (name, 'edge_' + name), length, count, high=high)]
+
+
+def footless(cut, placed, level):
+    """`cut` without the faces lying flat at its foot (the donor's ground under the cliff, painted with the cliff's own material): stacked
+    on another course or set on a step they stood out as shelves."""
+    keep = [f for f in faced(cut, placed, '') if max(p[1] for p in f[6]) > level + 0.02]
+    out = only(cut, keep)
+    if 'height' in cut:
+        out['height'] = cut['height']
+    return out
 
 
 def upright(model, placed, name, length, count, high):

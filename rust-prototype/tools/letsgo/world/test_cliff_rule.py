@@ -173,3 +173,13 @@ def test_a_rock_border_goes_on_rising_past_the_edge(monkeypatch):
     reach = make_zone.skirt.BORDER_REACH
     column = [seen[0]['heights'][reach + z][reach + 2] for z in range(3, 9)]      # south of the middle column, outwards
     assert column == [31 + 100, 31 + 150, 31 + 200, 31 + 200, 31 + 200, 31 + 200], column      # steps 3, 4, 5 and on
+
+
+def test_a_course_cut_leaves_the_ground_at_its_foot_behind():
+    model = two_courses()
+    flat = [(0, 0, 3.0), (1, 0, 3.0), (0, 0, 2.4)]
+    data = b''.join(struct.pack('<6f', *[v * 100 for v in p], 0, 0, 1) for p in flat * 1)
+    model['meshes'].append(dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=model['meshes'][0]['attrs'], data=data))
+    model['groups'].append(dict(bone=0, mesh=len(model['meshes']) - 1))
+    (cut, _), = made_edges.course(model, placed, 'cliff03_com', 2, 1, 1.0)
+    assert not [p for _, p in kept(cut) if p[2] > 2.7]
