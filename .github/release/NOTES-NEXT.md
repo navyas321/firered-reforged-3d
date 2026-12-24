@@ -37,6 +37,7 @@ This release fixes how many places look, among them Victory Road's torches, the 
 - THUNDERBOLT and ten other moves show both of their colors.
 - The Trainer Card shows its badges in their colors, each with its name under it.
 - Seven more moves are made as Let's Go made them, and CROSS POISON's two cuts cross.
+- A target kicked by JUMP KICK slides back and returns, as in the real games.
 - A move's target is seen past a big Pokémon that uses it.
 - Rooms, caves and battles are seen from Let's Go's camera, and a room's camera keeps its distance.
 - Rocks, walls and trees no longer glow at their edges in caves and at night.

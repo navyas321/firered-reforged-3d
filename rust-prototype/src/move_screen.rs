@@ -213,6 +213,15 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
     if let Some(m) = firered_native_prototype::made_move::plays(&look.move_id, look.charging) {
         let frame = m.frame(look.turn, look.t);
         out = made_out(m, frame, [look.side, target_side], heights, &m_spots);
+        // D-1682: the target of a move in `made_move::PUSHES` slides back from the user and returns.
+        let push = if look.at_self { 0. } else { m.push(&look.move_id, look.turn, frame) };
+        if push > 0. {
+            let mut away = m_spots[target_side] - m_spots[look.side];
+            away.y = 0.;
+            let by = away.normalize_or_zero() * push * heights[target_side];
+            let at = &mut out.pose[target_side].offset;
+            (at[0], at[2]) = (at[0] + by.x, at[2] + by.z);
+        }
         player.made_hurt = hurt_stood_down(target_side, m.hurts_target(look.turn));
         hand_clips(look.side, target_side, look.at_self, m.clips(look.turn, frame), &mut last.clips, &mut player.made_clip);
     }
