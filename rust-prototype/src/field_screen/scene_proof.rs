@@ -650,8 +650,12 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
     scenes.iter().filter(|(id, _)| only.is_none_or(|o| o.contains(*id))).map(|(id, recipe)| {
         let (spec, about) = (format!("{list}#{id}"), recipe["about"].as_str().unwrap_or(""));
         // (the list's cells are the made world's own; FireRed's grid is asked only what the script changed)
+        println!("PROOF RUN made {spec}"); // (the WALK lines below are this run's)
         let on_made = tried(&spec, about, seen.get(id).map_or(&[], Vec::as_slice), made);
-        let beside = firered.filter(|_| !matches!(on_made, End::NotJudged(_))).map(|g| tried(&spec, about, &[], g));
+        let beside = firered.filter(|_| !matches!(on_made, End::NotJudged(_))).map(|g| {
+            println!("PROOF RUN firered {spec}");
+            tried(&spec, about, &[], g)
+        });
         let v = verdict(&on_made, beside.as_ref());
         let said = line(id, v, &on_made, beside.as_ref());
         println!("{said}");
