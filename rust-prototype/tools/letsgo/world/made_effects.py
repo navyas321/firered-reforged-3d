@@ -37,6 +37,28 @@ def named(world):
     return out
 
 
+def grain(made, e, slots, infos, out_dir):
+    """A card whose first picture is a shape drawn once and whose second one tiles is drawn as the one laid over the other: the shape
+    alone is a solid beam with cut ends (the forest's light shafts). How Let's Go slides the grain and what its further pictures do
+    are not read: the grain lies still."""
+    from PIL import Image, ImageChops
+    picture = e.get('picture')
+    if not picture or 'mesh' in e or 'trail' in e or len(slots) < 2:
+        return
+    shape, over = slots[0], slots[1]
+    if shape.get('wrap') != ['clamp', 'clamp'] or over.get('wrap') != ['repeat', 'repeat'] or not over.get('file'):
+        return
+    with Image.open(os.path.join(out_dir, picture['file'])) as img:
+        out = img.convert('RGBA')
+    info = infos.get(over['picture'])
+    with Image.open(os.path.join(out_dir, 'pictures', over['file'] + '.png')) as img:
+        cover = made.mapped(img, info['map']) if info and info['map'] != made.SAME else img.convert('RGBA')
+    rel = 'made/pictures/%s-over-%s.png' % (picture['file'].rsplit('/', 1)[-1][:-len('.png')], over['file'])
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    ImageChops.multiply(out, cover.resize(out.size)).save(os.path.join(out_dir, rel))
+    picture['file'] = rel
+
+
 def make(romfs, world, log=print):
     """world/effects.json: {"effects": {name: {"emitters": the made moves' form of a particle file (moves/FORM.md, "Particle files"),
     each with its set's name}}, "not_made": [names]}, for every effect a zone places; their pictures under world/effects, which an
@@ -68,6 +90,9 @@ def make(romfs, world, log=print):
                 if i < len(laid[key]) and laid[key][i]['name'] == emitter:
                     laid[key][i]['picture'] = dict(picture)
             made.lay(laid, {key: infos}, out_dir)
+            for i, e in enumerate(laid[key]):
+                if i < len(told) and told[i]['name'] == e['name']:
+                    grain(made, e, told[i]['slots'], r['pictures'], out_dir)
             made.square_ends(laid, out_dir)
             made.open_cards(laid, out_dir)
             effects[name] = {'emitters': [dict(e, set=t['set']) for e, t in zip(laid[key], r['emitters'])]}

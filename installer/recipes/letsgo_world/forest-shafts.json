@@ -1,0 +1,9 @@
+{
+ "id": "forest-shafts",
+ "areas": [
+  "forest001"
+ ],
+ "changes": "A placed light or mist is broken by the grain that lies over it",
+ "gains": "Viridian Forest's light shafts are soft, not solid white",
+ "at": "2.0.1"
+}
