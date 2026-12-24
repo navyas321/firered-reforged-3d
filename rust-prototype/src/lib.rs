@@ -2565,6 +2565,24 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// outdoors-all-have-sky (BUG-3a6e2412), OWNER: "Why is there no sky even th ur outdoors? See if any other areas have this issue and fix".
+    /// Every map of FireRed: the game takes it as under the sky exactly where the place is drawn out of doors.
+    #[test]
+    fn every_place_out_of_doors_has_the_sky() {
+        let world = World::load(&crate::game_data("world.json")).unwrap();
+        // Out of doors though FireRed's map type calls them a room (docks, the ship's deck, the roofs), or a cave type (Ember's summit).
+        let also = ["SSAnne_Exterior", "SSAnne_Deck", "OneIsland_Harbor", "TwoIsland_Harbor", "ThreeIsland_Harbor", "FourIsland_Harbor", "FiveIsland_Harbor",
+            "SixIsland_Harbor", "SevenIsland_Harbor", "NavelRock_Harbor", "BirthIsland_Harbor", "CeladonCity_Condominiums_Roof",
+            "CeladonCity_DepartmentStore_Roof", "TrainerTower_Roof", "MtEmber_Summit"];
+        let (mut dark, mut bright) = (Vec::new(), Vec::new());
+        for m in &world.maps {
+            let want = m.outdoors() || also.contains(&m.source.as_str());
+            let got = !m.closed_over() || rooms::under_sky(m);
+            if want && !got { dark.push(m.source.clone()); }
+            if got && !want { bright.push(m.source.clone()); }
+        }
+        assert!(dark.is_empty() && bright.is_empty(), "out of doors and taken as indoors: {dark:?}; indoors and taken as open: {bright:?}");
+    }
     #[test]
     fn money_is_the_sign_and_the_grouped_number() {
         assert_eq!(thousands(1240), "1,240");
