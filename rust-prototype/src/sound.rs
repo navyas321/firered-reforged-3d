@@ -580,6 +580,10 @@ pub fn take_asked() -> Vec<&'static str> {
     ASKED.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
 }
 
+/// How loud BILL's scene's waves are against a move's: its cues are mastered at full scale and up to two and a bit of them
+/// sound at once (their sum read from the files: 2.1).
+pub const SCENE_WAVE_LEVEL: f32 = 0.4;
+
 /// The volume rows of OPTION: 0 to 10.
 pub fn volume_gain(row: u8) -> f32 {
     f32::from(row.min(10)) / 10.0
@@ -724,6 +728,10 @@ impl Sounds {
     }
     /// A made move's own wave (made_move.rs), from its file, at the effects' volume. One that does not read is silence.
     pub fn wave(&mut self, path: &str) {
+        self.wave_at(path, 1.0);
+    }
+    /// The same at `level` of the effects' volume (a scene that lays several waves over one another).
+    pub fn wave_at(&mut self, path: &str, _level: f32) {
         self.note(Request::Wave(path.to_string()));
         let Some(clip) = self.waves.entry(path.to_string()).or_insert_with(|| std::fs::read(path).ok().and_then(|b| Clip::from_wav(&b)).map(Arc::new)).clone() else {
             return;
@@ -1270,6 +1278,20 @@ mod tests {
         s.wave("nowhere.wav");
         assert_eq!(s.requests(), [Request::Wave(path), Request::Wave("nowhere.wav".into())]);
         assert_eq!(s.mixer().active_of(Kind::Effect), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// BILL's scene lays Let's Go's waves over one another, each mastered at full scale: at a move's level they were cut off.
+    #[test]
+    fn two_full_waves_of_the_cell_scene_laid_over_one_another_are_not_cut_off() {
+        let (mut s, dir) = sounds_with(&[("cry.wav", vec![32000; 48000], 48000), ("machine.wav", vec![32000; 48000], 48000)]);
+        for name in ["cry.wav", "machine.wav"] {
+            s.wave_at(&dir.join(name).to_string_lossy(), SCENE_WAVE_LEVEL);
+        }
+        let mut out = [0i16; 2048];
+        s.mixer().mix(&mut out);
+        let peak = out.iter().copied().max().unwrap();
+        assert!(peak > 12000 && peak < 30000, "{peak}");
         let _ = std::fs::remove_dir_all(dir);
     }
 
