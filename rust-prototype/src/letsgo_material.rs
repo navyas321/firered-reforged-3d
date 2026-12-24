@@ -4701,6 +4701,22 @@ mod picture_turn_tests {
     /// material-parts (d): a cliff's top takes its second ground as the lawn does (make_zone: `mix` on a cliff), and the edge band's own
     /// layer (`edge`) is the ground times BorderTex, as far as its alpha says, at the second coordinates.
     #[test]
+    fn a_house_roof_reads_its_shade_table_by_lets_gos_own_light() {
+        // Pitched roofs read the toon table against the shadow light and came out lit where Let's Go shades them: its objects
+        // (LightSetNo 2) are lit by the second light of lights.json's default set, which travels (0.536618, -0.768723, -0.348003).
+        for s in ["FieldObjectShader", "FieldDefaultShader", "FieldWindowShader"] {
+            assert_eq!(own_light(KIND_PLAIN, s), 1.0, "{s}");
+        }
+        assert_eq!(own_light(KIND_PLAIN, "FieldObjectShader_room"), 0.0, "a room keeps the sun's");
+        assert_eq!(own_light(KIND_CLIFF, "FieldCliffShader01"), 0.0);
+        assert_eq!(own_light(KIND_CHAR, "FieldObjectShader"), 0.0);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("const LIGHT2_TO: vec3<f32> = vec3<f32>(-0.536618, 0.768723, 0.348003);"), "the way to that light");
+        assert!(shader.contains("let own = lg.kind == 0u && lg.white.z > 0.5 && fade_data.f.x < 1.0;"), "an object under an open sky only");
+        assert!(shader.contains("0.5 + 0.5 * dot(pbr_input.N, select((*light).direction_to_light.xyz, LIGHT2_TO, own))"));
+    }
+
+    #[test]
     fn a_cliff_takes_its_second_ground_and_its_edge_band() {
         assert_eq!((edge_says(&serde_json::json!({"edge": 1})), edge_says(&serde_json::json!({}))), (2., 1.));
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
