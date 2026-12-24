@@ -409,3 +409,15 @@ def test_a_ledge_row_is_asked_of_the_maker_and_one_way_for_the_plan(tmp_path):
     plan.write(got, str(tmp_path / "lg"))
     out = json.loads((tmp_path / "lg" / "layers" / "made002.json").read_text(encoding="utf-8"))
     assert out["ledges"] == [{"cell": [2, 1], "way": "south"}] and out["cells"]["npc:1"] != [2, 1]
+
+
+def test_whoever_stands_on_water_in_firered_stands_on_a_made_water_cell(tmp_path, monkeypatch):
+    """Cerulean Gym's swimmer stood on a wall cell the layer opened, the pool being elsewhere (BUG-ed2623fb)."""
+    here = globals()
+    made = here["made_zone"]
+    monkeypatch.setitem(here, "made_zone", lambda name, *a: dict(made(name, *a), cells=["#####", "#~..#", "#...#", "##.##"]) if name == "made002" else made(name, *a))
+    fr = here["firered"]
+    wet = [2 if i == 8 else 0 for i in range(20)]
+    monkeypatch.setitem(here, "firered", lambda name, *a: dict(fr(name, *a), terrains=wet) if name == "made_house" else fr(name, *a))
+    got = world(tmp_path, house={"local_id": 1, "at": [3, 1], "graphics": "OBJ_EVENT_GFX_SWIMMER_M_WATER"})
+    assert got.places["made_house"].anchored.cells["npc:1"] == (1, 1)

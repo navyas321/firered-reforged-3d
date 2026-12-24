@@ -1,0 +1,10 @@
+{
+ "id": "walks-end-on-floor",
+ "areas": [
+  "t006r0303",
+  "t011r0411"
+ ],
+ "changes": "People who walk up to the player in story scenes stop on floor beside him",
+ "gains": "Nobody walks into a wall in Silph Co. or on the S.S. Anne",
+ "at": "2.0.3"
+}

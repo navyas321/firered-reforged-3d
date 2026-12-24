@@ -23,3 +23,21 @@ def test_a_zone_with_no_heal_spot_is_no_center():
     z["spots"] = z["spots"][1:]
     plan = anchors.Anchored({"npc:1": (12, 5)}, {"npc:1": "o"}, [])
     assert centre.lay({"npcs": [NURSE]}, z, plan) is None and plan.cells == {"npc:1": (12, 5)}
+
+
+DESK = {(x, z) for x in range(10, 16) for z in range(3, 7)}
+PC = {"cell": (12, 4), "from": (12, 5)}
+
+
+def test_the_cell_the_desk_lies_over_is_shut_where_no_walk_needs_it():
+    """The Centers' PC is two cells wide on one: the cell east of it is shut under it."""
+    assert centre.under(PC, DESK - {(12, 4)}, (), [(13, 3)]) == (13, 4)
+
+
+def test_a_cell_already_shut_or_needed_is_left_alone():
+    walked = DESK - {(12, 4)}
+    assert centre.under(PC, walked - {(13, 4)}, (), ()) is None, "FireRed shuts it already"
+    assert centre.under(PC, walked, [(13, 4)], ()) is None, "somebody or something is there"
+    assert centre.under(PC, {(12, 5), (13, 5), (13, 4), (13, 3)}, (), ()) is None, "the only way on"
+    assert centre.under(PC, walked, (), [(13, 4)]) is None, "a thing one talks to"
+    assert centre.under(PC, {(12, 5), (13, 5), (13, 4)}, (), [(14, 4)]) is None, "the only side a thing is faced from"

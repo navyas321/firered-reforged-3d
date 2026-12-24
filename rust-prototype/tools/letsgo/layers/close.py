@@ -528,8 +528,10 @@ def prune(case, added):
     layer, pads = case["layer"], case.get("pads", ())
     at = [set().union(set(), *(({c} & case["floor"]) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & case["floor"]) for c in cells)) for cells in case["ways"].values()]
 
+    stands = case.get("fixed", set()) - set().union(set(), *at)  # who never leaves is a wall to the door as to the cut
+
     def reach():
-        open_floor = case["floor"] - _shut(case, layer)
+        open_floor = case["floor"] - _shut(case, layer) - stands
         return [_flood(open_floor, cells & open_floor, pads) for cells in at]
 
     for cell in sorted(added):

@@ -677,3 +677,22 @@ def test_two_things_behind_smash_rocks_do_not_share_one_spare_rock():
         assert close.widen([one]) == []
         shut = {tuple(b["cell"]) for b in one["layer"]["blocked"]} | {tuple(one["layer"]["cells"][r]) for r in spares}
         assert not close._flood(room - shut, {(0, 0)}) & {(3, 2), (7, 2)}, spares
+
+
+def test_a_barrier_narrower_than_the_made_floor_keeps_the_cell_beside_who_stands_in_the_gap():
+    """Victory Road's shape: two trainers who never leave stand in the made floor, wider than FireRed's barrier. The cell beside one of
+    them that takes the rest of the gap is a door only if he counts as the wall he is."""
+    room = floor("....",
+                 "....",
+                 "#..#",
+                 "#...",
+                 "...#")
+    gate = {"cells": [[3, 3]], "model": None, "make": "rock_barrier", "opens": [{"var": 1, "op": "==", "value": 100}], "shut": True}
+    one = case("strength", room, {"gates": [gate], "cells": {"npc:1": [0, 1], "npc:2": [1, 3], "hidden:2,2": [2, 2]}},
+               {"warp:0,0": (0, 0), "warp:2,4": (2, 4)}, {"npc:1": ["warp:0,0"], "npc:2": ["warp:2,4"], "hidden:2,2": ["warp:0,0"]},
+               gate="strength", fixed={(0, 1), (1, 3)})
+    assert close.widen([one]) == []
+    gates = one["layer"]["gates"]
+    shut = {tuple(c) for g in gates for c in g["cells"]}
+    assert all(g["opens"] == gate["opens"] for g in gates)
+    assert (2, 4) not in close._flood(room - shut - {(0, 1), (1, 3)}, {(0, 0)})

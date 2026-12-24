@@ -3,7 +3,7 @@
   "areas": [
     "t006r0301"
   ],
-  "changes": "The S.S. Anne lies against Vermilion's pier",
-  "gains": "No strip of water between the pier and the ship",
-  "at": "2.0.2"
+  "changes": "The S.S. Anne lies against Vermilion's pier, down in the water",
+  "gains": "No strip of water between the pier and the ship, and her hull no longer rests on the sea",
+  "at": "2.0.3"
 }

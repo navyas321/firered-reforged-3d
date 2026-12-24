@@ -1,0 +1,7 @@
+{
+  "id": "moves-dissolve-effects",
+  "areas": ["moves"],
+  "changes": "Brilliant Diamond's moves whose flames tear apart are drawn from the game's own effect pieces, wearing away by a stand-in of this game's own",
+  "gains": "Flame Wheel, Overheat, Eruption and the like drawn from the game's own effect",
+  "at": "2.0.3"
+}
