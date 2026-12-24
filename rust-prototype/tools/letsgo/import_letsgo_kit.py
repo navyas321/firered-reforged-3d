@@ -273,11 +273,10 @@ def area_tex(field, work, area):
 
 def area_pictures_beside(field, work, texdir):
     """area02's pictures laid beside the kit pack's own in `texdir`, which its pieces reuse."""
-    area = os.path.join(work, 'tex', 'area02')
-    if os.path.isdir(area):
-        for f in os.listdir(area):
-            if not os.path.exists(os.path.join(texdir, f)):
-                shutil.copy2(os.path.join(area, f), texdir)
+    area = area_tex(field, work, 'area02')
+    for f in os.listdir(area) if os.path.isdir(area) else []:
+        if not os.path.exists(os.path.join(texdir, f)):
+            shutil.copy2(os.path.join(area, f), texdir)
 
 
 def one_tree(mdl, texdir, out, materials, near):

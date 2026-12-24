@@ -2160,9 +2160,14 @@ fn hex(bytes: &[u8]) -> String {
 /// only their own packs.
 fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[crate::notes::Recipe], beside: &mut BdBeside, bd: Option<&Bdsp>) -> Result<String, String> {
     let mut added = String::new();
-    let plan = letsgo_plan(groups);
+    let mut plan = letsgo_plan(groups);
+    let whole = plan.scripts.len() == LETSGO_SCRIPTS.len();
+    let skipped = without_replaced_field(&mut plan, dir);
     let scripts = &plan.scripts;
-    let whole = scripts.len() == LETSGO_SCRIPTS.len();
+    // (an update whose rows name only maps a made world replaces has nothing left to run)
+    if scripts.is_empty() {
+        return Ok(added);
+    }
     let made = |group: &str| groups.iter().any(|g| g.group == group);
     // The folders the scripts to run write into: the scenery and the rooms into letsgo, the people and the
     // Pokémon into models.
@@ -2324,7 +2329,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             }
             crate::goes_on::begin(work, dir, s);
         }
-        let mut cmd = letsgo_import_cmd(work, &romfs, scripts, whole, &plan);
+        let mut cmd = letsgo_import_cmd(work, &romfs, scripts, whole && !skipped, &plan);
         world_areas(&mut cmd, groups);
         bd_for_world(&mut cmd, bd.map(|bd| (bd.game.path.as_path(), bd.update.as_ref().map(|u| u.path.as_path()), bd.keys.path.as_path())), scripts);
         // import_all.py prints "== <script>" as it starts each of its stages.
@@ -2405,8 +2410,14 @@ fn letsgo_parts(scripts: &[&str]) -> Option<Vec<&'static str>> {
 
 /// With a world made (by this run, or standing whole in the game) the old field maps are not made: the game reads a made zone in their place.
 /// -> whether the field script was taken out of the plan.
-fn without_replaced_field(_plan: &mut LetsGoPlan, _dir: &Path) -> bool {
-    false
+fn without_replaced_field(plan: &mut LetsGoPlan, dir: &Path) -> bool {
+    let world = plan.scripts.contains(&WORLD_SCRIPT) || dir.join("assets/letsgo/world/whole").is_file();
+    if !world || !plan.scripts.contains(&LETSGO_SCRIPTS[0]) {
+        return false;
+    }
+    plan.scripts.retain(|s| *s != LETSGO_SCRIPTS[0]);
+    (plan.field_maps, plan.keyed_maps) = (None, None);
+    true
 }
 
 /// The finished work copy put into the game: each written folder alone where the scripts say which, else the whole of `letsgo`.
