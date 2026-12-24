@@ -94,6 +94,13 @@ pub(super) struct Particle {
     pub over: Vec4,
     /// The wraps of both (`made_move::Picture::wraps`).
     pub wrap: Vec4,
+    /// x: the cells over which the particle thins as the solid scene comes up behind it (0: it does not).
+    pub soft: Vec4,
+}
+
+/// How much of a soft particle is left with the solid scene `behind` cells behind it along the eye's line, `distance` its own.
+pub(super) fn soft_fade(_behind: f32, _distance: f32) -> f32 {
+    1.
 }
 
 /// What a two-colour particle's pipeline depends on: whether it is laid over everything.
@@ -122,6 +129,9 @@ pub(super) struct TwoColour {
     pub worn: Option<Handle<Image>>,
     /// No depth test.
     pub through: bool,
+    /// The scene's depth (`scene_depth`), read by a soft particle alone.
+    #[texture(5, sample_type = "depth")]
+    pub depth: Handle<Image>,
 }
 
 impl Material for TwoColour {
@@ -299,5 +309,17 @@ mod cut_tests {
     fn a_cut_particle_loses_its_faint_texels_first() {
         assert!(super::WGSL.contains("if (p.added.w > 0.5) {\n        alpha = clamp(p.first.a - (1.0 - t.a) * 2.0, 0.0, 1.0);"));
         assert!(super::WGSL.contains("alpha = clamp((t.a - p.first.a) * select(1.0, 4.0, p.added.w > 2.5), 0.0, 1.0) * p.second.a;"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_fades_as_the_scene_comes_up_behind_it() {
+        assert_eq!((soft_fade(0., 2.), soft_fade(1., 2.), soft_fade(2., 2.), soft_fade(5., 2.)), (0., 0.5, 1., 1.));
+        assert_eq!((soft_fade(-1., 2.), soft_fade(0., 0.)), (0., 1.), "behind the scene it is gone; with no distance it is whole");
+        assert!(WGSL.contains("if (p.soft.x > 0.0)") && WGSL.contains("alpha = alpha * clamp(behind / p.soft.x, 0.0, 1.0);"));
     }
 }

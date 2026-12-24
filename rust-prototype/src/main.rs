@@ -48,6 +48,7 @@ mod move_look;
 mod made_light;
 mod made_material;
 mod made_play;
+mod scene_depth;
 mod move_screen;
 use fr3d_app_base::move_kit;
 mod looks_smoke;
