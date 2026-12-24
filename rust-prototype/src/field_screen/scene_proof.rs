@@ -26,6 +26,8 @@ struct Changes {
     moved: std::collections::BTreeMap<u16, (i32, i32)>,
     /// The speaker's tags the boxes were given.
     speakers: std::collections::BTreeSet<String>,
+    /// Whether the script walked the player.
+    walked: bool,
 }
 
 /// Where the list says one of a scene's people (None is the player) is seen after it: any of the cells, or beside the player.
@@ -96,7 +98,10 @@ fn differs(made: &Changes, firered: &Changes) -> Option<String> {
     if let Some(k) = var {
         return Some(format!("var 0x{k:04x} made {:?} firered {:?}", made.vars.get(k), firered.vars.get(k)));
     }
-    (made.battles != firered.battles).then(|| format!("battles made {:?} firered {:?}", made.battles, firered.battles))
+    if made.battles != firered.battles {
+        return Some(format!("battles made {:?} firered {:?}", made.battles, firered.battles));
+    }
+    (firered.walked && !made.walked).then(|| "the player is walked on FireRed's maps and not here".to_owned())
 }
 /// The `seen after` column of the scene list, by scene id.
 fn seen_after(table: &str) -> std::collections::HashMap<String, Vec<Fact>> {
@@ -165,6 +170,14 @@ fn asked(facts: &[Fact], player: Cell, trail: &[(u16, Cell)], start: Cell) -> Ve
     }).map(|f| Fact { who: f.who, cells: f.cells.clone(), beside: f.beside }).collect()
 }
 
+/// `unseen`, the player's own cell asked only where the scene walked him, on the start's map (`stood`: the last cell he stood on
+/// there), where a warp took him off it.
+fn unseen_after(facts: &[Fact], people: &[(u16, Cell)], player: Cell, stood: Cell, walked: bool) -> Option<String> {
+    unseen(&after(facts.iter(), stood, walked), people, player)
+}
+fn after<'a>(facts: impl Iterator<Item = &'a Fact>, stood: Cell, walked: bool) -> Vec<Fact> {
+    facts.filter(|f| f.who.is_some() || walked && !f.cells.contains(&stood)).map(|f| Fact { who: f.who, cells: f.cells.clone(), beside: f.beside }).collect()
+}
 /// A person's step onto a cell that is not floor, or onto somebody.
 fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> {
     let why = if !floor { "not floor" } else if others.contains(&to) { "somebody" } else { return None };
@@ -265,6 +278,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     let mut battles = Vec::new();
     let mut started = false;
     let mut boxes = 0;
+    let mut sailed = false;
+    // Where the player stood last on the start's map, and whether the script walked him.
+    let (mut stood_last, mut walked, mut was) = (None, false, None::<(String, Cell)>);
     // The map's entry: it may start the scene itself, and a scene that stops at a message goes on at A, as in play.
     let came = {
         let game = &app.world().resource::<Simulation>().game;
@@ -329,6 +345,15 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     }
     for n in 0..CAP {
         started |= !idle(&app) || battle_on(&app);
+        sailed |= app.world().resource::<Field>().departure.begun();
+        {
+            let game = &app.world().resource::<Simulation>().game;
+            walked |= was.as_ref().is_some_and(|(map, cell)| *map == game.map && *cell != game.position);
+            was = Some((game.map.clone(), game.position));
+            if game.map == at {
+                stood_last = Some(game.position);
+            }
+        }
         {
             let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
             if on_map != sim.game.map {
@@ -383,6 +408,11 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         }
         if n > 8 && quiet(&app) && !battle_on(&app) {
             println!("FRAMES {n} {spec}"); // (the frame cap is set from the longest of these)
+            let hers = app.world().resource::<Field>().actor_data.maps.get("ssanne_exterior").and_then(|m| m.objects.iter().find(|o| o.graphics == "OBJ_EVENT_GFX_SS_ANNE"));
+            let gone = hers.map(|o| o.flag != 0 && app.world().resource::<Session>().state.events.flag_get(o.flag));
+            if let Some(said) = ship_line(&app.world().resource::<Simulation>().game.map, sailed, gone) {
+                println!("{said} {spec}");
+            }
             if !started {
                 let (map, from, way) = &stood_at;
                 let ahead = from.offset(*way);
@@ -397,11 +427,12 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let tagged = speakers.iter().find(|t| bad_tag(t)).map(|t| format!("{TAGGED}{t}"));
             let gone = |at: Cell, was: Cell| (at.0 - was.0, at.1 - was.1);
             let moved = people.iter().filter_map(|&(id, at)| first.get(&id).map(|&was| (id, gone(at, was)))).chain([(0, gone(sim.game.position, came.1))]).collect();
-            let did = Changes { speakers: std::mem::take(&mut speakers), battles: std::mem::take(&mut battles), moved, ..changes((&before.0, &before.1), (&after.0, &after.1)) };
+            let did = Changes { speakers: std::mem::take(&mut speakers), battles: std::mem::take(&mut battles), moved, walked, ..changes((&before.0, &before.1), (&after.0, &after.1)) };
             if let Some(why) = tagged.or_else(|| stepped.take()) {
                 return End::Failed(why);
             }
-            let off = unheld(&asked(facts, sim.game.position, &trail, stood_at.1), &people, sim.game.position);
+            let left = asked(facts, sim.game.position, &trail, stood_at.1);
+            let off = unheld(&after(left.iter(), stood_last.unwrap_or(sim.game.position), walked), &people, sim.game.position);
             return match off.first() {
                 Some((_, why)) => End::Unlisted { why: format!("{why} (the walk began at {},{})", stood_at.1 .0, stood_at.1 .1), who: off.iter().map(|o| o.0).collect(), did },
                 None => End::Ran(did),
@@ -480,6 +511,23 @@ fn tried(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| play(spec, about, facts, on))).unwrap_or_else(|p| {
         let what = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
         End::Failed(format!("the game panicked: {}", what.lines().next().unwrap_or("")))
+    })
+}
+
+/// One walk a script gave: who, which movement, from where, and the end of the way the zone's layer gave in its place.
+pub(super) fn walk_line(who: u16, movement: u32, from: Option<Cell>, way: Option<&[Cell]>) -> String {
+    let who = if who == 0xff { "the player".to_owned() } else { format!("person {who}") };
+    let cell = |c: Cell| format!("{},{}", c.0, c.1);
+    let from = from.map_or_else(|| "nowhere".to_owned(), cell);
+    let how = way.and_then(|w| w.last()).map_or_else(|| "as FireRed steps it".to_owned(), |&end| format!("on the layer's way to {}", cell(end)));
+    format!("WALK {who} movement {movement:#x} from {from} {how}")
+}
+
+/// The S.S. Anne after a scene that could move it: whether it sailed and whether her object is gone; None for a scene elsewhere.
+fn ship_line(map: &str, sailed: bool, gone: Option<bool>) -> Option<String> {
+    (sailed || map == "ssanne_exterior" || map == "vermilion").then(|| {
+        let object = match gone { Some(true) => "her object gone", Some(false) => "her object still there", None => "no object of hers" };
+        format!("SHIP {}, {object}", if sailed { "sailed" } else { "did not sail" })
     })
 }
 
@@ -1110,4 +1158,25 @@ fn an_arrival_that_only_walks_has_started() {
 #[test]
 fn the_hall_of_fame_is_gone_through() {
     assert_eq!(played("hof", "hall_of_fame: EnterRoom (plays on arrival)", r#""place": {"map": "hall_of_fame", "cell": [5, 12], "facing": [0, -1]}"#), "ran");
+}
+
+#[test]
+fn a_walk_and_the_ship_are_said_in_a_line() {
+    let way = [Cell(2, 3), Cell(2, 4)];
+    assert_eq!(walk_line(4, 9, Some(Cell(1, 3)), Some(&way)), "WALK person 4 movement 0x9 from 1,3 on the layer's way to 2,4");
+    assert_eq!(walk_line(255, 9, None, None), "WALK the player movement 0x9 from nowhere as FireRed steps it");
+    assert_eq!(ship_line("ssanne_exterior", true, Some(true)).as_deref(), Some("SHIP sailed, her object gone"));
+    assert_eq!(ship_line("vermilion", false, Some(false)).as_deref(), Some("SHIP did not sail, her object still there"));
+    assert_eq!(ship_line("pallet", false, Some(false)), None);
+}
+
+#[test]
+fn the_player_s_cell_is_asked_only_where_the_scene_walked_him() {
+    let facts = [Fact { who: None, cells: vec![Cell(8, 2)], beside: false }];
+    assert_eq!(unseen_after(&facts, &[], Cell(4, 5), Cell(4, 5), false), None, "a talk that walks nobody");
+    assert_eq!(unseen_after(&facts, &[], Cell(14, 7), Cell(8, 2), true), None, "walked to it, then warped away");
+    assert!(unseen_after(&facts, &[], Cell(3, 3), Cell(3, 3), true).expect("walked elsewhere").contains("the player"));
+    let walked = Changes { walked: true, ..Default::default() };
+    assert!(differs(&Changes::default(), &walked).expect("FireRed walks him and this grid does not").contains("walked"));
+    assert_eq!(differs(&walked, &Changes::default()), None);
 }
