@@ -351,7 +351,10 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     }
     let field = app.world().resource::<Field>();
     let sim = app.world().resource::<Simulation>();
-    End::Failed(format!("did not end: {} at {} {},{} waiting on {}", if started { "started" } else { "not started" }, sim.game.map,
+    // (what holds it, so that the next step is read and not guessed)
+    let holds = format!("script {}, entry {}, line {}, lock {}, walking {}, sighting {}", field.active(), field.entering(), sim.game.dialogue.is_some(),
+        sim.game.script_locked, sim.game.motion.is_some(), field.sighting());
+    End::Failed(format!("did not end: {} at {} {},{} waiting on {} ({holds})", if started { "started" } else { "not started" }, sim.game.map,
         sim.game.position.0, sim.game.position.1, field.waiting_on()))
 }
 
