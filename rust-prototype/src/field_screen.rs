@@ -34,8 +34,8 @@ pub(super) fn white_out(
     };
     state.quest_warped = true;
     let home = map == "home";
-    // Face the nurse behind the counter (at home, Mom is not straight ahead: keep the facing).
-    simulation.place(&map, cell, (!home).then_some(firered_native_prototype::Cell(0, -1)));
+    // Turned north, to the nurse behind her counter and at home to Mom (field_screen_effect.c Task_RushInjuredPokemonToCenter).
+    simulation.place(&map, cell, Some(firered_native_prototype::Cell(0, -1)));
     field.last_step_cell = Some((map, cell));
     // BL-2959: after the two lines, the nurse (or Mom at home) plays FireRed's own scene
     // (white_out.inc), run by the same script engine as talking to her.
@@ -4510,6 +4510,11 @@ pub(super) fn update(
     if prefs.menu || team.open || start_menu.as_deref().is_some_and(|m| m.script_save || m.just_changed) || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) || evolution.hatch.is_some() {
         return;
     }
+    // The gates no script opens (a holder's own) stand by the save's flags and variables now.
+    let here = simulation.game.map.clone();
+    if let Some(map) = simulation.world.maps.iter_mut().find(|m| m.id == here && !m.held.is_empty()) {
+        map.open_held(&session.state.events);
+    }
     teleport_drive(&mut field, &mut simulation, &mut session, &battle);
     // The chooser is closed: the room fades in from the black the script faded to (the script goes on when the fade is over).
     if std::mem::take(&mut field.fade_in_after_choice) && field.fade.is_held() && field.waiting.is_none() {
@@ -4536,6 +4541,10 @@ pub(super) fn update(
     }
     if session.loaded_standing.is_none() && prefs.actor_scenes && prefs.field_scripts {
         session.standing = (field.actors.map.clone(), field.actors.where_they_stand());
+    }
+    // Who healed him looks at him from the first of the whiteout's lines (white_out.inc turns her as the room is shown).
+    if field.after_whiteout.is_some() {
+        field.actors.face_talker(&simulation.game, true);
     }
     // The after-whiteout scene starts once the whiteout's lines are read (BL-2959).
     if simulation.game.dialogue.is_none() && !simulation.game.busy() && simulation.game.pending_script.is_none() {
@@ -5463,7 +5472,7 @@ pub(super) fn update(
                         } else {
                             // On a laid zone a walk that leaves FireRed's cells goes to its end on the zone instead (world_layer.rs).
                             let way = simulation.world.laid.as_ref().zip(field.actors.stands(id, &simulation.game)).and_then(|(laid, from)| {
-                                laid.walk_to(&simulation.world, &simulation.game.map, u16::from(id as u8), address, from, simulation.game.elevation, simulation.game.position)
+                                laid.walk_to(&simulation.world, &simulation.game.map, u16::from(id as u8), address, from, simulation.game.elevation, simulation.game.position, &field.actors.others_standing(u16::from(id as u8)))
                             });
                             #[cfg(test)]
                             println!("{}", scene_proof::walk_line(u16::from(id as u8), address, field.actors.stands(id, &simulation.game), way.as_deref()));
@@ -7172,6 +7181,9 @@ pub(super) fn check_whiteout(world: &firered_native_prototype::World) -> Result<
             }
         };
         let g = &simulation.game;
+        if g.facing != Cell(0, -1) {
+            return Err(format!("whiteout {respawn}: FireRed turns him north, not {:?}", g.facing));
+        }
         if g.map != map || g.position != cell || pages.len() != 2 || problem.is_some() {
             return Err(format!("whiteout {respawn}: at {} {:?}, {} lines, {problem:?}", g.map, g.position, pages.len()));
         }
@@ -13742,8 +13754,6 @@ mod flute_tests;
 mod map_sound_tests;
 #[cfg(test)]
 mod fame_tests;
-#[cfg(test)]
-mod repel_tests;
 #[cfg(test)]
 mod end_row_tests;
 #[cfg(test)]

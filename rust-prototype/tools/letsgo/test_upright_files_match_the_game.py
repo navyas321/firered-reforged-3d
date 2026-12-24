@@ -71,12 +71,6 @@ def test_an_ending_no_writer_lays_any_more_stays_in_the_games_list():
     assert '_border.glb' not in writers.replace("'_border.glb' in ", '')
 
 
-def test_write_piece_turns_only_a_kit_pack_piece():
-    src = open(os.path.join(HERE, 'import_letsgo_rooms.py'), encoding='utf-8').read()
-    assert 'v_from_bottom=mdl.folder == KIT' in src.replace('\r\n', '\n')
-    assert src.count('v_from_bottom=') == src.count('v_from_bottom=mdl.folder == KIT') + len(re.findall(r'def piece_from_tris[^\n]*v_from_bottom=', src)), 'a second turning caller'
-
-
 def test_gf2glb_convert_is_never_asked_to_flip():
     for path in glob.glob(os.path.join(HERE, '*.py')):
         name = os.path.basename(path)

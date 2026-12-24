@@ -1,0 +1,7 @@
+{
+  "id": "bill-from-the-open-door",
+  "areas": ["r025r0101"],
+  "changes": "Bill steps out of the machine whose door opens, not beside the bookshelf",
+  "gains": "Bill stepping out of the open machine and walking round the desk",
+  "at": "2.1.0"
+}

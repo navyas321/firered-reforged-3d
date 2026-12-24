@@ -85,6 +85,37 @@ pub struct Gate {
     pub at: [f32; 3],
     #[serde(default)]
     pub turn: f32,
+    /// When it is open, where the layer says it (true of any one opens it).
+    #[serde(default)]
+    pub opens: Vec<Opens>,
+}
+
+/// One condition of a gate's `opens`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum Opens {
+    Flag { flag: u16, set: bool },
+    Var { var: u16, op: String, value: u16 },
+    Trainers { trainers: Vec<u16> },
+}
+
+impl Opens {
+    pub(crate) fn holds(&self, events: &crate::core::Events) -> bool {
+        match self {
+            Opens::Flag { flag, set } => events.flag_get(*flag) == *set,
+            Opens::Var { var, op, value } => events.var_get(*var).is_ok_and(|v| match op.as_str() {
+                "==" => v == *value,
+                "!=" => v != *value,
+                "<" => v < *value,
+                "<=" => v <= *value,
+                ">" => v > *value,
+                ">=" => v >= *value,
+                _ => false,
+            }),
+            // (a trainer's flag: TRAINER_FLAGS_START + its number)
+            Opens::Trainers { trainers } => trainers.iter().all(|t| events.flag_get(0x500 + t)),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -499,11 +530,11 @@ impl Laid {
     /// The way to walk in place of a script's movement list, or None to play the list as it is: `still` always; `short` while the
     /// cells its own steps cross are walked; else to the end written for the nearest start, by the path finder.
     pub fn walk(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8) -> Option<Vec<Cell>> {
-        self.path(world, place, actor, movement, from, elevation, None)
+        self.path(world, place, actor, movement, from, elevation, None, &[])
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn path(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8, him: Option<Cell>) -> Option<Vec<Cell>> {
+    fn path(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8, him: Option<Cell>, others: &[Cell]) -> Option<Vec<Cell>> {
         let walk = self.layers.iter().find(|l| l.firered == place)?.walks.iter().find(|w| w.actor == actor && w.movement == movement)?;
         if walk.kind == "still" {
             return None;
@@ -522,7 +553,8 @@ impl Laid {
                     _ => return false,
                 };
                 at = at.offset(step);
-                map.terrain_walkable(at)
+                // Nor through one who stands there now: on a made room the list's cells are not FireRed's.
+                map.terrain_walkable(at) && !others.contains(&at)
             });
             if free {
                 return None;
@@ -533,16 +565,38 @@ impl Laid {
             None => walk.ends.iter().min_by_key(|e| (e.from.0 - from.0).abs() + (e.from.1 - from.1).abs())?.to,
         };
         let at = route::At { map: place.to_owned(), cell: from, elevation };
-        match him.filter(|_| actor != 0xff) {
-            Some(him) => route::route_past(world, &at, place, Some(to), him),
-            None => route::route(world, &at, place, Some(to)),
-        }
+        // Round those who stand there now (and him); where there is no way round them, the way there is. None ends on one of them or on him.
+        let him = him.filter(|_| actor != 0xff);
+        let people: Vec<Cell> = others.iter().copied().chain(him).collect();
+        let go = |to: Cell| {
+            if others.contains(&to) || him == Some(to) {
+                return None;
+            }
+            route::route_round(world, &at, place, Some(to), &people).or_else(|| match him {
+                Some(him) => route::route_past(world, &at, place, Some(to), him),
+                None => route::route(world, &at, place, Some(to)),
+            })
+        };
+        // No way ends on a door's or a pad's cell (the step onto it leaves the map) nor on one somebody stands on: to a free cell
+        // beside it, the nearest to where he is, and onto a door by the last step. Never the list's own steps on a made room.
+        go(to).or_else(|| {
+            let door = map.warps.iter().any(|w| w.at == to);
+            let mut sides = [NORTH, SOUTH, WEST, EAST].map(|d| (to.offset(d), d));
+            sides.sort_by_key(|(c, _)| (c.0 - from.0).abs() + (c.1 - from.1).abs());
+            sides.into_iter().filter(|(c, _)| map.terrain_walkable(*c) && !others.contains(c) && him != Some(*c)).find_map(|(side, d)| {
+                let mut way = if side == from { Vec::new() } else { go(side)? };
+                if door {
+                    way.push(Cell(-d.0, -d.1));
+                }
+                Some(way)
+            })
+        })
     }
 
-    /// `walk`, for one who comes to the player at `him`.
+    /// `walk`, for one who comes to the player at `him`, among `others` standing on their cells.
     #[allow(clippy::too_many_arguments)]
-    pub fn walk_to(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8, him: Cell) -> Option<Vec<Cell>> {
-        self.path(world, place, actor, movement, from, elevation, Some(him))
+    pub fn walk_to(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8, him: Cell, others: &[Cell]) -> Option<Vec<Cell>> {
+        self.path(world, place, actor, movement, from, elevation, Some(him), others)
     }
 
     /// Moves the actor data's people, triggers and hidden items of every laid place to the zone's cells (actors.rs keeps cells of its
@@ -644,7 +698,7 @@ fn more_trees(map: &mut actors::Map, trees: &[Cell]) {
 }
 
 /// A cell's collision bit (bits 10 and 11 of its word).
-const BLOCKED: u16 = 0x0400;
+pub(crate) const BLOCKED: u16 = 0x0400;
 /// A cell no zone holds (world_zone.rs writes a blank the same).
 const BLANK: u16 = ((crate::surf::LAND as u16) << 12) | BLOCKED;
 
@@ -737,6 +791,21 @@ fn shut_gates(map: &mut Map, layer: &Layer, firered: &Map) {
     let named = |c: Cell| layer.named.iter().find(|n| (n[2], n[3]) == (c.0, c.1)).map(|n| Cell(n[0], n[1]));
     let first = |g: &Gate| g.cells.iter().copied().find(|&c| named(c).is_some());
     for gate in &layer.gates {
+        // A gate none of whose cells a script sets (a holder's own) is the save's to open: `Map::open_held`.
+        if !gate.opens.is_empty() && first(gate).is_none() {
+            for &cell in &gate.cells {
+                if !map.in_bounds(cell) {
+                    continue;
+                }
+                let i = cell.1 as usize * width + cell.0 as usize;
+                map.held.push((i, gate.opens.clone()));
+                map.cells[i] |= BLOCKED;
+                for alt in &mut map.alt_layouts {
+                    alt.cells[i] |= BLOCKED;
+                }
+            }
+            continue;
+        }
         let lead = first(gate).or_else(|| layer.gates.iter().find_map(first));
         for &cell in &gate.cells {
             if !map.in_bounds(cell) {
@@ -846,6 +915,12 @@ fn append(first: &mut Map, second: Map, at1: Cell, at2: Cell) {
     }
     (first.tiles, first.cells, first.behaviors, first.encounter_types, first.heights) = (tiles, cells, behaviors, encounters, heights);
     first.arenas = arenas;
+    // Each half's camera boxes go with its cells.
+    let shifted = |c: crate::riding::PlaceCamera, by: Cell| {
+        let [x0, z0, x1, z1] = c.area;
+        crate::riding::PlaceCamera { area: [x0 + by.0 as f32, z0 + by.1 as f32, x1 + by.0 as f32, z1 + by.1 as f32], ..c }
+    };
+    first.cameras = first.cameras.iter().map(|c| shifted(*c, at1)).chain(second.cameras.iter().map(|c| shifted(*c, at2))).collect();
     let (one, two) = (first.id.clone(), second.id);
     moved(&mut first.spawn, at1);
     first.warps.iter_mut().for_each(|w| moved(&mut w.at, at1));
@@ -1265,6 +1340,8 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         (new.warps, new.door_faces, new.connections, new.joined, new.heights) =
             (std::mem::take(&mut map.warps), std::mem::take(&mut map.door_faces), std::mem::take(&mut map.connections), std::mem::take(&mut map.joined), std::mem::take(&mut map.heights));
         new.arenas = std::mem::take(&mut map.arenas);
+        // (and Let's Go's own cameras of its parts: their boxes are of the zone's cells)
+        new.cameras = std::mem::take(&mut map.cameras);
         (new.terrains, new.border, new.tilesets, new.props, new.dynamic_warps) = Default::default();
         // The zone's forms are the place's other layouts, under FireRed's numbers (a script sets one by number or by name).
         new.alt_layouts = std::mem::take(&mut map.alt_layouts);
@@ -1284,12 +1361,14 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         stand_things(&mut new, layer)?;
         stand_things_on_forms(&mut new, layer)?;
         shut_gates(&mut new, layer, place);
-        // Where a place is entered with no cell named stands on no shut gate: the walked cell nearest it (a world is refused for a blocked one).
+        crate::teleporter_scene::lay_machines(&mut new, &layer.named, place);
+        // Where a place is entered with no cell named stands on nothing that is shut (a gate, a rock FireRed needs there): the walked cell
+        // nearest it (a world is refused for a blocked one, the whole floor with it).
         if shut_start {
             if let Some(line) = crate::world_zone::started(&mut new) {
                 eprintln!("{line}");
             }
-        } else if !new.terrain_walkable(new.spawn) && layer.gates.iter().any(|g| g.cells.contains(&new.spawn)) {
+        } else if !new.terrain_walkable(new.spawn) {
             let (at, width) = (new.spawn, new.width() as i32);
             let open = (0..new.cells.len() as i32).map(|i| Cell(i % width, i / width)).filter(|c| new.terrain_walkable(*c));
             if let Some(near) = open.min_by_key(|c| (c.0 - at.0).abs() + (c.1 - at.1).abs()) {
@@ -1452,6 +1531,32 @@ mod tests {
         (zones, layers, present)
     }
 
+    /// Let's Go's own camera boxes (a zone's `cameras`) go with its grid into the place that is played.
+    #[test]
+    fn a_laid_place_keeps_its_zone_s_cameras() {
+        let (_, layers, present) = made();
+        let mut town = zone("mt", &["....#", ".....", ".....", "....."]);
+        let held = crate::riding::PlaceCamera { area: [1., 1., 3., 3.], eye: [0., 3., 4.], look: [1., 0.], fov: 35. };
+        town.cameras = vec![held];
+        let zones = ZonePlaces(vec![town, zone("mh", &["....", "....", "...."])]).world(&|_, _| true).unwrap();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        assert_eq!(world.map("town").cameras, vec![held]);
+    }
+
+    /// A place cut in two zones: each half's boxes move with its cells.
+    #[test]
+    fn two_zones_laid_as_one_move_their_cameras_with_their_cells() {
+        let half = |x: f32| {
+            let mut map = Map::empty("half", vec![".".into()], Cell(0, 0));
+            map.heights = vec![0.];
+            map.cameras = vec![crate::riding::PlaceCamera { area: [x, 0., x + 1., 1.], eye: [0., 3., 4.], look: [1., 0.], fov: 35. }];
+            map
+        };
+        let mut whole = half(0.);
+        append(&mut whole, half(5.), Cell(2, 0), Cell(0, 3));
+        assert_eq!(whole.cameras.iter().map(|c| c.area).collect::<Vec<_>>(), [[2., 0., 3., 1.], [5., 3., 6., 4.]]);
+    }
+
     fn laid_world() -> World {
         let (zones, layers, present) = made();
         lay(zones, layers, &present, &HashMap::from([("mh".to_owned(), Cell(3, 1))]), &HashMap::new()).unwrap()
@@ -1588,6 +1693,35 @@ mod tests {
         assert!(map.set_layout(279), "the script's layout is there");
         assert_eq!(pushed(&map), [false, true]);
         assert_eq!((map.elevation(Cell(0, 0)), map.encounter_type(Cell(0, 0))), (1, 2), "still water");
+    }
+
+    /// Seafoam's channel as the layers lay it (D-1727 step 6): a surfer set on the head cell is on the end cell when the carrying is
+    /// over; with the current stopped he stays; a script's named cell stays on water.
+    #[test]
+    fn a_surfer_on_a_laid_channel_is_carried_to_its_end() {
+        let floor = zone("mt", &["#~#", "#~#", "#~#", "#~#", "#.#"]);
+        let zones = ZonePlaces(vec![floor]).world(&|_, _| true).unwrap();
+        let layers: Vec<Layer> = serde_json::from_value(json!([{"zone": "mt", "firered": "tower", "named": [[8, 0, 1, 3]],
+            "currents": [[1, 0, "south"], [1, 1, "south"], [1, 2, "south"]]}])).unwrap();
+        let mut tower = place("tower", json!([]), json!([]));
+        tower["warps"] = json!([]);
+        tower["alt_layouts"] = json!([{"name": "current_stopped", "id": 279, "tiles": [], "cells": [], "behaviors": [], "encounter_types": []}]);
+        let present: World = serde_json::from_value(json!({"maps": [tower], "respawns": []})).unwrap();
+        let mut world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let rides = |world: &World| {
+            let mut g = crate::Game::new(world, "tower");
+            (g.position, g.elevation) = (Cell(1, 0), world.map("tower").elevation(Cell(1, 0)));
+            g.surf = Some(crate::surf::Surfer { species: 131, slot: 0, pid: 1 });
+            for _ in 0..80 {
+                g.tick(world, crate::Input::default());
+            }
+            g.position
+        };
+        assert_eq!(rides(&world), Cell(1, 3));
+        let named = world.script_cell("tower", Cell(8, 0)).unwrap();
+        assert!(world.map("tower").water(named), "{named:?}");
+        world.maps.iter_mut().find(|m| m.id == "tower").unwrap().set_layout(279);
+        assert_eq!(rides(&world), Cell(1, 0), "the current is stopped");
     }
 
     /// A script's cell that the layer does not name is not set: its place is not known.
@@ -1916,7 +2050,7 @@ mod tests {
             (json!({"zone": "mr", "firered": "cellar", "cells": {}, "doors_made": [{"cell": [0, 0], "event": "warp:7,7"}]}), "no warp"),
             (json!({"zone": "mr", "firered": "cellar", "stands": [[9, 9]]}), "past the zone"),
             (json!({"zone": "mr", "firered": "cellar", "also": [{"zone": "mr", "firered": "attic"}]}), "no part"),
-            (json!({"zone": "mr", "firered": "cellar", "stands": [[0, 0]]}), "Blocked spawn"),
+            (json!({"zone": "mr", "firered": "cellar", "stands": [[0, 0], [1, 0]]}), "Blocked spawn"),
         ];
         for (row, cause) in kinds {
             let (zones, layers, mut present) = made();
@@ -1938,6 +2072,32 @@ mod tests {
         assert_eq!(row.gates.len(), 1);
     }
 
+    /// D-1670: a gate laid for a person's flag has no script of FireRed's to open it; the save's flags and variables do.
+    #[test]
+    fn a_gate_cell_laid_for_a_holder_opens_with_his_flag() {
+        let (_, mut layers, present) = made();
+        let zones = ZonePlaces(vec![zone("mt", &["..", ".."])]).world(&|_, _| true).unwrap();
+        layers.truncate(1);
+        layers[0] = serde_json::from_value(json!({"zone": "mt", "firered": "town", "gates": [
+            {"cells": [[1, 1]], "model": null, "make": "barrier", "opens": [{"flag": 17, "set": true}]},
+            {"cells": [[0, 1]], "model": null, "make": "barrier", "opens": [{"var": 16433, "op": ">=", "value": 2}]},
+            {"cells": [[1, 0]], "model": null, "make": "barrier", "opens": [{"trainers": [5]}]}]})).unwrap();
+        let mut world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).expect("laid");
+        let town = world.maps.iter_mut().find(|m| m.id == "town").unwrap();
+        let mut events = crate::core::Events::default();
+        let walked = |m: &Map| [Cell(1, 1), Cell(0, 1), Cell(1, 0)].map(|c| m.terrain_walkable(c));
+        town.open_held(&events);
+        assert_eq!(walked(town), [false; 3], "shut while he stands");
+        events.flag_set(17);
+        events.var_set(16433, 2).unwrap();
+        events.flag_set(0x500 + 5);
+        town.open_held(&events);
+        assert_eq!(walked(town), [true; 3], "open with the flag, the variable and the beaten trainer");
+        events.flag_clear(17);
+        town.open_held(&events);
+        assert_eq!(walked(town), [false, true, true], "and shut again where the flag is cleared");
+    }
+
     /// A zone shut all over until its layer opens it (the Safari's meadow): its start is a cell the layer opened.
     #[test]
     fn a_zone_its_layer_opens_starts_on_an_opened_cell() {
@@ -1951,6 +2111,19 @@ mod tests {
         let town = world.map("town");
         assert_eq!(town.spawn, Cell(1, 0));
         assert!(town.terrain_walkable(town.spawn) && !town.terrain_walkable(Cell(0, 0)), "nothing but what the layer opens");
+    }
+
+    /// Cerulean Cave 2F (t004d0102): a ring rock FireRed stands on the zone's first walked cell, where the place starts, left the whole floor out.
+    #[test]
+    fn a_start_a_layer_s_rock_shuts_moves_to_the_nearest_walked_cell() {
+        let (_, mut layers, present) = made();
+        let zones = ZonePlaces(vec![zone("mt", &["..."])]).world(&|_, _| true).unwrap();
+        layers.truncate(1);
+        layers[0] = serde_json::from_value(json!({"zone": "mt", "firered": "town", "blocked": [{"cell": [0, 0], "what": "rock"}]})).unwrap();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).expect("laid");
+        let town = world.map("town");
+        assert_eq!(town.spawn, Cell(1, 0));
+        assert!(!town.terrain_walkable(Cell(0, 0)), "the rock stands");
     }
 
     /// FORM.md's `blocked`: a way FireRed shuts with one thing and Let's Go leaves open is shut, in a cut place's second grid too.
@@ -2114,6 +2287,46 @@ mod tests {
         assert_eq!(walk(99, Cell(0, 1)), None, "a list the layer does not name");
     }
 
+    /// The story proof of 12-24: an exit ends on the door's cell, which no way ends on, and the list was replayed off the floor.
+    #[test]
+    fn a_scripted_walk_ends_on_a_door_or_beside_who_stands_there() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 1, "movement": 60, "kind": "turn", "steps": ["up"], "ends": [{"from": [0, 1], "to": [2, 0]}]},
+            {"actor": 1, "movement": 70, "kind": "turn", "steps": ["up"], "ends": [{"from": [0, 1], "to": [2, 3]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let end = |world: &World, movement: u32| laid.walk(world, "town", 1, movement, Cell(0, 1), 3).map(|way| way.iter().fold(Cell(0, 1), |at, d| at.offset(*d)));
+        assert_eq!(end(&world, 60), Some(Cell(2, 0)), "onto the door's cell");
+        let stands: crate::Npc = serde_json::from_value(json!({"at": [2, 3], "name": "x", "lines": [], "script": "", "elevation": 3, "movement": "", "graphics": ""})).unwrap();
+        world.maps.iter_mut().find(|m| m.id == "town").unwrap().npcs.push(stands);
+        // (two cells beside her are as near to him: either will do)
+        let beside = end(&world, 70);
+        assert!(beside == Some(Cell(2, 2)) || beside == Some(Cell(1, 3)), "beside the one who stands there, on his own side: {beside:?}");
+    }
+
+    /// The story proof of 12-24 (Three Island's bikers): a short list was replayed through one who stood on its cells.
+    #[test]
+    fn a_scripted_walk_goes_round_one_who_stands_in_its_way() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 1, "movement": 80, "kind": "short", "steps": ["right", "right"], "ends": [{"from": [0, 1], "to": [2, 1]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let cells = |others: &[Cell]| {
+            laid.walk_to(&world, "town", 1, 80, Cell(0, 1), 3, Cell(4, 3), others).map(|way| way.iter().scan(Cell(0, 1), |at, d| { *at = at.offset(*d); Some(*at) }).collect::<Vec<_>>())
+        };
+        assert_eq!(cells(&[]), None, "nobody in the way: the list as it is");
+        let round = cells(&[Cell(1, 1)]).expect("a way round");
+        assert!(!round.contains(&Cell(1, 1)) && round.last() == Some(&Cell(2, 1)), "{round:?}");
+        let beside = cells(&[Cell(2, 1)]).expect("a way beside");
+        assert!(!beside.contains(&Cell(2, 1)), "{beside:?}");
+    }
+
     /// FORM.md's `walks[].beside`: the line has more cells than the written ends are for, so one who comes to the player ends beside
     /// him wherever on it he stands.
     #[test]
@@ -2126,7 +2339,7 @@ mod tests {
         let mut laid = (**world.laid.as_ref().unwrap()).clone();
         laid.layers[0].walks = walks;
         world.laid = Some(Arc::new(laid.clone()));
-        let goes = |movement: u32, him: Cell| laid.walk_to(&world, "town", 1, movement, Cell(0, 1), 3, him).unwrap_or_default().iter().fold(Cell(0, 1), |at, d| at.offset(*d));
+        let goes = |movement: u32, him: Cell| laid.walk_to(&world, "town", 1, movement, Cell(0, 1), 3, him, &[]).unwrap_or_default().iter().fold(Cell(0, 1), |at, d| at.offset(*d));
         assert_eq!((goes(40, Cell(3, 1)), goes(40, Cell(4, 2))), (Cell(3, 2), Cell(4, 3)), "beside him, on whichever cell");
         assert_eq!(goes(50, Cell(3, 1)), Cell(2, 3), "a walk that says none goes to its written end");
     }
@@ -2142,7 +2355,10 @@ mod tests {
         laid.layers[0].walks = walks;
         world.laid = Some(Arc::new(laid.clone()));
         let him = Cell(0, 2);
-        let way = laid.walk_to(&world, "town", 1, 50, Cell(0, 1), 3, him).expect("a way");
+        // The story proof of 12-24 (Cinnabar's quiz): a walk whose written end is where he stands ends beside him, never on him.
+        let onto = laid.walk_to(&world, "town", 1, 50, Cell(0, 1), 3, Cell(0, 3), &[]).expect("a way beside him");
+        assert_ne!(onto.iter().fold(Cell(0, 1), |at, d| at.offset(*d)), Cell(0, 3), "{onto:?}");
+        let way = laid.walk_to(&world, "town", 1, 50, Cell(0, 1), 3, him, &[]).expect("a way");
         let mut at = Cell(0, 1);
         for d in way {
             at = at.offset(d);
@@ -2243,7 +2459,7 @@ mod tests {
         let oak = actors.maps["pallet"].objects.iter().find(|o| o.local_id == 3).expect("Oak").at;
         for coord in &oaks {
             let approach = if coord.script.contains("Left") { 23870 } else { 23879 };
-            let end = laid.walk_to(&world, "pallet", 3, approach, oak, pallet.elevation(oak), coord.at).map(|way| end_of(oak, &way));
+            let end = laid.walk_to(&world, "pallet", 3, approach, oak, pallet.elevation(oak), coord.at, &[]).map(|way| end_of(oak, &way));
             if end.is_none_or(|e| (e.0 - coord.at.0).abs() + (e.1 - coord.at.1).abs() != 1) {
                 oak_missing.push(format!("beat 4 Oak's approach for the cell {:?}: he stops at {end:?}", coord.at));
             }
@@ -2356,7 +2572,7 @@ mod tests {
                     continue;
                 }
             };
-            let approached = laid.walk_to(&world, "pallet", 3, approach, oak, map.elevation(oak), player).unwrap_or_default();
+            let approached = laid.walk_to(&world, "pallet", 3, approach, oak, map.elevation(oak), player, &[]).unwrap_or_default();
             if approached.is_empty() {
                 wrong.push(format!("{player:?}: Oak's approach is not found"));
                 continue;
@@ -2446,6 +2662,24 @@ mod tests {
         let mut cells: Vec<(i32, &str)> = data.maps["town"].coords.iter().map(|c| (c.at.0, c.script.as_str())).collect();
         cells.sort();
         assert_eq!(cells, [(1, "Left"), (2, "Left"), (3, "Right")], "cell k is event k * events / cells");
+    }
+
+    /// A place of our own (OWN_PLACES: the Safari Zone's meadow) has no script of FireRed's: the entry asks find none, instead of an
+    /// error every frame that held the player on arrival for good.
+    #[test]
+    fn a_place_of_our_own_has_no_entry_script_to_miss() {
+        let mut laid = Laid::default();
+        laid.layers = serde_json::from_value(serde_json::Value::Array(OWN_PLACES.iter().map(|p| json!({"zone": "mm", "firered": p.0})).collect())).unwrap();
+        let mut data = actors::Data::source();
+        laid.lay_actors(&mut data);
+        let state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let scripts = crate::field::Data::source();
+        for (own, _) in OWN_PLACES {
+            for tag in 1..=5 {
+                assert_eq!(data.table(&scripts, own, tag, &state), Ok(None), "{own}: table {tag}");
+            }
+            assert_eq!(data.frame_scenes(&scripts, own), Ok(Vec::new()), "{own}: its frame table");
+        }
     }
 
     #[test]
@@ -2538,6 +2772,20 @@ mod tests {
     /// The laid places, in order.
     fn laid_places(world: &World) -> std::collections::BTreeSet<&str> {
         world.laid.as_deref().map(|l| l.layers.iter().map(|l| l.firered.as_str()).collect()).unwrap_or_default()
+    }
+
+    /// The arrival hold ends only when the entry asks answer (field_screen.rs): an error there held the player where he came in,
+    /// for good. So every place the world lays answers them, one that has no script of FireRed's with none.
+    #[test]
+    fn every_made_place_answers_its_entry_asks() {
+        let world = crate::world_zone::places(Some(&made_folder()), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
+        let mut data = actors::Data::source();
+        world.laid.as_deref().expect("the folder holds layers").lay_actors(&mut data);
+        let (state, scripts) = (crate::core::State::new(&crate::core::Data::source(), 1, 2), crate::field::Data::source());
+        let held: Vec<String> = laid_places(&world).into_iter()
+            .flat_map(|place| (1..=5).filter_map(|tag| data.table(&scripts, place, tag, &state).err().map(|e| format!("{place}, table {tag}: {e}"))).collect::<Vec<_>>())
+            .collect();
+        assert!(held.is_empty(), "{}", held.join("\n"));
     }
 
     /// Every place loads: each zone alone, then each layer alone on the whole world (so one run names every place that fails, where the

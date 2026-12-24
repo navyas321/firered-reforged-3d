@@ -110,7 +110,7 @@ pub(super) fn where_am_i(s: Res<Simulation>, p: Res<Preferences>, scenery: Optio
     let map = s.world.map(&s.game.map);
     let cave = p.letsgo_scenery && scenery.is_some_and(|sc| sc.caves.contains(s.game.map.as_str()));
     let open = p.letsgo_scenery && super::zone_scene::open_sky(&mut seen, zones.as_deref(), &s.world, &s.game.map, s.game.position);
-    let now = (map.closed_over() && !firered_native_prototype::rooms::under_sky(map) && !open) || cave;      // SV-7: under the ground on an outdoor tileset (Mt. Ember's summit) has the day's light
+    let now = (map.closed_over() && !firered_native_prototype::open_sky::under_sky(map) && !open) || cave;      // SV-7: under the ground on an outdoor tileset (Mt. Ember's summit) has the day's light
     if indoors.0 != now {
         indoors.0 = now;
     }
@@ -176,12 +176,14 @@ pub(super) fn shine(
     mut suns: Query<(&mut DirectionalLight, &mut Transform), With<presentation::SceneSun>>,
     zone: Option<Res<super::zone_scene::ZoneSun>>,
     indoors: Res<Indoors>,
+    battle: Option<Res<battle_screen::Screen>>,
 ) {
     // A made room is lit evenly (daynight::room_light).
     let l = &if zone.as_ref().is_some_and(|z| z.1) { daynight::room_light(look.0) } else { look.0 };
     let colour = |c: [f32; 3]| Color::srgb(c[0], c[1], c[2]);
     // A made zone's place may be dimmer than daylight (a cave): its sun and ambient light times the game's level for it.
-    let level = daynight::place_level(zone.as_ref().and_then(|z| z.2), indoors.0) * dim.0;
+    let arena = battle.is_some_and(|b| b.active) && !super::battle_strip::world_battle();
+    let level = daynight::place_level(zone.as_ref().and_then(|z| z.2), indoors.0, arena) * dim.0;
     let (a_colour, a_brightness) = (colour(l.ambient_colour), l.ambient_brightness * level);
     if ambient.color != a_colour || ambient.brightness != a_brightness {
         ambient.color = a_colour;
@@ -360,6 +362,23 @@ mod tests {
         assert!((dim.0 - 3400. * 0.12).abs() < 0.5 && (app.world().resource::<AmbientLight>().brightness - 350. * 0.12).abs() < 0.5);
         app.world_mut().resource_mut::<LightDim>().0 = 1.;
         assert_eq!(at(&mut app, 12.5).0, 3400.);
+    }
+
+    /// A made cave is dim (the game's cave level); a battle on an arena of its own is not fought by that light.
+    #[test]
+    fn a_battle_s_own_arena_is_not_dimmed_by_the_cave_s_light_level() {
+        let mut app = app(Rules::modern());
+        app.insert_resource(super::super::zone_scene::ZoneSun(None, false, Some(0.3)));
+        app.insert_resource(battle_screen::Screen::new(true));
+        app.world_mut().resource_mut::<Indoors>().0 = true;
+        app.world_mut().resource_mut::<persistence::Session>().state.day_time = 12 * 3600 + 1800;
+        app.world_mut().resource_mut::<battle_screen::Screen>().active = false;
+        run(&mut app, 0.);
+        assert!((sun(&mut app).0 - 3400. * daynight::CAVE_LEVEL).abs() < 0.5, "the cave itself: {}", sun(&mut app).0);
+        app.world_mut().resource_mut::<battle_screen::Screen>().active = true;
+        run(&mut app, 0.);
+        assert!((sun(&mut app).0 - 3400.).abs() < 0.5, "the arena: {}", sun(&mut app).0);
+        assert!((app.world().resource::<AmbientLight>().brightness - 350.).abs() < 0.5);
     }
 
     /// TD-16: the hidden `--hour` switch holds the clock at the hour asked for (any way of keeping time but ALWAYS DAY), and the light is

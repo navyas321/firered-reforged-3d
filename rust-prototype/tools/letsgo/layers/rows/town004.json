@@ -1,7 +1,9 @@
 {"zone": "town004", "firered": "cerulean", "rows": [
-  {"event": "npc:2", "cell": [41, 10], "why": "the robbery's grunt stands in the robbed house's back yard, not at the town's south edge"},
+  {"event": "npc:1", "cell": [34, 13], "stays": true, "why": "the policeman steps aside of the robbed house's door once the ticket is held; before it the map's own script posts him before the door"},
+  {"event": "npc:2", "cell": [41, 10], "stays": true, "why": "the robbery's grunt stands in the robbed house's back yard, not at the town's south edge"},
   {"event": "trigger:33,5", "cell": [41, 9], "why": "the step on one side of the grunt"},
   {"event": "trigger:33,7", "cell": [40, 10], "why": "the step on the grunt's door side"},
+  {"event": "npc:12", "cell": [2, 11], "why": "the cave's guard stands in the way to the cave door: laid beside it, in the wall, the shore walked past him before the Hall of Fame"},
   {"line": ["trigger:22,6", "trigger:23,6", "trigger:24,6"], "cells": [[24, 8], [6, 8], [7, 8], [25, 8], [8, 8], [26, 8], [27, 8]],
    "why": "the rival comes down from the north on the player: across the north road and the river beside it (SURF), not the town's wide middle with a wall behind it"}
 ]}

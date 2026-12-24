@@ -1,3 +1,4 @@
 {"zone": "road012", "firered": "route12", "rows": [
- {"event": "npc:10", "cell": [18, 37]}
+ {"event": "npc:10", "cell": [18, 37]},
+ {"block": [[9, 99], [10, 100]], "what": "iaigiri_tree", "with": "npc:14", "why": "the hidden RARE CANDY is taken from (10, 99): FireRed lets nobody there without CUT"}
 ]}

@@ -4,7 +4,7 @@
     "berry_forest",
     "pattern_bush"
   ],
-  "changes": "The trees of the forests stand on their own cells, not far off across the map",
-  "gains": "Berry Forest and Pattern Bush are forests again",
-  "at": "2.0.2"
+  "changes": "A forest made of one canopy wears whole firs, big where the wood is wide and small where it is thin, in place of bare trunks with a tuft",
+  "gains": "Berry Forest and Pattern Bush have trees with trunks",
+  "at": "2.1.0"
 }

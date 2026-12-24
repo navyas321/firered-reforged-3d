@@ -174,8 +174,12 @@ impl Data {
     /// Every scene a map's OnFrame table (tag 2) can start, whatever the variables say now: (the variable, its value,
     /// the script's address). The tests walk them all.
     pub fn frame_scenes(&self, scripts: &Scripts, map: &str) -> Result<Vec<(u16, u16, u32)>, String> {
-        let mut p = scripts.label(&self.maps.get(map).ok_or("Unknown actor map")?.script)?;
+        let script = &self.maps.get(map).ok_or("Unknown actor map")?.script;
         let mut out = Vec::new();
+        if script.is_empty() {
+            return Ok(out);
+        }
+        let mut p = scripts.label(script)?;
         while byte(scripts, p)? != 0 {
             if byte(scripts, p)? == 2 {
                 let mut address = word(scripts, p + 1)?;
@@ -195,7 +199,13 @@ impl Data {
         tag: u8,
         state: &State,
     ) -> Result<Option<u32>, String> {
-        let mut p = scripts.label(&self.maps.get(map).ok_or("Unknown actor map")?.script)?;
+        let script = &self.maps.get(map).ok_or("Unknown actor map")?.script;
+        // A place of our own (world_layer.rs OWN_PLACES) has no script of FireRed's, so no table: an error here was asked for every
+        // frame and never let the arrival hold end.
+        if script.is_empty() {
+            return Ok(None);
+        }
+        let mut p = scripts.label(script)?;
         loop {
             let kind = byte(scripts, p)?;
             if kind == 0 {
@@ -886,6 +896,10 @@ impl Actors {
             0xff => Some(game.position),
             id => self.actors.iter().find(|a| a.object.local_id == u16::from(id) && a.present).map(|a| a.at),
         }
+    }
+    /// The cells of the other people who stand still and are seen: whom a scripted walk of `id` goes round on a made room.
+    pub fn others_standing(&self, id: u16) -> Vec<Cell> {
+        self.actors.iter().filter(|a| a.object.local_id != id && a.present && a.visible && a.task.as_ref().map_or(true, |t| t.remaining == 0) && a.walk.step.is_none()).map(|a| a.at).collect()
     }
     /// A trainer that has seen the player walks up to it (trainer_see.c TrainerMoveToPlayer): `steps` tiles the way
     /// it faces, at walking pace (16 frames a tile), the look having proved the way free.

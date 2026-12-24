@@ -2761,7 +2761,6 @@ pub(super) fn sky(
     scenery: Res<super::models::Scenery>,
     mut clear: ResMut<ClearColor>,
     look: Res<super::daynight_scene::DayLook>,
-    rooms: Res<super::models::RoomArt>,
     zones: Option<Res<super::zone_scene::ZoneScenes>>,
     mut seen: Local<(String, bool)>,
 ) {
@@ -2772,7 +2771,7 @@ pub(super) fn sky(
     let map = s.world.map(&s.game.map);
     // S8: a room drawn as one whole Let's Go scene (the S.S. ANNE's deck) is open air: sky and daylight, not the black of a room.
     let open = p.letsgo_scenery && super::zone_scene::open_sky(&mut seen, zones.as_deref(), &s.world, &s.game.map, s.game.position);
-    let indoor = map.closed_over() && !rooms.scenes.contains_key(&map.source) && !firered_native_prototype::rooms::under_sky(map) && !open;      // SV-7: the sky goes by the tileset
+    let indoor = map.closed_over() && !firered_native_prototype::open_sky::under_sky(map) && !open;      // SV-7: the sky goes by the tileset
     if !shots.probe() {
         // A battle on the far stage has its own sky; a battle on the world of a room or a cave keeps the black (C8: never a sky under the ground).
         // The black stays while the field is what shows: the opening's rings and smear are the FIELD's picture (`scene_up` is false until they have covered it).
@@ -3551,46 +3550,6 @@ mod texture_count_tests {
         assert_eq!(infos.get("models/a.glb", &path).map(|i| i.count), Some(4), "the read's facts, with no question to the file system");
         assert_eq!(infos.reads, 1);
     }
-    /// BUG-26f13216 (K20: `hold_textures` 28,473 ms in a frame with `counting 0 new files`, the PC 7% busy, 14 frames of 1.5 to 28 s in the League,
-    /// all in that one call): the main thread asks the file system for nothing. A slow answer from the file system (a disk the imports and the
-    /// builds keep busy: here 400 ms) is waited for by the IoTaskPool's thread alone, for a new file, a file whose facts are kept, and a
-    /// failed one; none of the asks takes long, and none asks on the thread that asks.
-    #[test]
-    fn the_main_thread_never_waits_on_the_file_system_for_a_files_facts() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static ASKS: AtomicUsize = AtomicUsize::new(0);
-        static MAIN: AtomicUsize = AtomicUsize::new(0);
-        thread_local!(static ME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-        fn slow(path: &std::path::Path) -> super::GlbStamp {
-            ASKS.fetch_add(1, Ordering::SeqCst);
-            if ME.with(|m| m.get()) {
-                MAIN.fetch_add(1, Ordering::SeqCst);
-            }
-            std::thread::sleep(std::time::Duration::from_millis(400));
-            std::fs::metadata(path).ok().map(|m| (m.len(), m.modified().ok()))
-        }
-        bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
-        ME.with(|m| m.set(true));
-        let path = std::env::temp_dir().join(format!("fr3d_glb_slow_stat_{}.glb", std::process::id()));
-        glb_with(br#"{"asset":{"version":"2.0"},"textures":[{},{}]}   "#, &path);
-        let bad = std::env::temp_dir().join(format!("fr3d_glb_slow_bad_{}.glb", std::process::id()));
-        std::fs::write(&bad, b"not a glb file at all").unwrap();
-        let mut infos = super::GlbInfos { stat: Some(slow), ..Default::default() };
-        let started = std::time::Instant::now();
-        assert_eq!(infos.get("letsgo/a.glb", &path), None, "a new file: its read starts");
-        assert_eq!(infos.get("letsgo/bad.glb", &bad), None);
-        assert!(started.elapsed() < std::time::Duration::from_millis(200), "starting the reads took {:?}: the file system was asked on this thread", started.elapsed());
-        read_done(&infos, "letsgo/a.glb");
-        read_done(&infos, "letsgo/bad.glb");
-        let started = std::time::Instant::now();
-        let first = infos.get("letsgo/a.glb", &path).expect("the read is done");
-        assert_eq!(infos.get("letsgo/bad.glb", &bad), None);
-        assert_eq!(infos.get("letsgo/a.glb", &path), Some(first), "a file whose facts are kept answers at once");
-        assert!(started.elapsed() < std::time::Duration::from_millis(200), "the kept facts took {:?} to answer", started.elapsed());
-        assert_eq!(MAIN.load(Ordering::SeqCst), 0, "the file system was asked on the main thread {} time(s) of {}", MAIN.load(Ordering::SeqCst), ASKS.load(Ordering::SeqCst));
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_file(&bad);
-    }
     #[test]
     fn a_glb_s_texture_count_comes_from_its_json_chunk_alone() {
         let json = br#"{"asset":{"version":"2.0"},"textures":[{},{},{}]}   "#;
@@ -3976,6 +3935,18 @@ mod chain_tests {
     /// once, as the game asks for a model's (two labels asked for before the first read lands would read it twice, bevy_asset 0.17.3
     /// server/mod.rs:750-763), through `KeepingGltfLoader`, which holds both pictures from inside that read, and the test looks in the
     /// frame it lands. Returns the app, its folder, the file (held: Bevy reloads only a file that is loaded) and the leaf and the ramp.
+    /// Frames are run until `done`: the wait is for the thing itself (an asset read by another thread), however long a loaded PC takes; the
+    /// minutes are only there so that a picture that never comes fails instead of hanging.
+    fn until(app: &mut App, mut done: impl FnMut(&mut App) -> bool) -> bool {
+        let started = std::time::Instant::now();
+        while started.elapsed() < std::time::Duration::from_secs(180) {
+            if done(app) { return true; }
+            app.update();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        done(app)
+    }
+
     fn tree_app(how: &str, images_on: bool) -> (App, firered_native_prototype::TestPath, Handle<Gltf>, Handle<Image>, Handle<Image>) {
         // One folder for each test (two tests read the same kind of file at once and each removes its folder at its end).
         let who: String = std::thread::current().name().unwrap_or("main").chars().filter(|c| c.is_ascii_alphanumeric()).rev().take(40).collect();
@@ -4059,7 +4030,8 @@ mod chain_tests {
         app.world_mut().resource_mut::<LgImages>().seen.insert(leaf.id());
         app.update();
         let (mut for_held, mut for_other, mut chained) = (false, false, false);
-        for _ in 0..600 {
+        let started = std::time::Instant::now();
+        while started.elapsed() < std::time::Duration::from_secs(180) {
             app.update();
             let first_with_chain = !chained && app.world().resource::<Assets<Image>>().get(&leaf).is_some_and(|i| i.texture_descriptor.mip_level_count > 1);
             chained |= first_with_chain;
@@ -4201,10 +4173,7 @@ mod chain_tests {
             let lg = app.world().resource::<LgImages>();
             ids.iter().all(|id| lg.done.contains(id) && lg.gpu.contains(id))
         };
-        for _ in 0..600 {
-            if settled(&app) { break; }
-            app.update();
-        }
+        until(&mut app, |app| settled(app));
         assert!(settled(&app), "the first read's pictures were mipped and made GPU-only");
         // The render world's extraction takes the GPU-only copies out of the main world (Assets::remove): a Removed each.
         {
@@ -4222,15 +4191,9 @@ mod chain_tests {
         app.world_mut().resource_mut::<Sent>().0.clear();
         server.reload("tree.glb");
         let arrived = |app: &App, id: AssetId<Image>| app.world().resource::<Sent>().0.iter().any(|e| matches!(e, AssetEvent::Added { id: i } if *i == id));
-        for _ in 0..600 {
-            if arrived(&app, leaf.id()) && arrived(&app, ramp.id()) { break; }
-            app.update();
-        }
+        until(&mut app, |app| arrived(app, leaf.id()) && arrived(app, ramp.id()));
         assert!(arrived(&app, leaf.id()) && arrived(&app, ramp.id()), "both pictures arrived again: {:?}", server.load_state(&file));
-        for _ in 0..600 {
-            if settled(&app) { break; }
-            app.update();
-        }
+        until(&mut app, |app| settled(app));
         assert!(settled(&app), "the second read's pictures were mipped and made GPU-only again");
         let images = app.world().resource::<Assets<Image>>();
         for (name, h) in [("leaf", &leaf), ("ramp", &ramp)] {
@@ -4775,7 +4738,7 @@ mod picture_turn_tests {
         // place is dim: the 89 cave zones (Mt. Moon, Rock Tunnel, Victory Road, the Sevii caves) and every town, route and wood at night;
         // on rocks, objects, trees and grass cards alike. Rooms (the Tower's floors too) are lit evenly and unchanged; a person's rim is theirs.
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        let line = "if (lg.kind != KIND_CHAR) {\n            edge *= min(char_light(pbr_input).full / lg.light_ref, 1.0);";
+        let line = "if (lg.kind != KIND_CHAR) {\n            edge *= min(char_light(pbr_input).full / lg.light_ref, vec3<f32>(1.0));";
         assert!(shader.contains(line), "every rim but a person's goes down with the light of its place");
         assert!(shader.find(line) < shader.find("out.color = vec4<f32>((lit + edge) * lg.tune.z, out.color.a);"), "before the rim is added");
     }

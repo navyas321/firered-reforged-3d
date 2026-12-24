@@ -15,7 +15,7 @@ Diamond's into this one form; `example/move.json` is a made-up one. Nothing here
 | `frames_at`, `first_random`, `fps` | a sheet's cells by the file's own curve `[[time, share], ...]` when it is not one straight rise; `[low, high]`: the share each particle starts from; cells a second when the sheet goes by a rate (a falling curve is taken as written: a reading) |
 | `trail` | a strip drawn behind each particle: `{life, width, colour, alpha, world, dies, inherit}`: `life` a share of the particle's, `width` of its size, `colour` and `alpha` keys along the strip, `world` its points stay where they were, `dies` it goes with its particle, `inherit` it takes the particle's colour. Let's Go: a plugin part EP02 or EP03 is read as one (a reading), and a move with one (`trail_part`) keeps our look until its length and width are settled |
 | `draw` `own`, a trail's `alpha` (Let's Go) | For the kinds that are on: `own` (0x8aa 3, a card in its emitter's plane; a number with no row is only said as `stand <n>`) and `trail` (the part's alpha at the strip's head and tail; `square_ends` passes an end the strip fades to nothing) |
-| `said`, `pictures` | Let's Go, between `made.merge` and `made.lay` only, for the kinds that are on (`channel`, `join`): the block's channel and join numbers under Brilliant Diamond's names, and the second and third picture by slot. `lay` bakes them into `picture` and takes both keys away; a mesh whose pictures slide apart cannot be joined and is marked `sliding_join`, which holds the move |
+| `said`, `pictures` | Let's Go, between `made.merge` and `made.lay` only, for the kinds that are on (`channel`, `join`): the block's channel and join numbers under Brilliant Diamond's names, and the second and third picture by slot. `lay` bakes them into `picture` and takes both keys away; a mesh whose pictures slide apart cannot be joined into one: the player joins their colours and alphas (`picture.second.colour_join`, `picture.second.join`). A flat card that the joined pictures would leave with a straight edge keeps its picture as without the join |
 | `unread` | `{"code", "count", "frames"}`: what the game has there and the reader does not know, by its opcode or command name |
 | `counts` | `{"read", "likely", "unread"}`: `likely` = read under a name that is the best one, not a sure one |
 
@@ -37,7 +37,7 @@ A reader passes over keys and kinds it does not know.
 | `do` | keys | what |
 |---|---|---|
 | `attack_motion` | who, motion | the Pokemon's own attack clip; `motion` is the kind of attack (30 to 42), the same in both games |
-| `motion` | who, motion | any clip by number (16 hurt, 0 wait) |
+| `motion` | who, motion | any clip by number (16 hurt, 0 wait; 8 of the user is its run, a reading: until the last of its moves from there ends) |
 | `motion_speed` | who, speed | the clip's speed |
 | `move_to` | who, toward, node, offset, rate, ease | the body travels to a place measured from a Pokemon |
 | `move_pos` | who, pos, ease | the body travels to a spot |
@@ -73,7 +73,7 @@ A reader passes over keys and kinds it does not know.
 | `model` | handle, file | an effect model starts |
 | `model_place`, `model_move`, `model_scale`, `model_turn`, `model_visible` | handle and as the particle's | |
 | `particle_to_model`, `particle_follow_model` | handle, `model`, `on_pos`, `on_turn`, `on_scale`, `offset` | it goes to a model; it moves with a model (`model` -1: the model lets it go, and it stays where it then was) |
-| `model_speed` | handle, `speed` | the model's own motion plays this many times as fast (a reading, off until seen) |
+| `model_speed` | handle, `speed` | the model's own motion plays this many times as fast (a reading) |
 | `model_mode` | handle, `mode`, `on` | how a model is drawn (a reading, off until seen; the player does nothing for it) |
 | `model_light` | handle, `dir` | the direction a model is lit from |
 | `model_config` | handle, file | which animation settings the model uses; its own, named as the model is made, is what its .glb does already |
@@ -119,6 +119,7 @@ not give, or the reader does not know in that game, is left out.
 | `fall` | `[x, y, z]` units a frame added to the speed each frame (falling, or rising) |
 | `drag` | Let's Go: the share of its speed a particle keeps each frame |
 | `spin`, `spin_random`, `spin_drag` | Let's Go: radians a frame, the width of the random part about it, the share kept each frame |
+| `spin_across` | a mesh's spin about x and y, `[[a frame, by chance], [the same]]` (read; the player does not turn by it yet) |
 | `blend` | how the picture is laid on: `over`, `add`, `subtract`, `screen`, `multiply` |
 | `bright` | the colour is multiplied by this (Let's Go: likely) |
 | `shape`, `arc` | born in a `point`, on a `circle`, in a `disc`, on a `sphere`, in a `ball`, on a `cylinder`, in a `drum`, on a `box`, in a `block`, on a `line` or `rectangle` (Brilliant Diamond also `hemisphere`, `cone`, `donut`), a `mesh`; `arc` radians of the round ones, when not the whole way |
@@ -137,10 +138,10 @@ not give, or the reader does not know in that game, is left out.
 | `tint`, `tint_alpha` | Brilliant Diamond: the start colour times the colour over life, over the finished colour (a reading); without custom data the colour over life is `colour` and the tint is the start colour alone |
 | `colour_low`, `alpha_low`, `colour_2_low`, `alpha_2_low`, `tint_low`, `tint_alpha_low` | Brilliant Diamond: a colour said as two: each particle takes its own share between these and the keys without `_low`, for its whole life |
 | `colour_pick` | Brilliant Diamond: each particle takes one colour of the keys |
-| `combine` | Brilliant Diamond: `colour` (the first, the picture white), `picture` (the first times the picture), `mix` (that plus the second times one less the picture), `add` (that plus the second) (the shader's own four, by `_ColorTextureExpression`); Let's Go: the block's own word (0x8f8, the same numbers) for a kind that is switched on (`lg_particles.ON`: seen right once); until then `mix`, set by `made.lay` on a record with no word, a picture and a second colour that differs. A picture's `linear` says how its numbers are stored, nothing about colours |
+| `combine` | Brilliant Diamond: `colour` (the first, the picture white), `picture` (the first times the picture), `mix` (that plus the second times one less the picture), `add` (that plus the second) (the shader's own four, by `_ColorTextureExpression`); Let's Go: the block's own word (0x8f8, the same numbers) for a kind that is switched on (`lg_particles.ON`); until then `mix`, set by `made.lay` on a record with no word, a picture and a second colour that differs. A picture's `linear` says how its numbers are stored, nothing about colours |
 | `draw`, `pivot` | when not a billboard (Let's Go: `upright`, `flat`, `stretched` by its own byte; a picture that tiles is shaped by the clamped one laid over it, made into one by `made.lay`): `stretched` (along its flight), `flat` (in the ground plane), `upright` (faces the eye, stays upright), `mesh`, `none` (no sprite); `pivot` the quad moved by these shares of its size |
 | `stretch` | Brilliant Diamond, `stretched`: `[length, speed]`: its length in its own sizes, and the frames of flight added |
-| `slide` | Let's Go: `[[times across, times down, across a frame, down a frame]]` of the first two pictures, where either lies more than once or moves (a reading). A mesh only: it wears the two multiplied (`picture.second`, with both wraps in `picture.wrap`), each laid that often and sliding by its own steps with the particle's age; over, added and screen blends |
+| `slide` | Let's Go: `[[times across, times down, across a frame, down a frame]]` of the first two pictures, where either lies more than once or moves (a reading). A mesh only: it wears the two multiplied (`picture.second`, with both wraps in `picture.wrap`), each laid that often and sliding by its own steps with the particle's age; over, added and screen blends; `picture.second.colour_join` says the same of the colour; `picture.second.join` `add` or `subtract` where the file joins the second picture's alpha that way (the `join` kind), else the alphas are multiplied. A third picture is not worn |
 | `turn3` | A mesh: the start turn about its own axes (Brilliant Diamond; Let's Go with its emitter's own turn about x and y) `[[x, share], [y, share], [z, share]]` in radians, Unity's own values (turned z, then x, then y; the player mirrors them) |
 | `velocity`, `radial`, `orbit` | Brilliant Diamond: units a frame along the emitter's axes, units a frame out from it, radians a frame about its axes |
 | `speed_share` | Brilliant Diamond: each particle keeps between this share and the whole of its speed |

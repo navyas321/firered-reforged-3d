@@ -780,12 +780,12 @@ mod tests {
         scenery.scenes.insert("mt_moon_1f".into(), vec!["fx/mt_moon_1f_0.glb".into(), "fx/mt_moon_1f_fills.glb".into()]);
         scenery.caves.insert("mt_moon_1f".into());
         // The places: (what it is, map). The cave without scenery is one of the shipped data's 75; the room one of its 237.
-        let kinds = |t: &str, indoor: bool| world.maps.iter().find(|m| m.map_type == t && m.indoor == indoor && !scenery.scenes.contains_key(&m.id)).map(|m| m.id.clone()).unwrap();
+        let kinds = |t: &str| world.maps.iter().find(|m| m.map_type == t && !m.indoor && !scenery.scenes.contains_key(&m.id)).map(|m| m.id.clone()).unwrap();
         let places = [
             ("outdoor map", "route1".to_string()),
             ("cave with scenery", "mt_moon_1f".to_string()),
-            ("cave without scenery", kinds("MAP_TYPE_UNDERGROUND", false)),
-            ("room", kinds("MAP_TYPE_INDOOR", true)),
+            ("cave without scenery", kinds("MAP_TYPE_UNDERGROUND")),
+            ("room", "lab".to_string()),
         ];
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }, ScenePlugin, bevy::transform::TransformPlugin))
@@ -826,7 +826,6 @@ mod tests {
             .init_resource::<Time<Real>>()
             .init_resource::<ClearColor>()
             .init_resource::<models::SceneResidency>()
-            .init_resource::<models::RoomArt>()
             .init_resource::<presentation::WorldShift>()
             .init_resource::<presentation::SettledMeshes>()
             .init_resource::<presentation::BorderTrees>()
@@ -867,7 +866,9 @@ mod tests {
             let mut turned_true_at = None;
             // Before the place is built at all (the frame the player arrives, before any system has run) the signal is not true for it.
             assert!(!app.world().resource::<SceneryLoaded>().is(&map), "{what} {map}: true before the place is built");
-            for frame in 0..4000 {
+            // (until the scenery is there, however long a loaded PC takes to read it: the minutes only stop a hang)
+            let started = std::time::Instant::now();
+            for frame in (0u64..).take_while(|_| started.elapsed() < std::time::Duration::from_secs(180)) {
                 std::thread::sleep(std::time::Duration::from_millis(5));
                 app.update();
                 let w = app.world_mut();
@@ -889,6 +890,29 @@ mod tests {
             let at = turned_true_at.unwrap_or_else(|| panic!("{what} {map}: the signal never turned true; it waits for {:?}", app.world().resource::<SceneryLoaded>().waiting));
             // (The scenery was given its frames to load before the field took the map in, so it may be true at once now.)
             let _ = (lg, at);
+            // The removal page, step 6: an indoor FireRed map is drawn by spawn_map_blocks, whatever rooms folder lies beside it.
+            if what == "room" {
+                let w = app.world_mut();
+                let stand = |w: &mut bevy::ecs::world::World| w.query_filtered::<&Transform, With<Mesh3d>>().iter(w).map(|t| format!("{:.3?} {:.3?}", t.translation, t.scale)).collect::<Vec<_>>();
+                let mut drawn = stand(w);
+                let room = w.resource::<Simulation>().world.map(&map).clone();
+                w.run_system_once(move |mut c: Commands, a: Res<presentation::Art>, mut meshes: ResMut<Assets<Mesh>>, preferences: Res<Preferences>, kit: Res<models::Kit>| {
+                    presentation::spawn_map_blocks(&mut c, &a, &mut meshes, &room, &preferences, &kit, None, false);
+                })
+                .unwrap();
+                let mut both = stand(w);
+                let blocks = both.len() - drawn.len();
+                assert!(blocks > 0, "{map}: the blocks draw something");
+                for d in &drawn {
+                    if let Some(i) = both.iter().position(|b| b == d) {
+                        both.swap_remove(i);
+                    }
+                }
+                // What is left is the blocks just drawn: every one of them stood already.
+                drawn.sort();
+                let missing = both.iter().filter(|b| drawn.binary_search(b).is_err()).count();
+                assert_eq!(missing, 0, "{map}: {missing} of {blocks} blocks were not drawn by the game");
+            }
         }
         // A warp through the real path (`warp_to`, as the game's doors and scripts make it): the place is built and its scenery drawn under the
         // dark, yet the signal stays false while the way through is not taken up by the fade, while the fade is dark or just started, and while
@@ -905,6 +929,13 @@ mod tests {
         });
         let settle = |app: &mut App| {
             for _ in 0..600 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.update();
+            }
+        };
+        let until = |app: &mut App, done: &dyn Fn(&mut App) -> bool| {
+            let started = std::time::Instant::now();
+            while !done(app) && started.elapsed() < std::time::Duration::from_secs(180) {
                 std::thread::sleep(std::time::Duration::from_millis(5));
                 app.update();
             }
@@ -927,6 +958,7 @@ mod tests {
         assert!(!app.world().resource::<SceneryLoaded>().is(route), "true while a pipeline is compiling: {:?}", app.world().resource::<SceneryLoaded>().waiting);
         app.world_mut().insert_resource(title_gate::PipelinesIdle(true));
         settle(&mut app);
+        until(&mut app, &|app| app.world().resource::<SceneryLoaded>().is(route));
         assert!(app.world().resource::<SceneryLoaded>().is(route), "never true after the way through: {:?}", app.world().resource::<SceneryLoaded>().waiting);
         // An asset that is on its way keeps it false: a handle the server was asked for and has not given yet is waited for, one it has given, one that
         // failed and one made by hand are not.
@@ -937,7 +969,9 @@ mod tests {
         assert!(!in_flight(images, &server, &Handle::default()), "a handle never asked for is not waited for");
         let made = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
         assert!(!in_flight(app.world().resource::<Assets<Image>>(), &server, &made), "a picture made by hand is there");
+        until(&mut app, &|app| !in_flight(app.world().resource::<Assets<Image>>(), &server, &asked));
         settle(&mut app);
+        until(&mut app, &|app| app.world().resource::<SceneryLoaded>().is(route));
         assert!(!in_flight(app.world().resource::<Assets<Image>>(), &server, &asked), "a picture that failed to load (no reader here) is not waited for for ever");
         assert!(app.world().resource::<SceneryLoaded>().is(route), "false once nothing is on its way: {:?}", app.world().resource::<SceneryLoaded>().waiting);
     }
@@ -999,7 +1033,6 @@ mod tests {
             .init_resource::<Time<Real>>()
             .init_resource::<ClearColor>()
             .init_resource::<models::SceneResidency>()
-            .init_resource::<models::RoomArt>()
             .init_resource::<presentation::WorldShift>()
             .init_resource::<presentation::SettledMeshes>()
             .init_resource::<presentation::BorderTrees>()
@@ -1101,7 +1134,6 @@ mod tests {
             .init_resource::<Time<Real>>()
             .init_resource::<ClearColor>()
             .init_resource::<models::SceneResidency>()
-            .init_resource::<models::RoomArt>()
             .init_resource::<presentation::WorldShift>()
             .init_resource::<presentation::SettledMeshes>()
             .init_resource::<presentation::BorderTrees>()

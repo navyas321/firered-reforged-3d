@@ -71,6 +71,12 @@ def opened_of(place, field):
     return walks.opened(field, label, zone_form.fr_grid(place)[0]) if field and label in field["labels"] else {}
 
 
+def as_planned(faults):
+    """The plan's faults that the plan can say: whether a way is shut is judged on the finished layers, every wall and gate built
+    (close.walked_round); said here it named ways the walls then shut."""
+    return [f for f in faults if " does not shut the way to " not in f]
+
+
 def _door_faults(zones):
     """A door's two ends: it arrives on a walked cell of its zone, and that zone has a door back. A door out of the zones read is left alone."""
     faults = []
@@ -213,12 +219,14 @@ def _lay(key, place, table, zone_id, data, firered, field):
     used = {c for line in banded for c in line["cells"]}
     ids = {i for line in banded for i in line["events"]}
     triggers = banded + [dict(t, cells=[c for c in t["cells"] if c not in used] or t["cells"]) for t in triggers if not ids & set(t["events"])]
-    faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers, floors.reach(data, zone_id, zone_from))
     for ident in anchors.by_boxes(place, made.cells, zone["walked"], data[zone_id]["cells"], data[zone_id].get("furniture", ()), tuple(zone_from),
                                   [c for c, _ in blocked] + list(stands), set(served), walks.addressed(place, field) if field else None, triggers):  # before the walks: a walk is from his cell
         made.spot_of.pop(ident, None)
     for ident in anchors.off_lines(place, made.cells, zone["walked"], data[zone_id]["cells"], triggers, tuple(zone_from), [c for c, _ in blocked] + list(stands), list(made.trees) + [c for c, w in blocked if "tree" in w]):
         made.spot_of.pop(ident, None)
+    # judged where they end up: the two steps above move people (Pewter's aide was judged where Let's Go has him, west of the guide's line)
+    faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers, floors.reach(data, zone_id, zone_from))
+    faults = as_planned(faults)
     found_walks = walks.read(place, field) if field else walks.Found([], [], {})
     if data[zone_id].get("kind", "room") == "room":  # a story person is seen by the one who talks to him; a walk is from his cell
         for ident in anchors.unhidden(place, made.cells, zone["walked"], data[zone_id].get("furniture", ()), {w["actor"] for w in found_walks.walks}):
@@ -285,13 +293,23 @@ def _lay(key, place, table, zone_id, data, firered, field):
     ways = {made.cells[e["id"]] for e in anchors.events(place) if e["kind"] == "warp" and e["id"] in made.cells} | {tuple(d["cell"]) for d in doors_made}
     ways |= {tuple(d["arrive"]) for other in data.values() for d in other.get("doors", []) if d.get("to") == zone_id and d.get("arrive")}
     tall = [c for c in tall if tuple(c) not in ways]
+    # Seafoam's currents (D-1727): Let's Go's boxes with FireRed's own cells where it has none; a zone with no box keeps the stretch
+    flows = acts.boxed(data[zone_id], part)
+    if flows:
+        table_of = table.zones_of
+        holes_on, rides, missed = acts.water_places(name, place, zone_id, data, table_of, firered, field)
+        pairs, unpaired = acts.water_pairs(place, data[zone_id], holes_on, rides)
+        flows, still = acts.currents_laid(place, data[zone_id], pairs, part)
+        faults += missed + unpaired + acts.current_faults(data[zone_id], flows)
+    else:
+        flows, still = acts.currents(place, data[zone_id]["cells"], part), acts.currents_stopped(place, data[zone_id]["cells"], part)
     return Place(zone_id, anchors.events(place), made, faults + laid.faults + unmatched, triggers, laid.walks, laid.named, stands, turned, doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes + [a for a in acts.falls(place, made.cells) if a not in holes] + counters, answers[1], gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field)), laid.named, walked), shown,
                  tall + acts.grass(place, data[zone_id], zone["walked"] - {tuple(c) for c in held} - {tuple(c) for c in tall},
                                    [(tuple(e["at"]), tuple(made.cells[e["id"]])) for e in anchors.events(place) if e["id"] in made.cells]
                                    + [((n[0], n[1]), (n[2], n[3])) for n in laid.named],
                                    ways)[:max(0, place["behaviors"].count(acts.TALL_GRASS) - len(tall))],
-                 land, acts.currents(place, data[zone_id]["cells"], part),
-                 acts.currents_stopped(place, data[zone_id]["cells"], part),
+                 land, flows,
+                 still,
                  off=anchors.keepers_off(place, made.cells, made.spot_of, data[zone_id]["spots"]))
 
 
@@ -417,7 +435,10 @@ def run(folder, firered, rows=alias.ROWS, field=None):
             key = name if len(zone_ids) == 1 else name + "@" + zone_id
             got = opened_where_needed(key, cut[zone_id], table, zone_id, data, firered, field)
             if isinstance(got, Place):
-                places[key] = got._replace(ledges=asked[zone_id])
+                # a way round that no event of FireRed's names: a barrier a row stands in it until FireRed's flag
+                barriers = [{"cells": r["gate"], "model": None, "make": "barrier", "opens": r["opens"], "shut": True}
+                            for r in table.files[zone_id]["rows"] if "gate" in r]
+                places[key] = got._replace(ledges=asked[zone_id], gates=list(got.gates) + barriers)
             else:
                 (not_made if got[0] == "not made" else no_way).append(got[1])
     for _, one, two, cells in doors.agree([(key.split("@")[0], p.anchored.cells, p.doors_made) for key, p in places.items()], firered):

@@ -59,9 +59,9 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 55
+MADE = 56
 ROOMS = 1      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 18      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 27      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -685,7 +685,9 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         switches, values = said(s, 'switches'), said(s, 'values')
         mask = bool(shader == SHADE_CARD or switches.get('DiscardEnable') or switches.get('TextureAlphaTestEnable') or values.get('BlendMode', 0) == 5)
         ramp = next((m for m in s['maps'] if m['slot'] == 'ShadowToonTable' and m['picture']), None)
-        if (ramp and shader not in OBJECT_SHADERS and 'foliage' not in lg and lg['kind'] in (gf2glb.KIND_PLAIN, gf2glb.KIND_GROUND, gf2glb.KIND_CLIFF)
+        shines = (shader == 'FieldObjectShader_Emission' and any((s['colors'].get('EmissionColor') or [0, 0, 0])[:3])      # a lamp's globe: the flat
+                  and any(m['slot'] == 'EmissionMap' and m['picture'] for m in s['maps']))      # shading reads no glow, and it stood black
+        if (ramp and not shines and shader not in OBJECT_SHADERS and 'foliage' not in lg and lg['kind'] in (gf2glb.KIND_PLAIN, gf2glb.KIND_GROUND, gf2glb.KIND_CLIFF)
                 and flat_white(os.path.join(pictures.texdir, ramp['picture'] + '.png'))):
             lg['flat'] = 1      # the ramp darkens no face (letsgo_field.wgsl, flat_shading)
             # A rock's or cliff's light ramp goes in slot 2 and its light colour in `deep`: black where the file adds none.
@@ -743,6 +745,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             if at >= 0:      # its strength up to the colour itself: more is bloom, which the game has not
                 strength = min(1.0, values.get('Emissive_Intensity', 1.0))
                 out.update(emissiveTexture=dict(index=at), emissiveFactor=[round(min(1.0, v) * strength, 4) for v in glow[:3]])
+                if values.get('Emission_UV') == 1:      # placed by the model's second coordinates (Victory Road's columns)
+                    out['emissiveTexture']['texCoord'] = 1
         second = next((m for m in s['maps'] if m['slot'] == 'Texture02' and m['picture']), None)
         if (second and lg['kind'] == gf2glb.KIND_PLAIN and shader.startswith('FieldObjectShader') and switches.get('TextureBlend')
                 and values.get('TextureBlendType', 0) == 0 and values.get('Tex02_UV') == 1 and has_clear_part(os.path.join(pictures.texdir, second['picture'] + '.png'))):
@@ -789,6 +793,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         elif mask and (blends(s['name']) or shader.startswith('FieldObjectShader') and values.get('BlendMode', 0) == 5 and first
                        and (soft_card(os.path.join(pictures.texdir, first + '.png')) or shade_picture(os.path.join(pictures.texdir, first + '.png')))):
             out['alphaMode'] = 'BLEND'
+            if shader.startswith('FieldObjectShader') and first and shade_picture(os.path.join(pictures.texdir, first + '.png')):
+                lg['shade'] = 1
         elif mask:
             out['alphaMode'] = 'MASK'
             # the game's own height for a cut (letsgo_material: the file's discard value between 0.35 and 0.6)
@@ -899,7 +905,12 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             soil = soil is True
             lift = gf2glb.SOIL_LIFT / UNITS if soil else 0.0
             out_by = gf2glb.SOIL_LIFT / UNITS if edge else 0.0      # off its own face, along the face's normal (a side's is level)
-            turns = v_from_bottom and not game_turns(j['materials'][material(index, first)])
+            worn_here = j['materials'][material(index, first)]
+            turns = v_from_bottom and not game_turns(worn_here)
+            # A shade over a room is read as its picture is stored (Viridian Gym's darkness stood solid black over the player, where Let's Go
+            # shows him whole): its V is written turned, which the game's own turn takes back.
+            if worn_here.get('extras', {}).get('lg', {}).get('shade'):
+                turns = game_turns(worn_here)
             attributes = dict(POSITION=acc([tuple(pos[v][c] + normals[v][c] * out_by + (lift if c == 1 else 0.0) - off[c] for c in range(3)) for v in order],
                                            3, target=34962, minmax=True),
                               NORMAL=acc([normals[v] for v in order], 3, target=34962))
@@ -1715,6 +1726,9 @@ def computer(pieces, x, z, floor, turn=0, beside=None):
     return [dict(model=stood[0], at=[round(at, 2), round(floor, 4), z + 0.5], turn=turn, scale=[1, 1, 1])], {stood[0], *stood[1]}
 
 
+SIGN = 0x87      # FireRed's behaviour of a sign that is read (made_furniture.FROM: its board)
+
+
 def asked_of(world, zone):
     """[(what, cell)] that layers/<zone>.json asks to be made: `stands` (cells), `doors_made` ({cell, to, event}), `pc` ({cell, from}
     or null), `gates`, and of the zone's every place (`also`) its `acts`, `blocked` ({cell, what}), `grass` (cells) and `land` (cells of water to be made ground) rows."""
@@ -1724,10 +1738,16 @@ def asked_of(world, zone):
     with open(path, encoding='utf-8') as f:
         layer = json.load(f)
     pc = [('pc', layer['pc']['cell'])] if layer.get('pc') else []
+    pc += [('healer', layer['healer'])] if layer.get('healer') else []
     doors = [('door', d['cell']) for d in layer.get('doors_made', []) if d.get('mark', True)]
     gates = [('gate', g) for g in layer.get('gates', [])]
     answers = [('act', a) for each in [layer] + layer.get('also', []) for a in each.get('acts', [])]
     shut = [b for each in [layer] + layer.get('also', []) for b in each.get('blocked', [])]
+    # A shut cell where FireRed's sign stands is that sign's (Vermilion's gym sign stood as a full fir): Pallet's signboard, nothing else.
+    signs = {tuple(cell) for name, cell in layer.get('cells', {}).items() if name.startswith('sign')}
+    boards = {tuple(b['cell']) for b in shut if tuple(b['cell']) in signs}
+    answers += [('act', dict(cell=list(cell), behavior=SIGN)) for cell in sorted(boards)]
+    shut = [b for b in shut if tuple(b['cell']) not in boards]
     lain = [('stand', b['cell']) for b in shut if b['what'] == LIES_ON]      # the table a thing lies on: made as a stand is
     shut = [('blocked', b) for b in shut if b['what'] != LIES_ON]
     grass = [('grass', c) for each in [layer] + layer.get('also', []) for c in each.get('grass', [])]
@@ -1969,7 +1989,7 @@ def foot_sink(side, cut, wet):
 
 OPEN = ('town', 'route')      # the zone kinds whose made sides are Let's Go's courses (made_ground.banded)
 WALL_OUT, WALL_TALL = made_ground.WALL_OUT, 1.0      # cells: how far out from its cell's line a side in water stands, and how high the wall's cut is
-STAIR_X = {'left': 0.4, 'middle': 0.5, 'right': 0.6, 'narrow_left': 0.15, 'narrow_right': 0.85}      # where each cut's middle lies over its cell
+STAIR_X = {'left': 0.5, 'middle': 0.5, 'right': 0.5, 'narrow_left': 0.25, 'narrow_right': 0.75}      # where each cut's middle lies over its cell
 
 
 def cliff_cuts(romfs, world, work, asked):
@@ -1990,10 +2010,10 @@ def cliff_cuts(romfs, world, work, asked):
             x0, x1 = min(p[0] for p in points), max(p[0] for p in points)
             level, mz = min(p[1] for p in points), (min(p[2] for p in points) + max(p[2] for p in points)) / 2
             middle = (x0 + x1) / 2
-            # the source is two cells wide with a cheek past each side: its halves, and the run between the cheeks' insides for a middle cell
+            # the source is two cells wide with a cheek past each side, which is left out: a stair is as wide as its flight
             over = (x1 - x0 - 2) / 2
-            for part, (a, b) in (('left', (x0, middle)), ('right', (middle, x1)), ('middle', (middle - 0.5, middle + 0.5)),
-                                 ('narrow_left', (x0, x0 + over + 0.5)), ('narrow_right', (x1 - over - 0.5, x1))):
+            for part, (a, b) in (('left', (x0 + over, middle)), ('right', (middle, x1 - over)), ('middle', (middle - 0.5, middle + 0.5)),
+                                 ('narrow_left', (x0 + over, x0 + over + 0.5)), ('narrow_right', (x1 - over - 0.5, x1 - over))):
                 piece = made_edges.clipped(model, faces, (0, 2), ((0, a, True), (0, b, False)))
                 stairs[part] = kept((piece, ((a + b) / 2, level, mz)))
         let_go(from_)
@@ -2204,8 +2224,15 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
         out += [dict(model=dress['wall'], at=[x + 0.5, round(height(x, z) - QUAY * size, 4), z + 0.5], turn=0, scale=[size, size, size], dress=True)
                 for x, z in sorted(open_) if any((x + dx, z + dz) in wet and height(x + dx, z + dz) < height(x, z) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))]
     around = globals()['outline'](cells) if zone.get('kind') == 'room' else None      # a room's shut cells inside it stand, whatever is beside them
+    wood = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if 'wall_big' in dress and walls and c == '#' and walls[z][x] == 't'} - set(worn_as) - taken
+    firs, saplings = forest_rooms(wood, max(map(len, cells), default=0), len(cells))
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
+            if (x, z) in wood:      # a forest of firs: a tree stands by its room, not one to every cell
+                if (x, z) in firs or (x, z) in saplings:
+                    size, lift = (dress['wall_big']['scale'], dress['wall_big']['lift']) if (x, z) in firs else (dress['wall_scale'], dress.get('wall_lift', 0))
+                    out.append(dict(model=dress['wall'], at=[x + 0.5, round(height(x, z) + lift, 4), z + 0.5], turn=0, scale=[size, size, size], dress=True))
+                continue
             deep = 'wall_scale' in dress and walls and walls[z][x] == 't'      # a wood: a tree on every cell of it, not only its edge
             deep = deep or around is not None and c == '#' and (x, z) not in around
             if c == '#' and (x, z) not in worn_as and (x, z) not in taken and (deep or any((x + dx, z + dz) in open_ | wet for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))):
@@ -2419,14 +2446,13 @@ def bordered(zone, tile, zones, dress):
     wide, deep = zone['width'] + 2 * reach, zone['height'] + reach + skirt.BORDER_REACH_SOUTH
     grid, walls, heights = [['~'] * wide for _ in range(deep)], [[' '] * wide for _ in range(deep)], [[0] * wide for _ in range(deep)]
     sea = set()
-    tops_, field = made_ground.rock_field(zone) if zone.get('kind') in OPEN else ({}, {})
+    tops_, faced = made_ground.rock_field(zone) if zone.get('kind') in OPEN else ({}, {})
     w, h = zone['width'], zone['height']
     for x, z, letter, height in cells:
         i, k = x + reach, z + reach
-        if letter == 'r':      # past a top the top goes on at its height, past a face the face's last height (the ring's block stands a cell high)
+        if letter == 'r':      # past a top or a face the edge cell's height goes on (the ring's block stands a cell high)
             edge = min(max(x, 0), w - 1), min(max(z, 0), h - 1)
-            corners = [field[q][0] for q in ((i_, j_) for i_ in (2 * edge[0], 2 * edge[0] + 1) for j_ in (2 * edge[1], 2 * edge[1] + 1)) if q in field]
-            last = tops_[edge] if edge in tops_ else sum(map(sum, corners)) / (4 * len(corners)) if corners else None
+            last = tops_[edge] if edge in tops_ else faced[edge][0] if edge in faced else None
             if last is not None:
                 height = max(last - 1.0, height)
         heights[k][i] = round(height * 100)
@@ -2503,11 +2529,12 @@ def repeat_of(triangles_, material):
 
 
 TREE_REACH = 1.3      # cells: the crown of a tree lies this near its trunk
+TRUNK_TALL = 3.0      # cells: in a forest of one material, a cluster this high and twice as high as it is wide is a trunk
+LEAF_LOW = 0.4      # of a trunk's height: a tree whose lowest leaf starts higher is a pole with a tuft
 
 
-def commonest_cluster(faces):
-    """The faces of one cluster (triangles that share a corner) of `faces` (as one_tree() lists them), of the shape most often found among those low and at least a cell wide (a bush: not a stray leaf,
-    not a column of them)."""
+def clusters_of(faces):
+    """[the faces of each cluster (triangles that share a corner)] of `faces` (as one_tree() lists them)."""
     at, root = {}, list(range(len(faces)))
 
     def find(n):
@@ -2525,10 +2552,62 @@ def commonest_cluster(faces):
     clusters = {}
     for n, f in enumerate(faces):
         clusters.setdefault(find(n), []).append(f)
-    size = lambda c: tuple(round(max(p[i] for f in c for p in f[4]) - min(p[i] for f in c for p in f[4]), 1) for i in range(3))
+    return list(clusters.values())
+
+
+def cluster_size(cluster):
+    return tuple(round(max(p[i] for f in cluster for p in f[4]) - min(p[i] for f in cluster for p in f[4]), 1) for i in range(3))
+
+
+def whole_tree(faces):
+    """The faces of one tree of a forest merged into one material (Viridian Forest's tree08_01: trunks and leaf clusters, none joined): a trunk of
+    the commonest shape with every cluster of leaves that is its own (no other trunk's axis lies nearer the cluster's middle, and it lies within half
+    the trunk's height), each taken whole, as (faces, the axis x, z). A trunk with no leaf from LEAF_LOW of its height down is bare below its tuft and
+    is not taken; None where no trunk is."""
+    clusters = clusters_of(faces)
+    span = lambda c, i: (min(p[i] for f in c for p in f[4]), max(p[i] for f in c for p in f[4]))
+    middle = lambda c: (sum(span(c, 0)) / 2, sum(span(c, 2)) / 2)
+    trunks, shapes = [], {}
+    for n, c in enumerate(clusters):
+        w, h, d = cluster_size(c)
+        if h >= TRUNK_TALL and h >= 2 * max(w, d):
+            trunks.append(n)
+            shapes[w, h, d] = shapes.get((w, h, d), 0) + 1
+    own = {n: [] for n in trunks}
+    for m, c in enumerate(clusters):
+        if trunks and m not in own:
+            mx, mz = middle(c)
+            off, n = min((math.hypot(middle(clusters[n])[0] - mx, middle(clusters[n])[1] - mz), n) for n in trunks)
+            foot, top = span(clusters[n], 1)
+            if off <= (top - foot) / 2:
+                own[n].append(c)
+    for n in sorted(trunks, key=lambda n: -shapes[cluster_size(clusters[n])]):
+        foot, top = span(clusters[n], 1)
+        if own[n] and min(span(c, 1)[0] for c in own[n]) <= foot + LEAF_LOW * (top - foot):
+            return (clusters[n] + [f for c in own[n] for f in c], *middle(clusters[n]))
+    return None
+
+
+def forest_rooms(wood, wide, deep):
+    """(the cells of a wood that stand a big tree, those that stand a small one). A cell's room is the steps (a diagonal counts one) to the nearest
+    cell that is no tree cell; the grid's edge is none. Big trees stand where the room is 2 or more, never beside each other; every other tree cell with no big trunk within
+    one cell stands a small one."""
+    around = lambda x, z, reach: ((x + dx, z + dz) for dx in range(-reach, reach + 1) for dz in range(-reach, reach + 1))
+    roomy = [c for c in sorted(wood, key=lambda c: (c[1], c[0])) if all(n in wood for n in around(*c, 1) if 0 <= n[0] < wide and 0 <= n[1] < deep)]
+    big = set()
+    for reach in (2, 1):
+        for c in roomy:
+            if not any(n in big for n in around(*c, reach)):
+                big.add(c)
+    return big, {c for c in wood if not any(n in big for n in around(*c, 1))}
+
+
+def commonest_cluster(faces):
+    """The faces of one cluster of `faces`, of the shape most often found among those low and at least a cell wide (a bush: not a stray leaf,
+    not a column of them)."""
     shapes = {}
-    for cluster in clusters.values():
-        shapes.setdefault(size(cluster), []).append(cluster)
+    for cluster in clusters_of(faces):
+        shapes.setdefault(cluster_size(cluster), []).append(cluster)
     bushes = [v for k, v in shapes.items() if k[1] <= 1.5 and max(k[0], k[2]) >= 1] or list(shapes.values())      # low and a cell wide
     return max(bushes, key=len)[0]
 
@@ -2584,7 +2663,10 @@ def one_tree(model, trunk, crown):
     if not first:
         return None
     one, mx, mz = first
-    if trunk == crown:      # one material (Viridian Forest's canopy, loose clusters at many heights): one cluster, of the commonest shape
+    found = whole_tree(trunks) if trunk == crown else None
+    if found:
+        one, mx, mz = found
+    elif trunk == crown:      # one material with no trunk among its clusters: one cluster, of the commonest shape
         one = commonest_cluster(trunks)
         points = [p for f in one for p in f[4]]      # stood by its own middle, not the first cluster's
         mx, mz = ((min(p[i] for p in points) + max(p[i] for p in points)) / 2 for i in (0, 2))
@@ -2592,7 +2674,7 @@ def one_tree(model, trunk, crown):
     for mesh_, poly, face, *_ in one:
         kept.setdefault((mesh_, poly), []).extend(face)
     meshes = [dict(mesh, polys=[dict(p, faces=kept[i, k]) for k, p in enumerate(mesh['polys']) if (i, k) in kept]) for i, mesh in enumerate(model['meshes'])]
-    return dict(model, meshes=meshes), (mx, mz), min(p[1] for f in one for p in f[4])
+    return dict(model, meshes=meshes, whole=bool(found)), (mx, mz), min(p[1] for f in one for p in f[4])
 
 
 def runs_of(model, groups, material=None):
@@ -2746,6 +2828,9 @@ def kind_dress(romfs, world, work, kind):
         wide = footprint(tree)
         scale = min(1, round(1.5 / wide, 4)) if wide else 1      # a crown may lean a quarter cell over its neighbours
         extra.update(wall_scale=scale, wall_lift=round(-low * scale, 4))
+        if entry['tree']['trunk'] == entry['tree']['crown'] and tree.get('whole'):      # a fir of the forest: a second, big size
+            big = min(1, round(3.5 / wide, 4)) if wide else 1
+            extra['wall_big'] = dict(scale=big, lift=round(-low * big, 4))
         edges = {}
         for letter, asked in table.get('edges', {}).items():
             if 'from' not in asked:      # ground alone: what stands there is another rule's (a building's front)
@@ -3325,6 +3410,8 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         (x, z), what = row['cell'], row['what']
         if what == UNDER_COMPUTER:      # the computer's desk lies over it (layers/centre.py under): nothing more is drawn
             continue
+        if what == 'truck':      # the dock's truck lies over it: Let's Go's own, which the game stands on the object (truck_draw.rs)
+            continue
         hop = what == 'fence' and HOPS.get((hops or {}).get((x, z)))
         if hop:      # BUG-4e661329: a ledge's hop: Let's Go's own step where its ground has one, else its own ledge lip, never our fence
             way, turn = hop
@@ -3547,6 +3634,14 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
                 continue
             out += stood[0]
             files.update(stood[1])
+            continue
+        if what == 'healer':      # Let's Go's healing machine over two cells, with what it says of the heal (where the balls and screens go)
+            made = pieces.piece('pc_machine.gfbmdl', None)
+            if made is None:
+                log('world: no model pc_machine.gfbmdl for the healer at %s' % (cell,))
+                continue
+            out.append(dict(model=made[0], at=[x + 1.0, floor, z + 0.5], turn=0, scale=[1, 1, 1], heal=pieces.heal()))
+            files.update([made[0]], made[1])
             continue
         if what == 'stand':
             found = None

@@ -5,6 +5,7 @@
 extern crate fr3d_app_base;
 mod asset_read;
 mod zone_effects;
+mod cell_screen;
 mod zone_scene;
 mod bag_draw;
 mod item_balls;
@@ -48,6 +49,7 @@ mod move_look;
 mod made_light;
 mod made_material;
 mod made_play;
+mod scene_depth;
 mod move_screen;
 use fr3d_app_base::move_kit;
 mod looks_smoke;
@@ -92,6 +94,7 @@ mod door_panels;
 mod scene_anim;
 mod files;
 mod imports;
+mod intro_film_play;
 mod launcher;
 mod launcher_smoke;
 mod report_smoke;
@@ -476,6 +479,22 @@ mod surfer_float_tests {
         h.water_top.clear();
         assert_eq!(sc.afloat(true, "route23", 10., 95.), None, "no water drawn");
         assert!(near(sc.surface(true, "route23", 10., 95.), 1.37 + 0.6 - firered_native_prototype::swim::POOL_DEPTH), "a room's pool, as before");
+    }
+    /// A made zone's height on a water cell is the water's surface (what one surfs on, where its sheet lies): a swimmer's water line is there,
+    /// not a room pool's depth under it (the Cerulean Gym's swimmer lay under her pool, only the top of her head out).
+    #[test]
+    fn a_swimmer_in_a_made_zone_floats_on_its_water_not_under_it() {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut gym = world.map("cerulean_gym").clone();
+        let width = gym.width();
+        let wet = (0..gym.height()).flat_map(|z| (0..width).map(move |x| Cell(x as i32, z as i32))).find(|c| gym.water(*c)).unwrap();
+        gym.heights = vec![0.; width * gym.height()];
+        gym.heights[wet.1 as usize * width + wet.0 as usize] = -0.28;
+        let mut sc = models::Scenery::default();
+        sc.zones.insert("gym".into(), gym);
+        let (x, z) = (wet.0 as f32, wet.1 as f32);
+        assert!(near(sc.surface(true, "gym", x, z), -0.28), "the zone's water, not {}", sc.surface(true, "gym", x, z));
+        assert!(near(sc.surface(true, "gym", x + 0.4, z), -0.28), "the sheet is flat up to the cell's edge");
     }
 }
 /// Where a game started on Route 1 (`--route`, the field smokes) puts the player: the Pallet end of the route.
@@ -928,6 +947,18 @@ fn main() {
             stand_behind_the_launcher(&mut persistence, &mut prefs);
         }
     }
+    // The intro film (intro_film_play.rs): a player's runs only, ahead of the launcher at every start.
+    let launcher_flag = args.iter().any(|a| a == "--launcher");
+    let film = intro_film_play::Film {
+        allowed: !qa && !launcher_flag,
+        pending: firered_native_prototype::intro_film::plays_at_start(qa, launcher_flag),
+        stills: args.iter().position(|a| a == "--film-stills").and_then(|i| Some(intro_film_play::Stills {
+            dir: args.get(i + 1)?.into(),
+            left: firered_native_prototype::intro_film::stills_asked(args.get(i + 2)?),
+            since: 0,
+        })),
+        ..default()
+    };
     if (closed_unexpectedly.is_some() && !qa) || report_smoke {
         title_screen.closed_unexpectedly(base.clone());
     }
@@ -1444,6 +1475,8 @@ fn main() {
         // The title and its music wait until the first full frame is ready (title_gate.rs); test runs and the launcher's own captures do not wait.
         .add_plugins(gpu_uploads::GpuUploadsPlugin(qa))
         .add_systems(Last, flat_check::release_shots)
+        .insert_resource(film)
+        .add_systems(Update, (intro_film_play::drive.before(launcher::controls).before(launcher::mouse).before(launcher::draw), intro_film_play::cards.after(intro_film_play::drive), intro_film_play::stills.after(intro_film_play::drive), intro_film_play::fight.after(intro_film_play::drive).after(battle_director::run).before(battle_stage::update).before(models::update), intro_film_play::bits.after(intro_film_play::fight)))
         .add_plugins(title_gate::TitleGatePlugin(launcher_smoke || (!qa && !args.iter().any(|a| a == "--launcher"))))
         .insert_resource(title_gate::ShowWindow::new(player_start))
         .insert_resource(gpu_watch::Forced(
@@ -1475,6 +1508,7 @@ fn main() {
         .add_systems(Startup, letsgo_material::lowered_shader)
         // A made move's two-colour particles.
         .add_plugins(made_material::plugin())
+        .add_plugins(scene_depth::SceneDepthPlugin)
         .add_plugins(made_material::glow_plugin())
         .add_plugins(made_material::bend_plugin())
         .add_plugins(made_light::plugin())
@@ -1658,6 +1692,8 @@ fn main() {
         .add_systems(Update, (weather_screen::step, weather_screen::shade_plain, weather_screen::fog_layer).chain().after(field_screen::update).after(field_screen::sweet_tint_plain))
         .add_systems(Update, zone_scene::play_machines.after(field_screen::update))
         .add_systems(Update, zone_scene::retry_failed_zone_files.after(field_screen::update))
+        .init_resource::<zone_scene::ZonesAhead>()
+        .add_systems(Update, zone_scene::ask_zones_ahead.after(presentation::rebuild))
         .init_resource::<zone_scene::ZoneSolid>()
         .add_systems(Update, zone_scene::zone_solid.after(field_screen::update))
         .init_resource::<zone_scene::ZoneFog>()
@@ -1699,6 +1735,7 @@ fn main() {
         .add_systems(Update, feedback::update.after(made_play::draw))
         .add_systems(Update, made_play::glare)
         .add_systems(Update, zone_effects::draw.after(made_play::draw))
+        .add_systems(Update, cell_screen::update.after(presentation::animate).after(battle_stage::camera).after(zone_effects::draw).after(models::update).after(models::ride_mount).after(models::follower_ball).before(teleporter_screen::update))
         .init_resource::<feedback::Kept>()
         .add_systems(Update, move_look::tint_look_models.after(move_look::models_on_look))
         .init_resource::<pc_screen::PcDraw>()
@@ -1775,6 +1812,8 @@ fn main() {
         .insert_resource(pc_smoke::PcSmoke::new(pc_smoke, base.join("pc-smoke-result.json")))
         .add_systems(PreUpdate, pc_smoke::drive.after(gamepad::translate))
         .init_resource::<teleporter_screen::TeleporterDraw>()
+        .init_resource::<cell_screen::CellPlay>()
+        .add_systems(Update, cell_screen::seen_where_they_go.after(cell_screen::update))
         .add_systems(Update, teleporter_screen::update.after(models::update))
         .init_resource::<ss_anne_screen::ShipDraw>()
         .add_systems(Update, ss_anne_screen::update.after(models::update))
@@ -1843,7 +1882,6 @@ fn main() {
         // A LOAD GAME / CONTINUE runs inside `input` (it sets the map and marks the world dirty): the scenes of that map are asked for after it, the same frame,
         // so `rebuild` finds them (a rebuild with none drew the map without its trees and gate houses: look-viridian-forest-drawn-without-trees).
         .add_systems(Update, presentation::keep_scenes.after(input).before(presentation::rebuild).run_if(title_gate::world_may_start))
-        .add_systems(Update, models::hold_rooms.after(input).before(presentation::rebuild))
         .add_plugins(cpu_copies::HandOver)
         .add_systems(Update, fade::upload_limit.after(fade::update))
         .add_systems(Update, fade::tell_the_game.after(fade::update))
@@ -1888,7 +1926,7 @@ fn main() {
         .add_systems(Update, letsgo_material::fade_made_rock.after(letsgo_material::swap))
         .add_systems(Update, letsgo_material::plain_broadleaf_trees.after(letsgo_material::swap))
         .add_systems(Update, (letsgo_material::soil_lawns, letsgo_material::soil_edge_material).chain().after(letsgo_material::swap))
-        .add_systems(Update, (letsgo_material::swap, letsgo_material::pool_water, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, presentation::cut_piece_view, presentation::exit_pane_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye, letsgo_material::far_shadows).chain())
+        .add_systems(Update, (letsgo_material::swap, letsgo_material::pool_water, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::exit_pane_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye, letsgo_material::far_shadows).chain())
         .add_systems(Update, (world_material::shadows, world_material::cave_shadows.after(daynight_scene::where_am_i)).chain())
         .add_systems(Update, (letsgo_material::record_made_water, letsgo_material::outer_water_look).chain().after(letsgo_material::swap))
         .add_systems(
@@ -2464,6 +2502,12 @@ fn input(
     if let Some(rest) = *rested {
         if p.third_person && !s.world.map(&s.game.map).heights.is_empty() {
             p.angle = firered_native_prototype::riding::made_turn(p.angle, rest, time.delta_secs().min(0.1));
+            // Out of doors, a side with no neighbour narrows the turn toward it as the player nears its edge (riding::turn_to_open_sides).
+            let map = s.world.map(&s.game.map);
+            if !map.indoor {
+                let joined = map.connections.iter().map(|c| c.direction.as_str());
+                p.angle = firered_native_prototype::riding::turn_beside_edges(p.angle, joined, s.displayed.x, map.width() as usize);
+            }
         }
     }
     // text.c: A while a line prints only speeds the printing up; the page turns on a press once the line is all on the box.
@@ -3588,6 +3632,21 @@ mod scene_order_tests {
         let src = include_str!("main.rs");
         let line = src.lines().find(|l| l.contains(".add_systems(Update, presentation::keep_scenes")).expect("main() adds keep_scenes to the schedule");
         assert!(line.contains("keep_scenes.after(input).before(presentation::rebuild)"), "keep_scenes must follow input and precede rebuild: {line}");
+    }
+
+    /// The systems that dress the world (Let's Go's materials, water, sky, the fade at the eye) are in the schedule, one after another: the line that
+    /// holds them went once with two systems beside them (c03ebb2e7e5), every suite stayed green and no place was dressed.
+    #[test]
+    fn the_worlds_materials_are_put_on_by_the_schedule() {
+        let src = include_str!("main.rs");
+        let line = src.lines().find(|l| l.contains(".add_systems(Update, (letsgo_material::swap,")).expect("main() adds letsgo_material::swap to the schedule");
+        let mut at = 0;
+        for system in ["swap", "pool_water", "toggle", "look", "images", "sky", "fade", "fade_diag", "clear_near_eye", "far_shadows"] {
+            let name = format!("letsgo_material::{system}");
+            let next = line[at..].match_indices(&name).find(|(i, _)| line[at + i + name.len()..].starts_with([',', ')'])).map(|(i, _)| at + i);
+            at = next.unwrap_or_else(|| panic!("{name} is in the chain, after the one before it: {line}"));
+        }
+        assert!(line.contains("presentation::exit_pane_view") && line.trim_end().ends_with(".chain())"), "{line}");
     }
 
     /// BUG look|any|tree-kit-black-crowns: a broadleaf tree takes no colour from its vertices (design SMALL-TREE change 2). The system that

@@ -177,6 +177,31 @@ impl Machines {
     }
 }
 
+/// A made cottage is Let's Go's room with no metatile of FireRed's: FireRed's two machines are put on it where its layer
+/// names their doors (`named`: `[FireRed x, y, zone x, z]`).
+pub fn lay_machines(map: &mut Map, named: &[[i32; 4]], firered: &Map) {
+    let Some(m) = Machines::find(firered) else { return };
+    let laid = |d: Cell| named.iter().find(|n| (n[0], n[1]) == (d.0, d.1)).map(|n| Cell(n[2], n[3]));
+    let (Some(left), Some(right)) = (laid(m.left.door), laid(m.right.door)) else { return };
+    let width = map.width();
+    let mut put = |c: Cell, id: u16| {
+        if map.in_bounds(c) {
+            let i = c.1 as usize * width + c.0 as usize;
+            map.cells[i] = map.cells[i] & !0x3ff | id;
+        }
+    };
+    for door in [left, right] {
+        put(door, metatile::DOOR);
+        put(door.offset(Cell(0, -2)), metatile::LIGHT_GREEN);
+    }
+    // FireRed's four cable cells, from the right machine to the left one.
+    for k in 1..=CABLE_CELLS as i32 {
+        let top = Cell(right.0 - k, right.1 - 2);
+        put(top, metatile::CABLE_TOP);
+        put(top.offset(Cell(0, 1)), metatile::CABLE_BOTTOM);
+    }
+}
+
 /// What the scene has shown so far, for the tests and the hidden run's report: each machine's lamps and door looks (a
 /// bit set of Lamp::bit / DoorGlow::bit, index 0 the right machine), the cable cells the ball stood on, and how open
 /// each door got and how shut it got after.
@@ -206,6 +231,8 @@ pub struct Scene {
     doors: Vec<DoorTask>,
     /// The cells of the machines of the map the tasks run in (found when the first one starts).
     machines: Option<Machines>,
+    /// Frames the made cottage's replay of Let's Go's scene (`cell_screen`) still has to run; 0 where none plays.
+    pub replica_left: u32,
     pub seen: Seen,
 }
 
@@ -231,7 +258,8 @@ impl Scene {
         Ok(true)
     }
     /// `opendoor` / `closedoor` at `cell`: the teleporter's door slides (every other door is the field's own). The frames
-    /// the animation takes, None for a cell that is no teleporter door.
+    /// the script waits: the animation's, after the replayed scene's last frame where one is still playing and the door
+    /// opens (BILL comes out after it). None for a cell that is no teleporter door.
     pub fn door(&mut self, open: bool, cell: Cell, map: &Map) -> Option<u32> {
         if mid(map, cell) != metatile::DOOR {
             return None;
@@ -239,7 +267,7 @@ impl Scene {
         self.machines = Machines::find(map);
         self.doors.retain(|d| d.cell != cell);
         self.doors.push(DoorTask { cell, opening: open, frame: 0 });
-        Some(DOOR_FRAMES)
+        Some(DOOR_FRAMES + if open { self.replica_left } else { 0 })
     }
     /// One frame of every task (60 a second).
     pub fn tick(&mut self) {
@@ -288,6 +316,10 @@ impl Scene {
     /// Something is running (the field keeps drawing it).
     pub fn running(&self) -> bool {
         self.housing.iter().any(Option::is_some) || self.cable.is_some() || self.door_busy()
+    }
+    /// A machine is at work (its housing's task): a door that opens for BILL is not yet the separation.
+    pub fn separating(&self) -> bool {
+        self.housing.iter().any(Option::is_some)
     }
     /// The machines the tasks found.
     pub fn machines(&self) -> Option<&Machines> {
@@ -533,6 +565,22 @@ mod tests {
         rig
     }
 
+    /// The made cottage's layer names two of FireRed's cells, the machines' doors: the machines are found there, and the
+    /// script's `opendoor` gets its frames to wait.
+    #[test]
+    fn a_made_cottage_has_its_machines_at_the_layers_named_doors() {
+        let world = world();
+        let firered = world.map(MAP);
+        let mut made = firered.clone();
+        (made.tiles, made.cells) = (vec![".".repeat(16); 11], vec![0; 16 * 11]);
+        assert_eq!(Machines::find(&made), None);
+        lay_machines(&mut made, &[[3, 3, 6, 4], [10, 3, 11, 4]], firered);
+        let m = Machines::find(&made).expect("the made cottage has its machines");
+        assert_eq!((m.left.door, m.right.door), (Cell(6, 4), Cell(11, 4)));
+        let mut scene = Scene::default();
+        assert_eq!((scene.door(true, Cell(11, 4), &made), scene.door(true, Cell(6, 4), &made)), (Some(DOOR_FRAMES), Some(DOOR_FRAMES)));
+    }
+
     /// FireRed's scene from the first talk to the ticket, played through the runner's own parts (the script's commands, the
     /// actors' movement, the four specials, the doors): BILL the Pokemon asks for help and walks into the right machine; at
     /// the computer the cell separation runs (the camera pans to the machines and back, the lamps and doors change, the
@@ -722,5 +770,27 @@ mod tests {
         }
         assert!(cuts > 30, "{cuts} cuts");
         assert!(stranded_without_the_rule > 0, "the hazard is real: a cut without the rule strands the scene");
+    }
+
+    #[test]
+    fn a_door_that_opens_is_not_yet_the_separation() {
+        let world = world();
+        let map = world.map(MAP);
+        let mut scene = Scene::default();
+        assert!(scene.door(true, Cell(3, 3), map).is_some());
+        assert!(scene.running() && !scene.separating());
+        assert_eq!(scene.special("AnimateTeleporterHousing", map, &mut Actors::default(), Cell(5, 5), 0), Ok(true));
+        assert!(scene.separating());
+    }
+
+    #[test]
+    fn the_exit_door_opens_the_script_only_after_the_replayed_scenes_last_frame() {
+        let world = world();
+        let (map, door) = (world.map(MAP), Cell(3, 3));
+        let mut scene = Scene { replica_left: 100, ..Scene::default() };
+        assert_eq!(scene.door(true, door, map), Some(DOOR_FRAMES + 100));
+        assert_eq!(scene.door(false, door, map), Some(DOOR_FRAMES));
+        scene.replica_left = 0;
+        assert_eq!(scene.door(true, door, map), Some(DOOR_FRAMES));
     }
 }

@@ -34,12 +34,12 @@ pub(super) fn draw(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     (mut twos, mut bends): (ResMut<Assets<TwoColour>>, ResMut<Assets<Bend>>),
-    mut made: Local<made_play::Made>,
+    (mut made, scene_depth): (Local<made_play::Made>, Option<Res<super::scene_depth::SceneDepth>>),
     mut state: Local<State>,
     camera: Single<&Transform, (With<SceneCamera>, Without<InWorld>)>,
-    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, With<InWorld>)>,
-    mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, With<InWorld>)>,
-    mut live_bend: Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, With<InWorld>)>,
+    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, With<InWorld>, Without<super::cell_screen::InCell>)>,
+    mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, With<InWorld>, Without<super::cell_screen::InCell>)>,
+    mut live_bend: Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, With<InWorld>, Without<super::cell_screen::InCell>)>,
 ) {
     let Some((folder, name)) = zones.as_ref().and_then(|z| z.0.as_ref()) else { return };
     if state.folder.as_ref() != Some(folder) {
@@ -73,5 +73,5 @@ pub(super) fn draw(
     let sprites = state.placed.iter().filter(near).filter_map(|p| Some((p, state.effects.get(&p.name)?))).flat_map(|(p, effect)| {
         world_effects::sprites(effect, state.secs, p).into_iter().map(move |sprite| (sprite, &effect.files))
     });
-    made_play::lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, &format!("{name}/effects"), sprites, camera.rotation, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), InWorld);
+    made_play::lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, &format!("{name}/effects"), sprites, camera.rotation, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), InWorld, (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), true));
 }

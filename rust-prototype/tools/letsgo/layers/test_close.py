@@ -1,4 +1,6 @@
 """A gate Let's Go's ground is walked round is widened to the gap, and things stand on their own side (close.py); made up."""
+from types import SimpleNamespace
+
 import close
 import held
 
@@ -50,6 +52,44 @@ def test_a_card_key_door_parts_two_ways_and_the_item_stands_behind_it():
     shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
     assert not close._flood(ROOM - shut, {(0, 0)}) & {(6, 0)}
     assert close._touches(tuple(one["layer"]["cells"]["npc:1"]), close._flood(ROOM - shut, {(6, 0)}))
+
+
+def test_a_way_firered_only_drops_down_is_gated_until_the_holder_s_flag():
+    import held
+    """A town and a south-east corridor: FireRed drops from the corridor into the town and never climbs back; no ledge is laid there."""
+    floor_ = floor(".....",
+                   ".....",
+                   ".....")
+    one = case("ticket", floor_, {}, {"warp:0,1": (0, 1), "the west join": (0, 2), "the south join": (4, 2), "the east join": (4, 0)}, {},
+               connected={"warp:0,1": {"warp:0,1", "the west join"}, "the south join": {"the south join", "the east join", "the west join"},
+                          "the east join": {"the east join", "the south join", "the west join"}, "the west join": {"the west join", "warp:0,1"}}, until=0x234)
+    one["layer"]["cells"] = {}
+    close._drop_gate(one)
+    gate, = one["layer"]["gates"]
+    shut = {tuple(c) for c in gate["cells"]}
+    assert gate["opens"] == [{"flag": 0x234, "set": True}] and gate["shut"]
+    assert not close._walk(floor_ - shut, {(0, 1)}, {(4, 0), (4, 2)}, ()), "the town walks neither way out before the flag"
+    assert close._walk(floor_ - shut, {(4, 2)}, {(4, 0)}, ()), "what FireRed walks both ways stays walked"
+    assert held.flag_shut([gate], set()) == shut and held.flag_shut([gate], {"ticket"}) == set()
+    bare = case("ticket", floor_, {}, {}, {})
+    close._drop_gate(bare)
+    assert "gates" not in bare["layer"], "nobody posted until a flag: no gate"
+
+
+def test_the_whole_far_side_is_gated_the_join_the_town_never_reaches_too():
+    """FireRed numbers one open south side as two joins and walks nowhere from the second; on the zone it is the same way out."""
+    floor_ = floor(".......",
+                   ".......",
+                   ".......",
+                   ".......",
+                   ".......")
+    one = case("ticket", floor_, {}, {"warp:0,0": (0, 0), "the west join": (0, 1), "the south join 1": (6, 4), "the south join 2": (6, 2), "the east join": (6, 0)}, {},
+               connected={"warp:0,0": {"warp:0,0", "the west join"}, "the west join": {"the west join", "warp:0,0"}, "the south join 2": {"the south join 2"},
+                          "the south join 1": {"the south join 1", "the east join", "the west join"}, "the east join": {"the east join", "the south join 1", "the west join"}}, until=0x234)
+    one["layer"]["cells"] = {}
+    close._drop_gate(one)
+    shut = {tuple(c) for c in one["layer"]["gates"][0]["cells"]}
+    assert not close._walk(floor_ - shut, {(0, 1)}, {(6, 4), (6, 2), (6, 0)}, ())
 
 
 def test_a_guard_s_line_is_widened_and_the_house_behind_him_stays_behind():
@@ -107,7 +147,9 @@ def test_the_written_layers_are_widened_in_their_files(tmp_path, monkeypatch):
     (tmp_path / "zones" / "z.json").write_text('{"zone": "z", "cells": ["..#"]}')
     (tmp_path / "layers" / "z.json").write_text('{"zone": "z", "firered": "town", "trees": [[3, 0]], "cells": {}, "ledges": [{"cell": [1, 0], "way": "south"}, {"cell": [2, 0], "way": "south"}]}')
 
-    def leaks(maps, zones, layers, gates, cases):
+    def leaks(maps, zones, layers, gates, cases=None, later=False):
+        if later:
+            return {}  # the finished layers, asked again for what they leave open
         assert zones["z"]["cells"] == [".v#"], "a ledge the layer asks is one for the check too, on flat ground only"
         cases.append(dict(place="town", kind="cut", layer=layers[0], floor=floor(".......") | {(x, 1) for x in range(7)}, walls=set(), things={}, people=[], lines=set(), gate=None,
                           ways={"warp:0,0": {(0, 0)}, "warp:6,0": {(6, 0)}}, connected={"warp:0,0": {"warp:0,0"}, "warp:6,0": {"warp:6,0"}}))
@@ -696,3 +738,60 @@ def test_a_barrier_narrower_than_the_made_floor_keeps_the_cell_beside_who_stands
     shut = {tuple(c) for g in gates for c in g["cells"]}
     assert all(g["opens"] == gate["opens"] for g in gates)
     assert (2, 4) not in close._flood(room - shut - {(0, 1), (1, 3)}, {(0, 0)})
+
+
+def test_a_guard_who_goes_with_the_beat_stands_on_the_doorstep_he_shuts():
+    """Saffron's grunts: each stands before a door. Kept off the doorsteps, the three doors wanted fifteen cells for three people."""
+    street = floor(*["." * 17] * 4)
+    doors = [(2, 0), (8, 0), (14, 0)]
+    ways = {"warp:%d,0" % x: (x, y) for x, y in doors}
+    ways["the south join"] = (8, 3)
+    one = case("silph", street, {"cells": {"npc:%d" % (i + 1): [5 + i, 0] for i in range(3)}}, ways, {}, people=["npc:1", "npc:2", "npc:3"],
+               steps={(x, 1) for x, _ in doors})
+    one["ways"]["the south join"] = {(x, 3) for x in range(17)}  # the street's whole edge
+    assert close.widen([one]) == []
+    stood = sorted(tuple(one["layer"]["cells"]["npc:%d" % n]) for n in (1, 2, 3))
+    assert stood == [(2, 1), (8, 1), (14, 1)] and not {tuple(b["cell"]) for b in one["layer"]["blocked"]} & set(stood)
+
+
+def test_the_one_cell_between_a_trainer_who_never_leaves_and_a_switch_is_the_door():
+    """Victory Road: a trainer stands right behind the boulder's switch, each walked to from its own end, one cell between them. A switch
+    is no person to ring round, the trainer is still a thing to reach, and the door beside him shuts something."""
+    lane = floor(".......", "######.")
+    gate = {"cells": [[6, 1]], "model": None, "make": "rock_barrier"}
+    one = case("strength", lane, {"gates": [gate], "cells": {"npc:2": [2, 0], "trigger:4,0": [4, 0]}},
+               {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {"npc:2": ["warp:0,0"], "trigger:4,0": ["warp:6,0"]},
+               gate="strength", fixed={(2, 0)})
+    assert close.widen([one]) == []
+    shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
+    assert (3, 0) in shut and not close._touches((2, 0), close._flood(lane - shut - {(2, 0)}, {(6, 0)}))
+
+
+def test_two_joins_that_touch_on_the_plan_are_parted_on_their_seam():
+    """Cerulean: two of FireRed's north joins lie side by side on the made edge, a wall of FireRed's between them. A guard elsewhere
+    holds the same gate: the seam is walled, not given to him to stand in."""
+    edge = floor("......", ".#..##")
+    one = case("flute", edge, {"cells": {"npc:1": [0, 1]}}, {"the north join 1": (0, 0), "the north join 4": (5, 0)}, {}, people=["npc:1"])
+    one["ways"] = {"the north join 1": {(0, 0), (1, 0), (2, 0)}, "the north join 4": {(3, 0), (4, 0), (5, 0)}}
+    assert close.widen([one]) == []
+    shut = {tuple(b["cell"]) for b in one["layer"]["blocked"]} | {tuple(one["layer"]["cells"]["npc:1"])}
+    assert not close._flood(edge - shut, {(0, 0)}) & {(5, 0)} and one["layer"]["cells"]["npc:1"] == [0, 1]
+
+
+def test_one_a_row_says_stays_is_back_on_his_cell():
+    """Cerulean: the widening took the grunt out of his back yard and stood the policeman before the door for good."""
+    layers = [{"zone": "z", "cells": {"npc:1": [3, 3], "npc:2": [3, 4], "npc:3": [1, 1]}}]
+    table = SimpleNamespace(files={"z": {"rows": [{"event": "npc:1", "cell": [4, 3], "stays": True}, {"event": "npc:2", "cell": [8, 1], "stays": True},
+                                                  {"event": "npc:3", "cell": [9, 9]}, {"event": "npc:4", "cell": [0, 0], "stays": True}]}})
+    close.keep_rowed(layers, table)
+    assert layers[0]["cells"] == {"npc:1": [4, 3], "npc:2": [8, 1], "npc:3": [1, 1]}
+
+
+def test_a_person_moved_to_his_side_never_takes_the_cell_that_shuts_the_road():
+    """Route 12's bridge is two wide: a fisher and a man laid on it by their gates' widening shut the road south once the SNORLAX was gone."""
+    bridge = floor("..",
+                   "..",
+                   "..")
+    ways = {"the north join": {(0, 0), (1, 0)}, "the south join": {(0, 2), (1, 2)}}
+    assert not close.shuts_a_way(bridge, ways, (0, 1)), "one of the two cells stays free"
+    assert close.shuts_a_way(bridge - {(0, 1)}, ways, (1, 1)), "the second one stood shuts the road"

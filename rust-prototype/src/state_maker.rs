@@ -49,6 +49,9 @@ pub struct Recipe {
     /// The rival's name, where a scene says it (none keeps the default).
     #[serde(default)]
     pub rival_name: Option<String>,
+    /// A story-proof scene's ask: the party's first two are at the Day Care with an egg waiting (scene_proof.rs sets it).
+    #[serde(default)]
+    pub egg_waiting: bool,
     #[serde(default)]
     pub coins: Option<u16>,
     /// A Safari game under way: the balls and steps left.
@@ -279,6 +282,7 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
         place: None,
         healed_at: None,
         rival_name: None,
+        egg_waiting: false,
         coins: None,
         safari: None,
         rules: None,
@@ -1018,15 +1022,21 @@ fn beside(about: &str, session: &mut Session, game: &mut Game, world: &World) {
         session.state.events.flag_clear(person.flag);
     }
     let map = world.map(&game.map);
-    let free = |c: Cell| map.terrain_walkable(c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
-    let found = [game.facing, Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().find_map(|d| {
-        let near = Cell(person.at.0 - d.0, person.at.1 - d.1);
-        let at = if map.behavior(near) == firered_native_prototype::MB_COUNTER { Cell(near.0 - d.0, near.1 - d.1) } else { near };
-        free(at).then_some((at, d))
-    });
+    // (on land: a start in the water beside him is no talk a player without a surfer can make: Articuno's was set two cells off, in the sea)
+    let free = |c: Cell| map.terrain_walkable(c) && !firered_native_prototype::surfable_behavior(map.behavior(c)) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
+    let found = talk_side(person.at, game.facing, |c| map.behavior(c) == firered_native_prototype::MB_COUNTER, free);
     if let Some((at, facing)) = found {
         (game.position, game.facing, game.elevation) = (at, facing, map.elevation(at));
     }
+}
+
+/// Where one stands to talk to the person at `person`, and the way he faces: the recipe's own way first, over a counter where one is.
+fn talk_side(person: Cell, facing: Cell, counter: impl Fn(Cell) -> bool, free: impl Fn(Cell) -> bool) -> Option<(Cell, Cell)> {
+    [facing, Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().find_map(|d| {
+        let near = Cell(person.0 - d.0, person.1 - d.1);
+        let at = if counter(near) { Cell(near.0 - d.0, near.1 - d.1) } else { near };
+        free(at).then_some((at, d))
+    })
 }
 
 /// Where a scene that walks into a trigger line starts when `at`, facing `facing`, is not before it: a free cell beside one of the
@@ -1050,9 +1060,11 @@ fn walked_into(about: &str, session: &Session, game: &mut Game, world: &World) {
     let mut data = actors::Data::source();
     laid.lay_actors(&mut data);
     let Some(people) = data.maps.get(&game.map) else { return };
-    let cells: Vec<Cell> = people.coords.iter().filter(|c| c.script.ends_with(name)).map(|c| c.at).collect();
+    // (the event's own cell, the first it is laid on: a line wider than FireRed's walks the player on from where he stepped, pewter_museum-1)
+    let cells: Vec<Cell> = people.coords.iter().filter(|c| c.script.ends_with(name)).map(|c| c.at).take(1).collect();
     let map = world.map(&game.map);
-    let free = |c: Cell| map.terrain_walkable(c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
+    // (nor on a trigger of another name: a step along its own line fires nothing, ssanne_2f_corridor-3)
+    let free = |c: Cell| map.terrain_walkable(c) && !people.coords.iter().any(|t| t.at == c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
     if let Some((at, facing)) = before_trigger(&cells, game.position, game.facing, free) {
         (game.position, game.facing, game.elevation) = (at, facing, map.elevation(at));
     }
@@ -1177,6 +1189,15 @@ mod tests {
 
     /// By hand: each start of a scene list stands where its `about` says, facing its person (press A) or the trigger line it walks into.
     /// FR3D_SCENES names the list, FR3D_WORLD_ZONES the made world; without a list there is nothing to check.
+    #[test]
+    fn one_talks_from_the_first_free_side_over_a_counter_where_one_is() {
+        let person = Cell(15, 15);
+        let nobody = |_: Cell| false;
+        assert_eq!(talk_side(person, Cell(0, -1), nobody, |c| c == Cell(16, 15)), Some((Cell(16, 15), Cell(-1, 0))));
+        assert_eq!(talk_side(person, Cell(0, -1), |c| c == Cell(15, 16), |c| c == Cell(15, 17)), Some((Cell(15, 17), Cell(0, -1))), "over the counter");
+        assert_eq!(talk_side(person, Cell(0, -1), nobody, |_| false), None);
+    }
+
     #[test]
     fn a_start_not_before_its_trigger_line_is_set_before_it() {
         // A line across x = 3 to 5 at z = 4; the recipe stands elsewhere, facing south.

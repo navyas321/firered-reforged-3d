@@ -210,7 +210,7 @@ const THE_MANSION: View = View { pitch: 50. * std::f32::consts::PI / 180., boom:
 const IN_A_CAVE: View = View { pitch: 46. * std::f32::consts::PI / 180., boom: 11., fov: CAMERA_FOV_MADE, measured: true };
 /// The places measured to be seen otherwise than their kind. A row is added when a measurement confirms it, never before (the forest
 /// measures as out of doors).
-const PLACES: &[(&str, View)] = &[("pokemon_mansion_", THE_MANSION), ("rocket_hideout_", MAZE_OR_OFFICE), ("silph_co_", MAZE_OR_OFFICE), ("cerulean_gym", View { pitch: 34.5 * std::f32::consts::PI / 180., boom: 11.4, fov: CAMERA_FOV_MADE, measured: true }), ("vermilion_gym", View { pitch: 20. * std::f32::consts::PI / 180., boom: 6.9, fov: CAMERA_FOV_MADE, measured: true }), ("ssanne_deck", View { pitch: 48. * std::f32::consts::PI / 180., boom: 13.7, fov: CAMERA_FOV_MADE, measured: true })];
+const PLACES: &[(&str, View)] = &[("pokemon_mansion_", THE_MANSION), ("rocket_hideout_", MAZE_OR_OFFICE), ("silph_co_", MAZE_OR_OFFICE), ("cerulean_gym", View { pitch: 34.5 * std::f32::consts::PI / 180., boom: 11.4, fov: CAMERA_FOV_MADE, measured: true }), ("vermilion_gym", View { pitch: 20. * std::f32::consts::PI / 180., boom: 6.9, fov: CAMERA_FOV_MADE, measured: true }), ("ssanne_deck", View { pitch: 48. * std::f32::consts::PI / 180., boom: 13.7, fov: CAMERA_FOV_MADE, measured: true }), ("ssanne_1f_corridor", View { pitch: 20. * std::f32::consts::PI / 180., boom: 6.9, fov: CAMERA_FOV_MADE, measured: true })];
 /// The view of the place `place`; `made`: None on the old maps, else whether the zone is a room.
 pub fn view_of(place: &str, made: Option<bool>) -> Option<View> {
     let room = made?;
@@ -232,7 +232,8 @@ pub fn view_on(place: &str, made: Option<bool>, underground: bool) -> Option<Vie
     if underground && row == Some(OUT_OF_DOORS) { Some(IN_A_CAVE) } else { row }
 }
 /// One of Let's Go's own cameras of a part of a place (a zone's `cameras`, world/FORM.md): while the player's cell is in `area`
-/// [x0, z0, x1, z1], the eye stands `eye` from what it looks at, `look` [up, south] from the player's feet.
+/// [x0, z0, x1, z1], the eye stands `eye` from the player's feet
+/// and looks at the point `look` [up, south] from them.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
 pub struct PlaceCamera {
     #[serde(rename = "box")]
@@ -243,7 +244,9 @@ pub struct PlaceCamera {
 }
 impl PlaceCamera {
     pub fn view(&self) -> View {
+        // The file's eye is measured from the player's feet, as `look` is: from the point looked at it is nearer by that much.
         let [x, y, z] = self.eye;
+        let (y, z) = (y - self.look[0], z - self.look[1]);
         View { pitch: y.atan2(x.hypot(z)), boom: x.hypot(y).hypot(z), fov: self.fov.to_radians(), measured: true }
     }
 }
@@ -282,6 +285,35 @@ pub fn made_turn(angle: f32, quiet: f32, dt: f32) -> f32 {
     let back = held * (-4. * dt).exp();
     if back.abs() < 0.005 { 0. } else { back }
 }
+/// What Let's Go's own view out of doors takes in at its far edge, in cells: this far to either side of the player and this far ahead of
+/// him (OUT_OF_DOORS on a wide screen).
+pub const MADE_VIEW_SIDE: f32 = 13.9;
+pub const MADE_VIEW_AHEAD: f32 = 16.6;
+/// The turn held on an outdoor zone beside a side with no neighbour: `west` and `east` are the cells between the player and that side's
+/// edge, none where a neighbour is drawn there. A positive angle looks to the west.
+pub fn turn_to_open_sides(angle: f32, west: Option<f32>, east: Option<f32>) -> f32 {
+    // The far corner of a view turned by `a` lies SIDE cos a + AHEAD sin a to the side of the player: held to SIDE + the cells inside.
+    let most = |inside: Option<f32>| {
+        let Some(inside) = inside else { return MADE_TURN_ARC };
+        let (corner, lean) = (MADE_VIEW_SIDE.hypot(MADE_VIEW_AHEAD), MADE_VIEW_AHEAD.atan2(MADE_VIEW_SIDE));
+        let reach = MADE_VIEW_SIDE + inside.max(0.);
+        if reach >= corner { MADE_TURN_ARC } else { (lean - (reach / corner).acos()).clamp(0., MADE_TURN_ARC) }
+    };
+    angle.clamp(-most(east), most(west))
+}
+/// The same on a place out of doors `width` cells wide, the player `x` cells from its west edge; `joined`: the directions of its
+/// connections.
+pub fn turn_beside_edges<'a>(angle: f32, joined: impl Iterator<Item = &'a str>, x: f32, width: usize) -> f32 {
+    let (mut west, mut east) = (Some(x), Some(width.saturating_sub(1) as f32 - x));
+    for direction in joined {
+        match direction {
+            "left" => west = None,
+            "right" => east = None,
+            _ => {}
+        }
+    }
+    turn_to_open_sides(angle, west, east)
+}
 /// The camera's look-at point above the player's feet on foot (presentation.rs), metres.
 pub const CAMERA_TARGET: f32 = 1.15;
 /// RED's head clears the mount's top by this much (metres), and a point must be inside this share of the half view (the margin).
@@ -315,6 +347,21 @@ pub fn framing(top_m: f32) -> (f32, f32) {
 
 #[cfg(test)]
 mod tests {
+    /// A box's `eye` is measured from the player's feet, as its `look` is: the angle and the distance are those from the eye to the point
+    /// looked at. Lavender's, Fuchsia Gym's and Viridian Gym's boxes (Let's Go's own pictures give Lavender 38.6 degrees).
+    #[test]
+    fn a_box_s_eye_stands_from_the_player_s_feet() {
+        for (eye, look, pitch, boom) in [([0.0f32, 7.95, 8.3], [1.4f32, 0.], 38.3f32, 10.57f32), ([0., 3.506, 6.469], [0.395, -3.803], 16.9, 10.73),
+            ([0., 6.42, 3.012], [-5.136, -3.556], 60.4, 13.29)]
+        {
+            let view = super::PlaceCamera { area: [0.; 4], eye, look, fov: 35. }.view();
+            assert!((view.pitch.to_degrees() - pitch).abs() < 0.1 && (view.boom - boom).abs() < 0.01, "{eye:?} {look:?}: {} {}", view.pitch.to_degrees(), view.boom);
+            // (the eye, from the feet, up and south: where the file puts it)
+            let at = (look[0] + view.boom * view.pitch.sin(), look[1] + view.boom * view.pitch.cos());
+            assert!((at.0 - eye[1]).abs() < 0.01 && (at.1 - eye[2]).abs() < 0.01, "{at:?}");
+        }
+    }
+
     #[test]
     fn a_made_cave_is_looked_down_into_more_steeply_than_the_open_air() {
         use super::{view_of, view_on, CAMERA_FOV_MADE};
@@ -424,6 +471,39 @@ mod turn_tests {
 
     /// On a made zone the camera turns no further than the arc either side of Let's Go's direction, and comes back when let go.
     #[test]
+    fn a_side_with_no_neighbour_is_one_with_no_left_or_right_connection() {
+        let arc = MADE_TURN_ARC;
+        // Pallet: neighbours above and below only, 21 cells wide.
+        let joined = ["up", "down"];
+        assert_eq!(turn_beside_edges(arc, joined.into_iter(), 0., 21), 0., "the west edge is bare");
+        assert_eq!(turn_beside_edges(-arc, joined.into_iter(), 20., 21), 0., "and the east one");
+        assert_eq!(turn_beside_edges(arc, ["left"].into_iter(), 0., 21), arc);
+        assert_eq!(turn_beside_edges(-arc, ["right"].into_iter(), 20., 21), -arc);
+    }
+
+    #[test]
+    fn a_turn_toward_a_side_with_no_neighbour_narrows_at_that_edge() {
+        let arc = MADE_TURN_ARC;
+        // At the edge itself no turn toward it: the view reaches no further past the zone than Let's Go's own does.
+        assert_eq!(turn_to_open_sides(arc, Some(0.), None), 0.);
+        assert_eq!(turn_to_open_sides(-arc, None, Some(0.)), 0.);
+        // Turning away from that edge is whole, and so is a side a neighbour is drawn on.
+        assert_eq!(turn_to_open_sides(-arc, Some(0.), None), -arc);
+        assert_eq!(turn_to_open_sides(arc, None, Some(0.)), arc);
+        assert_eq!(turn_to_open_sides(arc, None, None), arc);
+        // It widens with the distance from the edge and is the whole arc ten cells in.
+        let (near, far) = (turn_to_open_sides(arc, Some(3.), None), turn_to_open_sides(arc, Some(6.), None));
+        assert!(near > 0. && far > near && far < arc, "{near} {far}");
+        assert_eq!(turn_to_open_sides(arc, Some(10.), Some(10.)), arc);
+        // The far corner of the view is then as far past the edge as Let's Go's own from the edge cell, no more.
+        for inside in [1., 3., 5.] {
+            let a = turn_to_open_sides(arc, Some(inside), None);
+            let reach = MADE_VIEW_SIDE * a.cos() + MADE_VIEW_AHEAD * a.sin();
+            assert!((reach - inside - MADE_VIEW_SIDE).abs() < 0.01, "{inside}: {reach}");
+        }
+    }
+
+    #[test]
     fn a_made_zone_s_camera_turns_within_the_arc_and_eases_back() {
         let turned = |a: f32| made_turn(a, 0., 1. / 60.);
         assert_eq!(turned(0.3), 0.3, "within the arc it is the player's");
@@ -469,6 +549,15 @@ mod room_view_tests {
             assert_eq!((view.boom, view.measured), (cells, true), "{gym}");
         }
         assert_eq!(view_of("viridian_gym", Some(false)), view_of("route1", Some(false)), "a gym's row is for rooms");
+    }
+
+    /// The ship goes by place, not by kind: Let's Go's picture of her first corridor looks down 20 degrees from 7 cells (carpet edges
+    /// and the hand rail), her deck 48.
+    #[test]
+    fn the_ship_s_first_corridor_is_seen_from_let_s_go_s_own_camera_there() {
+        let seen = view_of("ssanne_1f_corridor", Some(true)).unwrap();
+        assert!((seen.pitch.to_degrees() - 20.).abs() < 0.01, "{} degrees", seen.pitch.to_degrees());
+        assert_eq!((seen.boom, seen.measured), (6.9, true));
     }
 
     #[test]

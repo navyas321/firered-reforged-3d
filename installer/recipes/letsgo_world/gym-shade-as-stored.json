@@ -1,0 +1,9 @@
+{
+  "id": "gym-shade-as-stored",
+  "areas": [
+    "t002gym01"
+  ],
+  "changes": "A shade laid over a room is read as its picture is stored, not turned upside down",
+  "gains": "In Viridian Gym you are no longer hidden in solid black on the way to the leader",
+  "at": "2.1.1"
+}

@@ -1156,7 +1156,7 @@ def usual_lowest(groups, bones, bind, ibm, skin_list, clip):
 
 
 def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, flip_v=True, size_rule=None, walk_floor_pct=None,
-            stand=False, battle_clips=None, shiny=False, max_raise_m=0.10, files=None, shiny_out=None, measured=None):
+            stand=False, battle_clips=None, shiny=False, max_raise_m=0.10, files=None, shiny_out=None, measured=None, travels=False):
     """stand: a person or a thing (the people's import, PM-2): the model is raised or lowered so its usual lowest point in
     its standing clip (Idle; the bind pose for a thing with no clip) is on the floor, when it is more than
     STAND_TOLERANCE_M off it (D-318). Not used for a Pokemon (MR-8), whose floor is set by the height rules below."""
@@ -1547,7 +1547,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             psc = (a['bones'].get(bones[par]['name']) or {}).get('scale') if 0 <= par < len(bones) and par != ni and par in scaled else None
             for path, keys in (('translation', tr['trans']), ('rotation', tr['rot']), ('scale', tr['scale'])):
                 target = helper[ni] if (path == 'scale' and ni in helper) else ni
-                if path == 'translation' and bname == 'Origin' and keys:
+                if path == 'translation' and bname == 'Origin' and keys and not travels:   # a scene's own motion says where its person goes
                     keys = [(f, (0.0, v[1], 0.0)) for f, v in keys]   # in-place locomotion
                 if path == 'translation' and par in scaled and 0 <= par < len(bones) and par != ni:
                     # The offset is scaled by the parent's scale (its track, else its bind scale), every frame.

@@ -200,7 +200,8 @@ def test_a_brilliant_diamond_systems_sheet_and_main_picture_are_found():
     assert bd_particles.main_texture({'m_SavedProperties': {'m_TexEnvs': [['_MainTex', {'m_Texture': none}]]}}) is None
 
 
-def test_a_lets_go_emitters_one_second_colour_is_read_where_it_says_something():
+def test_a_lets_go_emitters_one_second_colour_is_read_where_it_says_something(monkeypatch):
+    monkeypatch.setattr(lg_particles, 'ON', frozenset())      # (the word 'colour' drops it: its own test)
     e = lg_particles.emitter('made', block(floats=[(0x9b0, 1.0), (0x9b4, 0.25)]))
     assert e['colour_2'] == [[0.0, 1.0, 0.25, 0.0]]
     assert 'colour_2' not in lg_particles.emitter('made', block(floats=[(0x9b0, 1.0), (0x9b4, 1.0), (0x9b8, 1.0)]))     # white: the usual
@@ -663,7 +664,7 @@ def test_a_lets_go_emitter_not_marked_to_fire_once_goes_on_every_so_often():
 def test_a_lets_go_emitters_byte_says_how_its_cards_stand():
     draw = lambda kind: lg_particles.emitter('made', block(bytes_=[(0x8aa, kind)], floats=[(0x9c0, 1.0), (0x9c4, 8.0)])).get('draw')      # a long card
     assert [draw(k) for k in (0, 2, 4, 5)] == [None, 'upright', 'flat', 'stretched']      # 5: its long side lies along its flight
-    assert draw(3) is None                                                                # not known: faces the eye
+    assert draw(3) == 'own'                                                               # in its emitter's own plane (the kind 'own')
 
 
 def test_a_square_card_that_goes_along_its_flight_keeps_facing_the_eye():
@@ -804,7 +805,8 @@ def test_a_lets_go_particle_file_says_every_word_its_block_holds():
 
 
 def test_a_kind_of_word_that_is_not_switched_on_changes_nothing(monkeypatch):
-    """D-1668: the words are read and a kind is drawn only once it has been seen right."""
+    """The words of a kind that is not in `lg_particles.ON` are read and change nothing."""
+    monkeypatch.setattr(lg_particles, 'ON', frozenset())
     b = block(floats=[(0x9b0, 1.0), (0x9b4, 0.5)], bytes_=[(0x8f8, 3), (0x8f9, 1)])
     off = lg_particles.emitter('made', b)
     assert 'combine' not in off and 'alpha_gain' not in off and 'colour_2' in off
@@ -815,6 +817,7 @@ def test_a_kind_of_word_that_is_not_switched_on_changes_nothing(monkeypatch):
 
 def test_a_lets_go_emitters_channels_and_joins_go_with_it_once_switched_on(monkeypatch):
     b = block(bytes_=[(0x8fa, 1), (0x903, 1), (0x8f8, 0)])
+    monkeypatch.setattr(lg_particles, 'ON', frozenset())
     assert 'said' not in lg_particles.emitter('made', b)
     monkeypatch.setattr(lg_particles, 'ON', frozenset(('channel', 'join', 'colour')))
     words = lg_particles.emitter('made', b)['said']
@@ -839,6 +842,7 @@ def test_a_lets_go_trails_alpha_runs_from_its_parts_head_to_its_tail(monkeypatch
 
 
 def test_a_card_whose_standing_is_not_known_says_so(monkeypatch):
+    monkeypatch.setattr(lg_particles, 'ON', frozenset())
     e = lg_particles.emitter('made', block(bytes_=[(0x8aa, 6)]))
     assert 'stand 6' in e['unread'] and 'draw' not in e
     assert 'unread' not in lg_particles.emitter('made', block(bytes_=[(0x8aa, 2)]))
@@ -874,3 +878,21 @@ def test_a_circle_cut_in_equal_parts_throws_one_particle_to_each():
     assert of(2, 0) == of(2, 1) == 2.0
     assert of(1, 8) == of(0, 8) == 2.0, 'the plain circle and the point have no parts'
 
+
+
+def test_thunderbolts_kinds_of_word_are_read():
+    # The kinds THUNDERBOLT is drawn with.
+    assert set(('colour', 'mix', 'add', 'gain', 'channel')) <= lg_particles.ON
+
+
+def test_a_card_in_its_emitters_own_plane_is_read():
+    # The kinds CRUNCH is drawn with.
+    assert 'own' in lg_particles.ON
+
+
+def test_a_meshs_spin_about_its_other_two_axes_is_read():
+    # PAY DAY's coin: 0.0873 a frame about x, y and z, by chance 0.1396 either way; only z was read, so no coin ever tumbled.
+    floats = [(0x720, 0.0873), (0x724, 0.0873), (0x728, 0.0873), (0x730, 0.1396), (0x734, 0.1396), (0x738, 0.1396)]
+    e = lg_particles.emitter('koban', block(floats=floats))
+    assert [[round(v, 4) for v in axis] for axis in e['spin_across']] == [[0.0873, 0.1396], [0.0873, 0.1396]]
+    assert 'spin_across' not in lg_particles.emitter('card', block(floats=[(0x728, 0.0873)]))

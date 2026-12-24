@@ -63,6 +63,23 @@ def test_the_world_is_marked_whole_only_when_the_run_went_through(tmp_path):
     assert not os.path.exists(mark)
 
 
+def test_no_layer_of_an_earlier_build_is_left_in_a_world_made_again(tmp_path):
+    """An update keeps the world folder: Route 16's gate kept the layer of the Let's Go room it was laid on before, both claimed the place
+    and the old one won. Every layer is written anew by the two layer steps, so none is kept."""
+    out = game(tmp_path)
+    old = os.path.join(out, 'world', 'layers', 'r016g0101.json')
+    os.makedirs(os.path.dirname(old))
+    open(old, 'w').close()
+    steps = list(fakes([]))
+
+    def lay(world, data):
+        assert not os.path.exists(old), 'gone before the layers are laid'
+        return 'laid'
+    steps[1] = lay
+    stage.make('romfs', out, say=lambda line: None, steps=tuple(steps))
+    assert not os.path.exists(old)
+
+
 def test_a_zone_refused_is_named_as_setup_names_a_stopped_map(tmp_path):
     said = []
     lines = ['world: b refused: ValueError: no floor', 'world: c made (1 files, 0 objects placed)']
@@ -294,6 +311,28 @@ def test_the_places_an_update_s_row_names_are_made_again_and_no_others(tmp_path,
     monkeypatch.setenv('FR3D_LETSGO_WORLD_AREAS', 'a,c,gone')
     stage.make('romfs', out, say=lambda line: None, steps=fakes([]))
     assert os.listdir(records) == ['b.json']
+
+
+def test_an_update_that_names_the_whole_world_makes_every_place_again_once(tmp_path, monkeypatch):
+    """A row that says "all" takes every record, though no zone file changed. The same rows handed again (a stopped run going on) keep what
+    that run has made since."""
+    out = game(tmp_path)
+    records = os.path.join(out, 'world', '.made')
+    os.makedirs(records)
+
+    def lay(*names):
+        for name in names:
+            open(os.path.join(records, name + '.json'), 'w').close()
+
+    def run(token):
+        monkeypatch.setenv('FR3D_LETSGO_WORLD_AREAS', token)
+        stage.make('romfs', out, say=lambda line: None, steps=fakes([]))
+        return sorted(n for n in os.listdir(records) if n.endswith('.json'))
+    lay('a', 'b')
+    assert run('all:rows1') == []
+    lay('a')
+    assert run('all:rows1') == ['a.json']
+    assert run('all:rows2') == []
 
 
 def test_a_run_of_the_world_ends_by_counting_what_is_walked_over_nothing(tmp_path):

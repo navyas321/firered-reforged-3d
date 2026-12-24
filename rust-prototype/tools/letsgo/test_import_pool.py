@@ -2,7 +2,6 @@
 
 usage: python -I tools/letsgo/test_import_pool.py        (or pytest; the checks over the real files are the builders' own runs)
 - par: results come back in the units' order whatever order they finish in; FR3D_IMPORT_WORKERS=1 is the one-core run.
-- field_parts: the scenery parts (their split, what each waits for, and that several at once make the files one at a time make).
 - import_all: a stage starts only when the stage it needs is made, and a failed stage ends the run.
 - import_battle_art: the pictures by numpy and by several processes are the pictures of the loops it replaced, byte for byte.
 - import_letsgo_pokemon.apply_made: what a kind does to the manifest, in order.
@@ -17,13 +16,14 @@ import subprocess
 import sys
 import tempfile
 import threading
+
+import pytest
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import par  # noqa: E402
-import field_parts  # noqa: E402
 
 
 def square_slowly(n):
@@ -220,64 +220,27 @@ def test_a_stage_waits_for_the_stage_it_needs_and_a_failure_ends_the_run():
     all_ = load('import_all')
     stages = [s for s, _ in all_.STAGES]
     log, lock = [], threading.Lock()
-    # The scenery stage ends only after the event the property is about has happened (a count of the log, not a sleep that a busy PC can outrun: 12-21 the kit
-    # began 12 events in, after the field's end at 11, because a 1.5 s sleep ended before the kit's twice-a-second look): `field_waits_for` is that event, and
-    # the stage gives up waiting after a minute so a stage that never gets it fails the assertion instead of hanging.
-    field_waits_for = [('end', 'import_letsgo_rooms.py')]
-
-    def seen(event):
-        with lock:
-            return event in log
 
     def runner(script, *args, started=None, env=None):
         with lock:
             log.append(('begin', script))
-        if script == 'import_letsgo_field.py':
-            give_up = time.time() + 60
-            while not seen(field_waits_for[0]) and time.time() < give_up:
-                time.sleep(0.01)
-        else:
-            time.sleep(0.02)
+        time.sleep(0.02)
         with lock:
             log.append(('end', script))
-    with tempfile.TemporaryDirectory() as root:
-        mark = os.path.join(root, 'released.done')
-        all_.run_together(stages, {s: [] for s in stages}, runner, mark)
-        position = {event: i for i, event in enumerate(log)}
-        for later, earlier in (('import_letsgo_trainers.py', 'import_letsgo_kit.py'),):
-            assert position[('begin', later)] > position[('end', earlier)], f'{later} needs {earlier} made'
-        assert position[('begin', 'import_letsgo_kit.py')] > position[('end', 'import_letsgo_field.py')], 'with no mark the kit waits for the whole scenery stage'
-        assert position[('end', 'import_letsgo_rooms.py')] < position[('end', 'import_letsgo_field.py')], 'a stage that needs nothing runs beside the scenery'
-        # the scenery importer's mark lets the kit begin before the stage ends (stages look for it twice a second)
-        log.clear()
-        field_waits_for[0] = ('begin', 'import_letsgo_kit.py')      # the scenery stage ends once the kit has begun: the mark let it begin early
+    all_.run_together(stages, {s: [] for s in stages}, runner)
+    position = {event: i for i, event in enumerate(log)}
+    assert position[('begin', 'import_letsgo_trainers.py')] > position[('end', 'import_letsgo_kit.py')], 'the people list the kit\'s pieces'
 
-        def marking(script, *args, started=None, env=None):
-            runner(script, *args)
-            if script == 'import_letsgo_field.py':
-                pass
-        threading.Timer(0.05, lambda: open(mark, 'w').close()).start()
-        all_.run_together(stages, {s: [] for s in stages}, runner, mark)
-        position = {event: i for i, event in enumerate(log)}
-        assert position[('begin', 'import_letsgo_kit.py')] < position[('end', 'import_letsgo_field.py')]
-
-        def failing(script, *args, started=None, env=None):
-            if script == 'import_letsgo_kit.py':
-                raise subprocess.CalledProcessError(2, script)
-            runner(script, *args)
-        log.clear()
-        field_waits_for[0] = ('end', 'import_letsgo_rooms.py')      # the kit never begins here: the scenery stage waits for something that does
-        try:
-            all_.run_together(stages, {s: [] for s in stages}, failing, mark)
-        except subprocess.CalledProcessError as e:
-            assert e.returncode == 2
-        else:
-            raise AssertionError('a failed stage must stop the run')
-        # the Pokemon are made beside the people since they no longer wait for them: they have begun, and the failure ends them like any running stage
-        assert ('begin', 'import_letsgo_trainers.py') not in log
+    def failing(script, *args, started=None, env=None):
+        if script == 'import_letsgo_kit.py':
+            raise subprocess.CalledProcessError(2, script)
+        runner(script, *args)
+    log.clear()
+    with pytest.raises(subprocess.CalledProcessError):
+        all_.run_together(stages, {s: [] for s in stages}, failing)
+    assert ('begin', 'import_letsgo_trainers.py') not in log
 
 
-# ---- FireRed's battle pictures ----
 def lz_random(rng, size):
     """An LZ77 (type 0x10) stream of `size` bytes made of literals and back references (some reaching further back than they are long, which
     copy what they have just written), and the bytes it holds, by the plain copy loop."""

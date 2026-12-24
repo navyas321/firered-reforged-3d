@@ -57,7 +57,7 @@ impl Fade {
 
 /// The darkness over everything: started by a way through (`Simulation::went_through`), held while the
 /// new place is built, lifted, removed.
-pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>, people: Query<(&super::models::Character, &Transform)>, (residency, server, hand, uploads, roots, spawner): (Res<super::models::SceneResidency>, Res<AssetServer>, Res<super::models::MeshHandover>, Res<super::gpu_uploads::GpuUploads>, Query<(&super::presentation::LetsGoScene, Option<&bevy::scene::SceneInstance>)>, Res<bevy::scene::SceneSpawner>), zone_pieces: Query<(&super::zone_scene::ZonePiece, Option<&bevy::scene::SceneInstance>, Has<super::zone_scene::GivenUp>)>, (rooms, materials, fonts): (Option<Res<super::models::RoomArt>>, Option<Res<Assets<StandardMaterial>>>, Option<Res<super::ui_tokens::Fonts>>), (plain, parents): (super::scenery_loaded::UnswappedMeshes, Query<&ChildOf>)) {
+pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>, people: Query<(&super::models::Character, &Transform)>, (residency, server, hand, uploads, roots, spawner): (Res<super::models::SceneResidency>, Res<AssetServer>, Res<super::models::MeshHandover>, Res<super::gpu_uploads::GpuUploads>, Query<(&super::presentation::LetsGoScene, Option<&bevy::scene::SceneInstance>)>, Res<bevy::scene::SceneSpawner>), zone_pieces: Query<(&super::zone_scene::ZonePiece, Option<&bevy::scene::SceneInstance>, Has<super::zone_scene::GivenUp>)>, fonts: Option<Res<super::ui_tokens::Fonts>>, (plain, parents): (super::scenery_loaded::UnswappedMeshes, Query<&ChildOf>)) {
     let dt = time.delta_secs();
     if std::mem::take(&mut s.went_through) {
         fade.count += 1;
@@ -99,9 +99,7 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
             let not_placed = zone_left + if scenes == 0 { scenes_not_placed(&roots, &spawner, &residency.now) } else { 1 };
             let placing = usize::from((p.letsgo_scenery || zone) && !placed_and_up(not_placed, &mut fade.placed_at, &uploads));
             let people_left = people_waiting(&people, &s, VIEW_CELLS);
-            // A room come to from afar (Fly, a script, Escape Rope, a lift) was not asked for beforehand: its files are waited for.
-            let room = usize::from(p.letsgo_scenery && rooms.as_ref().zip(materials.as_ref()).is_some_and(|(r, m)| r.waiting(&s.world.map(&s.game.map).source, &server, m)));
-            let waiting = people_left + scenes + meshes + placing + room;
+            let waiting = people_left + scenes + meshes + placing;
             let (hold, says_loading) = zone_holds(fade.dark, zone_left);
             if says_loading && fade.word.is_none() {
                 let font = TextFont { font: fonts.as_ref().map(|f| f.bold.clone()).unwrap_or_default(), font_size: 28., ..default() };

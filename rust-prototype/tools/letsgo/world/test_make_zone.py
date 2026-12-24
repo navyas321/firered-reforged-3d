@@ -1314,16 +1314,19 @@ def test_a_material_s_highlight_picture_is_taken_with_its_light_colour(tmp_path,
 
 @pytest.mark.parametrize('shader', ['FieldCliffShader01', 'FieldRockShader', 'FieldGroundShader01', 'FieldObjectShader_Emission'])
 def test_a_material_whose_shadow_ramp_is_flat_white_says_so(tmp_path, shader):
-    def said_of(maps):
+    def said_of(maps, colors={}, lamp=()):
         model = dict(textures=['wall', 'white', 'grey'], materials=[dict(name='wall', shader=shader, maps=[('Texture01', 0)], switches={}, values={}, colors={})],
                      groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
-        settings = [dict(name='wall', shader=shader, switches={}, values={}, colors={}, render={},
-                         maps=[dict(slot='Texture01', picture='wall', sampler={})] + [dict(slot='ShadowToonTable', picture=p, sampler={}) for p in maps])]
+        settings = [dict(name='wall', shader=shader, switches={}, values={}, colors=colors, render={},
+                         maps=[dict(slot='Texture01', picture='wall', sampler={})] + [dict(slot='ShadowToonTable', picture=p, sampler={}) for p in maps]
+                         + [dict(slot='EmissionMap', picture=p, sampler={}) for p in lamp])]
         tex = folder(tmp_path / 'tex', wall=(200, 200, 150, 255), white=(255, 255, 255, 255), grey=(90, 90, 90, 255))
         j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
         return j['materials'][0]['extras']['lg']
     assert said_of(['white'])['flat'] == 1
     assert 'flat' not in said_of(['grey']) and 'flat' not in said_of([])
+    if shader == 'FieldObjectShader_Emission':      # a lamp's globe or Victory Road's column: what glows keeps the lighting that draws its glow
+        assert 'flat' not in said_of(['white'], colors={'EmissionColor': (0.2, 0.6, 1.0)}, lamp=['white'])
 
 
 def test_a_flat_cliff_with_no_light_ramp_keeps_no_picture_where_the_ramp_lies(tmp_path):
@@ -1423,6 +1426,34 @@ def test_a_black_picture_of_soft_alpha_laid_over_a_room_is_a_shade_and_is_blende
     im.save(os.path.join(tex, 'dark.png'))
     j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
     assert j['materials'][0]['alphaMode'] == 'BLEND'
+
+
+def test_a_shade_over_a_room_is_read_as_its_picture_is_stored(tmp_path):
+    """Viridian Gym's walkway: the gym's darkness stood solid black over the player, where Let's Go shows him whole on the carpet. The game turns
+    every object picture's V, so the maker writes a shade's V turned: the two cancel, and the clear end stays where the piece's coordinates say."""
+    from PIL import Image
+    colours = {}
+    model = dict(textures=['dark'], materials=[dict(name='ShaderfxShader27', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={'BlendMode': 5}, colors=colours)],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+    settings = [dict(name='ShaderfxShader27', shader='FieldObjectShader', switches={}, values={'BlendMode': 5}, colors=colours, render={},
+                     maps=[dict(slot='Texture01', picture='dark', sampler={})])]
+    tex = folder(tmp_path / 'tex', dark=(0, 0, 0, 255))
+    im = Image.new('RGBA', (4, 4), (0, 0, 0, 255))
+    for x in range(4):
+        im.putpixel((x, 0), (0, 0, 0, 0))
+        im.putpixel((x, 1), (0, 0, 0, 90))
+    im.save(os.path.join(tex, 'dark.png'))
+
+    def first_v(picture_colour=None):
+        if picture_colour:
+            Image.new('RGBA', (4, 4), picture_colour).save(os.path.join(tex, 'dark.png'))
+        j, rows = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / ('world%s' % (picture_colour is not None))), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+        primitive, = j['meshes'][0]['primitives']
+        return [v for _, v in rows(primitive['attributes']['TEXCOORD_0'])]
+
+    shade = first_v()
+    plain = first_v((200, 40, 40, 255))      # no shade: the file's V as it is, which the game turns
+    assert shade == pytest.approx([1.0 - v for v in plain])
 
 
 def test_a_rock_with_a_flat_shadow_ramp_carries_its_light_ramp_and_colour(tmp_path):
@@ -2751,6 +2782,42 @@ def test_a_forest_of_one_material_gives_one_bush_of_its_commonest_cut_and_nothin
     assert (mx, mz) == (150 / make_zone.UNITS, 50 / make_zone.UNITS)
 
 
+def fir(x):
+    """[the triangles] of a fir standing at x as Let's Go builds it, in cells: a trunk 0.9 wide and 4.8 high, a skirt 4.4 wide whose low edge is
+    1.4 up, a bough 1.8 wide set 1.2 off the axis, a cap; no two share a corner."""
+    mid = x + 0.45
+    return [[(x, 0, 0), (x + 0.9, 0, 0), (x, 4.8, 0.9)],
+            [(mid - 2.2, 1.4, 0.45), (mid + 2.2, 1.4, 0.45), (mid, 2.4, 0.45)],
+            [(mid + 0.3, 3.5, 0.45), (mid + 2.1, 3.5, 0.45), (mid + 1.2, 3.8, 0.45)],
+            [(mid - 0.35, 4.7, 0.45), (mid + 0.35, 4.7, 0.45), (mid, 5.0, 0.45)]]
+
+
+def as_faces(triangles):
+    return [(0, 0, [3 * n, 3 * n + 1, 3 * n + 2], 0, points) for n, points in enumerate(triangles)]
+
+
+def test_a_forest_of_one_material_gives_a_whole_tree_every_cluster_of_its_own_trunk():
+    """Berry Forest's trees were poles with a tuft: the skirts begin low on the trunk and reach 2.5 cells out, and only a cluster within 1.3 of the
+    trunk and over its middle was kept (7 of the fir's 26). A leaf cluster is its nearest trunk's, whole."""
+    u = make_zone.UNITS
+    bush = [[(30, 1, 0), (31, 1, 0), (30, 2, 0)]]
+    points = [tuple(c * u for c in p) for face in fir(0) + fir(8) + bush for p in face]
+    data = b''.join(struct.pack('<3f', *p) for p in points)
+    mesh_ = dict(attrs=[dict(type=0, fmt=0, count=3)], data=data, polys=[dict(material=0, faces=list(range(len(points))))])
+    model = dict(textures=[], materials=[dict(name='leaf', maps=[])], groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh_])
+    tree, (mx, mz), low = make_zone.one_tree(model, 'leaf', 'leaf')
+    assert tree['meshes'][0]['polys'][0]['faces'] == list(range(12)) and tree['whole'] and low == 0
+    assert (mx, mz) == pytest.approx((0.45, 0.45))
+
+
+def test_a_trunk_with_no_leaf_low_on_it_is_not_taken():
+    trunk, skirt, _, cap = fir(0)
+    assert make_zone.whole_tree(as_faces([trunk, cap])) is None
+    skirt = [(x, 0.3 * 4.8, z) for x, _, z in skirt]
+    faces, mx, _ = make_zone.whole_tree(as_faces([trunk, cap, skirt]))
+    assert len(faces) == 3 and mx == pytest.approx(0.45)
+
+
 def test_a_tree_alone_is_cut_where_its_crown_stands():
     """The dress took the first trunk of the map and whatever crown was near it: Route 1's first trunks are its far edge's, whose crown is a
     plain hull."""
@@ -3894,3 +3961,168 @@ def test_the_cell_under_the_computer_is_shut_with_nothing_more_drawn():
 
     zone = {'zone': 'made', 'kind': 'room', 'cells': ['..'], 'heights': [[0, 0]]}
     assert make_zone.made_blocked([{'cell': [1, 0], 'what': 'under the computer'}], zone, Fake(), print) == ([], set())
+
+
+def test_the_machine_the_layers_ask_for_stands_with_what_it_says_of_the_heal(tmp_path):
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps({'healer': [5, 2]}), encoding='utf-8')
+    asked = make_zone.asked_of(str(tmp_path), 'z')
+    assert asked == [('healer', [5, 2])]
+
+    class Pieces:
+        def piece(self, name, parts=None):
+            assert (name, parts) == ('pc_machine.gfbmdl', None)
+            return 'pieces/m.glb', ['textures/m.png'], []
+
+        def heal(self):
+            return {'balls': [1]}
+    rows, files = make_zone.make_things(asked, dict(zone='z'), None, None, None, Pieces(), str(tmp_path), None)
+    assert rows == [dict(model='pieces/m.glb', at=[6.0, 0.0, 2.5], turn=0, scale=[1, 1, 1], heal={'balls': [1]})]
+    assert files == {'pieces/m.glb', 'textures/m.png'}
+
+
+
+def test_a_stair_is_as_wide_as_its_flight(monkeypatch):
+    """The donor's stair is two cells wide with a cheek past each side: on a flight of two it stood 2.4 wide, into the rock."""
+    cheeks = [(0, 0, [], 0, 0, 0, [(-0.2, 0, 0), (2.2, 0, 1)])]
+    monkeypatch.setattr(make_zone, 'edge_source', lambda *a: ('model', None, None, None))
+    monkeypatch.setattr(make_zone.made_edges, 'faced', lambda *a: cheeks)
+    monkeypatch.setattr(make_zone.made_edges, 'clipped', lambda model, faces, axes, cuts: (cuts[0][1], cuts[1][1]))
+    monkeypatch.setattr(make_zone, 'edge_model', lambda world, from_, found: ('%r %r %r' % (found[0][0], found[0][1], found[1][0]), set(), 0.0))
+    monkeypatch.setattr(make_zone, 'let_go', lambda source: None)
+    cuts, _ = make_zone.cliff_cuts(None, None, None, dict(stair=dict(material='m', **{'from': 'x'})))
+    zone = dict(kind='route', cells=['..', '..', '..'], heights=[[81, 81], [56, 56], [31, 31]], floor=['gg', 'ss', 'gg'],
+                floor_kinds={'g': 'grass', 's': 'stairs'})
+    spans = []
+    for piece in make_zone.stair_pieces(zone, cuts):
+        a, b, middle = map(float, piece['model'].split())
+        spans.append((round(piece['at'][0] + a - middle, 4), round(piece['at'][0] + b - middle, 4)))
+    assert sorted(spans) == [(0.0, 1.0), (1.0, 2.0)], spans
+
+
+@pytest.mark.parametrize('trunk, crown, big', [('leaf', 'leaf', True), ('trunk', 'crown', False)])
+def test_a_forest_of_one_material_cuts_one_tree_in_two_sizes(tmp_path, monkeypatch, trunk, crown, big):
+    """A small fir 1.5 cells wide and a big one 3.5 wide from the same cut; a dress of two materials keeps the one size."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        entry = dict(json.load(f)['kinds']['forest'], tree=dict(trunk=trunk, crown=crown))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / (entry['from'] + '.json')).write_text(json.dumps(dict(source=dict(pack='made/up'))))
+    few = tmp_path / 'dress.json'
+    few.write_text(json.dumps(dict(made=['forest'], kinds=dict(forest=entry))))
+    model = dict(materials=[dict(name=n, maps=[], values={}) for n in (entry['floor'], trunk, crown)], textures=[])
+    monkeypatch.setattr(make_zone, 'DRESS', str(few))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, [], str(tmp_path)))
+    monkeypatch.setattr(make_zone, 'Pictures', lambda world, texdir: None)
+    monkeypatch.setattr(make_zone, 'triangles', lambda *a: [])
+    monkeypatch.setattr(make_zone, 'repeat_of', lambda *a: 1.0)
+    monkeypatch.setattr(make_zone.made_gates, 'parts', lambda kind, n: [(0, None)])
+    monkeypatch.setattr(make_zone.made_gates, 'built', lambda kind, blocks, textures, materials: blocks[0][0])
+    monkeypatch.setattr(make_zone, 'zone_glb', lambda built, *a: (repr(built).encode(), []))
+    monkeypatch.setattr(make_zone, 'write', lambda path, data: None)
+    monkeypatch.setattr(make_zone, 'worn', lambda data: set())
+    monkeypatch.setattr(make_zone, 'one_tree', lambda *a: (dict(whole=True), (0, 0), 1.0))
+    monkeypatch.setattr(make_zone, 'footprint', lambda tree: 4.7)
+    dress, _ = make_zone.kind_dress('romfs', str(tmp_path), str(tmp_path), 'forest')
+    assert dress['wall_scale'] == round(1.5 / 4.7, 4) and dress['wall_lift'] == round(-1.0 * dress['wall_scale'], 4)
+    if big:
+        assert dress['wall_big'] == dict(scale=round(3.5 / 4.7, 4), lift=round(-1.0 * round(3.5 / 4.7, 4), 4))
+    else:
+        assert 'wall_big' not in dress
+
+
+def forest_stood(rows):
+    """(the cells with a big tree, the cells with a small one) of a place drawn as rows: '#' a tree cell, '.' open."""
+    zone = dict(cells=[r for r in rows], walls=[''.join('t' if c == '#' else ' ' for c in r) for r in rows])
+    dress = dict(floor=dict(ground='g'), wall='tree', wall_scale=0.3, wall_lift=0.0, wall_big=dict(scale=0.7, lift=0.0))
+    stood = [p for p in make_zone.dressed(zone, dress, ground=False) if p['model'] == 'tree']
+    assert {p['scale'][0] for p in stood} <= {0.3, 0.7}
+    return tuple(sorted((int(p['at'][0]), int(p['at'][2])) for p in stood if p['scale'][0] == s) for s in (0.7, 0.3))
+
+
+def test_a_wide_wood_stands_big_firs_and_a_thin_one_small():
+    assert forest_stood(['.###.'] * 9) == ([(2, 0), (2, 3), (2, 6), (2, 8)], [])
+    big, small = forest_stood(['.##.'] * 4)
+    assert big == [] and len(small) == 8
+
+
+def test_every_tree_cell_holds_a_trunk_or_stands_beside_a_big_one():
+    rows = ['............',
+            '.#####......',
+            '.#####...#..',
+            '.#####......',
+            '.#####......',
+            '.#####......',
+            '............',
+            '.#..........',
+            '.#..........',
+            '.#..........',
+            '.######.....',
+            '............']
+    big, small = forest_stood(rows)
+    tree = {(x, z) for z, r in enumerate(rows) for x, c in enumerate(r) if c == '#'}
+    near = lambda a, b: max(abs(a[0] - b[0]), abs(a[1] - b[1])) <= 1
+    assert big and small and (9, 2) in small
+    assert all(c in big or c in small or any(near(c, b) for b in big) for c in tree), 'every tree cell is filled'
+    assert all((b[0] + dx, b[1] + dz) in tree for b in big for dx in (-1, 0, 1) for dz in (-1, 0, 1)), 'no big crown leans over a walk'
+    assert not any(a != b and near(a, b) for a in big for b in big)
+
+
+def test_the_forests_setup_row_names_every_place_of_a_kind_cut_from_one_material():
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    row = os.path.join(os.path.dirname(make_zone.DRESS), '..', '..', '..', '..', 'installer', 'recipes', 'letsgo_world', 'forest-trees.json')
+    with open(row, encoding='utf-8') as f:
+        areas = json.load(f)['areas']
+    firs = {k for k, v in table['kinds'].items() if 'tree' in v and v['tree']['trunk'] == v['tree']['crown']}
+    assert sorted(areas) == sorted(place for place, kind in table['places'].items() if kind in firs)
+
+
+def test_a_sign_is_cut_as_long_as_let_s_go_s_sign_and_stood_whole_on_its_cell():
+    """One Island's lab sign was the left half of Pallet's: its board is 1.6 cells wide and one cell's length was cut from it. Two cells are cut
+    (the whole board) and a sign on one cell stands at half the run."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        sign = json.load(f)['edges']['s']
+    assert sign['length'] == 2
+    assert make_zone.made_edges.through({(3, 4)}, sign['length']) == [((3.5, 4.5), 0, 0.5)]
+
+
+def test_no_block_is_drawn_where_the_dock_s_truck_lies():
+    """The truck's own ground was drawn as two wall blocks: one flat pale box inside the truck."""
+    rows = [{'cell': [44, 8], 'what': 'truck'}, {'cell': [45, 8], 'what': 'truck'}]
+    assert make_zone.made_blocked(rows, {'zone': 't'}, None, None) == ([], set())
+
+
+def test_a_glow_read_by_the_second_coordinates_says_so_to_the_game(tmp_path, monkeypatch):
+    """Victory Road's columns: Emission_UV 1, a round soft spot placed by the model's second coordinates. Read by the first it lit every
+    loose block's whole top orange, as if the blocks hung lit in the air."""
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=4, fmt=0, count=2)]
+    data = b''.join(struct.pack('<3f4f', x, 0, z, 0, 0, 0.25, 0.25) for x, z in ((100, 100), (200, 100), (100, 200)))
+    names = ('second', 'first')
+    model = dict(textures=['wood'], materials=[dict(name=n, shader='FieldObjectShader_Emission', maps=[('Texture01', 0)], switches={}, values={}, colors={}) for n in names],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=i, faces=[0, 1, 2]) for i in range(2)], attrs=attrs, data=data)])
+    maps = [dict(slot=slot, picture='wood', sampler={}) for slot in ('Texture01', 'EmissionMap')]
+    settings = [dict(name=n, shader='FieldObjectShader_Emission', switches={}, values=dict(Emission_UV=uv), colors=dict(EmissionColor=[1.0, 0.24, 0.0]), render={}, maps=maps)
+                for n, uv in (('second', 1), ('first', 0))]
+    tex = folder(tmp_path / 'tex', wood=(90, 60, 30, 255))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, tex))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'z.json').write_text(json.dumps(dict(zone='z', origin=[0, 0], width=6, height=6, source=dict(pack='made/up'), spots=[])))
+    said = []
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == ['z'], said
+    j, _ = read((world / 'models' / 'z.glb').read_bytes())
+    out = {m['name']: m for m in j['materials']}
+    assert out['second']['emissiveTexture'].get('texCoord') == 1
+    assert 'texCoord' not in out['first']['emissiveTexture']
+    assert all('TEXCOORD_1' in p['attributes'] for p in j['meshes'][0]['primitives'])
+
+
+def test_a_shut_cell_where_firered_s_sign_stands_gets_a_signboard_and_no_tree(tmp_path):
+    """Vermilion's gym sign: the layer shuts its cell as a tree does, and a full fir stood there, over the cut tree's cell and in front of the
+    person behind. FireRed has a sign there: Pallet's signboard is made, as for every sign that answers."""
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'T.json').write_text(json.dumps(dict(cells={'sign:10,24': [3, 4], 'npc:1': [6, 6]},
+                                                               blocked=[dict(cell=[3, 4], what='tree'), dict(cell=[5, 4], what='tree')])))
+    asked = make_zone.asked_of(str(tmp_path), 'T')
+    assert [(what, row['cell']) for what, row in asked] == [('act', [3, 4]), ('blocked', [5, 4])]
+    assert asked[0][1]['behavior'] == 0x87

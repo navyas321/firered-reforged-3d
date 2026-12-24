@@ -476,7 +476,7 @@ pub(super) struct RideSmoke {
     tour_all: Vec<String>,
     tour_reached: Vec<String>,
     tour_failed: Vec<(String, String)>,
-    /// The warps of the tour's maps with no door or marker drawn (D-563: `rooms::warps_without_marker`), as (map, x, z, to).
+    /// The warps of the tour's maps with no door or marker drawn (D-563: `firered_native_prototype::furniture_plan::warps_without_marker`), as (map, x, z, to).
     tour_warp_gaps: Vec<(String, i32, i32, String)>,
     /// The `easychat` run: the profile its keys make (the word under the cursor on the second page in the first place).
     easy_chat_words: Vec<u16>,
@@ -2660,7 +2660,7 @@ pub(super) fn drive(
                     sm.view_shot = false;
                     if sm.sub as usize == VIEWS.len() {
                         // D-563: every warp of the map shows a door or a marker; the gaps go to tour-result.json for the playtest to file.
-                    if let Some(gaps) = firered_native_prototype::rooms::warps_without_marker(s.world.map(&map)) {
+                    if let Some(gaps) = firered_native_prototype::furniture_plan::warps_without_marker(s.world.map(&map)) {
                         for c in gaps {
                             let to = s.world.map(&map).warps.iter().find(|x| x.at == c).map(|x| x.map.clone()).unwrap_or_default();
                             sm.tour_warp_gaps.push((map.clone(), c.0, c.1, to));

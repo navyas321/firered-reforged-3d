@@ -72,3 +72,15 @@ def test_where_walls_alone_do_not_do_it_the_blank_beside_the_floor_is_walked_too
     opened = []
     goals, got, bad, acts = boulders.lay(fr, {(0, 0), (1, 0), (2, 0), (3, 0), (5, 0)}, {"npc:1": [2, 0], "warp:0,0": [0, 0]}, [], None, set(), opened, {(4, 0)})
     assert not bad and opened == [(4, 0)] and got["hole:5,0"] == (5, 0)
+
+
+def test_a_hole_only_a_boulder_with_no_flag_reaches_is_a_fault():
+    """D-1727 step 8: Seafoam B3F's boulder 5 stands above a hole and drops nothing for the story."""
+    fr = {"tiles": [[0] * 6, [0] * 6], "cells": [0] * 6 + [0x400] * 6, "behaviors": [0, 0, 0, 0, 0, boulders.HOLE] + [0] * 6,
+          "npcs": [{"local_id": 1, "at": [2, 0], "graphics": "OBJ_EVENT_GFX_PUSHABLE_BOULDER", "flag": "FLAG_A"}], "warps": [{"at": [0, 0]}], "coords": []}
+    two = dict(fr, npcs=fr["npcs"] + [{"local_id": 2, "at": [4, 1], "graphics": "OBJ_EVENT_GFX_PUSHABLE_BOULDER", "flag": "0"}])
+    # the flagged one has no cell on the plan; the one with no flag stands by the hole
+    ground = {(x, 0) for x in range(6)} | {(0, 1), (4, 1)}
+    cells = {"npc:2": [3, 0], "warp:0,0": [0, 0]}
+    _, got, bad, _ = boulders.lay(two, ground, cells, [], None)
+    assert any(n.startswith("hole") for n in bad), (got, bad)

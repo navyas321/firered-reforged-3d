@@ -144,6 +144,10 @@ impl Trail {
     pub fn stands_in_water(&self, water: impl Fn(i32, i32) -> bool) -> bool {
         water(self.at[0].round() as i32, self.at[1].round() as i32)
     }
+    /// Whether the player at `head` did not walk there from the last look: there was none, or it is farther than any step or hop.
+    pub fn jumps(&self, head: [f32; 2]) -> bool {
+        self.head().is_none_or(|last| gap_between(last, head) > RESET)
+    }
     /// Where the player was at the last look (the head of the trail).
     pub fn head(&self) -> Option<[f32; 2]> {
         self.points.last().map(|p| p.at)
@@ -228,6 +232,17 @@ impl Trail {
             self.gone += moved_by;
         }
     }
+}
+
+/// The cell the Pokemon is set on when the player is set down at `head` turned `facing` (warp, door, whiteout, FLY, a game just loaded):
+/// the one behind him, else one beside him, else the one ahead; never his own while any of the four is free.
+pub fn set_down(head: [f32; 2], facing: [f32; 2], free: impl Fn(i32, i32) -> bool) -> [f32; 2] {
+    let [fx, fz] = facing;
+    [[-fx, -fz], [fz, -fx], [-fz, fx], [fx, fz]]
+        .into_iter()
+        .map(|d| [head[0] + d[0], head[1] + d[1]])
+        .find(|c| free(c[0].round() as i32, c[1].round() as i32))
+        .unwrap_or(head)
 }
 
 /// FP-2: the party Pokemon that follows (the one the player chose), by the Pokemon itself.
@@ -453,6 +468,22 @@ impl Pop {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn set_down_anywhere_it_stands_on_a_free_cell_behind_him_never_on_his_own() {
+        let open = |_: i32, _: i32| true;
+        assert_eq!(set_down([4., 7.], [0., -1.], open), [4., 8.], "behind him");
+        for facing in [[0., 1.], [1., 0.], [-1., 0.], [0., -1.]] {
+            assert_ne!(set_down([4., 7.], facing, open), [4., 7.]);
+        }
+        let wall_behind = set_down([4., 7.], [0., -1.], |_, z| z != 8);
+        assert!(wall_behind[1] == 7. && wall_behind[0] != 4., "beside him: {wall_behind:?}");
+        assert_eq!(set_down([4., 7.], [0., -1.], |x, z| (x, z) == (4, 6)), [4., 6.], "ahead, the only one free");
+        let mut t = Trail::default();
+        assert!(t.jumps([4., 7.]), "no look yet");
+        t.reset("m", [4., 7.]);
+        assert!(!t.jumps([4., 8.]) && t.jumps([14., 7.]), "a step is walked, a FLY on the same map is not");
+    }
+
     #[test]
     fn a_pokemon_whose_place_is_water_is_known_to_stand_in_it() {
         // Through a warp onto (3, 3) facing north, with the sea on the row behind him.

@@ -9,6 +9,7 @@ import os
 import acts
 import anchors
 import boulders
+import centre
 from added import copy
 import checks
 import dress2
@@ -181,6 +182,15 @@ def walked_ever(place):
     return walked
 
 
+# water FireRed blocks (a cliff's foot) that the made grid swims: a SURF landing would walk past the move that keeps what lies beyond
+SHUT_WATER = {"four_island": [(4, y) for y in range(6, 11)]}     # above the rock of ROCK SMASH, the STAR PIECE beyond
+
+
+def shut_rows(place):
+    """The layer's `blocked` rows of an added place: each a rock in the water (nothing shuts unseen)."""
+    return [{"cell": list(c), "what": "rock"} for c in SHUT_WATER.get(place, ())]
+
+
 def layer(place, made, field=None):
     """The zone's layers file: nothing to match, the grid being FireRed's."""
     plan, (laid, shut) = _plan(place, made), _scripted(place, made, field)
@@ -192,8 +202,9 @@ def layer(place, made, field=None):
     answers = [{"cell": [i % w, i // w], "behavior": b} for w in (len(place["tiles"][0]),)
                for i, b in enumerate(place["behaviors"]) if b in acts.ACTS or b in ICE or b in (boulders.BUTTON, boulders.HOLE)]  # the grid being FireRed's, each on its own cell
     second = dress2.of(place)
-    return {**({"dress2": second} if second else {}), **({"acts": answers} if answers else {}), **({"gates": shut} if shut else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
-            "unplaced": [], "triggers": [], "walks": laid.walks, "named": laid.named, "stands": [], "trees": [], "faces": checks.faces(place, zone_form.zone(made), plan, zone_form.fr_grid(place)[0]), "doors_made": [], "pc": None}
+    healer = centre.healer(place, seen["spots"], plan.cells, seen["walked"])
+    return {**({"dress2": second} if second else {}), **({"acts": answers} if answers else {}), **({"gates": shut} if shut else {}), **({"blocked": shut_rows(place["id"])} if shut_rows(place["id"]) else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
+            "unplaced": [], "triggers": [], "walks": laid.walks, "named": laid.named, "stands": [], "trees": [], "faces": checks.faces(place, zone_form.zone(made), plan, zone_form.fr_grid(place)[0]), "doors_made": [], "pc": None, **({"healer": healer} if healer else {})}
 
 
 def faults(place, made, field=None, above=None):
@@ -263,6 +274,18 @@ def lead_in(folder, names, beside=()):
             json.dump(zones[name], f)
 
 
+def drop_left_layers(folder, ids):
+    """A layer of another zone's name for a place made here is an earlier build's (the place was laid on a Let's Go room then): it goes."""
+    layers = os.path.join(folder, "layers")
+    for name in os.listdir(layers):
+        path = os.path.join(layers, name)
+        if name.endswith(".json") and name[:-5] not in ids:
+            with open(path, encoding="utf-8") as f:
+                left = json.load(f).get("firered") in ids
+            if left:
+                os.remove(path)
+
+
 def write(folder, places, dress, field=None, rooms=(), heals=()):
     """The places' zones and layers into the made world `folder`, each listed once in index.json. Returns {place: faults}, the faulty ones only.
     `rooms`: place -> the made Let's Go zone it is a copy of (copy.source_of), written after the places its door leads to. `heals`: place -> the
@@ -296,6 +319,7 @@ def write(folder, places, dress, field=None, rooms=(), heals=()):
             index["areas"][place["id"]] = [place["id"]]
         if wrong:
             found[place["id"]] = wrong
+    drop_left_layers(folder, {p["id"] for p in places})
     retarget(folder, [p["id"] for p in places])
     lead_in(folder, [p["id"] for p in places])
     with open(os.path.join(folder, "index.json"), "w", encoding="utf-8") as f:

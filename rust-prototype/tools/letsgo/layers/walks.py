@@ -184,6 +184,19 @@ def stops(field, label):
     return None
 
 
+def posted_until(field, label):
+    """Who a map's on-load script stands elsewhere while a flag is not set: {local id: that flag}."""
+    if label not in field["labels"]:
+        return {}
+    data, names, flag, out = bytes(field["bytes"]), [h.replace("ScrCmd_", "") for h in field["handlers"]], None, {}
+    for name, arg in _block(data, names, field["labels"][label]):
+        if name == "checkflag":
+            flag = arg(0)
+        elif name == "call_if" and flag and arg(0, 1) == 0:
+            out.update({a(0): flag for inner, a in _block(data, names, arg(1, 4)) if inner == "setobjectxyperm"})
+    return out
+
+
 def posted(field, label):
     """Who a map's on-load script stands elsewhere while a flag is not set: {local id: (x, z)}."""
     if label not in field["labels"]:
@@ -427,14 +440,16 @@ def together(named):
 
 
 def lay(found, place, zone, plan, rows=()):
-    """A row {"walk": the list's label, "actor", "start": FireRed's cell} gives a walk its one start."""
+    """A row {"walk": the list's label, "actor", "start": FireRed's cell} gives a walk its one start; one with "to" (the zone's
+    cell) says where it ends. A row {"named": FireRed's cell, "to": the zone's} says where a cell a script names lies."""
     events, walked, faults = anchors.events(place), zone["walked"], []
     fr_walked, fr_ledges = zone_form.fr_grid(place)
     currents = {c for c, m in fr_ledges.movers.items() if m[1] == "current"}
     out = []
     for walk in found.walks:
         ends, label = [], "walk %s (%d)" % (walk["label"], walk["actor"])
-        pairs = [(tuple(r["start"]), _after(r["start"], walk["steps"])) for r in rows if r.get("walk") == walk["label"] and r.get("actor") == walk["actor"]] or walk["ends"]
+        pairs = [(tuple(r["start"]), _after(r["start"], walk["steps"])) for r in rows if r.get("walk") == walk["label"] and r.get("actor") == walk["actor"] and "start" in r] or walk["ends"]
+        said = next((tuple(r["to"]) for r in rows if r.get("walk") == walk["label"] and r.get("actor") == walk["actor"] and "to" in r), None)
         if pairs is walk["ends"]:  # the script walks through no wall: a start its steps cannot be walked from is not one it plays from
             pairs = [(s, e) for s, e in pairs if _walks(s, walk["steps"], fr_walked)] or pairs
         if walk["steps"] and not pairs and walk["actor"] != CAMERA:
@@ -453,6 +468,7 @@ def lay(found, place, zone, plan, rows=()):
                 b = _laid(end, events, plan, walked)
             if b is None and a is not None and walk["kind"] == "straight":  # he walks off: the steps, from where he is laid
                 b = (a[0] + end[0] - start[0], a[1] + end[1] - start[1])
+            b = said or b
             if b is not None and b not in ground and not stays:
                 b = anchors._free(ground, set(), b)  # a walk ends where one can stand (an anchor may be a thing on a table)
             if a is None or b is None:
@@ -474,5 +490,6 @@ def lay(found, place, zone, plan, rows=()):
                     del laid["beside"]
                 break
         out.append(laid)
-    named = together([[c[0], c[1], *z] for c in sorted(set(found.named) | cracking(place)) for z in [_laid(c, events, plan, walked, 1 << 20)] if z is not None])
+    by_row = {tuple(r["named"]): tuple(r["to"]) for r in rows if "named" in r}
+    named = together([[c[0], c[1], *z] for c in sorted(set(found.named) | cracking(place)) for z in [by_row.get(c) or _laid(c, events, plan, walked, 1 << 20)] if z is not None])
     return Laid(out, named, sorted(set(faults)))

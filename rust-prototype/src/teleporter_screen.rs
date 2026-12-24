@@ -16,7 +16,7 @@
 use super::{field_screen::Field, Simulation};
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
-use firered_native_prototype::rooms::Side;
+use firered_native_prototype::floor_geom::Side;
 use firered_native_prototype::teleporter_scene::{Lamp, Machine, Machines};
 
 /// Where the top of a wall block of a map drawn as plain blocks lies (presentation.rs spawn_map_blocks: 0.55 high, its
@@ -135,6 +135,17 @@ pub(super) fn bead_spot(cable: (Vec3, Vec3, Side), right: Vec3, left: Vec3, i: u
     Vec3::new(at.x, (lo.y + hi.y) / 2., at.z)
 }
 
+/// The two machines and the pipe of Let's Go's own cottage (room r025r0101, a made zone), measured from its model in the
+/// room's metres: the room builder places no piece in a made zone.
+pub(super) fn made_cottage() -> Built {
+    let spot = |x: f32, y: f32, z: f32| Vec3::from(firered_native_prototype::world_zone::placed([x, y, z]));
+    let pod = |from: f32, to: f32| {
+        let (lo, hi) = (spot(from, 0.23, 2.67), spot(to, 2.04, 3.91));
+        Pod { lo, hi, front: Side::South, door: Some((lo, hi)), lamp: None }
+    };
+    Built { pods: [pod(9.94, 10.94), pod(5.48, 6.48)], cable: Some((spot(5.50, 2.81, 2.67), spot(10.92, 3.04, 3.62), Side::South)) }
+}
+
 /// The pieces of the map `map` the lights go on, when the room is built: a machine for each of `machines`' lamps, matched by x, and
 /// the cable. None when the room has no machine piece (the assets are missing: FireRed's blocks).
 pub(super) fn gather<'a>(map: &str, machines: &Machines, pieces: impl Iterator<Item = &'a PlacedPiece>, doors: &[(&PlacedDoor,)]) -> Option<Built> {
@@ -239,7 +250,7 @@ pub(super) fn update(
     let found = Machines::find(s.world.map(&s.game.map));
     let built = found.as_ref().and_then(|m| {
         let doors: Vec<(&PlacedDoor,)> = door_pieces.iter().map(|(d, _)| (d,)).collect();
-        gather(&s.game.map, m, pieces.iter(), &doors)
+        gather(&s.game.map, m, pieces.iter(), &doors).or_else(|| (!s.world.map(&s.game.map).heights.is_empty()).then(made_cottage))
     });
     if draw.looked.0 != s.game.map || draw.looked.1 != built {
         draw.looked = (s.game.map.clone(), built);
@@ -258,7 +269,8 @@ pub(super) fn update(
         if let Ok((mut t, mut v)) = placed.get_mut(e) {
             t.translation = at;
             t.scale = scale;
-            *v = if shown { Visibility::Inherited } else { Visibility::Hidden };
+            // Let's Go's scene has its own lights: these are out of it while it plays.
+            *v = if shown && scene.replica_left == 0 { Visibility::Inherited } else { Visibility::Hidden };
         }
     };
     for (i, machine) in [m.right, m.left].into_iter().enumerate() {
@@ -484,6 +496,16 @@ mod tests {
     }
 
     /// BUG-b28c2333 (bill-green-cards): the cut-out dome is lit round; a block's own lamp stays a block.
+    #[test]
+    fn the_made_cottages_glows_lie_on_its_two_machines_doors() {
+        let built = made_cottage();
+        let foot = built.pods.map(|p| door_spot(&p).0);
+        assert!((foot[0].x - 9.94).abs() < 0.01 && (foot[1].x - 5.48).abs() < 0.01, "right, then left: {foot:?}");
+        // Each door of the model is a metre wide: a wider sheet of light covered the pipe beside it.
+        assert!(built.pods.map(|p| door_spot(&p).1).iter().all(|w| (w - 1.0).abs() < 0.01));
+        assert!(foot.iter().all(|f| (f.z - 3.42).abs() < 0.02), "{foot:?}");
+    }
+
     #[test]
     fn a_cut_out_lamp_is_lit_as_a_dome() {
         let cut = Pod { lamp: Some((Vec3::ZERO, Vec3::ONE)), ..pod(3.) };

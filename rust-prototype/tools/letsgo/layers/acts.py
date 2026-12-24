@@ -5,6 +5,7 @@ thing nearest it. What finds no cell is named, never dropped."""
 import re
 
 import anchors
+import walks
 
 # the behaviours FireRed's table answers (metatile_scripts.rs ROWS)
 ACTS = frozenset(range(0x81, 0x84)) | frozenset(range(0x85, 0xA4)) - {0x9C, 0x9D}
@@ -119,6 +120,201 @@ def currents(place, rows, part=None):
         if at in ways:
             out.append([cell[0], cell[1], ways[at]])
     return out
+
+
+# Let's Go's own ways of a current's box (the arrow floors' numbers); 4 is where it stops
+BOX_WAYS = ("north", "south", "west", "east")
+
+
+def _under_boxes(zone, part=None):
+    """-> (the zone's water cells, {cell: the way number of the box that covers most of it})."""
+    rows = zone["cells"]
+    x0, z0, x1, z1 = part or (0, 0, max(map(len, rows)), len(rows))
+    water = {(x, z) for z in range(z0, min(z1, len(rows))) for x in range(x0, min(x1, len(rows[z]))) if rows[z][x] == "~"}
+    covered = {}
+    for s in zone.get("spots", ()):
+        if s["kind"] != "mover" or s.get("type") != 1 or "half" not in s:
+            continue
+        (x, _, z), (hx, hz) = s["at"], s["half"]
+        for c in water:
+            share = max(0.0, min(x + hx, c[0] + 1) - max(x - hx, c[0])) * max(0.0, min(z + hz, c[1] + 1) - max(z - hz, c[1]))
+            if share > 1e-6 and share >= covered.get(c, (0.0,))[0]:
+                covered[c] = (share, s["way"])
+    return water, {c: w for c, (_, w) in covered.items()}
+
+
+def boxed(zone, part=None):
+    """Let's Go's current boxes on the zone's water (D-1727): a water cell takes the way of the box that covers most of it (equal: the
+    later row), and a current goes on over open water to the next box, door or shore. -> [[x, z, way]]."""
+    water, covered = _under_boxes(zone, part)
+    doors = {tuple(c) for d in zone.get("doors", ()) for c in d["cells"]}
+    ways = {c: BOX_WAYS[w] for c, w in covered.items() if w < len(BOX_WAYS)}
+    for c, way in list(ways.items()):
+        dx, dz = {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}[way]
+        n = (c[0] + dx, c[1] + dz)
+        while n in water and n not in covered and n not in doors and n not in ways:
+            ways[n] = way
+            n = (n[0] + dx, n[1] + dz)
+    return [[x, z, way] for (x, z), way in sorted(ways.items())]
+
+
+WAY_STEP = {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0), "waterfall": (0, 1)}
+BESIDE = ((0, 1), (0, -1), (1, 0), (-1, 0))
+
+
+def current_faults(zone, ways):
+    """No current cell with no way out (D-1727 step 3): each is followed; a loop, or an end that is no door, no stop box and not beside
+    walked ground, is a fault line. `ways`: [[x, z, way]]. -> [str]."""
+    rows = zone["cells"]
+    at = {(x, z): way for x, z, way in ways}
+    doors = {tuple(c) for d in zone.get("doors", ()) for c in d["cells"]}
+    stops = {c for c, w in _under_boxes(zone)[1].items() if w >= len(BOX_WAYS)}
+    ground = lambda c: 0 <= c[1] < len(rows) and 0 <= c[0] < len(rows[c[1]]) and rows[c[1]][c[0]] == "."
+    out = []
+    for start in sorted(at):
+        cell, seen = start, set()
+        while cell in at and cell not in seen:
+            seen.add(cell)
+            last, cell = cell, (cell[0] + WAY_STEP[at[cell]][0], cell[1] + WAY_STEP[at[cell]][1])
+        if cell in seen:
+            line = "a current goes round at %d,%d" % cell
+        elif cell in doors or cell in stops or ground(cell) or any(ground((e[0] + dx, e[1] + dz)) for e in (last, cell) for dx, dz in BESIDE):
+            continue
+        else:
+            line = "a current ends with no way out at %d,%d" % last
+        if line not in out:
+            out.append(line)
+    return out
+
+
+def water_pairs(place, zone, holes=(), rides=()):
+    """Rule 3: where FireRed's water places lie on the zone's (FireRed's cell, the made cell). `holes`: (the cell of this place a fall lands
+    on, the zone door's arrive); `rides`: the same of a script's warp after a ride. -> (pairs, fault lines)."""
+    ways = {(x, z): way for x, z, way in boxed(zone)}
+    pairs, faults, taken = [], [], {}
+    for fr, made in sorted((tuple(a), tuple(b)) for a, b in holes):
+        n = taken.get(made, 0)
+        taken[made] = n + 1
+        dx, dz = WAY_STEP.get(ways.get(made), (0, 1))
+        pairs.append((fr, (made[0] + n * abs(dz), made[1] + n * abs(dx))))  # two on one cell lie side by side across the channel
+    landed = sorted(tuple(n["at"]) for n in place.get("npcs", ()) if n.get("graphics", "").endswith("PUSHABLE_BOULDER") and n.get("script") in (None, "0x0"))
+    sunk = sorted(tuple(s["cell"]) for s in zone.get("spots", ()) if s["kind"] == "object" and "kairiki_rock" in str(s.get("model")) and s["at"][1] < 0)
+    if len(landed) == len(sunk):
+        pairs += list(zip(landed, sunk))
+    else:
+        faults.append("%d landed boulders and %d sunk ones" % (len(landed), len(sunk)))
+    return pairs + [(tuple(a), tuple(b)) for a, b in rides], faults
+
+
+def _groups(cells):
+    """Cells that touch, whatever their ways."""
+    left, out = set(cells), []
+    while left:
+        group = [left.pop()]
+        for x, z in group:
+            for dx, dz in BESIDE:
+                if (x + dx, z + dz) in left:
+                    left.remove((x + dx, z + dz))
+                    group.append((x + dx, z + dz))
+        out.append(sorted(group))
+    return sorted(out)
+
+
+def _behaviour_cells(behaviours, width):
+    return {(i % width, i // width): CURRENTS[b] for i, b in enumerate(behaviours) if b in CURRENTS}
+
+
+def currents_laid(place, zone, pairs, part=None):
+    """Rules 4 and 5: Let's Go's boxes, and FireRed's own current cells only where Let's Go has none, by group (cells that touch side by
+    side, of any way, each layout by itself): a group the stopped layout keeps, and a group whose nearest pair lies in water no box
+    touches. The nearest pair has the least Manhattan distance, in FireRed's cells, from its FireRed cell to any cell of the group (equal:
+    the lower z, then x); the whole group moves by its step, on water only. -> (currents, currents_stopped)."""
+    boxes = {(x, z): way for x, z, way in boxed(zone, part)}
+    water = _under_boxes(zone, part)[0]
+    pools = _groups(water)
+    width = len(place["tiles"][0])
+    kept = {}
+    for other in place.get("alt_layouts") or ():
+        if other["name"] == "current_stopped":
+            kept = _behaviour_cells(other["behaviors"], width)
+
+    def moved(theirs, calm_only):
+        out = {}
+        for group in _groups(theirs):
+            if not pairs:
+                break
+            fr, made = min(pairs, key=lambda p: (min(abs(p[0][0] - x) + abs(p[0][1] - z) for x, z in group), p[0][1], p[0][0]))
+            pool = next((g for g in pools if tuple(made) in g), [])
+            if calm_only and (not pool or any(c in boxes for c in pool)):
+                continue
+            for x, z in group:
+                cell = (x + made[0] - fr[0], z + made[1] - fr[1])
+                if cell in water:
+                    out[cell] = theirs[(x, z)]
+        return out
+
+    stopped = moved(kept, False)
+    ways = dict(boxes)
+    for cell, way in list(moved(_behaviour_cells(place["behaviors"], width), True).items()) + list(stopped.items()):
+        ways.setdefault(cell, way)
+    listed = lambda d: [[x, z, way] for (x, z), way in sorted(d.items())]
+    return listed(ways), listed(stopped)
+
+
+def ride_end(zone, ways, start):
+    """A scripted ride ends on the last cell of the made stream that is no door cell. -> the cell, or None with no current at `start`."""
+    at = {(x, z): way for x, z, way in ways}
+    doors = {tuple(c) for d in zone.get("doors", ()) for c in d["cells"]}
+    cell, end, seen = tuple(start), None, set()
+    while cell in at and cell not in seen and cell not in doors:
+        seen.add(cell)
+        end = cell
+        cell = (cell[0] + WAY_STEP[at[cell]][0], cell[1] + WAY_STEP[at[cell]][1])
+        if cell not in at and cell not in doors and 0 <= cell[1] < len(zone["cells"]) and 0 <= cell[0] < len(zone["cells"][cell[1]]) and zone["cells"][cell[1]][cell[0]] == "~":
+            end = cell
+    return end
+
+
+def comes_to(zone, ways, start, goal):
+    """Whether a player afoot or surfing comes from `start` to `goal`: on a current cell the only step is its way."""
+    rows = zone["cells"]
+    at = {(x, z): way for x, z, way in ways}
+    seen, todo = {tuple(start)}, [tuple(start)]
+    while todo:
+        x, z = todo.pop()
+        for dx, dz in ([WAY_STEP[at[(x, z)]]] if (x, z) in at else BESIDE):
+            n = (x + dx, z + dz)
+            if n not in seen and 0 <= n[1] < len(rows) and 0 <= n[0] < len(rows[n[1]]) and rows[n[1]][n[0]] in ".~":
+                seen.add(n)
+                todo.append(n)
+    return tuple(goal) in seen
+
+
+def water_places(name, place, zone_id, data, zones_of, firered, field):
+    """Rule 3's holes and rides for the place `name` on `zone_id`, from the other floors: a hole of theirs that drops here and the door of
+    their zones that arrives on water; a ride's script warp and the wide door the stream leaves by. -> (holes, rides, fault lines)."""
+    rows = data[zone_id]["cells"]
+    wet = lambda c: 0 <= c[1] < len(rows) and 0 <= c[0] < len(rows[c[1]]) and rows[c[1]][c[0]] == "~"
+    falls, arrivals, rides = [], [], []
+    for other, theirs in sorted(firered.items()):
+        if not theirs.get("tiles") or "behaviors" not in theirs:
+            continue
+        width = len(theirs["tiles"][0])
+        down = [w for w in theirs.get("warps", ()) if w.get("map") == name and theirs["behaviors"][w["at"][1] * width + w["at"][0]] == FALL]
+        if not down:
+            continue
+        doors = [d for z in zones_of.get(other, ()) if z in data for d in data[z].get("doors", ()) if d.get("to") == zone_id and d.get("arrive") and wet(d["arrive"])]
+        falls += [tuple(w["to"]) for w in down]
+        arrivals += [tuple(d["arrive"]) for d in doors if len(d["cells"]) == 1]
+        label = "%s_OnFrame" % theirs.get("source")
+        if field and label in field["labels"]:
+            names = [h.replace("ScrCmd_", "") for h in field["handlers"]]
+            warps = [(arg(3), arg(5)) for command, arg in walks._block(bytes(field["bytes"]), names, field["labels"][label]) if command == "warp"]
+            rides += [(cell, tuple(d["arrive"])) for cell in warps for d in doors if len(d["cells"]) > 1]
+    falls, arrivals = sorted(set(falls)), sorted(arrivals)
+    if len(falls) == len(arrivals):
+        return list(zip(falls, arrivals)), rides, []
+    return [], rides, ["%d falls onto water and %d hole doors" % (len(falls), len(arrivals))] if arrivals else []
 
 
 def currents_stopped(place, rows, part=None):

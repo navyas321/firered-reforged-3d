@@ -35,6 +35,16 @@ def test_a_way_round_a_cut_tree_is_earlier_than_firered():
     assert earlier[("a", "npc:2")] == (0, cut) and not later
 
 
+def test_a_finished_layer_names_the_tree_walked_round_and_no_other():
+    """A tree across the way of a room: alone on a plain zone it is walked round; with the rows beside it walled it is not."""
+    maps = {"a": place("a", ["....."], npcs=[thing(1, 2, 0, "OBJ_EVENT_GFX_CUT_TREE"), thing(2, 4, 0)], warps=[{"at": [0, 0], "map": "b"}])}
+    zones = {"z": dict(zone("z", [".....", "....."]), doors=[{"id": "d", "cells": [[0, 0]], "to": "y", "arrive": [0, 0]}])}
+    layer = {"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [2, 0], "npc:2": [4, 0]}, "trees": []}
+    walled = dict(layer, blocked=[{"cell": [x, 1], "what": "wall"} for x in range(5)])
+    assert [(p, k) for p, k, _ in close.walked_round(maps, zones, [layer], {})] == [("a", "cut")]
+    assert close.walked_round(maps, zones, [walled], {}) == []
+
+
 def test_a_plan_that_needs_surf_for_a_dry_way_is_later():
     maps = {"a": place("a", ["..."], npcs=[thing(1, 2, 0)])}
     zones = {"z": zone("z", [".~#."])}
@@ -273,6 +283,12 @@ def test_a_puzzle_s_boulder_holds_no_gap_either():
     assert held.holders(holed, "strength", cells) == []
 
 
+def test_a_boulder_not_there_until_it_is_dropped_holds_no_way():
+    """Seafoam B4F: its two boulders, taken for holders, were moved and ringed ARTICUNO in rock."""
+    fallen = place("a", ["......"], npcs=[dict(thing(1, 2, 0, "OBJ_EVENT_GFX_PUSHABLE_BOULDER"), flag="FLAG_HIDE_SEAFOAM_B4F_BOULDER_1")])
+    assert held.holders(fallen, "strength", {"npc:1": [2, 0]}) == []
+
+
 def test_a_line_s_cell_on_firered_s_wall_is_judged_by_crossing_not_as_a_thing_reached():
     """A guard's line runs on into FireRed's walls (Route 23): those cells lie on Let's Go's floor, and the line is leaked only when crossed."""
     coords = [{"at": [2, y], "script": "X_EventScript_CascadeBadgeGuard"} for y in (0, 1)]
@@ -455,3 +471,12 @@ def test_a_house_walked_through_from_its_front_door_on_a_wall_cell_leads_to_the_
     zones = {"z": zone("z", [".....", ".....", "....."])}
     layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "warp:1,1": [1, 1], "warp:3,1": [3, 1], "npc:1": [0, 2], "npc:2": [4, 0]}}]
     assert held.leaks(maps, zones, layers, {}) == {}
+
+
+def test_a_zone_padded_past_its_east_join_still_has_its_way_out():
+    """Route 9's piece ends short of the zone's rows: the east join was empty, and nothing behind it was checked."""
+    maps = {"a": dict(place("a", ["....."], npcs=[thing(1, 2, 0, "OBJ_EVENT_GFX_CUT_TREE")], warps=[{"at": [0, 0], "map": "b", "to": [0, 0]}]),
+                      connections=[{"direction": "right", "map": "b"}])}
+    zones = {"z": dict(zone("z", [".....  ", ".....  "]), joins=[{"to": "y", "side": "east", "offset": [4, 0]}])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [2, 0]}}]
+    assert held.leaks(maps, zones, layers, {}) == {("a", "cut"): ["the east join reaches warp:0,0", "warp:0,0 reaches the east join"]}

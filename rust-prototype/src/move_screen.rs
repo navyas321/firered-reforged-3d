@@ -62,6 +62,12 @@ pub(super) fn tint_distance(on_backdrop: bool, battlers: &[(f32, f32)], room: f3
 #[derive(Component)]
 pub(super) struct TintFloor;
 
+/// What marks the ground's veil. Its mesh is laid anew wherever the camera goes, and the box Bevy culls a mesh by is taken once, from the
+/// first one: past the first cut the veil was culled by a box left behind, and the ground stayed light up to the standing veil's edge.
+fn on_the_ground() -> (TintFloor, bevy::camera::visibility::NoFrustumCulling) {
+    (TintFloor, bevy::camera::visibility::NoFrustumCulling)
+}
+
 /// Where the veil of the backdrop lies on the ground: the standing veil meets the ground in a straight line, and the ground nearer
 /// than that line stayed light, so its lower edge showed across the view. This one covers the ground from under the camera to that
 /// line. It lies along the ground from the near battler's feet `near` to the far one's `far` (a sloped route), and ends exactly where
@@ -95,10 +101,38 @@ const DRAPE: usize = 24;
 /// way, every corner a finger over the ground under it (`height`). A flat veil through the Pokemon's feet lay under ground that rose,
 /// and there the standing veil's lower edge showed as a straight dark line. The corners in the world and the triangles.
 pub(super) fn draped(floor: &Transform, height: &dyn Fn(f32, f32) -> f32) -> (Vec<[f32; 3]>, Vec<u32>) {
+    draped_to(floor, height, None)
+}
+
+/// `draped`, its far edge on the standing veil (`stands`: the camera's place, its forward and how deep that veil stands):
+/// the flat veil meets it in a straight line, ground that rises or falls meets it nearer or farther, and a veil cut at the
+/// flat one's length left a light strip short of it or lay twice as dark beyond it.
+pub(super) fn draped_to(floor: &Transform, height: &dyn Fn(f32, f32) -> f32, stands: Option<(Vec3, Vec3, f32)>) -> (Vec<[f32; 3]>, Vec<u32>) {
     let n = DRAPE + 1;
+    // How long each line along the veil is, in the flat veil's own length.
+    let reach: Vec<f32> = (0..n)
+        .map(|i| {
+            let Some((pos, forward, deep)) = stands else { return 1. };
+            let across = i as f32 / DRAPE as f32 - 0.5;
+            let (near, far) = (floor.transform_point(Vec3::new(across, -0.5, 0.)), floor.transform_point(Vec3::new(across, 0.5, 0.)));
+            let step = far - near;
+            let along = step.x * forward.x + step.z * forward.z;
+            if along.abs() < 1e-4 {
+                return 1.;
+            }
+            let mut share = 1.0_f32;
+            for _ in 0..6 {
+                let p = near + step * share;
+                let p = Vec3::new(p.x, height(p.x, p.z) + 0.02, p.z);
+                share = (share + (deep - (p - pos).dot(forward)) / along).clamp(0.1, 2.);
+            }
+            share
+        })
+        .collect();
     let at = (0..n * n)
         .map(|i| {
-            let p = floor.transform_point(Vec3::new((i % n) as f32 / DRAPE as f32 - 0.5, (i / n) as f32 / DRAPE as f32 - 0.5, 0.));
+            let down = (i / n) as f32 / DRAPE as f32 * reach[i % n] - 0.5;
+            let p = floor.transform_point(Vec3::new((i % n) as f32 / DRAPE as f32 - 0.5, down, 0.));
             [p.x, height(p.x, p.z) + 0.02, p.z]
         })
         .collect();
@@ -138,6 +172,8 @@ pub(super) struct Last {
     ground_key: Option<[f32; 3]>,
     /// The step of each Pokemon's clip the made move asked for last (the user's, the target's).
     clips: [Option<usize>; 2],
+    /// The step of the run the made move asked of its user last.
+    ran: Option<usize>,
 }
 
 /// Whose own hurt clip and blink stand down while a made move plays: its target's, where the move shows it hurt.
@@ -212,6 +248,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         player.mon_pose = rest;
         player.boxes_hidden = [false; move_tasks::SIDES];
         player.made_hurt = [false; move_tasks::SIDES];
+        player.made_blink = [false; move_tasks::SIDES];
         player.screen_fx = battle_director::ScreenFx::default();
         move_tasks::Out { pose: rest, ..move_tasks::Out::REST }
     };
@@ -240,6 +277,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         last.charging = look.charging;
         last.ends_hidden = move_tasks::ends_hidden(&look.move_id, turn, &ctx);
         last.clips = [None; 2];
+        last.ran = None;
     }
     // A charge turn begins with its user on the stage; every other look begins gone only for a user the engine says is away.
     let held = !look.charging && player.held_gone[look.side];
@@ -264,7 +302,13 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
             (at[0], at[2]) = (at[0] + by.x, at[2] + by.z);
         }
         player.made_hurt = hurt_stood_down(target_side, m.hurts_target(look.turn));
+        player.made_blink = hurt_stood_down(target_side, m.blinks_target(look.turn));
         hand_clips(look.side, target_side, look.at_self, m.clips(look.turn, frame), &mut last.clips, &mut player.made_clip);
+        if let Some((step, secs)) = m.run(look.turn, frame).filter(|&(step, _)| last.ran != Some(step)) {
+            last.ran = Some(step);
+            let (count, _) = player.made_run[look.side];
+            player.made_run[look.side] = (count.wrapping_add(1), secs);
+        }
     }
     player.mon_pose = out.pose;
     player.boxes_hidden = out.boxes_hidden;
@@ -326,7 +370,7 @@ pub(super) fn update(
         c.spawn((TintQuad, Mesh3d(quad), MeshMaterial3d(material.clone()), Transform::default(), Visibility::Hidden));
         // The ground's veil has a mesh of its own: it is laid over the ground corner by corner (`draped`).
         let lying = meshes.add(veil_mesh(draped(&Transform::default(), &|_, _| 0.)));
-        c.spawn((TintQuad, TintFloor, Mesh3d(lying), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
+        c.spawn((TintQuad, on_the_ground(), Mesh3d(lying), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
     }
     // Big enough to fill any view from that far (6 metres across at TINT_DISTANCE).
     let size = 6. / TINT_DISTANCE * tint_at;
@@ -344,7 +388,7 @@ pub(super) fn update(
                         Some(lying) => {
                             // On the world the ground is not flat; the far stage's is the veil's own plane.
                             let height = |x: f32, z: f32| if battle_strip::world_battle() { scenery.ground(prefs.letsgo_scenery, &sim.game.map, x, z) } else { flat_under(&lying, x, z) };
-                            let _ = meshes.insert(&mesh.0, veil_mesh(draped(&lying, &height)));
+                            let _ = meshes.insert(&mesh.0, veil_mesh(draped_to(&lying, &height, Some((pos, rot * Vec3::NEG_Z, tint_at)))));
                             Transform::IDENTITY
                         }
                         None => Transform::from_translation(pos + rot * (Vec3::NEG_Z * tint_at)).with_rotation(rot).with_scale(Vec3::new(size, size, 1.)),
@@ -631,6 +675,18 @@ mod tests {
         assert_eq!(hurt_stood_down(3, false), [false; 4]);
     }
     #[test]
+    fn the_grounds_veil_is_never_culled_by_the_box_of_its_first_place() {
+        use bevy::camera::{primitives::Aabb, visibility::{calculate_bounds, NoFrustumCulling}};
+        let mut app = App::new();
+        app.add_plugins(AssetPlugin::default()).init_asset::<Mesh>().add_systems(Update, calculate_bounds);
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(veil_mesh(draped(&Transform::default(), &|_, _| 0.)));
+        let veil = app.world_mut().spawn((on_the_ground(), Mesh3d(mesh))).id();
+        app.update();
+        assert!(app.world().get::<NoFrustumCulling>(veil).is_some());
+        assert!(app.world().get::<Aabb>(veil).is_none(), "no box of its first place is kept");
+    }
+
+    #[test]
     fn the_backdrops_veil_covers_the_ground_up_to_where_the_standing_one_meets_it() {
         let (pos, forward, at) = (Vec3::new(1., 4., 9.), Vec3::new(0., -0.28, -0.96).normalize(), 12.);
         // Flat ground, a foe standing higher, a foe standing lower.
@@ -666,6 +722,22 @@ mod tests {
         for (i, local) in [(0, [-0.5, -0.5]), (DRAPE, [0.5, -0.5]), ((DRAPE + 1) * DRAPE, [-0.5, 0.5]), ((DRAPE + 1) * (DRAPE + 1) - 1, [0.5, 0.5])] {
             let c = lying.transform_point(Vec3::new(local[0], local[1], 0.));
             assert!((at[i][0] - c.x).abs() < 1e-3 && (at[i][2] - c.z).abs() < 1e-3, "corner {i}");
+        }
+    }
+
+    /// The dark back half that ended in a straight line on the ground: where the ground is not flat the veil of the ground
+    /// stopped short of the standing one (a light strip) or ran past it (twice as dark).
+    #[test]
+    fn the_veil_of_the_ground_ends_on_the_standing_one_over_ground_that_is_not_flat() {
+        let (pos, forward, reach) = (Vec3::new(1., 4., 9.), Vec3::new(0., -0.45, -0.89).normalize(), 12.);
+        let lying = tint_floor(pos, forward, reach, Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -2.2), 20.).unwrap();
+        for rise in [0.7, -0.7] {
+            let height = move |_: f32, z: f32| if z < 0. { rise } else { 0. };
+            let (at, _) = draped_to(&lying, &height, Some((pos, forward, reach)));
+            for p in &at[(DRAPE + 1) * DRAPE..] {
+                let deep = (Vec3::from(*p) - pos).dot(forward);
+                assert!((deep - reach).abs() < 0.05, "rise {rise}: the far edge lies {deep} deep, not {reach}");
+            }
         }
     }
 

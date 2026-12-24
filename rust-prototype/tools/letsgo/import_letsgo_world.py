@@ -240,12 +240,25 @@ UNDRESSED = "world: step 5 of 5: The added places keep Let's Go's look (no Brill
 
 def forget(world, areas):
     """The places an update's recipe row names (`areas`: zone names with commas; installer/src/install.rs `world_areas`) are made again: their
-    records go. The maker takes every other place a record holds as it is, unless its zone file, what the layers ask of it or make_zone.MADE
-    changed."""
-    for name in filter(None, (areas or '').split(',')):
-        record = os.path.join(world, '.made', name + '.json')
+    records go. "all:<rows>" drops every record, once for those rows: a stopped run of the same rows keeps what it has made. The maker takes
+    every other place a record holds as it is, unless its zone file, what the layers ask of it or make_zone.MADE changed."""
+    records = os.path.join(world, '.made')
+    names = list(filter(None, (areas or '').split(',')))
+    if (areas or '').startswith('all:'):
+        mark = os.path.join(records, 'forgot')
+        if os.path.isfile(mark):
+            with open(mark) as f:
+                if f.read() == areas:
+                    return
+        os.makedirs(records, exist_ok=True)
+        names = [n[:-5] for n in os.listdir(records) if n.endswith('.json')]
+    for name in names:
+        record = os.path.join(records, name + '.json')
         if os.path.isfile(record):
             os.remove(record)
+    if (areas or '').startswith('all:'):
+        with open(mark, 'w') as f:
+            f.write(areas)
 
 
 @claimed()
@@ -268,6 +281,8 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     read_zones(romfs, world, say)
     say(SCREEN[1])
     room()
+    # (an update keeps the world folder: the two layer steps write every layer, so one an earlier build left is taken out first)
+    shutil.rmtree(os.path.join(world, 'layers'), ignore_errors=True)
     say(lay_layers(world, data))
     say(SCREEN[2])
     room()

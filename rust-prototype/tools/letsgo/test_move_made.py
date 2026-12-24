@@ -241,7 +241,7 @@ def test_setups_list_is_the_three_until_the_one_setting_widens_it_to_every_move_
     waza = tmp_path / 'waza'
     (waza / 'sequence').mkdir(parents=True)
     whole = timeline(record(30, 30, 10, 0x14, (0, 41)))
-    for number, data in ((26, whole), (45, whole), (46, timeline(record(5, 5, 1, 0x1b, (1,))))):     # 0x1b: a record nobody reads
+    for number, data in ((26, whole), (45, whole), (46, timeline(record(5, 5, 1, 0x7f, (1,))))):     # 0x7f: a record nobody reads
         (waza / 'sequence' / ('ew%03d.bseq' % number)).write_bytes(data)
     manifest = {'particles': {}, 'models': {}, 'moves': {'26': {}, '45': {}, '46': {}}}
     out = tmp_path / 'out'
@@ -428,7 +428,7 @@ def test_as_shipped_a_passing_move_is_made_and_a_held_one_keeps_our_look(tmp_pat
     from test_move_lg import record, timeline
     waza = tmp_path / 'waza'
     (waza / 'sequence').mkdir(parents=True)
-    for number, data in ((45, timeline(record(30, 30, 10, 0x14, (0, 41)))), (46, timeline(record(5, 5, 1, 0x1b, (1,))))):
+    for number, data in ((45, timeline(record(30, 30, 10, 0x14, (0, 41)))), (46, timeline(record(5, 5, 1, 0x7f, (1,))))):
         (waza / 'sequence' / ('ew%03d.bseq' % number)).write_bytes(data)
     out = tmp_path / 'out'
     assert made.make(str(waza), str(out), {'particles': {}, 'models': {}, 'moves': {'45': {}, '46': {}}}) == [45]
@@ -653,6 +653,13 @@ def test_a_black_part_with_no_picture_holds_its_move():
     assert made.lacks(move, {}, {}) == []
 
 
+def test_the_users_run_holds_no_move():
+    # motion 8, read as the run: the player plays it for the user; asked of the target it is still not played
+    move = lambda who: {'unread': [], 'steps': [{'do': 'motion', 'at': 0, 'who': who, 'motion': 8}]}
+    assert made.lacks(move(0), {}, {}) == []
+    assert made.lacks(move(1), {}, {}) == ['step motion']
+
+
 def test_a_move_with_stand_ins_is_drawn_without_its_unread_parts():
     # D-1683, the owner's "Draw": SHARPEN's cube and glints come from the game's file. Its black highlight part (no picture, no edge
     # light) is left out, its steps with it, and its cube is drawn without the highlight table no reader reads.
@@ -721,6 +728,7 @@ def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, mon
 def test_a_stood_in_move_drops_only_what_is_named_for_it():
     assert {n: made.STAND_INS[n] for n in (6, 56, 63, 87, 125)} == {6: ('glint',), 56: ('0x8c',), 63: ('0x8c', 'open'), 87: ('open',),
                                                                    125: ('glint',)}
+    assert made.STAND_INS[231] == ('glint',)    # IRON TAIL: the shine of its tail model is all that is not read
     assert 152 not in made.STAND_INS    # CRABHAMMER's water names no picture we read: drawn, it is a flat blue slab over the screen
 
 
@@ -851,6 +859,55 @@ def test_a_lets_go_second_picture_joins_as_its_block_says(tmp_path):
     assert alone[0]['picture']['file'] == 'pictures/p.png'
 
 
+def test_a_lets_go_sliding_mesh_says_how_its_second_pictures_alpha_joins(tmp_path):
+    """A mesh whose two pictures slide apart cannot be joined into one: the player joins them, so the record says how (the second's alpha
+    added or taken away, and its colour's the same way, D-1699); a third picture is not worn, as before."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name in ('p', 'q', 'r'):
+        Image.new('RGBA', (2, 1), (100, 100, 100, 100)).save(tmp_path / 'pictures' / (name + '.png'))
+    infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in 'pqr'}
+    one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1}
+
+    def laid(said):
+        e = {'name': 'a', 'mesh': {}, 'said': said, 'picture': {**one('p'), 'frames': 1, 'second': one('q')}, 'pictures': {1: one('q'), 2: one('r')}}
+        made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
+        return e['picture']['second'].get('join'), e['picture']['second'].get('colour_join')
+
+    assert laid({'_AlphaTexture1BlendType': 1, '_AlphaTexture2BlendType': 1, '_ColorTexture2BlendType': 1}) == ('add', None)
+    assert laid({'_AlphaTexture1BlendType': 2}) == ('subtract', None)
+    assert laid({'_AlphaTexture1BlendType': 0}) == (None, None)
+    assert laid({'_ColorTexture1BlendType': 1, '_AlphaTexture1BlendType': 1}) == ('add', 'add')
+    assert laid({'_ColorTexture1BlendType': 2}) == (None, 'subtract')
+
+
+def test_a_join_that_would_leave_a_card_open_at_its_edge_keeps_that_pieces_picture(tmp_path):
+    """D-1713: TRI ATTACK, MEGAHORN and SUPERPOWER each hold a card ('tubu') whose joined second picture leaves it cut straight at its
+    edge: that piece keeps its picture as before, and every other piece of the move is joined as its file says."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    round_ = Image.new('RGBA', (8, 8), (100, 100, 100, 0))
+    round_.paste((100, 100, 100, 100), (2, 2, 6, 6))
+    round_.save(tmp_path / 'pictures' / 'p.png')
+    Image.new('RGBA', (8, 8), (100, 100, 100, 100)).save(tmp_path / 'pictures' / 'full.png')
+    infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in ('p', 'full')}
+    one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1}
+    said = {'_AlphaTexture1BlendType': 1}
+    tubu = {'name': 'tubu', 'said': dict(said), 'picture': {**one('p'), 'frames': 1}, 'pictures': {1: one('full')}}
+    other = {'name': 'ring', 'said': dict(said), 'picture': {**one('p'), 'frames': 1}, 'pictures': {1: one('p')}}
+    files = {'ew161_fire_tail.ptcl': [tubu, other]}
+    made.lay(files, {'ew161_fire_tail.ptcl': infos}, str(tmp_path))
+    made.open_cards(files, str(tmp_path))
+    assert tubu['picture']['file'] == 'pictures/p.png'
+    assert other['picture']['file'].startswith('made/pictures/p-x')
+    assert not any(e.get('open_card') for e in (tubu, other))
+
+
+def test_the_join_kind_is_switched_on():
+    from moves import lg_particles
+    assert 'join' in lg_particles.ON
+
+
 def test_a_trail_that_fades_out_at_its_tail_is_not_held_for_that_end(tmp_path):
     """D-1668: the picture's right end lies at the trail's tail; where the file fades the strip to nothing there, a picture solid to that
     edge ends in nothing seen. A long side still shows."""
@@ -867,3 +924,56 @@ def test_a_trail_that_fades_out_at_its_tail_is_not_held_for_that_end(tmp_path):
         return 'solid_edge' in files['a.ptcl'][0]['trail']
 
     assert marked([[0.0, 1.0]]) and not marked([[0.0, 1.0], [1.0, 0.0]])
+
+
+def test_thunder_wave_is_made_without_its_unnamed_command():
+    assert made.STAND_INS.get(86) == ('0x1b',)
+
+
+def test_a_lets_go_record_that_shows_the_others_again_is_read():
+    from moves import lg
+    from test_move_lg import record, timeline
+    got = lg.read(timeline(record(16, 16, 0, 0x1b, (0,)), record(40, 40, 1, 0x1b, (1,))), 4)
+    assert [(s['do'], s['at'], s['visible']) for s in got['steps']] == [('visible_others', 16, 0), ('visible_others', 40, 1)]
+    assert not got['unread']
+
+
+def test_a_sheet_drawn_twice_along_an_axis_has_half_as_many_cells_where_that_closes_its_cards(tmp_path):
+    from PIL import Image, ImageDraw
+    os.makedirs(tmp_path / 'pictures')
+    sheet = Image.new('RGBA', (16, 4), (0, 0, 0, 0))     # two whole puffs side by side, told as four cells drawn twice across
+    for left in (1, 9):
+        ImageDraw.Draw(sheet).rectangle((left, 1, left + 5, 2), fill=(255, 255, 255, 255))
+    sheet.save(tmp_path / 'pictures' / 'two.png')
+    slot = {'picture': 'two', 'file': 'two', 'slot': 0, 'across': 4, 'down': 1, 'cells': 4, 'frames': 1, 'repeat': [2, 1], 'wrap': ['mirror', 'mirror']}
+    out = made.merge({'steps': []}, {'x.ptcl': [{'name': 'a'}]}, {'x/x.ptcl': {'emitters': [{'name': 'a', 'slots': [slot]}]}})
+    made.open_cards(out['files'], str(tmp_path))
+    e = out['files']['x.ptcl'][0]
+    assert e['picture'] == {'file': 'pictures/two.png', 'across': 2, 'down': 1, 'frames': 1} and 'open_card' not in e
+
+
+def test_an_emitter_the_game_fades_by_depth_keeps_its_soft_distance():
+    out = made.merge({'steps': []}, {'x.ptcl': [{'name': 'smoke'}, {'name': 'flash'}]},
+                     {'x/x.ptcl': {'emitters': [{'name': 'smoke', 'slots': [], 'soft': 0.005}, {'name': 'flash', 'slots': []}]}})
+    assert out['files']['x.ptcl'] == [{'name': 'smoke', 'soft': 0.005}, {'name': 'flash'}]
+
+
+def test_a_model_whose_material_names_pictures_its_file_holds_none_of_is_said(tmp_path):
+    """IRON TAIL's ground crack lay as a flat lavender sheet over the floor: its pictures are its shape, and none was made."""
+    import json
+    import struct
+    def glb(name, images):
+        doc = json.dumps({'images': images} if images else {}).encode()
+        (tmp_path / name).write_bytes(b'glTF' + struct.pack('<II', 2, 20 + len(doc)) + struct.pack('<I', len(doc)) + b'JSON' + doc)
+    glb('crack.glb', [])
+    glb('hand.glb', [])
+    glb('coin.glb', [{'uri': 'a.png'}])
+    glb('bone.glb', [])
+    materials = {'crack': [{'shader': 'FxMulti01', 'maps': [('Tex01WRAP', 0), ('MaskTexWRAP', 1)]}],
+                 'hand': [{'shader': 'FxMulti01', 'maps': [('LightTableTex', 0)]}],
+                 'coin': [{'shader': 'FxMulti01', 'maps': [('Tex01WRAP', 0)]}],
+                 # A plain body: the reader has read its picture and given it the colour the file names (BONE CLUB's bone).
+                 'bone': [{'shader': 'FxDefault01', 'maps': [('Tex01WRAP', 0), ('LightTableTex', 1)]}]}
+    models = {n + '.gfbmdl': n + '.glb' for n in materials}
+    held = {n: {'source': n} for n in materials}
+    assert made.bare_models(models, str(tmp_path), held, materials.get) == ['crack.gfbmdl']

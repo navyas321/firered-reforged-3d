@@ -123,8 +123,14 @@ def lay_place(people, place, layer, zone, arrivals):
             behind = [(-1, 0)] if ground else []
             fits = lambda b: (all((b[0] + dx, b[1] + dz) in seen - taken - stood for dx, dz in behind)
                               and _fits(list({(b[0] + dx, b[1] + dz) for dx, dz in off + ground}), seen, taken, stood))
-        everywhere = seen | desk | {(x - dx, z - dz) for x, z in desk for dx, dz in off}
-        base = next((b for b in sorted(everywhere, key=lambda c: (abs(c[0] - start[0]) + abs(c[1] - start[1]), c[1], c[0])) if fits(b)), None)
+        def nearest():
+            everywhere = seen | desk | {(x - dx, z - dz) for x, z in desk for dx, dz in off}
+            return next((b for b in sorted(everywhere, key=lambda c: (abs(c[0] - start[0]) + abs(c[1] - start[1]), c[1], c[0])) if fits(b)), None)
+
+        base = nearest()
+        if base is None and any(on):  # no two cells of a desk free side by side: ours runs back from the one who sits at it
+            off = [(0, -sum(on[:n + 1]) if d else 0) for n, d in enumerate(on)]
+            base = nearest()
         for p, (dx, dz) in zip(group, off):
             if base is None:
                 left[p["local_id"]] = start  # keeps the game's own guess

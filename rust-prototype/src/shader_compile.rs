@@ -72,6 +72,23 @@ thread_local! {
     static ENTRIES: std::cell::RefCell<Vec<(String, naga::ShaderStage)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// The names of the shaders the game ships: the files of shaders/, and the name each `Shader::from_wgsl` of the sources gives.
+fn shipped_shaders() -> Vec<String> {
+    let root = Path::new(firered_native_prototype::PROJECT_ROOT);
+    let files = |dir: &str| std::fs::read_dir(root.join(dir)).expect("the folder is there").flatten().map(|e| e.path()).collect::<Vec<_>>();
+    let mut names: Vec<String> = files("shaders").iter().filter_map(|p| p.file_name()?.to_str().map(str::to_string)).filter(|n| n.ends_with(".wgsl")).collect();
+    for path in files("src").iter().filter(|p| p.extension().is_some_and(|x| x == "rs") && !p.ends_with("shader_compile.rs")) {
+        let src = std::fs::read_to_string(path).expect("a source is read");
+        for call in src.split("Shader::from_wgsl(").skip(1) {
+            let line = call.lines().next().unwrap_or_default();
+            if let Some(name) = line.split('"').rev().find(|s| s.ends_with(".wgsl")) {
+                names.push(name.to_string());
+            }
+        }
+    }
+    names
+}
+
 /// What the validator is given in place of the game's device: a desktop one (no optional feature, every downlevel capability).
 fn load_module(_: &(), source: ShaderCacheSource, _: &ValidateShader) -> Result<(), PipelineCacheError> {
     if let ShaderCacheSource::Naga(module) = source {
@@ -123,6 +140,7 @@ fn every_shader_of_the_game_compiles_as_the_game_compiles_it() {
     }
     for (what, src, path, d) in [
         ("battle_start", crate::battle_start::WGSL, "battle_start.wgsl", &none[..]),
+        ("battle_wipes", crate::battle_wipes::WGSL, "battle_wipes.wgsl", &none[..]),
         ("darkness", crate::darkness::WGSL, "darkness.wgsl", &none[..]),
         ("recap_gray", crate::recap::GRAY_WGSL, "recap_gray.wgsl", &none[..]),
         ("mosaic", crate::mosaic::WGSL, "mosaic.wgsl", &none[..]),
@@ -157,6 +175,13 @@ fn every_shader_of_the_game_compiles_as_the_game_compiles_it() {
     }
 
     let mut failures: Vec<String> = Vec::new();
+    // A shader added to the game is added to this list: every file of shaders/ and every source the game registers by name.
+    let listed: Vec<&str> = cases.iter().map(|c| c.2.as_str()).collect();
+    for name in shipped_shaders() {
+        if !listed.iter().any(|l| l.rsplit('/').next() == Some(name.as_str())) {
+            failures.push(format!("{name}: the game ships it and this test does not compile it"));
+        }
+    }
     for (name, src, path, d) in cases {
         let id = next_id();
         cache.set_shader(id, Shader::from_wgsl(src.to_string(), path));

@@ -200,6 +200,14 @@ def _flow(ledges, layers, climbs):
     return out
 
 
+FLAG_NEEDS = {0x234: "ticket", 0x80: "flute"}  # a gate row on this flag stands until the beat is held (FLAG_GOT_SS_TICKET, FLAG_HIDE_ROUTE_16_SNORLAX)
+
+
+def flag_shut(gates, held):
+    """The cells of the gate rows that stand on a beat's flag not yet held."""
+    return {tuple(c) for g in gates if any(FLAG_NEEDS.get(o.get("flag"), "") not in ("", *held) for o in g.get("opens", [])) for c in g["cells"]}
+
+
 def plan_world(maps, zones, layers, held):
     """The plan's zones by what is held. `zones`: id -> made file; `layers`: [layer, its `also` among them], each with `zone` and `firered`."""
     grids, edges, events, lift_floors = {}, {}, {}, {}
@@ -225,6 +233,7 @@ def plan_world(maps, zones, layers, held):
             gate = {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
             need = gate_needs(layer["firered"])
             walked = walked | gate if need in held or not need else walked - gate
+            shut |= flag_shut(layer.get("gates", []), held)
             if not place:
                 continue
             for n in place.get("npcs", []):
@@ -440,9 +449,10 @@ def holders(place, kind, cells):
 
 
 def puzzle_stones(place):
-    """The boulders of a place with a floor switch or a hole: they stand where their push way starts and no gate moves them."""
+    """The boulders of a place with a floor switch or a hole: they stand where their push way starts and no gate moves them. One with a
+    hide flag is not there until it is dropped from the floor above (Seafoam B4F's, moved as holders, ringed ARTICUNO in rock)."""
     goals = boulders.HOLE in place.get("behaviors", ()) or any("Switch" in (c.get("script") or "") for c in place.get("coords", []))
-    return {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if goals and n.get("graphics", "").endswith("PUSHABLE_BOULDER")}
+    return {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if (goals or n.get("flag", "0") != "0") and n.get("graphics", "").endswith("PUSHABLE_BOULDER")}
 
 
 def puzzles(maps, zones, layers):
@@ -553,7 +563,7 @@ def side_ways(place, layer, side, theirs, ours, walked, live):
     return {"the %s join %d" % (side, min(c[along] for c in g)): (sorted(g), mine[i]) for i, g in enumerate(groups)}
 
 
-def leaks(maps, zones, layers, gates, cases=None):
+def leaks(maps, zones, layers, gates, cases=None, later=False):
     """Each gate of a place alone, shut with all else held: what FireRed does not reach from one of the place's ways and the plan does.
     -> {(place, need): ["<way> reaches <thing>"]}. A way is a door or a join; the plan is walked on the place's own zone."""
     everything = {a for _, adds in STAGES for a in adds}
@@ -599,6 +609,10 @@ def leaks(maps, zones, layers, gates, cases=None):
                 if side in joined:
                     theirs = checks.edge(walked, side, len(place["tiles"][0]), len(place["tiles"]))
                     ours = checks.edge(ground, side, width, len(zones[zone]["cells"]))
+                    if not ours and side in ("east", "south"):  # a zone padded past its join: the border is the join's own column or row
+                        dx, dz = next(j["offset"] for j in zones[zone]["joins"] if j["side"] == side)
+                        axis, at = (0, dx) if side == "east" else (1, dz)
+                        ours = {c for c in ground if c[axis] == at} if ground and max(c[axis] for c in ground) == at else set()
                     ways.update(side_ways(place, layer, side, theirs, ours, walked, alive.get(name, set())))
             # a tree, rock, boulder or guard reached from its other side opens nothing by itself: what lies behind it is the leak
             fixed = fixtures(place, layer) - {c for _, ours in ways.values() for c in ours if isinstance(c, tuple)}
@@ -648,7 +662,7 @@ def leaks(maps, zones, layers, gates, cases=None):
                     if b != a and b.startswith("the "):
                         found[b] = (t, o)
                 for b, (t, o) in sorted(found.items()):
-                    if not got(fr_far, t) and got(far, o):
+                    if not got(fr_far, t) and got(far, o) and (not later or got(whole, t)):  # `later`: only what FireRed gets to once it holds it
                         out.setdefault((name, kind), []).append("%s reaches %s" % (a, b))
                         found_any = True
             if cases is not None and found_any:

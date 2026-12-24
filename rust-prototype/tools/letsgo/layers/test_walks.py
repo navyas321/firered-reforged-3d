@@ -1,4 +1,7 @@
 """The walk ends on made-up script bytes and a made-up place."""
+import json
+import os
+
 import anchors
 import walks
 
@@ -94,6 +97,16 @@ def test_a_moving_walk_with_no_end_wants_a_row_and_a_row_gives_its_start():
     laid = walks.lay(found, fr, zone, plan, rows=[{"walk": "Made_Movement_Turn", "actor": 255, "start": [2, 5]}])
     assert wanted not in laid.faults
     assert next(w for w in laid.walks if w["actor"] == 255 and w["kind"] == "turn")["ends"] == [{"from": [2, 5], "to": [1, 2]}]
+
+
+def test_a_row_may_say_where_a_walk_ends_on_the_zone():
+    """BILL's walk to the middle of the made cottage: Let's Go's room is laid out another way, so the zone's cell is named."""
+    fr = place(warps=[{"at": [3, 3], "map": "a"}])
+    plan = anchors.Anchored({"warp:3,3": (1, 1)}, {}, [])
+    zone = {"walked": {(x, z) for x in range(12) for z in range(12)}, "spots": []}
+    walk = {"actor": 1, "movement": 0, "label": "M", "kind": "turn", "steps": ["right"] * 3, "ends": [((3, 3), (6, 3))]}
+    laid = walks.lay(walks.Found([walk], []), fr, zone, plan, rows=[{"walk": "M", "actor": 1, "to": [2, 2]}])
+    assert laid.walks[0]["ends"] == [{"from": [1, 1], "to": [2, 2]}]
 
 
 def test_a_short_walk_keeps_its_steps_and_no_walk_ends_on_a_blocked_cell():
@@ -269,3 +282,21 @@ def test_one_who_comes_to_the_player_ends_on_floor_beside_him_in_the_made_room()
     laid = walks.lay(walks.read(fr, build(parts)), fr, {"walked": walked, "spots": []}, made)
     side = laid.walks[0]["beside"]
     assert (9 + side[0], 5 + side[1]) in walked and side == [0, 1], "the side he comes from"
+
+
+def test_a_row_may_say_where_a_named_cell_lies_on_the_zone():
+    """BILL steps out of a machine: a script names FireRed's door cell, and Let's Go's door lies elsewhere in the made cottage."""
+    fr = place(warps=[{"at": [3, 3], "map": "a"}])
+    plan = anchors.Anchored({"warp:3,3": (1, 1)}, {}, [])
+    zone = {"walked": {(x, z) for x in range(12) for z in range(12)}, "spots": []}
+    found = walks.Found([], [(3, 3), (5, 3)])
+    assert walks.lay(found, fr, zone, plan).named == [[3, 3, 1, 1], [5, 3, 3, 1]]
+    assert walks.lay(found, fr, zone, plan, rows=[{"named": [3, 3], "to": [6, 4]}]).named == [[3, 3, 6, 4], [5, 3, 3, 1]]
+
+
+def test_the_made_cottages_rows_lay_firereds_machines_on_lets_gos_doors():
+    """Let's Go's doors have their middles at x 6 and x 10; BILL the Pokemon, two cells under the right one, walks straight into it."""
+    with open(os.path.join(os.path.dirname(__file__), "rows", "r025r0101.json"), encoding="utf-8") as f:
+        rows = json.load(f)["rows"]
+    assert {tuple(r["named"]): r["to"] for r in rows if "named" in r} == {(3, 3): [6, 4], (10, 3): [10, 4]}
+    assert [r["cell"] for r in rows if r.get("event") == "npc:2"] == [[10, 6]]
