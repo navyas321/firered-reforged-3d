@@ -63,7 +63,8 @@ def test_route_12s_tm_ball_lies_on_lets_gos_own_item_spot():
     assert {"event": "npc:10", "cell": [18, 37]} in rows
 
 
-def test_route_10s_way_up_to_the_power_plants_door_is_a_ledge_one_drops_from():
-    """FireRed goes south only from that door, over a ledge; Let's Go's corridor there is one cell wide and flat, so it was walked up."""
+def test_route_10s_pocket_behind_the_power_plant_is_walked_into():
+    """(Changed: a ledge was asked here, as FireRed drops south from the plant's back door. The back door leads to the front here, so the
+    ledge shut the pocket, and the MAX ETHER hidden in it, for good: the corridor is its only way in.)"""
     rows = alias.read(alias.ROWS).files["road010_2"]["rows"]
-    assert {"ledge": [3, 45], "way": "south"} in rows
+    assert not [row for row in rows if "ledge" in row]
