@@ -184,6 +184,10 @@ fn bump_line(map: &str, who: u16, to: Cell, here: &[(u16, Cell)], player: Cell) 
     let all: Vec<String> = here.iter().map(|p| format!("{}@{},{}", p.0, p.1 .0, p.1 .1)).collect();
     format!("PROOF BUMP {map} person {who} at {},{} | people there {on:?}, player there {} | all {}", to.0, to.1, player == to, all.join(" "))
 }
+/// Every move of a person the list asks about: who set him down where he ends is read off these lines.
+fn step_line(map: &str, frame: impl std::fmt::Display, who: u16, from: Cell, to: Cell, player: Cell) -> String {
+    format!("PROOF STEP {map} frame {frame} person {who} {},{} -> {},{} | player {},{}", from.0, from.1, to.0, to.1, player.0, player.1)
+}
 /// A person's step onto a cell that is not floor, or onto somebody.
 fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> {
     let why = if !floor { "not floor" } else if others.contains(&to) { "somebody" } else { return None };
@@ -426,7 +430,11 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             for p in &here { if !trail.contains(p) { trail.push(*p); } }
             for &(id, at) in &here {
                 first.entry(id).or_insert(at);
-                if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && steps_are_judged(&on.world) {
+                let before = stood.insert(id, at);
+                if let Some(from) = before.filter(|was| *was != at && facts.iter().any(|f| f.who == Some(id))) {
+                    println!("{}", step_line(&sim.game.map, n, id, from, at, sim.game.position));
+                }
+                if before.is_some_and(|was| was != at) && stepped.is_none() && steps_are_judged(&on.world) {
                     let floor = sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at));
                     let others: Vec<Cell> = here.iter().filter(|p| p.0 != id).map(|p| p.1).chain([sim.game.position]).collect();
                     stepped = bad_step(id, at, floor, &others);
@@ -888,6 +896,11 @@ fn where_people_are_seen_after_a_scene_is_read_from_the_list() {
     assert_eq!(unseen(facts, &[], Cell(17, 12)), None, "who left is not asked about");
     assert!(unseen(facts, &[(3, Cell(2, 2))], Cell(17, 12)).expect("far off").contains("person 3"));
     assert!(unseen(facts, &[(3, Cell(16, 13))], Cell(1, 1)).expect("player off").contains("the player"));
+}
+
+#[test]
+fn a_listed_person_s_move_is_told_from_and_to() {
+    assert_eq!(step_line("town", 8, 1, Cell(1, 2), Cell(3, 5), Cell(0, 0)), "PROOF STEP town frame 8 person 1 1,2 -> 3,5 | player 0,0");
 }
 
 #[test]
