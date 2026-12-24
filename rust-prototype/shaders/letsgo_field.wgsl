@@ -214,7 +214,7 @@ const F_OWN_WATER: u32 = 128u;
 // Let's Go's scroll speeds (letsgo_material::WATER_RATE and BAND_RATE, readings): the sheet's as cells a second, its picture over
 // six cells; the white band's as picture widths a second.
 const WATER_RATE: f32 = 0.16666667;
-const BAND_RATE: f32 = 1.0;
+const BAND_RATE: f32 = 0.25;
 // Gas: how see-through at most, its colours' gain against the sun-lit white level, and the two smoke layers'
 // speeds in texture widths per second (slow, in different directions).
 const GAS_ALPHA: f32 = 0.95;
@@ -642,8 +642,8 @@ fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
     (*pbr_input).material.perceptual_roughness = 0.3;
 }
 
-// S2c: the foam (Let's Go's wave kind), the white band where water meets the bank: its picture twice, each layer sliding along the
-// shore by its own speed and laid across it by its own offset, which stands still (BUG-da3d236c: moved across, the white climbed the sea rocks), white, at the stronger layer's alpha times the vertex's. A material without the
+// S2c: the foam (Let's Go's wave kind), the white band where water meets the bank: its picture twice, each layer laid where its own
+// offset says and slid along the shore at Let's Go's one speed (BUG-da3d236c: moved across, the white climbed the sea rocks), white, at the stronger layer's alpha times the vertex's. A material without the
 // picture of its own keeps its colour pulled toward white. (letsgo_material::band_uv and band_alpha are the twins.)
 fn foam_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
     let c = (*pbr_input).material.base_color;
@@ -651,8 +651,8 @@ fn foam_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
 #ifdef VERTEX_UVS_A
     if ((lg.flags & F_T0) != 0u) {
         let t = globals.time * BAND_RATE;
-        let a1 = textureSampleBias(t0_tex, t0_smp, in.uv + vec2<f32>(lg.scroll_b.x * t, lg.scroll_b.y), lg.mip_bias).a;
-        let a2 = textureSampleBias(t0_tex, t0_smp, in.uv + vec2<f32>(lg.scroll_b.z * t, lg.scroll_b.w), lg.mip_bias).a;
+        let a1 = textureSampleBias(t0_tex, t0_smp, in.uv + lg.scroll_b.xy + vec2<f32>(t, 0.0), lg.mip_bias).a;
+        let a2 = textureSampleBias(t0_tex, t0_smp, in.uv + lg.scroll_b.zw + vec2<f32>(t, 0.0), lg.mip_bias).a;
         var va = 1.0;
 #ifdef VERTEX_COLORS
         va = in.color.a;

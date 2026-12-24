@@ -1750,12 +1750,12 @@ pub(super) fn water_colour(deep: [f32; 3], base: [f32; 3], nets: [f32; 2], net_c
     [lit(0), lit(1), lit(2), vertex[3]]
 }
 
-/// Where the white band's picture is read `t` seconds on: its two layers, each sliding along the strip by its own speed (`speeds` 0 and 2)
-/// and laid across it where its own offset says (`speeds` 1 and 3), which never moves (BUG-da3d236c).
+/// Where the white band's picture is read `t` seconds on: its two layers, each laid where its own offset says (`at`: u, v, u, v) and both
+/// slid along the strip at `BAND_RATE`; across the strip nothing moves (BUG-da3d236c).
 #[allow(dead_code)]
-pub(super) fn band_uv(uv: [f32; 2], speeds: [f32; 4], t: f32) -> ([f32; 2], [f32; 2]) {
-    let at = |u: f32, v: f32| [uv[0] + u * t * BAND_RATE, uv[1] + v];
-    (at(speeds[0], speeds[1]), at(speeds[2], speeds[3]))
+pub(super) fn band_uv(uv: [f32; 2], offsets: [f32; 4], t: f32) -> ([f32; 2], [f32; 2]) {
+    let at = |u: f32, v: f32| [uv[0] + u + t * BAND_RATE, uv[1] + v];
+    (at(offsets[0], offsets[1]), at(offsets[2], offsets[3]))
 }
 
 /// The white band's see-through: the stronger of its two layers, times the vertex's own.
@@ -1767,8 +1767,8 @@ pub(super) fn band_alpha(a1: f32, a2: f32, vertex: f32) -> f32 {
 /// Picture widths a second for one of the sheet's scroll speeds, taken as cells a second (its picture lies over six cells): a
 /// river's 3 is then about a walk's pace, a sea's 0.5 a slow drift. A reading: the unit is not in Let's Go's files.
 const WATER_RATE: f32 = 1. / 6.;
-/// The same for the white band's two speeds along its strip, taken as picture widths a second (0.25: a wave passes in four seconds). A reading.
-const BAND_RATE: f32 = 1.0;
+/// Picture widths a second the white band slides along its strip: Let's Go's own clips of it move Tex01 and Tex02_Translate_U by 0.25.
+const BAND_RATE: f32 = 0.25;
 
 /// 2.0.0: a made world's water says its material holds the water's two colours (make_zone: `water_own`): the shader then draws the deep and
 /// the shallow water in them (`lg.deep`, `lg.base`) in place of ours. No other import says it.
