@@ -546,6 +546,19 @@ LIE = 1.2  # cells above the floor: the highest thing something is laid on
 ON_FLOOR = 0.3  # cells: a lower stand is the floor's
 
 
+def papers(place, cells, spots):
+    """A clipboard nobody presses, on FireRed's cell of a sign (the letter on a table), is the paper Let's Go's room lays there: it is drawn
+    on that paper, not on the floor beside it. Moves `cells`; -> {event: [x, y, z]} where it is drawn."""
+    signs = {tuple(s["at"]) for s in place.get("signs", [])}
+    lying = [s for s in spots if str(s.get("model", "")).startswith("obj_paper") and "at" in s]
+    out = {}
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        if lying and ident in cells and str(n.get("graphics", "")).endswith("CLIPBOARD") and n.get("script", "0x0") == "0x0" and tuple(n["at"]) in signs:
+            cells[ident], out[ident] = tuple(lying[0]["cell"]), list(lying[0]["at"])
+    return out
+
+
 def _held(things, cells, holders, faults):
     """FireRed's rows on the pieces that have stand points: min(things, points) matched in both rows' order, the summed way from each
     thing's cell middle to its point least (a tie: the lower point first). A point more than 1.5 cells off is not given."""
