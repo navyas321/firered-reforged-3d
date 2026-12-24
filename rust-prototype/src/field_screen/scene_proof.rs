@@ -507,6 +507,12 @@ fn the_story_is_played_scene_by_scene() {
             counts[v as usize] += 1;
         }
     }
+    // (the list's own has no scene for a new game's start)
+    let new = first_minute(&made);
+    let beside = firered.as_ref().map(first_minute);
+    let v = verdict(&new, beside.as_ref());
+    println!("{}", line("new-game", v, &new, beside.as_ref()));
+    counts[v as usize] += 1;
     println!("PROOF TOTAL played {} game-fault {} both {} not-judged {}", counts[0], counts[1], counts[2], counts[3]);
 }
 
@@ -727,8 +733,76 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
 }
 
 /// A new game's first minute, as NEW GAME starts it: from the bedroom down the stairs and out of the front door.
-fn first_minute(_on: &Ground) -> End {
-    End::Failed("not walked".into())
+fn first_minute(on: &Ground) -> End {
+    let list = std::env::temp_dir().join(format!("fr3d-proof-new-{}.json", std::process::id()));
+    std::fs::write(&list, r#"{"scenes": {"new-game": {"about": "a new game's first minute"}}}"#).unwrap();
+    let stood = stand(&format!("{}#new-game", list.display()), on);
+    std::fs::remove_file(&list).ok();
+    let (mut app, _dir) = match stood {
+        Ok(stood) => stood,
+        Err(end) => return end,
+    };
+    let before = events(&app);
+    settled(&mut app);
+    let place = |app: &App| {
+        let game = &app.world().resource::<Simulation>().game;
+        (game.map.clone(), game.position)
+    };
+    let mut been = Vec::new();
+    // (the bedroom and the floor under it, then out of doors)
+    for _ in 0..3 {
+        let (map, from) = place(&app);
+        if !on.world.map(&map).indoor {
+            let after = events(&app);
+            return End::Ran(changes((&before.0, &before.1), (&after.0, &after.1)));
+        }
+        been.push(map.clone());
+        let here = on.world.map(&map);
+        let Some(door) = here.warps.iter().find(|w| !been.iter().any(|b| *b == w.map)) else { return End::Failed(format!("no way on from {map}")) };
+        let people: Vec<Cell> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible).map(|a| a.at).collect();
+        let ways = [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)];
+        let mut came: std::collections::HashMap<Cell, (Cell, Cell)> = Default::default();
+        let mut todo = std::collections::VecDeque::from([from]);
+        while let Some(at) = todo.pop_front() {
+            for way in ways {
+                let to = at.offset(way);
+                let free = here.terrain_walkable(to) && !here.warps.iter().any(|w| w.at == to) && !people.contains(&to);
+                if to != from && !came.contains_key(&to) && (free || to == door.at) {
+                    came.insert(to, (at, way));
+                    todo.push_back(to);
+                }
+            }
+        }
+        let mut steps = Vec::new();
+        let mut at = door.at;
+        while at != from {
+            let Some(&(back, way)) = came.get(&at) else { return End::Failed(format!("no way from {map} {},{} to {},{}", from.0, from.1, door.at.0, door.at.1)) };
+            steps.push(way);
+            at = back;
+        }
+        steps.reverse();
+        // Onto the door, then on through it the way he came, or down off its mat.
+        let last = steps.last().copied().unwrap_or(Cell(0, 1));
+        steps.extend([last, Cell(0, 1), Cell(-1, 0), Cell(1, 0), Cell(0, -1)]);
+        for way in steps {
+            if place(&app).0 != map {
+                break;
+            }
+            let at = place(&app);
+            for _ in 0..40 {
+                key(&mut app, Some(way), false, false);
+                if place(&app) != at || !idle(&app) {
+                    break;
+                }
+            }
+            settled(&mut app);
+        }
+        if place(&app).0 == map {
+            let now = place(&app);
+            return End::Failed(format!("the door of {map} at {},{} was not taken (stood {},{})", door.at.0, door.at.1, now.1 .0, now.1 .1));
+        }
+    }
+    End::Failed(format!("still indoors: {}", place(&app).0))
 }
 
 #[test]
