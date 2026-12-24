@@ -217,6 +217,9 @@ pub const BLOCK_TOP: f32 = BLOCK_HIGH + 0.03 + 0.04;
 /// real table's, 0.75 m.
 pub const SURFACE_H: f32 = 0.75;
 
+/// The width a seated Pokemon is fitted to: a Fan Club armchair's own, as measured (seel-in-armchair; only those two sit on seats).
+pub const SEAT_W: f32 = 0.871;
+
 /// BL-3269, BL-3277: how far above its resting surface a thing's bottom stands: a hair, so it never sinks in. A thing on the floor keeps
 /// the people's lift (0.025, the height every person and thing stands above the ground).
 pub fn thing_lift(rest: f32) -> f32 {
