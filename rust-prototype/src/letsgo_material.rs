@@ -1830,8 +1830,20 @@ fn ground_mix(lg: &serde_json::Value) -> f32 {
         Some(3) => 3.,
         Some(4) => -1.,
         Some(5) => 4.,
+        Some(6) => 5.,
         _ => 0.,
     }
+}
+
+/// Let's Go's own ground, the twin of the shader's `ground_whole`: `n` the blend picture's red mixes each pair, the mask's alpha says where the
+/// grass lies (the vertex tint never does), its colour and the tint multiply, and Alpha_light shows as far as the vertex is see-through.
+#[cfg(test)]
+pub(super) fn lg_ground(grass: [[f32; 3]; 2], soil: [[f32; 3]; 2], n: f32, mask: [f32; 4], tint: [f32; 4], alpha_light: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| {
+        let of = |pair: [[f32; 3]; 2]| pair[0][i] + (pair[1][i] - pair[0][i]) * n;
+        let lay = of(soil) + (of(grass) - of(soil)) * mask[3];
+        mask[i] * tint[i] * lay + alpha_light[i] * (1. - tint[3])
+    })
 }
 
 /// 2.0.0: a made world's material says its draw priority (make_zone: `priority`, 1 to 3): of two surfaces lying in one place the higher is drawn
@@ -4715,7 +4727,7 @@ mod picture_turn_tests {
     fn a_cliff_takes_its_second_ground_and_its_edge_band() {
         assert_eq!((edge_says(&serde_json::json!({"edge": 1})), edge_says(&serde_json::json!({}))), (2., 1.));
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF) && lg.white.w > 0.5) {"), "the second ground on a cliff's top");
+        assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF || lg.kind == KIND_BLEND2) && lg.white.w > 0.5 && lg.white.w < 4.5) {"), "the second ground on a cliff's top");
         let band = shader.split("if (lg.deep.w > 1.5) {").nth(1).expect("the edge band").split('}').next().unwrap();
         assert!(band.contains("textureSampleBias(t5_tex, t5_smp, in.uv_b, lg.mip_bias)") && band.contains("base_color.rgb * band.rgb, band.a"), "{band}");
     }
@@ -5485,7 +5497,7 @@ mod ground_mix_tests {
     fn a_second_ground_keeps_the_vertex_shade_of_a_cliff_top_and_a_battle_floor() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let block = shader.split("second = textureSampleBias(t1_tex, t1_smp, in.uv, lg.mip_bias).rgb;").nth(1).expect("the second ground").split("mix(pbr_input.material.base_color.rgb, second, n)").next().unwrap();
-        assert!(block.contains("#ifdef VERTEX_COLORS") && block.contains("if (lg.kind == KIND_CLIFF || lg.white.w > 3.5) {") && block.contains("second = second * in.color.rgb;"), "{block}");
+        assert!(block.contains("#ifdef VERTEX_COLORS") && block.contains("if (lg.kind == KIND_CLIFF || lg.kind == 1u || lg.white.w > 3.5) {") && block.contains("second = second * in.color.rgb;"), "{block}");
     }
 
     /// Pallet's lawn was one pale picture: Let's Go lays GrassTex02 over GrassTex01 (GroundTex02 over GroundTex01 in the soil) by GrassBlendTex.
@@ -5497,7 +5509,8 @@ mod ground_mix_tests {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         // A cliff's top takes the second ground as a ground does (material-parts d), so the line names both kinds.
         // (A grass card takes it too since the dark leaves on the lawns: it names the same two pictures and blend picture.)
-        assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF || lg.kind == KIND_BLEND2) && lg.white.w > 0.5) {"), "only a ground, a cliff or a card that says so");
+        // (A whole ground, mix 6, has its own rule; a ground reads the blend picture by its own coordinates.)
+        assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF || lg.kind == KIND_BLEND2) && lg.white.w > 0.5 && lg.white.w < 4.5) {"), "only a ground, a cliff or a card that says so");
         assert!(shader.contains("const KIND_BLEND2: u32 = 4u;") && KIND_BLEND2 == 4);
         assert!(shader.contains("var at = in.world_position.xz * GROUND_MIX_SCALE;") && shader.contains("srgb_encode(textureSampleBias(t4_tex, t4_smp, at, lg.mip_bias).rgb).r"), "the blend picture's own value");
         assert!(shader.contains("if (lg.white.w > 3.5) {\n            at = in.uv_b;"), "a battle floor's at its second coordinates");

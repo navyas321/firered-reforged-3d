@@ -191,6 +191,8 @@ const SOIL_AMP: f32 = 0.4;
 const SOIL_CLOUD_SCALE: f32 = 0.25;
 // 2.0.0: repeats of the ground's blend picture per world unit (one cell): one picture over eight cells. Our scale: the material names none.
 const GROUND_MIX_SCALE: f32 = 0.125;
+// Let's Go reads a ground's blend picture at its first coordinates times this.
+const GROUND_BLEND_REPEAT: f32 = 0.3;
 // A Let's Go hedge (letsgo_material.rs F_HEDGE, FieldTreeShader01): its cards take the material's rim colour (foliage_shading).
 const F_HEDGE: u32 = 268435456u;
 // The same bit marks exactly the Pokemon materials (letsgo_material::keeps_painted_darks: kind CHAR, a shader starting "Poke"):
@@ -767,6 +769,32 @@ fn cloud_factor(in: VertexOutput, pbr_input: PbrInput) -> f32 {
 }
 
 @fragment
+// The blend picture's place from the first coordinates, counted from the picture's bottom as Let's Go counts (the file has turned them).
+fn ground_blend_at(uv: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(GROUND_BLEND_REPEAT * uv.x, 1.0 - GROUND_BLEND_REPEAT + GROUND_BLEND_REPEAT * uv.y);
+}
+
+#ifndef PREPASS_PIPELINE
+#ifndef BINDLESS
+#ifdef VERTEX_UVS_A
+#ifdef VERTEX_UVS_B
+#ifdef VERTEX_COLORS
+// Let's Go's own ground program (make_zone: `mix` 6; letsgo_material::lg_ground): the mask alone says where soil lies; the vertex colour
+// is a painted tint of both, and where the vertex is see-through Alpha_light (lg.deep) shows.
+fn ground_whole(in: VertexOutput) -> vec3<f32> {
+    let at = (pbr_bindings::material.uv_transform * vec3<f32>(in.uv, 1.0)).xy;
+    let n = srgb_encode(textureSampleBias(t4_tex, t4_smp, ground_blend_at(in.uv), lg.mip_bias).rgb).r;
+    let grass = mix(textureSampleBias(pbr_bindings::base_color_texture, pbr_bindings::base_color_sampler, at, view_bindings::view.mip_bias + lg.mip_bias), textureSampleBias(t1_tex, t1_smp, in.uv, lg.mip_bias), n);
+    let soil = mix(textureSampleBias(t2_tex, t2_smp, in.uv, lg.mip_bias), textureSampleBias(t3_tex, t3_smp, in.uv, lg.mip_bias), n);
+    let mask = textureSampleBias(t5_tex, t5_smp, in.uv_b, lg.mip_bias);
+    return mask.rgb * in.color.rgb * mix(soil.rgb, grass.rgb, mask.a) * pbr_bindings::material.base_color.rgb + lg.deep.rgb * (1.0 - in.color.a);
+}
+#endif
+#endif
+#endif
+#endif
+#endif
+
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     // Let's Go's materials name how much sharper their pictures are read (MipMapBias): the first picture again, at that level.
@@ -807,9 +835,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // grass (white.w 1), GroundTex02 (slot 3) over the soil (2). letsgo_material::ground_mix.
     // A cliff's or a rock's top is the lawn again (make_zone: `mix` on kind 2): the same rule.
     // And a grass card (make_zone: `mix` on FieldGrassShader's cards): without it the lawns showed flat dark leaves.
-    if ((lg.kind == 1u || lg.kind == KIND_CLIFF || lg.kind == KIND_BLEND2) && lg.white.w > 0.5) {
-        // A battle arena's floor (white.w 4) has the blend picture's place in its second coordinates; the field's ground lays it by the world's.
+    if ((lg.kind == 1u || lg.kind == KIND_CLIFF || lg.kind == KIND_BLEND2) && lg.white.w > 0.5 && lg.white.w < 4.5) {
+        // A battle arena's floor (white.w 4) has the blend picture's place in its second coordinates, a ground in its first; a cliff's top and
+        // a card lay it by the world's (a card has no ground coordinates: the lawn's first ones run a third of a picture a cell).
         var at = in.world_position.xz * GROUND_MIX_SCALE;
+        if (lg.kind == KIND_BLEND2) {
+            at = in.world_position.xz * GROUND_BLEND_REPEAT / 3.0;
+        }
+        if (lg.kind == 1u) {
+            at = ground_blend_at(in.uv);
+        }
 #ifdef VERTEX_UVS_B
         if (lg.white.w > 3.5) {
             at = in.uv_b;
@@ -824,12 +859,23 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
         // The first ground is already times the vertex colours; a cliff's top and a battle floor darken by them, so the second is too.
 #ifdef VERTEX_COLORS
-        if (lg.kind == KIND_CLIFF || lg.white.w > 3.5) {
+        if (lg.kind == KIND_CLIFF || lg.kind == 1u || lg.white.w > 3.5) {
             second = second * in.color.rgb;
         }
 #endif
         pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb, second, n), pbr_input.material.base_color.a);
     }
+#endif
+#ifndef PREPASS_PIPELINE
+#ifndef BINDLESS
+#ifdef VERTEX_UVS_B
+#ifdef VERTEX_COLORS
+    if (lg.kind == 1u && lg.white.w > 4.5) {
+        pbr_input.material.base_color = vec4<f32>(ground_whole(in), pbr_input.material.base_color.a);
+    }
+#endif
+#endif
+#endif
 #endif
 #ifdef VERTEX_UVS_B
     // A cliff's edge band, a layer of its own (make_zone: `edge`; letsgo_material::edge_says): the ground times BorderTex (slot 5), seen as

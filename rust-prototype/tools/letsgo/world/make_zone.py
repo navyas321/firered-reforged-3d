@@ -756,6 +756,11 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         # Let's Go lays a ground's grass over its soil by the alpha of BlendTex, read by the third coordinates (UV_tex02 = 2) counted from the
         # picture's bottom: its holes are the brown patches and the paths. The soil layer carries them (the game: letsgo_material::soil_mask).
         opened_by = lambda index: 5 in cols and any(m_[0] == 'BlendTex' for m_ in model['materials'][index]['maps']) and model['materials'][index]['values'].get('UV_tex02') == 2
+        def whole(index):
+            """A ground its blend picture opens, with all of Let's Go's pictures: its one program lays grass, soil and mask (the game: ground_whole)."""
+            names = {m_['slot'] for m_ in materials[index]['maps'] if m_['picture']}
+            return colours is not None and opened_by(index) and names >= set(gf2glb.SLOTS[gf2glb.KIND_GROUND])
+
         # (source material, first picture, soil layer, joint) -> the corners of its triangles
         prims = {}
         for poly in mesh['polys']:
@@ -790,17 +795,18 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                 paved = up > 0.65 and 5 in cols and paving(poly['material']) and max(cols[5][v][0] for v in tri) > NO_FRINGE
                 if paved:
                     first = 'Rock_tex'
-                prims.setdefault((poly['material'], first, 'paved' if paved else False, joint), []).extend(tri)
+                whole_ = not paved and ground and whole(poly['material'])
+                prims.setdefault((poly['material'], first, 'paved' if paved else 'whole' if whole_ else False, joint), []).extend(tri)
                 if fringed(poly['material']) and 5 in cols and max(cols[5][v][0] for v in tri) > NO_FRINGE:
                     prims.setdefault((poly['material'], 'GroundTex01', 'edge', joint), []).extend(tri)
-                if ground and colours and max(colours[v][0] for v in tri) > 0.02:      # D-505: the soil over it, by the soil weight at each vertex
+                if ground and not whole_ and colours and max(colours[v][0] for v in tri) > 0.02:      # D-505: the soil over it, by the soil weight at each vertex
                     prims.setdefault((poly['material'], gf2glb.choose(shader, source, model, up, 1.0)[0], True, joint), []).extend(tri)
         primitives = {}      # joint (None: the group's own part, standing at the model's origin) -> its primitives
         for (index, first, soil, joint), corners in prims.items():
             off = (0.0, 0.0, 0.0) if joint is None else stands(joint)
             order = sorted(set(corners))      # this primitive's own vertices alone
             at = {v: i for i, v in enumerate(order)}
-            edge, paved = soil == 'edge', soil == 'paved'
+            edge, paved, one = soil == 'edge', soil == 'paved', soil == 'whole'
             soil = soil is True
             lift = gf2glb.SOIL_LIFT / UNITS if soil else 0.0
             out_by = gf2glb.SOIL_LIFT / UNITS if edge else 0.0      # off its own face, along the face's normal (a side's is level)
@@ -849,6 +855,17 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                     j['materials'].append(dict(j['materials'][mid_], name=j['materials'][mid_]['name'] + '_under',
                                                extras=dict(j['materials'][mid_]['extras'], lg=lg)))
                 mid_ = made[mid_, 'under']
+            if one:      # one layer: the mask at the third coordinates, the second coordinates are not read
+                attributes['TEXCOORD_1'] = acc([(cols[5][v][0], 1.0 - cols[5][v][1]) for v in order], 2, target=34962)
+                if (mid_, 'whole') not in made:
+                    lg = dict(j['materials'][mid_]['extras']['lg'], mix=6)
+                    light = model['materials'][index]['colors'].get('Alpha_light') or [0.0, 0.0, 0.0]
+                    lg['deep_color'] = list(light[:3])
+                    mask_at = next(m_['texture'] for m_ in j['materials'][mid_]['extras']['lg_world']['maps'] if m_['slot'] == 'BlendTex')
+                    lg['tex'] = list(lg['tex'][:5]) + [mask_at]
+                    made[mid_, 'whole'] = len(j['materials'])
+                    j['materials'].append(dict(j['materials'][mid_], extras=dict(j['materials'][mid_]['extras'], lg=lg)))
+                mid_ = made[mid_, 'whole']
             if soil and opened_by(index):
                 attributes['TEXCOORD_1'] = acc([(cols[5][v][0], 1.0 - cols[5][v][1]) for v in order], 2, target=34962)
             if soil:
