@@ -3894,3 +3894,22 @@ def test_the_cell_under_the_computer_is_shut_with_nothing_more_drawn():
 
     zone = {'zone': 'made', 'kind': 'room', 'cells': ['..'], 'heights': [[0, 0]]}
     assert make_zone.made_blocked([{'cell': [1, 0], 'what': 'under the computer'}], zone, Fake(), print) == ([], set())
+
+
+def test_the_machine_the_layers_ask_for_stands_with_what_it_says_of_the_heal(tmp_path):
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps({'healer': [5, 2]}), encoding='utf-8')
+    asked = make_zone.asked_of(str(tmp_path), 'z')
+    assert asked == [('healer', [5, 2])]
+
+    class Pieces:
+        def piece(self, name, parts=None):
+            assert (name, parts) == ('pc_machine.gfbmdl', None)
+            return 'pieces/m.glb', ['textures/m.png'], []
+
+        def heal(self):
+            return {'balls': [1]}
+    rows, files = make_zone.make_things(asked, dict(zone='z'), None, None, None, Pieces(), str(tmp_path), None)
+    assert rows == [dict(model='pieces/m.glb', at=[6.0, 0.0, 2.5], turn=0, scale=[1, 1, 1], heal={'balls': [1]})]
+    assert files == {'pieces/m.glb', 'textures/m.png'}
+
