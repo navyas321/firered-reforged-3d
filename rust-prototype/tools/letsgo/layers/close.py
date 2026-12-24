@@ -270,10 +270,15 @@ def widen_one(case):
             more |= got
         lost = [(a, b) for g in members for a, b in itertools.permutations(g, 2) if b in case["connected"][a]
                 and _walk(floor, stood[a], stood[b], (), pads) - through and not _walk(floor - more, stood[a], stood[b], (), pads)]
+        # a step line FireRed reaches from a way (a boulder's switch) stays walked to from it: a gate that shuts it off can never be opened
+        lines = {tuple(layer["cells"][t]): reaching for t, reaching in case["things"].items() if t.startswith("trigger") and t in layer["cells"] and t not in case["lines"]}
+        lost += [(a, cell) for cell, reaching in lines.items() for a in sorted(reaching & set(stood))
+                 if _walk(floor, stood[a], {cell}, (), pads) - through and not _walk(floor - more, stood[a], {cell}, (), pads)]
         if not lost:
             break
         for a, b in lost:
-            through |= _walk(floor, stood[a], stood[b], set().union(set(), *(stood[w] for w in ways if w not in (a, b) and b not in case["connected"][w])), pads) or _walk(floor, stood[a], stood[b], (), pads)
+            to, shun = (stood[b], [w for w in ways if w not in (a, b) and b not in case["connected"][w]]) if b in stood else ({b}, [w for w in ways if w != a and a not in case["connected"][w]])
+            through |= _walk(floor, stood[a], to, set().union(set(), *(stood[w] for w in shun)), pads) or _walk(floor, stood[a], to, (), pads)
     if held_by_nothing:
         # ways FireRed never joins inside the place, whatever is held, may be walled apart on open ground too
         if not more or not walled and any(not shut_for_good(c) for c in more):
