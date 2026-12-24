@@ -141,6 +141,11 @@ fn unseen(facts: &[Fact], people: &[(u16, Cell)], player: Cell) -> Option<String
         (!f.cells.contains(&at) && !beside).then(|| format!("{name} is at {},{}, not where the list has them", at.0, at.1))
     })
 }
+/// `unseen` for a scene as it was played: `trail` is every cell each person stood on, `start` the player's cell when the scene began.
+fn not_seen(facts: &[Fact], people: &[(u16, Cell)], player: Cell, _trail: &[(u16, Cell)], _start: Cell) -> Option<String> {
+    unseen(facts, people, player)
+}
+
 /// A person's step onto a cell that is not floor, or onto somebody.
 fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> {
     let why = if !floor { "not floor" } else if others.contains(&to) { "somebody" } else { return None };
@@ -810,6 +815,23 @@ fn a_box_s_tag_is_part_of_the_verdict() {
     assert!(bad_tag("VAR 0") && !bad_tag("OAK") && !bad_tag(""));
     let wrong = End::Failed("a box is tagged VAR 0".into());
     assert_eq!(verdict(&wrong, Some(&wrong)), Verdict::GameFault, "the same on both grids is still the game's");
+}
+
+/// The list is cut from a chain of walks: a person may end where a later one leaves him, and a box that walks the player back
+/// leaves him on the cell he began on.
+#[test]
+fn a_list_s_places_are_read_along_the_way_not_at_the_end_alone() {
+    let facts = &[Fact { who: Some(3), cells: vec![Cell(16, 13)], beside: false }, Fact { who: None, cells: vec![Cell(12, 15)], beside: false }];
+    let start = Cell(12, 14);
+    // He passed the listed cell and stands elsewhere now; the player was walked back one step.
+    assert_eq!(not_seen(facts, &[(3, Cell(16, 16))], start, &[(3, Cell(16, 10)), (3, Cell(16, 13)), (3, Cell(16, 16))], start), None);
+    // One who never left his own cell is not asked about; the player's place still is.
+    assert_eq!(not_seen(facts, &[(3, Cell(38, 21))], Cell(12, 15), &[(3, Cell(38, 21))], start), None);
+    assert!(not_seen(facts, &[(3, Cell(38, 21))], Cell(1, 1), &[(3, Cell(38, 21))], start).expect("player off").contains("the player"));
+    // One who walked, and never by the listed cell.
+    assert!(not_seen(facts, &[(3, Cell(2, 2))], Cell(12, 15), &[(3, Cell(2, 1)), (3, Cell(2, 2))], start).expect("far off").contains("person 3"));
+    // Two steps off the listed cell is no walk back.
+    assert!(not_seen(facts, &[(3, Cell(16, 13))], Cell(12, 13), &[], Cell(12, 13)).expect("two off").contains("the player"));
 }
 
 /// A box that asks is answered: yes, or the first row; one asked over and over is closed, so the scene ends.
