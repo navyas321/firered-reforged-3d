@@ -150,20 +150,22 @@ def expand(track, frames):
     return out
 
 
-def convert(model_dir, name, out_path):
-    """One effect model with its animation to .glb (the effects importer's way, from a folder of the demo's own layout)."""
+def convert(model_dir, name, out_path, folder=None):
+    """One effect model with its animation to .glb (the effects importer's way, from a folder of the demo's own layout;
+    `folder`: its directory where that is not named as the model is)."""
     import bntx
     import gfbanm
     import gfbmdl
     import gfpak
     import char2glb
-    folder = os.path.join(model_dir, name, 'model')
+    home = folder or name
+    folder = os.path.join(model_dir, home, 'model')
     parts = [(name + '.gfbmdl', open(os.path.join(folder, name + '.gfbmdl'), 'rb').read())]
     for f in sorted(os.listdir(folder)):
         if f.endswith('.bntx'):
             parts.append((f, open(os.path.join(folder, f), 'rb').read()))
     clips = {}
-    anim = os.path.join(model_dir, name, 'anm', name + '.gfbanm')
+    anim = os.path.join(model_dir, home, 'anm', name + '.gfbanm')
     if os.path.exists(anim):
         clips['Play'] = gfbanm.load(open(anim, 'rb').read())
     original = gfpak.read
@@ -185,9 +187,33 @@ def cell_manifest(seq, lens):
                 camera={k: lens[k] for k in ('position', 'rotation', 'fov', 'near', 'far')}, **listed)
 
 
-def build_cell(romfs, out_dir, read_camera=camera, read_particles=None):
-    """assets/letsgo_effects/cell/cell.json: BILL's cell separator (`cell_scene`), from the player's own file. The particle files'
-    emitters are in it; their pictures and the scene's models are not made yet."""
+def slots_of(data, out_dir):
+    """Each emitter of a particle file's bytes with its picture slots, the pictures saved in `out_dir`."""
+    import import_letsgo_effects as fx
+    import lg_particle
+    read = lg_particle.read(data)
+    wanted = {(s['picture'], fx.form_of(s)) for e in read['emitters'] for s in e['slots']}
+    os.makedirs(out_dir, exist_ok=True)
+    files = fx.export_pictures(data, read, wanted, out_dir, {}, {}) if wanted and read['bntx'] else {}
+    return [dict(name=e['name'], slots=[dict(s, file=files.get((s['picture'], fx.form_of(s)))) for s in e['slots']]) for e in read['emitters']]
+
+
+def with_pictures(emitters, slots):
+    """The emitters with their first picture, as the moves' maker wears it (`pictures/<stem>.png`)."""
+    for i, e in enumerate(emitters):
+        told = slots[i]['slots'] if i < len(slots) and slots[i]['name'] == e['name'] else []
+        first = next((s for s in told if s.get('file')), None)
+        if first:
+            e['picture'] = {'file': 'pictures/%s.png' % first['file'], 'across': first.get('across') or 1, 'down': first.get('down') or 1,
+                            'frames': first.get('frames') or 1}
+    return emitters
+
+
+def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slots=slots_of, convert_model=None):
+    """assets/letsgo_effects/cell/: BILL's cell separator (`cell_scene`), from the player's own file: cell.json with the particle
+    files' emitters, their pictures, and the effect models the sequence names (models/<name>.glb). The people's and the Pokemon's
+    motions are named by the sequence and no model of theirs is: they are not made here."""
+    convert_model = convert_model or convert
     if read_particles is None:
         from moves import lg_particles
         read_particles = lg_particles.read
@@ -196,7 +222,20 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None):
     paths = [p['path'] for p in sequence(seq)['paths']]
     lens = next(p for p in paths if p.endswith('_p.gfbcama'))
     manifest = cell_manifest(seq, read_camera(os.path.join(demo, 'res', os.path.dirname(lens)), os.path.basename(lens)[:-len('.gfbcama')]))
-    manifest['files'] = {os.path.basename(p): read_particles(open(os.path.join(demo, 'res', p), 'rb').read()) for p in paths if p.endswith('.ptcl')}
+    manifest['files'], manifest['models'] = {}, []
+    for p in paths:
+        model = re.fullmatch(r'(.+)/([^/]+)/model/([^/]+)\.gfbmdl', p)
+        if p.endswith('.ptcl'):
+            data = open(os.path.join(demo, 'res', p), 'rb').read()
+            manifest['files'][os.path.basename(p)] = with_pictures(read_particles(data), read_slots(data, os.path.join(out_dir, 'pictures')))
+        elif model:
+            root, home, name = model.groups()
+            # written under the name of the motion that moves it (`cell_screen` asks by the clip's), its own where none does
+            clip = next((os.path.basename(q)[:-len('.gfbanmcfg')] for q in paths if q.startswith('%s/%s/' % (root, home)) and q.endswith('.gfbanmcfg')), name)
+            if clip not in manifest['models']:
+                os.makedirs(os.path.join(out_dir, 'models'), exist_ok=True)
+                convert_model(os.path.join(demo, 'res', root), name, os.path.join(out_dir, 'models', clip + '.glb'), home)
+                manifest['models'].append(clip)
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, 'cell.json'), 'w', encoding='utf-8') as f:
         json.dump(manifest, f, separators=(',', ':'))

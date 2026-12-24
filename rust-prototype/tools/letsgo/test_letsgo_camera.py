@@ -54,13 +54,18 @@ def test_the_maker_writes_the_cell_separators_file_from_a_made_up_sequence(tmp_p
 
     seq = (struct.pack('<4I', 0, 0, 0, 1353)
            + head(0, 0, 0, 0x35) + text('data:/bin/demo/res/ev/camera/cam_p.gfbcama')
-           + head(0, 135, 40, 0x1d) + text('data:/bin/demo/res/effect/ev/particle/light.ptcl'))
+           + head(0, 135, 40, 0x1d) + text('data:/bin/demo/res/effect/ev/particle/light.ptcl')
+           + head(0, 1353, 10, 1) + text('data:/bin/demo/res/ev/room/model/bg.gfbmdl')
+           + head(0, 0, 10, 7) + text('data:/bin/demo/res/ev/room/anime/bg01.gfbanmcfg'))
     demo = tmp_path / 'romfs' / 'bin' / 'demo'
     (demo / 'sequence').mkdir(parents=True)
     (demo / 'sequence' / 'ev0330_masaki.bseq').write_bytes(seq)
     (demo / 'res' / 'effect' / 'ev' / 'particle').mkdir(parents=True)
     (demo / 'res' / 'effect' / 'ev' / 'particle' / 'light.ptcl').write_bytes(b'x')
     lens = dict(position=[[1, 2, 3]], rotation=[[0, 0, 0, 1]], fov=0.5, near=0.1, far=100.0)
-    got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, lambda data: [{'name': data.decode()}])
-    assert got['files'] == {'light.ptcl': [{'name': 'x'}]} and got['effects'][0]['name'] == 'light.ptcl'
+    seen = []
+    got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, lambda data: [{'name': data.decode()}],
+                           lambda data, out: [{'name': 'x', 'slots': [{'file': 'glow', 'across': 4}]}], lambda *a: seen.append(a))
+    assert got['files'] == {'light.ptcl': [{'name': 'x', 'picture': {'file': 'pictures/glow.png', 'across': 4, 'down': 1, 'frames': 1}}]}
+    assert got['effects'][0]['name'] == 'light.ptcl' and got['models'] == ['bg01'] and [(a[1], a[3]) for a in seen] == [('bg', 'room')]
     assert json.loads((tmp_path / 'out' / 'cell.json').read_text()) == json.loads(json.dumps(got))
