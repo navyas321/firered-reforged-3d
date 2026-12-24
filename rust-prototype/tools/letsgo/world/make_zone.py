@@ -1715,8 +1715,10 @@ def dressed(zone, dress, taken=(), busy=(), ground=True):
                 continue
             h = height(min(int(x), len(cells[0]) - 1), min(int(z), len(cells) - 1))
             up = edge.get('rises', {}).get(uri, 1)
+            dx, dz = next(side for side, t in made_edges.SIDES if t == turn)
+            sink = SEA_SINK if (math.floor(x + 0.5 * dx), math.floor(z + 0.5 * dz)) in wet else FOOT_SINK
             if edge['top'] and 'foot' not in edge:      # a cliff's flat foot goes under the floor and the sea: it stood out of the water in teeth
-                h, up = h - FOOT_SINK, up * (edge['top'] + FOOT_SINK - TOP_UNDER) / edge['top']
+                h, up = h - sink, up * (edge['top'] + sink - TOP_UNDER) / edge['top']
             out.append(dict(model=uri, at=[x, round(h + lift * up, 4), z], turn=turn, scale=[scale, round(up, 4), 1], dress=True))
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
@@ -1925,6 +1927,7 @@ def carried(zone, under, tile, zones=None):
 STEP_FACE = 1.2      # cells a piece of carried ground hangs down its sides: more than one level of the ground, so no step shows the sky
 
 
+SEA_SINK = 0.36      # and over water: the grass fringe at its foot (0.17) lies under the sea's sheet, 0.12 under the ground
 FOOT_SINK = 0.2      # cells a cliff length stands under its floor: the sea's sheet lies 0.12 under the ground
 
 

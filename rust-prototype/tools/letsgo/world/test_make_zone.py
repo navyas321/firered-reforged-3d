@@ -3110,3 +3110,15 @@ def test_a_place_whose_record_is_2_0_0_s_is_made_again(tmp_path, monkeypatch):
     assert make_zone.make_world('no romfs', world, world, log=lambda line: None) == ['A', 'B']
     monkeypatch.setattr(make_zone, 'MADE', now)
     assert make_zone.make_world('no romfs', world, world, log=lambda line: None) == ['A', 'B']
+
+
+def test_a_cliff_over_water_sinks_its_grass_fringe_under_the_sea():
+    """A cliff length carries a fringe of grass at its foot, made to meet a lawn: 0.2 under the floor it still stood out of the sea, which lies
+    0.12 under the ground, as torn green strips (Navel Rock's pier)."""
+    dress = dict(floor={'ground': 'floor'}, wall='wall', edges={'r': dict(model='cliff', length=1, top=1.0, lift=-1)})
+    for below, sink in (('~', make_zone.SEA_SINK), ('.', make_zone.FOOT_SINK)):
+        zone = dict(zone='p', kind='route', cells=['.', '#', below], walls=[' ', 'r', ' '], heights=[[100], [100], [100]])
+        up = round(1 + sink - make_zone.TOP_UNDER, 4)
+        cliffs = [r for r in make_zone.dressed(zone, dress, set(), set(), ground=False) if r['model'] == 'cliff' and r['turn'] == 0]
+        assert [(round(r['at'][1], 3), r['scale'][1]) for r in cliffs] == [(round(1 - sink - up, 3), up)], below
+    assert make_zone.SEA_SINK >= 0.12 + 0.17 * make_zone.SEA_SINK + 0.17      # the fringe, stretched with its cliff, under the sea
