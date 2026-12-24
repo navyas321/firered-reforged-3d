@@ -1,0 +1,173 @@
+//! BILL's cell separator on the made cottage, drawn: the camera, models and particles of Let's Go's ev0330_masaki by
+//! `cell_scene`'s rules, while FireRed's script runs its own lines and flags. It starts with the first machine's task
+//! (`teleporter_scene`) where Setup made the scene (`letsgo_effects/cell/cell.json`), and ends with its own frames; the
+//! player keeps the field's camera in every other case. The script does not wait for it yet.
+use super::made_material::{Bend, TwoColour};
+use super::made_play::{self, InWorld, MadeBend, MadeSprite, MadeTwo};
+use super::{field_screen::Field, SceneCamera, Simulation};
+use bevy::gltf::GltfAssetLabel;
+use bevy::prelude::*;
+use firered_native_prototype::cell_scene::{Cell as Scene, Clip};
+use firered_native_prototype::made_move::Made;
+
+/// The map the scene plays on, when it is a made one.
+const COTTAGE: &str = "route25_sea_cottage";
+
+#[derive(Component, Clone)]
+pub(super) struct InCell;
+
+/// One model of the scene and the clip it is playing.
+#[derive(Component)]
+pub(super) struct CellModel {
+    track: u32,
+    began: u32,
+    node: Option<(Entity, AnimationNodeIndex)>,
+    clip: Handle<AnimationClip>,
+}
+
+#[derive(Resource, Default)]
+pub(super) struct CellPlay {
+    read: bool,
+    scene: Option<(Scene, Made)>,
+    /// Frames into the scene, at 60 a second.
+    at: Option<f32>,
+    /// The scene has played since the machines last stood idle: one run of them plays it once.
+    played: bool,
+}
+
+/// Whether the scene starts now: on the made cottage, the machines at work, with its file there, and not played yet.
+fn starts(map: &str, made: bool, working: bool, there: bool, played: bool) -> bool {
+    map == COTTAGE && made && working && there && !played
+}
+
+/// The model file a clip moves: `ev0330_pm0033.gfbanmcfg` is `cell/models/ev0330_pm0033.glb`.
+fn model_of(clip: &str) -> String {
+    format!("letsgo_effects/cell/models/{}.glb", clip.trim_end_matches(".gfbanmcfg"))
+}
+
+/// The scene's file and its particle files, as a made move for the drawer.
+fn read(assets: &std::path::Path) -> Option<(Scene, Made)> {
+    let scene = Scene::parse(&std::fs::read_to_string(assets.join("letsgo_effects/cell/cell.json")).ok()?).ok()?;
+    let made = scene.particles().ok()?;
+    Some((scene, made))
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(super) fn update(
+    mut c: Commands,
+    mut play: ResMut<CellPlay>,
+    field: Res<Field>,
+    s: Res<Simulation>,
+    time: Res<Time>,
+    mut kit: ResMut<super::move_kit::Kit>,
+    server: Res<AssetServer>,
+    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
+    (mut twos, mut bends, mut graphs): (ResMut<Assets<TwoColour>>, ResMut<Assets<Bend>>, ResMut<Assets<AnimationGraph>>),
+    (mut made, scene_depth): (Local<made_play::Made>, Option<Res<super::scene_depth::SceneDepth>>),
+    mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<InWorld>, Without<CellModel>)>,
+    (mut models, children, mut players): (Query<(Entity, &mut CellModel)>, Query<&Children>, Query<&mut AnimationPlayer>),
+    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, With<InCell>)>,
+    mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, With<InCell>)>,
+    mut live_bend: Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, With<InCell>)>,
+) {
+    let play = &mut *play;
+    let map = s.world.map(&s.game.map);
+    if !play.read {
+        play.read = true;
+        play.scene = read(&super::models::asset_root());
+    }
+    let working = field.teleporter.running();
+    if !working {
+        play.played &= play.at.is_some();
+    }
+    if starts(&s.game.map, !map.heights.is_empty(), working, play.scene.is_some(), play.played) {
+        (play.at, play.played) = (Some(0.), true);
+    }
+    // Leaving the room ends it.
+    if s.game.map != COTTAGE {
+        play.at = None;
+    }
+    let over = play.scene.as_ref().zip(play.at).is_some_and(|((scene, _), at)| at >= scene.frames as f32);
+    if over {
+        play.at = None;
+    }
+    let (Some((scene, particles)), Some(at)) = (&play.scene, play.at) else {
+        for e in models.iter().map(|m| m.0).chain(live.iter().map(|q| q.0)).chain(live_two.iter().map(|q| q.0)).chain(live_bend.iter().map(|q| q.0)) {
+            c.entity(e).despawn();
+        }
+        return;
+    };
+    play.at = Some(at + time.delta_secs() * 60.);
+    let frame = at as u32;
+    let shot = scene.shot(at);
+    *camera.0 = Transform { translation: Vec3::from(shot.pos), rotation: Quat::from_array(shot.turn), scale: Vec3::ONE };
+    *camera.1 = Projection::Perspective(PerspectiveProjection { fov: shot.fov, near: shot.near, far: shot.far, ..default() });
+
+    // One model a track, the one its latest motion moves; its motion held at the scene's frame.
+    let wanted: Vec<&Clip> = scene.clips_at(frame);
+    for (e, model) in &models {
+        if !wanted.iter().any(|w| w.track == model.track && w.start == model.began) {
+            c.entity(e).despawn();
+        }
+    }
+    for clip in &wanted {
+        if models.iter().any(|(_, m)| m.track == clip.track && m.began == clip.start) {
+            continue;
+        }
+        let file = model_of(&clip.name);
+        if !super::models::asset_root().join(&file).exists() {
+            continue;
+        }
+        let motion = server.load(GltfAssetLabel::Animation(0).from_asset(file.clone()));
+        let body: Handle<bevy::scene::Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(file));
+        let stand = Transform::from_translation(Vec3::from(firered_native_prototype::world_zone::placed([0.; 3])));
+        c.spawn((CellModel { track: clip.track, began: clip.start, node: None, clip: motion }, SceneRoot(body), stand, InCell));
+    }
+    for (e, mut model) in &mut models {
+        if model.node.is_none() {
+            if let Some(player) = children.iter_descendants(e).find(|d| players.get(*d).is_ok()) {
+                let (graph, node) = AnimationGraph::from_clip(model.clip.clone());
+                c.entity(player).try_insert(AnimationGraphHandle(graphs.add(graph)));
+                if let Ok(mut p) = players.get_mut(player) {
+                    p.play(node).pause();
+                }
+                model.node = Some((player, node));
+            }
+        }
+        if let Some((player, node)) = model.node {
+            if let Ok(mut p) = players.get_mut(player) {
+                if let Some(a) = p.animation_mut(node) {
+                    a.seek_to((at - model.began as f32) / 60.);
+                }
+            }
+        }
+    }
+
+    let files = &particles.files;
+    let sprites = particles.sprites(at, Scene::anchor).into_iter().map(move |sprite| (sprite, files));
+    made_play::lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects/cell", sprites, camera.0.rotation, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (InWorld, InCell), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), true));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_scene_starts_once_with_the_machines_on_the_made_cottage_only() {
+        assert!(starts(COTTAGE, true, true, true, false));
+        for (map, made, working, there, played) in [("pallet", true, true, true, false), (COTTAGE, false, true, true, false),
+            (COTTAGE, true, false, true, false), (COTTAGE, true, true, false, false), (COTTAGE, true, true, true, true)] {
+            assert!(!starts(map, made, working, there, played), "{map} {made} {working} {there} {played}");
+        }
+    }
+
+    #[test]
+    fn a_clip_names_its_model() {
+        assert_eq!(model_of("ev0330_pm0033.gfbanmcfg"), "letsgo_effects/cell/models/ev0330_pm0033.glb");
+    }
+
+    #[test]
+    fn without_the_file_there_is_no_scene() {
+        assert!(read(std::path::Path::new("no-such-folder")).is_none());
+    }
+}
