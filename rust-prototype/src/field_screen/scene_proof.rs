@@ -1101,7 +1101,7 @@ fn a_walk_into_a_boulder_pushes_it_and_goes_on() {
     let list = std::env::temp_dir().join(format!("fr3d-proof-push-{}.json", std::process::id()));
     std::fs::write(&list, format!(
         r#"{{"scenes": {{"push": {{"about": "a test", "party": [{{"species": "SPECIES_BLASTOISE", "level": 70, "moves": ["MOVE_STRENGTH", "MOVE_SURF", "MOVE_BITE", "MOVE_PROTECT"]}}],
-"steps": [{{"beat": "every badge", "flags": [["FLAG_BADGE01_GET", "0x820"], ["FLAG_BADGE02_GET", "0x821"], ["FLAG_BADGE03_GET", "0x822"], ["FLAG_BADGE04_GET", "0x823"]]}}],
+"steps": [{{"beat": "every badge", "flags": [["FLAG_BADGE01_GET", "0x820"], ["FLAG_BADGE02_GET", "0x821"], ["FLAG_BADGE03_GET", "0x822"], ["FLAG_BADGE04_GET", "0x823"]], "items": [["ITEM_HM04", 1]]}}],
 "place": {{"map": "victory_road_1f", "cell": [{}, {}], "facing": [{}, {}]}}}}}}}}"#, from.0, from.1, way.0, way.1)).unwrap();
     let end = walk(&format!("{}#push", list.display()), &[Line::A, Line::Talk, Line::Walk(way, 1)], &on);
     std::fs::remove_file(&list).unwrap();
