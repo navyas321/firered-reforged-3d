@@ -2153,6 +2153,19 @@ mod tests {
     }
 
     #[test]
+    fn more_rocks_to_smash_are_copies_of_the_nearest_rock() {
+        let rock = |id: u16, x: i32, flag: u16| json!({"local_id": id, "at": [x, 0], "elevation": 3, "flag": flag, "movement": 8, "graphics": "OBJ_EVENT_GFX_ROCK_SMASH_ROCK", "script": "EventScript_RockSmash", "trainer_type": 0, "trainer_sight": 0});
+        let mut data: actors::Data = serde_json::from_value(json!({"revision": "", "inanimate": [], "maps": {"cave": {"number": [0, 0], "script": "", "coords": [], "hidden": [],
+            "objects": [rock(1, 0, 17), rock(2, 9, 18)]}}})).unwrap();
+        let mut laid = Laid::default();
+        laid.layers = serde_json::from_value(json!([{"zone": "mt", "firered": "cave", "trees": [[1, 3]], "rocks": [[8, 2]]}])).unwrap();
+        laid.lay_actors(&mut data);
+        let added: Vec<_> = data.maps["cave"].objects.iter().filter(|o| o.local_id >= ADDED_TREE).collect();
+        assert_eq!(added.len(), 1, "no tree to copy on this map, one rock");
+        assert_eq!((added[0].at, added[0].flag, added[0].script.as_str()), (Cell(8, 2), 18, "EventScript_RockSmash"), "the nearest rock's own script and flag");
+    }
+
+    #[test]
     fn a_scripted_walk_goes_to_its_end_on_the_zone() {
         let mut world = laid_world();
         let walks: Vec<Walk> = serde_json::from_value(json!([
