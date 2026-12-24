@@ -726,6 +726,17 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     End::Ran(changes((&before.0, &before.1), (&after.0, &after.1)))
 }
 
+/// A new game's first minute, as NEW GAME starts it: from the bedroom down the stairs and out of the front door.
+fn first_minute(_on: &Ground) -> End {
+    End::Failed("not walked".into())
+}
+
+#[test]
+fn a_new_game_walks_from_the_bedroom_out_of_the_door() {
+    let done = first_minute(&ground(None));
+    assert!(matches!(done, End::Ran(_)), "{done:?}");
+}
+
 /// Every bot script of `folder` (FR3D_PROOF_WALKS) from its start in the folder's scenes.json, on both grids.
 #[test]
 fn the_puzzle_walks_are_fed_to_the_rig() {
