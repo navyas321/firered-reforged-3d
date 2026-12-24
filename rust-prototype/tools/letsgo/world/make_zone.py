@@ -1446,7 +1446,26 @@ def asked_of(world, zone):
     shut = [('blocked', b) for b in shut if b['what'] != LIES_ON]
     grass = [('grass', c) for each in [layer] + layer.get('also', []) for c in each.get('grass', [])]
     grass += [('land', c) for each in [layer] + layer.get('also', []) for c in each.get('land', [])]
-    return grass + [('stand', c) for c in layer.get('stands', [])] + doors + pc + gates + answers + lain + shut
+    ledges = [('ledge', r) for r in layer.get('ledges', [])]
+    return grass + [('stand', c) for c in layer.get('stands', [])] + doors + pc + gates + answers + lain + shut + ledges
+
+
+# FireRed's way hopped -> (the zone's own ledge mark, the hop's behaviour: its lip and turn are a hop's)
+LEDGE_WAYS = {'south': ('v', 0x3B), 'north': ('^', 0x3A), 'east': ('>', 0x38), 'west': ('<', 0x39)}
+
+
+def ledged(zone, asked):
+    """The zone's rows with a made ledge marked on each `ledges` row of its layer whose ground is flat (a step of Let's Go's own is its
+    ledge already, and a cell that is not plain ground is left as it is)."""
+    rows = [list(row) for row in zone.get('cells', ())]
+    for what, row in asked:
+        if what != 'ledge':
+            continue
+        x, z = row['cell']
+        mark, behavior = LEDGE_WAYS[row['way']]
+        if 0 <= z < len(rows) and 0 <= x < len(rows[z]) and rows[z][x] == '.' and not steps_down(zone, (x, z), HOPS[behavior][0]):
+            rows[z][x] = mark
+    return [''.join(row) for row in rows]
 
 
 # Let's Go's own gates built into an area's model (the hideout's, the Mansion's, Silph's shutters, the League's gate): their floor strips are floor.
@@ -2817,8 +2836,10 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
         floor = round(floor + made_furniture.lift(behavior, (x, z), zone, pieces.low.get(uri, 0) * scale), 4)
         out.append(dict(model=uri, at=[x + 0.5 + dx * edge, floor, row + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
         files.update([uri], used)
-    blocked, theirs = made_blocked([row for what, row in asked if what == 'blocked'], zone, pieces, log,
-                                   {tuple(row['cell']): row['behavior'] for what, row in asked if what == 'act'})
+    made_ledges = [row for what, row in asked if what == 'ledge']      # a made ledge wears the lip a hop wears
+    blocked, theirs = made_blocked([row for what, row in asked if what == 'blocked'] + [dict(cell=r['cell'], what='fence') for r in made_ledges], zone, pieces, log,
+                                   {**{tuple(row['cell']): row['behavior'] for what, row in asked if what == 'act'},
+                                    **{tuple(r['cell']): LEDGE_WAYS[r['way']][1] for r in made_ledges}})
     out += blocked
     files.update(theirs)
     land = [tuple(cell) for what, cell in asked if what == 'land']
@@ -2848,7 +2869,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
             out.append(dict(model=made[0], at=[x + 0.5, floor, z + 0.5], turn=0, scale=[1, 1, 1]))
             files.update([made[0], *made[1]])
     for what, cell in asked:
-        if what in ('act', 'blocked', 'grass', 'land'):
+        if what in ('act', 'blocked', 'grass', 'land', 'ledge'):
             continue
         if what == 'gate':
             if cell.get('model'):      # it is the zone's own object spot: place() names its cells on that spot's piece
@@ -3208,6 +3229,11 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     write(os.path.join(world, uri), data)
                     placed_.append(dict(model=uri, at=[0, 0, 0], turn=0, scale=[1, 1, 1], gate=cells))
                     used |= {uri, *worn(data)}
+                marked = ledged(zones[name], asked[name])
+                if marked != list(zones[name].get('cells', ())):
+                    zones[name] = dict(zones[name], cells=marked)
+                    write(os.path.join(world, 'zones', name + '.json'), json.dumps(zones[name]).encode())
+                    shut_rows = marked
                 things, theirs = make_things(asked[name], zones[name], model if key else None, materials if key else None,
                                              pictures if key else None, pieces, world, log)
                 placed_, used = placed_ + things, used | theirs
