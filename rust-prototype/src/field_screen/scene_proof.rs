@@ -855,3 +855,9 @@ fn an_arrival_that_only_walks_has_started() {
         End::Failed(why) | End::NotJudged(why) => panic!("{why}"),
     }
 }
+
+/// The Hall of Fame's screens are gone through with A, though no line of the field's is up.
+#[test]
+fn the_hall_of_fame_is_gone_through() {
+    assert_eq!(played("hof", "hall_of_fame: EnterRoom (plays on arrival)", r#""place": {"map": "hall_of_fame", "cell": [5, 12], "facing": [0, -1]}"#), "ran");
+}
