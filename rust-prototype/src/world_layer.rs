@@ -2448,6 +2448,21 @@ mod tests {
         assert_eq!(cells, [(1, "Left"), (2, "Left"), (3, "Right")], "cell k is event k * events / cells");
     }
 
+    /// The Safari Zone's meadow is a place of our own with no script of FireRed's: its entry asks find none, instead of an error
+    /// every frame that held the player on arrival for good.
+    #[test]
+    fn a_place_of_our_own_has_no_entry_script_to_miss() {
+        let mut laid = Laid::default();
+        laid.layers = serde_json::from_value(json!([{"zone": "mm", "firered": "safari_meadow"}])).unwrap();
+        let mut data = actors::Data::source();
+        laid.lay_actors(&mut data);
+        let state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let scripts = crate::field::Scripts::source();
+        for tag in 1..=5 {
+            assert_eq!(data.table(&scripts, "safari_meadow", tag, &state), Ok(None), "table {tag}");
+        }
+    }
+
     #[test]
     fn the_actor_data_moves_by_the_same_table() {
         let object = |id: u16, x: i32| json!({"local_id": id, "at": [x, 0], "elevation": 3, "flag": 0, "movement": 0, "graphics": "", "script": "", "trainer_type": 0, "trainer_sight": 0});
