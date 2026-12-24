@@ -441,21 +441,23 @@ def by_boxes(place, cells, walked, grid, furniture, entrance, held=(), keep=(), 
     return out
 
 
-def off_lines(place, cells, walked, grid, triggers, entrance, held=()):
+def off_lines(place, cells, walked, grid, triggers, entrance, held=(), trees=()):
     """Nobody is laid on a step trigger's cell unless FireRed has him on one (BUG-e85fd384: that cell cannot be stepped on): who is, goes to the
-    nearest free floor off the lines that leaves the rest walked to. Moves `cells`; -> the ids moved."""
+    nearest free floor off the lines that leaves the rest walked to. Nor behind a made tree, which hides him from the camera (BUG-a0bc4907).
+    Moves `cells`; -> the ids moved."""
     lines = {tuple(c) for t in triggers for c in t["cells"]}
+    hidden = {(x, z - 1) for x, z in trees}
     theirs = {tuple(c["at"]) for c in place.get("coords", [])}
     floor = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "." and (x, y) in walked}
     moved = []
     for n in place.get("npcs", []):
         ident = "npc:%d" % n["local_id"]
         here = cells.get(ident)
-        if here is None or tuple(here) not in lines or tuple(n["at"]) in theirs:
+        if here is None or str(n.get("graphics", "")).endswith(THINGS + OBSTACLES) or not (tuple(here) in hidden or tuple(here) in lines and tuple(n["at"]) not in theirs):
             continue
         taken = {tuple(c) for i, c in cells.items() if i != ident and not i.startswith("trigger:")} | {tuple(c) for c in held} | {tuple(entrance)}
         reached = set(distances(floor - taken, entrance))
-        for c in sorted(floor - lines - taken, key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0])):
+        for c in sorted(floor - lines - hidden - taken, key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0])):
             if c in reached and len(set(distances(floor - taken - {c}, entrance))) >= len(reached) - 1:
                 cells[ident] = c
                 moved.append(ident)

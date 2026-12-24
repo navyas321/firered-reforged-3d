@@ -583,3 +583,13 @@ def test_nobody_is_laid_on_a_step_trigger_s_cell():
     moved = anchors.off_lines(place, cells, walked, grid, [{"cells": [(2, 1), (1, 1)]}], (1, 2))
     assert moved == ["npc:1"] and cells["npc:2"] == (1, 1), "who FireRed has on the trigger stays"
     assert cells["npc:1"] == (3, 1), "the nearest floor off the line"
+
+
+def test_nobody_is_laid_behind_a_made_tree():
+    """Vermilion's sailor stood one cell north of a fir, only his cap seen (BUG-a0bc4907); a cut tree laid as a person stays."""
+    place = {"npcs": [{"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_SAILOR"}, {"local_id": 2, "at": [2, 1], "graphics": "OBJ_EVENT_GFX_CUT_TREE"}]}
+    cells = {"npc:1": (2, 1), "npc:2": (3, 1)}
+    grid = ["#####", "#...#", "#...#", "#####"]
+    walked = {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    moved = anchors.off_lines(place, cells, walked, grid, [], (1, 2), trees=[(2, 2), (3, 2)])
+    assert moved == ["npc:1"] and cells["npc:1"] == (1, 1) and cells["npc:2"] == (3, 1)
