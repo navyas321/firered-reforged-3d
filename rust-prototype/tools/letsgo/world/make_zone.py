@@ -60,7 +60,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 55
 ROOMS = 0      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 9      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 10      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -594,6 +594,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             glow = next((m for m in s['maps'] if m['slot'] == 'lightToonTable' and m['picture']), None)
             light = s['colors'].get('lightColor') if said(s, 'switches').get('LightDir_Hilight') else None
             lg['deep_color'] = [0.0, 0.0, 0.0]
+            if lg['kind'] == gf2glb.KIND_CLIFF:
+                lg['tex'][2] = -1      # the game clamps slot 2 as the ramp: the wall's own side picture left there drew its last column along the wall
             if glow and light and lg['kind'] == gf2glb.KIND_CLIFF:
                 lg['tex'][2] = texture(glow['picture'], (mips.CLAMP_TO_EDGE,) * 2)
                 lg['deep_color'] = list(light[:3])
@@ -2068,11 +2070,35 @@ def goods(zone, pieces, log):
     return out, files, taken
 
 
-def carried(zone, under, tile, zones=None):
+def bordered(zone, tile, zones, dress):
+    """(pieces, the sides that are water) past an added place's open edges: FireRed's border block (skirt.past), each cell of it dressed as a shut
+    cell of its letter inside the place (dressed), over its own ground."""
+    cells = skirt.past(zone, zones)
+    reach = skirt.BORDER_REACH
+    wide, deep = zone['width'] + 2 * reach, zone['height'] + reach + skirt.BORDER_REACH_SOUTH
+    grid, walls, heights = [['~'] * wide for _ in range(deep)], [[' '] * wide for _ in range(deep)], [[0] * wide for _ in range(deep)]
+    sea = set()
+    for x, z, letter, height in cells:
+        i, k = x + reach, z + reach
+        heights[k][i] = round(height * 100)
+        if letter == '~':
+            sea |= {side for side, past_it in (('west', x < 0), ('east', x >= zone['width']), ('north', z < 0), ('south', z >= zone['height'])) if past_it}
+        else:
+            grid[k][i], walls[k][i] = ('.', ' ') if letter == '.' else ('#', letter)
+    ring = dict(kind=zone.get('kind'), width=wide, height=deep, cells=[''.join(r) for r in grid], walls=[''.join(r) for r in walls], heights=heights)
+    stood = dressed(ring, dict(dress, wall_scale=dress.get('wall_scale', 1)))      # `wall_scale`: a tree on every cell of a wood, not its edge alone
+    under = [dict(model=tile, at=[x + 0.5, y, z + 0.5], turn=0, scale=[1, 1, 1], dress=True) for x, z, letter, y in cells if letter not in '.~']
+    moved = [dict(p, at=[round(p['at'][0] - reach, 4), p['at'][1], round(p['at'][2] - reach, 4)]) for p in stood]
+    return under + moved, [side for side in skirt.SIDES if side in sea]
+
+
+def carried(zone, under, tile, zones=None, dress=None):
     """(pieces, the sides that are water) of an outdoor zone's ground carried past its open edges (skirt.py); `under`: the cells its own model's
     ground covers, `tile`: the piece of one cell of ground."""
     if 'width' not in zone or 'height' not in zone:
         return [], []
+    if zone.get('border') and dress:
+        return bordered(zone, tile, zones, dress)
     cells, sea = skirt.skirt(zone, skirt.open_sides(zone, under, zones), zones=zones)
     return [dict(model=tile, at=[x + 0.5, y, z + 0.5], turn=0, scale=[1, 1, 1]) for x, z, y in cells], sea
 
@@ -3513,7 +3539,7 @@ class Maker:
                     else:
                         tile, theirs = next(iter(dress['floor'].values())), worn_dress
                     if tile:
-                        out_there, sea = carried(zone, under, tile, zones)
+                        out_there, sea = carried(zone, under, tile, zones, None if key else dress)
                         placed_, used = placed_ + out_there, used | (theirs if out_there else set())
                 solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)      # D-1561
                 shown, theirs = shown_pieces(zone, world, pieces)

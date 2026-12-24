@@ -1281,6 +1281,21 @@ def test_a_material_whose_shadow_ramp_is_flat_white_says_so(tmp_path, shader):
     assert 'flat' not in said_of(['grey']) and 'flat' not in said_of([])
 
 
+def test_a_flat_cliff_with_no_light_ramp_keeps_no_picture_where_the_ramp_lies(tmp_path):
+    """BUG-1d1559bc, Mt. Moon's striped walls: the game reads a flat cliff's slot 2 as its light ramp and clamps that picture to its
+    edge. With no ramp the wall's own picture stayed there, so past its first width the wall was its last column drawn out."""
+    colours = {'Base_Color1': (0.5, 0.5, 0.5)}
+    model = dict(textures=['wall', 'white'], materials=[dict(name='wall', shader='FieldCliffShader01', maps=[('CliffTex01', 0)], switches={}, values={}, colors=colours)],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+    settings = [dict(name='wall', shader='FieldCliffShader01', switches={}, values={}, colors=colours, render={},
+                     maps=[dict(slot=s, picture=p, sampler={}) for s, p in (('CliffTex01', 'wall'), ('ShadowToonTable', 'white'))])]
+    tex = folder(tmp_path / 'tex', wall=(200, 200, 150, 255), white=(255, 255, 255, 255))
+    j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    lg = j['materials'][0]['extras']['lg']
+    assert lg['flat'] == 1 and lg['kind'] == 2
+    assert lg['tex'][2] == -1
+
+
 def test_a_rock_with_a_flat_shadow_ramp_carries_its_light_ramp_and_colour(tmp_path):
     def said_of(switches):
         colours = {'lightColor': (0.3, 0.25, 0.15), 'Base_Color1': (0.5, 0.5, 0.5)}
@@ -3449,3 +3464,15 @@ def test_a_water_plant_never_stands_over_a_walked_cell(tmp_path, monkeypatch):
     assert placed([5.4, -0.5, 2.5]) == [[5.6, -0.5, 2.5]]      # the other side
     assert placed([1.5, -0.5, 2.5]) == [[1.5, -0.5, 2.5]]      # clear of it
     assert placed([2.5, -0.5, 2.5], rows=['~.~..~~'] * 5) == []      # no water wide enough for it: left out
+
+
+def test_past_an_open_edge_stand_the_border_s_own_pieces_level():
+    zone = dict(zone='t', kind='town', width=2, height=2, cells=['..', '..'], heights=[[100, 100], [100, 100]], joins=[], border='tttt', walls=['  ', '  '])
+    dress = dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/tree.glb')
+    placed_, sea = make_zone.carried(zone, set(), 'pieces/floor.glb', {}, dress)
+    trees = [p for p in placed_ if p['model'] == 'pieces/tree.glb']
+    assert any(p['at'] == [-21.5, 1.0, 0.5] for p in trees) and {p['at'][1] for p in trees} == {1.0} and not sea
+    assert not [p for p in trees if 0 < p['at'][0] < 2 and 0 < p['at'][2] < 2]
+    assert any(p['at'] == [-0.5, 1.0, 0.5] and p['model'] == 'pieces/floor.glb' for p in placed_)      # ground under the trees
+    placed_, sea = make_zone.carried(dict(zone, border='~~~~'), set(), 'pieces/floor.glb', {}, dress)
+    assert placed_ == [] and sea == ['north', 'south', 'west', 'east']

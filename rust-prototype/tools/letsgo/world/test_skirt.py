@@ -71,3 +71,44 @@ def test_a_step_of_the_carried_ground_hides_the_sky_under_it(monkeypatch, tmp_pa
             side = 'x' if abs(out[0]) > abs(out[1]) else 'z'
             walls[side, out[0 if side == 'x' else 1] > 0] = low
     assert len(walls) == 4 and all(low <= -1.0 for low in walls.values())
+
+
+def _added(width, height, border, joins=(), **more):
+    return dict(zone='z', kind='route', width=width, height=height, cells=['.' * width] * height, border=border, joins=list(joins), **more)
+
+
+def test_past_a_join_that_covers_half_a_side_the_border_stands():
+    three = _added(24, 40, 'tttt', [dict(to='bond', side='west', offset=[-96, 0])])
+    got = {(x, z): k for x, z, k, _ in skirt.past(three, dict(bond=_added(96, 20, '~~~~')))}
+    assert got[(-1, 20)] == got[(-1, 39)] == got[(-22, 30)] == 't'
+    assert not any((-1, z) in got for z in range(20))
+
+
+def test_the_border_repeats_as_fire_red_s_two_by_two():
+    got = {(x, z): k for x, z, k, _ in skirt.past(_added(4, 24, 't.~r'), {})}
+    assert [got[c] for c in ((-1, 20), (-2, 20), (-1, 21), (-2, 21))] == ['.', 't', 'r', '~']      # border[(x & 1) + 2 * (z & 1)]
+
+
+def test_the_border_reaches_as_far_as_the_camera_sees():
+    got = {(x, z) for x, z, _, _ in skirt.past(_added(4, 4, 'tttt'), {})}
+    assert (-22, 0) in got and (-23, 0) not in got and (25, 3) in got and (26, 3) not in got and (0, -22) in got and (0, 9) in got and (0, 10) not in got
+    assert (-22, -22) in got and (25, 9) in got      # the corners
+    import math
+    pitch, boom, lift, lens, wide, turn = math.radians(32), 10.5, 1.15, math.radians(34.5), math.radians(58), math.radians(45)
+    eye, back = lift + boom * math.sin(pitch), boom * math.cos(pitch)
+    at = lambda angle: (eye / math.tan(angle) - back, eye / math.sin(angle) * math.cos(angle - pitch) * math.tan(wide / 2))
+    far, side = at(pitch - lens / 2)
+    near, narrow = at(pitch + lens / 2)
+    assert skirt.BORDER_REACH == math.ceil(math.hypot(far, side)) and skirt.BORDER_REACH_SOUTH == math.ceil((narrow - near) * math.sin(turn))
+
+
+def test_a_cell_past_two_places_edges_is_laid_once_land_over_sea():
+    land = _added(4, 4, 'tttt', [dict(to='s', side='north', offset=[0, -4])])
+    sea = _added(4, 4, '~~~~', [dict(to='l', side='south', offset=[0, 4])])
+    zones = dict(l=land, s=sea)
+    a = {(x, z) for x, z, _, _ in skirt.past(land, zones)}
+    b = {(x, z + -4) for x, z, _, _ in skirt.past(sea, zones)}      # in the first place's cells
+    assert not a & b and (-1, 0) in a and (-1, -2) in b
+    assert (-1, -1) in b or (-1, -1) in a
+    tie = [zone for zone, cells in (('l', a), ('s', b)) if (-1, -1) in cells]
+    assert len(tie) == 1
