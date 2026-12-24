@@ -176,12 +176,14 @@ pub(super) fn shine(
     mut suns: Query<(&mut DirectionalLight, &mut Transform), With<presentation::SceneSun>>,
     zone: Option<Res<super::zone_scene::ZoneSun>>,
     indoors: Res<Indoors>,
+    battle: Option<Res<battle_screen::Screen>>,
 ) {
     // A made room is lit evenly (daynight::room_light).
     let l = &if zone.as_ref().is_some_and(|z| z.1) { daynight::room_light(look.0) } else { look.0 };
     let colour = |c: [f32; 3]| Color::srgb(c[0], c[1], c[2]);
     // A made zone's place may be dimmer than daylight (a cave): its sun and ambient light times the game's level for it.
-    let level = daynight::place_level(zone.as_ref().and_then(|z| z.2), indoors.0) * dim.0;
+    let arena = battle.is_some_and(|b| b.active) && !super::battle_strip::world_battle();
+    let level = daynight::place_level(zone.as_ref().and_then(|z| z.2), indoors.0, arena) * dim.0;
     let (a_colour, a_brightness) = (colour(l.ambient_colour), l.ambient_brightness * level);
     if ambient.color != a_colour || ambient.brightness != a_brightness {
         ambient.color = a_colour;

@@ -636,8 +636,9 @@ pub const CAVE_LEVEL: f32 = 0.3;
 
 /// The share of full light of a place: `said` is its zone file's `light_level`, which marks a dim place (the amount is the game's),
 /// and `closed_over` is whether it lies under a roof or under the ground (a cave zone under the open sky is not dimmed).
-pub fn place_level(said: Option<f32>, closed_over: bool) -> f32 {
-    if closed_over && said.is_some_and(|level| level < 1.) { CAVE_LEVEL } else { 1. }
+pub fn place_level(said: Option<f32>, closed_over: bool, on_arena: bool) -> f32 {
+    // (a battle on an arena of its own is lit as every arena is; one fought on the map keeps the map's light)
+    if !on_arena && closed_over && said.is_some_and(|level| level < 1.) { CAVE_LEVEL } else { 1. }
 }
 
 #[cfg(test)]
@@ -645,8 +646,8 @@ mod place_tests {
     #[test]
     fn a_cave_s_level_is_the_games_number() {
         use super::{place_level, CAVE_LEVEL};
-        assert_eq!(place_level(Some(0.3), true), CAVE_LEVEL);
-        assert_eq!(place_level(Some(0.05), true), CAVE_LEVEL);      // the file's amount is not used
-        assert_eq!([place_level(Some(0.3), false), place_level(None, true), place_level(Some(1.0), true)], [1.0; 3]);
+        assert_eq!(place_level(Some(0.3), true, false), CAVE_LEVEL);
+        assert_eq!(place_level(Some(0.05), true, false), CAVE_LEVEL);      // the file's amount is not used
+        assert_eq!([place_level(Some(0.3), false, false), place_level(None, true, false), place_level(Some(1.0), true, false), place_level(Some(0.3), true, true)], [1.0; 4]);
     }
 }
