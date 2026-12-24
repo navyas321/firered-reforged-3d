@@ -52,6 +52,21 @@ def write_box(mdl, texdir, tris, out, centre):
     R._made_parts(out, [("part", (0.5, 0.4, 0.3, 1.0), [(lo, hi)])])
 
 
+def test_a_window_that_holds_nothing_of_the_made_piece_is_not_cut(tmp_path, monkeypatch):
+    """The Trainer Tower lobby stopped Setup: a run's window was laid where the part's raw faces were most, over faces the made piece drops
+    (they float), so the cut held nothing and its extent was the smallest of no points."""
+    def shapes(self, bones, drop=()):
+        out = Study.plain(self, bones, drop)
+        if 1 in bones:      # the desk part carries a far, larger block
+            v, faces = box(3.2, 4.8, 0, 0.8, 1.0, 2.0)
+            out += [(1, f, {0: v, 3: [(0.0, 0.0)] * len(v)}, None) for f in faces]
+        return out
+    monkeypatch.setattr(Study, "plain", Study.triangles, raising=False)
+    monkeypatch.setattr(Study, "triangles", shapes)
+    monkeypatch.setattr(R, "without_floating", lambda tris: [t for t in tris if not (t[0] == 1 and min(t[2][0][v][0] for v in t[1]) > 3 * U)])
+    test_a_made_up_room_goes_to_its_end(tmp_path, monkeypatch)
+
+
 def test_a_made_up_room_goes_to_its_end(tmp_path, monkeypatch):
     monkeypatch.setattr(R, "Model", Study)
     monkeypatch.setattr(R, "own_room_named", lambda name: name == NAME)
