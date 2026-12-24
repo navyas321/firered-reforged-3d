@@ -46,5 +46,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Setup**
 
+- Setup makes several of Kanto's places at the same time, so the maps take less time.
 - Setup makes Brilliant Diamond's models while it brings in Let's Go's, not after.
 - Setup no longer stops on the Trainer Tower's lobby.
