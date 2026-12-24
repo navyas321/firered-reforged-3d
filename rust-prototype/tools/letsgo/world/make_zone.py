@@ -1682,6 +1682,9 @@ COMPUTER_ROOM = 'r025r0101'
 COMPUTER = 'pc01_1|bm_desk02_1'
 
 
+UNDER_COMPUTER = 'under the computer'
+
+
 def beside_free(model, zone, x, z, floor):
     """(left, right): from where to where along x the cell's row is free at a desk's height: a shut cell beside, and whatever the room draws
     into it (the Center's counter reaches past its own cells)."""
@@ -1708,7 +1711,7 @@ def computer(pieces, x, z, floor, turn=0, beside=None):
         return None
     left, right = beside if beside and turn % 180 == 0 else (x - 2, x + 3)
     half = stood[2] / 2
-    at = max(left + half, min(x + 0.5, right - half))
+    at = max(left + half, min(x + half, right - half))      # its west edge on the cell's: over this cell and the next
     return [dict(model=stood[0], at=[round(at, 2), round(floor, 4), z + 0.5], turn=turn, scale=[1, 1, 1])], {stood[0], *stood[1]}
 
 
@@ -3320,6 +3323,8 @@ def made_blocked(rows, zone, pieces, log, hops=None):
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
     for row in rows:
         (x, z), what = row['cell'], row['what']
+        if what == UNDER_COMPUTER:      # the computer's desk lies over it (layers/centre.py under): nothing more is drawn
+            continue
         hop = what == 'fence' and HOPS.get((hops or {}).get((x, z)))
         if hop:      # BUG-4e661329: a ledge's hop: Let's Go's own step where its ground has one, else its own ledge lip, never our fence
             way, turn = hop
