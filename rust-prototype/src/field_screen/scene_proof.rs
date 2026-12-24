@@ -1228,9 +1228,8 @@ fn a_walk_into_a_boulder_pushes_it_and_goes_on() {
 fn the_puzzle_walks_are_fed_to_the_rig() {
     let Ok(folder) = std::env::var("FR3D_PROOF_WALKS") else { return };
     let zones = world_zone::setting(std::env::var_os(world_zone::SETTING));
-    let both = zones.is_some() && std::env::var("FR3D_PROOF_BOTH").map_or(true, |v| v != "0");
+    // (the walks are written on the made world's own cells, make_puzzles.py: FireRed's grid cannot walk them, so it is not asked)
     let made = ground(zones);
-    let firered = both.then(|| ground(None));
     let mut files: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "txt")).collect();
     files.sort();
     for file in files {
@@ -1245,8 +1244,7 @@ fn the_puzzle_walks_are_fed_to_the_rig() {
             Err(why) => End::NotJudged(why),
         };
         let on_made = run(&made);
-        let beside = firered.as_ref().filter(|_| !matches!(on_made, End::NotJudged(_))).map(run);
-        println!("{}", line(&id, verdict(&on_made, beside.as_ref()), &on_made, beside.as_ref()));
+        println!("{}", line(&id, verdict(&on_made, None), &on_made, None));
     }
 }
 
