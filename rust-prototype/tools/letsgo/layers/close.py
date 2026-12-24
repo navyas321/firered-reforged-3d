@@ -422,6 +422,7 @@ def widen_one(case):
     regions = [_flood(open_floor, c, pads) for c in cells]
     passed = [_flood(open_floor - (case.get("fixed", set()) - at_ways), c, pads) for c in cells]  # a cell one stands on is no way through
     pocket = open_floor - set().union(*passed) if passed else open_floor
+    ringed = set()  # the spare rocks already stood before such a thing
     walkers = {"npc:%d" % w["actor"] for w in layer.get("walks", []) if w.get("kind") != "still"}  # a walk is from his cell
     taken = {tuple(c) for c in layer["cells"].values()} | set(now) | more
     for ident, reaching in sorted(case["things"].items()):
@@ -452,8 +453,9 @@ def widen_one(case):
         if not fits and not reaching and standing and ident.startswith(("npc:", "hidden:")) and not take and not held_by_nothing:
             # FireRed keeps it behind rocks from every way and no wall parts it here: a rock that holds no gap stands before it, rock round it
             ring = sorted(c for c in ((at[0] + dx, at[1] + dy) for dx, dy in STEPS) if c in case["floor"] and c not in more)
-            spare = case["people"][len(gaps):]
+            spare = [r for r in case["people"][len(gaps):] if r not in ringed]  # each such thing its own
             if ring and spare and not set(ring) & (taken | at_ways):
+                ringed.add(spare[0])
                 layer["cells"][spare[0]] = list(ring[0])
                 layer.setdefault("blocked", []).extend({"cell": list(c), "what": "rock"} for c in ring[1:])
                 taken |= set(ring)
