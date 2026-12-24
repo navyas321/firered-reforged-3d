@@ -3025,12 +3025,10 @@ def ground_drawn(model, origin):
 
 
 def never_shown(world, name, zone):
-    """A zone the game leaves out (no walked cell, none its layer could open) that holds no place of FireRed's (no layers file): Let's Go's GO
-    Park pens. Nothing of it is made. A world with no layers folder is made whole."""
+    """A zone that holds no place of FireRed's (no layers file): Let's Go's GO Park pens and meadow. The player is never there, so nothing of it
+    is made, walked ground or not. A zone with no cells (a model alone) and a world with no layers folder are made."""
     layers = os.path.join(world, 'layers')
-    cells = zone.get('cells')
-    return (bool(cells) and not any('.' in row for row in cells) and not zone.get('shut')
-            and os.path.isdir(layers) and not os.path.isfile(os.path.join(layers, name + '.json')))
+    return bool(zone.get('cells')) and os.path.isdir(layers) and not os.path.isfile(os.path.join(layers, name + '.json'))
 
 
 def zones_of(world):

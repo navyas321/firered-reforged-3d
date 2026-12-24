@@ -174,6 +174,7 @@ def report(world, say):
     apart = "; and in zones no place of FireRed's holds: %d (%s)" % (sum(flooded[n] for n in unused), ', '.join(unused)) if unused else ''
     for name in unused:
         del flooded[name]
+    bare = {name: n for name, n in bare.items() if not os.path.isdir(layers) or os.path.isfile(os.path.join(layers, name + '.json'))}
     for text, found, more in (('walked cells with nothing drawn under them', bare, ''), ('land walked or not with no land drawn under it', flooded, apart)):
         say('world: %s: %d in all%s%s' % (text, sum(found.values()), ' (%s)' % ', '.join('%s %d' % i for i in sorted(found.items(), key=lambda i: -i[1])) if found else '', more))
     return bare
