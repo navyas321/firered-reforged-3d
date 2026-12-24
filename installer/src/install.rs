@@ -2264,9 +2264,8 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             let have = dir.join("assets").join(folder);
             // Only the folders the scripts write, and the kit the people's script reads, where the scripts say which.
             if let (true, Some(parts)) = (folder == "letsgo", letsgo_parts(scripts)) {
-                let read = parts.iter().copied().chain(made("letsgo_people").then_some("kit").filter(|k| !parts.contains(k)));
                 std::fs::create_dir_all(assets.join(folder)).map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
-                for part in read.filter(|p| have.join(p).is_dir() && !(*p == "rooms" && clear_rooms)) {
+                for part in parts_to_read(&parts, made("letsgo_people"), clear_rooms).into_iter().filter(|p| have.join(p).is_dir()) {
                     system::copy_dir(&have.join(part), &assets.join(folder).join(part)).map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
                 }
                 return Ok(());
@@ -2407,6 +2406,13 @@ fn letsgo_parts(scripts: &[&str]) -> Option<Vec<&'static str>> {
         }
     }
     Some(parts)
+}
+
+/// The folders of the game's `assets/letsgo` the work copy starts with when only `parts` are written: those, and the kit the people's script reads;
+/// not the rooms when they are all made anew.
+fn parts_to_read(parts: &[&'static str], people: bool, clear_rooms: bool) -> Vec<&'static str> {
+    let kit = (people && !parts.contains(&"kit")).then_some("kit");
+    parts.iter().copied().chain(kit).filter(|p| !(*p == "rooms" && clear_rooms)).collect()
 }
 
 /// With a world made (by this run, or standing whole in the game) the old field maps are not made: the game reads a made zone in their place.
@@ -5015,7 +5021,9 @@ mod tests {
         std::fs::write(root.join("assets/letsgo/world/whole"), "").unwrap();
         let files = vec![crate::notes::Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() }];
         let groups = ["letsgo_scenery", "letsgo_people", "letsgo_rooms", "letsgo_pokemon", "letsgo_effects", "letsgo_items", "letsgo_world"];
-        for lacking in ["letsgo_world", "letsgo_scenery"] {
+        // What the game reads under assets/letsgo, as 2.0.0 left it.
+        let read = ["scenery.json", "route1_0.glb", "spawns.json", "kit/kit.json", "rooms/rooms.json", "rooms/lab_table.glb", "battle/grass.glb", "world/index.json"];
+        for lacking in ["letsgo_world", "letsgo_rooms", "letsgo_scenery"] {
             let mut notes: Vec<_> = groups.iter().map(|g| crate::notes::note(g, files.clone(), "")).collect();
             notes.iter_mut().filter(|n| n.group == lacking).for_each(|n| {
                 n.rows.pop();
@@ -5027,6 +5035,21 @@ mod tests {
             super::without_replaced_field(&mut plan, &root);
             assert!(!plan.scripts.contains(&super::LETSGO_SCRIPTS[0]) && plan.field_maps.is_none(), "{lacking}: {:?}", plan.scripts);
             assert_eq!(plan.scripts.contains(&super::WORLD_SCRIPT), made.iter().any(|g| g.group == "letsgo_world"), "{lacking}");
+            // Setup's copy there and back, the scripts changing nothing: every file the game reads is still there.
+            let Some(parts) = super::letsgo_parts(&plan.scripts) else { continue };
+            let (game, work) = (root.join("assets/letsgo"), root.join("work"));
+            for file in read {
+                std::fs::create_dir_all(game.join(file).parent().unwrap()).unwrap();
+                std::fs::write(game.join(file), file).unwrap();
+            }
+            for part in super::parts_to_read(&parts, false, false).into_iter().filter(|p| game.join(p).is_dir()) {
+                crate::system::copy_dir(&game.join(part), &work.join(part)).unwrap();
+            }
+            super::put_letsgo(&work, &game, Some(&parts)).unwrap();
+            for file in read {
+                assert!(game.join(file).is_file(), "{lacking}: {file}");
+            }
+            let _ = std::fs::remove_dir_all(&work);
         }
         std::fs::remove_dir_all(&root).unwrap();
     }
