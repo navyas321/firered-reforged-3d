@@ -38,6 +38,7 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 - Updating to this version rebuilds every place once, so the map fixes of 2.0.2 and 2.0.3 reach an install that was updated. That one update takes longer.
 - TAKE DOWN is drawn as in Let's Go, with its user running into the blow.
 - Nine more moves are drawn from Let's Go's own files: SUPERSONIC, TOXIC, REST, CALM MIND, FLARE BLITZ, AQUA JET, CLEAR SMOG, SCALD and THUNDER WAVE.
+- THUNDERBOLT loses the flat white band beside its bolts.
 - During a move that has no camera cut of its own, the battle is seen from its wide view, so the whole move is in sight.
 - The opening film plays when the game starts and a button skips it.
 - A battle without a 3D stage no longer shows test wording.
@@ -45,6 +46,7 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 - The title screen keeps its song when your last save was made on the bicycle or surfing.
 - A Pokémon knocked back by a move blinks.
 - A way blocked by a person opens once they have moved on.
+- The swimmer in Cerulean City's Gym swims in the pool, and so does everyone else who stands in water.
 - People walking out of a door or up to someone during a scene stay on the floor.
 - People in scenes walk round whoever stands in their way.
 - The rock barrier on Victory Road's first floor can no longer be walked round.
