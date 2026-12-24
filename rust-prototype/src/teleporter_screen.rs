@@ -499,7 +499,9 @@ mod tests {
     fn the_made_cottages_glows_lie_on_its_two_machines_doors() {
         let built = made_cottage();
         let foot = built.pods.map(|p| door_spot(&p).0);
-        assert!((foot[0].x - 9.73).abs() < 0.01 && (foot[1].x - 5.69).abs() < 0.01, "right, then left: {foot:?}");
+        assert!((foot[0].x - 9.94).abs() < 0.01 && (foot[1].x - 5.48).abs() < 0.01, "right, then left: {foot:?}");
+        // Each door of the model is a metre wide: a wider sheet of light covered the pipe beside it.
+        assert!(built.pods.map(|p| door_spot(&p).1).iter().all(|w| (w - 1.0).abs() < 0.01));
         assert!(foot.iter().all(|f| (f.z - 3.42).abs() < 0.02), "{foot:?}");
     }
 
