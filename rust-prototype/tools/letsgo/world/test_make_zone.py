@@ -2591,6 +2591,8 @@ def test_five_island_houses_wear_the_floor_and_wall_of_the_nearest_let_s_go_room
         if kind != 'room_gate':      # the gate house's wall has nothing to cut: the block stands
             assert entry['rock']['from'] == zone and entry['wall'] in entry['rock']['material'] and entry['rock']['faces'] == [0, 90, 270], name
     assert make_zone.dress_kind(dict(zone='three_island_house1', kind='room', tileset='house')) == 'room'
+    # Route 16's gate house is made on FireRed's plan (its two ways never join): Let's Go's gate dress
+    assert make_zone.dress_kind(dict(zone='route16_gate_1f', kind='room', tileset='GenericBuilding2')) == 'room_gate'
 
 
 def test_a_model_without_indices_is_read_as_its_corners_in_order():
