@@ -188,6 +188,15 @@ def faces(zone, tops):
                 if not iced(x + dx, z + dz):
                     add('frost', (x0, up, z0), (x0, up, z1), (x1, up, z1), (x1, up, z0))
 
+    # the edge of each step of a flight, two to a tread: without them two treads of one rock read as a box
+    for z in range(down):
+        for x in range(across):
+            if half[2 * x, 2 * z][1] != 'stairs':
+                continue
+            for k in range(1, 5):
+                up, z1 = round(half[2 * x, 2 * z + (k - 1) // 2][0] + 0.005, 4), z + k / 4
+                add('nose', (x, up, z1 - 0.06), (x, up, z1), (x + 1, up, z1), (x + 1, up, z1 - 0.06))
+
     for s in sides(zone, tops, half):
         line, first, last = s['line'], s['start'], s['start'] + s['length']
         # the ends run so that the front looks at the lower side

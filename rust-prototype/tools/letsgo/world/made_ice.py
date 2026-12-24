@@ -149,6 +149,12 @@ def saved(pictures, folder=None):
     return folder
 
 
+def step_edge():
+    """(model, settings, texture folder) of the dark edge of a flight's steps (made_ground's `nose`): one dark brown picture."""
+    model, settings = _model([_entry('step_edge', [('Texture01', 'step_edge')])])
+    return model, settings, saved(dict(step_edge=Image.new('RGBA', (8, 8), (78, 54, 36, 255))))
+
+
 def own(kind):
     """(model, settings, texture folder) of `ice_cracked`: one face over the cell, a hair over the sheet."""
     import made_ground

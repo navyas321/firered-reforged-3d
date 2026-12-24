@@ -158,7 +158,7 @@ def tiled(zone, pieces, mesh_of):
         ways = [(0, 0)] if flat else [(-0.2, 0), (0.2, 0)] if quad[0][0] == quad[1][0] else [(0, -0.2), (0, 0.2)]
         return any((math.floor(x + dx), math.floor(z + dz)) in drawn for dx, dz in ways)
     ice = [r for r in ('ice', 'thin_ice') if r in shapes]      # no set has a sheet of its own: the one made ice (made_ice.py), as the first dress
-    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', *ice)]), ('ice', ice),
+    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', 'nose', *ice)]), ('ice', ice),
                         ('frost', [r for r in ('frost',) if r in shapes]), ('wall', [r for r in ('wall', 'lid', 'shore') if r in shapes])):
         if not roles:
             continue
