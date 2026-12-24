@@ -327,3 +327,37 @@ mod tests {
         assert_eq!(pick(has, &crate::models::species_form_key(&data, m.species, m.form)), Pick::Front("battle/unown_front.png".into()));
     }
 }
+
+#[cfg(test)]
+mod inducted_tests {
+    use super::*;
+
+    /// Task_Hof_DisplayPlayer (hall_of_fame.c 600-640): after the team the induction shows the player, with name and ID number.
+    /// The PC's records show the team alone.
+    #[test]
+    fn a_new_entry_shows_the_player_and_the_pcs_record_does_not() {
+        for (pc, shown) in [(false, true), (true, false)] {
+            let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+            let mut game = firered_native_prototype::Game::new(&world, "pallet");
+            let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
+            session.state.girl = true;
+            session.state.trainer_id = 0x1234_5678;
+            session.state.enter_hall_of_fame();
+            let name = session.state.player_name().to_string();
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Image>();
+            app.insert_resource(session)
+                .insert_resource(Fonts { bold: Handle::default(), medium: Handle::default() })
+                .insert_resource(Icons::default())
+                .init_resource::<super::super::gamepad::Pad>()
+                .init_resource::<portraits::Portraits>()
+                .insert_resource(HallOfFameScreen { open: true, pc, ..Default::default() })
+                .add_systems(Update, draw);
+            app.update();
+            let w = app.world_mut();
+            let texts: Vec<String> = w.query::<&Text>().iter(w).map(|t| t.0.clone()).collect();
+            assert_eq!(texts.iter().any(|t| *t == name), shown, "pc {pc}: {texts:?}");
+            assert_eq!(texts.iter().any(|t| t == "IDNo. 22136"), shown, "pc {pc}: {texts:?}");
+        }
+    }
+}

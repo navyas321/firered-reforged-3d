@@ -634,6 +634,10 @@ pub struct Pokemon {
     /// it is then the player's own. Optional in the save: absent for them, so the save format number is unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ot_name: Option<String>,
+    /// MON_DATA_OT_GENDER: its original trainer is a girl (CreateBoxMon and GiveMonToPlayer set the player's, an in-game trade
+    /// its row's). Nothing on screen shows it, as in FireRed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ot_female: bool,
     /// The slot of the mail it holds in `State::mails` (MON_DATA_MAIL; None is FireRed's 0xFF): 0 to 5 while it holds a MAIL item. Absent in
     /// an older save and for every Pokemon that holds no mail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -911,6 +915,7 @@ impl Pokemon {
             poke_ball: data.ids.get("ITEM_POKE_BALL").copied().unwrap_or(4),
             nickname: None,
             ot_name: None,
+            ot_female: false,
             mail: None,
             owed_moves: Vec::new(),
             forgotten: Vec::new(),
@@ -1055,6 +1060,8 @@ pub struct BoxPokemon {
     /// As on `Pokemon`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ot_name: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ot_female: bool,
     /// As on `Pokemon`: kept while it is in the PC.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub owed_moves: Vec<[u16; 2]>,
@@ -1115,6 +1122,7 @@ impl BoxPokemon {
             poke_ball: self.poke_ball,
             nickname: self.nickname,
             ot_name: self.ot_name,
+            ot_female: self.ot_female,
             mail: None,
             owed_moves: self.owed_moves,
             forgotten: self.forgotten,
@@ -1179,6 +1187,7 @@ impl From<Pokemon> for BoxPokemon {
             poke_ball: mon.poke_ball,
             nickname: mon.nickname,
             ot_name: mon.ot_name,
+            ot_female: mon.ot_female,
             owed_moves: mon.owed_moves,
             forgotten: mon.forgotten,
             form: mon.form,
@@ -4834,5 +4843,34 @@ mod players_work_tests {
         mon.pp_bonuses = 0b01;
         assert!(mon.swap_moves(0, 2));
         assert_eq!((mon.moves, mon.pp, mon.pp_bonuses), ([30, 20, 10, 0], [1, 9, 3, 0], 0b01_00_00));
+    }
+}
+
+#[cfg(test)]
+mod ot_gender_tests {
+    use super::*;
+
+    #[test]
+    fn a_girl_s_pokemon_are_marked_as_a_girl_s() {
+        let data = Data::source();
+        for girl in [false, true] {
+            let mut state = State::new(&data, 42, 1234);
+            state.girl = girl;
+            let mon = Pokemon::create(&data, &mut state.rng, data.ids["SPECIES_PIDGEY"], 5, 31, None, OtId::Player, state.trainer_id).unwrap();
+            state.give_mon(&data, mon).unwrap();
+            assert_eq!(state.party[0].ot_female, girl, "given or caught");
+            let boxed: Pokemon = BoxPokemon::from(state.party[0].clone()).into_pokemon(&data).unwrap();
+            assert_eq!(boxed.ot_female, girl, "through a box");
+        }
+    }
+
+    #[test]
+    fn a_traded_pokemon_keeps_its_own_trainer_s_gender() {
+        let data = Data::source();
+        let mut state = State::new(&data, 42, 1234);
+        for (i, row) in data.in_game_trades.iter().enumerate() {
+            let mon = Pokemon::from_in_game_trade(&data, &mut state.rng, i, 10, state.trainer_id).unwrap();
+            assert_eq!(mon.ot_female, row.ot_female, "{}", row.key);
+        }
     }
 }
