@@ -59,7 +59,7 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 55
+MADE = 56
 ROOMS = 1      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
 ADDED = 19      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 

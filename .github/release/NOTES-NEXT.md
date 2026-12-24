@@ -37,3 +37,9 @@ This release goes on with the look of places and moves. The list below is everyt
 **Maps and story**
 
 - Viridian Forest's light beams and the mists fade into the ground instead of ending in a straight line.
+- Rock walls in the Sevii Islands' caves meet cleanly where they turn inward.
+- The S.S. Anne sits down in the water at Vermilion instead of resting on top of it.
+- Round holes in cave floors, as in Seafoam Islands, no longer have a thin square line around them.
+- On Mt. Ember and in Icefall Cave, the tops of the rock are the same stone as the edges of its walls, not a darker one.
+- Cerulean City's fountain and the splashes under cave waterfalls break up as they fall instead of standing as a white lump.
+- Nobody stands inside a pillar or a wall any more, as the scientist by the door of Cinnabar Gym did.
