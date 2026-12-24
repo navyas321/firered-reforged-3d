@@ -308,9 +308,11 @@ def bake(e, words, further, infos, out_dir):
         one, blends = further.get(k), (words.get('_ColorTexture%dBlendType' % k, 0), words.get('_AlphaTexture%dBlendType' % k, 0))
         if not one or not any('BlendType' in name for name in words):
             continue
-        if sliding:
-            if blends != (0, 0):
+        if sliding:     # the player joins the two it wears: the second's alpha may be added or taken away; a third is not worn
+            if k == 1 and blends[0]:
                 e['sliding_join'] = True
+            elif k == 1 and blends[1]:
+                picture['second']['join'] = ('add', 'subtract')[min(blends[1], 2) - 1]
             continue
         other, more, layer = held(one, k)
         # once on each card: a card shows one cell of the first sheet, so the further picture lies as many times as that sheet has cells
@@ -592,6 +594,7 @@ def lacks(move, files, models, states=None, black=False, unshaded=False, glintin
         elif do in ('model_clip', 'model_state', 'model_config') and (own_clip(step, move['steps']) or has_state(step, move['steps'], states)):
             pass
         elif do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)) and not (
+                do == 'motion' and step.get('who') == 0 and step.get('motion') == 8) and not (     # the user's run (a reading)
                 do == 'turn_special' and step.get('spot') == 1) and not (
                 do == 'motion' and step.get('who') == 0 and 30 <= step.get('motion', 0) <= 42 and not attacks):
             out.add('step ' + do)

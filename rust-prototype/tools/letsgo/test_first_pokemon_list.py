@@ -26,7 +26,7 @@ def test_the_pokemon_stage_begins_while_the_people_are_made_and_is_told_when_the
                     return
                 threading.Event().wait(0.01)
     stages = ['import_letsgo_trainers.py', 'import_letsgo_pokemon.py']
-    import_all.run_together(stages, {s: [] for s in stages}, runner, str(tmp_path / 'released.done'))
+    import_all.run_together(stages, {s: [] for s in stages}, runner)
     assert seen == {'beside': True, 'mark': seen['mark'], 'early': False, 'told': True}
 
 
