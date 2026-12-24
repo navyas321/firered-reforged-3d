@@ -106,3 +106,14 @@ def test_the_ground_raises_no_rock_under_a_building(monkeypatch):
     make_zone.ground_of_place('', zone, {'ground': [(('donor',), wear)]}, under={(1, 1)})
     tops = {(int(min(p[0] for p in q)), int(min(p[2] for p in q))): max(p[1] for p in q) for q in seen[0]['lid']}
     assert (1, 1) not in tops and tops[0, 0] == 1.0 and zone['cells'][1] == '###'
+
+
+def test_a_shut_cell_on_the_water_s_edge_raises_no_block_above_its_bank():
+    """One Island's pier: a shut rock cell whose bank already stands a step above the water was raised a cell more, a tall plain brown block
+    beside the steps. Its bank is its face; a rock cell over land still rises, and so does one level with the water."""
+    zone = dict(kind='town', cells=['###', '~.~'], walls=['rrr', '   '], heights=[[100, 100, 0], [0, 100, 0]])
+    half = made_ground.surface(zone, {'r': 1.0})
+    tops = [half[2 * x, 1] for x in range(3)]
+    assert tops[0] == (1.0, 'grass'), tops                        # water south, a bank a cell high: no block
+    assert tops[1] == (2.0, 'lid'), tops                          # land south: the rock rises
+    assert tops[2] == (1.0, 'lid'), tops                          # level with the water: the rock is its only face

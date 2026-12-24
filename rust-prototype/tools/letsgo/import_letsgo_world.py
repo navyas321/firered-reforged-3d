@@ -82,7 +82,7 @@ def layers(world, data):
 
 def maker(romfs, world, work, log, only=None):
     import make_zone
-    make_zone.make_world(romfs, world, work, log=log, only=only, tick=lambda done, of: log('world: place %d of %d' % (done, of)))
+    make_zone.make_world(romfs, world, work, log=log, only=only, workers=None, tick=lambda done, of: log('world: place %d of %d' % (done, of)))
     from world import made_effects
     made_effects.make(romfs, world, log=log)      # Let's Go's cave drips, mists, fires and jet, for every zone that places one
     from world import made_sounds
