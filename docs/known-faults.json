@@ -18,6 +18,14 @@
       "in_readme": false
     },
     {
+      "id": "added-shores-unfinished-cliffs",
+      "area": "Sevii Islands",
+      "sees": "On the Sevii Islands and in the Safari Zone some cliffs have no rock wall at the water's edge, and flat green pieces and torn pieces of lawn stand out of the cliffs, as at Cape Brink.",
+      "since": "2.0.2",
+      "kind": "fault",
+      "in_readme": false
+    },
+    {
       "id": "made-room-wall-hides-you",
       "area": "Maps",
       "sees": "In a few places a wall stands between the camera and you: the Rocket Hideout's first and fourth basement floors, Cinnabar Island's and Viridian City's Gyms, and two spots on Route 23.",
