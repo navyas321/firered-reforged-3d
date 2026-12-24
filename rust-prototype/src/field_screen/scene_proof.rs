@@ -546,7 +546,7 @@ fn go_to_the_person(app: &mut App, about: &str) {
     let mut sim = app.world_mut().resource_mut::<Simulation>();
     let (from, facing) = (sim.game.position, sim.game.facing);
     // (in front of him, or across a counter)
-    if from.offset(facing) == there || from.offset(facing).offset(facing) == there {
+    if from.offset(facing) == there || (from.offset(facing).offset(facing) == there && !sim.world.map(&sim.game.map).terrain_walkable(from.offset(facing))) {
         return;
     }
     let map = sim.world.map(&sim.game.map);
@@ -574,6 +574,8 @@ fn go_to_the_sign(app: &mut App, name: &str) {
     let mut sim = app.world_mut().resource_mut::<Simulation>();
     let map = sim.world.map(&sim.game.map);
     // (a machine two cells wide has a sign for each half: CinnabarIsland_Gym_EventScript_Quiz2Left)
+    // (a recipe numbers the second of two signs with one script: "Statue2")
+    let name = name.trim_end_matches(|c: char| c.is_ascii_digit() && !name.contains("Quiz"));
     let Some(sign) = map.signs.iter().find(|s| s.script.ends_with(name)).or_else(|| map.signs.iter().find(|s| s.script.ends_with(&format!("{name}Left")))) else { return };
     let asked = match sign.facing.as_deref() {
         Some("north") => vec![Cell(0, -1)],
