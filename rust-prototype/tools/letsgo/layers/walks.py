@@ -432,13 +432,16 @@ def lay(found, place, zone, plan, rows=()):
             ground = walked | zone.get("water", set())
         for start, end in pairs:
             a = _laid(start, events, plan, walked)
-            if walk["kind"] == "short" and a is not None:  # the steps themselves: from where he is laid, not from another anchor
+            stays = tuple(end) == tuple(start)  # up and down again (the Day Care man): he stays on his cell, shut or not
+            if stays and a is not None:
+                b = a
+            elif walk["kind"] == "short" and a is not None:  # the steps themselves: from where he is laid, not from another anchor
                 b = (a[0] + end[0] - start[0], a[1] + end[1] - start[1])
             else:
                 b = _laid(end, events, plan, walked)
             if b is None and a is not None and walk["kind"] == "straight":  # he walks off: the steps, from where he is laid
                 b = (a[0] + end[0] - start[0], a[1] + end[1] - start[1])
-            if b is not None and b not in ground:
+            if b is not None and b not in ground and not stays:
                 b = anchors._free(ground, set(), b)  # a walk ends where one can stand (an anchor may be a thing on a table)
             if a is None or b is None:
                 faults.append(label + " ends near no anchor: a hand row")
