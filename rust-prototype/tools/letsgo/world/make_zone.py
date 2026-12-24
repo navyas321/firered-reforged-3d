@@ -517,6 +517,39 @@ def shut_water(cells, under, named):
     return [''.join('#' if (x, z) in shut else c for x, c in enumerate(row)) for z, row in enumerate(cells)], kept
 
 
+def tangents(positions, normals, uvs, corners, turned=False):
+    """glTF tangents (x, y, z, w) of a triangle list: along the picture's width in the surface's plane; w says which side of it is up in the
+    picture (toward smaller v), as a normal map is painted. `turned`: the game reads the picture with v turned over, so up is the other side."""
+    across = [[0.0] * 3 for _ in positions]
+    down = [[0.0] * 3 for _ in positions]
+    for t in range(0, len(corners) - 2, 3):
+        a, b, c = corners[t:t + 3]
+        e1 = [positions[b][k] - positions[a][k] for k in range(3)]
+        e2 = [positions[c][k] - positions[a][k] for k in range(3)]
+        u1, v1 = uvs[b][0] - uvs[a][0], uvs[b][1] - uvs[a][1]
+        u2, v2 = uvs[c][0] - uvs[a][0], uvs[c][1] - uvs[a][1]
+        area = u1 * v2 - u2 * v1
+        if abs(area) < 1e-12:
+            continue
+        for k in range(3):
+            du, dv = (e1[k] * v2 - e2[k] * v1) / area, (e2[k] * u1 - e1[k] * u2) / area
+            for i in (a, b, c):
+                across[i][k] += du
+                down[i][k] += dv
+    out = []
+    for n, t, d in zip(normals, across, down):
+        along = sum(n[k] * t[k] for k in range(3))
+        t = [t[k] - n[k] * along for k in range(3)]
+        length = sum(x * x for x in t) ** 0.5
+        if length < 1e-12:      # no picture to follow: any direction in the plane
+            t = [1.0 - n[0] * n[0], -n[0] * n[1], -n[0] * n[2]] if abs(n[0]) < 0.9 else [-n[1] * n[0], 1.0 - n[1] * n[1], -n[1] * n[2]]
+            length = sum(x * x for x in t) ** 0.5
+        t = [x / length for x in t]
+        side = (n[1] * t[2] - n[2] * t[1], n[2] * t[0] - n[0] * t[2], n[0] * t[1] - n[1] * t[0])
+        out.append((*t, -1.0 if (sum(side[k] * d[k] for k in range(3)) > 0) != turned else 1.0))
+    return out
+
+
 def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False, walk=None, below=(), banks=None):
     """(the bytes of models/<zone>.glb, the names of the pictures it could not find). `model`: gfbmdl.load's; `materials`: make_materials.settings
     of the same file; `boxes`: {zone: (x0, z0, width, height) in the area's cells} of every zone drawn from this model. `motion` ({clip name:
@@ -546,6 +579,11 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             a['min'], a['max'] = [min(r[c] for r in values) for c in range(width)], [max(r[c] for r in values) for c in range(width)]
         j['accessors'].append(a)
         return len(j['accessors']) - 1
+
+    def read_back(accessor):
+        a = j['accessors'][accessor]
+        view, width = j['bufferViews'][a['bufferView']], int(a['type'][-1])
+        return list(struct.iter_unpack('<%df' % width, bytes(binary[view['byteOffset']:view['byteOffset'] + view['byteLength']])))
 
     def texture(name, wraps, linear=False):
         sampler = dict(wrapS=wraps[0], wrapT=wraps[1], magFilter=9729, minFilter=9987)
@@ -871,6 +909,10 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                     made[mid_, 'soil'] = len(j['materials'])
                     j['materials'].append(layer)
                 mid_ = made[mid_, 'soil']
+            if 'normalTexture' in j['materials'][mid_] and 'TEXCOORD_0' in attributes:      # without tangents the game drops the normal map
+                attributes['TANGENT'] = acc(tangents(read_back(attributes['POSITION']), read_back(attributes['NORMAL']),
+                                                     read_back(attributes['TEXCOORD_0']), [at[v] for v in corners], game_turns(j['materials'][mid_])),
+                                            4, target=34962)
             primitives.setdefault(joint, []).append(dict(attributes=attributes, material=mid_,
                                                          indices=acc([at[v] for v in corners], 1, comp=5125, target=34963)))
         for joint, of_it in primitives.items():
@@ -1780,6 +1822,7 @@ def busy_of(world, zone):
 
 QUAY = 1.22      # a wall block (1.2 high) sunk this far stands under the floor tile's underside
 
+PROUD, PROUD_CORNER = 0.15, 0.1      # cells a cave's cut (straight, corner) stands in front of the made slope behind it
 RAISE, TALL = 1.25, 2.0      # a face that would draw a cut longer than RAISE takes its raised one (made_edges.raised), TALL cells high
 FITS = (0.75, 2.0)      # a cliff length is stretched no further than this to reach a side's height; else the made face shows
 
@@ -1816,7 +1859,9 @@ def rock_on_sides(zone, dress, edge, letter, letters, under):
         return [(uri, lift) for uri, lift in cuts if FITS[0] - 1e-6 <= stretched(uri, foot, high, wet)[1] <= FITS[1] + 1e-6]
     # a side that leans (a cave's) takes its piece on the back line: moved into the rock, away from the way it faces
     into = {0: (0, -1), 90: (-1, 0), 180: (0, 1), 270: (1, 0)}
-    sides = [dict(s, line=round(s['line'] + sum(into[s['turn']]) * s['lean'], 4)) for s in made_ground.sides(laid, made_ground.tops_of(dress)) if ours(s)]
+    # PROUD in front of it: on the back line itself the cut's face lay in the made slope and only its bulges showed
+    back = lambda s: s['lean'] and s['lean'] - PROUD
+    sides = [dict(s, line=round(s['line'] + sum(into[s['turn']]) * back(s), 4), lean=back(s)) for s in made_ground.sides(laid, made_ground.tops_of(dress)) if ours(s)]
     lengths = lambda foot, high, wet: [n for n, cuts in every.items() if fits(cuts, foot, high, wet)]
     out = []
     for (x, z), turn, scale, which, foot, high, wet in made_edges.on_sides(sides, lengths, bool(edge.get('corner'))):
@@ -1824,9 +1869,9 @@ def rock_on_sides(zone, dress, edge, letter, letters, under):
         if not cuts:
             continue
         uri, lift = cuts[(int(x * 2) * 7 + int(z * 2) * 3 + turn // 90) % len(cuts)]
-        if which == 'corner':      # it stands on its cell's middle: back with the two sides it covers
-            backs = [(into[s['turn']], s['lean']) for s in sides if s['cell'] == (int(x // 1), int(z // 1)) and s['high'] == high]
-            x, z = (v + max((d[n] * lean for d, lean in backs), key=abs, default=0) for n, v in enumerate((x, z)))
+        if which == 'corner':      # it stands on its cell's middle and leans from the cell's edges already: only proud of the made slope
+            outs = [into[s['turn']] for s in sides if s['cell'] == (int(x // 1), int(z // 1)) and s['high'] == high and s['lean']]
+            x, z = (round(v - PROUD_CORNER * max((d[n] for d in outs), key=abs, default=0), 4) for n, v in enumerate((x, z)))
         base, up = stretched(uri, foot, high, wet)
         out.append(dict(model=uri, at=[x, round(base + lift * up, 4), z], turn=turn, scale=[scale, round(up, 4), 1], dress='wall'))
     return out
