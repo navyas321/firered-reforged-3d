@@ -695,6 +695,15 @@ mod tests {
         }
     }
 
+    /// The intro film's two songs end on their own in FireRed (no repeat mark in their .mid files): Setup says so, and they are not begun again.
+    #[test]
+    fn a_song_setup_marks_once_plays_once_and_stops() {
+        let song = read_song(&wav(100_000), Some(r#"{"once": true}"#)).unwrap();
+        assert!(song.repeat.is_empty(), "{:?}", song.repeat);
+        let script = include_str!("../tools/import_music.py");
+        assert!(script.contains("'once'"), "import_music.py does not write the mark");
+    }
+
     #[test]
     fn no_sound_starts_in_a_test_run_a_hidden_window_or_one_without_focus() {
         // A run whose flag is missing from the test-run list but whose window is hidden: still silent.
