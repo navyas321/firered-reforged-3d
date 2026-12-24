@@ -5424,19 +5424,22 @@ mod tests {
     /// take him there. The Hideout's lift does nothing before the LIFT KEY's script has set its flag, then takes him to B4F.
     #[test]
     fn the_stores_lift_and_the_hideouts_lift_ride_the_one_mechanism() {
-        lifts_ride(world());
+        lifts_ride(world(), [Cell(13, 4), Cell(22, 4)]);
     }
 
     #[test]
     fn the_lifts_ride_from_and_to_floors_laid_on_made_zones() {
         let floors = ["celadon_dept_store_1f", "celadon_dept_store_4f", "celadon_dept_store_5f", "rocket_hideout_b2f", "rocket_hideout_b4f",
             // The cars too: the made world lays each as a place of FireRed's grid (layers/added), and its doors must still lead out.
-            "celadon_dept_store_elevator", "rocket_hideout_elevator", "silph_co_elevator"];
-        lifts_ride(crate::made_grids::laid(&world(), &floors, Cell(1, 1)));
+            "celadon_dept_store_elevator", "rocket_hideout_elevator", "silph_co_elevator",
+            // Every floor the rides below end on: a place no zone holds is not in a laid world (D-1666).
+            "silph_co_1f", "silph_co_3f", "silph_co_11f"];
+        // Laid a cell further on, the player comes out on the zone's own door: the script's (13, 3) and (22, 3), moved with the floor.
+        lifts_ride(crate::made_grids::laid(&world(), &floors, Cell(1, 1)), [Cell(14, 4), Cell(23, 4)]);
     }
 
     /// The scripts' own floor cells are FireRed's: on a laid floor they are moved as the field moves them (`World::zone_cell`).
-    fn lifts_ride(world: World) {
+    fn lifts_ride(world: World, [to_11f, to_1f]: [Cell; 2]) {
         use crate::field::{Data as FieldData, Host, Step, Vm};
         let (field, core, actors) = (FieldData::source(), crate::core::Data::source(), crate::actors::Data::source());
         let mut state = crate::core::State::new(&core, 1, 2);
@@ -5520,13 +5523,13 @@ mod tests {
         assert_eq!(run(&mut game, &mut state, "SilphCo_Elevator_EventScript_FloorSelect", 0), 1);
         assert_eq!(state.events.var_get(crate::lift::VAR_ELEVATOR_FLOOR).unwrap(), 14, "11F is floor 14 of the name table");
         leave(&mut game);
-        assert_eq!((game.map.as_str(), game.position), ("silph_co_11f", Cell(13, 4)), "SilphCo_Elevator_EventScript_To11F's setdynamicwarp (13, 3), whose door the player steps out of to the south");
+        assert_eq!((game.map.as_str(), game.position), ("silph_co_11f", to_11f), "SilphCo_Elevator_EventScript_To11F's setdynamicwarp (13, 3), whose door the player steps out of to the south");
         state.events.flag_clear(0x02);
         let mut game = enter("silph_co_11f", silph);
         assert_eq!(run(&mut game, &mut state, "SilphCo_Elevator_EventScript_FloorSelect", 10), 1);
         assert_eq!(state.events.var_get(crate::lift::VAR_ELEVATOR_FLOOR).unwrap(), 4);
         leave(&mut game);
-        assert_eq!((game.map.as_str(), game.position), ("silph_co_1f", Cell(22, 4)));
+        assert_eq!((game.map.as_str(), game.position), ("silph_co_1f", to_1f));
         state.events.flag_clear(0x02);
         let mut game = enter("silph_co_1f", silph);
         assert_eq!(run(&mut game, &mut state, "SilphCo_Elevator_EventScript_FloorSelect", 10), 1);
