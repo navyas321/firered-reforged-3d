@@ -630,3 +630,14 @@ mod room_light_tests {
         assert!((0.65..0.8).contains(&away), "a face turned from the lamp keeps most of it, and a shadow still shows: {away}");
     }
 }
+
+#[cfg(test)]
+mod place_tests {
+    #[test]
+    fn a_cave_s_level_is_the_games_number() {
+        use super::{place_level, CAVE_LEVEL};
+        assert_eq!(place_level(Some(0.3), true), CAVE_LEVEL);
+        assert_eq!(place_level(Some(0.05), true), CAVE_LEVEL);      // the file's amount is not used
+        assert_eq!([place_level(Some(0.3), false), place_level(None, true), place_level(Some(1.0), true)], [1.0; 3]);
+    }
+}

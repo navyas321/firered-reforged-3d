@@ -27,6 +27,7 @@ pub(super) fn shadows(mut c: Commands, meshes: Query<(Entity, &GltfMaterialExtra
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::daynight_scene::Indoors;
 
     #[test]
     fn a_mesh_of_a_material_with_a_shadow_switch_off_is_marked_so() {
@@ -40,5 +41,44 @@ mod tests {
         app.update();
         let marked = |e: Entity| (app.world().get::<NotShadowCaster>(e).is_some(), app.world().get::<NotShadowReceiver>(e).is_some());
         assert_eq!([marked(none), marked(no_cast), marked(no_receive), marked(other)], [(false, false), (true, false), (false, true), (false, false)]);
+    }
+
+    /// A cave's ground and cliffs throw no shadow (its light comes straight down, and the ground's edge shaded every wall); people,
+    /// objects and everything out of a cave cast as before, and a piece whose own file says no shadow stays so.
+    #[test]
+    fn a_cave_s_ground_and_cliffs_throw_no_shadow() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let game = firered_native_prototype::Game::new(&world, "mt_moon_1f");
+        let mut app = App::new();
+        app.insert_resource(crate::Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(Indoors(true))
+        .add_systems(Update, (shadows, cave_shadows).chain());
+        let mesh = |app: &mut App, lg: &str| app.world_mut().spawn(GltfMaterialExtras { value: format!("{{\"lg\":{lg}}}") }).id();
+        let ground = mesh(&mut app, "{\"kind\":1}");
+        let cliff = mesh(&mut app, "{\"kind\":2}");
+        let object = mesh(&mut app, "{\"kind\":0}");
+        let own = mesh(&mut app, "{\"kind\":2,\"no_cast\":1}");
+        app.update();
+        app.update();
+        let uncast = |app: &App| [ground, cliff, object, own].map(|e| app.world().get::<NotShadowCaster>(e).is_some());
+        assert_eq!(uncast(&app), [true, true, false, true]);
+        app.world_mut().resource_mut::<Indoors>().0 = false;
+        app.update();
+        assert_eq!(uncast(&app), [false, false, false, true]);
     }
 }
