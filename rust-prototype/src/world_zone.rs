@@ -890,6 +890,21 @@ pub fn fog(folder: &Path, zone: &str) -> Option<Fog> {
 
 #[cfg(test)]
 mod fog_tests {
+    /// The Tower's floors have Let's Go's own mist (the zone's `fog`): FireRed's fog weather is not drawn over it. A zone without one keeps
+    /// FireRed's, and clear weather stays clear.
+    #[test]
+    fn a_zone_with_lets_gos_own_mist_draws_no_firered_fog() {
+        let dir = std::env::temp_dir().join(format!("fr3d-own-mist-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("zones")).unwrap();
+        std::fs::write(dir.join("zones").join("tower.json"), r#"{"fog":{"colour":[0.5,0.3,0.7],"near":9.7,"far":100,"box":{"at":[12,0,10],"half":[12,10,10]}}}"#).unwrap();
+        std::fs::write(dir.join("zones").join("lost.json"), "{}").unwrap();
+        assert!(!firered_fog(&dir, "tower", true));
+        assert!(firered_fog(&dir, "lost", true));
+        assert!(firered_fog(&dir, "none", true));
+        assert!(!firered_fog(&dir, "lost", false));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     use super::*;
 
     #[test]
