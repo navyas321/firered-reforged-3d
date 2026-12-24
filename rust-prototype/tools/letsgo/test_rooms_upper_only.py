@@ -2,6 +2,8 @@
 import json
 import os
 
+# (world.json is made data: read through game_data, which test_game_data.py holds every tool and test to)
+import game_data
 import import_letsgo_rooms as rooms
 
 PROTO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -17,7 +19,7 @@ def test_only_the_upper_floors_are_made_when_asked():
 def test_the_upper_floors_are_the_maps_the_world_lays_nothing_on():
     with open(os.path.join(PROTO, "rooms.json"), encoding="utf-8") as f:
         made = [r["map"] for r in rooms.rows_asked(json.load(f)["rooms"], set(), True)]
-    with open(os.path.join(PROTO, "data", "world.json"), encoding="utf-8") as f:
+    with open(game_data.data_file("world.json", PROTO), encoding="utf-8") as f:
         upper = [m["source"] for m in json.load(f)["maps"] if m["id"].endswith("_center_2f")]
     assert sorted(made) == sorted(upper) and len(made) == 19
 
@@ -57,7 +59,7 @@ def test_the_one_outdoor_place_with_no_zone_cannot_be_walked_onto():
     """With a made world no field map is made, so saffron_connection (the strip under Saffron, which no zone draws) would be plain blocks.
     No walk reaches it: the gates warp straight into Saffron, and the route cells that meet it lie in closed pockets. Every cell but a
     wall is taken as walkable here (water, trees and ledges too), so a way that opens later in play is counted."""
-    with open(os.path.join(PROTO, "data", "world.json"), encoding="utf-8") as f:
+    with open(game_data.data_file("world.json", PROTO), encoding="utf-8") as f:
         maps = {m["id"]: m for m in json.load(f)["maps"]}
 
     def open_cell(name, x, y):
