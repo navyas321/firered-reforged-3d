@@ -1,0 +1,7 @@
+{
+  "id": "trainer-card-badges",
+  "areas": "all",
+  "changes": "The Trainer Card's eight badges are read from your FireRed game",
+  "gains": "the eight badges drawn as FireRed draws them on the Trainer Card",
+  "at": "2.0.1"
+}

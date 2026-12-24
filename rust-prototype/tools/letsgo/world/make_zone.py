@@ -58,6 +58,17 @@ PICTURES = 'pictures'
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 55
+ROOMS = 0      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
+ADDED = 0      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+
+
+def record_of(zone, asked):
+    """What a place's record holds (its models are made again when it differs): the maker's number, its zone file, what the layers ask of
+    it, and the number of each part of the maker it alone uses (0 adds nothing, so no record changes until a part is raised)."""
+    added = not zone.get('source')
+    parts = [['rooms', ROOMS]] if ROOMS and added and zone.get('kind') == 'room' else []
+    parts += [['added', ADDED]] if ADDED and added else []
+    return hashlib.sha256(json.dumps([MADE, zone, asked] + parts, sort_keys=True).encode()).hexdigest()[:16]
 UNITS = 100.0                                   # Let's Go units in one cell
 # pieces that only cast a shadow are not drawn (Viridian Forest's shade card is written, marked to cast alone: `SHADE_CARD`)
 SKIPPED = gf2glb.SKIP_SHADERS
@@ -3373,7 +3384,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None, workers=1, s
     stood.stand(world, log)
     zones = zones_of(world)
     asked = {name: asked_of(world, name) for name in zones}
-    held = {name: hashlib.sha256(json.dumps([MADE, zone, asked[name]], sort_keys=True).encode()).hexdigest()[:16] for name, zone in zones.items()}
+    held = {name: record_of(zone, asked[name]) for name, zone in zones.items()}
     sources = {}
     for name, zone in zones.items():
         source = json.dumps(zone['source'], sort_keys=True) if zone.get('source') else None

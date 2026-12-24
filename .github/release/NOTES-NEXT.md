@@ -32,21 +32,10 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Maps and story**
 
-- Icefall Cave has its rock walls on every side.
-- Rooms Let's Go never had, such as One Island's Pokémon Center, have their walls.
-- The S.S. ANNE's harbor has the sky behind it by day.
-- Places the story keeps shut can no longer be walked around: the roads where SNORLAX sleeps, the tree before Vermilion City's Gym and Victory Road's barrier.
-- GIOVANNI at SILPH CO., the master of Saffron City's Dojo and the thief behind Cerulean City's robbed house stand where FireRed has them.
-- The Hall of Fame shows you beside your team.
-- The light in Viridian Forest no longer washes the picture out in white.
-
-**Pokémon Centers and battles**
-
-- The healing machine shows each of your Pokémon in its own ball, and its screen runs while they are healed.
-- Move effects that belong right in front of the camera play there, and a move that darkens the scene darkens all of it.
-- HARDEN no longer turns its user into a black shape, and LEECH SEED's sprouts have real leaves.
+- The Trainer Tower's lobby is made on every install.
+- A person the story swaps in no longer shows another person's name above their words.
 
 **Setup**
 
-- Setup makes several of Kanto's places at the same time, so the maps take less time.
-- Setup makes Brilliant Diamond's models while it brings in Let's Go's, not after.
+- Setup makes the Pokémon while it makes the people, so an install takes less time.
+- An update makes again only the rooms and places a fix changed.

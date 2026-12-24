@@ -7,7 +7,7 @@ the picture an LZ77 block of nine 4-bit tiles in a 3 x 3 row (item_icon.c CopyIt
 disc takes its move type's). The table, the symbol map Setup ships (data/symbols) and the file are all that is read. Each item's picture is written,
 colour 0 clear, made four times larger without smoothing (a pixel picture stays crisp), to assets/items/icons/<key>.png, <key> the item's constant
 lowercase without ITEM_ (ITEM_PARALYZE_HEAL -> paralyze_heal: the game's src/item_picture.rs key, and the `file` of tools/letsgo/item_twins.json), and
-listed in assets/items/icons/icons.json. The table's unused rows (ITEM_NONE, named "????????") have no picture here.
+listed in assets/items/icons/icons.json. The Trainer Card's eight badges go to assets/items/badges (BUG-640ee246). The table's unused rows (ITEM_NONE, named "????????") have no picture here.
 """
 import hashlib
 import json
@@ -117,6 +117,26 @@ def run(rom, symbols, items, out):
     return made
 
 
+def badges(rom, symbols, out):
+    """The Trainer Card's eight badges (BUG-640ee246), <out>/1.png to 8.png, in the order they are won. FireRed keeps them in one sheet of 16 tiles a
+    row, two rows (trainer_card.c DrawStarsAndBadgesOnCard): badge i is the tiles 2i, 2i + 1, 2i + 16 and 2i + 17, all in one palette."""
+    tiles = lz(rom, symbols['sKantoTrainerCardBadges_Gfx'])
+    assert len(tiles) == 32 * 32, len(tiles)
+    colours = colours_of(rom[symbols['sKantoTrainerCardBadges_Pal']:])
+    out.mkdir(parents=True, exist_ok=True)
+    for i in range(8):
+        rows = []
+        for y in range(16):
+            row = []
+            for x in range(16):
+                tile = 2 * i + x // 8 + (y // 8) * 16
+                byte = tiles[tile * 32 + (y % 8) * 4 + (x % 8) // 2]
+                n = byte >> 4 if x % 2 else byte & 15
+                row.append((0, 0, 0, 0) if n == 0 else colours[n] + (255,))
+            rows.append(row)
+        (out / ('%d.png' % (i + 1))).write_bytes(png(rows))
+
+
 def main():
     rom = (ROOT / 'rom/firered_usa.gba').read_bytes()  # the player's own file, copied here by Setup
     sha = hashlib.sha1(rom).hexdigest()
@@ -128,6 +148,7 @@ def main():
             symbols.setdefault(f[-1], int(f[0], 16) - 0x08000000)
     items = json.loads(Path(game_data.data_file('core.json', ROOT)).read_text(encoding='utf-8'))['items']
     run(rom, symbols, items, ROOT / 'assets/items/icons')
+    badges(rom, symbols, ROOT / 'assets/items/badges')
 
 
 if __name__ == '__main__':

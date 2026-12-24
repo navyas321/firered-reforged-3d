@@ -1,11 +1,13 @@
 """Design own rooms, T7: a made-up room goes to its end with each run taking its own thing from the room's own model. A made-up model; no game file."""
 import json
 import os
+import sys
 import types
 
 import pytest
 
 import import_letsgo_rooms as R
+import own_room
 
 PROTO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 NAME = "MadeUp_Study"
@@ -71,7 +73,38 @@ def test_a_window_that_holds_nothing_of_the_made_piece_is_not_cut(tmp_path, monk
     assert made["shell"]["floor"]["box"] and not made["pieces"].get("desk", {}).get("fitted")
 
 
-def made_up_room(tmp_path, monkeypatch):
+@pytest.mark.skipif(not os.environ.get("FIRERED_LETSGO_ROMFS"), reason="needs the owner's Let's Go files")
+def test_the_trainer_tower_lobby_goes_to_its_end(tmp_path, monkeypatch):
+    """The real room's own files through the whole rooms step: it stopped twice with "min() iterable argument is empty", a window cut that
+    held none of the thing as made (made of its parts AND its case, its own faces are left out)."""
+    monkeypatch.setattr(R, "COLLECT", False)
+    monkeypatch.setattr(R, "ONLY", {"TrainerTower_Lobby"})      # (read at import, so the module's own name)
+    monkeypatch.setenv("FR3D_IMPORT_WORKERS", "1")
+    R.import_rooms(os.environ["FIRERED_LETSGO_ROMFS"], str(tmp_path), log=lambda *_: None)
+    with open(tmp_path / "rooms" / "rooms.json", encoding="utf-8") as f:
+        assert "TrainerTower_Lobby" in json.load(f)["rooms"]
+
+
+def test_a_window_is_checked_on_the_parts_that_are_cut(tmp_path, monkeypatch):
+    """CI's twin of the lobby: a thing with a case, whose own faces made() leaves out once the case joins it and the faces are tidied as the
+    cut tidies them, takes no window on it."""
+    real = R.made
+
+    def cased(mdl, bones, *a, **k):
+        tris, e, q, d = real(mdl, bones, *a, **k)
+        if len(bones) > 1 and tris and R.TIDY[0]:
+            tris = [t for t in tris if t[0] != bones[0]]
+        return tris and [(t[0], t[1], t[2], [(0.0, 1.0, 0.0)] * len(t[2][0])) for t in tris], e, q, d
+    monkeypatch.setattr(R, "made", cased)
+    monkeypatch.setattr(R, "whole_count", lambda *a: 12)      # (the made-up model counts no lumps of its case)
+    monkeypatch.setattr(Study, "held_by", lambda self, i: 3 if i == 1 else None)
+    monkeypatch.setattr(own_room, "fit_to_cells", lambda size, cells, lumps: ("window", ((1.0, 3.0), (1.0, 2.0))))
+    plan = [{"kind": "desk", "cells": [[1, 1], [2, 1]], "size": [2.0, 1.0], "side": "south"}]
+    made = made_up_room(tmp_path, monkeypatch, plan)
+    assert made["shell"]["floor"]["box"]
+
+
+def made_up_room(tmp_path, monkeypatch, plan=None):
     """The made-up study, made by the importer's own make_rooms."""
     monkeypatch.setattr(R, "Model", Study)
     monkeypatch.setattr(R, "own_room_named", lambda name: name == NAME)
@@ -93,7 +126,7 @@ def made_up_room(tmp_path, monkeypatch):
         table = json.load(f)
     with open(os.path.join(PROTO, "rooms.json"), encoding="utf-8") as f:
         rooms_data = json.load(f)
-    plan = [{"kind": "desk", "cells": [[1, 1], [2, 1]], "size": [2.0, 1.0], "side": "south"},
+    plan = plan or [{"kind": "desk", "cells": [[1, 1], [2, 1]], "size": [2.0, 1.0], "side": "south"},
             {"kind": "table", "cells": [[4, 4], [5, 4]], "size": [2.0, 1.0], "side": "south"}]
     world = {"source": NAME, "width": 8, "tiles": ["........"] * 8, "cells": [0] * 64, "behaviors": [0] * 64, "metatiles": [0] * 64,
              "tilesets": ["gTileset_Building", "gTileset_GenericBuilding1"], "warps": []}
