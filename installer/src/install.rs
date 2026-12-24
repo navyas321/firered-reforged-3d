@@ -3558,13 +3558,13 @@ mod tests {
         let path = dir.join("setup-log.txt");
         let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         let mut cmd = crate::system::hidden("cmd");
-        cmd.args(["/C", "echo == import_letsgo_field.py & echo field: pallet_town (1 of 3) & echo field memory: pallet_town 5 bytes at most & echo some other line & echo pokemon 7/151 squirtle: done & echo done"]);
+        cmd.args(["/C", "echo == import_letsgo_world.py & echo some other line & echo pokemon 7/151 squirtle: done & echo done"]);
         run_tool_with(&mut cmd, &mut cx, false, |_, _| {}).unwrap();
         drop(cx);
         let log = std::fs::read_to_string(&path).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         let progress: Vec<&str> = log.lines().filter(|l| l.contains("progress: ")).map(|l| l.split_once("progress: ").unwrap().1).collect();
-        assert_eq!(progress, ["== import_letsgo_field.py", "field: pallet_town (1 of 3)", "field memory: pallet_town 5 bytes at most", "pokemon 7/151 squirtle: done"]);
+        assert_eq!(progress, ["== import_letsgo_world.py", "pokemon 7/151 squirtle: done"]);
         for l in log.lines().filter(|l| l.contains("progress: ")) {
             assert!(l.starts_with("[") && l.contains(" s] progress: "), "seconds first: {l}");
         }
@@ -4776,7 +4776,7 @@ mod tests {
     fn a_world_left_without_its_whole_mark_is_made_again() {
         let root = std::env::temp_dir().join(format!("fr3d-not-whole-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("assets/letsgo/world")).unwrap();
+        std::fs::create_dir_all(root.join("assets/letsgo/world/zones")).unwrap();
         let files = vec![crate::notes::Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() }];
         let groups: Vec<String> = crate::notes::recipes().into_iter().filter(|r| r.from == "Let's Go").map(|r| r.group).collect();
         let notes: Vec<_> = groups.iter().map(|g| crate::notes::note(g, files.clone(), "")).collect();
