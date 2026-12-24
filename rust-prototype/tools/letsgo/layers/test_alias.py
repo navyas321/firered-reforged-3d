@@ -54,3 +54,9 @@ def test_route_11_is_cut_in_two_by_lets_gos_gate():
     table = alias.read(alias.ROWS)
     assert table.zones_of["route11"] == ["road011_1", "road011_2"]
     assert all(table.files[zone].get("cut") for zone in table.zones_of["route11"])
+
+
+def test_route_10s_way_up_to_the_power_plants_door_is_a_ledge_one_drops_from():
+    """FireRed goes south only from that door, over a ledge; Let's Go's corridor there is one cell wide and flat, so it was walked up."""
+    rows = alias.read(alias.ROWS).files["road010_2"]["rows"]
+    assert {"ledge": [3, 45], "way": "south"} in rows
