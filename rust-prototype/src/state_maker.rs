@@ -1052,6 +1052,10 @@ pub fn scene(spec: &str, game: &mut Game, world: &World, intro: &Intro) -> Resul
     let mut session = Session::new_game_made(&mut made, world, recipe.seed)?;
     apply(recipe, None, &mut session, &mut made, world)?;
     beside(&recipe.about, &mut session, &mut made, world);
+    // A Trainer Tower floor is stood on by a run that has cleared the floors under it, of the box's own kind.
+    if let Some(floor) = made.map.strip_prefix("trainer_tower_").and_then(|f| f.strip_suffix('f')).and_then(|n| n.parse::<u8>().ok()) {
+        session.state.tower.stand_on(floor, recipe.about.contains("DoubleBattleTrigger"));
+    }
     let doorway = world.map(&made.map).warps.iter().any(|w| w.at == made.position);
     if recipe.place.is_some() && !doorway && !world.map(&made.map).terrain_walkable(made.position) && !beside_the_thing(&mut made, world) {
         return Err(format!("{} {:?} is not a cell to stand on", made.map, made.position));
