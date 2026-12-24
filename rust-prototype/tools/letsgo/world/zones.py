@@ -84,9 +84,12 @@ def _held(lo, hi):
     return held or [math.floor((lo + hi) / 2)]
 
 
-def way_back(name, warp, warps):
-    """The warp of the zone `warp` leads to that leads back to `name`, the one nearest to where `warp` sets one down; None."""
+def way_back(name, warp, warps, boxes=None):
+    """The warp of the zone `warp` leads to that leads back to `name`, the one nearest to where `warp` sets one down; None. A zone
+    named that has none: the one whose grid one arrives in (with `boxes`)."""
     back = [w for w in warps.get(warp['to'], []) if w['to'] == name]
+    if not back and boxes:
+        back = [w for w in warps.get(arrived(warp, boxes), []) if w['to'] == name]
     return min(back, key=lambda w: math.dist(w['at'], warp['arrive']), default=None)
 
 
@@ -182,7 +185,7 @@ def doors(names, warps, frames, walked, boxes=None, say=None, surfed=None):
             size = [w['size'][0] / CELL, w['size'][1] / CELL]
             if int(round(w['yaw'] / 90.0)) % 2:
                 size.reverse()
-            back = way_back(name, w, warps)
+            back = way_back(name, w, warps, boxes)
             front = back and ((back['arrive'][0] - w['at'][0]) / CELL, (back['arrive'][1] - w['at'][1]) / CELL)
             for host in (holders(name, w['at'], boxes) if boxes else [name]):
                 ox, oz = frames[host]
