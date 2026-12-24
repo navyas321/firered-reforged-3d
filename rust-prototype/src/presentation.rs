@@ -6660,6 +6660,23 @@ mod fill_sea_look_tests {
 #[cfg(test)]
 mod tests {
 
+    /// neighbour-people: only a map that borders the player's own stands its people. The joins laid end to end put far maps over near ones (Route 16's riders and
+    /// Celadon's people stood in Route 3's frame, sunk into its ground).
+    #[test]
+    fn only_a_bordering_map_stands_its_people() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let seen = |_: &str, _: &firered_native_prototype::Npc| true;
+        let drawn = super::in_view(&world, "route3").0;
+        assert!(drawn.iter().any(|(id, _)| id == "route16"), "the case: Route 16 is laid over Route 3's frame");
+        let shown: std::collections::BTreeSet<String> = crate::world_fill::people_in_view(&world, "route3", &drawn, &seen).into_iter().map(|p| p.map).collect();
+        let plan: Vec<(String, String)> = drawn.iter().map(|(id, _)| (id.clone(), "route4".to_string())).collect();
+        let frame = super::neighbourhood(&world, "route3", usize::MAX);
+        let ahead: std::collections::BTreeSet<String> = super::people_ahead(&world, &plan, &frame, &seen, &|_| true).into_iter().map(|p| p.map).collect();
+        let near = ["pewter", "route3", "route4"].map(String::from);
+        assert_eq!(shown, near.clone().into(), "the people drawn around Route 3");
+        assert!(ahead.iter().all(|id| near.contains(id)), "the people made ahead: {ahead:?}");
+    }
+
 
     /// berry-pond-flat-2: a pond's sheet is made as the made maps' water is: the sea's picture scale (`sea_uv`), and the made water of a map with one; the ten maps with a
     /// pond and no made water of their own wear a donor's.
