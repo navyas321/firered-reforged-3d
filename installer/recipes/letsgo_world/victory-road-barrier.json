@@ -1,0 +1,7 @@
+{
+ "id": "victory-road-barrier",
+ "areas": ["r023d0101"],
+ "changes": "Victory Road's first rock barrier takes the two cells that left a way round it",
+ "gains": "Victory Road's rock barrier cannot be walked round",
+ "at": "2.1.0"
+}

@@ -61,7 +61,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 56
 ROOMS = 1      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 23      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 25      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -2207,8 +2207,15 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
         out += [dict(model=dress['wall'], at=[x + 0.5, round(height(x, z) - QUAY * size, 4), z + 0.5], turn=0, scale=[size, size, size], dress=True)
                 for x, z in sorted(open_) if any((x + dx, z + dz) in wet and height(x + dx, z + dz) < height(x, z) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))]
     around = globals()['outline'](cells) if zone.get('kind') == 'room' else None      # a room's shut cells inside it stand, whatever is beside them
+    wood = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if 'wall_big' in dress and walls and c == '#' and walls[z][x] == 't'} - set(worn_as) - taken
+    firs, saplings = forest_rooms(wood, max(map(len, cells), default=0), len(cells))
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
+            if (x, z) in wood:      # a forest of firs: a tree stands by its room, not one to every cell
+                if (x, z) in firs or (x, z) in saplings:
+                    size, lift = (dress['wall_big']['scale'], dress['wall_big']['lift']) if (x, z) in firs else (dress['wall_scale'], dress.get('wall_lift', 0))
+                    out.append(dict(model=dress['wall'], at=[x + 0.5, round(height(x, z) + lift, 4), z + 0.5], turn=0, scale=[size, size, size], dress=True))
+                continue
             deep = 'wall_scale' in dress and walls and walls[z][x] == 't'      # a wood: a tree on every cell of it, not only its edge
             deep = deep or around is not None and c == '#' and (x, z) not in around
             if c == '#' and (x, z) not in worn_as and (x, z) not in taken and (deep or any((x + dx, z + dz) in open_ | wet for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))):
@@ -2506,6 +2513,7 @@ def repeat_of(triangles_, material):
 
 TREE_REACH = 1.3      # cells: the crown of a tree lies this near its trunk
 TRUNK_TALL = 3.0      # cells: in a forest of one material, a cluster this high and twice as high as it is wide is a trunk
+LEAF_LOW = 0.4      # of a trunk's height: a tree whose lowest leaf starts higher is a pole with a tuft
 
 
 def clusters_of(faces):
@@ -2535,24 +2543,46 @@ def cluster_size(cluster):
 
 
 def whole_tree(faces):
-    """The faces of one tree of a forest merged into one material (Viridian Forest's tree08_01: trunks and leaf clusters, none joined):
-    a trunk of the commonest shape with every cluster of leaves round it that stands over its middle height; None where no trunk wears one."""
+    """The faces of one tree of a forest merged into one material (Viridian Forest's tree08_01: trunks and leaf clusters, none joined): a trunk of
+    the commonest shape with every cluster of leaves that is its own (no other trunk's axis lies nearer the cluster's middle, and it lies within half
+    the trunk's height), each taken whole, as (faces, the axis x, z). A trunk with no leaf from LEAF_LOW of its height down is bare below its tuft and
+    is not taken; None where no trunk is."""
     clusters = clusters_of(faces)
+    span = lambda c, i: (min(p[i] for f in c for p in f[4]), max(p[i] for f in c for p in f[4]))
+    middle = lambda c: (sum(span(c, 0)) / 2, sum(span(c, 2)) / 2)
     trunks, shapes = [], {}
     for n, c in enumerate(clusters):
         w, h, d = cluster_size(c)
         if h >= TRUNK_TALL and h >= 2 * max(w, d):
             trunks.append(n)
             shapes[w, h, d] = shapes.get((w, h, d), 0) + 1
+    own = {n: [] for n in trunks}
+    for m, c in enumerate(clusters):
+        if trunks and m not in own:
+            mx, mz = middle(c)
+            off, n = min((math.hypot(middle(clusters[n])[0] - mx, middle(clusters[n])[1] - mz), n) for n in trunks)
+            foot, top = span(clusters[n], 1)
+            if off <= (top - foot) / 2:
+                own[n].append(c)
     for n in sorted(trunks, key=lambda n: -shapes[cluster_size(clusters[n])]):
-        points = [p for f in clusters[n] for p in f[4]]
-        mx, mz = ((min(p[i] for p in points) + max(p[i] for p in points)) / 2 for i in (0, 2))
-        half = (min(p[1] for p in points) + max(p[1] for p in points)) / 2
-        leaves = [f for m, c in enumerate(clusters) if m not in trunks
-                  and all(math.hypot(p[0] - mx, p[2] - mz) <= TREE_REACH and p[1] >= half for f in c for p in f[4]) for f in c]
-        if leaves:
-            return clusters[n] + leaves, mx, mz
+        foot, top = span(clusters[n], 1)
+        if own[n] and min(span(c, 1)[0] for c in own[n]) <= foot + LEAF_LOW * (top - foot):
+            return (clusters[n] + [f for c in own[n] for f in c], *middle(clusters[n]))
     return None
+
+
+def forest_rooms(wood, wide, deep):
+    """(the cells of a wood that stand a big tree, those that stand a small one). A cell's room is the steps (a diagonal counts one) to the nearest
+    cell that is no tree cell; the grid's edge is none. Big trees stand where the room is 2 or more, never beside each other; every other tree cell with no big trunk within
+    one cell stands a small one."""
+    around = lambda x, z, reach: ((x + dx, z + dz) for dx in range(-reach, reach + 1) for dz in range(-reach, reach + 1))
+    roomy = [c for c in sorted(wood, key=lambda c: (c[1], c[0])) if all(n in wood for n in around(*c, 1) if 0 <= n[0] < wide and 0 <= n[1] < deep)]
+    big = set()
+    for reach in (2, 1):
+        for c in roomy:
+            if not any(n in big for n in around(*c, reach)):
+                big.add(c)
+    return big, {c for c in wood if not any(n in big for n in around(*c, 1))}
 
 
 def commonest_cluster(faces):
@@ -2627,7 +2657,7 @@ def one_tree(model, trunk, crown):
     for mesh_, poly, face, *_ in one:
         kept.setdefault((mesh_, poly), []).extend(face)
     meshes = [dict(mesh, polys=[dict(p, faces=kept[i, k]) for k, p in enumerate(mesh['polys']) if (i, k) in kept]) for i, mesh in enumerate(model['meshes'])]
-    return dict(model, meshes=meshes), (mx, mz), min(p[1] for f in one for p in f[4])
+    return dict(model, meshes=meshes, whole=bool(found)), (mx, mz), min(p[1] for f in one for p in f[4])
 
 
 def runs_of(model, groups, material=None):
@@ -2781,6 +2811,9 @@ def kind_dress(romfs, world, work, kind):
         wide = footprint(tree)
         scale = min(1, round(1.5 / wide, 4)) if wide else 1      # a crown may lean a quarter cell over its neighbours
         extra.update(wall_scale=scale, wall_lift=round(-low * scale, 4))
+        if entry['tree']['trunk'] == entry['tree']['crown'] and tree.get('whole'):      # a fir of the forest: a second, big size
+            big = min(1, round(3.5 / wide, 4)) if wide else 1
+            extra['wall_big'] = dict(scale=big, lift=round(-low * big, 4))
         edges = {}
         for letter, asked in table.get('edges', {}).items():
             if 'from' not in asked:      # ground alone: what stands there is another rule's (a building's front)

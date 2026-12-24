@@ -1,0 +1,7 @@
+{
+ "id": "saffron-doorsteps-cerulean-seam",
+ "areas": ["town004", "town011"],
+ "changes": "Saffron's three guarded doors are shut by their guards, and the two Cerulean north ways are walled where they touch",
+ "gains": "Saffron's grunts cannot be walked round",
+ "at": "2.1.0"
+}

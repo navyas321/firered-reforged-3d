@@ -1,0 +1,25 @@
+{
+  "id": "doors-at-the-doorway",
+  "areas": [
+    "road005",
+    "road012",
+    "road016_1",
+    "road025",
+    "t006r0302",
+    "t006r0303",
+    "t006r0305",
+    "t006r0307",
+    "t007r0104",
+    "town001",
+    "town002",
+    "town003",
+    "town004",
+    "town005",
+    "town006",
+    "town008",
+    "town011"
+  ],
+  "changes": "A one-leaf door is entered at its doorway, not at the cell past its hinge",
+  "gains": "RED walks in through the doors of houses, not the wall beside them",
+  "at": "2.1.0"
+}
