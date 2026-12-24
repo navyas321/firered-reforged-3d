@@ -64,9 +64,9 @@ def open_sides(zone, covered, zones=None):
     joined = beside(zone, zones)
     out = []
     for side in SIDES:
-        count = len(edge_cells(zone, side))
-        past = [outside(zone, side, i, d) for i in range(count) for d in range(1, NEAR + 1)]
-        if len(joined.get(side, ())) * 2 < count and sum(c in covered for c in past) * 2 < len(past):
+        lone = [i for i in range(len(edge_cells(zone, side))) if i not in joined.get(side, ())]      # no neighbour lies beside these
+        past = [outside(zone, side, i, d) for i in lone for d in range(1, NEAR + 1)]
+        if past and sum(c in covered for c in past) * 2 < len(past):
             out.append(side)
     return out
 
@@ -86,3 +86,49 @@ def skirt(zone, sides, reach=REACH, zones=None):
             top = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
             out += [(*outside(zone, side, i, d), round(top - DROP * d, 4)) for d in range(1, reach + 1)]
     return out, sea
+
+
+# D-1661: how far past an added place's edge FireRed's border block stands, from the outdoor camera (10.5 cells from a point 1.15 over the feet, 32
+# degrees down, lens 34.5 high and 58 wide; the player turns it 45 degrees). On flat ground the picture's top meets the ground 16.6 cells ahead and
+# 13.9 to each side there: its corner 21.7 at any turn. Its bottom 3.1 behind, 4.7 to each side: turned 45 degrees, 5.5 to the south.
+BORDER_REACH, BORDER_REACH_SOUTH = 22, 6
+
+
+def _border(zone, zones):
+    """{(x, z) outside: (letter, height)} of FireRed's border past the cells of each side no neighbour lies beside, repeated as FireRed repeats it
+    (`border[(x & 1) + 2 * (z & 1)]`), at the height of the edge cell it lies past; never on a joined place's own grid."""
+    w, h, block = zone['width'], zone['height'], zone['border']
+    joined = beside(zone, zones)
+    grids = [(j['offset'], zones[j['to']]) for j in zone.get('joins', []) if j.get('to') in (zones or {})]
+    out = {}
+    for z in range(-BORDER_REACH, h + BORDER_REACH_SOUTH):
+        for x in range(-BORDER_REACH, w + BORDER_REACH):
+            cx, cz = min(max(x, 0), w - 1), min(max(z, 0), h - 1)
+            sides = [side for side, past_it in (('west', x < 0), ('east', x >= w), ('north', z < 0), ('south', z >= h)) if past_it]
+            if not sides or any((cx if side in ('north', 'south') else cz) in joined.get(side, ()) for side in sides):
+                continue
+            if any(ox <= x < ox + other['width'] and oz <= z < oz + other['height'] for (ox, oz), other in grids):
+                continue
+            out[x, z] = block[(x & 1) + 2 * (z & 1)], zone['heights'][cz][cx] / 100 if 'heights' in zone else 0.0
+    return out
+
+
+def past(zone, zones=None):
+    """[(x, z, letter, height)] of the border `zone` lays. A cell a joined place's border lies on too is the nearer place's; at the same distance
+    land's over water's, then the place of the lower name."""
+    out = _border(zone, zones)
+    far = lambda x, z, w, h: math.hypot(max(-x, 0, x - w + 1), max(-z, 0, z - h + 1))
+    for j in zone.get('joins', []):
+        other = (zones or {}).get(j.get('to'))
+        if not other or not other.get('border'):
+            continue
+        ox, oz = j['offset']
+        for (x, z), (letter, _) in _border(other, zones).items():
+            mine = out.get((x + ox, z + oz))
+            if not mine:
+                continue
+            here = far(x + ox, z + oz, zone['width'], zone['height']), mine[0] == '~', zone['zone']
+            there = far(x, z, other['width'], other['height']), letter == '~', other['zone']
+            if there < here:
+                del out[x + ox, z + oz]
+    return [(x, z, letter, height) for (x, z), (letter, height) in sorted(out.items(), key=lambda i: (i[0][1], i[0][0]))]

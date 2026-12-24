@@ -501,8 +501,9 @@ def leaders(place, cells, spots, walked):
     out = {}
     for n in place.get("npcs", []):
         ident = "npc:%d" % n["local_id"]
-        if own and ident in cells and str(n.get("graphics", "")).endswith(LEADERS) and not any(tuple(s["cell"]) == tuple(cells[ident]) for s in own):
-            free = [s for s in own if tuple(s["cell"]) not in {tuple(c) for c in cells.values()}]
+        # already at the back: on a leader spot no more than two rows below the northmost (Celadon's second one is by the door)
+        if own and ident in cells and str(n.get("graphics", "")).endswith(LEADERS) and not any(tuple(s["cell"]) == tuple(cells[ident]) and s["cell"][1] <= own[0]["cell"][1] + 2 for s in own):
+            free = [s for s in own if tuple(s["cell"]) not in {tuple(c) for i, c in cells.items() if i != ident}]
             if free:
                 cells[ident], out[ident] = tuple(free[0]["cell"]), free[0]["id"]
     return out
@@ -543,6 +544,19 @@ LIE = 1.2  # cells above the floor: the highest thing something is laid on
 
 
 ON_FLOOR = 0.3  # cells: a lower stand is the floor's
+
+
+def papers(place, cells, spots):
+    """A clipboard nobody presses, on FireRed's cell of a sign (the letter on a table), is the paper Let's Go's room lays there: it is drawn
+    on that paper, not on the floor beside it. Moves `cells`; -> {event: [x, y, z]} where it is drawn."""
+    signs = {tuple(s["at"]) for s in place.get("signs", [])}
+    lying = [s for s in spots if str(s.get("model", "")).startswith("obj_paper") and "at" in s]
+    out = {}
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        if lying and ident in cells and str(n.get("graphics", "")).endswith("CLIPBOARD") and n.get("script", "0x0") == "0x0" and tuple(n["at"]) in signs:
+            cells[ident], out[ident] = tuple(lying[0]["cell"]), list(lying[0]["at"])
+    return out
 
 
 def _held(things, cells, holders, faults):

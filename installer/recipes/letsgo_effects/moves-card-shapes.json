@@ -1,0 +1,7 @@
+{
+  "id": "moves-card-shapes",
+  "areas": "all",
+  "changes": "Move effects whose shape lies in a second picture, or whose shell starts half turned, are made",
+  "gains": "more moves shown as in Let's Go",
+  "at": "2.0.2"
+}

@@ -94,6 +94,22 @@ fn crosses(part: &Part, parts: &[Piece]) -> bool {
         && parts.iter().any(|p| matches!(p, Piece::Mesh(o) if o.shape == Shape::Slash && o.to == part.to && o.t0 == part.t0 && (o.roll - part.roll).abs() > 0.01))
 }
 
+/// Where a cut of radius `r` at `p` lies: turned by its roll to face the camera, the stroke's middle through `p` when it crosses
+/// another, and whole above the floor. THE FLOOR RULE: a cut as wide as the reach rule makes it reached under the ground on a small
+/// target, which hid its lower strokes (two crossed cuts read as one flat wedge). Such a piece is drawn toward the eye along its own
+/// lines of sight, smaller and nearer, so the picture is the same and no point of it lies under the floor.
+fn cut_at(p: Vec3, r: f32, roll: f32, crossing: bool, facing: Quat, eye: Vec3, floor_y: f32) -> Transform {
+    let turn = facing * Quat::from_rotation_z(0.6 + roll);
+    let off = if crossing { turn * (Vec3::Y * SLASH_MIDDLE * 2. * r) } else { Vec3::ZERO };
+    let lies = Transform::from_translation(p - off).with_rotation(turn).with_scale(Vec3::splat(2. * r));
+    let lowest = (0..=24).flat_map(|i| move_kit::slash_edges(i as f32 / 24.)).map(|[x, y]| lies.transform_point(Vec3::new(x, y, 0.)).y).fold(f32::MAX, f32::min);
+    if lowest >= floor_y || eye.y <= floor_y {
+        return lies;
+    }
+    let k = ((eye.y - floor_y) / (eye.y - lowest)).clamp(0.05, 1.);
+    Transform { translation: eye + (lies.translation - eye) * k, rotation: turn, scale: lies.scale * k }
+}
+
 /// The least height (metres) a piece is measured on in this battle: from where the two Pokemon stand and where the battle's own
 /// camera stands (the layout's, so it holds still while the director's shots swing the real camera). Horizontal distance only;
 /// a move on its own user (no distance) is measured by the camera alone. Always finite and above zero.
@@ -897,7 +913,7 @@ pub(super) fn draw(
                     let burst = if part.on == Side::Target && part.from == Place::End && part.to == Place::End { firered_native_prototype::answers::burst_k(director.player.size.unwrap_or(1)) } else { 1. };
                     // What lands on the target covers at least its reach across (THE REACH RULE).
                     let cover = if part.on == Side::Target && part.from == Place::End && part.to == Place::End { COVER_PER_REACH * reach_m(end) } else { 0. };
-                    draw_mesh(part, lp, (u - s) / (e - s), &row, &at, (user.feet, own_of(part.on), size_of(part.on) * burst, cover), &floor, tint, facing, (&kit, &mut mats, &mut assets))
+                    draw_mesh(part, lp, (u - s) / (e - s), &row, &at, (user.feet, own_of(part.on), size_of(part.on) * burst, cover, real_eye), &floor, tint, facing, (&kit, &mut mats, &mut assets))
                 }
             }
         };
@@ -1011,7 +1027,7 @@ fn draw_mesh(
     w: f32,
     row: &move_looks::Row,
     at: &dyn Fn(Place) -> Vec3,
-    (user_feet, height, size_height, cover): (Vec3, f32, f32, f32),
+    (user_feet, height, size_height, cover, eye): (Vec3, f32, f32, f32, Vec3),
     floor: &dyn Fn(Vec3, f32) -> f32,
     tint: [f32; 3],
     facing: Quat,
@@ -1044,11 +1060,7 @@ fn draw_mesh(
     let transform = match part.shape {
         Shape::Sphere => Transform::from_translation(p).with_scale(Vec3::splat(r)),
         Shape::Glow => Transform::from_translation(p).with_rotation(facing).with_scale(Vec3::splat(2. * r)),
-        Shape::Slash => {
-            let turn = facing * Quat::from_rotation_z(0.6 + part.roll);
-            let off = if crosses(part, &row.parts) { turn * (Vec3::Y * SLASH_MIDDLE * 2. * r) } else { Vec3::ZERO };
-            Transform::from_translation(p - off).with_rotation(turn).with_scale(Vec3::splat(2. * r))
-        }
+        Shape::Slash => cut_at(p, r, part.roll, crosses(part, &row.parts), facing, eye, user_feet.y + 0.02),
         Shape::Ring => {
             let rot = match part.plane {
                 Plane::Ground => Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2),
@@ -1241,6 +1253,27 @@ mod tests {
         }
         wrong.sort();
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn a_cut_on_a_small_target_stands_whole_above_the_floor() {
+        use bevy::math::{Quat, Vec3};
+        // CROSS POISON on a MANKEY: the camera of the main view, a cut as wide as the reach rule makes it, its middle at the small body's.
+        let (eye, p) = (Vec3::new(0.9, 1.5, 5.6), Vec3::new(0., 0.35, -2.2));
+        let facing = bevy::transform::components::Transform::from_translation(eye).looking_at(p, Vec3::Y).rotation;
+        let sight = |t: &bevy::transform::components::Transform, v: [f32; 2]| (t.transform_point(Vec3::new(v[0], v[1], 0.)) - eye).normalize();
+        for roll in [0., std::f32::consts::FRAC_PI_2] {
+            let cut = super::cut_at(p, 0.9, roll, true, facing, eye, 0.02);
+            let turn = facing * Quat::from_rotation_z(0.6 + roll);
+            let meant = bevy::transform::components::Transform::from_translation(p - turn * (Vec3::Y * super::SLASH_MIDDLE * 1.8)).with_rotation(turn).with_scale(Vec3::splat(1.8));
+            for i in 0..=24 {
+                for v in fr3d_app_base::move_kit::slash_edges(i as f32 / 24.) {
+                    let y = cut.transform_point(Vec3::new(v[0], v[1], 0.)).y;
+                    assert!(y >= 0.019, "roll {roll}: a point of the cut at height {y}, under the floor");
+                    assert!(sight(&cut, v).distance(sight(&meant, v)) < 1e-4, "the picture of the cut is the one meant");
+                }
+            }
+        }
     }
 
     #[test]
@@ -1451,7 +1484,7 @@ mod spawn_tests {
             let ramp = move_looks::type_ramp(&row.kind);
             let part = row.parts.iter().find_map(|p| if let Piece::Mesh(m) = p { Some(m) } else { None }).unwrap();
             let lp = LookPart { piece: 0, copy: 0, core: false };
-            let (_, handle) = draw_mesh(part, &lp, 0.5, &row, &at, (Vec3::ZERO, 1., 1., 0.), &|_, _| 0., ramp[1], Quat::IDENTITY, (&kit, &mut mats, &mut assets)).unwrap();
+            let (_, handle) = draw_mesh(part, &lp, 0.5, &row, &at, (Vec3::ZERO, 1., 1., 0., Vec3::new(0., 1.5, 5.)), &|_, _| 0., ramp[1], Quat::IDENTITY, (&kit, &mut mats, &mut assets)).unwrap();
             assert_eq!(assets.get(&handle).unwrap().alpha_mode, mode, "{id}");
         }
     }
@@ -1529,7 +1562,7 @@ mod spawn_tests {
                             Piece::Mesh(part) => {
                                 for core in [false, true] {
                                     let lp = LookPart { piece: i, copy: 0, core };
-                                    draw_mesh(part, &lp, at, &row, &|p| if p == Place::Start { Vec3::ZERO } else { Vec3::X }, (Vec3::ZERO, 1., 1., 0.), &|_, _| 0., ramp[1], Quat::IDENTITY, (&kit, &mut mats, &mut assets));
+                                    draw_mesh(part, &lp, at, &row, &|p| if p == Place::Start { Vec3::ZERO } else { Vec3::X }, (Vec3::ZERO, 1., 1., 0., Vec3::new(0., 1.5, 5.)), &|_, _| 0., ramp[1], Quat::IDENTITY, (&kit, &mut mats, &mut assets));
                                 }
                             }
                         }

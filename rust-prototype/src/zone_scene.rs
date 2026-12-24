@@ -502,8 +502,7 @@ pub(super) fn room_view(folder: &std::path::Path, world: &firered_native_prototy
         .filter(|c| map.terrain_walkable(*c))
         .map(|c| (c, map.heights[c.1 as usize * map.width() + c.0 as usize]))
         .collect();
-    let (west, east) = cells.iter().fold((i32::MAX, i32::MIN), |(w, e), (c, _)| (w.min(c.0), e.max(c.0)));
-    let (pitch, hidden) = super::presentation::room_pitch(&firered_native_prototype::world_zone::solid_triangles(folder, &drawn), &cells, west, east, firered_native_prototype::riding::view_of(&map.id, Some(true)).expect("a room has a view"));
+    let (pitch, hidden) = super::presentation::room_pitch(&firered_native_prototype::world_zone::solid_triangles(folder, &drawn), &cells, firered_native_prototype::riding::view_of(&map.id, Some(true)).expect("a room has a view"));
     (pitch, hidden, cells.len())
 }
 
@@ -545,7 +544,7 @@ pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut s
     fog.set_if_neq_fog(said_fog_at(&s, *said_fog));
     let said = zone.as_deref().zip(folder).and_then(|(zone, folder)| firered_native_prototype::world_zone::sun(folder, zone));
     sun.0 = said.map(Vec3::from);
-    sun.1 = zone.is_some() && map.indoor;
+    sun.1 = zone.is_some() && map.indoor && !map.on_the_sea();
     sun.2 = zone.as_deref().zip(folder).and_then(|(zone, folder)| firered_native_prototype::world_zone::light_level(folder, zone));
     *read = zone;
 }

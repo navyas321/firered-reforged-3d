@@ -1074,6 +1074,13 @@ pub fn motions(file: &Path) -> Vec<String> {
     json().and_then(|j| j["animations"].as_array().map(|a| a.iter().map(|m| m["name"].as_str().unwrap_or("").to_owned()).collect())).unwrap_or_default()
 }
 
+/// The faces of a model's file that are solid (no water, foam, sky, fire or gas), as its nodes stand them; none for a file that cannot
+/// be read. A battle's arena is asked for its walls.
+pub fn model_faces(file: &Path) -> Vec<[[f32; 3]; 3]> {
+    let triangles = std::fs::read(file).ok().and_then(|glb| model_triangles(&glb)).unwrap_or_default();
+    triangles.into_iter().filter(|(kind, _)| !matches!(kind, 5 | 6 | 7 | 9 | 10)).map(|(_, t)| t).collect()
+}
+
 /// The triangles of a GLB's bytes, each with its material's Let's Go kind, where its nodes stand them; None where it is not one.
 fn model_triangles(glb: &[u8]) -> Option<Vec<(u64, [[f32; 3]; 3])>> {
     let word = |at: usize| Some(u32::from_le_bytes(glb.get(at..at + 4)?.try_into().ok()?) as usize);

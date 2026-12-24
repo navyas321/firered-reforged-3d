@@ -736,13 +736,15 @@ def test_a_half_turn_at_birth_turns_the_card_half_way_round():
 
 
 def test_a_half_turn_the_player_cannot_give_holds_its_move():
-    # The player turns a mesh about the upright only. A card stretched along its flight it turns end for end since it learned to
-    # (CELEBRATE's shafts of light), so that one is played.
-    for drawn in ({'mesh': {}},):
-        e = lg_particles.half_turned({'rotation': 3.1416, **drawn})
-        assert e['unread'] == ['starting half turn'] and bd_particles.holds('starting half turn')
+    # moves-held-kinds (8 moves): a mesh born half turned. The player gives a mesh its whole start turn (`turn3`) since Brilliant
+    # Diamond's meshes, so the half turn is written as one; a mesh that also turns by chance at birth is still held.
+    e = lg_particles.half_turned({'rotation': 3.1416, 'mesh': {}})
+    assert e['turn3'] == [[0, 0], [0, 0], [3.1416, 3.1416]] and 'rotation' not in e and 'unread' not in e
+    e = lg_particles.half_turned({'rotation': 3.1416, 'turn_random': 0.5, 'mesh': {}})
+    assert e['unread'] == ['starting half turn'] and bd_particles.holds('starting half turn')
     for drawn in ({}, {'draw': 'flat'}, {'draw': 'upright'}, {'draw': 'stretched'}):
-        assert 'unread' not in lg_particles.half_turned({'rotation': 3.1416, **drawn})
+        e = lg_particles.half_turned({'rotation': 3.1416, **drawn})
+        assert 'unread' not in e and e['rotation'] == 3.1416 and 'turn3' not in e
     assert 'unread' not in lg_particles.half_turned({'mesh': {}})
 
 
@@ -752,3 +754,71 @@ def test_brilliant_diamonds_material_with_its_depth_test_off_says_so():
     assert of({'_ZTest': 0.0}) is True
     assert of({'_ZTest': 4.0}) is False
     assert of({}) is False
+
+
+def test_a_lets_go_emitter_says_its_colour_and_alpha_words_from_its_block(monkeypatch):
+    """D-1668: the block says how the two colours and the picture meet (0x8f8) and how the alpha is made (0x8f9) with Brilliant
+    Diamond's own numbers; three guesses of ours stood in their place."""
+    monkeypatch.setattr(lg_particles, 'ON', frozenset(('colour', 'picture', 'mix', 'add', 'gain', 'cut', 'erode')))
+    def of(colour, alpha):
+        return lg_particles.emitter('made', block(floats=[(0x9b0, 1.0), (0x9b4, 0.5)], ints=[(0x6c, 0)], bytes_=[(0x8f8, colour), (0x8f9, alpha)]))
+
+    added = of(3, 1)
+    assert added['combine'] == 'add' and added['alpha_gain'] is True and 'colour_2' in added
+    picture = of(1, 0)
+    assert picture['combine'] == 'picture' and 'colour_2' not in picture and 'alpha_2' not in picture
+    assert of(0, 0)['combine'] == 'colour'
+    assert of(2, 2)['alpha_cut'] is True and of(2, 2)['mix'] is True
+    assert of(2, 4)['alpha_erode'] == 4
+    assert 'combine' in of(7, 0)['unread']
+
+
+def test_a_lets_go_particle_file_says_every_word_its_block_holds():
+    words = lg_particles.said(block(bytes_=[(0x8f8, 3), (0x8fa, 1), (0x903, 1), (0x995, 2)]))
+    assert (words['_ColorTextureExpression'], words['_ColorTexture1BlendType'], words['_AlphaTexture0Channel'], words['_FresnelAlphaType']) == (3, 1, 1, 2)
+
+
+def test_a_kind_of_word_that_is_not_switched_on_changes_nothing(monkeypatch):
+    """D-1668: the words are read and a kind is drawn only once it has been seen right."""
+    b = block(floats=[(0x9b0, 1.0), (0x9b4, 0.5)], bytes_=[(0x8f8, 3), (0x8f9, 1)])
+    off = lg_particles.emitter('made', b)
+    assert 'combine' not in off and 'alpha_gain' not in off and 'colour_2' in off
+    monkeypatch.setattr(lg_particles, 'ON', frozenset(('gain',)))
+    one = lg_particles.emitter('made', b)
+    assert one['alpha_gain'] is True and 'combine' not in one
+
+
+def test_a_lets_go_emitters_channels_and_joins_go_with_it_once_switched_on(monkeypatch):
+    b = block(bytes_=[(0x8fa, 1), (0x903, 1), (0x8f8, 0)])
+    assert 'said' not in lg_particles.emitter('made', b)
+    monkeypatch.setattr(lg_particles, 'ON', frozenset(('channel', 'join', 'colour')))
+    words = lg_particles.emitter('made', b)['said']
+    assert (words['_AlphaTexture0Channel'], words['_ColorTexture1BlendType'], words['_ColorTextureExpression']) == (1, 1, 0)
+    monkeypatch.setattr(lg_particles, 'ON', frozenset(('join',)))
+    assert '_AlphaTexture0Channel' not in lg_particles.emitter('made', b)['said']
+    monkeypatch.setattr(lg_particles, 'ON', frozenset(('channel',)))
+    assert 'picture channel' in lg_particles.emitter('made', block(bytes_=[(0x903, 9)]))['unread']
+
+
+def test_a_lets_go_trails_alpha_runs_from_its_parts_head_to_its_tail(monkeypatch):
+    """D-1668: a trail part's two numbers after its history and divide count are the strip's alpha at its head and at its tail."""
+    plain = vfxb(block(ints=[(0x8b8, 40)]), block(ints=[(0x7f8, 100)]))
+    for tag, size, at, head in ((b'EP02', 44, 0x14, 0x1c), (b'EP03', 132, 0x18, 0x20)):
+        body = bytearray(size)
+        struct.pack_into('<f', body, at, 10.0)
+        struct.pack_into('<2f', body, head, 1.0, 0.0)
+        monkeypatch.setattr(lg_particles, 'ON', frozenset())
+        assert lg_particles.read(with_part(plain, tag, body))[0]['trail']['alpha'] == [[0.0, 1.0]]
+        monkeypatch.setattr(lg_particles, 'ON', frozenset(('trail',)))
+        assert lg_particles.read(with_part(plain, tag, body))[0]['trail']['alpha'] == [[0.0, 1.0], [1.0, 0.0]], tag
+
+
+def test_a_card_whose_standing_is_not_known_says_so(monkeypatch):
+    e = lg_particles.emitter('made', block(bytes_=[(0x8aa, 6)]))
+    assert 'stand 6' in e['unread'] and 'draw' not in e
+    assert 'unread' not in lg_particles.emitter('made', block(bytes_=[(0x8aa, 2)]))
+    own = block(bytes_=[(0x8aa, 3)])
+    assert 'draw' not in lg_particles.emitter('made', own) and 'stand 3' in lg_particles.emitter('made', own)['unread']
+    monkeypatch.setattr(lg_particles, 'ON', frozenset(('own',)))
+    on = lg_particles.emitter('made', own)
+    assert on['draw'] == 'own' and 'unread' not in on

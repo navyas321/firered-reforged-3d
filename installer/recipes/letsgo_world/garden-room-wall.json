@@ -1,0 +1,9 @@
+{
+  "id": "garden-room-wall",
+  "areas": [
+    "t007gym01"
+  ],
+  "changes": "A shut cell in Celadon Gym's maze is a hedge, not a block of the building's wall",
+  "gains": "No brown box in Celadon Gym",
+  "at": "2.0.2"
+}
