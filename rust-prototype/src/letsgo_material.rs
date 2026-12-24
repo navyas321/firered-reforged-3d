@@ -96,6 +96,8 @@ fn is_flat_ground(material: &str) -> bool {
     static KINDS: std::sync::OnceLock<sky_band::Kinds> = std::sync::OnceLock::new();
     KINDS.get_or_init(|| sky_band::Kinds::load().expect("letsgo_kinds.json reads")).is_ground(sky_band::letsgo_name(material))
 }
+/// A plain object's kind (letsgo_field.wgsl names it the same).
+const KIND_PLAIN: u32 = 0;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
