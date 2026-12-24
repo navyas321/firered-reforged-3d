@@ -129,6 +129,26 @@ fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> 
     Some(format!("person {who} stepped onto {why} at {},{}", to.0, to.1))
 }
 
+/// A line of the QA bot's script (story_bot.rs) that the rig feeds as keys.
+#[derive(Debug, PartialEq)]
+enum Line {
+    Walk(Cell, u32),
+    Face(Cell),
+    A,
+    Talk,
+    Wait(u32),
+}
+
+fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
+    let _ = text;
+    Ok(Vec::new())
+}
+/// The bot's script `lines` fed to the rig from the start `spec`.
+fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
+    let _ = (spec, lines, on);
+    End::NotJudged("no reader".into())
+}
+
 struct Ground {
     world: World,
     intro: Intro,
@@ -398,4 +418,37 @@ fn a_person_s_step_off_the_floor_or_onto_another_is_told() {
     assert_eq!(bad_step(1, Cell(1, 1), true, &[Cell(2, 2)]), None);
     assert!(bad_step(1, Cell(1, 1), false, &[]).expect("off the floor").contains("not floor"));
     assert!(bad_step(1, Cell(2, 2), true, &[Cell(2, 2)]).expect("onto somebody").contains("somebody"));
+}
+
+#[test]
+fn the_bot_s_lines_are_read_as_keys() {
+    let lines = bot_lines("wait 4\ncapture a\nlog\nwalk up 3  # north\nface left\na\ntalk 10\nend\nwalk down 1\n").unwrap();
+    assert_eq!(lines, [Line::Wait(4), Line::Walk(Cell(0, -1), 3), Line::Face(Cell(-1, 0)), Line::A, Line::Talk]);
+    assert!(bot_lines("walk north 1").is_err());
+    assert!(bot_lines("teleport").is_err());
+}
+
+#[test]
+fn a_made_up_walk_is_fed_to_the_rig_and_a_blocked_way_is_told() {
+    let on = ground(None);
+    let data = actors::Data::source();
+    let fat = data.maps["pallet"].objects.iter().find(|o| o.script.ends_with("FatMan")).expect("Pallet's fat man").clone();
+    let pallet = on.world.map("pallet");
+    let beside = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().map(|d| fat.at.offset(d)).find(|c| pallet.terrain_walkable(*c)).unwrap();
+    let list = std::env::temp_dir().join(format!("fr3d-proof-walk-{}.json", std::process::id()));
+    std::fs::write(&list, format!(
+        r#"{{"scenes": {{"walk": {{"about": "a test", "place": {{"map": "pallet", "cell": [{}, {}], "facing": [0, -1]}}}}}}}}"#, beside.0, beside.1)).unwrap();
+    let spec = format!("{}#walk", list.display());
+    let toward = match (fat.at.0 - beside.0, fat.at.1 - beside.1) {
+        (0, -1) => "up",
+        (0, 1) => "down",
+        (-1, 0) => "left",
+        _ => "right",
+    };
+    let talked = walk(&spec, &bot_lines(&format!("wait 2\nface {toward}\na\ntalk 5\n")).unwrap(), &on);
+    assert!(matches!(talked, End::Ran(_)), "{talked:?}");
+    // The man stands in the way: a walk into him is told.
+    let blocked = walk(&spec, &bot_lines(&format!("walk {toward} 1\n")).unwrap(), &on);
+    std::fs::remove_file(&list).unwrap();
+    assert!(matches!(&blocked, End::Failed(why) if why.contains("blocked")), "{blocked:?}");
 }
