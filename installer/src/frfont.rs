@@ -178,12 +178,12 @@ fn font(glyphs: &[u8], widths: &[u8]) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use eframe::egui;
 
-    /// A made-up game file: every glyph one inked column as tall as a capital, every width 6, after `lead` bytes.
-    fn made_up(lead: usize) -> Vec<u8> {
+    /// A made-up game file: every glyph one inked column as tall as a capital, every width `wide` but the table's first 64, after `lead` bytes.
+    pub(crate) fn made_up(lead: usize, wide: u8) -> Vec<u8> {
         let mut glyph = [0xFFu8; 64];
         for y in 0..11 {
             let row = (y / 8 * 2) * 16 + y % 8 * 2;
@@ -195,19 +195,19 @@ mod tests {
             rom.extend_from_slice(&glyph);
         }
         rom.extend_from_slice(&WIDTHS_START);
-        rom.extend(vec![6u8; 512 - WIDTHS_START.len() + 600]);
+        rom.extend(vec![wide; 512 - WIDTHS_START.len() + 600]);
         rom
     }
 
     #[test]
     fn the_font_is_found_by_its_widths_and_a_file_without_them_has_none() {
         assert!(from_game(&vec![0u8; 100_000]).is_none());
-        assert!(from_game(&made_up(1000)).is_some());
+        assert!(from_game(&made_up(1000, 6)).is_some());
     }
 
     #[test]
     fn egui_draws_the_made_font_at_its_widths_and_falls_back_for_a_sign_it_lacks() {
-        let ttf = from_game(&made_up(64)).unwrap();
+        let ttf = from_game(&made_up(64, 6)).unwrap();
         let ctx = egui::Context::default();
         let mut fonts = egui::FontDefinitions::default();
         fonts.font_data.insert("firered".into(), std::sync::Arc::new(egui::FontData::from_owned(ttf)));

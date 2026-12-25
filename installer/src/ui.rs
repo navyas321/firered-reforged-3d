@@ -31,6 +31,9 @@ const TRACK: Color32 = c(palette::TRACK);
 const SHADOW: Color32 = c(palette::SHADOW_WARM);
 /// A step pill's height.
 const STEP_PILL_H: f32 = 30.0;
+/// The header's name picture (assets/name.rgba), in pixels: twice the points it stands at.
+const NAME_W: usize = 769;
+const NAME_H: usize = 72;
 /// A pill: half the 34 px button height.
 const PILL: u8 = 17;
 /// A card's corners (the game's panel radius, scaled to Setup's smaller window).
@@ -145,6 +148,7 @@ pub struct App {
     close_when_done: bool,
     message_page: Option<Page>,
     icon: Option<egui::TextureHandle>,
+    name: Option<egui::TextureHandle>,
     /// The installed groups' states against the recipe table (BL-2928), read once per install folder.
     imports: Option<Vec<(crate::notes::Recipe, crate::notes::State, u32)>>,
     /// What this update could not add again by itself (D-58), one plain line per source.
@@ -221,6 +225,11 @@ impl App {
             close_when_done: false,
             message_page: None,
             icon,
+            name: Some(cc.egui_ctx.load_texture(
+                "name",
+                egui::ColorImage::from_rgba_unmultiplied([NAME_W, NAME_H], include_bytes!("../assets/name.rgba")),
+                egui::TextureOptions::LINEAR,
+            )),
             imports: None,
             not_added_again: Vec::new(),
             pictures: pictures.map(crate::pictures::Pictures::new),
@@ -350,7 +359,12 @@ fn fonts(firered: Option<Vec<u8>>) -> egui::FontDefinitions {
 fn sizes(ctx: &egui::Context, firered: bool) {
     use egui::{FontFamily, FontId, TextStyle};
     let (heading, body, small) = if firered { (32.0, 16.0, 16.0) } else { (26.0, 15.0, 12.5) };
+    // The word beside the header's name, a game's name on its card, and a step pill.
+    let (title, card, pill) = if firered { (32.0, 16.0, 16.0) } else { (21.0, 18.0, 15.0) };
     ctx.all_styles_mut(|s| {
+        for (name, size) in [("title", title), ("card", card), ("pill", pill)] {
+            s.text_styles.insert(TextStyle::Name(name.into()), FontId::new(size, FontFamily::Proportional));
+        }
         s.text_styles.insert(TextStyle::Heading, FontId::new(heading, FontFamily::Name("bold".into())));
         s.text_styles.insert(TextStyle::Body, FontId::new(body, FontFamily::Proportional));
         s.text_styles.insert(TextStyle::Button, FontId::new(body, FontFamily::Proportional));
@@ -739,7 +753,12 @@ impl eframe::App for App {
             .exact_size(64.0)
             .resizable(false)
             .frame(Frame::new().fill(ACCENT).inner_margin(Margin::symmetric(24, 10)))
-            .show(ui, |ui| self.header(ui));
+            .show(ui, |ui| {
+                self.header(ui);
+                if ui.min_rect().width() > ui.max_rect().width() + 1.0 {
+                    self.wide.push("the header");
+                }
+            });
         egui::Panel::top("steps")
             .resizable(false)
             .frame(Frame::new().fill(SCREEN).inner_margin(Margin { left: 28, right: 28, top: 14, bottom: 10 }))
@@ -786,8 +805,11 @@ impl App {
                 ui.add(egui::Image::new(icon).fit_to_exact_size(Vec2::splat(40.0)).corner_radius(CornerRadius::same(10)));
             }
             ui.add_space(4.0);
-            ui.label(RichText::new("FireRed Reforged 3D").size(21.0).family(egui::FontFamily::Name("bold".into())).color(Color32::WHITE));
-            ui.label(RichText::new("Setup").size(21.0).color(Color32::WHITE));
+            // The name in our own drawing of the title's lettering: it stands before any game file is read (D-1791).
+            if let Some(name) = &self.name {
+                ui.add(egui::Image::new(name).fit_to_exact_size(Vec2::new(NAME_W as f32, NAME_H as f32) / 2.0)).on_hover_text(APP_NAME);
+            }
+            ui.label(RichText::new("Setup").text_style(egui::TextStyle::Name("title".into())).color(Color32::WHITE));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if !self.version.is_empty() {
                     ui.label(RichText::new(format!("Version {}", self.version)).small().color(Color32::WHITE));
@@ -814,7 +836,8 @@ impl App {
             for (i, (_, name)) in steps.iter().enumerate() {
                 let (fill, ink) = if i == current { (ACCENT, Color32::WHITE) } else { (CARD, if i < current { INK } else { DIM }) };
                 let family = if i == current { egui::FontFamily::Name("bold".into()) } else { egui::FontFamily::Proportional };
-                let galley = ui.painter().layout_no_wrap(name.to_string(), egui::FontId::new(15.0, family), ink);
+                let size = egui::TextStyle::Name("pill".into()).resolve(ui.style()).size;
+                let galley = ui.painter().layout_no_wrap(name.to_string(), egui::FontId::new(size, family), ink);
                 let tick = if i < current { 22.0 } else { 0.0 };
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(galley.size().x + 28.0 + tick, STEP_PILL_H), egui::Sense::hover());
                 let p = ui.painter();
@@ -1131,7 +1154,7 @@ impl App {
         let rom_chip = file_chip(installed, rom_added, rom_stale.is_some(), self.rom.path.is_some(), self.rom.error().is_some());
         card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Pokémon FireRed").size(18.0).strong());
+                ui.label(RichText::new("Pokémon FireRed").text_style(egui::TextStyle::Name("card".into())).strong());
                 ui.label(RichText::new("adds battle sprites, music and sounds").color(DIM));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| chip(ui, rom_chip));
             });
@@ -1162,7 +1185,7 @@ impl App {
         let lg_chip = file_chip(installed, lg_added, lg_stale.is_some(), lg_chosen, lg_problem);
         card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Pokémon: Let's Go").size(18.0).strong());
+                ui.label(RichText::new("Pokémon: Let's Go").text_style(egui::TextStyle::Name("card".into())).strong());
                 ui.label(RichText::new("adds 3D models, scenery and battle arenas").color(DIM));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| chip(ui, lg_chip));
             });
@@ -1230,7 +1253,7 @@ impl App {
             let bd_chip = file_chip(installed, bd_added, bd_stale.is_some(), bd_chosen, bd_problem);
             card(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Pokémon Brilliant Diamond").size(18.0).strong());
+                    ui.label(RichText::new("Pokémon Brilliant Diamond").text_style(egui::TextStyle::Name("card".into())).strong());
                     ui.label(RichText::new("adds the Pokémon beyond the first 151").color(DIM));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| chip(ui, bd_chip));
                 });
@@ -1412,6 +1435,34 @@ mod tests {
         let readme = include_str!("../../README.md");
         assert_eq!(readme.matches("Pokémon Brilliant Diamond or Shining Pearl is optional").count(), 0);
         assert_eq!(readme.matches("**Pokémon Brilliant Diamond**").count(), 1);
+    }
+
+    /// Every page at both window sizes, in today's font and in FireRed's: nothing draws wider than its box. The made-up game file's letters are
+    /// 7 pixels wide, a pixel over most of FireRed's; the "long" page holds the longest names and a problem on every row.
+    #[test]
+    fn every_screen_fits_its_box_in_both_fonts() {
+        use eframe::egui;
+        for firered in [false, true] {
+            for (w, h, _) in crate::pictures::SIZES {
+                for (at, (_, page)) in crate::pictures::PAGES.iter().enumerate() {
+                    let ctx = egui::Context::default();
+                    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+                    let source = crate::payload::Source::locate(Some("no-payload.zip".into())).unwrap();
+                    let mut app = super::App::new(&cc, source, false, Some(std::env::temp_dir()));
+                    app.pictures.as_mut().unwrap().show(at);
+                    if firered {
+                        ctx.set_fonts(super::fonts(crate::frfont::from_game(&crate::frfont::tests::made_up(64, 7))));
+                        super::sizes(&ctx, true);
+                    }
+                    let mut frame = eframe::Frame::_new_kittest();
+                    let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))), ..Default::default() };
+                    for _ in 0..6 {
+                        let _ = ctx.run_ui(input.clone(), |ui| eframe::App::ui(&mut app, ui, &mut frame));
+                    }
+                    assert!(app.wide.is_empty(), "{page} at {w}x{h}, FireRed's font {firered}: {:?}", app.wide);
+                }
+            }
+        }
     }
 
     #[test]
