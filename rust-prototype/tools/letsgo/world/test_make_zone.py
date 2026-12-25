@@ -3067,6 +3067,19 @@ def test_let_s_go_s_black_backdrop_is_no_ground_to_walk_on():
     assert make_zone.undrawn(zone, drawn, [{}])[0][10] == ' '
 
 
+def test_the_top_of_a_room_s_own_wall_frame_is_no_floor():
+    """BUG-5d77d7e4: the Cinnabar lab's walked ring lay under its wall frame's top, 3 cells up, with no floor: the player walked into the wall.
+    The frame's strip lying on the floor still counts."""
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
+    at = lambda x, y: b''.join(struct.pack('<5f', x + dx, y, dz, 0, 0) for dx, dz in ((0, 0), (100, 0), (0, 100)))
+    poly = lambda material: [dict(material=material, faces=[0, 1, 2])]
+    model = dict(materials=[dict(name='floor01_t009r01'), dict(name='base_frame01_t009r01')], bones=[part()],
+                 groups=[dict(bone=0, mesh=0), dict(bone=0, mesh=1), dict(bone=0, mesh=2)],
+                 meshes=[dict(attrs=attrs, data=at(0, 0), polys=poly(0)), dict(attrs=attrs, data=at(500, 300), polys=poly(1)), dict(attrs=attrs, data=at(1000, 2), polys=poly(1))])
+    drawn = make_zone.ground_drawn(model, (0, 0))
+    assert (0, 0) in drawn and (10, 0) in drawn and (5, 0) not in drawn
+
+
 def test_a_long_zone_s_model_is_all_its_packs_not_the_first(tmp_path, monkeypatch):
     """Route 12 is three packs (`more`): only the first was drawn, so the route's middle and south were open sea under a walked boardwalk."""
     attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
@@ -4633,3 +4646,55 @@ def test_a_thing_made_by_rule_is_held_by_the_cells_it_takes(tmp_path):
     solid = {}
     rows, _, _ = make_zone.furnished(dict(zone='icefall_cave_1f', width=30, height=30, cells=['#' * 30] * 30), Rows('', str(tmp_path), str(tmp_path)), print, solid)
     assert rows and solid == {i: (1, 1) for i in range(len(rows))}
+
+
+def test_a_room_holding_one_of_every_kind_of_thing_is_made_to_its_end(tmp_path, monkeypatch):
+    """A made-up added room with a part cut from Let's Go, every thing we make by rule, a thing in a donor's material, a wall thing, a
+    sunk one, and what a layer asks to stand: the whole maker runs over it with no place refused."""
+    model, settings, _ = made_up()
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    plain = make_zone.plain_dress
+    monkeypatch.setattr(make_zone, 'kind_dress', lambda *how: None)
+
+    class Parts(make_zone.Pieces):
+        def part(self, zone, word, one=False):
+            uri = plain(self.world)[0]['wall']
+            self.low[uri], self.size[uri] = 0.0, (1.0, 1.0)
+            return uri, set(), 0, False
+
+        def worn_rule(self, kind, zone, material):
+            return plain(self.world)[0]['wall'], set(), 0, True
+
+    monkeypatch.setattr(make_zone, 'Pieces', Parts)
+    kinds = sorted({row['rule'] for rows in json.load(open(make_zone.DRESS, encoding='utf-8'))['furnished'].values() if isinstance(rows, list) for row in rows if 'rule' in row and 'of' not in row})      # ('of': in a donor's material, below)
+    rows = [dict(cells=[1 + 2 * i, 1, 1, 1], rule=kind) for i, kind in enumerate(kinds)]
+    rows += [dict(cells=[1, 3, 1, 1], rule='pillar', of=['donor', 'stone']), dict(cells=[3, 3, 2, 1], **{'from': 'donor', 'part': 'desk'}),
+             dict(cells=[6, 3, 1, 1], wall=True, **{'from': 'donor', 'part': 'map'}), dict(cells=[8, 3, 1, 1], sunk=True, **{'from': 'donor', 'part': 'stair'})]
+    width = max(30, 2 * len(kinds) + 4)
+    cells = ['#' * width if z in (0, 1, 3) else '.' * width for z in range(8)]
+    (tmp_path / 'dress.json').write_text(json.dumps(dict(json.load(open(make_zone.DRESS, encoding='utf-8')), furnished=dict(a_room=rows))))
+    monkeypatch.setattr(make_zone, 'DRESS', str(tmp_path / 'dress.json'))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    (world / 'layers').mkdir()
+    zone = dict(zone='a_room', kind='room', tileset='t', origin=[0, 0], width=width, height=8, cells=cells, heights=[[0] * width for _ in range(8)],
+                doors=[dict(id='d', cells=[[2, 7]])])
+    (world / 'zones' / 'a_room.json').write_text(json.dumps(zone))
+    layer = dict(cells={'npc:1': [4, 5], 'item:2': [6, 5], 'sign:7,2': [7, 1]}, stands=[[9, 5]], pc=dict(cell=[11, 1]), healer=[13, 1],
+                 blocked=[dict(cell=[7, 1], what='sign'), dict(cell=[14, 5], what='tree')], grass=[[16, 5]], doors_made=[dict(cell=[2, 7], to='out')],
+                 acts=[dict(cell=[18, 1], behavior=sorted(make_zone.made_furniture.SIGNS)[0])])
+    (world / 'layers' / 'a_room.json').write_text(json.dumps(layer))
+    said = []
+    make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append, only=['a_room'])
+    assert not [line for line in said if 'refused' in line], said
+    assert (world / 'models' / 'a_room.json').is_file(), said
+
+
+def test_every_thing_made_by_rule_has_a_colour():
+    """Every form `made_gates.parts` can shape comes out of made_gates.own in colours of ours, whether or not a row gives it a donor's."""
+    import inspect
+    said = inspect.getsource(made_gates.parts)
+    kinds = {kind for line in re.findall(r'kind (?:==|in) \(?([^)\n:]+)', said) for kind in re.findall(r"'(\w+)'", line)}
+    assert {'ice_spike', 'pillar', 'rug', 'statue', 'dress_wall', 'kerb'} <= kinds
+    bare = {kind: sorted({name for name, _ in made_gates.parts(kind, 1)} - set(made_gates.OWN) - {'hole_soft'}) for kind in kinds | set(made_gates.KINDS)}
+    assert not {kind: names for kind, names in bare.items() if names}

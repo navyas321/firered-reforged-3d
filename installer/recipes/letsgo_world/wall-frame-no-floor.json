@@ -1,0 +1,7 @@
+{
+  "id": "wall-frame-no-floor",
+  "areas": ["t009r0101"],
+  "changes": "The Cinnabar lab entrance has no walked cells inside its wall frame",
+  "gains": "you can no longer walk into its walls",
+  "at": "2.1.4"
+}
