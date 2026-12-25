@@ -263,6 +263,13 @@ def trail(e, tag, body, world=False):
             head, tail = (round(v, 4) for v in struct.unpack_from('<2f', body, TRAIL_ENDS[tag]))
             e['trail']['alpha'] = [[0.0, head], [1.0, tail]]
         e['trail_part'] = tag
+        # EP03's first word: with 0 and 3 the file's own program runs the picture's u across the strip and its v from head to tail,
+        # and with 3 it turns the strip by a formula of its own. The other words' and EP02's lines are not traced.
+        word = struct.unpack_from('<I', body)[0]
+        if world and tag == 'EP03' and word in (0, 3):
+            e['trail']['lay'] = 'across'
+            if word == 3:
+                e['trail']['facing'] = 'ribbon'
 
 
 def child(e, block, parent, life):
