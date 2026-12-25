@@ -73,7 +73,8 @@ const HEAD: f32 = 2.5;
 /// people is what lies wholly above every head (a ceiling, a lamp, a beam), and what reaches above them across the middle of the floor
 /// (a room's shell or backdrop made as one closed mesh, whose lower edge is under the floor). `lo` and `hi` are a mesh's box.
 fn over_the_people(lo: Vec3, hi: Vec3, floor: f32, middle: Option<Vec3>) -> bool {
-    false
+    let head = floor + HEAD;
+    lo.y > head || middle.is_some_and(|m| hi.y > head && (lo.x..=hi.x).contains(&m.x) && (lo.z..=hi.z).contains(&m.z))
 }
 
 /// What is over the people in a roofed place throws no shadow: an arena's ceiling and backdrop in a battle, and in the field the
