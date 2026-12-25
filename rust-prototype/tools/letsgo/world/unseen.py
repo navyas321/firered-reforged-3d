@@ -12,6 +12,8 @@ BACKDROP = 'bm_combg'      # Let's Go's black plane under and over what a room d
 
 NEAR = ((1, 0), (-1, 0), (0, 1), (0, -1))
 LEVEL = 0.2         # cells: tops this far apart or farther are a step one sees
+# the layers' blocked cells something else lies over: the dock's truck, the sea's rocks, the computer's desk (make_zone.made_blocked)
+LAIN = ('truck', 'water behind the rocks', 'under the computer')
 MIDDLE = (0.47, 0.53)      # where a cell is looked at: off its middle, so no line between two faces runs through
 
 
@@ -20,6 +22,7 @@ def held(layers, zone):
     out = {tuple(c) for layer in layers for c in layer.get('cells', {}).values()}
     out |= {tuple(c) for layer in layers for c in layer.get('stands', [])}
     out |= {tuple(c) for layer in layers for gate in layer.get('gates', []) for c in gate['cells']}
+    out |= {tuple(b['cell']) for layer in layers for b in layer.get('blocked', []) if b.get('what') in LAIN}
     return out | {tuple(c) for door in zone.get('doors', []) for c in door['cells']}
 
 
