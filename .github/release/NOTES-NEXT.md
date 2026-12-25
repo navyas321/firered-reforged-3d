@@ -70,6 +70,6 @@ A battle now opens as Let's Go's does, the water and the outdoor light take its 
 - A shop or Pokemon Center sign two tiles wide is one board, and no board stands over a doorway.
 - The scenes at Silph Co. 7F and Pokemon Tower 2F start where FireRed's do.
 - Route 12's bank and islet are whole, with no square hole.
-- Route 17's wind streaks fade toward their tails, and no white ovals hang in the air round the Cycling Road.
+- Route 17's wind streaks fade toward their tails.
 - With Brilliant Diamond, an updated game no longer draws two rooms through each other in the Tanoby chambers.
 - After an update, you can no longer surf round Seafoam Islands without going through them.
