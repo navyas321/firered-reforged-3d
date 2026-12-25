@@ -1,0 +1,7 @@
+{
+  "id": "moves-emitters-own-place",
+  "areas": "all",
+  "changes": "A move's effect parts stand where its file puts them and turned as it says",
+  "gains": "HYPER BEAM and HYDRO PUMP fly into the target, not back out of it",
+  "at": "2.1.2"
+}

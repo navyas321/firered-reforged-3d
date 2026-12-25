@@ -915,3 +915,21 @@ def test_a_meshs_spin_about_its_other_two_axes_is_read():
     e = lg_particles.emitter('koban', block(floats=floats))
     assert [[round(v, 4) for v in axis] for axis in e['spin_across']] == [[0.0873, 0.1396], [0.0873, 0.1396]]
     assert 'spin_across' not in lg_particles.emitter('card', block(floats=[(0x728, 0.0873)]))
+
+
+def test_a_moves_emitter_stands_at_its_own_place_and_turned_as_it_says():
+    """HYPER BEAM's beam on the target: 4000 units out along z and half round about y, so it flies in; unread, it was born on the target and flew at the eye."""
+    def one(direction, turn, place=(0.0, 0.0, 0.0), world=False):
+        floats = [(0x96c + 4 * i, v) for i, v in enumerate(direction)] + [(0x788 + 4 * i, v) for i, v in enumerate(turn)] + [(0x770 + 4 * i, v) for i, v in enumerate(place)]
+        return lg_particles.read(vfxb(block(floats=floats), block()), world=world)[0]
+    beam = one((0.0, 0.0, 1.0), (0.0, 3.142, 0.0), place=(0.0, 0.0, 4000.0))
+    assert beam['path'] == [[0, 0.0, 0.0, 4000.0]] and beam['tilt'] == [0.0, 3.142, 0.0]
+    assert [round(v, 2) for v in beam['direction']] == [0.0, 0.0, -1.0]
+    # streaks pushed down, turned a quarter about x: they lie along the beam, none stands on end; sparks pushed up go forward
+    assert [round(v, 2) for v in one((0.0, -1.0, 0.0), (1.571, 0.0, 0.0))['direction']] == [0.0, 0.0, -1.0]
+    assert [round(v, 2) for v in one((0.0, 1.0, 0.0), (1.571, 0.0, 0.0))['direction']] == [0.0, 0.0, 1.0]
+    plain = one((0.0, 1.0, 0.0), (0.0, 0.0, 0.0))
+    assert 'tilt' not in plain and 'path' not in plain
+    # a placed effect is as it was
+    torch = one((0.0, 1.0, 0.0), (1.571, 0.0, 0.0), world=True)
+    assert 'tilt' not in torch and torch['direction'] == [0.0, 1.0, 0.0]

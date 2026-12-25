@@ -62,8 +62,9 @@ def said(block):
 
 # The kinds that are drawn (D-1714): 'colour', 'picture', 'mix', 'add' (how the two colours meet), 'gain', 'cut', 'erode' (how the alpha is
 # made), 'channel' (which channel of each picture), 'join' (how the further pictures join the first), 'trail' (the strip's alpha at its ends)
-# and 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first). A kind that is not here is read and changes nothing.
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'channel', 'own', 'join'))
+# 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
+# turned as it says, `stand` and `turned`). A kind that is not here is read and changes nothing.
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'channel', 'own', 'join', 'stand'))
 
 
 def switched(words):
@@ -360,6 +361,24 @@ def stand(e, block):
     return e
 
 
+# How an emitter is turned inside its effect: radians about x, y and z (HYPER BEAM's beam on the target says y 3.142: it flies in).
+TURN = 0x788
+
+
+def turned(e, block):
+    """`e` turned as its emitter says: its push, and as `tilt` the shape of birth and the speed out of it (the player's order: about z, then
+    x, then y; the order where two are said is a reading)."""
+    turn = _three(block, TURN)
+    if any(turn):
+        (x, y, z), (a, b, c) = e['direction'], turn
+        x, y = x * math.cos(c) - y * math.sin(c), x * math.sin(c) + y * math.cos(c)
+        y, z = y * math.cos(a) - z * math.sin(a), y * math.sin(a) + z * math.cos(a)
+        x, z = x * math.cos(b) + z * math.sin(b), z * math.cos(b) - x * math.sin(b)
+        e['direction'] = [round(v, 3) + 0.0 for v in (x, y, z)]
+        e['tilt'] = turn
+    return e
+
+
 def half_turned(e):
     """A mesh born half turned is given the player as its whole start turn (`turn3`: about x, y and z); one that also turns by chance
     at birth holds its move (the two cannot both be said)."""
@@ -431,5 +450,7 @@ def read(data, world=False):
                 stand(made, block)
                 picked(made, block)
                 kept_going(made, block)
+            elif 'stand' in ON:
+                turned(stand(made, block), block)
             out.append(cards_stand(own_turn(half_turned(made), block)))
     return out
