@@ -18,6 +18,7 @@ import floors
 import gates
 import ledges
 import checks
+import sights
 import lines
 import meadow
 import split
@@ -310,6 +311,12 @@ def _lay(key, place, table, zone_id, data, firered, field):
     # a shut gate is a wall to a trainer too: FireRed's own door may lie further from him than the zone's does
     shut = [c for g in gated if g.get("shut") for c in g["cells"]]
     for ident in anchors.seeing(place, made.cells, zone["walked"], data[zone_id]["cells"], tuple(zone_from), held + shut, triggers):
+        made.spot_of.pop(ident, None)
+    # and no two of them in each other's way where FireRed has none so: one walk would start two battles
+    ways_of = {side: way for way, side in checks.SIDE_OF.items()}
+    looks = {s["id"]: s.get("facing") for s in data[zone_id]["spots"]}
+    facing = {e: ways_of[looks[s]] for e, s in made.spot_of.items() if looks.get(s) in ways_of}
+    for ident in sights.apart(place, made.cells, zone["walked"] | zone.get("water", set()), data[zone_id]["cells"], tuple(zone_from), turned, facing, held + shut, triggers):
         made.spot_of.pop(ident, None)
     return Place(zone_id, anchors.events(place), made, faults + laid.faults + unmatched, triggers, laid.walks, laid.named, stands, turned, doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes + [a for a in acts.falls(place, made.cells) if a not in holes] + counters, answers[1], gated, shown,
                  tall + acts.grass(place, data[zone_id], zone["walked"] - {tuple(c) for c in held} - {tuple(c) for c in tall},
