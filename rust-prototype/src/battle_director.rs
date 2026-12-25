@@ -904,6 +904,8 @@ const ROW_FILL_SECS: f32 = 35. / 60.;
 /// The cards' wait after the last Pokemon of an opening stands, and the wheel's after the cards, in frames.
 const CARDS_WAIT: u32 = 120;
 const CARDS_HOLD: u32 = 30;
+/// In mid battle: ee630's own length past the frame its Pokemon stands (151 - 95).
+const CARDS_MID_WAIT: u32 = 56;
 
 pub(super) fn start_beats_entering(opening: &[String], own: &str, after: &[(String, bool)], staged: bool, walks_in: bool) -> Vec<Beat> {
     let mut beats = vec![Beat::Fx(Fx::Rings), Beat::Fx(Fx::Smear), Beat::Fx(Fx::White)];
@@ -1172,6 +1174,8 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
             ShowEvent::SwapPlaces { a, b } => beats.push(Beat::Swap(usize::from(*a), usize::from(*b))),
             ShowEvent::SwitchInAnim { side, name, species, level, hp, max, status, ball, form } => {
                 beats.push(Beat::SendOut(BoxMon { side: usize::from(*side), name: name.clone(), species: species.clone(), level: *level, hp: *hp, max: *max, status: *status, form: form.clone() }, *ball));
+                // Its card comes when it stands (Let's Go's own send-out ends 56 frames after that; the cards are back then).
+                beats.push(Beat::CardsIn { wait: CARDS_MID_WAIT, hold: 0 });
             }
             ShowEvent::BallThrow { ball } => beats.push(Beat::Throw(*ball)),
             ShowEvent::BallDodged { ball } => beats.push(Beat::Dodge(*ball)),
@@ -2509,12 +2513,14 @@ impl Player {
                     // A catch's throw is RED's own Throw clip: the same path as a send-out's.
                     self.throw_serial[0] = self.throw_serial[0].wrapping_add(1);
                 }
+                Some(Beat::Recall(..)) => self.unsent = [true; 4],
                 Some(Beat::SendOut(b, ball)) => {
                     self.lit = 0;
                     let side = b.side;
                     let person = self.person_of(side);
                     self.held_gone[side] = false;
-                    self.unsent[side] = false;
+                    // No card while a ball is in the hand: the CardsIn beat that follows brings them back.
+                    self.unsent = [true; 4];
                     self.throw_serial[person] = self.throw_serial[person].wrapping_add(1);
                     self.balls[side] = ball;
                     self.boxes[side] = Some(b);
@@ -5079,6 +5085,54 @@ fainted!".into(), id: None },
         assert_eq!(filled(three, 1), [Ball::Healthy, Ball::Empty, Ball::Empty, Ball::Empty, Ball::Empty, Ball::Empty]);
         assert_eq!(filled(three, 3), three);
         assert_eq!(filled(three, 6)[1], Ball::Status);
+    }
+
+    fn kakuna(side: usize) -> BoxMon {
+        BoxMon { side, name: "KAKUNA".into(), species: "kakuna".into(), level: 6, hp: 20, max: 20, status: 0, form: None }
+    }
+
+    /// Frames of a turn's beats as (beat, unsent) until the buttons.
+    fn turn_frames(beats: Vec<Beat>) -> Vec<(Option<Beat>, [bool; 4])> {
+        let mut p = Player::default();
+        p.begin(vec![Beat::Choose]);
+        p.release = [1.27, 1., 1.];
+        p.step(1. / 60., false, false);
+        p.chosen(beats);
+        let mut out = Vec::new();
+        for _ in 0..6000 {
+            p.step(1. / 60., p.waiting_for_button(), false);
+            out.push((p.current.clone(), p.unsent));
+            if p.choosing() {
+                break;
+            }
+        }
+        out
+    }
+
+    /// A send-out in mid battle shows no card while the ball is in the hand (BUG-5e1a7b47): both are back 56 frames after it, and the next
+    /// beat starts only then.
+    #[test]
+    fn a_mid_battle_send_out_hides_both_cards_until_its_pokemon_stands() {
+        let f = turn_frames(vec![Beat::SendOut(kakuna(1), 4), Beat::CardsIn { wait: 56, hold: 0 }, Beat::Hp { side: 1, to: 10, max: 20 }, Beat::Choose]);
+        let end = 1 + f.iter().rposition(|x| matches!(x.0, Some(Beat::SendOut(..)))).unwrap();
+        assert!(f[..end].iter().all(|x| !matches!(x.0, Some(Beat::SendOut(..))) || (x.1[0] && x.1[1])), "none while it comes out");
+        let back = f.iter().position(|x| !x.1[1]).unwrap();
+        assert!((back as i64 - end as i64 - 56).abs() <= 1, "{}", back as i64 - end as i64);
+        assert!(!f[back].1[0] && f.iter().position(|x| matches!(x.0, Some(Beat::Hp { .. }))).unwrap() >= back);
+        let turn = turn_beats(&[ShowEvent::SwitchInAnim { side: 1, name: "KAKUNA".into(), species: "kakuna".into(), level: 6, hp: 20, max: 20, status: 0, ball: 4, form: None }], false, "PIDGEY", true);
+        let at = turn.iter().position(|b| matches!(b, Beat::SendOut(..))).unwrap();
+        assert_eq!(turn[at + 1], Beat::CardsIn { wait: 56, hold: 0 }, "{turn:?}");
+    }
+
+    #[test]
+    fn a_switch_takes_the_cards_at_the_recall_and_brings_them_back_after_the_send_out() {
+        let f = turn_frames(vec![Beat::Recall(0, 4), Beat::SendOut(kakuna(0), 4), Beat::CardsIn { wait: 56, hold: 0 }, Beat::Choose]);
+        let first = f.iter().position(|x| matches!(x.0, Some(Beat::Recall(..)))).unwrap();
+        let back = f.iter().rposition(|x| x.1 == [true; 4]).unwrap() + 1;
+        assert!(f[first..back].iter().all(|x| x.1 == [true; 4]), "away from the recall's first frame on");
+        assert!(f[back..].iter().all(|x| !x.1[0] && !x.1[1]));
+        let end = 1 + f.iter().rposition(|x| matches!(x.0, Some(Beat::SendOut(..)))).unwrap();
+        assert!((back as i64 - end as i64 - 56).abs() <= 1, "{}", back as i64 - end as i64);
     }
 
     /// The card and the ball row of a trainer's Pokemon (owner finds 0.17.1): the foe's card is hidden every frame until its send-out begins; the ball
