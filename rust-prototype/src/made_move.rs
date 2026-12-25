@@ -1540,12 +1540,16 @@ impl Made {
         // A particle that goes with its emitter is as large as that is made now; one left where it was born keeps the size the
         // emitter had then, so a stream that grows as it goes is thin at its start and wide at its end.
         let now = self.emitter_scale(s, frame, frame);
+        // Over the guard's count the emitter is thinned over all its ages: cut at the count, the oldest alone were kept, and no
+        // particle was seen young.
+        let living = fired.iter().filter(|(index, born)| frame - born < e.life * (1. - e.life_random * roll(s.handle, n as u32, *index, 0)) * e.stays()).count();
+        let share = MOST as f32 / living.max(MOST) as f32;
         for (index, born) in fired {
             let r = |d: u32| roll(s.handle, n as u32, index, d);
             let life = e.life * (1. - e.life_random * r(0));
             let age = frame - born;
             // A trail that does not go with its particle is seen until its tail reaches the particle's end.
-            if life <= 0. || age >= life * e.stays() || *alive >= MOST {
+            if life <= 0. || age >= life * e.stays() || *alive >= MOST || (share < 1. && r(15) >= share) {
                 continue;
             }
             *alive += 1;
