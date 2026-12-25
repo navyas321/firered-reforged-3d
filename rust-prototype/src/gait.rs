@@ -148,6 +148,9 @@ pub const HOP_M: f32 = crate::follower::HOP;
 const HOP_FALL_S: f32 = 0.10;
 /// The time a bound's extra rise takes to go when the movement ends: the clip's own blend to standing.
 const RISE_FALL_S: f32 = 0.15;
+/// The bound's rise never changes faster than this, metres a second: more than any bound of its own moves (GRAVITY / (2 CYCLES_MAX),
+/// 1.6 at 3), so it only takes the jump out of a change of pace.
+const LIFT_MOST_S: f32 = 2.3;
 /// No bound rises more than this above the clip's own height: what gravity asks for a flight as long as the whole cycle, which no
 /// flight reaches, so the bound follows the cap and never cuts a leap.
 const RISE_MOST: f32 = GRAVITY / 8. / (CYCLES_MAX * CYCLES_MAX);
@@ -381,9 +384,16 @@ impl Mover {
         match &self.bound {
             Some(b) => {
                 self.phase = b.advance(self.phase, dt);
-                self.lift = b.lift(self.phase);
+                // (a bound that begins mid-flight, a walk turning into a run, is come up to and not jumped to)
+                self.lift = b.lift(self.phase).clamp(self.lift - LIFT_MOST_S * dt, self.lift + LIFT_MOST_S * dt);
             }
-            None => self.lift = (self.lift - RISE_MOST / RISE_FALL_S * dt).max(0.),
+            None => {
+                // the phase goes round as the clip plays it, so that a bound that begins takes the clip up where it is
+                if self.clip != 0 && legs.dur[self.clip] > 0. {
+                    self.phase = (self.phase + self.rate * dt / legs.dur[self.clip]).rem_euclid(1.);
+                }
+                self.lift = (self.lift - RISE_MOST / RISE_FALL_S * dt).max(0.);
+            }
         }
         before != self.clip
     }
