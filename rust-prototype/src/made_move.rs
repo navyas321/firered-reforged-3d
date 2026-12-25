@@ -479,6 +479,29 @@ pub struct Look {
     /// Drawn with no depth test, over what stands before it.
     #[serde(default)]
     pub through: bool,
+    /// The edge light's strength where it stands apart from `rim`, held under one (a part with a highlight table).
+    #[serde(default)]
+    pub rim_gain: Option<f32>,
+    /// A part shaded and highlighted by its own tables, read against one light.
+    #[serde(default)]
+    pub lit: Option<LitBy>,
+}
+
+/// The shade and the highlight of an effect material (reports of its program): both tables are read by how squarely the surface
+/// faces the light, `half` of that from none to one.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+pub struct LitBy {
+    pub shade: [f32; 3],
+    pub shade_range: f32,
+    /// Its table's picture; none: the shade is how squarely it faces the light itself.
+    #[serde(default)]
+    pub shade_table: Option<String>,
+    pub glint: [f32; 3],
+    pub glint_range: f32,
+    pub glint_table: String,
+    /// Added after all.
+    #[serde(default)]
+    pub last: [f32; 3],
 }
 
 impl Look {
@@ -1361,6 +1384,13 @@ impl Made {
         models.sort_unstable();
         models.dedup();
         (pictures.into_values().collect(), models)
+    }
+
+    /// The table pictures its models' looks read, each once: asked for with the rest.
+    pub fn tables_drawn(&self) -> Vec<&str> {
+        let tables: std::collections::BTreeSet<&str> = self.looks.values().flat_map(HashMap::values).filter_map(|l| l.lit.as_ref())
+            .flat_map(|l| l.shade_table.as_deref().into_iter().chain([l.glint_table.as_str()])).collect();
+        tables.into_iter().collect()
     }
 
     /// Whose shadow the move has taken away at a frame: the user's, the target's (`shadow_visible`).
@@ -3152,6 +3182,19 @@ mod tests {
         let looks = m.looks("models/a.glb");
         assert_eq!((look_in(&looks, "glowing"), look_in(&looks, "glowing__blend"), look_in(&looks, "plain")), (look.clone(), look, None));
         assert!(m.looks("models/b.glb").is_empty());
+    }
+
+    #[test]
+    fn a_part_lit_by_its_tables_says_them_and_asks_for_them() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":10,"steps":[]},"files":{},"looks":{"models/a.glb":{"m":{"rim":[1,0,0],"power":2,"rim_gain":3,
+               "lit":{"shade":[0.5,0.5,0.5],"shade_range":1.081,"shade_table":"pictures/lit_lt.png","glint":[1,1,1],"glint_range":1.226,"glint_table":"pictures/lit_ht.png"}}}}}"#,
+        )
+        .expect("the made-up move reads");
+        let look = look_in(&m.looks("models/a.glb"), "m").unwrap();
+        let lit = look.lit.unwrap();
+        assert_eq!((look.rim_gain, lit.shade_range, lit.glint_range, lit.last), (Some(3.), 1.081, 1.226, [0.; 3]));
+        assert_eq!(m.tables_drawn(), ["pictures/lit_ht.png", "pictures/lit_lt.png"]);
     }
 
     #[test]

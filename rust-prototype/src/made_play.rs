@@ -2,8 +2,9 @@
 //! its particles as flat pictures turned to the camera, each laid on as its emitter says. Our look's pieces, shots and camera path stand aside for it
 //! (move_look.rs, battle_stage.rs).
 use super::made_light;
+use super::presentation::SceneSun;
 use super::letsgo_material::LgSeen;
-use super::made_material::{Bend, Bending, Glow, Glowing, Particle, TwoColour};
+use super::made_material::{lit_way, Bend, Bending, Glow, Glowing, Particle, TwoColour};
 use bevy::gltf::GltfMaterialName;
 use super::move_kit::Kit;
 use super::*;
@@ -139,6 +140,10 @@ pub(super) struct MadeModel {
 #[derive(Component)]
 pub(super) struct Faded(Look, f32);
 
+/// A part lit by its own tables, and the model it is of: its light is that model's.
+#[derive(Component)]
+pub(super) struct ShoneOn(Entity);
+
 pub(super) fn glow(
     mut c: Commands,
     models_up: Query<(Entity, &MadeModel)>,
@@ -146,7 +151,22 @@ pub(super) fn glow(
     parts: Query<(&MeshMaterial3d<StandardMaterial>, &GltfMaterialName), Without<LgSeen>>,
     standard: Res<Assets<StandardMaterial>>,
     mut glows: ResMut<Assets<Glow>>,
+    server: Res<AssetServer>,
+    suns: Query<&Transform, With<SceneSun>>,
+    lights: Query<&made_light::Lit>,
+    shone: Query<(&MeshMaterial3d<Glow>, &ShoneOn)>,
 ) {
+    let sun = suns.iter().next().map_or(Vec3::NEG_Y, |t| *t.forward());
+    let way_of = |root: Entity| lit_way(lights.get(root).ok().and_then(|l| l.0), sun);
+    for (worn, on) in &shone {
+        let way = way_of(on.0).extend(1.);
+        if glows.get(&worn.0).is_some_and(|g| g.glowing.light != way)
+            && let Some(g) = glows.get_mut(&worn.0)
+        {
+            g.glowing.light = way;
+        }
+    }
+    let table = |file: &str| server.load_with_settings(format!("letsgo_effects/{file}"), |s: &mut ImageLoaderSettings| picture_settings(true, s));
     for (root, model) in &models_up {
         if model.looks.is_empty() {
             continue;
@@ -166,12 +186,19 @@ pub(super) fn glow(
                 AlphaMode::Opaque | AlphaMode::Mask(_) if look.through || !look.alpha.is_empty() => AlphaMode::Blend,
                 mode => mode,
             };
-            let glowing = Glowing {
+            let mut glowing = Glowing {
                 colour,
                 rim: Vec3::from(look.rim).extend(look.power),
                 mode: Vec4::new(cut, if look.inner { 1. } else { 0. }, 0., 0.),
+                ..default()
             };
-            let glow = glows.add(Glow { through: look.through, glowing, picture: base.base_color_texture.clone(), alpha });
+            let (mut shade_table, mut glint_table) = (None, None);
+            if let Some(by) = &look.lit {
+                glowing = glowing.lit_by(by, look.rim_gain.unwrap_or(1.), way_of(root));
+                (shade_table, glint_table) = (by.shade_table.as_deref().map(table), Some(table(&by.glint_table)));
+                c.entity(part).try_insert(ShoneOn(root));
+            }
+            let glow = glows.add(Glow { through: look.through, glowing, picture: base.base_color_texture.clone(), shade_table, glint_table, alpha });
             if !look.alpha.is_empty() {
                 c.entity(part).try_insert(Faded(look, own));
             }

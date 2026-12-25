@@ -252,15 +252,47 @@ def materials_of(waza, source):
     """The materials of the effect model `source`, a path under the game's battle effects' `model` folder."""
     import gfbmdl
     with open(os.path.join(waza, 'model', source), 'rb') as f:
-        return gfbmdl.load(f.read())['materials']
+        model = gfbmdl.load(f.read())
+    for m in model['materials']:
+        m['textures'] = model['textures']            # a map names its picture by its place in this list
+    return model['materials']
 
 
-def look_of(materials):
-    """{material name: {'rim': colour added at the edge, 'power': how fast it falls off towards the middle}} for the materials of an
-    effect model (gfbmdl.load's `materials`) that Let's Go's effect shaders draw with a white shadow colour: nothing darkens them, so
-    the game draws them unshaded, and lights their edge with `FresnelColor` times `FresnelStrengthCol`. That the edge is one minus
-    the facing of the surface to the eye, to `FresnelPowerCol`, is read from the values' names; `inner` is the material that says
-    `Def0_OneMin1_FreCol` 1, lit towards the middle instead."""
+def highlight_tables(m):
+    """(the highlight table's picture name, the shade table's or None) of an effect material drawn with a highlight table, else None."""
+    maps = {slot: i for slot, i, *_ in m.get('maps', ())}
+    switches = m.get('switches', {})
+    if not (m.get('shader') or '').startswith('Fx') or 'HighLightTableTex' not in maps or switches.get('HighLightTableEnable') is False:
+        return None
+    shade = 'LightTableTex' in maps and switches.get('LightTableEnable') is not False
+    return m['textures'][maps['HighLightTableTex']], m['textures'][maps['LightTableTex']] if shade else None
+
+
+def table_picture(waza, source, name, out_dir):
+    """The table picture `name` beside the effect model `source`, written under `out_dir`/pictures as its values are stored; its
+    path there, or None where the model's folder holds no such picture that reads."""
+    import struct
+    import bntx
+    path = os.path.join(waza, 'model', os.path.dirname(source), name + '.bntx')
+    out = os.path.join('pictures', 'lit_%s.png' % name)
+    try:
+        with open(path, 'rb') as f:
+            found = list(bntx.textures(f.read()))
+        picture = next((t for t in found if t['name'] == name), found[0])
+        os.makedirs(os.path.join(out_dir, 'pictures'), exist_ok=True)
+        bntx.to_image(picture).convert('RGBA').save(os.path.join(out_dir, out))
+    except (OSError, ValueError, AssertionError, IndexError, struct.error):
+        return None
+    return out.replace(os.sep, '/')
+
+
+def look_of(materials, table=lambda name: None):
+    """{material name: how it is drawn} for the materials of an effect model (gfbmdl.load's `materials`) that are drawn unshaded or
+    by their own tables. A white shadow colour: nothing darkens them, and `FresnelColor` times `FresnelStrengthCol` lights their edge
+    (`rim`, `power`; that the edge is one minus the facing of the surface to the eye, to `FresnelPowerCol`, is read from the values'
+    names; `inner` is the material that says `Def0_OneMin1_FreCol` 1, lit towards the middle instead). A highlight table
+    (`HighLightTableTex`, whose picture `table(name)` writes): `lit` says the shade and the highlight as the game's program reads
+    them, and the edge's strength stands apart (`rim_gain`) so that the player holds it under one as the program does."""
     import char2glb
     out = {}
     for m in materials:
@@ -269,15 +301,33 @@ def look_of(materials):
             one, two = m['colors'].get('ConstantColor01', (1, 1, 1)), m['colors']['ConstantColor02']
             out[m['name']] = {'rim': [round(a - b, 4) for a, b in zip(one[:3], two[:3])], 'power': 4.0, 'inner': True}
             continue
-        if not (m.get('shader') or '').startswith('Fx') or min(m['colors'].get('Shadow_Color', (1, 1, 1))[:3]) < 0.99:
+        tables = highlight_tables(m)
+        lit = None
+        if tables:
+            glint, shade = tables
+            files = table(glint), table(shade) if shade else None
+            if files[0] and (files[1] or not shade):
+                colour = lambda name, none: [round(c, 4) for c in m['colors'].get(name, none)[:3]]
+                lit = {'shade': colour('Shadow_Color', (0, 0, 0)), 'shade_range': round(m['values'].get('ShadowRange', 1.0), 4),
+                       'glint': colour('HighLight_Color', (1, 1, 1)), 'glint_range': round(m['values'].get('HighLightRange', 1.0), 4),
+                       'glint_table': files[0]}
+                if shade:
+                    lit['shade_table'] = files[1]
+                if m['switches'].get('Last_ConstantColor_Enable'):
+                    lit['last'] = colour('LastConstantColor', (0, 0, 0))
+        if not lit and (not (m.get('shader') or '').startswith('Fx') or min(m['colors'].get('Shadow_Color', (1, 1, 1))[:3]) < 0.99):
             continue
         look = {'rim': [0.0, 0.0, 0.0], 'power': 1.0}
         colour = m['colors'].get('FresnelColor')
         if m['switches'].get('FresnelEnable') and colour:
             strength = m['values'].get('FresnelStrengthCol', 1.0)
-            look = {'rim': [round(c * strength, 4) for c in colour[:3]], 'power': float(m['values'].get('FresnelPowerCol', 1.0))}
+            look = {'rim': [round(c * (1 if lit else strength), 4) for c in colour[:3]], 'power': float(m['values'].get('FresnelPowerCol', 1.0))}
+            if lit:
+                look['rim_gain'] = strength
             if m['values'].get('Def0_OneMin1_FreCol') == 1:
                 look['inner'] = True
+        if lit:
+            look['lit'] = lit
         out[m['name']] = look
     return out
 
@@ -298,14 +348,14 @@ def animation_of(waza, animation):
             return None
 
 
-def looks_of(models, held, materials, animation=lambda name: None):
+def looks_of(models, held, materials, animation=lambda name: None, table=lambda source, name: None):
     """{a model's .glb: look_of its materials} for the models of `models` (models_of's) that have any; `materials(source)` reads
     the materials of the game's model `held` (effects.json's `models`) names as that one's source."""
     out = {}
     for name, file in models.items():
         model = held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]
         read = materials(model['source'])
-        look = look_of(read)
+        look = look_of(read, lambda name: table(model['source'], name))
         moving = animation(model.get('animation')) if look else None
         for m in read:
             if m['name'] not in look:
@@ -782,11 +832,14 @@ def unshaded_part(models, held, materials):
     return False
 
 
-def glint_part(models, held, materials):
-    """Whether one of the move's `models` has a part lit by a highlight table (`HighLightTableTex`): how it is looked up is not read."""
+def glint_part(models, held, materials, table=lambda source, name: None):
+    """Whether one of the move's `models` has a part with a highlight table that is not carried whole: a table picture of it does
+    not export (`table`), or it adds a gloss (`SpecularEnable`), which is not drawn yet."""
     for name in models:
-        for m in materials(held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']):
-            if (m.get('shader') or '').startswith('Fx') and any(slot == 'HighLightTableTex' for slot, *_ in m.get('maps', ())):
+        source = held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']
+        for m in materials(source):
+            tables = highlight_tables(m)
+            if tables and (m.get('switches', {}).get('SpecularEnable') or not all(table(source, t) for t in tables if t)):
                 return True
     return False
 
@@ -799,11 +852,9 @@ STAND_INS = {6: ('glint',),             # PAY DAY
              86: ('0x1b',),             # THUNDER WAVE
              63: ('open',),             # HYPER BEAM: its three screen-blur cards
              87: ('open',),             # THUNDER: its background clouds
-             125: ('glint',),           # BONE CLUB
-             159: ('black', 'glint'),   # SHARPEN
+             159: ('black',),           # SHARPEN
              # Held by open cards alone; each keeps most of its parts without them (reports/held-moves-causes-1225).
-             **{n: ('open',) for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)},
-             231: ('glint',)}           # IRON TAIL
+             **{n: ('open',) for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)}}
 
 
 def leave_out(move, models, names):
@@ -1170,7 +1221,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             made['models'] = models_of(move, manifest.get('models', {}))
             made['animated'] = animated_of(made['models'], manifest.get('models', {}))
             made['looks'] = looks_of(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source),
-                                     lambda animation: animation_of(waza, animation))
+                                     lambda animation: animation_of(waza, animation), lambda source, name: table_picture(waza, source, name, out_dir))
             made['states'] = states_of(made['models'], manifest.get('models', {}))
             lay(made['files'], infos, out_dir)
             square_ends(made['files'], out_dir)
@@ -1200,7 +1251,8 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
         if gated and lacks(made['move'], made['files'], made['models'], made['states'],
                            black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
                            unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
-                           'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
+                           'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source),
+                                                               lambda source, name: table_picture(waza, source, name, out_dir))):
             held.add(number)
             continue
         # The rest of the move plays without them.

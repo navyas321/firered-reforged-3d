@@ -1,0 +1,7 @@
+{
+  "id": "moves-lit-by-tables",
+  "areas": ["moves"],
+  "changes": "Let's Go's move models are shaded and highlighted by their own tables",
+  "gains": "Swords Dance, Bind, Horn Attack, Wrap, Seismic Toss, Withdraw, Lick, Clamp, Kinesis and Crabhammer with Let's Go's own effects; Bone Club, Sharpen and Iron Tail gain their shine",
+  "at": "2.2.0"
+}
