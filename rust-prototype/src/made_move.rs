@@ -306,6 +306,11 @@ pub struct Emitter {
     /// Brilliant Diamond: the picture is no colour but an offset map, and the particle bends what is behind it, this strongly
     /// across and down.
     pub bend: Option<[f32; 2]>,
+    /// Let's Go's bending (`bend` then is the emitter's own strength): the strength over a life as keys of (share, value), how far it
+    /// reaches (`bend_reach`, units of its world; 0: Brilliant Diamond's own sum) and whether the mask also scales the shift.
+    pub bend_over: Vec<[f32; 2]>,
+    pub bend_reach: f32,
+    pub bend_masked: bool,
     /// Let's Go: the emitter's own movement, keys of (frame from its start, x, y, z).
     pub path: Vec<[f32; 4]>,
     /// Brilliant Diamond: a colour said as two, the other end of each of the keys above; each particle takes its own share
@@ -598,6 +603,8 @@ pub struct Sprite {
     pub erode: Option<[f32; 2]>,
     /// Drawn with no depth test (`through`).
     pub through: bool,
+    /// A bent part's strength now (`bend_share` of its life).
+    pub bend: f32,
     /// Its places are the lens's own (x right, y up, z ahead of the camera), not the world's (`before_lens`).
     pub lens: bool,
     /// A trail: its points in the world from head to tail with their colours; `size[0]` is its width. Empty: a particle.
@@ -703,6 +710,25 @@ fn at_keys<const N: usize>(keys: &[[f32; N]], t: f32, value: usize, none: f32) -
         }
     }
     keys[keys.len() - 1][value]
+}
+
+/// A bent part's strength at share `t` of its life (its keys; none: whole).
+pub fn bend_share(keys: &[[f32; 2]], t: f32) -> f32 {
+    at_keys(keys, t, 1, 1.)
+}
+
+/// How far from a pixel the scene is read for a bent part, as shares of the picture's width and height (across to the right, down):
+/// by the map's red and green about their middle. Let's Go (`reach` above 0): `reach x own x strength` units of its world at the
+/// part's distance (`distance` in metres, 100 units each), times the map's alpha and the mask. Its program's sum; that green pushes
+/// DOWN the picture is a reading. No reach: Brilliant Diamond's, a quarter of the picture at full strength (`mask`: its falloff).
+/// The shader (`made_material::BEND_WGSL`) does the same.
+pub fn bend_shift([red, green]: [f32; 2], own: [f32; 2], strength: f32, map_alpha: f32, mask: f32, reach: f32, distance: f32) -> [f32; 2] {
+    if reach > 0. {
+        let k = reach * strength * map_alpha * mask / (distance.max(0.01) * 100.);
+        return [(red * 2. - 1.) * own[0] * k, (green * 2. - 1.) * own[1] * k];
+    }
+    let k = strength * mask * 0.25;
+    [(red - 0.5) * own[0] * k, (green - 0.5) * own[1] * k]
 }
 
 /// Where an emitter's own movement has it `age` frames from its start: even between keys, the first before them and the
@@ -1669,7 +1695,7 @@ impl Made {
             });
             [x, -y, -turn]
         });
-        let sprite = Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
+        let sprite = Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, bend: bend_share(&e.bend_over, t), lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)

@@ -80,6 +80,10 @@ pub(super) struct InWorld;
 #[derive(Component)]
 pub(super) struct MadeTwo;
 
+/// What one bending material holds: the map and its cell, the particle's colour and alpha in 16ths, the strength now in 64ths,
+/// where map and mask lie, the mask, and how it is laid on.
+type BendState = (String, u32, [u8; 4], u16, [i16; 8], Option<String>, bool, bool);
+
 /// A sprite that bends what is behind it (the same way).
 #[derive(Component)]
 pub(super) struct MadeBend;
@@ -220,7 +224,7 @@ pub(super) struct Made {
     meshes: HashMap<(String, usize), Handle<Mesh>>,
     materials: HashMap<(String, u32, [u8; 4], Blend), Handle<StandardMaterial>>,
     two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8, [u8; 2], [i16; 8], u8, u16), Handle<TwoColour>>,
-    bends: HashMap<(String, u32, u8), Handle<Bend>>,
+    bends: HashMap<BendState, Handle<Bend>>,
 }
 
 /// How a made move's picture is read from its file (`linear`: its stored values as they are).
@@ -499,24 +503,51 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             }
             None => (quad.clone(), drawn(&emitter.draw, emitter.pivot, picture.quarter, &s, turned)),
         };
-        // What bends the scene behind it shows no colour of its own.
-        if let Some([x, y]) = emitter.bend.filter(|_| !strip) {
+        // What bends the scene behind it shows no colour of its own, and is never painted (nor is a trail of it drawn).
+        if let Some([x, y]) = emitter.bend {
+            if strip {
+                continue;
+            }
+            // Let's Go's (`bend_reach`): its own strength over its life, its colour on what it reads, its second picture as the mask.
+            let game = emitter.bend_reach > 0.;
+            let now = (s.bend.clamp(0., 15.) * 64.).round() as u16;
+            let lie = s.lie.unwrap_or([[1., 1., 0., 0.]; 2]);
+            let stands: [i16; 8] = std::array::from_fn(|i| (lie[i / 4][i % 4] * 64.).round() as i16);
+            let mask = picture.second.as_deref().filter(|_| game);
+            let added = game && s.blend == Blend::Add;
+            let state: BendState = (picture.file.clone(), s.cell, step, now, stands, mask.map(|m| m.file.clone()), added, s.through);
             let material = made
                 .bends
-                .entry((picture.file.clone(), s.cell, step[3]))
+                .entry(state)
                 .or_insert_with(|| {
                     let map = image_of(kit, server, root, picture);
+                    let mask_image = mask.map(|m| image_of(kit, server, root, m));
                     let (size, corner) = cell_of(picture, s.cell);
-                    let bending = Bending { strength: Vec4::new(x, y, (f32::from(step[3]) / 16.).min(1.), 0.), cell: Vec4::new(corner.x, corner.y, size.x, size.y) };
-                    bends.add(Bend { bending, map })
+                    let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
+                    let [one, over] = std::array::from_fn(|k| Vec4::from_array(std::array::from_fn(|i| f32::from(stands[4 * k + i]) / 64.)));
+                    // (the map's wraps, then those of its second picture, the mask)
+                    let [across, down, mask_across, mask_down] = picture.wraps();
+                    let bending = Bending {
+                        // Brilliant Diamond's strength is its alpha's; Let's Go's its own over its life.
+                        strength: Vec4::new(x, y, if game { f32::from(now) / 64. } else { a.min(1.) }, emitter.bend_reach),
+                        cell: Vec4::new(corner.x, corner.y, size.x, size.y),
+                        colour: Vec4::new(r, g, b, a),
+                        lie: one,
+                        over,
+                        wrap: Vec4::new(across, down, if mask.is_some() { mask_across } else { 0. }, if mask.is_some() { mask_down } else { 0. }),
+                        mode: Vec4::new(f32::from(u8::from(emitter.bend_masked)), f32::from(u8::from(added)), 0., 0.),
+                    };
+                    bends.add(Bend { bending, map, mask: mask_image, through: s.through })
                 })
                 .clone();
             match entities_bend.next() {
-                Some((_, mut transform, mut worn, mut seen, mut drawn)) => {
+                Some((entity, mut transform, mut worn, mut seen, mut drawn)) => {
                     *transform = place;
                     worn.0 = material;
                     drawn.0 = shape;
                     *seen = Visibility::Visible;
+                    // The bounds are still the first shape's (see the plain material's below).
+                    c.entity(entity).try_insert_if_new(bevy::camera::visibility::NoFrustumCulling);
                 }
                 None => {
                     c.spawn((mark.clone(), MadeSprite, MadeBend, Mesh3d(shape), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
@@ -746,7 +777,7 @@ mod tests {
         let s = made_move::Sprite {
             file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 1.], deep: 1., rgba: [1.; 4], cell: 0, turn: 0.5, blend: made_move::Blend::Over,
             second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false,
-            lens: false, strip: Vec::new(), lie: None,
+            lens: false, strip: Vec::new(), lie: None, bend: 1.,
         };
         let eyes = [Quat::IDENTITY, Quat::from_rotation_y(1.2)];
         let [a, b] = eyes.map(|eye| drawn("own", [0.; 3], false, &s, eye).rotation);
@@ -771,7 +802,7 @@ mod tests {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
             let files = std::collections::HashMap::from([("mist".to_string(), vec![made_move::Emitter { picture: Some(picture), soft, ..Default::default() }])]);
             let sprite = made_move::Sprite { file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
-                second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, lens: false, strip: Vec::new(), lie: None };
+                second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, lens: false, strip: Vec::new(), lie: None, bend: 1. };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&lent, fades, world_s));
