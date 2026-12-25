@@ -873,3 +873,15 @@ def test_the_cells_a_trainer_watches_run_as_far_as_firered_s_floor_lets_him_see(
     place = {"tiles": [[0] * 5], "cells": [0, 0, 0, 1 << 10, 0],
              "npcs": [{"local_id": 1, "at": [0, 0], "movement": "MOVEMENT_TYPE_FACE_RIGHT", "trainer_sight": 4}]}
     assert checks.watched(place, {"npc:1": [7, 5]}) == {(8, 5), (9, 5)}
+
+
+def test_a_trainer_a_late_wall_blinds_goes_to_floor_he_sees_and_a_holder_stays():
+    fr = {"id": "made", "tiles": [[0] * 5] * 4, "cells": [0] * 20,
+          "npcs": [{"local_id": 1, "at": [2, 0], "movement": "MOVEMENT_TYPE_FACE_DOWN", "trainer_sight": "2", "graphics": "OBJ_EVENT_GFX_BOY"}]}
+    zone = {"cells": ["....."] * 4}
+    layer = {"cells": {"npc:1": [2, 0]}, "blocked": [{"cell": [2, 1], "what": "wall"}]}
+    close.seen_again(layer, fr, zone, {"npc:1"})
+    assert layer["cells"]["npc:1"] == [2, 0]
+    close.seen_again(layer, fr, zone)
+    x, y = layer["cells"]["npc:1"]
+    assert (x, y) != (2, 0) and (x, y + 1) != (2, 1)

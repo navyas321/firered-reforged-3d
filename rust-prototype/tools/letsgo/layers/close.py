@@ -881,6 +881,18 @@ def walked_round(maps, zones, layers, gates):
     return [(place, kind, "%s (%d in all)" % (lines[0], len(lines))) for (place, kind), lines in found.items() if lines]
 
 
+def seen_again(layer, place, zone, holders=()):
+    """A trainer this step's walls and moves left looking into one of them goes to floor he sees (anchors.seeing, which the plan ran
+    before them). `holders`: who holds a way stays."""
+    cells = {k: tuple(v) for k, v in layer["cells"].items()}
+    grid = zone["cells"]
+    walked = {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c in ".~"} | {tuple(c) for c in layer.get("open", [])}
+    held = [tuple(c) for c in layer.get("stands", []) + layer.get("trees", [])] + [tuple(b["cell"]) for b in layer.get("blocked", [])]
+    held += [tuple(c) for g in layer.get("gates", []) if g.get("shut") for c in g["cells"]] + [tuple(d["cell"]) for d in layer.get("doors_made", [])]
+    for ident in anchors.seeing(place, cells, walked, grid, (-1, -1), held, layer.get("triggers", []), set(holders)):
+        layer["cells"][ident] = list(cells[ident])
+
+
 def keep_rowed(layers, table):
     """Who a zone's row says stays does so: the widening takes a holder into its gap, and the way past him is judged without it."""
     for layer in layers:
@@ -988,6 +1000,11 @@ def lay(world, maps, field=None, hand=None):
         if layer != kept and set(walked_round(maps, zones, [layer], gates)) - set(walked_round(maps, zones, [kept], gates)):
             layer.clear()
             layer.update(kept)      # a way round him stays open: he lies where he did
+        kept = copy.deepcopy(layer)
+        seen_again(layer, maps[layer["firered"]], zones[layer["zone"]], holders)
+        if layer != kept and set(walked_round(maps, zones, [layer], gates)) - set(walked_round(maps, zones, [kept], gates)):
+            layer.clear()
+            layer.update(kept)      # he holds something after all
     left += walked_round(maps, zones, layers, gates)
     for name, data in files.items():
         with open(os.path.join(world, "layers", name), "w", encoding="utf-8", newline="\n") as f:

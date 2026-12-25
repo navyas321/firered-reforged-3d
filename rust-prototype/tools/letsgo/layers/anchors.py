@@ -483,7 +483,7 @@ def ways(movement):
     return [side for word, side in LOOKS.items() if word in words] if any(w in words for w in ("FACE", "WALK", "WANDER")) else []
 
 
-def seeing(place, cells, walked, grid, entrance, held=(), lines=()):
+def seeing(place, cells, walked, grid, entrance, held=(), lines=(), keep=()):
     """A trainer who sees no floor on any way he looks, where FireRed has floor on one, goes to the nearest free cell of his part of the
     room that sees as far as FireRed's on one of those ways (else the nearest that sees any floor). A swimmer stays on water. Where
     FireRed's ways are all shut too he stays. Moves `cells`; -> the ids moved."""
@@ -492,15 +492,15 @@ def seeing(place, cells, walked, grid, entrance, held=(), lines=()):
         return []
     width = len(rows[0])
     theirs = {(x, y) for y in range(len(rows)) for x in range(width) if not (place["cells"][y * width + x] >> 10) & 3}
-    land = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "." and (x, y) in walked}
     water = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "~"}
+    land = {tuple(c) for c in walked} - water      # a shut cell the zone opens is floor too
     shut = {tuple(c) for c in held}
     stepped = {tuple(c) for t in lines for c in t["cells"]}
     moved = []
     for n in place.get("npcs", []):
         ident = "npc:%d" % n["local_id"]
         sight, here = int(n.get("trainer_sight") or 0), cells.get(ident)
-        if here is None or sight <= 0:
+        if here is None or sight <= 0 or ident in keep:
             continue
 
         def run(c, way, far, over):
@@ -519,8 +519,8 @@ def seeing(place, cells, walked, grid, entrance, held=(), lines=()):
         if any(run(tuple(here), way, 1, floor) for way in want):
             continue
         near = distances(ground, tuple(here))
-        start = tuple(entrance) if ground is land else tuple(here)
-        reached = set(distances(ground - shut - taken, start)) if ground is land else set(near)
+        start = tuple(here)      # his own part of the room: a ladder's landing need not be walked to from the way in
+        reached = set(distances(ground - shut - taken, start))
         sees = lambda c: max(min(run(c, way, far, floor), far) for way, far in want.items())
         full = lambda c: any(run(c, way, far, floor) >= far for way, far in want.items())
         free = [c for c in floor - stepped if c in reached and near.get(c, FAR) <= SIGHT_WAY and sees(c)
