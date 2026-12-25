@@ -347,6 +347,21 @@ def test_a_mesh_keeps_its_second_places_only_where_the_emitters_program_reads_th
     assert 'second_places' not in other and 'uv2' not in other['mesh'] and 'uv2' in mesh
 
 
+def test_a_meshs_own_colour_is_kept_where_the_emitters_program_multiplies_by_it():
+    """HYPER BEAM's beam and HYDRO PUMP's jet are coloured point by point, and their programs multiply the picture by it."""
+    at = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 0.0)]
+    mesh, = lg_particles.primitives(primitive_file(at, [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)], [0, 1, 2], alphas=[255, 255, 255]))
+    assert mesh['colour'] == [[1.0, 0.0, 0.0]] * 3 and 'alpha' not in mesh
+    pair = ('MOV.F result.attrib[4], vertex.attrib[3];', 'OUTPUT result_color0 = result.color;\nMUL.F32 result_color0.xyz, R1, fragment.attrib[4];')
+    block = bytearray(lg_particles.BLOCK)
+    one = {'mesh': mesh}
+    lg_particles.own_colour(one, block, [pair])
+    assert one['mesh']['colour'] == mesh['colour']
+    other = {'mesh': mesh}
+    lg_particles.own_colour(other, block, [(pair[0], 'MUL.F32 result_color0.xyz, R1, fragment.attrib[0];')])
+    assert 'colour' not in other['mesh'] and 'colour' in mesh
+
+
 def test_a_meshs_picture_places_held_as_whole_numbers_are_read():
     # Tail Whip's, Sand Attack's, String Shot's and Confusion's meshes hold them as shares of a whole number. Not read, every point
     # took the picture's corner: the whole mesh wore one dot of its picture.
