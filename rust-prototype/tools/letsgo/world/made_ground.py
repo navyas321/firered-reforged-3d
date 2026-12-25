@@ -919,7 +919,9 @@ def model_of(shapes, wear, donor):
             for p in q:
                 values = [p[0] * UNITS, p[1] * UNITS, p[2] * UNITS, *[n / length for n in normal]]
                 for kind in kinds:
-                    if not flat:
+                    if not flat and kind == 5:      # no lip layer on a slope: the lip is a band at a crest (zone_glb lays it where u is over it)
+                        values += [-0.05, 0.0]
+                    elif not flat:
                         values += [p[along] * repeat, (high - p[1]) * repeat]
                     elif rows:
                         row = rows.get(kind) or next(iter(rows.values()))
