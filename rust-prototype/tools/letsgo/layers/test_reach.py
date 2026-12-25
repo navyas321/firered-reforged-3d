@@ -1,0 +1,29 @@
+import os
+
+import pytest
+
+import reach
+from test_things import place
+
+WORLD = os.environ.get("FIRERED_MADE_WORLD")
+
+
+def test_a_leader_past_an_arrow_and_one_past_a_person_who_stays():
+    door = [{"at": [0, 0], "map": "town", "to": [0, 0]}]
+    boss = {"local_id": 1, "at": [3, 0], "script": "A_Gym_EventScript_Brock", "flag": "0"}
+    guard = {"local_id": 2, "at": [1, 0], "script": "s", "flag": "0"}
+    gym = place("gym", ["...."], npcs=[boss], warps=door, map_type="MAP_TYPE_INDOOR")
+    town = place("town", ["."], warps=[{"at": [0, 0], "map": "gym", "to": [0, 0]}], map_type="MAP_TYPE_TOWN")
+    maps = {"gym": gym, "town": town}
+    floors = reach.their_world(maps, None, {("gym", 1)})
+    assert ("gym", (2, 0)) in reach.flood(*floors)
+    gym["npcs"].append(guard)
+    assert ("gym", (2, 0)) not in reach.flood(*reach.their_world(maps, None, {("gym", 1)}))
+    guard["flag"] = "FLAG_HIDE_HIM"
+    assert ("gym", (2, 0)) in reach.flood(*reach.their_world(maps, None, {("gym", 1)}))
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_every_leader_and_story_person_is_walked_to():
+    rows = reach.all_of(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    assert not [r for r in rows if r[2] and r[3] is False], rows

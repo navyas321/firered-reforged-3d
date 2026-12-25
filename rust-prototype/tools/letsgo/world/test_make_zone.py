@@ -4741,3 +4741,29 @@ def test_a_cover_over_walked_cells_stands_lifted_and_one_over_walls_stays(tmp_pa
     assert [r['at'] for r in rows] == [[4.1, 0.12, 11], [0.1, 0.12, 5], [0.1, 0.12, 5], [0.1, 0.12, 5]]
     assert rows[-1]['gate'] == [[0, 4]]        # a shut way FireRed's own script holds keeps its cover
     assert [line for line in said if 'lifted' in line] == ['world: A: cover.gfbmdl stands lifted (A:object:0)']
+
+
+def _quad(material, x0, z0, x1, z1, y):
+    a, b, c, d = (x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)
+    return [(material, [a, b, c], None), (material, [a, c, d], None)]
+
+
+def test_a_town_whose_floor_names_no_sea_takes_its_water_from_the_sheet_it_draws():
+    # Cinnabar Island and Fuchsia had no water cell at all: nothing to surf or fish in
+    zone = dict(zone='town009', kind='town', width=5, height=3, joins=[], floor_kinds={'a': 'ground'},
+                cells=['#####', '##..#', '.....'], floor=['aaaaa'] * 3, heights=[[0] * 5 for _ in range(3)])
+    model = dict(materials=[dict(shader='FieldWaterShader'), dict(shader='FieldGroundShader')])
+    faces = (_quad(0, 0, 1, 2, 2, 0.47) +          # a pond beside the walk, its bed under it
+             _quad(1, 0, 1, 2, 2, 0.0) +
+             _quad(1, 0, 3, 5, 4, -0.2) +          # past the box: a row of beach, then two of sea
+             _quad(0, 0, 3, 5, 6, -0.5))
+    out = make_zone.drawn_water(zone, faces, model)
+    assert out['cells'] == ['#####', '~~..#', '.....', '.....', '~~~~~', '~~~~~']
+    assert out['height'] == 6
+    assert out['heights'][1][0] == 47 and out['heights'][3] == [-20] * 5 and out['heights'][5] == [-50] * 5
+    assert out['floor_kinds']['b'] == 'sea' and out['floor'][4] == 'bbbbb' and out['floor'][3] == 'aaaaa'
+    # a town that has water of its own, a route, and a side with a way out are left as they are
+    assert make_zone.drawn_water(out, faces, model) == out
+    assert make_zone.drawn_water(dict(zone, kind='route'), faces, model) == dict(zone, kind='route')
+    south = dict(zone, joins=[dict(to='road019', side='south', offset=[0, 3])])
+    assert make_zone.drawn_water(south, faces, model)['height'] == 3

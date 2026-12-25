@@ -2,6 +2,9 @@ import os
 
 import pytest
 
+import anchors
+import zone_form
+
 import things
 
 WORLD = os.environ.get("FIRERED_MADE_WORLD")
@@ -29,6 +32,14 @@ def test_a_thing_is_counted_where_one_walks_to_it_and_named_where_one_does_not()
                     "sign:4,0": ("sign", "missing")}
 
 
+def test_a_sign_beside_a_door_two_cells_wide_is_measured_from_its_nearer_cell():
+    town = place("town", ["....."], warps=[{"at": [1, 0], "map": "lab"}], indoor=False)
+    layer = {"zone": "z", "cells": {"warp:1,0": [1, 0]}}
+    zones = {"z": {"doors": [{"cells": [[1, 0], [2, 0]]}]}}
+    assert not things.off_door(town, [3, 0], [(layer, (5, 0))], zones)
+    assert things.off_door(town, [3, 0], [(layer, (6, 0))], zones)
+
+
 def test_a_way_is_a_warp_one_steps_on_and_a_made_door_carries_it():
     a = place("a", ["..."], warps=[{"at": [0, 0], "map": "b"}, {"at": [1, 0], "map": "c"}, {"at": [2, 0], "map": "d"}], behaviors=[0x61, 0x69, 0])
     maps = {"a": a, "b": place("b", ["."]), "c": place("c", ["."]), "d": place("d", ["."])}
@@ -42,3 +53,21 @@ def test_a_way_is_a_warp_one_steps_on_and_a_made_door_carries_it():
 def test_nothing_of_firered_s_is_dropped_from_the_made_world():
     lost = [r for r in things.all_of(WORLD, os.path.join(WORLD, "..", "..", "..", "data")) if r[3] != things.CARRIED]
     assert not lost, "%d of FireRed's things: %s" % (len(lost), lost[:20])
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_nobody_on_the_made_world_cuts_an_arrow_floor():
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    cut = []
+    for layer in layers:
+        data = zones[layer["zone"]]
+        movers = zone_form.movers([s for s in data.get("spots", []) if s.get("kind") == "mover"]).movers
+        walk = {(x, z) for z, row in enumerate(data["cells"]) for x, c in enumerate(row) if c in ".~"} | {tuple(c) for c in layer.get("open", [])}
+        walk -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        ways = [(c[0] + x, c[1] + z) for d in data.get("doors", []) for c in d["cells"] for x, z in anchors.STEPS]
+        cells = {k: tuple(v) for k, v in layer["cells"].items()}
+        stood = {tuple(s["cell"]) for s in data.get("spots", []) if s.get("kind") == "mover"}      # arrows and ice alike
+        stood |= {cells["warp:%d,%d" % tuple(w["at"])] for w in maps[layer["firered"]].get("warps", []) if "warp:%d,%d" % tuple(w["at"]) in cells}
+        cut += [(layer["firered"], k) for k, c in cells.items() if k.startswith("npc:") and c in stood]
+        cut += [(layer["firered"], who) for who in anchors.off_lanes(maps[layer["firered"]], cells, walk, movers, [c for c in ways if c in walk])]
+    assert not cut, "on an arrow's lane: %s" % cut

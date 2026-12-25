@@ -188,6 +188,19 @@ def test_a_loop_of_two_steps_keeps_both_stances():
         assert len(S.stance_runs(stance)) == 2 and stance.sum() >= 0.4 * S.SAMPLES
 
 
+def test_the_measure_is_written_again_into_a_made_manifest_for_the_kinds_named():
+    import json
+    with tempfile.TemporaryDirectory() as d:
+        make_glb(os.path.join(d, 'run.glb'), CYCLE, clip='Run')
+        mf = os.path.join(d, 'slice-models.json')
+        rows = [dict(key=k, dex=1, file='models/run.glb', clip_speed=[0, 0, 1], hop_over=7.0, height=1) for k in ('a', 'b')]
+        json.dump(rows, open(mf, 'w'))
+        assert S.write_again(mf, {'a'}) == 1
+        a, b = json.load(open(mf))
+        assert a['stride_speed'][2] > 0 and 'hop_over' not in a and a['height'] == 1
+        assert b['hop_over'] == 7.0 and 'stride_speed' not in b
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):

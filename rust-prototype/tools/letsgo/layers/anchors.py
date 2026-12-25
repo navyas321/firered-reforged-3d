@@ -724,6 +724,46 @@ def underfoot_found(place, cells, floor):
     return out
 
 
+def off_lanes(place, cells, walked, movers, starts):
+    """No person stands on a mover (FireRed has nobody on one), nor where he cuts off what the arrow floors carry one to (Viridian Gym's Leader
+    could not be reached: three trainers on the lanes). Such a one goes to the nearest floor that is no mover and cuts nothing. `movers`: the
+    zone's; `starts`: where one comes in. Moves `cells`; -> the events moved."""
+    if not any(kind == "arrow" for _, kind in movers.values()):
+        return []
+    ledges = Ledges()
+    ledges.movers = movers
+    people = ["npc:%d" % n["local_id"] for n in place.get("npcs", [])
+              if "npc:%d" % n["local_id"] in cells and not str(n.get("graphics", "")).endswith(THINGS + OBSTACLES)]
+
+    def reach(taken):
+        floor, got = walked - taken, set()
+        for s in starts:
+            if s in floor and s not in got:
+                got |= set(distances(floor, s, ledges))
+        return got
+
+    out = []
+    for _ in people:
+        taken = {tuple(cells[p]) for p in people}
+        here = len(reach(taken))
+        gain, who = max(((len(reach(taken - {tuple(cells[p])})) - here, p) for p in people), default=(0, None))
+        if gain <= 2:
+            who = next((p for p in people if tuple(cells[p]) in movers and p not in out), None)
+            if who is None:
+                break
+        was = tuple(cells[who])
+        rest = taken - {was}
+        open_ = len(reach(rest))
+        used = {tuple(c) for c in cells.values()} | set(starts)
+        free = sorted(walked - used - set(movers), key=lambda c: (abs(c[0] - was[0]) + abs(c[1] - was[1]), c[1], c[0]))
+        cell = next((c for c in free if len(reach(rest | {c})) >= open_ - 1), None)
+        if cell is None:
+            break
+        cells[who] = cell
+        out.append(who)
+    return out
+
+
 def off_furniture(place, cells, walked, grid, furniture, entrance, held=(), keep=(), spots=()):
     """No person stands in Let's Go's furniture (BUG-8b3af8da): he goes to the nearest free walked cell, of two as near the one on FireRed's
     side of the room. `walked`: the zone's; `held`: cells that hold something no event names; `keep`: events placed by a hand row or behind a counter.

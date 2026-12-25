@@ -344,3 +344,9 @@ def test_the_falls_and_the_hole_doors_of_the_floor_above_are_paired_and_counted(
     assert holes == [((5, 6), (1, 0)), ((6, 6), (1, 0))] and rides == [] and faults == []
     data["za"]["doors"].pop()
     assert acts.water_places("here", {}, "zh", data, zones_of, {"above": above}, None)[2] == ["2 falls onto water and 1 hole doors"]
+
+
+def test_a_waterfall_of_an_added_place_is_water_on_its_own_cells():
+    """Cape Brink and the Icefall Cave (12-25): the falls were walked up on foot."""
+    place = {"tiles": [[0] * 3] * 3, "behaviors": [0x10, 0, 0, 0x13, 0, 0, 0x10, 0, 0], "terrains": [2, 0, 0, 3, 0, 0, 2, 0, 0]}
+    assert acts.currents(place, ["~##", ".##", "~##"], own=True) == [[0, 1, "waterfall"]]

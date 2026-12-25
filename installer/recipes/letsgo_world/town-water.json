@@ -1,0 +1,10 @@
+{
+  "id": "town-water",
+  "areas": [
+    "town008",
+    "town009"
+  ],
+  "changes": "Ponds and the sea a town draws are water",
+  "gains": "Fuchsia's ponds and the sea south of Cinnabar can be surfed and fished",
+  "at": "2.1.4"
+}

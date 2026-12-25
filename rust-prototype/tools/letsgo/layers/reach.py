@@ -1,0 +1,183 @@
+"""Whether each Leader and story person is walked to from a building's door by FireRed's own movement rules (arrows, ice, ledges, stairs, pads,
+lifts), with every gate its puzzle opens open and everything cut or pushed gone; those whom the story takes away (a flag) block nobody.
+Asked of FireRed's own maps (the check of this file) and of the made world.
+
+Run: python reach.py <world folder> <data folder> [report.md]"""
+import collections
+import json
+import os
+import re
+import sys
+
+import anchors
+import things
+import walks
+import zone_form
+
+PEOPLE = re.compile(r"_EventScript_(Brock|Misty|LtSurge|Erika|Koga|Sabrina|Blaine|Giovanni|Lorelei|Bruno|Agatha|Lance|MrFuji|Bill|Chairman|Warden|Captain)$")
+LIFTS = ("silph_co_elevator", "rocket_hideout_elevator", "celadon_dept_store_elevator", "trainer_tower_elevator")
+STEPS = anchors.STEPS
+OUTDOORS = ("MAP_TYPE_TOWN", "MAP_TYPE_CITY", "MAP_TYPE_ROUTE", "MAP_TYPE_OCEAN_ROUTE")
+
+
+def wanted(maps):
+    """(place, local id, name) of every Leader and story person."""
+    out = []
+    for name, place in sorted(maps.items()):
+        for n in place.get("npcs", []):
+            found = PEOPLE.search(str(n.get("script", "")))
+            if found:
+                out.append((name, n["local_id"], found.group(1)))
+            elif str(n.get("graphics", "")).endswith("GIOVANNI") and not name.endswith("gym"):
+                out.append((name, n["local_id"], "Giovanni"))
+            elif name == "league_champion" and n["local_id"] == 1:
+                out.append((name, n["local_id"], "Champion"))
+    return out
+
+
+def stays(n):
+    """Who stands there whatever the story does: he blocks."""
+    return str(n.get("flag", "0")) in ("0", "None") and not str(n.get("graphics", "")).endswith(anchors.THINGS + anchors.OBSTACLES)
+
+
+def flood(floors, jumps, starts):
+    """floors {area: (cells, ledges)}, jumps {(area, cell): [(area, cell)]}, starts [(area, cell)] -> every (area, cell) come to."""
+    got, queue, done = set(), collections.deque(starts), set()
+    while queue:
+        area, cell = queue.popleft()
+        if (area, cell) in done or area not in floors:
+            continue
+        done.add((area, cell))
+        cells, ledges = floors[area]
+        for c in anchors.distances(cells, cell, ledges):
+            got.add((area, c))
+            for way in jumps.get((area, c), ()):
+                if way not in done:
+                    queue.append(way)
+    return got
+
+
+def their_world(maps, field, targets):
+    floors, jumps, starts = {}, collections.defaultdict(list), []
+    for name, place in maps.items():
+        cells, ledges = zone_form.fr_grid(place)
+        opened = set(walks.read(place, field).tiles) if field else set()
+        blocked = {tuple(n["at"]) for n in place.get("npcs", []) if stays(n) and (name, n["local_id"]) not in targets}
+        doors = {tuple(w["at"]) for w in place.get("warps", [])}
+        width = len(place["tiles"][0])      # by then he surfs
+        water = {(i % width, i // width) for i, t in enumerate(place.get("terrains", [])) if t & 2 and not place["cells"][i] & 0x0C00}
+        floors[name] = ((cells | water | opened | doors) - blocked, ledges)
+    lifts = collections.defaultdict(list)
+    for name, place in maps.items():
+        for w in place.get("warps", []):
+            other, at = w.get("map"), tuple(w["at"])
+            if other in LIFTS:
+                lifts[other].append((name, at))
+            if other in maps and w.get("to"):
+                to = (other, tuple(w["to"]))
+                jumps[name, at].append(to)
+                if place.get("map_type") in OUTDOORS and maps[other].get("map_type") not in OUTDOORS:
+                    starts.append(to)
+    ride(jumps, lifts)
+    return floors, jumps, starts
+
+
+def ride(jumps, lifts):
+    """A lift's door on one floor comes out at its door on any other ({lift: [(area, cell)]})."""
+    for doors in lifts.values():
+        for way in doors:
+            jumps[way] += [d for d in doors if d != way]
+
+
+def our_world(maps, zones, layers, targets):
+    by_place = collections.defaultdict(list)
+    for layer in layers:
+        by_place[layer["firered"]].append(layer)
+    floors, jumps, starts = {}, collections.defaultdict(list), []
+    by_zone = collections.defaultdict(list)
+    for layer in layers:
+        by_zone[layer["zone"]].append(layer)
+    for name, data in zones.items():
+        zone = zone_form.zone(data)
+        cells = set(zone["walked"] | zone["water"])
+        for layer in by_zone[name]:
+            cells |= {tuple(c) for key in ("open", "land") for c in layer.get(key, [])}
+            cells |= {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
+            cells |= {tuple(layer["cells"]["warp:%d,%d" % tuple(w["at"])]) for w in maps[layer["firered"]].get("warps", [])
+                      if "warp:%d,%d" % tuple(w["at"]) in layer["cells"]}
+        for layer in by_zone[name]:
+            cells -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+            for n in maps[layer["firered"]].get("npcs", []):
+                ident = "npc:%d" % n["local_id"]
+                if ident in layer["cells"] and stays(n) and (layer["firered"], n["local_id"]) not in targets:
+                    cells.discard(tuple(layer["cells"][ident]))
+        floors[name] = (cells, zone["ledges"])
+
+    def laid(place, at):
+        key = "warp:%d,%d" % at
+        return next(((x["zone"], tuple(x["cells"][key])) for x in by_place.get(place, []) if key in x["cells"]), None)
+
+    lifts = collections.defaultdict(list)
+    for name, place in maps.items():
+        for w in place.get("warps", []):
+            here, other = laid(name, tuple(w["at"])), w.get("map")
+            if not here or other not in maps:
+                continue
+            if other in LIFTS:
+                lifts[other].append(here)
+            there = w.get("to") and laid(other, tuple(w["to"]))
+            if there:
+                jumps[here].append(there)
+                if place.get("map_type") in OUTDOORS and maps[other].get("map_type") not in OUTDOORS:
+                    starts.append(there)
+    ride(jumps, lifts)
+    return floors, jumps, starts
+
+
+def talked_from(cell, counter=()):
+    out = {(cell[0] + x, cell[1] + y) for x, y in STEPS}
+    out |= {(cell[0] + 2 * x, cell[1] + 2 * y) for x, y in STEPS if (cell[0] + x, cell[1] + y) in counter}
+    return out
+
+
+def reach(maps, zones, layers, field):
+    """-> [(name, place, FireRed reached, made reached)]; the made one None where the game does not lay him."""
+    people = wanted(maps)
+    targets = {(p, i) for p, i, _ in people}
+    fr = flood(*their_world(maps, field, targets))
+    made = flood(*our_world(maps, zones, layers, targets))
+    out = []
+    for place, local, name in people:
+        n = next(n for n in maps[place]["npcs"] if n["local_id"] == local)
+        width = len(maps[place]["tiles"][0])
+        counter = {(i % width, i // width) for i, b in enumerate(maps[place]["behaviors"]) if b == anchors.COUNTER}
+        theirs = any((place, c) in fr for c in talked_from(tuple(n["at"]), counter))
+        ours = None
+        for layer in layers:
+            cell = layer["firered"] == place and layer["cells"].get("npc:%d" % local)
+            if cell:
+                # a counter is made between them: two cells off counts where FireRed's does
+                two = {(cell[0] + 2 * x, cell[1] + 2 * y) for x, y in STEPS} if counter & talked_from(tuple(n["at"])) else set()
+                ours = bool(ours) or any((layer["zone"], c) in made for c in talked_from(tuple(cell)) | two)
+        out.append((name, place, theirs, ours))
+    return out
+
+
+def all_of(world, data):
+    _, maps, zones, layers = things.read(world, data)
+    with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
+        field = json.load(f)
+    return reach(maps, zones, layers, field)
+
+
+def report(rows):
+    word = {True: "REACHED", False: "NOT", None: "not laid"}
+    return ["| who | where | FireRed's maps | the made world |", "|---|---|---|---|"] + ["| %s | %s | %s | %s |" % (n, p, word[a], word[b]) for n, p, a, b in rows]
+
+
+if __name__ == "__main__":
+    found = report(all_of(sys.argv[1], sys.argv[2]))
+    print("\n".join(found))
+    if len(sys.argv) > 3:
+        with open(sys.argv[3], "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(found) + "\n")

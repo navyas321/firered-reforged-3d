@@ -1193,7 +1193,7 @@ def usual_lowest(groups, bones, bind, ibm, skin_list, clip):
 
 
 def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, flip_v=True, size_rule=None, walk_floor_pct=None,
-            stand=False, battle_clips=None, shiny=False, max_raise_m=0.10, files=None, shiny_out=None, measured=None, travels=False):
+            stand=False, battle_clips=None, shiny=False, max_raise_m=0.10, files=None, shiny_out=None, measured=None, travels=False, hide=()):
     """stand: a person or a thing (the people's import, PM-2): the model is raised or lowered so its usual lowest point in
     its standing clip (Idle; the bind pose for a thing with no clip) is on the floor, when it is more than
     STAND_TOLERANCE_M off it (D-318). Not used for a Pokemon (MR-8), whose floor is set by the height rules below."""
@@ -1209,7 +1209,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     lift}), for the call that writes the shiny one: taken when the shiny model is of the same shape, else it is measured itself."""
     global CURRENT_PACK, CURRENT_EYE_STEPS, CURRENT_EYE_CLOSED, CURRENT_SLIDE, CURRENT_FLIP_V
     given = dict(scale=scale, texdir=texdir, clips=clips, target_height=target_height, flip_v=flip_v, size_rule=size_rule,
-                 walk_floor_pct=walk_floor_pct, stand=stand, battle_clips=battle_clips, max_raise_m=max_raise_m)
+                 walk_floor_pct=walk_floor_pct, stand=stand, battle_clips=battle_clips, max_raise_m=max_raise_m, hide=hide)
     CURRENT_PACK = os.path.basename(pack)[:-6]
     # files: the pack's files when the caller has read them already (a kind's three conversions read its pack once); read here otherwise
     files = gfpak.read(pack) if files is None else files
@@ -1277,7 +1277,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     # later attack clip can show them, and are left out of every measure; drawn, Sandslash's ball sat
     # 0.6 m under the floor (D-36).
     idle_anim = (clips.get('Idle') or (None,))[0]
-    hidden = {k for k, shown in (idle_anim or {}).get('visible', {}).items() if not shown}
+    hidden = {k for k, shown in (idle_anim or {}).get('visible', {}).items() if not shown} | set(hide)
     def kept(grp):
         return bones[grp['bone']]['name'] not in hidden
     mesh_nodes = []
