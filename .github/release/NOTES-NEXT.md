@@ -32,6 +32,10 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 This release is about what you see indoors and in battle: characters and Pokemon under a roof are lit with light and shade and stand on their shadows again, Bill's scene plays inside his cottage, and trainers who let you walk past now notice you. The list below is everything that changed since 2.1.3.
 
+**Setup**
+
+- Setup no longer stops while building trees, fences and props, where a new install could not finish.
+
 **Game**
 
 - In battles indoors, characters and Pokemon have their shading and shadows again instead of one flat tone.
@@ -68,6 +72,13 @@ This release is about what you see indoors and in battle: characters and Pokemon
 - Your character is there from the first frame of Bill's scene.
 - In Bill's scene the Pokemon beside you can be seen again as the machine slides.
 - MELTAN and MELMETAL have their cries, Alolan forms cry in battle, and puddles and shallow water splash underfoot.
+- HYPER BEAM and the other effect meshes thin and fade point by point, as Let's Go's files give it, so the beam no longer ends in cut corners.
+- A shaped part of a move reads its pictures and its own colours where its program does.
+- A move effect Let's Go starts part way through is started so (AURORA BEAM).
+- Thirteen more moves, GUST among them, are made from Let's Go, each without the one card it cannot draw yet.
+- Three more moves, BUBBLE BEAM, PSYCHIC and MOONBLAST, are made from Let's Go, their moving parts darkening what is behind them.
+- A model's parts follow Let's Go's standing pose for where it stands: Pidgey wears one pair of wings in the field, and Koffing rests with its grin.
+- In Bill's scene, an Eevee walking with you is there too, with Let's Go, Eevee's camera and your character's motions.
 
 **Maps**
 
@@ -92,7 +103,12 @@ This release is about what you see indoors and in battle: characters and Pokemon
 - Route 1's firs are no longer black, and people and Pokemon in shade are no darker than in Let's Go.
 - You can surf and fish in Fuchsia City's ponds and in the sea south of Cinnabar Island.
 - The waterfalls at Cape Brink and Icefall Cave can no longer be walked up without WATERFALL.
-- A boulder no longer blocks you from Fuchsia's Warden and STRENGTH, and a guard no longer stands in Silph Co.'s door after you rescue MR. FUJI.
+- A boulder no longer blocks you from Fuchsia's Warden and STRENGTH.
 - In the places Let's Go lacks, the sea has FireRed's rocks, and Green Path can no longer be surfed round.
 - Seafoam Islands and Victory Road can no longer be walked round.
 - In Viridian Gym no trainer stands where he would shut the arrow floor.
+- On Seafoam's first basement, the Pokemon Mansion's upper floors and Celadon's condominium roof, rooms FireRed keeps apart are walled apart again.
+- On the Rocket Hideout's bottom floor the lift opens into its own hall, so the LIFT KEY is needed again.
+- LT. SURGE's electric barrier reaches from wall to wall: he is reached only once the switches open it.
+- On Silph Co.'s top floor the President is reached only past the boss.
+- Your rival on the Pokemon Tower's second floor is met on the way up.
