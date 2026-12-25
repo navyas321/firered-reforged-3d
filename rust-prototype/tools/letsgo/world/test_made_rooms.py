@@ -115,3 +115,9 @@ def test_a_floor_that_reaches_the_grid_s_edge_has_its_wall_there():
     assert along(0, 0, (1, 0, 0)) == {(-1, 1), (-1, 2)}
     assert along(0, 3, (-1, 0, 0)) == {(3, 1), (3, 2)}
     assert not along(2, 3, (0, 0, -1)), 'no wall across the south edge'
+
+
+def test_a_harbour_hall_s_water_at_the_grid_s_edge_gets_no_wall():
+    quads = made_rooms.walls(['#.#', '..~', '...'], 2.0, 26.0)
+    east = {cell for cell, _, corners, looks in quads if looks == (-1, 0, 0) and all(point[0] == 3 for point, _ in corners)}
+    assert east == {(3, 2)}

@@ -1,0 +1,7 @@
+{
+ "id": "room-side-walls",
+ "areas": ["birth_island_harbor", "celadon_dept_store_elevator", "celadon_prize_room", "five_island_harbor", "four_island_harbor", "four_island_lorelei_house", "navel_rock_harbor", "one_island_center", "one_island_harbor", "resort_gorgeous_house", "rocket_hideout_elevator", "safari_center_rest_house", "safari_east_rest_house", "safari_north_rest_house", "safari_secret_house", "safari_west_rest_house", "seven_island_harbor", "seven_island_house_room1", "seven_island_house_room2", "silph_co_elevator", "six_island_harbor", "three_island_harbor", "three_island_house1", "trainer_tower_elevator", "trainer_tower_lobby", "two_island_game_corner", "two_island_harbor"],
+ "changes": "A room whose floor spans its whole width has its side and back walls",
+ "gains": "Celadon's Prize Room and other small rooms no longer open onto black at their sides",
+ "at": "2.1.4"
+}
