@@ -325,6 +325,25 @@ def kept_going(e, block):
         e['loop'] = True
         if 'every' in e:
             e['duration'] = e['every']
+    elif 'mesh' in e:       # a waterfall's body, a tower of light: one is born as the last one ends (a reading)
+        e['loop'] = True
+        e['every'] = e['duration'] = e['life']
+    return e
+
+
+# How a colour table is read, one byte for each of the two colours: 3, every particle takes one of its keys whole (a reading: all 347
+# emitters of this kind in the game's files have every key at time 0, all 2214 of the kind over the life have times).
+PICKS = (('colour', 0x99c), ('colour_2', 0x99d))
+
+
+def picked(e, block):
+    """`e` with a colour table of that kind laid as steps, each colour holding its own equal share of 0 to 1 (`colour_pick`)."""
+    for key, at in PICKS:
+        keys = e.get(key, [])
+        if block[at] == 3 and len(keys) > 1:
+            n = len(keys)
+            e[key] = [[round((i + end) / n, 4)] + keys[i][1:] for i in range(n) for end in (0, 1)]
+            e['colour_pick'] = True
     return e
 
 
@@ -410,6 +429,7 @@ def read(data, world=False):
             placed[e['at']] = len(out)
             if world:
                 stand(made, block)
+                picked(made, block)
                 kept_going(made, block)
             out.append(cards_stand(own_turn(half_turned(made), block)))
     return out

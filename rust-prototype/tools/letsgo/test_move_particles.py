@@ -661,6 +661,25 @@ def test_a_lets_go_emitter_not_marked_to_fire_once_goes_on_every_so_often():
     assert 'loop' not in e and e['duration'] == 30
 
 
+def test_a_mesh_fired_once_in_a_placed_effect_stands_and_a_card_does_not():
+    """A waterfall's body, a tower of light: fired once with a life of 100 frames, they were gone for good after them."""
+    once = block(floats=[(0x800, 1.0)], ints=[(0x7fc, 30), (0x808, 5), (0x8b8, 100)], bytes_=[(0x7f0, 1)])
+    e = lg_particles.kept_going(dict(lg_particles.emitter('made', once), mesh={}), once)
+    assert (e['loop'], e['every'], e['duration']) == (True, 100, 100)
+    assert 'loop' not in lg_particles.kept_going(lg_particles.emitter('made', once), once)
+
+
+def test_a_colour_table_of_the_third_kind_gives_each_particle_one_colour_whole():
+    """Its keys all stand at time 0 and the byte at 0x99c says 3: read as a table over the life, every particle took the last key."""
+    keys = [(0x3c0 + 4 * i, v) for i, v in enumerate((1.0, 1.0, 1.0, 0.0, 0.0, 0.25, 1.0, 0.0))]
+    held = block(floats=keys, ints=[(0x60, 2)], bytes_=[(0x99c, 3)])
+    e = lg_particles.picked(lg_particles.emitter('made', held), held)
+    assert e['colour_pick'] is True
+    assert e['colour'] == [[0.0, 1.0, 1.0, 1.0], [0.5, 1.0, 1.0, 1.0], [0.5, 0.0, 0.25, 1.0], [1.0, 0.0, 0.25, 1.0]]
+    plain = block(floats=keys, ints=[(0x60, 2)], bytes_=[(0x99c, 2)])
+    assert 'colour_pick' not in lg_particles.picked(lg_particles.emitter('made', plain), plain)
+
+
 def test_a_lets_go_emitters_byte_says_how_its_cards_stand():
     draw = lambda kind: lg_particles.emitter('made', block(bytes_=[(0x8aa, kind)], floats=[(0x9c0, 1.0), (0x9c4, 8.0)])).get('draw')      # a long card
     assert [draw(k) for k in (0, 2, 4, 5)] == [None, 'upright', 'flat', 'stretched']      # 5: its long side lies along its flight
