@@ -1880,6 +1880,27 @@ impl Player {
     fn opens_at(&self, side: usize) -> f32 {
         self.send_light(side).map_or_else(|| self.release[self.person_of(side)] + FLIGHT_SECS, |l| l.opens)
     }
+    /// Starts a light on one battler (its look: at itself, from its file's first frame).
+    fn start_light(&mut self, id: &'static str, side: usize) -> bool {
+        let Some(made) = self.light_file(id) else { return false };
+        self.look_serial = self.look_serial.wrapping_add(1);
+        let secs = made.secs(0);
+        self.look = Some(Look { serial: self.look_serial, side, target: side, move_id: id.into(), at_self: true, charging: false, turn: 0, t: 0., length: secs, row_length: secs, hit_secs: 0., delay: 0. });
+        true
+    }
+    /// Whether the light `id` that is playing has taken its Pokemon out of sight (its mark `unseen`).
+    fn light_unseen(&self, id: &'static str) -> bool {
+        let Some(look) = self.look.as_ref().filter(|l| l.move_id == id) else { return false };
+        self.light_file(id).and_then(|m| m.marks.get("unseen").map(|u| m.frame(0, look.t) >= *u - 1e-3)).unwrap_or(false)
+    }
+    /// The camera Let's Go baked for the light of a return, while it plays and the battle's scenes are on: the battler it is
+    /// about, the track and where it stands in it.
+    pub fn light_view(&self) -> Option<(usize, &'static firered_native_prototype::battle_waiting::Clip, f32)> {
+        let look = self.look.as_ref().filter(|_| self.scenes)?;
+        let id = ["ee610", "ee620"].into_iter().find(|id| *id == look.move_id)?;
+        let view = self.light_file(id)?.view.as_ref()?;
+        Some((look.side, view, (look.t * view.fps).min(view.position.len().saturating_sub(1) as f32)))
+    }
     fn light_file(&self, id: &'static str) -> Option<&'static firered_native_prototype::made_move::Made> {
         match self.light_files {
             Some(files) => files.get(id),
@@ -2058,7 +2079,7 @@ impl Player {
             Beat::Act(Act::Hit { side }) if !self.held_gone[*side] => Cue::Hit { foe: foe(*side) },
             Beat::Act(Act::Faint { .. }) => Cue::Falls,
             Beat::Recall(side, _) => Cue::Switch { foe: foe(*side) },
-            Beat::FaintRecall(side) if !(self.wild && side & 1 == 1) => Cue::Switch { foe: foe(*side) },
+            Beat::FaintRecall(side) if !(self.wild && side & 1 == 1) && self.light_file("ee620").is_none() => Cue::Switch { foe: foe(*side) },
             Beat::Click => Cue::Caught,
             Beat::Choose => Cue::Menu,
             _ => return,
@@ -2186,12 +2207,14 @@ impl Player {
                         self.last_hit = *side;
                     }
                     Act::Faint { side } => {
+                        // A trainer's Pokemon and the player's own go back in Let's Go's light as they fall; a wild one has no ball.
+                        let lit = !(self.wild && *side & 1 == 1) && self.start_light("ee620", *side);
                         self.faints_shown[*side] += 1;
                         self.view = Some(View::Main);
                         self.held_gone[*side] = false;
                         // MO-22: wide and a little low; no hold. No ring under it as it falls: its marks are cleared.
                         if self.battle_scenes == firered_native_prototype::big_moments::Scenes::Full {
-                            self.moment = Some(MomentRun { kind: MomentKind::Faint, t: 0., secs: 0.9, side: *side });
+                            self.moment = (!lit).then_some(MomentRun { kind: MomentKind::Faint, t: 0., secs: 0.9, side: *side });
                             self.clear_marks(*side);
                         }
                     }
@@ -2944,9 +2967,32 @@ impl Player {
                     hp == *to
                 }
             }
-            Beat::Recall(side, ball) => self.recall(*side, *ball, before),
+            // Let's Go's light where Setup made it: its own camera and no ball drawn, the Pokemon in its ball from the file's frame.
+            Beat::Recall(side, ball) => match self.light_file("ee610") {
+                None => self.recall(*side, *ball, before),
+                Some(made) => {
+                    let side = *side;
+                    self.at(before, 0., Ask::Hook("recall"));
+                    if before <= 0. {
+                        self.balls[side] = *ball;
+                        (self.ball, self.ball_clip, self.ball_hand) = (None, None, None);
+                        self.start_light("ee610", side);
+                    }
+                    let done = self.t >= made.secs(0);
+                    self.inside[side] = if done || self.light_unseen("ee610") { 1. } else { 0. };
+                    done
+                }
+            },
             // A wild Pokemon has no ball to go to: it is gone as its fall left it.
             Beat::FaintRecall(side) if self.wild && side & 1 == 1 => true,
+            // The light began with the fall (`Act::Faint`): the Pokemon is gone when it is over.
+            Beat::FaintRecall(side) if self.light_file("ee620").is_some() => {
+                let playing = self.look.as_ref().is_some_and(|l| l.move_id == "ee620");
+                if !playing || self.light_unseen("ee620") {
+                    self.inside[*side] = 1.;
+                }
+                !playing
+            }
             Beat::FaintRecall(side) => {
                 let ball = self.balls[*side];
                 self.recall(*side, ball, before)
