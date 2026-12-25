@@ -11,7 +11,7 @@ def pad(b, n=4):
     return b + bytes((-len(b)) % n)
 
 
-def make_glb(path, keys, with_foot=True, clip='Walk', other_skin_first=False):
+def make_glb(path, keys, with_foot=True, clip='Walk', other_skin_first=False, bone=None):
     """A skinned triangle on the node LFoot (child of Origin); the clip 'Walk' moves LFoot through `keys`, a list of
     (time, y, z)."""
     chunks, views, accessors = bytearray(), [], []
@@ -32,7 +32,7 @@ def make_glb(path, keys, with_foot=True, clip='Walk', other_skin_first=False):
     times = add(struct.pack('<%df' % len(keys), *[k[0] for k in keys]), 5126, len(keys), 'SCALAR')
     trans = add(struct.pack('<%df' % (3 * len(keys)), *[v for k in keys for v in (0.0, k[1], k[2])]), 5126, len(keys), 'VEC3')
     add_pos = add(struct.pack('<9f', 0, 1, 0, 0.1, 1, 0, 0, 1, 0.1), 5126, 3, 'VEC3', min=[0, 1, 0], max=[0.1, 1, 0.1])
-    name = 'LFoot' if with_foot else 'Knee'
+    name = bone or ('LFoot' if with_foot else 'Knee')
     j = {
         'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0]}],
         'nodes': [{'name': 'root', 'children': [1, 3]}, {'name': 'Origin', 'children': [2]}, {'name': name}, {'name': 'mesh', 'mesh': 0, 'skin': 0}],
@@ -133,6 +133,15 @@ def test_a_step_far_under_the_recorded_figure_is_left_out():
         assert S.measure_glb(p, recorded=[0, 2.5, 0], least=0.5)['stride_speed'][1] == 0.0
         assert abs(S.measure_glb(p, recorded=[0, 1.5, 0], least=0.5)['stride_speed'][1] - 1.0) < 0.05
         assert abs(S.measure_glb(p, recorded=[0, 2.5, 0])['stride_speed'][1] - 1.0) < 0.05
+
+
+def test_a_step_at_the_toe_is_taken_beside_the_games_figure():
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'toe.glb')
+        make_glb(p, CYCLE, bone='LToe')
+        assert abs(S.measure_glb(p, recorded=[0, 1.1, 0], least=0.5)['stride_speed'][1] - 1.0) < 0.05
+        assert S.measure_glb(p, recorded=[0, 1.8, 0], least=0.5)['stride_speed'][1] == 0.0
+        assert S.measure_glb(p, recorded=[0, 1.1, 0])['stride_speed'][1] == 0.0
 
 
 def test_a_model_with_no_foot_has_no_stride():

@@ -113,6 +113,11 @@ class Rig:
         return [i for i, n in enumerate(self.names)
                 if 'Hand' in n and not n.startswith(('Eff', 'loc_', 'Cam')) and not n.endswith(HELPER_SUFFIX) and i in self.parent]
 
+    def named(self, word):
+        """The joints whose name holds `word` (toes and legs: where a kind's Foot bone takes no step)."""
+        return [i for i, n in enumerate(self.names)
+                if word in n and not n.startswith(('Eff', 'loc_', 'Cam')) and not n.endswith(HELPER_SUFFIX) and i in self.parent]
+
     def subtree(self, node):
         out, todo = {node}, [node]
         while todo:
@@ -681,6 +686,10 @@ def bounds_at(pace, dur, stride, air):
     return flight > 0 and air * dur / flight >= RATE_LO
 
 
+# A step found by a toe, a leg or a paw is taken only this near the game's own figure.
+OTHER_BAND = 0.25
+
+
 def measure_glb(path, recorded=None, least=0.0):
     """What the importers write into a made model's data: {'stride_speed': [0, walk, run] m/s, 'plant_start_s': [0, walk,
     run], and 'clip_warp' [null, {dur, knots}, {dur, knots}] only for a clip that slides over the bound as it is}. A clip with no planted foot (a flier, a crawler, no clip) has 0: the game then keeps the recorded clip_speed."""
@@ -691,12 +700,24 @@ def measure_glb(path, recorded=None, least=0.0):
     for i, clip in ((1, 'Walk'), (2, 'Run')):
         if clip in rig.clips:
             length[i] = round(float(rig.clips[clip][0]), 4)
-        if clip in rig.clips and rig.feet():
-            dur, _, paths = rig.foot_paths(clip)
-            stride, _ = analyse(paths, dur)
-            # `least`: a figure under this share of the one the game records is no foot's step (a fin's tip, a tail's): left out.
-            if stride and recorded and stride < least * recorded[i]:
-                stride = None
+        if clip in rig.clips:
+            stride = None
+            # The feet first. Where they take no step, Brilliant Diamond's kinds (`least`) are asked at their toes, legs and
+            # fore paws, whose figure is taken only beside the game's own (within OTHER_BAND).
+            for n, bones in enumerate((rig.feet(), rig.named('Toe'), rig.named('Leg'), rig.hands())):
+                if n and not (least and recorded and recorded[i]):
+                    break
+                if not bones:
+                    continue
+                dur, _, paths = rig.foot_paths(clip, bones)
+                stride, _ = analyse(paths, dur)
+                # `least`: a figure under this share of the one the game records is no foot's step (a fin's tip, a tail's): left out.
+                if stride and recorded and stride < least * recorded[i]:
+                    stride = None
+                if stride and n and abs(stride / recorded[i] - 1.0) > OTHER_BAND:
+                    stride = None
+                if stride:
+                    break
             if stride:
                 speed[i] = round(stride, 4)
                 start[i] = start_phase(paths, dur)
