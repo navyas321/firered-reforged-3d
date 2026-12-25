@@ -28,4 +28,10 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>
+### What's new in <version>: Swimmers stand upright in the water
+
+People swimming in the sea and in pools no longer lie face down. The list below is everything that changed.
+
+**Game**
+
+- Swimmers in the sea and in pools now stand upright in the water, rising and falling with it, instead of lying face down.
