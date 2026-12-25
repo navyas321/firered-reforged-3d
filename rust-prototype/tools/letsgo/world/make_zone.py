@@ -2001,7 +2001,7 @@ WALL_OUT, WALL_TALL = made_ground.WALL_OUT, 1.0      # cells: how far out from i
 STAIR_X = {'left': 0.5, 'middle': 0.5, 'right': 0.5, 'narrow_left': 0.25, 'narrow_right': 0.75}      # where each cut's middle lies over its cell
 # the donor's stair is 0.93 of a cell deep, and its treads' back corners lie up to 0.025 under a straight slope: filled to the cell, and proud
 # of the slope the made ground lays under it, whose lawn else showed through as green stripes
-STAIR_DEEP, STAIR_PROUD = 1.0753, 0.035
+STAIR_DEEP, STAIR_PROUD, STAIR_HIGH = 1.0753, 0.035, 0.5      # cells the donor's stair climbs
 
 
 def cliff_cuts(romfs, world, work, asked):
@@ -2089,8 +2089,9 @@ def stair_pieces(zone, cuts):
         worn_ = ['middle'] if west and east else ['left'] if east else ['right'] if west else ['narrow_left', 'narrow_right']
         for part in worn_:
             uri, lift = cuts[part]
-            out.append(dict(model=uri, at=[round(x + STAIR_X[part], 4), round(middle - abs(rise) / 2 + STAIR_PROUD + lift, 4), z + 0.5],
-                            turn=0 if rise >= 0 else 180, scale=[1, 1, STAIR_DEEP], dress=True))
+            high = max(abs(rise) / STAIR_HIGH, 1)      # a climb of a whole cell in one: the stair as high as it
+            out.append(dict(model=uri, at=[round(x + STAIR_X[part], 4), round(middle - abs(rise) / 2 + STAIR_PROUD + lift * high, 4), z + 0.5],
+                            turn=0 if rise >= 0 else 180, scale=[1, round(high, 4), STAIR_DEEP], dress=True))
     return out
 
 
