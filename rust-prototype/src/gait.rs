@@ -743,6 +743,23 @@ mod tests {
         assert!(importer.contains(&format!("\nCYCLES_MAX = {CYCLES_MAX:?}\n")), "stride_speed.py's cap is not {CYCLES_MAX}");
     }
 
+    /// D-1800 ("make sure other pkmn don't have walk animation issues"): going from a walk to a run half way through a cycle, a kind that
+    /// plays its clip at the walk and bounds at the run took the bound's height in one frame.
+    #[test]
+    fn a_pace_change_never_moves_the_body_more_than_four_centimetres_in_a_frame() {
+        let dt = 1. / 60.;
+        let long_flight = Legs { air: Some([vec![], vec![], vec![(0.1, 0.9)]]), ..legs(0.5, 2.5, 0., true) };
+        for turn in 0..40 {
+            let (mut m, mut last) = (Mover::default(), 0f32);
+            for n in 0..120 {
+                let pace = if (30 + turn..90).contains(&n) { run_pace() } else { walk_pace() };
+                m.advance_legs(dt, true, Some(pace), &long_flight, 1.);
+                assert!((m.lift - last).abs() <= 0.04, "turn {turn}, frame {n}: {last} to {}", m.lift);
+                last = m.lift;
+            }
+        }
+    }
+
     /// A walking model whose plan is a bound: in one second it goes round 4 or 5 times, never 6, and its lift dies when it stops.
     #[test]
     fn a_model_with_air_in_its_run_goes_round_at_the_cap() {
