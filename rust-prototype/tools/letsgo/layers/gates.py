@@ -2,6 +2,7 @@
 gate on the zone's cells, with the zone's own piece that stands there; a gate with no piece says so (`model` None)."""
 import json
 import os
+import re
 
 PIECES = ("door", "wall", "curtain", "gimmick")  # the zone's object models that shut a way
 NEAR = 2

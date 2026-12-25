@@ -850,10 +850,9 @@ def test_an_obstacle_moved_opens_nothing_firered_keeps_shut():
 
 
 def test_a_swimmer_beside_a_sea_rock_takes_clear_water():
-    place = {"npcs": [{"local_id": 1}, {"local_id": 2}]}
     cells = {"npc:1": (3, 1), "npc:2": (8, 1)}
     water = {(x, z) for x in range(10) for z in range(3)}
-    assert anchors.off_rocks(place, cells, water, [[2, 1]]) == ["npc:1"]
+    assert anchors.off_rocks(cells, water, [[2, 1]]) == ["npc:1"]
     assert cells["npc:1"] == (4, 1) and cells["npc:2"] == (8, 1)
 
 
@@ -889,3 +888,21 @@ def test_a_computer_read_at_bare_floor_is_read_at_the_zone_s_own_computer():
     assert anchors.computers(place(signs=signs), cells, {}, furniture) == ["sign:0,12"]
     assert cells == {"sign:0,12": (8, 23), "sign:1,12": (3, 17)}
     assert anchors.computers(place(signs=signs), {"sign:0,12": (8, 19)}, {}, []) == []
+
+
+def test_no_later_pass_leaves_a_swimmer_of_fire_red_s_or_of_ours_beside_a_sea_rock(tmp_path):
+    """The plan cleared the rocks and the widening put trainers back beside them; our own people never were asked."""
+    (tmp_path / "zones").mkdir()
+    (tmp_path / "layers").mkdir()
+    zone = {"zone": "z", "width": 12, "cells": ["~" * 12] * 3, "rocks": [[2, 1]], "spots": [], "doors": [], "joins": []}
+    layer = {"zone": "z", "firered": "sea", "cells": {"npc:1": [3, 1], "npc:416": [1, 0], "npc:2": [9, 1], "sign:0,0": [3, 0]}, "spots": {"npc:1": "s:1"}}
+    (tmp_path / "zones" / "z.json").write_text(json.dumps(zone))
+    (tmp_path / "layers" / "z.json").write_text(json.dumps(layer))
+    assert anchors.off_rocks_world(str(tmp_path)) == ["z: 2 swimmers moved clear of the sea's rocks"]
+    got = json.loads((tmp_path / "layers" / "z.json").read_text())
+    assert got["cells"]["npc:2"] == [9, 1] and got["cells"]["sign:0,0"] == [3, 0] and "npc:1" not in got["spots"]
+    for who in ("npc:1", "npc:416"):
+        x, z = got["cells"][who]
+        assert abs(x - 2) > 1 or abs(z - 1) > 1
+    assert got["cells"]["npc:1"] != got["cells"]["npc:416"]
+

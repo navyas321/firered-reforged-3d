@@ -2,6 +2,8 @@
 The rule, in turn: a hand row of the zone's rows file; a spot of the event's own kind, in the order met walking from the place's entrance (a door: the door to
 the same place); what is left over stands as it stood by the nearest anchored event; what that does not place is left for a hand row."""
 import itertools
+import json
+import os
 import re
 from collections import deque
 from dataclasses import dataclass, field
@@ -1196,21 +1198,49 @@ def computers(place, cells, spot_of, furniture):
     return out
 
 
-def off_rocks(place, cells, water, rocks, held=()):
-    """Nobody who stands in water stands on a sea rock of the model or beside one (a swimmer's stroke is longer than his cell): he takes
-    the nearest water cell clear of them, nobody's and nothing's. Moves `cells`; -> the events moved."""
+def off_rocks(cells, water, rocks, held=(), things=()):
+    """Nobody who stands in water, FireRed's or ours, stands on a sea rock of the model or beside one: he takes the nearest water cell
+    clear of them, nobody's and nothing's. `things` (balls, rocks) are nobody. Moves `cells`; -> the events moved."""
     near = lambda c: {(c[0] + dx, c[1] + dz) for dx in (-1, 0, 1) for dz in (-1, 0, 1)}
     rocks = {tuple(c) for c in rocks}
     taken = {tuple(c) for c in cells.values()} | {tuple(c) for c in held}
     out = []
-    for n in place.get("npcs", []):
-        ident = "npc:%d" % n["local_id"]
-        here = tuple(cells.get(ident, ()))
-        if not here or here not in water or not near(here) & rocks:
+    for ident in sorted(k for k in cells if k.startswith("npc:") and k not in things):
+        here = tuple(cells[ident])
+        if here not in water or not near(here) & rocks:
             continue
         clear = [c for c in water if c not in taken and not near(c) & rocks]
         if clear:
             cells[ident] = min(clear, key=lambda c: ((c[0] - here[0]) ** 2 + (c[1] - here[1]) ** 2, c[1], c[0]))
             taken.add(cells[ident])
             out.append(ident)
+    return out
+
+
+def off_rocks_world(world):
+    """off_rocks over every written layer of the world: the last word, since the passes after the plan place people too. -> [report line]."""
+    folder, out = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            data = json.load(f)
+        moved = 0
+        for layer in [data] + data.get("also", []):
+            path = os.path.join(world, "zones", "%s.json" % layer["zone"])
+            if not os.path.exists(path):
+                continue
+            with open(path, encoding="utf-8") as f:
+                zone = json.load(f)
+            water = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "~"}
+            cells = {k: tuple(v) for k, v in layer.get("cells", {}).items()}
+            held = [c for k in ("stands", "trees") for c in layer.get(k, [])] + [b["cell"] for b in layer.get("blocked", [])]
+            for ident in off_rocks(cells, water, zone.get("rocks", ()), held, layer.get("things", ())):
+                layer["cells"][ident] = list(cells[ident])
+                layer.get("spots", {}).pop(ident, None)
+                moved += 1
+        if moved:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+            out.append("%s: %d swimmers moved clear of the sea's rocks" % (name[:-5], moved))
     return out
