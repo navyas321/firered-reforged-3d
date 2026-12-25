@@ -1373,8 +1373,29 @@ fn seed(map: &str) -> u32 {
 /// A zone's way with the delays of FireRed's own movement list (`bytes` from `pc`) kept in it: each of the list's delay actions
 /// (MOVEMENT_ACTION_DELAY_1 to _16) holds the walker after as many of the way's cells as the list had stepped before it, one
 /// entry of no direction a frame. Those who walk out one behind the other, as FireRed's delays set them, do not meet.
-pub fn keep_delays(way: Vec<Cell>, _bytes: &[u8], _pc: u32) -> Vec<Cell> {
-    way
+pub fn keep_delays(way: Vec<Cell>, bytes: &[u8], pc: u32) -> Vec<Cell> {
+    let (mut held, mut stepped): (Vec<(usize, usize)>, usize) = (Vec::new(), 0);
+    for &action in bytes.get(pc as usize..).unwrap_or(&[]).iter().take_while(|&&a| a != 0xfe) {
+        match action {
+            0x18..=0x1c => held.push((stepped, 1 << (action - 0x18))),
+            // (a far jump is two cells of the way)
+            0x14..=0x17 => stepped += 2,
+            0x08..=0x13 | 0x1d..=0x20 | 0x35..=0x40 | 0x9b..=0x9e => stepped += 1,
+            _ => {}
+        }
+    }
+    let mut out = Vec::with_capacity(way.len());
+    let mut held = held.into_iter().peekable();
+    for (taken, cell) in way.into_iter().enumerate() {
+        while let Some((_, frames)) = held.next_if(|h| h.0 <= taken) {
+            out.extend(std::iter::repeat(Cell(0, 0)).take(frames));
+        }
+        out.push(cell);
+    }
+    for (_, frames) in held {
+        out.extend(std::iter::repeat(Cell(0, 0)).take(frames));
+    }
+    out
 }
 
 fn step_pace(from: Cell, to: Cell, duration: u16) -> Option<f32> {

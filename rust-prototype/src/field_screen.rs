@@ -5477,7 +5477,7 @@ pub(super) fn update(
                             #[cfg(test)]
                             println!("{}", scene_proof::walk_line(u16::from(id as u8), address, field.actors.stands(id, &simulation.game), way.as_deref()));
                             match way {
-                                Some(way) => field.actors.apply_way(id, way, &simulation.game),
+                                Some(way) => field.actors.apply_way(id, firered_native_prototype::firered_native_prototype::actors::keep_delays(way, &field.data.bytes, address), &simulation.game),
                                 None => field.actors.apply(id, address, &simulation.game),
                             }
                         }
