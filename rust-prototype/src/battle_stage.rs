@@ -2347,6 +2347,7 @@ pub(super) fn sync(
     scenery: Res<models::Scenery>,
     field: Res<field_screen::Field>,
     mut state: ResMut<StageState>,
+    zone_solid: Option<Res<super::zone_scene::ZoneSolid>>,
 ) {
     if !screen.active || !enabled(&p, &stages) {
         if state.decided || state.world.is_some() {
@@ -2359,6 +2360,8 @@ pub(super) fn sync(
     }
     if !state.decided {
         state.decided = true;
+        *MADE_GROUND.write().unwrap_or_else(std::sync::PoisonError::into_inner) = s.world.maps.iter().find(|m| m.id == s.game.map)
+            .map(|m| (zone_solid.as_ref().map_or_else(Default::default, |z| tall_cells(m, &z.tops)), s.game.surf.is_some()));
         state.world = world_frame(&p, &s, &scenery, &screen, &field);
         battle_strip::set_lifts(state.world.map_or([0.; 8], |frame| place_lifts(&p, &s, &scenery, &screen, frame)));
         battle_strip::set_back_room(state.world.map_or(f32::MAX, |frame| back_room_for(&s, &p, &scenery, &screen, frame)));
@@ -2452,14 +2455,38 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
     found
 }
 
+/// Arm A (D-1764): what stands this high over a made zone's floor, in cells, is solid to the battle, as a tree or a building is on an
+/// old map: the camera's arc looks under 1 cell below its eye (`arc_room_of`), so anything lower is looked over.
+const BATTLE_SOLID: f32 = 1.0;
+
+/// The cells of a made zone that are solid to a battle: of those the zone says something stands over (`solid` of `models/<zone>.json`,
+/// the field camera's own list), the ones `BATTLE_SOLID` or more above their floor.
+fn tall_cells(map: &firered_native_prototype::Map, tops: &HashMap<firered_native_prototype::Cell, f32>) -> std::collections::HashSet<(i32, i32)> {
+    tops.iter()
+        .filter(|(c, top)| map.in_bounds(**c) && map.heights.get(c.1 as usize * map.width() + c.0 as usize).is_some_and(|floor| **top - floor >= BATTLE_SOLID))
+        .map(|(c, _)| (c.0, c.1))
+        .collect()
+}
+
+/// Whether something of a battle may stand on `cell`: walked ground, and for a surfing player's battle on a made zone the water too (its
+/// floor height is the water sheet's, `heights`).
+fn stands(map: &firered_native_prototype::Map, cell: firered_native_prototype::Cell, surfing: bool) -> bool {
+    map.terrain_walkable(cell) || (surfing && !map.heights.is_empty() && firered_native_prototype::surfable_behavior(map.behavior(cell)))
+}
+
+/// The made zone's solid cells and whether the battle now up is a surfer's: set when its stage is chosen.
+static MADE_GROUND: std::sync::RwLock<Option<(std::collections::HashSet<(i32, i32)>, bool)>> = std::sync::RwLock::new(None);
+
 /// Runs `f` on the ground of a map as the strip finder reads it: FireRed's own collision for the cells, Let's Go's trees, canopy and buildings
 /// as solid scenery where the map has them, the area's own heights.
 fn strip_ground<T>(map: &firered_native_prototype::Map, letsgo: bool, scenery: &models::Scenery, f: impl FnOnce(&battle_strip::Ground) -> T) -> T {
     use firered_native_prototype::Cell;
     let heights = scenery.heights.get(&map.id).filter(|_| letsgo);
-    let walkable = |x: i32, z: i32| map.terrain_walkable(Cell(x, z));
+    let now = MADE_GROUND.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let made = now.as_ref().filter(|_| !map.heights.is_empty());
+    let walkable = |x: i32, z: i32| stands(map, Cell(x, z), made.is_some_and(|m| m.1));
     let solid = |x: f32, z: f32| {
-        heights.is_some_and(|h| {
+        made.is_some_and(|m| m.0.contains(&(x.round() as i32, z.round() as i32))) || heights.is_some_and(|h| {
             // Canopy over walkable ground is overhead, not in the way (`covered` marks every treetop of Viridian Forest); only trunks and buildings stand on the strip.
             h.trees.iter().any(|t| (t.x - x).hypot(t.y - z) < 0.8)
                 || h.buildings.iter().any(|b| x >= b[0] - 0.3 && x <= b[1] + 0.3 && z >= b[2] - 0.3 && z <= b[3] + 0.3)
@@ -3164,6 +3191,21 @@ mod tests {
         assert!(!stands_on_field(&map, false), "unset: the arena");
         assert!(stands_on_field(&map, true), "spot: on its floor");
         assert!(asks_spot(Some("spot")) && !asks_spot(Some("arena")) && !asks_spot(None));
+    }
+
+    /// Arm A: the camera's ground on a made zone holds what stands over it, and a surfer's battle holds the water.
+    #[test]
+    fn a_made_zone_s_tall_things_are_solid_and_a_surfer_stands_on_water() {
+        use firered_native_prototype::Cell;
+        let mut map = firered_native_prototype::Map::empty("route1", vec!["...".into()], Cell(0, 0));
+        (map.cells, map.behaviors) = (vec![0, 1 << 10, 1 << 10], vec![0, 0, 0x10]);
+        map.heights = vec![0.5, 0.5, -0.5];
+        let tops = HashMap::from([(Cell(1, 0), 2.), (Cell(0, 0), 1.), (Cell(9, 9), 5.)]);
+        assert_eq!(tall_cells(&map, &tops), std::collections::HashSet::from([(1, 0)]), "a wall, not a counter, nothing off the map");
+        assert!(stands(&map, Cell(0, 0), false) && !stands(&map, Cell(2, 0), false));
+        assert!(stands(&map, Cell(2, 0), true) && !stands(&map, Cell(1, 0), true), "the water, not the wall");
+        map.heights.clear();
+        assert!(!stands(&map, Cell(2, 0), true), "an old map's battle is as before");
     }
 
     /// The design: battles are fought in Let's Go's own arenas, never on a made zone's floor (its camera looks where nothing was made).
