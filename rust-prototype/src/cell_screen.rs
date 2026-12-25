@@ -8,7 +8,7 @@ use super::{field_screen::Field, SceneCamera, Simulation};
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
-use firered_native_prototype::cell_scene::{Cell as Scene, Clip};
+use firered_native_prototype::cell_scene::{Cell as Scene, Clip, Partner};
 use firered_native_prototype::made_move::Made;
 
 /// The map the scene plays on, when it is a made one.
@@ -62,6 +62,16 @@ fn model_of(clip: &str) -> String {
     format!("letsgo_effects/cell/models/{}.glb", clip.trim_end_matches(".gfbanmcfg"))
 }
 
+/// The model's file as the partner's game moves it: Let's Go, Eevee's own where Setup made one (`has`).
+fn version(file: &str, partner: Partner, has: impl Fn(&str) -> bool) -> String {
+    let other = file.replace(".glb", "_e.glb");
+    if partner == Partner::Eevee && has(&other) {
+        other
+    } else {
+        file.to_string()
+    }
+}
+
 /// `on`: hide what is shown of these; off: show again what this hid.
 fn cover<F: bevy::ecs::query::QueryFilter>(on: bool, covered: &mut Vec<Entity>, them: &mut Query<(Entity, &mut Visibility), F>) {
     if on {
@@ -84,6 +94,7 @@ fn cover<F: bevy::ecs::query::QueryFilter>(on: bool, covered: &mut Vec<Entity>, 
 
 /// PIKACHU's number.
 const PIKACHU: u16 = 25;
+const EEVEE: u16 = 133;
 
 /// Where a node the stage moved stood before.
 #[derive(Component)]
@@ -116,9 +127,13 @@ pub(super) fn shift_moved(mut c: Commands, play: Res<CellPlay>, mut nodes: Query
 }
 
 /// Whether this motion's model is drawn: of the two players' only the chosen one's, of the two partners' only PIKACHU when it follows.
-fn drawn(clip: &str, girl: bool, partner: bool) -> bool {
+fn drawn(clip: &str, girl: bool, partner: Partner) -> bool {
     if clip.starts_with("ev0330_bd") {
-        return partner && clip.starts_with("ev0330_bd0001");
+        return match partner {
+            Partner::None => false,
+            Partner::Pikachu => clip.starts_with("ev0330_bd0001"),
+            Partner::Eevee => clip.starts_with("ev0330_bd0002"),
+        };
     }
     !clip.starts_with(if girl { "ev0330_tr0001" } else { "ev0330_tr0002" })
 }
@@ -191,7 +206,13 @@ pub(super) fn update(
         (play.at, play.played, play.heard) = (Some(0.), true, None);
         play.waited = 0;
         if let Some((scene, _)) = &mut play.scene {
-            scene.partner = session.as_ref().is_some_and(|x| firered_native_prototype::field_move::follower_slot(&x.state).is_some_and(|i| x.state.party[i].species == PIKACHU));
+            let follows = session.as_ref().and_then(|x| firered_native_prototype::field_move::follower_slot(&x.state).map(|i| x.state.party[i].species));
+            scene.partner = match follows {
+                Some(PIKACHU) => Partner::Pikachu,
+                // Where Setup made no Eevee version, the scene is as it is with nobody behind RED.
+                Some(EEVEE) if scene.camera_eevee.is_some() => Partner::Eevee,
+                _ => Partner::None,
+            };
         }
         if let (Some((folder, _)), Some((scene, _))) = (zones.as_deref().and_then(|z| z.0.as_ref()), &mut play.scene) {
             if let Some((zone, _)) = super::zone_scene::shown(map, s.world.laid.as_deref(), s.game.position).first() {
@@ -246,7 +267,7 @@ pub(super) fn update(
         if models.iter().any(|(_, m, ..)| m.name == clip.name && m.began == clip.start) {
             continue;
         }
-        let file = model_of(&clip.name);
+        let file = version(&model_of(&clip.name), scene.partner, |f| super::models::asset_root().join(f).exists());
         let many = if scene.paths.contains_key(&clip.name) { 2 } else { 1 };
         let clips = (0..many).map(|n| server.load(GltfAssetLabel::Animation(n).from_asset(file.clone()))).collect();
         let body: Handle<bevy::scene::Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(file));
