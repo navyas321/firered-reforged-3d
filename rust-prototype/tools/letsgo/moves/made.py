@@ -402,6 +402,12 @@ def draw_picture(name, e, words, further, infos, out_dir):
                 break
 
 
+def light_table(one):
+    """A picture the game's lighting reads, by its name (`fxpt_cmn_lt...`, `..._lta`): not one to lay on the surface (a reading)."""
+    stem = one['file'].rsplit('/', 1)[-1]
+    return stem.startswith('fxpt_cmn_lt') or stem.split('-')[0].split('.')[0].endswith('_lta')
+
+
 def bake(e, words, further, infos, out_dir):
     """The emitter's picture by its block's words, as Brilliant Diamond's: each picture's channels (`bd_particles.picture_of`), the further
     ones joined to the first (`combined`). A mesh whose pictures slide apart cannot be joined: it is marked (`lacks`)."""
@@ -421,7 +427,7 @@ def bake(e, words, further, infos, out_dir):
     sliding = 'mesh' in e and 'second' in picture
     for k in (1, 2):
         one, blends = further.get(k), (words.get('_ColorTexture%dBlendType' % k, 0), words.get('_AlphaTexture%dBlendType' % k, 0))
-        if not one or not any('BlendType' in name for name in words):
+        if not one or 'mesh' in e and light_table(one) or not any('BlendType' in name for name in words):
             continue
         if sliding:     # the player joins the two it wears: the second's colour and alpha may be added or taken away; a third is not worn
             for key, blend in (('colour_join', blends[0]), ('join', blends[1])):
