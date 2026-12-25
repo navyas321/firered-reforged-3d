@@ -33,6 +33,8 @@ pub struct Step {
     pub fov: f32,
     pub handle: u32,
     pub file: String,
+    /// `particle`: the frames its file has already run when it starts.
+    pub ahead: f32,
     pub scale: Option<[f32; 3]>,
     pub variant: u32,
     /// The one side of the user this step plays for (0 the player's, 1 the foe's); none: both.
@@ -2095,6 +2097,17 @@ mod tests {
         assert_eq!(born[0].rgba, [1., 0.5, 2., 0.5]);
         assert_eq!(born[2].rgba, [1.; 4]);
         assert!(m.files["made.ptcl"][0].picture.as_ref().expect("its picture").linear);
+    }
+
+    #[test]
+    fn a_particle_step_that_has_already_run_has_its_older_particles_from_its_first_frame() {
+        // AURORA BEAM's beam starts 80 frames into its file; here 8, over waves every 5 frames.
+        let made = |ahead: &str| Made::parse(&format!(
+            r#"{{"format":1,"move":{{"rate":60,"end":120,"steps":[{{"at":10,"to":90,"do":"particle","handle":1,"file":"made.ptcl"{ahead}}}]}},
+              "files":{{"made.ptcl":[{{"duration":10,"count":3,"every":5,"life":20,"size":[50,50,50]}}]}}}}"#)).expect("the made-up move reads");
+        assert_eq!(made("").sprites(10., anchor).len(), 3);
+        assert_eq!(made(r#","ahead":8"#).sprites(10., anchor).len(), 6);
+        assert!(made(r#","ahead":8"#).sprites(9., anchor).is_empty(), "nothing before the step's own start");
     }
 
     #[test]
