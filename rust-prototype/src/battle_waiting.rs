@@ -60,6 +60,7 @@ pub fn fitted(clips: &[Clip], battlers: &[Battler], safe: Safe, walls: &[[[f32; 
             for b in by {
                 let mut carried = carry(clip, b);
                 if inside(&carried, &[(b.at, b.height)], safe, false) && clear(&carried, &[(b.at, b.height)], &walls) {
+                    carried.cuts_head = !inside(&carried, &[(b.at, b.height)], safe, true);
                     return (carried, true);
                 }
             }
@@ -325,8 +326,14 @@ const HEAD_ROOM: f32 = 0.04;
 /// `pose` of a camera that opens a battle on one Pokemon (its feet's place and its height), with the whole of it under the picture's top.
 /// The legendaries' camera is one path for all of them, a fixed way off: a taller one is seen from farther back along the camera's own
 /// line of sight, so what stands in the middle of the picture stays there.
-pub fn holds_head(pose: Pose, _feet: [f32; 3], _height: f32) -> Pose {
-    pose
+pub fn holds_head(pose: Pose, feet: [f32; 3], height: f32) -> Pose {
+    let f = pose.forward;
+    let level = (1. - f[1] * f[1]).max(1e-6).sqrt();
+    let up = [-f[1] * f[0], 1. - f[1] * f[1], -f[1] * f[2]].map(|v| v / level);
+    let head = [feet[0] - pose.eye[0], feet[1] + height - pose.eye[1], feet[2] - pose.eye[2]];
+    let along = |v: [f32; 3]| (0..3).map(|a| head[a] * v[a]).sum::<f32>();
+    let back = (along(up) / ((1. - 2. * HEAD_ROOM) * (pose.fov / 2.).tan()) - along(f)).max(0.);
+    Pose { eye: std::array::from_fn(|a| pose.eye[a] - f[a] * back), ..pose }
 }
 
 /// Which clip plays and how far it is.
@@ -350,7 +357,7 @@ impl Waiting {
     /// `dt` seconds on, where the camera is, of the clips that may be played (`ok`, by `keeps`); None without a table or with none that may.
     pub fn pose(&mut self, clips: &[Clip], ok: &[bool], dt: f32) -> Option<Pose> {
         let may = |i: usize| i < clips.len() && ok.get(i) == Some(&true);
-        let first = || clips.iter().position(|c| c.name == FIRST).filter(|&i| may(i)).or_else(|| (0..clips.len()).find(|&i| may(i)));
+        let first = || clips.iter().position(|c| c.name == FIRST).filter(|&i| may(i)).or_else(|| (0..clips.len()).find(|&i| may(i) && !clips[i].cuts_head));
         let mut now = match self.now {
             Some(i) if may(i) => i,
             _ => {
