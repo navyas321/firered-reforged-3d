@@ -982,5 +982,5 @@ def test_a_part_that_fades_with_the_view_angle_says_its_two_numbers():
 
     assert of(2, 0.0, 2.0) == [0.0, 2.0]
     assert of(1, 1.0, 0.0) == [1.0, 0.0]
-    assert of(2, 1.0, 0.3) == [1.0, struct.unpack("<f", struct.pack("<f", 0.3))[0]]
+    assert of(2, 1.0, 0.3) == [1.0, 0.3]
     assert of(0, 1.0, 0.0) is None
