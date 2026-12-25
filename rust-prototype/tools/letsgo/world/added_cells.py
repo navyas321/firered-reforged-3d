@@ -10,6 +10,7 @@ MB_HOT_SPRINGS = 0x28
 BATH = 40      # in hundredths of a cell: a hot spring's floor lies so far under its rim, the bathers' legs under the water
 MB_WATERFALL = 0x13
 MB_OPEN_WATER = (0x10, 0x11, 0x12, 0x15)      # a shut cell of one of these is a rock standing in the water (R15: by itself, no land)
+MB_CAVE_DOOR = 0x60
 BY_BEHAVIOUR = {MB_TALL_GRASS: 'tallgrass', MB_SHALLOW_WATER: 'sand', MB_PUDDLE: 'sand', MB_SAND: 'sand', MB_MOUNTAIN_TOP: 'rock', MB_ROCK_STAIRS: 'stairs',
                 MB_ICE: 'ice', MB_THIN_ICE: 'thin_ice', MB_LADDER: 'ladder', MB_FALL_WARP: 'pit',
                 MB_WATERFALL: 'waterfall'}
@@ -186,6 +187,13 @@ def table(place, zone):
     ledges = {(x, z): DROPS[rows[z][x]] for x, z in walked if rows[z][x] in DROPS}
     kinds = {c: _ground(place, zone, *c) for c in walked}
     kinds.update({c: 'ladder_up' for c in _up_ladders(place) if kinds.get(c) == 'ladder'})
+    # a cave's mouth has no ground of its own: it wears what leads into it (past a flight), where that is sand or rock
+    for x, z in [c for c in walked if place['behaviors'][c[1] * width + c[0]] == MB_CAVE_DOOR]:
+        y = z + 1
+        while kinds.get((x, y)) == 'stairs':
+            y += 1
+        if kinds.get((x, y)) in ('sand', 'rock'):
+            kinds[x, z] = kinds[x, y]
     stairs = {c for c in walked if kinds[c] == 'stairs' and c not in ledges}
     heights = _walked_heights(place, zone, walked, ledges, stairs)
     if wet:

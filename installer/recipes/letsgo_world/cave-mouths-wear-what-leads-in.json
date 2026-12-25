@@ -1,0 +1,14 @@
+{
+  "id": "cave-mouths-wear-what-leads-in",
+  "areas": [
+    "kindle_road",
+    "navel_rock_exterior",
+    "outcast_island",
+    "resort_gorgeous",
+    "tanoby_ruins",
+    "three_isle_port"
+  ],
+  "changes": "A cave's mouth wears the sand or rock that leads into it",
+  "gains": "No squares of lawn in the mouths of Tanoby's gates on their sand",
+  "at": "2.1.2"
+}
