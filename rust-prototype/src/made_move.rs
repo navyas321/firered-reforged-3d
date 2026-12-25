@@ -262,6 +262,8 @@ pub struct Emitter {
     /// Where particles are born (moves/FORM.md, `shape`; empty: a filled ball), and radians of the round ones (0: all the way).
     pub shape: String,
     pub arc: f32,
+    /// The radian the arc starts at, from straight ahead (0: straight ahead).
+    pub arc_from: f32,
     /// A donut: units from its ring to the skin of its tube.
     pub tube: f32,
     /// A cone: radians its sides lean from its axis (+z), units it is filled along the axis, the share of the radius in from
@@ -648,12 +650,12 @@ fn travel(keep: f32, age: f32) -> (f32, f32) {
 
 /// Where on an emitter's shape a particle is born, in shares of the radius per axis, and the way it flies from there. `r` are its
 /// own numbers from 0 to 1.
-fn birth(shape: &str, arc: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) {
+fn birth(shape: &str, arc: f32, from: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) {
     let (up, turn) = (r[0] * 2. - 1., r[1]);
     let round = turn * std::f32::consts::TAU;
     let flat = (1. - up * up).max(0.).sqrt();
     let any = [flat * round.cos(), up, flat * round.sin()];
-    let angle = turn * if arc > 0. { arc } else { std::f32::consts::TAU };
+    let angle = from + turn * if arc > 0. { arc } else { std::f32::consts::TAU };
     let level = [angle.sin(), 0., angle.cos()];
     let side = |v: f32| v * 2. - 1.;
     let times = |v: [f32; 3], k: f32| v.map(|c| c * k);
@@ -1483,7 +1485,7 @@ impl Made {
         let age = when - born;
         // Where it is born and the way out of the emitter, the same all its life.
         let own = [r(1), r(2), r(3), r(10)];
-        let (from, way) = if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, own) };
+        let (from, way) = if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, e.arc_from, own) };
         // Where on the shape, and its speed out of it, turn with the shape.
         let mut start: [f32; 3] = std::array::from_fn(|a| from[a] * e.radius[a] + way[a] * e.length * r(11));
         let mut out_of: [f32; 3] = way.map(|w| w * e.speed);
@@ -2143,6 +2145,18 @@ mod tests {
               {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}}]}},"files":{{"f":[{emitter}]}}}}"#
         ))
         .expect("the made-up move reads")
+    }
+
+    #[test]
+    fn an_arc_starts_where_its_file_says_on_both_sides_of_ahead() {
+        // BILL's smoke (sita): a quarter circle about straight ahead, 45 degrees to each side.
+        let m = lone(r#"{"count":200,"life":50,"size":[5,5,5],"shape":"circle","radius":[100,100,100],"arc":1.5708,"arc_from":-0.7854,"follows":true}"#);
+        let at: Vec<[f32; 3]> = m.sprites(1., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().map(|s| s.pos).collect();
+        let share: Vec<f32> = at.iter().map(|p| p[0] / p[0].hypot(p[2])).collect();
+        let (low, high) = share.iter().fold((1f32, -1f32), |(l, h), &x| (l.min(x), h.max(x)));
+        assert_eq!(at.len(), 200);
+        // (200 cards by chance do not reach the two edges themselves: within 45 degrees, and well out to both)
+        assert!((-0.7072..-0.64).contains(&low) && (0.64..0.7072).contains(&high), "{low} {high}");
     }
 
     #[test]
