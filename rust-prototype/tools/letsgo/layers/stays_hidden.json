@@ -1,17 +1,12 @@
 [
  {"place": "berry_forest", "event": "npc:14", "cell": [12, 43], "reason": "no free cell of his spot shows him"},
- {"place": "cinnabar_gym", "event": "npc:2", "cell": [19, 6], "reason": "no free cell of his spot shows him"},
- {"place": "cinnabar_gym", "event": "npc:4", "cell": [7, 9], "reason": "no free cell of his spot shows him"},
  {"place": "cinnabar_gym", "event": "npc:5", "cell": [7, 17], "reason": "no free cell of his spot shows him"},
- {"place": "cinnabar_gym", "event": "npc:8", "cell": [23, 9], "reason": "no free cell of his spot shows him"},
  {"place": "four_island_lorelei_house", "event": "npc:13", "cell": [9, 0], "reason": "no free cell of his spot shows him"},
  {"place": "four_island_lorelei_house", "event": "npc:14", "cell": [10, 0], "reason": "no free cell of his spot shows him"},
  {"place": "lab", "event": "npc:8", "cell": [9, 14], "reason": "a script walks him from his cell"},
  {"place": "mt_ember_exterior", "event": "npc:19", "cell": [38, 10], "reason": "no free cell of his spot shows him"},
  {"place": "mt_ember_exterior", "event": "npc:20", "cell": [48, 20], "reason": "no free cell of his spot shows him"},
  {"place": "navel_rock_summit", "event": "npc:1", "cell": [9, 6], "reason": "a script walks him from his cell"},
- {"place": "route23", "event": "npc:3", "cell": [16, 103], "reason": "a script walks him from his cell"},
- {"place": "saffron_dojo", "event": "npc:5", "cell": [5, 4], "reason": "a script walks him from his cell"},
  {"place": "three_island_dunsparce_tunnel", "event": "npc:1", "cell": [23, 2], "reason": "no free cell of his spot shows him"},
  {"place": "two_island", "event": "npc:7", "cell": [39, 16], "reason": "no free cell of his spot shows him"}
 ]

@@ -140,3 +140,47 @@ def test_one_who_stands_beside_his_pokemon_stays_beside_it():
     _, (moved, _) = judged(zone, place, layer, box(3.8, 5.9, 5.75, 6.5, 2.5))
     at, pet = layer["cells"]["npc:1"], layer["cells"]["npc:2"]
     assert moved == ["npc:1"] and max(abs(at[0] - pet[0]), abs(at[1] - pet[1])) <= 1
+
+
+def rows_of(zone, *cells, **extra):
+    zone.update(source={"pack": "x"}, spots=[{"id": "z:person:%d" % i, "kind": "person", "cell": list(c)} for i, c in enumerate(cells)], **extra)
+    zone["doors"] = [{"cells": [[0, 19]], "dir": "south"}]
+    return zone
+
+
+def test_blaine_takes_let_s_go_s_stage_and_who_stood_there_steps_aside():
+    # his own cell is a carved pocket behind Let's Go's wall; the stage's row is held by a trainer
+    zone = rows_of(zone_of(30, 20, {(x, z) for x in range(30) for z in (8, 9, 10)} - {(23, 9), (19, 10)}), (23, 9), (19, 10))
+    blaine = dict(npc(8, (23, 9), "BLAINE"), script="CinnabarIsland_Gym_EventScript_Blaine")
+    layer = {"cells": {"npc:8": [23, 9], "npc:1": [19, 10]}}
+    _, (moved, left) = judged(zone, place_of(30, 20, [blaine, npc(1, (19, 10), "SCIENTIST")]), layer, box(20.0, 27.0, 10.5, 10.8, 2.5))
+    assert layer["cells"]["npc:8"] == [19, 10] and layer["cells"]["npc:1"] != [19, 10] and sorted(moved) == ["npc:1", "npc:8"] and left == []
+
+
+def test_koichi_takes_let_s_go_s_place_for_the_master():
+    zone = rows_of(zone_of(20, 20, {(x, z) for x in range(10) for z in (3, 5)} | {(4, 4), (6, 4)}), (7, 2))
+    layer = {"cells": {"npc:5": [5, 4]}, "walks": [{"actor": 5, "kind": "short", "ends": []}]}
+    _, (moved, left) = judged(zone, place_of(20, 20, [npc(5, (6, 5), "BLACK_BELT", sight_=2)]), layer, box(4, 7, 4.75, 5.5, 2.5))
+    assert (moved, left) == (["npc:5"], []) and layer["cells"]["npc:5"] == [7, 2]
+
+
+def test_route_23_s_guard_takes_let_s_go_s_place_past_the_line():
+    zone = rows_of(zone_of(30, 20, {(x, z) for x in range(10, 21) for z in (4, 6)} | {(14, 5), (16, 5)}), (15, 2))
+    layer = {"cells": {"npc:3": [15, 5]}, "triggers": [{"cells": [[x, 3] for x in range(30)], "events": []}],
+             "walks": [{"actor": 3, "kind": "short", "ends": []}]}
+    _, (moved, left) = judged(zone, place_of(30, 20, [npc(3, (15, 5), "POLICEMAN")]), layer, box(12, 18, 5.75, 6.5, 2.5))
+    assert (moved, left) == (["npc:3"], []) and layer["cells"]["npc:3"] == [15, 2]
+
+
+def test_one_a_script_walks_from_his_cell_stays_though_let_s_go_has_a_place():
+    zone = rows_of(zone_of(20, 20, {(x, z) for x in range(10) for z in (3, 5)} | {(4, 4), (6, 4)}), (7, 2))
+    layer = {"cells": {"npc:8": [5, 4]}, "walks": [{"actor": 8, "kind": "turn", "ends": [{"from": [5, 4], "to": [9, 4]}]}]}
+    _, (moved, left) = judged(zone, place_of(20, 20, [npc(8, (5, 4), "BLUE")]), layer, box(4, 7, 4.75, 5.5, 2.5))
+    assert moved == [] and [i for i, _ in left] == ["npc:8"]
+
+
+def test_one_in_a_room_the_layers_cut_moves_within_it():
+    zone = zone_of(20, 20, {(x, z) for x in range(2, 10) for z in range(3, 7)})
+    layer = {"cells": {"npc:1": [5, 4]}, "open": [[x, z] for x in range(3, 9) for z in range(3, 6)]}
+    _, (moved, left) = judged(zone, place_of(20, 20, [npc(1, (5, 4))]), layer, box(4.6, 6.4, 4.75, 5.5, 2.5))
+    assert (moved, left) == (["npc:1"], []) and tuple(layer["cells"]["npc:1"]) in {tuple(c) for c in layer["open"]}

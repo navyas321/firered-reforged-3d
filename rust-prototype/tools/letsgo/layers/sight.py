@@ -127,6 +127,7 @@ def found(layer, place, zone, seen_at, field=None):
     fronts = {(x - anchors.SIDE_STEPS[d["dir"]][0], y - anchors.SIDE_STEPS[d["dir"]][1])
               for d in zone.get("doors", []) if d.get("dir") in anchors.SIDE_STEPS for x, y in map(tuple, d["cells"])}
     blocked = {tuple(b["cell"]) for b in layer.get("blocked", [])}
+    walked |= {tuple(c) for c in layer.get("open", [])} - blocked      # what the layers cut into Let's Go's ground
     trees = {tuple(c) for c in layer.get("trees", [])} | {tuple(b["cell"]) for b in layer.get("blocked", []) if b.get("what") == "tree"}
     stands = {tuple(c) for c in layer.get("stands", [])}
     gates = {tuple(c) for g in layer.get("gates", []) for c in g.get("cells", [])}
@@ -163,7 +164,7 @@ def found(layer, place, zone, seen_at, field=None):
             left.append((ident, COUNTER_REASON))
             continue
         if n.get("local_id") in scene:
-            left.append((ident, WALK_REASON))
+            left.append((ident, WALK_REASON))      # (Let's Go's own place may still take him: below)
             continue
         ground = water if here in water else walked
         stop = blocked | trees | stands | gates | lines | doors | set(warps.values())
@@ -222,6 +223,51 @@ def found(layer, place, zone, seen_at, field=None):
             break
         else:
             left.append((ident, why))
+    # the fifth branch (D-1856): hidden by Let's Go's own pieces with no cell of his spot to take, he takes Let's Go's own place for a person
+    rows = [s for s in zone.get("spots", []) if s.get("kind") in ("person", "trainer") and "sits" not in s] if zone.get("source") else []
+    for ident, why in list(left):
+        n = npcs.get(ident, {})
+        here = cells[ident]
+        if why not in (NO_CELL, WALK_REASON) or any(w.get("actor") == n.get("local_id") and w.get("kind") != "still"
+                                                    and any(tuple(e["from"]) == here for e in w.get("ends", [])) for w in layer.get("walks", [])):
+            continue      # a script that walks him from his cell holds him there
+        ground = walked | gates
+        reached, queue = set(warps.values()) | doors, deque(sorted(set(warps.values()) | doors))
+        while queue:
+            c = queue.popleft()
+            for dx, dy in anchors.STEPS:
+                to = (c[0] + dx, c[1] + dy)
+                if to not in reached and to in ground and to not in blocked:
+                    reached.add(to)
+                    queue.append(to)
+        leader = str(n.get("script", "")).upper().endswith(anchors.LEADERS)
+        for spot in sorted(rows, key=lambda r: (abs(r["cell"][0] - here[0]) + abs(r["cell"][1] - here[1]), r["cell"][1], r["cell"][0])):
+            c = tuple(spot["cell"])
+            if c == here or c not in walked or not seen_at(c, False):
+                continue
+            if not any((c[0] + dx, c[1] + dy) in reached for dx, dy in anchors.STEPS):
+                continue
+            holders = [k for k, v in cells.items() if k != ident and v == c]
+            aside = None
+            if holders:      # only a gym's leader takes a place somebody has, and only if that one has a cell beside it that shows
+                taken = set(cells.values())
+                aside = leader and len(holders) == 1 and next((to for to in sorted((c[0] + dx, c[1] + dy) for dx, dy in anchors.STEPS)
+                                                               if to in walked and to not in taken | gates | lines | doors and seen_at(to, False)), None)
+                if not aside:
+                    continue
+            if was_read is None:
+                was_read = pinned(layer, place, field)
+            if aside:
+                cells[holders[0]] = aside
+                layer["cells"][holders[0]] = list(aside)
+                layer.get("spots", {}).pop(holders[0], None)
+                moved.append(holders[0])
+            cells[ident] = c
+            layer["cells"][ident] = list(c)
+            layer.setdefault("spots", {})[ident] = spot["id"]
+            moved.append(ident)
+            left.remove((ident, why))
+            break
     if was_read:
         keep(layer, place, was_read)
     return moved, left
