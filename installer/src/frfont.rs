@@ -1,6 +1,7 @@
 //! Setup's words in FireRed's own lettering (owner 12-25, D-1791): the normal font's glyphs, read from the player's own game file once
 //! it is verified, and made into a font in memory, each lit pixel a square. Nothing of the game's art ships: before the file is read the
-//! window keeps its own font, which also stands in for the few signs FireRed has none of (* [ ] \\ _ |).
+//! window keeps its own font. The six signs a path or file name needs and FireRed has none of (* [ ] \\ _ |) are our own drawing in the
+//! same cell (`OWN`), so no such line mixes two fonts.
 
 /// The first widths of `sFontNormalLatinGlyphWidths` (pokefirered src/text.c): how the font is found in a game file of either revision.
 /// Its glyphs lie right before them.
@@ -33,6 +34,37 @@ const CHARS: [(char, u8); 141] = [
     ('ö', 0xF5), ('ù', 0x26), ('ú', 0x27), ('û', 0x28), ('ü', 0xF6), ('Œ', 0x10), ('œ', 0x25), ('‘', 0xB3),
     ('’', 0xB4), ('“', 0xB1), ('”', 0xB2), ('‥', 0xB0), ('…', 0xB0),
 ];
+/// Our own six signs, in FireRed's cell: each sign, the glyph row its drawing starts on (capitals stand on rows 3 to 10) and its
+/// rows, one pixel strokes as FireRed's. Each advances one pixel past its drawing.
+const OWN: [(char, i16, &[&str]); 6] = [
+    ('*', 3, &["..#..", "#.#.#", ".###.", "#.#.#", "..#.."]),
+    ('[', 2, &["###", "#..", "#..", "#..", "#..", "#..", "#..", "#..", "#..", "###"]),
+    ('\\', 2, &["#....", "#....", ".#...", ".#...", "..#..", "..#..", "...#.", "...#.", "....#", "....#"]),
+    (']', 2, &["###", "..#", "..#", "..#", "..#", "..#", "..#", "..#", "..#", "###"]),
+    ('_', 11, &["#####"]),
+    ('|', 2, &["#", "#", "#", "#", "#", "#", "#", "#", "#", "#"]),
+];
+
+/// An own sign's width in pixels and its ink as `runs` gives a glyph's.
+fn drawn(top: i16, rows: &[&str]) -> (u8, Vec<(i16, i16, i16)>) {
+    let mut out = Vec::new();
+    for (y, row) in rows.iter().enumerate() {
+        let ink: Vec<bool> = row.chars().map(|c| c == '#').collect();
+        let mut x = 0;
+        while x < ink.len() {
+            let from = x;
+            while x < ink.len() && ink[x] {
+                x += 1;
+            }
+            if x > from {
+                out.push((top + y as i16, from as i16, x as i16));
+            }
+            x += 1;
+        }
+    }
+    (rows[0].len() as u8 + 1, out)
+}
+
 /// Font units to a pixel; the em is a glyph cell of 16.
 const PIXEL: i16 = 64;
 /// The glyph row under the letters: rows 0 to 10 stand above the line, 11 to 13 below it.
@@ -119,19 +151,30 @@ fn outline(runs: &[(i16, i16, i16)]) -> Vec<u8> {
     out
 }
 
-/// A TrueType file of `CHARS`: glyph 0 is the empty one, glyph n + 1 is `CHARS[n]`.
+/// A TrueType file of `CHARS` and `OWN`: glyph 0 is the empty one, glyph n + 1 is the n-th sign in code point order (the `cmap`'s).
 fn font(glyphs: &[u8], widths: &[u8]) -> Vec<u8> {
-    let count = CHARS.len() + 1;
+    let mut signs: Vec<(char, u8, Vec<(i16, i16, i16)>)> = CHARS
+        .iter()
+        .map(|&(c, id)| {
+            let width = widths[usize::from(id)];
+            (c, width, runs(glyphs, usize::from(id), width))
+        })
+        .chain(OWN.iter().map(|&(c, top, rows)| {
+            let (width, runs) = drawn(top, rows);
+            (c, width, runs)
+        }))
+        .collect();
+    signs.sort_by_key(|s| s.0);
+    let count = signs.len() + 1;
     let (mut glyf, mut loca, mut hmtx) = (Vec::new(), Vec::new(), Vec::new());
     be32(&mut loca, &[0, 0]);
     be16(&mut hmtx, &[6 * i32::from(PIXEL), 0]);
     let mut widest = 6;
-    for &(_, id) in &CHARS {
-        let width = widths[usize::from(id)];
+    for (_, width, runs) in &signs {
+        let width = *width;
         widest = widest.max(width);
-        let runs = runs(glyphs, usize::from(id), width);
         let bearing = runs.iter().map(|r| r.1).min().unwrap_or(0) * PIXEL;
-        glyf.extend(outline(&runs));
+        glyf.extend(outline(runs));
         be32(&mut loca, &[glyf.len() as u32]);
         be16(&mut hmtx, &[i32::from(width) * i32::from(PIXEL), bearing.into()]);
     }
@@ -148,13 +191,13 @@ fn font(glyphs: &[u8], widths: &[u8]) -> Vec<u8> {
     be32(&mut maxp, &[0x0001_0000]);
     be16(&mut maxp, &[count as i32, 512, 128, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0]);
     // cmap, format 4: a segment a character, then the closing one.
-    let segments = CHARS.len() + 1;
+    let segments = signs.len() + 1;
     let pow = 1usize << segments.ilog2();
     let mut cmap = Vec::new();
     be16(&mut cmap, &[0, 1, 3, 1]);
     be32(&mut cmap, &[12]);
     be16(&mut cmap, &[4, 16 + 8 * segments as i32, 0, 2 * segments as i32, 2 * pow as i32, segments.ilog2() as i32, 2 * (segments - pow) as i32]);
-    let codes: Vec<i32> = CHARS.iter().map(|c| c.0 as i32).chain([0xFFFF]).collect();
+    let codes: Vec<i32> = signs.iter().map(|c| c.0 as i32).chain([0xFFFF]).collect();
     be16(&mut cmap, &codes);
     be16(&mut cmap, &[0]);
     be16(&mut cmap, &codes);
@@ -225,7 +268,7 @@ pub(crate) mod tests {
         ctx.set_fonts(fonts);
         let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
             for size in [16.0_f32, 32.0] {
-                let galley = ui.painter().layout_no_wrap("A_[]|*\\".into(), egui::FontId::proportional(size), egui::Color32::BLACK);
+                let galley = ui.painter().layout_no_wrap("A#@{}~^".into(), egui::FontId::proportional(size), egui::Color32::BLACK);
                 let glyphs = &galley.rows[0].glyphs;
                 for g in &glyphs[1..] {
                     let off = g.pos.y - glyphs[0].pos.y;
@@ -236,7 +279,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn egui_draws_the_made_font_at_its_widths_and_falls_back_for_a_sign_it_lacks() {
+    fn egui_draws_the_made_font_at_its_widths_and_our_six_signs_and_falls_back_for_others() {
         let ttf = from_game(&made_up(64, 6)).unwrap();
         let ctx = egui::Context::default();
         let mut fonts = egui::FontDefinitions::default();
@@ -245,9 +288,13 @@ pub(crate) mod tests {
         ctx.set_fonts(fonts);
         let mut wide = 0.0;
         let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
-            // "Ab" at 16 points is two glyphs of 6 pixels; "_" comes from the next font of the family.
+            // "Ab" at 16 points is two glyphs of 6 pixels; our own six have their drawing's width and a pixel; "#" comes from the next font.
+            let of = |t: &str| ui.painter().layout_no_wrap(t.into(), egui::FontId::proportional(16.0), egui::Color32::BLACK).size().x;
+            for (sign, width) in [("*", 6.0), ("[", 4.0), ("]", 4.0), ("\\", 6.0), ("_", 6.0), ("|", 2.0)] {
+                assert!((of(sign) - width).abs() < 0.5, "{sign}: {} for {width}", of(sign));
+            }
             wide = ui.painter().layout_no_wrap("Ab".into(), egui::FontId::proportional(16.0), egui::Color32::BLACK).size().x;
-            assert!(ui.painter().layout_no_wrap("_".into(), egui::FontId::proportional(16.0), egui::Color32::BLACK).size().x > 0.0);
+            assert!(of("#") > 0.0);
         });
         assert!((wide - 12.0).abs() < 1.0, "{wide}");
     }
