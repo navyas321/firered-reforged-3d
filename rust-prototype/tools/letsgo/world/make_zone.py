@@ -362,6 +362,18 @@ def walk_of(zones, zone):
             for y, row in enumerate(z.get('cells', [])) for x, c in enumerate(row) if c not in '# '}
 
 
+def bank_cut(model, origin, banks):
+    """(the ground triangles zone_glb leaves out over `banks`, those of ground it keeps), in the zone's cells."""
+    cut, kept = [], []
+    for material, corners, _ in triangles(model, origin):
+        if not (model['materials'][material]['shader'] or '').startswith(GROUND_SHADERS):
+            continue
+        cell = tuple(math.floor(sum(p[i] for p in corners) / 3) for i in (0, 2))
+        over = [(banks.get(cell), sum(p[1] for p in corners) / 3)] + [(banks[c], h) for c, h in heights_at(*corners, banks)]
+        (cut if any(water is not None and h - water > UNDER_BANK for water, h in over) else kept).append([tuple(p) for p in corners])
+    return cut, kept
+
+
 def middle_of(area, tri):
     """(the walk cell under the triangle's middle, the middle's height) in Let's Go units and cells."""
     mid = [sum(area[v][c] for v in tri) / 3 for c in range(3)]
@@ -4712,7 +4724,7 @@ class Maker:
                 count()
             return made
         for name in left:
-            shut_rows, ice_rows, on_town = None, [], None
+            shut_rows, ice_rows, on_town, bank_sides = None, [], None, []
             try:
                 forget_kept(world, name)
                 files = set()
@@ -4767,12 +4779,23 @@ class Maker:
                     data, missing = zone_glb(whole, wears, pictures, name, boxes, motion=motion, walk=walk, below=below, banks=banks, currents=currents)
                     write(os.path.join(world, 'models', name + '.glb'), data)
                     files.update(['models/%s.glb' % name], worn(data))
+                    if banks:      # the ledge cut over a way by water stands its sides down to it
+                        outside, _ = kind_dress(romfs, world, work, 'town') or plain_dress(world)
+                        worn_side = {role: (donor, how) for donor, wear in outside.get('ground') or () for role, how in wear.items() if role == 'wall'}
+                        cut, kept = bank_cut(whole, zone['origin'], banks)
+                        quads = made_ground.cut_faces(cut, kept, min(banks.values()))
+                        if quads and 'wall' in worn_side:
+                            donor, how = worn_side['wall']
+                            piece, theirs = made_piece(world, made_ground.model_of({'wall': quads}, {'wall': how}, donor[0]), donor, zone)
+                            bank_sides.append(dict(piece, dress=True))
+                            files |= theirs
                     files.update(moving(romfs, json.loads(key), os.path.join(world, 'models', name + '.glb'), log, carried=bool(motion)))
                     if missing:
                         log('world: %s names picture(s) its files do not hold: %s' % (name, ', '.join(missing)))
                 shut = {g['spot']: g['cells'] for what, g in asked[name] if what == 'gate' and g.get('model') and g.get('spot')}
                 taken_ = removable(world, zones[name])
                 placed_, used = place(zones[name], pieces, log, shut=shut, taken=taken_, idle=idle(world, zones[name], taken_))
+                placed_ = placed_ + bank_sides
                 for gate, cells in built:
                     zone = zones[name]
                     middle = [zone['origin'][i] + sum(c[i] for c in cells) / len(cells) + 0.5 for i in (0, 1)]

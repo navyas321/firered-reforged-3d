@@ -1,0 +1,4 @@
+{"id":"cut-bank-sides","areas":["road012","r020d0104_2"],
+"changes":"A ledge cut open over water has its sides down to the water",
+"gains":"Route 12 and Seafoam no longer show bare square holes in a ledge over water",
+"at":"2.1.7"}
