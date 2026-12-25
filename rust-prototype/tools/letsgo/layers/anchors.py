@@ -412,6 +412,116 @@ def workable(place, cells, walked, entrance, held=(), keep=()):
     return out
 
 
+def open_ways(place, cells, walked, entrance, fr_walked, fr_from, held=(), trees=()):
+    """A boulder, a cut tree or a smash rock closes no way FireRed leaves open with its own standing (the Safari Warden's boulder plugged
+    the way to him, and STRENGTH is his gift): the one that does goes to the nearest free walked cell that opens more. Moves `cells`;
+    -> the events moved."""
+    if not fr_walked or not fr_from:
+        return []
+    obstacles = {"npc:%d" % n["local_id"]: tuple(n["at"]) for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith(OBSTACLES)}
+    moving = [i for i in obstacles if i in cells and not i.endswith(":0")]
+    theirs = set(distances(fr_walked - set(obstacles.values()), tuple(fr_from)))
+    asked = [("npc:%d" % n["local_id"], tuple(n["at"])) for n in place.get("npcs", []) if "npc:%d" % n["local_id"] not in obstacles]
+    asked += [("warp:%d,%d" % tuple(w["at"]), tuple(w["at"])) for w in place.get("warps", [])]
+    near = [(0, 0)] + [(a * k, b * k) for a, b in STEPS for k in (1, 2)]  # beside, or across a counter
+    asked = [i for i, at in asked if i in cells and any((at[0] + dx, at[1] + dy) in theirs for dx, dy in near)]
+    fixed = {tuple(c) for c in trees}
+
+    def lost():
+        shut = {tuple(cells[i]) for i in moving} | fixed
+        far = set(distances(walked - shut, entrance))
+        free = set(distances(walked, entrance))
+        met = lambda i, where: any((cells[i][0] + dx, cells[i][1] + dy) in where for dx, dy in near)
+        return [i for i in asked if met(i, free) and not met(i, far)]
+
+    out = []
+    left = len(lost())
+    while left:
+        best = None
+        for ident in moving:
+            here = tuple(cells[ident])
+            taken = {tuple(c) for i, c in cells.items() if i != ident} | {tuple(c) for c in held} | {tuple(entrance)} | fixed
+            for c in sorted(walked - taken - {here}, key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0])):
+                cells[ident] = c
+                n = len(lost())
+                cells[ident] = here
+                if n < left and (best is None or n < best[0]):
+                    best = (n, ident, c)
+                if n == 0:
+                    break
+            if best and best[0] == 0:
+                break
+        if not best:
+            break
+        left, cells[best[1]] = best[0], best[2]
+        out.append(best[1])
+    return out
+
+
+def sealed_things(place, cells, walked, entrance, fr_walked, fr_from, held=(), trees=()):
+    """What FireRed's boulder (tree, rock) seals off behind it lies behind the made one: the thing in a one-way nook, the obstacle at its
+    mouth, nothing else parted (the Warden's Rare Candy). Moves `cells`; -> the events moved."""
+    if not fr_walked or not fr_from:
+        return []
+    width = len(place["tiles"][0])
+    npcs = place.get("npcs", [])
+    stood = {tuple(n["at"]): "npc:%d" % n["local_id"] for n in npcs if str(n.get("graphics", "")).endswith(OBSTACLES)}
+    theirs, without = (set(distances(fr_walked - shut, tuple(fr_from))) for shut in (set(stood), set()))
+    near = lambda c, where: any((c[0] + dx, c[1] + dy) in where for dx, dy in STEPS)
+    out = []
+    for n in npcs:
+        item, at = "npc:%d" % n["local_id"], tuple(n["at"])
+        if not str(n.get("graphics", "")).endswith("ITEM_BALL") or item not in cells or near(at, theirs) or not near(at, without):
+            continue
+        mouth = next((stood[c] for c in ((at[0] + dx, at[1] + dy) for dx, dy in STEPS) if c in stood and stood[c] in cells), None)
+        if mouth is None:
+            continue
+        taken = {tuple(c) for i, c in cells.items() if i not in (item, mouth)} | {tuple(c) for c in held} | {tuple(c) for c in trees} | {tuple(entrance)}
+        shut = taken - {tuple(entrance)} - {tuple(c) for i, c in cells.items() if i.startswith(("warp:", "trigger:", "sign:", "hidden:"))}
+        here, found = tuple(cells[item]), None
+        for p in sorted(walked - taken, key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0])):
+            ways = [(p[0] + dx, p[1] + dy) for dx, dy in STEPS if (p[0] + dx, p[1] + dy) in walked]
+            if len(ways) != 1 or ways[0] in taken:
+                continue
+            q = ways[0]
+            along = (q[1] - p[1], q[0] - p[0])   # pushed across the nook's way, as FireRed's is
+            if not ((q[0] - along[0], q[1] - along[1]) in walked and (q[0] + along[0], q[1] + along[1]) in walked):
+                continue
+            free = set(distances(walked - shut, entrance))
+            if len(free - set(distances(walked - shut - {q}, entrance))) == len(free & {p, q}):
+                found = (p, q)
+                break
+        if found:
+            for ident, cell in zip((item, mouth), found):
+                if tuple(cells[ident]) != cell:
+                    cells[ident] = cell
+                    out.append(ident)
+    return out
+
+
+def aside(place, cells, posts, named, walked, held=()):
+    """One whom the place's on-load script stands elsewhere until a flag keeps his own cell apart from that post where FireRed does
+    (Saffron's door guard: before Silph's door till Mr. Fuji is rescued, beside it after; made, both were before the door, and nobody
+    got in). `posts`: {local id: FireRed cell}; `named`: [FireRed x, z, made x, z]. Moves `cells`; -> the events moved."""
+    made_of = {(x, z): (a, b) for x, z, a, b in named}
+    doors = {tuple(c) for i, c in cells.items() if i.startswith("warp:")}
+    before = {(x + dx, y + dy) for x, y in doors for dx, dy in STEPS}
+    out = []
+    for n in place.get("npcs", []):
+        ident, post = "npc:%d" % n["local_id"], tuple(posts.get(n["local_id"], ()))
+        own = tuple(n["at"])
+        if not post or post == own or ident not in cells or made_of.get(post) != tuple(cells[ident]):
+            continue
+        at = made_of[post]
+        want = (at[0] + own[0] - post[0], at[1] + own[1] - post[1])
+        taken = {tuple(c) for i, c in cells.items()} | {tuple(c) for c in held} | before
+        free = sorted(walked - taken, key=lambda c: (abs(c[0] - want[0]) + abs(c[1] - want[1]), c[1], c[0]))
+        if free:
+            cells[ident] = free[0]
+            out.append(ident)
+    return out
+
+
 BOX, SLACK = 4, 3  # cells: a step box this near one in FireRed is his scene's; he is left where he is only this much farther from it
 
 
