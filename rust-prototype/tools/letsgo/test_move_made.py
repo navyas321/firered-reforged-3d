@@ -242,7 +242,7 @@ def test_a_move_s_sheet_shows_its_cells_in_the_order_its_table_gives(tmp_path, m
     monkeypatch.setattr(made.lg_particles, 'read', lambda data: [{'name': 'punch', 'life': 16, 'size': [1.0, 1.0, 1.0]}])
     monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: {'pictures': {}, 'emitters': [
         {'name': 'punch', 'slots': [{**sheet, 'table': table}]}]})
-    monkeypatch.setattr(made, 'give_borrowed', lambda *a: {})
+    monkeypatch.setattr(made, 'give_borrowed', lambda *a, **k: {})
     monkeypatch.setattr(made.points, 'bake', lambda move, waza: None)
     for step in ('lay', 'square_ends', 'open_cards'):
         monkeypatch.setattr(made, step, lambda *a: None)
@@ -257,6 +257,37 @@ def test_a_move_s_sheet_shows_its_cells_in_the_order_its_table_gives(tmp_path, m
     e, = json.loads((out / 'made' / '4.json').read_text())['files']['f.ptcl']
     # the first cell (the middle of the first of eight) for the first three tenths of the life
     assert e['picture']['frames_at'][:2] == [[0.0, 0.0625], [0.299, 0.0625]]
+
+
+def test_a_cards_picture_that_lies_in_another_file_reaches_the_card(tmp_path, monkeypatch):
+    """THUNDER's cloud names its second picture, the one that shapes it, from another file: it was never given to the card, which
+    then showed its straight edges and was left out."""
+    sheet = {'slot': 0, 'file': 'cloud', 'across': 1, 'down': 1, 'frames': 1, 'wrap': ['mirror', 'mirror']}
+    away = {**sheet, 'slot': 1, 'file': 'smoke', 'wrap': ['clamp', 'clamp']}
+    monkeypatch.setattr(made.lg, 'read', lambda data, number: {'number': number, 'unread': [], 'steps': [
+        {'do': 'particle', 'at': 0, 'to': 9, 'handle': 1, 'file': 'f.ptcl'}]})
+    monkeypatch.setattr(made.lg_particles, 'read', lambda data: [{'name': 'cloud', 'life': 16, 'size': [1.0, 1.0, 1.0]}])
+    monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: {'pictures': {}, 'emitters': [{'name': 'cloud', 'slots': [sheet]}]})
+
+    def lend(waza, data, out_dir, infos, folder=None, further=None):
+        assert folder is None
+        further[(0, 'cloud')] = [away]
+        return {}
+
+    monkeypatch.setattr(made, 'give_borrowed', lend)
+    monkeypatch.setattr(made.points, 'bake', lambda move, waza: None)
+    for step in ('lay', 'square_ends', 'open_cards'):
+        monkeypatch.setattr(made, step, lambda *a: None)
+    waza = tmp_path / 'waza'
+    (waza / 'sequence').mkdir(parents=True)
+    (waza / 'particle' / 'a').mkdir(parents=True)
+    (waza / 'sequence' / 'ew004.bseq').write_bytes(b'')
+    (waza / 'particle' / 'a' / 'f.ptcl').write_bytes(b'')
+    manifest = {'particles': {'a/f.ptcl': {'emitters': [{'name': 'cloud', 'slots': [sheet]}]}}, 'models': {}, 'moves': {'4': {}}}
+    out = tmp_path / 'out'
+    assert made.make(str(waza), str(out), manifest, moves=(4,)) == [4]
+    e, = json.loads((out / 'made' / '4.json').read_text())['files']['f.ptcl']
+    assert e['picture']['shapes'] == ['smoke']
 
 
 def test_a_pokemons_cry_is_played_and_leaves_nothing_out():
