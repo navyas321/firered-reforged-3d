@@ -244,7 +244,7 @@ pub(super) fn image_of(kit: &mut Kit, server: &AssetServer, root: &str, picture:
 }
 
 /// How a particle's quad stands: facing the eye (`eye`: the camera's turn) and turned by its own turn; `flat` in the ground
-/// plane; `upright` facing the eye and staying upright; `stretched` with its long side along its flight as seen (still: up).
+/// plane; `upright` facing the eye and staying upright; `stretched` with its long side along its flight, rolled about it to the eye (still: up).
 /// `pivot` moves it by shares of its size; `quarter` turns the picture's across to run along its length.
 /// What is said in the lens's own space (x right, y up, z ahead) put into the world as the camera stands.
 fn through_lens(pos: &mut [f32; 3], along: &mut Option<[f32; 3]>, strip: &mut [([f32; 3], [f32; 4])], camera: &Transform) {
@@ -262,9 +262,13 @@ fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye:
         "flat" => Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2) * Quat::from_rotation_z(s.turn),
         "upright" => Quat::from_rotation_y(back.x.atan2(back.z)) * Quat::from_rotation_z(s.turn),
         "stretched" => {
-            let way = s.along.map_or(Vec3::Y, Vec3::from);
-            let up = (way - back * way.dot(back)).try_normalize().unwrap_or(eye * Vec3::Y);
-            Quat::from_mat3(&Mat3::from_cols(up.cross(back), up, back)) * Quat::from_rotation_z(s.turn)
+            // Its long side is its way, and it is rolled about that to face the eye as nearly as it can (the stretched mesh's
+            // rule): one flying toward the eye is seen short. Flying straight at the eye, any roll is as good; a still one stands up.
+            let (up, front) = match s.along.and_then(|way| Vec3::from(way).try_normalize()) {
+                Some(way) => (way, (back - way * way.dot(back)).try_normalize().unwrap_or_else(|| way.any_orthonormal_vector())),
+                None => ((Vec3::Y - back * back.y).try_normalize().unwrap_or(eye * Vec3::Y), back),
+            };
+            Quat::from_mat3(&Mat3::from_cols(up.cross(front), up, front)) * Quat::from_rotation_z(s.turn)
         }
         // In its emitter's own plane: the emitter's turn, not the eye's.
         "own" => s.turn3.map_or_else(|| Quat::from_rotation_z(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z)),
@@ -514,11 +518,13 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                 })
                 .clone();
             match entities_bend.next() {
-                Some((_, mut transform, mut worn, mut seen, mut drawn)) => {
+                Some((entity, mut transform, mut worn, mut seen, mut drawn)) => {
                     *transform = place;
                     worn.0 = material;
                     drawn.0 = shape;
                     *seen = Visibility::Visible;
+                    // The bounds are still the first shape's (see the plain material's below).
+                    c.entity(entity).try_insert_if_new(bevy::camera::visibility::NoFrustumCulling);
                 }
                 None => {
                     c.spawn((mark.clone(), MadeSprite, MadeBend, Mesh3d(shape), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
@@ -565,11 +571,12 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                 })
                 .clone();
             match entities_two.next() {
-                Some((_, mut transform, mut worn, mut seen, mut drawn)) => {
+                Some((entity, mut transform, mut worn, mut seen, mut drawn)) => {
                     *transform = place;
                     worn.0 = material;
                     drawn.0 = shape;
                     *seen = Visibility::Visible;
+                    c.entity(entity).try_insert_if_new(bevy::camera::visibility::NoFrustumCulling);
                 }
                 None => {
                     c.spawn((mark.clone(), MadeSprite, MadeTwo, Mesh3d(shape), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
