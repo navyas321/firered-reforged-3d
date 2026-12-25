@@ -61,7 +61,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 56
 ROOMS = 1      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 27      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 28      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -2123,7 +2123,10 @@ def rock_on_sides(zone, dress, edge, letter, letters, under):
     lengths = lambda foot, high, wet: [n for n, cuts in every.items() if fits(cuts, foot, high, wet)]
     out = []
     inside = edge.get('inside') or {}
-    for (x, z), turn, scale, which, foot, high, wet, ends in made_edges.on_sides(sides, lengths, bool(edge.get('corner')), bool(inside)):
+    turned, whole = bool(edge.get('corner')), bool(edge.get('boxed'))      # a cave's rock: no corner that does not fit, nothing squeezed
+    if turned and whole:
+        turned = lambda foot, high, wet: bool(fits([edge['corner']], foot, high, wet))
+    for (x, z), turn, scale, which, foot, high, wet, ends in made_edges.on_sides(sides, lengths, turned, bool(inside), whole=whole):
         cuts = fits([edge['corner']] if which == 'corner' else every[which], foot, high, wet)
         west, east = ends if turn in (0, 270) else ends[::-1]      # the piece's own ends
         if (west or east) and which == 1:
@@ -3215,7 +3218,7 @@ def edge_shapes(romfs, world, work, asked, boxed=False):
     if not lengths:
         let_go(source)
         return None, set()
-    found = asked.get('corner') and made_edges.corner(source[0], source[3], asked['material'])
+    found = asked.get('corner') and made_edges.corner(source[0], source[3], asked['material'], boxed=boxed)
     if found:
         uri, theirs, lift = edge_model(world, source, found)
         corner = (uri, lift)
@@ -3224,7 +3227,7 @@ def edge_shapes(romfs, world, work, asked, boxed=False):
         files |= theirs
     let_go(source)
     model, lift = lengths[max(lengths)][0]      # what a wall the layers shut wears (made_blocked)
-    return dict(model=model, lift=lift, length=max(lengths), lengths=lengths, corner=corner, **({'inside': inside} if inside else {}), **({'heights': heights} if heights else {}), **({'raised': longer} if longer else {}), **({'tall': tall} if tall else {})), files
+    return dict(model=model, lift=lift, length=max(lengths), lengths=lengths, corner=corner, **({'inside': inside} if inside else {}), **({'heights': heights} if heights else {}), **({'raised': longer} if longer else {}), **({'tall': tall} if tall else {}), **({'boxed': True} if boxed else {})), files
 
 
 def footprint(model):
