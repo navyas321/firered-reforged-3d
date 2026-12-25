@@ -93,7 +93,12 @@ def merge(move, records, manifest):
                 e['soft'] = told[i]['soft']
             slots = told[i]['slots'] if named else []
             first = next((s for s in slots if s.get('file')), None)
-            if first and 'bend' in e:
+            seen = next((s for s in slots if s.get('slot') == 1 and s.get('file')), None) if 'shift' in e else None
+            if 'shift' in e and not (first and seen and first is not seen):
+                del e['shift'], e['bend_over']      # one picture alone: drawn as before
+            if first and 'shift' in e:
+                shifted(e, seen, first)
+            elif first and 'bend' in e:
                 bent(e, first, slots)
             elif first:
                 # the manifest holds a picture's stem
@@ -144,6 +149,21 @@ def bent(e, first, slots):
         k[1] *= s.get('repeat', [1, 1])[1]
     if slide != [[1.0, 1.0, 0.0, 0.0]] * 2:
         e['slide'] = slide
+
+
+def shifted(e, seen, map_):
+    """The pictures of an emitter whose first picture only shifts where the second is read: the second is the card's picture, the
+    first is worn as `second` (its map), and the lies and wraps change places with them."""
+    named = lambda s: {'file': 'pictures/%s.png' % s['file'], 'across': s.get('across') or 1, 'down': s.get('down') or 1, 'frames': s.get('frames') or 1}
+    e['picture'] = named(seen)
+    e['picture']['second'] = named(map_)
+    if all(s.get('wrap') and None not in s['wrap'] for s in (seen, map_)):
+        e['picture']['wrap'] = [seen['wrap'], map_['wrap']]
+    slide = [list(k) for k in e.get('slide') or [[1.0, 1.0, 0.0, 0.0]] * 2][::-1]
+    for k, s in zip(slide, (seen, map_)):
+        k[0] *= s.get('repeat', [1, 1])[0]
+        k[1] *= s.get('repeat', [1, 1])[1]
+    e['slide'] = slide
 
 
 def models_of(move, held):
@@ -397,6 +417,11 @@ def lay(files, infos, out_dir):
             if not e.get('picture'):
                 continue
             words, further = e.pop('said', None), e.pop('pictures', {})
+            if 'shift' in e:
+                sampled(e['picture'], infos.get(name, {}), out_dir)
+                sampled(e['picture']['second'], infos.get(name, {}), out_dir)
+                e['picture']['second']['linear'] = True
+                continue
             if 'bend' in e:
                 # A map and a mask: nothing of theirs is shaped or painted.
                 e.pop('combine', None)
@@ -637,7 +662,7 @@ def shows_at_border(name, e, out_dir, info=None):
 def card(e):
     """Whether the emitter `e` is drawn as a flat card with a picture: a mesh has its own shape, a trail its own rule (`square_ends`), and
     a streak's ends are its own shape."""
-    return bool(e.get('picture')) and 'mesh' not in e and 'trail' not in e and e.get('draw') != 'stretched' and 'bend' not in e
+    return bool(e.get('picture')) and 'mesh' not in e and 'trail' not in e and e.get('draw') != 'stretched' and 'bend' not in e and 'shift' not in e
 
 
 def open_cards(files, out_dir):
@@ -676,7 +701,7 @@ STOOD_IN = frozenset(('damage',))
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
 DRAWN = frozenset(('slide', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
-                   'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'bend', 'bend_over', 'bend_reach', 'bend_masked'))
+                   'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode')
 # Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).
