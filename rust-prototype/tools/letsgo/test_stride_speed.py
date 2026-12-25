@@ -121,9 +121,18 @@ def test_the_feet_are_read_whatever_skin_the_mesh_of_them_is_on():
         p = os.path.join(d, 'two.glb')
         make_glb(p, CYCLE, other_skin_first=True)
         rig = S.Rig(p)
-        assert len(rig.skin_data()[2]) == 6, len(rig.skin_data()[2])   # both meshes, each vertex once
+        assert len(rig.skin_data()[2]) == 9, len(rig.skin_data()[2])   # both meshes
         got = S.measure_glb(p)
         assert abs(got['stride_speed'][1] - 1.0) < 0.05, got
+
+
+def test_a_step_far_under_the_recorded_figure_is_left_out():
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'foot.glb')
+        make_glb(p, CYCLE)
+        assert S.measure_glb(p, recorded=[0, 2.5, 0], least=0.5)['stride_speed'][1] == 0.0
+        assert abs(S.measure_glb(p, recorded=[0, 1.5, 0], least=0.5)['stride_speed'][1] - 1.0) < 0.05
+        assert abs(S.measure_glb(p, recorded=[0, 2.5, 0])['stride_speed'][1] - 1.0) < 0.05
 
 
 def test_a_model_with_no_foot_has_no_stride():

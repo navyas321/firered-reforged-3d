@@ -123,12 +123,11 @@ class Rig:
 
     def skin_data(self):
         """(joint node list, inverse bind [J,4,4], positions [V,3], joints [V,4], weights [V,4]) of every skinned mesh,
-        concatenated: each skin's joints are listed after the ones before it, and a vertex list that several materials
-        share is read once. Brilliant Diamond's models have a skin for each mesh (hair, feelers, body): reading the first
+        concatenated: each skin's joints are listed after the ones before it. Brilliant Diamond's models have a skin for each mesh (hair, feelers, body): reading the first
         alone left their feet out."""
         if hasattr(self, '_skin'):
             return self._skin
-        pos, jts, wts, joints, ibm, base, seen = [], [], [], [], [], {}, set()
+        pos, jts, wts, joints, ibm, base = [], [], [], [], [], {}
         for n in self.nodes:
             if 'skin' not in n or 'mesh' not in n:
                 continue
@@ -142,10 +141,6 @@ class Rig:
                 at = prim['attributes']
                 if 'JOINTS_0' not in at or 'WEIGHTS_0' not in at:
                     continue
-                key = (k, at['POSITION'], at['JOINTS_0'], at['WEIGHTS_0'])
-                if key in seen:
-                    continue
-                seen.add(key)
                 pos.append(accessor(self.j, self.b, at['POSITION']))
                 jts.append(accessor(self.j, self.b, at['JOINTS_0']).astype(int) + base[k])
                 wts.append(accessor(self.j, self.b, at['WEIGHTS_0']))
@@ -686,7 +681,7 @@ def bounds_at(pace, dur, stride, air):
     return flight > 0 and air * dur / flight >= RATE_LO
 
 
-def measure_glb(path, recorded=None):
+def measure_glb(path, recorded=None, least=0.0):
     """What the importers write into a made model's data: {'stride_speed': [0, walk, run] m/s, 'plant_start_s': [0, walk,
     run], and 'clip_warp' [null, {dur, knots}, {dur, knots}] only for a clip that slides over the bound as it is}. A clip with no planted foot (a flier, a crawler, no clip) has 0: the game then keeps the recorded clip_speed."""
     rig = Rig(path)
@@ -699,6 +694,9 @@ def measure_glb(path, recorded=None):
         if clip in rig.clips and rig.feet():
             dur, _, paths = rig.foot_paths(clip)
             stride, _ = analyse(paths, dur)
+            # `least`: a figure under this share of the one the game records is no foot's step (a fin's tip, a tail's): left out.
+            if stride and recorded and stride < least * recorded[i]:
+                stride = None
             if stride:
                 speed[i] = round(stride, 4)
                 start[i] = start_phase(paths, dur)
@@ -726,11 +724,11 @@ def measure_glb(path, recorded=None):
     return out
 
 
-def import_fields(path, label='', recorded=None):
+def import_fields(path, label='', recorded=None, least=0.0):
     """measure_glb for an importer: a model whose clips cannot be read is imported without the two fields (the game then
     plays its recorded clip speeds), and says so. `recorded` = the entry's clip_speed [Idle, Walk, Run] (see choose_hop_over)."""
     try:
-        return measure_glb(path, recorded=recorded)
+        return measure_glb(path, recorded=recorded, least=least)
     except MemoryError:
         raise
     except Exception as e:  # one model must not stop the import of the others
