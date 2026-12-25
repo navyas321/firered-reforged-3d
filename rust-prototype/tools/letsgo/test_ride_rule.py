@@ -80,6 +80,47 @@ def test_rideable_needs_the_kinds_motions_on_both_models():
     assert [e.get('ride_medium') for e in manifest[1:3]] == ['water', 'land'], 'a sea state in the player pack makes a water rider'
 
 
+def test_the_players_float_is_lent_to_a_swimmer(monkeypatch):
+    """The swimmers' packs hold no floating motion; the player's hold one. Lent as `Float`, carried by bone name, its pelvis
+    moved by the difference of the two standing pelvises (58 to 78 here: the float's 87 becomes 107)."""
+    body = lambda waist, arm: [bone('Origin', -1, (0., 0., 0.)), bone('Waist', 0, (0., waist, 0.)), bone('Arm', 1, (arm, 0., 0.))]
+    packs = {'hero.gfpak': body(58., 8.), 'tr0036_00_swimmerm.gfpak': body(78., 11.), 'tr0037_00_swimmerf.gfpak': body(72., 9.),
+             'tr9999_00_swimmerm.gfpak': [bone(n, -1, (0., 1., 0.)) for n in ('Waist', 'Tail', 'Wing', 'Horn')]}
+    spread = (0.0, 0.7071, 0.0, 0.7071)
+    float_ = dict(frames=161, fps=60, visible={}, events=[], bones={
+        'Waist': dict(scale=None, rot=[(0, (0., 0., 0., 1.))], trans=[(0, (-4., 87., -16.)), (160, (-4., 89., -16.))]),
+        'Arm': dict(scale=None, rot=[(0, spread)], trans=None)})
+    monkeypatch.setattr(ride_rule, 'player_model', lambda pack: (pack, dict(bones=packs[pack])))
+    monkeypatch.setattr(ride_rule.gfpak, 'name_hashes', lambda pack: {})
+    monkeypatch.setattr(ride_rule.anim_names, 'resolve', lambda files, hashes: {'fi0160_float01_loop': float_} if files == 'hero.gfpak' else {})
+    lines = []
+    got = ride_rule.float_clips('hero.gfpak', 'tr0036_00_swimmerm.gfpak', lines)
+    clip = got['Float']
+    assert list(got) == ['Float'] and not lines and (clip['frames'], clip['fps']) == (161, 60), 'a loop of 2.68 s'
+    assert clip['bones']['Waist']['trans'] == [(0, (-4., 107., -16.)), (160, (-4., 109., -16.))]
+    assert clip['bones']['Arm']['rot'] == [(0, spread)]
+    # The waist's mean height as the model is made: the file is in centimetres, and the model's own floor lift stands under it.
+    assert ride_rule.float_waist(clip, 0.0) == 1.08 and ride_rule.float_waist(clip, 0.02) == 1.1
+    assert ride_rule.float_clips('hero.gfpak', 'tr0001_00_hiker.gfpak', lines) == {} and not lines, 'no swimmer, no clip'
+    assert ride_rule.float_clips('tr0037_00_swimmerf.gfpak', 'tr0036_00_swimmerm.gfpak', lines) == {}
+    assert 'holds no floating motion' in lines[-1]
+    assert ride_rule.float_clips('hero.gfpak', 'tr9999_00_swimmerm.gfpak', lines) == {}
+    assert 'shares only 25% of the bones' in lines[-1], lines
+
+
+def test_real_packs_the_swimmers_take_every_bone_of_the_float():
+    if not ROMFS:
+        print('SKIPPED test_real_packs_the_swimmers_take_every_bone_of_the_float: no FIRERED_LETSGO_ROMFS (the real packs are not here)')
+        return
+    tr = os.path.join(ROMFS, 'bin', 'archive', 'chara', 'data', 'tr')
+    hero = os.path.join(tr, 'tr0001_00_hero.gfpak')
+    for pack, low, high in (('tr0036_00_swimmerm', 0.5, 1.3), ('tr0037_00_swimmerf', 0.5, 1.3), ('tr0037_02_swimmerf', 0.5, 1.3)):
+        lines = []
+        clip = ride_rule.float_clips(hero, os.path.join(tr, pack + '.gfpak'), lines)['Float']
+        assert not lines and round(clip['frames'] / clip['fps'], 2) == 2.68 and {'Waist', 'LThigh', 'RArm'} <= set(clip['bones'])
+        assert low < ride_rule.float_waist(clip, 0.0) < high, (pack, ride_rule.float_waist(clip, 0.0))
+
+
 def test_real_packs_eighteen_kinds_have_their_riders():
     if not ROMFS:
         print('SKIPPED test_real_packs_eighteen_kinds_have_their_riders: no FIRERED_LETSGO_ROMFS (the real packs are not here)')
