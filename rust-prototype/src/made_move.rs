@@ -2167,6 +2167,21 @@ mod tests {
     }
 
     #[test]
+    fn a_card_keeps_a_chance_share_of_its_whole_first_speed_where_its_emitter_says_so() {
+        // BILL's smoke: a line's push along its way, a share of 0.8 by chance. Without the number every card goes all of it.
+        let of = |more: &str| lone(&format!(r#"{{"count":24,"life":100,"size":[5,5,5],"push":10,"direction":[1,0,0]{more}}}"#)).sprites(10., anchor);
+        let (full, shared) = (of(""), of(r#","speed_random":0.8"#));
+        let from = anchor(0, 0).pos;
+        let went = |cards: &[Sprite]| -> Vec<f32> { cards.iter().map(|c| (c.pos[0] - from[0]).abs()).collect() };
+        let (full, shared) = (went(&full), went(&shared));
+        assert_eq!((full.len(), shared.len()), (24, 24));
+        let whole = full[0];
+        assert!(whole > 0. && full.iter().all(|&w| (w - whole).abs() < 1e-4), "{full:?}");
+        assert!(shared.iter().all(|&w| w >= 0.2 * whole - 1e-4 && w <= whole + 1e-4), "{shared:?}");
+        assert!(shared.iter().any(|&w| w < 0.5 * whole) && shared.iter().any(|&w| w > 0.7 * whole), "{shared:?}");
+    }
+
+    #[test]
     fn a_particle_keeps_a_share_of_its_speed_and_falls_as_its_emitter_says() {
         let m = Made::parse(
             r#"{"format":1,"move":{"rate":60,"end":200,"steps":[{"at":0,"to":100,"do":"particle","handle":1,"file":"made.ptcl"}]},
