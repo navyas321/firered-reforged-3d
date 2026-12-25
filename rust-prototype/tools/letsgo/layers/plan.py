@@ -159,7 +159,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
         walked = {(x, y) for x, y in walked if x0 <= x < x1 and y0 <= y < y1}
     ways = _ways(place, file, table, data)
     for source in ways:
-        fr_from = zone_form.fr_entrance(place, source, walked, firered.get(source))
+        fr_from = zone_form.fr_entrance(place, source, walked)
         zone_from = next((c for c in (zone_form.entrance(zone, z) for z in table.zones_of.get(source, ())) if c is not None), None)
         if zone_from is None and source in here:  # come from the other part of this zone: the edge of this one that faces it
             side = next((c["direction"] for c in place.get("connections", []) if c["map"] == source), None)
