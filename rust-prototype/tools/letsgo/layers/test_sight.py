@@ -104,6 +104,16 @@ def test_a_ball_is_not_moved_into_a_way_s_one_cell():
     assert moved == [] and layer["cells"]["npc:1"] == [5, 5]
 
 
+def test_a_hidden_cut_cell_is_shut_again_unless_something_needs_it():
+    """Cinnabar Gym: cuts under Let's Go's black surround covered RED. A sign's cell below it and a walk's cells stay."""
+    zone = zone_of(12, 8, {(x, z) for x in range(12) for z in range(8) if z != 5})
+    layer = {"cells": {"sign:8,3": [8, 3]}, "open": [[5, 4], [5, 3], [8, 4], [2, 4]],
+             "walks": [{"actor": 1, "steps": ["up"], "ends": [{"from": [2, 5], "to": [2, 4]}]}]}
+    assert sight.shut_cut(layer, zone, lambda c, ball: False) == [(5, 3), (5, 4)]
+    assert layer["open"] == [[8, 4], [2, 4]] and [b["cell"] for b in layer["blocked"]] == [[5, 3], [5, 4]]
+    assert sight.shut_cut({"cells": {}, "open": [[5, 4]]}, zone, lambda c, ball: True) == []
+
+
 def test_the_lab_s_three_starter_balls_stay_on_their_table(monkeypatch):
     """Oak's lab, the first room: balls 5, 6 and 7 moved off the table and BLUE stopped beside none."""
     zone, place = zone_of(20, 20), place_of(20, 20, [npc(5, (8, 4), "ITEM_BALL"), npc(6, (9, 4), "ITEM_BALL"), npc(7, (10, 4), "ITEM_BALL")])
