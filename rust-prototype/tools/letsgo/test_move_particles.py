@@ -863,6 +863,14 @@ def test_a_material_that_fades_by_how_it_faces_the_eye_holds_its_move():
     assert 'fresnel' not in bd_particles.emitter('made', system(), {'_FresnelAlphaType': 0.0}).get('unread', ())
 
 
+def test_a_fragment_fresnel_fades_the_part_between_its_two_numbers_by_the_view_angle():
+    # `_FresnelAlphaRef` with type 1: the two numbers of the fade by how squarely the surface faces the eye, what the game draws as `view_fade`.
+    e = bd_particles.emitter('made', system(), {'_FresnelAlphaType': 1.0, '_fresnel': [0.01, 0.3]})
+    assert e['view_fade'] == [0.01, 0.3] and 'fresnel' not in e.get('unread', ())
+    other = bd_particles.emitter('made', system(), {'_FresnelAlphaType': 2.0, '_fresnel': [0.0, 1.0]})
+    assert 'view_fade' not in other and 'fresnel' in other['unread']
+
+
 def test_a_pictures_repeat_and_slide_are_read_for_its_first_two_pictures():
     # Tail Whip, Sand Attack, String Shot, Confusion: a mesh wears a picture laid several times over it, sliding, and the second
     # picture moves on its own. Per picture: times across and down, then how far across and down it slides a frame (a reading).

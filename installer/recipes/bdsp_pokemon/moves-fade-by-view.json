@@ -1,0 +1,7 @@
+{
+  "id": "moves-fade-by-view",
+  "areas": "all",
+  "changes": "Brilliant Diamond's moves with parts that fade by the view angle play with their own effects",
+  "gains": "More moves with Brilliant Diamond's own effects",
+  "at": "2.2.0"
+}
