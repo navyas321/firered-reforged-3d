@@ -5,7 +5,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 use crate::floor_geom::{Rect, Side};
 use crate::cell_kinds::*;
-use crate::open_sky::*;
 use crate::furniture_plan::*;
 
 /// BL-3256: the rule for every stairs and escalator a built room draws: each cell of the way on and off it warps. FireRed
