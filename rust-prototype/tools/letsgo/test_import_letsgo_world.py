@@ -351,3 +351,58 @@ def test_beside_other_importers_the_world_claims_what_its_largest_place_takes(tm
     steps[0] = lambda romfs, world, say: seen.append(stage.par.read_figure(stage.par.claim_file(claims, os.getpid())))
     stage.make('romfs', game(tmp_path), say=lambda line: None, steps=steps)
     assert seen == [stage.LARGEST] and not os.path.exists(stage.par.claim_file(claims, os.getpid()))
+
+
+def test_a_run_of_named_places_takes_what_was_read_last_time_while_nothing_it_was_read_from_changed(tmp_path, monkeypatch):
+    """The reading, the layers and the added places cost every run of the standing world about seven minutes, whatever places it named."""
+    ran = []
+    out = game(tmp_path)
+    data = tmp_path / 'data'
+    monkeypatch.setenv('FR3D_WORLD_READ_CACHE', str(tmp_path / 'kept'))
+
+    def read(romfs, world, say):
+        ran.append('read')
+        with open(data / 'world.json') as f:
+            said = f.read()
+        os.makedirs(os.path.join(world, 'zones'), exist_ok=True)
+        with open(os.path.join(world, 'zones', 'a.json'), 'w') as f:
+            f.write(said)
+
+    def lay(world, data):
+        ran.append('lay')
+        with open(os.path.join(data, 'field.json')) as f:
+            f.read()
+        os.makedirs(os.path.join(world, 'layers'), exist_ok=True)
+        with open(os.path.join(world, 'layers', 'a.json'), 'w') as f:
+            f.write('laid')
+        return 'laid'
+    add = lambda world, data, say: ran.append('added')
+
+    def make(romfs, world, work, log, only=None):
+        with open(os.path.join(world, 'zones', 'a.json')) as f:
+            ran.append(f.read())
+        with open(os.path.join(world, 'zones', 'a.json'), 'w') as f:
+            f.write('{"shut": "by the maker"}')
+
+    def dress(second, world, say, only=None):
+        return []
+    run = lambda only: stage.make('romfs', out, say=lambda line: None, steps=(read, lay, add, make, dress), **only)
+    run(dict(only=['a']))
+    assert ran[:3] == ['read', 'lay', 'added']
+    first = ran[3]      # the zone as the reading, the added places and the arenas leave it
+    ran.clear()
+    run(dict(only=['a']))
+    assert ran == [first], 'the zones are as the steps left them, not as the maker did'
+    with open(os.path.join(out, 'world', 'layers', 'a.json')) as f:
+        assert f.read() == 'laid'
+    (data / 'world.json').write_text('{"new": 1}')
+    ran.clear()
+    run(dict(only=['a']))
+    assert ran[:3] == ['read', 'lay', 'added'] and '"new": 1' in ran[3]
+    (data / 'field.json').write_text('{"a layer rule": 1}')
+    ran.clear()
+    run(dict(only=['a']))
+    assert ran[:2] == ['lay', 'added'] and '"new": 1' in ran[2], 'the layers are laid again over the reading as it was kept'
+    ran.clear()
+    run({})
+    assert ran[0] == 'read', 'a run of the whole world reads it'

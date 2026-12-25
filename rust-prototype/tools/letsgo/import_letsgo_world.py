@@ -32,6 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)      # before the importer's own modules: Setup starts a stage isolated (test_isolated_start.py)
 import arenas  # noqa: E402
 import par  # noqa: E402
+import read_cache  # noqa: E402
 import stopped  # noqa: E402
 for folder in ('layers', 'world'):
     sys.path.append(os.path.join(HERE, folder))
@@ -276,18 +277,31 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     mark = os.path.join(world, 'whole')
     if os.path.exists(mark):
         os.remove(mark)
-    say(SCREEN[0])
-    room()
-    read_zones(romfs, world, say)
-    say(SCREEN[1])
-    room()
-    # (an update keeps the world folder: the two layer steps write every layer, so one an earlier build left is taken out first)
-    shutil.rmtree(os.path.join(world, 'layers'), ignore_errors=True)
-    say(lay_layers(world, data))
-    say(SCREEN[2])
-    room()
-    add_places(world, data, say)
-    arenas.name_zones(world, arenas.read(romfs))      # where each place's battles are fought, for every zone read and added
+    # (a tool's speed-up, tools/world_run.py: a run of named places takes what the reading and the layers made last time, read_cache.py)
+    kept = os.environ.get('FR3D_WORLD_READ_CACHE')
+    reading, laid = (os.path.join(kept, 'read'), os.path.join(kept, 'laid')) if kept else (None, None)
+    if not (kept and only is not None and read_cache.take(laid, world, data, romfs, say, after=reading, what='the layers and the added places')):
+        if not (kept and only is not None and read_cache.take(reading, world, data, romfs, say)):
+            if kept:
+                read_cache.watch()
+            say(SCREEN[0])
+            room()
+            read_zones(romfs, world, say)
+            if kept:
+                read_cache.keep(reading, world, data, romfs)
+        if kept:
+            read_cache.watch()
+        say(SCREEN[1])
+        room()
+        # (an update keeps the world folder: the two layer steps write every layer, so one an earlier build left is taken out first)
+        shutil.rmtree(os.path.join(world, 'layers'), ignore_errors=True)
+        say(lay_layers(world, data))
+        say(SCREEN[2])
+        room()
+        add_places(world, data, say)
+        arenas.name_zones(world, arenas.read(romfs))      # where each place's battles are fought, for every zone read and added
+        if kept:
+            read_cache.keep(laid, world, data, romfs, after=reading)
     say(SCREEN[3])
     forget(world, os.environ.get('FR3D_LETSGO_WORLD_AREAS'))
     refused = []
