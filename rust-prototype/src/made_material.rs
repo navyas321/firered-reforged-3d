@@ -14,6 +14,7 @@ const SHADER: Handle<Shader> = uuid_handle!("2f8a6d51-7c34-4b0e-9d18-5a63c2e91b4
 pub(super) const WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
 #import bevy_pbr::view_transformations::depth_ndc_to_view_z
+#import bevy_pbr::mesh_view_bindings::view
 
 struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
@@ -94,6 +95,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         fade = clamp(behind / p.soft.x, 0.0, 1.0);
         alpha = alpha * clamp(behind / p.soft.x, 0.0, 1.0);
     }
+    // z, w: a mesh fades by how squarely its face is to the eye, a smooth step between the two (none where they are one).
+    if (p.soft.z != p.soft.w) {
+        let facing = abs(dot(normalize(in.world_normal), normalize(view.world_position - in.world_position.xyz)));
+        let left = smoothstep(0.0, 1.0, (facing - p.soft.z) / (p.soft.w - p.soft.z));
+        alpha = alpha * left;
+        fade = fade * left;
+    }
     // What was cut off a world mist card's colour goes into its cover, so that the veil is as thick as its file is bright.
     var more = 1.0;
     if (p.soft.x > 0.0 && p.soft.y > 0.5 && (p.added.x < 0.5 || p.added.x > 2.5)) {
@@ -131,7 +139,8 @@ pub(super) struct Particle {
     pub wrap: Vec4,
     /// x: how the second picture's alpha joins the first's (`made_move::Picture::joined`); y: its colour (`joined_colour`).
     pub join: Vec4,
-    /// x: the cells over which the particle thins as the solid scene comes up behind it (0: it does not).
+    /// x: the cells over which the particle thins as the solid scene comes up behind it (0: it does not). y: it lies in the made
+    /// world. z, w: its fade by the view angle.
     pub soft: Vec4,
 }
 
