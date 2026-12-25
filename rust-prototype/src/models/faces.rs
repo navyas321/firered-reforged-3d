@@ -169,6 +169,30 @@ fn playing_names(pb: &Playback) -> [&str; 2] {
     }
 }
 
+/// A model that is played by its own screen's player, with no `Playback` (BILL's cell film): the node it is at and the clip's
+/// name in the model's block.
+#[derive(Component, Clone, Copy)]
+pub(crate) struct FaceClip {
+    pub(crate) player: Entity,
+    pub(crate) node: AnimationNodeIndex,
+    pub(crate) name: &'static str,
+}
+
+/// Shows the cell each such model's clip holds at its player's moment. Nothing blinks or cries there.
+pub(crate) fn film_faces(shown: Query<(Entity, &FaceClip)>, players: Query<&AnimationPlayer>, children: Query<&Children>, mut parts: Query<(&FacePart, &mut Mesh3d)>) {
+    for (root, clip) in &shown {
+        let Some(at) = players.get(clip.player).ok().and_then(|p| p.animation(clip.node)).map(|a| a.seek_time()) else { continue };
+        for d in children.iter_descendants(root) {
+            let Ok((part, mut mesh)) = parts.get_mut(d) else { continue };
+            let shift = part.block.motions.get(clip.name).and_then(|m| m.tracks.get(&part.name).map(|t| t.at(at * m.fps + 0.001)));
+            let want = shift.and_then(|s| part.cells.iter().find(|(c, _)| *c == s)).map_or(&part.open, |(_, h)| h);
+            if mesh.0 != *want {
+                mesh.0 = want.clone();
+            }
+        }
+    }
+}
+
 /// Shows on every face part the cell the playing motion holds at this moment. A part the motion does not key is left to the blink where
 /// it has one (`EyeStep`), and rests otherwise.
 pub(crate) fn face_play(players: Query<(&AnimationPlayer, &Playback)>, roots: Query<&Character>, heard: Option<Res<CryHeard>>, children: Query<&Children>,
@@ -207,7 +231,7 @@ mod tests {
     #[test]
     fn the_face_systems_run_in_the_game() {
         let registered = include_str!("../main.rs");
-        assert!(registered.contains("models::face_scan, models::cry_listen, models::face_play, models::sleep_eyes"), "the systems are in the app's Update set");
+        assert!(registered.contains("models::face_scan, models::cry_listen, models::face_play, models::film_faces, models::sleep_eyes"), "the systems are in the app's Update set");
     }
 
     /// Over 400 s at 60 frames a second, through the game's own blink: shut 4 frames and half shut 2 in every blink, and not one
@@ -369,6 +393,28 @@ mod tests {
     fn a_kind_with_no_mouth_opens_nothing() {
         let block = block_of(r#"{"lg_faces":{"parts":{"Eye":{}},"clips":{},"expressions":{"eye":{"2":[0,-0.25]}}}}"#).expect("the block");
         assert_eq!(block.cry, None);
+    }
+
+    #[test]
+    fn a_film_s_model_wears_the_cell_of_its_clip() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>().add_systems(Update, film_faces);
+        let mut add = || app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::from(Rectangle::new(1., 1.)));
+        let (open, shut) = (add(), add());
+        let block = Arc::new(block_of(r#"{"lg_faces":{"parts":{"Eye":{}},"clips":{"Play":{"fps":30,"tracks":{"Eye":[[2,0,-0.5]]}}}}}"#).expect("the block"));
+        let face = FacePart { block, name: "Eye".into(), open: open.clone(), cells: vec![(Vec2::new(0., -0.5), shut.clone())], held: false };
+        let part = app.world_mut().spawn((face, Mesh3d(open.clone()))).id();
+        let mut player = AnimationPlayer::default();
+        let node = AnimationNodeIndex::new(1);
+        player.play(node).pause();
+        let actor = app.world_mut().spawn(player).id();
+        let root = app.world_mut().spawn(FaceClip { player: actor, node, name: "Play" }).id();
+        app.world_mut().entity_mut(root).add_child(part);
+        for (frame, want) in [(0., &open), (2., &shut), (9., &shut), (1., &open)] {
+            app.world_mut().get_mut::<AnimationPlayer>(actor).unwrap().animation_mut(node).unwrap().seek_to(frame / 30.);
+            app.update();
+            assert_eq!(&app.world().get::<Mesh3d>(part).unwrap().0, want, "frame {frame}");
+        }
     }
 
     #[test]

@@ -4490,7 +4490,7 @@ fn sleep_motion(has: impl Fn(usize) -> bool) -> usize {
 }
 
 mod faces;
-pub(super) use faces::{cry_listen, face_play, face_scan, CryHeard};
+pub(super) use faces::{cry_listen, face_play, face_scan, film_faces, CryHeard, FaceClip};
 
 /// A model posed for a picture that is taken once (portraits.rs): it does not blink, or the picture could keep its eyes shut.
 #[derive(Component)]
