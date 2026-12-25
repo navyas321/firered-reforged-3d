@@ -72,6 +72,10 @@ A reader passes over keys and kinds it does not know.
 | `particle_turn_to`, `particle_follow`, `particle_shake` | handle and as above | it faces, follows, shakes |
 | `model` | handle, file | an effect model starts |
 | `model_place`, `model_move`, `model_scale`, `model_turn`, `model_visible` | handle and as the particle's | |
+| `away` | who, visible | a Pokemon unseen from here on, also after the file ends (0), or seen again (1). Let's Go's 0xb9, `SpecialTameVisible` |
+| `particle_length` | handle, who, node, base | the particle stretched along its length to reach `who`'s node: by that distance over `base` (the game's units). Let's Go's 0x43, `ParticleLengthScale` |
+| `particle_to_joint`, `trainer_place` | handle or trainer, `joint`, `frames`; trainer, who, node, pos, rate | Let's Go's 0x3d and 0xa2 (readings): a particle at a trainer's joint, and that trainer placed from the Pokemon. A made event holds `particle_to_point` in their place |
+| `particle_to_point` | handle, `point`, `waist`, `frames` | the particle at the subject's place plus `point` (in its own facing), its height a trainer's waist where `waist` is 1; it gets there over `frames` |
 | `particle_to_model`, `particle_follow_model` | handle, `model`, `on_pos`, `on_turn`, `on_scale`, `offset` | it goes to a model; it moves with a model (`model` -1: the model lets it go, and it stays where it then was) |
 | `model_speed` | handle, `speed` | the model's own motion plays this many times as fast (a reading) |
 | `model_mode` | handle, `mode`, `on` | how a model is drawn (a reading, off until seen; the player does nothing for it) |
