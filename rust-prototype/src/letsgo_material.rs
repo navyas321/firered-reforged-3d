@@ -3744,6 +3744,29 @@ mod far_shadow_tests {
 }
 
 #[cfg(test)]
+mod water_ready_tests {
+    use super::*;
+
+    /// BUG-5e1a7b41: a pond first seen after the start stood empty for a second: the engine compiles a pipeline when a mesh of it is first in view and
+    /// draws nothing until then. The water is queued from the load: no view culls it.
+    #[test]
+    fn water_is_queued_from_the_load_and_other_ground_is_not() {
+        let mut app = App::new();
+        app.init_resource::<Assets<FieldMaterial>>().add_systems(Update, super::water_ready);
+        let of = |app: &mut App, kind: u32| {
+            let mut m = FieldMaterial::default();
+            m.extension.p.kind = kind;
+            let handle = app.world_mut().resource_mut::<Assets<FieldMaterial>>().add(m);
+            app.world_mut().spawn(MeshMaterial3d(handle)).id()
+        };
+        let (water, wave, ground) = (of(&mut app, KIND_WATER), of(&mut app, KIND_WAVE), of(&mut app, 0));
+        app.update();
+        let kept = |e| app.world().get::<bevy::camera::visibility::NoFrustumCulling>(e).is_some();
+        assert_eq!((kept(water), kept(wave), kept(ground)), (true, true, false));
+    }
+}
+
+#[cfg(test)]
 mod near_eye_tests {
     use super::*;
 
