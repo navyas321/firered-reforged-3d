@@ -389,6 +389,8 @@ def main(romfs, only=None):
     except (OSError, KeyError, ValueError):
         player_key = 'red'
     base = kinds(root)
+    named = os.environ.get('FR3D_LETSGO_POKEMON_KINDS')      # an update's rows name the kinds they change (Setup): those alone
+    only = only or (set(named.split(',')) if named else None)
     todo = [k for k in base + mega_kinds(romfs, base) + form_kinds(romfs) if not only or k['key'] in only]
     started, failed, sizes = time.time(), [], 0
     done = [0]

@@ -327,6 +327,8 @@ def older_import(letsgo_dir, rows=None):
 # made) and "numbers" (written on the models already made, no game file opened). They are legal for that group only.
 BD_GROUP = 'bdsp_pokemon'
 BD_WORDS = ('none', 'numbers', 'moves')
+# A Let's Go Pokemon row may name the kinds it covers by their keys ("snorlax"): Setup makes those alone.
+POKEMON_GROUP, KIND_KEY = 'letsgo_pokemon', re.compile(r'[a-z][a-z0-9_]*')
 # The made world's rows name its places as Let's Go does (road001, town001, t001r0101), besides FireRed's map ids.
 WORLD_GROUP, ZONE_CODE = 'letsgo_world', re.compile(r'((town|road)\d{3}|[a-z]\d{3}[a-z]{1,5}\d{2,4})(_\d{1,2})?|(forest|gogo_park|gogo_play|safari|underground)\d{2,3}(_\d{2})?')
 
@@ -350,6 +352,8 @@ def row_faults(table, maps):
                 if group['group'] == BD_GROUP and (a in BD_WORDS or a.isdigit()):
                     continue
                 if group['group'] == WORLD_GROUP and ZONE_CODE.fullmatch(a):
+                    continue
+                if group['group'] == POKEMON_GROUP and a not in (*AREA_WORDS, *BD_WORDS) and a not in maps and KIND_KEY.fullmatch(a):
                     continue
                 if a not in AREA_WORDS and a not in maps:
                     faults.append('%s: row %s names %r, which is no map and none of %s' % (group['group'], rid, a, ', '.join(AREA_WORDS)))
