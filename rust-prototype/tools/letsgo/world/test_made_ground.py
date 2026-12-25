@@ -1029,3 +1029,66 @@ def test_a_cave_s_band_wears_its_row_s_material():
         for at in poly['faces']:
             heights.setdefault(poly['material'], set()).add(round(struct.unpack_from('<12f', mesh['data'], at * 52)[9], 2))
     assert heights == {0: {0.0, 0.37}, 1: {0.37, 0.9, 1.0}}
+
+
+def test_three_heights_meeting_at_a_corner_leave_no_hole_in_the_low_rock(monkeypatch):
+    """Sevault Canyon (7,57), Ruin Valley (21,14) (BUG-5e1a7b33): a step in a rock mass beside walked ground; the low flat's corner was drawn
+    back along its neighbour's lean, away from the foot of the higher face beside it, and the sky showed through the triangle."""
+    cells = ['##..', '##..', '##..']
+    zone = dict(kind='route', cells=cells, walls=['rr  '] * 3, floor=['gggg'] * 3, floor_kinds={'g': 'grass'})
+    heights = {(0, 0): (4.0, 'rock'), (1, 0): (2.0, 'grass'), (0, 1): (3.0, 'rock'), (1, 1): (3.0, 'rock'), (0, 2): (3.0, 'rock'), (1, 2): (3.0, 'rock')}
+    half = {}
+    for z in range(3):
+        for x in range(4):
+            h = heights.get((x, z), (2.0, 'grass'))
+            for i in (2 * x, 2 * x + 1):
+                half[i, 2 * z] = half[i, 2 * z + 1] = h
+    monkeypatch.setattr(made_ground, 'surface', lambda z, t: dict(half))
+    out = made_ground.faces(zone, {'r': 1.0})
+    tris = [t for quads in out.values() for q in quads if len(q) >= 3 for t in (q[:3], (q[0], q[2], q[3]) if len(q) == 4 else None) if t]
+
+    def covered(px, pz):
+        for a, b, c in tris:
+            d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
+            if abs(d) < 1e-9:
+                continue
+            u = ((b[2] - c[2]) * (px - c[0]) + (c[0] - b[0]) * (pz - c[2])) / d
+            v = ((c[2] - a[2]) * (px - c[0]) + (a[0] - c[0]) * (pz - c[2])) / d
+            if u >= -1e-6 and v >= -1e-6 and u + v <= 1 + 1e-6:
+                return True
+        return False
+    missed = [(x / 16, z / 16) for x in range(1, 32) for z in range(1, 48) if not covered(x / 16 + 0.001, z / 16 + 0.002)]
+    assert not missed, missed[:6]
+
+
+def test_the_end_under_the_edge_beside_a_drawn_back_crest_looks_at_the_gap(monkeypatch):
+    """Tanoby Ruins by the shrine (BUG-5e1a7b33): the closing end stood with its back to whoever could see into the lean's gap."""
+    cells = ['##', '##']
+    zone = dict(kind='route', cells=cells, walls=['r?', 'rr'], floor=['gg', 'gg'], floor_kinds={'g': 'grass'})
+    half = {}
+    for z in range(2):
+        for x, here in enumerate([(0.31, 'rock'), (1.31, 'grass' if z == 0 else 'rock')]):
+            for i in (2 * x, 2 * x + 1):
+                half[i, 2 * z] = half[i, 2 * z + 1] = here
+    monkeypatch.setattr(made_ground, 'surface', lambda z, t: dict(half))
+    out = made_ground.faces(zone, {'r': 1.0})
+    ends = [q for quads in out.values() for q in quads if len(q) == 4 and {p[2] for p in q} == {1.0} and len({p[1] for p in q}) > 1]
+    assert ends, 'the end is closed'
+    for a, b, c, d in ends:
+        u, v = [c[n] - a[n] for n in range(3)], [d[n] - b[n] for n in range(3)]
+        assert u[0] * v[1] - u[1] * v[0] > 0, 'it looks south, at the run that was drawn back'
+
+
+def test_a_bank_cut_over_water_stands_its_sides_down_to_the_water():
+    """Route 12 (BUG-1f017983): the ledge left out over FireRed's water was a bare square hole with pale water far below."""
+    def flat(x, z, y=0.5):
+        a, b, c, d = (x, y, z), (x + 1, y, z), (x + 1, y, z + 1), (x, y, z + 1)
+        return [[a, c, b], [a, d, c]]
+    quads = made_ground.cut_faces(flat(1, 0), flat(0, 0) + flat(2, 0), -0.6)
+    assert len(quads) == 2, 'one side under each edge the cut shares with kept ground; its open ends stand none'
+    for q in quads:
+        assert {p[1] for p in q} == {-0.7, 0.5}
+        u, v = [q[1][i] - q[0][i] for i in range(3)], [q[2][i] - q[0][i] for i in range(3)]
+        facing = u[1] * v[2] - u[2] * v[1]
+        assert facing > 0 if q[0][0] == 1 else facing < 0, 'it looks over the water'
+    assert made_ground.cut_faces(flat(1, 0), [], -0.6) == []

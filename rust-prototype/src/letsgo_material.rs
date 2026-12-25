@@ -283,6 +283,19 @@ pub(super) struct LgParams {
     gleam: Vec4,
     /// The material's own mip bias (make_zone: `mip_bias`), added to the level every picture of its is read at; 0 none.
     mip_bias: f32,
+    /// A conifer's or flower bush's (FieldTreeShader02) other colours of its program (`conifer`): GreenColor with w 1 (the mark that
+    /// this material is drawn by that program), DirlightColor and rimColor02; zero on every other material.
+    conifer_green: Vec4,
+    conifer_light: Vec4,
+    conifer_rim: Vec4,
+    /// Let's Go's AutoShadow of an object (`auto_shade`): `auto_colour` = ShadowColor with w its strength (0: none), `auto_range` =
+    /// Shadow_Min and Shadow_Max in x and y.
+    auto_colour: Vec4,
+    auto_range: Vec4,
+    /// A pane of glass (FieldWindowShader, `glass`): `glass_top` = Color01 less Color02 with w 1 (the mark), `glass_edge` = Min, Max
+    /// and Intensity of its sheen from the side.
+    glass_top: Vec4,
+    glass_edge: Vec4,
 }
 
 /// S-12: the fade's line, in ONE buffer every field material reads (a = eye and strength, b = head and radius): the system
@@ -1365,7 +1378,7 @@ pub(super) fn swap(
                     rim_color,
                     rim,
                     base: v4(&lg["base_color"], flat_says(lg)),
-                    deep: conifer_green(&json).map_or_else(|| v4(&lg["deep_color"], edge_says(lg)), |[r, g, b]| Vec4::new(r, g, b, edge_says(lg))),
+                    deep: v4(&lg["deep_color"], edge_says(lg)),
                     scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
                     scroll_b,
                     tune: if flags & F_LETSGO_CHAR != 0 { CHAR_TUNE } else { TUNE },
@@ -1376,6 +1389,13 @@ pub(super) fn swap(
                     stripe_middle: Vec4::ZERO,
                     gleam: gleam_of(lg),
                     mip_bias: mip_bias_of(lg),
+                    conifer_green: conifer_colours(&json).filter(|_| tex[1].is_some()).map_or(Vec4::ZERO, |c| Vec3::from(c[0]).extend(1.)),
+                    conifer_light: conifer_colours(&json).map_or(Vec4::ZERO, |c| Vec3::from(c[1]).extend(0.)),
+                    conifer_rim: conifer_colours(&json).map_or(Vec4::ZERO, |c| Vec3::from(c[2]).extend(0.)),
+                    auto_colour: auto_shadow(&json).map_or(Vec4::ZERO, |(colour, [_, _, strength])| Vec3::from(colour).extend(strength)),
+                    auto_range: auto_shadow(&json).map_or(Vec4::ZERO, |(_, [min, max, _])| Vec4::new(min, max, 0., 0.)),
+                    glass_top: pane(&json).map_or(Vec4::ZERO, |(top, _)| Vec3::from(top).extend(1.)),
+                    glass_edge: pane(&json).map_or(Vec4::ZERO, |(_, [min, max, intensity])| Vec4::new(min, max, intensity, 0.)),
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
@@ -1468,6 +1488,13 @@ pub(super) fn fade_made_rock(
                             stripe_middle: Vec4::ZERO,
                             gleam: Vec4::ZERO,
                             mip_bias: 0.,
+                            conifer_green: Vec4::ZERO,
+                            conifer_light: Vec4::ZERO,
+                            conifer_rim: Vec4::ZERO,
+                            auto_colour: Vec4::ZERO,
+                            auto_range: Vec4::ZERO,
+                            glass_top: Vec4::ZERO,
+                            glass_edge: Vec4::ZERO,
                         },
                         fade: fade_buffer.0.clone(),
                         ..default()
@@ -1649,6 +1676,13 @@ pub(super) fn pool_water(
                         stripe_middle: Vec4::ZERO,
                         gleam: Vec4::ZERO,
                         mip_bias: 0.,
+                        conifer_green: Vec4::ZERO,
+                        conifer_light: Vec4::ZERO,
+                        conifer_rim: Vec4::ZERO,
+                        auto_colour: Vec4::ZERO,
+                        auto_range: Vec4::ZERO,
+                        glass_top: Vec4::ZERO,
+                        glass_edge: Vec4::ZERO,
                     },
                     t0: None,
                     t1: None,
@@ -1745,6 +1779,13 @@ const CLOUD_HIGH: f32 = 0.1;
 pub(super) fn cloud_shade(cloud: f32, open: f32, ambient: f32) -> f32 {
     let lit = |sun: f32| ambient + (1. - ambient) * sun;
     lit(open.min(cloud)) / lit(open).max(1e-4)
+}
+
+/// How much of its edge light a surface keeps where the place is lit at `level` of the full light: the shader's `edge_level`. Added
+/// light goes inside the hour's light, as Let's Go's own programs have it (a Pokemon's was added whole at dusk, at night and in caves).
+#[allow(dead_code)]
+pub(super) fn edge_level(level: f32) -> f32 {
+    level.min(1.)
 }
 
 /// Where a water picture is read `t` seconds on (the shader's `lg_slide`): moved by its speed times `WATER_RATE`.
@@ -1911,13 +1952,86 @@ fn uses_ramp(shader: &str) -> bool {
 
 /// A material's flag bits with the ramp bit (bit 1) cleared when the material is a tree that does not use a ramp: a conifer's
 /// second picture is another colour picture (S-6), read as a ramp it drew the conifers grey-white.
-/// A conifer's (FieldTreeShader02) own GreenColor, the colour of its shaded side (`foliage_shading`; a reading from Let's Go's Route 1).
-fn conifer_green(said: &serde_json::Value) -> Option<[f32; 3]> {
+/// A conifer's or flower bush's (FieldTreeShader02) GreenColor, DirlightColor and rimColor02, as its file says them.
+fn conifer_colours(said: &serde_json::Value) -> Option<[[f32; 3]; 3]> {
     if said["lg"]["shader"].as_str() != Some("FieldTreeShader02") {
         return None;
     }
-    let c = said["lg_world"]["colors"]["GreenColor"].as_array()?;
-    Some(std::array::from_fn(|i| c.get(i).and_then(serde_json::Value::as_f64).unwrap_or(0.) as f32))
+    let colors = &said["lg_world"]["colors"];
+    colors["GreenColor"].as_array()?;
+    Some(["GreenColor", "DirlightColor", "rimColor02"].map(|name| std::array::from_fn(|i| colors[name].get(i).and_then(serde_json::Value::as_f64).unwrap_or(0.) as f32)))
+}
+
+/// A made object's AutoShadow as its file says it: ShadowColor, then Shadow_Min, Shadow_Max and Shadow_Strangth; None where the
+/// switch is off. The switches are the material's own over the ones it shares (`common`).
+fn auto_shadow(said: &serde_json::Value) -> Option<([f32; 3], [f32; 3])> {
+    let world = &said["lg_world"];
+    let on = world["switches"]["AutoShadow"].as_bool().or_else(|| world["common"]["switches"]["AutoShadow"].as_bool());
+    if on != Some(true) {
+        return None;
+    }
+    let value = |name: &str, or: f64| world["values"][name].as_f64().unwrap_or(or) as f32;
+    let colour = std::array::from_fn(|i| world["colors"]["ShadowColor"].get(i).and_then(serde_json::Value::as_f64).unwrap_or(1.) as f32);
+    Some((colour, [value("Shadow_Min", 0.), value("Shadow_Max", 1.), value("Shadow_Strangth", 1.)]))
+}
+
+/// How much of its ShadowColor a face takes by AutoShadow, `normal` in the world (the shader's `auto_shade`): Let's Go's own fixed
+/// way, (-1, 1, 1): a face looking up, south or west takes none, one looking east, north or down all of it.
+#[allow(dead_code)]
+pub(super) fn auto_shade(normal: [f32; 3], min: f32, max: f32, strength: f32) -> f32 {
+    let toward = -normal[0] + normal[1] + normal[2];
+    (((1. - toward).clamp(0., 1.) - min) / (max.max(min) - min).max(1e-4)).clamp(0., 1.) * strength
+}
+
+/// A pane's (FieldWindowShader) Color01 less Color02, then Min, Max and Intensity, as its file says them. The base picture is Color02
+/// and the pane already (make_zone: `glass_picture`), so the program's gradient is the difference laid on it.
+fn pane(said: &serde_json::Value) -> Option<([f32; 3], [f32; 3])> {
+    if !said["lg"]["shader"].as_str().is_some_and(|s| s.starts_with("FieldWindowShader")) {
+        return None;
+    }
+    let world = &said["lg_world"];
+    let either = |part: &str, name: &str| world[part].get(name).or_else(|| world["common"][part].get(name)).cloned();
+    let colour = |name: &str| either("colors", name).map(|c| std::array::from_fn::<f32, 3, _>(|i| c.get(i).and_then(serde_json::Value::as_f64).unwrap_or(0.) as f32));
+    let value = |name: &str| either("values", name).and_then(|v| v.as_f64()).unwrap_or(0.) as f32;
+    let (one, two) = (colour("Color01")?, colour("Color02")?);
+    Some((std::array::from_fn(|i| one[i] - two[i]), [value("Min"), value("Max"), value("Intensity")]))
+}
+
+/// Let's Go's own program for FieldWindowShader, before its shade and the hour (the shader's `window_shading`): `base` is Color02 and
+/// the pane's picture; toward the picture's v = 0 it takes Color01, from the side it whitens by Min, Max and Intensity, and glass
+/// west of the eye (`to_eye_x` over 0) takes the sine of that.
+#[allow(dead_code)]
+pub(super) fn glass(base: [f32; 3], v: f32, v_dot_n: f32, to_eye_x: f32, top: [f32; 3], edge: [f32; 3]) -> [f32; 3] {
+    let [min, max, intensity] = edge;
+    let side = ((1. - v_dot_n - min) / (max.max(min) - min).max(1e-4)).clamp(0., 1.) * intensity;
+    std::array::from_fn(|i| base[i] + (1. - v.clamp(0., 1.)) * top[i] + side + to_eye_x.sin().max(0.))
+}
+
+/// What FieldTreeShader02 draws with, from its material.
+#[allow(dead_code)]
+pub(super) struct Conifer {
+    pub green: [f32; 3],
+    pub shade: [f32; 3],
+    pub rim_colour: [f32; 3],
+    pub light: [f32; 3],
+    pub rim_two: [f32; 3],
+    /// RimLight_Min, RimLight_Max, RimLight_Strength.
+    pub rim: [f32; 3],
+}
+
+/// Let's Go's own program for FieldTreeShader02 (the shader's `conifer_shading`): the dark body (Texture01), plus, only where the mask of
+/// the tufts' tips (Texture02) has them, the edge light, a second edge term and the light the light table gives; where the vertex's alpha
+/// is 0 it is GreenColor instead (a bush's white stamens); all of it times the shade mix.
+#[allow(dead_code)]
+pub(super) fn conifer(body: [f32; 3], mask: f32, vertex: [f32; 4], c: &Conifer, v_dot_n: f32, table_light: f32, lit: f32) -> [f32; 3] {
+    let [min, max, strength] = c.rim;
+    let rim = ((1. - v_dot_n - min) / (max.max(min) - min).max(1e-4)).clamp(0., 1.) * strength;
+    let rim_two = 1. - ((1. - v_dot_n) / 0.6).clamp(0., 1.);
+    std::array::from_fn(|i| {
+        let sum = body[i] + mask * (c.rim_colour[i] * rim + c.rim_two[i] * rim_two + c.light[i] * table_light);
+        let seen = c.green[i] + (vertex[i] * sum - c.green[i]) * vertex[3];
+        seen * (c.shade[i] + (1. - c.shade[i]) * lit)
+    })
 }
 
 fn tree_bits(kind: u32, shader: &str, flags: u32) -> u32 {
@@ -2832,6 +2946,19 @@ mod follower_dusk_tests {
 
     /// BUG: at 18:30 PIKACHU stood pale grey-green behind a warm RED: a Pokemon's classic colour kept only how bright the lit result
     /// was and threw the light's colour away, so it alone was drawn as under white light.
+    #[test]
+    fn a_pokemons_edge_light_takes_the_hours_level() {
+        assert_eq!(super::edge_level(0.3), 0.3);
+        assert_eq!(super::edge_level(1.4), 1.);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let end = shader.find("out.color = vec4<f32>((lit + edge) * lg.tune.z, out.color.a);").expect("where the edge is added");
+        let from = shader[..end].rfind("Every rim but a person's").expect("the edge's level");
+        let block = &shader[from..end];
+        assert!(block.contains("edge *= min(char_light(pbr_input).full / lg.light_ref, vec3<f32>(1.0));"), "{block}");
+        assert!(!block.contains("lg.kind != KIND_CHAR"), "a Pokemon is KIND_CHAR: its edge is left out of the hour's level\n{block}");
+        assert!(shader.contains("col = (albedo + rim) * level;") || shader.contains("(albedo + rim) * level"), "people's own edge is as it was");
+    }
+
     #[test]
     fn a_follower_takes_the_hours_colour_as_the_player_and_a_townsman_do() {
         // A person is drawn by the light's own colour (`char_shading`): warm at dusk, cool at night. The numbers the follower must take too.
@@ -4486,16 +4613,88 @@ mod plain_tree_tests {
         GltfMaterialExtras { value: j.to_string() }
     }
 
-    /// Let's Go's Route 1 shows its fir deep green: drawn with Shadow_Color over the leaf picture's navy foot it was near black.
     #[test]
-    fn a_conifers_shade_is_its_own_green() {
-        let said = |shader: &str| serde_json::json!({"lg": {"shader": shader}, "lg_world": {"colors": {"GreenColor": [0.022, 0.113, 0.053]}}});
-        assert_eq!(super::conifer_green(&said("FieldTreeShader02")), Some([0.022, 0.113, 0.053]));
-        assert_eq!(super::conifer_green(&said("FieldTreeShader05")), None, "a broadleaf tree is painted by its ramp");
-        assert_eq!(super::conifer_green(&serde_json::json!({"lg": {"shader": "FieldTreeShader02"}})), None, "a file that says none");
+    fn a_pane_is_drawn_by_lets_gos_glass_program() {
+        let (one, two) = ([0.627f32, 0.793, 1.0], [0.373f32, 0.774, 1.0]);
+        let top: [f32; 3] = std::array::from_fn(|i| one[i] - two[i]);
+        let of = |v: f32, ndv: f32, x: f32| super::glass(two, v, ndv, x, top, [0.494, 1., 1.]);
+        let near = |got: [f32; 3], want: [f32; 3]| assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 2e-3), "{got:?}, want {want:?}");
+        near(of(1., 1., 0.), two);
+        near(of(0., 1., 0.), one);
+        near(of(0.5, 1., 0.), [0.5, 0.7835, 1.0]);
+        near(of(1., 0.25, 0.), two.map(|c| c + 0.506));
+        near(of(1., 1., 0.3), two.map(|c| c + 0.2955));
+        near(of(1., 1., -0.3), two);
+    }
+
+    #[test]
+    fn a_pane_takes_its_own_path_in_the_shader() {
+        let said = serde_json::json!({"lg": {"shader": "FieldWindowShader"}, "lg_world": {"colors": {"Color01": [0.627, 0.793, 1.0], "Color02": [0.373, 0.774, 1.0]},
+            "values": {"Min": 0.494, "Max": 1.0, "Intensity": 1.0}}});
+        let (top, edge) = super::pane(&said).expect("a pane");
+        assert!((top[0] - 0.254).abs() < 1e-3 && edge == [0.494, 1., 1.], "{top:?} {edge:?}");
+        assert_eq!(super::pane(&serde_json::json!({"lg": {"shader": "FieldDefaultShader"}})), None);
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        let body = shader.split("fn foliage_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
-        assert!(body.contains("mix(lg.deep.rgb, col, high)"), "where the table says shade, the green: {body}");
+        assert!(shader.contains("} else if (lg.glass_top.w > 0.5) {\n        out.color = vec4<f32>(window_shading(in, pbr_input)"), "not apply_pbr_lighting");
+        assert!(shader.contains("&& lg.glass_top.w < 0.5) {"), "the general edge light adds nothing to glass");
+    }
+
+    #[test]
+    fn a_face_turned_from_lets_gos_way_takes_its_auto_shadow() {
+        use super::auto_shade;
+        let at = |n: [f32; 3]| auto_shade(n, 0., 1., 1.);
+        for (normal, want) in [([0., 1., 0.], 0.), ([0., 0., 1.], 0.), ([-1., 0., 0.], 0.), ([1., 0., 0.], 1.), ([0., 0., -1.], 1.), ([0., -1., 0.], 1.), ([0.6, 0.8, 0.], 0.8), ([0.5, 0.7071, 0.5], 0.2929)] {
+            assert!((at(normal) - want).abs() < 1e-3, "{normal:?}: {}", at(normal));
+        }
+        assert_eq!(auto_shade([0.5, 0.7071, 0.5], 0.3, 1., 1.), 0., "Viridian Gym's roof starts later");
+        assert!((auto_shade([0.6, 0.8, 0.], 0.3, 1., 1.) - 0.714).abs() < 1e-3);
+        assert_eq!(auto_shade([1., 0., 0.], 0., 1., 0.5), 0.5);
+        let roof = [0.361f32, 0.434, 0.445].map(|c| 1. + (c - 1.) * at([0.6, 0.8, 0.]));
+        assert!(roof.iter().zip([0.489, 0.547, 0.556]).all(|(g, w)| (g - w).abs() < 2e-3), "{roof:?}");
+    }
+
+    #[test]
+    fn auto_shadow_is_read_from_the_file_and_drawn_under_an_open_sky_only() {
+        let said = |own: serde_json::Value, shared: bool| serde_json::json!({"lg_world": {"switches": own, "common": {"switches": {"AutoShadow": shared}},
+            "values": {"Shadow_Min": 0, "Shadow_Max": 1.0, "Shadow_Strangth": 1.0}, "colors": {"ShadowColor": [0.361, 0.434, 0.445]}}});
+        assert_eq!(super::auto_shadow(&said(serde_json::json!({}), true)), Some(([0.361, 0.434, 0.445], [0., 1., 1.])));
+        assert_eq!(super::auto_shadow(&said(serde_json::json!({"AutoShadow": false}), true)), None, "its own switch wins");
+        assert_eq!(super::auto_shadow(&said(serde_json::json!({}), false)), None);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn object_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(body.contains("if (fade_data.f.x < 1.0) {\n        col = col * mix(vec3<f32>(1.0), lg.auto_colour.rgb, auto_shade(normalize(in.world_normal)));"), "{body}");
+    }
+
+    /// Let's Go's own program for FieldTreeShader02, with the files' own numbers (a flower bush, a route's fir, Pewter's fir).
+    #[test]
+    fn a_conifer_is_drawn_by_lets_gos_program() {
+        let near = |got: [f32; 3], want: [f32; 3]| assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 2e-3), "{got:?}, want {want:?}");
+        let flower = super::Conifer { green: [1.; 3], shade: [0.235, 0.362, 0.392], rim_colour: [0.234, 0.425, 0.], light: [0.046, 0.379, 0.184], rim_two: [0.; 3], rim: [0., 1., 0.] };
+        let leaf = [0., 0.35, 0.15];
+        near(super::conifer(leaf, 0., [1.; 4], &flower, 1., 0., 0.), [0., 0.127, 0.059]);      // in shade it is a dark leaf, never white
+        near(super::conifer(leaf, 0., [1., 1., 1., 0.], &flower, 1., 0., 1.), [1.; 3]);      // the stamens
+        near(super::conifer(leaf, 0., [1., 1., 1., 0.5], &flower, 1., 0., 1.), [0.5, 0.675, 0.575]);
+        let route = super::Conifer { green: [0.022, 0.113, 0.053], shade: [0.123, 0.264, 0.286], rim_colour: [0.56, 6.90, 1.99], light: [0.0877, 0.3662, 0.0900], rim_two: [0.; 3], rim: [0.3448, 0.9074, 0.2469] };
+        let body = [0.02, 0.07, 0.04];
+        near(super::conifer(body, 1., [1.; 4], &route, 0., 0., 1.), [0.158, 1.773, 0.530]);      // edge on, at a tip
+        near(super::conifer(body, 1., [1.; 4], &route, 1., 1., 1.), [0.1077, 0.4362, 0.1300]);      // face on, where the light table says
+        near(super::conifer(body, 0., [1.; 4], &route, 0., 1., 1.), body);      // nothing is added without the mask
+        near(super::conifer(body, 0., [1.; 4], &route, 1., 0., 0.), [0.02 * 0.123, 0.07 * 0.264, 0.04 * 0.286]);      // and shade is Shadow_Color, not GreenColor
+    }
+
+    #[test]
+    fn a_conifers_colours_reach_its_program_and_its_shade_is_no_longer_green_color() {
+        let said = |shader: &str| serde_json::json!({"lg": {"shader": shader}, "lg_world": {"colors": {"GreenColor": [0.022, 0.113, 0.053], "DirlightColor": [0.3, 0.5, 0.], "rimColor02": [0., 0.1, 0.]}}});
+        assert_eq!(super::conifer_colours(&said("FieldTreeShader02")), Some([[0.022, 0.113, 0.053], [0.3, 0.5, 0.], [0., 0.1, 0.]]));
+        assert_eq!(super::conifer_colours(&said("FieldTreeShader05")), None, "a broadleaf tree is painted by its ramp");
+        assert_eq!(super::conifer_colours(&serde_json::json!({"lg": {"shader": "FieldTreeShader02"}})), None, "a file that says none");
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(!shader.contains("mix(lg.deep.rgb, col, high)"), "GreenColor is no shade");
+        let body = shader.split("fn conifer_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(body.contains("textureSampleBias(t1_tex, pbr_bindings::base_color_sampler"), "the mask of the tips, read as the first picture is: {body}");
+        assert!(body.contains("mask * (lg.rim_color.rgb * rim + lg.conifer_rim.rgb * rim_two + lg.conifer_light.rgb * table_light)"), "{body}");
+        assert!(body.contains("mix(lg.conifer_green.rgb, vertex.rgb * sum, vertex.a) * mix(lg.shadow.rgb, vec3<f32>(1.0), lit)"), "{body}");
+        assert!(shader.contains("&& !own_water && lg.conifer_green.w < 0.5"), "the general edge light adds nothing more");
     }
 
     /// A kit tree (file says 'picture'), a Pallet tree (file says nothing) and a map tree come out the same: no colours; a conifer keeps its own.
@@ -4878,7 +5077,7 @@ mod picture_turn_tests {
         // place is dim: the 89 cave zones (Mt. Moon, Rock Tunnel, Victory Road, the Sevii caves) and every town, route and wood at night;
         // on rocks, objects, trees and grass cards alike. Rooms (the Tower's floors too) are lit evenly and unchanged; a person's rim is theirs.
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        let line = "if (lg.kind != KIND_CHAR) {\n            edge *= min(char_light(pbr_input).full / lg.light_ref, vec3<f32>(1.0));";
+        let line = "edge *= min(char_light(pbr_input).full / lg.light_ref, vec3<f32>(1.0));";
         assert!(shader.contains(line), "every rim but a person's goes down with the light of its place");
         assert!(shader.find(line) < shader.find("out.color = vec4<f32>((lit + edge) * lg.tune.z, out.color.a);"), "before the rim is added");
     }
