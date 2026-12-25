@@ -2450,6 +2450,9 @@ mod tests {
         assert_eq!(run.iter().fold(Cell(3, 3), |at, d| at.offset(*d)), Cell(3, 1), "{run:?}");
         assert!(run.ends_with(&[EAST, EAST]), "in from the west, as the list comes: {run:?}");
         assert_eq!(way(96), vec![NORTH, NORTH], "a list with no run is walked as before");
+        // (somebody stands on the run: two cinnabar lists and any blocked run are walked by the shortest way, as before)
+        let held = laid.walk_to(&world, "town", 1, 95, Cell(3, 3), 3, Cell(4, 3), &[Cell(1, 1)]);
+        assert_eq!(held, Some(vec![NORTH, NORTH]), "no way in by the run: the shortest");
     }
 
     /// Cinnabar Gym's quiz 6: where no way is found, FireRed's own list is not played onto the player: it stops short of him, as his
