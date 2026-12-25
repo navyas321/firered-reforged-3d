@@ -726,7 +726,9 @@ def measure_glb(path, recorded=None, least=0.0):
                     warp[i] = dict(dur=w['dur'], knots=w['knots'])
                 measured[clip] = (dur, paths, stride, gains_of_knots(w['knots']) if w else None)
                 hands = rig.foot_paths(clip, rig.hands())[2] if rig.hands() else {}
-                air[i] = air_stretches(paths, hands)
+                # (where the step was found at the toes, legs or fore paws, the Foot bones still stand on the ground: a body with a
+                # planted hind foot is not in the air)
+                air[i] = air_stretches({**rig.foot_paths(clip)[2], **paths}, hands)
                 shares[clip] = air_share(air[i], w['knots'] if w else None)
                 if i == 2:   # Run only: its pace is FireRed's own run; a wild Pokemon's Walk pace is its roam speed, which is not known here
                     edge[i] = choose_rate_edge(paths, dur, RUN_CELLS_S, stride) or 0.0

@@ -317,3 +317,23 @@ def test_a_foot_whose_lowest_point_stays_high_has_no_stance_and_a_low_one_keeps_
         assert 'clip_warp' not in S.measure_glb(flier)
         assert abs(S.measure_glb(floater)['stride_speed'][1] - 1.0) < 0.05
         assert abs(S.measure_glb(walker)['stride_speed'][1] - 1.0) < 0.05
+
+
+def test_a_hind_foot_on_the_ground_keeps_a_fore_paw_step_from_being_a_flight(monkeypatch):
+    # A four-legged kind whose Foot bones take no step: the fore paw walks (down half the cycle, lifted the other half), the hind
+    # foot stays on the ground all through.
+    t = np.arange(S.SAMPLES) / S.SAMPLES
+    z = np.where(t < 0.5, 0.25 - t, -0.25 + (t - 0.5))
+    paw = np.stack([0 * t, np.where(t < 0.5, 0.0, 0.1), z], axis=1)
+    hind = np.zeros((S.SAMPLES, 3))
+
+    class Fake:
+        clips = {'Walk': (1.0, {})}
+        feet = lambda self: ['Foot']
+        named = lambda self, word: []
+        hands = lambda self: ['Hand']
+        foot_paths = lambda self, clip, bones=None: (1.0, t, {'Hand#0': paw} if bones == ['Hand'] else {'Foot#0': hind})
+
+    monkeypatch.setattr(S, 'Rig', lambda path: Fake())
+    out = S.measure_glb('quadruped', recorded=[0, 1.0, 0], least=0.5)
+    assert abs(out['stride_speed'][1] - 1.0) < 0.1 and out['clip_air'][1] == []
