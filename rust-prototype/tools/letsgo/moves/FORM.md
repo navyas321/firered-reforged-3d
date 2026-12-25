@@ -72,6 +72,10 @@ A reader passes over keys and kinds it does not know.
 | `particle_turn_to`, `particle_follow`, `particle_shake` | handle and as above | it faces, follows, shakes |
 | `model` | handle, file | an effect model starts |
 | `model_place`, `model_move`, `model_scale`, `model_turn`, `model_visible` | handle and as the particle's | |
+| `away` | who, visible | a Pokemon unseen from here on, also after the file ends (0), or seen again (1). Let's Go's 0xb9, `SpecialTameVisible` |
+| `particle_length` | handle, who, node, base | the particle stretched along its length to reach `who`'s node: by that distance over `base` (the game's units). Let's Go's 0x43, `ParticleLengthScale` |
+| `particle_to_joint`, `trainer_place` | handle or trainer, `joint`, `frames`; trainer, who, node, pos, rate | Let's Go's 0x3d and 0xa2 (readings): a particle at a trainer's joint, and that trainer placed from the Pokemon. A made event holds `particle_to_point` in their place |
+| `particle_to_point` | handle, `point`, `waist`, `frames` | the particle at the subject's place plus `point` (in its own facing), its height a trainer's waist where `waist` is 1; it gets there over `frames` |
 | `particle_to_model`, `particle_follow_model` | handle, `model`, `on_pos`, `on_turn`, `on_scale`, `offset` | it goes to a model; it moves with a model (`model` -1: the model lets it go, and it stays where it then was) |
 | `model_speed` | handle, `speed` | the model's own motion plays this many times as fast (a reading) |
 | `away` | who, visible | that Pokemon is unseen from this step on (0), also between a two-turn move's turns, or seen again (1). Let's Go's 0xb9, Brilliant Diamond's `SpecialTameVisible` |
@@ -190,3 +194,14 @@ Reading, off until `'side'` is in `lg.CONFIRMED`: 20 plays when the player's sid
 and 1 on the steps, in place of `variant`). (110,111) stand mostly on whom the user is (`who` 0), (112,113) mostly on the
 target (`who` 1), and neither mirrors: a thing of the Pokemon shown (its size is the likeliest) that no field of the record names
 and whose direction the files do not settle: the second stands nearer about twice as often as farther, not always.
+
+## The ball's light (events.py)
+
+Five made files by name, `made/ee410.json` (the player's send-out), `ee420` (a trainer's), `ee630` (in mid battle), `ee610` (the recall)
+and `ee620` (the faint): a made move (`move`, `files`, `models`), and beside it
+- `marks`, frames at 60 a second read from the file. A send-out: `land` (the ball lands), `appear` (the burst), `shown`, `grown`,
+  `ball_gone` (the landed ball's record ends), `cry`. A return: `fall` (the faint alone), `cry`, `unseen`.
+- `view`, the two returns: the camera of the file baked as the battle's views are (`fps`, `position`, `rotation`, `fov`, told from
+  the Pokemon).
+The Pokemon is `who` 0. The throw, the balls, the sounds, the cry, the Pokemon's own motions and the two starts' camera are not in
+the file: the battle plays them itself.
