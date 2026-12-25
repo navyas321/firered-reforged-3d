@@ -24,6 +24,7 @@
 use super::move_kit::{self, Kit, Materials};
 use super::*;
 use super::letsgo_material::FieldMaterial;
+use bevy::image::ImageLoaderSettings;
 use super::{battle_director, battle_screen, battle_stage, made_play, models};
 use firered_native_prototype::move_looks::{self, Aim, Emitter, Part, Piece, Place, Plane, Shape, Side};
 use std::collections::HashMap;
