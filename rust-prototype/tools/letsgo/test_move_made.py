@@ -649,12 +649,12 @@ def test_a_mesh_that_slides_wears_its_two_pictures_each_as_it_lies(tmp_path):
     assert e['picture']['file'] == 'pictures/grain.png'
 
 
-def test_a_sliding_mesh_that_takes_from_what_is_behind_it_holds_its_move():
-    # The player lays two pictures on an added or a plain blended mesh only.
+def test_a_sliding_mesh_of_any_blend_holds_no_move():
+    # The player lays a sliding mesh with every blend a file asks (made_material).
     move = {'steps': [{'do': 'particle', 'file': 'f'}], 'unread': []}
-    mesh = {'mesh': {}, 'slide': [[1.0, 1.0, 0.0, 0.01]] * 2, 'blend': 'add'}
-    assert 'a sliding mesh of that blend' not in made.lacks(move, {'f': [mesh]}, {})
-    assert 'a sliding mesh of that blend' in made.lacks(move, {'f': [dict(mesh, blend='subtract')]}, {})
+    mesh = {'mesh': {}, 'slide': [[1.0, 1.0, 0.0, 0.01]] * 2}
+    for blend in ('over', 'add', 'screen', 'subtract', 'multiply'):
+        assert made.lacks(move, {'f': [dict(mesh, blend=blend)]}, {}) == []
 
 
 def test_a_screened_card_shows_nothing_where_its_picture_is_black(tmp_path):
