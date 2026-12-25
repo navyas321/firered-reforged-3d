@@ -35,6 +35,35 @@ pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32, own: Op
 }
 use std::collections::HashMap;
 
+/// The user's mouth and head as its model names them, held where they stood at the look's first frame.
+#[derive(Default)]
+pub(super) struct HeldHead {
+    look: Option<u32>,
+    at: [Option<Vec3>; 2],
+}
+
+impl HeldHead {
+    /// `named`: the model's points as they stand now; taken at a look's first frame only.
+    fn hold(&mut self, serial: u32, named: [Option<Vec3>; 8]) {
+        if self.look != Some(serial) {
+            (self.look, self.at) = (Some(serial), [named[2], named[6]]);
+        }
+    }
+    fn point(&self, node: u32) -> Option<Vec3> {
+        match node {
+            2 => self.at[0],
+            6 => self.at[1],
+            _ => None,
+        }
+    }
+}
+
+/// Where a Pokemon's points are counted from when the model names none.
+fn hovering(spot: Vec3, float: f32, node: u32) -> Vec3 {
+    // (point 0 is the ground under it)
+    if node == 0 { spot } else { spot + Vec3::Y * float }
+}
+
 /// How far a push (in shares of the target's own size) has thrown the target's body, away from the user.
 pub(super) fn pushed_by(user: Vec3, target: Vec3, push: f32, height: f32) -> Vec3 {
     let mut away = target - user;
@@ -311,7 +340,7 @@ pub(super) fn draw(
     server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    (mut made, scene_depth): (Local<Made>, Option<Res<super::scene_depth::SceneDepth>>),
+    (mut made, scene_depth, mut held): (Local<Made>, Option<Res<super::scene_depth::SceneDepth>>, Local<HeldHead>),
     mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<MadeModel>)>,
     mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<InWorld>)>,
     // In pairs: a system takes sixteen at most.
@@ -350,6 +379,10 @@ pub(super) fn draw(
         let key = director.player.kind_on(b, director.directing(), &screen.battle);
         if catalog.has(&key) { catalog.height(&key) } else { HEIGHT_M }
     });
+    let floats = sides.map(|b| {
+        let key = director.player.kind_on(b, director.directing(), &screen.battle);
+        if catalog.has(&key) { catalog.float_height(&key) } else { 0. }
+    });
     // Beside each point the way its node faces (its own forward in the model's file).
     let mut ways = [[None; 8]; 2];
     let mut who = 0;
@@ -374,16 +407,20 @@ pub(super) fn draw(
         let (ahead, node) = (node & made_move::AHEAD != 0, node & !made_move::AHEAD);
         let own = points[who].get(node as usize).copied().flatten();
         let own = if who == 1 { unpushed(own, by) } else { own };
-        let mut at = anchor_at(layout.battler(sides[who]), sides[who], heights[who], node, own);
+        let mut at = anchor_at(hovering(layout.battler(sides[who]), floats[who], node), sides[who], heights[who], node, own);
         if let Some(way) = ways[who].get(node as usize).copied().flatten().filter(|_| ahead) {
             at.pos = (Vec3::from(at.pos) + way).to_array();
         }
         at
     };
-    // A camera is placed by the points that hold still: one that rode a head's idle motion would sway.
+    // A camera is placed by the points that hold still: one that rode a head's idle motion would sway. The user's mouth and
+    // head are the model's own, as they stood at the look's first frame.
+    held.hold(look.serial, points[0]);
     let still = |who: usize, node: u32| {
         let who = who.min(1);
-        anchor_at(layout.battler(sides[who]), sides[who], heights[who], node, None)
+        let node = node & !made_move::AHEAD;
+        let own = held.point(node).filter(|_| who == 0);
+        anchor_at(hovering(layout.battler(sides[who]), floats[who], node), sides[who], heights[who], node, own)
     };
     // The pace and lean of the two Pokemon (the others keep their own), and the trainers out of sight.
     let stage = m.stage(frame, anchor);
@@ -746,6 +783,41 @@ mod tests {
         assert!(end.abs_diff_eq(Vec3::Z, 1e-4), "{end:?}");
         assert!((mesh_turn("mesh", &s, Quat::IDENTITY, Vec3::X) * Vec3::Y).abs_diff_eq(Vec3::Y, 1e-4), "one that is not stretched stands as made");
     }
+    /// A model that stands 2.2 m tall and idles 0.6 m up: a camera placed by its mouth with no named point counts from where it
+    /// floats, so its head is inside the lens (30 degrees) of HYPER BEAM's first shot.
+    #[test]
+    fn a_hovering_models_points_are_counted_from_where_it_floats() {
+        use super::{anchor_at, hovering};
+        use bevy::prelude::Vec3;
+        assert_eq!(hovering(Vec3::ZERO, 0.6, 0), Vec3::ZERO, "the ground under it stays on the ground");
+        let point = Vec3::from(anchor_at(hovering(Vec3::ZERO, 0.6, 2), 0, 2.2, 2, None).pos);
+        assert!((point.y - (0.6 + 2.2 * 0.65)).abs() < 1e-4, "{point}");
+        let (eye, head) = (point + Vec3::new(1.2, 0.6, 3.0), Vec3::new(0., 0.6 + 2.2, 0.));
+        let pitch = |to: Vec3| (to - eye).y.atan2(Vec3::new((to - eye).x, 0., (to - eye).z).length()).to_degrees();
+        assert!((pitch(head) - pitch(point)).abs() < 15., "{}", pitch(head) - pitch(point));
+    }
+
+    /// DRAGONITE hovering: its mouth as its model names it, not a share of its height, and it does not sway with the idle.
+    #[test]
+    fn a_camera_on_the_users_head_holds_the_models_own_mouth_from_the_first_frame() {
+        use super::HeldHead;
+        use bevy::prelude::Vec3;
+        let (mouth, head) = (Vec3::new(0., 2.06, 0.33), Vec3::new(0., 2.4, 0.2));
+        let mut named = [None; 8];
+        (named[2], named[6], named[5]) = (Some(mouth), Some(head), Some(Vec3::ONE));
+        let mut held = HeldHead::default();
+        held.hold(1, named);
+        assert_eq!((held.point(2), held.point(6)), (Some(mouth), Some(head)));
+        assert_eq!(held.point(5), None, "the middle stays a share of the height");
+        named[2] = Some(mouth + Vec3::Y * 0.2);
+        held.hold(1, named);
+        assert_eq!(held.point(2), Some(mouth), "the same look: it rode the idle");
+        held.hold(2, named);
+        assert_eq!(held.point(2), Some(mouth + Vec3::Y * 0.2), "a new look takes the point anew");
+        held.hold(3, [None; 8]);
+        assert_eq!(held.point(2), None, "a model that names none keeps the share and its hover");
+    }
+
     /// A particle's picture is drawn far larger than its pixels: read with the loader's own default (nearest) its edges are steps.
     #[test]
     fn a_made_moves_picture_is_read_smoothed() {
