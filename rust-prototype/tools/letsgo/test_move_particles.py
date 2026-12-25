@@ -517,8 +517,12 @@ def test_a_statuss_spin_field_takes_its_particles_round_the_upright_axis():
     assert turn[0] == 0 and turn[2] == 0
     # A chick at frame 60 stands a quarter of the way round the ring from where it stood at frame 0.
     assert abs(math.degrees(turn[1] * 60) - 90) < 0.5, turn
-    # A move's own spin field is not read yet: its made file stays as it was.
-    assert 'orbit' not in lg_particles.read(held)[0]
+    assert 'orbit' not in lg_particles.read(held)[0]       # not asked for: not read
+    # RECOVER's star turns 0.14 a frame about the third axis; a field that turns by nothing says nothing.
+    struct.pack_into('<fIf', body, 0, 0.14, 2, 0.0)
+    assert lg_particles.read(with_part(plain, b'FSPN', body), spins=True)[0]['orbit'] == [0.0, 0.0, 0.14]
+    struct.pack_into('<fIf', body, 0, 0.0, 1, 0.5)
+    assert 'orbit' not in lg_particles.read(with_part(plain, b'FSPN', body), spins=True)[0]
 
 
 def test_a_lets_go_trail_part_is_a_trail_as_long_as_it_says():

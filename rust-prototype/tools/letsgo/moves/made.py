@@ -1042,8 +1042,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                     rel = next(r for r in manifest['particles'] if r.replace('\\', '/').rsplit('/', 1)[-1] == step['file'])
                     with open(os.path.join(waza, 'particle', rel), 'rb') as f:
                         data = f.read()
-                    # A status's own spin fields are read; a move's are not yet.
-                    records[step['file']] = lg_particles.read(data, spins=True) if stem else lg_particles.read(data)
+                    records[step['file']] = lg_particles.read(data, spins=True)
                     reading = lg_particle.read(data)
                     infos[step['file']] = dict(reading['pictures'])
                     steps[step['file']] = tables(data, reading)

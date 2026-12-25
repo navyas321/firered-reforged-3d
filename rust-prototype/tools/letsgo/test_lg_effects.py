@@ -309,7 +309,7 @@ class Statuses(unittest.TestCase):
                 self.assertEqual(made.make(os.path.join(root, E.WAZA), out, manifest, moves=['es006']), ['es006'])
             finally:
                 made.lg_particles.read = real
-            self.assertEqual(asked, [True])                                # a status's spin fields are read
+            self.assertEqual(asked, [True])                                # every spin field is read, a move's by the same line
             with open(os.path.join(out, 'made', 'es006.json'), encoding='utf-8') as f:
                 held = json.load(f)
             self.assertEqual(list(held['files']), ['es006_confusion.ptcl'])
