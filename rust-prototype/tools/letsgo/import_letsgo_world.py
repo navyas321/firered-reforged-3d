@@ -253,7 +253,7 @@ SCREEN = ("world: step 1 of 5: Reading the world from your Let's Go",
           "world: step 2 of 5: Putting FireRed's people, doors and events into it",
           "world: step 3 of 5: Building the places FireRed has and Let's Go lacks",
           "world: step 4 of 5: Making the models and pictures of every place",
-          "world: step 5 of 5: Dressing the added places from your Brilliant Diamond")
+          "world: step 5 of 5: Dressing the added places from your Brilliant Diamond or Shining Pearl")
 UNDRESSED = "world: step 5 of 5: The added places keep Let's Go's look (no Brilliant Diamond files)"
 
 

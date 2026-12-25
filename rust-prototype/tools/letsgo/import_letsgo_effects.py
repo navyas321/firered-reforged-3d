@@ -45,6 +45,8 @@ TYPE_MIN_MOVES = 2         # a picture counts for a type only when at least this
 # Let's Go's own effects of the status conditions, each a sequence with a particle file, both named es00N: asleep, poisoned, burned,
 # frozen, paralysed, confused, infatuated. No file of a curse or a nightmare was found.
 STATUS_SEQUENCES = tuple('es%03d' % n for n in range(1, 8))
+# The ball's light (moves/events.py): the two sides' send-outs, the one of mid battle, the recall and the faint.
+EVENT_SEQUENCES = ('ee410', 'ee420', 'ee630', 'ee610', 'ee620')
 
 
 def shipped_moves():
@@ -57,7 +59,7 @@ def read_timelines(romfs):
     """({move number: {part: summary}}, [{file, reason}]): every move timeline of the game ('main' is ewNNN.bseq, any other part
     its suffix) that can be read, and the ones that cannot with the reason (no unique walk to the end marker, an opcode whose
     length is not proved, a damaged file): such a timeline is skipped and listed, it never stops the import. Timelines that are
-    no move's (ee*, es*, em*: ee610 and ee620 among them) are not opened."""
+    no move's (ee*, es*, em*) are not opened here."""
     seq = os.path.join(romfs, WAZA, 'sequence')
     out = collections.defaultdict(dict)
     not_read = []
@@ -78,10 +80,14 @@ def read_timelines(romfs):
 
 
 def read_status_timelines(romfs, not_read):
+    return read_sequence_timelines(romfs, STATUS_SEQUENCES, not_read)
+
+
+def read_sequence_timelines(romfs, stems, not_read):
     """{sequence's name: {'main': summary}} of the statuses' own timelines that are there and read; one that does not read is added
     to `not_read` as a move's is."""
     out = {}
-    for stem in STATUS_SEQUENCES:
+    for stem in stems:
         path = os.path.join(romfs, WAZA, 'sequence', stem + '.bseq')
         if not os.path.isfile(path):
             continue
@@ -280,6 +286,8 @@ def build(romfs, out_dir):
     skipped_total = collections.Counter()
     wanted_moves = [(number, shipped[number], timelines[number]) for number in sorted(shipped) if timelines.get(number)]
     wanted_statuses = [(stem, None, parts) for stem, parts in read_status_timelines(romfs, not_read).items()]
+    events = read_sequence_timelines(romfs, EVENT_SEQUENCES, not_read)
+    wanted_statuses += [(stem, None, parts) for stem, parts in events.items()]
     for number, kind, parts in wanted_moves + wanted_statuses:
         entry = dict(type=kind, parts={}) if kind else dict(parts={})
         pics = set()
@@ -330,7 +338,7 @@ def build(romfs, out_dir):
             pictures[stem] = dict(file=f'pictures/{stem}.png', **info)
     material = type_materials(move_pictures, {n: shipped[n] for n in move_pictures})
     manifest = dict(version=MANIFEST_VERSION, source='Let\'s Go bin/battle/waza (sequence, particle, model)', moves=moves,
-                    statuses=statuses, particles=particles, pictures=pictures, pictures_not_made=sorted(s for s, i in saved.items() if i is None),
+                    statuses={n: s for n, s in statuses.items() if n not in events}, events={n: s for n, s in statuses.items() if n in events}, particles=particles, pictures=pictures, pictures_not_made=sorted(s for s, i in saved.items() if i is None),
                     models=models, models_not_made=sorted(failed_models),
                     timelines_not_read=not_read,
                     type_materials=material, skipped_records=dict(sorted(skipped_total.items())))

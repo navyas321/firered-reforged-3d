@@ -1,0 +1,10 @@
+{
+ "id": "mansion-switch-at-statue",
+ "areas": [
+  "t009r0202",
+  "t009r0204"
+ ],
+ "changes": "The Mansion's switches are pressed at their statues",
+ "gains": "On 2F and B1F the switch is where the statue is drawn",
+ "at": "2.1.5"
+}

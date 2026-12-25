@@ -8,6 +8,7 @@ import things
 from test_things import place
 
 WORLD = os.environ.get("FIRERED_MADE_WORLD")
+SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "reference", "pokefirered", "data", "event_scripts.s")
 
 
 def test_a_leader_past_an_arrow_and_one_past_a_person_who_stays():
@@ -27,12 +28,12 @@ def test_a_leader_past_an_arrow_and_one_past_a_person_who_stays():
 
 
 def test_the_new_game_s_hidden_people_are_read_from_its_script():
-    assert "FLAG_HIDE_OAK_IN_PALLET_TOWN" in reach.new_game_flags()
+    assert "FLAG_HIDE_OAK_IN_PALLET_TOWN" in reach.new_game_flags(SCRIPTS)
 
 
 @pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
 def test_every_leader_and_story_person_is_walked_to():
-    rows = reach.all_of(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    rows = reach.all_of(WORLD, os.path.join(WORLD, "..", "..", "..", "data"), reach.new_game_flags(SCRIPTS))
     assert not [r for r in rows if r[2] and r[3] is False], rows
 
 
@@ -65,3 +66,45 @@ def test_after_the_last_step_no_boulder_tree_or_guard_closes_a_way_firered_leave
     """Asked of the written layers, so whatever placed a thing last is judged."""
     _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
     assert not reach.ways_closed(maps, zones, layers)
+
+
+def shut_in(zones, layers, small=6):
+    """[(zone, the landing)]: a door's landing whose floor, every shut gate standing, is `small` cells or fewer with a gate cell beside it: who
+    arrives there is shut in (Victory Road 2F's ladder). `zones`: name -> made zone file."""
+    lands = {}
+    for z in zones.values():
+        for d in z.get("doors", []):
+            if d.get("arrive") and d.get("to") in zones:
+                lands.setdefault(d["to"], set()).add(tuple(d["arrive"]))
+    out = []
+    for name, cells in sorted(lands.items()):
+        mine = [x for x in layers if x["zone"] == name]
+        floor = {(x, y) for y, row in enumerate(zones[name]["cells"]) for x, c in enumerate(row) if c in ".~"}
+        floor = floor - {tuple(b["cell"]) for x in mine for b in x.get("blocked", [])} | {tuple(c) for x in mine for c in x.get("open", [])}
+        floor -= {tuple(c) for d in zones[name].get("doors", []) for c in d.get("cells", [])}      # stepped on, one is gone from the floor
+        gates = {tuple(c) for x in mine for g in x.get("gates", []) if g.get("shut") for c in g["cells"]}
+        for start in sorted(cells - gates):
+            got, todo, met = {start}, [start], False
+            for x, y in todo:
+                for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                    met |= n in gates
+                    if n in floor and n not in gates and n not in got and len(got) <= small:
+                        got.add(n)
+                        todo.append(n)
+            if met and len(got) <= small:
+                out.append((name, start))
+    return out
+
+
+def test_a_landing_in_a_pocket_behind_a_gate_is_told_from_one_on_open_floor():
+    zones = {"a": {"doors": []}, "b": {"cells": ["."], "doors": [{"to": "a", "arrive": [0, 0]}, {"to": "a", "arrive": [7, 0]}]}}
+    layer = {"zone": "a", "gates": [{"shut": True, "cells": [[2, 0], [2, 1]]}]}
+    zones["a"]["cells"] = ["........", "........"]
+    zones["a"]["doors"] = [{"cells": [[0, 1]]}]      # the ladder itself, under the landing: floor past it is no way on
+    assert shut_in(zones, [layer]) == [("a", (0, 0))]
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_no_made_landing_is_shut_in_by_gate_cells():
+    _, _, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    assert not shut_in(zones, layers)

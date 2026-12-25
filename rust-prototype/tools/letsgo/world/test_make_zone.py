@@ -4856,3 +4856,14 @@ def test_every_sea_cell_the_layers_shut_with_rock_has_a_sea_rock_drawn_on_it():
         return False
 
     assert [c for c in cells if not covered(*c)] == []
+
+
+def test_a_tree_row_on_paving_is_the_city_s_own_fence_and_on_grass_stays_a_tree():
+    class Pieces:
+        made, low = {('dress', 'town'): (dict(wall='tree', edges=dict(f=dict(model='rail', length=1, top=0))), set())}, {}
+
+        def piece(self, *a, **k):
+            return None
+    zone = dict(zone='z', kind='town', cells=['....'], floor=['aabb'], floor_kinds={'a': 'tile', 'b': 'grass'})
+    made, _ = make_zone.made_blocked([dict(cell=[0, 0], what='tree'), dict(cell=[3, 0], what='tree')], zone, Pieces(), print)
+    assert sorted(p['model'] for p in made) == ['rail', 'tree']
