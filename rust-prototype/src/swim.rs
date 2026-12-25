@@ -41,6 +41,19 @@ pub fn blend(share: f32, on: bool, dt: f32) -> f32 {
     (share + if on { step } else { -step }).clamp(0., 1.)
 }
 
+/// A tuber sits a little higher in his swim ring: half his height under the water (swimmers-design-1225.md step 6).
+pub const TUBE_SINK: f32 = 0.50;
+/// His ring's outer radius and its thickness, shares of the height he is drawn at.
+pub const TUBE_RADIUS: f32 = 0.34;
+pub const TUBE_THICKNESS: f32 = 0.09;
+
+/// The colour of the swim ring of a person whose object picture is `graphics` (FireRed's two tuber pictures: the boy's purple, the
+/// girl's red); None for anyone who is no tuber.
+pub fn tube_of(graphics: &str) -> Option<[f32; 3]> {
+    let kind = graphics.split_once("TUBER_")?.1;
+    Some(if kind.starts_with('F') { [0.85, 0.16, 0.16] } else { [0.52, 0.28, 0.72] })
+}
+
 /// A room's pool surface lies this far below its walkways (presentation.rs RC-27).
 pub const POOL_DEPTH: f32 = 0.3;
 
@@ -192,5 +205,16 @@ mod tests {
             assert_ne!(pose(kind, true), Pose::Tread, "{kind} on water");
             assert_eq!(pose(kind, false), Pose::Land, "{kind} on land");
         }
+    }
+
+    /// Step 6: the two tuber pictures wear their rings' colours, a swimmer wears none, and a tuber's water line is half his height.
+    #[test]
+    fn a_tuber_wears_a_ring_of_his_picture_s_colour_and_a_swimmer_none() {
+        let boy = tube_of("OBJ_EVENT_GFX_TUBER_M_WATER").expect("a boy's ring");
+        let girl = tube_of("OBJ_EVENT_GFX_TUBER_F").expect("a girl's ring");
+        assert!(boy[2] > boy[0] && girl[0] > girl[2] + 0.5 && boy != girl, "{boy:?} {girl:?}");
+        assert_eq!(tube_of("OBJ_EVENT_GFX_SWIMMER_M_WATER"), None);
+        assert_eq!(TUBE_SINK, 0.50);
+        assert!(TUBE_SINK < SINK);
     }
 }

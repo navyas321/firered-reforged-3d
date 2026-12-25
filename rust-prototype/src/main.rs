@@ -1666,7 +1666,7 @@ fn main() {
             args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 2)).map_or_else(|| base.join("walk-stills"), PathBuf::from)
         }), base.join("roam-smoke-result.json")))
         .add_systems(PreUpdate, walk_stills::drive.after(gamepad::translate))
-        .add_systems(Update, models::swim_rings.after(models::update))
+        .add_systems(Update, (models::swim_rings, models::swim_tubes).after(models::update))
         .add_systems(Update, models::afloat_casts_no_shadow.after(models::update))
         .add_systems(Update, walk_stills::capture.after(models::update))
         .add_systems(Update, door_panels::animate.after(models::update))
