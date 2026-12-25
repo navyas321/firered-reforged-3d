@@ -206,3 +206,16 @@ def test_a_door_into_a_wing_with_no_way_out_of_its_own_takes_the_way_back_of_the
     walked = lambda name, x, z: on(HINGED)(x, z) if name == 'town' else True
     out = zones.doors(['town', 'hall', 'wing'], warps, origins, walked, boxes)
     assert out['town'][0]['cells'] == [[8, 2]]
+
+
+def test_a_drawn_door_that_stands_on_the_line_between_two_cells_is_walked_into_from_both():
+    """A Mart's door leaf stands on a cell line (town002's shop: 36.0) and one of the two cells was the way in: the doorway seen lay half a cell
+    beside the cell one walked into."""
+    town = ['##########', '..........']
+    front = (0.0, 0.6)
+    assert zones.door_cells([5.0, 0.9], [0.5, 0.55], on(town), front=front, drawn=True) == ([[4, 1], [5, 1]], 'north')
+    assert zones.door_cells([5.0, 0.9], [0.5, 0.55], on(['##########', '.....#....']), front=front, drawn=True) == ([[4, 1]], 'north'), 'a wall stays'
+    assert zones.door_cells([5.5, 0.9], [0.5, 0.55], on(town), front=front, drawn=True) == ([[5, 1]], 'north'), 'a door in a cell is that cell'
+    assert len(zones.door_cells([5.0, 0.9], [0.5, 0.55], on(town), front=front)[0]) == 1, 'a way with no door drawn is as it was'
+    # a box at the leaf's hinge: the leaf's middle is where the way back sets one down
+    assert zones.door_cells([5.37, 0.9], [0.5, 0.55], on(town), front=(-0.47, 0.6), drawn=True) == ([[4, 1], [5, 1]], 'north')
