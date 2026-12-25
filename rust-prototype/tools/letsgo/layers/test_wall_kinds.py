@@ -36,9 +36,31 @@ def test_an_added_place_says_its_tops():
     assert wall_kinds.top_rows(place, ['.#', '##'], {('primary/general', 113)}) == ['  ', ' T']
 
 
+SKY_BORDER = [0x2B7 | 0x400] * 4
+ROCK_BORDER = [0x30E | 0x400] * 4
+
+
+def made_up(tileset, border, indoor=False, map_type='MAP_TYPE_UNDERGROUND', **more):
+    return dict({'tilesets': ['primary/general', 'secondary/' + tileset], 'border': border, 'indoor': indoor, 'map_type': map_type,
+                 'behaviors': [0]}, **more)
+
+
+def test_a_place_is_under_the_open_sky_by_firereds_border_or_by_its_kind_out_of_doors():
+    import open_sky
+    assert open_sky.of(made_up('navel_rock', SKY_BORDER))
+    assert open_sky.of(made_up('condominiums', [0x328] * 4, indoor=True, map_type='MAP_TYPE_INDOOR'))
+    assert open_sky.of(made_up('department_store', [0x357] * 4, indoor=True, map_type='MAP_TYPE_INDOOR'))
+    assert open_sky.of(made_up('trainer_tower', [0x32F] * 4, indoor=True, map_type='MAP_TYPE_INDOOR'))
+    assert not open_sky.of(made_up('navel_rock', [0x2B7] * 3 + [0x30E]))
+    assert not open_sky.of(made_up('mt_ember', SKY_BORDER))
+    assert not open_sky.of(made_up('building', [0, 0, 0, 0], indoor=True, map_type='MAP_TYPE_INDOOR'))
+    assert open_sky.of(made_up('sevii_islands_123', ROCK_BORDER))      # Mt. Ember's summit: under the ground on an outdoor tileset
+    assert open_sky.of(made_up('pallet_town', ROCK_BORDER, map_type='MAP_TYPE_TOWN'))
+
+
 def test_open_sky_is_no_rock():
     # FireRed draws the sky itself round a summit (a blocked cell of one flat blue): nothing stands there, whatever walls the place's kind gives.
-    place = {'tilesets': ['primary/general', 'secondary/navel_rock'], 'cells': [0x2B7 | 0x400, 0x30E | 0x400, 0x2B7 | 0x400, 0x307]}
+    place = dict(made_up('navel_rock', SKY_BORDER), cells=[0x2B7 | 0x400, 0x30E | 0x400, 0x2B7 | 0x400, 0x307])
     zone = {'cells': ['##', '#.'], 'walls': ['rr', 'r '], 'floor': ['  ', ' f']}
     out = wall_kinds.skied(place, zone)
     assert out['cells'] == [' #', ' .'] and out['walls'] == [' r', '  ']
@@ -47,3 +69,16 @@ def test_open_sky_is_no_rock():
     assert wall_kinds.skied(other, zone) == zone
     # a zone with no walls of its own (a room) loses the cells alone
     assert wall_kinds.skied(place, {'cells': ['##', '#.']}) == {'cells': [' #', ' .']}
+
+
+def test_a_place_under_the_open_sky_is_lit_by_it():
+    import import_letsgo_world
+    light = {'directed': [{'toward': [0, -1, 0]}], 'shadow': {'toward': [0, -1, 0]}}
+    sets = {name: light for name in ('default', 'dungeon', 'room')}
+    lit = lambda place, kind: (lambda z: (z['sky'], z['light'], z['light_level']))(import_letsgo_world.under(place, {'kind': kind}, sets))
+    assert lit(made_up('navel_rock', SKY_BORDER), 'cave') == (True, 'default', 1.0)
+    assert lit(made_up('trainer_tower', [0x32F] * 4, indoor=True, map_type='MAP_TYPE_INDOOR'), 'room') == (True, 'default', 1.0)
+    assert lit(made_up('mt_ember', ROCK_BORDER), 'cave') == (False, 'dungeon', 0.3)
+    # a harbour stands on the sea, under its sky, and keeps the light it has
+    dock = made_up('island_harbor', [0] * 4, indoor=True, map_type='MAP_TYPE_INDOOR', behaviors=[0x15])
+    assert lit(dock, 'room') == (True, 'room', 1.0)

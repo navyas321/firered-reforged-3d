@@ -173,6 +173,11 @@ pub(super) fn live(screen: &battle_screen::Screen, field: &Field, session: &Sess
     }
 }
 
+/// What a side's row of balls hangs from: its half of the card row, not the card, which slides away when its Pokemon faints.
+pub fn tray_home(side: usize) -> battle_screen::CardPart {
+    battle_screen::CardPart::Half(side)
+}
+
 /// Spawns each side's tray once, and each frame shows the trays in a trainer battle only and colours every dot from the live battle.
 pub fn draw(
     mut c: Commands,
@@ -186,12 +191,12 @@ pub fn draw(
     mut paints: Query<(&BallPart, &mut BackgroundColor, Option<&mut BorderColor>), Without<Dot>>,
     mut shown: Local<[Option<[Ball; SLOTS]>; 2]>,
 ) {
-    // Each side's tray is made once, when that side's card exists (one may be there a frame before the other: a side whose tray was left
+    // Each side's tray is made once, when that side's half exists (one may be there a frame before the other: a side whose tray was left
     // for later would show no row for the whole battle).
     let have: Vec<usize> = trays.iter().map(|(t, _)| t.0).collect();
     if have.len() < 2 {
         for side in (0..2usize).filter(|side| !have.contains(side)) {
-            let Some((card, _)) = cards.iter().find(|(_, p)| **p == battle_screen::CardPart::Card(side)) else { continue };
+            let Some((card, _)) = cards.iter().find(|(_, p)| **p == tray_home(side)) else { continue };
             c.entity(card).with_children(|card| {
                 card.spawn((
                     Tray(side),

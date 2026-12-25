@@ -326,6 +326,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
                 made.cells[ident] = cell
     for ident in rooms.own(place, made.cells, zone["walked"] | zone["water"], triggers, held):  # each in the room his own way leads to
         made.spot_of.pop(ident, None)
+    for ident in anchors.at_the_players_side(place, made.cells, zone["walked"], found_walks, held):      # the scene's picture
+        made.spot_of.pop(ident, None)
     if field:  # again, now that everybody stands where he stays: a walk starts from its actor's own cell
         again = walks.lay(found_walks, place, zone, made, file["rows"])
         laid = walks.Laid(again.walks, laid.named, again.faults)
@@ -349,6 +351,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     anchors.statues(place, made.cells, made.spot_of, data[zone_id]["spots"], data[zone_id].get("furniture", ()))
     anchors.computers(place, made.cells, made.spot_of, data[zone_id].get("furniture", ()))
     things = ["npc:%d" % n["local_id"] for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith(anchors.THINGS + anchors.OBSTACLES)]
+    lines.near_its_person(triggers, place, made, zone["walked"])
     return Place(zone_id, anchors.events(place), made, faults + laid.faults + unmatched, triggers, laid.walks, laid.named, stands, turned, doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes + [a for a in acts.falls(place, made.cells) if a not in holes] + counters, answers[1], gated, shown,
                  tall + acts.grass(place, data[zone_id], zone["walked"] - {tuple(c) for c in held} - {tuple(c) for c in tall},
                                    [(tuple(e["at"]), tuple(made.cells[e["id"]])) for e in anchors.events(place) if e["id"] in made.cells]

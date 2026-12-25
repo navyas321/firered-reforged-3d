@@ -24,6 +24,11 @@ pub struct Step {
     pub to: f32,
     /// A particle step that started earlier than it is shown: nothing of it is drawn before this frame.
     pub from: f32,
+    /// The degrees of a `camera_pan` or a `camera_orbit`.
+    pub angle: f32,
+    /// The lens command's place before the camera (`particle_lens`): how far ahead, and its offset.
+    pub length: f32,
+    pub ofs: [f32; 3],
     #[serde(rename = "do")]
     pub what: String,
     pub who: usize,
@@ -181,6 +186,12 @@ pub struct Picture {
     /// Let's Go, a mesh: the picture worn over this one, and both their wraps (`mirror`, `repeat`, `clamp`; across, down).
     #[serde(default)]
     pub second: Option<Box<Picture>>,
+    /// Let's Go, a card laid apart: the picture worn over those two.
+    #[serde(default)]
+    pub third: Option<Box<Picture>>,
+    /// Let's Go, a part that bends: what scales its shift, where that is not the second picture's alpha.
+    #[serde(default)]
+    pub scale: Option<Box<Picture>>,
     #[serde(default)]
     pub wrap: Vec<[String; 2]>,
     /// The second picture's: `add` or `subtract` where its alpha is not multiplied into the first's.
@@ -208,6 +219,12 @@ impl Picture {
             "subtract" => 2.,
             _ => 0.,
         }
+    }
+
+    /// The third picture's wraps, across and down (`wraps` says the first two).
+    pub fn third_wraps(&self) -> [f32; 2] {
+        let all = Picture { wrap: self.wrap.iter().skip(2).cloned().collect(), ..self.clone() }.wraps();
+        [all[0], all[1]]
     }
 
     /// The two pictures' wraps as the shader counts them, across and down of the first, then of the second: 0 as the sampler
@@ -311,6 +328,10 @@ pub struct Emitter {
     pub rotation_random: f32,
     /// Let's Go: `[times across, times down, across a frame, down a frame]` of the first two pictures (`laid`); empty: once, still.
     pub slide: Vec<[f32; 4]>,
+    /// Let's Go, a card of two pictures kept apart: where each lies (`placed`); empty: the pictures of `slide`.
+    pub places: Vec<Place>,
+    /// Let's Go, a shifting card: where its third picture lies (its first two lie by `slide`).
+    pub mask: Option<Place>,
     /// Brilliant Diamond: particles a frame where it fires steadily, bursts after the first (`[frame, count]`), and whether it
     /// starts over.
     pub rate: f32,
@@ -338,6 +359,13 @@ pub struct Emitter {
     /// Brilliant Diamond: the picture is no colour but an offset map, and the particle bends what is behind it, this strongly
     /// across and down.
     pub bend: Option<[f32; 2]>,
+    /// Let's Go's bending (`bend` then is the emitter's own strength): the strength over a life as keys of (share, value), how far it
+    /// reaches (`bend_reach`, units of its world; 0: Brilliant Diamond's own sum) and whether the mask also scales the shift.
+    pub bend_over: Vec<[f32; 2]>,
+    pub bend_reach: f32,
+    pub bend_masked: bool,
+    /// Let's Go, 0x908 = 2: the worn picture only shifts where the first is read, this strongly (`bend_over` of it now).
+    pub shift: Option<[f32; 2]>,
     /// Let's Go: the emitter's own movement, keys of (frame from its start, x, y, z).
     pub path: Vec<[f32; 4]>,
     /// Brilliant Diamond: a colour said as two, the other end of each of the keys above; each particle takes its own share
@@ -362,6 +390,13 @@ pub struct Emitter {
     /// Let's Go: the part fades by how squarely its face is to the eye, between these two numbers (`view_fade_at`).
     #[serde(default)]
     pub view_fade: Option<[f32; 2]>,
+    /// Let's Go: a mesh's light tables put together (moves/made.py, `light_picture`): read across by how its face stands to the
+    /// light, red mixes the second colour into the first and green is added.
+    #[serde(default)]
+    pub light: Option<Picture>,
+    /// Let's Go: a lit mesh's own highlight, added where the mesh's places say (PAY DAY's coin).
+    #[serde(default)]
+    pub shine: Option<Picture>,
     /// Let's Go: no depth test, so it is laid over whatever stands before it (moves/FORM.md, `through`).
     #[serde(default)]
     pub through: bool,
@@ -389,6 +424,12 @@ pub struct Emitter {
     pub radial: f32,
     pub orbit: [f32; 3],
     pub speed_share: Option<f32>,
+    /// Let's Go: the share of its whole first speed (the way out and the push) a particle may lose by chance.
+    pub speed_random: f32,
+    /// Let's Go: a speed out from the emitter's upright axis, a particle's own at birth.
+    pub outward: f32,
+    /// Let's Go: a card nearer the lens than these two numbers melts (`near_fade_at`).
+    pub near_fade: Option<[f32; 2]>,
     /// Its particles thin where the solid scene is closer than this many cells behind them (Let's Go's mist).
     pub soft: Option<f32>,
 }
@@ -474,6 +515,34 @@ pub struct Look {
     /// Drawn with no depth test, over what stands before it.
     #[serde(default)]
     pub through: bool,
+    /// The edge light's strength where it stands apart from `rim`, held under one (a part with a highlight table).
+    #[serde(default)]
+    pub rim_gain: Option<f32>,
+    /// A part shaded and highlighted by its own tables, read against one light.
+    #[serde(default)]
+    pub lit: Option<LitBy>,
+}
+
+/// The shade and the highlight of an effect material (reports of its program): both tables are read by how squarely the surface
+/// faces the light, `half` of that from none to one.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+pub struct LitBy {
+    pub shade: [f32; 3],
+    pub shade_range: f32,
+    /// Its table's picture; none: the shade is how squarely it faces the light itself.
+    #[serde(default)]
+    pub shade_table: Option<String>,
+    pub glint: [f32; 3],
+    pub glint_range: f32,
+    pub glint_table: String,
+    /// Added after all.
+    #[serde(default)]
+    pub last: [f32; 3],
+    /// The gloss's picture, read at the first picture's places, and how sharp it is.
+    #[serde(default)]
+    pub gloss: Option<String>,
+    #[serde(default)]
+    pub gloss_power: f32,
 }
 
 impl Look {
@@ -613,6 +682,42 @@ pub struct Camera {
     pub to: Option<Shot>,
     pub k: f32,
     pub ease: u32,
+    /// The degrees the view before and the view now are turned (`camera_pan`, `camera_orbit`); a new view starts unturned.
+    pub turn_from: [f32; 2],
+    pub turn_to: [f32; 2],
+    /// The Pokemon the view before and the view now look at (`camera_look_at`); a new view looks where it says.
+    pub aim_from: Option<usize>,
+    pub aim_to: Option<usize>,
+}
+
+impl Camera {
+    /// The turn at share `k` of the way (the angle glides, not the places).
+    pub fn turn(&self, k: f32) -> [f32; 2] {
+        std::array::from_fn(|i| self.turn_from[i] + (self.turn_to[i] - self.turn_from[i]) * k)
+    }
+}
+
+/// The look point on its way from the Pokemon the view before looked at (`from`; none: its own point) to the one now.
+pub fn aimed_look(look: [f32; 3], from: Option<[f32; 3]>, to: Option<[f32; 3]>, k: f32) -> [f32; 3] {
+    let (from, to) = (from.unwrap_or(look), to.unwrap_or(look));
+    std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k)
+}
+
+/// The view `eye`, `look` turned about the upright: by `pan` degrees the look point goes round the eye, toward the side `target` stands
+/// on; by `orbit` degrees the eye goes round the look point (its sign as the file says it).
+pub fn turned_view(eye: [f32; 3], look: [f32; 3], target: [f32; 3], [pan, orbit]: [f32; 2]) -> ([f32; 3], [f32; 3]) {
+    // About y by `degrees`: ahead (+z) goes toward +x.
+    let round = |v: [f32; 3], degrees: f32| {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        [cos * v[0] + sin * v[2], v[1], cos * v[2] - sin * v[0]]
+    };
+    let from = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| a[i] - b[i]) };
+    let to = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| a[i] + b[i]) };
+    let (ahead, toward) = (from(look, eye), from(target, eye));
+    let side = if ahead[2] * toward[0] - ahead[0] * toward[2] < 0. { -1. } else { 1. };
+    let look = if pan != 0. { to(eye, round(ahead, pan * side)) } else { look };
+    let eye = if orbit != 0. { to(look, round(from(eye, look), orbit)) } else { eye };
+    (eye, look)
 }
 
 /// How far a camera is along its way at share `k` of its step's time, by the step's ease number. 8 runs fast first and 7 slow
@@ -624,6 +729,50 @@ pub fn eased(ease: u32, k: f32) -> f32 {
         8 => 1. - (1. - k) * (1. - k) * (1. - k),
         _ => k * k * (3. - 2. * k),
     }
+}
+
+/// One picture's own place on its card, as Let's Go's programs take it: how often it lies across and down, its slide a frame,
+/// where it starts and how far either way of that chance puts it (one number a particle).
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(default)]
+pub struct Place {
+    pub times: [f32; 2],
+    pub slide: [f32; 2],
+    pub at: [f32; 2],
+    pub chance: [f32; 2],
+    /// What `times` gains a frame, and by chance.
+    pub times_step: [f32; 2],
+    pub times_chance: [f32; 2],
+    /// Radians: a frame, at start, by chance.
+    pub turn: [f32; 3],
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Place { times: [1.; 2], slide: [0.; 2], at: [0.; 2], chance: [0.; 2], times_step: [0.; 2], times_chance: [0.; 2], turn: [0.; 3] }
+    }
+}
+
+/// How the three pictures of `places` lie at `age` frames on a card whose particle drew `chance` (0 to 1), as `laid` tells it, and
+/// how far each is turned:
+/// each about the card's middle, its place taken away. `wraps` (`Picture::wraps`): a mirrored or repeated picture's place is kept
+/// within two pictures, a clamped one's runs out.
+pub fn placed(places: &[Place], age: f32, chance: f32, wraps: [f32; 6]) -> ([[f32; 4]; 3], [f32; 3]) {
+    let of = |k: usize| places.get(k).copied().unwrap_or_default();
+    let lie = std::array::from_fn(|k| {
+        let p = of(k);
+        let times: [f32; 2] = std::array::from_fn(|a| p.times[a] + p.times_chance[a] * (1. + chance) + p.times_step[a] * age);
+        let at: [f32; 2] = std::array::from_fn(|a| {
+            let from = 0.5 - 0.5 * times[a] - (p.at[a] + p.chance[a] * (1. - 2. * chance) + p.slide[a] * age);
+            if wraps[2 * k + a] == 1. || wraps[2 * k + a] == 2. { from.rem_euclid(2.) } else { from }
+        });
+        [times[0], times[1], at[0], at[1]]
+    });
+    let turn = std::array::from_fn(|k| {
+        let [frame, start, by_chance] = of(k).turn;
+        (frame * age + start + by_chance * (1. + chance)).rem_euclid(std::f32::consts::TAU)
+    });
+    (lie, turn)
 }
 
 /// How the first two pictures of `slide` lie at `age` frames: `[times across, times down, slid across, slid down]`, the slide kept
@@ -667,12 +816,16 @@ pub struct Sprite {
     pub through: bool,
     /// A mesh's fade by the view angle (`view_fade_at`), done by its program.
     pub view_fade: Option<[f32; 2]>,
+    /// A bent part's strength now (`bend_share` of its life).
+    pub bend: f32,
     /// Its places are the lens's own (x right, y up, z ahead of the camera), not the world's (`before_lens`).
     pub lens: bool,
     /// A trail: its points in the world from head to tail with their colours; `size[0]` is its width. Empty: a particle.
     pub strip: Vec<([f32; 3], [f32; 4])>,
     /// A mesh whose pictures are laid more than once or slide: how each lies now (`laid`).
     pub lie: Option<[[f32; 4]; 2]>,
+    /// A card laid apart: how its third picture lies, and how far each of the three is turned (radians).
+    pub apart: Option<([f32; 4], [f32; 3])>,
 }
 
 impl Sprite {
@@ -682,6 +835,11 @@ impl Sprite {
         let light = |v: f32| if self.screen { v.max(0.).powf(2.2) } else { v };
         [light(r), light(g), light(b), a]
     }
+}
+
+/// Let's Go: the share of its alpha a card keeps `far` units from the lens, none at the first number and whole from the second.
+pub fn near_fade_at([from, to]: [f32; 2], far: f32) -> f32 {
+    ((far - from) / (to - from).max(1e-6)).clamp(0., 1.)
 }
 
 /// What is left of a part whose face stands `facing` to the eye (1 square on, 0 edge on): a smooth step from the first number
@@ -779,6 +937,43 @@ fn at_keys<const N: usize>(keys: &[[f32; N]], t: f32, value: usize, none: f32) -
         }
     }
     keys[keys.len() - 1][value]
+}
+
+/// A picture's lie [times across, times down, slid across, down] moved about the middle of what wears it, each way its edge is
+/// drawn out (`clamped`): laid from the corner, a disc sat to one side of its card.
+pub fn about_middle([x, y, across, down]: [f32; 4], clamped: [bool; 2]) -> [f32; 4] {
+    [x, y, across + if clamped[0] { (1. - x) * 0.5 } else { 0. }, down + if clamped[1] { (1. - y) * 0.5 } else { 0. }]
+}
+
+/// The colour of a bent part with two colours: the scene `seen` through it and its picture's colour, taken from `second` to
+/// `first` (`BEND_WGSL` does the same).
+pub fn bend_colour(seen: [f32; 3], picture: [f32; 3], first: [f32; 3], second: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| second[i] + (seen[i] + picture[i]) * (first[i] - second[i]))
+}
+
+/// Where the second picture is read when the first shifts it (0x908 = 2): the map's red and green about their middles times the
+/// emitter's strength, `share` of it now, in shares of the picture read (`made_material` does the same).
+pub fn shifted([u, v]: [f32; 2], [red, green]: [f32; 2], own: [f32; 2], share: f32) -> [f32; 2] {
+    [u + (red * 2. - 1.) * own[0] * share, v + (green * 2. - 1.) * own[1] * share]
+}
+
+/// A bent part's strength at share `t` of its life (its keys; none: whole).
+pub fn bend_share(keys: &[[f32; 2]], t: f32) -> f32 {
+    at_keys(keys, t, 1, 1.)
+}
+
+/// How far from a pixel the scene is read for a bent part, as shares of the picture's width and height (across to the right, down):
+/// by the map's red and green about their middle. Let's Go (`reach` above 0): `reach x own x strength` units of its world at the
+/// part's distance (`distance` in metres, 100 units each), times the map's alpha and the mask. Its program's sum; that green pushes
+/// DOWN the picture is a reading. No reach: Brilliant Diamond's, a quarter of the picture at full strength (`mask`: its falloff).
+/// The shader (`made_material::BEND_WGSL`) does the same.
+pub fn bend_shift([red, green]: [f32; 2], own: [f32; 2], strength: f32, map_alpha: f32, mask: f32, reach: f32, distance: f32) -> [f32; 2] {
+    if reach > 0. {
+        let k = reach * strength * map_alpha * mask / (distance.max(0.01) * 100.);
+        return [(red * 2. - 1.) * own[0] * k, (green * 2. - 1.) * own[1] * k];
+    }
+    let k = strength * mask * 0.25;
+    [(red - 0.5) * own[0] * k, (green - 0.5) * own[1] * k]
 }
 
 /// Where an emitter's own movement has it `age` frames from its start: even between keys, the first before them and the
@@ -897,7 +1092,7 @@ impl Made {
         }
         // Of records of one frame with two numbers the lower one plays; of two cameras numbered 112 and 113 the nearer one, a
         // stand-in for a choice the files do not show (moves/FORM.md, `variant`).
-        let far = |s: &Step| if s.what == "camera_to" && matches!(s.variant, 112 | 113) { (0..3).map(|i| (s.pos[i] - s.look[i]).powi(2)).sum() } else { 0_f32 };
+        let far = |s: &Step| if matches!(s.what.as_str(), "camera_to" | "camera_spot") && matches!(s.variant, 112 | 113) { (0..3).map(|i| (s.pos[i] - s.look[i]).powi(2)).sum() } else { 0_f32 };
         let lowest: Vec<bool> = steps
             .iter()
             .map(|s| !steps.iter().any(|o| o.what == s.what && o.at == s.at && o.handle == s.handle && o.variant != s.variant && (far(o), o.variant) < (far(s), s.variant)))
@@ -908,8 +1103,11 @@ impl Made {
         let (screen, mut files) = (game == "bdsp", file.files);
         for picture in files.values_mut().flatten().filter_map(|e| e.picture.as_mut()) {
             picture.screen = screen;
-            if let Some(second) = picture.second.as_mut() {
-                second.screen = screen;
+            for worn in [&mut picture.second, &mut picture.third].into_iter().flatten() {
+                worn.screen = screen;
+            }
+            if let Some(scale) = picture.scale.as_mut() {
+                scale.screen = screen;
             }
         }
         Ok(Made { screen, rate, end, steps, hits, marks: file.marks, view: file.view, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None, charge: None })
@@ -1009,15 +1207,29 @@ impl Made {
     /// Whether the move's file places the camera anywhere (a `camera_reset` alone places nothing). One that never does is seen
     /// from the battle's home view for its length (D-1725).
     pub fn places_camera(&self) -> bool {
-        self.steps.iter().any(|s| matches!(s.what.as_str(), "camera_to" | "camera_pos"))
+        self.steps.iter().any(|s| matches!(s.what.as_str(), "camera_to" | "camera_spot" | "camera_pos" | "camera_pan" | "camera_orbit" | "camera_look_at"))
     }
 
     /// The camera at a frame: a step that takes no time is a cut.
     pub fn camera(&self, frame: f32) -> Camera {
-        let mut now = Camera { from: None, to: None, k: 1., ease: 0 };
+        let mut now = Camera { from: None, to: None, k: 1., ease: 0, turn_from: [0.; 2], turn_to: [0.; 2], aim_from: None, aim_to: None };
         for s in self.steps.iter().filter(|s| s.at <= frame) {
+            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            // A pan or an orbit turns whatever view stands, and holds until the next camera step.
+            if let Some(i) = ["camera_pan", "camera_orbit"].iter().position(|w| s.what == *w) {
+                let mut turn = now.turn_to;
+                turn[i] += s.angle;
+                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: turn, aim_from: now.aim_to, aim_to: now.aim_to };
+                continue;
+            }
+            if s.what == "camera_look_at" {
+                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: now.turn_to, aim_from: now.aim_to, aim_to: Some(s.who.min(1)) };
+                continue;
+            }
             let to = match s.what.as_str() {
                 "camera_to" => Some(Shot { who: s.who, node: s.node, eye: s.pos, look: s.look, fov: s.fov, own: false }),
+                // From a standing place: the user's (0), the target's (1), between them (2), by the place's own node.
+                "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false }),
                 "camera_reset" => None,
                 // Beside (or instead of) the camera before it. With none before it, a place beside is beside the battle's own (a
                 // reading: the axes taken are the user's); a place instead of it says nothing we can place.
@@ -1031,8 +1243,7 @@ impl Made {
                 },
                 _ => continue,
             };
-            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
-            now = Camera { from: now.to, to, k, ease: s.ease };
+            now = Camera { from: now.to, to, k, ease: s.ease, turn_from: now.turn_to, turn_to: [0.; 2], aim_from: now.aim_to, aim_to: None };
         }
         now
     }
@@ -1162,7 +1373,7 @@ impl Made {
     /// Whether the move has the camera at a frame: a shot of its own, or a shake of the one that stands.
     pub fn holds_camera(&self, frame: f32) -> bool {
         let at = self.camera(frame);
-        at.from.is_some() || at.to.is_some() || self.shake(frame) != 0.
+        at.from.is_some() || at.to.is_some() || at.turn_from != [0.; 2] || at.turn_to != [0.; 2] || at.aim_from.is_some() || at.aim_to.is_some() || self.shake(frame) != 0.
     }
 
     /// The camera shake's axis bits at a frame.
@@ -1307,6 +1518,18 @@ impl Made {
         models.sort_unstable();
         models.dedup();
         (pictures.into_values().collect(), models)
+    }
+
+    /// The table pictures its models' looks read, each once: asked for with the rest.
+    pub fn tables_drawn(&self) -> Vec<&str> {
+        let tables: std::collections::BTreeSet<&str> = self.looks.values().flat_map(HashMap::values).filter_map(|l| l.lit.as_ref())
+            .flat_map(|l| l.shade_table.as_deref().into_iter().chain(l.gloss.as_deref()).chain([l.glint_table.as_str()])).collect();
+        tables.into_iter().collect()
+    }
+
+    /// Those of them that are a gloss: pictures of colours.
+    pub fn glosses(&self) -> Vec<&str> {
+        self.looks.values().flat_map(HashMap::values).filter_map(|l| l.lit.as_ref()?.gloss.as_deref()).collect()
     }
 
     /// Whose shadow the move has taken away at a frame: the user's, the target's (`shadow_visible`).
@@ -1459,10 +1682,15 @@ impl Made {
         self.steps.iter().rev().find(|p| kind == "particle" && p.what == "particle_follow_model" && p.handle == handle && p.at <= frame).filter(|p| p.model >= 0)
     }
 
+    /// The lens command on a particle's handle by `frame` (it stays before the lens from its start on: a reading).
+    fn lens_step(&self, handle: u32, frame: f32) -> Option<&Step> {
+        self.steps.iter().rev().find(|p| p.what == "particle_lens" && p.handle == handle && p.at <= frame)
+    }
+
     /// Whether a particle step's effect stands in the lens's own space: a camera file's (`_cam`), which the game puts a hand's
     /// breadth ahead of the camera, and which no Pokemon's point places.
-    fn before_lens(&self, s: &Step) -> bool {
-        s.file.contains("_cam") && !self.steps.iter().any(|p| p.handle == s.handle && matches!(p.what.as_str(), "particle_place" | "particle_follow_model"))
+    fn before_lens(&self, s: &Step, frame: f32) -> bool {
+        self.lens_step(s.handle, frame).is_some() || s.file.contains("_cam") && !self.steps.iter().any(|p| p.handle == s.handle && matches!(p.what.as_str(), "particle_place" | "particle_follow_model"))
     }
 
     /// Every particle alive at a frame. `anchor` gives a Pokemon's point (the user 0, the target 1; the game's node number).
@@ -1470,10 +1698,15 @@ impl Made {
         let mut out = Vec::new();
         for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && s.from <= frame && frame <= s.to.max(s.at)) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
-            let lens = self.before_lens(s);
+            let lens = self.before_lens(s, frame);
             let middle = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
             let origin = |f: f32| {
                 let (mut world, facing) = if lens { self.placed("particle", s.handle, f, &middle) } else { self.placed("particle", s.handle, f, &anchor) };
+                // A carried particle's own place before the camera (x right, y up, z ahead), in the move's centimetres.
+                if let Some(c) = self.lens_step(s.handle, f) {
+                    let base = [c.ofs[0] / 100., c.ofs[1] / 100., (c.length - c.ofs[2]) / 100.];
+                    world = std::array::from_fn(|i| world[i] + base[i]);
+                }
                 let held = |what: &'static str| self.steps.iter().rev().find(move |p| p.what == what && p.handle == s.handle && p.at <= f);
                 // Turned to a Pokemon, it faces that one's point from where it stands; otherwise it keeps the way of its place,
                 // turned by its latest turn.
@@ -1608,6 +1841,10 @@ impl Made {
         }
         // The share of its speed this particle keeps, and the way straight out from the emitter.
         let keeps = e.speed_share.map_or(1., |low| low + (1. - low) * r(15));
+        let kept = 1. - e.speed_random * r(22);
+        let level = if start[0] == 0. && start[2] == 0. { way } else { start };
+        let wide = (level[0] * level[0] + level[2] * level[2]).sqrt().max(1e-6);
+        let outward = [level[0] / wide, 0., level[2] / wide].map(|v| v * e.outward * kept);
         let from_middle = if start == [0.; 3] { way } else { start };
         let far = from_middle.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
         // Unity's axes are mirrored as the game's points are: x turns over, and with it the turns about y and z.
@@ -1616,7 +1853,7 @@ impl Made {
         // Where the emitter itself has moved to: by the particle's birth, or by now where the particle goes with it.
         let moved = along_path(&e.path, if follows { when } else { born } - s.at - e.delay);
         let mut own: [f32; 3] = std::array::from_fn(|a| {
-            let speed = out_of[a] * keeps + e.direction[a] * e.push;
+            let speed = (out_of[a] * keeps + e.direction[a] * e.push) * kept + outward[a];
             start[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + velocity[a] * age + from_middle[a] / far * e.radial * age
         });
         if orbit != [0.; 3] {
@@ -1692,12 +1929,16 @@ impl Made {
         // A particle that goes with its emitter is as large as that is made now; one left where it was born keeps the size the
         // emitter had then, so a stream that grows as it goes is thin at its start and wide at its end.
         let now = self.emitter_scale(s, frame, frame);
+        // Over the guard's count the emitter is thinned over all its ages: cut at the count, the oldest alone were kept, and no
+        // particle was seen young.
+        let living = fired.iter().filter(|(index, born)| frame - born < e.life * (1. - e.life_random * roll(s.handle, n as u32, *index, 0)) * e.stays()).count();
+        let share = MOST as f32 / living.max(MOST) as f32;
         for (index, born) in fired {
             let r = |d: u32| roll(s.handle, n as u32, index, d);
             let life = e.life * (1. - e.life_random * r(0));
             let age = frame - born;
             // A trail that does not go with its particle is seen until its tail reaches the particle's end.
-            if life <= 0. || age >= life * e.stays() || *alive >= MOST {
+            if life <= 0. || age >= life * e.stays() || *alive >= MOST || (share < 1. && r(15) >= share) {
                 continue;
             }
             *alive += 1;
@@ -1765,6 +2006,8 @@ impl Made {
             let turn = if e.draw != "stretched" { turn } else if e.rotation.cos() < -0.999 { std::f32::consts::PI } else { 0. };
             // The material's word says whether the second colour is used; without it, a mask picture's or a mixing material's.
             let (combine, used) = match e.combine.as_str() {
+                // A lit mesh: its light tables mix its two colours, whatever its picture's word says.
+                _ if e.light.is_some() && e.mesh.is_some() => (Combine::Mix, true),
                 "add" => (Combine::Add, true),
                 "mix" => (Combine::Mix, true),
                 "colour" | "picture" => (Combine::Product, false),
@@ -1825,7 +2068,18 @@ impl Made {
             rgba[3] *= view_fade_at(fade, 1.);
         }
         let view_fade = e.view_fade.filter(|_| e.mesh.is_some());
-        let sprite = Sprite { view_fade, file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
+        let masked = e.picture.as_ref().is_some_and(|p| p.third.is_some()) && e.places.is_empty();
+        let apart = (!e.places.is_empty() || masked).then(|| {
+            let wraps = e.picture.as_ref().map_or([0.; 6], |p| {
+                let ([a, b, c, d], [x, y]) = (p.wraps(), p.third_wraps());
+                [a, b, c, d, x, y]
+            });
+            match masked {
+                true => placed(&[Place::default(), Place::default(), e.mask.unwrap_or_default()], age, r(30), wraps),
+                false => placed(&e.places, age, r(30), wraps),
+            }
+        });
+        let sprite = Sprite { apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| laid(&e.slide, age), |(lie, _)| [lie[0], lie[1]])) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
@@ -2356,6 +2610,47 @@ mod tests {
     }
 
     #[test]
+    fn a_card_keeps_a_chance_share_of_its_whole_first_speed_where_its_emitter_says_so() {
+        // BILL's smoke: a line's push along its way, a share of 0.8 by chance. Without the number every card goes all of it.
+        let of = |more: &str| lone(&format!(r#"{{"count":24,"life":100,"size":[5,5,5],"push":10,"direction":[1,0,0]{more}}}"#)).sprites(10., anchor);
+        let (full, shared) = (of(""), of(r#","speed_random":0.8"#));
+        let from = anchor(0, 0).pos;
+        let went = |cards: &[Sprite]| -> Vec<f32> { cards.iter().map(|c| (c.pos[0] - from[0]).abs()).collect() };
+        let (full, shared) = (went(&full), went(&shared));
+        assert_eq!((full.len(), shared.len()), (24, 24));
+        let whole = full[0];
+        assert!(whole > 0. && full.iter().all(|&w| (w - whole).abs() < 1e-4), "{full:?}");
+        assert!(shared.iter().all(|&w| w >= 0.2 * whole - 1e-4 && w <= whole + 1e-4), "{shared:?}");
+        assert!(shared.iter().any(|&w| w < 0.5 * whole) && shared.iter().any(|&w| w > 0.7 * whole), "{shared:?}");
+    }
+
+    #[test]
+    fn a_card_melts_as_it_nears_the_lens_between_its_emitters_two_numbers() {
+        // Let's Go's ground smoke: gone at 0.3 m from the lens, whole from 1 m on.
+        for (far, share) in [(0.1, 0.), (0.3, 0.), (0.65, 0.5), (1., 1.), (4., 1.)] {
+            assert!((near_fade_at([0.3, 1.], far) - share).abs() < 1e-4, "{far}");
+        }
+    }
+
+    #[test]
+    fn a_card_moves_out_from_its_emitters_upright_axis_at_its_outward_speed_under_its_drag() {
+        // BILL's scene: the burst's ground smoke, 7 a frame out, a drag of 0.97: 10.2 frames' way by the twelfth.
+        let of = |more: &str, frame: f32| {
+            let m = Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":60,"end":200,"steps":[{{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}}]}},"files":{{"f":[{{"count":1,"life":100,"size":[5,5,5],"shape":"circle","radius":[10,10,10],"drag":0.97{more}}}]}}}}"#
+            ))
+            .expect("the made-up move reads");
+            m.sprites(frame, anchor)[0].pos
+        };
+        let out = |p: [f32; 3]| (p[0] * p[0] + (p[2] - 1.) * (p[2] - 1.)).sqrt();
+        let run = (1. - 0.97f32.powf(12.)) / 0.03;
+        let (born, later) = (of(r#","outward":7"#, 0.), of(r#","outward":7"#, 12.));
+        assert!((out(later) - out(born) - 0.07 * run).abs() < 0.02, "{born:?} {later:?}");
+        assert!((later[1] - born[1]).abs() < 1e-4, "outward is level: {born:?} {later:?}");
+        assert!((out(of("", 12.)) - out(of("", 0.))).abs() < 1e-4, "no number, no way out");
+    }
+
+    #[test]
     fn a_particle_keeps_a_share_of_its_speed_and_falls_as_its_emitter_says() {
         let m = Made::parse(
             r#"{"format":1,"move":{"rate":60,"end":200,"steps":[{"at":0,"to":100,"do":"particle","handle":1,"file":"made.ptcl"}]},
@@ -2399,6 +2694,53 @@ mod tests {
     }
 
     /// A move whose one particle file holds `emitter`, started on the user at frame 0.
+    #[test]
+    fn a_shifting_cards_third_picture_lies_by_its_mask_and_the_first_two_as_they_did() {
+        let m = lone(r#"{"count":1,"life":50,"size":[5,5,5],"slide":[[2,2,0,0],[1,1,0,0]],"shift":[0.1,0.1],"mask":{"times":[2,2]},"picture":{"file":"p","across":1,"down":1,"frames":1,"second":{"file":"q","across":1,"down":1,"frames":1},"third":{"file":"r","across":1,"down":1,"frames":1,"join":"add"}}}"#);
+        let born = &m.sprites(1., anchor)[0];
+        assert_eq!(born.lie.expect("laid")[0], [2., 2., 0., 0.]);
+        let (third, turns) = born.apart.expect("the mask");
+        assert_eq!((third, turns), ([2., 2., -0.5, -0.5], [0.; 3]));
+    }
+
+    #[test]
+    fn an_emitter_says_where_each_of_its_two_pictures_lies() {
+        let m = lone(r#"{"count":1,"life":50,"size":[5,5,5],"places":[{"slide":[0,-0.036],"chance":[1,1]},{"times":[2,1]}]}"#);
+        let of = &m.files["f"][0].places;
+        assert_eq!((of[0].times, of[0].slide, of[0].chance, of[1].times, of[1].at), ([1., 1.], [0., -0.036], [1., 1.], [2., 1.], [0., 0.]));
+    }
+
+    #[test]
+    fn a_picture_is_laid_about_the_cards_middle_and_its_place_and_slide_are_taken_away() {
+        let one = Place { times: [2., 2.], slide: [0.1, 0.1], at: [0.25, 0.25], chance: [0.; 2], ..Default::default() };
+        let [first, second, _] = placed(&[one], 3., 0.5, [3.; 6]).0;
+        let at = -0.5 - 0.55;
+        assert!(first.iter().zip([2., 2., at, at]).all(|(a, b)| (a - b).abs() < 1e-5), "{first:?}");
+        assert_eq!(second, [1., 1., 0., 0.], "a picture with no place lies once");
+        // Mirrored and repeated ones come round; a clamped one runs out.
+        assert!((placed(&[one], 3., 0.5, [1.; 6]).0[0][2] - (at + 2.)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_picture_turns_and_its_times_change_with_age() {
+        let one = Place { turn: [0.1, std::f32::consts::FRAC_PI_2, 0.], times_step: [0.5, 0.], ..Default::default() };
+        let (lie, turn) = placed(&[Place::default(), Place::default(), one], 2., 0.5, [3.; 6]);
+        assert!((turn[2] - (std::f32::consts::FRAC_PI_2 + 0.2)).abs() < 1e-5 && turn[0] == 0., "{turn:?}");
+        assert!((lie[2][0] - 2.).abs() < 1e-5 && (lie[2][2] + 0.5).abs() < 1e-5, "{:?}", lie[2]);
+        assert_eq!(lie[0], [1., 1., 0., 0.]);
+    }
+
+    #[test]
+    fn each_particle_has_its_own_chance_place_and_keeps_it() {
+        let m = lone(r#"{"count":2,"life":50,"size":[5,5,5],"places":[{"chance":[1,1]},{}],"picture":{"file":"p","across":1,"down":1,"frames":1,"wrap":[["clamp","clamp"],["clamp","clamp"]]}}"#);
+        let at = |frame: f32| m.sprites(frame, anchor).iter().map(|s| s.lie.expect("laid")[0][2]).collect::<Vec<_>>();
+        let (born, later) = (at(1.), at(20.));
+        assert_eq!(born.len(), 2);
+        assert_ne!(born[0], born[1]);
+        assert!(born.iter().all(|a| a.abs() <= 1.), "{born:?}");
+        assert_eq!(born, later);
+    }
+
     fn lone(emitter: &str) -> Made {
         Made::parse(&format!(
             r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[{{"at":0,"to":50,"do":"particle","handle":1,"file":"f"}},
@@ -3090,6 +3432,75 @@ mod tests {
         assert!(m.looks("models/b.glb").is_empty());
     }
 
+    /// Let's Go's distortion: the scene is read `25 x own x strength / distance in units` of the picture away, the way the map's
+    /// red and green lean from their middle.
+    #[test]
+    fn a_bent_parts_shift_is_its_files_arithmetic() {
+        let near = |a: [f32; 2], b: [f32; 2]| assert!((a[0] - b[0]).abs() < 2e-4 && (a[1] - b[1]).abs() < 2e-4, "{a:?} for {b:?}");
+        near(bend_shift([1., 0.5], [2.1, 2.1], 1., 1., 1., 25., 3.29), [0.1596, 0.]);
+        near(bend_shift([0.75, 0.75], [2.1, 2.1], 0.38, 1., 1., 25., 3.29), [0.0303, 0.0303]);
+        near(bend_shift([1., 0.5], [2.1, 2.1], 1., 1., 0., 25., 3.29), [0., 0.]);
+        near(bend_shift([1., 0.5], [2.1, 2.1], 1., 1., 1., 25., 6.58), [0.0798, 0.]);
+        // No reach (Brilliant Diamond's): its own sum, about the map's middle, a quarter of the picture at full strength.
+        near(bend_shift([1., 0.5], [0.2, 0.1], 1., 1., 1., 0., 3.29), [0.025, 0.]);
+    }
+
+    /// HYPER BEAM's mask is laid 16 to 9 across its card, about the card's middle: a round disc as wide as the card is high.
+    #[test]
+    fn a_bent_parts_clamped_mask_lies_about_its_cards_middle() {
+        let [x, y, across, down] = about_middle([1.7778, 1., 0., 0.], [true, true]);
+        assert!((x - 1.7778).abs() < 1e-4 && y == 1. && (across + 0.3889).abs() < 1e-4 && down == 0.);
+        assert!((0.5 * x + across - 0.5).abs() < 1e-4, "the card's middle reads the mask's middle");
+        assert_eq!(about_middle([2., 3., 0.5, 0.], [false, false]), [2., 3., 0.5, 0.], "a repeating one lies as it says");
+    }
+
+    /// AQUA JET's glass: the scene and its picture's colour, taken from the second colour to the first.
+    #[test]
+    fn a_bent_parts_two_colours_are_mixed_over_the_scene_and_its_picture() {
+        let out = bend_colour([0.2, 0.4, 0.6], [0.1; 3], [0.676, 1., 1.], [0., 0., 0.187]);
+        for (got, want) in out.into_iter().zip([0.203, 0.5, 0.756]) {
+            assert!((got - want).abs() < 2e-3, "{out:?}");
+        }
+    }
+
+    /// SLEEP POWDER's puff: what is seen is read where the first picture's red and green, about their middles, push it.
+    #[test]
+    fn a_shifting_picture_moves_the_place_the_second_is_read_at() {
+        let [x, y] = shifted([0.5, 0.5], [0.75, 1.], [0.1, 0.05], 0.5);
+        assert!((x - 0.525).abs() < 1e-6 && (y - 0.525).abs() < 1e-6, "{x} {y}");
+        assert_eq!(shifted([0.2, 0.3], [0.5, 0.5], [2., 2.], 1.), [0.2, 0.3], "the middle of the map shifts nothing");
+    }
+
+    #[test]
+    fn a_bent_parts_strength_goes_by_its_own_keys_over_its_life() {
+        let rise = [[0., 0.05], [0.9, 1.]];
+        assert!((bend_share(&rise, 0.45) - 0.525).abs() < 1e-5 && bend_share(&rise, 0.95) == 1.);
+        let and_back = [[0., 0.], [0.12, 1.], [0.56, 1.], [1., 0.]];
+        assert!((bend_share(&and_back, 0.78) - 0.5).abs() < 1e-5);
+        assert_eq!(bend_share(&[], 0.5), 1., "no keys: whole");
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+                {"count":1,"life":20,"size":[1,1,1],"bend":[2.1,2.1],"bend_over":[[0,0.05],[0.9,1]],"bend_reach":25,"bend_masked":true}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let e = &m.files["f"][0];
+        assert_eq!((e.bend, e.bend_over.as_slice(), e.bend_reach, e.bend_masked), (Some([2.1, 2.1]), &[[0., 0.05], [0.9, 1.]][..], 25., true));
+        assert!((m.sprites(9., anchor)[0].bend - 0.525).abs() < 1e-4, "half way up its rise at 9 of 20 frames");
+    }
+
+    #[test]
+    fn a_part_lit_by_its_tables_says_them_and_asks_for_them() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":10,"steps":[]},"files":{},"looks":{"models/a.glb":{"m":{"rim":[1,0,0],"power":2,"rim_gain":3,
+               "lit":{"shade":[0.5,0.5,0.5],"shade_range":1.081,"shade_table":"pictures/lit_lt.png","glint":[1,1,1],"glint_range":1.226,"glint_table":"pictures/lit_ht.png"}}}}}"#,
+        )
+        .expect("the made-up move reads");
+        let look = look_in(&m.looks("models/a.glb"), "m").unwrap();
+        let lit = look.lit.unwrap();
+        assert_eq!((look.rim_gain, lit.shade_range, lit.glint_range, lit.last), (Some(3.), 1.081, 1.226, [0.; 3]));
+        assert_eq!(m.tables_drawn(), ["pictures/lit_ht.png", "pictures/lit_lt.png"]);
+    }
+
     #[test]
     fn an_emitter_that_bends_what_is_behind_it_says_how_strongly() {
         let m = Made::parse(
@@ -3471,6 +3882,16 @@ mod tests {
     }
 
     #[test]
+    fn an_emitter_over_the_guards_count_is_thinned_over_all_its_ages() {
+        // The ice grains of a mist ask about a thousand alive; a particle's size here says how old it is.
+        let made = brilliant(r#"{"count":50,"every":1,"duration":60,"life":20,"size":[1,1,1],"grow":[[0,0,0,0],[1,1,1,1]]}"#);
+        let sizes: Vec<f32> = made.sprites(40., anchor).iter().map(|s| s.size[1]).collect();
+        let most = sizes.iter().cloned().fold(0., f32::max);
+        assert!(sizes.len() <= MOST && sizes.len() >= MOST * 3 / 4, "{}", sizes.len());
+        assert!(sizes.iter().any(|s| *s < most * 0.2) && sizes.iter().any(|s| *s > most * 0.8), "young and old are both seen");
+    }
+
+    #[test]
     fn a_coin_tumbles_about_x_and_y_as_it_flies() {
         // PAY DAY's coin file spins it on all three axes; only z was played, so every coin lay flat.
         let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
@@ -3492,6 +3913,9 @@ mod tests {
         let two = r#"{"count":1,"life":100,"size":[1,1,1],"colour":[[0,1,0,0]],"colour_2":[[0,0,0,1]],"combine":"WORD"}"#;
         assert_eq!(at(&lets_go(&two.replace("WORD", "picture")), 1.).second, None);
         assert_eq!(at(&lets_go(&two.replace("WORD", "add")), 1.).combine, Combine::Add);
+        // a lit mesh: its light tables mix the two colours, whatever its picture's word says
+        let rock = two.replace("\"WORD\"", r#""picture","mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]},"light":{"file":"l","across":1,"down":1,"frames":1,"linear":true}"#);
+        assert_eq!(at(&lets_go(&rock), 1.).second, Some([0., 0., 1.]));
         let gain = r#"{"count":1,"life":100,"size":[1,1,1],"alpha_2":[[0.22,1],[1,0]],"alpha_gain":GAIN}"#;
         let [with, without] = ["true", "false"].map(|g| at(&lets_go(&gain.replace("GAIN", g)), 61.).rgba[3]);
         assert!((with / without - 0.5).abs() < 0.05, "{with} {without}");
@@ -3634,6 +4058,66 @@ mod tests {
         assert_eq!(of(""), 0.);
         assert_eq!(of(r#","turn_random":6.2832"#), 0.);
         assert!((of(r#","rotation":3.1416"#) - std::f32::consts::PI).abs() < 1e-3);
+    }
+
+    /// `camera_pan` turns the view where it stands, toward the side its target is on; `camera_orbit` takes the eye round what it looks at.
+    #[test]
+    fn a_pan_turns_the_view_where_it_stands() {
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-3);
+        let (eye, look) = turned_view([0.; 3], [0., 0., 10.], [5., 0., 10.], [7., 0.]);
+        assert!(eye == [0.; 3] && near(look, [1.2187, 0., 9.9255]), "{look:?}");
+        assert!(near(turned_view([0.; 3], [0., 0., 10.], [5., 0., 10.], [3.5, 0.]).1, [0.6105, 0., 9.9813]));
+        assert!(near(turned_view([0.; 3], [0., 0., 10.], [-5., 0., 10.], [7., 0.]).1, [-1.2187, 0., 9.9255]), "the other side");
+    }
+
+    #[test]
+    fn an_orbit_goes_round_what_it_looks_at() {
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-2);
+        let (eye, look) = turned_view([300., 0., 0.], [0.; 3], [0.; 3], [0., -80.]);
+        assert!(look == [0.; 3] && near(eye, [52.09, 0., 295.44]), "{eye:?}");
+        let (eye, _) = turned_view([0., 120., -450.], [0., -10., 0.], [0.; 3], [0., -180.]);
+        assert!(near(eye, [0., 120., 450.]), "{eye:?}");
+    }
+
+    #[test]
+    fn a_move_with_a_pan_alone_places_its_camera() {
+        let m = Made::parse(r#"{"format":1,"move":{"rate":30,"end":120,"steps":[{"at":41,"to":59,"do":"camera_pan","angle":7},{"at":79,"to":110,"do":"camera_reset"}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        assert!(m.places_camera() && m.holds_camera(50.) && !m.holds_camera(10.));
+        let (at, after) = (m.camera(59.), m.camera(110.));
+        assert_eq!((at.turn_from, at.turn_to, after.turn_from, after.turn_to), ([0.; 2], [7., 0.], [7., 0.], [0.; 2]));
+        assert!(m.camera(80.).turn(0.)[0] > 0., "the reset glides back from the pan");
+    }
+
+    /// `camera_look_at`: the place stays; the look point glides to the Pokemon's middle.
+    #[test]
+    fn a_look_at_turns_to_the_pokemon_and_keeps_its_place() {
+        let (look, middle) = ([200., 100., 0.], [-150., 50., 0.]);
+        assert_eq!(aimed_look(look, None, Some(middle), 1.), middle);
+        assert_eq!(aimed_look(look, None, Some(middle), 0.5), [25., 75., 0.]);
+        assert_eq!(aimed_look(look, Some(middle), None, 1.), look, "the next camera step takes it back");
+        let m = Made::parse(r#"{"format":1,"move":{"rate":30,"end":60,"steps":[{"at":0,"to":10,"do":"camera_look_at","who":1},{"at":20,"to":20,"do":"camera_reset"}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        assert!(m.places_camera() && m.holds_camera(5.));
+        assert_eq!((m.camera(10.).aim_to, m.camera(20.).aim_to, m.camera(20.).aim_from), (Some(1), None, Some(1)));
+    }
+
+    /// The lens command (`particle_lens`) puts its particle before the lens at (ofs x, ofs y, length less ofs z); another handle's stays in the world.
+    #[test]
+    fn a_lens_command_puts_its_particle_before_the_lens() {
+        let of = |length: f32, ofs: &str, handle: u32| {
+            let text = format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":60,"steps":[{{"at":0,"to":60,"do":"particle","handle":{handle},"file":"f"}},
+                  {{"at":0,"to":60,"do":"particle_lens","handle":9,"length":{length},"ofs":{ofs}}}]}},"files":{{"f":[{{"count":1,"life":20,"size":[1,1,1]}}]}}}}"#
+            );
+            let s = Made::parse(&text).expect("the made-up move reads").sprites(0., anchor).remove(0);
+            (s.lens, s.pos)
+        };
+        // Computed places: compared within a hundredth of a millimetre, never to the last digit.
+        for (got, want) in [(of(30., "[0,-3,0]", 9), [0., -0.03, 0.3]), (of(0., "[0,0,-100]", 9), [0., 0., 1.])] {
+            assert!(got.0 && (0..3).all(|i| (got.1[i] - want[i]).abs() < 1e-5), "{got:?} {want:?}");
+        }
+        assert!(!of(30., "[0,-3,0]", 1).0);
     }
 
     /// A camera file's particle that no Pokemon places stands in the lens's own space: so far ahead of the camera, wherever the Pokemon are.

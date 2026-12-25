@@ -863,10 +863,18 @@ def test_a_material_that_fades_by_how_it_faces_the_eye_holds_its_move():
     assert 'fresnel' not in bd_particles.emitter('made', system(), {'_FresnelAlphaType': 0.0}).get('unread', ())
 
 
+def test_a_fragment_fresnel_fades_the_part_between_its_two_numbers_by_the_view_angle():
+    # `_FresnelAlphaRef` with type 1: the two numbers of the fade by how squarely the surface faces the eye, what the game draws as `view_fade`.
+    e = bd_particles.emitter('made', system(), {'_FresnelAlphaType': 1.0, '_fresnel': [0.01, 0.3]})
+    assert e['view_fade'] == [0.01, 0.3] and 'fresnel' not in e.get('unread', ())
+    other = bd_particles.emitter('made', system(), {'_FresnelAlphaType': 2.0, '_fresnel': [0.0, 1.0]})
+    assert 'view_fade' not in other and 'fresnel' in other['unread']
+
+
 def test_a_pictures_repeat_and_slide_are_read_for_its_first_two_pictures():
     # Tail Whip, Sand Attack, String Shot, Confusion: a mesh wears a picture laid several times over it, sliding, and the second
-    # picture moves on its own. Per picture: times across and down, then how far across and down it slides a frame (a reading).
-    e = lg_particles.emitter('made', block(floats=[(0x2e0, 1.0), (0x2e4, 3.0), (0x330, 2.0), (0x334, 1.0), (0x360, -0.005), (0x364, -0.025)]))
+    # picture moves on its own. Per picture: times across and down, then how far across and down it slides a frame.
+    e = lg_particles.emitter('made', block(floats=[(0x2e0, 1.0), (0x2e4, 3.0), (0x330, 2.0), (0x334, 1.0), (0x310, -0.005), (0x314, -0.025)]))
     assert e['slide'] == [[1.0, 3.0, 0.0, 0.0], [2.0, 1.0, -0.005, -0.025]]
     plain = [(0x2e0, 1.0), (0x2e4, 1.0), (0x330, 1.0), (0x334, 1.0)]
     assert 'slide' not in lg_particles.emitter('made', block(floats=plain))
@@ -1125,3 +1133,40 @@ def test_a_part_that_fades_with_the_view_angle_says_its_two_numbers():
     assert of(1, 1.0, 0.0) == [1.0, 0.0]
     assert of(2, 1.0, 0.3) == [1.0, 0.3]
     assert of(0, 1.0, 0.0) is None
+
+
+def test_a_scenes_emitter_says_its_speed_outward_and_how_much_of_it_is_chance():
+    """BILL's scene: a speed out from the emitter's upright axis at 0x97c, and at 0x98c the share of its first speed, in
+    hundredths, that a card may lose by chance. Both only where the scene's own reading asks."""
+    data = vfxb(block(floats=[(0x97c, 6.0), (0x98c, 80.0)]), block(ints=[(0x7f8, 100)]))
+    one, two = lg_particles.read(data, first_speed=True)
+    assert (one['outward'], one['speed_random']) == (6.0, 0.8)
+    assert 'outward' not in two and 'speed_random' not in two
+    plain = lg_particles.read(data)[0]
+    assert 'outward' not in plain and 'speed_random' not in plain
+
+
+def test_each_picture_of_a_lets_go_emitter_slides_by_its_own_sets_numbers():
+    """The block holds a set for each picture, 0x50 long from 0x2c0: its slide a frame at its start, its times 0x20 on. The next
+    picture's slide is not this one's."""
+    e = lg_particles.emitter('made', block(floats=[(0x2c0, 0.0), (0x2c4, 0.5), (0x2e0, 5.0), (0x2e4, 1.0), (0x310, 0.25), (0x330, 3.0),
+                                                   (0x334, 2.0), (0x360, 0.75)]))
+    assert e['slide'] == [[5.0, 1.0, 0.0, 0.5], [3.0, 2.0, 0.25, 0.0]]
+
+
+def test_each_pictures_place_is_read_from_its_own_set():
+    # A picture's set is at 0x2c0 + 0x50 k: slide a frame, place at start, place by chance, times' change, times, times by chance, turn.
+    b = block(floats=[(0x2c4, -0.036), (0x2d0, 1.0), (0x2d4, 1.0), (0x2e0, 1.0), (0x2e4, 1.0),
+                      (0x310, 0.25), (0x318, 0.5), (0x330, 2.0), (0x334, 1.0), (0x340, 0.5)])
+    assert lg_particles.places_of(b) == [{'slide': [0.0, -0.036], 'chance': [1.0, 1.0]},
+                                         {'slide': [0.25, 0.0], 'at': [0.5, 0.0], 'times': [2.0, 1.0], 'turn': [0.5, 0.0, 0.0]}, {}]
+
+
+def test_the_third_pictures_set_is_read_at_0x360():
+    b = block(floats=[(0x360, 0.125), (0x394, 1.5707964)])
+    assert lg_particles.places_of(b) == [{}, {}, {'slide': [0.125, 0.0], 'turn': [0.0, 1.5708, 0.0]}]
+
+
+def test_pictures_that_lie_once_and_stand_are_given_no_place():
+    assert lg_particles.places_of(block(floats=[(0x2e0, 1.0), (0x2e4, 1.0), (0x330, 1.0), (0x334, 1.0)])) is None
+    assert lg_particles.places_of(block()) is None

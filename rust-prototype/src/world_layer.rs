@@ -24,6 +24,14 @@ pub struct WalkEnd {
     pub to: Cell,
 }
 
+/// The end written for the start nearest `from`. Where several of FireRed's starts lie on that one made cell (the three mats of OAK's
+/// lab are one made door), the ends stand in FireRed's order and the middle one is meant: the end of the middle start (the first of two).
+fn end_from(ends: &[WalkEnd], from: Cell) -> Option<Cell> {
+    let near = ends.iter().min_by_key(|e| (e.from.0 - from.0).abs() + (e.from.1 - from.1).abs())?.from;
+    let tied: Vec<&WalkEnd> = ends.iter().filter(|e| e.from == near).collect();
+    Some(tied[(tied.len() - 1) / 2].to)
+}
+
 /// One scripted walk of FireRed's, with its ends on the zone (FORM.md "A walk").
 #[derive(Clone, Debug, Deserialize)]
 pub struct Walk {
@@ -615,7 +623,7 @@ impl Laid {
         }
         let to = match beside {
             Some(to) => to,
-            None => walk.ends.iter().min_by_key(|e| (e.from.0 - from.0).abs() + (e.from.1 - from.1).abs())?.to,
+            None => end_from(&walk.ends, from)?,
         };
         let at = route::At { map: place.to_owned(), cell: from, elevation };
         // Round those who stand there now (and him); where there is no way round them, the way there is. None ends on one of them or on him.
@@ -690,6 +698,16 @@ impl Laid {
         }).or_else(short_of_him)
     }
 
+    /// The way out of play's view for one a script takes away in sight of RED, on a made place (`way_out`).
+    pub fn leaving(&self, world: &World, place: &str, from: Cell, him: Cell, others: &[Cell]) -> Option<Vec<Cell>> {
+        if !self.holds(place) {
+            return None;
+        }
+        let map = world.map(place);
+        let doors: Vec<Cell> = map.warps.iter().map(|w| w.at).collect();
+        way_out(|c| map.terrain_walkable(c), &doors, from, him, others)
+    }
+
     /// `walk`, for one who comes to the player at `him`, among `others` standing on their cells.
     #[allow(clippy::too_many_arguments)]
     pub fn walk_to(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8, him: Cell, others: &[Cell]) -> Option<Vec<Cell>> {
@@ -718,6 +736,57 @@ impl Laid {
     }
 }
 
+/// FireRed takes a person away only off its screen. This many cells from RED, either way, is out of play's view.
+const OUT_OF_VIEW: i32 = 10;
+
+/// The steps one who is about to be taken away walks from `from`: to the nearest walked cell out of play's view of RED at `him`, and
+/// where the place has none, onto the nearest door. None: already out of view, or no way to either.
+fn way_out(walkable: impl Fn(Cell) -> bool, doors: &[Cell], from: Cell, him: Cell, others: &[Cell]) -> Option<Vec<Cell>> {
+    let out = |c: Cell| (c.0 - him.0).abs().max((c.1 - him.1).abs()) >= OUT_OF_VIEW;
+    if out(from) || doors.contains(&from) {
+        return None;
+    }
+    let mut came: Vec<(Cell, usize, Cell)> = vec![(from, 0, Cell(0, 0))];
+    let (mut next, mut door) = (0, None);
+    while next < came.len() {
+        let at = came[next].0;
+        if out(at) {
+            door = Some(next);
+            break;
+        }
+        for d in [NORTH, SOUTH, WEST, EAST] {
+            let to = at.offset(d);
+            let is_door = doors.contains(&to);
+            if (!walkable(to) && !is_door) || to == him || others.contains(&to) || came.iter().any(|c| c.0 == to) {
+                continue;
+            }
+            came.push((to, next, d));
+            // A door is where a walk ends: none goes on through it.
+            if is_door {
+                door.get_or_insert(came.len() - 1);
+            }
+        }
+        next += 1;
+        while next < came.len() && doors.contains(&came[next].0) && !out(came[next].0) {
+            next += 1;
+        }
+    }
+    let mut end = door?;
+    let mut way = Vec::new();
+    while end != 0 {
+        way.push(came[end].2);
+        end = came[end].1;
+    }
+    way.reverse();
+    Some(way)
+}
+
+/// A person FireRed keeps on a warp's own cell (`at`) is one a script brings out of that door (BLUE on the S.S. ANNE, BLUE and OAK at
+/// the LEAGUE): they stand on the made door, where their walks are written from.
+fn born_at_a_door(layer: &Layer, at: Cell) -> Option<Cell> {
+    layer.cells.get(&event("warp", at)).copied()
+}
+
 /// One place of the actor data; `events` are the known pairs of the place's warps, signs, hidden items and `named` cells.
 fn lay_actors(map: &mut actors::Map, layer: &Layer, events: &[(Cell, Cell)]) {
     let person = |id: u16| layer.cells.get(&format!("npc:{id}")).copied();
@@ -725,7 +794,7 @@ fn lay_actors(map: &mut actors::Map, layer: &Layer, events: &[(Cell, Cell)]) {
     known.extend(map.coords.iter().filter_map(|c| layer.cells.get(&event("trigger", c.at)).map(|to| (c.at, *to))));
     known.extend_from_slice(events);
     for object in &mut map.objects {
-        if let Some(to) = person(object.local_id).or_else(|| plan_cell(&known, object.at)) {
+        if let Some(to) = born_at_a_door(layer, object.at).or_else(|| person(object.local_id)).or_else(|| plan_cell(&known, object.at)) {
             object.at = to;
         }
     }
@@ -1445,7 +1514,7 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         known.extend(layer.named.iter().map(|n| (Cell(n[0], n[1]), Cell(n[2], n[3]))));
         let mut new = place.clone();
         new.npcs = place.npcs.iter().filter_map(|n| {
-            let at = layer.cells.get(&format!("npc:{}", n.local_id)).copied().or_else(|| plan_cell(&known, n.at))?;
+            let at = born_at_a_door(layer, n.at).or_else(|| layer.cells.get(&format!("npc:{}", n.local_id)).copied()).or_else(|| plan_cell(&known, n.at))?;
             map.in_bounds(at).then(|| crate::Npc { at, ..n.clone() })
         }).collect();
         new.signs = place.signs.iter().filter_map(|s| {
@@ -2401,6 +2470,37 @@ mod tests {
         assert_eq!(town.door_faces.len(), town.warps.len());
     }
 
+    /// S.S. ANNE 12-25: BLUE vanished in full view three cells past RED. A made-up corridor of the same shape: it turns, and runs west.
+    #[test]
+    fn one_a_script_takes_away_walks_out_of_view_first() {
+        let corridor = |c: Cell| (c.1 >= 11 && c.1 <= 14 && c.0 >= 3 && c.0 <= 36) || (c.0 >= 34 && c.0 <= 36 && c.1 >= 3 && c.1 < 11);
+        let ends = |from: Cell, way: &[Cell]| way.iter().fold(from, |at, d| at.offset(*d));
+        let (red, blue) = (Cell(28, 11), Cell(28, 14));
+        let way = way_out(corridor, &[Cell(35, 3)], blue, red, &[]).unwrap();
+        let mut at = blue;
+        assert!(way.iter().all(|d| { at = at.offset(*d); corridor(at) && at != red }), "walked cells, never through RED");
+        assert_eq!((ends(blue, &way).0 - red.0).abs().max((ends(blue, &way).1 - red.1).abs()), OUT_OF_VIEW);
+        assert_eq!(way_out(corridor, &[], Cell(10, 12), red, &[]), None, "out of view already");
+        // A room too small to get out of view in: through its door.
+        let room = |c: Cell| c.0 >= 0 && c.0 < 6 && c.1 >= 0 && c.1 < 6;
+        let way = way_out(room, &[Cell(2, 6)], Cell(2, 2), Cell(4, 2), &[]).unwrap();
+        assert_eq!(ends(Cell(2, 2), &way), Cell(2, 6));
+        assert_eq!(way_out(room, &[], Cell(2, 2), Cell(4, 2), &[]), None, "nowhere to go: taken away where it stands");
+    }
+
+    /// Story proof 12-25: BLUE came out of nowhere in the middle of the S.S. ANNE's corridor, four cells from his cabin's door.
+    #[test]
+    fn one_firered_keeps_on_a_door_stands_on_the_made_door() {
+        let person = |id: u16, x: i32| json!({"local_id": id, "at": [x, 0], "elevation": 3, "flag": 0, "movement": 8, "graphics": "", "script": "S", "trainer_type": 0, "trainer_sight": 0});
+        let mut data: actors::Data = serde_json::from_value(json!({"revision": "", "inanimate": [], "maps": {"town": {"number": [0, 0], "script": "", "coords": [], "hidden": [],
+            "objects": [person(1, 2), person(2, 3)]}}})).unwrap();
+        let mut laid = Laid::default();
+        laid.layers = serde_json::from_value(json!([{"zone": "mt", "firered": "town", "cells": {"warp:2,0": [3, 3], "npc:1": [1, 1], "npc:2": [4, 2]}}])).unwrap();
+        laid.lay_actors(&mut data);
+        let at: Vec<Cell> = data.maps["town"].objects.iter().map(|o| o.at).collect();
+        assert_eq!(at, [Cell(3, 3), Cell(4, 2)], "the one born at the door, on it; the other where the layer lays him");
+    }
+
     #[test]
     fn a_trainer_takes_his_spot_s_facing_and_more_trees_are_cut_together() {
         let object = |id: u16, x: i32, movement: u8, trainer: u8, graphics: &str, flag: u16| json!({"local_id": id, "at": [x, 0], "elevation": 3, "flag": flag, "movement": movement, "graphics": graphics, "script": "S", "trainer_type": trainer, "trainer_sight": 3});
@@ -2450,6 +2550,23 @@ mod tests {
         assert_eq!(turn.iter().fold(Cell(3, 3), |at, d| at.offset(*d)), Cell(3, 1), "the end written for the nearest start");
         assert_eq!(turn.len(), 2);
         assert_eq!(walk(99, Cell(0, 1)), None, "a list the layer does not name");
+    }
+
+    /// The new game's first scene (story proof 12-25): RED walks up to OAK from one made door that stands for FireRed's three mats, and
+    /// took the left mat's end, four cells short of OAK.
+    #[test]
+    fn several_of_firered_s_starts_on_one_cell_end_where_the_middle_one_does() {
+        let world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 255, "movement": 90, "kind": "straight", "steps": ["up", "up"], "ends": [
+                {"from": [0, 3], "to": [0, 1]}, {"from": [0, 3], "to": [2, 1]}, {"from": [0, 3], "to": [3, 1]}]},
+            {"actor": 255, "movement": 91, "kind": "straight", "steps": ["up", "up"], "ends": [
+                {"from": [0, 3], "to": [0, 1]}, {"from": [0, 3], "to": [2, 1]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        let end = |movement: u32| laid.walk(&world, "town", 255, movement, Cell(0, 3), 3).unwrap().iter().fold(Cell(0, 3), |at, d| at.offset(*d));
+        assert_eq!((end(90), end(91)), (Cell(2, 1), Cell(0, 1)), "the middle of three; the first of two");
     }
 
     /// The story proof of 12-24: an exit ends on the door's cell, which no way ends on, and the list was replayed off the floor.

@@ -164,12 +164,12 @@ def combiner_of(floats):
 
 def holds(name):
     """Whether what is said of an emitter keeps its move from being made (moves/made.py `lacks`)."""
-    return name in HOLDS or name.startswith('keyword ') or name.startswith('combiner ') and name != 'combiner motion'
+    return name in HOLDS or name.startswith('distortion ') or name.startswith('keyword ') or name.startswith('combiner ') and name != 'combiner motion'
 MODULES = (('SubModule', 'sub-emitter'), ('NoiseModule', 'noise'), ('CollisionModule', 'collision'))
 # (the start of a material number's name, the values that ask nothing, what is said of any other)
 NUMBERS = (('_TexRgbPowRef', (0, 1), 'picture power'), ('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'),
            ('_ColorPrimitive', (0,), 'primitive colour'), ('_AlphaPrimitive', (0,), 'primitive alpha'),
-          ('_SoftParticlesEnabled', (0,), 'soft particle'), ('_FresnelAlphaType', (0,), 'fresnel'))
+          ('_SoftParticlesEnabled', (0,), 'soft particle'))
 
 
 def trail_said(e, trail):
@@ -382,6 +382,13 @@ def emitter(name, t, material=None, renderer=None, picture=None):
         for start_of, asks_nothing, said in NUMBERS:
             if any(k.startswith(start_of) and v not in asks_nothing for k, v in material.items()):
                 unread.add(said)
+        # A fade by how squarely the surface faces the eye, between `_FresnelAlphaRef`'s two numbers (that it is type 1's, and runs
+        # as the game's `view_fade` does, is a reading from the names). Any other type is not read.
+        kind = material.get('_FresnelAlphaType', 0)
+        if kind == 1 and material.get('_fresnel'):
+            e['view_fade'] = [_n(v) for v in material['_fresnel']]
+        elif kind:
+            unread.add('fresnel')
         if material.get('_ColorScale', 1.0) != 1.0:
             e['bright'] = _n(material['_ColorScale'])
     if (material or {}).get('_Distortion') == 1:        # it bends what is behind it: its picture is no colour of its own
@@ -775,6 +782,8 @@ def read(data, shared=(), images=None, grids=None):
         floats = dict(tree['m_SavedProperties']['m_Floats'])
         floats['_keywords'] = set(tree.get('m_ValidKeywords') or (tree.get('m_ShaderKeywords') or '').split())
         anim = dict(tree['m_SavedProperties'].get('m_Colors') or ())
+        if '_FresnelAlphaRef' in anim:
+            floats['_fresnel'] = [anim['_FresnelAlphaRef'][c] for c in 'rg']
         floats['_dissolve_keys'] = [tuple(anim[k][c] for c in 'rgba') for k in ('_CombinerAnim0_%d' % i for i in range(8)) if k in anim]
         bound, moved = main_env(tree), False
         pointer = bound and bound['m_Texture']
@@ -810,6 +819,8 @@ def read(data, shared=(), images=None, grids=None):
         made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size)
         if grids is not None:
             grid_said(grids, raw, t, renderer)
+            if raw and renderer and renderer.get('m_RenderMode') != 1:
+                made['sheet_of'] = raw          # its picture's name, for a card its own grid leaves open (made.open_cards)
             if raw and 'sheet grid' in made.get('unread', ()) and renderer.get('m_RenderMode') == 1:
                 made['grid_of'] = [raw, t['UVModule']['tilesX'], t['UVModule']['tilesY']]
         if fires(made):

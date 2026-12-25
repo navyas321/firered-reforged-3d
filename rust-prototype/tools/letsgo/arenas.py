@@ -87,6 +87,8 @@ def name_zones(world, table):
         ground = KINDS.get(kind, 'grass')
         if not zone.get('source'):
             ground = next((g for word, g in NAMED if word in name), ground)
+        if zone.get('sky') and ground == 'cave':      # HO-OH's summit: open ground under the sky, never a cave's dark ring
+            ground = 'mountain' if 'mountain' in table else 'grass'
         fallback = table.get(ground)
         kinds = zone.get('floor_kinds', {})
         if zone.get('source'):

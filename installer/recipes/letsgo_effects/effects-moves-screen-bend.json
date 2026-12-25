@@ -1,0 +1,7 @@
+{
+  "id": "effects-moves-screen-bend",
+  "areas": "all",
+  "changes": "Moves whose effect shifts the picture behind it (HYPER BEAM, CONFUSION, TELEPORT) were drawn without it or with a white cloud; Setup now reads the shift and takes the mask picture the game keeps with its scenes",
+  "gains": "HYPER BEAM's burst, CONFUSION's and TELEPORT's warped air",
+  "at": "2.2.0"
+}

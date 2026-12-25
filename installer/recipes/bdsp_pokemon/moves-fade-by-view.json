@@ -1,0 +1,7 @@
+{
+  "id": "moves-fade-by-view",
+  "areas": ["moves"],
+  "changes": "Brilliant Diamond's moves with parts that fade by the view angle play with their own effects",
+  "gains": "Scary Face, Safeguard, Dragon Breath and Focus Punch with Brilliant Diamond's own effects",
+  "at": "2.2.1"
+}

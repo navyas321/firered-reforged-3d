@@ -2,6 +2,7 @@
 south (nothing fades: D-1550), and a lift in the look of the room its door leads to."""
 import json
 import math
+import random
 
 import make_zone
 from world import made_rooms
@@ -30,10 +31,9 @@ def test_one_who_stands_in_a_wall_cell_is_seen_over_the_wall_south_of_him():
     """Lorelei's house: two dolls on the shelf along the north wall, the room's floor two cells south of them."""
     pitch, shelf = 26.0, ['############', '############', '............', '............']
     shown = {(9, 0), (10, 0)}
-    for quads, seen in ((made_rooms.walls(shelf, 3.0, pitch), False), (made_rooms.walls(shelf, 3.0, pitch, shown=shown), True)):
+    for quads, most in ((made_rooms.walls(shelf, 3.0, pitch), 3.0), (made_rooms.walls(shelf, 3.0, pitch, shown=shown), made_rooms.PARTITION)):
         for x, z in shown:
-            over = [(y, pz - (z + 0.5)) for cell, _, corners, _ in quads if cell[0] == x for (_, y, pz), _ in corners if pz > z + 0.5]
-            assert all(y <= far * math.tan(math.radians(pitch)) + 1e-9 for y, far in over) == seen
+            assert max(p[1] for cell, _, corners, _ in quads if cell == (x, z + 1) for p, _ in corners) == most
 
 
 def test_a_lift_wears_the_room_its_door_leads_to():
@@ -105,11 +105,10 @@ def test_a_wall_two_rows_thick_between_two_passages_does_not_hide_the_one_behind
     """Route 16's gate house: the upper passage was all wall and black, the far row of a two-row wall and the lid over both at full height."""
     cells = ['#####', '#...#', '#####', '#####', '#...#', '#####']
     height, pitch = 3.0, 41.0
-    seen = lambda x, z: math.tan(math.radians(pitch)) * (z - (1 + 0.5))      # the camera's line to the feet on row 1, at row z's near edge
     for cell, kind, corners, normal in made_rooms.walls(cells, height, pitch) + made_rooms.lid(cells, height, 1, 1, pitch):
         x, z = cell
         if 1 <= x <= 3 and z in (2, 3):
-            assert max(p[1] for p, _ in corners) <= seen(x, z) + 0.01, (cell, kind)
+            assert max(p[1] for p, _ in corners) <= made_rooms.PARTITION, (cell, kind)
     tall = [max(p[1] for p, _ in c) for cell, kind, c, _ in made_rooms.walls(cells, height, pitch) if cell == (2, 0)]
     assert tall == [height], 'the wall behind a passage stays whole'
 
@@ -134,17 +133,18 @@ def test_a_harbour_hall_s_water_at_the_grid_s_edge_gets_no_wall():
 
 
 def test_a_wall_run_inside_a_room_has_its_own_top_as_let_s_go_s_do_and_no_black_lid():
-    """The Rocket Warehouse (BUG-c8e276e1): a shelving run across the room lay under the black lid and read as a strip missing."""
+    """The Rocket Warehouse (BUG-c8e276e1): a shelving run across the room lay under the black lid and read as a strip missing. A run that
+    hangs from the north wall is that wall, whole."""
     cells = ['#########', '#...#...#', '#...##..#', '#...##..#', '#.......#', '#########']      # a run one wide, then two
-    inner = {(4, 1), (4, 2), (5, 2), (4, 3), (5, 3)}
+    inner, hung = {(5, 2), (5, 3)}, {(4, 1), (4, 2), (4, 3)}
     covered = {cell for cell, _, _, _ in made_rooms.lid(cells, 3.0, 2, 2, 41.0)}
     assert not inner & covered
-    assert {(0, 2), (8, 2), (4, 0)} <= covered, 'the room is still closed all round'
+    assert hung | {(0, 2), (8, 2), (4, 0)} <= covered, 'the room is still closed all round'
     quads = made_rooms.walls(cells, 3.0, 41.0)
     for cell in inner:
         tops = [c for at, _, c, n in quads if at == cell and n == (0, 1, 0)]
         assert len(tops) == 1, cell
-        assert max(p[1] for p, _ in tops[0]) <= made_rooms.INNER
+        assert max(p[1] for p, _ in tops[0]) == made_rooms.PARTITION
     assert max(p[1] for at, _, c, _ in quads if at == (2, 0) for p, _ in c) == 3.0, 'the far wall stays whole'
 
 
@@ -155,6 +155,98 @@ def test_no_block_higher_than_a_counter_stands_inside_a_room_and_none_under_a_th
     stood = {(3, 2), (4, 2)}
     quads = made_rooms.walls(cells, 3.0, 41.0, stood=stood)
     assert not [1 for at, _, _, _ in quads if at in stood]
-    assert max(p[1] for at, _, c, _ in quads if at in inner for p, _ in c) <= made_rooms.INNER <= 0.8
+    assert max(p[1] for at, _, c, _ in quads if at in inner for p, _ in c) <= made_rooms.PARTITION <= 0.8
     assert max(p[1] for at, _, c, _ in quads if at == (3, 0) for p, _ in c) == 3.0, 'the far wall stays whole'
     assert not (inner & {cell for cell, _, _, _ in made_rooms.lid(cells, 3.0, 2, 2, 41.0, stood=stood)})
+
+
+#  rooms copied from the made cells
+PRIZE = ['#########', '#########', '#.......#', '#########']      # Celadon's Prize Room, rows 0 to 3
+PRIZE_STOOD = {(1, 1), (2, 1), (6, 1), (7, 1), (0, 2), (8, 2)} | {(x, 3) for x in range(9)}
+PRIZE_COUNTERS = {(0, 1), (0, 2), (8, 1), (8, 2)} | {(x, 3) for x in range(1, 8)}
+GATE = ['#...........#', '#############', '#############', '#...........#', '#############', '#...........#']      # Route 16's gate, rows 5 to 10
+GATE_COUNTERS = {(x, 4) for x in range(2, 11)}
+GATE_END = ['#...........#', '########..###', '#......#..###', '#......#..###']      # the same, rows 14 to 17
+GATE_END_COUNTERS = {(x, 1) for x in range(2, 8)} | {(7, 2), (7, 3)}
+LOBBY = ['###################', '###################', '#######...#########', '#######...#########', '#######.....#######',
+         '#########.#########', '#######.#.#.#######', '#######.#.#.#######', '#########.#######.#', '####..###.##...#...',
+         '#########..########']      # Trainer Tower's lobby, rows 0 to 10
+LOBBY_COUNTERS = {(1, 8), (1, 9), (1, 10), (2, 10), (3, 10), (4, 10), (5, 10), (6, 10), (7, 5), (7, 9), (7, 10), (8, 5), (8, 6), (8, 7), (8, 8),
+                  (10, 5), (10, 6), (10, 7), (10, 8), (10, 9), (11, 5), (11, 9), (11, 10), (12, 10), (13, 10), (14, 10), (16, 10), (18, 10)}
+
+
+def faces_of(quads, cell, looks):
+    return [(min(p[1] for p, _ in c), max(p[1] for p, _ in c)) for at, _, c, n in quads if at == cell and n == looks]
+
+
+def test_a_back_wall_cell_between_two_shelves_is_full_wall():
+    field = made_rooms.field(PRIZE, PRIZE_COUNTERS, 3.0, 26.0, PRIZE_STOOD)
+    quads = made_rooms.walls(PRIZE, 3.0, 26.0, stood=PRIZE_STOOD, counters=PRIZE_COUNTERS)
+    for x in (3, 4, 5):
+        assert field[x, 1] == ('wall', 3.0)
+        assert faces_of(quads, (x, 1), (0, 0, 1)) == [(0.0, 3.0)]
+    assert faces_of(quads, (3, 1), (-1, 0, 0)) == [(0.0, 3.0)] == faces_of(quads, (5, 1), (1, 0, 0))
+
+
+def test_a_wall_across_a_room_is_one_low_block():
+    field = made_rooms.field(GATE, GATE_COUNTERS, 3.0, 26.0)
+    assert {field[x, z] for x in range(1, 12) for z in (1, 2)} == {('partition', made_rooms.PARTITION)}
+    quads = made_rooms.walls(GATE, 3.0, 26.0, counters=GATE_COUNTERS)
+    assert not any(faces_of(quads, (x, 1), (0, 0, 1)) or faces_of(quads, (x, 2), (0, 0, -1)) for x in range(1, 12))
+
+
+def test_a_counter_cell_is_a_counter():
+    field = made_rooms.field(GATE, GATE_COUNTERS, 3.0, 26.0)
+    assert {field[x, 4] for x in range(1, 12)} == {('counter', made_rooms.COUNTER)}, 'the two ends by touching'
+    quads = made_rooms.walls(GATE, 3.0, 26.0, counters=GATE_COUNTERS)
+    assert {kind for at, kind, _, _ in quads if at[1] == 4 and 1 <= at[0] <= 11} == {'counter'}
+
+
+def test_the_side_wall_faces_a_low_block():
+    quads = made_rooms.walls(GATE, 3.0, 26.0, counters=GATE_COUNTERS)
+    for z in (1, 2, 4):
+        assert faces_of(quads, (0, z), (1, 0, 0)) == [(0.74, 3.0)] == faces_of(quads, (12, z), (-1, 0, 0))
+
+
+def test_a_counter_s_corner_is_one_height():
+    field = made_rooms.field(GATE_END, GATE_END_COUNTERS, 3.0, 26.0)
+    assert {field[c] for c in [(x, 1) for x in range(1, 8)] + [(7, 2), (7, 3)]} == {('counter', 0.74)}
+    assert {field[x, z] for x in (10, 11) for z in (1, 2, 3)} == {('sill', 0.24)}
+
+
+def test_the_lobby_s_way_north_runs_between_counters():
+    field = made_rooms.field(LOBBY, LOBBY_COUNTERS, 3.0, 26.0)
+    way = [(7, 5), (8, 5), (10, 5), (11, 5), (8, 6), (10, 6), (8, 7), (10, 7), (8, 8), (8, 9), (11, 8), (11, 9), (11, 10), (7, 10)]
+    assert {field[c] for c in way} == {('counter', 0.74)}, [c for c in way if field[c][0] != 'counter']
+
+
+def test_the_lobby_s_back_wall_is_whole():
+    field = made_rooms.field(LOBBY, LOBBY_COUNTERS, 3.0, 26.0)
+    assert {field[x, 8] for x in (4, 5, 6, 12, 13, 14, 15, 16)} == {('wall', 3.0)}
+
+
+def test_a_low_block_s_top_is_not_the_wallpaper():
+    field = made_rooms.field(GATE, GATE_COUNTERS, 3.0, 26.0)
+    wears = {'partition': {'cap'}, 'sill': {'cap', 'black'}, 'counter': {'counter'}}
+    for cell, kind, corners, normal in made_rooms.walls(GATE, 3.0, 26.0, counters=GATE_COUNTERS):
+        if normal == (0, 1, 0):
+            assert kind in wears[field[cell][0]], (cell, kind)
+
+
+def test_no_strip_between_two_heights_is_bare():
+    chance = random.Random(1225)
+    for _ in range(3000):
+        wide, deep = chance.randrange(6, 21), chance.randrange(6, 21)
+        cells = [''.join(chance.choice('##...~') for _ in range(wide)) for _ in range(deep)]
+        counters = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#' and chance.random() < 0.15}
+        field = made_rooms.field(cells, counters, 3.0, 41.0)
+        water = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
+        assert not made_rooms.gaps(field, made_rooms.walls(cells, 3.0, 41.0, counters=counters), water), cells
+
+
+def test_a_thick_south_wall_is_flat():
+    """Trainer Tower's roof, rows 8 to 15."""
+    roof = ['##..............##', '###............###'] + ['#' * 18] * 6
+    field = made_rooms.field(roof, (), 3.0, 41.0)
+    sills = {c: h for c, (kind, h) in field.items() if kind == 'sill'}
+    assert len(sills) == 86 and all(len({h for (x, _), h in sills.items() if x == column}) == 1 for column, _ in sills)
