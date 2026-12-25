@@ -77,6 +77,8 @@ struct LgParams {
     conifer_green: vec4<f32>, // FieldTreeShader02: rgb GreenColor; w 1 marks the material (letsgo_material.rs `conifer`)
     conifer_light: vec4<f32>, // rgb DirlightColor
     conifer_rim: vec4<f32>, // rgb rimColor02
+    auto_colour: vec4<f32>, // AutoShadow: rgb ShadowColor, w Shadow_Strangth (0: none)
+    auto_range: vec4<f32>, // x Shadow_Min, y Shadow_Max
 }
 
 // TD-7: a field of stars over the dome, by direction (so they stand still in the world while the camera turns): one possible star
@@ -526,8 +528,18 @@ fn object_lit(l: CharLight) -> f32 {
     return min(lit, l.open);
 }
 
+// Let's Go's AutoShadow (letsgo_material.rs `auto_shade` is this rule): the share of ShadowColor a face takes by where it looks.
+fn auto_shade(normal: vec3<f32>) -> f32 {
+    let away = saturate(1.0 - dot(normal, vec3<f32>(-1.0, 1.0, 1.0)));
+    return saturate((away - lg.auto_range.x) / max(max(lg.auto_range.x, lg.auto_range.y) - lg.auto_range.x, 1e-4)) * lg.auto_colour.w;
+}
+
 fn object_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
-    let col = pbr_input.material.base_color.rgb;
+    var col = pbr_input.material.base_color.rgb;
+    // Under an open sky the picture of a face turned from AutoShadow's way goes toward its ShadowColor, ahead of every light.
+    if (fade_data.f.x < 1.0) {
+        col = col * mix(vec3<f32>(1.0), lg.auto_colour.rgb, auto_shade(normalize(in.world_normal)));
+    }
     let l = char_light(pbr_input);
     let h = clamp(1.0 - l.turn, 0.002, 0.998);
     var high = 0.0;

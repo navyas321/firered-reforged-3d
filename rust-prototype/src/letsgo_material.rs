@@ -288,6 +288,10 @@ pub(super) struct LgParams {
     conifer_green: Vec4,
     conifer_light: Vec4,
     conifer_rim: Vec4,
+    /// Let's Go's AutoShadow of an object (`auto_shade`): `auto_colour` = ShadowColor with w its strength (0: none), `auto_range` =
+    /// Shadow_Min and Shadow_Max in x and y.
+    auto_colour: Vec4,
+    auto_range: Vec4,
 }
 
 /// S-12: the fade's line, in ONE buffer every field material reads (a = eye and strength, b = head and radius): the system
@@ -1384,6 +1388,8 @@ pub(super) fn swap(
                     conifer_green: conifer_colours(&json).filter(|_| tex[1].is_some()).map_or(Vec4::ZERO, |c| Vec3::from(c[0]).extend(1.)),
                     conifer_light: conifer_colours(&json).map_or(Vec4::ZERO, |c| Vec3::from(c[1]).extend(0.)),
                     conifer_rim: conifer_colours(&json).map_or(Vec4::ZERO, |c| Vec3::from(c[2]).extend(0.)),
+                    auto_colour: auto_shadow(&json).map_or(Vec4::ZERO, |(colour, [_, _, strength])| Vec3::from(colour).extend(strength)),
+                    auto_range: auto_shadow(&json).map_or(Vec4::ZERO, |(_, [min, max, _])| Vec4::new(min, max, 0., 0.)),
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
@@ -1479,6 +1485,8 @@ pub(super) fn fade_made_rock(
                             conifer_green: Vec4::ZERO,
                             conifer_light: Vec4::ZERO,
                             conifer_rim: Vec4::ZERO,
+                            auto_colour: Vec4::ZERO,
+                            auto_range: Vec4::ZERO,
                         },
                         fade: fade_buffer.0.clone(),
                         ..default()
@@ -1663,6 +1671,8 @@ pub(super) fn pool_water(
                         conifer_green: Vec4::ZERO,
                         conifer_light: Vec4::ZERO,
                         conifer_rim: Vec4::ZERO,
+                        auto_colour: Vec4::ZERO,
+                        auto_range: Vec4::ZERO,
                     },
                     t0: None,
                     t1: None,
@@ -1933,6 +1943,27 @@ fn conifer_colours(said: &serde_json::Value) -> Option<[[f32; 3]; 3]> {
     let colors = &said["lg_world"]["colors"];
     colors["GreenColor"].as_array()?;
     Some(["GreenColor", "DirlightColor", "rimColor02"].map(|name| std::array::from_fn(|i| colors[name].get(i).and_then(serde_json::Value::as_f64).unwrap_or(0.) as f32)))
+}
+
+/// A made object's AutoShadow as its file says it: ShadowColor, then Shadow_Min, Shadow_Max and Shadow_Strangth; None where the
+/// switch is off. The switches are the material's own over the ones it shares (`common`).
+fn auto_shadow(said: &serde_json::Value) -> Option<([f32; 3], [f32; 3])> {
+    let world = &said["lg_world"];
+    let on = world["switches"]["AutoShadow"].as_bool().or_else(|| world["common"]["switches"]["AutoShadow"].as_bool());
+    if on != Some(true) {
+        return None;
+    }
+    let value = |name: &str, or: f64| world["values"][name].as_f64().unwrap_or(or) as f32;
+    let colour = std::array::from_fn(|i| world["colors"]["ShadowColor"].get(i).and_then(serde_json::Value::as_f64).unwrap_or(1.) as f32);
+    Some((colour, [value("Shadow_Min", 0.), value("Shadow_Max", 1.), value("Shadow_Strangth", 1.)]))
+}
+
+/// How much of its ShadowColor a face takes by AutoShadow, `normal` in the world (the shader's `auto_shade`): Let's Go's own fixed
+/// way, (-1, 1, 1): a face looking up, south or west takes none, one looking east, north or down all of it.
+#[allow(dead_code)]
+pub(super) fn auto_shade(normal: [f32; 3], min: f32, max: f32, strength: f32) -> f32 {
+    let toward = -normal[0] + normal[1] + normal[2];
+    (((1. - toward).clamp(0., 1.) - min) / (max.max(min) - min).max(1e-4)).clamp(0., 1.) * strength
 }
 
 /// What FieldTreeShader02 draws with, from its material.
@@ -4526,6 +4557,32 @@ mod plain_tree_tests {
             j["lg"]["tex1"] = t.into();
         }
         GltfMaterialExtras { value: j.to_string() }
+    }
+
+    #[test]
+    fn a_face_turned_from_lets_gos_way_takes_its_auto_shadow() {
+        use super::auto_shade;
+        let at = |n: [f32; 3]| auto_shade(n, 0., 1., 1.);
+        for (normal, want) in [([0., 1., 0.], 0.), ([0., 0., 1.], 0.), ([-1., 0., 0.], 0.), ([1., 0., 0.], 1.), ([0., 0., -1.], 1.), ([0., -1., 0.], 1.), ([0.6, 0.8, 0.], 0.8), ([0.5, 0.7071, 0.5], 0.2929)] {
+            assert!((at(normal) - want).abs() < 1e-3, "{normal:?}: {}", at(normal));
+        }
+        assert_eq!(auto_shade([0.5, 0.7071, 0.5], 0.3, 1., 1.), 0., "Viridian Gym's roof starts later");
+        assert!((auto_shade([0.6, 0.8, 0.], 0.3, 1., 1.) - 0.714).abs() < 1e-3);
+        assert_eq!(auto_shade([1., 0., 0.], 0., 1., 0.5), 0.5);
+        let roof = [0.361f32, 0.434, 0.445].map(|c| 1. + (c - 1.) * at([0.6, 0.8, 0.]));
+        assert!(roof.iter().zip([0.489, 0.547, 0.556]).all(|(g, w)| (g - w).abs() < 2e-3), "{roof:?}");
+    }
+
+    #[test]
+    fn auto_shadow_is_read_from_the_file_and_drawn_under_an_open_sky_only() {
+        let said = |own: serde_json::Value, shared: bool| serde_json::json!({"lg_world": {"switches": own, "common": {"switches": {"AutoShadow": shared}},
+            "values": {"Shadow_Min": 0, "Shadow_Max": 1.0, "Shadow_Strangth": 1.0}, "colors": {"ShadowColor": [0.361, 0.434, 0.445]}}});
+        assert_eq!(super::auto_shadow(&said(serde_json::json!({}), true)), Some(([0.361, 0.434, 0.445], [0., 1., 1.])));
+        assert_eq!(super::auto_shadow(&said(serde_json::json!({"AutoShadow": false}), true)), None, "its own switch wins");
+        assert_eq!(super::auto_shadow(&said(serde_json::json!({}), false)), None);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn object_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(body.contains("if (fade_data.f.x < 1.0) {\n        col = col * mix(vec3<f32>(1.0), lg.auto_colour.rgb, auto_shade(normalize(in.world_normal)));"), "{body}");
     }
 
     /// Let's Go's own program for FieldTreeShader02, with the files' own numbers (a flower bush, a route's fir, Pewter's fir).
