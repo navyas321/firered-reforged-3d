@@ -957,7 +957,7 @@ def test_a_cave_s_picture_reads_one_value_where_two_faces_meet():
     shapes, points = _meshed('######', '######', '##..##', '##..##', '######', '######')
     for x, z in ((2, 2), (4, 2), (2, 4), (4, 4)):
         fan = [s for s in shapes['course_cave'] if tuple(s[0][0]) == (x, 0, z) == tuple(s[1][0])]
-        assert fan and _u_at(points, x, 0, z) == {(x - z) * 0.5}, (x, z)
+        assert len(fan) == 2 and _u_at(points, x, 0, z) == {(x - z) * 0.5}, (x, z)
     shapes, points = _meshed(*(['#' * 9] * 3 + ['.' * 9]))
     assert [_u_at(points, i / 2, 0, 3) for i in range(19)] == [{(i / 2 - 3) * 0.5} for i in range(19)]
 
@@ -988,3 +988,23 @@ def test_a_cave_s_second_course_starts_behind_the_first_crest():
     got = made_ground.faces(thick, {'r': 1.0}, lambda role: 'cave')
     assert not [q for r, qs in got.items() if r != 'course_cave' for q in qs if all(p[1] == 2.0 and 0 <= p[0] <= 1 and 2 <= p[2] <= 3 for p in q)]
     assert {p[2] for s in got['course_cave'] for line in s for p in line if p[1] == 2.0 and 0 <= p[0] <= 1 and 2 <= p[2] <= 3} == {2.5}
+
+
+def test_a_cave_s_cell_by_a_walk_s_inside_corner_stands_one_course():
+    """Design 12-25, mend A: counted through sides only, the diagonal cell stood two and pinched the ledge out on every inside corner."""
+    cave = _cave('######', '######', '##..##', '##..##', '######', '######')
+    half = made_ground.surface(cave, {'r': 1.0})
+    assert [half[2 * x, 2 * z][0] for x, z in ((1, 1), (4, 1), (1, 4), (4, 4))] == [1.0] * 4
+
+
+def test_a_cave_s_rim_is_laid_where_z_is_past_x():
+    """Design 12-25, mend B: the rim's third set ran by x - z, below zero over half of every cave, where the piece writer lays none."""
+    shapes = made_ground.faces(_cave(*(['##'] * 9 + ['..'])), {'r': 1.0}, lambda role: 'cave')
+    rows = [dict(up=u, back=u * 0.5, up_value=u, fringe=(1.0, 0.5) if u >= 0.9 else None, colour=(255, 255, 255, 255)) for u in (0.0, 0.9, 1.0)]
+    wear = {'course_cave': (None, {'whole': dict(high=1.0, rows=rows, material=0, rate=0.5, donor='d')}, 1.0)}
+    mesh = made_ground.model_of({'course_cave': shapes['course_cave']}, wear, dict(textures=[], materials=[{}]))['meshes'][-1]
+    corners = [struct.unpack_from('<12f', mesh['data'], at) for at in range(0, len(mesh['data']), 52)]
+    crest = [c for c in corners if abs(c[9] - 1.0) < 1e-6]
+    assert [c for c in crest if abs(c[0] / made_ground.UNITS - 1) < 1e-3 and abs(c[2] / made_ground.UNITS - 8.5) < 1e-3]
+    assert all(c[10] > -0.04 for c in crest)
+    assert all(abs(c[8] - (c[0] - c[2]) / made_ground.UNITS * 0.5) < 2 for c in corners)
