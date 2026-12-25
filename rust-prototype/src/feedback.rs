@@ -181,7 +181,7 @@ fn start(c: &mut Commands, images: &mut Assets<Image>, materials: &mut Assets<Fe
     let pictures = [picture(), picture()];
     let material = materials.add(FeedbackMaterial { place, colour, blur, scene, last: pictures[1].clone() });
     // After the scene's camera (order -1), before the window's (order 1).
-    let camera = c.spawn((Camera2d, Camera { target: RenderTarget::Image(pictures[0].clone().into()), order: 0, ..default() }, Msaa::Off)).id();
+    let camera = c.spawn((Camera2d, Camera { target: RenderTarget::Image(pictures[0].clone().into()), order: 0, clear_color: bevy::camera::ClearColorConfig::Custom(Color::NONE), ..default() }, Msaa::Off)).id();
     let full = Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() };
     let pass = c.spawn((FeedbackPass, MaterialNode(material.clone()), full.clone(), UiTargetCamera(camera))).id();
     // Over the scene (-100), under the HUD and every menu.
