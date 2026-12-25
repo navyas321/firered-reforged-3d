@@ -58,10 +58,11 @@ def zone(data):
                 spot["facing"] = SIDES[s["facing"]]
             spots.append(spot)
     spots += [{"id": d["id"], "kind": "warp", "cell": tuple(d["cells"][0]), "cells": [tuple(c) for c in d["cells"]], "to": d["to"], "arrive": tuple(d.get("arrive") or d["cells"][0])} for d in data["doors"]]
+    cut_trees = [{"id": s["id"], "cell": tuple(s["cell"]), "at": s["at"], "turn": s.get("turn", 0)} for s in data["spots"] if str(s.get("model", "")).startswith("iaigiri") and "at" in s]  # Let's Go's own (D-1743)
     carried = movers(data["spots"])
     carried.update(ledges)
     ledges = carried
-    return {"id": data["zone"], "width": data["width"], "height": len(data["cells"]), "walked": walked, "water": water, "ledges": ledges, "spots": spots, "joins": data["joins"], "bare": bare(data)}
+    return {"id": data["zone"], "width": data["width"], "height": len(data["cells"]), "walked": walked, "water": water, "ledges": ledges, "spots": spots, "cut_trees": cut_trees, "joins": data["joins"], "bare": bare(data)}
 
 
 def _edge(walked, side):

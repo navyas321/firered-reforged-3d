@@ -73,6 +73,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (p.added.z > 0.5) {
         colour = pow(max(colour, vec3<f32>(0.0)), vec3<f32>(2.2));
     }
+    // A soft card of the made world, laid over, holds no colour over white: Let's Go's picture cannot.
+    if (p.soft.x > 0.0 && p.soft.y > 0.5 && (p.added.x < 0.5 || p.added.x > 2.5)) {
+        colour = min(colour, vec3<f32>(1.0));
+    }
     var alpha = clamp(t.a * p.first.a, 0.0, 1.0);
     // w: the alpha is cut texel by texel: the particle's less twice what the picture's lacks of one.
     if (p.added.w > 0.5) {
@@ -121,6 +125,13 @@ pub(super) struct Particle {
     pub join: Vec4,
     /// x: the cells over which the particle thins as the solid scene comes up behind it (0: it does not).
     pub soft: Vec4,
+}
+
+/// The colour of a laid-over card: a soft card of the made world (`world` 1) holds none over white, as Let's Go's picture
+/// cannot: its mist's second colour has twice white's blue, and the patches it left were lilac. A move's cards are not touched.
+#[cfg(test)]
+pub(super) fn world_cut(colour: [f32; 3], soft: f32, world: f32, laid: f32) -> [f32; 3] {
+    if soft > 0. && world > 0.5 && !(0.5..=2.5).contains(&laid) { colour.map(|c| c.min(1.)) } else { colour }
 }
 
 /// How much of a soft particle is left with the solid scene `behind` cells behind it along the eye's line, `distance` its own.
@@ -353,6 +364,17 @@ mod cut_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_world_mist_card_holds_no_colour_over_white() {
+        let mist = [0.746, 1.022, 2.0];
+        assert_eq!(world_cut(mist, 1., 1., 0.), [0.746, 1.0, 1.0], "a soft card of the world, laid over");
+        assert_eq!(world_cut(mist, 1., 1., 3.), [0.746, 1.0, 1.0], "laid over with its colour carrying its alpha");
+        assert_eq!(world_cut(mist, 1., 0., 0.), mist, "a move's soft card");
+        assert_eq!(world_cut(mist, 0., 1., 0.), mist, "a card that does not thin");
+        assert_eq!(world_cut(mist, 1., 1., 1.), mist, "an added card: it is light");
+        assert!(WGSL.contains("if (p.soft.x > 0.0 && p.soft.y > 0.5 && (p.added.x < 0.5 || p.added.x > 2.5))") && WGSL.contains("colour = min(colour, vec3<f32>(1.0));"));
+    }
 
     #[test]
     fn a_card_fades_as_the_scene_comes_up_behind_it() {

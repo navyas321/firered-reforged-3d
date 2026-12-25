@@ -73,5 +73,5 @@ pub(super) fn draw(
     let sprites = state.placed.iter().filter(near).filter_map(|p| Some((p, state.effects.get(&p.name)?))).flat_map(|(p, effect)| {
         world_effects::sprites(effect, state.secs, p).into_iter().map(move |sprite| (sprite, &effect.files))
     });
-    made_play::lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, &format!("{name}/effects"), sprites, camera.rotation, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), InWorld, (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), true));
+    made_play::lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, &format!("{name}/effects"), sprites, camera.rotation, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), InWorld, (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), true, true));
 }
