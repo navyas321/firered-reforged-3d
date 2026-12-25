@@ -417,3 +417,24 @@ def test_a_shifted_mist_s_cover_is_the_sheet_times_the_third_picture(tmp_path):
         a = img.convert('RGBA').getchannel('A')
         assert a.getpixel((2, 1)) == 80      # the puff (200) times the third picture (102 of 255)
         assert a.getpixel((2, 3)) == 0       # no puff, no cover
+
+
+def test_a_world_effect_s_stripe_is_drawn_without_the_card_at_its_head(tmp_path, monkeypatch):
+    """The wind of Route 17 is one thin line a streak in Let's Go; its particle's own card (a pointed oval) is the picture the stripe
+    takes, and is not drawn at the head of it: they stood as white ovals on the routes round the Cycling Road (BUG-5e1a7b6e)."""
+    romfs, world = tmp_path / 'romfs', tmp_path / 'world'
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a').mkdir(parents=True)
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a' / 'ef_a.ptcl').write_bytes(one_emitter())
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'one.json').write_text(json.dumps({'effects': [{'name': 'ef_a', 'file': 'bin/field/effect/particle/a/ef_a.ptcl'}]}))
+    read = lg_particles.read
+
+    def striped(data, **kw):
+        out = read(data, **kw)
+        out[0].update(trail={'life': 0.2, 'width': 1.0, 'colour': [], 'alpha': []}, trail_part='EP03')
+        return out
+
+    monkeypatch.setattr(lg_particles, 'read', striped)
+    made_effects.make(str(romfs), str(world), log=lambda line: None)
+    e, = json.loads((world / 'effects.json').read_text())['effects']['ef_a']['emitters']
+    assert e['draw'] == 'none' and e['trail'], e
