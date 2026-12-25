@@ -258,6 +258,18 @@ def test_a_line_as_wide_as_its_way_spans_the_zone_s_way_though_another_leads_rou
     assert got == [(2, 3), (3, 3), (4, 3), (5, 3)], got
 
 
+def test_a_step_that_only_a_surfer_fires_lies_across_the_water_and_not_on_the_shore():
+    """Seafoam B4F's current: the step (elevation 1) was laid on the land above the pool, so a surfer swam past and nothing pushed him back."""
+    fr = place(coords=[{"at": [x, 5], "type": "trigger", "elevation": 1} for x in (3, 4)])
+    water = {(x, y) for x, y in room() if y >= 4 and 1 <= x <= 6}
+    z = zone([], walked={(x, y) for x, y in room() if y < 4}, water=water, width=8, height=8)
+    plan = anchors.Anchored({"trigger:3,5": (3, 3), "trigger:4,5": (4, 3)}, {}, [])
+    got = lines.lay(fr, z, plan, set(room()), (3, 0), (3, 0))[0]["cells"]
+    row = min(y for _, y in water)
+    assert got == sorted((c for c in water if c[1] == row), key=lambda c: c[0]), got
+    assert plan.cells["trigger:3,5"] in water and plan.cells["trigger:4,5"] in water
+
+
 def test_a_tree_stands_on_lets_go_s_own_cut_tree_cell_where_it_shuts_the_same_way():
     """Route 2: Let's Go's tree, turned a quarter, fills a gap two cells long; ours stood a corner away beside its fence (D-1743)."""
     fr = place(npcs=[npc(1, (6, 1)), npc(2, (3, 3), graphics="OBJ_EVENT_GFX_CUT_TREE")])
