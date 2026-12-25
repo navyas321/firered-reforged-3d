@@ -8,6 +8,7 @@ import os
 from collections import deque
 
 import anchors
+import boulders
 import spun
 import checks
 import ledges
@@ -281,6 +282,11 @@ def widen_one(case):
     layer, ways = case["layer"], case["ways"]
     # who only holds may move: his cell is ground until the parting says where he stands
     floor = case["floor"] - set(now) if take else case["floor"] | set(now)
+    # the push that solves a boulder switch's gate (`lay`): its ground is the near side's in every cut, and boulders are floor,
+    # since the gate is shut only while they can be pushed
+    keep, rocks = case.get("keep") or set(), case.get("rocks", set())
+    if keep:
+        floor = floor | keep | rocks
     # one side: the ways FireRed gets between, either way round (a ledge, a door cell no walk starts from) or by way of a third
     members = [{way} for way in sorted(ways)]
     hops = fr_hops(case)  # where FireRed hops one way, a side is only what it joins both ways
@@ -315,12 +321,16 @@ def widen_one(case):
         weight = {c: 1 if shut_for_good(c) else 1000 for c in near - stay}
     else:
         weight = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in near - stay}  # fewest cells, then nearest the gate
+    if keep:
+        stay = stay | rocks
+        near = near - rocks
+        weight = {c: w for c, w in weight.items() if c not in rocks}
     seen_by = case.get("watched", set())  # a trainer's sight: a cell in it is taken only where nothing else parts the ways
     weight = {c: w + (WATCHED if c in seen_by else 0) for c, w in weight.items()}
     if take and case.get("gate") == case["kind"]:  # doors: where the plan has walls beside them
         weight = {c: w + (0 if in_a_gap(c, case["floor"]) else LOOSE) for c, w in weight.items()}
     pads = case.get("pads", ())
-    through = set()  # walks between ways FireRed joins that the fewest cells would part: no cut takes them
+    through = set(keep)  # walks between ways FireRed joins that the fewest cells would part: no cut takes them
     own = case.get("own", {})
     hop_ends = [set() for _ in members]  # of each side: the ledge cells its hops leave from and land on
     for hop in sorted(hops):
@@ -385,17 +395,18 @@ def widen_one(case):
                 if wider is not None:
                     others, got = beyond, wider
             more |= got
+        off = floor - keep  # no walk is kept through the push's ground: a far way whose every walk crosses it waits for the gate
         lost = [(a, b) for g in members for a, b in itertools.permutations(g, 2) if b in case["connected"][a]
-                and _walk(floor, stood[a], stood[b], (), pads) - through and not _walk(floor - more, stood[a], stood[b], (), pads)]
+                and _walk(off, stood[a], stood[b], (), pads) - through and not _walk(floor - more, stood[a], stood[b], (), pads)]
         # a step line FireRed reaches from a way (a boulder's switch) stays walked to from it: a gate that shuts it off can never be opened
         lines = {tuple(layer["cells"][t]): reaching for t, reaching in case["things"].items() if t.startswith("trigger") and t in layer["cells"] and t not in case["lines"]}
         lost += [(a, cell) for cell, reaching in lines.items() for a in sorted(reaching & set(stood))
-                 if _walk(floor, stood[a], {cell}, (), pads) - through and not _walk(floor - more, stood[a], {cell}, (), pads)]
+                 if _walk(off, stood[a], {cell}, (), pads) - through and not _walk(floor - more, stood[a], {cell}, (), pads)]
         if not lost:
             break
         for a, b in lost:
             to, shun = (stood[b], [w for w in ways if w not in (a, b) and b not in case["connected"][w]]) if b in stood else ({b}, [w for w in ways if w != a and a not in case["connected"][w]])
-            through |= _walk(floor, stood[a], to, set().union(set(), *(stood[w] for w in shun)), pads) or _walk(floor, stood[a], to, (), pads)
+            through |= _walk(off, stood[a], to, set().union(set(), *(stood[w] for w in shun)), pads) or _walk(off, stood[a], to, (), pads)
     if held_by_nothing:
         # ways FireRed never joins inside the place, whatever is held, may be walled apart on open ground too
         if not more or not walled and not case.get("stops") and any(not shut_for_good(c) for c in more):
@@ -723,7 +734,12 @@ def widen(cases):
         had = _lost(case, before, was)
         # walls first; where one would shut something for good, the gate takes every cell (it opens with its flag); else the leak stays
         first = set()
-        for attempt in (case, dict(case, never=(), fr_shut=lambda cell: None)):
+        # today's parting first; the push's ground is kept only where that leaves no boulder to be pushed onto the switch
+        plain = dict(case, keep=None)
+        attempts = [plain, dict(plain, never=(), fr_shut=lambda cell: None)]
+        if case.get("keep"):
+            attempts += [case, dict(case, never=(), fr_shut=lambda cell: None)]
+        for attempt in attempts:
             why = widen_one(attempt)
             for ident, who in case.get("under", {}).items():
                 case["layer"]["cells"][ident] = list(case["layer"]["cells"][who])
@@ -732,7 +748,9 @@ def widen(cases):
             # a sign is no way: one side reads it once the gate is open (_orphans holds it to that), while another side reads it now
             read = {i for i, ways in case["things"].items() if (_holders(case) or (0, 0))[1] is None and i.startswith("sign:") and len({w for w in ways if (w, i) not in lost}) > 0}
             lost = {(w, i) for w, i in lost if i not in read}
-            if not orphaned and not lost and (not first or case["layer"] != before):
+            if attempt.get("keep"):
+                lost = {(w, i) for w, i in lost if _walks_off(attempt, before, w, i)}
+            if not orphaned and not lost and (not first or case["layer"] != before) and _pushed(case, case["layer"]):
                 if case.get("gate") == case["kind"]:
                     old = {tuple(c) for g in before.get("gates", []) for c in g["cells"]}
                     prune(case, {tuple(c) for g in case["layer"].get("gates", []) for c in g["cells"]} - old)
@@ -746,6 +764,61 @@ def widen(cases):
             out.append((case["place"], case["kind"], "not widened: it would shut what FireRed reaches, left open (%s for good)" % ", ".join(what)))
         _drop_gate(case)
     return out
+
+
+def _walks_off(case, layer, way, target):
+    """Whether a way walks to `target` (a way or a thing) without crossing the ground the boulder's push keeps."""
+    open_ = case["floor"] - _shut(case, layer) - case["keep"]
+    at = lambda cells: set().union(set(), *(({c} & case["floor"]) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & case["floor"]) for c in cells))
+    goals = at(case["ways"][target]) if target in case["ways"] else {tuple(layer["cells"][target])}
+    far = _flood(open_, at(case["ways"][way]), case.get("pads", ()))
+    return any(_touches(c, far) for c in goals)
+
+
+def _pushed(case, layer):
+    """Whether, with every gate of the layer shut, a boulder is pushed onto the gate's switch from each landing it is pressed from
+    (true for a case with no boulder switch)."""
+    if not case.get("switch"):
+        return True
+    ground = (case["floor"] | case["rocks"]) - case["doors"] - _shut(case, layer)
+    goal, landings = case["switch"]
+    return all(any(goal in boulders.pushes(ground - case["rocks"] | {box}, box, [at]) for box in case["rocks"]) for at in landings)
+
+
+def keep_push(case, place, zone, landing_of, field):
+    """A gate that a boulder's floor switch opens: the switch (of the layer's first gate), the boulders, the landings it is pressed from
+    and the ground their pushes go over. `landing_of`: the cells one arrives on in this zone."""
+    stones = {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith("PUSHABLE_BOULDER")}
+    layer = case["layer"]
+    rocks = {tuple(c) for i, c in layer["cells"].items() if i in stones}
+    if case.get("gate") != case["kind"] or not rocks or not layer.get("gates") or not field:
+        return
+    first = {tuple(c) for c in layer["gates"][0]["cells"]}
+    back = {(n[0], n[1]): (n[2], n[3]) for n in layer.get("named", [])}
+    height, width = len(place["tiles"]), len(place["tiles"][0])
+    doors = {tuple(c) for d in zone.get("doors", []) for c in d["cells"]}
+    for c in place.get("coords", []):
+        ident = "trigger:%d,%d" % tuple(c["at"])
+        if "Switch" not in str(c.get("script")) or c["script"] not in field["labels"] or ident not in layer["cells"]:
+            continue
+        tiles = {}
+        walks._explore(field, field["labels"][c["script"]], tuple(c["at"]), None,
+                       {n["local_id"]: tuple(n["at"]) for n in place.get("npcs", [])}, (width, height), {}, set(), set(), tiles=tiles)
+        if not {back[t] for t, bits in tiles.items() if 0 in bits and t in back} & first:
+            continue
+        goal = tuple(layer["cells"][ident])
+        near = [tuple(layer["cells"][w]) for w in case["things"].get(ident, ()) if w in layer["cells"]]
+        landings = sorted(at for at in landing_of if any(abs(at[0] - x) + abs(at[1] - y) <= 1 for x, y in near))
+        ground = (case["floor"] | rocks) - doors - first
+        keep = set()
+        for at in landings:
+            trails = [t for t in (boulders.trail(ground - rocks | {box}, box, goal, at) for box in sorted(rocks)) if t]
+            if not trails:
+                return
+            walked, lain = min(trails, key=lambda t: (len(t[1]), len(t[0]), sorted(t[1])))
+            keep |= walked | lain | {at, goal}
+        if keep:
+            case["rocks"], case["doors"], case["switch"], case["keep"] = rocks, doors, (goal, landings), keep
 
 
 def approach(layer, place, walked):
@@ -1046,6 +1119,8 @@ def lay(world, maps, field=None, hand=None, only=None):
         stops = field and case["kind"] == "strength" and case["layer"].get("currents") and walks.stops(field, "%s_OnTransition" % maps[case["place"]].get("source"))
         if stops:
             case["stops"], case["gate"] = stops, case["kind"]
+        here = case["layer"]["zone"]
+        keep_push(case, maps[case["place"]], zones[here], {tuple(d["arrive"]) for z in zones.values() for d in z.get("doors", []) if d["to"] == here}, field)
     left = widen(cases)
     for leak in [x for x in held.story_leaks(maps, zones, layers) if only is None or x["layer"]["zone"] in only]:
         if not seal(leak, {(x, z) for z, row in enumerate(zones[leak["layer"]["zone"]]["cells"]) for x, c in enumerate(row) if c == "~"}):

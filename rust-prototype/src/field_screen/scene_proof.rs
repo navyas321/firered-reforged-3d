@@ -535,6 +535,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     HIDES.with_borrow_mut(Vec::clear);
     let mut first: std::collections::HashMap<u16, Cell> = Default::default();
     let mut trail: Vec<(u16, Cell)> = Vec::new();
+    // (each person's cells in the order stood on: `trail` keeps a cell once, so a step straight back shows only here)
+    let mut path: std::collections::BTreeMap<u16, Vec<Cell>> = Default::default();
     let mut speakers = std::collections::BTreeSet::new();
     // (every line said, named or not, and where the run went quiet: what the log did not keep for pewter-4, ssanne_2f_corridor-3
     // and safari_zone_entrance-4)
@@ -658,10 +660,12 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 stood.clear();
                 first.clear();
                 trail.clear();
+                path.clear();
                 on_map = sim.game.map.clone();
             }
             let here: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
             for p in &here { if !trail.contains(p) { trail.push(*p); } }
+            for &(id, at) in &here { let cells = path.entry(id).or_default(); if cells.last() != Some(&at) { cells.push(at); } }
             let left = HIDES.with_borrow_mut(|due| still_in_view(due, |id| field.actors.moving(id), |id| here.iter().any(|p| p.0 == id)));
             stepped = stepped.or(left);
             for &(id, at) in &here {
@@ -796,7 +800,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 ran.insert(field.script_label.clone());
                 let session = app.world().resource::<Session>();
                 let on = app.world().resource::<Simulation>().game.map.clone();
-                let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing, map: &on };
+                let turned: Vec<u16> = path.iter().filter(|(_, cells)| turned_back(cells)).map(|(&id, _)| id).collect();
+                let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing, map: &on, turned: &turned };
                 unmet(&expects, &seen, |f| session.state.events.flag_get(f), |item, n| session.data.ids.get(item).is_some_and(|&id| session.state.bag.has(&session.data, id, n)))
             }).flatten();
             if let Some(why) = tagged.or_else(|| stepped.take()).or(cut).or(missed) {
@@ -842,7 +847,7 @@ fn battles_not_compared(about: &str) -> bool {
     about.split_once("| NOT: ").is_some_and(|(_, rest)| rest.split('|').next().unwrap_or("").split(", ").any(|w| w.trim() == "battles"))
 }
 
-/// What a scene's line says is so after it (`| EXPECT: flag 0x5a1, battle 1, item ITEM_POTION 1, gone <script>, ran <script>, said`):
+/// What a scene's line says is so after it (`| EXPECT: flag 0x5a1, battle 1, item ITEM_POTION 1, gone <script>, ran <script>, said, onward <local id>` - that person never steps straight back onto the cell he just left):
 /// a generated scene has no list of where people are seen, only this. One part per thing.
 fn expects_of(about: &str) -> Vec<&str> {
     let Some((_, rest)) = about.split_once("| EXPECT: ") else { return Vec::new() };
@@ -859,6 +864,13 @@ struct Seen<'a> {
     standing: &'a [String],
     /// The place the player stands in at its end.
     map: &'a str,
+    /// The people who stepped straight back onto the cell they had just left, by local id.
+    turned: &'a [u16],
+}
+
+/// A step straight back: one cell, the next, and the first again.
+fn turned_back(cells: &[Cell]) -> bool {
+    cells.windows(3).any(|w| w[0] == w[2])
 }
 
 /// The first expectation that does not hold, said.
@@ -874,6 +886,7 @@ fn unmet(expects: &[&str], seen: &Seen, flag: impl Fn(u16) -> bool, has: impl Fn
             "ran" => seen.ran.iter().any(|s| s.ends_with(a)),
             "said" => seen.said,
             "map" => seen.map == a,
+            "onward" => a.parse().is_ok_and(|id| !seen.turned.contains(&id)),
             _ => false,
         }
     }).map(|e| format!("not so after it: {e}"))
@@ -1177,13 +1190,24 @@ fn a_thing_behind_a_rock_is_talked_to_from_the_cell_the_rock_stood_on() {
 }
 
 #[test]
+fn a_person_who_steps_straight_back_is_told() {
+    // CLEFAIRY at BILL's machine (owner 12-25): up, up, and one step down.
+    assert!(turned_back(&[Cell(10, 6), Cell(10, 5), Cell(10, 4), Cell(10, 5)]));
+    assert!(!turned_back(&[Cell(10, 6), Cell(11, 6), Cell(11, 5), Cell(11, 4), Cell(10, 4), Cell(10, 3)]));
+    let ran = Default::default();
+    let seen = Seen { battles: 0, said: false, ran: &ran, standing: &[], map: "m", turned: &[2] };
+    assert_eq!(unmet(&["onward 2"], &seen, |_| false, |_, _| false).as_deref(), Some("not so after it: onward 2"));
+    assert_eq!(unmet(&["onward 1"], &seen, |_| false, |_, _| false), None);
+}
+
+#[test]
 fn a_scene_s_expectations_are_read_and_judged() {
     let about = "m: #3 (walk into sight) | THEN: T | EXPECT: battle 1, flag 0x5a1, item ITEM_POTION 1, gone Ball, ran Sign, said";
     let expects = expects_of(about);
     assert_eq!(expects.len(), 6);
     let ran = ["X_EventScript_Sign".to_string()].into();
     let standing = ["X_EventScript_Other".to_string()];
-    let seen = Seen { battles: 1, said: true, ran: &ran, standing: &standing, map: "silph_co_1f" };
+    let seen = Seen { battles: 1, said: true, ran: &ran, standing: &standing, map: "silph_co_1f", turned: &[2] };
     assert_eq!(unmet(&expects, &seen, |f| f == 0x5a1, |i, _| i == "ITEM_POTION"), None);
     assert_eq!(unmet(&expects, &seen, |_| false, |_, _| true).as_deref(), Some("not so after it: flag 0x5a1"));
     assert_eq!(unmet(&["battle 1"], &Seen { battles: 2, ..seen }, |_| true, |_, _| true).as_deref(), Some("not so after it: battle 1"));
