@@ -303,7 +303,13 @@ class Statuses(unittest.TestCase):
             status_romfs(root)
             os.makedirs(out)
             manifest, _seconds, _tl = E.build(root, out)
-            self.assertEqual(made.make(os.path.join(root, E.WAZA), out, manifest, moves=['es006']), ['es006'])
+            asked, real = [], made.lg_particles.read
+            made.lg_particles.read = lambda data, *a, **k: (asked.append(k.get('spins')), real(data, *a, **k))[1]
+            try:
+                self.assertEqual(made.make(os.path.join(root, E.WAZA), out, manifest, moves=['es006']), ['es006'])
+            finally:
+                made.lg_particles.read = real
+            self.assertEqual(asked, [True])                                # a status's spin fields are read
             with open(os.path.join(out, 'made', 'es006.json'), encoding='utf-8') as f:
                 held = json.load(f)
             self.assertEqual(list(held['files']), ['es006_confusion.ptcl'])
