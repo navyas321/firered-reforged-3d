@@ -139,3 +139,33 @@ def test_one_of_ours_fire_red_has_on_the_sea_stands_on_made_water():
     assert own_people.lay_place([person("X", 200, (2, 4))], place, layer, room, {}) == {}
     assert layer["cells"]["npc:200"] == [3, 4]
 
+
+def test_a_person_of_a_place_that_is_part_of_a_zone_stands_in_its_own_part():
+    # two places in one zone, the north one's ground walled at its end: its man once stood on the south one's floor, outside his own map
+    zone = {"zone": "z", "cells": ["####", "#..#", "####", "....", "...."]}
+    place = {"npcs": []}
+    layer = {"zone": "z", "cells": {}, "part": [0, 0, 4, 3], "named": [[1, 0, 1, 0]]}
+    left = own_people.lay_place([person("X", 300, (1, 4))], place, layer, zone, {})
+    assert left == {}
+    assert layer["cells"]["npc:300"][1] == 1
+
+
+def test_ours_close_no_way_beside_a_guard_of_firereds_who_stays():
+    """Route 23 row 94: a three-cell pass, FireRed's Soul Badge guard on one of them; two of ours stood on the other two."""
+    place = {"npcs": [{"local_id": 4, "at": [4, 2], "graphics": "OBJ_EVENT_GFX_POLICEMAN", "flag": "0"}]}
+    layer = {"zone": "z", "cells": {"npc:4": [4, 2]}}
+    room = zone(["#######", "#~~~~~#", "##...##", "#.....#", "#######"], [{"cells": [[1, 0]], "arrive": [1, 1], "to": "z"}])
+    own_people.lay_place([person("X", 200, (2, 2)), person("Y", 201, (3, 2))], place, layer, room, {"z": {(1, 1)}})
+    shut = {tuple(v) for v in layer["cells"].values()}
+    floor = {(x, y) for y, r in enumerate(room["cells"]) for x, c in enumerate(r) if c == "."} - shut
+    assert any(y == 3 for x, y in own_people._flood(floor | {(x, 1) for x in range(1, 6)}, [(1, 1)])), layer["cells"]
+
+
+def test_ours_shut_nobody_of_firereds_into_a_corner():
+    """Celadon's and Lavender's Centers: two of ours stood in the only way to the one in the corner."""
+    place = {"npcs": [{"local_id": 4, "at": [1, 2]}]}
+    layer = {"zone": "z", "cells": {"npc:4": [1, 2]}}
+    room = zone(["######", "#....#", "#.#..#", "######"], [{"cells": [[5, 1]], "arrive": [4, 1], "to": "z"}])
+    own_people.lay_place([person("X", 200, (2, 1))], place, layer, room, {"z": {(4, 1)}})
+    floor = {(x, y) for y, r in enumerate(room["cells"]) for x, c in enumerate(r) if c == "."} - {tuple(layer["cells"]["npc:200"])}
+    assert own_people._flood(floor, [(4, 1)]) & {(1, 1), (1, 2)}, layer["cells"]

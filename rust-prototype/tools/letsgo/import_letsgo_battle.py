@@ -11,7 +11,7 @@ One of those others that cannot be made is said and left out; the rest are made.
 """
 import os, sys, json, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import arenas, battle_floor, battle_waiting, gfbmdl, gfpak, bntx, gf2glb, stopped
+import arenas, battle_floor, battle_layers, battle_shade, battle_waiting, gfbmdl, gfpak, bntx, gf2glb, stopped
 
 STAGES = {
     'btl_N_grass': ['route1', 'route2', 'route22', 'viridian_forest'],
@@ -38,6 +38,8 @@ def convert_stage(romfs, name, dst):
     battle_floor.apply(dst, texdir, {m['name']: {slot: gf2glb.tex_name(model, m, slot) for slot, _ in m['maps']}
                                      for m in model['materials'] if m['shader'] == battle_floor.SHADER})
     battle_floor.own_coordinates(dst)
+    battle_layers.apply(dst, texdir, {m['name']: m for m in model['materials']}, lambda m, slot: gf2glb.tex_name(model, m, slot))
+    battle_shade.apply(dst, texdir, {m['name']: m for m in model['materials']}, lambda m, slot: gf2glb.tex_name(model, m, slot))
     return info
 
 def main(romfs, out, only=()):

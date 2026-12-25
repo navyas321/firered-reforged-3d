@@ -1,0 +1,9 @@
+{
+  "id": "arrow-floor-met",
+  "areas": [
+    "t002gym01"
+  ],
+  "changes": "Nobody stands where he shuts an arrow floor",
+  "gains": "Viridian Gym's Leader is reached and every trainer met",
+  "at": "2.1.4"
+}

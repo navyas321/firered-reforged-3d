@@ -1,0 +1,7 @@
+{
+  "id": "moves-alpha-one-value",
+  "areas": "all",
+  "changes": "HYDRO PUMP's burst and other move effects are see-through where Let's Go's are",
+  "gains": "see-through move effects",
+  "at": "2.1.4"
+}

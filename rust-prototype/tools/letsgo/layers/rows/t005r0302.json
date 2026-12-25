@@ -1,1 +1,3 @@
-{"zone": "t005r0302", "firered": "pokemon_tower_2f", "rows": []}
+{"zone": "t005r0302", "firered": "pokemon_tower_2f", "rows": [
+ {"line": ["trigger:16,6"], "cells": [[16, 3], [16, 5], [16, 6]], "why": "FireRed's way past the rival is one cell wide; the made floor is four: his step spans all of it"}
+]}

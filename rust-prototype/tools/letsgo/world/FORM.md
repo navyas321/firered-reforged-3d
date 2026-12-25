@@ -111,7 +111,7 @@ grid on that side lands on that cell of `to`, if it is walked there. Joined grid
 Of two things Let's Go puts in one spot for its two versions (the bedroom's dolls) a zone holds the Pikachu game's alone (D-1542): a row marked for the Eevee game is left out.
 
 A `plant` that is a patch of tall grass also carries `cells`, every cell the patch covers: its one model is a clump of one cell, and the maker
-stands it on each. `object` and `plant` also carry `turn` (degrees about y, anticlockwise seen from above) and `scale` `[x, y, z]`, where the
+stands it on each. A thing Let's Go stands only while a condition of its own holds says `conditioned`; one of those whose own clip fades it away is not stood over walked cells (it stands lifted). `object` and `plant` also carry `turn` (degrees about y, anticlockwise seen from above) and `scale` `[x, y, z]`, where the
 source gives them. `facing` is left out where the source gives none. `<n>` counts from 0 within a zone and kind, in the source's row order, so
 an id stays the same from one making to the next. `cell` of a spot may be blocked (a person behind a counter, a sign).
 
@@ -220,9 +220,8 @@ To check in the game's code (seat of the game): that a zone with no `models/<zon
 - A course's stored normal points up by 0.6 at most (`COURSE_UP`): flatter, the piece writer gives its top band the ground's picture at an inside corner.
 - Water that touches no edge of the zone is a pool: all its walls wear one row, that of most of its wet sides (sand loses a tie).
 
-**A made cave's walls** are built as Let's Go builds them: the kind by FireRed's tileset (`cave_sets`), the wall piece its low course (`cliff001_01`). A shut cell stands one course at 1 or 2 steps from a walked cell, two at 3, three from 4 on (`COURSES`), and the top goes on past the grid (`skirt.BORDER_REACH`). Its side is a slope from its foot to a back line half a cell in (upright at a door), the cut course standing by its top line on that back line; at an inside corner the two courses are cut a lean longer and mitred on the diagonal. A flight of steps is a slope of the floor.
-A cave's cut is a box: only what looks out of the wall, from the crest's line to 0.1 in front of the foot's, and only from a place where the wall is whole, foot to top; its corner is cut the same way and fitted by its own height.
-Nothing is squeezed: a run under three quarters of the shortest cut that fits, and a length with no whole place, show the made slope.
+**A made cave's walls** (design 12-25) are the sides of the made ground itself, worn by the course of the cave's own rock (`cliff001_01`, rows `CLIFF_ROWS['cave']`): the kind by FireRed's tileset (`cave_sets`). A shut cell stands one course 1 step from a walked cell, two at 2 and 3, three from 4 on (`COURSES`), and the top goes on past the grid (`skirt.BORDER_REACH`). A side is a slope from its foot on the cell's line to a crest half a cell in (upright at a door); corners and stubs are folds that come to points (`slope_sides`); the picture runs by (x - z) of each line's foot, so two faces read one value where they meet. A hot spring's water and foam run in under the slope. Three steps and more from any walk, one shut cell in five carries one of the kind's boulders (`top_rocks`). Such a cave stands no cuts of its rock. A flight of steps is a slope of the floor.
+Where the donor gives no course (the maker writes the line), the wall is the plain slope with the cut course standing on its back line: a cut is a box, only what looks out of the wall, from the crest's line to 0.1 in front of the foot's; nothing is squeezed.
 
 A thing moored on the water (4 cells wide or more: the S.S. Anne) stands `DRAFT` deep in it, against its pier.
 

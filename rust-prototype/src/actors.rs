@@ -1199,6 +1199,10 @@ impl Actors {
                 _ => (display(a.at, a.task.as_ref()), a.facing),
             })
     }
+    /// Everyone the field shows now: present (their hide flag is not set) and not invisible.
+    pub fn shown(&self) -> impl Iterator<Item = &Actor> {
+        self.actors.iter().filter(|a| a.present && a.visible)
+    }
     /// Whether the person stands: present, no step under way and no movement left to play (a waiting wanderer stands).
     pub fn standing(&self, id: u16) -> bool {
         self.actors.iter().any(|a| a.object.local_id == id && a.present && a.task.as_ref().map_or(true, |t| t.remaining == 0) && a.walk.step.is_none())
@@ -1305,6 +1309,11 @@ impl Actors {
                         a.visible = true;
                     }
                 }
+                match t.way.front().filter(|_| t.remaining == 0) {
+                    Some(&HIDE) => a.visible = false,
+                    Some(&SHOW) => a.visible = true,
+                    _ => {}
+                }
                 if step(t, data, &mut a.at, &mut a.facing, a.original, game.position)? {
                     a.task = None;
                 }
@@ -1356,6 +1365,12 @@ pub const EMOTE_SMILEY: u8 = 3;
 /// How long an emote shows: trainer_see.c's 4 + 4 + 52-frame animation.
 const EMOTE_FRAMES: u16 = 60;
 
+/// Whether FireRed's movement list at `pc` leaves its walker unseen: the last of its set_invisible (0x60) and set_visible
+/// (0x61) is the first.
+pub fn ends_hidden(bytes: &[u8], pc: u32) -> bool {
+    bytes.get(pc as usize..).unwrap_or(&[]).iter().take_while(|&&a| a != 0xfe).filter(|&&a| a == 0x60 || a == 0x61).last() == Some(&0x60)
+}
+
 /// The task's next action is an emote (MOVEMENT_ACTION_EMOTE_EXCLAMATION_MARK 0x62, _QUESTION_MARK 0x63): the source
 /// starts the effect and completes the held action at once, whoever the task moves (a person or the player). True
 /// when it did; the task has moved past it.
@@ -1370,14 +1385,23 @@ fn emote_starts(t: &mut Task, data: &Scripts) -> Result<bool, String> {
 fn seed(map: &str) -> u32 {
     map.bytes().fold(0x9e37_79b9u32, |h, b| h.rotate_left(5) ^ u32::from(b)).max(1)
 }
+/// Not a step of a way: the walker is hidden, or shown again, where the way has it (FireRed's set_invisible and set_visible).
+pub const HIDE: Cell = Cell(i32::MIN, 0);
+pub const SHOW: Cell = Cell(i32::MIN, 1);
+
 /// A zone's way with the delays of FireRed's own movement list (`bytes` from `pc`) kept in it: each of the list's delay actions
 /// (MOVEMENT_ACTION_DELAY_1 to _16) holds the walker after as many of the way's cells as the list had stepped before it, one
-/// entry of no direction a frame. Those who walk out one behind the other, as FireRed's delays set them, do not meet.
+/// entry of no direction a frame. Those who walk out one behind the other, as FireRed's delays set them, do not meet. Its
+/// set_invisible and set_visible are kept the same way (`HIDE`, `SHOW`: cinnabar_center-1, BILL gone at the door), and what
+/// stands after the list's last step stays after the way's last.
+
 pub fn keep_delays(way: Vec<Cell>, bytes: &[u8], pc: u32) -> Vec<Cell> {
-    let (mut held, mut stepped): (Vec<(usize, usize)>, usize) = (Vec::new(), 0);
+    let (mut held, mut stepped): (Vec<(usize, Cell, usize)>, usize) = (Vec::new(), 0);
     for &action in bytes.get(pc as usize..).unwrap_or(&[]).iter().take_while(|&&a| a != 0xfe) {
         match action {
-            0x18..=0x1c => held.push((stepped, 1 << (action - 0x18))),
+            0x18..=0x1c => held.push((stepped, Cell(0, 0), 1 << (action - 0x18))),
+            0x60 => held.push((stepped, HIDE, 1)),
+            0x61 => held.push((stepped, SHOW, 1)),
             // (a far jump is two cells of the way)
             0x14..=0x17 => stepped += 2,
             0x08..=0x13 | 0x1d..=0x20 | 0x35..=0x40 | 0x9b..=0x9e => stepped += 1,
@@ -1387,13 +1411,13 @@ pub fn keep_delays(way: Vec<Cell>, bytes: &[u8], pc: u32) -> Vec<Cell> {
     let mut out = Vec::with_capacity(way.len());
     let mut held = held.into_iter().peekable();
     for (taken, cell) in way.into_iter().enumerate() {
-        while let Some((_, frames)) = held.next_if(|h| h.0 <= taken) {
-            out.extend(std::iter::repeat(Cell(0, 0)).take(frames));
+        while let Some((_, what, frames)) = held.next_if(|h| h.0 <= taken && h.0 < stepped) {
+            out.extend(std::iter::repeat_n(what, frames));
         }
         out.push(cell);
     }
-    for (_, frames) in held {
-        out.extend(std::iter::repeat(Cell(0, 0)).take(frames));
+    for (_, what, frames) in held {
+        out.extend(std::iter::repeat_n(what, frames));
     }
     out
 }
@@ -1435,8 +1459,8 @@ fn step(
     // The game's own walk (a trainer walking up): a step at walking pace (MOVEMENT_ACTION_WALK_NORMAL's 16 frames)
     // while steps are left, then done.
     if let Some(n) = t.native {
-        if t.way.front() == Some(&Cell(0, 0)) {
-            // A frame of a delay the list holds: he stands where he is, facing as he does.
+        if matches!(t.way.front(), Some(&(Cell(0, 0) | HIDE | SHOW))) {
+            // A frame of a delay the list holds, or of its hiding or showing: he stands where he is, facing as he does.
             t.way.pop_front();
             (t.from, t.to, t.duration, t.jump, t.hop) = (*at, *at, 0, false, false);
             return Ok(false);
@@ -1638,6 +1662,13 @@ pub fn hop_lift(frame: u16) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_list_that_ends_in_a_hiding_is_told_from_one_that_shows_again() {
+        assert!(super::ends_hidden(&[0x0a, 0x18, 0x60, 0xfe, 0x61], 0));
+        assert!(!super::ends_hidden(&[0x60, 0x18, 0x61, 0xfe], 0));
+        assert!(!super::ends_hidden(&[0x0a, 0xfe, 0x60], 0));
+    }
+
     /// FireRed's Rocket2Exit at Icefall Cave: a delay of 16 frames, then left and down. The zone's way keeps the wait before its
     /// first step, and a delay between two steps stays between them.
     #[test]
@@ -1652,6 +1683,31 @@ mod tests {
         assert_eq!(keep_delays(vec![south; 3], &[0x08, 0xfe], 0), vec![south; 3]);
     }
 
+
+    /// cinnabar_center-1: BILL's list ends delay, set_invisible. The made way keeps both after its last step, however long it is,
+    /// and the walker is hidden there.
+    #[test]
+    fn a_zone_s_way_keeps_the_hiding_of_firered_s_walk() {
+        use super::{Actor, Actors, Around, HIDE, Object};
+        use crate::Cell;
+        let (west, south, wait) = (Cell(-1, 0), Cell(0, 1), Cell(0, 0));
+        // walk_left, delay_1, set_invisible, end
+        let got = keep_delays(vec![west, south], &[0x0a, 0x18, 0x60, 0xfe], 0);
+        assert_eq!(got, vec![west, south, wait, HIDE]);
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
+        let object = serde_json::from_value::<Object>(serde_json::json!({
+            "local_id": 1, "at": [5, 5], "movement": 8, "graphics": "0", "script": "0", "flag": 0, "trainer_type": 0, "trainer_sight": 0, "range": [0, 0], "elevation": 3
+        })).unwrap();
+        let mut actors = Actors::default();
+        actors.actors = vec![Actor::new(object, true, true)];
+        let mut game = crate::Game::new(&world, "pallet");
+        actors.apply_way(1, got, &game);
+        let scripts = crate::field::Data::source();
+        for _ in 0..60 {
+            actors.tick(&scripts, &mut game, &Around { world: &world, frozen: true, selected: 0 }).unwrap();
+        }
+        assert!(!actors.actors[0].visible, "hidden at the end of his way");
+    }
 
     /// A world that changed under a save: a person saved on a cell no longer walked is left at his own place, the others are laid.
     #[test]
@@ -1690,6 +1746,22 @@ mod tests {
         actors.remove(7, &mut state);
         assert_eq!(on(Some(&actors), Cell(0, 0), Cell(4, 2), &state).map(|t| t.1), Some(false), "taken: gone");
         assert_eq!(on(None, Cell(0, 0), Cell(4, 2), &state).map(|t| t.1), Some(false), "and gone when seen from the next map: its flag is set");
+    }
+
+    #[test]
+    fn one_whose_hide_flag_is_set_is_not_shown() {
+        let person = |id: u16, x: i32, flag: u16| serde_json::json!({"local_id": id, "at": [x, 2], "elevation": 3, "flag": flag, "movement": 0, "graphics": "OBJ_EVENT_GFX_MAN", "script": "s", "trainer_type": 0, "trainer_sight": 0});
+        let data: super::Data = serde_json::from_value(serde_json::json!({"revision": "r", "inanimate": [], "maps": {"m": {"number": [0, 0], "script": "s", "coords": [],
+            "objects": [person(1, 1, 0), person(2, 2, 48)]}}})).unwrap();
+        let mut state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let shown = |state: &crate::core::State| {
+            let mut actors = super::Actors::default();
+            actors.load(&data, "m", state, &[]).unwrap();
+            actors.shown().map(|a| a.object.local_id).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&state), [1, 2]);
+        state.events.flag_set(48);
+        assert_eq!(shown(&state), [1], "hidden by the story");
     }
 
     #[test]

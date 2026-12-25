@@ -1,1 +1,3 @@
-{"zone": "t010champ02", "firered": "league_lorelei", "rows": []}
+{"zone": "t010champ02", "firered": "league_lorelei", "rows": [
+ {"event": "npc:1", "spot": "t010champ02:person:0", "why": "LORELEI sits where Let's Go seats her, as BRUNO, AGATHA and LANCE stand where it has them"}
+]}

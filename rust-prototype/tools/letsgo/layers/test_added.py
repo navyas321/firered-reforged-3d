@@ -347,3 +347,13 @@ def test_a_made_wall_or_cliff_never_shuts_a_cell_pair_fire_red_joins():
         rows = make.zone(place, {"floor": "ground", "light": "room"})["cells"]
         shut = [(x, y) for x, y in walked if rows[y][x] not in ".~"] + [(x, y) for x, y in ledges if rows[y][x] != make.LEDGES[ledges[(x, y)]]]
         assert len(ledges) == 5 and shut == [], kind
+
+
+def test_a_made_place_s_fall_is_named_as_a_current_so_nobody_walks_up_it():
+    """FireRed's waterfall is open floor to its collision (Cape Brink, Icefall Cave's entrance): the layer says it, as a matched zone's."""
+    behaviors, terrains = list(BEHAVIORS), list(TERRAINS)
+    behaviors[1 * W + 2], behaviors[1 * W + 3] = 0x13, 0x51
+    terrains[1 * W + 2] = terrains[1 * W + 3] = 2
+    place = dict(PLACE, behaviors=behaviors, terrains=terrains, npcs=[])
+    layer = make.layer(place, make.zone(place, {"floor": "f", "light": "l"}))
+    assert layer["currents"] == [[2, 1, "waterfall"], [3, 1, "west"]]

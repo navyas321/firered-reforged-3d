@@ -179,6 +179,18 @@ pub struct Place {
     pub map: String,
     pub cell: [i32; 2],
     pub facing: [i32; 2],
+    /// The made cell the player stands on, where the recipe names one (the generator takes it from the layers' own list of free cells,
+    /// `layers/starts.py`): FireRed's `cell` is then not laid by rule.
+    #[serde(default)]
+    pub made: Option<[i32; 2]>,
+}
+
+/// Where a recipe's player stands: on a made world (`laid` is FireRed's cell as the world lays it) the made cell it names, else that.
+fn start_cell(place: &Place, laid: Option<Cell>) -> Cell {
+    match laid {
+        Some(by_rule) => place.made.map_or(by_rule, |m| Cell(m[0], m[1])),
+        None => Cell(place.cell[0], place.cell[1]),
+    }
 }
 
 /// The request in the command line: `--make-state <route file>#<id> --out <path> [--from <state>]`: with `--from`, leg `<id>`'s `makes` over
@@ -317,7 +329,7 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
     // The leg ends where its play would have left the player: the map's own spawn (the cell the game puts him on arriving).
     if let Some(map) = place {
         let m = world.maps.iter().find(|m| m.id == map).ok_or_else(|| format!("{map} is no map"))?;
-        recipe.place = Some(Place { map, cell: [m.spawn.0, m.spawn.1], facing: [0, 1] });
+        recipe.place = Some(Place { map, cell: [m.spawn.0, m.spawn.1], facing: [0, 1], made: None });
     }
     Ok(recipe)
 }
@@ -935,7 +947,7 @@ fn apply(recipe: &Recipe, fast: Option<&FastPlan>, session: &mut Session, game: 
         let map = world.maps.iter().find(|m| m.id == place.map).ok_or_else(|| format!("{} is no map", place.map))?;
         // On a made world FireRed's cell is the made world's own.
         let cell = Cell(place.cell[0], place.cell[1]);
-        let cell = world.laid.as_ref().map_or(cell, |laid| laid.cell_before(map, cell, Cell(place.facing[0], place.facing[1])));
+        let cell = start_cell(place, world.laid.as_ref().map(|laid| laid.cell_before(map, cell, Cell(place.facing[0], place.facing[1]))));
         // (a talk's recipe may name the thing talked to: `beside` stands the player next to it)
         // (and an arrival stands in its doorway)
         if !map.terrain_walkable(cell) && !recipe.about.contains(" (press A)") && !map.warps.iter().any(|w| w.at == cell) {
@@ -1094,9 +1106,11 @@ fn walked_into(about: &str, session: &Session, game: &mut Game, world: &World) {
     // (before the line on a cell no trainer watches, where there is one; a start that stands there already stays)
     let seen = watched(people, &session.state, game.position);
     let unseen = |c: Cell| free(c) && !seen.contains(&c);
+    // (where no side of that cell is off every line, one steps in from another line's cell, as from FireRed's own road, vermilion-2)
+    let from_line = |c: Cell| map.terrain_walkable(c) && !event.contains(&c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
     if let Some((at, facing)) = before_trigger(&cells, game.position, game.facing, unseen).or_else(|| {
         let stays = cells.contains(&game.position.offset(game.facing)) && unseen(game.position);
-        (!stays).then(|| before_trigger(&cells, game.position, game.facing, free)).flatten()
+        (!stays).then(|| before_trigger(&cells, game.position, game.facing, free).or_else(|| before_trigger(&cells, game.position, game.facing, from_line))).flatten()
     }) {
         (game.position, game.facing, game.elevation) = (at, facing, map.elevation(at));
     }
@@ -1156,11 +1170,26 @@ fn sighted(about: &str, session: &mut Session, game: &mut Game, world: &World) -
     }
     let map = world.map(&game.map);
     let seen = watched(people, &session.state, him.at);
-    let free = |c: Cell| map.terrain_walkable(c) && !firered_native_prototype::surfable_behavior(map.behavior(c)) && !seen.contains(&c)
-        && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
-    let Some((at, facing)) = into_sight(him.at, actors::facing(him.movement), him.trainer_sight, |c| map.terrain_walkable(c), free) else { return false };
+    let free = |c: Cell| map.terrain_walkable(c) && !seen.contains(&c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
+    let wet = |c: Cell| firered_native_prototype::surfable_behavior(map.behavior(c));
+    let Some((at, facing, surfing)) = dry_else_surfing(free, wet, |free| into_sight(him.at, actors::facing(him.movement), him.trainer_sight, |c| map.terrain_walkable(c), free)) else { return false };
     (game.position, game.facing, game.elevation) = (at, facing, map.elevation(at));
+    if surfing {
+        surf_on_the_lead(session, game);
+    }
     true
+}
+
+/// A start on land where one serves; else one on the water, the player surfing (a swimmer is walked into from the sea).
+pub(super) fn dry_else_surfing(free: impl Fn(Cell) -> bool, wet: impl Fn(Cell) -> bool, find: impl Fn(&dyn Fn(Cell) -> bool) -> Option<(Cell, Cell)>) -> Option<(Cell, Cell, bool)> {
+    let dry = |c: Cell| free(c) && !wet(c);
+    find(&dry).map(|(at, way)| (at, way, false)).or_else(|| find(&free).map(|(at, way)| (at, way, wet(at))))
+}
+
+fn surf_on_the_lead(session: &Session, game: &mut Game) {
+    if let Some(lead) = session.state.party.first() {
+        game.surf = Some(firered_native_prototype::surf::Surfer { species: lead.species, slot: 0, pid: lead.personality });
+    }
 }
 
 /// The recipe's place is the thing talked to (a notebook on its table): the player stands on a free cell beside it, facing it.
@@ -1226,6 +1255,16 @@ mod tests {
     }
     /// The Pewter Aide's scene is FireRed original's (Modern gives the RUNNING SHOES at the start and settles it): a scene that says
     /// `rules` is made under them, so the trigger is there to walk into.
+    #[test]
+    fn a_recipe_that_names_its_made_cell_starts_there() {
+        let mut place: Place = serde_json::from_value(serde_json::json!({"map": "pallet", "cell": [1, 2], "facing": [0, -1]})).unwrap();
+        assert_eq!(start_cell(&place, Some(Cell(5, 6))), Cell(5, 6));
+        assert_eq!(start_cell(&place, None), Cell(1, 2));
+        place.made = Some([7, 8]);
+        assert_eq!(start_cell(&place, Some(Cell(5, 6))), Cell(7, 8));
+        assert_eq!(start_cell(&place, None), Cell(1, 2), "no made world: FireRed's");
+    }
+
     #[test]
     fn a_scene_s_start_can_be_under_firered_original_s_rules() {
         let (world, intro) = (world(), intro());
@@ -1297,6 +1336,17 @@ mod tests {
     }
 
     /// A trainer is walked into from the far end of what he sees, else across it; a man against a wall sees nothing to walk into.
+    #[test]
+    fn a_swimmer_is_walked_into_from_the_water_where_no_land_serves() {
+        let (him, down) = (Cell(5, 2), Cell(0, 1));
+        let floor = |_: Cell| true;
+        let start = |free: &dyn Fn(Cell) -> bool| into_sight(him, down, 1, floor, free);
+        assert_eq!(dry_else_surfing(floor, |_| false, start), Some((Cell(5, 4), Cell(0, -1), false)), "on land");
+        assert_eq!(dry_else_surfing(floor, |_| true, start), Some((Cell(5, 4), Cell(0, -1), true)), "all sea: surfing");
+        assert_eq!(dry_else_surfing(floor, |c| c == Cell(5, 4), start), Some((Cell(4, 3), Cell(1, 0), false)), "a dry side goes first");
+        assert_eq!(dry_else_surfing(|_| false, |_| true, start), None);
+    }
+
     #[test]
     fn a_trainer_s_scene_starts_a_step_outside_his_sight() {
         let (him, down, floor) = (Cell(5, 2), Cell(0, 1), |_: Cell| true);

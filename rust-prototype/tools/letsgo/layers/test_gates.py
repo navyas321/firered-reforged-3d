@@ -110,3 +110,19 @@ def test_the_signs_are_moved_in_every_written_layer_of_the_world(tmp_path):
     (folder / "z.json").write_text(json.dumps({"cells": {}, "also": [door]}))
     assert gates.signs_on_doors_of(str(tmp_path)) == 1
     assert json.loads((folder / "z.json").read_text())["also"][0]["cells"] == {"sign:1,1": [5, 5]}
+
+
+def test_a_door_whose_nearest_setting_is_the_cell_before_a_trainer_is_set_one_over():
+    """Silph 4F, 7F and Victory Road 1F: the door or barrier stood right before a standing trainer, who saw nobody until it opened."""
+    piece = [(3, 2), (4, 2)]
+    to = {(3, 2): (13, 12), (4, 2): (14, 12)}
+    ground = {(x, y) for x in range(20) for y in range(20)}
+    assert sorted(gates.together(piece, to, ground, [(13, 11)], set()).values()) == [(13, 12), (14, 12)]
+    got = sorted(gates.together(piece, to, ground, [(13, 11)], set(), {(13, 12)}).values())
+    assert (13, 12) not in got and got[1][0] - got[0][0] == 1 and got[0][1] == got[1][1], got
+
+
+def test_a_beam_shuts_the_whole_way_it_stands_in():
+    rows = ["#######", "#.....#", "#######"]
+    got = gates.lay({(3, 1): {1}}, [[3, 1, 3, 1]], {"spots": [], "cells": rows}, {(3, 1)}, ["secondary/vermilion_gym"])
+    assert got[0]["cells"] == [[1, 1], [2, 1], [3, 1], [4, 1], [5, 1]]

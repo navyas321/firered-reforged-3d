@@ -241,6 +241,11 @@ const SHADOW_SIDE: f32 = 0.45;
 // luminance and 1.33 times the saturation (a 1.55 mix away from grey gives that).
 const DERIVED_DARK: f32 = 0.64;
 const DERIVED_SAT: f32 = 1.55;
+// A Pokemon or person under a tree or a house: Let's Go's own picture (Viridian Forest) has a white shirt at
+// 0.44 of the same shirt in the sun, linear; the shadow colour alone gives 0.64 (DERIVED_DARK).
+const CAST_DIM: f32 = 0.69;
+// How far toward the sun a caster has to be to count as something over the model: nearer is the model itself.
+const SELF_CLEAR: f32 = 1.5;
 // Foliage's shaded side: this bright against its lit side (Let's Go's trees keep their shade light).
 const FOLIAGE_SHADE: f32 = 0.8;
 const FOLIAGE_GAIN: f32 = 1.0;
@@ -310,6 +315,33 @@ fn char_light(pbr_input: PbrInput) -> CharLight {
     return out;
 }
 
+// How much of the sun gets past everything further than SELF_CLEAR toward it (1 all of it): the shadow map read
+// at a point that far up the ray, so a tree or a house counts and the model's own shadow on itself does not.
+fn far_open(pbr_input: PbrInput) -> f32 {
+    let view_z = dot(vec4<f32>(
+        view_bindings::view.view_from_world[0].z,
+        view_bindings::view.view_from_world[1].z,
+        view_bindings::view.view_from_world[2].z,
+        view_bindings::view.view_from_world[3].z
+    ), pbr_input.world_position);
+    var open = 0.0;
+    var weight = 0.0;
+    let n = view_bindings::lights.n_directional_lights;
+    for (var i: u32 = 0u; i < n; i = i + 1u) {
+        let light = &view_bindings::lights.directional_lights[i];
+        let w = max(dot((*light).color.rgb, LUMA), 1e-4);
+        var shadow = 1.0;
+        if ((pbr_input.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u
+                && ((*light).flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
+            let up = vec4<f32>((*light).direction_to_light.xyz * SELF_CLEAR, 0.0);
+            shadow = shadows::fetch_directional_shadow(i, pbr_input.world_position + up, pbr_input.world_normal, view_z);
+        }
+        open += w * shadow;
+        weight += w;
+    }
+    return select(1.0, open / weight, weight > 0.0);
+}
+
 // Classic with coloured shade (BL-2954): the classic colour `c` keeps its brightness (luminance) at
 // every pixel and takes its hue and saturation from the colour texture, richer where the surface turns
 // from the sun.
@@ -329,7 +361,10 @@ fn classic_colour(c: vec3<f32>, in: VertexOutput, pbr_input: PbrInput) -> vec3<f
     if (t < 1e-4) {
         return c;
     }
-    let out = tint * (dot(c, LUMA) / t);
+    // The tint is the texture's own colour: the light's colour (the hour's) is laid on it again, or a Pokemon alone stands as under
+    // white light beside people who are warm at dusk.
+    let light = char_light(pbr_input).full;
+    let out = tint * (dot(c, LUMA) / t) * (light / max(dot(light, LUMA), 1e-4));
     if ((lg.flags & F_POKEMON) != 0u) {
         // A bright, saturated colour must not clip channel by channel (an orange's red past 1.0 while its green keeps
         // rising turns it salmon, a yellow lemon): over 1.0 the whole colour scales down, its hue and saturation kept.
@@ -400,6 +435,10 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
         let at = vec2<f32>(clamp(1.0 - l.turn, 0.002, 0.998), 0.5);
         let high = srgb_encode(textureSampleLevel(t3_tex, t3_smp, at, 0.0).rgb).r;
         seen = col * mix(lg.shadow.rgb, vec3<f32>(1.0), high) * level;
+        // A conifer says a green of its own (GreenColor, in lg.deep): its shade is that, not the picture's navy under Shadow_Color.
+        if (dot(lg.deep.rgb, vec3<f32>(1.0)) > 0.0) {
+            seen = mix(lg.deep.rgb, col, high) * level;
+        }
     }
     if ((lg.flags & F_HEDGE) != 0u) {
         // vp-hedge-cards: a hedge's picture has no baked ramp, so its cards are the dark atlas; the file's own rim colour (yellow-green) is
@@ -532,7 +571,7 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
         shade = w.g;
     }
     let deep = saturate(1.0 - lit - shade);
-    let albedo = col * lit + sdw * shade + sdw * lg.deep.rgb * deep;
+    let albedo = (col * lit + sdw * shade + sdw * lg.deep.rgb * deep) * mix(CAST_DIM, 1.0, far_open(pbr_input));
     // tune.x: the lit side's level against the scene's sun-lit white (lg.light_ref).
     let level = l.full * (lg.tune.x / lg.light_ref);
     // Rim: the surface's own colour times the material's rim colour, at the edge facing away from the
@@ -549,13 +588,14 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 // different speeds; the colour runs from the base to the layer colour of each pair by the smoke; it fades
 // where the surface turns edge-on to the eye, so the face behind shows through.
 // A made world's water (letsgo_material::water_colour is its twin): the two soft nets slide by their speeds; the body runs from
-// deep to base by the first and each net's colour is added as light; white comes where the crest picture, sliding by the first and
-// third speeds against itself, passes the band's Min to Max; the sky picture, pushed by the normal map, shows more at a flat view;
-// all times the vertex colour (teal out at sea), at the vertex's alpha. Not lit as a glossy surface: the day's light multiplies it.
-// What the numbers are is read from Let's Go's files; how they are put together is a reading.
-// D-1742: the mirrored sky's repeat in the water, as a part of the sheet's own uv (1 tile per 6 cells): 6/48, one tile per 48 cells. At the sheet's uv
-// its clouds came every 2 to 3 cells in a grid; Let's Go shows one large soft patch ten cells and more across.
-const SKY_SCALE: f32 = 0.125;
+// deep to base by the first and each net's colour is added as light; the two reads of the light picture, multiplied, add white; the
+// sky picture lies over that; all times the vertex colour (teal out at sea), at the vertex's alpha. Not lit as a glossy surface: the
+// day's light multiplies it. What the numbers are is read from Let's Go's files; the body's mix by the first net is a reading.
+// The repeats, the sky's place and its share are read from Let's Go's own water program (FieldWaterShader01): the first net at twice
+// the sheet's uv, the light picture at three times with the first speed and twice with the third, the sky at a tenth of the uv moved
+// by half the eye's x, shown by Fresnel between the material's Min and Max times its Strength. Which speed goes with which read is
+// a reading of the constants' order.
+const SKY_SCALE: f32 = 0.1;
 fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
 #ifdef VERTEX_UVS_A
     let uv = in.uv;
@@ -564,28 +604,24 @@ fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
 #endif
     let t = globals.time * WATER_RATE;
     let s1 = lg.scroll_a.xy;
-    let s2 = lg.scroll_a.zw;
+    let s3 = lg.scroll_b.xy;
     var n1 = 0.0;
     var n2 = 0.0;
     if ((lg.flags & F_T0) != 0u) {
-        n1 = textureSampleBias(t0_tex, t0_smp, uv + s1 * t, lg.mip_bias).r;
+        n1 = textureSampleBias(t0_tex, t0_smp, (uv + s1 * t) * 2.0, lg.mip_bias).r;
     }
     if ((lg.flags & F_T1) != 0u) {
-        n2 = textureSampleBias(t1_tex, t1_smp, uv + s2 * t, lg.mip_bias).r;
+        n2 = textureSampleBias(t1_tex, t1_smp, uv + s3 * t, lg.mip_bias).r;
     }
     var col = mix(lg.deep.rgb, lg.base.rgb, n1) + vec3<f32>(n1 * lg.scroll_b.z + n2 * lg.scroll_b.w);
     if ((lg.flags & F_T2) != 0u) {
-        // The second read at twice the repeat: at one place the two are the net itself, thick lines in large cells; apart, short flecks. A reading.
-        let crest = textureSampleBias(t2_tex, t2_smp, uv + s1 * t, lg.mip_bias).r * textureSampleBias(t2_tex, t2_smp, uv * 2.0 + lg.scroll_b.xy * t, lg.mip_bias).r;
-        col = col + lg.rim_color.rgb * smoothstep(lg.rim.x, lg.rim.y, crest) * lg.rim.z;
+        let crest = textureSampleBias(t2_tex, t2_smp, (uv + s1 * t) * 3.0, lg.mip_bias).r * textureSampleBias(t2_tex, t2_smp, (uv + s3 * t) * 2.0, lg.mip_bias).r;
+        col = col + lg.rim_color.rgb * crest;
     }
     if ((lg.flags & F_T3) != 0u) {
-        var push = vec2<f32>(0.0);
-        if ((lg.flags & F_T4) != 0u) {
-            push = (textureSampleBias(t4_tex, t4_smp, uv + s1 * t, lg.mip_bias).xy * 2.0 - 1.0) * 0.05;
-        }
         let ndv = saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
-        col = mix(col, textureSampleBias(t3_tex, t3_smp, (uv + push) * SKY_SCALE, lg.mip_bias).rgb, 0.5 * (1.0 - ndv));
+        let share = saturate((1.0 - ndv - lg.rim.x) / max(max(lg.rim.x, lg.rim.y) - lg.rim.x, 0.0001)) * lg.rim.z;
+        col = mix(col, textureSampleBias(t3_tex, t3_smp, uv * SKY_SCALE - vec2<f32>(0.5 * pbr_input.V.x, 0.0), lg.mip_bias).rgb, share);
     }
     var vc = vec4<f32>(1.0);
 #ifdef VERTEX_COLORS

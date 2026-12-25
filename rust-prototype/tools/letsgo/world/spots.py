@@ -50,7 +50,7 @@ def shut_under(cells, rows):
     return [''.join(row) for row in out]
 
 
-def spots(zone, lists, origin, width, height, grass_of=None, dex=None):
+def spots(zone, lists, origin, width, height, grass_of=None, dex=None, models=None):
     """`lists` {list number: rows}. The number <n> of an id counts the rows of the kind in the file's order, those left out included, so
     an id stays the same however much of a zone is read. A row with no place, or outside the zone's grid, is left out. A patch of tall grass is
     one row with one clump's model: with `grass_of(row)`, its spot names the cells the patch covers, and the clump stands on each.
@@ -84,6 +84,8 @@ def spots(zone, lists, origin, width, height, grass_of=None, dex=None):
                 pose = next((t for t in row['strings'] if '.' not in t and '/' not in t), None)
                 if pose:
                     s['pose'] = pose
+                    if pose.startswith('chairwait') and who and models and who[1] in models:      # who sits in a gym's stands
+                        s['sits'] = models[who[1]]      # not `model`: make_zone builds a piece of every spot that has one
             if kind == 'step':
                 size = row['size'] or (CELL, CELL)
                 s['cells'] = [c for c in covered((x, z), (size[0] / CELL, size[1] / CELL), row['yaw'] + row['turn'])
@@ -97,6 +99,8 @@ def spots(zone, lists, origin, width, height, grass_of=None, dex=None):
                 if model is None:
                     continue
                 s.update(model=model, turn=round(row['yaw'], 3), scale=[round(v, 4) for v in row['scale']])
+                if row.get('mark') not in (None, NONE):      # Let's Go stands it only while a condition of its own holds
+                    s['conditioned'] = True
                 if grass_of and patch_of(row['strings']):
                     s['cells'] = grass_of(row)
             out.append(s)
