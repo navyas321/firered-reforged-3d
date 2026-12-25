@@ -734,7 +734,8 @@ def stand(e, chain):
     """`e` at its own place in its effect and turned and sized as its transforms say (`chains`), in the keys the player plays for
     Let's Go's emitters (`lg_particles.stand`, `turned`)."""
     place, turn, scale = chain
-    place = [round(v * UNIT, 4) + 0.0 for v in place]
+    # (the place and the turn about y and z mirrored, as the player mirrors Unity's velocity: x turns over in the game)
+    place = [round(v * UNIT * m, 4) + 0.0 for v, m in zip(place, (-1, 1, 1))]
     if any(abs(v) > 0.05 for v in place):
         e['path'] = [[k[0]] + [round(a + b, 4) + 0.0 for a, b in zip(k[1:], place)] for k in e.get('path', [[0, 0.0, 0.0, 0.0]])]
     if any(abs(v - 1) > 0.001 for v in scale):
@@ -750,7 +751,7 @@ def stand(e, chain):
     angles = [round(v, 4) + 0.0 for v in (a, b, c)]
     if 'velocity' in e:
         e['velocity'] = [_n(round(v, 4)) for v in _turned_by(turn, e['velocity'])]
-    e['tilt'] = [round(v + u, 4) + 0.0 for v, u in zip(e.get('tilt', (0, 0, 0)), angles)]
+    e['tilt'] = [round(v + u * m, 4) + 0.0 for v, u, m in zip(e.get('tilt', (0, 0, 0)), angles, (1, -1, -1))]
     if 'mesh' in e:
         held = e.get('turn3', [[0.0, 0.0]] * 3)
         e['turn3'] = [[round(v + u, 4) + 0.0, chance] for (v, chance), u in zip(held, angles)]

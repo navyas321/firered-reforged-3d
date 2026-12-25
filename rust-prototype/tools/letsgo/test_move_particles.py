@@ -969,6 +969,7 @@ def test_a_brilliant_diamond_emitter_stands_where_its_transforms_put_it_and_turn
     monkeypatch.setattr(bd_particles, 'fires', lambda made: True)
     monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
     one, = bd_particles.read(b'')
-    assert one['path'] == [[0, 100.0, 200.0, 0.0]], 'the metre ahead is a metre to the side of the turned holder, 2 m up, in units'
-    assert one['velocity'] == [5.0, 0.0, 0.0] and one['tilt'] == [0.0, round(math.pi / 2, 4), 0.0]
+    # Unity's x is mirrored in the game: the place and the shape's turn are given mirrored; the velocity stays Unity's (the player mirrors it).
+    assert one['path'] == [[0, -100.0, 200.0, 0.0]], 'the metre ahead is a metre to the side of the turned holder, 2 m up, in units'
+    assert one['velocity'] == [5.0, 0.0, 0.0] and one['tilt'] == [0.0, round(-math.pi / 2, 4), 0.0]
     assert one['size'] == [20, 20, 20]
