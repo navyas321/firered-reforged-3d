@@ -104,7 +104,10 @@ pub(super) fn roof_shadows(
         };
         let half = at.affine().matrix3.abs() * aabb.half_extents;
         let centre = at.affine().transform_point3a(aabb.center);
-        if over_the_people(Vec3::from(centre - half), Vec3::from(centre + half), floor, middle) {
+        // In the field the room's own model holds its beams on their posts, one mesh from the floor up: what of it reaches over
+        // head height goes too. Under a straight-down light a post shades only the floor it stands on.
+        let beam = under(&|e| shells.contains(e)) && centre.y + half.y > floor + HEAD;
+        if beam || over_the_people(Vec3::from(centre - half), Vec3::from(centre + half), floor, middle) {
             c.entity(entity).try_insert(NotShadowCaster);
         }
     }
