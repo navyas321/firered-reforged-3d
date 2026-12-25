@@ -3552,7 +3552,7 @@ def ground_of_place(world, zone, dress, under=()):
     if stood:      # no made rock between the camera and somebody
         with open(DRESS, encoding='utf-8') as f:
             views = json.load(f)['views']
-        zone = dict(zone, stood=sorted(stood), pitch=views['cave' if zone.get('kind') == 'cave' else 'open'][0])
+        zone = dict(zone, stood=sorted(stood), pitch=views['cave' if zone.get('kind') == 'cave' and not zone.get('sky') else 'open'][0])
     cliffs = dress.get('cliffs') or {}
 
     def cliff(role):      # the side's row, where its courses and the wall under them were read

@@ -314,3 +314,10 @@ def test_a_place_with_nobody_to_judge_loads_no_model(tmp_path, monkeypatch):
     (tmp_path / "data" / "field.json").write_text("{}")
     monkeypatch.setattr(sight, "cover", lambda *a, **k: pytest.fail("a model was loaded for a place with nobody in it"))
     assert sight.judge(str(tmp_path), str(tmp_path / "data")) == []
+
+
+def test_a_cave_under_the_open_sky_is_seen_at_the_open_airs_pitch():
+    views = {'open': [32, 10.5], 'cave': [46, 11]}
+    zone = {'kind': 'cave', 'sky': True, 'cells': ['.']}
+    assert sight.viewer(zone, 'navel_rock_summit', None, views)((0, 0)) == (np.radians(32), 10.5)
+    assert sight.viewer(dict(zone, sky=False), 'navel_rock_1f', None, views)((0, 0)) == (np.radians(46), 11)
