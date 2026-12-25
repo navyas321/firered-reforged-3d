@@ -1,0 +1,20 @@
+{
+  "id": "town-trees-base-row",
+  "areas": [
+    "berry_forest",
+    "bond_bridge",
+    "five_island",
+    "five_isle_meadow",
+    "four_island",
+    "green_path",
+    "one_island",
+    "pattern_bush",
+    "resort_gorgeous",
+    "six_island",
+    "three_island",
+    "two_island"
+  ],
+  "changes": "A town's tree stands once over its three tiles, the base row too",
+  "gains": "One row of firs before the camera on the Sevii Islands, as in FireRed",
+  "at": "2.1.2"
+}
