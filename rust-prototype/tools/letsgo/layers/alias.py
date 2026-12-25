@@ -1,8 +1,7 @@
 """The alias table (design 2.0.0, section 2): "this FireRed place is that zone", with each zone's hand rows, one small file a zone under rows/.
 A FireRed place Let's Go cuts in two is named by both zones' files, each with "cut": true (split.py shares it out).
 A zone that holds two FireRed places (Route 21) names the second under "also" (split.shared gives each its part).
-A file: {"zone", "firered", "from" (left out: plan.come_from): the FireRed place its entrance is come from, "rows": [{"event", "spot" or "cell"
-or "from" (anchors.anchor)}]}."""
+A file: {"zone", "firered", "from" (left out: plan.come_from): the FireRed place its entrance is come from, "rows": [{"event", "spot" or "cell"}]}."""
 import json
 import os
 from typing import NamedTuple
