@@ -194,6 +194,15 @@ class TheFile(unittest.TestCase):
                 self.assertEqual(e['like'], sounds[m]['like'], m)
                 self.assertEqual(e['turns'], self.moves[e['like']]['turns'], m)
 
+    def test_paralysis_sparks_are_the_size_of_firereds(self):
+        # FireRed's spark is drawn 14 pixels wide against a front picture 47 pixels high (the median of its 386), and keeps that size.
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'status-looks.json'), encoding='utf-8') as f:
+            row = json.load(f)['rows']['B_ANIM_STATUS_PRZ']
+        sparks = [p for p in row['parts'] if p.get('picture') == 'spark']
+        self.assertEqual(len(sparks), 1)
+        for size in sparks[0]['size']:      # a spark's square is twice its size figure
+            self.assertAlmostEqual(2 * size, 14 / 47, delta=0.02)
+
     def test_the_status_looks_are_their_own_rows(self):
         self.assertEqual(sorted(self.doc['status']), ['B_ANIM_STATUS_BRN', 'B_ANIM_STATUS_CONFUSION', 'B_ANIM_STATUS_CURSED',
                                                       'B_ANIM_STATUS_FRZ', 'B_ANIM_STATUS_INFATUATION', 'B_ANIM_STATUS_NIGHTMARE',
