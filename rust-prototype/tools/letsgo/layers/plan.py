@@ -217,7 +217,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     for row in (r for r in file["rows"] if r.get("event") in leads and "cell" in r and tuple(r["cell"]) not in doored):  # a row's way with no door there
         doors_made.append({"cell": tuple(row["cell"]), "to": leads[row["event"]], "event": row["event"]})
     doors.unled(place, zone, made.cells, doors_made, table.zones_of, {e["id"] for e in found if e.get("arrival")})
-    doors.marked(place, doors_made)
+    doors.marked(place, doors_made, data[zone_id])
     pc = centre.lay(place, zone, made)
     if pc:
         zone["walked"] -= {pc["cell"]}

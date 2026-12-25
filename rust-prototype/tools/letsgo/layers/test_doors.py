@@ -69,3 +69,14 @@ def test_only_a_door_of_fire_red_s_gets_a_leaf():
     made = [{"cell": (0, 0), "event": "warp:0,0"}, {"cell": (1, 0), "event": "warp:1,0"}, {"cell": (2, 0), "event": "warp:2,0"}]
     doors.marked(place, made)
     assert [d.get("mark", True) for d in made] == [True, False, False]
+
+
+def test_no_leaf_is_made_beside_let_s_go_s_own_lift_door():
+    """The lifts (rooms-wave1-loose, BUG-20759543): a green door stood free before Let's Go's own lift doors. Within a cell of a door
+    Let's Go's room holds, FireRed's leaf is not laid; farther off it is, so no way is left with no door at all."""
+    place = {"tiles": [[0] * 9], "behaviors": [0x69] * 9}
+    made = [{"cell": (x, 0), "event": "warp:%d,0" % x} for x in (1, 4, 7)]
+    room = {"spots": [{"kind": "object", "cell": [2, 0], "model": "t007r08_door02.gfbmdl"}, {"kind": "object", "cell": [7, 0], "model": "bm_plant01.gfbmdl"}],
+            "furniture": [{"name": "room/bm_elevator01_4/elevator01_04", "cells": [[4, 1]]}, {"name": "room/bm_elevator01_4/elevator_floor_04", "cells": [[7, 1]]}]}
+    doors.marked(place, made, room)
+    assert [d.get("mark", True) for d in made] == [False, False, True]
