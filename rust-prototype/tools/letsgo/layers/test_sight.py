@@ -123,3 +123,11 @@ def test_one_who_is_moved_carries_no_sign_item_or_script_cell_with_him():
     _, (moved, _) = judged(zone, place, layer, box(4.8, 6.2, 5.6, 6.2, 1.2))
     assert moved == ["npc:1"] and layer["cells"]["npc:1"] != [5, 5]
     assert {c: sight.resolved(layer, place, c) for c in before} == before
+
+
+def test_the_tower_s_owner_is_not_judged_on_a_floor_that_hides_him():
+    zone = zone_of(20, 20)
+    owner = dict(npc(1, (9, 7), "TRAINER_TOWER_DUDE"), flag="FLAG_TEMP_6")
+    layer = {"cells": {"npc:1": [9, 7]}}
+    _, (moved, left) = judged(zone, place_of(20, 20, [owner]), layer, box(8, 11, 7.6, 8.5, 2.5))
+    assert (moved, left) == ([], [])

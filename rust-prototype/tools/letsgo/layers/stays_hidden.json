@@ -13,13 +13,5 @@
  {"place": "route23", "event": "npc:3", "cell": [16, 103], "reason": "a script walks him from his cell"},
  {"place": "saffron_dojo", "event": "npc:5", "cell": [5, 4], "reason": "a script walks him from his cell"},
  {"place": "three_island_dunsparce_tunnel", "event": "npc:1", "cell": [23, 2], "reason": "no free cell of his spot shows him"},
- {"place": "trainer_tower_1f", "event": "npc:1", "cell": [9, 7], "reason": "no free cell of his spot shows him"},
- {"place": "trainer_tower_2f", "event": "npc:1", "cell": [9, 7], "reason": "no free cell of his spot shows him"},
- {"place": "trainer_tower_3f", "event": "npc:1", "cell": [9, 7], "reason": "no free cell of his spot shows him"},
- {"place": "trainer_tower_4f", "event": "npc:1", "cell": [9, 7], "reason": "no free cell of his spot shows him"},
- {"place": "trainer_tower_5f", "event": "npc:1", "cell": [9, 7], "reason": "no free cell of his spot shows him"},
- {"place": "trainer_tower_6f", "event": "npc:1", "cell": [9, 7], "reason": "no free cell of his spot shows him"},
- {"place": "trainer_tower_7f", "event": "npc:1", "cell": [9, 7], "reason": "no free cell of his spot shows him"},
- {"place": "trainer_tower_8f", "event": "npc:1", "cell": [9, 7], "reason": "no free cell of his spot shows him"},
  {"place": "two_island", "event": "npc:7", "cell": [39, 16], "reason": "no free cell of his spot shows him"}
 ]

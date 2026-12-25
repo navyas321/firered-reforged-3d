@@ -148,6 +148,8 @@ def found(layer, place, zone, seen_at, field=None):
     for ident in sorted((k for k in cells if k.startswith("npc:")), key=lambda k: int(k[4:])):
         n = npcs.get(ident, {})
         graphics = str(n.get("graphics", ""))
+        if graphics.endswith("_TRAINER_TOWER_DUDE") and n.get("flag") == "FLAG_TEMP_6":
+            continue      # a floor's script hides him whenever a challenge is on it: he is never in the room as it is made
         if any(word in graphics for word in LOW_THINGS):
             continue
         ball = "ITEM_BALL" in graphics
