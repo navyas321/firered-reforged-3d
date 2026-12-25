@@ -91,3 +91,25 @@ def test_no_made_way_leads_round_a_tree_a_rock_or_a_sleeper():
             if got:
                 out.append((layer["firered"], kind, got[:3]))
     assert not out, out
+
+
+# Cerulean Cave 2F is one open cavern in Let's Go and stays one; the S.S. Anne's dock has one door on two diagonal cells
+APART_BY_DESIGN = ("cerulean_cave_2f", "ssanne_exterior")
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_rooms_firered_parts_are_parted_on_the_made_floor():
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    out = []
+    for layer in layers:
+        place, z = maps[layer["firered"]], zones[layer["zone"]]
+        if not z.get("source") or place.get("map_type") in rooms.OUTDOORS or layer["firered"] in APART_BY_DESIGN:
+            continue
+        ground = {(x, y) for y, row in enumerate(z["cells"]) for x, c in enumerate(row) if c in ".~"}
+        ground |= {tuple(c) for key in ("open", "land") for c in layer.get(key, [])}
+        ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        ground -= {tuple(c) for g in layer.get("gates", []) if g.get("shut") for c in g["cells"]}
+        got = rooms.run_together(place, {k: tuple(c) for k, c in layer["cells"].items()}, ground)
+        if got:
+            out.append((layer["firered"], got))
+    assert not out, out
