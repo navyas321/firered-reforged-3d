@@ -323,7 +323,8 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     add_places(world, data, say)
     arenas.name_zones(world, arenas.read(romfs))      # where each place's battles are fought, for every zone read and added
     if world != stands:
-        named_write.lay(world, stands, only)
+        # every zone it read in again is made with the named ones: what only the maker lays on a zone is not in the file as read
+        only = sorted(set(only) | named_write.lay(world, stands, only))
         shutil.rmtree(world, ignore_errors=True)
         world = stands
     say(SCREEN[3])
