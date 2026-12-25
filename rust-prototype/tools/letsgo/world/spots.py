@@ -99,6 +99,8 @@ def spots(zone, lists, origin, width, height, grass_of=None, dex=None, models=No
                 if model is None:
                     continue
                 s.update(model=model, turn=round(row['yaw'], 3), scale=[round(v, 4) for v in row['scale']])
+                if row.get('mark') not in (None, NONE):      # Let's Go stands it only while a condition of its own holds
+                    s['conditioned'] = True
                 if grass_of and patch_of(row['strings']):
                     s['cells'] = grass_of(row)
             out.append(s)
