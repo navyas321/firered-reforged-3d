@@ -79,10 +79,11 @@ def test_route_12_the_iron_and_the_camper_stand_behind_that_tree_on_land():
     assert cells["npc:9"] == (8, 100), "the pocket's own tree stands beside the others, off the pier"
 
 
-def test_four_island_no_surfer_lands_above_the_rock_that_keeps_the_star_piece():
-    shut = {tuple(b["cell"]) for b in make.shut_rows("four_island")}
-    assert shut == {(4, y) for y in range(6, 11)}, "FireRed's blocked water under the cliff: beside the walled column above the rock"
-    assert make.shut_rows("five_island") == []
+def test_water_firered_blocks_beside_its_ground_is_a_rock_in_an_added_place():
+    """FireRed's rocks in the water and the water under a cliff: a surfer passes none of them (Green Path was swum round, Four Island's
+    STAR PIECE reached from above). Blocked water away from all ground stays open water."""
+    place = {"tiles": ["aaaaa"], "cells": [0, 0x0400, 0x0400, 0x0400, 0], "terrains": [2, 2, 2, 2, 0]}
+    assert {tuple(b["cell"]) for b in make.shut_rows(place, ["~~~~."])} == {(1, 0), (3, 0)}
 
 
 # Route 16's east part, made rows 12 to 22: Let's Go's own gate house (its door at (3, 20) and (3, 21)) is a second way past the SNORLAX
