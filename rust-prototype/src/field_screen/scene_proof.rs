@@ -206,6 +206,44 @@ fn bump_line(map: &str, who: u16, to: Cell, here: &[(u16, Cell)], player: Cell) 
 fn step_stands(graphics: &str, floor: bool) -> bool {
     floor || matches!(graphics, "OBJ_EVENT_GFX_HO_OH" | "OBJ_EVENT_GFX_LUGIA")
 }
+std::thread_local! {
+    /// The people whose walk in hand FireRed ends unseen (set_invisible), by local id.
+    static HIDES: std::cell::RefCell<Vec<u16>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A walk was given to `who` (255: the player, whom the game never hides): noted where FireRed's list ends it unseen.
+pub(super) fn hide_due(who: u16, hides: bool) {
+    HIDES.with_borrow_mut(|due| {
+        due.retain(|&id| id != who);
+        if hides && who != 0xff {
+            due.push(who);
+        }
+    });
+}
+
+/// The first of `due` whose walk has ended (not `moving`) and who is still `seen`; every ended one leaves the list.
+fn still_in_view(due: &mut Vec<u16>, moving: impl Fn(u16) -> bool, seen: impl Fn(u16) -> bool) -> Option<String> {
+    let mut left = None;
+    due.retain(|&id| {
+        if moving(id) {
+            return true;
+        }
+        if seen(id) && left.is_none() {
+            left = Some(format!("left in view: person {id} stands after the walk FireRed ends unseen"));
+        }
+        false
+    });
+    left
+}
+
+#[test]
+fn a_walker_left_in_view_after_a_hiding_is_said() {
+    let mut due = vec![1, 2, 3];
+    assert_eq!(still_in_view(&mut due, |id| id == 1, |id| id == 3).as_deref(), Some("left in view: person 3 stands after the walk FireRed ends unseen"));
+    assert_eq!(due, vec![1], "one still walking is looked at later");
+    assert_eq!(still_in_view(&mut due, |_| false, |_| false), None);
+}
+
 /// A scripted step through a cell that is shut (a wall, a counter), or onto a cell somebody stands on: two faults, each with its
 /// own first words, so that a run's count of either is one search. `who` 255 is the player.
 fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> {
@@ -451,6 +489,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     let mut stood: std::collections::HashMap<u16, Cell> = Default::default();
     let mut on_map = String::new();
     let mut stepped = None;
+    HIDES.with_borrow_mut(Vec::clear);
     let mut first: std::collections::HashMap<u16, Cell> = Default::default();
     let mut trail: Vec<(u16, Cell)> = Vec::new();
     let mut speakers = std::collections::BTreeSet::new();
@@ -569,6 +608,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         {
             let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
             if on_map != sim.game.map {
+                HIDES.with_borrow_mut(Vec::clear);
                 stood.clear();
                 first.clear();
                 trail.clear();
@@ -576,6 +616,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             }
             let here: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
             for p in &here { if !trail.contains(p) { trail.push(*p); } }
+            let left = HIDES.with_borrow_mut(|due| still_in_view(due, |id| field.actors.moving(id), |id| here.iter().any(|p| p.0 == id)));
+            stepped = stepped.or(left);
             for &(id, at) in &here {
                 first.entry(id).or_insert(at);
                 if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && steps_are_judged(&on.world) {
