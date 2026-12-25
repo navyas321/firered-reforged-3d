@@ -6455,7 +6455,10 @@ pub(super) fn animate(
             // A mark stands on the same ground its person's model does (models.rs Role::Npc adds scenery.ground): on a Let's Go
             // scenery map with raised ground (Route 3) it would otherwise be drawn under the hill.
             if part.emote {
-                transform.translation.y += scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]);
+                let ground = scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]);
+                // Over one who treads water the mark is over his head where it now is (swim::feet).
+                let key = field.actors.actors.iter().find(|a| a.object.local_id == part.id).and_then(|a| models::npc_key(&a.object.graphics));
+                transform.translation.y += key.map_or(ground, |key| models::ahead_swim_y(&s.world, &scenery, p.letsgo_scenery, &s.game.map, at[0], at[1], key, &catalog, ground));
             }
             transform.rotation = rotation * Quat::from_rotation_z(part.tilt);
             // A person who wants a rematch waves (vs_seeker.rs wave_pose): the block stand-in lifts with him.
