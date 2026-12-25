@@ -227,6 +227,12 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
                 held.add(spot["cell"])
                 used.add(spot["id"])
                 cells[e["id"]], spot_of[e["id"]] = spot["cell"], spot["id"]
+    # Out of doors the pen one of FireRed's scenery Pokemon is to stand in is its own (penned_world): who took it stands by where
+    # FireRed has him instead, and every other keeps the spot he took.
+    if not place.get("indoor"):
+        theirs = {"pm%04d_00" % number for number, _ in scenery_pokemon(place)}
+        for ident in [i for i, s in spot_of.items() if spots[s].get("pokemon") in theirs]:
+            del cells[ident], spot_of[ident]
     carried = any(kind == "arrow" for _, kind in getattr(zone.get("ledges"), "movers", {}).values())  # an arrow floor: no way runs along it
     if not carried:
         in_line(all_events, cells, spot_of, spots, held)
@@ -1256,4 +1262,59 @@ def off_rocks_world(world):
             with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
                 json.dump(data, f, separators=(",", ":"))
             out.append("%s: %d swimmers moved clear of the sea's rocks" % (name[:-5], moved))
+    return out
+
+
+# FireRed's Pokemon that only stand about (no script), by their graphics' names, with their numbers.
+PENNED = {"SLOWPOKE": 79, "VOLTORB": 100, "CHANSEY": 113, "KANGASKHAN": 115, "LAPRAS": 131}
+
+
+def scenery_pokemon(place):
+    """[(number, "npc:<id>")] of FireRed's Pokemon of this place that only stand about."""
+    found = [(PENNED.get(str(n.get("graphics", "")).replace("OBJ_EVENT_GFX_", "")), n) for n in place.get("npcs", [])]
+    return [(number, "npc:%d" % n["local_id"]) for number, n in found if number and n.get("script") == "0x0"]
+
+
+def penned_world(world, maps):
+    """Out of doors, where Let's Go has a pen of its kind, FireRed's scenery Pokemon stands in it, and Let's Go's own is not drawn there as
+    well (stood.py leaves a spot FireRed's is laid on; one the maker has stood already is taken out of the zone). -> [report line]."""
+    folder, out = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            data = json.load(f)
+        moved = 0
+        for layer in [data] + data.get("also", []):
+            place = maps.get(layer.get("firered"))
+            path = os.path.join(world, "zones", "%s.json" % layer["zone"])
+            if not place or place.get("indoor") or not os.path.exists(path):
+                continue
+            with open(path, encoding="utf-8") as f:
+                zone = json.load(f)
+            gone = []
+            for number, ident in scenery_pokemon(place):
+                if ident not in layer.get("cells", {}):
+                    continue
+                here = layer["cells"][ident]
+                pens = [s for s in zone.get("spots", []) if s not in gone
+                        and (s.get("pokemon") or s["kind"] == "helper" and s.get("model")) == "pm%04d_00" % number]
+                if not pens:
+                    continue
+                pen = min(pens, key=lambda s: abs(s["cell"][0] - here[0]) + abs(s["cell"][1] - here[1]))
+                layer["cells"][ident] = list(pen["cell"])
+                if pen["kind"] == "helper":
+                    gone.append(pen)
+                    layer.get("spots", {}).pop(ident, None)
+                else:
+                    layer.setdefault("spots", {})[ident] = pen["id"]
+                moved += 1
+            if gone:
+                zone["spots"] = [s for s in zone["spots"] if s not in gone]
+                with open(path, "w", encoding="utf-8", newline="\n") as f:
+                    json.dump(zone, f, separators=(",", ":"))
+        if moved:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+            out.append("%s: %d of FireRed's Pokemon stand in Let's Go's pens" % (name[:-5], moved))
     return out
