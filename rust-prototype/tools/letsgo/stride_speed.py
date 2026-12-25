@@ -122,31 +122,37 @@ class Rig:
         return out
 
     def skin_data(self):
-        """(joint node list, inverse bind [J,4,4], positions [V,3], joints [V,4], weights [V,4]) of the first skinned mesh
-        primitives, concatenated."""
+        """(joint node list, inverse bind [J,4,4], positions [V,3], joints [V,4], weights [V,4]) of every skinned mesh,
+        concatenated: each skin's joints are listed after the ones before it, and a vertex list that several materials
+        share is read once. Brilliant Diamond's models have a skin for each mesh (hair, feelers, body): reading the first
+        alone left their feet out."""
         if hasattr(self, '_skin'):
             return self._skin
-        pos, jts, wts, joints, ibm = [], [], [], None, None
+        pos, jts, wts, joints, ibm, base, seen = [], [], [], [], [], {}, set()
         for n in self.nodes:
             if 'skin' not in n or 'mesh' not in n:
                 continue
-            skin = self.j['skins'][n['skin']]
-            if joints is None:
-                joints = skin['joints']
-                ibm = accessor(self.j, self.b, skin['inverseBindMatrices']).reshape(-1, 4, 4).transpose(0, 2, 1)
-            elif skin['joints'] != joints:
-                continue
+            k = n['skin']
+            if k not in base:
+                skin = self.j['skins'][k]
+                base[k] = len(joints)
+                joints.extend(skin['joints'])
+                ibm.append(accessor(self.j, self.b, skin['inverseBindMatrices']).reshape(-1, 4, 4).transpose(0, 2, 1))
             for prim in self.j['meshes'][n['mesh']]['primitives']:
                 at = prim['attributes']
                 if 'JOINTS_0' not in at or 'WEIGHTS_0' not in at:
                     continue
+                key = (k, at['POSITION'], at['JOINTS_0'], at['WEIGHTS_0'])
+                if key in seen:
+                    continue
+                seen.add(key)
                 pos.append(accessor(self.j, self.b, at['POSITION']))
-                jts.append(accessor(self.j, self.b, at['JOINTS_0']).astype(int))
+                jts.append(accessor(self.j, self.b, at['JOINTS_0']).astype(int) + base[k])
                 wts.append(accessor(self.j, self.b, at['WEIGHTS_0']))
-        if joints is None or not pos:
+        if not pos:
             self._skin = None
         else:
-            self._skin = (joints, ibm, np.vstack(pos), np.vstack(jts), np.vstack(wts))
+            self._skin = (joints, np.vstack(ibm), np.vstack(pos), np.vstack(jts), np.vstack(wts))
         return self._skin
 
     def sole_points(self, foot, per_foot=6):
