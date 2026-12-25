@@ -1079,6 +1079,12 @@ mod tests {
     }
 
     fn laid_soft_as(blend: Blend, soft: Option<f32>, fades: bool, world_s: bool) -> (f32, f32, bool) {
+        let (_, x, y, depth) = laid_materials(blend, soft, fades, world_s)[0];
+        (x, y, depth)
+    }
+
+    /// The own materials one such sprite wears, by the way each is laid (`added.x`): (that, soft distance, world, the scene's depth).
+    fn laid_materials(blend: Blend, soft: Option<f32>, fades: bool, world_s: bool) -> Vec<(f32, f32, f32, bool)> {
         use bevy::ecs::system::RunSystemOnce;
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()));
@@ -1099,8 +1105,10 @@ mod tests {
                 std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&lent, fades, world_s));
         }).unwrap();
         let twos = app.world().resource::<Assets<TwoColour>>();
-        let (_, material) = twos.iter().next().expect("the sprite wears the own material");
-        (material.particle.soft.x, material.particle.soft.y, material.depth == depth)
+        let mut worn: Vec<_> = twos.iter().map(|(_, m)| (m.particle.added.x, m.particle.soft.x, m.particle.soft.y, m.depth == depth)).collect();
+        assert!(!worn.is_empty(), "the sprite wears the own material");
+        worn.sort_by(|a, b| a.0.total_cmp(&b.0));
+        worn
     }
 
     /// JUMP KICK's ring takes light away and says it is soft: the floor thins it as it thins any soft part, and draws no line.
@@ -1121,6 +1129,18 @@ mod tests {
         assert_eq!(takes.color.operation, bevy::render::render_resource::BlendOperation::ReverseSubtract);
         assert_eq!((takes.color.src_factor, takes.color.dst_factor), (bevy::render::render_resource::BlendFactor::SrcAlpha, bevy::render::render_resource::BlendFactor::One));
         assert!(crate::made_material::WGSL.contains("if (p.added.x > 4.5)"));
+    }
+
+    /// What a part takes away never leaves a value below nothing: after it, its shape is drawn once more, holding the picture at zero.
+    #[test]
+    fn what_is_taken_away_never_leaves_a_value_below_nothing() {
+        let ways = |blend| laid_materials(blend, None, false, false).into_iter().map(|w| w.0).collect::<Vec<_>>();
+        assert_eq!(ways(Blend::Subtract), [5., 6.]);
+        assert_eq!(laid_materials(Blend::Multiply, Some(1.), true, false).len(), 1, "no other part is drawn twice");
+        let holds = crate::made_material::floors();
+        use bevy::render::render_resource::{BlendFactor, BlendOperation};
+        assert_eq!((holds.color.operation, holds.color.src_factor, holds.color.dst_factor), (BlendOperation::Max, BlendFactor::One, BlendFactor::One));
+        assert!(crate::made_material::WGSL.contains("if (p.added.x > 5.5)"));
     }
 
     /// One sprite of an emitter that bends, laid: (bending entities, two-colour ones, plain ones).
