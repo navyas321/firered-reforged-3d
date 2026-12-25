@@ -1880,6 +1880,7 @@ fn main() {
         })
         .init_resource::<models::CryHeard>()
         .add_systems(Update, (models::eye_scan, models::face_scan, models::cry_listen, models::face_play, models::film_faces, models::sleep_eyes, models::sleep_zzz).chain().after(models::update))
+        .add_systems(Update, (models::iris_scan, models::iris_play).chain().after(models::update))
         .init_resource::<follow_field::Follow>()
         .init_resource::<follow_field::DayCareScene>()
         .init_resource::<field_fx_draw::FxState>()

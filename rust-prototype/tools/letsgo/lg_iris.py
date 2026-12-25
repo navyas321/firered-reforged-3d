@@ -41,23 +41,27 @@ def tracks(mat, clips, flip_v):
     return out
 
 
-def record(mat, written, moved, flip_v):
-    """The material's numbers: `written` is the translate its TEXCOORD_0 was written with (raw * scale + written)."""
+def record(mat, written, raw, moved, flip_v):
+    """The material's numbers: `written` is the translate its TEXCOORD_0 was written with (raw * scale + written), `raw` the eye's own
+    coordinates, whose range the game composes the picture over."""
     v, sw = mat['values'], mat['switches']
-    cc = mat.get('colors', {})
+    cc, wraps = mat.get('colors', {}), mat.get('wraps', {})
     return dict(version=VERSION, scale=[v.get('ColorUVScale' + a, 1.0) for a in 'UV'], written=[float(x) for x in written],
                 layer_scale=[v.get('Layer1UVScale' + a, 1.0) for a in 'UV'], layer_translate=[v.get(k, 0.0) for k in LAYER_KEYS],
                 under=bool(sw.get('SwitchPriority')), lerp=float(v.get('Layer1OverLerpValue', 1.0)),
                 tint=list(cc.get('L1ConstantColor0') or (1.0, 1.0, 1.0))[:3], add=list(cc.get('L1AddColor0') or (0.0, 0.0, 0.0))[:3],
+                range=[float(f(uv[k] for uv in raw)) for f in (min, max) for k in (0, 1)],
+                wrap=list(wraps.get('L0ColTex') or wraps.get('Col0Tex') or (0, 0)), layer_wrap=list(wraps.get('LyCol0Tex') or (0, 0)),
                 flip_v=bool(flip_v), clips=moved)
 
 
-def attach(g, materials, clips, picture_path, written, flip_v):
+def attach(g, materials, clips, picture_path, written, raws, flip_v):
     """Writes lg_eye into every eye material of the glb being made whose layer some motion moves; returns their names. `written`: the
-    translate each material's coordinates were written with; `picture_path(material, sampler)`: that picture's file, None without one."""
+    translate each material's coordinates were written with, `raws` those coordinates before it; `picture_path(material, sampler)`: that
+    picture's file, None without one."""
     out = []
     for mat in materials:
-        if 'eye' not in mat['name'].lower() or not mat['switches'].get('Layer1Enable') or mat['name'] not in written:
+        if 'eye' not in mat['name'].lower() or not mat['switches'].get('Layer1Enable') or mat['name'] not in written or not raws.get(mat['name']):
             continue
         moved = tracks(mat, clips, flip_v)
         if not moved:
@@ -71,6 +75,6 @@ def attach(g, materials, clips, picture_path, written, flip_v):
         target = next((m for m in g.j['materials'] if m['name'] in (mat['name'], mat['name'] + '__blend')), None)
         if len(pictures) != 2 or target is None:
             continue
-        target.setdefault('extras', {})['lg_eye'] = dict(record(mat, written[mat['name']], moved, flip_v), **pictures)
+        target.setdefault('extras', {})['lg_eye'] = dict(record(mat, written[mat['name']], raws[mat['name']], moved, flip_v), **pictures)
         out.append(mat['name'])
     return out
