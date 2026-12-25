@@ -80,19 +80,20 @@ if __name__ == '__main__':
     print('OK')
 
 
-def test_a_world_row_names_zones_and_not_the_place_laid_on_one():
-    """The S.S. Anne's pier was named 'ssanne_exterior', FireRed's place; its zone is t006r0301, so no update made it again."""
+# Let's Go's zones that no rows file lays FireRed's place on.
+NO_ROWS = ('gogo_park01', 'gogo_play01', 'r016g0101', 'r016g0102', 'r016g0201', 'r020d0104_2', 'r020d0105_2')
+
+
+def test_every_name_a_world_row_holds_is_a_zone():
+    """The S.S. Anne's pier was named 'ssanne_exterior', FireRed's place; its zone is t006r0301, so no update made it again. The zones without
+    Let's Go's files: those a rows file lays a place on, the places we add (named as FireRed's are), and Let's Go's own few with no rows."""
     laid = {}
     for path in glob.glob(os.path.join(HERE, 'layers', 'rows', '*.json')):
         row = json.load(open(path, encoding='utf-8'))
         laid[row['firered']] = row['zone']
-    zones = set(laid.values())
-    assert laid['ssanne_exterior'] == 't006r0301'
-    wrong = []
-    for path in sorted(glob.glob(os.path.join(RECIPES, 'letsgo_world', '*.json'))):
-        row = json.load(open(path, encoding='utf-8'))
-        at = str(row.get('at', ''))
-        if isinstance(row.get('areas'), list) and at.count('.') == 2 and tuple(int(n) for n in at.split('.')) >= (2, 2, 0):
-            wrong += [f"{row['id']}: {a} is laid on {laid[a]}" for a in row['areas'] if a in laid and a not in zones]
+    zones = set(laid.values()) | (map_names() - set(laid)) | set(NO_ROWS)
+    assert 'ssanne_exterior' not in zones and 't006r0301' in zones
+    rows = [json.load(open(p, encoding='utf-8')) for p in sorted(glob.glob(os.path.join(RECIPES, 'letsgo_world', '*.json')))]
+    assert len(rows) > 150, 'the rows were not read'
+    wrong = [f"{r['id']}: {a}" for r in rows if isinstance(r.get('areas'), list) for a in r['areas'] if a != 'all' and a not in zones]
     assert not wrong, wrong
-
