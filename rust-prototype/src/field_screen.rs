@@ -741,6 +741,10 @@ impl Field {
     pub(super) fn trainer_of(&self, script: &str) -> Option<u16> {
         Vm::start(&self.data, script).ok().and_then(|vm| vm.peek_trainer(&self.data))
     }
+    /// The map's present objects whose script battles `trainer`: his own figures, whoever started the battle.
+    pub(super) fn objects_of_trainer(&self, trainer: u16) -> Vec<u16> {
+        self.actors.actors.iter().filter(|a| a.present && self.trainer_of(&a.object.script) == Some(trainer)).map(|a| a.object.local_id).collect()
+    }
     /// A trainer's sighting scene is under way (the player has no control; no other scene starts).
     pub fn sighting(&self) -> bool {
         self.sighting.is_some()
@@ -1537,6 +1541,7 @@ fn start_trainer_battle(
         .find(|a| a.present && a.object.local_id == field.selected && field.selected != 0)
         .map(|a| a.object.graphics.clone());
     battle.trainer_pic = Some(t.pic.clone()).filter(|p| !p.is_empty());
+    battle.foe_people = field.objects_of_trainer(trainer);
     battle.learn.clear();
     Ok(())
 }
@@ -1721,6 +1726,7 @@ fn start_double_battle(
             .map(|a| a.object.graphics.clone())
     });
     battle.trainer_pic = Some(t.pic.clone()).filter(|p| !p.is_empty());
+    battle.foe_people = field.objects_of_trainer(trainer);
     battle.learn.clear();
     battle.double_pick = None;
     Ok(())
@@ -3013,6 +3019,7 @@ pub(super) fn begin_wild_battle_as(
     battle.trainer_graphics = None;
     battle.trainer_graphics2 = None;
     battle.trainer_pic = None;
+    battle.foe_people.clear();
     battle.active = true;
     battle.integrated = true;
     // Persistence must wait for the world-party battle result.

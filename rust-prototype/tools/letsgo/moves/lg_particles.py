@@ -113,6 +113,12 @@ def _motion(block):
     e['shape'] = SHAPES[block[0x838]] if block[0x838] < len(SHAPES) else 'point'
     if 0 < _f(block, 0x840) < 6.28:
         e['arc'] = _f(block, 0x840)
+        # The angle at 0x848 is the arc's middle where the byte at 0x83a is 0 (dash dust square behind the runner), and its
+        # start where it is 1 (SURF's wave, 90 degrees at 315, stands square ahead only so). An arc that starts at random
+        # (0x839) has none.
+        start = round(_f(block, 0x848) - (0 if block[0x83a] == 1 else e['arc'] / 2), 4) + 0.0
+        if start and block[0x839] == 0:
+            e['arc_from'] = start
     return e
 
 

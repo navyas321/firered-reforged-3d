@@ -944,9 +944,11 @@ def seen_again(layer, place, zone, holders=()):
     for ident, way in anchors.turns(place, {k: tuple(v) for k, v in layer["cells"].items()}, floor,
                                     {i: layer.get("faces", {}).get(i) or spots.get(layer.get("spots", {}).get(i), {}).get("facing") for i in layer["cells"]}):
         layer.setdefault("faces", {})[ident] = way
+    for ident in anchors.underfoot_found(place, cells, floor):
+        layer["cells"][ident] = list(cells[ident])
     for ident, cell, way in anchors.swimmers(place, {k: tuple(v) for k, v in layer["cells"].items()}, walked, grid,
                                              {i: layer.get("faces", {}).get(i) or spots.get(layer.get("spots", {}).get(i), {}).get("facing") for i in layer["cells"]},
-                                             held):
+                                             held, layer.get("part")):
         layer["cells"][ident] = list(cell)
         layer.setdefault("faces", {})[ident] = way
         layer.get("spots", {}).pop(ident, None)

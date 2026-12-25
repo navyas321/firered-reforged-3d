@@ -204,9 +204,23 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
             used.add(spot["id"])
             for e in door:
                 cells[e["id"]], spot_of[e["id"]] = spot["cell"], spot["id"]
+    dist = lambda a, b: abs(a[0] - b[0]) + abs(a[1] - b[1])
+
+    def another_door(e, cell):
+        """A sign FireRed has beside a door is not read at another door's (Cinnabar's lab sign stood on the Gym's door), nor, out of doors,
+        away from its own. Indoors Let's Go's own floor plate is taken wherever it lies."""
+        if e["kind"] != "sign":
+            return False
+        made = [(d["at"], cells[d["id"]]) for d in all_events if d["kind"] == "warp" and d["id"] in cells]
+        least = min((dist(at, e["at"]) for at, _ in made), default=99)
+        own = [c for at, c in made if dist(at, e["at"]) == least]
+        if least > 2 or min(dist(cell, c) for c in own) <= 3:
+            return False
+        return not place.get("indoor") or any(dist(cell, c) <= 2 and c not in own for _, c in made)
+
     for e in open_events:
         if e["kind"] != "warp":
-            spot = next((s for s in free if s["kind"] == e["kind"] and s["id"] not in used and s["cell"] not in held), None)
+            spot = next((s for s in free if s["kind"] == e["kind"] and s["id"] not in used and s["cell"] not in held and not another_door(e, s["cell"])), None)
             if spot:
                 held.add(spot["cell"])
                 used.add(spot["id"])
@@ -525,13 +539,16 @@ def unblocked(place, cells, floor):
     return moved
 
 
-def swimmers(place, cells, walked, grid, faced, held=()):
+def swimmers(place, cells, walked, grid, faced, held=(), part=None):
     """A trainer FireRed has in water whom the zone has on land, or in water with no water before him, is put on the nearest water with water
     before him and floor beside him (to talk from), turned to that water: Let's Go's pools are channels, and FireRed's own facing may look
     at their side. `faced` {event: side}. -> [(event, cell, side)]."""
     rows, sides = place.get("tiles") or [], {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
     water = {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "~"}
     land = {tuple(c) for c in walked} - water
+    if part:      # a zone of two places: each keeps its swimmers in its own part
+        x0, z0, x1, z1 = part
+        water, land = ({(x, z) for x, z in cells_ if x0 <= x < x1 and z0 <= z < z1} for cells_ in (water, land))
     out, cells = [], dict(cells)
     for n in place.get("npcs", []):
         ident = "npc:%d" % n["local_id"]
@@ -689,6 +706,21 @@ def leaders(place, cells, spots, walked):
             free = [s for s in own if tuple(s["cell"]) not in {tuple(c) for i, c in cells.items() if i != ident}]
             if free:
                 cells[ident], out[ident] = tuple(free[0]["cell"]), free[0]["id"]
+    return out
+
+
+def underfoot_found(place, cells, floor):
+    """What FireRed hides underfoot is found by standing on it: it lies on floor, the nearest free. Moves `cells`; -> the events moved."""
+    out = []
+    for h in place.get("hidden_items", []):
+        ident = "hidden:%d,%d" % tuple(h["at"])
+        here = cells.get(ident)
+        if not h.get("underfoot") or here is None or tuple(here) in floor:
+            continue
+        free = floor - {tuple(c) for i, c in cells.items() if i != ident}
+        if free:
+            cells[ident] = min(free, key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
+            out.append(ident)
     return out
 
 
