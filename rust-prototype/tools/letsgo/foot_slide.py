@@ -148,6 +148,11 @@ def rows_for(models_dir, entry, step, S, bound=DEFAULT_BOUND_CM):
         walk = (measured.get('Walk') or (0, 0, 0, 0))[3] or recorded[1]
         run = (measured.get('Run') or (0, 0, 0, 0))[3] or recorded[2]
         game_idx, game_rate, listed = S.gait_for(walk, run, pace, edges=entry.get('clip_rate'))
+        # A bound (gait.rs): the part with a foot down plays at the rate that stands it, and only that part has a planted point.
+        air = (entry.get('clip_air') or [None, None, None])[idx]
+        lengths = entry.get('clip_s') or [0, 0, 0]
+        if game_idx == idx and air and S.bounds_at(pace, lengths[idx], stride, S.air_share(air)):
+            game_rate = pace / stride
         row.update(pace=round(pace, 3), stride=round(stride, 3), game_clip='Walk' if game_idx == 1 else 'Run', game_rate=round(game_rate, 3), listed=listed)
         row['slide_game'] = round(S.slide_cm(paths, dur, pace, game_rate), 2) if game_idx == idx else None
         # The same clip played through its warp (stride_speed.choose_warp: only a clip that slides over the bound as it is has one).

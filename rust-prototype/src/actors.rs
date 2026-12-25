@@ -168,7 +168,8 @@ impl Data {
     pub fn map_id(&self, number: [u8; 2]) -> Result<&str, String> {
         self.maps
             .iter()
-            .find(|(_, m)| m.number == number)
+            // (a place of the game's own is a copy under its FireRed place's number: a script means FireRed's)
+            .find(|(id, m)| m.number == number && !crate::world_layer::OWN_PLACES.iter().any(|own| own.0 == id.as_str()))
             .map(|(id, _)| id.as_str())
             .ok_or("Script targets a map outside the native slice".into())
     }
@@ -1293,6 +1294,7 @@ impl Actors {
                 self.player = None;
             }
         }
+        let player_walks = self.player.is_some();
         for a in &mut self.actors {
             a.emote = a.emote.saturating_sub(1);
             if let Some(t) = &mut a.task {
@@ -1313,6 +1315,9 @@ impl Actors {
                     Some(&HIDE) => a.visible = false,
                     Some(&SHOW) => a.visible = true,
                     _ => {}
+                }
+                if !player_walks {
+                    stop_before_him(t, a.at, game.position);
                 }
                 if step(t, data, &mut a.at, &mut a.facing, a.original, game.position)? {
                     a.task = None;
@@ -1364,6 +1369,12 @@ pub const EMOTE_X: u8 = 2;
 pub const EMOTE_SMILEY: u8 = 3;
 /// How long an emote shows: trainer_see.c's 4 + 4 + 52-frame animation.
 const EMOTE_FRAMES: u16 = 60;
+
+/// Whether FireRed's movement list at `pc` leaves its walker unseen: the last of its set_invisible (0x60) and set_visible
+/// (0x61) is the first.
+pub fn ends_hidden(bytes: &[u8], pc: u32) -> bool {
+    bytes.get(pc as usize..).unwrap_or(&[]).iter().take_while(|&&a| a != 0xfe).filter(|&&a| a == 0x60 || a == 0x61).last() == Some(&0x60)
+}
 
 /// The task's next action is an emote (MOVEMENT_ACTION_EMOTE_EXCLAMATION_MARK 0x62, _QUESTION_MARK 0x63): the source
 /// starts the effect and completes the held action at once, whoever the task moves (a person or the player). True
@@ -1435,6 +1446,14 @@ fn display(at: Cell, task: Option<&Task>) -> [f32; 2] {
         [at.0 as f32, at.1 as f32]
     }
 }
+/// A way laid on a made room whose next step is onto the standing player ends there, keeping its hiding and showing (the story proof
+/// of 12-25: Mt. Moon's fossils, Cinnabar's quiz, Icefall's back). Not while he walks too: an escort walks into the cell he leaves.
+fn stop_before_him(t: &mut Task, at: Cell, him: Cell) {
+    if t.remaining == 0 && t.way.front().is_some_and(|&d| !matches!(d, Cell(0, 0) | HIDE | SHOW) && at.offset(d) == him) {
+        t.way.retain(|d| matches!(*d, Cell(0, 0) | HIDE | SHOW));
+    }
+}
+
 fn step(
     t: &mut Task,
     data: &Scripts,
@@ -1656,6 +1675,13 @@ pub fn hop_lift(frame: u16) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_list_that_ends_in_a_hiding_is_told_from_one_that_shows_again() {
+        assert!(super::ends_hidden(&[0x0a, 0x18, 0x60, 0xfe, 0x61], 0));
+        assert!(!super::ends_hidden(&[0x60, 0x18, 0x61, 0xfe], 0));
+        assert!(!super::ends_hidden(&[0x0a, 0xfe, 0x60], 0));
+    }
+
     /// FireRed's Rocket2Exit at Icefall Cave: a delay of 16 frames, then left and down. The zone's way keeps the wait before its
     /// first step, and a delay between two steps stays between them.
     #[test]
@@ -1694,6 +1720,32 @@ mod tests {
             actors.tick(&scripts, &mut game, &Around { world: &world, frozen: true, selected: 0 }).unwrap();
         }
         assert!(!actors.actors[0].visible, "hidden at the end of his way");
+    }
+
+    #[test]
+    fn a_laid_way_stops_before_the_standing_player_and_follows_the_walking_one() {
+        use super::{Actor, Actors, Around, Object};
+        use crate::Cell;
+        let east = Cell(1, 0);
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
+        let scripts = crate::field::Data::source();
+        for (he_walks, ends) in [(false, Cell(6, 5)), (true, Cell(8, 5))] {
+            let object = serde_json::from_value::<Object>(serde_json::json!({
+                "local_id": 1, "at": [5, 5], "movement": 8, "graphics": "0", "script": "0", "flag": 0, "trainer_type": 0, "trainer_sight": 0, "range": [0, 0], "elevation": 3
+            })).unwrap();
+            let mut actors = Actors::default();
+            actors.actors = vec![Actor::new(object, true, true)];
+            let mut game = crate::Game::new(&world, "pallet");
+            game.position = Cell(7, 5);
+            if he_walks {
+                actors.apply_way(0xff, vec![east; 3], &game);
+            }
+            actors.apply_way(1, vec![east; 3], &game);
+            for _ in 0..80 {
+                actors.tick(&scripts, &mut game, &Around { world: &world, frozen: true, selected: 0 }).unwrap();
+            }
+            assert_eq!(actors.actors[0].at, ends, "he walks: {he_walks}");
+        }
     }
 
     /// A world that changed under a save: a person saved on a cell no longer walked is left at his own place, the others are laid.

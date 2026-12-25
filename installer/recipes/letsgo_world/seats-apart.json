@@ -1,0 +1,9 @@
+{
+  "id": "seats-apart",
+  "areas": [
+    "t011r0201"
+  ],
+  "changes": "No two people of Saffron's Fan Club are seated on one spot",
+  "gains": "Everyone at the Fan Club's table stands apart",
+  "at": "2.1.5"
+}

@@ -6,7 +6,7 @@
   "how": "reel title",
   "image": "docs/screenshots/readme-hero.jpg",
   "reused_from": null,
-  "retake": false
+  "retake": true
  },
  {
   "slot": 1,
@@ -66,9 +66,9 @@
  },
  {
   "slot": 4,
-  "title": "Surfing the open sea",
-  "caption": "Surfing LAPRAS across the open sea",
-  "how": "shots",
+  "title": "A Gym Leader's battle",
+  "caption": "Facing MISTY in the Cerulean Gym",
+  "how": "reel frame",
   "image": "docs/screenshots/readme-4.jpg",
   "reused_from": null,
   "retake": true
@@ -89,7 +89,7 @@
   "how": "reel frame",
   "image": "docs/screenshots/readme-6.jpg",
   "reused_from": null,
-  "retake": false
+  "retake": true
  },
  {
   "slot": 7,

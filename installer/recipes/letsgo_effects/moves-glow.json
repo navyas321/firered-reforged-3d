@@ -1,0 +1,7 @@
+{
+  "id": "moves-glow",
+  "areas": "all",
+  "changes": "The screen's glow is read from Let's Go's move files",
+  "gains": "X-SCISSOR is made from Let's Go, and HYDRO PUMP and HYPER BEAM gain its flare",
+  "at": "2.1.6"
+}

@@ -319,6 +319,8 @@ pub(super) struct Field {
     seeker_waved: Vec<u16>,
     encounters: firered_native_prototype::encounter::EncounterState,
     cries: firered_native_prototype::encounter::AmbientCry,
+    /// The map and cell he stood on last frame: the step from it to this one may splash (`sound_hooks::splashes`).
+    splash_from: Option<(String, firered_native_prototype::Cell)>,
     wild_mon: Option<firered_native_prototype::core::Pokemon>,
     wild_party_slot: usize,
     /// Team slots that fought the current wild foe, as a bit set (D-42 shared experience).
@@ -610,6 +612,7 @@ impl Field {
             seeker_waved: Vec::new(),
             encounters: firered_native_prototype::encounter::EncounterState::seeded(seed),
             cries: Default::default(),
+            splash_from: None,
             wild_mon: None,
             wild_party_slot: 0,
             participants: 0,
@@ -2449,10 +2452,15 @@ fn on_zone(world: &firered_native_prototype::World, map: &str, x: u16, y: u16) -
 }
 
 fn warp_by_script(field: &mut Field, simulation: &mut Simulation, session: &mut Session, number: [u8; 2], x: u16, y: u16) -> Result<(), String> {
-    let target_map = field.actor_data.map_id(number)?.to_string();
+    let mut target_map = field.actor_data.map_id(number)?.to_string();
     field.league_light = None;
-    let at = firered_native_prototype::Cell(x as i32, y as i32);
-    let at = simulation.world.laid.as_ref().map_or(at, |laid| laid.cell(simulation.world.map(&target_map), at));
+    let mut at = firered_native_prototype::Cell(x as i32, y as i32);
+    if let Some(laid) = simulation.world.laid.as_ref() {
+        match laid.way_through(&target_map, at) {
+            Some((own, door)) => (target_map, at) = (own.to_owned(), door),
+            None => at = laid.cell(simulation.world.map(&target_map), at),
+        }
+    }
     // The one move function (BL-2935): tile, facing, height and free movement together.
     simulation.place(&target_map, at, Some(firered_native_prototype::Cell(0, -1)));
     // The load is made here, below: the warp `place` counted for a placement onto the same map is seen already, so the field does not load it again.
@@ -4871,6 +4879,17 @@ pub(super) fn update(
     for hook in std::mem::take(&mut simulation.game.step_sounds) {
         sound.sounds.hook(hook);
     }
+    // SE_PUDDLE: one step over water underfoot, however he walks (grid or free movement).
+    let now = (&simulation.game.map, simulation.game.position);
+    if field.splash_from.as_ref().is_none_or(|(map, at)| (map, *at) != now) {
+        if let Some((map, at)) = field.splash_from.replace((now.0.clone(), now.1)) {
+            let step = (at.0 - now.1.0).abs().max((at.1 - now.1.1).abs()) == 1 && &map == now.0 && simulation.game.sky.is_none();
+            let under = |cell| simulation.world.map(&map).behavior(cell);
+            if step && firered_native_prototype::sound_hooks::splashes(under(at), under(now.1)) {
+                sound.sounds.hook("puddle");
+            }
+        }
+    }
     // PlaySpinSound: each step the spinner floor carries him.
     if std::mem::take(&mut simulation.game.spun) {
         sound.sounds.effect("SE_M_RAZOR_WIND2");
@@ -5498,6 +5517,8 @@ pub(super) fn update(
                             });
                             #[cfg(test)]
                             println!("{}", scene_proof::walk_line(u16::from(id as u8), address, field.actors.stands(id, &simulation.game), way.as_deref()));
+                            #[cfg(test)]
+                            scene_proof::hide_due(u16::from(id as u8), firered_native_prototype::actors::ends_hidden(&field.data.bytes, address));
                             match way {
                                 Some(way) => {
                                     let way = firered_native_prototype::actors::keep_delays(way, &field.data.bytes, address);

@@ -216,6 +216,10 @@ def hit_frames(rows):
 
 # ---- S4: the manifest entry ----
 
+# A measured step under half of BD's own recorded walk or run figure is not the foot's (Chinchou read a tenth of it): left out.
+BD_LEAST = 0.5
+
+
 def measured_fields(glb_bytes, key='', recorded=None, path=None):
     """The fields stride_speed.import_fields writes for a made model (stride_speed, plant_start_s, and clip_warp / clip_rate where a clip
     needs them), measured as Let's Go's importer measures its own: the speed the ground must pass for a planted foot to stand still. A model
@@ -224,12 +228,12 @@ def measured_fields(glb_bytes, key='', recorded=None, path=None):
     import tempfile
     import stride_speed
     if path is not None:
-        return stride_speed.import_fields(path, key, recorded=recorded)
+        return stride_speed.import_fields(path, key, recorded=recorded, least=BD_LEAST)
     with tempfile.TemporaryDirectory() as scratch:
         p = os.path.join(scratch, 'measure.glb')
         with open(p, 'wb') as f:
             f.write(glb_bytes)
-        return stride_speed.import_fields(p, key, recorded=recorded)
+        return stride_speed.import_fields(p, key, recorded=recorded, least=BD_LEAST)
 
 
 def field_idle_fields(glb_bytes, path=None):

@@ -792,3 +792,66 @@ def test_nobody_stands_on_an_arrow_s_own_cell():
     walked = {(x, y) for x in range(4) for y in range(3)}
     assert anchors.off_lanes({"npcs": [{"local_id": 1}]}, cells, walked, movers, [(0, 0)]) == ["npc:1"]
     assert cells["npc:1"] != (1, 1)
+
+
+def test_an_obstacle_closes_no_way_firered_leaves_open():
+    """The Safari Warden's house: FireRed's boulder stands in a corner; ours plugged the only way from the door, and STRENGTH is his gift."""
+    width = 5
+    place = {"tiles": [[0] * width] * 4, "cells": [0] * 20, "warps": [{"at": [2, 3], "map": "town"}],
+             "npcs": [{"local_id": 1, "at": [0, 0], "graphics": "OBJ_EVENT_GFX_OLD_MAN_2"},
+                      {"local_id": 2, "at": [4, 0], "graphics": "OBJ_EVENT_GFX_PUSHABLE_BOULDER"}]}
+    fr_walked = {(x, y) for x in range(width) for y in range(4)}
+    walked = {(2, 3), (2, 2), (0, 1), (1, 1), (2, 1), (3, 1), (4, 1), (0, 0)}
+    cells = {"npc:1": (0, 0), "npc:2": (2, 2), "warp:2,3": (2, 3)}
+    assert anchors.open_ways(place, cells, walked, (2, 3), fr_walked, (2, 3)) == ["npc:2"]
+    far = set(anchors.distances(walked - {cells["npc:2"]}, (2, 3)))
+    assert (0, 1) in far and cells["npc:2"] in walked - {(2, 3), (0, 0)}
+    assert anchors.open_ways(place, cells, walked, (2, 3), fr_walked, (2, 3)) == [], "once open it stays where it is"
+
+
+def test_what_firered_s_boulder_seals_stays_sealed_in_a_nook_of_the_made_room():
+    """The Warden's Rare Candy lies behind his boulder: the made pair goes to a one-way nook, the boulder at its mouth."""
+    width = 5
+    solid = [0] * 20
+    solid[0 * width + 3] = solid[1 * width + 3] = 0x400   # walls left of the nook of the column x 4
+    place = {"tiles": [[0] * width] * 4, "cells": solid, "warps": [{"at": [0, 3], "map": "town"}],
+             "npcs": [{"local_id": 2, "at": [4, 1], "graphics": "OBJ_EVENT_GFX_PUSHABLE_BOULDER"},
+                      {"local_id": 3, "at": [4, 0], "graphics": "OBJ_EVENT_GFX_ITEM_BALL"}]}
+    fr_walked = {(x, y) for x in range(width) for y in range(4)} - {(3, 0), (3, 1)}
+    walked = {(x, y) for x in range(5) for y in (2, 3)} | {(1, 1)}
+    cells = {"npc:2": (2, 2), "npc:3": (2, 3), "warp:0,3": (0, 3)}
+    assert anchors.sealed_things(place, cells, walked, (0, 3), fr_walked, (0, 3)) == ["npc:3", "npc:2"]
+    assert cells["npc:3"] == (1, 1) and cells["npc:2"] == (1, 2)
+
+
+def test_one_whom_a_script_posts_keeps_his_own_cell_apart_from_his_post():
+    """Saffron's door guard: posted before Silph's door only till Mr. Fuji is rescued; made, both were the cell before the door."""
+    place = {"npcs": [{"local_id": 6, "at": [3, 1], "graphics": "OBJ_EVENT_GFX_ROCKET_M"}], "warps": [{"at": [2, 0], "map": "silph"}]}
+    walked = {(x, y) for x in range(5) for y in (1, 2)}
+    cells = {"npc:6": (2, 1), "warp:2,0": (2, 0)}
+    assert anchors.aside(place, cells, {6: (2, 1)}, [[2, 1, 2, 1]], walked) == ["npc:6"]
+    assert cells["npc:6"] == (3, 1)
+    assert anchors.aside(place, cells, {6: (2, 1)}, [[2, 1, 2, 1]], walked) == []
+
+
+def test_an_obstacle_moved_opens_nothing_firered_keeps_shut():
+    """Both ways: the way FireRed leaves open is opened, and what its boulder shuts until STRENGTH stays shut."""
+    place = {"tiles": [[0] * 5] * 3, "cells": [0x400 if (x, y) in {(1, 0), (3, 0), (1, 1), (3, 1)} else 0 for y in range(3) for x in range(5)],
+             "warps": [{"at": [0, 0], "map": "town"}],
+             "npcs": [{"local_id": 1, "at": [4, 0], "graphics": "OBJ_EVENT_GFX_BOY"},
+                      {"local_id": 2, "at": [2, 1], "graphics": "OBJ_EVENT_GFX_PUSHABLE_BOULDER"},
+                      {"local_id": 3, "at": [2, 0], "graphics": "OBJ_EVENT_GFX_OLD_MAN_2"}]}
+    fr_walked = {(x, y) for x in range(5) for y in range(3)} - {(1, 0), (3, 0), (1, 1), (3, 1)}
+    walked = {(x, 0) for x in range(5)} | {(1, 1), (2, 1), (2, 2), (2, 3)}
+    cells = {"npc:1": (4, 0), "npc:2": (1, 0), "npc:3": (2, 3), "warp:0,0": (0, 0)}
+    assert anchors.open_ways(place, cells, walked, (0, 0), fr_walked, (0, 0)) == ["npc:2"]
+    far = set(anchors.distances(walked - {cells["npc:2"]}, (0, 0)))
+    assert (4, 0) in far and (2, 3) not in far, cells["npc:2"]
+
+
+def test_a_swimmer_beside_a_sea_rock_takes_clear_water():
+    place = {"npcs": [{"local_id": 1}, {"local_id": 2}]}
+    cells = {"npc:1": (3, 1), "npc:2": (8, 1)}
+    water = {(x, z) for x in range(10) for z in range(3)}
+    assert anchors.off_rocks(place, cells, water, [[2, 1]]) == ["npc:1"]
+    assert cells["npc:1"] == (4, 1) and cells["npc:2"] == (8, 1)

@@ -183,13 +183,115 @@ def walked_ever(place):
     return walked
 
 
-# water FireRed blocks (a cliff's foot) that the made grid swims: a SURF landing would walk past the move that keeps what lies beyond
-SHUT_WATER = {"four_island": [(4, y) for y in range(6, 11)]}     # above the rock of ROCK SMASH, the STAR PIECE beyond
+# the `what` of a shut row that nothing is drawn for (world/make_zone.py BEHIND_ROCKS)
+BEHIND = "water behind the rocks"
 
 
-def shut_rows(place):
-    """The layer's `blocked` rows of an added place: each a rock in the water (nothing shuts unseen)."""
-    return [{"cell": list(c), "what": "rock"} for c in SHUT_WATER.get(place, ())]
+def shut_rows(place, rows):
+    """The layer's `blocked` rows of an added place: water FireRed blocks (a rock in it, a cliff's foot) that touches a cell FireRed lets one
+    on is a rock in the made water too (nothing shuts unseen). The blocked water behind those is shut with nothing drawn: nobody gets
+    there now, and a save left out there by a version before the rocks is sent to the last heal point, which takes a shut cell
+    (persistence.rs at load). A door's cell and one another layout of the place opens stay. `rows`: the made zone's cells."""
+    width = len(place["tiles"][0])
+    free = {(i % width, i // width) for i, c in enumerate(place["cells"]) if not c & 0x0C00}
+    terrains = place.get("terrains") or [0] * len(place["cells"])
+    wet = {(i % width, i // width) for i, c in enumerate(place["cells"]) if c & 0x0C00 and terrains[i] & 2}
+    held = {tuple(w["at"]) for w in place.get("warps", [])}
+    for other in place.get("alt_layouts") or ():
+        if len(other.get("cells", ())) == len(place["cells"]):
+            held |= {(i % width, i // width) for i, c in enumerate(other["cells"]) if not c & 0x0C00}
+    out = []
+    for x, y in sorted(wet, key=lambda c: (c[1], c[0])):
+        if rows[y][x] != "~":
+            continue
+        if any((x + a, y + b) in free for a, b in anchors.STEPS):
+            out.append({"cell": [x, y], "what": "rock"})
+        elif (x, y) not in held:
+            out.append({"cell": [x, y], "what": BEHIND})
+    return out
+
+
+ISLAND = 30      # dry ground of this many cells or more is someone's way in (a script's arrival), door or none
+
+
+def behind(folder, names):
+    """After every place is written: the water and islets of the places `names` that no door's ground reaches over the made maps are shut
+    too (the sea past the rocks, which FireRed itself cannot surf to): a save left out there goes to the last heal point at load. Water at an edge whose
+    neighbour is not made counts as reached; ledges are walked both ways."""
+    zones, layers = {}, {}
+
+    def read(path):
+        if not os.path.isfile(path):
+            return None
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+
+    todo = list(names)
+    for name in todo:
+        zone = read(os.path.join(folder, "zones", name + ".json"))
+        if zone is None:
+            continue
+        zones[name], layers[name] = zone, read(os.path.join(folder, "layers", name + ".json")) or {}
+        todo += [j["to"] for j in zone.get("joins", []) if j["to"] not in todo]
+    floor, dry = set(), set()
+    for name, zone in zones.items():
+        layer = layers[name]
+        cells = {(x, y) for y, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"}
+        cells |= {tuple(c) for c in layer.get("open", [])} | {tuple(row["cell"]) for row in layer.get("ledges", [])}
+        cells -= {tuple(b["cell"]) for b in layer.get("blocked", [])} | {tuple(c) for c in layer.get("stands", [])}
+        floor |= {(name, c) for c in cells}
+        dry |= {(name, (x, y)) for x, y in cells if 0 <= y < len(zone["cells"]) and 0 <= x < len(zone["cells"][y]) and zone["cells"][y][x] == "."}
+
+    def beside(name, cell, ground):
+        rows = zones[name]["cells"]
+        for dx, dy in anchors.STEPS:
+            x, y = cell[0] + dx, cell[1] + dy
+            if (name, (x, y)) in ground:
+                yield name, (x, y)
+            elif not (0 <= y < len(rows) and 0 <= x < len(rows[y])) or rows[y][x] == " ":
+                for j in zones[name].get("joins", []):
+                    over = (j["to"], (x - j["offset"][0], y - j["offset"][1]))
+                    if over in ground:
+                        yield over
+
+    def flood(start, ground):
+        found = list(start)
+        seen = set(found)
+        for name, cell in found:
+            for other in beside(name, cell, ground):
+                if other not in seen:
+                    seen.add(other)
+                    found.append(other)
+        return seen
+
+    sources = set()
+    for name, zone in zones.items():
+        rows = zone["cells"]
+        for key, (x, y) in layers[name].get("cells", {}).items():
+            if key.startswith("warp:"):
+                sources |= {(name, (x + dx, y + dy)) for dx, dy in anchors.STEPS + ((0, 0),)} & floor
+        for j in zone.get("joins", []):
+            if j["to"] not in zones:
+                edge = {"east": lambda x, y: x == len(rows[0]) - 1, "west": lambda x, y: x == 0, "south": lambda x, y: y == len(rows) - 1,
+                        "north": lambda x, y: y == 0}[j["side"]]
+                sources |= {(n, c) for n, c in floor if n == name and edge(*c)}
+    left = set(dry)
+    while left:
+        island = flood([left.pop()], dry)
+        left -= island
+        if len(island) >= ISLAND:
+            sources |= island
+    reached = flood(sources, floor)
+    for name in names:
+        if name not in zones:
+            continue
+        rows = zones[name]["cells"]
+        new = sorted((c for n, c in floor - reached if n == name and 0 <= c[1] < len(rows) and 0 <= c[0] < len(rows[c[1]]) and rows[c[1]][c[0]] in ".~"),
+                     key=lambda c: (c[1], c[0]))
+        if new:
+            layers[name].setdefault("blocked", []).extend({"cell": list(c), "what": BEHIND} for c in new)
+            with open(os.path.join(folder, "layers", name + ".json"), "w", encoding="utf-8") as f:
+                json.dump(layers[name], f)
 
 
 def layer(place, made, field=None):
@@ -203,9 +305,10 @@ def layer(place, made, field=None):
     answers = [{"cell": [i % w, i // w], "behavior": b} for w in (len(place["tiles"][0]),)
                for i, b in enumerate(place["behaviors"]) if b in acts.ACTS or b in ICE or b in (boulders.BUTTON, boulders.HOLE)]  # the grid being FireRed's, each on its own cell
     flows = acts.currents(place, made["cells"], own=True)      # a fall is floor to FireRed's collision: only this shuts it
+    rocks = shut_rows(place, made["cells"])
     second = dress2.of(place)
     healer = centre.healer(place, seen["spots"], plan.cells, seen["walked"])
-    return {**({"dress2": second} if second else {}), **({"acts": answers} if answers else {}), **({"currents": flows} if flows else {}), **({"gates": shut} if shut else {}), **({"blocked": shut_rows(place["id"])} if shut_rows(place["id"]) else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
+    return {**({"dress2": second} if second else {}), **({"acts": answers} if answers else {}), **({"currents": flows} if flows else {}), **({"gates": shut} if shut else {}), **({"blocked": rocks} if rocks else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
             "unplaced": [], "triggers": [], "walks": laid.walks, "named": laid.named, "stands": [], "trees": [], "faces": checks.faces(place, zone_form.zone(made), plan, zone_form.fr_grid(place)[0]), "doors_made": [], "pc": None, **({"healer": healer} if healer else {})}
 
 
@@ -324,6 +427,7 @@ def write(folder, places, dress, field=None, rooms=(), heals=()):
     drop_left_layers(folder, {p["id"] for p in places})
     retarget(folder, [p["id"] for p in places])
     lead_in(folder, [p["id"] for p in places])
+    behind(folder, [p["id"] for p in places])
     with open(os.path.join(folder, "index.json"), "w", encoding="utf-8") as f:
         json.dump(index, f)
     return found

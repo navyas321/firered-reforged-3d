@@ -35,6 +35,7 @@ class Found(NamedTuple):
     walks: list  # {"actor", "movement", "label", "kind", "ends": [(from, to)]}
     named: list  # other cells the scripts name
     tiles: dict = {}  # {cell: the shut bits the scripts' set-tile commands give it}
+    seats: frozenset = frozenset()  # those a script sets a person on
 
 
 class Laid(NamedTuple):
@@ -59,6 +60,14 @@ def kind(walked):
     if len(walked) < 3:
         return "short" if walked else "still"
     return "straight" if len(set(walked)) == 1 else "turn"
+
+
+class Named(set):
+    """The cells a place's scripts name; `seats`: those a person is set on (`setobjectxy`, `setobjectxyperm`)."""
+
+    def __init__(self):
+        super().__init__()
+        self.seats = set()
 
 
 def _explore(field, entry, player, talked, templates, grid, walks, named, seen, left=None, tiles=None):
@@ -132,6 +141,8 @@ def _explore(field, entry, player, talked, templates, grid, walks, named, seen, 
                 who, cell = known.get(arg(0), arg(0)), (arg(2), arg(4))
                 at[who] = cell
                 named.add(cell)
+                if isinstance(named, Named):
+                    named.seats.add(cell)
             elif name in ("setmetatile", "opendoor", "closedoor"):
                 named.add((arg(0), arg(2)))
                 if tiles is not None and name == "setmetatile":
@@ -301,7 +312,7 @@ def read(place, field):
     def beside(cell):
         return [n for n in ((cell[0] + dx, cell[1] + dz) for dx, dz in anchors.STEPS) if n in walked]
 
-    walks, named, seen = {}, set(), set()
+    walks, named, seen = {}, Named(), set()
     grid = (len(place["tiles"][0]), len(place["tiles"]))
     entries = [(c.get("script"), [tuple(c["at"])], None) for c in place.get("coords", [])]
     entries += [(n.get("script"), beside(n["at"]), n["local_id"]) for n in place.get("npcs", [])]
@@ -370,7 +381,7 @@ def read(place, field):
         first = label[len(own):].split("_")[0] if label.startswith(own) else ""
         if first in ("EventScript", "OnLoad", "OnTransition", "OnResume") or ("Scene" in first and label[len(own):] == first):  # scripts, not movements or texts
             _explore(field, offset, (0, 0), None, templates, grid, {}, named, set(), tiles=tiles)
-    return Found(out, sorted(named), tiles)
+    return Found(out, sorted(named), tiles, named.seats)
 
 
 RANK = {"warp": 0, "sign": 1, "trigger": 2}

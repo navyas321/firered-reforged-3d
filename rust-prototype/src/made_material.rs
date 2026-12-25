@@ -149,7 +149,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         alpha = min(alpha * max(stood, 1.0), 1.0);
         more = alpha / max(was, 0.000001);
     }
-    // x: how it is laid on: 0 over, 1 added, 2 solid, 3 over with the colour already carrying its alpha.
+    // x: how it is laid on: 0 over, 1 added, 2 solid, 3 over with the colour already carrying its alpha, 4 multiplied
+    // (what is behind, times the colour as far as the alpha goes).
+    if (p.added.x > 3.5) {
+        return vec4<f32>(colour * alpha, alpha);
+    }
     if (p.added.x > 2.5) {
         return vec4<f32>(colour * p.first.a * fade * more, alpha);
     }
@@ -179,6 +183,8 @@ pub(super) struct Particle {
     pub wrap: Vec4,
     /// x: how the second picture's alpha joins the first's (`made_move::Picture::joined`); y: its colour (`joined_colour`).
     pub join: Vec4,
+    /// x, y: the shift now of a picture that only shifts the other (`Emitter::shift`), in shares of the picture; z: it does.
+    pub shift: Vec4,
     /// x: the cells over which the particle thins as the solid scene comes up behind it (0: it does not). y: it lies in the made
     /// world. z, w: its fade by the view angle.
     pub soft: Vec4,
@@ -253,6 +259,7 @@ impl Material for TwoColour {
             1 => AlphaMode::Add,
             2 => AlphaMode::Opaque,
             3 => AlphaMode::Premultiplied,
+            4 => AlphaMode::Multiply,
             _ => AlphaMode::Blend,
         }
     }
@@ -541,6 +548,11 @@ mod cut_tests {
         assert!(super::WGSL.contains("if (p.join.y > 1.5) {\n        t = vec4<f32>(max(one.rgb - two.rgb, vec3<f32>(0.0)), t.a);\n    } else if (p.join.y > 0.5) {\n        t = vec4<f32>(min(one.rgb + two.rgb, vec3<f32>(1.0)), t.a);"));
         let coloured = |join: &str| serde_json::from_str::<firered_native_prototype::made_move::Picture>(&format!(r#"{{"file":"p","across":1,"down":1,"frames":1{join}}}"#)).unwrap().joined_colour();
         assert_eq!([coloured(""), coloured(r#","colour_join":"add""#), coloured(r#","colour_join":"subtract""#)], [0., 1., 2.]);
+    }
+
+    #[test]
+    fn a_multiplying_particle_is_given_with_its_colour_carrying_its_alpha() {
+        assert!(super::WGSL.contains("if (p.added.x > 3.5) {\n        return vec4<f32>(colour * alpha, alpha);"));
     }
 
     #[test]

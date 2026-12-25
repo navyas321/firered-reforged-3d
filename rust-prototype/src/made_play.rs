@@ -481,7 +481,7 @@ pub(super) fn draw(
     // With no shot of its own, a shake moves the battle's camera (both ends of the lerp are that one).
     if m.holds_camera(frame) {
         let (from, to) = (pose(at.from), pose(at.to));
-        let k = if at.smooth { at.k * at.k * (3. - 2. * at.k) } else { at.k };
+        let k = made_move::eased(at.ease, at.k);
         // Sideways and along as the camera stands (axis bits: 1 up and down, 2 sideways, 4 along; none said: up and down).
         let size = m.shake(frame);
         let axis = m.shake_axis(frame);
@@ -649,12 +649,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             let combine = if second.is_some() { s.combine } else { Combine::Product };
             let second = second.unwrap_or(if light.is_some() { [s.rgba[0], s.rgba[1], s.rgba[2]] } else { Default::default() });
             // How it is laid on (`made_material`): added, solid where it lies over with its alpha taken for 1, premultiplied.
-            let lay: u8 = match s.blend {
-                Blend::Over if emitter.premultiplied => 3,
-                Blend::Over if emitter.solid => 2,
-                Blend::Over => 0,
-                _ => 1,
-            };
+            let lay = laid_with(s.blend, emitter.premultiplied, emitter.solid);
             let dark = second.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
             // A wearing picture: which way (2 once, 3 four times over) and the alpha that multiplies what is left, in 64ths.
             let worn_as: [u8; 2] = s.erode.map_or([0, 0], |[times, fade]| [if times > 1. { 3 } else { 2 }, (fade.clamp(0., 3.9) * 64.).round() as u8]);
@@ -668,6 +663,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let image = image_of(kit, server, root, picture);
                     let (size, corner) = cell_of(picture, s.cell);
                     let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
+                    // The material cannot take light away: a subtracting picture darkens by its shape instead.
+                    let [r, g, b] = if s.blend == Blend::Subtract { [0.; 3] } else { [r, g, b] };
                     let [x, y, z] = dark.map(|v| f32::from(v) / 16.);
                     // A lit mesh wears its light tables (it has no second sliding picture).
                     let worn = light.or(picture.second.as_deref().filter(|_| s.lie.is_some())).map(|second| image_of(kit, server, root, second));
@@ -790,6 +787,18 @@ fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat, to_eye: Vec3) -> Quat
     }
     // Before the lens a mesh turns with the camera.
     if s.lens { eye * rotation } else { rotation }
+}
+
+/// How the own material lays a particle on (`made_material`): 0 over, 1 added, 2 solid, 3 premultiplied, 4 multiplied.
+fn laid_with(blend: Blend, premultiplied: bool, solid: bool) -> u8 {
+    match blend {
+        Blend::Over if premultiplied => 3,
+        Blend::Over if solid => 2,
+        // (a subtracting one lies over with black: see where its colour is made)
+        Blend::Over | Blend::Subtract => 0,
+        Blend::Add | Blend::Screen => 1,
+        Blend::Multiply => 4,
+    }
 }
 
 #[cfg(test)]
@@ -1179,6 +1188,12 @@ mod view_fade_tests {
         assert_eq!(normals, 3);
         let shader = crate::made_material::WGSL;
         assert!(shader.contains("smoothstep(0.0, 1.0, (facing - p.soft.z) / (p.soft.w - p.soft.z))"));
+    }
+    #[test]
+    fn each_blend_of_a_sliding_mesh_is_laid_on_its_own_way() {
+        use super::made_move::Blend;
+        let all = [Blend::Over, Blend::Add, Blend::Screen, Blend::Subtract, Blend::Multiply];
+        assert_eq!(all.map(|b| super::laid_with(b, false, false)), [0, 1, 1, 0, 4]);
     }
 
     fn colours_of(mesh: &bevy::prelude::Mesh) -> Vec<[f32; 4]> {

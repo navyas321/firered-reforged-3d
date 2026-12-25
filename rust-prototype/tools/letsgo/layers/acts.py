@@ -125,6 +125,26 @@ def currents(place, rows, part=None, own=False):
     return out
 
 
+def on_current(place, events, flows):
+    """A step FireRed has on a current lies on the made current of that shape and way, cell for cell (Seafoam's pocket: its three steps are
+    its mouth). `events`: "trigger:x,y"; `flows`: the made [[x, z, way]]. -> the steps' made cells, or None: not such a step, or no group of that shape."""
+    width = len(place["tiles"][0])
+    theirs = {(i % width, i // width): CURRENTS[b] for i, b in enumerate(place["behaviors"]) if b in CURRENTS}
+    at = [tuple(map(int, e.split(":")[1].split(","))) for e in events if e.startswith("trigger:")]
+    ways = {theirs.get(c) for c in at}
+    if len(at) != len(events) or len(ways) != 1 or None in ways:
+        return None
+    way = ways.pop()
+    mine = next((g for g in _groups({c for c, w in theirs.items() if w == way}) if at[0] in g), set())
+    shape = lambda g: {(x - min(c[0] for c in g), y - min(c[1] for c in g)) for x, y in g}
+    found = [g for g in _groups({(x, z) for x, z, w in flows if w == way}) if shape(g) == shape(mine)]
+    if not found or not set(at) <= set(mine):
+        return None
+    move = lambda g: [min(c[k] for c in g) - min(c[k] for c in mine) for k in (0, 1)]
+    dx, dy = min((move(g) for g in found), key=lambda m: (abs(m[0]) + abs(m[1]), m))   # of two alike, the one nearest FireRed's
+    return [(x + dx, y + dy) for x, y in at]
+
+
 # Let's Go's own ways of a current's box (the arrow floors' numbers); 4 is where it stops
 BOX_WAYS = ("north", "south", "west", "east")
 

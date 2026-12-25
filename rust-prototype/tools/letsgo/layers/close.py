@@ -1054,6 +1054,16 @@ def lay(world, maps, field=None, hand=None):
         ground = {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "."} | {tuple(c) for c in layer.get("open", [])}
         edge = {"east": lambda x, z: x == len(rows[0]) - 1, "west": lambda x, z: x == 0, "south": lambda x, z: z == len(rows) - 1, "north": lambda x, z: z == 0}
         joins = {c for c in ground for j in zones[layer["zone"]].get("joins", []) if edge[j["side"]](*c)}
+    for layer in layers:  # the door guard's own cell is not his post before the door (Silph)
+        place, rows = maps[layer["firered"]], zones[layer["zone"]]["cells"]
+        posts = walks.posted(field, "%s_OnTransition" % place.get("source")) if field else {}
+        if posts:
+            ground = {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "."} - {tuple(b["cell"]) for b in layer.get("blocked", [])}
+            cells = {i: tuple(c) for i, c in layer["cells"].items()}
+            for ident in anchors.aside(place, cells, posts, layer.get("named", []), ground):
+                layer["cells"][ident] = list(cells[ident])
+            for c in sorted(anchors.doorway(place, cells, posts, layer.get("named", []), ground)):
+                layer.setdefault("blocked", []).append({"cell": list(c), "what": "tree"})
     keep_rowed(layers, alias.read(hand or alias.ROWS))
     for layer in layers:
         rows = zones[layer["zone"]]["cells"]
@@ -1087,6 +1097,15 @@ def lay(world, maps, field=None, hand=None):
     import parted      # (it cuts with this file's cut)
 
     parted.keep(maps, zones, layers, world)      # a cave FireRed makes the only way stays it
+    import rooms
+
+    rooms.part(maps, zones, layers)      # rooms FireRed parts are not one floor
+    for layer in layers if field else ():  # after everyone stands where he stays: a script's seats keep clear of them
+        place, rows = maps[layer["firered"]], zones[layer["zone"]]["cells"]
+        seats = walks.read(place, field).seats if layer.get("named") else set()
+        if seats:
+            ground = {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "."} - {tuple(b["cell"]) for b in layer.get("blocked", [])}
+            anchors.reseat(place, layer["cells"], layer["named"], seats, ground)
     left += walked_round(maps, zones, layers, gates)
     for name, data in files.items():
         with open(os.path.join(world, "layers", name), "w", encoding="utf-8", newline="\n") as f:

@@ -56,20 +56,6 @@ def lead_to(made, world, places):
             _save(os.path.join(folder, file), stands)
 
 
-# what the maker's own step lays on a town it makes, over what the reader reads (make_zone.drawn_water)
-DRAWN = ('cells', 'width', 'height', 'floor_kinds', 'heights', 'floor')
-
-
-def keep_water(new, old):
-    """A town that is only beside a named place is read again and not made: one that stood with water and is read with none keeps the
-    cells it stood with."""
-    fresh, stood = _load(new), _load(old)
-    wet = lambda zone: any('~' in row for row in zone.get('cells', ()))
-    if fresh.get('kind') == 'town' and wet(stood) and not wet(fresh):
-        fresh.update((k, stood[k]) for k in DRAWN if k in stood)
-        _save(new, fresh)
-
-
 def whole(made, places):
     """The zones whose layers a run that writes `places` has to write: every zone of each FireRed place laid on one of them. A place is laid as a
     whole (its cut, its people, its currents), so half of it written anew is half of it lost."""
@@ -81,22 +67,21 @@ def whole(made, places):
 
 def lay(made, world, names):
     """Lays of `made` into `world` the zones and layers of `names` and of the places their borders touch, and their rows of the index and the
-    lights."""
-    places = touching(made, world, names)
+    lights. -> every zone whose file or layers it wrote: each was read anew, and the run has to make it (the maker's record of
+    it restores it, or it is made again)."""
+    places = whole(made, touching(made, world, names))
     os.makedirs(os.path.join(world, 'zones'), exist_ok=True)
     os.makedirs(os.path.join(world, 'layers'), exist_ok=True)
     lights = set()
     for name in places:
         new, old = (os.path.join(folder, 'zones', name + '.json') for folder in (made, world))
         if os.path.isfile(new):
-            if name not in names:
-                keep_water(new, old)
             shutil.copy2(new, old)
             lights.add(_load(new).get('light'))
         elif os.path.isfile(old):
             os.remove(old)
     lead_to(made, world, places)
-    layered = whole(made, places)
+    layered = places
     for name, zone in _layers(world).items():
         if zone in layered:
             os.remove(os.path.join(world, 'layers', name))
@@ -115,3 +100,4 @@ def lay(made, world, names):
     if new:
         old.setdefault('sets', {}).update({k: v for k, v in new.get('sets', {}).items() if k in lights or k not in old.get('sets', {})})
         _save(os.path.join(world, 'lights.json'), dict(new, **old))
+    return {n for n in places if os.path.isfile(os.path.join(world, 'zones', n + '.json'))}

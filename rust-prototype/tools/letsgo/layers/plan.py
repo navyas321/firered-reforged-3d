@@ -11,6 +11,7 @@ import acts
 import boulders
 import alias
 import anchors
+import rooms
 import bands
 import centre
 import doors
@@ -51,6 +52,7 @@ class Place(NamedTuple):
     currents: list = []  # FireRed's currents and waterfall on the zone's water: [[x, z, way]]
     currents_stopped: list = []  # those its current_stopped layout keeps
     ledges: list = []  # the one-way ledges a zone's rows ask of the maker: [{"cell", "way"}]
+    reach: dict = {}  # trainers who see one cell farther than FireRed's figure, to the far rail: {event: cells}
     off: dict = {}  # keepers drawn off their cell's middle, where Let's Go's own stands: {event: [dx, dz]}
 
 
@@ -156,7 +158,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
         walked = {(x, y) for x, y in walked if x0 <= x < x1 and y0 <= y < y1}
     ways = _ways(place, file, table, data)
     for source in ways:
-        fr_from = zone_form.fr_entrance(place, source, walked)
+        fr_from = zone_form.fr_entrance(place, source, walked, firered.get(source))
         zone_from = next((c for c in (zone_form.entrance(zone, z) for z in table.zones_of.get(source, ())) if c is not None), None)
         if zone_from is None and source in here:  # come from the other part of this zone: the edge of this one that faces it
             side = next((c["direction"] for c in place.get("connections", []) if c["map"] == source), None)
@@ -262,6 +264,10 @@ def _lay(key, place, table, zone_id, data, firered, field):
     for ident in anchors.workable(place, made.cells, zone["walked"], tuple(zone_from), held, set(served) | set(led)):
         made.spot_of.pop(ident, None)
     unmatched = []
+    for ident in anchors.open_ways(place, made.cells, zone["walked"], tuple(zone_from), walked, fr_from and tuple(fr_from), held, made.trees):
+        made.spot_of.pop(ident, None)
+    for ident in anchors.sealed_things(place, made.cells, zone["walked"], tuple(zone_from), walked, fr_from and tuple(fr_from), held, made.trees):
+        made.spot_of.pop(ident, None)
     shown = anchors.on_points(place, made.cells, data[zone_id].get("furniture", ()), unmatched)
     shown.update(anchors.papers(place, made.cells, data[zone_id]["spots"]))
     # the furniture's end: shut as the table it was, where the thing is drawn on that cell (drawn on a neighbour's, its own is bare floor)
@@ -311,9 +317,20 @@ def _lay(key, place, table, zone_id, data, firered, field):
     else:
         own = not data[zone_id].get("source") and (len(data[zone_id]["cells"][0]), len(data[zone_id]["cells"])) == (len(place["tiles"][0]), len(place["tiles"]))
         flows, still = acts.currents(place, data[zone_id]["cells"], part, own), acts.currents_stopped(place, data[zone_id]["cells"], part)
+    for line in triggers:
+        got = acts.on_current(place, line["events"], flows)
+        if got:
+            line["cells"] = got
+            for ident, cell in zip(line["events"], got):
+                made.cells[ident] = cell
+    for ident in rooms.own(place, made.cells, zone["walked"] | zone["water"], triggers, held):  # each in the room his own way leads to
+        made.spot_of.pop(ident, None)
     if field:  # again, now that everybody stands where he stays: a walk starts from its actor's own cell
         again = walks.lay(found_walks, place, zone, made, file["rows"])
         laid = walks.Laid(again.walks, laid.named, again.faults)
+    posts = walks.posted(field, "%s_OnTransition" % place.get("source")) if field else {}
+    for ident in anchors.aside(place, made.cells, posts, laid.named, zone["walked"], held):
+        made.spot_of.pop(ident, None)
     gated = gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field), watched=checks.watched(place, made.cells)), laid.named, walked)
     # a shut gate is a wall to a trainer too: FireRed's own door may lie further from him than the zone's does
     shut = [c for g in gated if g.get("shut") for c in g["cells"]]
@@ -326,6 +343,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
     for ident in sights.apart(place, made.cells, zone["walked"] | zone.get("water", set()), data[zone_id]["cells"], tuple(zone_from), turned, facing, held + shut, triggers,
                               under=anchors.furnished(data[zone_id].get("furniture", ()))):
         made.spot_of.pop(ident, None)
+    for ident in anchors.off_rocks(place, made.cells, zone.get("water", set()), data[zone_id].get("rocks", ()), held):  # a swimmer clear of the model's rocks
+        made.spot_of.pop(ident, None)
     return Place(zone_id, anchors.events(place), made, faults + laid.faults + unmatched, triggers, laid.walks, laid.named, stands, turned, doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes + [a for a in acts.falls(place, made.cells) if a not in holes] + counters, answers[1], gated, shown,
                  tall + acts.grass(place, data[zone_id], zone["walked"] - {tuple(c) for c in held} - {tuple(c) for c in tall},
                                    [(tuple(e["at"]), tuple(made.cells[e["id"]])) for e in anchors.events(place) if e["id"] in made.cells]
@@ -333,7 +352,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
                                    ways)[:max(0, place["behaviors"].count(acts.TALL_GRASS) - len(tall))],
                  land, flows,
                  still,
-                 off=anchors.keepers_off(place, made.cells, made.spot_of, data[zone_id]["spots"]))
+                 off=anchors.keepers_off(place, made.cells, made.spot_of, data[zone_id]["spots"]),
+                 reach=checks.reach(place, zone, made.cells, made.spot_of, turned, walked))
 
 
 LEDGE = {">": (1, 0), "<": (-1, 0), "v": (0, 1), "^": (0, -1)}
@@ -503,6 +523,8 @@ def write(got, folder):
             made["gates"] = p.gates
         if p.shown:
             made["shown"] = p.shown
+        if p.reach:
+            made["reach"] = p.reach
         if p.grass:
             made["grass"] = p.grass
         if p.land:

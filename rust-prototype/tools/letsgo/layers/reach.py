@@ -11,8 +11,8 @@ import sys
 
 import anchors
 import held
-import things
 import walks
+import things
 import zone_form
 
 PEOPLE = re.compile(r"_EventScript_(Brock|Misty|LtSurge|Erika|Koga|Sabrina|Blaine|Giovanni|Lorelei|Bruno|Agatha|Lance|MrFuji|Bill|Chairman|Warden|Captain)$")
@@ -36,9 +36,20 @@ def wanted(maps):
     return out
 
 
-def stays(n):
-    """Who stands there whatever the story does: he blocks."""
-    return str(n.get("flag", "0")) in ("0", "None") and not str(n.get("graphics", "")).endswith(anchors.THINGS + anchors.OBSTACLES)
+SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "reference", "pokefirered", "data", "event_scripts.s")
+
+
+def new_game_flags(path=SCRIPTS):
+    """The hide flags a new game sets (EventScript_ResetAllMapFlags): those people are not there until a script clears it."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read().split("EventScript_ResetAllMapFlags::", 1)[1].split("return", 1)[0]
+    return frozenset(re.findall(r"setflag (FLAG_HIDE_\w+)", text))
+
+
+def stays(n, gone=frozenset()):
+    """Does he stand, the flags in `gone` being set? A person is passed only where his flag is set: a flag to be set later hides him not
+    (walking past everyone who has one passed Silph Co's door with its guard on it)."""
+    return n.get("flag") not in gone and not str(n.get("graphics", "")).endswith(anchors.THINGS + anchors.OBSTACLES)
 
 
 def flood(floors, jumps, starts):
@@ -58,12 +69,12 @@ def flood(floors, jumps, starts):
     return got
 
 
-def their_world(maps, field, targets):
+def their_world(maps, field, targets, gone=frozenset()):
     floors, jumps, starts = {}, collections.defaultdict(list), []
     for name, place in maps.items():
         cells, ledges = zone_form.fr_grid(place)
         opened = set(walks.read(place, field).tiles) if field else set()
-        blocked = {tuple(n["at"]) for n in place.get("npcs", []) if stays(n) and (name, n["local_id"]) not in targets}
+        blocked = {tuple(n["at"]) for n in place.get("npcs", []) if stays(n, gone) and (name, n["local_id"]) not in targets}
         doors = {tuple(w["at"]) for w in place.get("warps", [])}
         width = len(place["tiles"][0])      # by then he surfs
         water = {(i % width, i // width) for i, t in enumerate(place.get("terrains", [])) if t & 2 and not place["cells"][i] & 0x0C00}
@@ -90,7 +101,7 @@ def ride(jumps, lifts):
             jumps[way] += [d for d in doors if d != way]
 
 
-def our_world(maps, zones, layers, targets):
+def our_world(maps, zones, layers, targets, gone=frozenset()):
     by_place = collections.defaultdict(list)
     for layer in layers:
         by_place[layer["firered"]].append(layer)
@@ -110,7 +121,7 @@ def our_world(maps, zones, layers, targets):
             cells -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
             for n in maps[layer["firered"]].get("npcs", []):
                 ident = "npc:%d" % n["local_id"]
-                if ident in layer["cells"] and stays(n) and (layer["firered"], n["local_id"]) not in targets:
+                if ident in layer["cells"] and stays(n, gone) and (layer["firered"], n["local_id"]) not in targets:
                     cells.discard(tuple(layer["cells"][ident]))
         floors[name] = (cells, zone["ledges"])
 
@@ -141,12 +152,12 @@ def talked_from(cell, counter=()):
     return out
 
 
-def reach(maps, zones, layers, field):
+def reach(maps, zones, layers, field, gone=frozenset()):
     """-> [(name, place, FireRed reached, made reached)]; the made one None where the game does not lay him."""
     people = wanted(maps)
     targets = {(p, i) for p, i, _ in people}
-    fr = flood(*their_world(maps, field, targets))
-    made = flood(*our_world(maps, zones, layers, targets))
+    fr = flood(*their_world(maps, field, targets, gone))
+    made = flood(*our_world(maps, zones, layers, targets, gone))
     out = []
     for place, local, name in people:
         n = next(n for n in maps[place]["npcs"] if n["local_id"] == local)
@@ -168,7 +179,7 @@ def all_of(world, data):
     _, maps, zones, layers = things.read(world, data)
     with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
         field = json.load(f)
-    return reach(maps, zones, layers, field)
+    return reach(maps, zones, layers, field, new_game_flags())
 
 
 def with_ours(maps, layers):
@@ -177,7 +188,60 @@ def with_ours(maps, layers):
     for layer in layers:
         theirs = {"npc:%d" % n["local_id"] for n in maps[layer["firered"]].get("npcs", [])}
         ours = [list(c) for k, c in layer["cells"].items() if k.startswith("npc:") and k not in theirs]
-        out.append(dict(layer, stands=list(layer.get("stands", [])) + ours))
+        out.append(dict(layer, blocked=list(layer.get("blocked", [])) + [{"cell": c} for c in ours]))
+    return out
+
+
+# the places whose people and balls give what opens a way (HMs, the Gold Teeth, the FLUTE, keys, tickets, passes, the Tea, the bicycle)
+GIVERS = ("ssanne_captains_office", "route16_house", "safari_secret_house", "safari_zone_west", "safari_wardens_house", "route2_gate_east", "kindle_road_ember_spa",
+          "lavender_volunteer_house", "silph_co_5f", "rocket_hideout_b4f", "pokemon_mansion_b1f", "route25_sea_cottage", "one_island_center", "celadon_condo_1f",
+          "vermilion_fan_club", "cerulean_bike_shop", "icefall_cave_1f", "viridian_mart", "celadon_game_corner")
+
+
+def giver_faults(maps, zones, layers, field):
+    """-> [(place, event, FireRed's step, the made one's or None)] of each giver reached later than FireRed reaches it."""
+    for place in maps.values():
+        posts = walks.posted(field, "%s_OnTransition" % place.get("source")) if field else {}
+        for n in place.get("npcs", []):
+            if n["local_id"] in posts and held.needs(n):
+                n["posted"] = list(posts[n["local_id"]])
+    steps = [s[0] for s in held.STAGES]
+    return [(p, i, steps[a], None if b is None else steps[b]) for (p, i), (a, b) in sorted(held.late(maps, zones, layers).items())
+            if p in GIVERS and i.startswith("npc:")]
+
+
+def posted_faults(maps, layers, field):
+    """-> [(place, event)] of each person whose own made cell is the post a script stands him on till a flag, where FireRed's two differ."""
+    out = []
+    for layer in layers:
+        place = maps[layer["firered"]]
+        made = {(x, z): (a, b) for x, z, a, b in layer.get("named", [])}
+        posts = walks.posted(field, "%s_OnTransition" % place.get("source"))
+        for n in place.get("npcs", []):
+            ident, post = "npc:%d" % n["local_id"], tuple(posts.get(n["local_id"], ()))
+            if post and post != tuple(n["at"]) and ident in layer["cells"] and made.get(post) == tuple(layer["cells"][ident]):
+                out.append((layer["firered"], ident))
+    return out
+
+
+def ways_closed(maps, zones, layers):
+    """-> [(place, events)] where a boulder, tree or rock of the written layer closes a way FireRed's own leaves open (anchors.open_ways
+    would move it): asked after every step that places a thing."""
+    out = []
+    for layer in layers:
+        place = maps.get(layer["firered"])
+        doors = [w for w in (place or {}).get("warps", []) if "warp:%d,%d" % tuple(w["at"]) in layer["cells"]]
+        if not doors or layer["zone"] not in zones:
+            continue
+        width = len(place["tiles"][0])
+        theirs = {(x, y) for y in range(len(place["tiles"])) for x in range(width) if not (place["cells"][y * width + x] >> 10) & 3}
+        zone = zone_form.zone(zones[layer["zone"]])
+        ground = zone["walked"] | zone["water"] | {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
+        ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        cells = {k: tuple(c) for k, c in layer["cells"].items()}
+        moved = anchors.open_ways(place, cells, ground, cells["warp:%d,%d" % tuple(doors[0]["at"])], theirs, tuple(doors[0]["at"]), (), layer.get("trees", []))
+        if moved:
+            out.append((layer["firered"], moved))
     return out
 
 

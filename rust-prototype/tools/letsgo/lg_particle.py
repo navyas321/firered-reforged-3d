@@ -50,7 +50,9 @@ SLOT_REPEAT_STEP = 0x10
 SLOT_CELLS = 0x308     # floats: cells across, cells down
 SLOT_CELLS_STEP = 0x50
 SOFT = 0x994           # byte: 2 the emitter's own program fades by the scene's depth behind its card (every mist), 0 it does not
-SOFT_DISTANCE = 0x9e0  # float, Let's Go's hundredths of a cell: the distance behind at which the card is whole
+SOFT_DISTANCE = 0x5f4  # float, centimetres: the distance behind at which the card is whole (never 0 where SOFT is on)
+NEAR = 0x996           # byte: 1 the card melts away near the lens, between the two distances at NEAR_AT
+NEAR_AT = 0x5d0        # two floats, centimetres
 
 
 class ParticleError(ValueError):
@@ -225,11 +227,13 @@ def read(d, more=None):
             sizes = dict({name: info for name, info in (more or {}).values()}, **infos)
             slots = [x for x in (slot_of(block, k, lent | names, sizes) for k in range(SLOTS)) if x]
             emitters.append(dict(set=set_name, name=cstr(d, e['data'] + 0x10), slots=slots))
-            if len(block) >= SOFT_DISTANCE + 4 and block[SOFT] == 2:
+            if len(block) > SOFT and block[SOFT] == 2:
                 emitters[-1]['soft'] = round(struct.unpack_from('<f', block, SOFT_DISTANCE)[0] / 100, 4)
             # 0x908 = 2: the first picture only shifts where the second is read: it is seen by no card.
             if len(block) > 0x908 and block[0x908] == 2 and any(s.get('slot') == 1 for s in slots):
                 emitters[-1]['shifts'] = True
+            if len(block) > NEAR and block[NEAR] == 1:
+                emitters[-1]['near_fade'] = [round(v / 100, 4) for v in struct.unpack_from('<2f', block, NEAR_AT)]
             elsewhere = unnamed(block, names)
             if elsewhere:
                 emitters[-1]['unnamed'] = elsewhere

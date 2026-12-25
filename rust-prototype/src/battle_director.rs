@@ -3297,7 +3297,9 @@ fn trainers_on_stage(p: &Preferences, stages: &super::battle_stage::Stages, cata
 
 /// The kind's internal number for a cry: SPECIES_ and its key in upper case; an Err names a key that finds none.
 pub(super) fn cry_species(data: &firered_native_prototype::core::Data, species: &str) -> Result<u16, String> {
-    data.ids.get(&format!("SPECIES_{}", species.to_ascii_uppercase())).copied().ok_or_else(|| format!("No cry: the kind {species} has no SPECIES_ number"))
+    // An Alolan form's key ("Rattata_Alola", FV-1) has no number of its own: it cries as its kind.
+    let kind = species.strip_suffix("_Alola").unwrap_or(species);
+    data.ids.get(&format!("SPECIES_{}", kind.to_ascii_uppercase())).copied().ok_or_else(|| format!("No cry: the kind {species} has no SPECIES_ number"))
 }
 
 /// One ask to the sound player: a hook by sound_hooks.rs's table, a cry by the kind's SPECIES_ number (a kind with
@@ -4310,7 +4312,7 @@ fainted!".into(), id: None },
         let battle = firered_native_prototype::battle::Data::source();
         // The 386 kinds, and the Alolan forms beside them (FV-1), which find their kind's cry.
         assert_eq!((battle.species.iter().filter(|s| !s.name.ends_with("_Alola")).count(), battle.species.len()), (386, 404));
-        for kind in battle.species.iter().filter(|s| !s.name.ends_with("_Alola")) {
+        for kind in &battle.species {
             let id = cry_species(&data, &kind.name).unwrap_or_else(|e| panic!("{e}"));
             assert!(firered_native_prototype::sound::cry_id(id).is_some(), "{}: no cry number for {id}", kind.name);
         }
