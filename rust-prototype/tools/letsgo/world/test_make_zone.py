@@ -2413,6 +2413,9 @@ def test_an_emission_material_of_let_s_go_s_glows_by_its_picture_and_colour(tmp_
     out = {m['name']: m for m in j['materials']}
     assert out['ball']['emissiveFactor'] == [1.0, 0.44, 0.0] and 'emissiveTexture' in out['ball']
     assert out['dark']['emissiveFactor'] == [0.25, 0.25, 0.25]
+    # a strength over 1 is the file's own too (the lamps' globes say 10): held at 1 they stood mid blue by day beside Let's Go's white
+    assert out['ball']['extensions']['KHR_materials_emissive_strength'] == dict(emissiveStrength=1.1)
+    assert 'extensions' not in out['dark'] or 'KHR_materials_emissive_strength' not in out['dark']['extensions']
     assert 'emissiveFactor' not in out['plain'] and 'emissiveTexture' not in out['plain']
 
 

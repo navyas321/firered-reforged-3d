@@ -724,7 +724,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         moved = values.get('Tex01_Translate_U', 0.0) % 1.0
         if base >= 0 and shader.startswith('FieldObjectShader') and min(moved, 1.0 - moved) > 1e-3:
             pbr['baseColorTexture']['extensions'] = {'KHR_texture_transform': {'offset': [-round(moved, 6), 0.0]}}
-            j['extensionsUsed'] = ['KHR_texture_transform']
+            j['extensionsUsed'] = sorted({*j.get('extensionsUsed', []), 'KHR_texture_transform'})
         # a baked card picture is already turned: the material says so by name, as the importer's does (letsgo_material `baked_upside_down`)
         name = '%s|%s' % (s['name'], first) if cards.get(index) and first == cards[index][0] else s['name']
         out = dict(name=name, pbrMetallicRoughness=pbr, doubleSided=gf2glb.two_sided(source, mask),
@@ -747,9 +747,12 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         lamp = next((m for m in s['maps'] if m['slot'] == 'EmissionMap' and m['picture']), None)
         if shader == 'FieldObjectShader_Emission' and lamp and glow and any(glow[:3]):
             at = texture(lamp['picture'], wraps_of(lamp['sampler']))
-            if at >= 0:      # its strength up to the colour itself: more is bloom, which the game has not
-                strength = min(1.0, values.get('Emissive_Intensity', 1.0))
-                out.update(emissiveTexture=dict(index=at), emissiveFactor=[round(min(1.0, v) * strength, 4) for v in glow[:3]])
+            if at >= 0:      # its colour, and its strength as the file says it: over 1 (a lamp's globe: 10) in glTF's own word for it
+                strength = values.get('Emissive_Intensity', 1.0)
+                out.update(emissiveTexture=dict(index=at), emissiveFactor=[round(min(1.0, v) * min(1.0, strength), 4) for v in glow[:3]])
+                if strength > 1:
+                    out.setdefault('extensions', {})['KHR_materials_emissive_strength'] = dict(emissiveStrength=round(strength, 4))
+                    j['extensionsUsed'] = sorted({*j.get('extensionsUsed', []), 'KHR_materials_emissive_strength'})
                 if values.get('Emission_UV') == 1:      # placed by the model's second coordinates (Victory Road's columns)
                     out['emissiveTexture']['texCoord'] = 1
         second = next((m for m in s['maps'] if m['slot'] == 'Texture02' and m['picture']), None)
