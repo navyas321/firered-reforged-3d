@@ -59,7 +59,6 @@ KINDS = [
     K('visible', 0x0c, 'PokemonVisible', [who(), ('visible', 'i', 1, 'visible')]),
     K('visible_others', 0x0d, 'PokemonVisibleOther', [('visible', 'i', 0, 'visible')]),
     K('visible_all', 0x0e, 'PokemonVisibleAll', [('visible', 'i', 0, 'visible')], True),
-    K('away', 0xb9, 'SpecialTameVisible', [who(), ('visible', 'i', 1, 'visible')]),
     K('shadow_visible', 0x0f, 'PokemonVisibleShadow', [who(), ('visible', 'i', 1, 'visible')], True),
     K('float', 0x1e, 'PokemonSetEnableFloat', [who(), ('on', 'i', 1, 'enable')]),
     K('tint', 0x18, 'PokemonShaderCol', [who(), ('colour_from', '3', 1, 'start_col'), ('power_from', 'f', 4, 'start_pow'),
@@ -113,6 +112,15 @@ KINDS = [
     K('model_move', 0x50, 'ModelMovePosition', moved('pos')),
     K('model_scale', 0x54, 'ModelScale', scaled()),
     K('model_turn', 0x55, 'ModelRotate', turned()),
+    # The twin of 0x40 by place and length, with the very values of Brilliant Diamond's command in the same moves: the model turns to
+    # face that Pokemon's point; `degrees` added to the turn (a reading), `vertical`: it tips up or down to it too.
+    K('model_turn_to', 0x56, 'ModelRotatePoke', [('toward', 'i', 0, 'dirPoke'), ('node', 'i', 1, 'node'), ('degrees', 'f', 2, 'ofs'),
+                                                 ('vertical', 'i', 3, 'vertical'), ease(4)]),
+    # The twin of 0x45 by place, length and words (no command of Brilliant Diamond's): an effect model goes with that Pokemon's point
+    # while `on`; let go, it stays.
+    K('model_follow', 0x5c, None, [('on', 'i', 0, None), ('who', 'i', 1, None), ('node', 'i', 2, None), ('offset', '3', 3, None)], True),
+    # A Pokemon unseen from here on, also after the file ends, or seen again: what keeps FLY's and DIG's user out between their turns.
+    K('away', 0xb9, 'SpecialTameVisible', [who(), ('visible', 'i', 1, 'visible')]),
     K('model_visible', 0x5a, 'ModelVisible', [('visible', 'i', 0, 'visible')], True),
     K('model_state', 0x6a, 'ModelCahngeAnimationState', [('state', 's', None, 'state')], True),
     K('model_clip', 0x67, 'DprModelAnimationPlayIndex', [('index', 'i', None, 'index')]),
