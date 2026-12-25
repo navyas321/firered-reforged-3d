@@ -689,7 +689,7 @@ pub(super) fn setup(
         super::scene_depth::lender(),
         Camera {
             target: RenderTarget::Image(image.clone().into()),
-            order: -1,
+            order: super::bend_layer::SCENE_ORDER,
             ..default()
         },
         Projection::Orthographic(OrthographicProjection {
@@ -703,7 +703,7 @@ pub(super) fn setup(
         bevy::render::view::Hdr,
         Transform::default(),
     ));
-    // Order 1: the feedback's composing camera (feedback.rs) stands between the scene's (-1) and this one.
+    // Order 1: the feedback's composing camera (feedback.rs, 0) stands between the scene's cameras (bend_layer.rs) and this one.
     c.spawn((Camera2d, Camera { order: 1, ..default() }, IsDefaultUiCamera));
     c.spawn((
         ImageNode::new(image),

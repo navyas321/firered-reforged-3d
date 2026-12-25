@@ -115,14 +115,20 @@ def test_the_return_and_the_faint_are_made_with_the_far_point_and_their_camera(b
 
 
 @there
-def test_the_beam_may_touch_its_root_s_edge_and_the_solid_puff_is_drawn_as_nothing(built):
+def test_the_beam_may_touch_its_root_s_edge_and_the_solid_puff_is_drawn_whole(built):
     from PIL import Image
     out, held = built
     for name in ('ee610', 'ee620'):
         beam, = held[name]['files']['ee600_line.ptcl']
         assert 'open_card' not in beam and beam.get('draw') != 'none'
         center = held[name]['files']['ee600_center.ptcl']
-        assert [e.get('draw') == 'none' for e in center].count(True) == 1
+        # The solid puff, joined with its further picture, fades out before its card's edges: it is drawn.
+        puff, = [e for e in center if e['name'] == 'smoke_impact']
+        assert puff.get('draw') != 'none'
+        with Image.open(os.path.join(out, puff['picture']['file'])) as img:
+            a = img.convert('RGBA').split()[3]
+            assert max(a.crop(side).getextrema()[1] for side in ((0, 0, a.width, 1), (0, a.height - 1, a.width, a.height),
+                                                                (0, 0, 1, a.height), (a.width - 1, 0, a.width, a.height))) <= 32
         assert not any(e.get('open_card') for e in center)
     with Image.open(os.path.join(out, beam['picture']['file'])) as img:
         alpha = img.convert('RGBA').split()[3]
