@@ -648,6 +648,19 @@ mod tests {
         }
     }
 
+    /// The elevator's own entry script (TrainerTower_OnFrame) asks what the floors' does, whether the floor is cleared; FireRed
+    /// runs it there, so the game answers as on the roof instead of ending the script with an error.
+    #[test]
+    fn the_elevator_s_entry_script_is_answered() {
+        let w = World::new();
+        let mut state = w.state(&[30]);
+        w.call(&mut state, func::START_CHALLENGE, 0, 0);
+        let here = layout_offset("trainer_tower_elevator").expect("the elevator is one of the Tower's maps");
+        assert_eq!(w.call(&mut state, func::GET_FLOOR_CLEARED, 0, here).result, Some(1));
+        assert_eq!(w.call(&mut state, func::SHOULD_WARP_TO_COUNTER, 0, here).result, Some(0));
+        w.call(&mut state, func::RESUME_TIMER, 0, here);
+    }
+
     /// TT-8: a SINGLE run from the lobby to the roof through the specials the floors' scripts call: the levels are the party's highest,
     /// no EXP and no money, each floor clears, the Owner gives the prize once and the time is stored.
     #[test]
