@@ -1,4 +1,5 @@
 """The file Setup makes for a move that is played as its game made it (moves/made.py), from a made-up move: nothing is from a game."""
+import copy
 import json
 import os
 import struct
@@ -1118,3 +1119,80 @@ def test_a_picture_no_files_table_names_is_the_one_its_own_file_holds_unnamed():
     assert made.own_unnamed({7, 8}, ['ring'], held) == {}                  # which is which is not said
     assert made.own_unnamed({7}, [], held) == {}                           # nor where two are unnamed
     assert made.own_unnamed(set(), ['ring'], held) == {}
+
+
+def _sky(tmp_path, **more):
+    """A made-up move of one card drawn from two pictures: the first is solid to its sides, the second shuts them."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures', exist_ok=True)
+    Image.new('RGBA', (8, 8), (255, 255, 255, 255)).save(tmp_path / 'pictures' / 'flow.png')
+    shut = Image.new('RGBA', (8, 8), (255, 255, 255, 0))
+    shut.paste((255, 255, 255, 255), (2, 2, 6, 6))
+    shut.save(tmp_path / 'pictures' / 'shut.png')
+    words = {'_ColorTexture1BlendType': 0, '_AlphaTexture1BlendType': 0, '_ColorTexture0Channel': 0, '_AlphaTexture0Channel': 0,
+             '_ColorTexture1Channel': 0, '_AlphaTexture1Channel': 0}
+    emitter = {'name': 'a', 'blend': 'over', 'said': words, 'pictures': {1: {'file': 'pictures/shut.png', 'across': 1, 'down': 1}},
+               'picture': {'file': 'pictures/flow.png', 'across': 1, 'down': 1, 'frames': 1},
+               'places': [{'slide': [0.0, -0.036], 'chance': [1.0, 1.0]}, {}], **more}
+    slots = [{'slot': k, 'picture': n, 'file': n, 'across': 1, 'down': 1, 'cells': 1, 'frames': 1, 'wrap': ['mirror', 'mirror'], 'repeat': [1, 1]}
+             for k, n in enumerate(('flow', 'shut'))]
+    manifest = {'f/f.ptcl': {'emitters': [{'name': 'a', 'slots': slots}]}}
+    before = {'f.ptcl': [emitter]}
+    files = copy.deepcopy(before)
+    for e in files['f.ptcl']:
+        e.pop('said', None), e.pop('pictures', None)
+    files['f.ptcl'][0]['open_card'] = True
+    infos = {'f.ptcl': {}}
+    return files, before, manifest, infos
+
+
+def test_a_held_moves_open_card_of_two_pictures_is_laid_apart(tmp_path):
+    files, before, manifest, infos = _sky(tmp_path)
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    e = files['f.ptcl'][0]
+    assert e['picture']['file'] == 'pictures/flow.png'                    # nothing is baked into the first
+    assert e['picture']['second']['file'] == 'pictures/shut.png'
+    assert e['picture']['wrap'] == [['mirror', 'mirror'], ['mirror', 'mirror']]
+    assert e['places'] == [{'slide': [0.0, -0.036], 'chance': [1.0, 1.0]}, {}]
+    assert 'open_card' not in e and 'said' not in e and 'pictures' not in e
+
+
+def test_a_second_picture_from_another_file_is_laid_apart_too(tmp_path):
+    files, before, manifest, infos = _sky(tmp_path)
+    emitters = manifest['f/f.ptcl']['emitters']
+    emitters[0]['unnamed'] = [(1, 7)]                                      # its slot is in the list: found
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    assert files['f.ptcl'][0]['picture']['second']['file'] == 'pictures/shut.png'
+
+
+def test_a_move_with_no_open_card_and_one_with_a_stand_in_keep_their_records(tmp_path):
+    for stood, marked in (((), False), (('open',), True)):
+        files, before, manifest, infos = _sky(tmp_path)
+        if not marked:
+            del files['f.ptcl'][0]['open_card']
+        was = copy.deepcopy(files)
+        for e in was['f.ptcl']:
+            e.pop('places')
+        made.apart(files, before, manifest, infos, str(tmp_path), stood)
+        assert files == was, (stood, marked)
+
+
+def test_a_card_with_something_not_drawn_stays_as_it_was_and_open(tmp_path):
+    for more in ({'shifted': True}, {'places': [{'turn': [0.0, 1.57, 0.0]}, {}]}, {'blend': 'subtract'}):
+        files, before, manifest, infos = _sky(tmp_path, **more)
+        made.apart(files, before, manifest, infos, str(tmp_path))
+        e = files['f.ptcl'][0]
+        assert e['open_card'] and 'second' not in e['picture'] and 'places' not in e and 'shifted' not in e, more
+    files, before, manifest, infos = _sky(tmp_path)
+    emitters = manifest['f/f.ptcl']['emitters']
+    emitters[0]['slots'].append({'slot': 2, 'picture': 'third', 'file': 'third', 'wrap': ['clamp', 'clamp'], 'repeat': [1, 1]})
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    assert files['f.ptcl'][0]['open_card']
+
+
+def test_a_move_of_two_picture_tails_passes_once_laid_apart(tmp_path):
+    files, before, manifest, infos = _sky(tmp_path, draw='own')
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'f.ptcl', 'handle': 1}]}
+    assert made.lacks(move, files, {}) == ['a card open at its edge']
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    assert made.lacks(move, files, {}) == []
