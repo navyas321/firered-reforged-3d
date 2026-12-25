@@ -4291,6 +4291,29 @@ def afloat(cells, spot, path):
     return [round(at[0] + (m if i == 0 else 0), 4), at[1], round(at[2] + (m if i == 1 else 0), 4)]
 
 
+def fades_away(romfs, model):
+    """Whether the placed model's own clip (`<model>.gfbanm`) takes a material's alpha (`OnGameAlpha`) from some to none: a cover
+    Let's Go lifts."""
+    path = os.path.join(romfs, 'bin', 'field', 'model', 'anm', model.rsplit('.', 1)[0] + '.gfbanm')
+    if not os.path.isfile(path):
+        return False
+    try:
+        with open(path, 'rb') as f:
+            read = material_anim.decode(f.read())
+    except material_anim.MaterialAnimError:
+        return False
+    fades = [tracks['OnGameAlpha']['keys'] for tracks in read['materials'].values() if 'OnGameAlpha' in tracks]
+    return any(keys[0][-1] > 0 and keys[-1][-1] == 0 for keys in fades)
+
+
+def over_walked(cells, uri_data, at, turn, scale):
+    """Whether the made piece's ground box, stood at `at`, holds a cell that is walked."""
+    points = [p for _, three in made_triangles(uri_data, at, turn, scale) for p in three]
+    xs, zs = [p[0] for p in points], [p[2] for p in points]
+    return any(cells[z][x] != '#' for z in range(max(0, math.floor(min(zs) + 0.5)), min(len(cells), math.ceil(max(zs) - 0.5)))
+               for x in range(max(0, math.floor(min(xs) + 0.5)), min(len(cells[z]), math.ceil(max(xs) - 0.5))))
+
+
 def place(zone, pieces, log, shut=None, taken=None, idle=()):
     """(the pieces of models/<zone>.json, the files they are made of) for a zone file's spots that name a model."""
     out, files, stood = [], set(), set()
@@ -4314,6 +4337,13 @@ def place(zone, pieces, log, shut=None, taken=None, idle=()):
             at = [[x + 0.5, zone['heights'][z][x] / 100 if 'heights' in zone else 0.0, z + 0.5] for x, z in cells]
         gate = (shut or {}).get(spot.get('id'))
         gone = (taken or {}).get(spot.get('id'))
+        # A cover Let's Go fades away once its own condition holds, over cells FireRed lets the player walk: it stands lifted.
+        if spot.get('conditioned') and not gate and zone.get('cells') and fades_away(pieces.romfs, spot['model']):
+            with open(os.path.join(pieces.world, uri), 'rb') as f:
+                data = f.read()
+            if all(over_walked(zone['cells'], data, a, spot.get('turn', 0), spot.get('scale', [1, 1, 1])) for a in at):
+                log('world: %s: %s stands lifted (%s)' % (zone.get('zone'), spot['model'], spot['id']))
+                continue
         out += [dict(model=uri, at=a, turn=spot.get('turn', 0), scale=spot.get('scale', [1, 1, 1]), **({'gate': gate} if gate else {}),
                      **({'removable': gone} if gone else {}),
                      **({'heal': pieces.heal()} if spot['model'] == 'pc_machine.gfbmdl' else {})) for a in at]
