@@ -1859,6 +1859,7 @@ def free_place(cells, covers, want, taken, from_z=None):
     return best[1], best[2], best[0][0]
 
 
+FERRY_LEAST = 0.6      # the ferry house is never drawn smaller than this of Let's Go's own (SIZES' least)
 WAYS = dict(north=(0, -1), south=(0, 1), west=(-1, 0), east=(1, 0))      # the way an arrow door is walked through
 
 
@@ -1884,7 +1885,7 @@ def buildings(zone, zones, pieces, log=print, warps=()):
         if door.get('dir') == 'south' and door.get('to', '').endswith('_harbor') and door.get('cells'):
             foot = block_from(zone.get('cells', []), (x, z + 1))
             if foot:
-                kind = 'hall'
+                kind = 'ferry'
         if not kind or kind not in table:
             continue
         found = pieces.building(table[kind]['from'], table[kind]['door'], *([made_buildings.gate] if cave else []))
@@ -1892,12 +1893,15 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             log('world: %s: no %s is cut from %s: the door %s stands in the trees' % (zone['zone'], kind, table[kind]['from'], door['id']))
             continue
         uri, pictures, covers, lift, leaf = found
-        if foot:      # FireRed draws the hall from behind: no door leaf, and it stands south of its door, over the water as FireRed's roof does
-            (at_x, at_z), under, _ = free_place(zone.get('cells', []), covers, foot, cells, from_z=z + 1)
+        if foot:      # FireRed's ferry house: a low house as wide as its cells, turned so its front is at FireRed's door north of it
+            row = [c[0] for c in foot if c[1] == z + 1]
+            size = max(FERRY_LEAST, min(1, round((max(row) + 1 - min(row)) / (covers[2] - covers[0]), 4)))
+            at_x = (min(row) + max(row) + 1) / 2 + size * ((covers[0] + covers[2]) / 2 - 0.5)
+            at_z = z + 1 + size * (covers[3] - 0.5)
             height = heights[max(c[1] for c in foot)][x] / UNITS if heights else 0.0
-            rows.append(dict(model=uri, at=[at_x + 0.5, round(height + lift, 4), at_z + 0.5], turn=0, scale=[1, 1, 1], house=door['id']))
+            rows.append(dict(model=uri, at=[round(at_x, 4), round(height + lift * size, 4), round(at_z, 4)], turn=180, scale=[size, size, size], house=door['id']))
             files |= {uri, *pictures}
-            cells |= under | foot      # (FireRed's roof there is this hall: no second house for it)
+            cells |= foot      # (FireRed's roof there is this house: no second one for it)
             continue
         height = heights[z][x] / UNITS if heights else 0.0
         ways = {tuple(c) for other in zone.get('doors', []) if other is not door for c in other.get('cells', [])}
