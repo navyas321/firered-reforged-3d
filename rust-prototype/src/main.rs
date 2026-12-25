@@ -1827,6 +1827,7 @@ fn main() {
         .init_resource::<teleporter_screen::TeleporterDraw>()
         .init_resource::<cell_screen::CellPlay>()
         .add_systems(Update, cell_screen::seen_where_they_go.after(cell_screen::update))
+        .add_systems(Update, cell_screen::shift_moved.after(cell_screen::update))
         .add_systems(Update, cell_screen::find_players.before(cell_screen::update))
         .add_systems(Update, teleporter_screen::update.after(models::update))
         .init_resource::<ss_anne_screen::ShipDraw>()

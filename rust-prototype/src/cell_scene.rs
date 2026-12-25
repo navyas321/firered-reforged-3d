@@ -117,7 +117,10 @@ impl Cell {
 
     /// How far off its place each moved thing stands at `frame`.
     pub fn moved_at(&self, frame: u32) -> impl Iterator<Item = (&[String], [f32; 3])> {
-        self.moved.iter().map(move |m| (m.nodes.as_slice(), [0.; 3]))
+        self.moved.iter().map(move |m| {
+            let key = m.keys.iter().rev().find(|k| k[0] <= frame as f32);
+            (m.nodes.as_slice(), key.map_or([0.; 3], |k| [k[1], k[2], k[3]]))
+        })
     }
 
     /// The camera at `frame`, the frames between two kept between; the room's metres laid where the game stands them.
@@ -128,7 +131,12 @@ impl Cell {
         let (i, k) = (f as usize, f.fract());
         let j = (i + 1).min(last);
         let pos = std::array::from_fn(|a| c.position[i][a] + (c.position[j][a] - c.position[i][a]) * k);
-        let (a, b) = (c.rotation[i], c.rotation[j]);
+        // With PIKACHU in the picture the face shot is Let's Go's own.
+        let turn = |f: usize| {
+            let own = self.camera_own.as_ref().filter(|_| self.partner);
+            own.and_then(|o| f.checked_sub(o.first as usize).and_then(|n| o.rotation.get(n))).copied().unwrap_or(c.rotation[f])
+        };
+        let (a, b) = (turn(i), turn(j));
         let way = if a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>() < 0. { -1. } else { 1. };
         let mixed: [f32; 4] = std::array::from_fn(|n| a[n] + (b[n] * way - a[n]) * k);
         let long = mixed.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
@@ -142,7 +150,9 @@ impl Cell {
         let mut steps = Vec::new();
         for (handle, e) in self.effects.iter().enumerate().filter(|(_, e)| self.files.contains_key(&e.name)) {
             let cm = e.at.map(|v| v * 100.);
-            steps.push(serde_json::json!({"at": e.start, "to": e.end.max(e.start + 1) - 1, "do": "particle", "handle": handle, "file": e.name}));
+            // An effect's end stops its emitters; the cards in the air live out their own lives (the smoke BILL walks out of).
+            steps.push(serde_json::json!({"at": e.start, "to": self.frames, "do": "particle", "handle": handle, "file": e.name}));
+            steps.push(serde_json::json!({"at": e.end.max(e.start + 1), "to": e.end.max(e.start + 1), "do": "particle_stop", "handle": handle}));
             steps.push(serde_json::json!({"at": e.start, "to": e.start, "do": "particle_place", "handle": handle, "who": 0, "node": 0, "pos": cm}));
             steps.push(serde_json::json!({"at": e.start, "to": e.start, "do": "particle_scale", "handle": handle, "scale": e.scale}));
         }
@@ -180,7 +190,9 @@ impl Cell {
 
     /// The waves of the cues passed going from frame `from` (None: the scene's start, frame 0's cues with it) to frame `to`.
     pub fn waves_in(&self, from: Option<u32>, to: u32) -> impl Iterator<Item = &str> {
+        // The two partners' own cries: PIKACHU's only when it is in the picture, EEVEE's never (FireRed has no partner EEVEE).
         self.cues.iter().filter(move |(at, _)| from.is_none_or(|f| *at > f) && *at <= to)
+            .filter(move |(_, name)| !name.contains("_evee_") && (self.partner || !name.contains("_pk_")))
             .flat_map(|(_, name)| self.waves.get(name).into_iter().flatten().map(String::as_str))
     }
 

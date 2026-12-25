@@ -85,11 +85,37 @@ const PIKACHU: u16 = 25;
 #[derive(Component)]
 pub(super) struct Shifted(Vec3);
 
-/// Moves what the stage's motion carries off, and puts it back after the scene.
-pub(super) fn shift_moved(_c: Commands, _play: Res<CellPlay>) {}
+/// Moves what the stage's motion carries off (the made room's cup, lamp, shelf and sofa set, the added parts) by the frame's
+/// offset, and puts it back after the scene.
+#[allow(clippy::type_complexity)]
+pub(super) fn shift_moved(mut c: Commands, play: Res<CellPlay>, mut nodes: Query<(Entity, &Name, &mut Transform, Option<&Shifted>, Option<&ChildOf>)>, above: Query<&GlobalTransform>) {
+    let now = play.scene.as_ref().zip(play.at).map(|((scene, _), at)| scene.moved_at(at as u32).collect::<Vec<_>>());
+    for (e, name, mut place, shifted, parent) in &mut nodes {
+        let off = now.as_ref().and_then(|moved| moved.iter().find(|(names, _)| names.iter().any(|n| n == name.as_str())));
+        let Some((_, off)) = off else {
+            if let Some(was) = shifted {
+                place.translation = was.0;
+                c.entity(e).remove::<Shifted>();
+            }
+            continue;
+        };
+        let rest = shifted.map_or(place.translation, |s| s.0);
+        if shifted.is_none() {
+            c.entity(e).try_insert(Shifted(rest));
+        }
+        let mut by = Vec3::from(*off);
+        if let Some(over) = parent.and_then(|p| above.get(p.parent()).ok()) {
+            by = over.affine().inverse().transform_vector3(by);
+        }
+        place.translation = rest + by;
+    }
+}
 
 /// Whether this motion's model is drawn: of the two players' only the chosen one's, of the two partners' only PIKACHU when it follows.
-fn drawn(clip: &str, girl: bool, _partner: bool) -> bool {
+fn drawn(clip: &str, girl: bool, partner: bool) -> bool {
+    if clip.starts_with("ev0330_bd") {
+        return partner && clip.starts_with("ev0330_bd0001");
+    }
     !clip.starts_with(if girl { "ev0330_tr0001" } else { "ev0330_tr0002" })
 }
 
@@ -135,6 +161,9 @@ pub(super) fn update(
     }
     if starts(&s.game.map, !map.heights.is_empty(), working, play.scene.is_some(), play.played) {
         (play.at, play.played, play.heard) = (Some(0.), true, None);
+        if let Some((scene, _)) = &mut play.scene {
+            scene.partner = session.as_ref().is_some_and(|x| firered_native_prototype::field_move::follower_slot(&x.state).is_some_and(|i| x.state.party[i].species == PIKACHU));
+        }
         if let (Some((folder, _)), Some((scene, _))) = (zones.as_deref().and_then(|z| z.0.as_ref()), &mut play.scene) {
             if let Some((zone, _)) = super::zone_scene::shown(map, s.world.laid.as_deref(), s.game.position).first() {
                 scene.room = room_of(folder, zone);
@@ -173,7 +202,7 @@ pub(super) fn update(
 
     // One model a track, the one its latest motion moves; its motion held at the scene's frame.
     let girl = session.is_some_and(|x| x.state.girl);
-    let wanted: Vec<&Clip> = scene.clips_at(frame).into_iter().filter(|w| drawn(&w.name, girl, false)).collect();
+    let wanted: Vec<&Clip> = scene.clips_at(frame).into_iter().filter(|w| drawn(&w.name, girl, scene.partner)).collect();
     for (e, model, ..) in &models {
         if !wanted.iter().any(|w| w.name == model.name && w.start == model.began) {
             c.entity(e).despawn();
