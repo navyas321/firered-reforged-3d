@@ -1087,10 +1087,50 @@ fn before_trigger(line: &[Cell], at: Cell, facing: Cell, free: impl Fn(Cell) -> 
     })
 }
 
+thread_local! {
+    /// The made line's cell a walk-into-line scene is entered at, in place of its first: the story proof tries each in turn.
+    pub(super) static ENTER_AT: std::cell::Cell<Option<(i32, i32)>> = const { std::cell::Cell::new(None) };
+}
+
+/// The trigger a scene walks into, by its `about` (`<map>: <trigger's name> (walk into the line)`).
+fn line_name(about: &str) -> Option<&str> {
+    about.split_once(" (walk into the line)").and_then(|(head, _)| head.split_once(": ")).map(|(_, name)| name)
+}
+
+/// The cells of a trigger line a player can step onto from off it, each once: free, with a free side that is not the line's.
+fn enterable(line: &[Cell], free: impl Fn(Cell) -> bool) -> Vec<Cell> {
+    let mut cells: Vec<Cell> = Vec::new();
+    for &c in line {
+        let entered = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().any(|d| {
+            let side = Cell(c.0 - d.0, c.1 - d.1);
+            !line.contains(&side) && free(side)
+        });
+        if entered && free(c) && !cells.contains(&c) {
+            cells.push(c);
+        }
+    }
+    cells
+}
+
+/// The made line's cells the start of `spec` does not enter, those a player can step onto: each is another way into the same scene.
+pub(super) fn other_line_cells(spec: &str, about: &str, world: &World, intro: &Intro) -> Vec<(i32, i32)> {
+    let (Some(name), Some(laid)) = (line_name(about), &world.laid) else { return Vec::new() };
+    let mut game = Game::new_game(world, intro);
+    let Ok(session) = scene(spec, &mut game, world, intro) else { return Vec::new() };
+    let mut data = actors::Data::source();
+    laid.lay_actors(&mut data);
+    let Some(people) = data.maps.get(&game.map) else { return Vec::new() };
+    let map = world.map(&game.map);
+    let line: Vec<Cell> = people.coords.iter().filter(|c| c.script.ends_with(name)).map(|c| c.at).collect();
+    let free = |c: Cell| map.terrain_walkable(c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
+    let ahead = game.position.offset(game.facing);
+    enterable(&line, free).into_iter().filter(|&c| c != ahead).map(|c| (c.0, c.1)).collect()
+}
+
 /// A scene that walks into a trigger line (`<map>: <trigger's name> (walk into the line)`) starts before the line where this world has
 /// it: a zone's trigger lies where the layer laid it, not beside FireRed's cell.
 fn walked_into(about: &str, session: &Session, game: &mut Game, world: &World) {
-    let Some(name) = about.split_once(" (walk into the line)").and_then(|(head, _)| head.split_once(": ")).map(|(_, name)| name) else { return };
+    let Some(name) = line_name(about) else { return };
     let Some(laid) = &world.laid else { return };
     let mut data = actors::Data::source();
     laid.lay_actors(&mut data);
@@ -1100,7 +1140,8 @@ fn walked_into(about: &str, session: &Session, game: &mut Game, world: &World) {
     let map = world.map(&game.map);
     let event: Vec<Cell> = people.coords.iter().filter(|c| c.script.ends_with(name)).map(|c| c.at).collect();
     let near = |c: &Cell| (c.0 - game.position.0).abs() + (c.1 - game.position.1).abs();
-    let cells: Vec<Cell> = event.iter().copied().min_by_key(|c| (map.elevation(*c) == 1, event.first() != Some(c), near(c))).into_iter().collect();
+    let asked = ENTER_AT.get().map(|(x, y)| Cell(x, y)).filter(|c| event.contains(c));
+    let cells: Vec<Cell> = asked.or_else(|| event.iter().copied().min_by_key(|c| (map.elevation(*c) == 1, event.first() != Some(c), near(c)))).into_iter().collect();
     // (nor on a trigger of another name: a step along its own line fires nothing, ssanne_2f_corridor-3)
     let free = |c: Cell| map.terrain_walkable(c) && !people.coords.iter().any(|t| t.at == c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
     // (before the line on a cell no trainer watches, where there is one; a start that stands there already stays)
@@ -1345,6 +1386,18 @@ mod tests {
         assert_eq!(dry_else_surfing(floor, |_| true, start), Some((Cell(5, 4), Cell(0, -1), true)), "all sea: surfing");
         assert_eq!(dry_else_surfing(floor, |c| c == Cell(5, 4), start), Some((Cell(4, 3), Cell(1, 0), false)), "a dry side goes first");
         assert_eq!(dry_else_surfing(|_| false, |_| true, start), None);
+    }
+
+    /// Each cell of a trigger line a player can step onto from off it is a way into its scene; one walled in by the line's own is not.
+    #[test]
+    fn a_trigger_line_is_entered_at_every_cell_a_player_can_step_onto() {
+        let row = [Cell(3, 5), Cell(4, 5), Cell(5, 5), Cell(4, 5)];
+        assert_eq!(enterable(&row, |_| true), vec![Cell(3, 5), Cell(4, 5), Cell(5, 5)], "each once");
+        assert_eq!(enterable(&row, |c| c != Cell(5, 5)), vec![Cell(3, 5), Cell(4, 5)], "not a wall's cell");
+        assert_eq!(enterable(&row, |c| c.1 == 5), vec![], "nothing to step from along its own row");
+        let block: Vec<Cell> = (0..3).flat_map(|x| (0..3).map(move |y| Cell(x, y))).collect();
+        assert_eq!(enterable(&block, |_| true).len(), 8, "the middle is reached only across the line");
+        assert_eq!(line_name("vermilion: CheckTicketRight (walk into the line), at the start of leg K03"), Some("CheckTicketRight"));
     }
 
     #[test]

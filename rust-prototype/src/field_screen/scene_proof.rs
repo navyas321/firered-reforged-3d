@@ -1443,6 +1443,24 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         let walked_firered = if beside.is_some() { WALKED.take() } else { Vec::new() };
         judge_walks(&name, &walked_made, &walked_firered, made, firered);
         let stood_firered = STOOD.take();
+        // A row enters its trigger line at one cell; each other cell a player can step onto is entered too and held to the same.
+        if let (Some(theirs), false) = (&beside, matches!(on_made, End::NotJudged(_))) {
+            for (x, y) in state_maker::other_line_cells(&spec, about, &made.world, &made.intro) {
+                let cell = format!("{name}@{x},{y}");
+                println!("PROOF RUN made {spec} entered at {x},{y}");
+                state_maker::ENTER_AT.set(Some((x, y)));
+                let end = tried(&spec, about, &[], made);
+                state_maker::ENTER_AT.set(None);
+                let tally = WALKS.get();
+                judge_walks(&cell, &WALKED.take(), &walked_firered, made, firered);
+                WALKS.set(tally);
+                STOOD.take();
+                let v = verdict(&end, Some(theirs));
+                if v == Verdict::GameFault {
+                    println!("PROOF LINE CELL {}", line(&cell, v, &end, Some(theirs)));
+                }
+            }
+        }
         for to in ways_lost(&stood_made, &stood_firered) {
             println!("PROOF WALK OFF {name} | to be read: the start on {} is not reached from the way to {to}, which reaches it on FireRed's maps", stood_made.map);
         }
