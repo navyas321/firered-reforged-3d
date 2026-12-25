@@ -116,6 +116,8 @@ pub(super) fn draped(floor: &Transform, height: &dyn Fn(f32, f32) -> f32) -> (Ve
 /// flat one's length left a light strip short of it or lay twice as dark beyond it.
 pub(super) fn draped_to(floor: &Transform, height: &dyn Fn(f32, f32) -> f32, stands: Option<(Vec3, Vec3, f32)>) -> (Vec<[f32; 3]>, Vec<u32>) {
     let n = DRAPE + 1;
+    // The far line lies on the ground where a standing veil meets it: a finger over it, the two darkened that finger twice.
+    let lift = |row: usize| if row == DRAPE && stands.is_some() { 0.001 } else { 0.02 };
     // How long each line along the veil is, in the flat veil's own length.
     let reach: Vec<f32> = (0..n)
         .map(|i| {
@@ -130,7 +132,7 @@ pub(super) fn draped_to(floor: &Transform, height: &dyn Fn(f32, f32) -> f32, sta
             let mut share = 1.0_f32;
             for _ in 0..6 {
                 let p = near + step * share;
-                let p = Vec3::new(p.x, height(p.x, p.z) + 0.02, p.z);
+                let p = Vec3::new(p.x, height(p.x, p.z) + lift(DRAPE), p.z);
                 share = (share + (deep - (p - pos).dot(forward)) / along).clamp(0.1, 2.);
             }
             share
@@ -140,7 +142,7 @@ pub(super) fn draped_to(floor: &Transform, height: &dyn Fn(f32, f32) -> f32, sta
         .map(|i| {
             let down = (i / n) as f32 / DRAPE as f32 * reach[i % n] - 0.5;
             let p = floor.transform_point(Vec3::new((i % n) as f32 / DRAPE as f32 - 0.5, down, 0.));
-            [p.x, height(p.x, p.z) + 0.02, p.z]
+            [p.x, height(p.x, p.z) + lift(i / n), p.z]
         })
         .collect();
     let tris = (0..DRAPE * DRAPE)
@@ -242,7 +244,7 @@ fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides:
         let visible = if stage.visible[who] { 1. } else { 0. };
         let [_, yaw, roll] = stage.turn[who];
         out.pose[sides[who]] = move_tasks::Pose { offset: stage.offset[who], scale: stage.scale[who], yaw, roll, visible };
-        out.battler_tint[sides[who]] = made_wash(stage.wash[who]);
+        out.battler_tint[sides[who]] = made_wash(stage.wash[who], who == 0);
         out.boxes_hidden[sides[who]] = !stage.boxes[who];
     }
     out
@@ -496,12 +498,16 @@ pub(super) fn update(
 }
 
 /// The wash a made move's `tint` puts on a Pokemon.
-fn made_wash(w: [f32; 4]) -> [f32; 4] {
+fn made_wash(w: [f32; 4], user: bool) -> [f32; 4] {
     // Bounded as our own moves' washes are (move_tasks: at most 0.65 of the colour).
-    [w[0], w[1], w[2], w[3].min(0.65)]
+    // But a made move's own darkening of its user goes as far as its file says (Harden turns it black); light does not.
+    let most = if user { 0.65 + 0.35 * (1. - w[0].max(w[1]).max(w[2]).clamp(0., 1.)) } else { 0.65 };
+    [w[0], w[1], w[2], w[3].min(most)]
 }
 
-fn washed(c: [f32; 4], base: Color) -> (Color, LinearRgba) {
+/// (the colour, the light to add, and the share of its own light and shine the material keeps: all of it up to the bound, none
+/// under a whole black)
+fn washed(c: [f32; 4], base: Color) -> (Color, LinearRgba, f32) {
     let b = base.to_linear();
     let a = c[3].clamp(0., 1.);
     let tint = Color::srgb(c[0], c[1], c[2]).to_linear();
@@ -509,6 +515,7 @@ fn washed(c: [f32; 4], base: Color) -> (Color, LinearRgba) {
     (
         Color::LinearRgba(LinearRgba::new(mix(b.red, tint.red), mix(b.green, tint.green), mix(b.blue, tint.blue), b.alpha)),
         LinearRgba::new(tint.red * a, tint.green * a, tint.blue * a, 1.),
+        1. - ((a - 0.65) / 0.35).max(0.) * (1. - c[0].max(c[1]).max(c[2]).clamp(0., 1.)),
     )
 }
 
@@ -546,18 +553,20 @@ pub(super) fn apply_wash(
                     match had.and_then(|h| h.standard.as_ref()) {
                         Some((_, copy)) => {
                             let original = had.and_then(|h| h.standard.as_ref()).map(|(o, _)| o.clone());
-                            if let (Some(original), Some(mat)) = (original.and_then(|o| std_assets.get(&o).map(|o| (o.base_color, o.emissive))), std_assets.get_mut(copy)) {
-                                let (col, em) = washed(w, original.0);
+                            if let (Some(original), Some(mat)) = (original.and_then(|o| std_assets.get(&o).map(|o| (o.base_color, o.emissive, o.reflectance))), std_assets.get_mut(copy)) {
+                                let (col, em, keep) = washed(w, original.0);
                                 mat.base_color = col;
-                                mat.emissive = LinearRgba::new(original.1.red + em.red, original.1.green + em.green, original.1.blue + em.blue, 1.);
+                                mat.reflectance = original.2 * keep;
+                                mat.emissive = LinearRgba::new(original.1.red * keep + em.red, original.1.green * keep + em.green, original.1.blue * keep + em.blue, 1.);
                             }
                         }
                         None => {
                             let Some(src) = std_assets.get(&m.0).cloned() else { continue };
-                            let (col, em) = washed(w, src.base_color);
+                            let (col, em, keep) = washed(w, src.base_color);
                             let mut copy = src.clone();
                             copy.base_color = col;
-                            copy.emissive = LinearRgba::new(src.emissive.red + em.red, src.emissive.green + em.green, src.emissive.blue + em.blue, 1.);
+                            copy.reflectance = src.reflectance * keep;
+                            copy.emissive = LinearRgba::new(src.emissive.red * keep + em.red, src.emissive.green * keep + em.green, src.emissive.blue * keep + em.blue, 1.);
                             let copy = std_assets.add(copy);
                             c.entity(e).try_insert((Washed { standard: Some((m.0.clone(), copy.clone())), field: None }, MeshMaterial3d(copy)));
                         }
@@ -566,19 +575,21 @@ pub(super) fn apply_wash(
                 if let Ok((m, had)) = field.get(e) {
                     match had.and_then(|h| h.field.as_ref()) {
                         Some((original, copy)) => {
-                            let src = field_assets.get(original).map(|o| (o.base.base_color, o.base.emissive));
+                            let src = field_assets.get(original).map(|o| (o.base.base_color, o.base.emissive, o.base.reflectance));
                             if let (Some(src), Some(mat)) = (src, field_assets.get_mut(copy)) {
-                                let (col, em) = washed(w, src.0);
+                                let (col, em, keep) = washed(w, src.0);
                                 mat.base.base_color = col;
-                                mat.base.emissive = LinearRgba::new(src.1.red + em.red, src.1.green + em.green, src.1.blue + em.blue, 1.);
+                                mat.base.reflectance = src.2 * keep;
+                                mat.base.emissive = LinearRgba::new(src.1.red * keep + em.red, src.1.green * keep + em.green, src.1.blue * keep + em.blue, 1.);
                             }
                         }
                         None => {
                             let Some(src) = field_assets.get(&m.0).cloned() else { continue };
-                            let (col, em) = washed(w, src.base.base_color);
+                            let (col, em, keep) = washed(w, src.base.base_color);
                             let mut copy = src.clone();
                             copy.base.base_color = col;
-                            copy.base.emissive = LinearRgba::new(src.base.emissive.red + em.red, src.base.emissive.green + em.green, src.base.emissive.blue + em.blue, 1.);
+                            copy.base.reflectance = src.base.reflectance * keep;
+                            copy.base.emissive = LinearRgba::new(src.base.emissive.red * keep + em.red, src.base.emissive.green * keep + em.green, src.base.emissive.blue * keep + em.blue, 1.);
                             let copy = field_assets.add(copy);
                             c.entity(e).try_insert((Washed { standard: None, field: Some((m.0.clone(), copy.clone())) }, MeshMaterial3d(copy)));
                         }
@@ -725,13 +736,17 @@ mod tests {
         assert_eq!(StandardMaterial::default().depth_bias, 0., "a move's own parts are sorted by where they are");
     }
 
-    /// Harden tints its user black at full power: the Pokemon stays a Pokemon, its own colours under the wash.
+    /// Let's Go's Harden turns its user flat black for a moment (its frames: reference harden sheet, frame 34): the file's power 1
+    /// stands for the user's darkening. A wash of light on it, and any wash on the other side, keep the bound.
     #[test]
-    fn a_made_move_s_black_wash_leaves_the_pokemon_its_shading() {
-        let (colour, _) = washed(made_wash([0., 0., 0., 1.]), Color::WHITE);
+    fn a_made_move_darkens_its_user_as_far_as_its_file_says() {
+        let (colour, _, keep) = washed(made_wash([0., 0., 0., 1.], true), Color::WHITE);
         let c = colour.to_linear();
-        assert!(c.red > 0.3 && c.green > 0.3 && c.blue > 0.3, "not one flat black shape: {c:?}");
-        assert_eq!(made_wash([0.2, 0., 0.8, 0.4]), [0.2, 0., 0.8, 0.4], "a wash under the bound is as the file says");
+        assert!(c.red < 1e-6 && c.green < 1e-6 && c.blue < 1e-6 && keep < 1e-6, "flat black: {c:?} {keep}");
+        assert_eq!(made_wash([1., 1., 1., 1.], true)[3], 0.65, "a flash of white keeps the bound");
+        assert_eq!(made_wash([0., 0., 0., 1.], false)[3], 0.65, "the other side keeps it");
+        assert_eq!(made_wash([0.2, 0., 0.8, 0.4], true), [0.2, 0., 0.8, 0.4], "a wash under the bound is as the file says");
+        assert_eq!(washed([0., 0., 0., 0.65], Color::WHITE).2, 1., "up to the bound its own light and shine stay");
     }
 
     #[test]
@@ -816,6 +831,8 @@ mod tests {
             for p in &at[(DRAPE + 1) * DRAPE..] {
                 let deep = (Vec3::from(*p) - pos).dot(forward);
                 assert!((deep - reach).abs() < 0.05, "rise {rise}: the far edge lies {deep} deep, not {reach}");
+                // On the ground itself there: lifted, it lay over the standing veil's foot and drew a dark line across the field.
+                assert!((p[1] - height(p[0], p[2])).abs() < 0.002, "rise {rise}: the far edge stands {} over the ground", p[1] - height(p[0], p[2]));
             }
         }
     }
