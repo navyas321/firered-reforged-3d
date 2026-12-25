@@ -1,0 +1,7 @@
+{
+  "id": "effects-bill-front-wall",
+  "areas": "all",
+  "changes": "Bill's room has its front wall while the cell separator plays",
+  "gains": "the front wall of Bill's room in the scene",
+  "at": "2.1.1"
+}
