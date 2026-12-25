@@ -128,6 +128,8 @@ pub(super) struct Character {
     gliding: bool,
     /// The treading sway his rotation carries this frame (radians), taken off before the next turn is blended.
     sway: f32,
+    /// How far a treading person is from his standing stance (0) to the place of his treading clip (1).
+    floating: f32,
     /// How high the rider's origin stands above the player's cell (the mount's raise), metres: 0 when not riding.
     rider_lift: f32,
     /// Its hop, and how high that has it now (gait::Hopping: a hop cut short comes down, never in one frame).
@@ -203,6 +205,8 @@ pub(super) struct Model {
     ride_top: f32,
     /// How high the importer raised the model to stand it on the floor, metres (0 where it says none).
     lift_m: f32,
+    /// The mean height of the waist in the model's treading clip `Float`, metres (the importer's `float_waist_m`; 0 without it).
+    float_waist_m: f32,
     /// The model's longest side in metres at its own size, from the importer for a thing (0 when unknown): what a close view
     /// scales it by (exhibit.rs).
     extent: f32,
@@ -2494,7 +2498,7 @@ pub(super) struct Playback {
     /// Idle, Walk, Run, then Attack (the physical clip), Hurt, Faint and Special (the special clip), and a person's
     /// Throw, LoseStart and Lose. A pack that lacks one uses the other attack clip, then its Idle (W-1, WS-3). A
     /// trainer's Idle is its BattleIdle where the model has it.
-    clips: [AnimationNodeIndex; 15],
+    clips: [AnimationNodeIndex; 16],
     current: usize,
     /// The model's riding motions by name (every clip called `Ride...`), and the one playing now (Character::ride).
     named: Vec<(String, AnimationNodeIndex)>,
@@ -2502,7 +2506,7 @@ pub(super) struct Playback {
     /// Where a warped Walk or Run is in its cycle (gait::Warp).
     phase: f32,
 }
-const MOTIONS: [&str; 15] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow", "Sleep", "Sit"];
+const MOTIONS: [&str; 16] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow", "Sleep", "Sit", "Float"];
 /// A sleeping battler's own motion (Let's Go's kw21_sleepA, 19 kinds). A pack without one has its Idle in that place and the battler idles
 /// slowly instead (`sleep_motion`). (kw20_drowseA is not used: its pose has the eyes open, picture-checked.)
 const SLEEP: usize = 13;
@@ -2533,6 +2537,13 @@ pub(super) fn bow_clip_frame(f: f32) -> f32 {
 const TALK: usize = 11;
 /// A person's chair loop (Let's Go's fi0032_chairwait01_loop), played by one who is on a seat (BUG-e08b971d).
 const SIT: usize = 14;
+/// Let's Go's treading clip (the player character's `fi0160_float01_loop`, lent to the swimmers by Setup).
+const FLOAT: usize = 15;
+/// What a person who treads water plays in place of standing or walking: the treading clip, where his model has it. Talking, a
+/// battle and everything else keep their own motion.
+fn swim_motion(want: usize, treads: bool, has_clip: bool) -> usize {
+    if treads && has_clip && want < 3 { FLOAT } else { want }
+}
 /// The seat a person sits down on, of the height one stands at on a piece (`Scenery::stands`): a stool's pad or a chair's seat, not a bed or a floor cushion.
 fn seat_under(stand: f32) -> Option<f32> {
     (0.2..=0.6).contains(&stand).then_some(stand)
@@ -2855,6 +2866,8 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         ride_speed: entry["ride_speed"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32,
         ride_top: entry["ride_top_m"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32,
         lift_m: entry["lift_m"].as_f64().filter(|l| l.is_finite()).unwrap_or(0.) as f32,
+        // (at the file's own size in the manifest)
+        float_waist_m: (entry["float_waist_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).unwrap_or(0.) * entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.)) as f32,
     }
 }
 /// The manifest's `attacks`: where the first physical and the first special attack clip let the move go (seconds into the clip).
@@ -3020,7 +3033,7 @@ fn idle_mode(role: Role, key: &str, catalog: &Catalog) -> u8 {
 
 /// One animation graph per kind and idle (battle, field or trainer's), shared by every model of it.
 #[derive(Resource, Default)]
-pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 15], Vec<(String, AnimationNodeIndex)>)>);
+pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 16], Vec<(String, AnimationNodeIndex)>)>);
 
 /// Gives the model's animation player its clips (Idle, Walk, Run, Attack, Hurt, Faint) and starts Idle.
 /// `field`: a roaming Pokemon idles with Let's Go's field idle when the importer chose it (D-36): fliers
@@ -3074,6 +3087,7 @@ fn attach_clips(
                 named("Bow").unwrap_or_else(|| base[0].clone()),
                 named("Sleep").unwrap_or_else(|| base[0].clone()),
                 named("Sit").unwrap_or_else(|| base[0].clone()),
+                named("Float").unwrap_or_else(|| base[0].clone()),
             ];
             // The riding motions (RD-6) follow the twelve, each under its own name.
             let mut ride: Vec<String> = gltf.named_animations.keys().filter(|n| n.starts_with("Ride")).map(|n| n.to_string()).collect();
@@ -3381,6 +3395,12 @@ pub(super) fn update(
                                     let stance = firered_native_prototype::swim::stance(surface, catalog.height(&root.key), now, f32::from(id));
                                     transform.translation.y = stance.y;
                                     root.water_y = surface;
+                                    // In the lent clip he is set by its waist; while he talks he stands as before. (One just drawn is
+                                    // there at once.)
+                                    let waist = catalog.0.get(&root.key).map_or(0., |m| m.float_waist_m);
+                                    let floats = waist > 0. && p.character_animation && talking != Some(id);
+                                    root.floating = if root.previous.is_none() { f32::from(u8::from(floats)) } else { firered_native_prototype::swim::blend(root.floating, floats, time.delta_secs()) };
+                                    transform.translation.y = firered_native_prototype::swim::float_y(stance.y, catalog.height(&root.key), waist, root.floating);
                                     treading = Some(stance.roll);
                                 } else {
                                     transform.translation.y = surface - depth + firered_native_prototype::swim::bob(now, f32::from(id));
@@ -3400,7 +3420,10 @@ pub(super) fn update(
                         root.gliding = root.swimming && field.actors.moving(id);
                         if root.gliding {
                             // (leant about the water line, so that the chest stays where it was)
-                            let (lean, line) = (firered_native_prototype::swim::LEAN, catalog.height(&root.key) * firered_native_prototype::swim::SINK);
+                            let height = catalog.height(&root.key);
+                            let waist = catalog.0.get(&root.key).map_or(0., |m| m.float_waist_m);
+                            let line = -firered_native_prototype::swim::float_y(-height * firered_native_prototype::swim::SINK, height, waist, root.floating);
+                            let lean = firered_native_prototype::swim::LEAN;
                             let phi = (facing.0 as f32).atan2(facing.1 as f32);
                             transform.translation.x -= line * lean.sin() * phi.sin();
                             transform.translation.z -= line * lean.sin() * phi.cos();
@@ -3868,6 +3891,8 @@ pub(super) fn update(
         let want = if root.motion == TALK && playback.clips[TALK] == playback.clips[0] { 0 } else { root.motion };
         let resting = rests(root.asleep, want, root.role);
         let want = if resting { sleep_motion(|m| playback.clips[m] != playback.clips[0]) } else { want };
+        // A treading person neither stands nor strides where his model has the treading clip.
+        let want = swim_motion(want, root.swimming && matches!(root.role, Role::Npc(_)), playback.clips[FLOAT] != playback.clips[0]);
         if want != playback.current || got_off {
             // From standing into a walk over about 0.12 s, back to standing over about 0.15 s (BL-3183); the walk starts at
             // a moment a foot has just been planted.
@@ -3875,9 +3900,10 @@ pub(super) fn update(
             let duration = if !p.character_animation { Duration::ZERO }
                 else if field_clips && want == 0 { Duration::from_millis(150) }
                 else if field_clips { Duration::from_millis(120) }
+                else if want == FLOAT || playback.current == FLOAT { Duration::from_secs_f32(firered_native_prototype::swim::BLEND_SECS) }
                 else { Duration::from_millis(140) };
             let active = transitions.play(&mut player, playback.clips[want], duration);
-            if want < 3 || want == LOSE || want == POSE || want == TALK || want == SLEEP || want == SIT { active.repeat(); }
+            if want < 3 || want == LOSE || want == POSE || want == TALK || want == SLEEP || want == SIT || want == FLOAT { active.repeat(); }
             if (1..=2).contains(&want) && root.action.is_none() {
                 active.seek_to(catalog.0.get(&root.key).map_or(0., |m| m.plant[want]));
                 playback.phase = catalog.0.get(&root.key).and_then(|m| m.warp[want].as_ref().map(|w| w.phase_of(m.plant[want] / w.dur))).unwrap_or(0.);
@@ -4018,7 +4044,7 @@ mod ride_clock_tests {
         let node = AnimationNodeIndex::new(1);
         let mut player = AnimationPlayer::default();
         player.play(node).repeat().seek_to(at);
-        let playback = Playback { owner, clips: [node; 15], current: 0, named: vec![("RideIdle".to_owned(), node)], riding: Some("RideIdle".to_owned()), phase: 0. };
+        let playback = Playback { owner, clips: [node; 16], current: 0, named: vec![("RideIdle".to_owned(), node)], riding: Some("RideIdle".to_owned()), phase: 0. };
         world.spawn((player, playback)).id()
     }
 
@@ -4340,7 +4366,7 @@ impl Character {
         }
     }
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, water_y: 0., gliding: false, sway: 0., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
+        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, water_y: 0., gliding: false, sway: 0., floating: 0., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -4712,6 +4738,13 @@ mod seated_tests {
         assert_eq!(seat_under(0.1), None, "a floor cushion");
         assert_eq!(seat_under(0.8), None, "a tall piece");
         assert_eq!(MOTIONS[SIT], "Sit");
+        assert_eq!(MOTIONS[super::FLOAT], "Float");
+        // A treading model with the clip plays it for standing and walking; talking keeps its own; without the clip nothing changes.
+        assert_eq!([0, 1, 2].map(|w| super::swim_motion(w, true, true)), [super::FLOAT; 3]);
+        assert_eq!(super::swim_motion(super::TALK, true, true), super::TALK);
+        assert_eq!((super::swim_motion(0, true, false), super::swim_motion(1, false, true)), (0, 1));
+        let lent = super::model_from_entry(&serde_json::json!({"key": "s", "file": "models/s/s.glb", "float_waist_m": 1.07}));
+        assert_eq!(lent.float_waist_m, 1.07);
     }
 
     #[test]

@@ -19,6 +19,28 @@ pub const LEAN: f32 = 0.21;
 pub fn feet(map: &Map, cell: Cell, height: f32, surface: f32, dry: f32) -> f32 {
     sink(map, cell, height).map_or(dry, |depth| surface - depth)
 }
+/// With Let's Go's own treading clip (`Float`, lent by Setup) the body is set by the waist: the water line is this share of the
+/// height over the clip's mean waist height, the same line as `SINK` standing (design step 5).
+pub const OVER_WAIST: f32 = 0.11;
+/// The seconds the change between the standing stance and the treading clip takes.
+pub const BLEND_SECS: f32 = 0.25;
+
+/// How far under the surface the origin of a person playing `Float` stands: his waist in the clip and `OVER_WAIST` of his height.
+pub fn float_depth(height: f32, waist_m: f32) -> f32 {
+    waist_m + height.max(0.5) * OVER_WAIST
+}
+
+/// The treading person's origin height between the standing stance `stood` (share 0) and the clip's own place (share 1).
+pub fn float_y(stood: f32, height: f32, waist_m: f32, share: f32) -> f32 {
+    stood - (float_depth(height, waist_m) - height.max(0.5) * SINK) * share
+}
+
+/// `share` moved `dt` seconds toward the clip (`on`) or back to standing.
+pub fn blend(share: f32, on: bool, dt: f32) -> f32 {
+    let step = dt / BLEND_SECS;
+    (share + if on { step } else { -step }).clamp(0., 1.)
+}
+
 /// A room's pool surface lies this far below its walkways (presentation.rs RC-27).
 pub const POOL_DEPTH: f32 = 0.3;
 
@@ -124,6 +146,24 @@ mod tests {
         for kind in ["tr0033_00_woman", "seagallop", "ss_anne", "lapras", "red", "tr0003_01_rival"] {
             assert!(!treads(kind), "{kind} keeps its own drawing");
         }
+    }
+
+    /// Step 5's numbers: a man of 1.65 m whose clip has its waist 1.10 m up stands 1.2815 m under the surface in it and 0.957 m
+    /// standing; the water line is 0.18 m over the waist either way; the change takes a quarter of a second.
+    #[test]
+    fn the_treading_clip_sets_the_body_by_its_waist() {
+        let stood = stance(0., 1.65, 0., 0.).y;
+        assert!((stood - -0.957).abs() < 1e-3, "standing {stood}");
+        assert!((float_y(stood, 1.65, 1.10, 1.) - -1.2815).abs() < 1e-4, "floating {}", float_y(stood, 1.65, 1.10, 1.));
+        assert!((float_y(stood, 1.65, 1.10, 0.) - stood).abs() < 1e-6);
+        assert!((float_depth(1.65, 1.10) - 1.10 - 0.1815).abs() < 1e-4);
+        let mut share = 0.;
+        for _ in 0..15 {
+            share = blend(share, true, 1. / 60.);
+        }
+        assert!((share - 1.).abs() < 1e-4, "{share}");
+        assert!((blend(share, false, 0.125) - 0.5).abs() < 1e-4);
+        assert_eq!((blend(1., true, 1.), blend(0., false, 1.)), (1., 0.));
     }
 
     /// 6 cm in all over 2.7 s, and a sway within 2 degrees over 5.4 s.
