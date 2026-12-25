@@ -132,6 +132,8 @@ pub struct App {
     rom: Pick<Rom>,
     /// The verified game file FireRed's lettering was last read from (frfont).
     lettered: Option<std::path::PathBuf>,
+    /// The display scale FireRed's text sizes were last set for; None while the text is Poppins.
+    sized_at: Option<f32>,
     game: Pick<Nsp>,
     update: Pick<Nsp>,
     keys: Pick<Keys>,
@@ -209,6 +211,7 @@ impl App {
             desktop,
             rom: Pick::default(),
             lettered: None,
+            sized_at: None,
             game: Pick::default(),
             update: Pick::default(),
             keys: Pick::default(),
@@ -340,7 +343,7 @@ impl App {
 
 /// Setup's fonts: Poppins Medium for text, Bold for strong text and headings (SL-8); ahead of both FireRed's own lettering once a
 /// verified game file has given it (D-1791), with Poppins standing in for a sign it lacks.
-fn fonts(firered: Option<Vec<u8>>) -> egui::FontDefinitions {
+pub(crate) fn fonts(firered: Option<Vec<u8>>) -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert("poppins".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../../rust-prototype/fonts/Poppins-Medium.ttf"))));
     fonts.font_data.insert("poppins-bold".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../../rust-prototype/fonts/Poppins-Bold.ttf"))));
@@ -348,21 +351,42 @@ fn fonts(firered: Option<Vec<u8>>) -> egui::FontDefinitions {
     fonts.families.insert(egui::FontFamily::Name("bold".into()), vec!["poppins-bold".into(), "poppins".into()]);
     if let Some(ttf) = firered {
         fonts.font_data.insert("firered".into(), std::sync::Arc::new(egui::FontData::from_owned(ttf)));
+        // Behind FireRed's letters Poppins is drawn smaller, its capitals as tall as FireRed's (0.7 of the em against 0.5), and moved
+        // down so that it still stands on the line: a sign FireRed lacks does not jump in size.
+        for name in ["poppins", "poppins-bold"] {
+            let mut data = (*fonts.font_data[name]).clone();
+            data.tweak.scale = FALLBACK_SCALE;
+            data.tweak.y_offset_factor = 0.3 * (1.0 - FALLBACK_SCALE) / FALLBACK_SCALE;
+            fonts.font_data.insert(format!("{name}-beside"), std::sync::Arc::new(data));
+        }
         for family in fonts.families.values_mut().filter(|f| f.first().is_some_and(|n| n.starts_with("poppins"))) {
+            for name in family.iter_mut().filter(|n| n.starts_with("poppins")) {
+                name.push_str("-beside");
+            }
             family.insert(0, "firered".into());
         }
     }
     fonts
 }
 
-/// The sizes of the four text styles: FireRed's letters stand on whole multiples of their 16 pixel cell.
-fn sizes(ctx: &egui::Context, firered: bool) {
+const FALLBACK_SCALE: f32 = 0.72;
+
+/// A size for FireRed's letters at a display scale: each of their 16 pixel cell's pixels is a whole number of screen pixels, the
+/// nearest below the scale (at 125% or 150% the design's own size would draw some strokes one pixel wide and some two).
+fn whole(size: f32, scale: f32) -> f32 {
+    16.0 * (size * scale / 16.0 + 0.001).floor().max(1.0) / scale
+}
+
+/// The sizes of the four text styles: FireRed's letters stand on whole multiples of their 16 pixel cell, in screen pixels.
+fn sizes(ctx: &egui::Context, firered: bool, scale: f32) {
     use egui::{FontFamily, FontId, TextStyle};
     let (heading, body, small) = if firered { (32.0, 16.0, 16.0) } else { (26.0, 15.0, 12.5) };
     // The word beside the header's name, a game's name on its card, and a step pill.
     let (title, card, pill) = if firered { (32.0, 16.0, 16.0) } else { (21.0, 18.0, 15.0) };
     ctx.all_styles_mut(|s| {
-        for (name, size) in [("title", title), ("card", card), ("pill", pill)] {
+        let fit = |size| if firered { whole(size, scale) } else { size };
+        let (heading, body, small) = (fit(heading), fit(body), fit(small));
+        for (name, size) in [("title", fit(title)), ("card", fit(card)), ("pill", fit(pill))] {
             s.text_styles.insert(TextStyle::Name(name.into()), FontId::new(size, FontFamily::Proportional));
         }
         s.text_styles.insert(TextStyle::Heading, FontId::new(heading, FontFamily::Name("bold".into())));
@@ -375,7 +399,7 @@ fn sizes(ctx: &egui::Context, firered: bool) {
 fn style(ctx: &egui::Context) {
     ctx.set_fonts(fonts(None));
     ctx.set_theme(egui::Theme::Light);
-    sizes(ctx, false);
+    sizes(ctx, false, 1.0);
     ctx.all_styles_mut(|s| {
         s.spacing.button_padding = Vec2::new(14.0, 7.0);
         s.spacing.item_spacing = Vec2::new(10.0, 9.0);
@@ -680,9 +704,14 @@ impl eframe::App for App {
         if let Some(path) = self.rom.ok().map(|r| r.path.clone()).filter(|p| self.lettered.as_ref() != Some(p)) {
             if let Some(ttf) = std::fs::read(&path).ok().and_then(|bytes| crate::frfont::from_game(&bytes)) {
                 ctx.set_fonts(fonts(Some(ttf)));
-                sizes(&ctx, true);
+                self.sized_at = Some(0.0);
             }
             self.lettered = Some(path);
+        }
+        // FireRed's sizes follow the display scale, also when the window moves to another screen.
+        if self.sized_at.is_some_and(|at| at != ctx.pixels_per_point()) {
+            sizes(&ctx, true, ctx.pixels_per_point());
+            self.sized_at = Some(ctx.pixels_per_point());
         }
         if let Some(p) = self.pictures.as_mut() {
             if let Some(page) = p.page() {
@@ -1458,7 +1487,7 @@ mod tests {
     fn every_screen_fits_its_box_in_both_fonts() {
         use eframe::egui;
         // (and once with the card's title as long as it may come to be: "or Shining Pearl")
-        for (firered, long) in [(false, false), (true, false), (false, true), (true, true)] {
+        for (firered, long, scale) in [(false, false, 1.0), (true, false, 1.0), (false, true, 1.0), (true, true, 1.0), (true, true, 1.25), (true, true, 1.5)] {
             super::BD_TITLE_LONG.set(long);
             for (w, h, _) in crate::pictures::SIZES {
                 for (at, (_, page)) in crate::pictures::PAGES.iter().enumerate() {
@@ -1469,15 +1498,27 @@ mod tests {
                     app.pictures.as_mut().unwrap().show(at);
                     if firered {
                         ctx.set_fonts(super::fonts(crate::frfont::from_game(&crate::frfont::tests::made_up(64, 7))));
-                        super::sizes(&ctx, true);
+                        super::sizes(&ctx, true, scale);
                     }
+                    ctx.set_pixels_per_point(scale);
                     let mut frame = eframe::Frame::_new_kittest();
                     let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))), ..Default::default() };
                     for _ in 0..6 {
                         let _ = ctx.run_ui(input.clone(), |ui| eframe::App::ui(&mut app, ui, &mut frame));
                     }
-                    assert!(app.wide.is_empty(), "{page} at {w}x{h}, FireRed's font {firered}, long title {long}: {:?}", app.wide);
+                    assert!(app.wide.is_empty(), "{page} at {w}x{h}, FireRed's font {firered}, long title {long}, scale {scale}: {:?}", app.wide);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn firered_s_letters_stand_on_whole_screen_pixels_at_every_display_scale() {
+        for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+            for size in [16.0_f32, 32.0] {
+                let pixels = super::whole(size, scale) * scale / 16.0;
+                assert!((pixels - pixels.round()).abs() < 0.001 && pixels >= 1.0, "{size} at {scale}: {pixels} screen pixels to a font pixel");
+                assert_eq!(pixels.round(), (size * scale / 16.0).floor(), "{size} at {scale}");
             }
         }
     }

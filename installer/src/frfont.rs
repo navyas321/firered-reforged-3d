@@ -260,21 +260,17 @@ pub(crate) mod tests {
     fn a_fallback_sign_stands_on_the_firered_line_s_baseline() {
         let ttf = from_game(&made_up(64, 6)).unwrap();
         let ctx = egui::Context::default();
-        let mut fonts = egui::FontDefinitions::default();
-        fonts.font_data.insert("firered".into(), std::sync::Arc::new(egui::FontData::from_owned(ttf)));
-        fonts.font_data.insert("poppins".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../../rust-prototype/fonts/Poppins-Medium.ttf"))));
-        let family = fonts.families.get_mut(&egui::FontFamily::Proportional).unwrap();
-        family.insert(0, "poppins".into());
-        family.insert(0, "firered".into());
-        ctx.set_fonts(fonts);
+        ctx.set_fonts(crate::ui::fonts(Some(ttf)));
         let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
             for size in [16.0_f32, 32.0] {
                 let galley = ui.painter().layout_no_wrap("A#@{}~^".into(), egui::FontId::proportional(size), egui::Color32::BLACK);
                 let glyphs = &galley.rows[0].glyphs;
-                for g in &glyphs[1..] {
-                    let off = g.pos.y - glyphs[0].pos.y;
-                    assert!(off.abs() < 0.5, "size {size}: {:?} stands {off} pixels off FireRed's baseline", g.chr);
-                }
+                // '#' from Poppins: its drawn foot (where egui puts the glyph, the tweak's shift included) on FireRed's baseline
+                // (pos.y), and no taller than FireRed's capitals (half the size).
+                let sign = &glyphs[1];
+                let off = sign.pos.y + sign.uv_rect.offset.y + sign.uv_rect.size.y - glyphs[0].pos.y;
+                assert!(off.abs() <= 1.0, "size {size}: '#' stands {off} pixels off FireRed's baseline");
+                assert!(sign.uv_rect.size.y <= size * 0.5 + 1.5, "size {size}: '#' is {} tall", sign.uv_rect.size.y);
             }
         });
     }
