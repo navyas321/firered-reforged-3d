@@ -4575,8 +4575,13 @@ fn eyes_shut(root: &Character, t: f32, seed: u64) -> bool {
     if root.asleep {
         return matches!(root.role, Role::Battle(_));
     }
+    !at_a_motion(root) && firered_native_prototype::sleep_look::blinking(t, seed)
+}
+
+/// Attacking, hit or fainted: no blink, the eyes are that motion's (a fainted one stays so while its ball takes it in).
+fn at_a_motion(root: &Character) -> bool {
     let busy = |clip: usize| (3..=5).contains(&clip);
-    !busy(root.motion) && !root.action.is_some_and(|(clip, _)| busy(clip)) && firered_native_prototype::sleep_look::blinking(t, seed)
+    busy(root.motion) || root.action.is_some_and(|(clip, _)| busy(clip))
 }
 
 /// Every Pokemon with a closed step blinks, each on its own time; a sleeping battler's eyes stay shut and open the moment it wakes.
@@ -4587,7 +4592,7 @@ pub(super) fn sleep_eyes(time: Res<Time>, roots: Query<(Entity, &Character, Has<
             continue;
         }
         let shut = !posed && eyes_shut(root, t, e.to_bits());
-        let since = firered_native_prototype::sleep_look::blink_since(t, e.to_bits()).filter(|_| !posed);
+        let since = firered_native_prototype::sleep_look::blink_since(t, e.to_bits()).filter(|_| !posed && !at_a_motion(root));
         for d in children.iter_descendants(e) {
             if let Ok((mut step, mut mesh, face)) = eyes.get_mut(d) {
                 // A motion that keys its own eyes holds them.

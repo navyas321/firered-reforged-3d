@@ -260,6 +260,13 @@ mod tests {
         assert_eq!(shown.chars().filter(|c| *c != 't').count(), 0);
     }
 
+    /// A fainted one whose Faint keys no eyes never blinks either: its eyes stay as they rest until it is gone.
+    #[test]
+    fn a_fainted_one_does_not_blink() {
+        let shown = eyes(super::super::Role::Battle(0), false, 5, "{}", 400 * 60);
+        assert_eq!(shown.chars().filter(|c| *c != '.').count(), 0);
+    }
+
     /// T3.4: one asleep in the field with a sleep clip keeps that clip's eyes in every one of 600 frames.
     #[test]
     fn a_sleeper_in_the_field_keeps_its_sleep_clip_s_eyes() {
