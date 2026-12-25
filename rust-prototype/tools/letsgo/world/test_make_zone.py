@@ -3655,6 +3655,16 @@ def test_a_sign_s_board_is_not_stood_in_a_planter_while_the_cell_beside_keeps_on
     assert make_zone.planted_cells(scene, str(tmp_path), model, faces) == {(2, 8), (6, 4)}
 
 
+def test_a_sign_whose_cell_a_building_reaches_into_stands_before_the_wall():
+    """Viridian's Center: its front reaches past the middle of FireRed's sign cell, and the board stood inside the wall with one post out."""
+    model = dict(materials=[dict(name='bldg_pc_wall01_com'), dict(name='bldg_pc_floor01_com'), dict(name='rock01')])
+    wall = lambda m, z, low=3.5, top=5.5: (m, [(4, low, z), (6, low, z), (4, top, z)])
+    assert make_zone.before_wall([wall(0, 8.86)], model, 4, 8, 3.5) == 8.96
+    assert make_zone.before_wall([wall(0, 8.95)], model, 4, 8, 3.5) == 9.0      # never past its own cell
+    for faces in ([wall(0, 8.3)], [wall(2, 8.86)], [wall(1, 8.86, 3.5, 3.5)], [wall(0, 9.6)]):      # behind the middle, no building, a floor, another cell
+        assert make_zone.before_wall(faces, model, 4, 8, 3.5) is None
+
+
 def shore_place(**more):
     return dict(zone='p', kind='town', cells=['...', '###', '~~~'], walls=['   ', 'rrr', '   '], heights=[[131] * 3, [131] * 3, [0] * 3], **more)
 
