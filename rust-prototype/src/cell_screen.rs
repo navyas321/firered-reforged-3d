@@ -37,6 +37,8 @@ pub(super) struct CellPlay {
     at: Option<f32>,
     /// The frame whose cues have sounded.
     heard: Option<u32>,
+    /// The models whose held player was found gone, each said once (their name and the frame their motion began).
+    lost: Vec<(String, u32)>,
     /// The scene has played since the machines last stood idle: one run of them plays it once.
     played: bool,
 }
@@ -190,6 +192,11 @@ pub(super) fn update(
             (*place, walking) = (Transform { translation: Vec3::from(pos), rotation: Quat::from_rotation_y(yaw), scale: Vec3::ONE }, usize::from(goes));
         }
         if let Some((player, nodes)) = &model.node {
+            // A scene built again takes its player with it: the body then stands unmoved at the room's corner.
+            if players.get(*player).is_err() && !play.lost.iter().any(|(n, b)| *n == model.name && *b == model.began) {
+                eprintln!("[cell] {} (frame {}): the player its motion was given to is gone, at scene frame {frame}", model.name, model.began);
+                play.lost.push((model.name.clone(), model.began));
+            }
             if let Ok(mut p) = players.get_mut(*player) {
                 let node = nodes[walking.min(nodes.len() - 1)];
                 if !p.is_playing_animation(node) {
