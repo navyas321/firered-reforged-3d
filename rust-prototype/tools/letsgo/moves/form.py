@@ -73,6 +73,8 @@ KINDS = [
     K('camera_pos', 0x23, 'CameraMovePosition', [('pos', '3', 0, 'pos'), ('look', '3', 3, 'trg'), ('fov', 'f', 6, 'fov'), ease(7),
                                                 ('relative', 'i', 8, 'relative')], True),
     K('camera_reset', 0x26, 'CameraReset', [ease(0)], True),
+    # The camera keeps its place and turns to look at a Pokemon (a reading from one clip of the command's family: neither game has an amount).
+    K('camera_look_at', 0x29, 'CameraRotatePosPoke', [who(0, 'posTrg'), ease(1)], True),
     # The camera measured from a standing spot: 0 the user's place, 1 the target's, 2 the middle (both games' words agree).
     K('camera_spot', 0x25, 'CameraMoveSpecialPos', [('spot', 'i', 0, 'posTrg'), ('pos', '3', 1, 'pos'), ('look', '3', 4, 'trg'),
                                                    ('fov', 'f', 7, 'fov'), ease(10)], True),

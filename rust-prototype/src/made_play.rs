@@ -491,6 +491,9 @@ pub(super) fn draw(
         let shake = if axis & 7 == 0 { Vec3::Y * size } else { along(1, Vec3::Y) + along(2, ahead.cross(Vec3::Y).normalize_or_zero()) + along(4, ahead) };
         let target = still(1, 0).pos;
         let (stood, sees) = made_move::turned_view(from.0.lerp(to.0, k).to_array(), from.1.lerp(to.1, k).to_array(), target, at.turn(k));
+        // (the Pokemon's middle: the point the game calls its centre)
+        let middle = |who: usize| still(who, 5).pos;
+        let sees = made_move::aimed_look(sees, at.aim_from.map(middle), at.aim_to.map(middle), k);
         *camera.0 = Transform::from_translation(Vec3::from(stood) + shake).looking_at(Vec3::from(sees) + shake, Vec3::Y);
         if let Projection::Perspective(p) = &mut *camera.1 {
             p.fov = from.2 + (to.2 - from.2) * k;

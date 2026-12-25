@@ -621,6 +621,9 @@ pub struct Camera {
     /// The degrees the view before and the view now are turned (`camera_pan`, `camera_orbit`); a new view starts unturned.
     pub turn_from: [f32; 2],
     pub turn_to: [f32; 2],
+    /// The Pokemon the view before and the view now look at (`camera_look_at`); a new view looks where it says.
+    pub aim_from: Option<usize>,
+    pub aim_to: Option<usize>,
 }
 
 impl Camera {
@@ -628,6 +631,12 @@ impl Camera {
     pub fn turn(&self, k: f32) -> [f32; 2] {
         std::array::from_fn(|i| self.turn_from[i] + (self.turn_to[i] - self.turn_from[i]) * k)
     }
+}
+
+/// The look point on its way from the Pokemon the view before looked at (`from`; none: its own point) to the one now.
+pub fn aimed_look(look: [f32; 3], from: Option<[f32; 3]>, to: Option<[f32; 3]>, k: f32) -> [f32; 3] {
+    let (from, to) = (from.unwrap_or(look), to.unwrap_or(look));
+    std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k)
 }
 
 /// The view `eye`, `look` turned about the upright: by `pan` degrees the look point goes round the eye, toward the side `target` stands
@@ -1041,19 +1050,23 @@ impl Made {
     /// Whether the move's file places the camera anywhere (a `camera_reset` alone places nothing). One that never does is seen
     /// from the battle's home view for its length (D-1725).
     pub fn places_camera(&self) -> bool {
-        self.steps.iter().any(|s| matches!(s.what.as_str(), "camera_to" | "camera_spot" | "camera_pos" | "camera_pan" | "camera_orbit"))
+        self.steps.iter().any(|s| matches!(s.what.as_str(), "camera_to" | "camera_spot" | "camera_pos" | "camera_pan" | "camera_orbit" | "camera_look_at"))
     }
 
     /// The camera at a frame: a step that takes no time is a cut.
     pub fn camera(&self, frame: f32) -> Camera {
-        let mut now = Camera { from: None, to: None, k: 1., ease: 0, turn_from: [0.; 2], turn_to: [0.; 2] };
+        let mut now = Camera { from: None, to: None, k: 1., ease: 0, turn_from: [0.; 2], turn_to: [0.; 2], aim_from: None, aim_to: None };
         for s in self.steps.iter().filter(|s| s.at <= frame) {
             let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
             // A pan or an orbit turns whatever view stands, and holds until the next camera step.
             if let Some(i) = ["camera_pan", "camera_orbit"].iter().position(|w| s.what == *w) {
                 let mut turn = now.turn_to;
                 turn[i] += s.angle;
-                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: turn };
+                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: turn, aim_from: now.aim_to, aim_to: now.aim_to };
+                continue;
+            }
+            if s.what == "camera_look_at" {
+                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: now.turn_to, aim_from: now.aim_to, aim_to: Some(s.who.min(1)) };
                 continue;
             }
             let to = match s.what.as_str() {
@@ -1073,7 +1086,7 @@ impl Made {
                 },
                 _ => continue,
             };
-            now = Camera { from: now.to, to, k, ease: s.ease, turn_from: now.turn_to, turn_to: [0.; 2] };
+            now = Camera { from: now.to, to, k, ease: s.ease, turn_from: now.turn_to, turn_to: [0.; 2], aim_from: now.aim_to, aim_to: None };
         }
         now
     }
@@ -1203,7 +1216,7 @@ impl Made {
     /// Whether the move has the camera at a frame: a shot of its own, or a shake of the one that stands.
     pub fn holds_camera(&self, frame: f32) -> bool {
         let at = self.camera(frame);
-        at.from.is_some() || at.to.is_some() || at.turn_from != [0.; 2] || at.turn_to != [0.; 2] || self.shake(frame) != 0.
+        at.from.is_some() || at.to.is_some() || at.turn_from != [0.; 2] || at.turn_to != [0.; 2] || at.aim_from.is_some() || at.aim_to.is_some() || self.shake(frame) != 0.
     }
 
     /// The camera shake's axis bits at a frame.
@@ -3714,6 +3727,19 @@ mod tests {
         let (at, after) = (m.camera(59.), m.camera(110.));
         assert_eq!((at.turn_from, at.turn_to, after.turn_from, after.turn_to), ([0.; 2], [7., 0.], [7., 0.], [0.; 2]));
         assert!(m.camera(80.).turn(0.)[0] > 0., "the reset glides back from the pan");
+    }
+
+    /// `camera_look_at`: the place stays; the look point glides to the Pokemon's middle.
+    #[test]
+    fn a_look_at_turns_to_the_pokemon_and_keeps_its_place() {
+        let (look, middle) = ([200., 100., 0.], [-150., 50., 0.]);
+        assert_eq!(aimed_look(look, None, Some(middle), 1.), middle);
+        assert_eq!(aimed_look(look, None, Some(middle), 0.5), [25., 75., 0.]);
+        assert_eq!(aimed_look(look, Some(middle), None, 1.), look, "the next camera step takes it back");
+        let m = Made::parse(r#"{"format":1,"move":{"rate":30,"end":60,"steps":[{"at":0,"to":10,"do":"camera_look_at","who":1},{"at":20,"to":20,"do":"camera_reset"}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        assert!(m.places_camera() && m.holds_camera(5.));
+        assert_eq!((m.camera(10.).aim_to, m.camera(20.).aim_to, m.camera(20.).aim_from), (Some(1), None, Some(1)));
     }
 
     /// The lens command (`particle_lens`) puts its particle before the lens at (ofs x, ofs y, length less ofs z); another handle's stays in the world.

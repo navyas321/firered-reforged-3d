@@ -55,6 +55,7 @@ A reader passes over keys and kinds it does not know.
 | `damage` | who | the moment the HP bar moves |
 | `trainers` | visible | the trainers hidden and shown (Brilliant Diamond's `TrainerDisp` names one place; taken for all, a reading) |
 | `camera_to` | who, node, pos, look, fov, rate, ease | the camera goes to a place measured from a Pokemon, looking at `look` from the same |
+| `camera_look_at` | `who`, ease | the camera keeps its place and lens; its look point glides to the middle of that Pokemon and holds until the next camera step. Let's Go's 0x29, Brilliant Diamond's `CameraRotatePosPoke` (a reading: seen in one clip of a third game) |
 | `camera_spot` | `spot`, pos, look, fov, ease | a `camera_to` measured from a standing place instead of a Pokemon's point: `spot` 0 the user's on the ground, 1 the target's, 2 between them; x to the side, y up, z toward the opponent, the move's centimetres, not scaled by size. Let's Go's 0x25, Brilliant Diamond's `CameraMoveSpecialPos` (spot 0 seen; 1 and 2 a reading) |
 | `camera_pan` | `angle`, ease | the view that stands is turned about the camera's own place by `angle` degrees about the upright, toward the side its target stands on, until the next camera step. Brilliant Diamond's `CameraRotatePos` (a reading) |
 | `camera_orbit` | `angle`, ease | the camera goes round the point it looks at by `angle` degrees about the upright, at the same distance and height. Brilliant Diamond's `CameraRotateTrg` (read from the files, not seen) |

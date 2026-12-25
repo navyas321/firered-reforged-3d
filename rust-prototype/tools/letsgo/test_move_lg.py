@@ -192,3 +192,13 @@ def test_the_spot_camera_reads_the_same_from_both_games():
     wanted = {'at': 10, 'to': 20, 'do': 'camera_spot', 'spot': 2, 'pos': [600.0, 250.0, 900.0], 'look': [0.0, 60.0, 100.0], 'fov': 40.0, 'ease': 0}
     assert [{k: v for k, v in s.items() if k != 'likely'} for s in lets_go['steps']] == [wanted]
     assert diamond['steps'] == [wanted]
+
+
+def test_the_look_at_camera_reads_the_same_from_both_games():
+    from moves import bd
+    lets_go = lg.read(timeline(record(0, 33, 10, 0x29, (1, 8))), 70)
+    command = {'StartFrame': 0, 'EndFrame': 33, 'group': 0, 'IsActive': 1, 'Macro': {'Name': 'CameraRotatePosPoke', 'Values': [
+        {'Name': 'posTrg', 'Values': ['1']}, {'Name': 'move', 'Values': ['8']}]}}
+    wanted = {'at': 0, 'to': 33, 'do': 'camera_look_at', 'who': 1, 'ease': 8}
+    assert [{k: v for k, v in s.items() if k != 'likely'} for s in lets_go['steps']] == [wanted]
+    assert bd.convert([command], 70)['steps'] == [wanted]
