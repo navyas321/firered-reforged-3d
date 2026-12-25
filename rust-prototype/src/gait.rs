@@ -747,6 +747,34 @@ mod tests {
         }
     }
 
+    /// PIKACHU at game speed 1, the walk the owner approved (D-1800, "Now is perfect"), by his made clips: he bounds on his RUN clip at
+    /// both paces, three times a second, the foot standing while down. The leap is gravity's (7.4 cm at a walk, 10.7 at a run); the film
+    /// he saw held the walk's at 6.2 cm (the bound of an older cap).
+    #[test]
+    fn pikachu_at_game_speed_one_bounds_three_times_a_second() {
+        let legs = Legs {
+            stride: [0., 0.7237, 1.8881],
+            dur: [0., 1., 0.3333],
+            measured: [false, true, true],
+            air: Some([vec![], vec![], vec![(0.1167, 0.7083)]]),
+            ..Legs::default()
+        };
+        for (pace, ground, up, leap) in [(walk_pace(), 1.977, 0.746, 0.074), (run_pace(), 3.954, 0.660, 0.107)] {
+            let Plan::Bound { clip, ground_rate, air_rate, period } = plan(&legs, pace, None) else { panic!("no bound at {pace}") };
+            assert_eq!(clip, 2, "the run clip");
+            assert!((ground_rate - ground).abs() < 0.01 && (air_rate - up).abs() < 0.01, "{ground_rate} {air_rate}");
+            assert!((period - 1. / 3.).abs() < 1e-4, "{period}");
+            let (mut m, mut rounds, mut was, mut top) = (Mover::default(), 0, 0., 0f32);
+            for _ in 0..288 {
+                m.advance_legs(1. / 144., true, Some(pace), &legs, 1.);
+                rounds += usize::from(m.phase < was);
+                was = m.phase;
+                top = top.max(m.lift);
+            }
+            assert!((5..=6).contains(&rounds), "{rounds} rounds in two seconds");
+            assert!((top - leap).abs() < 0.003, "a leap of {top} for {leap}");
+        }
+    }
     /// Fast forward: what is seen in a real second still goes round no more than CYCLES_MAX times, for a clip and for a bound.
     #[test]
     fn the_cap_holds_in_real_time_at_fast_forward() {
