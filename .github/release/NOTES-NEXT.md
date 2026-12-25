@@ -36,6 +36,7 @@ Signs, bushes and trees standing in shade came out almost black; they keep their
 
 - Signs, bushes and other things standing in shade are no longer drawn almost black.
 - In scenes, a person walking to their place no longer walks through a door and onto other people.
+- On Route 24 the TEAM ROCKET man at the end of the bridge battles you whichever side you walk up.
 
 **Maps**
 
