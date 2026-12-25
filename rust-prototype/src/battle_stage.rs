@@ -90,6 +90,10 @@ impl Layout {
     pub(super) fn aim(self) -> Vec3 {
         self.frame.world(self.wide().look)
     }
+    /// The main view's vertical lens, degrees.
+    pub(super) fn lens(self) -> f32 {
+        self.wide().lens
+    }
     fn wide(self) -> Wide {
         if self.double { WIDE_DOUBLE } else { WIDE_SINGLE }
     }
