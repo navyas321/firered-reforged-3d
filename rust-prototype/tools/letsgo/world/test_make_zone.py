@@ -4199,3 +4199,14 @@ def test_a_row_of_shut_trees_across_open_ground_is_a_barrier_and_a_tree_alone_st
     assert cells == [(7, 14), (8, 14), (9, 14), (20, 3), (21, 4)]
     assert rest == [alone, fence]
     assert make_zone.ruled_trees(rows, dict(kind='forest')) == ([], rows), 'a forest is trees'
+
+
+def test_a_corner_cut_too_low_for_its_side_leaves_the_two_sides_their_lengths():
+    """A corner half a course high would be stretched past FITS on a side one course high: no piece at all stood at the corner."""
+    zone = dict(zone='z', kind='cave', width=3, height=3, cells=['##.', '##.', '...'], walls=['rr ', 'rr ', '   '])
+    edge = dict(lengths={1: [('len1', 0)]}, corner=('cnr', 0), heights={'len1': 1.0, 'cnr': 0.5}, top=1.0, length=1, model='len1', boxed=True)
+    letters = {(x, z): 'r' for x in (0, 1) for z in (0, 1)}
+    rows = make_zone.rock_on_sides(zone, dict(edges=dict(r=edge)), edge, 'r', letters, ())
+    assert not [r for r in rows if r['model'] == 'cnr']
+    assert [r for r in rows if r['turn'] == 0 and 1 < r['at'][0] < 2 and 1 < r['at'][2] < 2], 'the corner cell s south side'
+    assert [r for r in rows if r['turn'] == 90 and 1 < r['at'][0] < 2 and 1 < r['at'][2] < 2], 'and its east side'

@@ -221,6 +221,8 @@ To check in the game's code (seat of the game): that a zone with no `models/<zon
 - Water that touches no edge of the zone is a pool: all its walls wear one row, that of most of its wet sides (sand loses a tie).
 
 **A made cave's walls** are built as Let's Go builds them: the kind by FireRed's tileset (`cave_sets`), the wall piece its low course (`cliff001_01`). A shut cell stands one course at 1 or 2 steps from a walked cell, two at 3, three from 4 on (`COURSES`), and the top goes on past the grid (`skirt.BORDER_REACH`). Its side is a slope from its foot to a back line half a cell in (upright at a door), the cut course standing by its top line on that back line; at an inside corner the two courses are cut a lean longer and mitred on the diagonal. A flight of steps is a slope of the floor.
+A cave's cut is a box: only what looks out of the wall, from the crest's line to 0.1 in front of the foot's, and only from a place where the wall is whole, foot to top; its corner is cut the same way and fitted by its own height.
+Nothing is squeezed: a run under three quarters of the shortest cut that fits, and a length with no whole place, show the made slope.
 
 A thing moored on the water (4 cells wide or more: the S.S. Anne) stands `DRAFT` deep in it, against its pier.
 
