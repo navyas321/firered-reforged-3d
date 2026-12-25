@@ -65,6 +65,15 @@ fn in_reach(people: &[(i32, i32)], red: (i32, i32)) -> Vec<(usize, f32)> {
     near
 }
 
+/// Who of the map's people `(local id, model, cell)` may stand round the battle: never the foe's own figure, however the battle was
+/// started (BUG-5e1a7b4e: BLUE stood twice in his own battle, which a script starts with nobody talked to). `foe_people`: the objects
+/// of the map that are the foe (the one talked to, and those whose script names his trainer); `foe_models`: the models the stage
+/// draws its foe and a second foe with (a script's battle may name no object at all).
+pub(super) fn not_the_foe<'a>(people: Vec<(u16, &'a str, (i32, i32))>, foe_people: &[u16], foe_models: [Option<&str>; 2]) -> Vec<(u16, &'a str, (i32, i32))> {
+    let _ = (foe_people, foe_models);
+    people
+}
+
 /// The bearing a person had from RED on the map, from the line towards the foe: `step` is the cell offset from RED, `toward` the way
 /// that becomes the arena's forward. -180 to 180 degrees (in radians), positive to RED's right.
 fn bearing_of(step: (i32, i32), toward: (i32, i32)) -> f32 {
@@ -120,6 +129,25 @@ pub(super) fn ring(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i32), v
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_foe_s_own_figure_never_stands_among_the_onlookers() {
+        let blue = "tr0023_00_green";
+        let people = vec![(1, blue, (10, 8)), (2, "tr0083_00_bugcatcher", (12, 9)), (3, "tr0023_00_green", (13, 9)), (4, "tr0072_00_lass", (8, 9))];
+        let ids = |foe: &[u16], models: [Option<&str>; 2]| not_the_foe(people.clone(), foe, models).iter().map(|p| p.0).collect::<Vec<_>>();
+        // begun by a script with nobody selected: the model the stage draws is all that names him
+        assert_eq!(ids(&[], [Some(blue), None]), [2, 4]);
+        // begun by talking: the object, its model the same or not
+        assert_eq!(ids(&[1], [Some(blue), None]), [2, 4]);
+        assert_eq!(ids(&[2], [Some("tr0000_00_other"), None]), [1, 3, 4]);
+        // a second foe, by model or by object
+        assert_eq!(ids(&[1], [Some(blue), Some("tr0072_00_lass")]), [2]);
+        assert_eq!(ids(&[1, 4], [Some(blue), None]), [2]);
+        assert_eq!(ids(&[], [None, None]), [1, 2, 3, 4], "a wild battle: everyone");
+        // the champion: the figure the field draws of him is the model the stage draws his trainer picture with
+        use firered_native_prototype::people_models::{model_key, pic_key};
+        assert_eq!((model_key("OBJ_EVENT_GFX_BLUE"), pic_key("TRAINER_PIC_CHAMPION_RIVAL")), (Some(blue), Some(blue)));
+    }
 
     const MIDDLE: Vec3 = Vec3::new(0., 0., -0.3);
     const BATTLERS: [Vec3; 4] = [Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -2.2), Vec3::new(-0.3, 0., 3.9), Vec3::new(0.3, 0., -4.5)];

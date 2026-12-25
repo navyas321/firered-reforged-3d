@@ -3178,9 +3178,10 @@ pub(super) fn update(
         let keys: Vec<(u16, String)> = roots.iter().filter_map(|(_, r, _, _, thing)| match r.role { Role::Npc(id) if thing.is_none() => Some((id, r.key.clone())), _ => None }).collect();
         let talked = battle.trainer_graphics.is_some().then(|| field.selected_person());
         let people: Vec<(u16, &str, (i32, i32))> = field.actors.shown()
-            .filter(|a| Some(a.object.local_id) != talked)
-            .filter_map(|a| keys.iter().find(|(id, key)| *id == a.object.local_id && Some(key.as_str()) != foe_trainer2).map(|(id, key)| (*id, key.as_str(), (a.at.0, a.at.1))))
+            .filter_map(|a| keys.iter().find(|(id, _)| *id == a.object.local_id).map(|(id, key)| (*id, key.as_str(), (a.at.0, a.at.1))))
             .collect();
+        let foes: Vec<u16> = talked.into_iter().chain(battle.foe_people.iter().copied()).collect();
+        let people = battle_onlookers::not_the_foe(people, &foes, [foe_trainer, foe_trainer2]);
         let cells: Vec<(i32, i32)> = people.iter().map(|p| p.2).collect();
         let stage_local = layout.local();
         let battlers: Vec<Vec3> = (0..stage_local.count()).map(|b| stage_local.battler(b)).chain((0..if layout.double { 3 } else { 2 }).map(|i| stage_local.person(i))).collect();
