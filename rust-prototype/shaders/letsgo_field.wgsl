@@ -241,6 +241,11 @@ const SHADOW_SIDE: f32 = 0.45;
 // luminance and 1.33 times the saturation (a 1.55 mix away from grey gives that).
 const DERIVED_DARK: f32 = 0.64;
 const DERIVED_SAT: f32 = 1.55;
+// A Pokemon or person under a tree or a house: Let's Go's own picture (Viridian Forest) has a white shirt at
+// 0.44 of the same shirt in the sun, linear; the shadow colour alone gives 0.64 (DERIVED_DARK).
+const CAST_DIM: f32 = 0.69;
+// How far toward the sun a caster has to be to count as something over the model: nearer is the model itself.
+const SELF_CLEAR: f32 = 1.5;
 // Foliage's shaded side: this bright against its lit side (Let's Go's trees keep their shade light).
 const FOLIAGE_SHADE: f32 = 0.8;
 const FOLIAGE_GAIN: f32 = 1.0;
@@ -308,6 +313,33 @@ fn char_light(pbr_input: PbrInput) -> CharLight {
     out.full = full * view_bindings::view.exposure;
     out.open = select(1.0, open / weight, weight > 0.0);
     return out;
+}
+
+// How much of the sun gets past everything further than SELF_CLEAR toward it (1 all of it): the shadow map read
+// at a point that far up the ray, so a tree or a house counts and the model's own shadow on itself does not.
+fn far_open(pbr_input: PbrInput) -> f32 {
+    let view_z = dot(vec4<f32>(
+        view_bindings::view.view_from_world[0].z,
+        view_bindings::view.view_from_world[1].z,
+        view_bindings::view.view_from_world[2].z,
+        view_bindings::view.view_from_world[3].z
+    ), pbr_input.world_position);
+    var open = 0.0;
+    var weight = 0.0;
+    let n = view_bindings::lights.n_directional_lights;
+    for (var i: u32 = 0u; i < n; i = i + 1u) {
+        let light = &view_bindings::lights.directional_lights[i];
+        let w = max(dot((*light).color.rgb, LUMA), 1e-4);
+        var shadow = 1.0;
+        if ((pbr_input.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u
+                && ((*light).flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
+            let up = vec4<f32>((*light).direction_to_light.xyz * SELF_CLEAR, 0.0);
+            shadow = shadows::fetch_directional_shadow(i, pbr_input.world_position + up, pbr_input.world_normal, view_z);
+        }
+        open += w * shadow;
+        weight += w;
+    }
+    return select(1.0, open / weight, weight > 0.0);
 }
 
 // Classic with coloured shade (BL-2954): the classic colour `c` keeps its brightness (luminance) at
@@ -532,7 +564,7 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
         shade = w.g;
     }
     let deep = saturate(1.0 - lit - shade);
-    let albedo = col * lit + sdw * shade + sdw * lg.deep.rgb * deep;
+    let albedo = (col * lit + sdw * shade + sdw * lg.deep.rgb * deep) * mix(CAST_DIM, 1.0, far_open(pbr_input));
     // tune.x: the lit side's level against the scene's sun-lit white (lg.light_ref).
     let level = l.full * (lg.tune.x / lg.light_ref);
     // Rim: the surface's own colour times the material's rim colour, at the edge facing away from the
