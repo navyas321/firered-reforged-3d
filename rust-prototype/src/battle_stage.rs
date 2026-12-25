@@ -1339,8 +1339,11 @@ impl Body {
 }
 /// The view of a move that does not hide its target: `(eye, look)` when no blocker stands before the target's middle or head,
 /// else the nearest view turned about the point looked at (and raised if need be) that shows both and keeps `keep` whole.
+/// `blockers` are the move's user, RED, and then everyone else who stands on the stage (the people and the other Pokemon): the user is
+/// kept in sight past all of those too (a foe's trainer's hat and net stood between the camera and PIKACHU all through THUNDERBOLT).
 pub(super) fn past_the_user(eye: Vec3, look: Vec3, blockers: &[Body], target: Body, keep: &[(Vec3, f32)], cards: Option<&CardColumns>) -> (Vec3, Vec3) {
-    let shows = |eye: Vec3| [0.5, 0.9].iter().all(|k| blockers.iter().all(|b| !b.blocks(eye, target.feet + Vec3::Y * target.height * k)));
+    let clear = |eye: Vec3, of: Body, past: &[Body]| [0.5, 0.9].iter().all(|k| past.iter().all(|b| !b.blocks(eye, of.feet + Vec3::Y * of.height * k)));
+    let shows = |eye: Vec3| clear(eye, target, blockers) && blockers.first().is_none_or(|user| clear(eye, *user, &blockers[blockers.len().min(2)..]));
     if shows(eye) {
         return (eye, look);
     }
@@ -2233,7 +2236,10 @@ pub(super) fn camera(
                 let red = Body::new(layout.person(0), trainer_height(heads.0[0]), Some(PERSON_RADIUS));
                 let (user, target) = (body(l.side), body(l.target));
                 let keep = [(user.feet, user.height), (target.feet, target.height), (red.feet, red.height)];
-                let found = past_the_user(eye, look, &[user, red], target, &keep, cards.as_ref());
+                let others = (0..layout.count()).filter(|b| *b != l.side && *b != l.target && !director.player.gone[*b]).map(&body);
+                let others = others.chain((1..people_n).filter(|i| heads.0[*i].is_some()).map(|i| Body::new(layout.person(i), trainer_height(heads.0[i]), Some(PERSON_RADIUS))));
+                let blockers: Vec<Body> = [user, red].into_iter().chain(others).collect();
+                let found = past_the_user(eye, look, &blockers, target, &keep, cards.as_ref());
                 state.clear = (Some(l.serial), (found != (eye, look)).then_some(found));
             }
         }
@@ -3205,6 +3211,24 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The foe's person between the camera and the user's middle: the view turns until he is not (a single battle, in numbers).
+    #[test]
+    fn a_move_s_view_shows_its_user_past_the_foe_s_person() {
+        let layout = super::Layout::SINGLE;
+        let user = super::Body::new(layout.battler(0), 0.4, None);
+        let target = super::Body::new(layout.battler(1), 0.7, None);
+        let red = super::Body::new(layout.person(0), super::red_height(), Some(super::PERSON_RADIUS));
+        let keep = [(user.feet, user.height), (target.feet, target.height), (red.feet, red.height)];
+        let (eye, look) = super::main_view(layout.eye(), layout.aim(), &keep, None);
+        // (a person stood half way from the camera to the user)
+        let mid = eye.lerp(user.feet + bevy::math::Vec3::Y * 0.2, 0.5);
+        let person = super::Body::new(bevy::math::Vec3::new(mid.x, user.feet.y, mid.z), 2.2, Some(super::PERSON_RADIUS));
+        let hidden = |e: bevy::math::Vec3| [0.5, 0.9].iter().any(|k| person.blocks(e, user.feet + bevy::math::Vec3::Y * user.height * k));
+        assert!(hidden(eye), "the person stands before the user in the view at rest");
+        let (turned, _) = super::past_the_user(eye, look, &[user, red, person], target, &keep, None);
+        assert!(!hidden(turned), "the user is still behind him from {turned:?}");
     }
 
     /// WOOD HAMMER by a VENUSAUR at a MANKEY: the user's body stood between the main view and the target for the whole move.
