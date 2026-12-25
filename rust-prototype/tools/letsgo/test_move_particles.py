@@ -918,6 +918,20 @@ def test_a_meshs_spin_about_its_other_two_axes_is_read():
     assert 'spin_across' not in lg_particles.emitter('card', block(floats=[(0x728, 0.0873)]))
 
 
+def test_a_moving_emitters_keys_are_its_place():
+    """An emitter with a movement of its own holds its place twice: as the place and in the keys (the two bites of ew158: 80 up,
+    and a first key 80 up). Added, they stood it twice as far out: the smoke behind BILL at (14, 17.5) m of a room 14 by 12."""
+    def one(place, key, world=False):
+        plain = vfxb(block(floats=[(0x770 + 4 * i, v) for i, v in enumerate(place)]), block())
+        keys = struct.pack('<III', 0, 2, 0) + struct.pack('<4f', *key, 0.0) + struct.pack('<4f', key[0], key[1] + 1.0, key[2], 30.0)
+        return lg_particles.read(with_part(plain, b'EAET', keys), world=world)[0]
+    for world in (False, True):
+        assert one((0.0, 80.0, 0.0), (0.0, 80.0, 0.0), world)['path'] == [[0.0, 0.0, 80.0, 0.0], [30.0, 0.0, 81.0, 0.0]], world
+        assert one((700.0, 50.0, 850.0), (700.0, 80.0, 900.0), world)['path'][0] == [0.0, 700.0, 80.0, 900.0], world
+        # where the two differ the keys are still where it stands
+        assert one((0.0, 10.0, 0.0), (0.0, 0.0, 400.0), world)['path'][0] == [0.0, 0.0, 0.0, 400.0], world
+
+
 def test_a_moves_emitter_stands_at_its_own_place_and_turned_as_it_says():
     """HYPER BEAM's beam on the target: 4000 units out along z and half round about y, so it flies in; unread, it was born on the target and flew at the eye."""
     def one(direction, turn, place=(0.0, 0.0, 0.0), world=False):
