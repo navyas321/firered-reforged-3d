@@ -855,3 +855,12 @@ def test_a_swimmer_beside_a_sea_rock_takes_clear_water():
     water = {(x, z) for x in range(10) for z in range(3)}
     assert anchors.off_rocks(place, cells, water, [[2, 1]]) == ["npc:1"]
     assert cells["npc:1"] == (4, 1) and cells["npc:2"] == (8, 1)
+
+
+def test_a_statue_one_presses_is_read_before_the_statue_the_zone_draws():
+    signs = [{"at": [2, 16], "script": "Mansion_EventScript_Statue"}, {"at": [6, 31], "script": "Mansion_EventScript_Diary"}]
+    cells, spot_of = {"sign:2,16": (29, 3), "sign:6,31": (5, 18)}, {"sign:2,16": "a:0", "sign:6,31": "a:2"}
+    spots = [{"kind": "object", "cell": [5, 17], "model": "t009r02_statue01.gfbmdl"}, {"kind": "object", "cell": [9, 9], "model": "t009r02_door01.gfbmdl"}]
+    assert anchors.statues(place(signs=signs), cells, spot_of, spots) == ["sign:2,16"]
+    assert cells == {"sign:2,16": (5, 18), "sign:6,31": (29, 3)} and spot_of == {}, "what held the cell takes the old one"
+    assert anchors.statues(place(signs=signs), cells, spot_of, []) == []
