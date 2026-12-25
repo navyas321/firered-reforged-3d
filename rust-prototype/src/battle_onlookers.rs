@@ -26,23 +26,33 @@ pub(super) struct Onlooker {
     pub facing: Quat,
 }
 
-/// The ring of a battle. `people` and `red` are cells of the map (x east, y south), `toward` the cell step RED faces at the battle's
-/// start or the way to the foe (only its direction counts), which becomes the arena's forward (-Z); `middle`, `eye` and `battlers` (everyone already on the stage) are the arena's.
-pub(super) fn ring(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i32), middle: Vec3, eye: Vec3, battlers: &[Vec3]) -> Vec<Onlooker> {
-    let off = |p: (i32, i32)| ((p.0 - red.0) as f32, (p.1 - red.1) as f32);
-    let far = |p: (i32, i32)| off(p).0.hypot(off(p).1);
-    let mut near: Vec<usize> = (0..people.len()).filter(|&i| far(people[i]) > 0. && far(people[i]) <= REACH).collect();
-    near.sort_by(|&a, &b| far(people[a]).total_cmp(&far(people[b])));
+/// Who of `people` takes part: within reach of RED's cell, the nearest first, at most `MOST`; with each, how far (cells).
+fn in_reach(people: &[(i32, i32)], red: (i32, i32)) -> Vec<(usize, f32)> {
+    let far = |p: (i32, i32)| ((p.0 - red.0) as f32).hypot((p.1 - red.1) as f32);
+    let mut near: Vec<(usize, f32)> = people.iter().enumerate().map(|(i, &p)| (i, far(p))).filter(|&(_, d)| d > 0. && d <= REACH).collect();
+    near.sort_by(|a, b| a.1.total_cmp(&b.1));
     near.truncate(MOST);
+    near
+}
+
+/// Where one belongs on the ring: the bearing from the arena's middle (0 towards +Z, the camera's side) and the radius. `step` is
+/// the cell offset from RED on the map, `toward` the way that becomes the arena's forward (-Z): RED's right becomes +X.
+fn place_of(step: (i32, i32), toward: (i32, i32)) -> (f32, f32) {
+    let (ox, oz) = (step.0 as f32, step.1 as f32);
     let (fx, fz) = (toward.0 as f32, toward.1 as f32);
+    let (x, z) = (ox * -fz + oz * fx, -(ox * fx + oz * fz));
+    let radius = INNER + (OUTER - INNER) * ((ox.hypot(oz) - 1.) / (REACH - 1.)).clamp(0., 1.);
+    (x.atan2(z), radius)
+}
+
+/// The ring of a battle. `people` and `red` are cells of the map (x east, y south), `toward` the cell step RED faces at the battle's
+/// start or the way to the foe (only its direction counts); `middle`, `eye` and `battlers` (everyone already on the stage) are the
+/// arena's.
+pub(super) fn ring(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i32), middle: Vec3, eye: Vec3, battlers: &[Vec3]) -> Vec<Onlooker> {
     let home = (eye.x - middle.x).atan2(eye.z - middle.z);
     let mut placed: Vec<Onlooker> = Vec::new();
-    for who in near {
-        let (ox, oz) = off(people[who]);
-        // RED's right becomes +X, what lies ahead of him -Z.
-        let (x, z) = (ox * -fz + oz * fx, -(ox * fx + oz * fz));
-        let bearing = x.atan2(z);
-        let radius = INNER + (OUTER - INNER) * ((far(people[who]) - 1.) / (REACH - 1.)).clamp(0., 1.);
+    for (who, _) in in_reach(people, red) {
+        let (bearing, radius) = place_of((people[who].0 - red.0, people[who].1 - red.1), toward);
         // Its own bearing, else the nearest one to it that is free.
         let free = (0..=180).flat_map(|d| [d, -d]).find_map(|d| {
             let a = bearing + (d as f32).to_radians();
@@ -101,6 +111,22 @@ mod tests {
         }
         let ahead = ring_of(&[(10, 7)], (0, -1));
         assert!(ahead[0].at.z < -6. && ahead[0].at.x.abs() < 0.01);
+    }
+
+    #[test]
+    fn only_those_within_reach_take_part_the_nearest_first() {
+        let people = [(10, 18), (10, 10), (10, 19), (11, 10)];
+        assert_eq!(in_reach(&people, (10, 10)), [(3, 1.), (0, 8.)], "RED's own cell and the ninth are not in");
+        assert_eq!(in_reach(&[(11, 10); 12], (10, 10)).len(), MOST);
+    }
+
+    #[test]
+    fn a_place_on_the_ring_is_the_way_from_red_turned_and_farther_is_farther_out() {
+        let (ahead, near) = place_of((0, -1), (0, -1));
+        assert!((ahead.abs() - std::f32::consts::PI).abs() < 0.001 && near == INNER, "straight ahead of him is straight ahead in the arena");
+        let (right, far) = place_of((8, 0), (0, -1));
+        assert!((right - std::f32::consts::FRAC_PI_2).abs() < 0.001 && far == OUTER);
+        assert_eq!(place_of((0, 8), (1, 0)).0, right, "whichever way he faced");
     }
 
     #[test]
