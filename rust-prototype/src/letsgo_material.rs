@@ -1174,6 +1174,16 @@ pub(super) fn put_field_material(c: &mut Commands, entity: Entity, handle: Handl
     c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().try_insert((MeshMaterial3d(handle), LgSeen));
 }
 
+/// The water is drawn by a render pipeline of its own, and the engine compiles one only when a mesh of it is first in view, drawing nothing until it is
+/// ready: a pond first seen after the start stood as an empty pit (BUG-5e1a7b41). A place's few water meshes are never culled, so they are queued from
+/// the load.
+pub(super) fn water_ready(mut c: Commands, materials: Res<Assets<FieldMaterial>>, meshes: Query<(Entity, &MeshMaterial3d<FieldMaterial>), Added<MeshMaterial3d<FieldMaterial>>>) {
+    for (entity, material) in &meshes {
+        if materials.get(&material.0).is_some_and(|m| matches!(m.extension.p.kind, KIND_WATER | KIND_WAVE)) {
+            c.entity(entity).try_insert(bevy::camera::visibility::NoFrustumCulling);
+        }
+    }
+}
 pub(super) fn swap(
     mut c: Commands,
     meshes: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &GltfMaterialExtras, Option<&bevy::gltf::GltfMaterialName>), (Without<LgSeen>, Without<LgUnswappable>)>,
