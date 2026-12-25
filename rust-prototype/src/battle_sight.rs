@@ -11,6 +11,8 @@ pub const AROUND: f32 = 24.;
 const EYE_ROOM: f32 = 0.6;
 /// (a) The ground is at least this far under the eye.
 const EYE_HEIGHT: f32 = 0.5;
+/// How far over the battlers' floor a face may stand and still be that floor, under a sliding camera.
+const LEVEL: f32 = 0.05;
 /// (b) The heights of one to be shown that the lens must see.
 const PARTS: [f32; 3] = [0.1, 0.5, 0.9];
 /// (c) Each line through the picture runs this far free.
@@ -191,6 +193,11 @@ impl Sight {
         if eye.y - floor < EYE_HEIGHT || self.near_off(eye, EYE_ROOM, off) {
             return false;
         }
+        self.sees_past(eye, shown, points, bodies, off)
+    }
+
+    /// (b) alone.
+    fn sees_past(&self, eye: Vec3, shown: &[Stand], points: &[Vec3], bodies: &[Stand], off: &[u32]) -> bool {
         let seen = shown.iter().all(|one| {
             PARTS.iter().all(|k| {
                 let to = one.feet + Vec3::Y * one.height * *k;
@@ -206,12 +213,35 @@ impl Sight {
     }
 
     /// A camera's slide, one view a frame: (a) and (b) at every sixth frame and the last, (c) at the first and the last (D-1815,
-    /// step 6).
+    /// step 6). (a) is measured over the ground that is really under the lens: Let's Go's low clips skim a floor as flat as the
+    /// battlers' own, so that floor is no face the lens must keep clear of; where the ground rises under a low lens the slide is
+    /// not played.
     pub fn sweep(&self, frames: &[View], shown: &[Stand], points: &[Vec3], floor: f32) -> bool {
         let last = frames.len().saturating_sub(1);
         frames.iter().enumerate().filter(|(i, _)| i % 6 == 0 || *i == last).all(|(i, v)| {
-            self.sees(v.eye, shown, points, &[], floor, &[]) && (i != 0 && i != last || self.picture_free(*v, &[]))
+            self.lens_stands(v.eye, floor) && self.sees_past(v.eye, shown, points, &[], &[]) && (i != 0 && i != last || self.picture_free_over(*v, floor))
         })
+    }
+
+    /// Whether any face that stands over the floor passes `test`.
+    fn over_floor(&self, a: Vec3, b: Vec3, by: f32, floor: f32, test: impl Fn(&[Vec3; 3]) -> bool) -> bool {
+        self.ids_by(a, b, by).any(|id| {
+            let face = &self.faces[id as usize];
+            face.iter().any(|v| v.y > floor + LEVEL) && test(face)
+        })
+    }
+
+    /// (a) for a sliding lens: a low one (under `EYE_HEIGHT`) has nothing over the floor's level under it, a higher one has
+    /// `EYE_HEIGHT` of air under it; and nothing but the floor is within `EYE_ROOM`.
+    fn lens_stands(&self, eye: Vec3, floor: f32) -> bool {
+        let under = |from: f32, to: f32| self.crosses(Vec3::new(eye.x, from, eye.z), Vec3::new(eye.x, to, eye.z));
+        let risen = if eye.y - floor < EYE_HEIGHT { under(floor + EYE_ROOM, floor + LEVEL) } else { under(eye.y, eye.y - EYE_HEIGHT) };
+        eye.y > floor + LEVEL && !risen && !self.over_floor(eye, eye, EYE_ROOM, floor, |face| nearest(eye, face).distance(eye) <= EYE_ROOM)
+    }
+
+    /// `picture_free`, the floor itself apart.
+    fn picture_free_over(&self, view: View, floor: f32) -> bool {
+        picture(view).all(|to| !self.over_floor(view.eye, to, 0., floor, |face| through(view.eye, to, face)))
     }
 }
 
@@ -468,6 +498,21 @@ mod tests {
         let wall = Sight::new(block(Vec3::new(6., 0., -6.), Vec3::new(6.1, 3., 10.)), Vec3::ZERO);
         assert!(wall.sweep(&default, &both, &[], 0.) && wall.sweep(&f102, &both, &[], 0.), "the wall stands beside these two");
         assert!(!wall.sweep(&f101, &both, &[], 0.), "behind the wall");
+    }
+
+    /// Step 6: the films' low clip (its eye 0.39 m over the ground) plays on flat ground and not where the ground rises 0.3 m under it.
+    #[test]
+    fn a_low_slide_plays_over_flat_ground_and_not_over_a_rise() {
+        let eyes: Vec<View> = (0..300).map(|i| {
+            let eye = Vec3::new(7.97, 0.39, 2.39 - 4.02 * i as f32 / 299.);
+            View { eye, look: eye - Vec3::X, lens: 22. + 18. * i as f32 / 299. }
+        }).collect();
+        let both = [mon(1.6, 0.4), mon(-2.2, 0.7)];
+        let flat = block(Vec3::new(-10., -0.2, -10.), Vec3::new(12., 0., 12.));
+        assert!(Sight::new(flat.clone(), Vec3::ZERO).sweep(&eyes, &both, &[], 0.), "flat ground");
+        let mut risen = flat;
+        risen.extend(block(Vec3::new(7.5, 0., -1.), Vec3::new(8.5, 0.3, 0.)));
+        assert!(!Sight::new(risen, Vec3::ZERO).sweep(&eyes, &both, &[], 0.), "a 0.3 m rise under its path");
     }
 
     /// Step 6: the game's own arc ends where a wall crosses it.
