@@ -78,3 +78,21 @@ if __name__ == '__main__':
     test_the_check_names_a_wrong_name_and_an_unexplained_whole_group()
     test_every_row_resolves_to_a_named_set_or_says_why_it_is_the_whole_group()
     print('OK')
+
+
+def test_a_world_row_names_zones_and_not_the_place_laid_on_one():
+    """The S.S. Anne's pier was named 'ssanne_exterior', FireRed's place; its zone is t006r0301, so no update made it again."""
+    laid = {}
+    for path in glob.glob(os.path.join(HERE, 'layers', 'rows', '*.json')):
+        row = json.load(open(path, encoding='utf-8'))
+        laid[row['firered']] = row['zone']
+    zones = set(laid.values())
+    assert laid['ssanne_exterior'] == 't006r0301'
+    wrong = []
+    for path in sorted(glob.glob(os.path.join(RECIPES, 'letsgo_world', '*.json'))):
+        row = json.load(open(path, encoding='utf-8'))
+        at = str(row.get('at', ''))
+        if isinstance(row.get('areas'), list) and at.count('.') == 2 and tuple(int(n) for n in at.split('.')) >= (2, 2, 0):
+            wrong += [f"{row['id']}: {a} is laid on {laid[a]}" for a in row['areas'] if a in laid and a not in zones]
+    assert not wrong, wrong
+
