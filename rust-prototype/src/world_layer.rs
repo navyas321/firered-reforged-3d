@@ -524,6 +524,16 @@ impl Laid {
         back.and_then(|k| plan_cell(&k, at)).unwrap_or(at)
     }
 
+    /// Where a script's warp to FireRed's cell `at` of `place` lands when a place of the game's own lies on that way (D-1507: the Safari's
+    /// meadow stands before Center): that place, at its door for the other end, as the walked door leads.
+    pub fn way_through(&self, place: &str, at: Cell) -> Option<(&str, Cell)> {
+        self.layers.iter().filter(|l| OWN_PLACES.iter().any(|p| p.0 == l.firered)).find_map(|own| {
+            own.doors_made.iter().any(|d| d.to.as_deref() == Some(place) && cell_of(&d.event) == Some(at)).then_some(())?;
+            let door = own.doors_made.iter().find(|d| d.to.as_deref() != Some(place))?;
+            Some((own.firered.as_str(), door.cell))
+        })
+    }
+
     /// The cell `at` of a laid `place` as FireRed's own cell, inside FireRed's map, with that map's size; None for a place not laid.
     pub fn firered_at(&self, place: &str, at: Cell) -> Option<(Cell, usize, usize)> {
         let &(w, h) = self.fr.get(place)?;
@@ -3138,6 +3148,15 @@ mod tests {
         let mut data = actors::Data::source();
         laid.lay_actors(&mut data);
         assert!(data.maps["safari_meadow"].objects.is_empty() && data.maps["safari_meadow"].script.is_empty());
+        // The story proof of 12-25: the meadow carries Center's map number, and a script's warp took whichever the table listed first.
+        for _ in 0..32 {
+            let mut data = actors::Data::source();
+            laid.lay_actors(&mut data);
+            assert_eq!(data.map_id(data.maps["safari_zone_center"].number).unwrap(), "safari_zone_center");
+        }
+        // The gate house's script sends the player to Center's cell: he goes by the meadow, as through the walked door.
+        assert_eq!(laid.way_through("safari_zone_center", Cell(6, 0)), Some(("safari_meadow", Cell(1, 3))));
+        assert_eq!(laid.way_through("safari_zone_center", Cell(1, 0)), None);
     }
 
     /// FORM.md's `forms`: the Trainer Tower's floors take another layout by the script; the zone's form is that layout, by FireRed's name
