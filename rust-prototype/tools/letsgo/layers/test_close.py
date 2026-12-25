@@ -885,3 +885,17 @@ def test_a_trainer_a_late_wall_blinds_goes_to_floor_he_sees_and_a_holder_stays()
     close.seen_again(layer, fr, zone)
     x, y = layer["cells"]["npc:1"]
     assert (x, y) != (2, 0) and (x, y + 1) != (2, 1)
+
+
+def test_a_trainer_turned_into_a_late_wall_is_turned_to_floor_firered_has():
+    """Silph 9F Grunt2, 11F Grunt1 (Fixer 4, 12-25): the layer's face said west, into a wall, where FireRed's way is open."""
+    fr = {"id": "made", "tiles": [[0] * 5] * 4, "cells": [0] * 20,
+          "npcs": [{"local_id": 1, "at": [2, 0], "movement": "MOVEMENT_TYPE_FACE_DOWN", "trainer_sight": "2", "graphics": "OBJ_EVENT_GFX_BOY"}]}
+    zone = {"cells": ["....."] * 4, "spots": [{"id": "s", "cell": [2, 0], "facing": "west"}]}
+    for layer in ({"cells": {"npc:1": [2, 0]}, "faces": {"npc:1": "west"}, "blocked": [{"cell": [1, 0], "what": "wall"}]},
+                  {"cells": {"npc:1": [2, 0]}, "spots": {"npc:1": "s"}, "blocked": [{"cell": [1, 0], "what": "wall"}]}):
+        close.seen_again(layer, fr, zone)
+        assert layer["cells"]["npc:1"] == [2, 0] and layer["faces"] == {"npc:1": "south"}
+    open_ = {"cells": {"npc:1": [2, 0]}, "faces": {"npc:1": "west"}}
+    close.seen_again(open_, fr, zone)
+    assert open_["faces"] == {"npc:1": "west"}, "a turn that sees floor stands"

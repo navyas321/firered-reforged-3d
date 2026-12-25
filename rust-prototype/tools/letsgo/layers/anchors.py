@@ -483,6 +483,21 @@ def ways(movement):
     return [side for word, side in LOOKS.items() if word in words] if any(w in words for w in ("FACE", "WALK", "WANDER")) else []
 
 
+def turns(place, cells, floor, faced):
+    """(event, side) of each trainer whose face (`faced` {event: side}: the layer's, or his spot's) looks at no floor while a way FireRed's
+    looks does: that way."""
+    sides = {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        face, here = sides.get(faced.get(ident)), cells.get(ident)
+        if face is None or here is None or int(n.get("trainer_sight") or 0) <= 0:
+            continue
+        ahead = lambda way: (here[0] + way[0], here[1] + way[1]) in floor
+        found = None if ahead(face) else next((way for way in ways(n.get("movement")) if ahead(way)), None)
+        if found:
+            yield ident, next(name for name, way in sides.items() if way == found)
+
+
 def seeing(place, cells, walked, grid, entrance, held=(), lines=(), keep=()):
     """A trainer who sees no floor on any way he looks, where FireRed has floor on one, goes to the nearest free cell of his part of the
     room that sees as far as FireRed's on one of those ways (else the nearest that sees any floor). A swimmer stays on water. Where
