@@ -17,12 +17,17 @@ import close        # noqa: E402
 import walks        # noqa: E402
 import hidden_feet  # noqa: E402
 import unseen       # noqa: E402
+import par          # noqa: E402  (tools/letsgo: the maker's own workers)
 
 SEEN, PART, CAP, GONE = "seen", "part", "cap", "gone"
+JUDGE_MEMORY = 600 << 20        # what one worker may hold: the largest places' faces
 BALL_TOP = 0.3                  # cells: the top of an item ball over its floor
 LOW_THINGS = ("BOULDER", "CUT_TREE", "ROCK", "FOSSIL", "PAPER", "AMBER", "DEX", "MAP", "CLIPBOARD", "SS_ANNE")  # nobody to be seen
 COUNTER_REASON, NO_CELL, SIGHT_REASON, WALK_REASON = ("sits or is met across a counter", "no free cell of his spot shows him",
                                                       "a trainer's sight would leave FireRed's way", "a script walks him from his cell")
+
+
+STEP = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
 
 
 def grade(room, cell, view, ball=False):
@@ -113,6 +118,41 @@ def keep(layer, place, was):
             return
         for c in moved:
             layer["named"] = [n for n in layer.get("named", []) if (n[0], n[1]) != c] + [[c[0], c[1], *was[c]]]
+
+
+def _walks_on(layer, actor, was, to, floor):
+    """The walks of `actor` from `was` start at `to`. One that brings him up to the player by FireRed's own steps still ends beside the
+    player (`beside`: the side he comes from), however far off he now starts. -> whether every one can be walked."""
+    mine = [w for w in layer.get("walks", []) if w.get("actor") == actor and w.get("kind") != "still"
+            and any(tuple(e["from"]) == was for e in w.get("ends", []))]
+    if not mine:
+        return True
+    come = [w for w in mine if w["kind"] == "short" and "Approach" in w.get("label", "") and w.get("steps")]
+    if len(come) < len(mine):
+        return close._rewalk(layer, actor, was, to, floor)
+    new = []
+    for walk in come:
+        at = to
+        for step in walk["steps"]:
+            at = (at[0] + STEP[step][0], at[1] + STEP[step][1])
+            if at not in floor:
+                return False
+        new.append((walk, at))
+    for walk, at in new:
+        walk["beside"] = [-STEP[walk["steps"][-1]][0], -STEP[walk["steps"][-1]][1]]
+        for end in walk["ends"]:
+            if tuple(end["from"]) == was:
+                end.update({"from": list(to), "to": list(at)})
+    return True
+
+
+def met_in(zone, cell):
+    """The layout a person on `cell` is met in: the other one of the floor where the plain one walls him and it does not (a script moves him
+    elsewhere while the wall stands), else None."""
+    x, y = cell
+    if not (0 <= y < len(zone["cells"]) and 0 <= x < len(zone["cells"][y])) or zone["cells"][y][x] in ".~":
+        return None
+    return next((name for name, form in zone.get("forms", {}).items() if form["cells"][y][x] == "."), None)
 
 
 def found(layer, place, zone, seen_at, field=None):
@@ -223,6 +263,40 @@ def found(layer, place, zone, seen_at, field=None):
             break
         else:
             left.append((ident, why))
+    # one in a room cut into Let's Go's walls with no cell there that shows: the cut goes one cell on, into free floor of Let's Go's beside it
+    free = {tuple(c) for c in zone.get("shut", [])} - walked - blocked
+    for ident, why in list(left):
+        here = cells[ident]
+        if why != NO_CELL or here in {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "."}:
+            continue      # he stands on Let's Go's own walked floor: nothing was cut for him
+        pocket, queue = {here: 0}, deque([here])
+        while queue:
+            c = queue.popleft()
+            for dx, dy in anchors.STEPS:
+                to = (c[0] + dx, c[1] + dy)
+                if pocket[c] < anchors.SIGHT_WAY and to not in pocket and to in walked and to not in gates | blocked | trees | stands:
+                    pocket[to] = pocket[c] + 1
+                    queue.append(to)
+        taken = {v for k, v in cells.items() if k != ident} | doors | gates | lines
+        near = {(x + dx, y + dy): pocket[(x, y)] + 1 for x, y in sorted(pocket, key=lambda p: -pocket[p]) for dx, dy in anchors.STEPS}
+        own = layer["cells"]
+        for c in sorted((c for c in near if c in free and c not in taken), key=lambda c: (near[c], c[1] != here[1], c[1], c[0])):
+            joined = [(c[0] + dx, c[1] + dy) for dx, dy in anchors.STEPS if (c[0] + dx, c[1] + dy) in walked]
+            if any(n not in pocket for n in joined) or not seen_at(c, False):      # a cell that would lead round a gate or a wall is none
+                continue
+            if not _walks_on(layer, npcs.get(ident, {}).get("local_id"), here, c, (walked | {c}) - blocked):
+                continue
+            if was_read is None:
+                was_read = pinned(layer, place, field)
+            cells[ident] = c
+            own[ident] = list(c)
+            layer.get("spots", {}).pop(ident, None)
+            layer.setdefault("open", []).append(list(c))
+            walked.add(c)
+            free.discard(c)
+            moved.append(ident)
+            left.remove((ident, why))
+            break
     # the fifth branch (D-1856): hidden by Let's Go's own pieces with no cell of his spot to take, he takes Let's Go's own place for a person
     rows = [s for s in zone.get("spots", []) if s.get("kind") in ("person", "trainer") and "sits" not in s] if zone.get("source") else []
     for ident, why in list(left):
@@ -273,61 +347,110 @@ def found(layer, place, zone, seen_at, field=None):
     return moved, left
 
 
-def cover(world, zone_id, cache):
-    """The drawn faces of a zone in its own cells: Let's Go's model and every placed piece but a gate's (a script opens it)."""
-    if zone_id not in cache:
+def cover(world, zone_id, cache, form=None):
+    """The drawn faces of a zone in its own cells: Let's Go's model and every placed piece but a gate's (a script opens it). A place made for
+    this game has a model of its own only from the second dress (world/dressed says that ran): without it a models/<zone>.glb beside the
+    pieces is one left by an older run, and is not read."""
+    key = "%s@%s" % (zone_id, form) if form else zone_id      # another layout of the floor has a list of pieces of its own
+    if key not in cache:
         parts = []
         path = os.path.join(world, "models", "%s.glb" % zone_id)
-        if os.path.isfile(path):
+        with open(os.path.join(world, "zones", "%s.json" % zone_id), encoding="utf-8") as f:
+            copied = json.load(f).get("source")
+        if (copied or os.path.exists(os.path.join(world, "dressed"))) and os.path.isfile(path):
             parts += unseen.parts(path)
-        path = os.path.join(world, "models", "%s.json" % zone_id)
+        path = os.path.join(world, "models", "%s.json" % key)
         if os.path.isfile(path):
             with open(path, encoding="utf-8") as f:
                 rows = json.load(f)["pieces"]
             for row in rows:
                 if "gate" not in row:
-                    parts += [(name, unseen.stood(t, row)) for name, t in unseen.parts(os.path.join(world, row["model"]))]
-        cache[zone_id] = [t for name, t in parts if len(t) and not any(k in name.lower() for k in hidden_feet.UNDRAWN)]
-    return cache[zone_id]
+                    piece = os.path.join(world, row["model"])
+                    if piece not in cache:      # one piece is placed many times over: its file is read once
+                        cache[piece] = unseen.parts(piece)
+                    parts += [(name, unseen.stood(t, row)) for name, t in cache[piece]]
+        cache[key] = [t for name, t in parts if len(t) and not any(k in name.lower() for k in hidden_feet.UNDRAWN)]
+    return cache[key]
+
+
+def _people(layer):
+    return sum(k.startswith(("npc:", "hidden:")) for k in layer.get("cells", {}))
 
 
 def judge(world, data, write=True):
-    """Over every written layer of the world (`write` off: only the report). -> [report line]."""
-    with open(os.path.join(_WORLD, "dress.json"), encoding="utf-8") as f:
-        views = json.load(f)["views"]
-    with open(os.path.join(data, "world.json"), encoding="utf-8") as f:
-        maps = {m["id"]: m for m in json.load(f)["maps"]}
-    with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
-        field = json.load(f)
-    folder, out, cache = os.path.join(world, "layers"), [], {}
+    """Over every written layer of the world (`write` off: only the report), the layers side by side in the maker's own workers: each writes
+    its own file and reads only zones and models. -> [report line], by layer file."""
+    folder, units, most = os.path.join(world, "layers"), [], []
     for name in sorted(os.listdir(folder)):
         if not name.endswith(".json"):
             continue
         with open(os.path.join(folder, name), encoding="utf-8") as f:
             written = json.load(f)
-        changed = False
-        for layer in [written] + written.get("also", []):
-            path = os.path.join(world, "zones", "%s.json" % layer["zone"])
-            place = maps.get(layer.get("firered"))
-            if not os.path.isfile(path) or place is None:
-                continue
-            with open(path, encoding="utf-8") as f:
-                zone = json.load(f)
-            triangles = list(cover(world, layer["zone"], cache))
-            for join in zone.get("joins", []):
-                if os.path.isfile(os.path.join(world, "zones", "%s.json" % join["to"])):
-                    offset = np.array([join["offset"][0], 0, join["offset"][1]], float)
-                    triangles += [t + offset for t in cover(world, join["to"], cache)]
-            if not triangles:
-                continue
-            room = hidden_feet.Room(zone, np.concatenate(triangles), views["target"])
-            view = viewer(zone, layer["firered"], room, views)
-            moved, left = found(layer, place, zone, lambda c, ball: shows(room, c, view(c), ball), field)
-            changed = changed or bool(moved)
-            if moved:
-                out.append("%s: %d moved to where the camera shows them (%s)" % (name[:-5], len(moved), ", ".join("%s %d,%d" % (i, *layer["cells"][i]) for i in moved)))
-            out += ["%s: %s stays hidden at %s: %s" % (layer["firered"], ident, list(layer["cells"][ident]), why) for ident, why in left]
-        if changed and write:
-            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
-                json.dump(written, f, separators=(",", ":"))
+        people = sum(map(_people, [written] + written.get("also", [])))
+        if people:      # a place with nobody in it loads no model
+            units.append((world, data, name, write))
+            most.append(people)
+    asked = dict(zip((u[2] for u in units), most))
+    got = par.run_ordered(_judge_file, units, n=par.workers(len(units), memory_each=JUDGE_MEMORY), longest_first=lambda u: asked[u[2]])
+    return [line for lines in got for line in lines]
+
+
+_GAME = {}      # a worker's own: FireRed's maps and the camera's rows, read once
+
+
+def _game(data):
+    if data not in _GAME:
+        with open(os.path.join(_WORLD, "dress.json"), encoding="utf-8") as f:
+            views = json.load(f)["views"]
+        with open(os.path.join(data, "world.json"), encoding="utf-8") as f:
+            maps = {m["id"]: m for m in json.load(f)["maps"]}
+        with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
+            _GAME[data] = views, maps, json.load(f)
+    return _GAME[data]
+
+
+def _judge_file(unit):
+    """One layer file judged and, where someone moved, written again. -> [report line]."""
+    world, data, name, write = unit
+    views, maps, field = _game(data)
+    folder, out, cache = os.path.join(world, "layers"), [], {}
+    with open(os.path.join(folder, name), encoding="utf-8") as f:
+        written = json.load(f)
+    changed = False
+    for layer in [written] + written.get("also", []):
+        path = os.path.join(world, "zones", "%s.json" % layer["zone"])
+        place = maps.get(layer.get("firered"))
+        if not os.path.isfile(path) or place is None or not _people(layer):
+            continue
+        with open(path, encoding="utf-8") as f:
+            zone = json.load(f)
+        rooms, view = {}, []
+
+        def room(form):      # the layout's drawn faces, loaded when the first cell is asked of it; None where nothing is drawn
+            if form not in rooms:
+                faces = list(cover(world, layer["zone"], cache, form))
+                for join in zone.get("joins", []) if form is None else []:
+                    if os.path.isfile(os.path.join(world, "zones", "%s.json" % join["to"])):
+                        offset = np.array([join["offset"][0], 0, join["offset"][1]], float)
+                        faces += [t + offset for t in cover(world, join["to"], cache)]
+                cells = zone if form is None else dict(zone, cells=zone["forms"][form]["cells"])
+                rooms[form] = hidden_feet.Room(cells, np.concatenate(faces), views["target"]) if faces else (room(None) if form else None)
+            return rooms[form]
+
+        def seen(c, ball):      # in the layout he is met in
+            if room(None) is None:
+                return True
+            met = room(met_in(zone, c))
+            if not view:
+                view.append(viewer(zone, layer["firered"], room(None), views))
+            return shows(met, c, view[0](c), ball)
+
+        moved, left = found(layer, place, zone, seen, field)
+        changed = changed or bool(moved)
+        if moved:
+            out.append("%s: %d moved to where the camera shows them (%s)" % (name[:-5], len(moved), ", ".join("%s %d,%d" % (i, *layer["cells"][i]) for i in moved)))
+        out += ["%s: %s stays hidden at %s: %s" % (layer["firered"], ident, list(layer["cells"][ident]), why) for ident, why in left]
+    if changed and write:
+        with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(written, f, separators=(",", ":"))
     return out

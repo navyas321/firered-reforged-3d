@@ -30,6 +30,97 @@ struct Changes {
     walked: bool,
 }
 
+/// One scripted walk of a person's or the player's (255), as it ended: who, on which map, the cell, and where the player and the others stood then.
+#[derive(Debug, PartialEq, Default, Clone)]
+struct Walk {
+    who: u16,
+    map: String,
+    end: Cell,
+    player: Cell,
+    others: Vec<(u16, Cell)>,
+}
+
+/// The walks FireRed ends on a door or a warp (`door`: the made world's cell for it, and whether it is a machine's door the
+/// script opens), or beside the player or another person, judged by their ends: how many were judged, and the ones the made walk
+/// ends elsewhere, each TO BE READ (no fault of the game until a film or a second reading agrees). A warp's walk ends on its cell
+/// or one inside it; a machine's one inside, for its cell is the machine's front row (`through_opened`). A walk is paired with FireRed's by map, person and how many of theirs came before it.
+fn walks_off(made: &[Walk], firered: &[Walk], door: &dyn Fn(&str, Cell) -> Option<(Cell, bool)>) -> (usize, Vec<String>) {
+    let beside = |a: Cell, b: Cell| (a.0 - b.0).abs() + (a.1 - b.1).abs() == 1;
+    let (mut judged, mut off) = (0, Vec::new());
+    for (n, f) in firered.iter().enumerate() {
+        let same = |w: &&Walk| w.who == f.who && w.map == f.map;
+        let Some(m) = made.iter().filter(same).nth(firered[..n].iter().filter(same).count()) else { continue };
+        let fault = if let Some((to, machine)) = door(&f.map, f.end) {
+            let inside = Cell(to.0, to.1 - 1);
+            (m.end != inside && (machine || m.end != to)).then(|| format!("not through the door at {},{}", to.0, to.1))
+        } else if beside(f.end, f.player) {
+            (!beside(m.end, m.player)).then(|| format!("not beside the player at {},{}", m.player.0, m.player.1))
+        } else if let Some(&(id, at)) = f.others.iter().find(|o| beside(f.end, o.1)).and_then(|o| m.others.iter().find(|p| p.0 == o.0)) {
+            (!beside(m.end, at)).then(|| format!("not beside person {id} at {},{}", at.0, at.1))
+        } else {
+            continue;
+        };
+        judged += 1;
+        let name = if f.who == 0xff { "the player".to_owned() } else { format!("person {}", f.who) };
+        off.extend(fault.map(|why| format!("to be read: a walk ends off its target: {name} on {} ends {},{}, {why}", f.map, m.end.0, m.end.1)));
+    }
+    (judged, off)
+}
+
+thread_local! {
+    /// The walks of the scene now playing, as they end: kept beside its `End`, for a run that fails has walked too.
+    static WALKED: std::cell::RefCell<Vec<Walk>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The run's tally: walks judged by their end, and of those the right ones.
+    static WALKS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// The scene's walks against FireRed's: they join the tally, and each one that ends off is said.
+fn judge_walks(id: &str, made: &[Walk], firered: &[Walk], on: &Ground, theirs: Option<&Ground>) {
+    let Some(theirs) = theirs else { return };
+    let door = |map: &str, at: Cell| {
+        let fr = theirs.world.maps.iter().find(|m| m.id == map)?;
+        let machine = firered_native_prototype::teleporter_scene::Machines::find(fr).is_some_and(|m| at == m.left.door || at == m.right.door);
+        (machine || fr.warps.iter().any(|w| w.at == at)).then(|| (on.world.laid.as_ref().map_or(at, |laid| laid.exact(map, at)), machine))
+    };
+    let (judged, off) = walks_off(made, firered, &door);
+    WALKS.set((WALKS.get().0 + judged, WALKS.get().1 + judged - off.len()));
+    for why in &off {
+        println!("PROOF WALK OFF {id} | {why}");
+    }
+}
+
+#[test]
+fn a_walk_is_judged_by_where_it_ends() {
+    // The Sea Cottage's CLEFAIRY: FireRed walks to (10,4), then into the machine's door at (10,3). The made door is (10,4).
+    let at = |x, y| Walk { who: 2, map: "route25_sea_cottage".to_owned(), end: Cell(x, y), player: Cell(3, 4), others: Vec::new() };
+    let door = |_: &str, c: Cell| (c == Cell(10, 3)).then_some((Cell(10, 4), true));
+    let firered = [at(10, 4), at(10, 3)];
+    // As her row lays her (she waits at (10,6)): through the lit doorway, as the scene played shows.
+    assert_eq!(walks_off(&[at(10, 4), at(10, 3)], &firered, &door), (1, Vec::new()));
+    // Waiting one cell lower she is hidden in front of the open door.
+    let (judged, off) = walks_off(&[at(10, 5), at(10, 4)], &firered, &door);
+    assert_eq!((judged, off.len()), (1, 1), "{off:?}");
+    assert!(off[0].starts_with("to be read") && off[0].contains("ends 10,4, not through the door at 10,4"), "{off:?}");
+    // A warp's walk ends on its cell or one inside it.
+    let warp = |_: &str, c: Cell| (c == Cell(10, 3)).then_some((Cell(10, 4), false));
+    for end in [3, 4] {
+        assert_eq!(walks_off(&[at(10, end)], &[at(10, 3)], &warp), (1, Vec::new()));
+    }
+    assert_eq!(walks_off(&[at(10, 5)], &[at(10, 3)], &warp).1.len(), 1);
+    // Beside the player on FireRed, so beside him here, wherever he stands.
+    let came = |end: Cell, player: Cell| Walk { end, player, ..at(0, 0) };
+    let fr = [came(Cell(3, 3), Cell(3, 4))];
+    assert_eq!(walks_off(&[came(Cell(8, 7), Cell(8, 8))], &fr, &door), (1, Vec::new()));
+    assert_eq!(walks_off(&[came(Cell(8, 6), Cell(8, 8))], &fr, &door).1.len(), 1);
+    // The player: onto a warp, and beside a person.
+    let red = |end: Cell, others: Vec<(u16, Cell)>| Walk { who: 0xff, end, player: end, others, ..at(0, 0) };
+    let off = walks_off(&[red(Cell(9, 9), Vec::new())], &[red(Cell(10, 3), Vec::new())], &door).1;
+    assert!(off[0].contains("the player on route25_sea_cottage ends 9,9, not through the door at 10,4"), "{off:?}");
+    let fr = [red(Cell(5, 5), vec![(1, Cell(5, 4))])];
+    assert_eq!(walks_off(&[red(Cell(7, 8), vec![(1, Cell(7, 7))])], &fr, &door), (1, Vec::new()));
+    assert_eq!(walks_off(&[red(Cell(7, 9), vec![(1, Cell(7, 7))])], &fr, &door).1.len(), 1);
+}
+
 /// Where the list says one of a scene's people (None is the player) is seen after it: any of the cells, or beside the player.
 #[derive(Debug, PartialEq)]
 struct Fact {
@@ -494,7 +585,7 @@ fn boulders(app: &mut App) {
     app.world_mut().resource_scope::<Field, _>(|world, mut field| {
         world.resource_scope::<Session, _>(|world, mut session| {
             let sim = &mut *world.resource_mut::<Simulation>();
-            field.actors.advance_falls();
+            field.actors.advance_falls(&mut sim.world);
             for _ in field.actors.boulders_through_holes(&sim.world, &mut session.state) {
                 sim.dirty = true;
             }
@@ -556,6 +647,11 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     // and safari_zone_entrance-4)
     let mut heard = String::new();
     let mut battles = Vec::new();
+    // (who is walking, and the walks that have ended)
+    let mut going = std::collections::BTreeSet::<u16>::new();
+    WALKED.with_borrow_mut(Vec::clear);
+    // (the player's walk in hand: its map, the cell it began on and the last one seen on that map)
+    let mut red = None::<(String, Cell, Cell)>;
     let mut started = false;
     let mut boxes = 0;
     let mut sailed = false;
@@ -566,6 +662,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         let game = &app.world().resource::<Simulation>().game;
         (game.map.clone(), game.position)
     };
+    // (the entry's own script may walk him before the scene's step is looked at: the Safari's way out. It is a walk of the scene's
+    // on either grid: a second ask on one of them only was read as a walk the other lacks, safari_zone_entrance-4)
+    let mut entry_walked = false;
     for n in 0..6000u32 {
         let press = waits_for_a_message(&app) && n % 4 == 0;
         // (a start on a trigger's own cell plays its whole scene here: what is said is the scene's, on this grid as on the other)
@@ -581,6 +680,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         // A line said, or the player moved with no input: a script of the map's entry has him (it may say nothing).
         let game = &app.world().resource::<Simulation>().game;
         started |= said(&app).is_some() || (game.map.clone(), game.position) != came;
+        entry_walked |= game.map == came.0 && game.position != came.1;
         if n > 4 && quiet(&app) && !battle_on(&app) {
             break;
         }
@@ -675,10 +775,36 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 first.clear();
                 trail.clear();
                 path.clear();
+                going.clear();
                 on_map = sim.game.map.clone();
             }
             let here: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
             for p in &here { if !trail.contains(p) { trail.push(*p); } }
+            for a in &field.actors.actors {
+                let id = a.object.local_id;
+                if field.active() && a.present && field.actors.moving(id) {
+                    going.insert(id);
+                } else if going.remove(&id) {
+                    let others = here.iter().filter(|p| p.0 != id).copied().collect();
+                    WALKED.with_borrow_mut(|w| w.push(Walk { who: id, map: sim.game.map.clone(), end: a.at, player: sim.game.position, others }));
+                }
+            }
+            // The player's: a walk onto a warp may leave the map in the same tick, so its own map's last cell is the end. A turn is no walk.
+            if field.actors.player_walking() {
+                let (map, at) = (sim.game.map.clone(), sim.game.position);
+                match &mut red {
+                    Some((of, _, last)) if *of == map => *last = at,
+                    Some(_) => {}
+                    None => red = Some((map, at, at)),
+                }
+            } else if let Some((map, began, last)) = red.take() {
+                let same = map == sim.game.map;
+                let end = if same { sim.game.position } else { last };
+                if end != began {
+                    let others = if same { here.clone() } else { Vec::new() };
+                    WALKED.with_borrow_mut(|w| w.push(Walk { who: 0xff, map, end, player: end, others }));
+                }
+            }
             for &(id, at) in &here { let cells = path.entry(id).or_default(); if cells.last() != Some(&at) { cells.push(at); } }
             let left = HIDES.with_borrow_mut(|due| still_in_view(due, |id| field.actors.moving(id), |id| here.iter().any(|p| p.0 == id)));
             stepped = stepped.or(left);
@@ -686,7 +812,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 first.entry(id).or_insert(at);
                 if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && (steps_are_judged(&on.world) || OVERLAPS_TOO.get()) {
                     // (FireRed's floor is the measure: only who stands on whom is asked of it)
-                    let floor = !steps_are_judged(&on.world) || sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at));
+                    // (a door's own cell is floor to a walker too, and so is the way through a machine's door the script has opened)
+                    let floor = !steps_are_judged(&on.world) || through_opened(|c| field.teleporter.opened(c), at) || sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at) || m.warps.iter().any(|w| w.at == at));
                     let flies = field.actors.actors.iter().any(|a| a.object.local_id == id && step_stands(&a.object.graphics, false));
                     let others: Vec<Cell> = here.iter().filter(|p| p.0 != id).map(|p| p.1).chain([sim.game.position]).collect();
                     stepped = bad_step(id, at, floor || flies, &others);
@@ -799,7 +926,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let tagged = speakers.iter().find(|t| bad_tag(t)).map(|t| format!("{TAGGED}{t}"));
             let gone = |at: Cell, was: Cell| (at.0 - was.0, at.1 - was.1);
             let moved = people.iter().filter_map(|&(id, at)| first.get(&id).map(|&was| (id, gone(at, was)))).chain([(0, players_move(sim.game.map == stood_at.0, sim.game.position, stood_at.1))]).collect();
-            let mut did = Changes { speakers: std::mem::take(&mut speakers), battles: std::mem::take(&mut battles), moved, walked, ..changes((&before.0, &before.1), (&after.0, &after.1)) };
+            let mut did = Changes { speakers: std::mem::take(&mut speakers), battles: std::mem::take(&mut battles), moved, walked: walked || entry_walked, ..changes((&before.0, &before.1), (&after.0, &after.1)) };
             for flag in not_compared(about) {
                 did.flags.remove(&flag);
                 did.vars.remove(&flag);
@@ -1174,6 +1301,7 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         // (the list's cells are the made world's own; FireRed's grid is asked only what the script changed)
         println!("PROOF RUN made {spec}"); // (the WALK lines below are this run's)
         let on_made = tried(&spec, about, seen.get(id).map_or(&[], Vec::as_slice), made);
+        let walked_made = WALKED.take();
         let beside = firered.filter(|_| !matches!(on_made, End::NotJudged(_))).map(|g| {
             println!("PROOF RUN firered {spec}");
             OVERLAPS_TOO.set(matches!(&on_made, End::Failed(why) if why.starts_with(OVERLAP)));
@@ -1181,11 +1309,39 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
             OVERLAPS_TOO.set(false);
             end
         });
+        let name = shown(id, recipe);
+        let walked_firered = if beside.is_some() { WALKED.take() } else { Vec::new() };
+        judge_walks(&name, &walked_made, &walked_firered, made, firered);
         let v = verdict(&on_made, beside.as_ref());
-        let said = line(id, v, &on_made, beside.as_ref());
+        let said = line(&name, v, &on_made, beside.as_ref());
         println!("{said}");
         (v, said)
     }).collect()
+}
+
+/// The scene's name on its lines: the girl's list holds the same ids again, and two lines of one name read as one scene listed twice.
+fn shown(id: &str, recipe: &serde_json::Value) -> String {
+    if recipe["girl"] == true { format!("{id}(girl)") } else { id.to_owned() }
+}
+
+#[test]
+fn the_girl_s_run_of_a_scene_has_a_name_of_its_own() {
+    assert_eq!(shown("a-1", &serde_json::json!({"girl": true})), "a-1(girl)");
+    assert_eq!(shown("a-1", &serde_json::json!({})), "a-1");
+}
+
+/// Whether a step to `at` goes through a door the script has opened: onto its cell, or one cell inside it. A made door's cell is
+/// the machine's front row, not its opening: the Sea Cottage's CLEFAIRY stands on (10,4) and her step to (10,3) takes her through
+/// the lit doorway, as FireRed's script steps into the cell it opened and then hides her (seen in the scene played, 12-25).
+fn through_opened(opened: impl Fn(Cell) -> bool, at: Cell) -> bool {
+    opened(at) || opened(Cell(at.0, at.1 + 1))
+}
+
+#[test]
+fn a_step_one_cell_inside_an_opened_door_is_the_script_s() {
+    let door = |c: Cell| c == Cell(10, 4);
+    assert!(through_opened(door, Cell(10, 4)) && through_opened(door, Cell(10, 3)));
+    assert!(!through_opened(door, Cell(10, 2)) && !through_opened(door, Cell(10, 5)) && !through_opened(door, Cell(9, 3)));
 }
 
 /// A door's number is its script's own: Door2 is not looked for as "Door".
@@ -1316,6 +1472,7 @@ fn the_story_is_played_scene_by_scene() {
     let v = verdict(&new, beside.as_ref());
     println!("{}", line("new-game", v, &new, beside.as_ref()));
     counts[v as usize] += 1;
+    println!("PROOF WALKS judged {} right {}", WALKS.get().0, WALKS.get().1);
     println!("PROOF TOTAL played {} game-fault {} both {} not-judged {}", counts[0], counts[1], counts[2], counts[3]);
 }
 

@@ -941,6 +941,40 @@ def test_no_later_pass_leaves_a_swimmer_of_fire_red_s_or_of_ours_beside_a_sea_ro
     assert got["cells"]["npc:1"] != got["cells"]["npc:416"]
 
 
+def test_an_outdoor_pens_pokemon_is_no_place_for_a_person():
+    zoo = dict(npc(2, (7, 7), graphics="OBJ_EVENT_GFX_SLOWPOKE"), script="0x0")
+    at = place(npcs=[npc(1, (2, 3)), zoo], signs=[{"at": [2, 2]}])
+    pen = zone([spot("pen", "person", (3, 2), pokemon="pm0079_00"), spot("board", "sign", (2, 1))])
+    made = anchors.anchor(at, pen, (0, 0), (0, 0), pen["walked"])
+    assert made.spot_of == {"sign:2,2": "board"} and made.cells["npc:1"] in pen["walked"] and made.cells["npc:1"] != (3, 2)
+    for same in (place(npcs=[npc(1, (2, 3)), zoo], indoor=True), place(npcs=[npc(1, (2, 3))])):      # indoors, or no zoo of that kind
+        assert anchors.anchor(same, pen, (0, 0), (0, 0), pen["walked"]).spot_of["npc:1"] == "pen"
+
+
+@pytest.mark.parametrize("stood", [False, True])
+def test_a_scenery_pokemon_stands_in_lets_gos_pen_of_its_kind(tmp_path, stood):
+    zoo = ["SLOWPOKE", "VOLTORB", "CHANSEY", "KANGASKHAN", "LAPRAS"]
+    at = place(npcs=[dict(npc(i + 1, (i, 1), graphics="OBJ_EVENT_GFX_" + g), script="0x0") for i, g in enumerate(zoo)]
+               + [dict(npc(6, (6, 1), graphics="OBJ_EVENT_GFX_LAPRAS"), script="PetLapras")])
+    spots = []
+    for i, n in enumerate((79, 100, 113, 115, 131)):
+        s = {"id": "z:person:%d" % i, "kind": "person", "cell": [i + 1, 4], "at": [i + 1.5, 0, 4.5], "pokemon": "pm%04d_00" % n}
+        if stood:
+            s = {"id": "z:helper:%d" % i, "kind": "helper", "cell": [i + 1, 4], "at": s["at"], "model": s["pokemon"]}
+        spots.append(s)
+    cells = {"npc:%d" % (i + 1): [i, 6] for i in range(6)}
+    os.makedirs(tmp_path / "zones"), os.makedirs(tmp_path / "layers")
+    (tmp_path / "zones" / "z.json").write_text(json.dumps({"zone": "z", "cells": ["........"] * 8, "spots": spots}))
+    (tmp_path / "layers" / "z.json").write_text(json.dumps({"zone": "z", "firered": "p", "cells": cells, "spots": {"npc:1": "z:person:9"}}))
+    assert anchors.penned_world(str(tmp_path), {"p": at})
+    layer = json.loads((tmp_path / "layers" / "z.json").read_text())
+    left = json.loads((tmp_path / "zones" / "z.json").read_text())["spots"]
+    assert [layer["cells"]["npc:%d" % (i + 1)] for i in range(6)] == [[1, 4], [2, 4], [3, 4], [4, 4], [5, 4], [5, 6]]
+    if stood:      # the maker had drawn Let's Go's own there: it is not drawn twice
+        assert left == [] and layer["spots"] == {}
+    else:
+        assert layer["spots"] == {"npc:%d" % (i + 1): "z:person:%d" % i for i in range(5)}
+
 
 def test_a_person_stands_in_no_wall_part_named_with_its_zone():
     grid = ["....#", "....#", "....#"]

@@ -725,6 +725,25 @@ def faces(zone, tops, row=None):
                 continue
             odd = next((n for n in range(4) if len(set(ys[:n] + ys[n + 1:])) == 1 and ys[n] != ys[n - 1]), 0)
             add('wall' if sloped else half[q][1], *(corners[odd:] + corners[:odd]))      # the fold goes through the odd corner
+    # a low flat's corner drawn back along one of its lines leaves a triangle open at the foot of a higher rock face on its other line (BUG-5e1a7b33)
+    for q in sorted(half):
+        if half[q][1] == 'bed':
+            continue
+        for v in ring(*q):
+            for axis, n in enumerate(((2 * v[0] - 1 - q[0], q[1]), (q[0], 2 * v[1] - 1 - q[1]))):
+                face_ = side_at.get((n, q))
+                if not (face_ and face_['rock']) or high_of(n, v) - high_of(q, v) < EDGE:
+                    continue
+                p = flat_point(q, *v)
+                if (p[2 * axis] - v[axis] / 2) * (1 if q[axis] >= v[axis] else -1) < EDGE:      # not drawn back from this face's line
+                    continue
+                other = list(v)
+                other[1 - axis] += 1 if q[1 - axis] >= v[1 - axis] else -1
+                on_line = (v[0] / 2, p[1], v[1] / 2)
+                a, b, c = on_line, p, flat_point(q, *other)
+                if (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0]) < 0:      # wound to look up, as a flat's ring is
+                    b, c = c, b
+                add(half[q][1], a, b, c, c)
     for role, quad in shore_strips(listed, half):
         add(role, *quad)
 
@@ -852,7 +871,7 @@ def faces(zone, tops, row=None):
                 pair = [point, edge], [point, lines[n][-1]]
                 if point != (v[0] / 2, point[1], v[1] / 2):
                     continue
-                look = (step_ if along_x else 0, 0 if along_x else step_)      # toward where the crest has gone
+                look = (-step_ if along_x else 0, 0 if along_x else -step_)      # back at the run, where the crest was drawn from
                 way = (look[1], -look[0])
                 face(*sorted(pair, key=lambda line: line[-1][0] * way[0] + line[-1][2] * way[1]))
         # where an upright run goes on from this end, its face looks at the gap the lean leaves: the end triangle closes it
@@ -1005,6 +1024,34 @@ def course_mesh(courses, wear):
             count += 4
     attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3)] + [dict(type=k, fmt=0, count=2) for k in (3, 4, 5)] + [dict(type=7, fmt=3, count=4)]
     return dict(polys=[dict(material=m, faces=f) for m, f in sorted(polys.items())], attrs=attrs, data=bytes(data))
+
+
+CUT_FOOT = 0.1      # a cut bank's side goes this far under the water
+
+
+def cut_faces(cut, kept, level):
+    """The sides of a bank the maker cut over water (make_zone.zone_glb `banks`): one upright quad under every edge a triangle left out shares
+    with a triangle kept, from the edge down to just under the water, looking over the water. Without them the cut was a bare hole in the ledge
+    (Route 12, BUG-1f017983). `cut`, `kept`: triangles as three (x, y, z) in cells; `level`: the water's height."""
+    point = lambda p: tuple(round(float(c), 2) for c in p)
+    edges = lambda t: ((t[0], t[1]), (t[1], t[2]), (t[2], t[0]))
+    stays = {frozenset((point(a), point(b))) for t in kept for a, b in edges(t)}
+    quads, done = [], set()
+    low = round(level - CUT_FOOT, 4)
+    for t in cut:
+        mid = [sum(p[i] for p in t) / 3 for i in (0, 2)]
+        for a, b in edges(t):
+            key = frozenset((point(a), point(b)))
+            if key in done or key not in stays or max(a[1], b[1]) <= level + EDGE:
+                continue
+            ux, uz = b[0] - a[0], b[2] - a[2]
+            if abs(ux) + abs(uz) < 0.01:      # an upright edge stands no side
+                continue
+            done.add(key)
+            if -uz * (mid[0] - (a[0] + b[0]) / 2) + ux * (mid[1] - (a[2] + b[2]) / 2) < 0:
+                a, b, ux, uz = b, a, -ux, -uz
+            quads.append(((a[0], low, a[2]), (b[0], low, b[2]), tuple(b), tuple(a)))
+    return quads
 
 
 def model_of(shapes, wear, donor):
