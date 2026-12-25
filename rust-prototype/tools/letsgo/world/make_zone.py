@@ -2581,7 +2581,32 @@ def harbour_feet(zone):
     for door in zone.get('doors', []):
         if door.get('dir') == 'south' and door.get('to', '').endswith('_harbor') and door.get('cells'):
             feet |= set().union(*hall_cells(zone.get('cells', []), *door['cells'][0]))
-    return feet
+    return feet | {tuple(c) for c in zone.get('hall_over', ())}
+
+
+HALL_DEEP = 4      # rows from the hall's first: Let's Go's ferry house is deeper than FireRed's cells (3.4 of them)
+
+
+def hall_over(zones):
+    """Marks on the place south of a harbour (`hall_over`) its cells that the hall stands over past the shared edge: they are sea, and no
+    rock stands in them (One Island: Treasure Beach's rocks came up through the ferry's deck). `zones` is changed."""
+    for zone in list(zones.values()):
+        for door in zone.get('doors', []):
+            if not (door.get('dir') == 'south' and door.get('to', '').endswith('_harbor') and door.get('cells')):
+                continue
+            foot, _ = hall_cells(zone.get('cells', []), *door['cells'][0])
+            if not foot:
+                continue
+            across, top = [x for x, _ in foot], min(z for _, z in foot)
+            for join in zone.get('joins', []):
+                other = zones.get(join['to'])
+                if join['side'] != 'south' or not other:
+                    continue
+                ox, oz = join['offset']
+                cells = [[x - ox, z - oz] for z in range(max(top, zone['height']), top + HALL_DEEP) for x in range(min(across) - 1, max(across) + 2)
+                         if 0 <= x - ox < other['width'] and 0 <= z - oz < other['height']]
+                if cells:
+                    zones[join['to']] = dict(other, hall_over=cells)
 
 
 def sunk(laid, wet):
@@ -2609,6 +2634,12 @@ def sunk(laid, wet):
 def flooded(cells, wet):
     """`cells` with the cells `wet` as water, for the ground that is laid."""
     return [''.join('~' if (x, z) in wet else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
+
+
+def halls_wet(zone):
+    """`zone` with the cells under a harbour's hall as sea: the water's sheet is made from this, as the ground is (harbour_feet)."""
+    feet = harbour_feet(zone)
+    return sunk(dict(zone, cells=flooded(zone.get('cells', []), feet)), feet) if feet else zone
 
 
 def boulder_blocks(zone):
@@ -3151,7 +3182,7 @@ def whole_rock(faces, runs):
 def sea_rocks(zone, dress, pieces, log):
     """(pieces, their files): FireRed's rocks in the sea (`searocks`), each block of two by two and each single cell one whole rock of the
     donor's. A rock is not a side: the two corners of a side that stood there had no back and no top."""
-    left = {(x, z) for x, z in zone.get('searocks', ())}
+    left = {(x, z) for x, z in zone.get('searocks', ())} - {tuple(c) for c in zone.get('hall_over', ())}
     out, files = [], set()
     if not left or 'w' not in dress.get('edges', {}):
         return out, files
@@ -3915,7 +3946,7 @@ def made_blocked(rows, zone, pieces, log, hops=None):
             files.update(theirs)
         return dresses[kind]
 
-    out, files, lines = [], set(), {}
+    out, files, lines, at_sea = [], set(), {}, []
     outdoor = zone.get('kind') in ('town', 'route')
     cells = zone.get('cells') or ()
     wet = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '~'
@@ -3923,6 +3954,8 @@ def made_blocked(rows, zone, pieces, log, hops=None):
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
     for row in rows:
         (x, z), what = row['cell'], row['what']
+        if what in ('rock', 'made_rock') and [x, z] in zone.get('hall_over', ()):      # under a neighbour's harbour hall
+            continue
         if what == 'tree' and outdoor and 'floor' in zone and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'tile':
             what = 'fence'      # a fir grows out of grass or earth only: paving takes the city's own fence
         if what == BEHIND_ROCKS:      # open sea to the eye: only its collision is shut
@@ -3953,6 +3986,9 @@ def made_blocked(rows, zone, pieces, log, hops=None):
                 out.append(dict(model=uri, at=[x + 0.5, round(height(x, z) - pieces.low.get(uri, 0) * scale, 4), z + 0.5], turn=0, scale=[scale] * 3))
                 files.update([uri, *used])
                 continue
+        if outdoor and what in ('rock', 'made_rock') and wet(x, z):
+            at_sea.append([x, z])
+            continue
         letter = SHUT_EDGES.get(what)
         hedged = what == 'wall' and not outdoor and zone.get('source', {}).get('room') and garden(pieces.world, zone['zone'])
         if letter and (outdoor or what == 'fence' or hedged) and dress('town').get('edges', {}).get(letter, {}).get('model'):
@@ -3975,6 +4011,12 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         worn_dress = dress('town' if outdoor and what == 'tree' else own_dress(zone) or ('cave' if outdoor or zone.get('kind') == 'cave' else dress_kind(zone) or 'room'))
         size = worn_dress.get('wall_scale', 1)
         out.append(dict(model=worn_dress['wall'], at=[x + 0.5, round(height(x, z) + worn_dress.get('wall_lift', 0), 4), z + 0.5], turn=0, scale=[size, size, size]))
+    if at_sea:      # a rock in the water is a whole rock of the sea's: a side piece has no back and no top (One Island's harbour)
+        rocks, theirs = sea_rocks(dict(zone, searocks=at_sea), dress('town'), pieces, log)
+        out += rocks
+        files |= theirs
+        if not rocks:
+            lines.setdefault(SHUT_EDGES['rock'], []).extend((x, z) for x, z in at_sea)
     for letter, cells in sorted(lines.items()):
         edge = dress('town')['edges'][letter]
         for (x, z), turn, scale in made_edges.through(cells, edge['length']):
@@ -4719,6 +4761,9 @@ class Maker:
                         wet = harbour_feet(zone)
                         cells = made_water.under_rocks(dict(zone, cells=cells))['cells'] if sea else cells      # a whole rock: no side under it
                         laid = dict(zone, cells=flooded(floored(cells, filled), wet))
+                        if zone.get('hall_over') and 'walls' in laid:      # no side or rock of FireRed's shut cells under the hall
+                            over = {tuple(c) for c in zone['hall_over']}
+                            laid['walls'] = [''.join(' ' if (x, z) in over else c for x, c in enumerate(row)) for z, row in enumerate(laid['walls'])]
                         if 'floor' in zone:
                             laid['floor'] = under_boulders(zone)
                         if 'heights' in zone:
@@ -4738,7 +4783,7 @@ class Maker:
                     cell_pieces, ice_rows, cell_files = cell_things(zone, pieces)
                     placed_, used = of_place + cell_pieces + placed_, used | worn_dress | theirs | cell_files
                 water = None      # every water cell under a sheet, Let's Go's or one made in its form: the game lays none of its own
-                run = made_water.under_rocks(zone)
+                run = made_water.under_rocks(halls_wet(zone))
                 wet = {(x, z) for z, row in enumerate(run.get('cells', ())) for x, c in enumerate(row) if c == '~'}
                 if wet:
                     missing = wet - (made_water.covered(whole, placed, zone['origin']) if key else set())
@@ -4844,6 +4889,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None, workers=1, s
     layers have run, so FireRed's cells are known."""
     stood.stand(world, log)
     zones = zones_of(world)
+    hall_over(zones)
     asked = {name: asked_of(world, name) for name in zones}
     held = {name: record_of(zone, asked[name]) for name, zone in zones.items()}
     if only is not None and goes_on.on():      # a zone not asked for was read anew too: what only its making lays is written again

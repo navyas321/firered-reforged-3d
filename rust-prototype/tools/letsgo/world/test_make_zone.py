@@ -3021,6 +3021,11 @@ def test_five_island_houses_wear_the_floor_and_wall_of_the_nearest_let_s_go_room
     assert make_zone.dress_kind(dict(zone='route16_gate_1f', kind='room', tileset='GenericBuilding2')) == 'room_gate'
 
 
+def test_celadon_s_prize_room_wears_the_game_corner_s_wall():
+    """It wore the plain room's (Oak's lab): bare pale mint walls, and the low front wall's mint tops read as holes in the boards."""
+    assert make_zone.dress_kind(dict(zone='celadon_prize_room', kind='room', tileset='game_corner')) == 'room_corner'
+
+
 def test_a_model_without_indices_is_read_as_its_corners_in_order():
     """Two Pokemon models carry none: the solid heights' reader stopped Route 24 and Cinnabar Island (KeyError)."""
     binary = struct.pack('<9f', 0, 0, 0, 256, 0, 0, 0, 0, 256)
@@ -4847,25 +4852,21 @@ def test_nothing_is_drawn_on_the_water_shut_behind_the_rocks():
 
 
 def test_every_sea_cell_the_layers_shut_with_rock_has_a_sea_rock_drawn_on_it():
-    """A cave's only way is kept by rocks in open water (layers/parted.py): a player sees each, never a wall of nothing."""
+    """A cave's only way is kept by rocks in open water (layers/parted.py): a player sees each, never a wall of nothing. A whole rock each:
+    the sea rock's side pieces have no back and no top and lay on the water as torn grey shells (One Island's harbour)."""
     cells = [(1, 1), (2, 2), (3, 3), (3, 4), (3, 5), (6, 1), (7, 1), (8, 1), (10, 4)]      # a slant, a column, a run, one alone
 
     class Pieces:
-        made = {('dress', 'town'): ({'edges': {'w': {'model': 'pieces/searock.glb', 'length': 2}}}, set())}
+        made = {('dress', 'town'): ({'edges': {'w': {'model': 'pieces/side.glb', 'length': 2}}}, set())}
         low = {}
 
+        def sea_rock(self, zone, material):
+            return 'pieces/sea.glb', {'pictures/stone.ktx2'}, 2.0, -1.2
+
     zone = dict(zone='road020', kind='route', cells=['~' * 12] * 7)
-    out, _ = make_zone.made_blocked([dict(cell=list(c), what='rock') for c in cells], zone, Pieces(), print)
-
-    def covered(x, z):
-        for piece in out:
-            (px, _, pz), along = piece['at'], piece['scale'][0]      # `scale` along the run, of a length of 2
-            half_x, half_z = (along, 0.5) if not piece['turn'] else (0.5, along)
-            if abs(x + 0.5 - px) <= half_x and abs(z + 0.5 - pz) <= half_z:
-                return True
-        return False
-
-    assert [c for c in cells if not covered(*c)] == []
+    out, files = make_zone.made_blocked([dict(cell=list(c), what='rock') for c in cells], zone, Pieces(), print)
+    assert {r['model'] for r in out} == {'pieces/sea.glb'} and 'pictures/stone.ktx2' in files
+    assert sorted((int(r['at'][0]), int(r['at'][2])) for r in out) == sorted(cells)
 
 
 def test_a_tree_row_on_paving_is_the_city_s_own_fence_and_on_grass_stays_a_tree():
@@ -4877,3 +4878,34 @@ def test_a_tree_row_on_paving_is_the_city_s_own_fence_and_on_grass_stays_a_tree(
     zone = dict(zone='z', kind='town', cells=['....'], floor=['aabb'], floor_kinds={'a': 'tile', 'b': 'grass'})
     made, _ = make_zone.made_blocked([dict(cell=[0, 0], what='tree'), dict(cell=[3, 0], what='tree')], zone, Pieces(), print)
     assert sorted(p['model'] for p in made) == ['rail', 'tree']
+
+
+def test_the_sea_under_a_harbour_hall_is_water_for_its_sheet_too():
+    """One Island: the ground under the hall was sunk as sea but the sheet was made from cells that still called it land: green strips of
+    sunk lawn round the hull."""
+    cells = ['~~~~...~~~~', '~~~~.#.~~~~', '~~~~###~~~~', '~~~~~~~~~~~']
+    zone = dict(zone='isle', kind='town', cells=cells, doors=[dict(cells=[[5, 0]], to='isle_harbor', dir='south')],
+                heights=[[100] * 11 if z == 0 else [0] * 11 for z in range(4)])
+    wet = make_zone.halls_wet(zone)
+    assert wet['cells'] == ['~~~~...~~~~', '~~~~.~.~~~~', '~~~~~~~~~~~', '~~~~~~~~~~~']
+    assert zone['cells'] == cells and make_zone.halls_wet(dict(zone, doors=[])) == dict(zone, doors=[])
+
+
+def test_the_sea_under_a_harbour_hall_reaches_into_the_next_place_south():
+    """One Island's ferry house stands two cells past the town's edge, and Treasure Beach's rocks came up through its deck."""
+    town = dict(zone='isle', kind='town', width=9, height=3, cells=['~~~~.~~~~', '~~~~.~~~~', '~~~~###~~'],
+                doors=[dict(cells=[[4, 1]], to='isle_harbor', dir='south')], joins=[dict(to='beach', side='south', offset=[0, 3])])
+    beach = dict(zone='beach', kind='route', width=9, height=4, cells=['~~~~###~~'] * 4, walls=['    www  '] * 4, searocks=[[4, 0], [8, 0]], joins=[])
+    zones = dict(isle=town, beach=beach)
+    make_zone.hall_over(zones)
+    under = {tuple(c) for c in zones['beach']['hall_over']}
+    assert under == {(x, z) for x in range(3, 8) for z in range(0, 3)}, under
+    assert under <= make_zone.harbour_feet(zones['beach']) and zones['isle'] is town
+
+    class Pieces:
+        def sea_rock(self, zone, material):
+            return 'pieces/sea.glb', set(), 2.0, -1.2
+
+    rows, _ = make_zone.sea_rocks(zones['beach'], dict(edges=dict(w={})), Pieces(), print)
+    assert [(int(r['at'][0]), int(r['at'][2])) for r in rows] == [(8, 0)]
+    assert make_zone.made_blocked([dict(cell=[4, 1], what='rock')], zones['beach'], Pieces(), print) == ([], set())
