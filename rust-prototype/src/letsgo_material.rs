@@ -1753,6 +1753,25 @@ pub(super) fn water_uv(uv: [f32; 2], speed: [f32; 2], t: f32) -> [f32; 2] {
     [uv[0] + speed[0] * t * WATER_RATE, uv[1] + speed[1] * t * WATER_RATE]
 }
 
+/// How much of the mirrored sky the water shows at `ndv` (the eye against the sheet's own normal): the shader's `sky_share`.
+#[allow(dead_code)]
+pub(super) fn water_sky_share(ndv: f32, _fleck: [f32; 3]) -> f32 {
+    0.5 * (1. - ndv)
+}
+
+/// Where the sheet's four pictures are read `t` seconds on: the two nets, then the two light pictures.
+#[allow(dead_code)]
+pub(super) fn water_reads(uv: [f32; 2], first: [f32; 2], third: [f32; 2], t: f32) -> [[f32; 2]; 4] {
+    let second = water_uv(uv, third, t);
+    [water_uv(uv, first, t), second, water_uv(uv, first, t), [second[0] + uv[0], second[1] + uv[1]]]
+}
+
+/// Where the sky picture is read: `view_x` is the x of the way from the water to the eye.
+#[allow(dead_code)]
+pub(super) fn water_sky_uv(uv: [f32; 2], _view_x: f32) -> [f32; 2] {
+    [uv[0] * 0.125, uv[1] * 0.125]
+}
+
 /// The shader's water colour (`water_surface`, F_OWN_WATER): the two blues by the first net, each net's colour as light, white
 /// where the two sliding crest samples' product passes Min to Max, the sky picture by its weight, all times the vertex colour; the
 /// see-through is the vertex's. How these are put together is a reading (Let's Go's compiled shader is not text).
@@ -2884,6 +2903,38 @@ mod tests {
         assert!(flat[0] < 0.05 && flat[2] >= 0.85, "{flat:?}");
         assert!(of([1., 1.])[..3].iter().all(|c| *c >= 0.95), "{:?}", of([1., 1.]));
         assert_eq!(of([0.6, 0.5]), flat, "a product of 0.3 is under Min");
+    }
+
+    // The next three are read from the text of Let's Go's own water program (FieldWaterShader01's fragment program).
+    #[test]
+    fn the_sky_s_share_is_the_program_s_fresnel_of_min_max_and_strength() {
+        let share = |ndv: f32| super::water_sky_share(ndv, [0.4, 1., 1.]);
+        assert_eq!(share(0.9), 0., "looked down on, no sky at all");
+        assert!((share(0.3) - 0.5).abs() < 1e-5, "{}", share(0.3));
+        assert!((share(0.) - 1.).abs() < 1e-5);
+        assert!((super::water_sky_share(0., [0.4, 1., 0.5]) - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_water_s_pictures_are_read_at_the_program_s_repeats() {
+        let still = super::water_reads([0.5, 0.25], [0., 0.], [0., 0.], 7.);
+        assert_eq!(still, [[1., 0.5], [0.5, 0.25], [1.5, 0.75], [1., 0.5]]);
+        // A slide is part of the place that is then repeated.
+        let moving = super::water_reads([0., 0.], [1., 0.], [0., 1.], 1.);
+        let r = super::WATER_RATE;
+        assert_eq!(moving, [[2. * r, 0.], [0., r], [3. * r, 0.], [0., 2. * r]]);
+    }
+
+    #[test]
+    fn the_sky_is_read_a_tenth_as_often_and_slides_with_the_eye() {
+        let [u, v] = super::water_sky_uv([2., 3.], 0.4);
+        assert!((u - 0.).abs() < 1e-5 && (v - 0.3).abs() < 1e-5, "{u} {v}");
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn own_water_colour(").nth(1).expect("own_water_colour").split("\n}\n").next().unwrap();
+        for read in ["(uv + s1 * t) * 2.0", "(uv + s1 * t) * 3.0", "(uv + s3 * t) * 2.0", "uv * SKY_SCALE - vec2<f32>(0.5 * pbr_input.V.x, 0.0)"] {
+            assert!(body.contains(read), "{read}: {body}");
+        }
+        assert!(shader.contains("const SKY_SCALE: f32 = 0.1;"));
     }
 
     #[test]
