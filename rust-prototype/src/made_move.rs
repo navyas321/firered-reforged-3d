@@ -1689,6 +1689,18 @@ impl Made {
             });
             [x, -y, -turn]
         });
+        // A stretched mesh lies along its flight, and the emitter's turn is in the way it flies. Its own are left: the chance turn
+        // and the spin about its length, and a half turn about x, which lays it end for end.
+        let turn3 = if e.draw == "stretched" && e.mesh.is_some() {
+            turn3.map(|_| {
+                let born = e.turn3.filter(|t| t[1][1] != 0.).map_or(0., |t| t[1][0] * (1. - t[1][1] * r(17)));
+                let spin = e.spin_across.map_or(0., |s| (s[1][0] + (r(20) - 0.5) * s[1][1]) * travel(e.spin_drag, age).0);
+                let end = if e.turn3.is_some_and(|t| t[0][0].cos() < -0.999) { std::f32::consts::PI } else { 0. };
+                [end, -(born + spin), 0.]
+            })
+        } else {
+            turn3
+        };
         // A card faces the eye: it takes the fade's value there, once. A mesh's program fades it point by point.
         let mut rgba = rgba;
         if let Some(fade) = e.view_fade.filter(|_| e.mesh.is_none() && e.draw.is_empty()) {
