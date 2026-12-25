@@ -76,6 +76,9 @@ def parts(kind, length):
                 half = wide * part
                 out.append(('ice', (cx - half, cx + half, low * high, top * high, cz - half, cz + half)))
         return out
+    if kind == 'pillar':      # Memorial Pillar's stacked stones: five courses narrowing upward, 2 cells wide at the foot (FireRed's cells)
+        courses = ((0.92, 0.0, 0.55), (0.74, 0.55, 1.1), (0.58, 1.1, 1.65), (0.4, 1.65, 2.2), (0.22, 2.2, 2.7))
+        return [('stone', (-w, w, low, top, -w, w)) for w, low, top in courses]
     if kind == 'electric_beam':
         posts = [('gate_post', (x, x + 0.25, 0.0, 1.2, -0.125, 0.125)) for x in (a, b - 0.25)]
         return posts + [('gate_beam', (a + 0.25, b - 0.25, y, y + 0.1, -0.05, 0.05)) for y in (0.45, 0.85)]

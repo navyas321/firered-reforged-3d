@@ -1,0 +1,28 @@
+{
+ "id": "sevii-things-back",
+ "areas": [
+  "berry_forest",
+  "bond_bridge",
+  "four_island",
+  "green_path",
+  "kindle_road",
+  "memorial_pillar",
+  "one_island",
+  "resort_gorgeous",
+  "safari_zone_center",
+  "safari_zone_east",
+  "safari_zone_north",
+  "safari_zone_west",
+  "sevault_canyon_entrance",
+  "six_island",
+  "three_island",
+  "three_isle_port",
+  "treasure_beach",
+  "two_island",
+  "water_labyrinth",
+  "water_path"
+ ],
+ "changes": "The Sevii Islands have FireRed's sand paths, red flowers and small ponds again, and Memorial Pillar has its pillar",
+ "gains": "The islands look as FireRed draws them",
+ "at": "2.1.1"
+}

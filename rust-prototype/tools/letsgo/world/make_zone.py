@@ -1999,6 +1999,9 @@ def foot_sink(side, cut, wet):
 OPEN = ('town', 'route')      # the zone kinds whose made sides are Let's Go's courses (made_ground.banded)
 WALL_OUT, WALL_TALL = made_ground.WALL_OUT, 1.0      # cells: how far out from its cell's line a side in water stands, and how high the wall's cut is
 STAIR_X = {'left': 0.5, 'middle': 0.5, 'right': 0.5, 'narrow_left': 0.25, 'narrow_right': 0.75}      # where each cut's middle lies over its cell
+# the donor's stair is 0.93 of a cell deep, and its treads' back corners lie up to 0.025 under a straight slope: filled to the cell, and proud
+# of the slope the made ground lays under it, whose lawn else showed through as green stripes
+STAIR_DEEP, STAIR_PROUD = 1.0753, 0.035
 
 
 def cliff_cuts(romfs, world, work, asked):
@@ -2086,8 +2089,8 @@ def stair_pieces(zone, cuts):
         worn_ = ['middle'] if west and east else ['left'] if east else ['right'] if west else ['narrow_left', 'narrow_right']
         for part in worn_:
             uri, lift = cuts[part]
-            out.append(dict(model=uri, at=[round(x + STAIR_X[part], 4), round(middle - abs(rise) / 2 + 0.01 + lift, 4), z + 0.5],
-                            turn=0 if rise >= 0 else 180, scale=[1, 1, 1], dress=True))
+            out.append(dict(model=uri, at=[round(x + STAIR_X[part], 4), round(middle - abs(rise) / 2 + STAIR_PROUD + lift, 4), z + 0.5],
+                            turn=0 if rise >= 0 else 180, scale=[1, 1, STAIR_DEEP], dress=True))
     return out
 
 
@@ -2165,6 +2168,10 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     if dress.get('litter'):
         kept = set(busy) | {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', [])} | {tuple(t['cell']) for t in zone.get('spots', [])}
         out += litter(zone, dress['litter'], open_, kept, height)
+    if dress.get('flower'):
+        uri, lift = dress['flower']
+        out += [dict(model=uri, at=[x + 0.5, round(height(x, z) + lift, 4), z + 0.5], turn=(x * 3 + z) % 4 * 90, scale=[1, 1, 1], dress=True)
+                for x, z in zone.get('flowers', ())]
     edges, walls = dress.get('edges', {}), zone.get('walls')
     if not walls and dress.get('rock') and edges:      # a cave: every shut cell is rock
         walls = [''.join('r' if c == '#' else ' ' for c in row) for row in cells]
@@ -2315,6 +2322,29 @@ def litter_pieces(romfs, world, work, asked):
             made[part] = uri, lift, tuple(math.ceil(round(max(p[i] for p in points) - min(p[i] for p in points), 2)) for i in (0, 2))
         files |= {uri, *worn(data)}
     return made, files
+
+
+def flower_piece(romfs, world, work, asked):
+    """((uri, lift), its files) of one of Let's Go's own flower patches (dress.json `flower`): the run of its material about a cell wide with
+    the most faces; (None, set()) where the world or the model lacks one."""
+    source = edge_source(romfs, world, work, asked)
+    if not source:
+        return None, set()
+    model, settings, texdir = source[:3]
+    index = next((i for i, m in enumerate(model['materials']) if m['name'] == asked['material']), None)
+    if index is None:
+        return None, set()
+    faces, runs = runs_of(model, model['groups'], index)
+    across = lambda run, k: (lambda at: max(at) - min(at))([p[k] for n in run for p in faces[n][3]])
+    fits = [r for r in runs if across(r, 0) <= 1.1 and across(r, 2) <= 1.1]
+    if not fits:
+        return None, set()
+    cut, (mx, mz), low = alone(model, faces, max(fits, key=lambda r: (len(r), across(r, 0) * across(r, 2))))
+    data, _ = zone_glb(cut, settings, Pictures(world, texdir), 'piece', {'piece': (mx, mz, 1, 1)})
+    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+    write(os.path.join(world, uri), data)
+    let_go(source)
+    return (uri, round(0.014 - low, 4)), {uri, *worn(data)}
 
 
 # A market stall's goods (`walls`): the letter -> Let's Go's own thing that looks like FireRed's tile (a room zone, its part), one object on the
@@ -2952,6 +2982,11 @@ def kind_dress(romfs, world, work, kind):
         if made:
             extra['litter'] = made
             files |= theirs
+    if not kind.startswith('room') and 'flower' in table:
+        made, theirs = flower_piece(romfs, world, work, table['flower'])
+        if made:
+            extra['flower'] = made
+            files |= theirs
     if not kind.startswith('room'):
         extra['ground'] = ground_wear(romfs, world, work, entry, table)
         if table.get('cliffs'):
@@ -3045,12 +3080,16 @@ def ground_wear(romfs, world, work, entry, table):
         model, settings, texdir = source[:3]
         ground, roles = None, {}
         for role, name in (('ground', entry['floor']), ('path', entry.get('path'))):
-            found = name and material_of(model, name)
+            found, soil = name and material_of(model, name), False
+            if found is None and role == 'path' and name:      # Let's Go has no road material: its road is the floor's own second layer, opened whole
+                found = material_of(model, entry['floor'])
+                soil = found is not None and model['materials'][found].get('values', {}).get('UV_tex02') == 2
+                found = found if soil else None
             if found is None:
                 continue
             said = made_land.sample(model, lambda m, name=model['materials'][found]['name']: m['name'] == name)
             ground, material, repeat = worn_of(world, model, settings, texdir, found)
-            roles[role] = material, said and said[1], repeat
+            roles[role] = material, said and (made_land.soil_rows(said[1]) if soil else said[1]), repeat
         if roles:
             out.append((ground, roles))
         let_go(source)

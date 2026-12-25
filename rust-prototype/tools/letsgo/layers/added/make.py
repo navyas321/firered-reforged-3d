@@ -31,6 +31,7 @@ FACES = {"MOVEMENT_TYPE_FACE_UP": "north", "MOVEMENT_TYPE_FACE_DOWN": "south", "
 
 
 HOT_SPRING = 0x28      # MB_HOT_SPRINGS: walked in, and water lies round the walker's feet
+PUDDLE = 0x16      # MB_PUDDLE: FireRed's small ponds, walked through (Four Island): the same shallow sheet (R15)
 
 
 def _cells(place):
@@ -121,7 +122,7 @@ def zone(place, dress, sizes=None, inside=(), opened=()):
             cells[y] = cells[y][:x] + "." + cells[y][x + 1:]
     width, height = len(cells[0]), len(cells)
     grass = [[x, y] for y in range(height) for x in range(width) if place["behaviors"][y * width + x] == TALL_GRASS]
-    hot = [[x, y] for y in range(height) for x in range(width) if place["behaviors"][y * width + x] == HOT_SPRING and cells[y][x] == "."]
+    hot = [[x, y] for y in range(height) for x in range(width) if place["behaviors"][y * width + x] in (HOT_SPRING, PUDDLE) and cells[y][x] == "."]
     forms = {a["name"]: {"cells": _cells(dict(place, cells=a["cells"], behaviors=a["behaviors"], terrains=a.get("terrains", place["terrains"])))}
              for a in place.get("alt_layouts") or () if len(a["cells"]) == len(place["cells"])}
     tilesets = place.get("tilesets") or ()      # FireRed's second tileset says which kind of room it is: the maker's wall goes by it

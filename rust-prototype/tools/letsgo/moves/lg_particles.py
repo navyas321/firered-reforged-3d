@@ -328,6 +328,19 @@ def kept_going(e, block):
     return e
 
 
+# Where an emitter stands inside its effect, three numbers in units (a reading: the gym's two thunder poles say 300 either way, the
+# cave's drops 500 up, the fountain's froth 121, the top of its water column).
+PLACE = 0x770
+
+
+def stand(e, block):
+    """`e` at its own place in its effect, as the key of its movement the player plays; a moving one's keys are all moved by it."""
+    place = _three(block, PLACE)
+    if any(place):
+        e['path'] = [[k[0]] + [round(a + b, 4) + 0.0 for a, b in zip(k[1:], place)] for k in e.get('path', [[0, 0.0, 0.0, 0.0]])]
+    return e
+
+
 def half_turned(e):
     """A mesh born half turned is given the player as its whole start turn (`turn3`: about x, y and z); one that also turns by chance
     at birth holds its move (the two cannot both be said)."""
@@ -396,6 +409,7 @@ def read(data, world=False):
                 child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'])
             placed[e['at']] = len(out)
             if world:
+                stand(made, block)
                 kept_going(made, block)
             out.append(cards_stand(own_turn(half_turned(made), block)))
     return out
