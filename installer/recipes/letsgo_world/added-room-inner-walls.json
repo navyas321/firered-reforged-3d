@@ -1,0 +1,4 @@
+{"id":"added-room-inner-walls","areas":["four_island_lorelei_house","resort_gorgeous_house","rocket_warehouse","route16_gate_1f","seven_island_house_room1","seven_island_house_room2","two_island_game_corner"],
+ "changes":"Walls inside a room show their own tops instead of black",
+ "gains":"The Rocket Warehouse no longer has black strips across it",
+ "at":"2.1.5"}
