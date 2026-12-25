@@ -109,6 +109,12 @@ def _ways(place, file, table, data):
     return sorted(listed, key=lambda w: not any(z in data for z in table.zones_of[w]))
 
 
+def seated(rows, spots):
+    """The events a row seats on one of Let's Go's chairs: they sit, whatever furniture is under them."""
+    chairs = {s["id"] for s in spots if str(s.get("pose", "")).startswith("chair")}
+    return {r.get("event") for r in rows if r.get("spot") in chairs}
+
+
 def _lay(key, place, table, zone_id, data, firered, field):
     """One place, or a part of one, on one zone: the Place, or ("not made" or "no way", why)."""
     name, file = key.split("@")[0], table.files[zone_id]
@@ -250,7 +256,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     led = anchors.leaders(dict(place, npcs=[n for n in place.get("npcs", []) if "npc:%d" % n["local_id"] not in hand]), made.cells, data[zone_id]["spots"], zone["walked"])
     made.spot_of.update(led)
     for ident in anchors.off_furniture(place, made.cells, zone["walked"], data[zone_id]["cells"], data[zone_id].get("furniture", ()), tuple(zone_from), held,
-                                       set(served) | set(led), data[zone_id]["spots"]):
+                                       set(served) | set(led) | seated(file["rows"], data[zone_id]["spots"]), data[zone_id]["spots"]):
         made.spot_of.pop(ident, None)
     for ident in anchors.workable(place, made.cells, zone["walked"], tuple(zone_from), held, set(served) | set(led)):
         made.spot_of.pop(ident, None)
