@@ -41,6 +41,7 @@ import made_ice  # noqa: E402
 import made_edges  # noqa: E402
 import made_gates  # noqa: E402
 import made_helpers  # noqa: E402
+import moved  # noqa: E402
 import made_land  # noqa: E402
 import made_water  # noqa: E402
 import made_ground  # noqa: E402
@@ -1196,6 +1197,7 @@ def read_source(romfs, source, work):
                     sheets.append(sheet.read())
     out = tempfile.mkdtemp(dir=work)
     model, materials = gfbmdl.load(data), make_materials.settings(data)
+    model = moved.model(model, source.get('room'))
     sheets_into(sheets, out, work, wanted=set(model['textures']))
     for part in source.get('more', ()):      # a long zone is several packs (source.py `locate`): all of them are its model, as all are its collision
         other, settings, theirs = read_source(romfs, dict(pack=part), work)
