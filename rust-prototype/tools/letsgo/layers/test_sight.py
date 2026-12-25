@@ -104,6 +104,16 @@ def test_a_ball_is_not_moved_into_a_way_s_one_cell():
     assert moved == [] and layer["cells"]["npc:1"] == [5, 5]
 
 
+def test_a_hidden_cut_cell_is_shut_again_unless_something_needs_it():
+    """Cinnabar Gym: cuts under Let's Go's black surround covered RED. A sign's cell below it and a walk's cells stay."""
+    zone = zone_of(12, 8, {(x, z) for x in range(12) for z in range(8) if z != 5})
+    layer = {"cells": {"sign:8,3": [8, 3]}, "open": [[5, 4], [5, 3], [8, 4], [2, 4]],
+             "walks": [{"actor": 1, "steps": ["up"], "ends": [{"from": [2, 5], "to": [2, 4]}]}]}
+    assert sight.shut_cut(layer, zone, lambda c, ball: False) == [(5, 3), (5, 4)]
+    assert layer["open"] == [[8, 4], [2, 4]] and [b["cell"] for b in layer["blocked"]] == [[5, 3], [5, 4]]
+    assert sight.shut_cut({"cells": {}, "open": [[5, 4]]}, zone, lambda c, ball: True) == []
+
+
 def test_the_lab_s_three_starter_balls_stay_on_their_table(monkeypatch):
     """Oak's lab, the first room: balls 5, 6 and 7 moved off the table and BLUE stopped beside none."""
     zone, place = zone_of(20, 20), place_of(20, 20, [npc(5, (8, 4), "ITEM_BALL"), npc(6, (9, 4), "ITEM_BALL"), npc(7, (10, 4), "ITEM_BALL")])
@@ -122,6 +132,34 @@ def test_whom_a_walk_of_firered_s_ends_beside_stays(monkeypatch):
     room = sight.hidden_feet.Room(zone_of(20, 20), np.array(box(4.8, 6.2, 5.6, 6.2, 1.2), float), 1.15)
     moved, left = sight.found(layer, place, zone_of(20, 20), lambda c, ball: sight.shows(room, c, OPEN, ball), {"bytes": [], "labels": {}})
     assert moved == [] and left == [("npc:1", sight.TABLE_REASON)]
+
+
+def test_the_cell_under_an_item_firered_blocks_is_shut_unless_the_floor_parts():
+    """Indigo Center's journal, Hideout B4F's CALCIUM: FireRed blocks the cell, ours let the player walk over it."""
+    zone, place = zone_of(10, 10), place_of(10, 10, [npc(1, (4, 4), "ITEM_BALL"), npc(2, (7, 7), "ITEM_BALL")])
+    place["cells"][4 * 10 + 4] = 0x400
+    layer = {"cells": {"npc:1": [4, 4], "npc:2": [7, 7]}}
+    assert sight.shut_under(layer, place, zone) == [(4, 4)] and layer["blocked"] == [{"cell": [4, 4], "what": "under"}]
+    narrow = {"kind": "town", "cells": ["#" * 10] * 4 + ["." * 10] + ["#" * 10] * 5}
+    assert sight.shut_under({"cells": {"npc:1": [4, 4]}}, place, narrow) == []
+
+
+def test_two_signs_side_by_side_in_firered_lie_side_by_side():
+    """Cinnabar's quiz machine: its two halves lay two cells apart on the made wall."""
+    zone = {"kind": "town", "cells": ["#" * 10, "#" * 10] + ["." * 10] * 3}
+    place = {"signs": [{"at": [2, 1]}, {"at": [3, 1]}]}
+    layer = {"cells": {"sign:2,1": [4, 1], "sign:3,1": [7, 1]}, "spots": {"sign:3,1": "s"}}
+    assert sight.pair_signs(layer, place, zone) == ["sign:3,1"] and layer["cells"]["sign:3,1"] == [5, 1] and layer["spots"] == {}
+    assert sight.pair_signs(layer, place, zone) == []
+
+
+def test_who_walks_up_to_a_sign_s_reader_stands_by_the_made_sign_as_by_firered_s():
+    """Cinnabar's Ramon stood across the gym from his quiz machine."""
+    zone = {"kind": "town", "cells": ["#" * 10, "#" * 10] + ["." * 10] * 3}
+    place = {"npcs": [{"local_id": 4, "at": [5, 2]}]}
+    layer = {"cells": {"sign:2,1": [4, 1], "npc:4": [9, 4]}, "spots": {"npc:4": "s"}}
+    assert sight.at_their_machines(layer, place, zone, [(4, (3, 2))]) == ["npc:4"] and layer["cells"]["npc:4"] == [7, 2] and layer["spots"] == {}
+    assert sight.at_their_machines(layer, place, zone, [(4, (3, 2))]) == []
 
 
 def test_no_free_cell_leaves_him_named():
@@ -304,3 +342,10 @@ def test_a_place_with_nobody_to_judge_loads_no_model(tmp_path, monkeypatch):
     (tmp_path / "data" / "field.json").write_text("{}")
     monkeypatch.setattr(sight, "cover", lambda *a, **k: pytest.fail("a model was loaded for a place with nobody in it"))
     assert sight.judge(str(tmp_path), str(tmp_path / "data")) == []
+
+
+def test_a_cave_under_the_open_sky_is_seen_at_the_open_airs_pitch():
+    views = {'open': [32, 10.5], 'cave': [46, 11]}
+    zone = {'kind': 'cave', 'sky': True, 'cells': ['.']}
+    assert sight.viewer(zone, 'navel_rock_summit', None, views)((0, 0)) == (np.radians(32), 10.5)
+    assert sight.viewer(dict(zone, sky=False), 'navel_rock_1f', None, views)((0, 0)) == (np.radians(46), 11)

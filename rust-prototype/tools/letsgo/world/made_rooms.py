@@ -59,6 +59,12 @@ def walls(cells, height, pitch, repeat=1.0, stood=(), shown=()):
                 corners = [((ends[0][0], 0.0, ends[0][1]), (0.0, 0.0)), ((ends[1][0], 0.0, ends[1][1]), (repeat, 0.0)),
                            ((ends[1][0], high, ends[1][1]), (repeat, high * repeat)), ((ends[0][0], high, ends[0][1]), (0.0, high * repeat))]
                 out.append(((x, z), 'sill' if south else 'wall', corners, (dx, 0, dz)))
+            # BUG-147b0868: a low block that is part of the north wall (no floor north of it) keeps that wall behind it, at its whole
+            # height: without it the room was open there, a black square behind the Prize Room's counter
+            if south and inside(floor, x, z) and not any(a == x and b < z for a, b in floor):
+                face = [((x, 0.0, z), (0.0, 0.0)), ((x + 1, 0.0, z), (repeat, 0.0)),
+                        ((x + 1, height, z), (repeat, height * repeat)), ((x, height, z), (0.0, height * repeat))]
+                out.append(((x, z), 'wall', face, (0, 0, 1)))
             if south:      # its top, seen from above
                 top = [(x, z + 1), (x + 1, z + 1), (x + 1, z), (x, z)]
                 out.append(((x, z), 'sill', [((px, high, pz), (px * repeat, pz * repeat)) for px, pz in top], (0, 1, 0)))

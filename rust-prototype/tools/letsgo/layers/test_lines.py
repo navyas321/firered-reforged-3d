@@ -305,3 +305,15 @@ def test_viridian_s_catching_lesson_lies_across_the_north_road_with_the_old_man_
     steps = [tuple(c) for r in rows if r.get("line") in (["trigger:20,8"], ["trigger:22,8"]) for c in r["cells"]]
     post = [tuple(r["to"]) for r in rows if r.get("named") == [21, 8]]
     assert len(post) == 1 and sorted(steps + post) == [(x, post[0][1]) for x in range(19, 24)] and post[0] == (21, 2)
+
+
+def test_a_line_beside_somebody_keeps_firered_s_distance_from_where_he_stands():
+    """Pokemon Tower 2F: the rival's step was laid five cells from him, so his walk up to the player ended short."""
+    place = {"npcs": [{"local_id": 1, "at": [16, 5]}], "coords": [{"at": [17, 5], "type": "trigger"}]}
+    plan = type("Plan", (), {"cells": {"npc:1": (16, 4), "trigger:17,5": (19, 8)}})()
+    out = [{"events": ["trigger:17,5"], "cells": [(19, 8)]}]
+    lines.near_its_person(out, place, plan, {(x, y) for x in range(24) for y in range(10)})
+    assert out[0]["cells"] == [(17, 4)] and plan.cells["trigger:17,5"] == (17, 4)
+    near = [{"events": ["trigger:17,5"], "cells": [(17, 4), (18, 4)]}]
+    lines.near_its_person(near, place, plan, {(x, y) for x in range(24) for y in range(10)})
+    assert near[0]["cells"] == [(17, 4), (18, 4)]
