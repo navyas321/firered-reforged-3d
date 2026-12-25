@@ -2857,14 +2857,14 @@ mod outside_tests {
         assert!(!open_arena_under_a_roof(true, true, false), "the field itself is decided as before");
     }
 
-    /// C8: a battle in any room or cave never shows the sky, whether it stands on the map's world (black round it) or on the far set (a cave's
+    /// C8: a battle in any room or cave that is not under the open sky (a roof, a dock, a summit) never shows the sky, whether it stands on the map's world (black round it) or on the far set (a cave's
     /// rock or a room's walls).
     #[test]
     fn no_battle_under_the_ground_shows_sky() {
         use super::*;
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut under = 0;
-        for map in world.maps.iter().filter(|m| m.indoor || m.map_type == "MAP_TYPE_UNDERGROUND") {
+        for map in world.maps.iter().filter(|m| (m.indoor || m.map_type == "MAP_TYPE_UNDERGROUND") && !m.open_sky()) {
             under += 1;
             for world_battle in [true, false] {
                 if world_battle {
