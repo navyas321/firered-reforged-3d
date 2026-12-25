@@ -37,6 +37,9 @@ pub struct Effect {
     pub end: u32,
     pub at: [f32; 3],
     pub scale: [f32; 3],
+    /// The frames it has already run when it starts (the slide's and the fade's smoke).
+    #[serde(default)]
+    pub ahead: u32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -101,7 +104,7 @@ pub struct Shot {
 }
 
 /// A camera that goes farther than this between two frames has cut to another shot (within a shot it goes 3 cm at most).
-const CUT: f32 = 0.5;
+const CUT: f32 = 1.5;
 
 impl Cell {
     pub fn parse(text: &str) -> Result<Cell, String> {
@@ -157,11 +160,13 @@ impl Cell {
         let mut steps = Vec::new();
         for (handle, e) in self.effects.iter().enumerate().filter(|(_, e)| self.files.contains_key(&e.name)) {
             let cm = e.at.map(|v| v * 100.);
+            // It starts as far into its life as its record says, and is seen from its own start on.
+            let born = e.start.saturating_sub(e.ahead);
             // An effect's end stops its emitters; the cards in the air live out their own lives (the smoke BILL walks out of).
-            steps.push(serde_json::json!({"at": e.start, "to": self.frames, "do": "particle", "handle": handle, "file": e.name}));
+            steps.push(serde_json::json!({"at": born, "from": e.start, "to": self.frames, "do": "particle", "handle": handle, "file": e.name}));
             steps.push(serde_json::json!({"at": e.end.max(e.start + 1), "to": e.end.max(e.start + 1), "do": "particle_stop", "handle": handle}));
-            steps.push(serde_json::json!({"at": e.start, "to": e.start, "do": "particle_place", "handle": handle, "who": 0, "node": 0, "pos": cm}));
-            steps.push(serde_json::json!({"at": e.start, "to": e.start, "do": "particle_scale", "handle": handle, "scale": e.scale}));
+            steps.push(serde_json::json!({"at": born, "to": born, "do": "particle_place", "handle": handle, "who": 0, "node": 0, "pos": cm}));
+            steps.push(serde_json::json!({"at": born, "to": born, "do": "particle_scale", "handle": handle, "scale": e.scale}));
         }
         let made = serde_json::json!({"format": 1, "move": {"rate": 60, "end": self.frames, "steps": steps}, "files": self.files});
         crate::made_move::Made::parse(&made.to_string())
@@ -229,11 +234,11 @@ mod tests {
     fn no_frame_is_drawn_between_two_shots() {
         let c = Cell::parse(r#"{"frames":4,"camera":{"position":[[1,1,1],[1.02,1,1],[7,1,9],[7,1,9]],"rotation":[[0,0,0,1],[0,0,0,1],[0,1,0,0],[0,1,0,0]],"fov":[0.5,0.5,0.7,0.7],"near":1,"far":9},"effects":[],"clips":[],"cues":[]}"#).expect("reads");
         // Within a shot: between the two frames.
-        assert!((c.shot(0.5).pos[0] - 1.01).abs() < 1e-5);
+        assert!((c.shot(0.5).pos[0] - c.stand([1.01, 1., 1.])[0]).abs() < 1e-5);
         // Across the cut: the shot's last frame, whole, until the next frame.
         let cut = c.shot(1.6);
-        assert_eq!((cut.pos, cut.turn, cut.fov), ([1.02, 1., 1.], [0., 0., 0., 1.], 0.5));
-        assert_eq!(c.shot(2.).pos, [7., 1., 9.]);
+        assert_eq!((cut.pos, cut.turn, cut.fov), (c.stand([1.02, 1., 1.]), [0., 0., 0., 1.], 0.5));
+        assert_eq!(c.shot(2.).pos, c.stand([7., 1., 9.]));
     }
 
     #[test]

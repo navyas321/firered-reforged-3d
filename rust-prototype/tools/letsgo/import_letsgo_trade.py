@@ -58,15 +58,28 @@ def places(d):
     return out
 
 
+def ahead(d):
+    """The frames each effect has already run when the sequence starts it, {(frame, track): frames}: 260 bytes on from the head of its
+    record 0x1d (280 for the slide's smoke, 300 for the fade's, else 0)."""
+    heads = heads_of(d)
+    out = {}
+    for n, (offset, start, _end, track, op) in enumerate(heads):
+        end = heads[n + 1][0] if n + 1 < len(heads) else len(d)
+        if op == 0x1d and offset + 16 + 262 <= end:
+            out[start, track] = struct.unpack_from('<H', d, offset + 16 + 260)[0]
+    return out
+
+
 def scene(d):
     """A demo sequence as a player of it needs it: each effect with its frames, place and size, each motion with the frame it
     begins, and each sound cue with its frame."""
-    named, at = sequence(d), places(d)
+    named, at, run = sequence(d), places(d), ahead(d)
     def first(track, kind, none):
         return next((values for _frame, k, values in at.get(track, []) if k == kind), none)
     base = lambda p: p['path'].split('/')[-1]
     return {'effects': [{'name': base(p), 'start': p['start'], 'end': p['end'], 'at': first(p['track'], 'at', [0.0, 0.0, 0.0]),
-                         'scale': first(p['track'], 'scale', [1.0, 1.0, 1.0])} for p in named['paths'] if p['path'].endswith('.ptcl')],
+                         'scale': first(p['track'], 'scale', [1.0, 1.0, 1.0]),
+                         'ahead': run.get((p['start'], p['track']), 0)} for p in named['paths'] if p['path'].endswith('.ptcl')],
             'clips': [{'name': base(p), 'start': p['start'], 'track': p['track']} for p in named['paths'] if p['path'].endswith('.gfbanmcfg')],
             'cues': [(c['start'], c['name']) for c in named['cues'] if c['name'].startswith('Play_')]}
 

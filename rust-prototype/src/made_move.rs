@@ -22,6 +22,8 @@ const MOST: usize = 200;
 pub struct Step {
     pub at: f32,
     pub to: f32,
+    /// A particle step that started earlier than it is shown: nothing of it is drawn before this frame.
+    pub from: f32,
     #[serde(rename = "do")]
     pub what: String,
     pub who: usize,
@@ -1372,7 +1374,7 @@ impl Made {
     /// Every particle alive at a frame. `anchor` gives a Pokemon's point (the user 0, the target 1; the game's node number).
     pub fn sprites(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Sprite> {
         let mut out = Vec::new();
-        for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && frame <= s.to.max(s.at)) {
+        for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && s.from <= frame && frame <= s.to.max(s.at)) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
             let lens = self.before_lens(s);
             let middle = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
