@@ -19,6 +19,8 @@ from choice_rows import active_lines, firered_deoxys_base, firered_text, split_r
 REF = ROOT / 'reference' / 'pokefirered'
 
 
+NEEDS_REF = unittest.skipUnless(REF.is_dir(), 'no FireRed reference folder (reference/pokefirered) in this tree')
+
 class SplitRow(unittest.TestCase):
     def test_a_price_goes_to_the_right_text(self):
         self.assertEqual(split_row('BICYCLE{CLEAR_TO 0x49}{FONT_SMALL}¥1,000,000', 'x'), dict(left='BICYCLE', right='¥1,000,000'))
@@ -54,6 +56,7 @@ class ActiveLines(unittest.TestCase):
 
 
 class FireRedText(unittest.TestCase):
+    @NEEDS_REF
     def test_the_leafgreen_side_is_never_read(self):
         text = '#define LEVEL_UP_END 0xFFFF\nA\n#if defined(FIRERED)\nB\n#elif defined(LEAFGREEN)\nC\n#endif\nD\n'
         self.assertEqual(firered_text(text).split(), ['#define', 'LEVEL_UP_END', '0xFFFF', 'A', 'B', 'D'])
@@ -66,6 +69,7 @@ class FireRedText(unittest.TestCase):
 
 
 class DeoxysStats(unittest.TestCase):
+    @NEEDS_REF
     def test_the_attack_forme_of_a_firered_build(self):
         c = (ROOT / 'reference/pokefirered/src/pokemon.c').read_text(encoding='utf-8')
         self.assertEqual(firered_deoxys_base(c), dict(baseHP=50, baseAttack=180, baseDefense=20, baseSpeed=150, baseSpAttack=180, baseSpDefense=20))
@@ -85,6 +89,7 @@ class Imported(unittest.TestCase):
         self.assertEqual([s['id'] for s in self.sets], list(range(65)))
         self.assertEqual([m['id'] for m in self.menus], list(range(7)))
 
+    @NEEDS_REF
     def test_every_constant_has_its_list(self):
         text = (REF / 'include/constants/menu.h').read_text(encoding='utf-8')
         sets = {m[0]: int(m[1]) for m in re.findall(r'#define\s+(MULTICHOICE_\w+)\s+(\d+)', text)}

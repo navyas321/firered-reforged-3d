@@ -97,12 +97,15 @@ def grass(place, zone, walked, pairs, ways=()):
 CURRENTS = {0x13: "waterfall", 0x50: "east", 0x51: "west", 0x52: "north", 0x53: "south"}
 
 
-def currents(place, rows, part=None):
+def currents(place, rows, part=None, own=False):
     """A made cell has no behaviour: FireRed's water, stretched from end to end over the zone's (or its part's), says the way of each
-    water cell. -> [[x, z, way]]."""
+    water cell. `own`: the zone is FireRed's place cell for cell (an added one), so each of its cells says its own, a waterfall's too, which
+    FireRed's collision leaves open and the zone therefore has as floor. -> [[x, z, way]]."""
     width = len(place["tiles"][0])
     ways = {(i % width, i // width): CURRENTS[b] for i, b in enumerate(place["behaviors"]) if b in CURRENTS}
     ways = {c: ways[c] for c in _own(place, ways)}
+    if own:
+        return [[x, z, way] for (x, z), way in sorted(ways.items(), key=lambda w: (w[0][1], w[0][0])) if rows[z][x] in ".~"]
     theirs = set(_own(place, [(i % width, i // width) for i, t in enumerate(place.get("terrains") or ()) if t == 2])) | set(ways)
     x0, z0, x1, z1 = part or (0, 0, max(map(len, rows)), len(rows))
     ours = [(x, z) for z in range(z0, min(z1, len(rows))) for x in range(x0, min(x1, len(rows[z]))) if rows[z][x] == "~"]
@@ -120,6 +123,26 @@ def currents(place, rows, part=None):
         if at in ways:
             out.append([cell[0], cell[1], ways[at]])
     return out
+
+
+def on_current(place, events, flows):
+    """A step FireRed has on a current lies on the made current of that shape and way, cell for cell (Seafoam's pocket: its three steps are
+    its mouth). `events`: "trigger:x,y"; `flows`: the made [[x, z, way]]. -> the steps' made cells, or None: not such a step, or no group of that shape."""
+    width = len(place["tiles"][0])
+    theirs = {(i % width, i // width): CURRENTS[b] for i, b in enumerate(place["behaviors"]) if b in CURRENTS}
+    at = [tuple(map(int, e.split(":")[1].split(","))) for e in events if e.startswith("trigger:")]
+    ways = {theirs.get(c) for c in at}
+    if len(at) != len(events) or len(ways) != 1 or None in ways:
+        return None
+    way = ways.pop()
+    mine = next((g for g in _groups({c for c, w in theirs.items() if w == way}) if at[0] in g), set())
+    shape = lambda g: {(x - min(c[0] for c in g), y - min(c[1] for c in g)) for x, y in g}
+    found = [g for g in _groups({(x, z) for x, z, w in flows if w == way}) if shape(g) == shape(mine)]
+    if not found or not set(at) <= set(mine):
+        return None
+    move = lambda g: [min(c[k] for c in g) - min(c[k] for c in mine) for k in (0, 1)]
+    dx, dy = min((move(g) for g in found), key=lambda m: (abs(m[0]) + abs(m[1]), m))   # of two alike, the one nearest FireRed's
+    return [(x + dx, y + dy) for x, y in at]
 
 
 # Let's Go's own ways of a current's box (the arrow floors' numbers); 4 is where it stops

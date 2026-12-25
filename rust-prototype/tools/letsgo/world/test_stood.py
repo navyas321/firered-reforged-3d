@@ -43,3 +43,10 @@ def test_the_made_world_s_files_are_written(tmp_path):
     said = []
     stood.stand(str(tmp_path), said.append)
     assert json.loads((tmp_path / 'zones' / 't.json').read_text())['cells'] == ['#.', '..'] and said == ["world: 1 of Let's Go's own Pokemon stood"]
+
+
+def test_the_one_cell_a_thing_is_faced_from_is_left_open():
+    """Vermilion (12-25): a Pokemon stood before the town map, the one cell it is read from."""
+    act = [{'acts': [{'cell': [0, 0], 'behavior': 133}]}]
+    assert stood.zone_stood(zone(['###', '...'], (0, 1)), act) is None
+    assert stood.zone_stood(zone(['#..', '...'], (0, 1)), act) is not None, 'faced from the east as well'

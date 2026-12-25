@@ -8,7 +8,7 @@ import sys
 
 import numpy as np
 
-from . import furniture, gfbcol, grid, placing, source, spots, zones
+from . import furniture, gfbcol, grid, placing, searocks, source, spots, zones
 
 WAVE0 = ('town001', 'road001', 't001r0101', 't001r0102', 't001r0201', 't001r0301')
 START = 't001r0102'                                     # the bedroom: a walk of the world alone begins here
@@ -198,6 +198,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             'spots': made,
             **({'furniture': pieces} if (pieces := furniture.read(romfs, where[name], f['origin'], f['width'], f['height'], g['heights'])) else {}),
             **light_keys(kind, lights['sets'], name),
+            **({'rocks': found} if any(map(any, g['water'])) and (found := searocks.of_zone(romfs, where[name], f['origin'], g['water'], g['heights'])) else {}),
             'model': 'models/%s.glb' % name, 'source': where[name]})
     areas = {}
     for name in wanted:

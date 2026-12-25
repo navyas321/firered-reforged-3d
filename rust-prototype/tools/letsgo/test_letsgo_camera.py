@@ -35,9 +35,23 @@ def test_a_scenes_effects_clips_and_cues_come_with_their_frames_and_places():
             + head(834, 834, 5, 7) + text('data:/bin/demo/res/x/ev0330_pm0033.gfbanmcfg')
             + head(162, 162, 30, 2) + text('Play_EV_cue03'))
     assert trade.scene(data) == {
-        'effects': [{'name': 'ev0330_Machine_L.ptcl', 'start': 136, 'end': 599, 'at': [4.9781, 0.0, 2.1603], 'scale': [1.0, 1.0, 1.0]}],
+        'effects': [{'name': 'ev0330_Machine_L.ptcl', 'start': 136, 'end': 599, 'at': [4.9781, 0.0, 2.1603], 'scale': [1.0, 1.0, 1.0], 'ahead': 0}],
         'clips': [{'name': 'ev0330_pm0033.gfbanmcfg', 'start': 834, 'track': 5}],
         'cues': [(162, 'Play_EV_cue03')]}
+
+
+def test_an_effect_has_already_run_the_frames_its_record_says():
+    """The fade's smoke is old when the sequence starts it: the record holds how old, 260 bytes on from its head. The slide's is started new."""
+    def record(start, end, track, ahead, path):
+        body = (path.encode() + bytes(260))[:260] + struct.pack('<HH', ahead, 0) + bytes(4)
+        return struct.pack('<4I', start, end, track, 0x1d << 16) + body
+
+    data = (struct.pack('<4I', 0, 0, 0, 1353)
+            + record(834, 1054, 48, 280, 'data:/bin/demo/res/effect/x/particle/ev0330_SlideSmoke.ptcl\0')
+            + record(1054, 1353, 49, 300, 'data:/bin/demo/res/effect/x/particle/ev0330_FadeSmoke.ptcl\0')
+            + record(714, 834, 47, 0, 'data:/bin/demo/res/effect/x/particle/ev0330_ImpactSmoke.ptcl\0'))
+    assert [(e['name'], e['ahead']) for e in trade.scene(data)['effects']] == [
+        ('ev0330_SlideSmoke.ptcl', 0), ('ev0330_FadeSmoke.ptcl', 300), ('ev0330_ImpactSmoke.ptcl', 0)]
 
 
 def test_the_cell_separators_file_holds_its_one_camera_and_its_scene():
@@ -115,6 +129,35 @@ def test_the_scenes_people_and_pokemon_are_made_from_their_own_packs_and_the_sce
         (str(archive / 'pokemon' / 'pm0035_00.gfpak'), None, str(tmp_path / 'out' / 'models' / 'ev0330_pm0033.glb'))]
     assert read == [(str(demo / 'res' / 'ev' / 'pm0033' / 'anime' / 'ev0330_pm0033_motion01.gfbanm'), str(archive / 'pokemon' / 'pm0033_00.gfpak'))]
     assert got['paths'] == {'ev0330_pm0033.gfbanmcfg': [[1.0, 0.0, 2.0, 0.0, 1]]}
+
+
+def test_eevee_has_lets_gos_own_version_of_the_scene_camera_player_and_partner(tmp_path):
+    def head(start, end, track, op):
+        return struct.pack('<4I', start, end, track, op << 16)
+
+    def text(value):
+        return value.encode() + b'\0' * (4 - len(value) % 4)
+
+    seq = (struct.pack('<4I', 0, 0, 0, 1353)
+           + head(0, 0, 0, 0x35) + text('data:/bin/demo/res/ev/camera/cam_p.gfbcama')
+           + head(0, 0, 0, 0x35) + text('data:/bin/demo/res/ev/camera/cam_e.gfbcama')
+           + b''.join(head(0, 0, 23, 7) + text('data:/bin/demo/res/ev/%s/anime/ev0330_%s.gfbanmcfg' % (a, a)) for a in ('tr0001', 'bd0002')))
+    demo = tmp_path / 'romfs' / 'bin' / 'demo'
+    (demo / 'sequence').mkdir(parents=True)
+    (demo / 'sequence' / 'ev0330_masaki.bseq').write_bytes(seq)
+
+    def lens(folder, stem):
+        return dict(position=[[2 if stem == 'cam_e' else 1, 0, 0]], rotation=[[0, 0, 0, 1]], fov=0.5, near=0.1, far=100.0, fps=60, frames=1)
+
+    seen = []
+    got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lens, convert_actor=lambda *a: seen.append(a))
+    assert (got['camera']['position'], got['camera_eevee']['position']) == ([[1, 0, 0]], [[2, 0, 0]])
+    assert got['models'] == ['ev0330_tr0001', 'ev0330_tr0001_e', 'ev0330_bd0002']
+    archive = tmp_path / 'romfs' / 'bin' / 'archive'
+    made = [(os.path.basename(a[1]), os.path.basename(a[2])) for a in seen]
+    assert made == [('ev0330_tr0001_motion01_p.gfbanm', 'ev0330_tr0001.glb'), ('ev0330_tr0001_motion01_e.gfbanm', 'ev0330_tr0001_e.glb'),
+                    ('ev0330_bd0002_motion01.gfbanm', 'ev0330_bd0002.glb')]
+    assert seen[2][0] == str(archive / 'chara' / 'data' / 'bd' / 'bd0002_00_eievui.gfpak')
 
 
 def test_the_scenes_cues_come_with_lets_gos_own_waves_made_from_its_banks(tmp_path):

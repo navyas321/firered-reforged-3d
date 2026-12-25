@@ -58,15 +58,34 @@ def places(d):
     return out
 
 
+# The file says the slide's smoke has run 280 frames at its start. With that it stands before the near Pokemon and hides it, which Let's Go's
+# own stills do not show: where this smoke stands is still with its designer, so until that is read it starts new.
+NEW_AT_ITS_START = 'ev0330_SlideSmoke.ptcl'
+
+
+def ahead(d):
+    """The frames each effect has already run when the sequence starts it, {(frame, track): frames}: 260 bytes on from the head of its
+    record 0x1d (280 for the slide's smoke, 300 for the fade's, else 0)."""
+    heads = heads_of(d)
+    out = {}
+    for n, (offset, start, _end, track, op) in enumerate(heads):
+        end = heads[n + 1][0] if n + 1 < len(heads) else len(d)
+        if op == 0x1d and offset + 16 + 262 <= end:
+            out[start, track] = struct.unpack_from('<H', d, offset + 16 + 260)[0]
+    return out
+
+
 def scene(d):
     """A demo sequence as a player of it needs it: each effect with its frames, place and size, each motion with the frame it
     begins, and each sound cue with its frame."""
-    named, at = sequence(d), places(d)
+    named, at, run = sequence(d), places(d), ahead(d)
     def first(track, kind, none):
         return next((values for _frame, k, values in at.get(track, []) if k == kind), none)
     base = lambda p: p['path'].split('/')[-1]
     return {'effects': [{'name': base(p), 'start': p['start'], 'end': p['end'], 'at': first(p['track'], 'at', [0.0, 0.0, 0.0]),
-                         'scale': first(p['track'], 'scale', [1.0, 1.0, 1.0])} for p in named['paths'] if p['path'].endswith('.ptcl')],
+                         'scale': first(p['track'], 'scale', [1.0, 1.0, 1.0]),
+                         'ahead': 0 if base(p) == NEW_AT_ITS_START else run.get((p['start'], p['track']), 0)}
+                        for p in named['paths'] if p['path'].endswith('.ptcl')],
             'clips': [{'name': base(p), 'start': p['start'], 'track': p['track']} for p in named['paths'] if p['path'].endswith('.gfbanmcfg')],
             'cues': [(c['start'], c['name']) for c in named['cues'] if c['name'].startswith('Play_')]}
 
@@ -415,7 +434,7 @@ def with_pictures(emitters, slots):
 # Who the sequence's motions move, and the pack the game keeps each in (bin/archive/). Of the partner's two, PIKACHU (bd0001) is made,
 # drawn when it follows RED; FireRed has no partner EEVEE. The two players are FireRed's own, RED and GREEN, as the field draws them.
 ACTORS = {'tr0001': 'chara/data/tr/tr0022_00_red', 'tr0002': 'chara/data/tr/tr0023_00_green',
-          'tr0006': 'chara/data/tr/tr0006_00_masaki', 'pm0033': 'pokemon/pm0033_00', 'bd0001': 'chara/data/bd/bd0001_00_pikachu'}
+          'tr0006': 'chara/data/tr/tr0006_00_masaki', 'pm0033': 'pokemon/pm0033_00', 'bd0001': 'chara/data/bd/bd0001_00_pikachu', 'bd0002': 'chara/data/bd/bd0002_00_eievui'}
 # FireRed's Pokemon is CLEFAIRY: it takes the path Let's Go's NIDORINO is moved on, with its own motions (their bones differ).
 STANDS = {'pm0033': 'pokemon/pm0035_00'}
 
@@ -500,6 +519,24 @@ def waist_of(pack):
     return next(b for b in model['bones'] if b['name'] == 'Waist')['trans'][1]
 
 
+def not_worn(names, standing):
+    """The parts of a model that are not drawn: what its standing motion hides (PIKACHU's eyelids) and, of the partner's model, the parts
+    Let's Go puts on only when the player dresses him: the hairstyles, and the second tail (the female's: a reading)."""
+    hidden = {name for name in names if standing.get(name) is False}
+    return hidden | {name for name in names if re.match(r'bd\d+_\d+_hair\d+Skin_vis$', name) or re.match(r'bd\d+_01_tailSkin_vis$', name)}
+
+
+def parts_not_worn(pack):
+    import anim_names
+    import gfbmdl
+    import gfpak
+    files = gfpak.read(pack)
+    model = next(gfbmdl.load(d) for _, d in files if d[:4] == b'\x20\x00\x00\x00')
+    idle = stand_clips(anim_names.resolve(files, gfpak.name_hashes(pack))).get('Idle')
+    idle = idle[0] if isinstance(idle, tuple) else idle
+    return not_worn([bone['name'] for bone in model['bones']], (idle or {}).get('visible', {}))
+
+
 def actor(pack, motion, out_path):
     """One of the scene's people or Pokemon: the game's own pack (model and pictures) with the scene's motion for it, to .glb; with
     no motion, its own standing and walking ones."""
@@ -515,7 +552,7 @@ def actor(pack, motion, out_path):
         if any(player in motion for player in ('tr0001', 'tr0002')):
             clips = {'Play': worn_by(clips['Play'], waist_of(pack), PLAYER_WAIST)}
     # Its Origin goes where the scene takes it: BILL comes out of the smoke, the player runs from the computer.
-    return char2glb.convert(pack, out_path, clips=clips, travels=motion is not None)
+    return char2glb.convert(pack, out_path, clips=clips, travels=motion is not None, hide=parts_not_worn(pack))
 
 
 def cell_waves(romfs, out_dir, cues, sounds=None):
@@ -681,9 +718,12 @@ def stage(folder, anime, name, out_path):
         return stage_moves(model, gfbanm.load(f.read()))
 
 
+PLAYERS = ('tr0001', 'tr0002')
+
+
 def motion_name(who, clip):
     """The motion file of an actor: the two players have one for each partner, and Pikachu's (_p) is taken, as its camera is."""
-    return clip + ('_motion01_p.gfbanm' if who in ('tr0001', 'tr0002') else '_motion01.gfbanm')
+    return clip + ('_motion01_p.gfbanm' if who in PLAYERS else '_motion01.gfbanm')
 
 
 def own_camera(manifest):
@@ -713,6 +753,11 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
     paths = [p['path'] for p in sequence(seq)['paths']]
     lens = next(p for p in paths if p.endswith('_p.gfbcama'))
     manifest = cell_manifest(seq, read_camera(os.path.join(demo, 'res', os.path.dirname(lens)), os.path.basename(lens)[:-len('.gfbcama')]))
+    # A following EEVEE has Let's Go, Eevee's version of the scene: its own camera and its own motions of the player.
+    eevee = next((p for p in paths if p.endswith('_e.gfbcama')), None)
+    if eevee:
+        shot = cell_manifest(seq, read_camera(os.path.join(demo, 'res', os.path.dirname(eevee)), os.path.basename(eevee)[:-len('.gfbcama')]))
+        manifest['camera_eevee'] = shot['camera']
     manifest['files'], manifest['models'], manifest['paths'] = {}, [], {}
     for p in paths:
         model = re.fullmatch(r'(.+)/([^/]+)/model/([^/]+)\.gfbmdl', p)
@@ -747,6 +792,9 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
                 pack, motion = os.path.join(romfs, 'bin', 'archive', *STANDS[who].split('/')) + '.gfpak', None
             convert_actor(pack, motion, os.path.join(out_dir, 'models', clip + '.glb'))
             manifest['models'].append(clip)
+            if eevee and who in PLAYERS:
+                convert_actor(pack, os.path.join(anime, clip + '_motion01_e.gfbanm'), os.path.join(out_dir, 'models', clip + '_e.glb'))
+                manifest['models'].append(clip + '_e')
     own_camera(manifest)
     face_shot(manifest, out_dir)
     manifest['waves'] = cell_waves(romfs, out_dir, manifest['cues'], sounds)

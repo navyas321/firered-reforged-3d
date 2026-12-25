@@ -136,7 +136,7 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
             gate.update(model=s["model"], spot=s["id"], at=s.get("at"), turn=s.get("turn", 0))
         else:
             gate["make"] = made(tilesets)
-        if gate.get("make") == "shutter" or "door" in str(gate.get("model")):
+        if gate.get("make") in ("shutter", "electric_beam") or "door" in str(gate.get("model")):      # a beam shuts the whole way it stands in
             gate["cells"] = [list(c) for c in across(cells, ground)]
         opens = []
         for c in sorted(piece):

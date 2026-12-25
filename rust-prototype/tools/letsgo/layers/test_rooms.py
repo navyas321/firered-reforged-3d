@@ -1,0 +1,141 @@
+import os
+
+import pytest
+
+import rooms
+import things
+import zone_form
+
+WORLD = os.environ.get("FIRERED_MADE_WORLD")
+
+
+def place(rows, warps, npcs):
+    width = len(rows[0])
+    return {"tiles": [[0] * width] * len(rows), "cells": [0x400 if c == "#" else 0 for r in rows for c in r],
+            "warps": [{"at": list(a), "map": "m"} for a in warps], "npcs": [{"local_id": i, "at": list(a)} for i, a in npcs]}
+
+
+def test_who_stands_in_another_room_goes_to_the_room_his_own_way_leads_to():
+    """Silph 11F: the pad's room empty, GIOVANNI in the stairs' room."""
+    fr = place(["..#..", "..#..", "..#.."], [(0, 0), (4, 0)], [(3, (1, 2)), (4, (3, 2))])
+    walked = {(x, y) for x in (0, 1, 2, 5, 6, 7) for y in range(3)}
+    cells = {"warp:0,0": (0, 0), "warp:4,0": (7, 0), "npc:3": (6, 1), "npc:4": (5, 2)}
+    assert rooms.own(fr, cells, walked) == ["npc:3"]
+    assert cells["npc:3"] == (1, 2) and cells["npc:4"] == (5, 2)
+    assert rooms.own(fr, cells, walked) == []
+
+
+def test_two_rooms_of_firered_s_run_together_are_named():
+    fr = place(["..#..", "..#.."], [(0, 0), (4, 0)], [])
+    cells = {"warp:0,0": (0, 0), "warp:4,0": (4, 0)}
+    assert rooms.run_together(fr, cells, {(x, 0) for x in range(5)}) == [[[(0, 0)], [(4, 0)]]]
+    assert rooms.run_together(fr, cells, {(0, 0), (1, 0), (3, 0), (4, 0)}) == []
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_on_every_pad_and_arrow_floor_each_one_lies_in_the_room_firered_s_way_leads_to():
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    out = []
+    for layer in layers:
+        place = maps[layer["firered"]]
+        if not layer["firered"].startswith(("silph_co_", "rocket_hideout_", "saffron_gym")):
+            continue
+        z = zone_form.zone(zones[layer["zone"]])
+        ground = z["walked"] | z["water"] | {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
+        ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        moved = rooms.own(place, {k: tuple(c) for k, c in layer["cells"].items()}, ground, [dict(t) for t in layer.get("triggers", [])])
+        if moved:
+            out.append((layer["firered"], moved))
+    assert not out, out
+
+
+def test_a_gap_where_firered_has_a_wall_is_walled_and_a_broad_way_is_left():
+    fr = place(["..#..", "..#..", "..#.."], [(0, 0), (4, 0)], [(3, (1, 2)), (4, (3, 2))])
+    walked = {(x, y) for x in (0, 1, 2, 5, 6, 7) for y in range(3)} | {(3, 1), (4, 1)}
+    cells = {"warp:0,0": (0, 0), "warp:4,0": (7, 0), "npc:3": (1, 2), "npc:4": (6, 2)}
+    got = rooms.walls(fr, cells, walked)
+    assert len(got) == 1 and rooms.run_together(fr, cells, walked - got) == []
+    wide = {(x, y) for x in range(8) for y in range(6)}
+    assert rooms.walls(fr, cells, wide) == set()
+
+
+def test_the_written_layer_gets_the_wall_where_two_rooms_ran_together():
+    fr = dict(place(["..#..", "..#..", "..#.."], [(0, 0), (4, 0)], [(3, (1, 2)), (4, (3, 2))]), map_type="MAP_TYPE_INDOOR")
+    rows = ["...##...", "........", "...##..."]
+    layer = {"firered": "a", "zone": "z", "cells": {"warp:0,0": [0, 0], "warp:4,0": [7, 0], "npc:3": [1, 2], "npc:4": [6, 2]}}
+    rooms.part({"a": fr}, {"z": {"source": "w18", "cells": rows}}, [layer])
+    assert [b["what"] for b in layer["blocked"]] == ["wall"]
+
+
+def test_a_tree_that_shuts_firered_s_way_shuts_the_made_one():
+    fr = place(["..#..", ".....", "..#.."], [(0, 0), (4, 0)], [])
+    fr["npcs"] = [{"local_id": 1, "at": [2, 1], "graphics": "OBJ_EVENT_GFX_CUT_TREE"}]
+    cells = {"warp:0,0": (0, 0), "warp:4,0": (4, 0), "npc:1": (2, 1)}
+    wide = {(x, y) for x in range(5) for y in range(3)}
+    assert rooms.walked_round(fr, cells, wide, "CUT_TREE") == [("warp:0,0", "warp:4,0")]
+    assert rooms.walked_round(fr, cells, wide - {(2, 0), (2, 2)}, "CUT_TREE") == []
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_no_made_way_leads_round_a_tree_a_rock_or_a_sleeper():
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    out = []
+    for layer in layers:
+        place, z = maps[layer["firered"]], zones[layer["zone"]]
+        ground = {(x, y) for y, row in enumerate(z["cells"]) for x, c in enumerate(row) if c == "."}
+        ground |= {tuple(c) for key in ("open", "land") for c in layer.get(key, [])}
+        ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        ground -= {tuple(c) for g in layer.get("gates", []) if g.get("shut") for c in g["cells"]}
+        for kind in rooms.SHUTTERS:
+            got = rooms.walked_round(place, {k: tuple(c) for k, c in layer["cells"].items()}, ground, kind, layer.get("trees", []))
+            if got:
+                out.append((layer["firered"], kind, got[:3]))
+    assert not out, out
+
+
+# Cerulean Cave 2F is one open cavern in Let's Go and stays one; the S.S. Anne's dock has one door on two diagonal cells
+APART_BY_DESIGN = ("cerulean_cave_2f", "ssanne_exterior")
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_rooms_firered_parts_are_parted_on_the_made_floor():
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    out = []
+    for layer in layers:
+        place, z = maps[layer["firered"]], zones[layer["zone"]]
+        if not z.get("source") or place.get("map_type") in rooms.OUTDOORS or layer["firered"] in APART_BY_DESIGN:
+            continue
+        ground = {(x, y) for y, row in enumerate(z["cells"]) for x, c in enumerate(row) if c in ".~"}
+        ground |= {tuple(c) for key in ("open", "land") for c in layer.get(key, [])}
+        ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        ground -= {tuple(c) for g in layer.get("gates", []) if g.get("shut") for c in g["cells"]}
+        got = rooms.run_together(place, {k: tuple(c) for k, c in layer["cells"].items()}, ground)
+        if got:
+            out.append((layer["firered"], got))
+    assert not out, out
+
+
+def test_a_step_line_firered_forces_spans_the_made_way():
+    fr = place([".....", ".....", "....."], [(0, 1), (4, 1)], [])
+    fr["tiles"], fr["cells"] = ["....."] * 3, [0x400, 0x400, 0, 0x400, 0x400, 0, 0, 0, 0, 0, 0x400, 0x400, 0x400, 0x400, 0x400]
+    fr["coords"] = [{"at": [2, 1]}]
+    cells = {"warp:0,1": (0, 1), "warp:4,1": (4, 1)}
+    wide = {(x, y) for x in range(5) for y in range(3)}
+    assert rooms.lines_round(fr, cells, wide, [{"cells": [[2, 1]]}])
+    assert not rooms.lines_round(fr, cells, wide, [{"cells": [[2, 0], [2, 1], [2, 2]]}])
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_no_made_way_leads_round_a_step_line():
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    out = []
+    for layer in layers:
+        z = zones[layer["zone"]]
+        ground = {(x, y) for y, row in enumerate(z["cells"]) for x, c in enumerate(row) if c == "."}
+        ground |= {tuple(c) for key in ("open", "land") for c in layer.get(key, [])}
+        ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        ground -= {tuple(c) for g in layer.get("gates", []) if g.get("shut") for c in g["cells"]}
+        got = rooms.lines_round(maps[layer["firered"]], {k: tuple(c) for k, c in layer["cells"].items()}, ground, layer.get("triggers", []))
+        if got:
+            out.append((layer["firered"], got[:3]))
+    assert not out, out

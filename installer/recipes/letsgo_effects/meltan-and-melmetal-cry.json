@@ -1,0 +1,7 @@
+{
+  "id": "meltan-and-melmetal-cry",
+  "areas": "all",
+  "changes": "Setup now takes MELTAN and MELMETAL their own cries from Let's Go",
+  "gains": "MELTAN and MELMETAL cry, where they were silent",
+  "at": "2.1.4"
+}
