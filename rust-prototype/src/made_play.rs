@@ -663,12 +663,13 @@ fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat, to_eye: Vec3) -> Quat
     let rotation = s.turn3.map_or_else(|| Quat::from_rotation_y(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z));
     if let Some(way) = s.along.filter(|_| draw == "stretched") {
         // Laid along its way, rolled about it until its own z axis points at the eye (which face shows is a reading), then the
-        // particle's turn about its length. The emitter's turn is in the way it flies and is not taken again.
+        // particle's own turns: about its length, and end for end (`made_move` leaves only those in a stretched mesh's turn).
         let way = Vec3::from(way).normalize_or_zero();
         let lay = Quat::from_rotation_arc(Vec3::Y, way);
         let (front, wanted) = (lay * Vec3::Z, (to_eye - way * way.dot(to_eye)).normalize_or_zero());
         let roll = if wanted == Vec3::ZERO { 0. } else { way.dot(front.cross(wanted)).atan2(front.dot(wanted)) };
-        return Quat::from_axis_angle(way, roll) * lay * Quat::from_rotation_y(s.turn);
+        let [end, about] = s.turn3.map_or([0.; 2], |[x, y, _]| [x, y]);
+        return Quat::from_axis_angle(way, roll) * lay * Quat::from_rotation_y(s.turn + about) * Quat::from_rotation_x(end);
     }
     // Before the lens a mesh turns with the camera.
     if s.lens { eye * rotation } else { rotation }
