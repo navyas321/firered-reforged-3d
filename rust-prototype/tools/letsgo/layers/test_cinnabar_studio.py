@@ -7,6 +7,8 @@ import os
 
 import numpy as np
 
+import gates
+import plan
 import sight
 from world import made_gates
 
@@ -189,3 +191,37 @@ def test_a_row_s_person_keeps_his_cell_through_the_machines_step():
 def test_no_quiz_walk_crosses_a_statue():
     bad = [(k, way) for k in QUIZZES for way in paths(k) if STATUES & set(way)]
     assert bad == []
+
+
+def test_a_row_places_firered_s_door_on_its_own_cells_and_the_script_s_cells_follow():
+    walked = {(x, y) for x in range(20) for y in range(20)}
+    tiles, named = {(2, 3): {1, 0}, (3, 3): {1, 0}}, [[2, 3, 6, 3], [3, 3, 2, 8]]
+    got = gates.lay(tiles, named, {"spots": []}, walked, ["secondary/cinnabar_gym"], said={(2, 3): {"door": [2, 3], "cells": [[14, 19]]}})
+    assert got == [{"cells": [[14, 19]], "model": None, "make": "gym_barrier"}] and [n[2:] for n in named] == [[14, 19], [14, 19]]
+    bare = gates.lay({(2, 3): {1}}, [[2, 3, 6, 3]], {"spots": []}, walked, said={(2, 3): {"door": [2, 3], "cells": [[20, 10], [21, 10]], "drawn": False}})
+    assert bare == [{"cells": [[20, 10], [21, 10]], "model": None}]
+
+
+def test_a_row_s_person_is_not_moved_by_the_camera_s_judge_or_off_a_gate():
+    zone = {"kind": "town", "cells": ["." * 30] * 30, "width": 30, "height": 30, "doors": [], "joins": []}
+    place = {"tiles": ["." * 30] * 30, "cells": [0] * 900, "behaviors": [0] * 900, "coords": [],
+             "npcs": [{"local_id": 1, "at": [12, 14], "graphics": "OBJ_EVENT_GFX_SAILOR", "movement": "MOVEMENT_TYPE_FACE_DOWN", "trainer_sight": "0"}]}
+    layer = {"cells": {"npc:1": [12, 14]}, "hand": ["npc:1"]}
+    assert sight.found(layer, place, zone, lambda c, ball: False) == ([], []) and layer["cells"]["npc:1"] == [12, 14]
+    gated = {"cells": {"npc:1": [12, 14]}, "hand": ["npc:1"], "gates": [{"cells": [[12, 14]]}]}
+    assert gates.off_gates(gated, {"npcs": [{"local_id": 1, "at": [1, 1]}]}, zone) == []
+
+
+def test_a_row_s_signs_are_not_paired_again():
+    zone = {"cells": ["." * 12] * 10}
+    place = {"signs": [{"at": [1, 1]}, {"at": [2, 1]}]}
+    layer = {"cells": {"sign:1,1": [3, 3], "sign:2,1": [7, 3]}, "hand": ["sign:1,1", "sign:2,1"]}
+    assert sight.pair_signs(layer, place, zone) == [] and layer["cells"]["sign:2,1"] == [7, 3]
+
+
+def test_a_final_file_s_row_cells_are_the_last_word_and_the_cut_is_the_row_s():
+    file = {"final": True, "rows": [{"event": "npc:1", "cell": [5, 6]}, {"open": [[1, 2], [3, 4]]}]}
+    cells, spots = {"npc:1": (9, 9), "npc:2": (8, 8)}, {"npc:1": "z:person:0"}
+    assert plan.final_rows(file, cells, spots) == ["npc:1"] and cells == {"npc:1": (5, 6), "npc:2": (8, 8)} and spots == {}
+    assert plan.final_rows(dict(file, final=False), {"npc:1": (9, 9)}, {}) == []
+    assert plan.rows_cut(file) == [(1, 2), (3, 4)] and plan.rows_cut({"rows": []}) is None
