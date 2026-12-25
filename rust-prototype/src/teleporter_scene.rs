@@ -169,12 +169,19 @@ impl Machines {
             .map(|x| Cell(x, row))
             .filter(|c| mid(map, *c) == metatile::CABLE_TOP && mid(map, c.offset(Cell(0, 1))) == metatile::CABLE_BOTTOM)
             .collect();
-        (cable.len() == CABLE_CELLS).then_some(Machines { right, left, cable })
+        let laid = cable_cells(left.light, right.light);
+        (laid > 0 && cable.len() == laid).then_some(Machines { right, left, cable })
     }
     /// A machine by VAR_0x8004: 0 the right, anything else the left (Task: `if (gSpecialVar_0x8004 == 0) ... else`).
     pub fn machine(&self, which: u16) -> Machine {
         if which == 0 { self.right } else { self.left }
     }
+}
+
+/// The cable's cells for machines with their lamps at `left` and `right`: FireRed's four, or all the cells between two
+/// machines that stand nearer, never a machine's own.
+fn cable_cells(left: Cell, right: Cell) -> usize {
+    CABLE_CELLS.min((right.0 - left.0 - 1).max(0) as usize)
 }
 
 /// A made cottage is Let's Go's room with no metatile of FireRed's: FireRed's two machines are put on it where its layer
@@ -194,8 +201,8 @@ pub fn lay_machines(map: &mut Map, named: &[[i32; 4]], firered: &Map) {
         put(door, metatile::DOOR);
         put(door.offset(Cell(0, -2)), metatile::LIGHT_GREEN);
     }
-    // FireRed's four cable cells, from the right machine to the left one.
-    for k in 1..=CABLE_CELLS as i32 {
+    // The cable's cells, from the right machine to the left one.
+    for k in 1..=cable_cells(left, right) as i32 {
         let top = Cell(right.0 - k, right.1 - 2);
         put(top, metatile::CABLE_TOP);
         put(top.offset(Cell(0, 1)), metatile::CABLE_BOTTOM);
@@ -579,6 +586,43 @@ mod tests {
         assert_eq!((m.left.door, m.right.door), (Cell(6, 4), Cell(11, 4)));
         let mut scene = Scene::default();
         assert_eq!((scene.door(true, Cell(11, 4), &made), scene.door(true, Cell(6, 4), &made)), (Some(DOOR_FRAMES), Some(DOOR_FRAMES)));
+    }
+
+    /// 2.1.2: a layer may name the machines' doors nearer than FireRed's. 4 apart, the fourth cable cell fell on the left machine's
+    /// lamp, one machine was found, the computer's script stopped early and BILL never came back.
+    #[test]
+    fn machines_four_and_five_cells_apart_keep_their_lamps_and_a_whole_cable() {
+        let world = world();
+        let firered = world.map(MAP);
+        for right in [10, 11] {
+            let mut made = firered.clone();
+            (made.tiles, made.cells) = (vec![".".repeat(16); 11], vec![0; 16 * 11]);
+            lay_machines(&mut made, &[[3, 3, 6, 4], [10, 3, right, 4]], firered);
+            let m = Machines::find(&made).unwrap_or_else(|| panic!("no machines with the right door at {right}"));
+            assert_eq!((m.left.door, m.right.door), (Cell(6, 4), Cell(right, 4)));
+            assert_eq!(m.cable, (7..right).rev().map(|x| Cell(x, 2)).collect::<Vec<_>>());
+        }
+    }
+
+    /// The whole scene, to BILL out of the machine, with the machines of FireRed's cottage laid 4 and 5 cells apart.
+    #[test]
+    fn bill_comes_out_of_machines_that_stand_nearer_than_firered_s() {
+        for right in [7, 8] {
+            let mut rig = cottage();
+            let firered = rig.world.map(MAP).clone();
+            let found = Machines::find(&firered).expect("FireRed's machines");
+            let i = rig.world.maps.iter().position(|m| m.id == MAP).expect("the cottage");
+            let map = &mut rig.world.maps[i];
+            let old = [found.right.light, found.right.door, found.left.light, found.left.door];
+            for c in old.into_iter().chain(found.cable.iter().flat_map(|c| [*c, c.offset(Cell(0, 1))])) {
+                let at = c.1 as usize * map.width() + c.0 as usize;
+                map.cells[at] &= !0x3ff;
+            }
+            lay_machines(map, &[[3, 3, 3, 3], [10, 3, right, 3]], &firered);
+            rig.run("Route25_SeaCottage_EventScript_Bill", true);
+            rig.run("Route25_SeaCottage_EventScript_Computer", false);
+            assert!(rig.actor(1).present && !rig.state.events.flag_get(0x033), "BILL the man is out, right door at {right}");
+        }
     }
 
     /// FireRed's scene from the first talk to the ticket, played through the runner's own parts (the script's commands, the
