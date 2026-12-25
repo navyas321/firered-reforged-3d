@@ -5279,3 +5279,15 @@ def test_grass_on_bare_stone_lies_in_the_brown_ground_and_stands_its_tufts(monke
     zone = dict(zone='isle', kind='route', cells=['.....'], floor=['rgggr'], floor_kinds={'g': 'grass', 'r': 'rock'})
     out = make_zone.dressed(zone, dict(floor={'ground': 'g'}, wall='w', tuft=('t', 0.01)), ground=False)
     assert sorted(int(r['at'][0]) for r in out if r['model'] == 't') == [1, 1, 2, 2, 3, 3]
+
+
+def test_the_tower_s_floor_is_a_floor_and_the_counters_are_let_s_go_s():
+    """The tower's floor wore a strip of the gym's trim and read as a flight of steps; four rest houses and the Prize Room's ends
+    were bare plain blocks."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    assert table['kinds']['room_gym']['floor'] == 'floor01_01_t009gym'
+    for room, counters in (('safari_center_rest_house', 2), ('celadon_prize_room', 2)):
+        rows = table['furnished'][room]
+        assert not [r for r in rows if r.get('rule') == 'counter'], room
+        assert sum(r.get('part') == 'bm_counter01_1' for r in rows) == counters, room
