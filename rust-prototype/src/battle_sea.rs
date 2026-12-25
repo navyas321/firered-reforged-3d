@@ -72,6 +72,11 @@ pub fn raft_radius(turn_radius_m: Option<f32>, height_m: f32) -> f32 {
     turn_radius_m.unwrap_or(0.45 * height_m).clamp(0.6, 2.0)
 }
 
+/// Where a thing that lies on the ground lies at sea (a mark, the caught ball): just over the water.
+pub fn lies_y(surface: f32) -> f32 {
+    surface + 0.02
+}
+
 /// The raft of radius 1 with its deck at its origin, as plain triangles (this crate has no renderer): the deck's disc and its edge down to
 /// the water. One is made into a mesh, shared, and scaled in x and z by `raft_radius`. Positions, normals, indices.
 pub fn raft_shape() -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<u32>) {
@@ -147,6 +152,11 @@ mod tests {
         near(root_y(&Kind { float_m: 0.70, ..kind([GHOST, POISON]) }, 0.0, 1.3, None, false), 0.0);
         near(root_y(&Kind { measured: false, ..kind([NORMAL, FLYING]) }, 0.0, 1.0, None, false), 0.30);
         near(root_y(&kind([ELECTRIC, ELECTRIC]), -0.5, 0.4, None, false), -0.38);
+    }
+
+    #[test]
+    fn what_lies_on_the_ground_lies_on_the_water() {
+        assert!((lies_y(-0.50) + 0.48).abs() < 1e-6);
     }
 
     #[test]
