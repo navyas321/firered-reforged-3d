@@ -88,6 +88,8 @@ def step(record):
         point = b''.join(struct.pack('<I', w) for w in timeline.words(record.params)[1:9]).split(b'\0')[0].decode('latin1')
         if point:
             base['point_of'] = point
+    if record.op == 0x3d:                                                     # words 1 to 11: the trainer's joint, by name
+        base['joint'] = b''.join(struct.pack('<I', w) for w in timeline.words(record.params)[1:12]).split(b'\0')[0].decode('latin1')
     if record.track >> 16:                              # two records of one frame for two settings: which is which is not known
         base['variant'] = record.track >> 16
     if kind.likely:
