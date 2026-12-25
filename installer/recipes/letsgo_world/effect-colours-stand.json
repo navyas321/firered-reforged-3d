@@ -1,0 +1,9 @@
+{
+  "id": "effect-colours-stand",
+  "areas": [
+    "r004d0102", "r004d0103", "r010d0101", "r010d0102", "r020d0101", "r020d0102", "r020d0103", "r020d0104_1", "r020d0104_2", "r020d0105_1", "r020d0105_2", "r023d0103", "road010_2", "road017", "t004d0101", "t004d0102", "t004d0103", "t010champ02", "t010champ06", "t011r0401", "town004", "town007"
+  ],
+  "changes": "Effects of several colours are mixed, and waterfalls and light towers keep their body",
+  "gains": "mixed colours in waterfalls, fountains and mists; waterfalls and light towers that stay",
+  "at": "2.1.1"
+}
