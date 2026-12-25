@@ -902,7 +902,7 @@ pub(super) fn start_beats_staged(opening: &[String], own: &str, after: &[(String
 const ROW_FILL_SECS: f32 = 35. / 60.;
 
 /// The cards' wait after the last Pokemon of an opening stands, and the wheel's after the cards, in frames.
-const CARDS_WAIT: u32 = 120;
+const CARDS_WAIT: u32 = 45;
 const CARDS_HOLD: u32 = 30;
 
 pub(super) fn start_beats_entering(opening: &[String], own: &str, after: &[(String, bool)], staged: bool, walks_in: bool) -> Vec<Beat> {
@@ -939,7 +939,7 @@ pub(super) fn start_beats_entering(opening: &[String], own: &str, after: &[(Stri
     } else if !own.is_empty() {
         beats.push(Beat::LineOut(format!("Go! {}!", if own.contains('\n') { own.to_string() } else { own.to_uppercase() }), 0));
     }
-    // Let's Go: both cards 2 s after the last Pokemon stands, the wheel half a second later (seen in its frames).
+    // Both cards 0.75 s after the last Pokemon stands (the owner's pick; Let's Go's frames show 2 s), the wheel half a second later.
     beats.push(Beat::CardsIn { wait: if own.is_empty() { 0 } else { CARDS_WAIT }, hold: CARDS_HOLD });
     beats.extend(after.iter().map(|(l, goes_on)| Beat::Page(l.clone(), *goes_on)));
     beats.push(Beat::Choose);
@@ -4891,7 +4891,7 @@ fainted!".into(), id: None },
         let f = opening_frames(rick(), false, None);
         let (own, foe, up) = (cards_in(&f, 0), cards_in(&f, 1), stood(&f));
         assert_eq!(own, foe, "both cards in the same frame");
-        assert!((own as i64 - up as i64 - 120).abs() <= 1, "2 s after the last one stands: {}", own as i64 - up as i64);
+        assert!((own as i64 - up as i64 - 45).abs() <= 1, "0.75 s after the last one stands: {}", own as i64 - up as i64);
         let wheel = f.iter().position(|x| x.2).unwrap();
         assert!((wheel as i64 - own as i64 - 30).abs() <= 1, "the wheel half a second after: {}", wheel - own);
         assert!(f[..own].iter().all(|x| x.1[0] && x.1[1]), "no card before");
@@ -4911,7 +4911,7 @@ fainted!".into(), id: None },
         let f = opening_frames(rick(), false, Some(files));
         let card = cards_in(&f, 0).min(cards_in(&f, 1));
         for side in 0..2 {
-            assert!(f[..card].iter().filter(|x| x.3[side] == 0.).count() >= 120, "side {side} stands 2 s before any card");
+            assert!(f[..card].iter().filter(|x| x.3[side] == 0.).count() >= 45, "side {side} stands 0.75 s before any card");
         }
     }
 
@@ -4919,7 +4919,7 @@ fainted!".into(), id: None },
     fn the_opening_holds_one_cards_in_beat_before_oak_s_pages_and_the_start_abilities() {
         let beats = start_beats_entering(&opening_lines(Some("BUG CATCHER RICK"), "Weedle"), "Charmander", &[("OAK: Hm!".into(), false)], true, false);
         let at = beats.iter().position(|b| matches!(b, Beat::CardsIn { .. })).expect("a CardsIn beat");
-        assert_eq!(beats[at], Beat::CardsIn { wait: 120, hold: 30 });
+        assert_eq!(beats[at], Beat::CardsIn { wait: 45, hold: 30 });
         assert_eq!(beats.iter().filter(|b| matches!(b, Beat::CardsIn { .. })).count(), 1);
         assert!(matches!(beats[at - 1], Beat::LineOut(_, 0)), "{beats:?}");
         assert!(matches!(beats[at + 1], Beat::Page(..)), "{beats:?}");
@@ -4936,14 +4936,14 @@ fainted!".into(), id: None },
         assert!(f[0].1[1], "the wild Pokemon's card waits too");
         let (own, foe, up) = (cards_in(&f, 0), cards_in(&f, 1), stood(&f));
         assert_eq!(own, foe);
-        assert!((own as i64 - up as i64 - 120).abs() <= 1, "{}", own as i64 - up as i64);
+        assert!((own as i64 - up as i64 - 45).abs() <= 1, "{}", own as i64 - up as i64);
     }
 
     #[test]
     fn a_walking_lead_s_card_waits_two_seconds_after_the_walk() {
         let f = opening_frames(start_beats_entering(&opening_lines(Some("LEADER MISTY"), "Staryu"), "PIKACHU", &[], true, true), false, None);
         let (own, up) = (cards_in(&f, 0), stood(&f));
-        assert!((own as i64 - up as i64 - 120).abs() <= 1, "{}", own as i64 - up as i64);
+        assert!((own as i64 - up as i64 - 45).abs() <= 1, "{}", own as i64 - up as i64);
     }
 
     #[test]
@@ -5412,8 +5412,8 @@ fainted!".into(), id: None },
         }
         assert!(saw_white);
         assert_eq!(p.shown, vec!["Wild PIDGEY appeared!".to_string(), "Go! CHARMANDER!".to_string()]);
-        // Let's Go's cards come 2 s after the Pokemon stands and the buttons 0.5 s after them (BUG-5e1a7b47): 2.5 s of the whole.
-        assert!(secs > 5. && secs < 5.7, "start took {secs:.2} s");
+        // The cards come 0.75 s after the Pokemon stands and the buttons 0.5 s after them (BUG-5e1a7b47): 1.25 s of the whole.
+        assert!(secs > 3.7 && secs < 4.45, "start took {secs:.2} s");
         assert_eq!((p.black, p.white, p.fx), (0., 0., None));
     }
 
