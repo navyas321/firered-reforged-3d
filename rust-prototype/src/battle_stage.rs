@@ -3036,25 +3036,15 @@ pub(super) fn strip_census_run(p: Res<Preferences>, s: Res<Simulation>, scenery:
     exit.write(AppExit::Success);
 }
 
-/// The A/B of D-1764, to be taken out with its verdict: `FR3D_BATTLE_STAGE=spot` lets a made place's battle stand on its own floor.
-/// Unset, or anything else (`arena`): as before. Read once.
-const STAGE_SWITCH: &str = "FR3D_BATTLE_STAGE";
-fn asks_spot(value: Option<&str>) -> bool {
-    value == Some("spot")
-}
-fn spot_asked() -> bool {
-    static SPOT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SPOT.get_or_init(|| asks_spot(std::env::var(STAGE_SWITCH).ok().as_deref()))
-}
-/// The mix (D-1812): an old map's battle stands on its field; a made place's on its own floor only out of doors (a town, a route, a
-/// wood: `far_set`), never on water. Gyms, caves, houses, gates, ships and a surfer keep Let's Go's arena.
-fn stands_on_field(map: &firered_native_prototype::Map, spot: bool, surfing: bool) -> bool {
-    map.heights.is_empty() || (spot && !surfing && far_set(map) == FarSet::Outdoor)
+/// The mix (D-1812): an old map's battle stands on its field; a made place's on its own floor out of doors (a town, a route, a wood:
+/// `far_set`), never on water. Gyms, caves, houses, gates, ships and a surfer keep Let's Go's arena.
+fn stands_on_field(map: &firered_native_prototype::Map, surfing: bool) -> bool {
+    map.heights.is_empty() || (!surfing && far_set(map) == FarSet::Outdoor)
 }
 
 /// Whether a battle may be fought on the field of `map`.
 pub(super) fn on_the_field(map: &firered_native_prototype::Map, surfing: bool) -> bool {
-    stands_on_field(map, spot_asked(), surfing)
+    stands_on_field(map, surfing)
 }
 
 /// Whether a battle may stand in a row that breaks something: on an old map yes (the turn that breaks least), on a made zone never:
@@ -3582,17 +3572,6 @@ mod tests {
         assert!(!takes_forced_row(&map), "a made zone's forced row falls to the arena");
     }
 
-    #[test]
-    fn the_switch_opens_a_made_zone_s_floor() {
-        let mut map = firered_native_prototype::Map::empty("route1", vec![".".into()], firered_native_prototype::Cell(0, 0));
-        assert!(stands_on_field(&map, false, false) && stands_on_field(&map, true, true), "an old map's either way");
-        map.heights = vec![0.];
-        assert!(!stands_on_field(&map, false, false), "unset: the arena");
-        assert!(stands_on_field(&map, true, false), "spot: on its floor");
-        assert!(!stands_on_field(&map, true, true), "surfing: the arena");
-        assert!(asks_spot(Some("spot")) && !asks_spot(Some("arena")) && !asks_spot(None));
-    }
-
     /// Step 1 of the outdoor camera (D-1815): every made zone by its own kind. A town, route or wood stands on the spot; every cave, room
     /// and gate (the harbour and the S.S. ANNE's deck among them) takes its arena. Over the small world kept with the tests, or the one
     /// FR3D_WORLD_ZONES names.
@@ -3605,8 +3584,8 @@ mod tests {
         for zone in &made.zones {
             let map = zone.map(&made.zones).unwrap();
             let outdoors = matches!(zone.kind.as_str(), "town" | "route" | "wood");
-            assert_eq!(stands_on_field(&map, true, false), outdoors, "{} ({})", zone.zone, zone.kind);
-            assert!(!stands_on_field(&map, true, true), "{}: surfing takes the arena", zone.zone);
+            assert_eq!(stands_on_field(&map, false), outdoors, "{} ({})", zone.zone, zone.kind);
+            assert!(!stands_on_field(&map, true), "{}: surfing takes the arena", zone.zone);
             *(if outdoors { &mut stands } else { &mut arena }) += 1;
         }
         println!("outdoor zones {stands}, arena zones {arena}");
@@ -3707,13 +3686,17 @@ mod tests {
         assert_eq!(tall_cells(&map, &tops), std::collections::HashSet::from([(1, 0), (9, 0)]), "a wall and a neighbour's tree, not a counter");
     }
 
-    /// The design: battles are fought in Let's Go's own arenas, never on a made zone's floor (its camera looks where nothing was made).
+    /// The mix (D-1812): an old map's battle stands on the field, a made place's too when it is out of doors and dry; a surfer's and a
+    /// cave's take the arena.
     #[test]
-    fn a_made_zone_s_battle_is_never_on_its_floor() {
+    fn a_made_zone_s_battle_is_on_its_floor_only_out_of_doors() {
         let mut map = firered_native_prototype::Map::empty("route1", vec![".".into()], firered_native_prototype::Cell(0, 0));
-        assert!(on_the_field(&map, false), "an old map's battle stands on the field as before");
+        assert!(on_the_field(&map, false) && on_the_field(&map, true), "an old map's either way");
         map.heights = vec![0.];
-        assert!(!on_the_field(&map, false));
+        assert!(on_the_field(&map, false), "out of doors: on its floor");
+        assert!(!on_the_field(&map, true), "surfing: the arena");
+        map.map_type = "MAP_TYPE_UNDERGROUND".into();
+        assert!(!on_the_field(&map, false), "a cave: the arena");
     }
 
     // Changed: the choice was by the kind of place and by names; Let's Go chooses by the ground, and the zone's file says it.
