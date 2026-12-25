@@ -75,8 +75,9 @@ def read_timelines(romfs):
 
 
 def manifest_emitter(e, files):
-    """An emitter of a particle file as the manifest holds it: its set and name and each picture slot with the made picture."""
-    return dict(set=e['set'], name=e['name'], slots=[dict(sl, file=files.get((sl['picture'], form_of(sl)))) for sl in e['slots']])
+    """An emitter of a particle file as the manifest holds it: its set and name, each picture slot with the made picture, and its
+    fade by depth (`soft`, metres) where the file asks one."""
+    return dict(set=e['set'], name=e['name'], **({'soft': e['soft']} if e.get('soft') else {}), slots=[dict(sl, file=files.get((sl['picture'], form_of(sl)))) for sl in e['slots']])
 
 
 def read_particle(romfs, rel):

@@ -175,8 +175,10 @@ pub(super) fn glow(
 }
 
 /// A mesh particle's mesh for the renderer; it is lit by nothing, its normals serve the fade by the view angle.
+/// Every made part's mesh holds the same things by point (place, normal, picture point and colour), so all of them are drawn by
+/// the pipelines a move's first cards have built: Bevy draws nothing of a part until its pipeline stands.
 fn card_mesh() -> Mesh {
-    Mesh::from(Rectangle::new(1., 1.))
+    Mesh::from(Rectangle::new(1., 1.)).with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0_f32; 4]; 4])
 }
 
 fn particle_mesh(data: &made_move::MeshData) -> Mesh {
@@ -185,10 +187,10 @@ fn particle_mesh(data: &made_move::MeshData) -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, data.uv.clone())
         .with_inserted_indices(Indices::U32(data.tris.clone()));
     mesh.compute_smooth_normals();
-    if data.alpha.len() == data.pos.len() && !data.alpha.is_empty() {
-        let colours: Vec<[f32; 4]> = data.alpha.iter().map(|a| [1., 1., 1., *a]).collect();
-        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
-    }
+    // (a file that gives no alpha by point, or not one for every point: whole)
+    let own = data.alpha.len() == data.pos.len();
+    let colours: Vec<[f32; 4]> = (0..data.pos.len()).map(|i| [1., 1., 1., if own { data.alpha[i] } else { 1. }]).collect();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
     mesh
 }
 
