@@ -650,17 +650,56 @@ mod tests {
     #[test]
     fn a_hop_spans_two_tiles_at_a_run_and_lands_softly() {
         let dt = 1. / 60.;
-        assert!(hop_lift(0., true, 0., 2, dt).abs() < 1e-5 && hop_lift(0., true, 2., 2, dt).abs() < 1e-5);
-        assert!(near(hop_lift(0., true, 1., 2, dt), HOP_M), "the top is a tile in");
-        assert!(near(hop_lift(0., true, 0.5, 1, dt), HOP_M), "a walk's hop is a tile");
-        let (mut up, mut t) = (HOP_M, 0.);
+        let mut h = Hopping::default();
+        assert!(h.advance(true, 0., 2, dt).abs() < 1e-5);
+        assert!(near(h.advance(true, 1., 2, dt), HOP_M), "the top is a tile in");
+        assert!(h.advance(true, 2., 2, dt).abs() < 1e-5, "down two tiles on");
+        let (mut up, mut t) = (h.advance(true, 3., 2, dt), 0.);
         while up > 0. {
-            let next = hop_lift(up, false, 1., 2, dt);
+            let next = h.advance(false, 3., 2, dt);
             assert!(up - next <= 0.04, "it drops {} in one frame", up - next);
             up = next;
             t += dt;
         }
         assert!(t <= 0.10 + dt, "{t} s to come down");
+    }
+
+    /// A hop begins where the follower sets off, not where the trail's whole distance would have it (Fixer 5's find): read from the
+    /// whole distance, one setting off from an odd tile, or going from a walk to a run half way up, jumped 18 cm in one frame.
+    #[test]
+    fn a_hop_starts_where_it_starts_and_keeps_its_length_till_it_lands() {
+        let dt = 1. / 60.;
+        let mut h = Hopping::default();
+        assert!(h.advance(true, 1., 2, dt).abs() < 1e-5, "setting off from an odd tile starts on the ground");
+        assert!(near(h.advance(true, 2., 2, dt), HOP_M));
+        // a walk's hop, half way up when he breaks into a run
+        let mut h = Hopping::default();
+        h.advance(true, 0., 1, dt);
+        let top = h.advance(true, 0.5, 1, dt);
+        assert!(near(top, HOP_M));
+        assert!(top - h.advance(true, 0.52, 2, dt) <= 0.01, "the hop in the air keeps its one tile");
+        assert!(h.advance(true, 1., 2, dt).abs() < 1e-5, "it lands where it would have");
+        assert!(near(h.advance(true, 2., 2, dt), HOP_M), "the next one is a run's, two tiles");
+        // stopped for one frame and off again: what is left of the hop comes down, the new one starts under it
+        let stopped = h.advance(false, 2., 2, dt);
+        assert!(stopped - h.advance(true, 2.06, 2, dt) <= 0.04, "it drops in one frame");
+        // a run at sixty frames a second, a stop and a walk: never more than 4 cm in a frame
+        let (mut h, mut gone, mut last) = (Hopping::default(), 7.3, 0.);
+        for n in 0..240 {
+            let (moving, step, tiles) = match n { 0..=99 => (true, run_pace() * dt, 2), 100..=104 => (false, 0., 2), _ => (true, walk_pace() * dt, 1) };
+            gone += step;
+            let now = h.advance(moving, gone, tiles, dt);
+            assert!((now - last).abs() <= 0.04, "frame {n}: {last} to {now}");
+            last = now;
+        }
+    }
+
+    /// The extra rise is what gravity asks, never cut: a flight lasts less than 1 / CYCLES_MAX seconds.
+    #[test]
+    fn the_rise_s_bound_follows_the_cap_and_the_importer_holds_the_same_cap() {
+        assert!(near(RISE_MOST, 9.81 / 8. / (CYCLES_MAX * CYCLES_MAX)));
+        let importer = include_str!("../tools/letsgo/stride_speed.py").replace('\r', "");
+        assert!(importer.contains(&format!("\nCYCLES_MAX = {CYCLES_MAX:?}\n")), "stride_speed.py's cap is not {CYCLES_MAX}");
     }
 
     /// A walking model whose plan is a bound: in one second it goes round 4 or 5 times, never 6, and its lift dies when it stops.
