@@ -3016,7 +3016,7 @@ def test_five_island_houses_wear_the_floor_and_wall_of_the_nearest_let_s_go_room
         assert kind in table['made'] and entry.get('from') == zone, name
         if kind != 'room_gate':      # the gate house's wall has nothing to cut: the block stands
             assert entry['rock']['from'] == zone and entry['wall'] in entry['rock']['material'] and entry['rock']['faces'] == [0, 90, 270], name
-    assert make_zone.dress_kind(dict(zone='three_island_house1', kind='room', tileset='house')) == 'room'
+    assert make_zone.dress_kind(dict(zone='three_island_house1', kind='room', tileset='house')) == 'room_lodge'      # never the plain room's, which is Oak's lab's (BUG-147b0868)
     # Route 16's gate house is made on FireRed's plan (its two ways never join): Let's Go's gate dress
     assert make_zone.dress_kind(dict(zone='route16_gate_1f', kind='room', tileset='GenericBuilding2')) == 'room_gate'
 
@@ -4882,3 +4882,14 @@ def test_a_tree_row_on_paving_is_the_city_s_own_fence_and_on_grass_stays_a_tree(
     zone = dict(zone='z', kind='town', cells=['....'], floor=['aabb'], floor_kinds={'a': 'tile', 'b': 'grass'})
     made, _ = make_zone.made_blocked([dict(cell=[0, 0], what='tree'), dict(cell=[3, 0], what='tree')], zone, Pieces(), print)
     assert sorted(p['model'] for p in made) == ['rail', 'tree']
+
+
+def test_no_made_room_wears_the_plain_room_s_set_unless_let_s_go_s_own_wall_is_read_for_it():
+    """The plain set is Oak's lab's bare mint wall (BUG-147b0868, BUG-29bbbc05). (A lift wears its building's: made_rooms.donor.)"""
+    rooms = dict(celadon_prize_room='game_corner', two_island_game_corner='game_corner', route16_gate_1f='generic_building_2',
+                 three_island_house1='lab', resort_gorgeous_house='museum', one_island_center='pokemon_center', one_island_harbor='island_harbor',
+                 four_island_lorelei_house='safari_zone_building', safari_center_rest_house='safari_zone_building',
+                 safari_secret_house='safari_zone_building', seven_island_house_room1='seafoam_islands', rocket_warehouse='silph_co',
+                 trainer_tower_lobby='trainer_tower', trainer_tower_1f='trainer_tower')
+    for name, tileset in rooms.items():
+        assert make_zone.dress_kind(dict(zone=name, kind='room', tileset=tileset)) != 'room', name
