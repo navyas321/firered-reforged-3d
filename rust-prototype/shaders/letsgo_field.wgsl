@@ -221,9 +221,10 @@ const F_T5: u32 = 32u;
 const F_LOWERED: u32 = 64u;
 // 2.0.0: a made world's water, drawn from its material's own numbers (letsgo_material::own_water, water_params).
 const F_OWN_WATER: u32 = 128u;
-// Let's Go's scroll speeds (letsgo_material::WATER_RATE and BAND_RATE, readings): the sheet's as cells a second, its picture over
-// six cells; the white band's as picture widths a second.
-const WATER_RATE: f32 = 0.16666667;
+// Let's Go's camera looks down 48 degrees, ours 32: the difference, in radians (letsgo_material::WATER_EYE_LIFT).
+const WATER_EYE_LIFT: f32 = 0.279;
+// The white band's slide (letsgo_material::BAND_RATE), in picture widths a second. The sheet's own pace is in its material's numbers
+// (letsgo_material::water_rate).
 const BAND_RATE: f32 = 0.25;
 // The game turns the picture of this material (letsgo_material::picture_turn).
 const F_V_TURNED: u32 = 536870912u;
@@ -675,7 +676,7 @@ fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
 #else
     let uv = vec2<f32>(0.0);
 #endif
-    let t = globals.time * WATER_RATE;
+    let t = globals.time;
     let s1 = lg.scroll_a.xy;
     let s3 = lg.scroll_b.xy;
     var n1 = 0.0;
@@ -686,13 +687,28 @@ fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
     if ((lg.flags & F_T1) != 0u) {
         n2 = textureSampleBias(t1_tex, t1_smp, uv + s3 * t, lg.mip_bias).r;
     }
-    var col = mix(lg.deep.rgb, lg.base.rgb, n1) + vec3<f32>(n1 * lg.scroll_b.z + n2 * lg.scroll_b.w);
+    // The waves (letsgo_material.rs `water_wave`): the normal picture read twice, as Let's Go's program does; its values as the
+    // picture holds them. No picture: a flat sheet.
+    var wave = vec3<f32>(0.3015, 0.9045, -0.3015);
+    if ((lg.flags & F_T4) != 0u) {
+        let s2 = lg.scroll_a.zw;
+        let a = srgb_encode(textureSampleBias(t4_tex, t4_smp, (uv + s1 * t) * 2.0, lg.mip_bias).rgb);
+        let b = srgb_encode(textureSampleBias(t4_tex, t4_smp, uv * 0.5 + s2 * t, lg.mip_bias).rgb);
+        let tilt = normalize((a + b) * 2.0 - vec3<f32>(1.0));
+        wave = vec3<f32>(tilt.x, tilt.z, -tilt.y);
+    }
+    // The deeper blue in a wave's hollow, and a thin white streak on its crest (`water_deep`, `water_glint`).
+    let hollow = saturate((1.0 - dot(wave, vec3<f32>(3.0, 1.0, 5.5)) - 0.938) / (1.0 - 0.938));
+    let glint = 1.0 - saturate((1.0 - dot(wave, vec3<f32>(5.0, 1.0, 9.5)) - 0.757) * 4.118);
+    var col = mix(lg.base.rgb, lg.deep.rgb, hollow) + vec3<f32>(n1 * lg.scroll_b.z + n2 * lg.scroll_b.w);
     if ((lg.flags & F_T2) != 0u) {
         let crest = textureSampleBias(t2_tex, t2_smp, (uv + s1 * t) * 3.0, lg.mip_bias).r * textureSampleBias(t2_tex, t2_smp, (uv + s3 * t) * 2.0, lg.mip_bias).r;
         col = col + lg.rim_color.rgb * crest;
     }
     if ((lg.flags & F_T3) != 0u) {
-        let ndv = saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
+        // Our camera looks flatter than Let's Go's, and the sheet shows more of its sky the flatter one looks: the share is taken as
+        // from Let's Go's own angle (letsgo_material.rs `water_eye`).
+        let ndv = sin(min(asin(saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)))) + WATER_EYE_LIFT, 1.5707964));
         let share = saturate((1.0 - ndv - lg.rim.x) / max(max(lg.rim.x, lg.rim.y) - lg.rim.x, 0.0001)) * lg.rim.z;
         col = mix(col, textureSampleBias(t3_tex, t3_smp, uv * SKY_SCALE - vec2<f32>(0.5 * pbr_input.V.x, 0.0), lg.mip_bias).rgb, share);
     }
@@ -700,7 +716,7 @@ fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
 #ifdef VERTEX_COLORS
     vc = in.color;
 #endif
-    return vec4<f32>(clamp(col, vec3<f32>(0.0), vec3<f32>(1.0)) * vc.rgb, vc.a);
+    return vec4<f32>(clamp(clamp(col, vec3<f32>(0.0), vec3<f32>(1.0)) * vc.rgb + vec3<f32>(glint), vec3<f32>(0.0), vec3<f32>(1.0)), vc.a);
 }
 
 // S2 (the owner on Route 19's sea): Let's Go's water instead of a flat pale plane. Two of its wave pictures slide across each other at its two scroll
@@ -1189,7 +1205,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let water = own_water_colour(in, pbr_input);
         // (The same level as every other surface: divided by the scene's white and given the overall gain; without it the sea stood
         // 1.3 times brighter than its own colours, near its lighter blue.)
-        out.color = vec4<f32>(water.rgb * (char_light(pbr_input).full / lg.light_ref) * lg.tune.z, water.a);
+        // Let's Go's water program has no light term: in a place with no sky, drawn dim, water keeps its own colours and only the
+        // light's tint (letsgo_material.rs `water_light`).
+        var light = char_light(pbr_input).full / lg.light_ref;
+        if (fade_data.f.x >= 1.0) {
+            light = light / max(max(light.r, max(light.g, light.b)), 1e-4);
+        }
+        out.color = vec4<f32>(water.rgb * light * lg.tune.z, water.a);
     } else if (lg.conifer_green.w > 0.5) {
         out.color = vec4<f32>(conifer_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else if (lg.glass_top.w > 0.5) {
