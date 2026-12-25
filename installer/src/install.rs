@@ -43,7 +43,7 @@ pub struct Bdsp {
 }
 
 impl Bdsp {
-    /// The three files as one import: the game is Brilliant Diamond's own game file, the update (when given) its update.
+    /// The three files as one import: the game is Brilliant Diamond's or Shining Pearl's own game file, the update (when given) that game's update.
     pub fn checked(game: Nsp, update: Option<Nsp>, keys: Keys) -> Result<Self, String> {
         use crate::files::Game;
         if game.game != Game::BrilliantDiamond {
@@ -4832,5 +4832,25 @@ mod tests {
         assert_eq!(scrub("Saving romfs/bin/archive/field/x.gfpak"), "Saving romfs/bin/archive/field/x.gfpak");
         assert_eq!(scrub("Rights ID: 0100187003a36000000000000000000a"), "Rights ID: [hidden]");
         assert_eq!(scrub("size 1234 cafe"), "size 1234 cafe");
+    }
+}
+
+#[cfg(test)]
+mod shining_pearl_tests {
+    use super::Bdsp;
+    use crate::files::{Game, Keys, Nsp};
+
+    fn nsp(game: Game, update: bool) -> Nsp {
+        Nsp { path: "made-up.nsp".into(), game, update, rights_id: [0; 16], title_key: [0; 16], program: crate::files::Entry { name: "a.nca".into(), offset: 0, size: 1 }, version: None }
+    }
+
+    #[test]
+    fn either_game_is_taken_with_its_own_update_and_not_the_other_s() {
+        let keys = || Keys { count: 1, path: "prod.keys".into() };
+        for game in [Game::BrilliantDiamond, Game::ShiningPearl] {
+            assert!(Bdsp::checked(nsp(game, false), Some(nsp(game, true)), keys()).is_ok());
+        }
+        assert!(Bdsp::checked(nsp(Game::ShiningPearl, false), Some(nsp(Game::BrilliantDiamond, true)), keys()).is_err());
+        assert!(Bdsp::checked(nsp(Game::Eevee, false), None, keys()).is_err());
     }
 }

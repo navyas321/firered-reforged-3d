@@ -330,6 +330,16 @@ mod tests {
     }
 
     #[test]
+    fn recognises_shining_pearl_and_its_update() {
+        let d = crate::testdir::TestDir::new("files-sp");
+        let base = identify_nsp(&temp(&d, "sp.nsp", &nsp(SHINING_PEARL, 0))).unwrap();
+        assert_eq!((base.game, base.update, base.game.name()), (Game::ShiningPearl, false, "Pokémon Shining Pearl"));
+        let update = identify_nsp(&temp(&d, "sp-upd.nsp", &nsp(SHINING_PEARL | 0x800, 0))).unwrap();
+        assert_eq!((update.game, update.update), (Game::ShiningPearl, true));
+        assert!(Game::ShiningPearl.is_bdsp() && Game::BrilliantDiamond.is_bdsp() && !Game::Eevee.is_bdsp());
+    }
+
+    #[test]
     fn recognises_lets_go_base_and_update_and_picks_the_program_nca() {
         let d = crate::testdir::TestDir::new("files");
         let base = identify_nsp(&temp(&d, "eevee.nsp", &nsp(EEVEE, 0))).unwrap();
