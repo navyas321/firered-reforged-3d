@@ -231,6 +231,8 @@ def make(romfs, world, log=print):
             for e, said in zip(laid[key], told):
                 if 'mesh' in e and 'picture' not in e and e['name'] == said['name'] and not said['slots'] and not said.get('unnamed'):
                     e['picture'] = plain(out_dir)
+                    # it stands in the world: one is born as the last one ends
+                    e.update(loop=True, every=e['life'], duration=e['life'])
             effects[name] = {'emitters': [dict(e, set=t['set']) for e, t in zip(laid[key], r['emitters'])]}
         except MemoryError:
             raise
