@@ -5116,9 +5116,10 @@ fainted!".into(), id: None },
         .expect("the made-up send-out reads");
         let files: &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> = Box::leak(Box::new([("ee420", made)].into_iter().collect()));
         let dt = 1. / 60.;
-        let mut p = Player { light_files: Some(files), ..Default::default() };
+        let mut p = Player::default();
         let opening = vec!["TWINS ELI & ANNE\nwould like to battle!".to_string(), "TWINS ELI & ANNE sent\nout CLEFAIRY and JIGGLYPUFF!".to_string()];
         p.begin(start_beats_staged(&opening, "PIDGEY and\nPIKACHU", &[], false));
+        p.light_files = Some(files);
         p.double = true;
         p.release = [1.27, 1.0, 1.0];
         let mut both = false;
