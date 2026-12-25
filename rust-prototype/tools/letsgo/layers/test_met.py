@@ -55,3 +55,37 @@ def test_one_who_cannot_be_met_goes_to_the_nearest_cell_where_he_can():
     assert met.unmet(who, zone, layer, {}) == [] and layer["cells"]["npc:3"] == [2, 2]
     cells = [tuple(v) for k, v in layer["cells"].items()]
     assert len(set(cells)) == len(cells), "nobody on another"
+
+
+def fr(rows, **more):
+    """A FireRed place from rows: '.' walked, '#' wall."""
+    cells = [0 if c == "." else 1 << 10 for row in rows for c in row]
+    return dict({"tiles": [[0] * len(rows[0]) for _ in rows], "cells": cells, "behaviors": [0] * len(cells), "npcs": [], "signs": [], "warps": [],
+                 "hidden_items": []}, **more)
+
+
+def test_a_door_cut_off_from_the_other_way_is_named_where_fire_red_joins_them():
+    zone = {"zone": "z", "cells": ["...#...", "...#...", "...#..."], "spots": [], "doors": []}
+    layer = {"zone": "z", "cells": {"warp:0,0": [0, 0], "warp:6,0": [6, 0]}}
+    joined = fr([".......", "......."], warps=[{"at": [0, 0]}, {"at": [6, 0]}])
+    assert [i for i, _ in met.unmet_ways(joined, zone, layer, {})] == ["warp:0,0", "warp:6,0"]
+    apart = fr(["...#...", "...#..."], warps=[{"at": [0, 0]}, {"at": [6, 0]}])
+    assert met.unmet_ways(apart, zone, layer, {}) == []
+
+
+def test_a_sign_with_no_cell_to_read_it_from_is_named_with_the_side_fire_red_reads_it_from():
+    zone = {"zone": "z", "cells": [".....", ".###.", ".###.", ".###."], "spots": [], "doors": []}
+    layer = {"zone": "z", "cells": {"warp:0,0": [0, 0], "sign:1,1": [1, 1], "sign:2,2": [2, 2], "sign:3,1": [3, 1]}}
+    place_ = fr([".....", ".....", ".....", "....."],
+                signs=[{"at": [1, 1]}, {"at": [2, 2]}, {"at": [3, 1], "facing": "north"}])
+    assert [i for i, _ in met.unmet_read(place_, zone, layer, {})] == ["sign:2,2", "sign:3,1"]
+
+
+def test_a_sign_nobody_can_read_goes_to_the_nearest_cell_where_it_is_read_from_its_side():
+    """Cinnabar's quiz machines and the Mansion's switches: laid where no walked cell lies on the side FireRed reads them from."""
+    zone = {"zone": "z", "cells": [".....", ".###.", ".###.", ".###."], "spots": [], "doors": []}
+    layer = {"zone": "z", "cells": {"warp:0,0": [0, 0], "sign:2,2": [2, 2], "sign:3,1": [3, 1], "sign:1,1": [1, 1]}}
+    place_ = fr([".....", ".....", ".....", "....."], signs=[{"at": [2, 2]}, {"at": [3, 1], "facing": "north"}, {"at": [1, 1]}])
+    assert met.mend_read(place_, zone, layer, {}) == 2
+    assert met.unmet_read(place_, zone, layer, {}) == [] and layer["cells"]["sign:1,1"] == [1, 1]
+    assert len({tuple(v) for v in layer["cells"].values()}) == 4, "no two on one cell"
