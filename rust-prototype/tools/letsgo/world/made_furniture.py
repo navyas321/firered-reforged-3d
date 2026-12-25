@@ -52,6 +52,12 @@ def lacking(asked, zone):
         theirs = acts.of_kind(a['behavior'], zone.get('spots', []), zone.get('furniture', ()))
         if not theirs:      # a room with its own is not given a second (marts' tools, shelves, computers)
             out.setdefault(cell, a['behavior'])
+    # a sign two cells wide is one board, on the cell that is not before a doorway; a sign before a doorway has none (it still reads out)
+    before = {(x, z - 1) for d in zone.get('doors', []) for x, z in d.get('cells', ())}
+    for (x, z), b in sorted(out.items()):
+        if b in SIGNS and out.get((x, z)) == b and out.get((x + 1, z)) == b:
+            del out[(x, z) if (x, z) in before else (x + 1, z)]
+    out = {c: b for c, b in out.items() if not (b in SIGNS and c in before)}
     # FireRed's hung thing two cells wide is one thing
     return sorted(((c, b) for c, b in out.items() if not (b in acts.HUNG and out.get((c[0] - 1, c[1])) == b)), key=lambda i: (i[0][1], i[0][0]))
 

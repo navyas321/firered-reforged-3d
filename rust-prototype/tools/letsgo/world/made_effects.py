@@ -167,6 +167,13 @@ def grain(made, e, slots, infos, out_dir, shift=False):
     picture['file'] = rel
 
 
+def bare(e):
+    """A world effect's stripe is drawn alone: the card at its head is the picture the stripe takes, and Let's Go shows no head (the
+    Cycling Road's wind: one thin line a streak)."""
+    if 'trail' in e:
+        e['draw'] = 'none'
+
+
 def plain(out_dir):
     """The picture of a mesh whose file names none (a fountain's jet): white, so that it shows the colour and the blend the file
     gives it. The game draws no emitter without a picture."""
@@ -247,6 +254,7 @@ def make(romfs, world, log=print):
             for i, e in enumerate(laid[key]):
                 unpack(e, out_dir)
                 white(e, out_dir)
+                bare(e)
                 if i in steps:
                     made.in_step(e, steps[i])
             made.square_ends(laid, out_dir)

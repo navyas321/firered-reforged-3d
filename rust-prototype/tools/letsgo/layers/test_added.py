@@ -357,3 +357,37 @@ def test_a_made_place_s_fall_is_named_as_a_current_so_nobody_walks_up_it():
     place = dict(PLACE, behaviors=behaviors, terrains=terrains, npcs=[])
     layer = make.layer(place, make.zone(place, {"floor": "f", "light": "l"}))
     assert layer["currents"] == [[2, 1, "waterfall"], [3, 1, "west"]]
+
+
+def test_a_counter_of_firered_s_is_said_in_the_made_room():
+    # the made grid only says blocked: without the behaviour nobody behind the counter answers across it
+    behaviors = list(BEHAVIORS)
+    behaviors[3] = anchors.COUNTER
+    place = dict(PLACE, behaviors=behaviors)
+    layer = make.layer(place, make.zone(place, {"floor": "f", "light": "l"}))
+    assert layer["acts"] == [{"cell": [3, 0], "behavior": 128}]
+
+
+def test_a_wall_on_a_cell_s_edge_is_said_in_the_made_room():
+    # both cells stay open floor: only the mark says the step between them is refused
+    behaviors = list(BEHAVIORS)
+    behaviors[2 * W + 2] = 0x32      # MB_IMPASSABLE_NORTH
+    place = dict(PLACE, behaviors=behaviors)
+    made = make.zone(place, {"floor": "f", "light": "l"})
+    assert made["cells"][2][2] == "." and made["cells"][1][2] == "."
+    assert make.layer(place, made)["acts"] == [{"cell": [2, 2], "behavior": 50}]
+
+
+def test_a_stair_warp_is_said_in_the_made_room():
+    behaviors = list(BEHAVIORS)
+    behaviors[4 * W + 2] = 0x6C      # MB_UP_RIGHT_STAIR_WARP on the warp's own cell
+    place = dict(PLACE, behaviors=behaviors)
+    assert make.layer(place, make.zone(place, {"floor": "f", "light": "l"}))["acts"] == [{"cell": [2, 4], "behavior": 108}]
+
+
+def test_the_ground_a_step_sounds_on_is_said_in_the_made_place():
+    behaviors = list(BEHAVIORS)
+    behaviors[2 * W + 2], behaviors[2 * W + 3] = 0x21, 0x17
+    place = dict(PLACE, behaviors=behaviors)
+    acts = make.layer(place, make.zone(place, {"floor": "f", "light": "l"}))["acts"]
+    assert [(a["cell"], a["behavior"]) for a in acts] == [([2, 2], 33), ([3, 2], 23)]

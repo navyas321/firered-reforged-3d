@@ -1030,6 +1030,15 @@ def test_a_cave_s_band_wears_its_row_s_material():
             heights.setdefault(poly['material'], set()).add(round(struct.unpack_from('<12f', mesh['data'], at * 52)[9], 2))
     assert heights == {0: {0.0, 0.37}, 1: {0.37, 0.9, 1.0}}
 
+def test_no_made_rock_stands_higher_than_the_camera_s_line_to_somebody_north_of_it():
+    """Two Island's ball, a man in Dunsparce Tunnel and Navel Rock's HO-OH lay behind made rock."""
+    zone = dict(kind='cave', cells=['#####', '##.##', '#####', '#####'], heights=[[0] * 5 for _ in range(4)], walls=['rrrrr'] * 4)
+    plain = made_ground.surface(zone, {'r': 1.0})
+    seen = made_ground.surface(dict(zone, stood=[(2, 1)], pitch=46), {'r': 1.0})
+    assert plain[4, 4][0] > 0.81 and seen[4, 4][0] == seen[5, 5][0] == 0.81, (plain[4, 4], seen[4, 4])      # 0.3 and half a cell of the line's rise
+    assert seen[4, 6][0] == min(plain[4, 6][0], 1.85) and seen[0, 4] == plain[0, 4], 'a row further the line stands higher, and beside him nothing changes'
+    assert made_ground.surface(dict(zone, stood=[(4, 2)], pitch=46), {'r': 1.0})[8, 4][0] == 0.0, 'one who stands in rock has none on him'
+
 
 def test_three_heights_meeting_at_a_corner_leave_no_hole_in_the_low_rock(monkeypatch):
     """Sevault Canyon (7,57), Ruin Valley (21,14) (BUG-5e1a7b33): a step in a rock mass beside walked ground; the low flat's corner was drawn
@@ -1077,3 +1086,32 @@ def test_the_end_under_the_edge_beside_a_drawn_back_crest_looks_at_the_gap(monke
     for a, b, c, d in ends:
         u, v = [c[n] - a[n] for n in range(3)], [d[n] - b[n] for n in range(3)]
         assert u[0] * v[1] - u[1] * v[0] > 0, 'it looks south, at the run that was drawn back'
+
+
+def test_a_bank_cut_over_water_stands_its_sides_down_to_the_water():
+    """Route 12 (BUG-1f017983): the ledge left out over FireRed's water was a bare square hole with pale water far below."""
+    def flat(x, z, y=0.5):
+        a, b, c, d = (x, y, z), (x + 1, y, z), (x + 1, y, z + 1), (x, y, z + 1)
+        return [[a, c, b], [a, d, c]]
+    quads = made_ground.cut_faces(flat(1, 0), flat(0, 0) + flat(2, 0), -0.6)
+    assert len(quads) == 2, 'one side under each edge the cut shares with kept ground; its open ends stand none'
+    for q in quads:
+        assert {p[1] for p in q} == {-0.7, 0.5}
+        u, v = [q[1][i] - q[0][i] for i in range(3)], [q[2][i] - q[0][i] for i in range(3)]
+        facing = u[1] * v[2] - u[2] * v[1]
+        assert facing > 0 if q[0][0] == 1 else facing < 0, 'it looks over the water'
+    assert made_ground.cut_faces(flat(1, 0), [], -0.6) == []
+
+
+def test_blank_cells_of_a_cave_are_no_ground_and_its_rock_comes_down_to_them():
+    zone = {'kind': 'cave', 'width': 4, 'height': 3, 'cells': ['....', '.# .', '....'], 'walls': ['    ', ' r  ', '    ']}
+    half = made_ground.surface(zone, {'r': 2.0})
+    cells = {(i // 2, j // 2) for i, j in half}
+    assert len(cells) == 11 and (2, 1) not in cells
+    faces = made_ground.faces(zone, {'r': 2.0})
+    points = {(x, z, y) for quads in faces.values() for quad in quads for x, y, z in quad}
+    # on the rock's line beside the blank it stands no higher than the blank cell; its middle keeps the mass's height
+    assert max(y for x, z, y in points if (x, z) == (2.0, 1.5)) == 0.0
+    assert max(y for x, z, y in points if (x, z) == (1.5, 1.5)) == 2.0
+    # a town's blank cells (the padding under its sea's reach) are ground as before
+    assert (4, 2) in made_ground.surface(dict(zone, kind='town'), {'r': 2.0})

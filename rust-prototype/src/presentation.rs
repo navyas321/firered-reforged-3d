@@ -5443,11 +5443,6 @@ pub(super) fn head_of(scenery: &models::Scenery, letsgo: bool, map: &str, at: [f
 pub(super) fn sighting_goal(red: Vec3, trainer: Vec3) -> Vec3 {
     red.lerp(trainer, 0.5)
 }
-/// Whom a talk's camera frames where no sighting began it (BUG-94fa66d0): the one who walked in the running script, once a line is up.
-/// A talk started by RED's own press walks nobody and leaves the camera where it is.
-fn talk_walker(came: Option<u16>, line_up: bool, active: bool) -> Option<u16> {
-    came.filter(|_| line_up && active)
-}
 /// Whom the scene camera frames (TS-4): a sighting's trainer from its start (`drawn`: a picture has been drawn to be out of;
 /// `out_of_picture` asks whether he shows in it), kept while his script runs.
 fn next_look(look: (Option<u16>, bool), focus: Option<u16>, drawn: bool, active: bool, walker: Option<u16>, out_of_picture: impl FnOnce(u16) -> bool) -> (Option<u16>, bool) {
@@ -5455,7 +5450,6 @@ fn next_look(look: (Option<u16>, bool), focus: Option<u16>, drawn: bool, active:
         Some(id) if look.0 != Some(id) && drawn => (Some(id), out_of_picture(id)),
         // The talk after the walk-up (the trainer's script runs) is part of the same picture: the trainer stays the one framed until it ends.
         None if look.0.is_some() && active => look,
-        // No sighting: whoever walked up in the script and now speaks (`talk_walker`), or nobody.
         None => (walker, false),
         _ => look,
     }
@@ -5469,6 +5463,11 @@ fn pair_near(red: [f32; 2], at: [f32; 2]) -> bool {
 /// ground's own height, never on FireRed's flat one); else RED.
 fn scene_aim(scripted: Option<Vec3>, other: Option<Vec3>, red: Vec3) -> Vec3 {
     scripted.unwrap_or_else(|| other.map_or(red, |t| sighting_goal(red, t)))
+}
+/// Whom a talk's camera frames where no sighting began it (BUG-94fa66d0): the one who walked in the running script, once a line is up.
+/// A talk started by RED's own press walks nobody and leaves the camera where it is.
+fn talk_walker(came: Option<u16>, line_up: bool, active: bool) -> Option<u16> {
+    came.filter(|_| line_up && active)
 }
 /// How near a trainer is to RED for the two to be framed as a pair (its walk-up and its talk).
 pub(super) const PAIR_RANGE: f32 = 3.5;
@@ -6558,7 +6557,10 @@ pub(super) fn animate(
             // A mark stands on the same ground its person's model does (models.rs Role::Npc adds scenery.ground): on a Let's Go
             // scenery map with raised ground (Route 3) it would otherwise be drawn under the hill.
             if part.emote {
-                transform.translation.y += scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]);
+                let ground = scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]);
+                // Over one who treads water the mark is over his head where it now is (swim::feet).
+                let key = field.actors.actors.iter().find(|a| a.object.local_id == part.id).and_then(|a| models::npc_key(&a.object.graphics));
+                transform.translation.y += key.map_or(ground, |key| models::ahead_swim_y(&s.world, &scenery, p.letsgo_scenery, &s.game.map, at[0], at[1], key, &catalog, ground));
             }
             transform.rotation = rotation * Quat::from_rotation_z(part.tilt);
             // A person who wants a rematch waves (vs_seeker.rs wave_pose): the block stand-in lifts with him.
@@ -7630,6 +7632,17 @@ mod room_pitch_tests {
         let unmeasured = firered_native_prototype::riding::view_of("no such place", Some(true)).unwrap();
         assert!((super::ROOM_PITCH_MOST - degrees("room_pitch_most")).abs() < 1e-4, "the steepest a room is raised to");
         assert!((unmeasured.pitch - degrees("room_pitch")).abs() < 1e-4, "a room with no measured camera: {}", unmeasured.pitch.to_degrees());
+        // the maker shuts cells by the same views (dress.json `views`, hidden_feet.py)
+        let views = &dress["views"];
+        let row = |v: &serde_json::Value| (v[0].as_f64().unwrap() as f32, v[1].as_f64().unwrap() as f32);
+        let kinds = [("room", "no such place"), ("house", "x_house1"), ("center", "x_center"), ("lab", "lab"), ("gym", "x_gym")].map(|(key, place)| (place.to_string(), row(&views[key])));
+        let places = views["places"].as_object().unwrap().iter().map(|(key, v)| (if key.ends_with('_') { format!("{key}1f") } else { key.clone() }, row(v)));
+        for (place, (pitch, boom)) in kinds.into_iter().chain(places) {
+            let view = firered_native_prototype::riding::view_of(&place, Some(true)).unwrap();
+            assert!((view.pitch.to_degrees() - pitch).abs() < 1e-3 && (view.boom - boom).abs() < 1e-4, "{place}");
+        }
+        assert!((views["target"].as_f64().unwrap() as f32 - firered_native_prototype::riding::CAMERA_TARGET).abs() < 1e-4);
+        assert_eq!(views["room_pitch_most"], dress["room_pitch_most"]);
     }
 }
 

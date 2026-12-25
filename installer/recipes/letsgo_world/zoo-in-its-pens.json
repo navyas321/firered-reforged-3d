@@ -1,0 +1,7 @@
+{
+  "id": "zoo-in-its-pens",
+  "areas": ["town008"],
+  "changes": "Fuchsia City's zoo",
+  "gains": "Each zoo Pokemon stands in its own pen, and none is there twice",
+  "at": "2.2.0"
+}
