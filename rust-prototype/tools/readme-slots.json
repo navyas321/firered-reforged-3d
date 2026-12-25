@@ -6,7 +6,7 @@
   "how": "reel title",
   "image": "docs/screenshots/readme-hero.jpg",
   "reused_from": null,
-  "retake": false
+  "retake": true
  },
  {
   "slot": 1,
@@ -71,7 +71,7 @@
   "how": "reel frame",
   "image": "docs/screenshots/readme-4.jpg",
   "reused_from": null,
-  "retake": false
+  "retake": true
  },
  {
   "slot": 5,
@@ -89,7 +89,7 @@
   "how": "reel frame",
   "image": "docs/screenshots/readme-6.jpg",
   "reused_from": null,
-  "retake": false
+  "retake": true
  },
  {
   "slot": 7,
