@@ -14,7 +14,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own ru
 - Your own files, all optional:
   - **Pokémon FireRed:** a copy you made from a cartridge you own (USA, original or Rev 1, a .gba file). Adds the battle sprites, the music and the sounds.
   - **Pokémon: Let's Go, Pikachu! or Eevee!:** a copy you made from a game you own, with its update 1.0.2 and the keys file from the same Switch. Adds the new maps and rooms, the 3D characters and the Poké Balls.
-  - **Pokémon Brilliant Diamond or Shining Pearl** (with its update 1.3.0 and the same keys file): adds 3D models for the Pokémon from number 152 on, people for eleven trainer classes and the seven Poké Balls Let's Go lacks.
+  - **Pokémon Brilliant Diamond** (with its update 1.3.0 and the same keys file): adds 3D models for the Pokémon from number 152 on, people for eleven trainer classes and the seven Poké Balls Let's Go lacks.
 - Without any of them the game plays with simpler 3D characters and textures, and no battle sprites, music or sounds.
 - No game files are included in this download, and none are asked for or shared here.
 
@@ -34,7 +34,6 @@ This release is about the places and what walks beside you: a way that is shut n
 
 **Setup**
 
-- Setup takes Shining Pearl as well as Brilliant Diamond for the Pokémon from number 152 on.
 - Setup no longer leaves a place unbuilt when two of its workers reach for the same piece at once.
 - If building from your game files fails, Setup remembers which files you chose, so Update tries again without asking.
 
