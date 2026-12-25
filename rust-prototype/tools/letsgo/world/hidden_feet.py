@@ -8,7 +8,6 @@ import numpy as np
 import stood
 import unseen
 
-LOW, MIDDLE_LINE, TOP = 0.6, 1.15, 1.47      # over the floor: what a line is drawn from to the eye (his middle, the point looked at, his cap)
 UNDRAWN = ('water', 'light', 'shadow', 'effect', 'mist')
 
 
@@ -81,8 +80,8 @@ def pitch_of(room, walked, view, views):
     while True:
         before = step
         for c in free:
-            if room.covered(c, at(step), boom, LOW):
-                step = next((s for s in range(step + 1, steps + 1) if not room.covered(c, at(s), boom, LOW)), step)
+            if room.covered(c, at(step), boom, views['lines'][0]):
+                step = next((s for s in range(step + 1, steps + 1) if not room.covered(c, at(s), boom, views['lines'][0])), step)
         if step == before or step == steps:
             return at(step)
 
@@ -103,7 +102,7 @@ def cells(zone, layers, drawn, views):
     shut = []
     for x, z in asked:
         own = boxed(zone.get('cameras', []), x + .5, z + .5) or (pitch, view[1])
-        if (x, z) in named or not all(room.covered((x, z), own[0], own[1], up) for up in (LOW, MIDDLE_LINE, TOP)):
+        if (x, z) in named or not all(room.covered((x, z), own[0], own[1], up) for up in views['lines']):
             continue
         if stood._pieces(walked - {(x, z)}) > stood._pieces(walked):
             continue

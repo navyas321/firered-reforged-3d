@@ -5613,7 +5613,7 @@ pub(super) fn room_pitch(triangles: &[[[f32; 3]; 3]], cells: &[(Cell, f32)], vie
     }
     let seen = |(cell, floor): (Cell, f32), pitch: f32| {
         let feet = Vec3::new(cell.0 as f32, floor, cell.1 as f32);
-        let body = feet + Vec3::Y * 0.6;
+        let body = feet + Vec3::Y * firered_native_prototype::riding::RED_LINES[0];
         let eye = feet + Vec3::Y * CAMERA_TARGET + boom_direction(0., pitch) * boom;
         let (near, far) = (body.x.min(eye.x).round() as i32, body.x.max(eye.x).round() as i32);
         let deep = eye.z.ceil() as i32;
@@ -7538,6 +7538,8 @@ mod room_pitch_tests {
         }
         assert!((views["target"].as_f64().unwrap() as f32 - firered_native_prototype::riding::CAMERA_TARGET).abs() < 1e-4);
         assert_eq!(views["room_pitch_most"], dress["room_pitch_most"]);
+        let lines: Vec<f32> = views["lines"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
+        assert_eq!(lines, firered_native_prototype::riding::RED_LINES, "the heights RED is looked for at");
     }
 }
 
