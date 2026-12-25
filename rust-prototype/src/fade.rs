@@ -101,7 +101,7 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
             let people_left = people_waiting(&people, &s, VIEW_CELLS);
             let waiting = people_left + scenes + meshes + placing;
             // (made is not yet drawn: what was placed may still be on its way to the GPU)
-            let room_up = !zone || drawn.as_ref().is_none_or(|d| d.room_up(&s.game.map));
+            let room_up = !zone || (placing == 0 && drawn.as_ref().is_none_or(|d| d.room_up(&s.game.map)));
             let (hold, says_loading) = zone_holds(fade.dark, zone_left, room_up);
             if says_loading && fade.word.is_none() {
                 let font = TextFont { font: fonts.as_ref().map(|f| f.bold.clone()).unwrap_or_default(), font_size: 28., ..default() };
