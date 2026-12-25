@@ -2,7 +2,7 @@
 //! material has Let's Go's CastShadow off throws no shadow (`no_cast`), one with ReceiveShadow off takes none (`no_receive`).
 
 use super::battle_stage::{StagePart, STAGE};
-use super::zone_scene::ZonePiece;
+use super::zone_scene::{ZonePiece, ZoneShell};
 use bevy::camera::primitives::Aabb;
 use bevy::gltf::GltfMaterialExtras;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
@@ -86,6 +86,7 @@ pub(super) fn roof_shadows(
     parents: Query<&ChildOf>,
     stage: Query<(), With<StagePart>>,
     pieces: Query<(), With<ZonePiece>>,
+    shells: Query<(), With<ZoneShell>>,
 ) {
     let map = s.world.map(&s.game.map);
     if super::battle_stage::far_set(map) == super::battle_stage::FarSet::Outdoor {
@@ -204,5 +205,18 @@ mod tests {
         app.update();
         let uncast = |app: &App, e: Entity| app.world().get::<NotShadowCaster>(e).is_some();
         assert_eq!([ceiling, shell, lamp, table, pillar].map(|e| uncast(&app, e)), [true, true, true, false, false]);
+
+        // In the field the room's own model holds beams on posts: what of it reaches over head height shades whoever walks
+        // under it. Its low walls and the tall things standing in it cast as before.
+        let room = app.world_mut().spawn((ZonePiece(1), ZoneShell, Transform::default())).id();
+        let statue = app.world_mut().spawn((ZonePiece(1), Transform::default())).id();
+        let part = |app: &mut App, parent: Entity, height: f32| {
+            app.world_mut().spawn((Mesh3d::default(), Aabb { center: Vec3::new(14., height / 2., 33.).into(), half_extents: Vec3::new(3.5, height / 2., 0.5).into() }, GlobalTransform::default(), ChildOf(parent))).id()
+        };
+        let gateway = part(&mut app, room, 3.4);
+        let wall = part(&mut app, room, 2.4);
+        let tall = part(&mut app, statue, 3.4);
+        app.update();
+        assert_eq!([gateway, wall, tall].map(|e| uncast(&app, e)), [true, false, false]);
     }
 }
