@@ -8,9 +8,18 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $reference = Join-Path $root 'reference/pokemon-showdown'
 $revision = '51d66c4096cbc62343fd76d075810e5bf269a8d1'
+# A step that asks GitHub is asked again when it fails (a busy server, a dropped line), five times, 5 to 60 s between.
+function Invoke-Again([scriptblock] $step, [string] $failed) {
+    foreach ($wait in 5, 10, 20, 40, 60, 0) {
+        & $step
+        if (-not $LASTEXITCODE) { return }
+        if ($wait -eq 0) { throw $failed }
+        Write-Host "$failed (git exit $LASTEXITCODE); asking again in $wait s"
+        Start-Sleep -Seconds $wait
+    }
+}
 if (!(Test-Path $reference)) {
-    git clone --filter=blob:none --no-checkout https://github.com/smogon/pokemon-showdown.git $reference
-    if ($LASTEXITCODE) { throw 'Showdown clone failed' }
+    Invoke-Again { git clone --filter=blob:none --no-checkout https://github.com/smogon/pokemon-showdown.git $reference } 'Showdown clone failed'
 }
 # The paths are read from import_modern.py's PINNED table (its 'data/...': 'sha256' lines), so the two cannot drift.
 $pinned = @(Select-String -Path (Join-Path $PSScriptRoot 'import_modern.py') -Pattern "^\s*'(data/[^']+)':\s*'[0-9a-f]{64}'" |
@@ -18,7 +27,5 @@ $pinned = @(Select-String -Path (Join-Path $PSScriptRoot 'import_modern.py') -Pa
 if ($pinned.Count -lt 3) { throw "fetch-modern.ps1: found only $($pinned.Count) pinned paths in import_modern.py" }
 # Showdown's own LICENSE (MIT) travels with Modern's tables in the game's licences (make_payload.py).
 $pinned += '/LICENSE'
-git -C $reference sparse-checkout set --no-cone @pinned
-if ($LASTEXITCODE) { throw 'Showdown sparse checkout failed' }
-git -C $reference checkout -q --detach $revision
-if ($LASTEXITCODE) { throw 'Pinned Showdown checkout failed' }
+Invoke-Again { git -C $reference sparse-checkout set --no-cone @pinned } 'Showdown sparse checkout failed'
+Invoke-Again { git -C $reference checkout -q --detach $revision } 'Pinned Showdown checkout failed'
