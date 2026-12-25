@@ -25,6 +25,19 @@ def test_the_moves_only_run_makes_the_moves_and_touches_no_pokemon(tmp_path, mon
     assert not (tmp_path / 'assets' / 'models').exists()
 
 
+def test_the_run_beside_lets_go_ends_well_with_no_list_of_lets_gos_moves(tmp_path, monkeypatch, capsys):
+    # main() whole, models and then moves, into the folder of its own that Setup gives the run beside Let's Go: no Let's Go stage wrote
+    # effects.json there, and the run ended in a traceback.
+    import bdsp_reader
+    import bdsp_unity
+    monkeypatch.setattr(bdsp_unity, 'read_catalog', lambda romfs: [])
+    monkeypatch.setattr(bdsp_reader, 'choose_rows', lambda catalog, kinds: {})
+    monkeypatch.setattr(bdsp_import, 'finish', lambda *a, **k: 0)
+    made_folder = tmp_path / 'bdsp-made' / 'assets'
+    assert bdsp_import.main([str(tmp_path / 'romfs'), str(made_folder)]) == 0
+    assert 'moves left' in capsys.readouterr().out and not (made_folder / 'letsgo_effects' / 'made').exists()
+
+
 def test_the_moves_only_reading_takes_the_moves_files_and_nothing_else(tmp_path):
     stem = 'ew%03d' % made.BD_MOVES[0]
     moves = [ASSETS + 'Battle/btlv/waza/sequence/' + stem, ASSETS + 'Effects/effect/prefab/battle/%s_fire' % stem, ASSETS + 'Effects/effmodel/wheel',
