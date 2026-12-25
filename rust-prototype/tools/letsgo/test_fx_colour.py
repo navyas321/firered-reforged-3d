@@ -80,3 +80,13 @@ def test_the_colour_comes_from_the_source_the_material_names(tmp_path):
     assert char2glb.fx_colour(m, mat, str(tmp_path)) == ('coin_m', None)
     unsaid = material([('Tex01WRAP', 0)], {'ConstantColor01': GREEN}, tex01=True)
     assert char2glb.fx_colour(m, unsaid, str(tmp_path)) == (None, GREEN)
+
+
+def test_a_picture_looked_up_by_facing_takes_the_second_constant_as_its_colour(tmp_path):
+    """IRON TAIL's whip: ConstantColor01 where its picture is white, ConstantColor02 where it is black, the picture looked up by how
+    the surface faces the eye. Written as the first constant alone, the tail was a bare white band."""
+    m = model(tmp_path, {'cube_m': (200, 200, 200, 255)})
+    mat = material([('Tex01CLAMP', 0)], {'ConstantColor01': (1.0, 1.0, 1.0), 'ConstantColor02': (0.032, 0.032, 0.032)}, tex01=True)
+    mat['switches']['SubColor_Tex1Enable'] = True
+    mat['values'] = {'Tex01_UVW': 1, 'Tex01_Color_Choice': 1}
+    assert char2glb.fx_colour(m, mat, str(tmp_path)) == (None, (0.032, 0.032, 0.032))

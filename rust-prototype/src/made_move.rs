@@ -412,18 +412,31 @@ struct File {
 
 /// An effect model's material as the game draws it: unshaded, its own colour and picture, and `rim` added where the surface
 /// turns from the eye (`inner`: where it faces it), falling off by `power`.
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Look {
     pub rim: [f32; 3],
     pub power: f32,
     #[serde(default)]
     pub inner: bool,
+    /// Its alpha along the model's own clock, keys of (seconds, value).
+    #[serde(default)]
+    pub alpha: Vec<[f32; 2]>,
+    /// Drawn with no depth test, over what stands before it.
+    #[serde(default)]
+    pub through: bool,
+}
+
+impl Look {
+    /// The alpha of the model where its own animation stands (`Model::secs`).
+    pub fn alpha_at(&self, secs: f32) -> f32 {
+        at_keys(&self.alpha, secs, 1, 1.)
+    }
 }
 
 /// The look of the material a .glb calls `material`: the converter's own name for a see-through one carries `__blend` after
 /// the game's.
 pub fn look_in(looks: &HashMap<String, Look>, material: &str) -> Option<Look> {
-    looks.get(material.strip_suffix("__blend").unwrap_or(material)).copied()
+    looks.get(material.strip_suffix("__blend").unwrap_or(material)).cloned()
 }
 
 #[derive(Debug, Clone)]
@@ -1732,7 +1745,7 @@ pub fn plays(move_id: &str, charging: bool) -> Option<&'static Made> {
 /// The moves whose target is pushed back and returns, each with how far as a share of its size (D-1682, "Copy it"): seen in footage of the
 /// real games, reports\move-references-1224.md (JUMP KICK about 0.4 of the body's width; DOUBLE KICK a quarter of that on each hit; TAKE DOWN
 /// a stagger). MEGA KICK, BODY SLAM and HEADBUTT show none there. A move comes in only when footage shows its push.
-pub const PUSHES: [(&str, f32); 3] = [("MOVE_JUMP_KICK", 0.4), ("MOVE_DOUBLE_KICK", 0.1), ("MOVE_TAKE_DOWN", 0.15)];
+pub const PUSHES: [(&str, f32); 4] = [("MOVE_COMET_PUNCH", 0.4), ("MOVE_JUMP_KICK", 0.4), ("MOVE_DOUBLE_KICK", 0.1), ("MOVE_TAKE_DOWN", 0.15)];
 /// Seconds of a push: out (within 2 frames of 60), held, and the slide back.
 const PUSH_OUT: f32 = 2. / 60.;
 const PUSH_HELD: f32 = 0.3;
@@ -1948,6 +1961,7 @@ mod tests {
         assert_eq!(far("MOVE_JUMP_KICK", 26.), 0.4, "held");
         assert_eq!(far("MOVE_JUMP_KICK", 45.), 0., "back in its place");
         assert_eq!(far("MOVE_DOUBLE_KICK", 12.), 0.1);
+        assert_eq!(far("MOVE_COMET_PUNCH", 14.), 0.4, "the punch and its burst stand clear of the body thrown back");
         assert!((0..90).all(|f| far("MOVE_MEGA_KICK", f as f32) == 0.), "MEGA KICK shows no push");
     }
 
@@ -2669,14 +2683,25 @@ mod tests {
     }
 
     #[test]
+    fn a_fading_sheet_is_as_clear_as_its_own_clock_says() {
+        let text = r#"{"format":1,"move":{"rate":60,"end":111,"steps":[{"at":31,"to":111,"do":"model","handle":8,"file":"a.gfbmdl"},{"at":31,"do":"model_speed","handle":8,"speed":0.7}]},"files":{},"models":{"a.gfbmdl":"models/a.glb"},"animated":["models/a.glb"],"looks":{"models/a.glb":{"sheet":{"rim":[0,0,0],"power":1,"through":true,"alpha":[[0,0.06],[0.117,1],[0.333,1],[0.517,0]]}}}}"#;
+        let m = Made::parse(text).expect("the made-up move reads");
+        let anchor = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
+        let look = look_in(&m.looks("models/a.glb"), "sheet").expect("its look");
+        assert!(look.through);
+        let at = |f: f32| look.alpha_at(m.models(f, anchor)[0].secs.expect("a clock"));
+        assert_eq!((at(45.), at(90.)), (1., 0.));
+    }
+
+    #[test]
     fn an_effect_models_material_is_drawn_by_the_look_the_move_holds() {
         let m = Made::parse(
             r#"{"format":1,"move":{"rate":30,"end":10,"steps":[]},"files":{},"looks":{"models/a.glb":{"glowing":{"rim":[1,2,0],"power":3}}}}"#,
         )
         .expect("the made-up move reads");
-        let look = Some(Look { rim: [1., 2., 0.], power: 3., inner: false });
+        let look = Some(Look { rim: [1., 2., 0.], power: 3., ..Look::default() });
         let looks = m.looks("models/a.glb");
-        assert_eq!((look_in(&looks, "glowing"), look_in(&looks, "glowing__blend"), look_in(&looks, "plain")), (look, look, None));
+        assert_eq!((look_in(&looks, "glowing"), look_in(&looks, "glowing__blend"), look_in(&looks, "plain")), (look.clone(), look, None));
         assert!(m.looks("models/b.glb").is_empty());
     }
 
