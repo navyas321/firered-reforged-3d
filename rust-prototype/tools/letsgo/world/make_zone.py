@@ -1520,9 +1520,9 @@ class Pieces:
                     self.made[key] = uri, worn(data), 0, True
         return self.made[key]
 
-    def boulder(self, zone, which):
+    def boulder(self, zone, which, skin=None):
         """One of the boulders of a Let's Go cave zone (`boulders`), as part() gives one; None where the world or the model holds none."""
-        key = ('boulders', zone)
+        key = ('boulders', zone, skin)
         if key not in self.made:
             self.made[key] = []
             path = os.path.join(self.world, 'zones', zone + '.json')
@@ -1532,6 +1532,7 @@ class Pieces:
                     source = json.load(f).get('source')
             if source:
                 model, materials, texdir = read_source(self.romfs, source, self.work)
+                skinned(self.romfs, self.world, self.work, texdir, skin)
                 for cut, (mx, mz), low in boulders(model):
                     data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': (mx, mz, 1, 1)})
                     uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
@@ -2350,6 +2351,12 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
         big = FLOWER_SIZE
         out += [dict(model=uri, at=[x + 0.5, round(height(x, z) + 0.014 + (lift - 0.014) * big, 4), z + 0.5], turn=(x * 3 + z) % 4 * 90, scale=[big] * 3, dress=True)
                 for x, z in zone.get('flowers', ())]
+    if dress.get('tuft'):      # two to a grass cell, apart and turned by the cell
+        uri, lift = dress['tuft']
+        kinds, floor = zone.get('floor_kinds', {}), zone.get('floor', ())
+        out += [dict(model=uri, at=[x + dx, round(height(x, z) + lift, 4), z + dz], turn=(x * 3 + z + n) % 4 * 90, scale=[1, 1, 1], dress=True)
+                for z, row in enumerate(floor) for x, c in enumerate(row) if kinds.get(c) == 'grass' and cells[z][x] not in '#~ '
+                for n, (dx, dz) in enumerate(((0.3, 0.35), (0.7, 0.7)))]
     edges, walls = dress.get('edges', {}), zone.get('walls')
     if not walls and dress.get('rock') and edges:      # a cave: every shut cell is rock
         walls = [''.join('r' if c == '#' else ' ' for c in row) for row in cells]
@@ -2795,7 +2802,7 @@ def mounds(zone, kind, pieces, log):
             if c != '#' or not all(open_at(x + dx, z + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
                 continue
             word = 'boulder' if lone.get('boulder') else lone['parts'][(x + z) % len(lone['parts'])]
-            made = pieces.boulder(lone['from'], x + z) if lone.get('boulder') else pieces.part(lone['from'], word)
+            made = pieces.boulder(lone['from'], x + z, *([lone['skin']] if 'skin' in lone else [])) if lone.get('boulder') else pieces.part(lone['from'], word)
             if not made:
                 log('world: %s: no %s of %s, the mound at %s stays wall' % (zone['zone'], word, lone['from'], [x, z]))
                 continue
@@ -2827,7 +2834,7 @@ def top_rocks(zone, kind, pieces, tops, taken):
             steps = min((abs(x - a) + abs(z - b) for a, b in walked), default=0)
             if steps < 3 or (x + z) % 2 or (steps > 3 and x % 2):
                 continue
-            made = pieces.boulder(lone['from'], len(out)) if lone.get('boulder') else pieces.part(lone['from'], lone['parts'][len(out) % len(lone['parts'])])
+            made = pieces.boulder(lone['from'], len(out), *([lone['skin']] if 'skin' in lone else [])) if lone.get('boulder') else pieces.part(lone['from'], lone['parts'][len(out) % len(lone['parts'])])
             if not made:
                 continue
             uri, used, wide, _ = made
@@ -3332,6 +3339,7 @@ def kind_dress(romfs, world, work, kind):
     if not source:
         return None
     model, settings, texdir = read_source(romfs, source, work)
+    skinned(romfs, world, work, texdir, entry.get('skin'))
     index = {m['name']: i for i, m in enumerate(model['materials'])}
     wanted = [entry['floor']] + ([entry['wall']] if 'wall' in entry else list(entry['tree'].values()))
     if any(name not in index for name in wanted):
@@ -3400,6 +3408,11 @@ def kind_dress(romfs, world, work, kind):
         made, theirs = litter_pieces(romfs, world, work, entry['litter'])
         if made:
             extra['litter'] = made
+            files |= theirs
+    if 'tuft' in entry:
+        made, theirs = flower_piece(romfs, world, work, entry['tuft'])
+        if made:
+            extra['tuft'] = made
             files |= theirs
     if not kind.startswith('room') and 'flower' in table:
         made, theirs = flower_piece(romfs, world, work, table['flower'])
@@ -3540,7 +3553,10 @@ def ground_wear(romfs, world, work, entry, table):
         let_go(source)
     water, settings, folder_ = made_ice.falls()
     out.append(((water, settings, Pictures(world, folder_)), {'waterfall': (0, None, 0.5)}))
-    return out + kind_ground(romfs, world, work, entry, table)
+    out += kind_ground(romfs, world, work, entry, table)
+    if 'tuft' in entry:      # grass on bare stone: its cells lie in the place's own brown ground, and the tufts stand on them
+        out += [(donor, {'grass': wear['rock']}) for donor, wear in out if 'rock' in wear]
+    return out
 
 
 def room_wear(romfs, world, work, asked):
@@ -3715,6 +3731,32 @@ def room_walls(world, zone, dress, cells, stood=(), counters=()):
     return out, files, found
 
 
+def skinned(romfs, world, work, texdir, name):
+    """Lays dress.json `skins[name]` over a donor's decoded pictures: each picture of `over` becomes another zone's `picture`, its tones times
+    `gain`. The donor's shapes and their places on the picture stay. A row whose zone or picture the world lacks changes nothing."""
+    if not name:
+        return
+    with open(DRESS, encoding='utf-8') as f:
+        rows = json.load(f)['skins'][name]
+    for row in rows:
+        path = os.path.join(world, 'zones', row['from'] + '.json')
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding='utf-8') as f:
+            source = json.load(f).get('source')
+        theirs = source and os.path.join(read_source(romfs, source, work)[2], row['picture'] + '.png')
+        if not theirs or not os.path.isfile(theirs):
+            continue
+        with Image.open(theirs) as picture:
+            picture = picture.convert('RGBA')
+        gain = row.get('gain', 1.0)
+        picture = picture.point([min(255, round(v * gain)) for v in range(256)] * 3 + list(range(256)))
+        for over in row['over']:
+            target = os.path.join(texdir, over + '.png')
+            if os.path.isfile(target):
+                picture.save(target)
+
+
 def edge_source(romfs, world, work, asked):
     """(model, settings, texture folder, placed in cells) of the zone a row of dress.json's `edges` cuts from, or None."""
     path = os.path.join(world, 'zones', asked['from'] + '.json')
@@ -3725,6 +3767,7 @@ def edge_source(romfs, world, work, asked):
     if not source:
         return None
     model, settings, texdir = read_source(romfs, source, work)
+    skinned(romfs, world, work, texdir, asked.get('skin'))
 
     def here(bone, point, direction=False):
         at = placed(model['bones'], bone, point, direction)

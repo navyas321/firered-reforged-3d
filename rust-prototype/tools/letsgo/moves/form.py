@@ -73,6 +73,14 @@ KINDS = [
     K('camera_pos', 0x23, 'CameraMovePosition', [('pos', '3', 0, 'pos'), ('look', '3', 3, 'trg'), ('fov', 'f', 6, 'fov'), ease(7),
                                                 ('relative', 'i', 8, 'relative')], True),
     K('camera_reset', 0x26, 'CameraReset', [ease(0)], True),
+    # The camera keeps its place and turns to look at a Pokemon (a reading from one clip of the command's family: neither game has an amount).
+    K('camera_look_at', 0x29, 'CameraRotatePosPoke', [who(0, 'posTrg'), ease(1)], True),
+    # The camera measured from a standing spot: 0 the user's place, 1 the target's, 2 the middle (both games' words agree).
+    K('camera_spot', 0x25, 'CameraMoveSpecialPos', [('spot', 'i', 0, 'posTrg'), ('pos', '3', 1, 'pos'), ('look', '3', 4, 'trg'),
+                                                   ('fov', 'f', 7, 'fov'), ease(10)], True),
+    # Brilliant Diamond's turns of the camera: about its own place toward the target (degrees; a reading), and round what it looks at.
+    K('camera_pan', None, 'CameraRotatePos', [('angle', 'f', None, 'angle'), ease(None)]),
+    K('camera_orbit', None, 'CameraRotateTrg', [('angle', 'f', None, 'angle'), ease(None)]),
     K('camera_shake', 0x2a, 'CameraShake', [('srate', 'f', 0, 'srate'), ('erate', 'f', 1, 'erate'), ('dec', 'f', 2, 'dec'),
                                            ('axis', 'i', 3, 'axis'), who(5, 'trg')], True),
     K('camera_twist', 0x2b, 'CameraTwist', [('twist', 'f', 0, 'twist')], True),
@@ -95,6 +103,8 @@ KINDS = [
     K('particle_to_joint', 0x3d, 'ParticleMoveToTrainerJoint', [('trainer', 'i', 0, 'trainer'), ('frames', 'i', 14, 'frames')], True),
     K('trainer_place', 0xa2, 'TrainerMoveRelativePoke', [('trainer', 'i', 0, 'trainer'), who(1, 'trg'), ('node', 'i', 2, 'node'),
                                                        ('pos', '3', 3, 'pos'), ('rate', 'i', 6, 'rate')], True),
+    # Brilliant Diamond's lens command (a reading): the particle of its group stands before the camera (FORM.md).
+    K('particle_lens', None, 'ParticlCameraAutoRotate', [('length', 'f', None, 'length'), ('ofs', '3', None, 'ofs')]),
     K('particle_to_point', None, 'MadeParticleToPoint', [('point', '3', None, 'point'), ('waist', 'i', None, 'waist'),
                                                          ('frames', 'i', None, 'frames')]),
     # A reading for Let's Go: its 0x47 stands where Brilliant Diamond's same move has this (ABSORB, FLASH: the same moment).

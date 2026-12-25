@@ -55,6 +55,10 @@ A reader passes over keys and kinds it does not know.
 | `damage` | who | the moment the HP bar moves |
 | `trainers` | visible | the trainers hidden and shown (Brilliant Diamond's `TrainerDisp` names one place; taken for all, a reading) |
 | `camera_to` | who, node, pos, look, fov, rate, ease | the camera goes to a place measured from a Pokemon, looking at `look` from the same |
+| `camera_look_at` | `who`, ease | the camera keeps its place and lens; its look point glides to the middle of that Pokemon and holds until the next camera step. Let's Go's 0x29, Brilliant Diamond's `CameraRotatePosPoke` (a reading: seen in one clip of a third game) |
+| `camera_spot` | `spot`, pos, look, fov, ease | a `camera_to` measured from a standing place instead of a Pokemon's point: `spot` 0 the user's on the ground, 1 the target's, 2 between them; x to the side, y up, z toward the opponent, the move's centimetres, not scaled by size. Let's Go's 0x25, Brilliant Diamond's `CameraMoveSpecialPos` (spot 0 seen; 1 and 2 a reading) |
+| `camera_pan` | `angle`, ease | the view that stands is turned about the camera's own place by `angle` degrees about the upright, toward the side its target stands on, until the next camera step. Brilliant Diamond's `CameraRotatePos` (a reading) |
+| `camera_orbit` | `angle`, ease | the camera goes round the point it looks at by `angle` degrees about the upright, at the same distance and height. Brilliant Diamond's `CameraRotateTrg` (read from the files, not seen) |
 | `camera_pos` | pos, look, fov, ease, relative | the camera goes to a spot; `relative` with no shot before it: beside the battle's own |
 | `camera_reset` | ease, all | back to the battle's view |
 | `camera_shake` | srate, erate, dec, axis, who | the camera shakes |
@@ -74,6 +78,7 @@ A reader passes over keys and kinds it does not know.
 | `model_place`, `model_move`, `model_scale`, `model_turn`, `model_visible` | handle and as the particle's | |
 | `particle_length` | handle, who, node, base | the particle stretched along its length to reach `who`'s node: by that distance over `base` (the game's units). Let's Go's 0x43, `ParticleLengthScale` |
 | `particle_to_joint`, `trainer_place` | handle or trainer, `joint`, `frames`; trainer, who, node, pos, rate | Let's Go's 0x3d and 0xa2 (readings): a particle at a trainer's joint, and that trainer placed from the Pokemon. A made event holds `particle_to_point` in their place |
+| `particle_lens` | handle, `length`, `ofs` | the particle of that handle stands in the lens's own space (x right, y up, z ahead) at (ofs x, ofs y, length less ofs z) in the move's centimetres, with its own scale and moves on top, from `at` on. Brilliant Diamond's `ParticlCameraAutoRotate` (a reading: a 16 x 9 card at length 17 is the view's own shape) |
 | `particle_to_point` | handle, `point`, `waist`, `frames` | the particle at the subject's place plus `point` (in its own facing), its height a trainer's waist where `waist` is 1; it gets there over `frames` |
 | `particle_to_model`, `particle_follow_model` | handle, `model`, `on_pos`, `on_turn`, `on_scale`, `offset` | it goes to a model; it moves with a model (`model` -1: the model lets it go, and it stays where it then was) |
 | `model_speed` | handle, `speed` | the model's own motion plays this many times as fast (a reading) |

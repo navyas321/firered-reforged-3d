@@ -2892,7 +2892,7 @@ def test_an_added_cave_s_kind_is_by_fire_red_s_tileset_and_its_wall_is_the_low_c
     """D-1665: Let's Go builds a cave's wall from its low course (cliff001_01); cliff002 is loose rock at its foot, and read as grey slabs."""
     cave = lambda tileset: make_zone.dress_kind(dict(zone='x', kind='cave', tileset=tileset))
     assert [cave(t) for t in ('cave', 'rock_tunnel', 'tanoby_ruins', 'mt_ember', 'sevii_islands_123', 'seafoam_islands', 'navel_rock', 'digletts_cave')] == \
-        ['cave'] * 3 + ['mountain'] * 2 + ['cave_seafoam', 'cave_cerulean', 'cave_diglett']
+        ['cave'] * 3 + ['mountain'] * 2 + ['cave_seafoam', 'cave_navel', 'cave_diglett']
     with open(make_zone.DRESS, encoding='utf-8') as f:
         table = json.load(f)
     assert not [n for n in table['places'] if 'cave' in n and table['places'][n].startswith(('cave', 'mountain'))]
@@ -3424,6 +3424,7 @@ def test_every_cave_kind_stands_let_s_go_s_boulders_in_its_lone_shut_cells():
         kinds = json.load(f)['kinds']
     for kind, donor in (('cave', 'r010d0101'), ('cave_moon', 'r004d0101'), ('cave_diglett', 'r011d0101'), ('mountain', 'r023d0101'), ('cave_cerulean', 't004d0103')):
         assert kinds[kind]['lone'] == {'from': donor, 'boulder': True}, kind
+    assert kinds['cave_navel']['lone'] == {'from': 't004d0103', 'boulder': True, 'skin': 'pale'}
 
     class Pieces:
         low = {}
@@ -4608,7 +4609,7 @@ def test_dotted_hole_stands_pale_as_fire_red_s_does():
     for floor in ('1f', 'b1f', 'b4f', 'sapphire_room'):
         zone = dict(kind='cave', zone='dotted_hole_' + floor, tileset='navel_rock')
         assert make_zone.dress_kind(zone) == 'cave_seafoam', floor
-    assert make_zone.dress_kind(dict(kind='cave', zone='navel_rock_1f', tileset='navel_rock')) == 'cave_cerulean'
+    assert make_zone.dress_kind(dict(kind='cave', zone='navel_rock_1f', tileset='navel_rock')) == 'cave_navel'
 
 
 def test_the_trunk_row_under_a_town_s_two_by_two_is_the_same_tree():
@@ -5242,3 +5243,39 @@ def test_a_sign_s_cell_that_a_quiz_desk_or_let_s_go_s_own_thing_shuts_is_no_sign
     asked = make_zone.asked_of(str(tmp_path), 'z')
     assert [a['cell'] for what, a in asked if what == 'act'] == [[5, 1]], asked
     assert [a['cell'] for what, a in asked if what == 'blocked'] == [[1, 1], [2, 1], [4, 1]], asked
+
+
+def test_navel_rock_wears_the_cave_s_pieces_under_a_grey_stone_s_picture(tmp_path, monkeypatch):
+    """FireRed's Navel Rock is pale stone; Cerulean Cave's dress is dark blue with a mossy floor. The shapes stay, the pictures are changed."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    kind, cerulean = table['kinds']['cave_navel'], table['kinds']['cave_cerulean']
+    assert kind['skin'] == kind['rock']['skin'] == kind['lone']['skin'] == 'pale'
+    assert {k: v for k, v in kind['rock'].items() if k != 'skin'} == cerulean['rock']
+    for d in ('world/zones', 'cave', 'grey'):
+        (tmp_path / d).mkdir(parents=True)
+    (tmp_path / 'world/zones/town003.json').write_text(json.dumps(dict(source=dict(pack='a/town003'))))
+    make_zone.Image.new('RGBA', (2, 2), (100, 110, 120, 255)).save(tmp_path / 'grey/rock01_02_area03.png')
+    for name in ('cliff001_01_t004d01', 'grass001_t004d01', 'kept'):
+        make_zone.Image.new('RGBA', (2, 2), (10, 20, 60, 255)).save(tmp_path / ('cave/%s.png' % name))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (None, None, str(tmp_path / 'grey')))
+    make_zone.skinned('romfs', str(tmp_path / 'world'), str(tmp_path), str(tmp_path / 'cave'), 'pale')
+    at = lambda name: make_zone.Image.open(tmp_path / ('cave/%s.png' % name)).getpixel((0, 0))
+    assert at('grass001_t004d01') == (150, 165, 180, 255)
+    assert at('cliff001_01_t004d01') == (10, 20, 60, 255), 'the world has no picture for the cliff here: it stays'
+    assert at('kept') == (10, 20, 60, 255)
+
+
+def test_grass_on_bare_stone_lies_in_the_brown_ground_and_stands_its_tufts(monkeypatch):
+    """Mt. Ember (37..39,10): FireRed's three grass cells wore the mountain dress's floor, Victory Road's cave floor, grey with no grass."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        entry = json.load(f)['kinds']['mountain']
+    assert entry['tuft']['from'] == 'road003'
+    monkeypatch.setattr(make_zone, 'edge_source', lambda *a: None)
+    monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [('brown', {'rock': (3, None, 1.0)})])
+    monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: (None, None, 'falls'))
+    worn = make_zone.ground_wear('romfs', 'world', 'work', entry, dict(edges={}))
+    assert [(d, w['grass']) for d, w in worn if 'grass' in w] == [('brown', (3, None, 1.0))]
+    zone = dict(zone='isle', kind='route', cells=['.....'], floor=['rgggr'], floor_kinds={'g': 'grass', 'r': 'rock'})
+    out = make_zone.dressed(zone, dict(floor={'ground': 'g'}, wall='w', tuft=('t', 0.01)), ground=False)
+    assert sorted(int(r['at'][0]) for r in out if r['model'] == 't') == [1, 1, 2, 2, 3, 3]
