@@ -237,8 +237,8 @@ impl App {
             return Ok(None);
         }
         let game = self.game.ok().ok_or("To add Let's Go, choose the game file too (or clear the Let's Go files).")?;
-        if game.game == files::Game::BrilliantDiamond {
-            return Err("That game file is Pokémon Brilliant Diamond. Choose it in the Brilliant Diamond row.".into());
+        if game.game.is_bdsp() {
+            return Err(format!("That game file is {}. Choose it in the Brilliant Diamond or Shining Pearl row.", game.game.name()));
         }
         if game.update {
             return Err("The game file you chose is an update. Choose the game itself in \"Game\" and the update in \"Update\".".into());
@@ -265,16 +265,16 @@ impl App {
         if self.bd_game.path.is_none() && self.bd_update.path.is_none() {
             return Ok(None);
         }
-        let game = self.bd_game.ok().ok_or("To add Brilliant Diamond, choose its game file too (or clear the Brilliant Diamond files).")?;
+        let game = self.bd_game.ok().ok_or("To add Brilliant Diamond or Shining Pearl, choose its game file too (or clear those files).")?;
         let update = match &self.bd_update.path {
             None => None,
-            Some(_) => Some(self.bd_update.ok().ok_or("The Brilliant Diamond update file can't be used. Choose another or clear it.")?),
+            Some(_) => Some(self.bd_update.ok().ok_or("The Brilliant Diamond or Shining Pearl update file can't be used. Choose another or clear it.")?),
         };
-        let keys = self.keys.ok().ok_or("To add Brilliant Diamond, choose your keys file (prod.keys) in the Let's Go row too: it opens both games.")?;
+        let keys = self.keys.ok().ok_or("To add Brilliant Diamond or Shining Pearl, choose your keys file (prod.keys) in the Let's Go row too: it opens these games too.")?;
         // Its models join Let's Go's (the game reads the models folder only when Let's Go's are there): Let's Go comes first.
         let lg_there = self.installed.as_ref().is_some_and(|(d, _)| d.join("assets/models/slice-models.json").is_file());
         if !lg_there && self.game.path.is_none() {
-            return Err("Brilliant Diamond adds to Let's Go's models: add Let's Go too (or first).".into());
+            return Err("Brilliant Diamond or Shining Pearl adds to Let's Go's models: add Let's Go too (or first).".into());
         }
         crate::install::Bdsp::checked(game, update, keys).map(Some)
     }
@@ -1201,7 +1201,7 @@ impl App {
             let bd_chip = file_chip(installed, bd_added, bd_stale.is_some(), bd_chosen, bd_problem);
             card(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Pokémon Brilliant Diamond").size(18.0).strong());
+                    ui.label(RichText::new("Pokémon Brilliant Diamond or Shining Pearl").size(18.0).strong());
                     ui.label(RichText::new("adds the Pokémon beyond the first 151").color(DIM));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| chip(ui, bd_chip));
                 });
@@ -1209,7 +1209,7 @@ impl App {
                     ui.add(egui::Label::new(RichText::new(format!("{head}: {text}.")).color(DIM)).wrap());
                 }
                 ui.add_space(4.0);
-                for (which, label, title) in [(0, "Game (.nsp)", "Choose your Brilliant Diamond game file"), (1, "Update (.nsp)", "Choose the Brilliant Diamond update file")] {
+                for (which, label, title) in [(0, "Game (.nsp)", "Choose your Brilliant Diamond or Shining Pearl game file"), (1, "Update (.nsp)", "Choose the Brilliant Diamond or Shining Pearl update file")] {
                     let pick = if which == 0 { &mut self.bd_game } else { &mut self.bd_update };
                     let (picked, cleared) = file_row(ui, label, pick.path.as_deref(), ("Switch game", &["nsp"]), title);
                     if cleared {
@@ -1218,7 +1218,7 @@ impl App {
                     if let Some(p) = picked {
                         pick.choose(p, files::identify_nsp_counted);
                     }
-                    let empty = if which == 0 { "Needed to add Brilliant Diamond." } else { "Recommended: update 1.3.0 (v393216)." };
+                    let empty = if which == 0 { "Needed to add Brilliant Diamond or Shining Pearl." } else { "Recommended: update 1.3.0 (v393216)." };
                     if !pick.reading_row(ui) {
                         row_status(ui, pick.ok().map(|n| n.describe()).as_deref(), pick.error(), empty);
                     }
@@ -1381,8 +1381,7 @@ mod tests {
     fn the_readme_says_the_brilliant_diamond_row_once() {
         // The row's words live in recipes.json (notes tests hold the README to them); the old "is not used yet" sentence is gone.
         let readme = include_str!("../../README.md");
-        assert_eq!(readme.matches("Pokémon Brilliant Diamond or Shining Pearl is optional").count(), 0);
-        assert_eq!(readme.matches("**Pokémon Brilliant Diamond**").count(), 1);
+        assert_eq!(readme.matches("**Pokémon Brilliant Diamond or Shining Pearl**").count(), 1);
     }
 
     #[test]

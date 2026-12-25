@@ -46,15 +46,15 @@ impl Bdsp {
     /// The three files as one import: the game is Brilliant Diamond's or Shining Pearl's own game file, the update (when given) that game's update.
     pub fn checked(game: Nsp, update: Option<Nsp>, keys: Keys) -> Result<Self, String> {
         use crate::files::Game;
-        if game.game != Game::BrilliantDiamond {
-            return Err(format!("That file is {}, not Pokémon Brilliant Diamond.", game.game.name()));
+        if !game.game.is_bdsp() {
+            return Err(format!("That file is {}, not Pokémon Brilliant Diamond or Shining Pearl.", game.game.name()));
         }
         if game.update {
-            return Err("The Brilliant Diamond file you chose is an update. Choose the game itself in \"Game\" and the update in \"Update\".".into());
+            return Err("The Brilliant Diamond or Shining Pearl file you chose is an update. Choose the game itself in \"Game\" and the update in \"Update\".".into());
         }
         if let Some(u) = &update {
-            if u.game != Game::BrilliantDiamond || !u.update {
-                return Err("The Brilliant Diamond update file you chose is not Brilliant Diamond's update.".into());
+            if u.game != game.game || !u.update {
+                return Err(format!("The update file you chose is not the update of {}.", game.game.name()));
             }
         }
         Ok(Self { game, update, keys })
@@ -183,7 +183,7 @@ impl Plan {
             parts.push(format!("Models and scenery from {}", lg.game.game.name()));
         }
         if self.bdsp.is_some() {
-            parts.push("Models of the Pokémon beyond the first 151 from Pokémon Brilliant Diamond".into());
+            parts.push("Models of the Pokémon beyond the first 151 from Pokémon Brilliant Diamond or Shining Pearl".into());
         }
         parts.push("Shortcuts".into());
         parts
@@ -607,7 +607,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             _ => "Let's Go models, scenery and battle arenas are ready.".to_string(),
         };
         let ok = if world_bd.is_none() && lg_groups.iter().any(|g| g.group == "letsgo_world") {
-            format!("{ok} The places added to the world keep Let's Go's look, as no Brilliant Diamond files were given.")
+            format!("{ok} The places added to the world keep Let's Go's look, as no Brilliant Diamond or Shining Pearl files were given.")
         } else {
             ok
         };

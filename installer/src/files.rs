@@ -55,14 +55,16 @@ pub fn identify_keys_counted(path: &Path, _come: &std::sync::atomic::AtomicU64) 
 /// The two Let's Go titles (base game title IDs; updates add 0x800).
 const PIKACHU: u64 = 0x0100_03F0_03A3_4000;
 const EEVEE: u64 = 0x0100_1870_03A3_6000;
-/// Brilliant Diamond's title (0.20.0, the importer switched on; tools/letsgo/bdsp_romfs.py BRILLIANT_DIAMOND); its update adds 0x800.
+/// Brilliant Diamond's and Shining Pearl's titles (tools/letsgo/bdsp_romfs.py GAMES); each update adds 0x800.
 const BRILLIANT_DIAMOND: u64 = 0x0100_0000_11D9_0000;
+const SHINING_PEARL: u64 = 0x0100_18E0_11D9_2000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Game {
     Pikachu,
     Eevee,
     BrilliantDiamond,
+    ShiningPearl,
 }
 
 impl Game {
@@ -71,7 +73,13 @@ impl Game {
             Game::Pikachu => "Pokémon: Let's Go, Pikachu!",
             Game::Eevee => "Pokémon: Let's Go, Eevee!",
             Game::BrilliantDiamond => "Pokémon Brilliant Diamond",
+            Game::ShiningPearl => "Pokémon Shining Pearl",
         }
+    }
+
+    /// One of the pair whose Pokémon come from the same files.
+    pub fn is_bdsp(self) -> bool {
+        matches!(self, Game::BrilliantDiamond | Game::ShiningPearl)
     }
 }
 
@@ -216,7 +224,9 @@ pub fn identify_nsp(path: &Path) -> Result<Nsp, String> {
         t if t == EEVEE | 0x800 => (Game::Eevee, true),
         BRILLIANT_DIAMOND => (Game::BrilliantDiamond, false),
         t if t == BRILLIANT_DIAMOND | 0x800 => (Game::BrilliantDiamond, true),
-        _ => return Err("This is a Switch game, but not Pokémon: Let's Go, Pikachu!, Let's Go, Eevee! or Brilliant Diamond".into()),
+        SHINING_PEARL => (Game::ShiningPearl, false),
+        t if t == SHINING_PEARL | 0x800 => (Game::ShiningPearl, true),
+        _ => return Err("This is a Switch game, but not Pokémon: Let's Go, Pikachu!, Let's Go, Eevee!, Brilliant Diamond or Shining Pearl".into()),
     };
     let program = entries
         .iter()
