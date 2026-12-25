@@ -829,6 +829,8 @@ mod tests {
             for p in &at[(DRAPE + 1) * DRAPE..] {
                 let deep = (Vec3::from(*p) - pos).dot(forward);
                 assert!((deep - reach).abs() < 0.05, "rise {rise}: the far edge lies {deep} deep, not {reach}");
+                // On the ground itself there: lifted, it lay over the standing veil's foot and drew a dark line across the field.
+                assert!((p[1] - height(p[0], p[2])).abs() < 0.002, "rise {rise}: the far edge stands {} over the ground", p[1] - height(p[0], p[2]));
             }
         }
     }
