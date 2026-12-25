@@ -28,29 +28,4 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: Things in shade are no longer drawn black, and scenes no longer walk people through doors
-
-Signs, bushes and trees standing in shade came out almost black; they keep their colour now. In several story scenes a person walking to their place went through a door and ended up on top of somebody else: that is mended.
-
-**Game**
-
-- Signs, bushes and other things standing in shade are no longer drawn almost black.
-- The Seafoam Islands are lit now, where they were dark and gloomy.
-- In scenes, a person walking to their place no longer walks through a door and onto other people.
-- After you white out, you wake at home facing MOM, each on your own spot.
-- SMOG, POISON GAS and SMOKESCREEN send one thick round cloud from the user's mouth toward the target, where it sat on the ground.
-- On Route 24 the TEAM ROCKET man at the end of the bridge battles you whichever side you walk up.
-
-**Maps**
-
-- Viridian Gym: the walkway to GIOVANNI is no longer covered in black.
-- In Lavender Town the stone path past the western house is back.
-- In Vermilion City the gym's sign stands where a fir tree stood.
-- Rows of identical firs that stood across open roads (Routes 2, 9, 14 and 16, Cerulean City) are barriers now, so the view beyond is open.
-- On Route 12 no CUT tree stands in the sea or on the bridge.
-- CUT trees stand where Let's Go has its own, turned the same way; on Route 2 the tree no longer grows through the rope fence.
-- Cinnabar Gym: every quiz machine can be reached again.
-- Icefall Cave's rock walls stand whole on all four floors, where they were torn into loose shards that lay across the ground.
-- The sea mirrors the sky in broad soft patches, as in Let's Go, where it showed a small pattern repeated every few steps.
-- The sleeping SNORLAX lies on its back.
-- In Viridian City the sign by the Pokémon Center stands on the ground, not inside the flower box.
+### What's new in <version>
