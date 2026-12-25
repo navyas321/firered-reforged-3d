@@ -197,7 +197,8 @@ pub(super) enum Ask {
     Hook(&'static str),
     /// A hook at a side's pan (FireRed's PlaySE12WithPanning for a battler's sound).
     HookAt(&'static str, i32),
-    Cry { species: String, mode: CryMode, pan: i32 },
+    /// `of` is the battler who cries, where the game knows him (two of a kind on one side sound from one place).
+    Cry { species: String, mode: CryMode, pan: i32, of: Option<usize> },
     /// An effect by FireRed's name, from a battle string's {PLAY_SE}.
     Effect(String),
     /// m4aSongNumStop of a hook's effect (the low-HP beep).
@@ -2149,7 +2150,7 @@ impl Player {
                 if let Some(b) = self.boxes[side].as_ref() {
                     // FireRed plays the real kind's cry whatever picture the GHOST has (SpriteCB_MoveWildMonToRight, data[2]).
                     let species = self.ghost_cry.clone().filter(|_| side == 1).unwrap_or_else(|| b.species.clone());
-                    self.sounds.push(Ask::Cry { species, mode, pan: side_pan(side) });
+                    self.sounds.push(Ask::Cry { species, mode, pan: side_pan(side), of: Some(side) });
                 }
             }
             _ => {}
@@ -2170,7 +2171,7 @@ impl Player {
                 Sound::Effect { number, pan } => Ask::EffectAt(number, pan),
                 Sound::Pan { number, pan } => Ask::PanOf(number, pan),
                 Sound::Cry { side, mode, pan } => match self.boxes[side].as_ref() {
-                    Some(b) => Ask::Cry { species: b.species.clone(), mode, pan },
+                    Some(b) => Ask::Cry { species: b.species.clone(), mode, pan, of: Some(side) },
                     None => continue,
                 },
             };
@@ -2191,7 +2192,7 @@ impl Player {
                 for (at, who) in m.cries(turn) {
                     let of = [side, target][who];
                     let Some(species) = self.boxes[of].as_ref().map(|b| b.species.clone()) else { continue };
-                    let ask = Ask::Cry { species, mode: CryMode::Normal, pan: side_pan(of) };
+                    let ask = Ask::Cry { species, mode: CryMode::Normal, pan: side_pan(of), of: Some(of) };
                     self.look_cues += 1;
                     if at + delay <= 0. {
                         self.sounds.push(ask);
@@ -2230,7 +2231,7 @@ impl Player {
         if before < opens && t >= opens {
             self.sounds.push(Ask::Hook("ball.open"));
             if let Some(b) = self.boxes[side].as_ref() {
-                self.sounds.push(Ask::Cry { species: b.species.clone(), mode: send_out_cry(b.hp, b.max, b.status), pan: side_pan(side) });
+                self.sounds.push(Ask::Cry { species: b.species.clone(), mode: send_out_cry(b.hp, b.max, b.status), pan: side_pan(side), of: Some(side) });
             }
         }
     }
@@ -2471,7 +2472,7 @@ impl Player {
                             }
                             self.sounds.push(Ask::Hook("ball.open"));
                             if let Some(b) = self.boxes[*side].as_ref() {
-                                self.sounds.push(Ask::Cry { species: b.species.clone(), mode: CryMode::Normal, pan: side_pan(*side) });
+                                self.sounds.push(Ask::Cry { species: b.species.clone(), mode: CryMode::Normal, pan: side_pan(*side), of: Some(*side) });
                             }
                         }
                         let done = self.t >= length;
@@ -2575,7 +2576,7 @@ impl Player {
                 if k >= 1. {
                     for b in self.out_with(*side).to_vec() {
                         if let Some(m) = self.boxes[b].as_ref() {
-                            self.sounds.push(Ask::Cry { species: m.species.clone(), mode: send_out_cry(m.hp, m.max, m.status), pan: side_pan(b) });
+                            self.sounds.push(Ask::Cry { species: m.species.clone(), mode: send_out_cry(m.hp, m.max, m.status), pan: side_pan(b), of: Some(b) });
                         }
                     }
                 }
@@ -3314,7 +3315,10 @@ pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &
                 sounds.stop_effect(name);
             }
         }
-        Ask::Cry { species, mode, pan } => sounds.cry(cry_species(data, &species)?, mode, pan),
+        Ask::Cry { species, mode, pan, of } => {
+            sounds.cry(cry_species(data, &species)?, mode, pan);
+            sounds.crier(of);
+        }
         Ask::EffectAt(number, pan) => sounds.effect_number_at(number, pan),
         Ask::PanOf(number, pan) => sounds.set_effect_pan(number, pan),
         Ask::Wave(path) => {
@@ -3590,7 +3594,7 @@ fainted!".into(), id: None },
     #[test]
     fn the_opening_cries_as_firered_s_does() {
         let boxes = [mon(0, "Bulbasaur", 20, 20, 0), mon(1, "Pidgey", 15, 15, 0)];
-        let cry = |species: &str, pan| Ask::Cry { species: species.into(), mode: CryMode::Normal, pan };
+        let cry = |species: &str, pan| Ask::Cry { species: species.into(), mode: CryMode::Normal, pan, of: Some(usize::from(pan > 0)) };
         let wild = opening_sounds(start_beats("PIDGEY", "BULBASAUR"), boxes.clone());
         assert_eq!(wild, [cry("Pidgey", 25), Ask::Hook("ball.open"), cry("Bulbasaur", -25)]);
         let trainer = opening_sounds(start_beats_from(&opening_lines(Some("BROCK"), "PIDGEY"), "BULBASAUR", &[]), boxes);
@@ -4317,7 +4321,7 @@ fainted!".into(), id: None },
             assert!(firered_native_prototype::sound::cry_id(id).is_some(), "{}: no cry number for {id}", kind.name);
         }
         let mut sounds = firered_native_prototype::sound::Sounds::new(None);
-        let err = play(&mut sounds, &data, Ask::Cry { species: "Missingno".into(), mode: CryMode::Normal, pan: 0 }).unwrap_err();
+        let err = play(&mut sounds, &data, Ask::Cry { species: "Missingno".into(), mode: CryMode::Normal, pan: 0, of: None }).unwrap_err();
         assert!(err.contains("Missingno"), "{err}");
         assert!(sounds.requests().is_empty(), "nothing asked for a kind with no number");
     }
@@ -4387,7 +4391,7 @@ fainted!".into(), id: None },
         assert_eq!(shown(&p).1, "Marowak");
         assert_eq!(p.shown_species_with(&b, 1, true), "Marowak");
         assert!(asked.contains(&Ask::Hook("ghost.teleport")) && asked.contains(&Ask::Hook("ghost.minimize")), "{asked:?}");
-        assert!(asked.contains(&Ask::Cry { species: "Marowak".into(), mode: CryMode::Normal, pan: 25 }), "the real kind's cry: {asked:?}");
+        assert!(asked.contains(&Ask::Cry { species: "Marowak".into(), mode: CryMode::Normal, pan: 25, of: Some(1) }), "the real kind's cry: {asked:?}");
         // Without the SCOPE the box is the GHOST's all through, and its cry is the kind behind it.
         let mut u = Battle::new(&d, 1);
         u.mons[1] = mon("Gastly", 15);
@@ -4432,7 +4436,7 @@ fainted!".into(), id: None },
     #[test]
     fn a_faint_cries_low_then_falls() {
         let asked = sounds_of(vec![ShowEvent::PlayFaintCry { side: 1 }, ShowEvent::FaintAnimation { side: 1 }], [None, mon(1, "Pidgey", 0, 20, 0)]);
-        assert_eq!(asked, [Ask::Cry { species: "Pidgey".into(), mode: CryMode::Faint, pan: 25 }, Ask::HookAt("faint", 63)]);
+        assert_eq!(asked, [Ask::Cry { species: "Pidgey".into(), mode: CryMode::Faint, pan: 25, of: Some(1) }, Ask::HookAt("faint", 63)]);
     }
 
     /// switchinanim: the ball opens, and the Pokemon cries as it comes out (no throw): NORMAL, or WEAK with a status
@@ -4443,7 +4447,7 @@ fainted!".into(), id: None },
             let e = ShowEvent::SwitchInAnim { side: 0, name: "BULBASAUR".into(), species: "Bulbasaur".into(), level: 5, hp, max: 40, status, ball: 4, form: None };
             sounds_of(vec![e], [None, None])
         };
-        let cry = |mode| Ask::Cry { species: "Bulbasaur".into(), mode, pan: -25 };
+        let cry = |mode| Ask::Cry { species: "Bulbasaur".into(), mode, pan: -25, of: Some(0) };
         assert_eq!(out(40, 0), [Ask::Hook("ball.open"), cry(CryMode::Normal)], "the ball opens, then the cry, and no throw (WS-12)");
         assert_eq!(out(21, 0)[1], cry(CryMode::Normal), "25 of 48 pixels is green");
         assert_eq!(out(20, 0)[1], cry(CryMode::Weak), "24 of 48 pixels is yellow");
@@ -4566,7 +4570,7 @@ fainted!".into(), id: None },
         }
         let data = firered_native_prototype::core::Data::source();
         let mut sounds = firered_native_prototype::sound::Sounds::new(None);
-        play(&mut sounds, &data, Ask::Cry { species: "Mr_Mime".into(), mode: CryMode::Faint, pan: 25 }).unwrap();
+        play(&mut sounds, &data, Ask::Cry { species: "Mr_Mime".into(), mode: CryMode::Faint, pan: 25, of: Some(1) }).unwrap();
         play(&mut sounds, &data, Ask::Hook("hit.super")).unwrap();
         use firered_native_prototype::sound::{Request, song_number};
         assert_eq!(

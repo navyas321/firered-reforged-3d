@@ -1,7 +1,7 @@
 //! A motion's own face: the cell a Pokemon's eyes, mouth and cheeks show while a motion plays, from the block `lg_faces` the maker
 //! writes into its model (tools/letsgo/lg_motion.py, bdsp_faces.py): for each motion and material, keys [frame, shift u, shift v],
 //! each held until the next. A model without the block is drawn as before.
-use super::{shifted, Playback, MOTIONS};
+use super::{shifted, Character, Playback, Role, MOTIONS};
 use bevy::gltf::{GltfMaterialName, GltfSceneExtras};
 use bevy::prelude::*;
 use std::sync::Arc;
@@ -29,6 +29,46 @@ struct Block {
     motions: HashMap<String, Motion>,
     /// The blink's cells in order, each with the frames (at `BLINK_FPS`) it stands.
     blink: Vec<(Vec2, f32)>,
+    /// The mouth a cry opens: the file's second numbered mouth, where the kind has a mouth of its own.
+    cry: Option<Vec2>,
+}
+
+/// The number of the mouth a cry shows (the open one).
+const CRY_MOUTH: &str = "2";
+
+/// Who is heard crying.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Crier {
+    /// His kind's model key.
+    kind: String,
+    /// The side the sound comes from (under 0 the player's, over 0 the foe's, 0 neither).
+    pan: i32,
+    /// The battler, where the battle knows him.
+    by: Option<usize>,
+}
+#[derive(Resource, Default)]
+pub(crate) struct CryHeard(pub(crate) Option<Crier>);
+
+/// Takes down who is crying this moment, for the faces.
+pub(crate) fn cry_listen(player: Res<super::super::sound_device::SoundPlayer>, session: Option<Res<super::super::persistence::Session>>, mut heard: ResMut<CryHeard>) {
+    let now = player.sounds.crying().zip(session).map(|((species, pan, by), session)| Crier { kind: super::species_key(&session.data, species), pan, by });
+    if heard.0 != now {
+        heard.0 = now;
+    }
+}
+
+/// Whether the model of `key` in `role` is the one heard: the battler the battle names (whatever picture he wears); with none named,
+/// a battler of the kind on the side the sound comes from, or out of a battle any figure of the kind.
+fn cries(role: Role, key: &str, heard: Option<&Crier>) -> bool {
+    let Some(Crier { kind, pan, by }) = heard else { return false };
+    if let Some(battler) = by {
+        return matches!(role, Role::Battle(i) if i == *battler);
+    }
+    let same = key == kind || key.strip_prefix(kind.as_str()).is_some_and(|rest| rest.starts_with(super::SHINY) || rest.starts_with(firered_native_prototype::forms::ALOLAN_SUFFIX));
+    same && match role {
+        Role::Battle(i) => *pan == 0 || (i & 1 == 0) == (*pan < 0),
+        _ => *pan == 0,
+    }
 }
 
 /// The frames a second the blink's own list counts in.
@@ -46,7 +86,8 @@ fn block_of(extras: &str) -> Option<Block> {
     }).collect();
     let cell = |k: &serde_json::Value| Some((Vec2::new(k.get(0)?.as_f64()? as f32, k.get(1)?.as_f64()? as f32), k.get(2)?.as_f64()? as f32));
     let blink = block.get("blink").and_then(|b| b.as_array()).map_or(Vec::new(), |b| b.iter().filter_map(cell).collect());
-    Some(Block { parts, motions, blink })
+    let cry = block.get("expressions").and_then(|e| e.get("mouth")).and_then(|m| m.get(CRY_MOUTH)).and_then(|c| Some(Vec2::new(c.get(0)?.as_f64()? as f32, c.get(1)?.as_f64()? as f32)));
+    Some(Block { parts, motions, blink, cry })
 }
 
 /// A mesh part with a face material: its own mesh, and a copy for every other cell the model's motions show, made as the model arrives.
@@ -97,7 +138,8 @@ pub(crate) fn face_scan(mut c: Commands, scenes: Query<(Entity, &GltfSceneExtras
             }
             let mut cells: Vec<(Vec2, Handle<Mesh>)> = Vec::new();
             let blink = name.to_ascii_lowercase().contains("eye").then_some(&block.blink);
-            let asked = block.motions.values().filter_map(|m| m.tracks.get(name)).flat_map(|t| t.0.iter().map(|k| k.1)).chain(blink.into_iter().flatten().map(|b| b.0));
+            let cry = block.cry.filter(|_| name.to_ascii_lowercase().contains("mouth"));
+            let asked = block.motions.values().filter_map(|m| m.tracks.get(name)).flat_map(|t| t.0.iter().map(|k| k.1)).chain(blink.into_iter().flatten().map(|b| b.0)).chain(cry);
             for shift in asked {
                 if shift == Vec2::ZERO || cells.iter().any(|(s, _)| *s == shift) {
                     continue;
@@ -129,11 +171,12 @@ fn playing_names(pb: &Playback) -> [&str; 2] {
 
 /// Shows on every face part the cell the playing motion holds at this moment. A part the motion does not key is left to the blink where
 /// it has one (`EyeStep`), and rests otherwise.
-pub(crate) fn face_play(players: Query<(&AnimationPlayer, &Playback)>, children: Query<&Children>,
+pub(crate) fn face_play(players: Query<(&AnimationPlayer, &Playback)>, roots: Query<&Character>, heard: Option<Res<CryHeard>>, children: Query<&Children>,
     mut parts: Query<(&mut FacePart, &mut Mesh3d, Has<super::EyeStep>)>) {
     for (player, pb) in &players {
         let Some(at) = player.animation(pb.clips[pb.current]).map(|a| a.seek_time()) else { continue };
         let names = playing_names(pb);
+        let calls = roots.get(pb.owner).is_ok_and(|r| cries(r.role, &r.key, heard.as_ref().and_then(|h| h.0.as_ref())));
         for d in children.iter_descendants(pb.owner) {
             let Ok((mut part, mut mesh, blinks)) = parts.get_mut(d) else { continue };
             let shift = names.iter().find_map(|n| part.block.motions.get(*n))
@@ -142,7 +185,8 @@ pub(crate) fn face_play(players: Query<(&AnimationPlayer, &Playback)>, children:
             if part.held != shift.is_some() {
                 part.held = shift.is_some();
             }
-            let want = match shift {
+            // A motion's own mouth wins over the cry's.
+            let want = match shift.or_else(|| part.block.cry.filter(|_| calls && part.name.to_ascii_lowercase().contains("mouth"))) {
                 Some(s) => part.cells.iter().find(|(c, _)| *c == s).map_or(&part.open, |(_, h)| h),
                 None if !blinks => &part.open,
                 None => continue,
@@ -163,7 +207,7 @@ mod tests {
     #[test]
     fn the_face_systems_run_in_the_game() {
         let registered = include_str!("../main.rs");
-        assert!(registered.contains("models::face_scan, models::face_play, models::sleep_eyes"), "the systems are in the app's Update set");
+        assert!(registered.contains("models::face_scan, models::cry_listen, models::face_play, models::sleep_eyes"), "the systems are in the app's Update set");
     }
 
     /// Over 400 s at 60 frames a second, through the game's own blink: shut 4 frames and half shut 2 in every blink, and not one
@@ -218,7 +262,7 @@ mod tests {
     fn eyes(role: super::super::Role, asleep: bool, current: usize, clips_json: &str, frames: usize) -> String {
         use super::super::{sleep_eyes, Character, EyeStep};
         let mut app = App::new();
-        app.init_resource::<Assets<Mesh>>().init_resource::<Time>().add_systems(Update, (face_play, sleep_eyes).chain());
+        app.init_resource::<Assets<Mesh>>().init_resource::<Time>().init_resource::<CryHeard>().add_systems(Update, (face_play, sleep_eyes).chain());
         let mut add = || app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::from(Rectangle::new(1., 1.)));
         let (open, shut, half, track) = (add(), add(), add(), add());
         let text = format!(r#"{{"lg_faces":{{"parts":{{"Eye":{{}}}},"clips":{clips_json},"blink":[[0,-0.5,2],[0,-0.25,1]]}}}}"#);
@@ -272,6 +316,59 @@ mod tests {
     fn a_sleeper_in_the_field_keeps_its_sleep_clip_s_eyes() {
         let shown = eyes(super::super::Role::Npc(1), true, 13, r#"{"Sleep":{"fps":30,"tracks":{"Eye":[[0,0,-0.5]]}}}"#, 600);
         assert_eq!(shown, "s".repeat(600));
+    }
+
+    /// A cry opens the crying side's mouth for as long as it is heard, under the motion's own mouth where it keys one.
+    #[test]
+    fn a_cry_opens_the_mouth_of_the_one_who_cries() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>().init_resource::<CryHeard>().add_systems(Update, face_play);
+        let mut add = || app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::from(Rectangle::new(1., 1.)));
+        let (open, cry, hurt) = (add(), add(), add());
+        let block = Arc::new(block_of(r#"{"lg_faces":{"parts":{"Mouth":{}},"clips":{"Hurt":{"fps":30,"tracks":{"Mouth":[[0,0,-0.75]]}}},"expressions":{"mouth":{"1":[0,0],"2":[0,-0.25]}}}}"#).expect("the block"));
+        let mut side = |battler: usize| {
+            let mut character = Character::new("pikachu", Role::Battle(battler));
+            character.ready = true;
+            let root = app.world_mut().spawn(character).id();
+            let face = FacePart { block: block.clone(), name: "Mouth".into(), open: open.clone(), cells: vec![(Vec2::new(0., -0.25), cry.clone()), (Vec2::new(0., -0.75), hurt.clone())], held: false };
+            let part = app.world_mut().spawn((face, Mesh3d(open.clone()))).id();
+            app.world_mut().entity_mut(root).add_child(part);
+            let clips: [AnimationNodeIndex; 15] = std::array::from_fn(AnimationNodeIndex::new);
+            let mut player = AnimationPlayer::default();
+            player.play(clips[0]);
+            let actor = app.world_mut().spawn((player, Playback { owner: root, clips, current: 0, named: Vec::new(), riding: None, phase: 0. })).id();
+            (part, actor, clips[4])
+        };
+        let (own, foe) = (side(0), side(1));
+        let shows = |app: &App, part: Entity| app.world().get::<Mesh3d>(part).unwrap().0.clone();
+        app.world_mut().resource_mut::<CryHeard>().0 = Some(Crier { kind: "pikachu".into(), pan: 25, by: None });
+        app.update();
+        assert_eq!((shows(&app, own.0), shows(&app, foe.0)), (open.clone(), cry.clone()));
+        app.world_mut().get_mut::<AnimationPlayer>(foe.1).unwrap().play(foe.2);
+        app.world_mut().get_mut::<Playback>(foe.1).unwrap().current = 4;
+        app.update();
+        assert_eq!(shows(&app, foe.0), hurt, "the motion's own mouth wins");
+        app.world_mut().get_mut::<Playback>(foe.1).unwrap().current = 0;
+        // Two of a kind on one side: the battler the battle names, not the side.
+        let second = Some(Crier { kind: "pikachu".into(), pan: 25, by: Some(3) });
+        assert!(cries(Role::Battle(3), "pikachu", second.as_ref()) && !cries(Role::Battle(1), "pikachu", second.as_ref()) && !cries(Role::Follower, "pikachu", second.as_ref()));
+        app.world_mut().resource_mut::<CryHeard>().0 = None;
+        app.update();
+        assert_eq!((shows(&app, own.0), shows(&app, foe.0)), (open.clone(), open.clone()));
+        // T4.2: a cry of 0.5 s on the foe's side: its mouth open for those 30 frames, at rest on the 31st; the player's side never.
+        for frame in 1..=31 {
+            app.world_mut().resource_mut::<CryHeard>().0 = (frame <= 30).then(|| Crier { kind: "pikachu".into(), pan: 25, by: None });
+            app.update();
+            assert_eq!(shows(&app, foe.0), if frame <= 30 { cry.clone() } else { open.clone() }, "frame {frame}");
+            assert_eq!(shows(&app, own.0), open);
+        }
+    }
+
+    /// T4.4: a kind with no mouth layer: nothing is asked of its parts.
+    #[test]
+    fn a_kind_with_no_mouth_opens_nothing() {
+        let block = block_of(r#"{"lg_faces":{"parts":{"Eye":{}},"clips":{},"expressions":{"eye":{"2":[0,-0.25]}}}}"#).expect("the block");
+        assert_eq!(block.cry, None);
     }
 
     #[test]
