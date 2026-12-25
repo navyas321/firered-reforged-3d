@@ -7,6 +7,7 @@ import os
 import anchors
 import checks
 import close
+import own_people
 import zone_form
 
 
@@ -90,9 +91,32 @@ def broken(place, zone, layer):
     return out
 
 
+def out_of_reach(zone, layer, arrivals, ours):
+    """One of the people this game adds (own-scenes.json) stands where one walks to him: -> [("one of ours out of reach", npc, cell)].
+    A swimmer's cell is the sea's; the parts of the Mew truck and the Game Freak table stand on ground they shut."""
+    cells = layer.get("cells", {})
+    mine = [(p["id"], "npc:%d" % p["local_id"]) for p in ours if not p["id"].startswith(("MEW_", "GF_"))]
+    mine = [(who, npc, tuple(cells[npc])) for who, npc in mine if npc in cells]
+    if not mine:
+        return []
+    seen = own_people._ground(layer, zone, arrivals)[1]
+    return [("one of ours out of reach", npc, at) for _, npc, at in mine if zone["cells"][at[1]][at[0]] != "~"
+            and at not in seen and not any((at[0] + dx, at[1] + dy) in seen for dx, dy in own_people.STEPS)]
+
+
 def world(folder, maps):
     """broken() over every written layer of the world. -> [(place, rule, event, cell)]."""
-    out = []
+    out, arrivals, ours = [], {}, {}
+    for path in glob.glob(os.path.join(folder, "zones", "*.json")):
+        with open(path, encoding="utf-8") as f:
+            for d in json.load(f).get("doors", []):
+                if d.get("arrive") and d.get("to"):
+                    arrivals.setdefault(d["to"], set()).add(tuple(d["arrive"]))
+    if os.path.exists(own_people.TABLE):
+        with open(own_people.TABLE, encoding="utf-8") as f:
+            for p in json.load(f)["people"]:
+                if p.get("built", True):
+                    ours.setdefault(p["map"], []).append(p)
     for path in sorted(glob.glob(os.path.join(folder, "layers", "*.json"))):
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
@@ -101,7 +125,9 @@ def world(folder, maps):
             if layer["firered"] in maps and os.path.exists(zone):
                 with open(zone, encoding="utf-8") as f:
                     read = json.load(f)
-                out += [(layer["firered"],) + row for row in broken(maps[layer["firered"]], read, layer) + shut_ways(maps[layer["firered"]], read, layer) + far_cells(read, layer)]
+                place = maps[layer["firered"]]
+                rows = broken(place, read, layer) + shut_ways(place, read, layer) + far_cells(read, layer) + out_of_reach(read, layer, arrivals, ours.get(layer["firered"], ()))
+                out += [(layer["firered"],) + row for row in rows]
     return out
 
 
