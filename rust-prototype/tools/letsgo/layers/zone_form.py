@@ -53,6 +53,8 @@ def zone(data):
         kind = MODELS.get(s.get("model")) if s["kind"] == "object" else KINDS.get(s["kind"])
         if kind:
             spot = {"id": s["id"], "kind": kind, "cell": tuple(s["cell"])}
+            if "pokemon" in s:
+                spot["pokemon"] = s["pokemon"]      # a pen of Let's Go's (spots.py)
             if "cells" in s:
                 spot["cells"] = [tuple(c) for c in s["cells"]]
             if "facing" in s:
