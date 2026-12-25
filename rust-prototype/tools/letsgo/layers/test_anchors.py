@@ -864,3 +864,16 @@ def test_a_statue_one_presses_is_read_before_the_statue_the_zone_draws():
     assert anchors.statues(place(signs=signs), cells, spot_of, spots) == ["sign:2,16"]
     assert cells == {"sign:2,16": (5, 18), "sign:6,31": (29, 3)} and spot_of == {}, "what held the cell takes the old one"
     assert anchors.statues(place(signs=signs), cells, spot_of, []) == []
+
+
+def test_a_trainer_keeps_floor_in_the_cell_he_faces():
+    """A made strip: a tree row laid where FireRed's camper looks, floor only along his own row. FireRed's way first where it has floor,
+    else the side with the longest run; one who already sees floor keeps his way."""
+    trainer = {"local_id": 7, "movement": "MOVEMENT_TYPE_FACE_DOWN", "trainer_sight": "3"}
+    place = {"npcs": [trainer]}
+    strip = {(x, 0) for x in range(5)}
+    assert list(anchors.turns(place, {"npc:7": (1, 0)}, strip, {})) == [("npc:7", "east")]             # nothing below him: the longer run
+    assert list(anchors.turns(place, {"npc:7": (3, 0)}, strip | {(3, 1)}, {})) == []                   # he sees floor below: stays
+    assert list(anchors.turns(place, {"npc:7": (3, 0)}, strip, {})) == [("npc:7", "west")]             # three cells west, one east
+    shut = {"tiles": [".....", "XXXXX"], "npcs": [dict(trainer, at=[1, 0])]}
+    assert list(anchors.turns(shut, {"npc:7": (3, 0)}, strip, {})) == []                               # FireRed's faces a wall too
