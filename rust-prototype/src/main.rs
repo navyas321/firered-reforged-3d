@@ -135,6 +135,8 @@ mod palette;
 mod dex_model;
 mod fade;
 mod mosaic;
+#[cfg(test)]
+mod first_frame_tests;
 mod feedback;
 mod darkness;
 mod battle_start;
