@@ -757,8 +757,8 @@ def test_setup_makes_sharpen_without_its_black_part_and_holds_any_other_move_wit
 
 
 def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, monkeypatch):
-    # the whole of `make`: HYPER BEAM (63) and THUNDER (87) without their cards with cut edges, HYDRO PUMP (56) whole now that its glow is
-    # read; the same made-up move under another number is held
+    # the whole of `make`: THUNDER (87) without its cards with cut edges, HYDRO PUMP (56) whole now that its glow is read and HYPER BEAM
+    # (63) whole now that its screen cards bend; the same made-up move under another number is held
     number_of = {}
 
     def read(data, number):
@@ -784,12 +784,13 @@ def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, mon
     for number in (56, 63, 87):
         wrote = json.loads((out / 'made' / ('%d.json' % number)).read_text())
         shown = [(e['name'], e.get('draw')) for e in wrote['files']['a.ptcl']]
-        assert wrote['move']['unread'] == [] and shown == ([('spark', None)] if number == 56 else [('cloud', 'none'), ('spark', None)])
+        cards = [('cloud', 'none' if number == 87 else None), ('spark', None)]
+        assert wrote['move']['unread'] == [] and shown == ([('spark', None)] if number == 56 else cards)
 
 
 def test_a_stood_in_move_drops_only_what_is_named_for_it():
-    assert {n: made.STAND_INS.get(n) for n in (6, 56, 63, 87, 125)} == {6: ('glint',), 56: None, 63: ('open',), 87: ('open',),
-                                                                       125: ('glint',)}      # 0x8c is read: the glow needs no stand-in
+    assert {n: made.STAND_INS.get(n) for n in (6, 56, 63, 87, 125)} == {6: ('glint',), 56: None, 63: None, 87: ('open',),
+                                                                       125: ('glint',)}      # 0x8c is read, and the beam's cards bend
     # reports/held-moves-causes-1225: the moves one cause alone holds back, drawn with the stand-in of that cause.
     assert {made.STAND_INS[n] for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)} == {('open',)}
     assert not {14, 20, 35, 122, 128, 134} & set(made.STAND_INS), 'highlight tables get no stand-in until their rule is read (D-1730)'
@@ -1245,3 +1246,39 @@ def test_a_streak_of_a_move_with_nothing_open_stays_as_it_was(tmp_path):
     del files['f.ptcl'][0]['open_card']
     made.apart(files, before, manifest, infos, str(tmp_path))
     assert 'second' not in files['f.ptcl'][0]['picture'] and 'places' not in files['f.ptcl'][0]
+
+
+def _shifting(third=None, unnamed=(), **said):
+    """A shifting card of slot 0 (the map) and slot 1 (what is seen), with `third` as slot 2."""
+    slot = lambda k, stem: {'slot': k, 'file': stem, 'across': 1, 'down': 1, 'frames': 1, 'wrap': ['clamp', 'clamp'], 'repeat': [1, 1]}
+    slots = [slot(0, 'map'), slot(1, 'flame')] + ([third] if third else [])
+    e = {'name': 'a', 'said': dict(said), 'shift': [0.1, 0.1], 'bend_over': [[1, 1, 1, 0]], 'places': [{}, {}, {'at': [0.25, 0.0]}]}
+    made.shifted(e, slots[1], slots[0], slots, unnamed)
+    return e, slot
+
+
+def test_a_shifting_card_wears_its_third_picture_by_its_own_words_and_place():
+    third = _shifting()[1](2, 'round')
+    e = _shifting(third, _AlphaTexture2BlendType=1)[0]
+    worn = e['picture']['third']
+    assert (worn['file'], worn['join'], 'colour_join' in worn) == ('pictures/round.png', 'add', False)
+    assert e['mask'] == {'at': [0.25, 0.0]} and e['picture']['wrap'][2] == ['clamp', 'clamp'] and 'unmasked' not in e
+    assert 'third' not in _shifting()[0]['picture']
+
+
+def test_a_shifting_card_whose_third_picture_is_not_read_is_open_checked():
+    for e in (_shifting(unnamed=[(2, 7)])[0], _shifting(_shifting()[1](2, None))[0]):
+        assert e['unmasked'] and 'third' not in e['picture'] and made.card(e)
+    assert not made.card(_shifting()[0])
+
+
+def test_the_mask_of_a_shifting_card_is_shaped_by_its_channel_word(tmp_path):
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for stem in ('map', 'flame', 'round'):
+        Image.new('RGBA', (4, 4), (255, 255, 255, 128)).save(tmp_path / 'pictures' / (stem + '.png'))
+    third = _shifting()[1](2, 'round')
+    e = _shifting(third, _AlphaTexture2Channel=2)[0]
+    made.lay({'f.ptcl': [e]}, {}, str(tmp_path))
+    with Image.open(tmp_path / e['picture']['third']['file']) as img:
+        assert img.convert('RGBA').getextrema()[3] == (255, 255)
