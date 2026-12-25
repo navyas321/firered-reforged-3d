@@ -4401,6 +4401,7 @@ def test_a_tanoby_chamber_stands_in_the_pokemon_tower_s_stone_not_a_cave():
     chambers = ['tanoby_ruins_%s_chamber' % n for n in ('dilford', 'liptoo', 'monean', 'rixy', 'scufib', 'viapois', 'weepth')]
     assert [make_zone.dress_kind(dict(zone=n, kind='cave', tileset='tanoby_ruins')) for n in chambers] == ['room_tanoby'] * 7
     entry = table['kinds']['room_tanoby']
-    assert 'room_tanoby' in table['made'] and entry['from'] == entry['rock']['from'] == 't005r0303'
-    assert entry['floor'] == 'floor01_t005r03_ref' and all(m.endswith('_t005r03') for m in entry['rock']['material'] + [entry['wall']])
+    assert 'room_tanoby' in table['made'] and entry['from'] == 't005r0303'
+    assert entry['floor'] == 'floor01_t005r03_ref' and entry['wall'].endswith('_t005r03')
+    assert 'rock' not in entry, 'a cut rock piece has no top: seen from above each free block was a black hole'
     assert make_zone.dress_kind(dict(zone='altering_cave', kind='cave', tileset='rock_tunnel')) == 'cave', 'a natural cave stays one'

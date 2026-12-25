@@ -23,6 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import added_cells  # noqa: E402
+from bones import placed  # noqa: E402  (the reader places points by the same rule, and by no more of this file)
 import bntx  # noqa: E402
 import char2glb  # noqa: E402
 import gf2glb  # noqa: E402
@@ -61,7 +62,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 56
 ROOMS = 1      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 29      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 30      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -96,30 +97,6 @@ def owner(boxes, x, z):
 def takes(boxes, name, x, z):
     """Whether `name` has the triangle: it is owner()'s, or a zone of the very same box is (a room copied under another name: both have it all)."""
     return boxes[owner(boxes, x, z)] == boxes[name]
-
-
-def _turn(rx, ry, rz, p):
-    x, y, z, w = gf2glb.quat_xyz(rx, ry, rz)
-    tx, ty, tz = 2 * (y * p[2] - z * p[1]), 2 * (z * p[0] - x * p[2]), 2 * (x * p[1] - y * p[0])
-    return (p[0] + w * tx + y * tz - z * ty, p[1] + w * ty + z * tx - x * tz, p[2] + w * tz + x * ty - y * tx)
-
-
-def placed(bones, bone, p, direction=False):
-    """`p`, given in the frame of part `bone`, in the model's own frame (each part's scale, turn and move, up to the root)."""
-    seen = set()
-    while 0 <= bone < len(bones) and bone not in seen:
-        seen.add(bone)
-        b = bones[bone]
-        if not direction:      # (written out: this is run for every vertex of every model)
-            s = b['scale']
-            p = (p[0] * s[0], p[1] * s[1], p[2] * s[2])
-        if any(b['rot']):
-            p = _turn(*b['rot'], p)
-        if not direction:
-            t = b['trans']
-            p = (p[0] + t[0], p[1] + t[1], p[2] + t[2])
-        bone = b['parent']
-    return tuple(p)
 
 
 def stood_all(bones, bone, vertices, direction=False):
@@ -3240,12 +3217,12 @@ def ground_of_place(world, zone, dress, under=()):
     plain = chosen.get('ground')
     by_donor = {}
     for role in shapes:
-        found = chosen.get(role) or (plain if role not in ('wall', 'lid', 'shore', 'frost', 'waterfall', 'pit') else chosen.get('wall') if role == 'pit' else None)      # a kind with no row of its own wears the floor
+        found = chosen.get(role) or (chosen.get('plank') if role == 'pier' else None) or (plain if role not in ('wall', 'lid', 'shore', 'frost', 'waterfall', 'pit') else chosen.get('wall') if role == 'pit' else None)      # a kind with no row of its own wears the floor
         if found:
             by_donor.setdefault(id(found[0]), (found[0], {}))[1][role] = found[1]
     for donor, wear in by_donor.values():
         piece, theirs = made_piece(world, made_ground.model_of({role: shapes[role] for role in wear}, wear, donor[0]), donor, zone)
-        if all(role in ('wall', 'lid', 'shore', 'pit', 'waterfall') or role.startswith(made_ground.COURSED) for role in wear):      # the place's walls, which a second dress leaves standing
+        if all(role in ('wall', 'lid', 'shore', 'pit', 'waterfall', 'pier') or role.startswith(made_ground.COURSED) for role in wear):      # the place's walls, which a second dress leaves standing
             piece['dress'] = 'wall'
         placed_.append(piece)
         files |= theirs

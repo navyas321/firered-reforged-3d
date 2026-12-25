@@ -182,6 +182,16 @@ fn still_the_player_s<'a>(facts: impl Iterator<Item = &'a Fact>, stood: Cell, wa
 fn of_start_map<'a>(people: &'a [(u16, Cell)], map: &str, start: &str) -> &'a [(u16, Cell)] {
     if map == start { people } else { &[] }
 }
+/// How the player moved in a scene, the same on both grids where the script moves him the same: from where the scene began (the
+/// made grid's own start is not FireRed's), and, where a warp took him to another map, the cell he is on there.
+fn players_move(same_map: bool, now: Cell, began: Cell) -> (i32, i32) {
+    if same_map { (now.0 - began.0, now.1 - began.1) } else { (now.0, now.1) }
+}
+/// The species and level of the Pokemon across the field.
+fn foe(app: &App) -> String {
+    let foe = &app.world().resource::<super::super::battle_screen::Screen>().battle.mons[1];
+    format!("{} {}", foe.species, foe.level)
+}
 /// The player's cell the facts are asked of: they are the start map's, so after a warp it is the last one he stood on there.
 fn players_cell(map: &str, start: &str, now: Cell, last: Option<Cell>) -> Cell {
     if map == start { now } else { last.unwrap_or(now) }
@@ -221,6 +231,9 @@ enum Line {
     Save,
     /// The map the walk must have reached (`at rock_tunnel_1f`: a door was taken).
     At(String),
+    /// The slot machine the script before it opens: one bet, one spin, and the player leaves it. The rig has not the machine's
+    /// screen, so the keys go to the machine itself, as slot_screen.rs gives them.
+    Spin,
 }
 
 
@@ -445,7 +458,10 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     for n in 0..6000u32 {
         let press = waits_for_a_message(&app) && n % 4 == 0;
         run_frame(&mut app, press);
+        // (a start on a trigger's own cell fights its battle here, before the scene's own step: it is that scene's battle too)
         if battle_on(&app) {
+            battles.push(foe(&app));
+            fought += 1;
             end_battle(&mut app, 0);
         }
         // A line said, or the player moved with no input: a script of the map's entry has him (it may say nothing).
@@ -563,8 +579,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         if battle_on(&app) {
             println!("PROOF BATTLE {spec} | {}", battle_fact(&app));
             // The battle is not what is proven here (only which Pokemon it is against): the player wins it.
-            let foe = &app.world().resource::<super::super::battle_screen::Screen>().battle.mons[1];
-            battles.push(format!("{} {}", foe.species, foe.level));
+            battles.push(foe(&app));
             fought += 1;
             end_battle(&mut app, 0);
         }
@@ -645,7 +660,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             if let Some(said) = ship_line(&app.world().resource::<Simulation>().game.map, sailed, gone) {
                 println!("{said} {spec}");
             }
-            if !started {
+            if !started && !about.contains("(arrive and stand)") {
                 let (map, from, way) = &stood_at;
                 let ahead = from.offset(*way);
                 let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
@@ -667,7 +682,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let people: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
             let tagged = speakers.iter().find(|t| bad_tag(t)).map(|t| format!("{TAGGED}{t}"));
             let gone = |at: Cell, was: Cell| (at.0 - was.0, at.1 - was.1);
-            let moved = people.iter().filter_map(|&(id, at)| first.get(&id).map(|&was| (id, gone(at, was)))).chain([(0, gone(sim.game.position, came.1))]).collect();
+            let moved = people.iter().filter_map(|&(id, at)| first.get(&id).map(|&was| (id, gone(at, was)))).chain([(0, players_move(sim.game.map == stood_at.0, sim.game.position, stood_at.1))]).collect();
             let did = Changes { speakers: std::mem::take(&mut speakers), battles: std::mem::take(&mut battles), moved, walked, ..changes((&before.0, &before.1), (&after.0, &after.1)) };
             // A script the game cannot go on with leaves the story where it was, however the flags read.
             let cut = Some(&field.ended_because).filter(|e| !e.is_empty()).map(|e| format!("the script ended early at {}: {e}", field.script_label));
@@ -1055,6 +1070,13 @@ fn a_start_told_by_its_conditions_is_made_a_recipe() {
 }
 
 #[test]
+fn the_player_s_move_is_counted_from_where_the_scene_began() {
+    // The same two steps north from two different starts are one move; after a warp the cell he is on is what is compared.
+    assert_eq!(players_move(true, Cell(12, 2), Cell(12, 4)), players_move(true, Cell(40, 26), Cell(40, 28)));
+    assert_eq!(players_move(false, Cell(6, 4), Cell(9, 1)), players_move(false, Cell(6, 4), Cell(12, 2)));
+}
+
+#[test]
 fn a_scene_s_verdict_is_told_from_both_grids() {
     let (ran, failed, out) = (End::Ran(Changes::default()), End::Failed("x".into()), End::NotJudged("y".into()));
     assert_eq!(verdict(&ran, None), Verdict::Played);
@@ -1260,6 +1282,7 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
             Some("use") => Line::Use(words.get(1).ok_or_else(|| format!("no item: {raw}"))?.to_string()),
             Some("refused") => Line::Refused(words.get(1).ok_or_else(|| format!("no item: {raw}"))?.to_string()),
             Some("save") => Line::Save,
+            Some("spin") => Line::Spin,
             Some("at") => Line::At(words.get(1).ok_or_else(|| format!("no map: {raw}"))?.to_string()),
             Some(_) => return Err(format!("the rig has no such line: {raw}")),
         });
@@ -1288,6 +1311,45 @@ fn holds(app: &App) -> String {
     let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
     format!("waiting on {} (script {}, entry {}, line {}, lock {}, walking {}, sighting {}) at {} {},{}", field.waiting_on(), field.active(), field.entering(),
         sim.game.dialogue.is_some(), sim.game.script_locked, sim.game.motion.is_some(), field.sighting(), sim.game.map, sim.game.position.0, sim.game.position.1)
+}
+
+/// `Line::Spin`: the boxes before the machine are answered, then it is bet on, played once and left.
+fn spin(app: &mut App) -> Result<(), String> {
+    for n in 0..CAP {
+        if app.world().resource::<Field>().slots.is_some() {
+            break;
+        }
+        let asked = asked(app);
+        if let Some(request) = asked.as_ref().filter(|_| n % 4 == 0) {
+            let value = answered(request, 0);
+            app.world_mut().resource_mut::<Field>().answer_choice(value, true);
+        }
+        let press = asked.is_none() && n % 4 == 0 && app.world().resource::<Simulation>().game.dialogue.is_some();
+        key(app, None, false, press);
+    }
+    let Some(mut game) = app.world_mut().resource_mut::<Field>().slots.take() else {
+        return Err(format!("no slot machine opened: {}", holds(app)));
+    };
+    for n in 0..20_000u32 {
+        let mut keys = firered_native_prototype::slots::Keys { quit_yes: true, ..Default::default() };
+        if n % 10 == 0 {
+            match (game.asking_quit, game.played) {
+                (true, _) => keys.a = true,
+                (false, false) if n % 40 == 0 => keys.r = true,
+                (false, true) if n % 40 == 0 => keys.b = true,
+                _ => keys.a = true,
+            }
+        }
+        game.step(keys, &mut app.world_mut().resource_mut::<Session>().state);
+        if game.done {
+            break;
+        }
+    }
+    match (game.played, game.done) {
+        (false, _) => Err("the machine took no bet".into()),
+        (_, false) => Err("the machine was not left".into()),
+        _ => Ok(()),
+    }
 }
 
 /// Until the player stands and the field is quiet, A on what is said. False at the cap.
@@ -1518,6 +1580,14 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                 }
             }
             Line::Wait(frames) => (0..frames.min(CAP)).for_each(|_| key(&mut app, None, false, false)),
+            Line::Spin => {
+                if let Err(why) = spin(&mut app) {
+                    return End::Failed(format!("line {}: {why}", number + 1));
+                }
+                if !settled(&mut app) {
+                    return End::Failed(format!("line {}: the machine was left and the script did not end: {}", number + 1, holds(&app)));
+                }
+            }
             Line::Refused(ref item) => {
                 if used(&mut app, item).is_ok() {
                     return End::Failed(format!("line {}: {item} was not refused", number + 1));
@@ -1763,6 +1833,17 @@ fn played(name: &str, about: &str, rest: &str) -> String {
     }
 }
 
+/// The Game Corner: at a machine's seat the player says yes, bets, stops the reels and leaves it.
+#[test]
+fn a_walk_sits_at_a_slot_machine_spins_once_and_leaves() {
+    let on = ground(None);
+    let list = std::env::temp_dir().join(format!("fr3d-proof-spin-{}.json", std::process::id()));
+    std::fs::write(&list, r#"{"scenes": {"spin": {"about": "a test", "coins": 100, "steps": [{"beat": "the COIN CASE", "flags": [["FLAG_GOT_COIN_CASE", "0x243"]], "items": [["ITEM_COIN_CASE", 1]]}], "place": {"map": "celadon_game_corner", "cell": [1, 9], "facing": [-1, 0]}}}}"#).unwrap();
+    let end = walk(&format!("{}#spin", list.display()), &bot_lines("wait 30\na\nspin\n").unwrap(), &on);
+    std::fs::remove_file(&list).unwrap();
+    assert!(matches!(end, End::Ran(_)), "{end:?}");
+}
+
 /// A trigger whose script says nothing and is over within a frame has still started.
 #[test]
 fn a_step_box_that_only_sets_a_var_has_started() {
@@ -1810,6 +1891,16 @@ fn only_the_made_world_s_steps_are_judged() {
 fn an_arrival_stands_in_its_doorway() {
     let why = played("door", "indigo_plateau: nothing (plays on arrival)", r#""place": {"map": "indigo_plateau", "cell": [11, 6], "facing": [0, 1]}"#);
     assert!(!why.contains("does not load") && !why.contains("not walked"), "{why}");
+}
+
+/// An arrival that only runs the map's own scripts is played though nothing is said and nobody moves.
+#[test]
+fn an_arrival_that_only_stands_needs_nothing_to_start() {
+    let on = ground(None);
+    let pallet = on.world.map("pallet");
+    let at = (5..18).flat_map(|y| (0..24).map(move |x| Cell(x, y))).find(|c| pallet.terrain_walkable(*c) && !pallet.terrain_walkable(c.offset(Cell(0, -1)))
+        && !pallet.warps.iter().any(|w| w.at == *c)).expect("a cell of PALLET TOWN under a wall");
+    assert_eq!(played("stand", "pallet: nothing at all (arrive and stand)", &format!(r#""place": {{"map": "pallet", "cell": [{}, {}], "facing": [0, -1]}}"#, at.0, at.1)), "ran");
 }
 
 /// A scene that starts nothing says where the player stood and what was ahead.
