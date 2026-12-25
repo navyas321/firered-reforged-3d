@@ -108,7 +108,7 @@ pub(super) fn drive(
     }
     // A boulder that has come to rest on a hole falls through (HandleBoulderFallThroughHole): it is removed with its own flag set, and the
     // room below shows its own (both flags are the fall's: actors.rs boulders_through_holes).
-    field.actors.advance_falls();
+    field.actors.advance_falls(&mut s.world);
     for _ in field.actors.boulders_through_holes(&s.world, &mut session.state) {
         sound.sounds.effect("SE_FALL");
         s.dirty = true;
