@@ -4,8 +4,10 @@ import math
 import os
 
 import numpy as np
+import pytest
 
 import sight
+import small_world
 
 OPEN = (math.radians(32), 10.5)
 BOX = (math.atan2(9.12 - 1.0, 7.24), math.hypot(9.12 - 1.0, 7.24))
@@ -228,3 +230,16 @@ def test_a_made_places_left_over_model_is_not_judged(tmp_path, monkeypatch):
     (tmp_path / "zones" / "t.json").write_text(json.dumps({"source": None}), encoding="utf-8")
     (tmp_path / "dressed").write_text("", encoding="utf-8")      # the second dress wrote it: it is the place's
     assert len(sight.cover(str(tmp_path), "t", {})) == 1
+
+
+def test_the_layers_step_lays_the_same_world_over_an_earlier_run_s_files(tmp_path, monkeypatch):
+    """An updated install's world holds the last run's models and pieces while this run's layers are laid: the camera is judged after the
+    maker alone, on this run's own, never here."""
+    small_world.make(str(tmp_path / "new"))
+    old = tmp_path / "old"
+    (old / "models").mkdir(parents=True)
+    (old / "models" / "town001.json").write_text('{"pieces": []}')
+    monkeypatch.setattr(sight, "judge", lambda world, data: pytest.fail("the layers' step judged against the models lying there"))
+    small_world.make(str(old))
+    files = lambda root: {p.name: p.read_text(encoding="utf-8") for p in sorted((root / "layers").iterdir())}
+    assert files(tmp_path / "new") == files(old)
