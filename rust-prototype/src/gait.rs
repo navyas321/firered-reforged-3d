@@ -791,7 +791,13 @@ mod tests {
                 was = m.phase;
             }
             assert!(rounds as f32 <= CYCLES_MAX + 0.5, "speed {speed}: {rounds} rounds in a real second");
-            assert!(m.rate / short.dur[m.clip] <= CYCLES_MAX + 0.01, "speed {speed}: the clip goes {} a second", m.rate / short.dur[m.clip]);
+            // (a bound's `rate` is its ground part's alone, faster than its cycle: the cycle's time is what the cap holds)
+            let cycles = match plan(&short, walk_pace() * speed, Some(2)) {
+                Plan::Bound { period, .. } => 1. / period,
+                Plan::Clip { rate, .. } => rate / short.dur[2],
+                Plan::Hop { .. } => 0.,
+            };
+            assert!(cycles <= CYCLES_MAX + 0.01, "speed {speed}: {cycles} cycles a real second");
         }
     }
     /// The extra rise is what gravity asks, held at the leap of the film the owner called right (6.2 cm).
