@@ -180,3 +180,25 @@ def test_a_move_that_says_two_things_by_the_side_gives_each_side_its_own_once_th
     assert said() == [('horn', 20, None), ('horn_Reverse', 21, None), ('lone', 21, None)]
     monkeypatch.setattr(lg, 'CONFIRMED', ('side',))
     assert said() == [('horn', None, 0), ('horn_Reverse', None, 1), ('lone', 21, None)]
+
+
+def test_the_spot_camera_reads_the_same_from_both_games():
+    from moves import bd
+    words = (2, f(600), f(250), f(900), f(0), f(60), f(100), f(40), 1, 1, 0)
+    lets_go = lg.read(timeline(record(10, 20, 10, 0x25, words)), 57)
+    command = {'StartFrame': 10, 'EndFrame': 20, 'group': 0, 'IsActive': 1, 'Macro': {'Name': 'CameraMoveSpecialPos', 'Values': [
+        {'Name': k, 'Values': v.split(',')} for k, v in dict(posTrg='2', pos='600,250,900', trg='0,60,100', fov='40', move='0').items()]}}
+    diamond = bd.convert([command], 57)
+    wanted = {'at': 10, 'to': 20, 'do': 'camera_spot', 'spot': 2, 'pos': [600.0, 250.0, 900.0], 'look': [0.0, 60.0, 100.0], 'fov': 40.0, 'ease': 0}
+    assert [{k: v for k, v in s.items() if k != 'likely'} for s in lets_go['steps']] == [wanted]
+    assert diamond['steps'] == [wanted]
+
+
+def test_the_look_at_camera_reads_the_same_from_both_games():
+    from moves import bd
+    lets_go = lg.read(timeline(record(0, 33, 10, 0x29, (1, 8))), 70)
+    command = {'StartFrame': 0, 'EndFrame': 33, 'group': 0, 'IsActive': 1, 'Macro': {'Name': 'CameraRotatePosPoke', 'Values': [
+        {'Name': 'posTrg', 'Values': ['1']}, {'Name': 'move', 'Values': ['8']}]}}
+    wanted = {'at': 0, 'to': 33, 'do': 'camera_look_at', 'who': 1, 'ease': 8}
+    assert [{k: v for k, v in s.items() if k != 'likely'} for s in lets_go['steps']] == [wanted]
+    assert bd.convert([command], 70)['steps'] == [wanted]
