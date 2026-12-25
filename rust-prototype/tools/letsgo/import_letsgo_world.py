@@ -77,9 +77,9 @@ def reader(romfs, world, say):
     read.make(romfs, world, read.all_zones(romfs), say=say)
 
 
-def layers(world, data):
+def layers(world, data, only=None):
     import lay
-    return lay.lay(world, data, read=None)      # the zones are there: the reader ran
+    return lay.lay(world, data, read=None, only=only)      # the zones are there: the reader ran
 
 
 def maker(romfs, world, work, log, only=None):
@@ -149,9 +149,26 @@ def added(world, data, say):
             zone = added_cells.applied(maps[name], zone)
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(zone, f)
+    level_seams(world, [n for n in lacking if n not in rooms])
     say('world: %d places Let\'s Go lacks made (%d of them copies of its rooms), %d with a fault' % (len(lacking), len(rooms), len(faults)))
     for name, found in faults.items():
         say('world: %s: %s' % (name, found[0]))
+
+
+def level_seams(world, names):
+    """Added places that join meet at one height where a walk crosses (world/added_cells.py `levelled`)."""
+    from world import added_cells, skirt
+    zones = {}
+    for name in names:
+        path = os.path.join(world, 'zones', name + '.json')
+        if os.path.isfile(path):
+            with open(path, encoding='utf-8') as f:
+                zone = json.load(f)
+            if zone.get('kind') in skirt.OUTDOOR:
+                zones[name] = zone
+    for name in added_cells.levelled(zones):
+        with open(os.path.join(world, 'zones', name + '.json'), 'w', encoding='utf-8') as f:
+            json.dump(zones[name], f)
 
 
 ENVIRONMENTS = 'Data/StreamingAssets/AssetAssistant/Environments'
@@ -287,7 +304,9 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     # (a tool's speed-up, tools/world_run.py: a run of named places takes what the reading and the layers made last time, read_cache.py)
     kept = os.environ.get('FR3D_WORLD_READ_CACHE')
     reading, laid = (os.path.join(kept, 'read'), os.path.join(kept, 'laid')) if kept else (None, None)
-    if not (kept and only is not None and read_cache.take(laid, world, data, romfs, say, after=reading, what='the layers and the added places')):
+    # a run of named places over a whole world writes theirs alone (named_write.py), so it lays theirs alone
+    few = sorted(only) if only is not None and world != stands else None
+    if not (kept and only is not None and read_cache.take(laid, world, data, romfs, say, after=reading, what='the layers and the added places', places=few)):
         if not (kept and only is not None and read_cache.take(reading, world, data, romfs, say)):
             if kept:
                 read_cache.watch()
@@ -295,20 +314,21 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
             room()
             read_zones(romfs, world, say)
             if kept:
-                read_cache.keep(reading, world, data, romfs)
+                read_cache.keep(reading, world, data, romfs, roots=read_cache.READ, say=say, what='the reading')
         if kept:
             read_cache.watch()
         say(SCREEN[1])
         room()
         # (an update keeps the world folder: the two layer steps write every layer, so one an earlier build left is taken out first)
         shutil.rmtree(os.path.join(world, 'layers'), ignore_errors=True)
-        say(lay_layers(world, data))
+        say(lay_layers(world, data, only=few) if few and lay_layers is layers else lay_layers(world, data))
         say(SCREEN[2])
         room()
         add_places(world, data, say)
         arenas.name_zones(world, arenas.read(romfs))      # where each place's battles are fought, for every zone read and added
         if kept:
-            read_cache.keep(laid, world, data, romfs, after=reading)
+            read_cache.keep(laid, world, data, romfs, after=reading, roots=read_cache.LAID + ('import_letsgo_world.py',), say=say,
+                            what='the layers and the added places', places=few if lay_layers is layers else None)
     if world != stands:
         named_write.lay(world, stands, only)
         shutil.rmtree(world, ignore_errors=True)

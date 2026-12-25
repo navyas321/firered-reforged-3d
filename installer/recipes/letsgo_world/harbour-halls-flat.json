@@ -1,0 +1,17 @@
+{
+ "id": "harbour-halls-flat",
+ "areas": [
+  "birth_island_exterior",
+  "five_island",
+  "four_island",
+  "navel_rock_exterior",
+  "one_island",
+  "seven_island",
+  "six_island",
+  "three_isle_port",
+  "two_island"
+ ],
+ "changes": "The ferry houses of the Sevii harbours stand on the water: no square of raised lawn is left under them",
+ "gains": "The harbours look as a house on the water should",
+ "at": "2.1.3"
+}
