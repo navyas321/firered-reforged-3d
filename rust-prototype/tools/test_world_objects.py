@@ -11,6 +11,13 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'letsgo'))
 import game_data  # noqa: E402
 MAPS = ROOT / 'reference/pokefirered/data/maps'
+if not (ROOT / 'reference' / 'pokefirered').is_dir():
+    WHY = 'no FireRed reference folder (reference/pokefirered) in this tree'
+    if __name__ == '__main__':
+        print('SKIP ' + WHY)
+        raise SystemExit(0)
+    import pytest
+    pytest.skip(WHY, allow_module_level=True)
 world = json.loads(pathlib.Path(game_data.data_file('world.json', ROOT)).read_text(encoding='utf-8'))
 actors = json.loads(pathlib.Path(game_data.data_file('actors.json', ROOT)).read_text(encoding='utf-8'))
 core = json.loads(pathlib.Path(game_data.data_file('core.json', ROOT)).read_text(encoding='utf-8'))
