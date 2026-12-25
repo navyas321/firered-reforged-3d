@@ -2411,13 +2411,19 @@ pub(super) fn sync(
         *MADE_GROUND.write().unwrap_or_else(std::sync::PoisonError::into_inner) = s.world.maps.iter().find(|m| m.id == s.game.map)
             .map(|m| zone_solid.as_ref().map_or_else(Default::default, |z| tall_cells(m, &z.beside)));
         state.world = world_frame(&p, &s, &scenery, &screen, &field, zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path()));
-        let made = s.world.maps.iter().any(|m| m.id == s.game.map && !m.heights.is_empty());
-        let surface = state.world.filter(|_| made && s.game.surf.is_some()).map(|frame| frame.origin.y);
+        let surface = state.world.and(sea_level());
         if let Some(sea) = sea.as_mut() {
-            sea.0 = surface.zip(session.as_ref()).map(|(surface, session)| sea_row(surface, &session.data, &catalog, &screen));
+            let map = s.world.maps.iter().find(|m| m.id == s.game.map);
+            sea.0 = surface.zip(session.as_ref()).zip(state.world).zip(map).map(|(((surface, session), frame), map)| {
+                // Each stands by the cell under it: in the water as its kind does there, on land on its feet.
+                let wet = |b: usize| {
+                    let (x, z) = cell_under(frame, battle_strip::aside(b), screen.battle.double, b);
+                    map.water(firered_native_prototype::Cell(x, z))
+                };
+                sea_row(surface, &session.data, &catalog, &screen, &wet)
+            });
         }
-        // (on the water nothing stands higher or lower than its face: the ground under it is the bed)
-        battle_strip::set_lifts(state.world.filter(|_| surface.is_none()).map_or([0.; 8], |frame| place_lifts(&p, &s, &scenery, &screen, frame)));
+        battle_strip::set_lifts(state.world.map_or([0.; 8], |frame| place_lifts(&p, &s, &scenery, &screen, frame)));
         battle_strip::set_back_room(state.world.map_or(f32::MAX, |frame| back_room_for(&s, &p, &scenery, &screen, frame)));
         battle_strip::set_arc_room(state.world.map_or(0., |frame| arc_room_for(&s, &p, &scenery, &screen, frame)));
         if camera_measure::on() {
@@ -2435,13 +2441,13 @@ pub(super) fn sync(
 }
 
 /// What a battle on the water says of its stage (battles at sea): the face's level and each battler's kind and measures.
-fn sea_row(surface: f32, data: &firered_native_prototype::core::Data, catalog: &models::Catalog, screen: &battle_screen::Screen) -> models::SeaRow {
+fn sea_row(surface: f32, data: &firered_native_prototype::core::Data, catalog: &models::Catalog, screen: &battle_screen::Screen, wet: &dyn Fn(usize) -> bool) -> models::SeaRow {
     use firered_native_prototype::battle_sea;
     /// FireRed's LEVITATE and the machine number of HM03 (SURF).
     const LEVITATE: u8 = 26;
     const SURF_MACHINE: usize = 52;
     let mut battlers = [None; 4];
-    for (slot, mon) in screen.battle.mons.iter().take(4).enumerate() {
+    for (slot, mon) in screen.battle.mons.iter().take(4).enumerate().filter(|(slot, _)| wet(*slot)) {
         let key = mon.kind_key();
         let id = data.ids.get(&format!("SPECIES_{}", key.to_uppercase())).copied();
         let walk = catalog.walk_low(&key);
@@ -2482,9 +2488,12 @@ fn back_room_for(s: &Simulation, p: &Preferences, scenery: &models::Scenery, scr
 /// either way: every Pokemon and person stands on the ground under it, not on the origin's level.
 fn place_lifts(p: &Preferences, s: &Simulation, scenery: &models::Scenery, screen: &battle_screen::Screen, frame: Frame) -> [f32; 8] {
     let layout = Layout { double: screen.battle.double, pair: screen.second_person(), frame };
+    let map = s.world.maps.iter().find(|m| m.id == s.game.map);
     let on = |place: usize, local: Vec3| {
         let w = frame.world(local + Vec3::X * battle_strip::aside(place));
-        (scenery.ground(p.letsgo_scenery, &s.game.map, w.x, w.z) - frame.origin.y).clamp(-1., 1.)
+        let wet = map.is_some_and(|m| m.water(firered_native_prototype::Cell(w.x.round() as i32, w.z.round() as i32)));
+        let under = sea_level().filter(|_| wet).unwrap_or_else(|| scenery.ground(p.letsgo_scenery, &s.game.map, w.x, w.z));
+        (under - frame.origin.y).clamp(-1., 1.)
     };
     let mut lifts = [0.; 8];
     for b in 0..layout.count() {
@@ -2513,7 +2522,11 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
     // Every map: a cave, a tower or a hideout stands the battle on its own floor between its own walls, as a route does (a place with no
     // room for the row gets the far set of its own kind, `far_set`, never the outdoor one).
     let map = s.world.maps.iter().find(|m| m.id == s.game.map)?;
-    if !on_the_field(map, s.game.surf.is_some()) {
+    // Step 7: a battle fished from the bank stands across the shore (the sea's switch alone decides it).
+    let surfing = s.game.surf.is_some();
+    let shore = !surfing && screen.battle.catch_context.on_water && sea_asked() && !map.heights.is_empty();
+    *SEA_LEVEL.write().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    if !on_the_field(map, surfing || shore) {
         return None;
     }
     let red = s.displayed;
@@ -2530,17 +2543,26 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
         let faces = firered_native_prototype::world_zone::solid_triangles(folder, &[drawn, beside].concat());
         let sight = Sight::new(faces, red);
         // At sea the row's floor is the water's face, and its cells the open water on RED's level.
-        let surface = s.game.surf.is_some().then(|| scenery.afloat(p.letsgo_scenery, &map.id, red.x, red.z).unwrap_or(red.y));
-        let red = surface.map_or(red, |y| Vec3::new(red.x, y, red.z));
-        let water = |x: i32, z: i32| map.water(Cell(x, z)) && map.elevation(Cell(x, z)) == s.game.elevation;
+        // (the water's level: under RED on his ride, else of the cell he fishes)
+        let fished = s.game.position.offset(s.game.facing);
+        let cast = if surfing { (red.x, red.z) } else { (fished.0 as f32, fished.1 as f32) };
+        let surface = (surfing || shore).then(|| scenery.afloat(p.letsgo_scenery, &map.id, cast.0, cast.1).unwrap_or(red.y));
+        let red = surface.filter(|_| surfing).map_or(red, |y| Vec3::new(red.x, y, red.z));
+        let water = |x: i32, z: i32| map.water(Cell(x, z)) && (shore || map.elevation(Cell(x, z)) == s.game.elevation);
         let near = |at: Vec3, r: f32| sight.near(at, r);
         let walkable = |x: i32, z: i32| match surface {
-            Some(y) => battle_strip::open_water(x, z, y, &water, &near),
+            Some(y) => battle_strip::open_water(x, z, y, &water, &near) || (shore && map.terrain_walkable(Cell(x, z))),
             None => map.terrain_walkable(Cell(x, z)),
         };
-        let ground = |x: f32, z: f32| surface.unwrap_or_else(|| scenery.ground(p.letsgo_scenery, &map.id, x, z));
+        let ground = |x: f32, z: f32| {
+            let on_water = surfing || shore && water(x.round() as i32, z.round() as i32);
+            surface.filter(|_| on_water).unwrap_or_else(|| scenery.ground(p.letsgo_scenery, &map.id, x, z))
+        };
         let mons = vec![0.7; if double { 4 } else { 2 }];
         let found = outdoor_row(red, way, double, person.is_some(), &mons, &sight, &walkable, &ground);
+        // (what was hooked comes up in the water, or there is no row)
+        let found = found.filter(|row| !shore || on_cell(*row, double, 1, &water));
+        *SEA_LEVEL.write().unwrap_or_else(std::sync::PoisonError::into_inner) = surface.filter(|_| found.is_some());
         eprintln!("[battle-strip] {} ({}): outdoor row {:?}", map.id, map.map_type, found);
         return found.map(|row| {
             battle_strip::set_home(Some(row.eye));
@@ -2569,6 +2591,23 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
         "the row stands on the world".to_string()
     });
     found
+}
+
+/// The water's face a battle on the water (or across the shore) stands by: set when its row is chosen.
+static SEA_LEVEL: std::sync::RwLock<Option<f32>> = std::sync::RwLock::new(None);
+fn sea_level() -> Option<f32> {
+    *SEA_LEVEL.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The cell under battler `b`'s place in `row`.
+fn cell_under(frame: Frame, aside: f32, double: bool, b: usize) -> (i32, i32) {
+    let at = if double { DOUBLE_SPOTS[b] } else { SINGLE_SPOTS[b] };
+    let w = frame.world(at + Vec3::X * aside);
+    (w.x.round() as i32, w.z.round() as i32)
+}
+fn on_cell(row: Row, double: bool, b: usize, water: &dyn Fn(i32, i32) -> bool) -> bool {
+    let (x, z) = cell_under(row.frame, row.aside[b], double, b);
+    water(x, z)
 }
 
 /// Step 3 of the outdoor camera (D-1815): the row about RED, who never moves: turned towards the foe (`way`), else 15 to 75 degrees
@@ -3481,6 +3520,13 @@ mod tests {
         assert!(!stands_on_field(&map, true, false, true), "surfing: the arena");
         assert!(stands_on_field(&map, false, true, true), "the sea's switch: on the water");
         assert!(!stands_on_field(&map, false, true, false), "and it says nothing of the land");
+        // Step 7: fished facing north from a bank, the hooked Pokemon stands on a water cell.
+        let water = |_: i32, z: i32| z < 0;
+        let sight = Sight::new(Vec::new(), Vec3::ZERO);
+        let ground = |_: f32, z: f32| if z.round() < 0. { -0.2 } else { 0. };
+        let row = outdoor_row(Vec3::ZERO, Vec2::new(0., -1.), false, false, &[0.7, 0.7], &sight, &|_, _| true, &ground).expect("an open shore has a row");
+        assert!(on_cell(row, false, 1, &water), "the foe is in the water: {:?}", cell_under(row.frame, row.aside[1], false, 1));
+        assert!(!on_cell(row, false, 0, &water), "and his own Pokemon on the bank");
         assert!(asks_spot(Some("spot")) && !asks_spot(Some("arena")) && !asks_spot(None));
     }
 
