@@ -1056,6 +1056,46 @@ mod tests {
         assert!(a.angle_between(Quat::from_rotation_z(0.5)) < 1e-4, "{a:?}");
     }
 
+    fn strip_of(tail: [f32; 3]) -> super::made_move::Sprite {
+        use super::made_move;
+        made_move::Sprite {
+            file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 1.], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: made_move::Blend::Over,
+            second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
+            lens: false, strip: vec![([0.; 3], [1.; 4]), (tail, [1.; 4])], lie: None, apart: None, bend: 1.,
+        }
+    }
+
+    fn points(mesh: &bevy::prelude::Mesh) -> (Vec<[f32; 2]>, Vec<bevy::prelude::Vec3>) {
+        use bevy::mesh::VertexAttributeValues as V;
+        use bevy::prelude::{Mesh, Vec3};
+        let Some(V::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else { panic!("uv") };
+        let Some(V::Float32x3(at)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!("positions") };
+        (uv.clone(), at.iter().map(|p| Vec3::from(*p)).collect())
+    }
+
+    /// A trail said to lie across has its picture's u from side to side and v from head to tail (Let's Go's own program); with no
+    /// word it lies as it did.
+    #[test]
+    fn a_trail_said_to_lie_across_has_the_pictures_long_way_along_it() {
+        use bevy::prelude::Vec3;
+        let s = strip_of([-1., 0., 0.]);
+        assert_eq!(points(&super::strip_mesh(&s, Vec3::Z, true, false)).0, [[0., 0.], [1., 0.], [0., 1.], [1., 1.]]);
+        assert_eq!(points(&super::strip_mesh(&s, Vec3::Z, false, false)).0, [[0., 0.], [0., 1.], [1., 0.], [1., 1.]]);
+    }
+
+    /// A ribbon turns by its program's formula (up for the vector the file does not say): flying east, seen 48 degrees down, its
+    /// cross-piece stands nearly upright and shows 0.38 of its width.
+    #[test]
+    fn a_ribbon_turns_by_its_programs_formula_not_flat_to_the_eye() {
+        use bevy::prelude::Vec3;
+        let s = strip_of([-1.8, 0., 0.]);
+        let at = points(&super::strip_mesh(&s, Vec3::new(0., 0.743, 0.669), true, true)).1;
+        for pair in at.chunks(2) {
+            let cross = (pair[0] - pair[1]).normalize();
+            assert!(cross.dot(Vec3::new(0., 0.940, 0.342)).abs() > 0.999, "{cross}");
+        }
+    }
+
     /// A stretched card's long side is its way, rolled about it to the eye: HYPER BEAM's streaks, flown along nearly toward the
     /// eye, were laid level across the picture as plates 5 metres wide.
     #[test]

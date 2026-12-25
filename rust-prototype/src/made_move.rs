@@ -3898,6 +3898,17 @@ mod tests {
         assert!(p[1].abs() < 1e-3 && (p[2].abs() - 1.).abs() < 1e-3, "{p:?}");
     }
 
+    /// The strip is laid with its emitter's second colour and combine, as the head is (Let's Go's program adds it to the picture).
+    #[test]
+    fn a_trail_keeps_its_emitters_second_colour() {
+        let made = brilliant(r#"{"count":1,"life":20,"size":[1,1,1],"direction":[0,0,1],"push":0.5,"combine":"add","colour_2":[[0,0.2,0.1,0]],"trail":{"life":0.5,"width":2,"world":true,"lay":"across","facing":"ribbon"}}"#);
+        let drawn = made.sprites(16., anchor);
+        let strip = drawn.iter().find(|s| !s.strip.is_empty()).expect("the trail");
+        assert!(strip.second.is_some() && strip.combine == Combine::Add, "{:?} {:?}", strip.second, strip.combine);
+        let trail = made.files["f"][0].trail.as_ref().expect("read");
+        assert_eq!((trail.lay.as_str(), trail.facing.as_str()), ("across", "ribbon"));
+    }
+
     #[test]
     fn a_trail_runs_back_along_the_particles_own_way() {
         let of = |more: &str, frame: f32| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"direction":[0,0,1],"push":0.5{more}}}"#)).sprites(frame, anchor);
