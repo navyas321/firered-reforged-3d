@@ -3753,8 +3753,10 @@ mod tests {
             let s = Made::parse(&text).expect("the made-up move reads").sprites(0., anchor).remove(0);
             (s.lens, s.pos)
         };
-        assert_eq!(of(30., "[0,-3,0]", 9), (true, [0., -0.03, 0.3]));
-        assert_eq!(of(0., "[0,0,-100]", 9), (true, [0., 0., 1.]));
+        // Computed places: compared within a hundredth of a millimetre, never to the last digit.
+        for (got, want) in [(of(30., "[0,-3,0]", 9), [0., -0.03, 0.3]), (of(0., "[0,0,-100]", 9), [0., 0., 1.])] {
+            assert!(got.0 && (0..3).all(|i| (got.1[i] - want[i]).abs() < 1e-5), "{got:?} {want:?}");
+        }
         assert!(!of(30., "[0,-3,0]", 1).0);
     }
 

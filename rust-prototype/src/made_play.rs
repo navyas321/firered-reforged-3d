@@ -793,8 +793,12 @@ mod tests {
         let anchor = |who: usize, _: u32| Anchor { pos: [0., 0., if who == 0 { 0. } else { 6. }], yaw: 0. };
         let own = (Vec3::ZERO, Vec3::Z, 1.);
         let of = |who| shot_pose(Some(Shot { who, node: 0, eye: [0., 100., 500.], look: [0., 100., 0.], fov: 40., own: false }), anchor, own);
-        assert_eq!((of(0).0, of(0).1), (Vec3::new(0., 1., 5.), Vec3::new(0., 1., 0.)));
-        assert_eq!((of(1).0, of(2).0), (Vec3::new(0., 1., 11.), Vec3::new(0., 1., 8.)));
+        // Computed places: compared within a hundredth of a millimetre, never to the last digit.
+        let near = |a: Vec3, b: Vec3| assert!(a.abs_diff_eq(b, 1e-5), "{a} {b}");
+        near(of(0).0, Vec3::new(0., 1., 5.));
+        near(of(0).1, Vec3::new(0., 1., 0.));
+        near(of(1).0, Vec3::new(0., 1., 11.));
+        near(of(2).0, Vec3::new(0., 1., 8.));
     }
 
     #[test]
