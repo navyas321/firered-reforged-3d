@@ -960,6 +960,10 @@ impl Actors {
                 .is_none_or(|a| a.task.is_none())
         }
     }
+    /// Whether a script is walking or turning the player now (`moving` answers for the people only).
+    pub fn player_walking(&self) -> bool {
+        self.player.is_some()
+    }
     pub fn clear_tasks(&mut self) {
         self.player = None;
         for a in &mut self.actors {
@@ -1156,13 +1160,17 @@ impl Actors {
         scripts
     }
     /// A frame of the boulders sinking into their holes (the game's own: FireRed's boulder only vanishes, HandleBoulderFallThroughHole);
-    /// one that has sunk for `BOULDER_FALL_FRAMES` is gone from the room.
-    pub fn advance_falls(&mut self) {
+    /// one that has sunk for `BOULDER_FALL_FRAMES` is gone from the room, and from `world`'s people, which are the player's collision:
+    /// with no script running nothing else makes them again, so the hole stayed shut to him (BUG-5e1a7b6d).
+    pub fn advance_falls(&mut self, world: &mut World) {
         for a in &mut self.actors {
             if let Some(f) = a.fall {
                 if f + 1 >= BOULDER_FALL_FRAMES {
                     a.present = false;
                     a.fall = None;
+                    if let Some(map) = world.maps.iter_mut().find(|m| m.id == self.map) {
+                        map.npcs.retain(|n| n.local_id == 0 || n.local_id != a.object.local_id);
+                    }
                 } else {
                     a.fall = Some(f + 1);
                 }
@@ -2070,7 +2078,7 @@ mod tests {
     #[test]
     fn a_boulder_at_rest_on_a_hole_falls_through_and_names_its_reveal_flag() {
         let data = Data::source();
-        let world = World::load(&crate::game_data("world.json")).unwrap();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
         let object = data.maps["seafoam_islands_1f"].objects.iter().find(|o| o.script == "EventScript_StrengthBoulder").cloned().expect("the 1F has boulders");
         assert_ne!(object.trainer_type, 0, "a boulder's template names the flag of the one below");
         let core = crate::core::Data::source();
@@ -2080,16 +2088,20 @@ mod tests {
         actors.push_actor(object.clone(), true, true);
         assert!(actors.boulders_through_holes(&world, &mut state).is_empty(), "on its own cell it is not on a hole");
         actors.actors[0].at = Cell(21, 8);
+        actors.sync(&mut world, &state);
+        let on_the_hole = |w: &World| w.map("seafoam_islands_1f").npcs.iter().any(|n| n.claims(Cell(21, 8)));
+        assert!(on_the_hole(&world), "the player is stopped by it while it is there");
         assert_eq!(actors.boulders_through_holes(&world, &mut state), vec![u16::from(object.trainer_type)]);
         let id = object.local_id;
         assert_eq!(actors.fall_progress(id), Some(0.), "it sinks first");
         assert!(actors.boulders_through_holes(&world, &mut state).is_empty(), "and falls once");
         for _ in 0..BOULDER_FALL_FRAMES - 1 {
-            actors.advance_falls();
+            actors.advance_falls(&mut world);
         }
         assert!(actors.fall_progress(id).is_some_and(|p| p > 0.9), "nearly down");
-        actors.advance_falls();
-        assert!(!actors.actors[0].present, "it is gone from the room"); 
+        actors.advance_falls(&mut world);
+        assert!(!actors.actors[0].present, "it is gone from the room");
+        assert!(!on_the_hole(&world), "and the hole is open to the player, with no script run since");
     }
 
     /// BUG-08d25b3b (the play test at Seafoam Islands 1F): HandleBoulderFallThroughHole removes the boulder as `removeobject` removes an object
@@ -2122,7 +2134,7 @@ mod tests {
         assert!(state.events.flag_get(flag), "removed: its own flag is set");
         assert!(!state.events.flag_get(reveal), "the boulder below is shown");
         for _ in 0..BOULDER_FALL_FRAMES {
-            actors.advance_falls();
+            actors.advance_falls(&mut world.clone());
         }
         assert!(!actors.actors[i].present, "it has gone down");
         assert!(!actors.spawn_cleared(&state) && !actors.actors[i].present, "it is not made again on its own cell {home:?}");

@@ -78,3 +78,19 @@ if __name__ == '__main__':
     test_the_check_names_a_wrong_name_and_an_unexplained_whole_group()
     test_every_row_resolves_to_a_named_set_or_says_why_it_is_the_whole_group()
     print('OK')
+
+
+# Let's Go's zones that no rows file lays FireRed's place on.
+NO_ROWS = ('gogo_park01', 'gogo_play01', 'r016g0101', 'r016g0102', 'r016g0201', 'r020d0104_2', 'r020d0105_2')
+
+
+def test_every_name_a_world_row_holds_is_a_zone():
+    """The S.S. Anne's pier was named 'ssanne_exterior', FireRed's place; its zone is t006r0301, so no update made it again. The zones without
+    Let's Go's files: those a rows file lays a place on, the places we add (named as FireRed's are), and Let's Go's own few with no rows."""
+    held = [json.load(open(p, encoding='utf-8')) for p in glob.glob(os.path.join(HERE, 'layers', 'rows', '*.json'))]
+    zones = {row['zone'] for row in held} | (map_names() - {row['firered'] for row in held}) | set(NO_ROWS)
+    assert 'ssanne_exterior' not in zones and 't006r0301' in zones
+    rows = [json.load(open(p, encoding='utf-8')) for p in sorted(glob.glob(os.path.join(RECIPES, 'letsgo_world', '*.json')))]
+    assert len(rows) > 150, 'the rows were not read'
+    wrong = [f"{r['id']}: {a}" for r in rows if isinstance(r.get('areas'), list) for a in r['areas'] if a != 'all' and a not in zones]
+    assert not wrong, wrong

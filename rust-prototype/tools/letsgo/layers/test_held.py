@@ -508,3 +508,12 @@ def test_a_story_line_keeps_no_cell_its_ways_are_parted_without():
     layer["triggers"][0]["cells"] = [[2, 0], [3, 1]]
     close.trim_lines(maps, zones, layer)
     assert layer["triggers"][0]["cells"] == [[2, 0], [3, 1]]
+
+
+def test_a_boulder_standing_on_the_other_floor_parts_the_ladders_it_parts_for_the_player():
+    """Victory Road 3F joined 2F's ladder behind barrier 2 to the others on bare collision, so the gate's leak was excused."""
+    stone = dict(graphics="OBJ_EVENT_GFX_PUSHABLE_BOULDER", at=[1, 0], local_id=1, flag="0", script="")
+    maps = {"a": place("a", ["..#..", "..#.."], warps=[{"at": [1, 0], "map": "up", "to": [0, 0]}, {"at": [3, 0], "map": "up", "to": [2, 0]}]),
+            "up": place("up", ["..."], npcs=[stone])}
+    assert held.round_ways(maps["a"], maps, set()) == {}
+    assert held.round_ways(maps["a"], maps, {"strength"}) == {"warp:1,0": {"warp:3,0"}, "warp:3,0": {"warp:1,0"}}

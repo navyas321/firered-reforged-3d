@@ -88,6 +88,19 @@ def own(place, cells, walked, triggers=(), held=()):
 GAP = 4  # the most cells a wall across a gap takes: more is no gap, and no cells are scattered to make one
 
 
+def straight(floor, sources, sinks, free, got):
+    """A straight run of `free` cells, as few as `got`, that parts `sources` from `sinks` as `got` does: the nearest to it. `got` where
+    there is none: a wall of blocks set cornerwise stands like a flight of steps."""
+    sources, sinks = sources & floor, sinks & floor
+    lines = []
+    for x, y in free:
+        for dx, dy in ((1, 0), (0, 1)):
+            run = {(x + k * dx, y + k * dy) for k in range(len(got))}
+            if run <= free and not run & (sources | sinks) and not any(p & sources and p & sinks for p in parts(floor - run)):
+                lines.append((sum(min(abs(a - c) + abs(b - d) for c, d in got) for a, b in run), sorted(run)))
+    return set(min(lines)[1]) if lines else got
+
+
 def walls(place, cells, walked, held=(), gap=GAP):
     """Where two rooms FireRed parts are one piece of the made floor and a gap of at most `gap` cells joins them: the cells of the wall
     across it. Everything of each room stays walked to from its own way, and no thing or way is walled over. -> {cell}."""
@@ -113,6 +126,7 @@ def walls(place, cells, walked, held=(), gap=GAP):
             got = close.cut(floor, sources, sinks, floor - taken)
             if not got or len(got) > gap:
                 continue
+            got = straight(floor, sources, sinks, floor - taken, got)
             left = floor - got
             # everything of each room stays on the piece its own way opens onto
             whole = True
