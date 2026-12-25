@@ -36,7 +36,7 @@ def pairs(place, cells, sides, walked):
             for how in [meet(walked, made[a], made[b])] if how and not meet(free, theirs[a], theirs[b])]
 
 
-def apart(place, cells, walked, grid, entrance, turned, facing, held=(), lines=()):
+def apart(place, cells, walked, grid, entrance, turned, facing, held=(), lines=(), under=()):
     """Stands apart the trainers of a failing pair: the second goes to the nearest free cell of his part of the room from which the two
     do not meet (the first, where the second has none), at FireRed's offset from the other where the floor has it. Where he still cannot
     from there looking as the zone turned him, he looks as FireRed has him. `facing`: the way each one's spot turns him. Moves `cells`,
@@ -66,7 +66,7 @@ def apart(place, cells, walked, grid, entrance, turned, facing, held=(), lines=(
             ground = water if here in water else land
             taken = {tuple(c) for i, c in cells.items() if i != mover and not i.startswith('trigger:')} | {tuple(entrance)}
             shut = {tuple(c) for c in held}
-            floor = ground - shut - taken
+            floor = ground - shut - taken - set(under)      # nobody is stood into furniture
             near = anchors.distances(ground, here)
             start = tuple(entrance) if ground is land else here
             reached = set(anchors.distances(ground - shut - taken, start)) if ground is land else set(near)

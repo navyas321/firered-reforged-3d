@@ -544,11 +544,13 @@ def open_cards(files, out_dir):
     """Marks each flat particle of `files` whose picture still shows at the border of a cell: its card's straight edges are seen
     (the shape is another picture's, not read). A mesh has its own shape and a trail its own rule (`square_ends`).
     A sheet drawn twice along an axis is taken to hold half as many cells there where that closes the card (a reading from the
-    pictures: four told and drawn twice is a sheet of two whole puffs)."""
+    pictures: four told and drawn twice is a sheet of two whole puffs). So for a streak too (two told and drawn twice is one
+    whole burst, not its two halves), which is otherwise not marked: its ends are its own shape."""
     for name, emitters in files.items():
         for e in emitters:
             drawn = e.get('picture', {}).pop('drawn', None)
-            if drawn and card(e) and shows_at_border(name, e, out_dir):
+            streak = bool(e.get('picture')) and e.get('draw') == 'stretched' and 'mesh' not in e and 'trail' not in e
+            if drawn and (card(e) or streak) and shows_at_border(name, e, out_dir):
                 told = e['picture']['across'], e['picture']['down']
                 e['picture']['across'], e['picture']['down'] = drawn
                 if shows_at_border(name, e, out_dir):
@@ -576,7 +578,7 @@ STOOD_IN = frozenset(('damage',))
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
 DRAWN = frozenset(('slide', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
-                   'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail'))
+                   'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode')
 # Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).
