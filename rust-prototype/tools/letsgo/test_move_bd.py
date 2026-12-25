@@ -136,3 +136,10 @@ def test_the_lens_command_puts_its_particle_before_the_lens():
 
 def test_the_lens_command_holds_no_move():
     assert made.lacks({'steps': [{'do': 'particle_lens', 'at': 0, 'to': 1, 'handle': 1}], 'unread': []}, {}, {}) == []
+
+
+def test_the_cameras_pan_and_orbit_are_read():
+    move = bd.convert([command(41, 'CameraRotatePos', end=59, angle='7', move='6'), command(70, 'CameraRotateTrg', angle='-80', move='2')], 296)
+    assert move['unread'] == []
+    assert [(s['do'], s['at'], s['to'], s['angle'], s['ease']) for s in move['steps']] == [('camera_pan', 41, 59, 7.0, 6), ('camera_orbit', 70, 70, -80.0, 2)]
+    assert made.lacks({'steps': move['steps'], 'unread': []}, {}, {}) == []

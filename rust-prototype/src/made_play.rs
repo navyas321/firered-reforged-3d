@@ -483,7 +483,9 @@ pub(super) fn draw(
         let ahead = (to.1 - to.0).normalize_or_zero();
         let along = |bit: u32, way: Vec3| if axis & bit != 0 { way * size } else { Vec3::ZERO };
         let shake = if axis & 7 == 0 { Vec3::Y * size } else { along(1, Vec3::Y) + along(2, ahead.cross(Vec3::Y).normalize_or_zero()) + along(4, ahead) };
-        *camera.0 = Transform::from_translation(from.0.lerp(to.0, k) + shake).looking_at(from.1.lerp(to.1, k) + shake, Vec3::Y);
+        let target = still(1, 0).pos;
+        let (stood, sees) = made_move::turned_view(from.0.lerp(to.0, k).to_array(), from.1.lerp(to.1, k).to_array(), target, at.turn(k));
+        *camera.0 = Transform::from_translation(Vec3::from(stood) + shake).looking_at(Vec3::from(sees) + shake, Vec3::Y);
         if let Projection::Perspective(p) = &mut *camera.1 {
             p.fov = from.2 + (to.2 - from.2) * k;
         }

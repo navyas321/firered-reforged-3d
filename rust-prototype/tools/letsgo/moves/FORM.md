@@ -55,6 +55,8 @@ A reader passes over keys and kinds it does not know.
 | `damage` | who | the moment the HP bar moves |
 | `trainers` | visible | the trainers hidden and shown (Brilliant Diamond's `TrainerDisp` names one place; taken for all, a reading) |
 | `camera_to` | who, node, pos, look, fov, rate, ease | the camera goes to a place measured from a Pokemon, looking at `look` from the same |
+| `camera_pan` | `angle`, ease | the view that stands is turned about the camera's own place by `angle` degrees about the upright, toward the side its target stands on, until the next camera step. Brilliant Diamond's `CameraRotatePos` (a reading) |
+| `camera_orbit` | `angle`, ease | the camera goes round the point it looks at by `angle` degrees about the upright, at the same distance and height. Brilliant Diamond's `CameraRotateTrg` (read from the files, not seen) |
 | `camera_pos` | pos, look, fov, ease, relative | the camera goes to a spot; `relative` with no shot before it: beside the battle's own |
 | `camera_reset` | ease, all | back to the battle's view |
 | `camera_shake` | srate, erate, dec, axis, who | the camera shakes |

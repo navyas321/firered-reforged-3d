@@ -24,6 +24,8 @@ pub struct Step {
     pub to: f32,
     /// A particle step that started earlier than it is shown: nothing of it is drawn before this frame.
     pub from: f32,
+    /// The degrees of a `camera_pan` or a `camera_orbit`.
+    pub angle: f32,
     /// The lens command's place before the camera (`particle_lens`): how far ahead, and its offset.
     pub length: f32,
     pub ofs: [f32; 3],
@@ -616,6 +618,33 @@ pub struct Camera {
     pub to: Option<Shot>,
     pub k: f32,
     pub ease: u32,
+    /// The degrees the view before and the view now are turned (`camera_pan`, `camera_orbit`); a new view starts unturned.
+    pub turn_from: [f32; 2],
+    pub turn_to: [f32; 2],
+}
+
+impl Camera {
+    /// The turn at share `k` of the way (the angle glides, not the places).
+    pub fn turn(&self, k: f32) -> [f32; 2] {
+        std::array::from_fn(|i| self.turn_from[i] + (self.turn_to[i] - self.turn_from[i]) * k)
+    }
+}
+
+/// The view `eye`, `look` turned about the upright: by `pan` degrees the look point goes round the eye, toward the side `target` stands
+/// on; by `orbit` degrees the eye goes round the look point (its sign as the file says it).
+pub fn turned_view(eye: [f32; 3], look: [f32; 3], target: [f32; 3], [pan, orbit]: [f32; 2]) -> ([f32; 3], [f32; 3]) {
+    // About y by `degrees`: ahead (+z) goes toward +x.
+    let round = |v: [f32; 3], degrees: f32| {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        [cos * v[0] + sin * v[2], v[1], cos * v[2] - sin * v[0]]
+    };
+    let from = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| a[i] - b[i]) };
+    let to = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| a[i] + b[i]) };
+    let (ahead, toward) = (from(look, eye), from(target, eye));
+    let side = if ahead[2] * toward[0] - ahead[0] * toward[2] < 0. { -1. } else { 1. };
+    let look = if pan != 0. { to(eye, round(ahead, pan * side)) } else { look };
+    let eye = if orbit != 0. { to(look, round(from(eye, look), orbit)) } else { eye };
+    (eye, look)
 }
 
 /// How far a camera is along its way at share `k` of its step's time, by the step's ease number. 8 runs fast first and 7 slow
@@ -1012,13 +1041,21 @@ impl Made {
     /// Whether the move's file places the camera anywhere (a `camera_reset` alone places nothing). One that never does is seen
     /// from the battle's home view for its length (D-1725).
     pub fn places_camera(&self) -> bool {
-        self.steps.iter().any(|s| matches!(s.what.as_str(), "camera_to" | "camera_pos"))
+        self.steps.iter().any(|s| matches!(s.what.as_str(), "camera_to" | "camera_pos" | "camera_pan" | "camera_orbit"))
     }
 
     /// The camera at a frame: a step that takes no time is a cut.
     pub fn camera(&self, frame: f32) -> Camera {
-        let mut now = Camera { from: None, to: None, k: 1., ease: 0 };
+        let mut now = Camera { from: None, to: None, k: 1., ease: 0, turn_from: [0.; 2], turn_to: [0.; 2] };
         for s in self.steps.iter().filter(|s| s.at <= frame) {
+            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            // A pan or an orbit turns whatever view stands, and holds until the next camera step.
+            if let Some(i) = ["camera_pan", "camera_orbit"].iter().position(|w| s.what == *w) {
+                let mut turn = now.turn_to;
+                turn[i] += s.angle;
+                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: turn };
+                continue;
+            }
             let to = match s.what.as_str() {
                 "camera_to" => Some(Shot { who: s.who, node: s.node, eye: s.pos, look: s.look, fov: s.fov, own: false }),
                 "camera_reset" => None,
@@ -1034,8 +1071,7 @@ impl Made {
                 },
                 _ => continue,
             };
-            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
-            now = Camera { from: now.to, to, k, ease: s.ease };
+            now = Camera { from: now.to, to, k, ease: s.ease, turn_from: now.turn_to, turn_to: [0.; 2] };
         }
         now
     }
@@ -1165,7 +1201,7 @@ impl Made {
     /// Whether the move has the camera at a frame: a shot of its own, or a shake of the one that stands.
     pub fn holds_camera(&self, frame: f32) -> bool {
         let at = self.camera(frame);
-        at.from.is_some() || at.to.is_some() || self.shake(frame) != 0.
+        at.from.is_some() || at.to.is_some() || at.turn_from != [0.; 2] || at.turn_to != [0.; 2] || self.shake(frame) != 0.
     }
 
     /// The camera shake's axis bits at a frame.
@@ -3647,6 +3683,35 @@ mod tests {
         assert_eq!(of(""), 0.);
         assert_eq!(of(r#","turn_random":6.2832"#), 0.);
         assert!((of(r#","rotation":3.1416"#) - std::f32::consts::PI).abs() < 1e-3);
+    }
+
+    /// `camera_pan` turns the view where it stands, toward the side its target is on; `camera_orbit` takes the eye round what it looks at.
+    #[test]
+    fn a_pan_turns_the_view_where_it_stands() {
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-3);
+        let (eye, look) = turned_view([0.; 3], [0., 0., 10.], [5., 0., 10.], [7., 0.]);
+        assert!(eye == [0.; 3] && near(look, [1.2187, 0., 9.9255]), "{look:?}");
+        assert!(near(turned_view([0.; 3], [0., 0., 10.], [5., 0., 10.], [3.5, 0.]).1, [0.6105, 0., 9.9813]));
+        assert!(near(turned_view([0.; 3], [0., 0., 10.], [-5., 0., 10.], [7., 0.]).1, [-1.2187, 0., 9.9255]), "the other side");
+    }
+
+    #[test]
+    fn an_orbit_goes_round_what_it_looks_at() {
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-2);
+        let (eye, look) = turned_view([300., 0., 0.], [0.; 3], [0.; 3], [0., -80.]);
+        assert!(look == [0.; 3] && near(eye, [52.09, 0., 295.44]), "{eye:?}");
+        let (eye, _) = turned_view([0., 120., -450.], [0., -10., 0.], [0.; 3], [0., -180.]);
+        assert!(near(eye, [0., 120., 450.]), "{eye:?}");
+    }
+
+    #[test]
+    fn a_move_with_a_pan_alone_places_its_camera() {
+        let m = Made::parse(r#"{"format":1,"move":{"rate":30,"end":120,"steps":[{"at":41,"to":59,"do":"camera_pan","angle":7},{"at":79,"to":110,"do":"camera_reset"}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        assert!(m.places_camera() && m.holds_camera(50.) && !m.holds_camera(10.));
+        let (at, after) = (m.camera(59.), m.camera(110.));
+        assert_eq!((at.turn_from, at.turn_to, after.turn_from, after.turn_to), ([0.; 2], [7., 0.], [7., 0.], [0.; 2]));
+        assert!(m.camera(80.).turn(0.)[0] > 0., "the reset glides back from the pan");
     }
 
     /// The lens command (`particle_lens`) puts its particle before the lens at (ofs x, ofs y, length less ofs z); another handle's stays in the world.
