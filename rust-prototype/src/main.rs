@@ -1877,7 +1877,7 @@ fn main() {
                 firered_native_prototype::crash_log::set_map(&last);
             }
         })
-        .add_systems(Update, (models::eye_scan, models::sleep_eyes, models::sleep_zzz).chain().after(models::update))
+        .add_systems(Update, (models::eye_scan, models::face_scan, models::face_play, models::sleep_eyes, models::sleep_zzz).chain().after(models::update))
         .init_resource::<follow_field::Follow>()
         .init_resource::<follow_field::DayCareScene>()
         .init_resource::<field_fx_draw::FxState>()

@@ -4489,6 +4489,9 @@ fn sleep_motion(has: impl Fn(usize) -> bool) -> usize {
     if has(SLEEP) { SLEEP } else { 0 }
 }
 
+mod faces;
+pub(super) use faces::{face_play, face_scan};
+
 /// An eye part of a Pokemon with a closed step (the importer's `eye_closed` in its material's extras, tools/letsgo/eye_steps.py): the
 /// part's own mesh while the eyes are open, and a copy with its picture's cells moved to the closed one while it sleeps.
 #[derive(Component)]
@@ -4573,7 +4576,7 @@ fn eyes_shut(root: &Character, t: f32, seed: u64) -> bool {
 }
 
 /// Every Pokemon with a closed step blinks, each on its own time; a sleeping battler's eyes stay shut and open the moment it wakes.
-pub(super) fn sleep_eyes(time: Res<Time>, roots: Query<(Entity, &Character)>, children: Query<&Children>, mut eyes: Query<(&mut EyeStep, &mut Mesh3d)>, mut meshes: ResMut<Assets<Mesh>>) {
+pub(super) fn sleep_eyes(time: Res<Time>, roots: Query<(Entity, &Character)>, children: Query<&Children>, mut eyes: Query<(&mut EyeStep, &mut Mesh3d, Option<&faces::FacePart>)>, mut meshes: ResMut<Assets<Mesh>>) {
     let t = time.elapsed_secs();
     for (e, root) in &roots {
         if !root.ready {
@@ -4581,7 +4584,11 @@ pub(super) fn sleep_eyes(time: Res<Time>, roots: Query<(Entity, &Character)>, ch
         }
         let shut = eyes_shut(root, t, e.to_bits());
         for d in children.iter_descendants(e) {
-            if let Ok((mut step, mut mesh)) = eyes.get_mut(d) {
+            if let Ok((mut step, mut mesh, face)) = eyes.get_mut(d) {
+                // A motion that keys its own eyes holds them.
+                if face.is_some_and(|f| f.held) {
+                    continue;
+                }
                 set_eyes(&mut step, &mut mesh, &mut meshes, shut);
             }
         }
