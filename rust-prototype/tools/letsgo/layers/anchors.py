@@ -532,7 +532,7 @@ def swimmers(place, cells, walked, grid, faced, held=()):
     rows, sides = place.get("tiles") or [], {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
     water = {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "~"}
     land = {tuple(c) for c in walked} - water
-    out = []
+    out, cells = [], dict(cells)
     for n in place.get("npcs", []):
         ident = "npc:%d" % n["local_id"]
         here = cells.get(ident)
@@ -550,6 +550,7 @@ def swimmers(place, cells, walked, grid, faced, held=()):
         if best:
             _, _, z, x, way = min(best)
             out.append((ident, (x, z), next(name for name, w in sides.items() if w == way)))
+            cells[ident] = (x, z)      # the next swimmer goes elsewhere
     return out
 
 
