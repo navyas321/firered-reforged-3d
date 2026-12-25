@@ -1062,6 +1062,8 @@ def lay(world, maps, field=None, hand=None):
             cells = {i: tuple(c) for i, c in layer["cells"].items()}
             for ident in anchors.aside(place, cells, posts, layer.get("named", []), ground):
                 layer["cells"][ident] = list(cells[ident])
+            for c in sorted(anchors.doorway(place, cells, posts, layer.get("named", []), ground)):
+                layer.setdefault("blocked", []).append({"cell": list(c), "what": "tree"})
     keep_rowed(layers, alias.read(hand or alias.ROWS))
     for layer in layers:
         rows = zones[layer["zone"]]["cells"]

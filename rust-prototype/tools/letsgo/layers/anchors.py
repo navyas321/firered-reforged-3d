@@ -533,6 +533,25 @@ def aside(place, cells, posts, named, walked, held=()):
     return out
 
 
+def doorway(place, cells, posts, named, walked):
+    """One whom the on-load script posts in a door's only step (Saffron's door guard till Mr. Fuji is rescued) shuts the whole doorway:
+    where the made door has steps beside his that FireRed's door has not, nothing walks in past him there. -> the made cells to shut."""
+    made_of = {(x, z): (a, b) for x, z, a, b in named}
+    width, height = len(place["tiles"][0]), len(place["tiles"])
+    open_at = lambda x, y: 0 <= x < width and 0 <= y < height and not (place["cells"][y * width + x] >> 10) & 3
+    out = set()
+    for w in place.get("warps", []):
+        x, y = w["at"]
+        theirs = [(x + dx, y + dy) for dx, dy in STEPS if open_at(x + dx, y + dy)]
+        door = cells.get("warp:%d,%d" % (x, y))
+        for n in place.get("npcs", []):
+            post = tuple(posts.get(n["local_id"], ()))
+            if door and theirs == [post] and post in made_of:
+                at = made_of[post]
+                out |= {(door[0] + dx, door[1] + dy) for dx, dy in STEPS} & walked - {at}
+    return out
+
+
 BOX, SLACK = 4, 3  # cells: a step box this near one in FireRed is his scene's; he is left where he is only this much farther from it
 
 
