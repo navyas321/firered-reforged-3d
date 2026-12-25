@@ -1282,6 +1282,11 @@ pub(super) fn close_view(feet: Vec3, toward: Vec3, height: f32) -> (Vec3, Vec3) 
     best
 }
 
+/// How tall the battle's views take a Pokemon to be: from the ground to its head where it floats in its idle.
+fn subject_height(rest: f32, _float: f32) -> f32 {
+    rest
+}
+
 /// A close view of one Pokemon from in front of it, on the side `toward` (the foe it faces), low: the user's wind-up shot or the target's
 /// hit shot (MO-20). As far from it as its own height needs.
 pub(super) fn front_view(feet: Vec3, toward: Vec3, height: f32) -> (Vec3, Vec3) {
@@ -3060,6 +3065,16 @@ pub(super) fn hud_style(
 
 #[cfg(test)]
 mod tests {
+    /// DRAGONITE hovers in its idle: the battle's views took it to be as tall as it rests and its head left the frame.
+    #[test]
+    fn a_hovering_models_head_is_in_the_battles_view() {
+        use bevy::prelude::Vec3;
+        let tall = super::subject_height(2.2, 0.6);
+        assert!((tall - 2.8).abs() < 1e-5, "{tall}");
+        let (eye, look) = super::close_view(Vec3::ZERO, Vec3::new(0., 0., 5.), tall);
+        assert!(super::fits(eye, look, &[(Vec3::ZERO, 2.8)], None));
+    }
+
     /// The wide view stands where its case's numbers put it: today's, until measured ones go in.
     #[test]
     fn the_wide_view_stands_by_its_case_s_numbers() {

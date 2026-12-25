@@ -35,6 +35,11 @@ pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32, own: Op
 }
 use std::collections::HashMap;
 
+/// Where a Pokemon's points are counted from when the model names none.
+fn hovering(spot: Vec3, _float: f32, _node: u32) -> Vec3 {
+    spot
+}
+
 /// How far a push (in shares of the target's own size) has thrown the target's body, away from the user.
 pub(super) fn pushed_by(user: Vec3, target: Vec3, push: f32, height: f32) -> Vec3 {
     let mut away = target - user;
@@ -726,6 +731,20 @@ mod tests {
         assert!(end.abs_diff_eq(Vec3::Z, 1e-4), "{end:?}");
         assert!((mesh_turn("mesh", &s, Quat::IDENTITY, Vec3::X) * Vec3::Y).abs_diff_eq(Vec3::Y, 1e-4), "one that is not stretched stands as made");
     }
+    /// A model that stands 2.2 m tall and idles 0.6 m up: a camera placed by its mouth with no named point counts from where it
+    /// floats, so its head is inside the lens (30 degrees) of HYPER BEAM's first shot.
+    #[test]
+    fn a_hovering_models_points_are_counted_from_where_it_floats() {
+        use super::{anchor_at, hovering};
+        use bevy::prelude::Vec3;
+        assert_eq!(hovering(Vec3::ZERO, 0.6, 0), Vec3::ZERO, "the ground under it stays on the ground");
+        let point = Vec3::from(anchor_at(hovering(Vec3::ZERO, 0.6, 2), 0, 2.2, 2, None).pos);
+        assert!((point.y - (0.6 + 2.2 * 0.65)).abs() < 1e-4, "{point}");
+        let (eye, head) = (point + Vec3::new(1.2, 0.6, 3.0), Vec3::new(0., 0.6 + 2.2, 0.));
+        let pitch = |to: Vec3| (to - eye).y.atan2(Vec3::new((to - eye).x, 0., (to - eye).z).length()).to_degrees();
+        assert!((pitch(head) - pitch(point)).abs() < 15., "{}", pitch(head) - pitch(point));
+    }
+
     /// A particle's picture is drawn far larger than its pixels: read with the loader's own default (nearest) its edges are steps.
     #[test]
     fn a_made_moves_picture_is_read_smoothed() {
