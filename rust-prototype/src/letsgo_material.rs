@@ -1882,6 +1882,10 @@ fn uses_ramp(shader: &str) -> bool {
 
 /// A material's flag bits with the ramp bit (bit 1) cleared when the material is a tree that does not use a ramp: a conifer's
 /// second picture is another colour picture (S-6), read as a ramp it drew the conifers grey-white.
+fn conifer_green(_said: &serde_json::Value) -> Option<[f32; 3]> {
+    None
+}
+
 fn tree_bits(kind: u32, shader: &str, flags: u32) -> u32 {
     if kind == KIND_TREE && !uses_ramp(shader) { flags & !(1 << 1) } else { flags }
 }
@@ -4410,6 +4414,18 @@ mod plain_tree_tests {
             j["lg"]["tex1"] = t.into();
         }
         GltfMaterialExtras { value: j.to_string() }
+    }
+
+    /// Let's Go's Route 1 shows its fir deep green: drawn with Shadow_Color over the leaf picture's navy foot it was near black.
+    #[test]
+    fn a_conifers_shade_is_its_own_green() {
+        let said = |shader: &str| serde_json::json!({"lg": {"shader": shader}, "lg_world": {"colors": {"GreenColor": [0.022, 0.113, 0.053]}}});
+        assert_eq!(super::conifer_green(&said("FieldTreeShader02")), Some([0.022, 0.113, 0.053]));
+        assert_eq!(super::conifer_green(&said("FieldTreeShader05")), None, "a broadleaf tree is painted by its ramp");
+        assert_eq!(super::conifer_green(&serde_json::json!({"lg": {"shader": "FieldTreeShader02"}})), None, "a file that says none");
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn foliage_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(body.contains("mix(lg.deep.rgb, col, high)"), "where the table says shade, the green: {body}");
     }
 
     /// A kit tree (file says 'picture'), a Pallet tree (file says nothing) and a map tree come out the same: no colours; a conifer keeps its own.
