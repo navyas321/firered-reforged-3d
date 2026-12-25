@@ -213,6 +213,10 @@ struct PathState {
 }
 
 impl StageState {
+    /// This battle stands in an arena (the far stage), not on the world.
+    pub(super) fn in_arena(&self) -> bool {
+        self.decided && self.world.is_none()
+    }
     /// The reference pose of the look playing (BC-20): the eye and the point looked at, in the world.
     pub(super) fn reference(&self) -> (Vec3, Vec3) {
         (self.ref_eye, self.ref_look)
