@@ -131,6 +131,9 @@ def make_person(job):
     try:
         files = gfpak.read(src)      # once per person: the battle clips, the clips and the model read it from here
         battle = {} if folder == 'ob' else battle_clips(src, files)
+        # A swimmer is also lent the player's floating motion as `Float` (ride_rule.float_clips).
+        if folder == 'tr' and player.get('rider'):
+            battle.update(ride_rule.float_clips(os.path.join(romfs, 'bin', 'archive', 'chara', 'data', 'tr', player['rider'] + '.gfpak'), src, lines))
         # The player's own model also gets the rider's motions of every kind the rider's pack holds (RD-6, ride_rule).
         # A failure here stops this step in plain words: without them no kind is rideable, and that must not pass quietly.
         sea = bike = None
@@ -192,6 +195,10 @@ def make_person(job):
     entry.pop('hop_over', None)
     entry.update(stride_speed.import_fields(dst, key, recorded=entry.get('clip_speed')))
     entry.pop('height', None)
+    # Where the floating motion holds the waist (metres): the game sets a swimmer in the water by it.
+    entry.pop('float_waist_m', None)
+    if 'Float' in battle:
+        entry['float_waist_m'] = ride_rule.float_waist(battle['Float'], info['lift_m'])
     # Where the throw lets the ball go (seconds into the Throw clip): the model file's own data, one rule for every pack.
     entry.pop('throw_release', None)
     if info.get('throw_release') is not None:
