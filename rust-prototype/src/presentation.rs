@@ -5495,6 +5495,33 @@ pub(super) fn pair_turn(angle: f32, red: [f32; 2], trainer: [f32; 2]) -> f32 {
     }
     0.
 }
+/// The least turn to the side of `sign` that leaves the line between RED and `other` 65 degrees or more off the view.
+fn pair_turn_to(angle: f32, red: [f32; 2], other: [f32; 2], sign: f32) -> Option<f32> {
+    let axis = (other[0] - red[0], other[1] - red[1]);
+    let len = axis.0.hypot(axis.1).max(1e-3);
+    let along = |a: f32| ((axis.0 * -a.sin() + axis.1 * -a.cos()) / len).abs();
+    (1..=130).map(|degrees| sign * (degrees as f32).to_radians()).find(|&turn| along(angle + turn) <= 65_f32.to_radians().cos())
+}
+/// `pair_turn`, kept to a view that sees both (`sees(turn)`): its own side where that view does, else the other side's where that one
+/// does, else no turn. Pallet's first scene turned the eye over BLUE's roof and OAK was gone behind it.
+pub(super) fn pair_turn_seen(angle: f32, red: [f32; 2], other: [f32; 2], sees: impl Fn(f32) -> bool) -> f32 {
+    let first = pair_turn(angle, red, other);
+    if first == 0. || sees(first) {
+        return first;
+    }
+    pair_turn_to(angle, red, other, -first.signum()).filter(|&turn| sees(turn)).unwrap_or(0.)
+}
+/// Whether no triangle of what stands lies between `eye` and any of `heads`.
+pub(super) fn heads_seen(triangles: &[[[f32; 3]; 3]], eye: Vec3, heads: &[Vec3]) -> bool {
+    heads.iter().all(|&head| {
+        let (lo, hi) = (head.min(eye), head.max(eye));
+        !triangles.iter().any(|t| {
+            let t = t.map(Vec3::from_array);
+            let (a, b) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+            a.cmple(hi).all() && b.cmpge(lo).all() && crosses(head, eye, t)
+        })
+    })
+}
 /// The scene camera for a made-up scene, no window and no assets: RED at cell 0,0 on flat ground, one other person, the game's own
 /// steps in `animate`'s order, held still (no easing, no walls, no camera box).
 #[cfg(test)]
@@ -5548,6 +5575,33 @@ pub(super) mod scene_rig {
             let scene = Scene { other: ahead, focus: Some(1), active: true };
             assert!(apart(&scene, angle) > 0.08, "angle {angle}: {}", apart(&scene, angle));
         }
+    }
+
+    /// Pallet's first scene: RED on the trigger (9,0), OAK one south (9,1), the camera at home looking north at 32 degrees from 10.5.
+    /// `pair_turn` swings the eye east, over BLUE's house (cells 12..15 by 3..6, 4.2 high), whose roof covers OAK; the player's own house
+    /// stands the same way to the west.
+    #[test]
+    fn the_pair_is_turned_only_to_a_view_that_sees_both() {
+        let house = |x0: f32, x1: f32| {
+            let v = |x: f32, y: f32, z: f32| [x, y, z];
+            let (z0, z1, h) = (2.5, 6.5, 4.2);
+            let faces = [[v(x0, h, z0), v(x1, h, z0), v(x1, h, z1), v(x0, h, z1)], [v(x0, 0., z0), v(x1, 0., z0), v(x1, h, z0), v(x0, h, z0)],
+                [v(x0, 0., z0), v(x0, 0., z1), v(x0, h, z1), v(x0, h, z0)], [v(x1, 0., z0), v(x1, 0., z1), v(x1, h, z1), v(x1, h, z0)]];
+            faces.iter().flat_map(|f| [[f[0], f[1], f[2]], [f[0], f[2], f[3]]]).collect::<Vec<_>>()
+        };
+        let (red, oak) = ([9., 0.], [9., 1.]);
+        let heads = [Vec3::new(9., HEAD, 0.), Vec3::new(9., HEAD, 1.)];
+        let turned = |standing: &[[[f32; 3]; 3]]| {
+            pair_turn_seen(0., red, oak, |turn| heads_seen(standing, eye_of(sighting_goal(heads[0], heads[1]), boom_direction(turn, 32f32.to_radians()), 10.5, |_, _| 0.), &heads))
+        };
+        let first = pair_turn(0., red, oak);
+        assert!(first > 0., "the eye swings east first: {first}");
+        assert_eq!(turned(&[]), first, "nothing stands there");
+        let blue = house(11.5, 15.5);
+        assert!(!heads_seen(&blue, eye_of(sighting_goal(heads[0], heads[1]), boom_direction(first, 32f32.to_radians()), 10.5, |_, _| 0.), &heads), "OAK behind BLUE's roof");
+        assert_eq!(turned(&blue), -first, "the other side");
+        let both: Vec<_> = blue.iter().copied().chain(house(3.5, 7.5)).collect();
+        assert_eq!(turned(&both), 0., "both sides hide him: no turn");
     }
 
     #[test]
@@ -6610,7 +6664,17 @@ pub(super) fn animate(
         // comes straight at him from ahead is behind RED), so the camera is turned about them (Let's Go turns the camera to the pair) and aims between them.
         let pair = look.0.filter(|_| focus.is_some() || field.active()).and_then(|id| field.actors.displayed(id))
             .filter(|(at, _)| pair_near([s.displayed.x, s.displayed.z], *at));
-        let turn = pair.map_or(0., |(at, _)| pair_turn(p.angle, [s.displayed.x, s.displayed.z], at));
+        // (never to a view a piece stands in: both heads are looked for from the turned eye, at the place's own angle and distance)
+        let turn = pair.map_or(0., |(at, _)| {
+            let red = head_of(&scenery, p.letsgo_scenery, &s.game.map, [s.displayed.x, s.displayed.z]);
+            let other = head_of(&scenery, p.letsgo_scenery, &s.game.map, at);
+            pair_turn_seen(p.angle, [s.displayed.x, s.displayed.z], at, |turn| {
+                solid.as_deref().filter(|_| made.is_some()).is_none_or(|solid| {
+                    let eye = eye_of(sighting_goal(red, other), boom_direction(p.angle + turn, pitch), frame_boom, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
+                    heads_seen(solid.triangles(), eye, &[red, other])
+                })
+            })
+        });
         rig.4 += (turn - rig.4) * (1. - (-4. * time.delta_secs().min(0.1)).exp());
         // Let's Go's own camera of the spot he stands on, where the place has one: our figures give way to it, eased over the step.
         let boxed = made.and_then(|_| firered_native_prototype::riding::camera_in(&s.world.map(&s.game.map).cameras, s.game.position));
