@@ -1455,13 +1455,9 @@ pub(super) struct Player {
     /// The health boxes a made move has put out of sight, set by move_screen.rs like `mon_pose`.
     pub boxes_hidden: [bool; 4],
     /// The clip a made move last asked of each battler (a count that goes up with each asking; hurt, else wait), and whose hurt the
-    /// move itself shows, so the battle's own hurt clip and blink stand down.
+    /// move itself shows, so the battle's own hurt clip stands down.
     pub made_clip: [(u32, bool); 4],
     pub made_hurt: [bool; 4],
-    /// The battlers whose made move's knock back blinks them as the battle's own hit does (`Made::blinks_target`).
-    pub made_blink: [bool; 4],
-    /// Such a blink's frames gone by, by the look's own clock (`Made::blink_frames`); None before it starts and after it.
-    pub made_blink_frames: [Option<u32>; 4],
     /// The run a made move last asked of each battler (a count that goes up with each asking, and its seconds).
     pub made_run: [(u32, f32); 4],
     pub screen_fx: ScreenFx,
@@ -2417,7 +2413,10 @@ impl Player {
                 }
                 k >= 1.
             }
-            Beat::UntilHit => self.look.as_ref().is_none_or(|l| l.t >= l.hit_secs),
+            Beat::UntilHit => self.look.as_ref().is_none_or(|l| {
+                let made = firered_native_prototype::made_move::plays(&l.move_id, l.charging);
+                l.t >= made.map_or(l.hit_secs, |m| m.blink_secs(l.turn))
+            }),
             Beat::UntilLookEnd => self.look.is_none(),
             // MG-10: the Mega Evolution scene is a look on the Pokemon (move_look.rs draws it from `move_looks::mega_scene`'s row, in
             // the kit's own parts); the model changes at the row's `hit`, inside the closed sphere of light, with the sphere's sounds

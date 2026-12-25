@@ -68,6 +68,13 @@ fn on_the_ground() -> (TintFloor, bevy::camera::visibility::NoFrustumCulling) {
     (TintFloor, bevy::camera::visibility::NoFrustumCulling)
 }
 
+/// What marks every sheet of a look's darkening and backdrop: it casts no shadow. A blended mesh casts the sun's shadow in Bevy
+/// wherever its alpha is over a twentieth, and the standing veil's lay over the floor behind it: the far floor fell to a quarter
+/// while the near floor and the wall fell to a half, with a straight line between them (BUG-5e1a7b44).
+fn veil<M: Component>(mark: M) -> (M, bevy::light::NotShadowCaster) {
+    (mark, bevy::light::NotShadowCaster)
+}
+
 /// Where the veil of the backdrop lies on the ground: the standing veil meets the ground in a straight line, and the ground nearer
 /// than that line stayed light, so its lower edge showed across the view. This one covers the ground from under the camera to that
 /// line. It lies along the ground from the near battler's feet `near` to the far one's `far` (a sloped route), and ends exactly where
@@ -181,7 +188,7 @@ pub(super) struct Last {
     ran: Option<usize>,
 }
 
-/// Whose own hurt clip and blink stand down while a made move plays: its target's, where the move shows it hurt.
+/// Whose own hurt clip stands down while a made move plays: its target's, where the move shows it hurt.
 fn hurt_stood_down(target: usize, shows: bool) -> [bool; move_tasks::SIDES] {
     std::array::from_fn(|b| shows && b == target)
 }
@@ -253,8 +260,6 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         player.mon_pose = rest;
         player.boxes_hidden = [false; move_tasks::SIDES];
         player.made_hurt = [false; move_tasks::SIDES];
-        player.made_blink = [false; move_tasks::SIDES];
-        player.made_blink_frames = [None; move_tasks::SIDES];
         player.screen_fx = battle_director::ScreenFx::default();
         move_tasks::Out { pose: rest, ..move_tasks::Out::REST }
     };
@@ -308,9 +313,6 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
             (at[0], at[2]) = (at[0] + by.x, at[2] + by.z);
         }
         player.made_hurt = hurt_stood_down(target_side, m.hurts_target(look.turn));
-        player.made_blink = hurt_stood_down(target_side, m.blinks_target(look.turn));
-        let gone = m.blink_frames(look.turn, frame).filter(|f| *f < battle_director::HIT_BLINK_FRAMES);
-        player.made_blink_frames = std::array::from_fn(|b| gone.filter(|_| player.made_blink[b]));
         hand_clips(look.side, target_side, look.at_self, m.clips(look.turn, frame), &mut last.clips, &mut player.made_clip);
         if let Some((step, secs)) = m.run(look.turn, frame).filter(|&(step, _)| last.ran != Some(step)) {
             last.ran = Some(step);
@@ -375,10 +377,10 @@ pub(super) fn update(
     if tint.is_empty() && want.is_some() {
         let quad = meshes.add(Rectangle::new(1., 1.));
         let material = materials.add(StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, double_sided: true, fog_enabled: false, ..default() });
-        c.spawn((TintQuad, Mesh3d(quad), MeshMaterial3d(material.clone()), Transform::default(), Visibility::Hidden));
+        c.spawn((veil(TintQuad), Mesh3d(quad), MeshMaterial3d(material.clone()), Transform::default(), Visibility::Hidden));
         // The ground's veil has a mesh of its own: it is laid over the ground corner by corner (`draped`).
         let lying = meshes.add(veil_mesh(draped(&Transform::default(), &|_, _| 0.)));
-        c.spawn((TintQuad, on_the_ground(), Mesh3d(lying), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
+        c.spawn((veil(TintQuad), on_the_ground(), Mesh3d(lying), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
     }
     // Big enough to fill any view from that far (6 metres across at TINT_DISTANCE).
     let size = 6. / TINT_DISTANCE * tint_at;
@@ -440,7 +442,7 @@ pub(super) fn update(
         let quad = meshes.add(Rectangle::new(1., 1.));
         for index in 0..=STRIPES {
             let material = materials.add(StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, double_sided: true, fog_enabled: false, ..default() });
-            c.spawn((Backdrop { index }, Mesh3d(quad.clone()), MeshMaterial3d(material), Transform::default()));
+            c.spawn((veil(Backdrop { index }), Mesh3d(quad.clone()), MeshMaterial3d(material), Transform::default()));
         }
         last.backdrop_key = None;
         return;
@@ -655,6 +657,17 @@ fn restore(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-5e1a7b44: no sheet of a look's darkening casts a shadow. Where one does, the floor behind it falls by two shares and
+    /// the wall and the near floor by one.
+    #[test]
+    fn no_veil_of_a_look_casts_a_shadow() {
+        let mut world = World::new();
+        let ids = [world.spawn(veil(TintQuad)).id(), world.spawn((veil(TintQuad), on_the_ground())).id(), world.spawn(veil(Backdrop { index: 0 })).id()];
+        for id in ids {
+            assert!(world.get::<bevy::light::NotShadowCaster>(id).is_some(), "a veil casts the sun's shadow over the floor behind it");
+        }
+    }
 
     /// Harden tints its user black at full power: the Pokemon stays a Pokemon, its own colours under the wash.
     #[test]
