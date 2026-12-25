@@ -223,7 +223,7 @@ pub(super) struct Made {
     /// The meshes of mesh particles, by particle file and emitter.
     meshes: HashMap<(String, usize), Handle<Mesh>>,
     materials: HashMap<(String, u32, [u8; 4], Blend), Handle<StandardMaterial>>,
-    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8, [u8; 2], [i16; 8], u8, u16), Handle<TwoColour>>,
+    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8, [u8; 2], [i16; 8], u8, u16, [i16; 2]), Handle<TwoColour>>,
     bends: HashMap<BendState, Handle<Bend>>,
 }
 
@@ -566,7 +566,9 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let second = s.second.filter(|_| matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         // (a soft particle's thinning is the own material's work too)
         let soft = emitter.soft.filter(|d| fades && *d > 0.).unwrap_or(0.);
-        let own = !strip && (second.is_some() || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || soft > 0.) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        // The shift now, in shares of the picture, where the worn picture only shifts it.
+        let push: [f32; 2] = emitter.shift.map_or([0., 0.], |own| own.map(|v| v * s.bend));
+        let own = !strip && (emitter.shift.is_some() || second.is_some() || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || soft > 0.) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -586,7 +588,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             let stands: [i16; 8] = std::array::from_fn(|i| (lie[i / 4][i % 4] * 64.).round() as i16);
             let material = made
                 .two
-                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through) + 16 * u8::from(world), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8), (soft * 100.).round() as u16))
+                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through) + 16 * u8::from(world), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8), (soft * 100.).round() as u16, push.map(|v| (v * 256.).round() as i16)))
                 .or_insert_with(|| {
                     let image = image_of(kit, server, root, picture);
                     let (size, corner) = cell_of(picture, s.cell);
@@ -595,7 +597,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let worn = picture.second.as_deref().filter(|_| s.lie.is_some()).map(|second| image_of(kit, server, root, second));
                     let [one, over] = std::array::from_fn(|k| Vec4::from_array(std::array::from_fn(|i| f32::from(stands[4 * k + i]) / 64.)));
                     let wrap = if s.lie.is_some() { Vec4::from_array(picture.wraps()) } else { Vec4::ZERO };
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| s.lie.is_some())), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), 0., 0.) };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: if emitter.shift.is_some() { Vec4::new(0., 0., 1., 0.) } else { joins(picture.second.as_deref().filter(|_| s.lie.is_some())) }, soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), push[0], push[1]) };
                     twos.add(TwoColour { particle, picture: image, worn, through: s.through, depth: depth.clone() })
                 })
                 .clone();

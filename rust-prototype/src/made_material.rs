@@ -46,9 +46,15 @@ fn laid(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>) -> vec2<f32> {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let one = textureSample(picture, picture_sampler, laid(in.uv, p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
     // With no second picture the texture is plain white and changes nothing.
-    let two = textureSample(worn, worn_sampler, laid(in.uv, p.over, p.wrap.zw));
+    var two = textureSample(worn, worn_sampler, laid(in.uv, p.over, p.wrap.zw));
+    // z above a half: the worn picture is no layer but a map that shifts where the first is read, by soft.zw.
+    var push = vec2<f32>(0.0);
+    if (p.join.z > 0.5) {
+        push = (two.rg * 2.0 - 1.0) * p.soft.zw;
+        two = vec4<f32>(1.0);
+    }
+    let one = textureSample(picture, picture_sampler, laid(in.uv, p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy) * p.cell.zw + p.cell.xy);
     var t = one * two;
     // x: the second picture's alpha is added to the first's (1) or taken from it (2), not multiplied.
     if (p.join.x > 1.5) {

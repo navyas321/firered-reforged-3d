@@ -314,6 +314,8 @@ pub struct Emitter {
     pub bend_over: Vec<[f32; 2]>,
     pub bend_reach: f32,
     pub bend_masked: bool,
+    /// Let's Go, 0x908 = 2: the worn picture only shifts where the first is read, this strongly (`bend_over` of it now).
+    pub shift: Option<[f32; 2]>,
     /// Let's Go: the emitter's own movement, keys of (frame from its start, x, y, z).
     pub path: Vec<[f32; 4]>,
     /// Brilliant Diamond: a colour said as two, the other end of each of the keys above; each particle takes its own share
@@ -725,6 +727,12 @@ pub fn about_middle([x, y, across, down]: [f32; 4], clamped: [bool; 2]) -> [f32;
 /// `first` (`BEND_WGSL` does the same).
 pub fn bend_colour(seen: [f32; 3], picture: [f32; 3], first: [f32; 3], second: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|i| second[i] + (seen[i] + picture[i]) * (first[i] - second[i]))
+}
+
+/// Where the second picture is read when the first shifts it (0x908 = 2): the map's red and green about their middles times the
+/// emitter's strength, `share` of it now, in shares of the picture read (`made_material` does the same).
+pub fn shifted([u, v]: [f32; 2], [red, green]: [f32; 2], own: [f32; 2], share: f32) -> [f32; 2] {
+    [u + (red * 2. - 1.) * own[0] * share, v + (green * 2. - 1.) * own[1] * share]
 }
 
 /// A bent part's strength at share `t` of its life (its keys; none: whole).
