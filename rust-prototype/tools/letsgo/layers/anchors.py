@@ -2,6 +2,8 @@
 The rule, in turn: a hand row of the zone's rows file; a spot of the event's own kind, in the order met walking from the place's entrance (a door: the door to
 the same place); what is left over stands as it stood by the nearest anchored event; what that does not place is left for a hand row."""
 import itertools
+import json
+import os
 import re
 from collections import deque
 from dataclasses import dataclass, field
@@ -739,17 +741,30 @@ def ways(movement):
 
 
 def turns(place, cells, floor, faced):
-    """(event, side) of each trainer whose face (`faced` {event: side}: the layer's, or his spot's) looks at no floor while a way FireRed's
-    looks does: that way."""
+    """(event, side) of each trainer whose face (`faced` {event: side}: the layer's, or his spot's; else FireRed's one way) looks at no
+    floor: a way FireRed's looks that does, else the side with the longest floor before him, for his sight's length."""
     sides = {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
     for n in place.get("npcs", []):
         ident = "npc:%d" % n["local_id"]
-        face, here = sides.get(faced.get(ident)), cells.get(ident)
-        if face is None or here is None or int(n.get("trainer_sight") or 0) <= 0:
+        face, here, sight = sides.get(faced.get(ident)), cells.get(ident), int(n.get("trainer_sight") or 0)
+        looks = ways(n.get("movement"))
+        face = face or (looks[0] if len(looks) == 1 else None)
+        if face is None or here is None or sight <= 0:
             continue
-        taken = {tuple(c) for i, c in cells.items() if i != ident and not i.startswith("trigger:")}      # one who sees somebody's back sees no floor
-        ahead = lambda way: (here[0] + way[0], here[1] + way[1]) in floor - taken
-        found = None if ahead(face) else next((way for way in ways(n.get("movement")) if ahead(way)), None)
+        free = floor - {tuple(c) for i, c in cells.items() if i != ident and not i.startswith("trigger:")}   # one who sees somebody's back sees no floor
+
+        def run(way):
+            k = 0
+            while k < sight and (here[0] + way[0] * (k + 1), here[1] + way[1] * (k + 1)) in free:
+                k += 1
+            return k
+
+        if run(face):
+            continue
+        found = next((way for way in looks if run(way)), None)
+        rows, at = place.get("tiles"), n.get("at")
+        if not found and (not rows or any(0 <= at[1] + w[1] < len(rows) and 0 <= at[0] + w[0] < len(rows[0]) and rows[at[1] + w[1]][at[0] + w[0]] != "X" for w in looks)):
+            found = max((way for way in sides.values() if run(way)), key=run, default=None)      # FireRed's looks at floor: his does too
         if found:
             yield ident, next(name for name, way in sides.items() if way == found)
 
@@ -1196,21 +1211,49 @@ def computers(place, cells, spot_of, furniture):
     return out
 
 
-def off_rocks(place, cells, water, rocks, held=()):
-    """Nobody who stands in water stands on a sea rock of the model or beside one (a swimmer's stroke is longer than his cell): he takes
-    the nearest water cell clear of them, nobody's and nothing's. Moves `cells`; -> the events moved."""
+def off_rocks(cells, water, rocks, held=(), things=()):
+    """Nobody who stands in water, FireRed's or ours, stands on a sea rock of the model or beside one: he takes the nearest water cell
+    clear of them, nobody's and nothing's. `things` (balls, rocks) are nobody. Moves `cells`; -> the events moved."""
     near = lambda c: {(c[0] + dx, c[1] + dz) for dx in (-1, 0, 1) for dz in (-1, 0, 1)}
     rocks = {tuple(c) for c in rocks}
     taken = {tuple(c) for c in cells.values()} | {tuple(c) for c in held}
     out = []
-    for n in place.get("npcs", []):
-        ident = "npc:%d" % n["local_id"]
-        here = tuple(cells.get(ident, ()))
-        if not here or here not in water or not near(here) & rocks:
+    for ident in sorted(k for k in cells if k.startswith("npc:") and k not in things):
+        here = tuple(cells[ident])
+        if here not in water or not near(here) & rocks:
             continue
         clear = [c for c in water if c not in taken and not near(c) & rocks]
         if clear:
             cells[ident] = min(clear, key=lambda c: ((c[0] - here[0]) ** 2 + (c[1] - here[1]) ** 2, c[1], c[0]))
             taken.add(cells[ident])
             out.append(ident)
+    return out
+
+
+def off_rocks_world(world):
+    """off_rocks over every written layer of the world: the last word, since the passes after the plan place people too. -> [report line]."""
+    folder, out = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            data = json.load(f)
+        moved = 0
+        for layer in [data] + data.get("also", []):
+            path = os.path.join(world, "zones", "%s.json" % layer["zone"])
+            if not os.path.exists(path):
+                continue
+            with open(path, encoding="utf-8") as f:
+                zone = json.load(f)
+            water = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "~"}
+            cells = {k: tuple(v) for k, v in layer.get("cells", {}).items()}
+            held = [c for k in ("stands", "trees") for c in layer.get(k, [])] + [b["cell"] for b in layer.get("blocked", [])]
+            for ident in off_rocks(cells, water, zone.get("rocks", ()), held, layer.get("things", ())):
+                layer["cells"][ident] = list(cells[ident])
+                layer.get("spots", {}).pop(ident, None)
+                moved += 1
+        if moved:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+            out.append("%s: %d swimmers moved clear of the sea's rocks" % (name[:-5], moved))
     return out

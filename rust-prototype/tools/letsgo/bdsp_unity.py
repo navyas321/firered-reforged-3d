@@ -16,6 +16,7 @@ import types
 import bdsp_clips as bc
 import bdsp_reader as br
 import bdsp_eyes as ey
+import bdsp_faces
 import bdsp_shading as bs
 
 POKEMON_DIR = ('Data', 'StreamingAssets', 'AssetAssistant', 'Pokemon Database', 'pokemons')
@@ -426,6 +427,10 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, raw_uv1, raw_
     shade = {}
     anim = ctx['cn'].get(key[:2], {})
     shut = material_blink(anim, ctx.get('eye'), rest)
+    faces, shifts = None, {}
+    if 'ColorUVTranslate' in anim and (ctx.get('eye') is not None or ctx.get('mouth') is not None):
+        faces = bdsp_faces.values(anim['ColorUVTranslate'], ctx.get('clips', {}), ctx.get('eye'), ctx.get('mouth'),
+                                  ctx.setdefault('sampled', {}))
     closed, why = None, ('no eye clip' if ctx.get('eye') is None else 'clip does not move it' if not any(p in anim for p in UV_TRANSLATES)
                          else 'no shut cell, or it rests shut')
     if keyword:
@@ -454,28 +459,58 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, raw_uv1, raw_
                                              colours['_L1ConstantColor0'][:3], layer_tris)
         baked, cover = bake(ct, lt)
         uvs = [ey.baked_uv(uv, cover) for uv in raw_uv]
+        # The other cells the material is asked to show (the shut one, and those its motions, blink and expressions name), one row each
+        # under the resting one; a cell that draws as another shares its row.
+        sb, sl = (shut.get('ColorUVTranslate', base), shut.get('Layer1UVTranslate', lbase)) if shut else (None, None)
+        asked = dict(bdsp_faces.wanted(faces)) if faces else {}
         if shut:
-            sb, sl = shut.get('ColorUVTranslate', base), shut.get('Layer1UVTranslate', lbase)
-            closed_cell, _ = bake((te['m_Offset']['x'] + sb[0], te['m_Offset']['y'] + sb[1]), (lte['m_Offset']['x'] + sl[0], lte['m_Offset']['y'] + sl[1]))
-            if (closed_cell.W, closed_cell.H) != (baked.W, baked.H):
-                why = 'cells differ'
-            elif closed_cell.px == baked.px:
-                why = 'the shut cell draws as the open one'
-            else:
-                uvs = [ey.stacked_uv(uv, baked.H) for uv in uvs]
-                baked, closed = ey.stack_cells(baked, closed_cell)
+            asked.setdefault(bdsp_faces.key(sb), sb)
+        cells, row_of = [baked], {}
+        for k, at in asked.items():
+            lat = sl if shut and k == bdsp_faces.key(sb) else lbase
+            if bdsp_faces.key(at) == bdsp_faces.key(base) and lat == lbase:
+                row_of[k] = 0
+                continue
+            try:
+                cell, _ = bake((te['m_Offset']['x'] + at[0], te['m_Offset']['y'] + at[1]), (lte['m_Offset']['x'] + lat[0], lte['m_Offset']['y'] + lat[1]))
+            except ValueError:
+                continue        # a place the sheet cannot be baked at: the face stays at rest for it
+            if (cell.W, cell.H) != (baked.W, baked.H):
+                continue        # not a cell of this sheet: the face stays at rest for it
+            row_of[k] = next((n for n, c in enumerate(cells) if c.px == cell.px), len(cells))
+            if row_of[k] == len(cells):
+                cells.append(cell)
+        if shut and row_of.get(bdsp_faces.key(sb)) is None:
+            why = 'cells differ'
+        elif shut and row_of[bdsp_faces.key(sb)] == 0:
+            why = 'the shut cell draws as the open one'
+        if len(cells) > 1:
+            uvs = [ey.stacked_uv(uv, baked.H, cells=len(cells)) for uv in uvs]
+            baked, steps = ey.stack_rows(cells)
+            shifts = {k: steps[n] for k, n in row_of.items()}
+            if shut and row_of.get(bdsp_faces.key(sb)):
+                closed = shifts[bdsp_faces.key(sb)]
         png, wrap = ey.png_bytes(baked), (br.GL_CLAMP, br.GL_CLAMP)
         rec.update(baked='EY-1' if flo['_SwitchPriority'] else 'EY-2', layer=ltex.m_Name, layer_uv_set=int(flo['_Layer1UvIndex']), layer_lerp=over,
                    baked_size=[baked.W, baked.H])
     else:
         png, wrap = _png(img), _gl_wrap(tex)
         uvs = [(u * cs[0] + ct[0], 1.0 - (v * cs[1] + ct[1])) for u, v in raw_uv]
+
+        def reached(at):
+            """The glTF step to a cell, None where it is not inside a clamped picture (its edge would be drawn)."""
+            step = ey.closed_step(base, at) or (0.0, 0.0)
+            moved = [uvs[v][k] + step[k] for t in raw_tris for v in t for k in (0, 1) if step[k] and wrap[k] == br.GL_CLAMP]
+            return None if any(not 0.0 <= c <= 1.0 for c in moved) else step
+        if faces:
+            shifts = {k: s for k, s in ((k, reached(at)) for k, at in bdsp_faces.wanted(faces).items()) if s}
         if shut and 'ColorUVTranslate' in shut:
-            closed = ey.closed_step(base, shut['ColorUVTranslate'])
-            # the shut cell is reached through the picture's repeat: a clamped picture whose step leaves it would draw its edge
-            shifted = [uvs[v][k] + closed[k] for t in raw_tris for v in t for k in (0, 1) if closed and closed[k] and wrap[k] == br.GL_CLAMP]
-            if any(not 0.0 <= c <= 1.0 for c in shifted):
-                closed, why = None, 'the shut cell lies outside the picture'
+            # the shut cell is reached through the picture's repeat
+            step = reached(shut['ColorUVTranslate'])
+            if step is None:
+                why = 'the shut cell lies outside the picture'
+            elif any(step):
+                closed = step
     for prop in bs.pictures_wanted()[1:]:
         extra = _read_tex(B, mo, mt, prop)
         if extra is not None:
@@ -491,6 +526,8 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, raw_uv1, raw_
                double=flo['_CullMode'] == 0.0, alpha=alpha, blend=blend, alpha_factor=alpha_factor, shader=shader.name, colours=colours, shade_pngs=shade)
     if closed:
         out['eye_closed'] = tuple(closed)
+    if faces:
+        out['face'] = bdsp_faces.face(base, cs, faces, shifts)
     cache[key] = (out, uvs)
     return cache[key]
 
@@ -771,7 +808,7 @@ def read_kind(romfs, row, shared=None):
     ckey = (tuple(sorted((cab_of(o.assets_file.name), o.path_id) for o in B.of_type('AnimationClip'))), tuple(sorted(f for f in files if f not in own)))
     hit = shared.get('clips') if shared is not None else None
     if hit is not None and hit['key'] == ckey and hit['trs'] == trs:
-        chosen, missing, idle0, sk, eye = hit['chosen'], hit['missing'], hit['idle0'], hit['sk'], hit['eye']
+        chosen, missing, idle0, sk, eye, mouth = hit['chosen'], hit['missing'], hit['idle0'], hit['sk'], hit['eye'], hit['mouth']
         geometry = shared.setdefault('geometry', {})
     else:
         # The names first, then only the clips a role picks are decoded (about nine of a kind's many): the names come from the type tree, which
@@ -785,6 +822,7 @@ def read_kind(romfs, row, shared=None):
         picked, missing = bc.pick_roles(codes)
         chosen = {role: (code, bc.Clip(B.typetree(o))) for role, (code, o) in picked.items()}
         eye = bc.Clip(B.typetree(codes['eye01'])) if 'eye01' in codes else None      # BD-26: which cell is the shut eye
+        mouth = bc.Clip(B.typetree(codes['mouth01'])) if 'mouth01' in codes else None
         # A role with no clip is the game's own only if no file of the kind holds a clip of its codes made for this model: one that does is a clip
         # not found, and fails the kind. Another form's clip (same folders, another owner) is not this model's.
         elsewhere = role_clips_elsewhere(base, row['MonsNo'], files, missing, owners)
@@ -798,9 +836,16 @@ def read_kind(romfs, row, shared=None):
         sk = br.Skeleton(trs, idle0.get(origin_hash, {}).get('scale'))
         geometry = None
         if shared is not None:
-            shared['clips'] = dict(key=ckey, trs=trs, chosen=chosen, missing=missing, idle0=idle0, sk=sk, eye=eye)
+            shared['clips'] = dict(key=ckey, trs=trs, chosen=chosen, missing=missing, idle0=idle0, sk=sk, eye=eye, mouth=mouth)
             shared['geometry'] = geometry = {}
-    ctx = dict(prefab_context(romfs, B, battle_cab, trs, idle0), eye=eye)
+    ctx = dict(prefab_context(romfs, B, battle_cab, trs, idle0), eye=eye, mouth=mouth,
+               clips={role: clip for role, (code, clip) in chosen.items()})
     report = dict(kind=row['MonsNo'], bundle=row['AssetBundleName'], missing_roles=missing, materials=[], undrawn_submeshes=[])
     meshes, materials = read_meshes(B, battle_cab, sk, ctx, report, geometry)
+    report['face_clips'] = face_clips(materials)
     return sk, meshes, materials, chosen, report
+
+
+def face_clips(materials):
+    """How many of a kind's motions move a face (the report's line)."""
+    return len({clip for m in materials if m.get('face') for clip in m['face']['tracks']})

@@ -850,10 +850,9 @@ def test_an_obstacle_moved_opens_nothing_firered_keeps_shut():
 
 
 def test_a_swimmer_beside_a_sea_rock_takes_clear_water():
-    place = {"npcs": [{"local_id": 1}, {"local_id": 2}]}
     cells = {"npc:1": (3, 1), "npc:2": (8, 1)}
     water = {(x, z) for x in range(10) for z in range(3)}
-    assert anchors.off_rocks(place, cells, water, [[2, 1]]) == ["npc:1"]
+    assert anchors.off_rocks(cells, water, [[2, 1]]) == ["npc:1"]
     assert cells["npc:1"] == (4, 1) and cells["npc:2"] == (8, 1)
 
 
@@ -864,6 +863,19 @@ def test_a_statue_one_presses_is_read_before_the_statue_the_zone_draws():
     assert anchors.statues(place(signs=signs), cells, spot_of, spots) == ["sign:2,16"]
     assert cells == {"sign:2,16": (5, 18), "sign:6,31": (29, 3)} and spot_of == {}, "what held the cell takes the old one"
     assert anchors.statues(place(signs=signs), cells, spot_of, []) == []
+
+
+def test_a_trainer_keeps_floor_in_the_cell_he_faces():
+    """A made strip: a tree row laid where FireRed's camper looks, floor only along his own row. FireRed's way first where it has floor,
+    else the side with the longest run; one who already sees floor keeps his way."""
+    trainer = {"local_id": 7, "movement": "MOVEMENT_TYPE_FACE_DOWN", "trainer_sight": "3"}
+    place = {"npcs": [trainer]}
+    strip = {(x, 0) for x in range(5)}
+    assert list(anchors.turns(place, {"npc:7": (1, 0)}, strip, {})) == [("npc:7", "east")]             # nothing below him: the longer run
+    assert list(anchors.turns(place, {"npc:7": (3, 0)}, strip | {(3, 1)}, {})) == []                   # he sees floor below: stays
+    assert list(anchors.turns(place, {"npc:7": (3, 0)}, strip, {})) == [("npc:7", "west")]             # three cells west, one east
+    shut = {"tiles": [".....", "XXXXX"], "npcs": [dict(trainer, at=[1, 0])]}
+    assert list(anchors.turns(shut, {"npc:7": (3, 0)}, strip, {})) == []                               # FireRed's faces a wall too
 
 
 def test_a_gym_s_statue_sign_is_read_at_the_statue_the_zone_draws_as_a_piece_of_the_room():
@@ -889,3 +901,21 @@ def test_a_computer_read_at_bare_floor_is_read_at_the_zone_s_own_computer():
     assert anchors.computers(place(signs=signs), cells, {}, furniture) == ["sign:0,12"]
     assert cells == {"sign:0,12": (8, 23), "sign:1,12": (3, 17)}
     assert anchors.computers(place(signs=signs), {"sign:0,12": (8, 19)}, {}, []) == []
+
+
+def test_no_later_pass_leaves_a_swimmer_of_fire_red_s_or_of_ours_beside_a_sea_rock(tmp_path):
+    """The plan cleared the rocks and the widening put trainers back beside them; our own people never were asked."""
+    (tmp_path / "zones").mkdir()
+    (tmp_path / "layers").mkdir()
+    zone = {"zone": "z", "width": 12, "cells": ["~" * 12] * 3, "rocks": [[2, 1]], "spots": [], "doors": [], "joins": []}
+    layer = {"zone": "z", "firered": "sea", "cells": {"npc:1": [3, 1], "npc:416": [1, 0], "npc:2": [9, 1], "sign:0,0": [3, 0]}, "spots": {"npc:1": "s:1"}}
+    (tmp_path / "zones" / "z.json").write_text(json.dumps(zone))
+    (tmp_path / "layers" / "z.json").write_text(json.dumps(layer))
+    assert anchors.off_rocks_world(str(tmp_path)) == ["z: 2 swimmers moved clear of the sea's rocks"]
+    got = json.loads((tmp_path / "layers" / "z.json").read_text())
+    assert got["cells"]["npc:2"] == [9, 1] and got["cells"]["sign:0,0"] == [3, 0] and "npc:1" not in got["spots"]
+    for who in ("npc:1", "npc:416"):
+        x, z = got["cells"][who]
+        assert abs(x - 2) > 1 or abs(z - 1) > 1
+    assert got["cells"]["npc:1"] != got["cells"]["npc:416"]
+

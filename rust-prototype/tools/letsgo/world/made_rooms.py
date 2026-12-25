@@ -15,6 +15,14 @@ def sill(pitch):
     return math.floor(50 * math.tan(math.radians(pitch))) / 100
 
 
+INNER = 1.8      # how high a wall run inside a room stands at most: Let's Go's own (Silph Co.'s), with its own top
+
+
+def inside(floor, x, z):
+    """A cell of a wall run inside the room, one or two thick: floor within two cells on both its sides, across or along."""
+    return any(all(any((x + dx * s * k, z + dz * s * k) in floor for k in (1, 2)) for s in (-1, 1)) for dx, dz in ((1, 0), (0, 1)))
+
+
 def capped(floor, x, z, height, pitch):
     """How high the wall cell (x, z) may stand so that the floor north of it in its column is seen over it: the camera's line to the feet on
     the nearest floor there, at the cell's north edge (D-1550). `height` where no floor is north of it, or the line passes over it."""
@@ -40,6 +48,8 @@ def walls(cells, height, pitch, repeat=1.0):
             if not (0 <= z < rows and 0 <= x < len(cells[z])):      # a harbour's hall stands open to the sea: no wall at its water's edge
                 lit = [(dx, dz) for dx, dz in lit if (x + dx, z + dz) not in water]
             high = capped(floor, x, z, height, pitch)
+            if inside(floor, x, z):
+                high = min(high, INNER)
             south = high < height      # a low wall, with its top (the second row of a thick one between two passages too)
             for dx, dz in lit:
                 cx, cz = x + 0.5 + dx / 2, z + 0.5 + dz / 2
@@ -62,7 +72,7 @@ def lid(cells, height, reach, south, pitch=None):
     out = []
     for z in range(-reach, rows + south):
         for x in range(-reach, wide + reach):
-            if (x, z) in floor:
+            if (x, z) in floor or inside(floor, x, z):      # an inner run shows its own top
                 continue
             below = z >= rows or (any((x, n) in floor for n in range(z)) and not any((x, n) in floor for n in range(z + 1, rows)))
             low = pitch is not None and capped(floor, x, z, height, pitch) < height      # over a low wall: its own top is seen
