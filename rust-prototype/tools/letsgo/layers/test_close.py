@@ -909,3 +909,15 @@ def test_a_trainer_turned_onto_somebody_is_turned_to_floor():
     layer = {"cells": {"npc:1": [2, 1], "npc:2": [2, 2]}, "faces": {"npc:1": "south"}}
     close.seen_again(layer, fr, zone)
     assert layer["faces"] == {"npc:1": "east"} and layer["cells"]["npc:1"] == [2, 1]
+
+
+def test_an_item_ball_on_the_only_floor_before_a_trainer_rolls_aside():
+    """Route 12's Justin (12-25): water and walls round him, and a ball on the one cell he looks at."""
+    fr = {"id": "made", "tiles": [[0] * 5] * 5, "cells": [0] * 25,
+          "npcs": [{"local_id": 1, "at": [2, 0], "movement": "MOVEMENT_TYPE_FACE_DOWN", "trainer_sight": "2", "graphics": "OBJ_EVENT_GFX_BOY"},
+                   {"local_id": 2, "at": [0, 4], "graphics": "OBJ_EVENT_GFX_ITEM_BALL"}]}
+    zone = {"cells": ["##.##", "##.##", ".....", ".....", "....."], "spots": []}
+    layer = {"cells": {"npc:1": [2, 0], "npc:2": [2, 1]}}
+    close.seen_again(layer, fr, zone)
+    ball = tuple(layer["cells"]["npc:2"])
+    assert ball != (2, 1) and layer["cells"]["npc:1"] == [2, 0]

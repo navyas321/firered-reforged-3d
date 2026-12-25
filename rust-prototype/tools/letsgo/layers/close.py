@@ -894,6 +894,9 @@ def seen_again(layer, place, zone, holders=()):
     # who was turned (the layer's face, or Let's Go's spot's) into one of them is turned to floor FireRed's way has
     spots = {s["id"]: s for s in zone.get("spots", [])}
     floor = {tuple(c) for c in walked} - set(held)
+    cells = {k: tuple(v) for k, v in layer["cells"].items() if not k.startswith("trigger")}
+    for ident in anchors.unblocked(place, cells, floor - {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "~"}):
+        layer["cells"][ident] = list(cells[ident])
     for ident, way in anchors.turns(place, {k: tuple(v) for k, v in layer["cells"].items()}, floor,
                                     {i: layer.get("faces", {}).get(i) or spots.get(layer.get("spots", {}).get(i), {}).get("facing") for i in layer["cells"]}):
         layer.setdefault("faces", {})[ident] = way

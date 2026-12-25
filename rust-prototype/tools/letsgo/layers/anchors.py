@@ -499,6 +499,32 @@ def turns(place, cells, floor, faced):
             yield ident, next(name for name, way in sides.items() if way == found)
 
 
+def unblocked(place, cells, floor):
+    """An item ball on the only floor before a trainer (no way FireRed's looks has a free cell) rolls to the nearest free cell that parts no
+    floor and lies before no other trainer. `floor`: the walked cells nothing else holds. Moves `cells`; -> the ids moved."""
+    balls = {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith("ITEM_BALL")}
+    trainers = [(cells["npc:%d" % n["local_id"]], ways(n.get("movement"))) for n in place.get("npcs", [])
+                if int(n.get("trainer_sight") or 0) > 0 and "npc:%d" % n["local_id"] in cells]
+    before = {(c[0] + w[0], c[1] + w[1]) for c, looks in trainers for w in looks}
+    moved = []
+    for here, looks in trainers:
+        taken = {tuple(c) for c in cells.values()}
+        ahead = [(here[0] + w[0], here[1] + w[1]) for w in looks]
+        if any(c in floor - taken for c in ahead):
+            continue
+        ball = next((i for c in ahead if c in floor for i in sorted(balls) if i in cells and tuple(cells[i]) == c), None)
+        if ball is None:
+            continue
+        start = tuple(here)
+        reached = set(distances(floor - taken, start))
+        near = distances(floor, tuple(cells[ball]))
+        free = [c for c in floor - taken - before if c in near and len(set(distances(floor - taken - {c} | {tuple(cells[ball])}, start))) >= len(reached)]
+        if free:
+            cells[ball] = min(free, key=lambda c: (near[c], c[1], c[0]))
+            moved.append(ball)
+    return moved
+
+
 def seeing(place, cells, walked, grid, entrance, held=(), lines=(), keep=()):
     """A trainer who sees no floor on any way he looks, where FireRed has floor on one, goes to the nearest free cell of his part of the
     room that sees as far as FireRed's on one of those ways (else the nearest that sees any floor). A swimmer stays on water. Where
