@@ -1,0 +1,19 @@
+{
+ "id": "through-things-moved",
+ "areas": [
+  "four_island_lorelei_house",
+  "one_island_center",
+  "resort_gorgeous_house",
+  "rocket_warehouse",
+  "safari_center_rest_house",
+  "safari_east_rest_house",
+  "safari_north_rest_house",
+  "safari_secret_house",
+  "safari_west_rest_house",
+  "seven_island_house_room1",
+  "three_island_house1"
+ ],
+ "changes": "A chair standing where nobody can walk past it takes a cell it does not block",
+ "gains": "Nobody walks through a chair in eleven rooms",
+ "at": "2.1.4"
+}

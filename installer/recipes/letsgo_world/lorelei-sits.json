@@ -1,0 +1,7 @@
+{
+ "id": "lorelei-sits",
+ "areas": ["t010champ02"],
+ "changes": "Lorelei takes the seat Let's Go gives her",
+ "gains": "Lorelei waits seated beside her Lapras, as the others of the Elite Four stand in their places",
+ "at": "2.1.4"
+}

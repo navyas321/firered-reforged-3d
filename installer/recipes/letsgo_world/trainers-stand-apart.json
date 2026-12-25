@@ -1,0 +1,7 @@
+{
+  "id": "trainers-stand-apart",
+  "areas": ["road018_1", "road025", "t002gym01", "t005r0307", "t006r0317", "t006r0322", "t006r0325", "t011r0501"],
+  "changes": "One walk no longer starts two trainer battles where FireRed's room starts one",
+  "gains": "trainers stand out of each other's sight",
+  "at": "2.1.4"
+}

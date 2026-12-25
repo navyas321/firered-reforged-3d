@@ -64,7 +64,7 @@ def said(block):
 # made), 'channel' (which channel of each picture), 'join' (how the further pictures join the first), 'trail' (the strip's alpha at its ends)
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`). A kind that is not here is read and changes nothing.
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'channel', 'own', 'join', 'stand'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'channel', 'own', 'join', 'stand', 'fade'))
 
 
 def switched(words):
@@ -136,6 +136,10 @@ def emitter(name, block):
     if block[0x838] == 2:               # the circle in equal parts, their number at 0x880: a burst is one to each (a reading)
         e['count'] *= max(1, _i(block, 0x880))
     e.update(_motion(block))
+    if block[0x995] in (1, 2) and 'fade' in ON:
+        # A part fades by how squarely its face is to the eye: a smooth step from the first number to the second (the file's
+        # own program). Kinds 1 and 2 do the same sum.
+        e['view_fade'] = [_f(block, 0x5c8), _f(block, 0x5cc)]
     slide = _slide(block)
     if slide:
         e['slide'] = slide
@@ -161,6 +165,12 @@ def emitter(name, block):
     # without keys a colour (and an alpha) is one for the whole life, written beside them
     e.setdefault('colour', [[0.0] + _three(block, 0x9a0)])
     e.setdefault('alpha', [[0.0, _f(block, 0x9ac)]])
+    # The block says which of the two an alpha is, the table over the life (2 or 3) or the one value beside (0, at 0x99e): where it says
+    # the one value, what the table holds is a leftover (the same bytes say it for the colours: 0 at 0x99c is where no colour table is
+    # written, in all 2,595 emitters). HYDRO PUMP's hit: its big star is 0.65 see-through, and its table's one key says 1.
+    # (A one value of 0 is left as read: an emitter that would not be seen at all, not yet read against the game.)
+    if block[0x99e] == 0 and _f(block, 0x9ac) > 0:
+        e['alpha'] = [[0.0, _f(block, 0x9ac)]]
     second = _three(block, 0x9b0)                       # white is the usual, black what an unset block holds
     if second not in ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]):
         e.setdefault('colour_2', [[0.0] + second])
@@ -290,12 +300,6 @@ def primitives(d):
         return []
 
 
-def flattened(mesh, size):
-    """`mesh` for an emitter of `size`, as its file gives it: the player sizes a mesh each way (its depth by `size[2]`), so none of
-    that is taken here."""
-    return mesh
-
-
 def _meshes(data, flat):
     """{a primitive's number: its mesh} of a particle file."""
     held = next((s for s in flat if s['tag'] == 'G3PR'), None)
@@ -353,10 +357,11 @@ PLACE = 0x770
 
 
 def stand(e, block):
-    """`e` at its own place in its effect, as the key of its movement the player plays; a moving one's keys are all moved by it."""
+    """`e` at its own place in its effect, as the key of its movement the player plays. A moving one's keys say where it is already
+    (11 of the 19 move emitters that hold both begin at the very place, and added it stood twice as far out)."""
     place = _three(block, PLACE)
-    if any(place):
-        e['path'] = [[k[0]] + [round(a + b, 4) + 0.0 for a, b in zip(k[1:], place)] for k in e.get('path', [[0, 0.0, 0.0, 0.0]])]
+    if any(place) and 'path' not in e:
+        e['path'] = [[0] + [round(a, 4) + 0.0 for a in place]]
     return e
 
 
@@ -441,7 +446,7 @@ def read(data, world=False):
                 trail(made, part['tag'], data[part['data']:part['at'] + part['size']])
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
             if mesh:
-                made['mesh'] = flattened(mesh, made['size'])
+                made['mesh'] = mesh
             if parents.get(e['at']) in placed:
                 child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'])
             placed[e['at']] = len(out)

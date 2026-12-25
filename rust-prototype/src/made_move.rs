@@ -327,6 +327,9 @@ pub struct Emitter {
     /// (`_AlphaExpression`); 0 none.
     #[serde(default)]
     pub alpha_erode: u8,
+    /// Let's Go: the part fades by how squarely its face is to the eye, between these two numbers (`view_fade_at`).
+    #[serde(default)]
+    pub view_fade: Option<[f32; 2]>,
     /// Let's Go: no depth test, so it is laid over whatever stands before it (moves/FORM.md, `through`).
     #[serde(default)]
     pub through: bool,
@@ -598,6 +601,8 @@ pub struct Sprite {
     pub erode: Option<[f32; 2]>,
     /// Drawn with no depth test (`through`).
     pub through: bool,
+    /// A mesh's fade by the view angle (`view_fade_at`), done by its program.
+    pub view_fade: Option<[f32; 2]>,
     /// Its places are the lens's own (x right, y up, z ahead of the camera), not the world's (`before_lens`).
     pub lens: bool,
     /// A trail: its points in the world from head to tail with their colours; `size[0]` is its width. Empty: a particle.
@@ -613,6 +618,13 @@ impl Sprite {
         let light = |v: f32| if self.screen { v.max(0.).powf(2.2) } else { v };
         [light(r), light(g), light(b), a]
     }
+}
+
+/// What is left of a part whose face stands `facing` to the eye (1 square on, 0 edge on): a smooth step from the first number
+/// to the second (`made_material` does the same for a mesh).
+pub fn view_fade_at([first, second]: [f32; 2], facing: f32) -> f32 {
+    let t = ((facing - first) / (second - first)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
 }
 
 /// A number from 0 to 1 that is the same for the same particle every frame.
@@ -888,7 +900,7 @@ impl Made {
         Some((n, (end - asked.at) / self.rate))
     }
 
-    /// Whether the move itself shows the target hurt, so the battle's own hurt clip and blink stand down.
+    /// Whether the move itself shows the target hurt, so the battle's own hurt clip stands down.
     pub fn hurts_target(&self, turn: u8) -> bool {
         let (from, to) = self.span(turn);
         self.steps.iter().any(|s| s.who == 1 && s.at >= from && s.at <= to && (s.what == "knock_back" || (s.what == "motion" && s.motion == HURT_MOTION)))
@@ -907,30 +919,22 @@ impl Made {
         far * hits.map(|s| at((frame - s.at) / self.rate)).fold(0., f32::max)
     }
 
-    /// Whether the battle's own hit blink is owed on the target (D-1668 choice 2).
-    pub fn blinks_target(&self, turn: u8) -> bool {
+    /// When the battle's own hit comes (its sound, the blink, then the bar: FireRed's order), seconds into hit `turn`'s look: when
+    /// the hit mark on the target has died. The mark is the last particle of the files that stand on the target by the hit and are
+    /// named for a hit, or, with none so named, of all that stand on it; with no file on it, the hit itself. Never past the move's end.
+    pub fn blink_secs(&self, turn: u8) -> f32 {
         let (from, to) = self.span(turn);
-        let on_it = |what: &str| self.steps.iter().any(|s| s.who == 1 && s.at >= from && s.at <= to && s.what == what);
-        on_it("knock_back") && !on_it("tint") && !on_it("visible")
-    }
-
-    /// The frame the battle's blink starts at on the target of hit `turn`: the knock back's, or, where files of the move stand on the
-    /// target then, the frame their last particle has died (FireRed's order: the hit mark, then the blink).
-    pub fn blink_from(&self, turn: u8) -> f32 {
-        let (from, to) = self.span(turn);
-        let Some(hit) = self.steps.iter().find(|s| s.who == 1 && s.what == "knock_back" && s.at >= from && s.at <= to).map(|s| s.at) else { return from };
+        let hit = from + self.hit_secs(turn) * self.rate;
         let on_target = |handle: u32| self.steps.iter().any(|p| p.what == "particle_place" && p.handle == handle && p.who == 1 && p.at <= hit);
-        self.steps
+        let marks: Vec<(bool, f32)> = self
+            .steps
             .iter()
-            .filter(|s| s.what == "particle" && s.at <= hit && on_target(s.handle))
-            .filter_map(|s| self.files.get(&s.file).map(|es| s.at + es.iter().map(|e| e.delay + e.duration + e.life).fold(0., f32::max)))
-            .fold(hit, f32::max)
-    }
-
-    /// The blink's frames (60 a second, as FireRed counts them) gone by at `frame` of hit `turn`; None before it starts.
-    pub fn blink_frames(&self, turn: u8, frame: f32) -> Option<u32> {
-        let since = frame - self.blink_from(turn);
-        (since >= 0.).then(|| (since / self.rate * 60.) as u32)
+            .filter(|s| s.what == "particle" && s.at >= from && s.at <= hit && on_target(s.handle))
+            .filter_map(|s| self.files.get(&s.file).map(|es| (s.file.contains("hit"), s.at + es.iter().map(|e| e.delay + e.duration + e.life).fold(0., f32::max))))
+            .collect();
+        let named = marks.iter().any(|m| m.0);
+        let dead = marks.iter().filter(|m| m.0 || !named).map(|m| m.1).fold(hit, f32::max);
+        (dead.min(to.max(hit)) - from) / self.rate
     }
 
     /// Whether the move's file places the camera anywhere (a `camera_reset` alone places nothing). One that never does is seen
@@ -1677,7 +1681,35 @@ impl Made {
             });
             [x, -y, -turn]
         });
-        let sprite = Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
+        // A stretched mesh lies along its flight, and the emitter's turn is in the way it flies. Its own are left: the chance turn
+        // and the spin about its length, and a half turn about x, which lays it end for end.
+        let turn3 = if e.draw == "stretched" && e.mesh.is_some() {
+            turn3.map(|_| {
+                let born = e.turn3.filter(|t| t[1][1] != 0.).map_or(0., |t| t[1][0] * (1. - t[1][1] * r(17)));
+                let spin = e.spin_across.map_or(0., |s| (s[1][0] + (r(20) - 0.5) * s[1][1]) * travel(e.spin_drag, age).0);
+                let end = if e.turn3.is_some_and(|t| t[0][0].cos() < -0.999) { std::f32::consts::PI } else { 0. };
+                [end, -(born + spin), 0.]
+            })
+        } else {
+            turn3
+        };
+        // A part in its emitter's own plane stands as that emitter does in the world: the row's heading is turned about the upright
+        // ahead of everything else (a card with no turn of the emitter's keeps its own in that plane, a mesh about the upright).
+        let turn3 = if e.draw == "own" {
+            let yaw = origin(if follows { frame } else { born }).1;
+            let still = if e.mesh.is_some() { [0., turn, 0.] } else { [0., 0., turn] };
+            let [x, y, z] = turn3.unwrap_or(still);
+            Some([x, y + yaw, z])
+        } else {
+            turn3
+        };
+        // A card faces the eye: it takes the fade's value there, once. A mesh's program fades it point by point.
+        let mut rgba = rgba;
+        if let Some(fade) = e.view_fade.filter(|_| e.mesh.is_none() && e.draw.is_empty()) {
+            rgba[3] *= view_fade_at(fade, 1.);
+        }
+        let view_fade = e.view_fade.filter(|_| e.mesh.is_some());
+        let sprite = Sprite { view_fade, file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
@@ -1984,34 +2016,22 @@ mod tests {
         assert!((0..90).all(|f| far("MOVE_MEGA_KICK", f as f32) == 0.), "MEGA KICK shows no push");
     }
 
-    /// D-1668: the battle's blink shows on a knocked-back target where the file has no flash of its own on it; never both.
+    /// The battle's hit waits for the hit mark, for every move: with a mark, its last particle's end; with other files on the
+    /// target too, the one named for the hit decides (THUNDERBOLT's beams outlive the move); with none, the hit itself.
     #[test]
-    fn a_knock_back_with_no_flash_of_the_files_blinks_its_target() {
-        let owed = |steps: &str| {
-            let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[STEPS]},"files":{}}"#;
-            Made::parse(&text.replace("STEPS", steps)).expect("the made-up move reads").blinks_target(0)
+    fn the_battle_s_hit_comes_when_the_hit_mark_on_the_target_has_died() {
+        let at = |steps: &str| {
+            let text = r#"{"format":1,"move":{"rate":60,"end":90,"steps":[STEPS]},"files":{"a_hit.ptcl":[{"delay":0,"duration":1,"life":8},{"delay":2,"duration":2,"life":24}],"beam.ptcl":[{"delay":0,"duration":100,"life":100}]}}"#;
+            let frames = Made::parse(&text.replace("STEPS", steps)).expect("the made-up move reads").blink_secs(0) * 60.;
+            (frames * 10.).round() / 10.
         };
-        let back = r#"{"at":9,"to":9,"do":"knock_back","who":1}"#;
-        assert!(owed(back), "no flash in the file");
-        assert!(!owed(&format!(r#"{back},{{"at":9,"to":20,"do":"tint","who":1,"colour_from":[1,1,1],"power_from":1,"colour_to":[1,1,1],"power_to":0}}"#)), "the file tints it");
-        assert!(!owed(&format!(r#"{back},{{"at":9,"to":9,"do":"visible","who":1,"visible":0}}"#)), "the file blinks it");
-        assert!(owed(&format!(r#"{back},{{"at":2,"to":20,"do":"tint","who":0,"colour_from":[1,1,1],"power_from":1,"colour_to":[1,1,1],"power_to":0}}"#)), "the user's own tint is not the hit's flash");
-        assert!(!owed(r#"{"at":9,"to":9,"do":"knock_back","who":0}"#) && !owed(""), "no hit on the target");
-    }
-
-    /// The blink waits for the hit mark: it starts when the last particle of the files that stand on the target at its knock back
-    /// has died. From the knock back on, it hid MANKEY for COMET PUNCH's first four frames and half of its fist's.
-    #[test]
-    fn the_blink_starts_when_the_hit_mark_on_the_target_has_died() {
-        let start = |who: u32| {
-            let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":12,"to":12,"do":"knock_back","who":1},
-                {"at":12,"to":47,"do":"particle","handle":0,"file":"mark.ptcl"},
-                {"at":12,"to":12,"do":"particle_place","handle":0,"who":WHO,"node":5,"pos":[0,0,0]}]},
-                "files":{"mark.ptcl":[{"delay":0,"duration":1,"life":8},{"delay":2,"duration":2,"life":24}]}}"#;
-            Made::parse(&text.replace("WHO", &who.to_string())).expect("the made-up move reads").blink_from(0)
-        };
-        assert_eq!(start(1), 40.);
-        assert_eq!(start(0), 12., "a file on the user is no hit mark: the blink stays at the knock back");
+        let back = r#"{"at":12,"to":12,"do":"knock_back","who":1}"#;
+        let file = |handle: u32, name: &str, who: u32| format!(r#"{{"at":10,"to":47,"do":"particle","handle":{handle},"file":"{name}"}},{{"at":10,"to":10,"do":"particle_place","handle":{handle},"who":{who},"node":5,"pos":[0,0,0]}}"#);
+        assert_eq!(at(&format!("{back},{}", file(0, "a_hit.ptcl", 1))), 38., "the mark: from frame 10, 28 frames long");
+        assert_eq!(at(&format!("{back},{},{}", file(0, "a_hit.ptcl", 1), file(1, "beam.ptcl", 1))), 38., "a beam on the target is not the mark");
+        assert_eq!(at(&format!("{back},{}", file(1, "beam.ptcl", 1))), 90., "no file named for the hit: what stands on it, never past the move's end");
+        assert_eq!(at(&format!("{back},{}", file(0, "a_hit.ptcl", 0))), 12., "a file on the user is no mark: the hit itself");
+        assert_eq!(at(r#"{"at":30,"to":30,"do":"motion","who":1,"motion":16}"#), 30., "no knock back and no file: the target's hurt is the hit, and it blinks there");
     }
 
     #[test]
@@ -3072,13 +3092,28 @@ mod tests {
         Made::parse(&text.replace("EMITTER", emitter)).expect("the made-up move reads")
     }
 
+    /// A part drawn in its emitter's own plane stands as its emitter does: where the battle's row is turned in the world (yaw), so
+    /// is the plane. A card carries its own turn in that plane; a mesh turns about the upright.
+    #[test]
+    fn a_part_in_its_emitters_plane_is_turned_with_the_row() {
+        let text = |more: &str| format!(r#"{{"format":1,"move":{{"rate":60,"end":60,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}}]}},"files":{{"f":[
+            {{"count":1,"life":60,"size":[1,1,1],"draw":"own"{more}}}]}}}}"#);
+        let turned = |more: &str, yaw: f32| Made::parse(&text(more)).expect("reads").sprites(10., |_, _| Anchor { pos: [0.; 3], yaw }).remove(0).turn3;
+        let quarter = std::f32::consts::FRAC_PI_2;
+        assert_eq!(turned("", quarter), Some([0., quarter, 0.]), "a card");
+        assert_eq!(turned("", 0.), Some([0.; 3]), "a row that is not turned lays it as before");
+        let mesh = r#","mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}"#;
+        assert_eq!(turned(mesh, quarter), Some([0., quarter, 0.]), "a mesh");
+    }
+
     #[test]
     fn a_coin_tumbles_about_x_and_y_as_it_flies() {
         // PAY DAY's coin file spins it on all three axes; only z was played, so every coin lay flat.
         let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
             {"count":1,"life":60,"size":[1,1,1],"draw":"own","spin_across":[[0.1,0],[0.05,0]]}]}}"#;
         let made = Made::parse(text).expect("the made-up move reads");
-        let at = |frame| made.sprites(frame, anchor)[0].turn3.expect("a whole turn");
+        // (on a row that is not turned: the row's heading is added about the upright)
+        let at = |frame| made.sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. })[0].turn3.expect("a whole turn");
         assert!((at(20.)[0] - 2.).abs() < 0.15 && (at(20.)[1] + 1.).abs() < 0.1, "{:?}", at(20.));
     }
 
@@ -3207,6 +3242,25 @@ mod tests {
         let eroded = of(r#","alpha_erode":4"#);
         assert_eq!(eroded.erode, Some([4., 0.5]));
         assert!((eroded.rgba[3] - 0.25).abs() < 1e-6, "{:?}", eroded.rgba);
+    }
+
+    /// `view_fade`: a part fades by how squarely its face is to the eye; a card faces it, so it takes the value there.
+    #[test]
+    fn a_card_that_fades_with_the_view_angle_is_as_thin_as_facing_the_eye_makes_it() {
+        let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"alpha":[[0,0.8]]{more}}}"#)).sprites(0., anchor)[0].rgba[3];
+        assert!((of("") - 0.8).abs() < 1e-6);
+        assert!((of(r#","view_fade":[0,2]"#) - 0.4).abs() < 1e-6, "half way between 0 and 2: {}", of(r#","view_fade":[0,2]"#));
+        assert!(of(r#","view_fade":[1,0]"#).abs() < 1e-6, "a rim part is gone where it faces the eye");
+    }
+
+    /// The file's own sum, at the three pairs HYPER BEAM's parts hold: facing the eye (1), half way, at the rim (0).
+    #[test]
+    fn the_view_fade_is_a_smooth_step_between_the_two_numbers() {
+        let at = |pair: [f32; 2]| [1., 0.5, 0.].map(|d| view_fade_at(pair, d));
+        for (pair, want) in [([0., 2.], [0.5, 0.15625, 0.]), ([1., 0.], [0., 0.5, 1.])] {
+            assert!(at(pair).iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-5), "{pair:?} {:?}", at(pair));
+        }
+        assert_eq!((view_fade_at([1., 0.3], 1.), view_fade_at([1., 0.3], 0.3)), (0., 1.));
     }
 
     /// A card stretched along its flight takes no turn of its own but the half turn at birth, which lays its picture end for end.

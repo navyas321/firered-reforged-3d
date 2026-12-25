@@ -27,3 +27,12 @@ def test_a_place_with_no_pads_of_its_own_is_left_as_it_is():
     place = dict(PLACE, warps=[{"at": [0, 0], "to": [1, 1], "map": "town"}])
     layer = {"zone": "z", "cells": {"warp:0,0": [0, 0], "npc:1": [13, 1]}}
     assert pads.keep_rooms(place, ZONE, layer) == 0 and layer["cells"]["npc:1"] == [13, 1]
+
+
+def test_a_door_s_sign_stays_on_its_door():
+    """Silph Co. 8F (12-25): the card key door's signs were put back into the pads' room, three cells off the door they open."""
+    place = dict(PLACE, signs=[{"at": [1, 0]}])
+    layer = {"zone": "z", "cells": {"warp:0,0": [0, 0], "warp:2,2": [1, 2], "warp:4,0": [5, 0], "warp:6,2": [8, 2], "sign:1,0": [12, 0]},
+             "gates": [{"cells": [[12, 0]]}]}
+    pads.keep_rooms(place, ZONE, layer)
+    assert layer["cells"]["sign:1,0"] == [12, 0]

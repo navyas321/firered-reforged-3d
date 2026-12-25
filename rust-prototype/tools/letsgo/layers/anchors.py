@@ -211,7 +211,9 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
                 held.add(spot["cell"])
                 used.add(spot["id"])
                 cells[e["id"]], spot_of[e["id"]] = spot["cell"], spot["id"]
-    landmarks = [e for e in all_events if e["id"] in cells]
+    # A hidden item is no landmark: its spots are taken in the order met, whatever place each stood for, so one far off carries all beside it
+    # (Route 12's last Cut tree went 40 cells up the route, and from there onto the pier).
+    landmarks = [e for e in all_events if e["id"] in cells and not e["id"].startswith("hidden:")] or [e for e in all_events if e["id"] in cells]
     taken = set(cells.values())
     unplaced = []
     side = sides(all_events, cells, fr_walked, fr_ledges, ground, zone.get("ledges"))
@@ -467,6 +469,160 @@ def off_lines(place, cells, walked, grid, triggers, entrance, held=(), trees=())
 
 
 # words of Let's Go's part names that are furniture one cannot stand in; a room's floor, carpet, walls and hung things are not
+SIGHT_WAY = 8  # steps: how far one is moved to see as he does in FireRed, never to another part of the room
+LOOKS = {"UP": (0, -1), "DOWN": (0, 1), "LEFT": (-1, 0), "RIGHT": (1, 0)}
+
+
+def ways(movement):
+    """The ways a trainer of `movement` looks along: the sides its name says (FACE_DOWN_AND_LEFT, WALK_UP_AND_DOWN), all four where he
+    looks or walks round."""
+    name = str(movement)
+    if "AROUND" in name or "ROTATE" in name:
+        return list(LOOKS.values())
+    words = name.split("_")
+    return [side for word, side in LOOKS.items() if word in words] if any(w in words for w in ("FACE", "WALK", "WANDER")) else []
+
+
+def turns(place, cells, floor, faced):
+    """(event, side) of each trainer whose face (`faced` {event: side}: the layer's, or his spot's) looks at no floor while a way FireRed's
+    looks does: that way."""
+    sides = {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        face, here = sides.get(faced.get(ident)), cells.get(ident)
+        if face is None or here is None or int(n.get("trainer_sight") or 0) <= 0:
+            continue
+        taken = {tuple(c) for i, c in cells.items() if i != ident and not i.startswith("trigger:")}      # one who sees somebody's back sees no floor
+        ahead = lambda way: (here[0] + way[0], here[1] + way[1]) in floor - taken
+        found = None if ahead(face) else next((way for way in ways(n.get("movement")) if ahead(way)), None)
+        if found:
+            yield ident, next(name for name, way in sides.items() if way == found)
+
+
+def unblocked(place, cells, floor):
+    """An item ball on the only floor before a trainer (no way FireRed's looks has a free cell) rolls to the nearest free cell that parts no
+    floor and lies before no other trainer. `floor`: the walked cells nothing else holds. Moves `cells`; -> the ids moved."""
+    balls = {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith("ITEM_BALL")}
+    trainers = [(cells["npc:%d" % n["local_id"]], ways(n.get("movement"))) for n in place.get("npcs", [])
+                if int(n.get("trainer_sight") or 0) > 0 and "npc:%d" % n["local_id"] in cells]
+    before = {(c[0] + w[0], c[1] + w[1]) for c, looks in trainers for w in looks}
+    moved = []
+    for here, looks in trainers:
+        taken = {tuple(c) for c in cells.values()}
+        ahead = [(here[0] + w[0], here[1] + w[1]) for w in looks]
+        if any(c in floor - taken for c in ahead):
+            continue
+        ball = next((i for c in ahead if c in floor for i in sorted(balls) if i in cells and tuple(cells[i]) == c), None)
+        if ball is None:
+            continue
+        start = tuple(here)
+        reached = set(distances(floor - taken, start))
+        near = distances(floor, tuple(cells[ball]))
+        free = [c for c in floor - taken - before if c in near and len(set(distances(floor - taken - {c} | {tuple(cells[ball])}, start))) >= len(reached)]
+        if free:
+            cells[ball] = min(free, key=lambda c: (near[c], c[1], c[0]))
+            moved.append(ball)
+    return moved
+
+
+def swimmers(place, cells, walked, grid, faced, held=()):
+    """A trainer FireRed has in water whom the zone has on land, or in water with no water before him, is put on the nearest water with water
+    before him and floor beside him (to talk from), turned to that water: Let's Go's pools are channels, and FireRed's own facing may look
+    at their side. `faced` {event: side}. -> [(event, cell, side)]."""
+    rows, sides = place.get("tiles") or [], {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
+    water = {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "~"}
+    land = {tuple(c) for c in walked} - water
+    out = []
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        here = cells.get(ident)
+        if here is None or int(n.get("trainer_sight") or 0) <= 0 or not place.get("terrains") or not place["terrains"][n["at"][1] * len(rows[0]) + n["at"][0]] & 2:
+            continue
+        taken = {tuple(c) for i, c in cells.items() if i != ident and not i.startswith("trigger:")} | {tuple(c) for c in held}
+        open_water, here = water - taken, tuple(here)
+        step = lambda c, w: (c[0] + w[0], c[1] + w[1])
+        face = sides.get(faced.get(ident))
+        if here in water and face and step(here, face) in open_water:
+            continue
+        looks = list(ways(n.get("movement"))) + [w for w in sides.values() if w not in ways(n.get("movement"))]
+        best = [(abs(c[0] - here[0]) + abs(c[1] - here[1]), looks.index(w), c[1], c[0], w) for c in open_water for w in looks
+                if step(c, w) in open_water and any(step(c, d) in land - taken for d in sides.values())]
+        if best:
+            _, _, z, x, way = min(best)
+            out.append((ident, (x, z), next(name for name, w in sides.items() if w == way)))
+    return out
+
+
+def out_of_doors(place, cells, walked, gates, starts):
+    """Nobody stands in a shut door's own cells (a shutter drawn over him, never reached): he goes to the nearest free floor outside every
+    shut gate that is walked to from a way in (`starts`). Moves `cells`; -> the ids moved."""
+    shut = {tuple(c) for g in gates if g.get("shut") for c in g["cells"]}
+    doors = {tuple(c) for g in gates if g.get("shut") and g.get("make") == "shutter" for c in g["cells"]}
+    floor = {tuple(c) for c in walked} - shut
+    reached = set()
+    for start in starts:
+        reached.update(set(distances(floor, tuple(start))) & floor)      # a door's cell need not be walked: from its mat
+    moved = []
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        here = cells.get(ident)
+        if here is None or tuple(here) not in doors or str(n.get("graphics", "")).endswith(THINGS + OBSTACLES):
+            continue
+        free = reached - {tuple(c) for c in cells.values()} - {tuple(s) for s in starts}
+        if free:
+            cells[ident] = min(free, key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
+            moved.append(ident)
+    return moved
+
+
+def seeing(place, cells, walked, grid, entrance, held=(), lines=(), keep=(), under=()):
+    """A trainer who sees no floor on any way he looks, where FireRed has floor on one, goes to the nearest free cell of his part of the
+    room that sees as far as FireRed's on one of those ways (else the nearest that sees any floor). A swimmer stays on water. Where
+    FireRed's ways are all shut too he stays. `under`: the cells furniture stands in, where nobody is put. Moves `cells`; -> the ids moved."""
+    rows = place.get("tiles") or []
+    if not rows or not place.get("cells"):
+        return []
+    width = len(rows[0])
+    theirs = {(x, y) for y in range(len(rows)) for x in range(width) if not (place["cells"][y * width + x] >> 10) & 3}
+    water = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "~"}
+    land = {tuple(c) for c in walked} - water      # a shut cell the zone opens is floor too
+    shut = {tuple(c) for c in held}
+    stepped = {tuple(c) for t in lines for c in t["cells"]}
+    moved = []
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        sight, here = int(n.get("trainer_sight") or 0), cells.get(ident)
+        if here is None or sight <= 0 or ident in keep:
+            continue
+
+        def run(c, way, far, over):
+            out = 0
+            while out < far and (c[0] + way[0] * (out + 1), c[1] + way[1] * (out + 1)) in over:
+                out += 1
+            return out
+
+        want = {way: run(tuple(n["at"]), way, sight, theirs) for way in ways(n.get("movement"))}
+        want = {way: far for way, far in want.items() if far}
+        if not want:
+            continue
+        ground = water if tuple(here) in water else land      # a swimmer looks over water and stays in it
+        taken = {tuple(c) for i, c in cells.items() if i != ident and not i.startswith("trigger:")} | {tuple(entrance)}
+        floor = ground - shut - taken
+        if any(run(tuple(here), way, 1, floor) for way in want):
+            continue
+        near = distances(ground, tuple(here))
+        start = tuple(here)      # his own part of the room: a ladder's landing need not be walked to from the way in
+        reached = set(distances(ground - shut - taken, start))
+        sees = lambda c: max(min(run(c, way, far, floor), far) for way, far in want.items())
+        full = lambda c: any(run(c, way, far, floor) >= far for way, far in want.items())
+        free = [c for c in floor - stepped - set(under) if c in reached and near.get(c, FAR) <= SIGHT_WAY and sees(c)
+                and (ground is water or len(set(distances(ground - shut - taken - {c}, start))) >= len(reached) - 1)]  # never in a way's one cell
+        if free:
+            cells[ident] = min(free, key=lambda c: (not full(c), near[c], -sees(c), c[1], c[0]))
+            moved.append(ident)
+    return moved
+
+
 FURNITURE = frozenset("counter showcase acecase table desk bed chair sofa stool bench shelf bookshelf woodshelf kitchen kitchenset cupboard icebox machine planter plant dustbox".split())
 
 

@@ -857,3 +857,124 @@ def test_two_who_hold_a_way_one_cell_wide_never_stand_on_one_cell():
     assert close.widen([one]) == []
     cells = one["layer"]["cells"]
     assert cells["npc:1"] != cells["npc:2"] and [4, 1] in cells.values()
+
+
+def test_a_door_is_not_parted_on_a_cell_a_trainer_watches():
+    """Silph 5F, 6F and 9F: a cell that stopped the way lay right before a standing trainer, who then saw nobody until the door opened."""
+    one = case("cardkey", ROOM, {"gates": [{"cells": [[3, 0]], "model": None, "make": "barrier"}], "cells": {}},
+               {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, gate="cardkey", watched={(3, 1), (3, 2)})
+    assert close.widen([one]) == []
+    shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
+    assert not close._flood(ROOM - shut, {(0, 0)}) & {(6, 0)} and not shut & {(3, 1), (3, 2)}, shut
+
+
+def test_the_cells_a_trainer_watches_run_as_far_as_firered_s_floor_lets_him_see():
+    import checks
+    place = {"tiles": [[0] * 5], "cells": [0, 0, 0, 1 << 10, 0],
+             "npcs": [{"local_id": 1, "at": [0, 0], "movement": "MOVEMENT_TYPE_FACE_RIGHT", "trainer_sight": 4}]}
+    assert checks.watched(place, {"npc:1": [7, 5]}) == {(8, 5), (9, 5)}
+
+
+def test_a_trainer_a_late_wall_blinds_goes_to_floor_he_sees_and_a_holder_stays():
+    fr = {"id": "made", "tiles": [[0] * 5] * 4, "cells": [0] * 20,
+          "npcs": [{"local_id": 1, "at": [2, 0], "movement": "MOVEMENT_TYPE_FACE_DOWN", "trainer_sight": "2", "graphics": "OBJ_EVENT_GFX_BOY"}]}
+    zone = {"cells": ["....."] * 4}
+    layer = {"cells": {"npc:1": [2, 0]}, "blocked": [{"cell": [2, 1], "what": "wall"}]}
+    close.seen_again(layer, fr, zone, {"npc:1"})
+    assert layer["cells"]["npc:1"] == [2, 0]
+    close.seen_again(layer, fr, zone)
+    x, y = layer["cells"]["npc:1"]
+    assert (x, y) != (2, 0) and (x, y + 1) != (2, 1)
+
+
+def test_a_trainer_turned_into_a_late_wall_is_turned_to_floor_firered_has():
+    """Silph 9F Grunt2, 11F Grunt1 (Fixer 4, 12-25): the layer's face said west, into a wall, where FireRed's way is open."""
+    fr = {"id": "made", "tiles": [[0] * 5] * 4, "cells": [0] * 20,
+          "npcs": [{"local_id": 1, "at": [2, 0], "movement": "MOVEMENT_TYPE_FACE_DOWN", "trainer_sight": "2", "graphics": "OBJ_EVENT_GFX_BOY"}]}
+    zone = {"cells": ["....."] * 4, "spots": [{"id": "s", "cell": [2, 0], "facing": "west"}]}
+    for layer in ({"cells": {"npc:1": [2, 0]}, "faces": {"npc:1": "west"}, "blocked": [{"cell": [1, 0], "what": "wall"}]},
+                  {"cells": {"npc:1": [2, 0]}, "spots": {"npc:1": "s"}, "blocked": [{"cell": [1, 0], "what": "wall"}]}):
+        close.seen_again(layer, fr, zone)
+        assert layer["cells"]["npc:1"] == [2, 0] and layer["faces"] == {"npc:1": "south"}
+    open_ = {"cells": {"npc:1": [2, 0]}, "faces": {"npc:1": "west"}}
+    close.seen_again(open_, fr, zone)
+    assert open_["faces"] == {"npc:1": "west"}, "a turn that sees floor stands"
+
+
+def test_a_trainer_turned_onto_somebody_is_turned_to_floor():
+    """S.S. Anne's Lamar (12-25): turned south, onto the trainer below, with floor to the side FireRed's way has."""
+    fr = {"id": "made", "tiles": [[0] * 5] * 4, "cells": [0] * 20,
+          "npcs": [{"local_id": 1, "at": [2, 1], "movement": "MOVEMENT_TYPE_FACE_RIGHT", "trainer_sight": "2", "graphics": "OBJ_EVENT_GFX_BOY"}]}
+    zone = {"cells": ["....."] * 4, "spots": []}
+    layer = {"cells": {"npc:1": [2, 1], "npc:2": [2, 2]}, "faces": {"npc:1": "south"}}
+    close.seen_again(layer, fr, zone)
+    assert layer["faces"] == {"npc:1": "east"} and layer["cells"]["npc:1"] == [2, 1]
+
+
+def test_an_item_ball_on_the_only_floor_before_a_trainer_rolls_aside():
+    """Route 12's Justin (12-25): water and walls round him, and a ball on the one cell he looks at."""
+    fr = {"id": "made", "tiles": [[0] * 5] * 5, "cells": [0] * 25,
+          "npcs": [{"local_id": 1, "at": [2, 0], "movement": "MOVEMENT_TYPE_FACE_DOWN", "trainer_sight": "2", "graphics": "OBJ_EVENT_GFX_BOY"},
+                   {"local_id": 2, "at": [0, 4], "graphics": "OBJ_EVENT_GFX_ITEM_BALL"}]}
+    zone = {"cells": ["##.##", "##.##", ".....", ".....", "....."], "spots": []}
+    layer = {"cells": {"npc:1": [2, 0], "npc:2": [2, 1]}}
+    close.seen_again(layer, fr, zone)
+    ball = tuple(layer["cells"]["npc:2"])
+    assert ball != (2, 1) and layer["cells"]["npc:1"] == [2, 0]
+
+
+def test_a_swimmer_put_on_land_goes_to_water_with_water_before_him():
+    """Cerulean Gym's Luis (12-25): Let's Go's pool is a channel, and FireRed's facing looks at its side."""
+    tiles = [[0] * 5] * 4
+    fr = {"id": "made", "tiles": tiles, "cells": [0] * 20, "terrains": [2] * 20,
+          "npcs": [{"local_id": 1, "at": [1, 1], "movement": "MOVEMENT_TYPE_FACE_LEFT", "trainer_sight": "1", "graphics": "OBJ_EVENT_GFX_SWIMMER_M_WATER"}]}
+    zone = {"cells": [".....", "..~..", "..~..", "....."], "spots": []}
+    layer = {"cells": {"npc:1": [4, 3]}}
+    close.seen_again(layer, fr, zone)
+    assert layer["cells"]["npc:1"] in ([2, 1], [2, 2]) and layer["faces"]["npc:1"] == ("south" if layer["cells"]["npc:1"] == [2, 1] else "north")
+
+
+def test_nobody_stands_in_a_shut_door_s_own_cells():
+    """The hideout's lift key Rocket (12-25): laid on a door's spot, the shutter over him."""
+    fr = {"id": "made", "tiles": [[0] * 5] * 5, "cells": [0] * 25,
+          "npcs": [{"local_id": 3, "at": [4, 0], "movement": "MOVEMENT_TYPE_FACE_DOWN", "trainer_sight": "1", "graphics": "OBJ_EVENT_GFX_ROCKET_M"}]}
+    zone = {"cells": ["#...#", "#...#", ".....", ".....", "....."], "spots": []}
+    layer = {"cells": {"npc:3": [2, 1], "warp:2,4": [2, 4]}, "gates": [{"cells": [[1, 1], [2, 1], [3, 1]], "make": "shutter", "shut": True, "opens": []}]}
+    close.seen_again(layer, fr, zone)
+    assert layer["cells"]["npc:3"] == [2, 2]
+
+
+def test_one_moved_out_of_a_way_is_never_put_into_furniture():
+    """The Game Corner's players and Silph Co.'s workers (12-25): the nearest cell that shut nothing was a machine's or a shelf's."""
+    ground = {(x, 1) for x in range(7)} | {(2, 0), (2, 2)}
+    place = {"tiles": [[0] * 7 for _ in range(3)], "cells": [0] * 21, "npcs": [{"local_id": 1, "at": [3, 2], "graphics": "OBJ_EVENT_GFX_SCIENTIST"}]}
+    layer = {"cells": {"warp:0,1": [0, 1], "sign:6,1": [6, 1], "npc:1": [3, 1]}}
+    free = {k: list(v) for k, v in layer["cells"].items()}
+    close.clear_used({"cells": free}, place, ground)
+    shelf = tuple(free["npc:1"])
+    close.clear_used(layer, place, ground, under={shelf})
+    moved = tuple(layer["cells"]["npc:1"])
+    assert moved != shelf and moved != (3, 1) and moved in ground
+
+
+def test_a_line_walked_round_by_water_is_sealed_on_the_water_not_on_land_far_off():
+    """Vermilion (12-25): the one land cell far west where one starts to surf took the ticket check, with no sailor in sight."""
+    # one way round the line: a land cell far from it, one wide, then water three wide
+    water = {(x, 3) for x in range(3)}
+    floor = {(1, 0), (1, 1), (1, 4)} | {(x, 2) for x in range(3)} | water
+    leak = {"floor": floor | {(20, 0)}, "shut": {(20, 0)}, "line": "trigger:9,9", "sources": {(1, 0)}, "sinks": {(1, 4)}}
+    layer = lambda: {"cells": {"trigger:9,9": [20, 0]}, "triggers": []}
+    assert set(close.seal(dict(leak, layer=layer()), water)) <= water
+    assert close.seal(dict(leak, layer=layer())) == [(1, 1)], "with no water known, the first narrow place"
+
+
+def test_one_the_gate_puts_across_is_never_put_into_furniture():
+    """Silph Co. 5F and 7F (12-25): the worker was carried onto a shelf, the Rocket onto a chair."""
+    cells = lambda **more: case("cut", floor("......."), {"trees": [[3, 0]], "cells": {"npc:2": [5, 0]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)},
+                                {"npc:2": ["warp:0,0"]}, **more)
+    one = cells()
+    close.widen([one])
+    shelf = tuple(one["layer"]["cells"]["npc:2"])
+    two = cells(furnished={shelf})
+    close.widen([two])
+    assert tuple(two["layer"]["cells"]["npc:2"]) not in (shelf, (5, 0)) and two["layer"]["cells"]["npc:2"][0] < 3

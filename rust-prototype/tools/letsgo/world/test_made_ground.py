@@ -178,12 +178,6 @@ def _cave(*cells, **more):
     return dict(zone='z', kind='cave', width=len(cells[0]), height=len(cells), cells=list(cells), walls=[''.join('r' if c == '#' else ' ' for c in row) for row in cells], **more)
 
 
-def test_a_cave_s_mass_rises_in_three_courses_from_the_walk():
-    """D-1665: one course beside the walk, a second at three steps, the third from four on, as Let's Go builds it."""
-    half = made_ground.surface(_cave('.######', '.######', '.######'), TOPS)
-    assert [half[2 * x, 2][0] for x in range(1, 7)] == [1.0, 1.0, 2.0, 3.0, 3.0, 3.0]
-
-
 def test_a_cave_s_top_is_carried_past_the_grid_and_a_town_s_is_not():
     cells = ('.######', '.######', '.######')
     got = made_ground.faces(_cave(*cells), TOPS)
@@ -889,3 +883,149 @@ def test_a_pier_s_edge_is_wood_down_to_the_bed_and_no_earth_shows_under_a_plank(
     stands = {(x, round(min(p[1] for p in q), 2), round(max(p[1] for p in q), 2)) for q in faces['pier'] for x in {p[0] for p in q}}
     assert stands == {(0.8, 0.11, 0.31), (2.2, 0.11, 0.31), (1.0, -0.4, 0.11), (2.0, -0.4, 0.11)}, stands
     assert [q for q in faces['plank'] if {p[0] for p in q} == {0.8, 1.0}], 'the deck keeps its strip'
+
+
+def test_a_cave_s_sloped_rock_is_the_course_s_sides():
+    """Design 12-25 step 2 (BUG-847fbea9): the slope is the wall. Every foot on the walk's line, every crest half a cell behind it."""
+    shapes = made_ground.faces(_cave(*(['#' * 9] * 3 + ['.' * 9])), {'r': 1.0}, lambda role: 'cave')
+    inside = lambda q: all(0 <= p[0] <= 9 and 0 <= p[2] <= 4 for p in q)
+    sides = [s for s in shapes['course_cave'] if inside(s[0] + s[1]) and s[0][0][1] == 0.0]
+    assert len(sides) == 18 and not [q for q in shapes.get('wall', ()) if inside(q)]
+    assert {(p[2], p[1]) for s in sides for p in (s[0][0], s[1][0])} == {(3.0, 0.0)}
+    assert {(p[2], p[1]) for s in sides for p in (s[0][-1], s[1][-1])} == {(2.5, 1.0)}
+    lines = [(tuple(left), tuple(right)) for left, right in sorted(sides, key=lambda s: s[0][0][0])]
+    assert all(a[1] == b[0] for a, b in zip(lines, lines[1:])) and len({l for s in lines for l in s}) == 19
+    assert lines[0][0][0][0] == 0.0 and lines[0][1][0][0] == 0.5, "left is the viewer's left: the front looks at the walk"
+
+
+def test_a_cave_s_corners_and_tiers_are_sides_that_come_to_points_and_every_front_looks_up():
+    for rows in (['...', '.#.', '...'], ['###', '#.#', '###'], ['#.', '.#']):
+        shapes = made_ground.faces(_cave(*rows), {'r': 1.0}, lambda role: 'cave')
+        assert not [q for q in shapes.get('wall', ()) if all(0 <= p[0] <= len(rows[0]) and 0 <= p[2] <= len(rows) for p in q)], rows
+        for left, right in shapes['course_cave']:
+            assert left[0][1] <= right[0][1] + 1e-6 >= left[0][1] and left[-1][1] > left[0][1], rows
+            points = left + [p for p in right[::-1] if p not in left]      # round the face
+            a = points[0]
+            up = [sum((b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]) for b, c in zip(points[::-1][:-1], points[::-1][1:]))]
+            assert abs(up[0]) > 1e-6, (rows, left, right)
+
+
+def test_a_cave_s_course_sides_are_modelled_to_the_end_with_the_rim_on_the_crest_s_row():
+    """A ladder, a flight and a hot spring beside the slopes; the walk keeps its level faces on its own cell lines."""
+    zone = _cave('######', '#....#', '#.~..#', '######', floor=['......', '.l..s.', '......', '......'], floor_kinds={'l': 'ladder', 's': 'stairs'},
+                 heights=[[0] * 6, [0, 0, 0, 0, 50, 0], [0] * 6, [0] * 6])
+    shapes = made_ground.faces(zone, {'r': 1.0}, lambda role: 'cave')
+    for x, z in ((2, 1), (3, 2), (4, 2)):
+        assert any({(p[0], p[2]) for p in q} == {(x, z), (x, z + 1), (x + 1, z), (x + 1, z + 1)} and len({p[1] for p in q}) == 1
+                   for q in shapes['cave']), (x, z)
+    rows = [dict(up=u, back=u * 0.5, up_value=u, fringe=(1.0, 0.5) if u >= 0.9 else None, colour=(255, 255, 255, 255)) for u in (0.0, 0.37, 0.9, 1.0)]
+    wear = {'course_cave': (None, {'whole': dict(high=1.0, rows=rows, material=0, rate=1.0, donor='d')}, 1.0)}
+    model = made_ground.model_of({'course_cave': shapes['course_cave']}, wear, dict(textures=[], materials=[{}]))
+    mesh = model['meshes'][-1]
+    corners = [struct.unpack_from('<12f', mesh['data'], at) for at in range(0, len(mesh['data']), 52)]
+    crest = [c for c in corners if abs(c[9] - 1.0) < 1e-6]      # the second set's v: the donor's row
+    assert crest and all(c[10:12] == (c[10], 0.5) and abs(c[10] + 0.05) > 1e-3 for c in crest if abs(c[8]) > 0.06)
+    assert all(abs(c[10] + 0.05) < 1e-6 for c in corners if c[9] < 0.3)
+
+
+def _meshed(*cells, rate=0.5):
+    """(the course's sides of a made cave, the u of each of their points [(x, y, z, u)])."""
+    shapes = made_ground.faces(_cave(*cells), {'r': 1.0}, lambda role: 'cave')
+    rows = [dict(up=u, back=u * 0.5, up_value=u, fringe=None, colour=(255, 255, 255, 255)) for u in (0.0, 1.0)]
+    wear = {'course_cave': (None, {'whole': dict(high=1.0, rows=rows, material=0, rate=rate, donor='d')}, 1.0)}
+    mesh = made_ground.model_of({'course_cave': shapes['course_cave']}, wear, dict(textures=[], materials=[{}]))['meshes'][-1]
+    corners = [struct.unpack_from('<12f', mesh['data'], at) for at in range(0, len(mesh['data']), 52)]
+    scale = made_ground.UNITS
+    return shapes, [(c[0] / scale, c[1] / scale, c[2] / scale, c[8]) for c in corners]
+
+
+def _u_at(points, x, y, z):
+    return {round(p[3], 4) for p in points if abs(p[0] - x) < 1e-3 and abs(p[1] - y) < 1e-3 and abs(p[2] - z) < 1e-3}
+
+
+def test_a_cave_s_picture_reads_one_value_where_two_faces_meet():
+    """u goes by (x - z) of the middle of the point's own upright line: no face shears it, a line two faces share reads one, and the
+    lines of an inside corner, which start at one point, still differ."""
+    shapes, points = _meshed(*(['.' * 6] * 2 + ['..##..'] * 2 + ['.' * 6] * 2))
+    sides = shapes['course_cave']
+    assert len(sides) == 16 and sum(len({left[-1], right[-1]}) == 1 for left, right in sides) == 8
+    for foot, crest in (((2, 0, 2), (2.5, 1, 2.5)), ((4, 0, 2), (3.5, 1, 2.5)), ((2, 0, 4), (2.5, 1, 3.5)), ((4, 0, 4), (3.5, 1, 3.5))):
+        hips = [s for s in sides for line in s if tuple(line[0]) == foot and tuple(line[-1]) == crest]
+        assert len(hips) == 2, foot
+        at = lambda p, q: all(abs(a - b) < 1e-3 for a, b in zip(p, q))
+        on_it = [(quad[i], quad[j]) for quad in zip(*[iter(points)] * 4) for i, j in ((0, 3), (1, 2)) if at(quad[i], foot) and at(quad[j], crest)]
+        assert len(on_it) >= 2 and {p[3] for pair in on_it for p in pair} == {(foot[0] + crest[0] - foot[2] - crest[2]) / 2 * 0.5}, foot
+    shapes, points = _meshed('######', '######', '##..##', '##..##', '######', '######')
+    for x, z in ((2, 2), (4, 2), (2, 4), (4, 4)):
+        fan = [s for s in shapes['course_cave'] if tuple(s[0][0]) == (x, 0, z) == tuple(s[1][0])]
+        mids = {round((line[0][0] + line[-1][0] - line[0][2] - line[-1][2]) / 2 * 0.5, 4) for side in fan for line in side}
+        assert len(fan) == 2 and len(mids) >= 2 and _u_at(points, x, 0, z) == mids, (x, z)
+    assert _u_at(points, 2, 0, 2) == {0.125, 0.0, -0.125}
+    for quad in zip(*[iter(points)] * 4):
+        if len({p[:3] for p in quad}) == 3:
+            for corners in (quad[:3], (quad[0], quad[2], quad[3])):
+                if len({p[:3] for p in corners}) == 3:
+                    assert len({round(p[3], 4) for p in corners}) >= 2, corners
+    shapes, points = _meshed(*(['#' * 9] * 3 + ['.' * 9]))
+    assert [_u_at(points, i / 2, 0, 3) for i in range(1, 18)] == [{(i / 2 - 2.75) * 0.5} for i in range(1, 18)]      # (the ends turn)
+
+
+def test_stubs_thin_walls_and_narrow_ways_close_in_the_cave_s_slopes():
+    shapes, _ = _meshed('...', '.#.', '...')
+    assert len(shapes['course_cave']) == 8 and {tuple(line[-1]) for s in shapes['course_cave'] for line in s if len({tuple(s[0][-1]), tuple(s[1][-1])}) == 1} == {(1.5, 1.0, 1.5)}
+    above = lambda got, cells: [q for r, qs in got.items() if r != 'course_cave' for q in qs if min(p[1] for p in q) > 0.5 and all(0 <= p[0] <= len(cells[0]) and 0 <= p[2] <= len(cells) for p in q)]
+    assert not above(shapes, ['...'] * 3)
+    shapes, _ = _meshed('...', '###', '...')
+    assert not above(shapes, ['...'] * 3) and {p[2] for s in shapes['course_cave'] for line in s for p in line if p[1] == 1.0 and 0 <= p[0] <= 3} == {1.5}
+    shapes, _ = _meshed('###', '#.#', '#.#', '###')
+    along = [(line[0][0], line[-1][0]) for s in shapes['course_cave'] for line in s if line[0][1] == 0 and 1 < line[0][2] < 3 and 0 <= line[0][0] <= 3]
+    assert {a for a, _ in along} == {1, 2} and {b for _, b in along} == {0.5, 2.5}
+
+
+def test_a_cave_s_second_course_starts_behind_the_first_crest():
+    """Design 12-25 step 4: one step from a walk stands one course, two and three steps two, from four on three."""
+    cave = _cave(*['.######'] * 3)
+    half = made_ground.surface(cave, {'r': 1.0})
+    assert [half[2 * x, 2][0] for x in range(1, 7)] == [1.0, 2.0, 2.0, 3.0, 3.0, 3.0]
+    level = [q for q in made_ground.faces(cave, {'r': 1.0}, lambda role: 'cave')['lid']
+             if all(p[1] == 1.0 for p in q) and all(0 <= p[0] <= 7 and 0 <= p[2] <= 3 for p in q)]
+    assert (min(p[0] for q in level for p in q), max(p[0] for q in level for p in q)) == (1.5, 2.0)
+    thick = _cave('.', '#', '#', '#', '.')
+    half = made_ground.surface(thick, {'r': 1.0})
+    assert [half[0, 2 * z][0] for z in (1, 2, 3)] == [1.0, 2.0, 1.0]
+    got = made_ground.faces(thick, {'r': 1.0}, lambda role: 'cave')
+    assert not [q for r, qs in got.items() if r != 'course_cave' for q in qs if all(p[1] == 2.0 and 0 <= p[0] <= 1 and 2 <= p[2] <= 3 for p in q)]
+    assert {p[2] for s in got['course_cave'] for line in s for p in line if p[1] == 2.0 and 0 <= p[0] <= 1 and 2 <= p[2] <= 3} == {2.5}
+
+
+def test_a_cave_s_cell_by_a_walk_s_inside_corner_stands_one_course():
+    """Design 12-25, mend A: counted through sides only, the diagonal cell stood two and pinched the ledge out on every inside corner."""
+    cave = _cave('######', '######', '##..##', '##..##', '######', '######')
+    half = made_ground.surface(cave, {'r': 1.0})
+    assert [half[2 * x, 2 * z][0] for x, z in ((1, 1), (4, 1), (1, 4), (4, 4))] == [1.0] * 4
+
+
+def test_a_cave_s_rim_is_laid_where_z_is_past_x():
+    """Design 12-25, mend B: the rim's third set ran by x - z, below zero over half of every cave, where the piece writer lays none."""
+    shapes = made_ground.faces(_cave(*(['##'] * 9 + ['..'])), {'r': 1.0}, lambda role: 'cave')
+    rows = [dict(up=u, back=u * 0.5, up_value=u, fringe=(1.0, 0.5) if u >= 0.9 else None, colour=(255, 255, 255, 255)) for u in (0.0, 0.9, 1.0)]
+    wear = {'course_cave': (None, {'whole': dict(high=1.0, rows=rows, material=0, rate=0.5, donor='d')}, 1.0)}
+    mesh = made_ground.model_of({'course_cave': shapes['course_cave']}, wear, dict(textures=[], materials=[{}]))['meshes'][-1]
+    corners = [struct.unpack_from('<12f', mesh['data'], at) for at in range(0, len(mesh['data']), 52)]
+    crest = [c for c in corners if abs(c[9] - 1.0) < 1e-6]
+    assert [c for c in crest if abs(c[0] / made_ground.UNITS - 1) < 1e-3 and abs(c[2] / made_ground.UNITS - 8.5) < 1e-3]
+    assert all(c[10] > -0.04 for c in crest)
+    assert all(abs(c[8] - (c[0] - c[2]) / made_ground.UNITS * 0.5) < 2 for c in corners)
+
+
+def test_a_cave_s_band_wears_its_row_s_material():
+    shapes = made_ground.faces(_cave('######', '#....#', '######'), {'r': 1.0}, lambda role: 'cave')
+    rows = [dict(up=u, back=u * 0.5, up_value=u, fringe=None, colour=(255, 255, 255, 255), material=m)
+            for u, m in ((0.0, 0), (0.37, 0), (0.9, 1), (1.0, 1))]
+    wear = {'course_cave': (None, {'whole': dict(high=1.0, rows=rows, material=0, rate=1.0, donor='d')}, 1.0)}
+    mesh = made_ground.model_of({'course_cave': shapes['course_cave']}, wear, dict(textures=[], materials=[{}, {}]))['meshes'][-1]
+    heights = {}
+    for poly in mesh['polys']:
+        for at in poly['faces']:
+            heights.setdefault(poly['material'], set()).add(round(struct.unpack_from('<12f', mesh['data'], at * 52)[9], 2))
+    assert heights == {0: {0.0, 0.37}, 1: {0.37, 0.9, 1.0}}

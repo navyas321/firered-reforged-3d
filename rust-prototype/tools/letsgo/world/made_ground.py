@@ -9,7 +9,7 @@ import made_ice
 import skirt
 
 UNITS = 100.0
-COURSES = (1, 1, 2, 3)      # D-1665: how many courses a cave's rock stands, by its step from the walk (the fourth and on: three)
+COURSES = (1, 2, 2, 3)      # D-1665: how many courses a cave's rock stands, by its step from the walk (the fourth and on: three)
 TOP = 1.0      # cells: how far a mass of rock's flat top stands over the highest walk beside it (one whole course)
 KERB = 0.5      # cells: rock with one height all round it and no top stands half a course over that ground
 LEAN = 0.5      # cells: how far back from its foot a cave's wall runs
@@ -116,7 +116,9 @@ def steps(zone, past):
     cells = zone['cells']
     shut = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#'} | set(past)
     edge = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c != '#']
+    # a cell that touches such a cell by a corner alone is one step too: else the ledge was pinched out on every inside corner of a room
     out, n = {}, 0
+    corner = {(x + dx, z + dz): 1 for x, z in edge for dx in (-1, 1) for dz in (-1, 1) if (x + dx, z + dz) in shut}
     while edge:
         n += 1
         new = []
@@ -125,6 +127,9 @@ def steps(zone, past):
                 if cell in shut and cell not in out:
                     out[cell] = n
                     new.append(cell)
+        if n == 1:
+            new += [cell for cell in corner if cell not in out]
+            out.update({cell: 1 for cell in corner if cell not in out})
         edge = new
     return out
 
@@ -497,7 +502,7 @@ def banded(left, right, courses, straight=(False, False)):
                     return b
                 t = (u - a['up']) / (b['up'] - a['up'])
                 mix = lambda m, n: m + (n - m) * t
-                return dict(up=u, back=mix(a['back'], b['back']), up_value=mix(a['up_value'], b['up_value']),
+                return dict(b, up=u, back=mix(a['back'], b['back']), up_value=mix(a['up_value'], b['up_value']),
                             fringe=a['fringe'] and b['fringe'] and (a['fringe'][0], mix(a['fringe'][1], b['fringe'][1])),
                             colour=tuple(int(round(mix(m, n))) for m, n in zip(a['colour'], b['colour'])))
         return rows[-1]
@@ -527,6 +532,48 @@ def banded(left, right, courses, straight=(False, False)):
         for k in range(len(ups) - 1):
             out.append(dict(course=n, band=k, points=(points[k][0], points[k][1], points[k + 1][1], points[k + 1][0]), rows=(worn[k], worn[k + 1])))
         done += course['high']
+    return out
+
+
+def slope_sides(corners):
+    """The sides of a course that make one sloped half cell: `corners` its four, round the face that looks up. Each side is (left line,
+    right line), foot to crest, its front the way the half cell's is: a straight slope is one side; else the half cell is folded along a
+    diagonal into two, each a triangle: a hip and a valley share the line between two opposite corners and come to a point, and where the
+    corners stand at three heights or more (two tiers of a cave's mass meet) a line bends at the middle one."""
+    ys = [p[1] for p in corners]
+    low, high = min(ys), max(ys)
+    at_foot = [y - low < EDGE for y in ys]
+    two = all(f or high - y < EDGE for f, y in zip(at_foot, ys))
+    n = at_foot.count(True)
+    if two and n == 2 and at_foot[0] != at_foot[2]:      # two neighbours down
+        k = next(i for i in range(4) if at_foot[i] and not at_foot[i - 1])
+        a, b, c, d = (corners[(k + i) % 4] for i in range(4))
+        return [([a, d], [b, c])]
+    if two:      # through the one that is alone; of two opposite corners down, through both
+        fold = at_foot.index(n != 3) % 2
+    else:
+        middle = sorted(range(4), key=ys.__getitem__)[1:3]
+        fold = 1 if sorted(middle) == [1, 3] else 0
+    out = []
+    for half in (((0, 1, 2), (2, 3, 0)), ((1, 2, 3), (3, 0, 1)))[fold]:
+        tri = [corners[i] for i in half]
+        least, most = min(p[1] for p in tri), max(p[1] for p in tri)
+        if most - least < EDGE:
+            continue
+        down = [p[1] - least < EDGE for p in tri]
+        if down.count(True) == 2:      # one line up each side to the point
+            k = down.index(False)
+            top, a, b = (tri[(k + i) % 3] for i in range(3))
+            out.append(([a, top], [b, top]))
+            continue
+        k = down.index(True)
+        a, b, c = (tri[(k + i) % 3] for i in range(3))
+        if abs(b[1] - c[1]) < EDGE:      # one foot, two at the crest
+            out.append(([a, c], [a, b]))
+        elif c[1] > b[1]:      # the right line bends at the middle corner
+            out.append(([a, c], [a, b, c]))
+        else:
+            out.append(([a, c, b], [a, b]))
     return out
 
 
@@ -648,8 +695,12 @@ def faces(zone, tops, row=None):
         for q in own:
             corners = [flat_point(q, *v) for v in ring(*q)]
             ys = [p[1] for p in corners]
-            odd = next((n for n in range(4) if len(set(ys[:n] + ys[n + 1:])) == 1 and ys[n] != ys[n - 1]), 0)
             sloped = half[q][1] == 'lid' and max(ys) - min(ys) > EDGE
+            coursed = slope_sides(corners) if sloped and cave and row and row('lid') == 'cave' else None
+            if coursed:      # the slope is the wall (design 12-25, step 2)
+                out.setdefault('course_cave', []).extend(coursed)
+                continue
+            odd = next((n for n in range(4) if len(set(ys[:n] + ys[n + 1:])) == 1 and ys[n] != ys[n - 1]), 0)
             add('wall' if sloped else half[q][1], *(corners[odd:] + corners[:odd]))      # the fold goes through the odd corner
     for role, quad in shore_strips(listed, half):
         add(role, *quad)
@@ -881,6 +932,8 @@ def course_mesh(courses, wear):
             out.append(b)
         return out
     whole = shared_whole([side for sides_ in courses.values() for side in sides_]) - set(uneven)
+    # a whole number that keeps a cave's rim coordinate above zero (its u goes by x - z of a line's middle)
+    past = 1 + math.ceil(max([(line[0][2] + line[-1][2] - line[0][0] - line[-1][0]) / 2 for side in courses.get('course_cave', ()) for line in side], default=0))
     for role, sides_ in sorted(courses.items()):
         profiles = wear[role][1]
         faces_, normals = [], {}
@@ -906,20 +959,26 @@ def course_mesh(courses, wear):
                         have[i] += n[i] / length
                 rows = band['rows']
                 worn = all(r['fringe'] for r in rows)
-                faces_.append((q, rows, worn, along, made[band['course']]))
-        for q, rows, worn, along, profile in faces_:
-            for p, row in zip(q, (rows[0], rows[0], rows[1], rows[1])):
+                # a cave's picture runs by (x - z) of each upright line's middle, from foot and crest: no shear up the slope, one value on a
+                # line two faces share, and lines that start at one point of an inside corner still differ (no level stripes)
+                feet = [[(side[i][0][k] + side[i][-1][k]) / 2 for k in range(3)] for i in (0, 1, 1, 0)] if role == 'course_cave' else None
+                faces_.append((q, rows, worn, along, made[band['course']], feet))
+        for q, rows, worn, along, profile, feet in faces_:
+            for i, (p, row) in enumerate(zip(q, (rows[0], rows[0], rows[1], rows[1]))):
                 n = normals[p]
                 length = math.sqrt(sum(c * c for c in n)) or 1.0
                 n = [c / length for c in n]
                 if n[1] > COURSE_UP:      # where two top bands meet in an inside corner their sum points up past the piece writer's limit
                     level = math.sqrt(1 - COURSE_UP * COURSE_UP) / (math.hypot(n[0], n[2]) or 1.0)
                     n = [n[0] * level, COURSE_UP, n[2] * level]
-                s = p[along]
-                fringe = (s * row['fringe'][0], row['fringe'][1]) if worn else (-0.05, 0.9)
+                s = feet[i][0] - feet[i][2] if feet else p[along]
+                if worn and feet:      # the piece writer lays a rim only where this u is over -0.04: past every x - z of the mesh
+                    fringe = ((s + past) * abs(row['fringe'][0]), row['fringe'][1])
+                else:
+                    fringe = (s * row['fringe'][0], row['fringe'][1]) if worn else (-0.05, 0.9)
                 data += struct.pack('<12f4B', p[0] * UNITS, p[1] * UNITS, p[2] * UNITS, *n,
                                     p[0] / 3, -p[2] / 3, s * profile['rate'], row['up_value'], *fringe, *row['colour'])
-            polys.setdefault(profile['material'], []).extend([count, count + 1, count + 2, count, count + 2, count + 3])
+            polys.setdefault(rows[1].get('material', profile['material']), []).extend([count, count + 1, count + 2, count, count + 2, count + 3])
             count += 4
     attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3)] + [dict(type=k, fmt=0, count=2) for k in (3, 4, 5)] + [dict(type=7, fmt=3, count=4)]
     return dict(polys=[dict(material=m, faces=f) for m, f in sorted(polys.items())], attrs=attrs, data=bytes(data))

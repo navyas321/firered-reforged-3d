@@ -68,6 +68,13 @@ fn on_the_ground() -> (TintFloor, bevy::camera::visibility::NoFrustumCulling) {
     (TintFloor, bevy::camera::visibility::NoFrustumCulling)
 }
 
+/// What marks every sheet of a look's darkening and backdrop: it casts no shadow. A blended mesh casts the sun's shadow in Bevy
+/// wherever its alpha is over a twentieth, and the standing veil's lay over the floor behind it: the far floor fell to a quarter
+/// while the near floor and the wall fell to a half, with a straight line between them (BUG-5e1a7b44).
+fn veil<M: Component>(mark: M) -> (M, bevy::light::NotShadowCaster) {
+    (mark, bevy::light::NotShadowCaster)
+}
+
 /// Where the veil of the backdrop lies on the ground: the standing veil meets the ground in a straight line, and the ground nearer
 /// than that line stayed light, so its lower edge showed across the view. This one covers the ground from under the camera to that
 /// line. It lies along the ground from the near battler's feet `near` to the far one's `far` (a sloped route), and ends exactly where
@@ -181,7 +188,7 @@ pub(super) struct Last {
     ran: Option<usize>,
 }
 
-/// Whose own hurt clip and blink stand down while a made move plays: its target's, where the move shows it hurt.
+/// Whose own hurt clip stands down while a made move plays: its target's, where the move shows it hurt.
 fn hurt_stood_down(target: usize, shows: bool) -> [bool; move_tasks::SIDES] {
     std::array::from_fn(|b| shows && b == target)
 }
@@ -253,8 +260,6 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         player.mon_pose = rest;
         player.boxes_hidden = [false; move_tasks::SIDES];
         player.made_hurt = [false; move_tasks::SIDES];
-        player.made_blink = [false; move_tasks::SIDES];
-        player.made_blink_frames = [None; move_tasks::SIDES];
         player.screen_fx = battle_director::ScreenFx::default();
         move_tasks::Out { pose: rest, ..move_tasks::Out::REST }
     };
@@ -308,9 +313,6 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
             (at[0], at[2]) = (at[0] + by.x, at[2] + by.z);
         }
         player.made_hurt = hurt_stood_down(target_side, m.hurts_target(look.turn));
-        player.made_blink = hurt_stood_down(target_side, m.blinks_target(look.turn));
-        let gone = m.blink_frames(look.turn, frame).filter(|f| *f < battle_director::HIT_BLINK_FRAMES);
-        player.made_blink_frames = std::array::from_fn(|b| gone.filter(|_| player.made_blink[b]));
         hand_clips(look.side, target_side, look.at_self, m.clips(look.turn, frame), &mut last.clips, &mut player.made_clip);
         if let Some((step, secs)) = m.run(look.turn, frame).filter(|&(step, _)| last.ran != Some(step)) {
             last.ran = Some(step);
@@ -327,6 +329,35 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
     });
     player.screen_fx = battle_director::ScreenFx { tint: out.tint, battler_tint: out.battler_tint, camera: out.camera, ground: out.ground, backdrop: out.backdrop, stripe };
     out
+}
+
+/// The material of a sheet of a look: a flat colour over what is behind it. Unlit: it takes no shadow and no light of the scene.
+fn sheet() -> StandardMaterial {
+    StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, double_sided: true, fog_enabled: false, ..default() }
+}
+
+/// The darkening's veils are drawn ahead of every blended part of a move: blended things are drawn by the distance of their
+/// middles, and the ground's veil, its middle nearer than a beam's, was drawn over the beam (BUG-5e1a7b4c). As a raster bias it
+/// is about a hundred thousandth of the distance, far less than the ground's veil is lifted.
+const VEIL_FIRST: f32 = -100.;
+
+/// The two veils of a darkening, one colour: the standing one and the ground's.
+fn spawn_tint(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
+    let quad = meshes.add(Rectangle::new(1., 1.));
+    let material = materials.add(StandardMaterial { depth_bias: VEIL_FIRST, ..sheet() });
+    c.spawn((veil(TintQuad), Mesh3d(quad), MeshMaterial3d(material.clone()), Transform::default(), Visibility::Hidden));
+    // The ground's veil has a mesh of its own: it is laid over the ground corner by corner (`draped`).
+    let lying = meshes.add(veil_mesh(draped(&Transform::default(), &|_, _| 0.)));
+    c.spawn((veil(TintQuad), on_the_ground(), Mesh3d(lying), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
+}
+
+/// The backdrop's veil and its stripes.
+fn spawn_backdrop(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
+    let quad = meshes.add(Rectangle::new(1., 1.));
+    for index in 0..=STRIPES {
+        let material = materials.add(sheet());
+        c.spawn((veil(Backdrop { index }), Mesh3d(quad.clone()), MeshMaterial3d(material), Transform::default()));
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -373,12 +404,7 @@ pub(super) fn update(
         tint_distance(out.tint_on_backdrop, &battlers, battle_strip::back_room())
     });
     if tint.is_empty() && want.is_some() {
-        let quad = meshes.add(Rectangle::new(1., 1.));
-        let material = materials.add(StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, double_sided: true, fog_enabled: false, ..default() });
-        c.spawn((TintQuad, Mesh3d(quad), MeshMaterial3d(material.clone()), Transform::default(), Visibility::Hidden));
-        // The ground's veil has a mesh of its own: it is laid over the ground corner by corner (`draped`).
-        let lying = meshes.add(veil_mesh(draped(&Transform::default(), &|_, _| 0.)));
-        c.spawn((TintQuad, on_the_ground(), Mesh3d(lying), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
+        spawn_tint(&mut c, &mut meshes, &mut materials);
     }
     // Big enough to fill any view from that far (6 metres across at TINT_DISTANCE).
     let size = 6. / TINT_DISTANCE * tint_at;
@@ -437,11 +463,7 @@ pub(super) fn update(
     };
     let Some((cam_pos, rotation)) = cam_pose else { return };
     if backdrop.is_empty() {
-        let quad = meshes.add(Rectangle::new(1., 1.));
-        for index in 0..=STRIPES {
-            let material = materials.add(StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, double_sided: true, fog_enabled: false, ..default() });
-            c.spawn((Backdrop { index }, Mesh3d(quad.clone()), MeshMaterial3d(material), Transform::default()));
-        }
+        spawn_backdrop(&mut c, &mut meshes, &mut materials);
         last.backdrop_key = None;
         return;
     }
@@ -654,7 +676,54 @@ fn restore(
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
     use super::*;
+
+    /// BUG-5e1a7b44: no sheet of a look's darkening or backdrop, as the game spawns them, casts a shadow (where one did, the floor
+    /// behind it fell by two shares and the wall and the near floor by one) or can take one (it is unlit).
+    #[test]
+    fn no_veil_of_a_look_casts_a_shadow_or_takes_one() {
+        let mut world = bevy::ecs::world::World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world
+            .run_system_once(|mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>| {
+                spawn_tint(&mut c, &mut meshes, &mut materials);
+                spawn_backdrop(&mut c, &mut meshes, &mut materials);
+            })
+            .expect("the system runs");
+        let mut q = world.query::<(&MeshMaterial3d<StandardMaterial>, Has<bevy::light::NotShadowCaster>, Has<TintQuad>)>();
+        let sheets: Vec<_> = q.iter(&world).map(|(m, quiet, tint)| (m.0.clone(), quiet, tint)).collect();
+        assert_eq!((sheets.iter().filter(|s| s.2).count(), sheets.len()), (2, 2 + 1 + STRIPES), "two veils, the backdrop and its stripes");
+        for (material, quiet, _) in sheets {
+            assert!(quiet, "a sheet casts the sun's shadow over what is behind it");
+            assert!(world.resource::<Assets<StandardMaterial>>().get(&material).expect("its material").unlit, "a sheet takes the scene's shadows");
+        }
+    }
+
+    /// BUG-5e1a7b4c: HYPER BEAM's lower half was dull brown under a straight line. Blended sheets are drawn by the distance of
+    /// their middles, and the ground's veil, whose middle was nearer than the beam's, was drawn over the beam. A darkening's two
+    /// veils are drawn ahead of every blended part of a move, wherever the camera stands; the move's own parts keep their places.
+    #[test]
+    fn both_veils_are_drawn_ahead_of_every_blended_part_of_a_move() {
+        let mut world = bevy::ecs::world::World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world
+            .run_system_once(|mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>| {
+                spawn_tint(&mut c, &mut meshes, &mut materials);
+                spawn_backdrop(&mut c, &mut meshes, &mut materials);
+            })
+            .expect("the system runs");
+        let mut q = world.query::<(&MeshMaterial3d<StandardMaterial>, Has<TintQuad>)>();
+        let sheets: Vec<_> = q.iter(&world).map(|(m, tint)| (m.0.clone(), tint)).collect();
+        for (material, tint) in sheets {
+            let bias = world.resource::<Assets<StandardMaterial>>().get(&material).expect("its material").depth_bias;
+            // (the sort adds it to the distance along the lens, which is negative ahead: a metre of the arena is 1)
+            assert!(if tint { bias <= -100. } else { bias == 0. }, "veil {tint}: {bias}");
+        }
+        assert_eq!(StandardMaterial::default().depth_bias, 0., "a move's own parts are sorted by where they are");
+    }
 
     /// Harden tints its user black at full power: the Pokemon stays a Pokemon, its own colours under the wash.
     #[test]

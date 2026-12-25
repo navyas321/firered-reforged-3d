@@ -27,6 +27,8 @@ pub(super) struct CellModel {
     node: Option<(Entity, Vec<AnimationNodeIndex>)>,
     /// The scene's one motion; a model walked by a path: its standing and its walking motions.
     clips: Vec<Handle<AnimationClip>>,
+    /// How often its player has been gone and looked for again.
+    lost: u8,
 }
 
 #[derive(Resource, Default)]
@@ -39,6 +41,11 @@ pub(super) struct CellPlay {
     heard: Option<u32>,
     /// The scene has played since the machines last stood idle: one run of them plays it once.
     played: bool,
+}
+
+/// What the made room of the zone `zone` lies off Let's Go's own room, x and z: what its `origin` takes away from Let's Go's places.
+fn room_of(folder: &std::path::Path, zone: &str) -> [f32; 2] {
+    firered_native_prototype::world_zone::origin(folder, zone).map(|v| -v as f32)
 }
 
 /// Whether the scene starts now: on the made cottage, the machines at work, with its file there, and not played yet.
@@ -71,8 +78,44 @@ fn cover<F: bevy::ecs::query::QueryFilter>(on: bool, covered: &mut Vec<Entity>, 
     }
 }
 
-/// Whether this motion's model is drawn: of the two players' only the chosen one's.
-fn drawn(clip: &str, girl: bool) -> bool {
+/// PIKACHU's number.
+const PIKACHU: u16 = 25;
+
+/// Where a node the stage moved stood before.
+#[derive(Component)]
+pub(super) struct Shifted(Vec3);
+
+/// Moves what the stage's motion carries off (the made room's cup, lamp, shelf and sofa set, the added parts) by the frame's
+/// offset, and puts it back after the scene.
+#[allow(clippy::type_complexity)]
+pub(super) fn shift_moved(mut c: Commands, play: Res<CellPlay>, mut nodes: Query<(Entity, &Name, &mut Transform, Option<&Shifted>, Option<&ChildOf>)>, above: Query<&GlobalTransform>) {
+    let now = play.scene.as_ref().zip(play.at).map(|((scene, _), at)| scene.moved_at(at as u32).collect::<Vec<_>>());
+    for (e, name, mut place, shifted, parent) in &mut nodes {
+        let off = now.as_ref().and_then(|moved| moved.iter().find(|(names, _)| names.iter().any(|n| n == name.as_str())));
+        let Some((_, off)) = off else {
+            if let Some(was) = shifted {
+                place.translation = was.0;
+                c.entity(e).remove::<Shifted>();
+            }
+            continue;
+        };
+        let rest = shifted.map_or(place.translation, |s| s.0);
+        if shifted.is_none() {
+            c.entity(e).try_insert(Shifted(rest));
+        }
+        let mut by = Vec3::from(*off);
+        if let Some(over) = parent.and_then(|p| above.get(p.parent()).ok()) {
+            by = over.affine().inverse().transform_vector3(by);
+        }
+        place.translation = rest + by;
+    }
+}
+
+/// Whether this motion's model is drawn: of the two players' only the chosen one's, of the two partners' only PIKACHU when it follows.
+fn drawn(clip: &str, girl: bool, partner: bool) -> bool {
+    if clip.starts_with("ev0330_bd") {
+        return partner && clip.starts_with("ev0330_bd0001");
+    }
     !clip.starts_with(if girl { "ev0330_tr0001" } else { "ev0330_tr0002" })
 }
 
@@ -89,16 +132,16 @@ pub(super) fn update(
     mut play: ResMut<CellPlay>,
     mut field: ResMut<Field>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
-    (s, session, time): (Res<Simulation>, Option<Res<super::persistence::Session>>, Res<Time>),
+    (s, session, time, zones): (Res<Simulation>, Option<Res<super::persistence::Session>>, Res<Time>, Option<Res<super::zone_scene::ZoneScenes>>),
     mut kit: ResMut<super::move_kit::Kit>,
     server: Res<AssetServer>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
-    (mut twos, mut bends, mut graphs): (ResMut<Assets<TwoColour>>, ResMut<Assets<Bend>>, ResMut<Assets<AnimationGraph>>),
+    (mut twos, mut bends): (ResMut<Assets<TwoColour>>, ResMut<Assets<Bend>>),
     (mut made, scene_depth): (Local<made_play::Made>, Option<Res<super::scene_depth::SceneDepth>>),
     (mut people, mut covered): (Query<(Entity, &mut Visibility), (With<super::models::Character>, Without<InCell>)>, Local<Vec<Entity>>),
     motions: Res<Assets<AnimationClip>>,
     mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<InWorld>, Without<CellModel>, Without<InCell>)>,
-    (mut models, children, mut players): (Query<(Entity, &mut CellModel, &mut Transform, &mut Visibility), (With<InCell>, Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>)>, Query<&Children>, Query<&mut AnimationPlayer>),
+    (mut models, mut players): (Query<(Entity, &mut CellModel, &mut Transform, &mut Visibility), (With<InCell>, Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>)>, Query<&mut AnimationPlayer>),
     (mut live, mut live_two, mut live_bend): (
         Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, With<InCell>)>,
         Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, With<InCell>)>,
@@ -118,6 +161,14 @@ pub(super) fn update(
     }
     if starts(&s.game.map, !map.heights.is_empty(), working, play.scene.is_some(), play.played) {
         (play.at, play.played, play.heard) = (Some(0.), true, None);
+        if let Some((scene, _)) = &mut play.scene {
+            scene.partner = session.as_ref().is_some_and(|x| firered_native_prototype::field_move::follower_slot(&x.state).is_some_and(|i| x.state.party[i].species == PIKACHU));
+        }
+        if let (Some((folder, _)), Some((scene, _))) = (zones.as_deref().and_then(|z| z.0.as_ref()), &mut play.scene) {
+            if let Some((zone, _)) = super::zone_scene::shown(map, s.world.laid.as_deref(), s.game.position).first() {
+                scene.room = room_of(folder, zone);
+            }
+        }
     }
     // Leaving the room ends it.
     if s.game.map != COTTAGE {
@@ -151,7 +202,7 @@ pub(super) fn update(
 
     // One model a track, the one its latest motion moves; its motion held at the scene's frame.
     let girl = session.is_some_and(|x| x.state.girl);
-    let wanted: Vec<&Clip> = scene.clips_at(frame).into_iter().filter(|w| drawn(&w.name, girl)).collect();
+    let wanted: Vec<&Clip> = scene.clips_at(frame).into_iter().filter(|w| drawn(&w.name, girl, scene.partner)).collect();
     for (e, model, ..) in &models {
         if !wanted.iter().any(|w| w.name == model.name && w.start == model.began) {
             c.entity(e).despawn();
@@ -168,17 +219,10 @@ pub(super) fn update(
         let many = if scene.paths.contains_key(&clip.name) { 2 } else { 1 };
         let clips = (0..many).map(|n| server.load(GltfAssetLabel::Animation(n).from_asset(file.clone()))).collect();
         let body: Handle<bevy::scene::Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(file));
-        let stand = Transform::from_translation(Vec3::from(firered_native_prototype::world_zone::placed([0.; 3])));
-        c.spawn((CellModel { name: clip.name.clone(), track: clip.track, began: clip.start, node: None, clips }, SceneRoot(body), stand, InCell));
+        let stand = Transform::from_translation(Vec3::from(scene.stand([0.; 3])));
+        c.spawn((CellModel { name: clip.name.clone(), track: clip.track, began: clip.start, node: None, clips, lost: 0 }, SceneRoot(body), stand, InCell));
     }
-    for (e, mut model, mut place, mut seen) in &mut models {
-        if model.node.is_none() {
-            if let Some(player) = children.iter_descendants(e).find(|d| players.get(*d).is_ok()) {
-                let (graph, nodes) = AnimationGraph::from_clips(model.clips.clone());
-                c.entity(player).try_insert(AnimationGraphHandle(graphs.add(graph)));
-                model.node = Some((player, nodes));
-            }
-        }
+    for (_, model, mut place, mut seen) in &mut models {
         // A model on a path is put there each frame, walking or standing; past the path's end it is gone.
         let frames_in = at - model.began as f32;
         let mut walking = 0;
@@ -207,8 +251,29 @@ pub(super) fn update(
     }
 
     let files = &particles.files;
-    let sprites = particles.sprites(at, Scene::anchor).into_iter().map(move |sprite| (sprite, files));
+    let sprites = particles.sprites(at, scene.anchor()).into_iter().map(move |sprite| (sprite, files));
     made_play::lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects/cell", sprites, &camera.0, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (InWorld, InCell), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), true, false));
+}
+
+/// How often a model's player is looked for again.
+const FINDS: u8 = 8;
+
+/// Each model's motion player, found under its scene and given the model's motions.
+pub(super) fn find_players(mut c: Commands, mut graphs: ResMut<Assets<AnimationGraph>>, mut models: Query<(Entity, &mut CellModel)>, children: Query<&Children>, players: Query<(), With<AnimationPlayer>>) {
+    for (e, mut model) in &mut models {
+        // A scene built again takes its player with it (its file is read a second time when the scene begins): look for the new one.
+        if model.node.as_ref().is_some_and(|(player, _)| !players.contains(*player)) && model.lost < FINDS {
+            eprintln!("[cell] {} (from frame {}): the player its motion was given to is gone, and is looked for again", model.name, model.began);
+            (model.node, model.lost) = (None, model.lost + 1);
+        }
+        if model.node.is_none() {
+            if let Some(player) = children.iter_descendants(e).find(|d| players.get(*d).is_ok()) {
+                let (graph, nodes) = AnimationGraph::from_clips(model.clips.clone());
+                c.entity(player).try_insert(AnimationGraphHandle(graphs.add(graph)));
+                model.node = Some((player, nodes));
+            }
+        }
+    }
 }
 
 /// The scene's people are never culled: their models stand at the room's corner and their bones carry them metres away, so the box Bevy
@@ -224,10 +289,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_scenes_room_is_read_from_the_made_zones_origin() {
+        let dir = std::env::temp_dir().join(format!("fr3d-cell-room-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("zones")).expect("folder");
+        std::fs::write(dir.join("zones").join("r025r0101.json"), r#"{"origin":[-1,-1]}"#).expect("written");
+        std::fs::write(dir.join("zones").join("at_zero.json"), "{}").expect("written");
+        assert_eq!((room_of(&dir, "r025r0101"), room_of(&dir, "at_zero"), room_of(&dir, "not_made")), ([1., 1.], [0., 0.], [0., 0.]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The scene is read a second time when it begins and is built again, its player with it: the body then stood unmoved at the room's corner.
+    #[test]
+    fn a_model_whose_player_is_gone_takes_the_new_one_below_it() {
+        let mut app = App::new();
+        app.init_resource::<Assets<AnimationGraph>>().add_systems(Update, find_players);
+        let gone = app.world_mut().spawn(AnimationPlayer::default()).id();
+        app.world_mut().despawn(gone);
+        let new = app.world_mut().spawn(AnimationPlayer::default()).id();
+        let model = CellModel { name: "ev0330_tr0001.gfbanmcfg".into(), track: 1, began: 0, node: Some((gone, Vec::new())), clips: Vec::new(), lost: 0 };
+        let e = app.world_mut().spawn(model).add_child(new).id();
+        app.update();
+        assert_eq!(app.world().get::<CellModel>(e).and_then(|m| m.node.as_ref()).map(|(p, _)| *p), Some(new));
+    }
+
+    #[test]
     fn every_part_of_the_scenes_people_is_drawn_wherever_their_bones_take_them() {
         let mut app = App::new();
         app.add_systems(Update, seen_where_they_go);
-        let model = CellModel { name: "ev0330_tr0006.gfbanmcfg".into(), track: 6, began: 1054, node: None, clips: Vec::new() };
+        let model = CellModel { name: "ev0330_tr0006.gfbanmcfg".into(), track: 6, began: 1054, node: None, clips: Vec::new(), lost: 0 };
         let part = app.world_mut().spawn(Mesh3d(Handle::default())).id();
         let joint = app.world_mut().spawn_empty().add_child(part).id();
         app.world_mut().spawn((model, InCell)).add_child(joint);
@@ -247,9 +336,30 @@ mod tests {
 
     #[test]
     fn of_the_two_players_the_chosen_one_is_drawn() {
-        assert!(drawn("ev0330_tr0001.gfbanmcfg", false) && !drawn("ev0330_tr0002.gfbanmcfg", false));
-        assert!(drawn("ev0330_tr0002.gfbanmcfg", true) && !drawn("ev0330_tr0001.gfbanmcfg", true));
-        assert!(drawn("ev0330_tr0006.gfbanmcfg", true) && drawn("ev0330_BG01.gfbanmcfg", false));
+        assert!(drawn("ev0330_tr0001.gfbanmcfg", false, false) && !drawn("ev0330_tr0002.gfbanmcfg", false, false));
+        assert!(drawn("ev0330_tr0002.gfbanmcfg", true, false) && !drawn("ev0330_tr0001.gfbanmcfg", true, false));
+        assert!(drawn("ev0330_tr0006.gfbanmcfg", true, false) && drawn("ev0330_BG01.gfbanmcfg", false, false));
+    }
+
+    #[test]
+    fn pikachu_is_drawn_when_it_is_the_one_following() {
+        assert!(drawn("ev0330_bd0001.gfbanmcfg", false, true));
+        assert!(!drawn("ev0330_bd0001.gfbanmcfg", false, false) && !drawn("ev0330_bd0002.gfbanmcfg", false, true));
+    }
+
+    #[test]
+    fn a_thing_the_stage_moves_goes_off_and_comes_back() {
+        let mut app = App::new();
+        let mut scene = Scene::parse(r#"{"frames":200,"camera":{"position":[[0,0,0]],"rotation":[[0,0,0,1]],"fov":1,"near":1,"far":9},"effects":[],"clips":[],"cues":[]}"#).expect("scene");
+        scene.moved = serde_json::from_str(r#"[{"nodes":["cup01_01"],"keys":[[0,8,0,0],[136,0,0,0]]}]"#).expect("moved");
+        app.insert_resource(CellPlay { scene: Some((scene, Made::parse(r#"{"format":1,"move":{"rate":60,"end":1,"steps":[]},"files":{}}"#).expect("made"))), at: Some(60.), ..default() });
+        app.add_systems(Update, shift_moved);
+        let cup = app.world_mut().spawn((Name::new("cup01_01"), Transform::from_xyz(1., 2., 3.), GlobalTransform::default())).id();
+        app.update();
+        assert_eq!(app.world().get::<Transform>(cup).map(|t| t.translation), Some(Vec3::new(9., 2., 3.)));
+        app.world_mut().resource_mut::<CellPlay>().at = None;
+        app.update();
+        assert_eq!(app.world().get::<Transform>(cup).map(|t| t.translation), Some(Vec3::new(1., 2., 3.)));
     }
 
     #[derive(Component)]
