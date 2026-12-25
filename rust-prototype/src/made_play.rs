@@ -693,10 +693,29 @@ mod tests {
             assert!((turn * Vec3::Z).abs_diff_eq(wanted, 0.01), "{eye:?}: {:?}", turn * Vec3::Z);
             assert!((turn * Vec3::Y).abs_diff_eq(-Vec3::Z, 1e-4), "it still lies along its way");
         }
-        // The emitter's turn is in the way it flies; the roll takes no more of it.
-        s.turn3 = Some([3.14159, 0., 0.]);
-        let turn = mesh_turn("stretched", &s, Quat::IDENTITY, Vec3::new(1., 0.25, 2.8));
-        assert!((turn * Vec3::Z).abs_diff_eq(Vec3::new(0.97, 0.24, 0.), 0.01), "{:?}", turn * Vec3::Z);
+    }
+
+    /// The bolts about HYPER BEAM's beam are stretched meshes with a chance turn about their length: each shows its own face. A
+    /// beam layer's turn is a fixed half turn, part of how the emitter lies: it keeps its front to the eye.
+    #[test]
+    fn a_stretched_bolt_keeps_its_chance_turn_and_a_beam_layer_its_front() {
+        use super::{made_move, mesh_turn};
+        use bevy::prelude::{Quat, Vec3};
+        let faces = |turn3: &str| {
+            let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+                {"count":1,"every":6,"life":60,"size":[1,1,1],"draw":"stretched","speed":0.005,"direction":[0,0,1],"turn3":TURN,
+                "mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}]}}"#;
+            let made = made_move::Made::parse(&text.replace("TURN", turn3)).expect("the made-up move reads");
+            made.sprites(20., |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. }).into_iter().map(|mut s| {
+                s.along = Some([0., 0., -1.]);
+                mesh_turn("stretched", &s, Quat::IDENTITY, Vec3::new(1., 0., 2.8)) * Vec3::Z
+            }).collect::<Vec<_>>()
+        };
+        let bolts = faces("[[0,0],[6.2832,1],[0,0]]");
+        assert!(bolts.len() > 1 && !bolts[0].abs_diff_eq(bolts[1], 0.05), "{bolts:?}");
+        for front in faces("[[0,0],[3.1416,0],[0,0]]") {
+            assert!(front.abs_diff_eq(Vec3::X, 0.01), "{front:?}");
+        }
     }
 
     #[test]
