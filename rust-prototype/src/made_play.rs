@@ -145,12 +145,14 @@ pub(super) fn glow(
     }
 }
 
-/// A mesh particle's mesh for the renderer; it is lit by nothing, so it has no normals.
+/// A mesh particle's mesh for the renderer; it is lit by nothing, its normals serve the fade by the view angle.
 fn particle_mesh(data: &made_move::MeshData) -> Mesh {
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, data.pos.clone())
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, data.uv.clone())
-        .with_inserted_indices(Indices::U32(data.tris.clone()))
+        .with_inserted_indices(Indices::U32(data.tris.clone()));
+    mesh.compute_smooth_normals();
+    mesh
 }
 
 /// A trail's strip about its first point, each cross-piece its width wide and turned to the eye (`back`: toward it).
@@ -219,7 +221,7 @@ pub(super) struct Made {
     /// The meshes of mesh particles, by particle file and emitter.
     meshes: HashMap<(String, usize), Handle<Mesh>>,
     materials: HashMap<(String, u32, [u8; 4], Blend), Handle<StandardMaterial>>,
-    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8, [u8; 2], [i16; 8], u8, u16), Handle<TwoColour>>,
+    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8, [u8; 2], [i16; 8], u8, (u16, Option<[u32; 2]>)), Handle<TwoColour>>,
     bends: HashMap<(String, u32, u8), Handle<Bend>>,
 }
 
@@ -242,7 +244,7 @@ pub(super) fn image_of(kit: &mut Kit, server: &AssetServer, root: &str, picture:
 }
 
 /// How a particle's quad stands: facing the eye (`eye`: the camera's turn) and turned by its own turn; `flat` in the ground
-/// plane; `upright` facing the eye and staying upright; `stretched` with its long side along its flight as seen (still: up).
+/// plane; `upright` facing the eye and staying upright; `stretched` with its long side along its flight, rolled about it to the eye (still: up).
 /// `pivot` moves it by shares of its size; `quarter` turns the picture's across to run along its length.
 /// What is said in the lens's own space (x right, y up, z ahead) put into the world as the camera stands.
 fn through_lens(pos: &mut [f32; 3], along: &mut Option<[f32; 3]>, strip: &mut [([f32; 3], [f32; 4])], camera: &Transform) {
@@ -260,9 +262,13 @@ fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye:
         "flat" => Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2) * Quat::from_rotation_z(s.turn),
         "upright" => Quat::from_rotation_y(back.x.atan2(back.z)) * Quat::from_rotation_z(s.turn),
         "stretched" => {
-            let way = s.along.map_or(Vec3::Y, Vec3::from);
-            let up = (way - back * way.dot(back)).try_normalize().unwrap_or(eye * Vec3::Y);
-            Quat::from_mat3(&Mat3::from_cols(up.cross(back), up, back)) * Quat::from_rotation_z(s.turn)
+            // Its long side is its way, and it is rolled about that to face the eye as nearly as it can (the stretched mesh's
+            // rule): one flying toward the eye is seen short. Flying straight at the eye, any roll is as good; a still one stands up.
+            let (up, front) = match s.along.and_then(|way| Vec3::from(way).try_normalize()) {
+                Some(way) => (way, (back - way * way.dot(back)).try_normalize().unwrap_or_else(|| way.any_orthonormal_vector())),
+                None => ((Vec3::Y - back * back.y).try_normalize().unwrap_or(eye * Vec3::Y), back),
+            };
+            Quat::from_mat3(&Mat3::from_cols(up.cross(front), up, front)) * Quat::from_rotation_z(s.turn)
         }
         // In its emitter's own plane: the emitter's turn, not the eye's.
         "own" => s.turn3.map_or_else(|| Quat::from_rotation_z(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z)),
@@ -512,11 +518,13 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                 })
                 .clone();
             match entities_bend.next() {
-                Some((_, mut transform, mut worn, mut seen, mut drawn)) => {
+                Some((entity, mut transform, mut worn, mut seen, mut drawn)) => {
                     *transform = place;
                     worn.0 = material;
                     drawn.0 = shape;
                     *seen = Visibility::Visible;
+                    // The bounds are still the first shape's (see the plain material's below).
+                    c.entity(entity).try_insert_if_new(bevy::camera::visibility::NoFrustumCulling);
                 }
                 None => {
                     c.spawn((mark.clone(), MadeSprite, MadeBend, Mesh3d(shape), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
@@ -529,7 +537,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let second = s.second.filter(|_| matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         // (a soft particle's thinning is the own material's work too)
         let soft = emitter.soft.filter(|d| fades && *d > 0.).unwrap_or(0.);
-        let own = !strip && (second.is_some() || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || soft > 0.) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        let own = !strip && (second.is_some() || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || soft > 0. || s.view_fade.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -549,7 +557,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             let stands: [i16; 8] = std::array::from_fn(|i| (lie[i / 4][i % 4] * 64.).round() as i16);
             let material = made
                 .two
-                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through) + 16 * u8::from(world), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8), (soft * 100.).round() as u16))
+                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through) + 16 * u8::from(world), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8), ((soft * 100.).round() as u16, s.view_fade.map(|f| f.map(f32::to_bits)))))
                 .or_insert_with(|| {
                     let image = image_of(kit, server, root, picture);
                     let (size, corner) = cell_of(picture, s.cell);
@@ -558,16 +566,17 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let worn = picture.second.as_deref().filter(|_| s.lie.is_some()).map(|second| image_of(kit, server, root, second));
                     let [one, over] = std::array::from_fn(|k| Vec4::from_array(std::array::from_fn(|i| f32::from(stands[4 * k + i]) / 64.)));
                     let wrap = if s.lie.is_some() { Vec4::from_array(picture.wraps()) } else { Vec4::ZERO };
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| s.lie.is_some())), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), 0., 0.) };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| s.lie.is_some())), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])) };
                     twos.add(TwoColour { particle, picture: image, worn, through: s.through, depth: depth.clone() })
                 })
                 .clone();
             match entities_two.next() {
-                Some((_, mut transform, mut worn, mut seen, mut drawn)) => {
+                Some((entity, mut transform, mut worn, mut seen, mut drawn)) => {
                     *transform = place;
                     worn.0 = material;
                     drawn.0 = shape;
                     *seen = Visibility::Visible;
+                    c.entity(entity).try_insert_if_new(bevy::camera::visibility::NoFrustumCulling);
                 }
                 None => {
                     c.spawn((mark.clone(), MadeSprite, MadeTwo, Mesh3d(shape), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
@@ -663,12 +672,13 @@ fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat, to_eye: Vec3) -> Quat
     let rotation = s.turn3.map_or_else(|| Quat::from_rotation_y(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z));
     if let Some(way) = s.along.filter(|_| draw == "stretched") {
         // Laid along its way, rolled about it until its own z axis points at the eye (which face shows is a reading), then the
-        // particle's turn about its length. The emitter's turn is in the way it flies and is not taken again.
+        // particle's own turns: about its length, and end for end (`made_move` leaves only those in a stretched mesh's turn).
         let way = Vec3::from(way).normalize_or_zero();
         let lay = Quat::from_rotation_arc(Vec3::Y, way);
         let (front, wanted) = (lay * Vec3::Z, (to_eye - way * way.dot(to_eye)).normalize_or_zero());
         let roll = if wanted == Vec3::ZERO { 0. } else { way.dot(front.cross(wanted)).atan2(front.dot(wanted)) };
-        return Quat::from_axis_angle(way, roll) * lay * Quat::from_rotation_y(s.turn);
+        let [end, about] = s.turn3.map_or([0.; 2], |[x, y, _]| [x, y]);
+        return Quat::from_axis_angle(way, roll) * lay * Quat::from_rotation_y(s.turn + about) * Quat::from_rotation_x(end);
     }
     // Before the lens a mesh turns with the camera.
     if s.lens { eye * rotation } else { rotation }
@@ -693,10 +703,29 @@ mod tests {
             assert!((turn * Vec3::Z).abs_diff_eq(wanted, 0.01), "{eye:?}: {:?}", turn * Vec3::Z);
             assert!((turn * Vec3::Y).abs_diff_eq(-Vec3::Z, 1e-4), "it still lies along its way");
         }
-        // The emitter's turn is in the way it flies; the roll takes no more of it.
-        s.turn3 = Some([3.14159, 0., 0.]);
-        let turn = mesh_turn("stretched", &s, Quat::IDENTITY, Vec3::new(1., 0.25, 2.8));
-        assert!((turn * Vec3::Z).abs_diff_eq(Vec3::new(0.97, 0.24, 0.), 0.01), "{:?}", turn * Vec3::Z);
+    }
+
+    /// The bolts about HYPER BEAM's beam are stretched meshes with a chance turn about their length: each shows its own face. A
+    /// beam layer's turn is a fixed half turn, part of how the emitter lies: it keeps its front to the eye.
+    #[test]
+    fn a_stretched_bolt_keeps_its_chance_turn_and_a_beam_layer_its_front() {
+        use super::{made_move, mesh_turn};
+        use bevy::prelude::{Quat, Vec3};
+        let faces = |turn3: &str| {
+            let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+                {"count":1,"every":6,"duration":30,"life":60,"size":[1,1,1],"draw":"stretched","speed":0.005,"direction":[0,0,1],"turn3":TURN,
+                "mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}]}}"#;
+            let made = made_move::Made::parse(&text.replace("TURN", turn3)).expect("the made-up move reads");
+            made.sprites(20., |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. }).into_iter().map(|mut s| {
+                s.along = Some([0., 0., -1.]);
+                mesh_turn("stretched", &s, Quat::IDENTITY, Vec3::new(1., 0., 2.8)) * Vec3::Z
+            }).collect::<Vec<_>>()
+        };
+        let bolts = faces("[[0,0],[6.2832,1],[0,0]]");
+        assert!(bolts.len() > 1 && !bolts[0].abs_diff_eq(bolts[1], 0.05), "{bolts:?}");
+        for front in faces("[[0,0],[3.1416,0],[0,0]]") {
+            assert!(front.abs_diff_eq(Vec3::X, 0.01), "{front:?}");
+        }
     }
 
     #[test]
@@ -745,7 +774,7 @@ mod tests {
     fn a_card_in_its_emitters_plane_does_not_turn_with_the_eye() {
         let s = made_move::Sprite {
             file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 1.], deep: 1., rgba: [1.; 4], cell: 0, turn: 0.5, blend: made_move::Blend::Over,
-            second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false,
+            second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
             lens: false, strip: Vec::new(), lie: None,
         };
         let eyes = [Quat::IDENTITY, Quat::from_rotation_y(1.2)];
@@ -753,6 +782,59 @@ mod tests {
         assert!(a.angle_between(b) < 1e-4, "it turned with the eye: {a:?} {b:?}");
         // With no whole turn of the emitter's it lies in the emitter's frame, turned about its own normal.
         assert!(a.angle_between(Quat::from_rotation_z(0.5)) < 1e-4, "{a:?}");
+    }
+
+    /// A stretched card's long side is its way, rolled about it to the eye: HYPER BEAM's streaks, flown along nearly toward the
+    /// eye, were laid level across the picture as plates 5 metres wide.
+    #[test]
+    fn a_stretched_card_lies_along_its_flight() {
+        let mut s = made_move::Sprite {
+            file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 5.], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: made_move::Blend::Over,
+            second: None, combine: made_move::Combine::Product, screen: false, along: Some([0., 0., -1.]), turn3: None, cut: false, erode: None, through: false, view_fade: None,
+            lens: false, strip: Vec::new(), lie: None,
+        };
+        let back = Vec3::new(0.335, 0.084, 0.938).normalize();
+        let eye = Quat::from_rotation_arc(Vec3::Z, back);
+        let turn = drawn("stretched", [0.; 3], false, &s, eye).rotation;
+        assert!((turn * Vec3::Y).abs_diff_eq(-Vec3::Z, 0.01), "long side {:?}", turn * Vec3::Y);
+        assert!((turn * Vec3::Z).abs_diff_eq(Vec3::new(0.97, 0.24, 0.), 0.01), "face {:?}", turn * Vec3::Z);
+        // One that flies square to the sight faces the eye whole, as it did.
+        s.along = Some([0., 1., 0.]);
+        let turn = drawn("stretched", [0.; 3], false, &s, Quat::IDENTITY).rotation;
+        assert!(turn.angle_between(Quat::IDENTITY) < 1e-4, "{turn:?}");
+    }
+
+    /// An entity laid again with another shape still holds the bounds of the shape it first wore: HYPER BEAM's beam, laid on a
+    /// card's entity, was taken as out of view. Every reused one is free of that test, whatever its material.
+    #[test]
+    fn a_reused_entity_of_any_material_is_free_of_the_bounds_test() {
+        use bevy::camera::visibility::NoFrustumCulling;
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_asset::<Image>().init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<TwoColour>().init_asset::<Bend>();
+        let world = app.world_mut();
+        let kit = world.resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| world.resource_scope(|_, mut images: Mut<Assets<Image>>| Kit::new(&mut meshes, &mut images)));
+        world.insert_resource(kit);
+        let depth = world.resource_mut::<Assets<Image>>().add(Image::default());
+        let two = world.spawn((MadeSprite, MadeTwo, Mesh3d(Handle::default()), MeshMaterial3d(Handle::<TwoColour>::default()), Transform::default(), Visibility::default())).id();
+        let bent = world.spawn((MadeSprite, MadeBend, Mesh3d(Handle::default()), MeshMaterial3d(Handle::<Bend>::default()), Transform::default(), Visibility::default())).id();
+        world.run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+            mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>,
+            mut held_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), Without<MadeBend>>,
+            mut held_bend: Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), Without<MadeTwo>>| {
+            let picture = || serde_json::from_str::<made_move::Picture>(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
+            let files = std::collections::HashMap::from([("f".to_string(), vec![
+                made_move::Emitter { picture: Some(picture()), ..Default::default() },
+                made_move::Emitter { picture: Some(picture()), bend: Some([0.1, 0.1]), ..Default::default() }])]);
+            let sprite = |emitter| made_move::Sprite { file: "f".into(), emitter, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
+                second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: true, view_fade: None, lens: false, strip: Vec::new(), lie: None };
+            let mut made = Made::default();
+            lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite(0), &files), (sprite(1), &files)].into_iter(), &Transform::IDENTITY,
+                std::iter::empty(), held_two.iter_mut(), held_bend.iter_mut(), (), (&depth, false, false));
+        }).unwrap();
+        assert!(app.world().get::<NoFrustumCulling>(two).is_some(), "the two-colour material's");
+        assert!(app.world().get::<NoFrustumCulling>(bent).is_some(), "the bending one's");
     }
 
     /// One mist sprite of an emitter that says `soft`, laid as the made world's effects are (`fades`) or as a move's.
@@ -771,7 +853,7 @@ mod tests {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
             let files = std::collections::HashMap::from([("mist".to_string(), vec![made_move::Emitter { picture: Some(picture), soft, ..Default::default() }])]);
             let sprite = made_move::Sprite { file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
-                second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, lens: false, strip: Vec::new(), lie: None };
+                second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, strip: Vec::new(), lie: None };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&lent, fades, world_s));
@@ -852,5 +934,18 @@ mod lens_tests {
         assert!((shot_pose(shot(0.), anchor, own).2.to_degrees() - 34.5).abs() < 1e-3);
         assert!((shot_pose(shot(40.), anchor, own).2.to_degrees() - 40.).abs() < 1e-3, "a lens the record says stands");
         assert_eq!(shot_pose(None, anchor, own), own, "the battle's own view keeps its own");
+    }
+}
+
+#[cfg(test)]
+mod view_fade_tests {
+    #[test]
+    fn a_particles_mesh_has_a_normal_for_every_point_and_its_program_fades_by_the_view_angle() {
+        let data = super::made_move::MeshData { pos: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], uv: vec![[0., 0.]; 3], tris: vec![0, 1, 2] };
+        let mesh = super::particle_mesh(&data);
+        let normals = mesh.attribute(bevy::prelude::Mesh::ATTRIBUTE_NORMAL).map_or(0, |a| a.len());
+        assert_eq!(normals, 3);
+        let shader = crate::made_material::WGSL;
+        assert!(shader.contains("smoothstep(0.0, 1.0, (facing - p.soft.z) / (p.soft.w - p.soft.z))"));
     }
 }
