@@ -101,17 +101,18 @@ pub(crate) mod tests {
     fn a_source_that_delivers_slowly_for_long_is_read_to_its_end() {
         let mut read = Watched::start(|come| {
             let mut buf = [0u8; 100];
-            fill(&mut Slow(40), &mut buf, come).map(|n| n as u64)
+            fill(&mut Slow(80), &mut buf, come).map(|n| n as u64)
         });
         let began = Instant::now();
         let got = loop {
             if let Some(got) = read.done(Duration::from_millis(50)).unwrap() {
                 break got.unwrap();
             }
-            let line = read.line("slow.gba", Duration::from_millis(500));
+            // (2 s of quiet against a byte every 30 ms: at 500 ms a loaded machine's stall read as a source gone quiet)
+            let line = read.line("slow.gba", Duration::from_secs(2));
             assert!(line.starts_with("Reading slow.gba"), "bytes still come: {line}");
         };
-        assert!(began.elapsed() > Duration::from_secs(1), "longer than the quiet time, and not given up");
-        assert_eq!((got, read.bytes()), (40, 40));
+        assert!(began.elapsed() > Duration::from_secs(2), "longer than the quiet time, and not given up");
+        assert_eq!((got, read.bytes()), (80, 80));
     }
 }
