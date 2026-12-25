@@ -1071,6 +1071,9 @@ def make_bd_from(romfs, out_dir, moves=None):
     if setups:
         lets_go = set()
         if SETUP_MOVES == 'gated':                       # the Let's Go stage wrote which moves it has, before this one runs
+            if not os.path.isfile(os.path.join(out_dir, 'effects.json')):   # the run beside Let's Go: Setup asks for the moves once that list is in
+                print("bdsp: moves left for later: Let's Go's list of its moves is not in this folder")
+                return []
             with open(os.path.join(out_dir, 'effects.json'), encoding='utf-8') as f:
                 lets_go = {int(k) for k in json.load(f)['moves']}
         folder = os.path.join(romfs, *SEQUENCES.split('/'))
