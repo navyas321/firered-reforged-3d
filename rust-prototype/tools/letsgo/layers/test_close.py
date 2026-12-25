@@ -662,6 +662,19 @@ def test_a_hop_firered_has_keeps_its_landing():
     assert close._one_way(one)["floor"] == room
 
 
+def test_a_door_no_join_lists_shuts_no_landing_of_the_zones_own_ledge():
+    """Viridian: a door is in no join's list, so seven landings of the plan's ledge on the way to one were shut."""
+    room = {(x, y) for x in range(4) for y in (0, 2, 3)}
+    drops = [((x, 0), (x, 2)) for x in range(4)]
+    one = case("cut", room, {"trees": [], "cells": {}}, {"the north join": (0, 0), "warp:3,3": (3, 3)}, {}, pads=drops, ledges={(x, 1) for x in range(4)},
+               connected={"the north join": {"the north join"}, "warp:3,3": {"warp:3,3", "the north join"}})
+    assert close._one_way(one)["floor"] == room
+    assert not one["layer"].get("blocked")
+    doors = dict(one, layer={"trees": [], "cells": {}}, ways={"warp:0,0": {(0, 0)}, "warp:3,3": {(3, 3)}},      # two doors that walk to the same town
+                 connected={"warp:0,0": {"warp:0,0", "the north join"}, "warp:3,3": {"warp:3,3", "the north join"}})
+    assert close._one_way(doors)["floor"] == room
+
+
 def test_a_side_is_only_what_firered_joins_both_ways():
     room = floor(".......", ".......", ".......") - {(3, 0)}
     one = case("cut", room, {"trees": [], "cells": {}}, {"the west join": (0, 0), "the east join": (6, 0)}, {},
