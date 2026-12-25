@@ -774,12 +774,13 @@ def _passes(floor, starts, people, pads):
     return cost
 
 
-def clear_used(layer, place, floor, joins=(), holders=(), walls=()):
+def clear_used(layer, place, floor, joins=(), holders=(), walls=(), under=()):
     """R15: what a player uses (a sign, a machine, a hidden item) with a free cell beside it in FireRed keeps one that is walked to while
     everybody stands. A room's only way to it is as much a way as a road: whoever stands in it is moved, the nearest cell that shuts nothing.
     `holders`: those who hold a gate stay where they hold it. Where no floor cell will do (a corridor one wide), he stands in a niche opened in the
     wall beside him or beside where his walk takes him (from there his walk still ends where it did) (`walls`: the zone's cells that may be opened).
-    `floor`: with every gate open; `joins`: the zone's open edge cells. -> nothing; the layer's cells and walks are written."""
+    `floor`: with every gate open; `joins`: the zone's open edge cells; `under`: the cells furniture stands in, where nobody is put.
+    -> nothing; the layer's cells and walks are written."""
     cells = layer.get("cells", {})
     npcs = {"npc:%d" % n["local_id"]: n for n in place.get("npcs", [])}
     who = [k for k, n in npcs.items() if k in cells and k not in holders and not any(w in n.get("graphics", "") for w in CLEARED) and n.get("flag") in (None, 0, "0")]
@@ -805,7 +806,7 @@ def clear_used(layer, place, floor, joins=(), holders=(), walls=()):
         need = lambda got: sum(g for g, n in zip(got, nobody) if n is not None and g is not None)
         if not need(now):
             return
-        used = {tuple(v) for v in cells.values()} | set(things) | shutters | starts
+        used = {tuple(v) for v in cells.values()} | set(things) | shutters | starts | set(under)
         moves = sorted((abs(c[0] - x) + abs(c[1] - y), k, c) for k, (x, y) in at.items() for c in floor
                        if abs(c[0] - x) + abs(c[1] - y) <= FAR and c not in used)
         ends = lambda k: [tuple(e["to"]) for w in layer.get("walks", []) if "npc:%d" % w.get("actor", -1) == k and w.get("kind") != "still" for e in w.get("ends", [])]
@@ -1008,7 +1009,7 @@ def lay(world, maps, field=None, hand=None):
         walls = {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "#" and 0 < x < len(row) - 1 and 0 < z < len(rows) - 1} if indoor else set()
         holders = {p for case in cases if case["layer"] is layer for p in case["people"]}
         kept = copy.deepcopy(layer)
-        clear_used(layer, maps[layer["firered"]], ground, joins, holders, walls)
+        clear_used(layer, maps[layer["firered"]], ground, joins, holders, walls, anchors.furnished(zones[layer["zone"]].get("furniture", [])))
         if layer != kept and set(walked_round(maps, zones, [layer], gates)) - set(walked_round(maps, zones, [kept], gates)):
             layer.clear()
             layer.update(kept)      # he holds something after all

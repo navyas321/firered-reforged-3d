@@ -942,3 +942,16 @@ def test_nobody_stands_in_a_shut_door_s_own_cells():
     layer = {"cells": {"npc:3": [2, 1], "warp:2,4": [2, 4]}, "gates": [{"cells": [[1, 1], [2, 1], [3, 1]], "make": "shutter", "shut": True, "opens": []}]}
     close.seen_again(layer, fr, zone)
     assert layer["cells"]["npc:3"] == [2, 2]
+
+
+def test_one_moved_out_of_a_way_is_never_put_into_furniture():
+    """The Game Corner's players and Silph Co.'s workers (12-25): the nearest cell that shut nothing was a machine's or a shelf's."""
+    ground = {(x, 1) for x in range(7)} | {(2, 0), (2, 2)}
+    place = {"tiles": [[0] * 7 for _ in range(3)], "cells": [0] * 21, "npcs": [{"local_id": 1, "at": [3, 2], "graphics": "OBJ_EVENT_GFX_SCIENTIST"}]}
+    layer = {"cells": {"warp:0,1": [0, 1], "sign:6,1": [6, 1], "npc:1": [3, 1]}}
+    free = {k: list(v) for k, v in layer["cells"].items()}
+    close.clear_used({"cells": free}, place, ground)
+    shelf = tuple(free["npc:1"])
+    close.clear_used(layer, place, ground, under={shelf})
+    moved = tuple(layer["cells"]["npc:1"])
+    assert moved != shelf and moved != (3, 1) and moved in ground
