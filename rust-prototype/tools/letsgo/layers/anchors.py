@@ -1009,3 +1009,23 @@ def on_points(place, cells, furniture, faults=None):
             best = max(fits, key=len)
             out.update({ident: list(f["at"]) for ident, f in zip(sorted(row, key=lambda i: cells[i]), best)})
     return out
+
+
+def off_rocks(place, cells, water, rocks, held=()):
+    """Nobody who stands in water stands on a sea rock of the model or beside one (a swimmer's stroke is longer than his cell): he takes
+    the nearest water cell clear of them, nobody's and nothing's. Moves `cells`; -> the events moved."""
+    near = lambda c: {(c[0] + dx, c[1] + dz) for dx in (-1, 0, 1) for dz in (-1, 0, 1)}
+    rocks = {tuple(c) for c in rocks}
+    taken = {tuple(c) for c in cells.values()} | {tuple(c) for c in held}
+    out = []
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        here = tuple(cells.get(ident, ()))
+        if not here or here not in water or not near(here) & rocks:
+            continue
+        clear = [c for c in water if c not in taken and not near(c) & rocks]
+        if clear:
+            cells[ident] = min(clear, key=lambda c: ((c[0] - here[0]) ** 2 + (c[1] - here[1]) ** 2, c[1], c[0]))
+            taken.add(cells[ident])
+            out.append(ident)
+    return out
