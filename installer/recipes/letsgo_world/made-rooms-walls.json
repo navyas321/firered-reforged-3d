@@ -1,0 +1,4 @@
+{"id":"made-rooms-walls","areas":["safari_center_rest_house","safari_east_rest_house","safari_north_rest_house","safari_secret_house","safari_west_rest_house","three_island_house1","celadon_prize_room","trainer_tower_lobby","rocket_warehouse","route16_gate_1f","seven_island_house_room1","seven_island_house_room2","two_island_game_corner","four_island_lorelei_house","resort_gorgeous_house"],
+ "changes":"Rooms wear their own walls, and nothing inside a room stands higher than a counter",
+ "gains":"No more bare mint walls in the rest houses and no white blocks around you in Trainer Tower",
+ "at":"2.1.6"}
