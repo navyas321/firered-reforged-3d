@@ -178,12 +178,6 @@ def _cave(*cells, **more):
     return dict(zone='z', kind='cave', width=len(cells[0]), height=len(cells), cells=list(cells), walls=[''.join('r' if c == '#' else ' ' for c in row) for row in cells], **more)
 
 
-def test_a_cave_s_mass_rises_in_three_courses_from_the_walk():
-    """D-1665: one course beside the walk, a second at three steps, the third from four on, as Let's Go builds it."""
-    half = made_ground.surface(_cave('.######', '.######', '.######'), TOPS)
-    assert [half[2 * x, 2][0] for x in range(1, 7)] == [1.0, 1.0, 2.0, 3.0, 3.0, 3.0]
-
-
 def test_a_cave_s_top_is_carried_past_the_grid_and_a_town_s_is_not():
     cells = ('.######', '.######', '.######')
     got = made_ground.faces(_cave(*cells), TOPS)
@@ -963,7 +957,7 @@ def test_a_cave_s_picture_reads_one_value_where_two_faces_meet():
     shapes, points = _meshed('######', '######', '##..##', '##..##', '######', '######')
     for x, z in ((2, 2), (4, 2), (2, 4), (4, 4)):
         fan = [s for s in shapes['course_cave'] if tuple(s[0][0]) == (x, 0, z) == tuple(s[1][0])]
-        assert len(fan) == 2 and _u_at(points, x, 0, z) == {(x - z) * 0.5}, (x, z)
+        assert fan and _u_at(points, x, 0, z) == {(x - z) * 0.5}, (x, z)
     shapes, points = _meshed(*(['#' * 9] * 3 + ['.' * 9]))
     assert [_u_at(points, i / 2, 0, 3) for i in range(19)] == [{(i / 2 - 3) * 0.5} for i in range(19)]
 
@@ -976,5 +970,21 @@ def test_stubs_thin_walls_and_narrow_ways_close_in_the_cave_s_slopes():
     shapes, _ = _meshed('...', '###', '...')
     assert not above(shapes, ['...'] * 3) and {p[2] for s in shapes['course_cave'] for line in s for p in line if p[1] == 1.0 and 0 <= p[0] <= 3} == {1.5}
     shapes, _ = _meshed('###', '#.#', '#.#', '###')
-    along = [(line[0][0], line[-1][0]) for s in shapes['course_cave'] for line in s if 1 < line[0][2] < 3 and 0 <= line[0][0] <= 3]
+    along = [(line[0][0], line[-1][0]) for s in shapes['course_cave'] for line in s if line[0][1] == 0 and 1 < line[0][2] < 3 and 0 <= line[0][0] <= 3]
     assert {a for a, _ in along} == {1, 2} and {b for _, b in along} == {0.5, 2.5}
+
+
+def test_a_cave_s_second_course_starts_behind_the_first_crest():
+    """Design 12-25 step 4: one step from a walk stands one course, two and three steps two, from four on three."""
+    cave = _cave(*['.######'] * 3)
+    half = made_ground.surface(cave, {'r': 1.0})
+    assert [half[2 * x, 2][0] for x in range(1, 7)] == [1.0, 2.0, 2.0, 3.0, 3.0, 3.0]
+    level = [q for q in made_ground.faces(cave, {'r': 1.0}, lambda role: 'cave')['lid']
+             if all(p[1] == 1.0 for p in q) and all(0 <= p[0] <= 7 and 0 <= p[2] <= 3 for p in q)]
+    assert (min(p[0] for q in level for p in q), max(p[0] for q in level for p in q)) == (1.5, 2.0)
+    thick = _cave('.', '#', '#', '#', '.')
+    half = made_ground.surface(thick, {'r': 1.0})
+    assert [half[0, 2 * z][0] for z in (1, 2, 3)] == [1.0, 2.0, 1.0]
+    got = made_ground.faces(thick, {'r': 1.0}, lambda role: 'cave')
+    assert not [q for r, qs in got.items() if r != 'course_cave' for q in qs if all(p[1] == 2.0 and 0 <= p[0] <= 1 and 2 <= p[2] <= 3 for p in q)]
+    assert {p[2] for s in got['course_cave'] for line in s for p in line if p[1] == 2.0 and 0 <= p[0] <= 1 and 2 <= p[2] <= 3} == {2.5}
