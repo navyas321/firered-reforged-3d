@@ -478,7 +478,7 @@ pub(super) fn draw(
     // With no shot of its own, a shake moves the battle's camera (both ends of the lerp are that one).
     if m.holds_camera(frame) {
         let (from, to) = (pose(at.from), pose(at.to));
-        let k = if at.smooth { at.k * at.k * (3. - 2. * at.k) } else { at.k };
+        let k = made_move::eased(at.ease, at.k);
         // Sideways and along as the camera stands (axis bits: 1 up and down, 2 sideways, 4 along; none said: up and down).
         let size = m.shake(frame);
         let axis = m.shake_axis(frame);

@@ -11,6 +11,7 @@ only the base assets (shaders, textures) are taken from the game output.
 Usage: python installer/make_payload.py [--version X.Y.Z]
 """
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -19,6 +20,8 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -114,6 +117,34 @@ def sha256(path):
     return h.hexdigest()
 
 
+WAITS = (5, 10, 20, 40, 60)      # seconds ahead of each of the five further asks
+
+
+def again(what, ask):
+    """`ask()`, asked again when the server is busy (5xx, 429), the line drops or git fails; a 404 and the like stop at once."""
+    for wait in WAITS:
+        try:
+            return ask()
+        except urllib.error.HTTPError as e:
+            if e.code != 429 and e.code < 500:
+                raise
+            why = e
+        except (OSError, http.client.HTTPException, subprocess.CalledProcessError) as e:
+            why = e
+        log(f'{what}: {why}; asking again in {wait} s')
+        time.sleep(wait)
+    return ask()
+
+
+def download(url, to):
+    with urllib.request.urlopen(url, timeout=120) as r, open(to, 'wb') as f:
+        shutil.copyfileobj(r, f)
+        size = r.headers.get('Content-Length')
+    # a connection that drops mid-body ends the read without an error
+    if size and to.stat().st_size < int(size):
+        raise ConnectionError(f'the connection dropped after {to.stat().st_size} of {size} bytes')
+
+
 def fetch(url, digest):
     """Downloads once into the cache and refuses anything whose SHA-256 doesn't match the pin."""
     CACHE.mkdir(parents=True, exist_ok=True)
@@ -121,8 +152,7 @@ def fetch(url, digest):
     if not path.exists() or sha256(path) != digest:
         log('download', url)
         tmp = path.with_suffix(path.suffix + '.part')
-        with urllib.request.urlopen(url, timeout=120) as r, open(tmp, 'wb') as f:
-            shutil.copyfileobj(r, f)
+        again(url, lambda: download(url, tmp))
         got = sha256(tmp)
         if got != digest:
             tmp.unlink()
@@ -223,10 +253,10 @@ def gba_audio_checkout():
     ref = PROTO / 'reference' / 'gba-audio-tools'
     url, rev = GBA_AUDIO
     if not ref.exists():
-        run('git', 'clone', '--no-checkout', url, ref)
+        again('gba-audio-tools clone', lambda: run('git', 'clone', '--no-checkout', url, ref))
     head = subprocess.run(['git', '-C', str(ref), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
     if head != rev:
-        run('git', '-C', ref, 'fetch', 'origin', rev)
+        again('gba-audio-tools fetch', lambda: run('git', '-C', ref, 'fetch', 'origin', rev))
     # Always check out: a fresh --no-checkout clone has the right HEAD but no files yet.
     run('git', '-C', ref, 'checkout', '--detach', '--force', rev)
     if not (ref / 'src' / 'gba_audio').is_dir():

@@ -1100,6 +1100,12 @@ def lay(world, maps, field=None, hand=None):
     import rooms
 
     rooms.part(maps, zones, layers)      # rooms FireRed parts are not one floor
+    for layer in layers if field else ():  # after everyone stands where he stays: a script's seats keep clear of them
+        place, rows = maps[layer["firered"]], zones[layer["zone"]]["cells"]
+        seats = walks.read(place, field).seats if layer.get("named") else set()
+        if seats:
+            ground = {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "."} - {tuple(b["cell"]) for b in layer.get("blocked", [])}
+            anchors.reseat(place, layer["cells"], layer["named"], seats, ground)
     left += walked_round(maps, zones, layers, gates)
     for name, data in files.items():
         with open(os.path.join(world, "layers", name), "w", encoding="utf-8", newline="\n") as f:

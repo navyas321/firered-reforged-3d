@@ -552,6 +552,28 @@ def doorway(place, cells, posts, named, walked):
     return out
 
 
+def reseat(place, cells, named, seats, walked):
+    """A seat a script sets a person on never answers to a made cell that another person's own place or another seat holds: two FireRed
+    cells, two made cells (two would stand in one). `seats`: FireRed cells; `named`: [FireRed x, z, made x, z]. Moves `named`; -> the seats moved."""
+    own = {tuple(cells["npc:%d" % n["local_id"]]): tuple(n["at"]) for n in place.get("npcs", []) if "npc:%d" % n["local_id"] in cells}
+    doors = {tuple(c) for i, c in cells.items() if i.startswith("warp:")}
+    before = {(x + dx, y + dy) for x, y in doors for dx, dy in STEPS}
+    taken, out = {}, []
+    for row in sorted(named, key=lambda n: (n[0], n[1])):
+        seat, at = (row[0], row[1]), (row[2], row[3])
+        if seat not in seats:
+            continue
+        if own.get(at, seat) != seat or taken.get(at, seat) != seat:
+            held = set(own) | set(taken) | {(n[2], n[3]) for n in named} | {tuple(c) for c in cells.values()} | before
+            free = sorted(walked - held, key=lambda c: (abs(c[0] - at[0]) + abs(c[1] - at[1]), c[1], c[0]))
+            if free:
+                at = free[0]
+                row[2], row[3] = at
+                out.append(seat)
+        taken[at] = seat
+    return out
+
+
 BOX, SLACK = 4, 3  # cells: a step box this near one in FireRed is his scene's; he is left where he is only this much farther from it
 
 
