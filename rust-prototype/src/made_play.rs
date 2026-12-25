@@ -725,6 +725,23 @@ mod tests {
         assert!((user.1.x + 0.5).abs() < 1e-3, "the point looked at is on that side too: {}", user.1);
     }
 
+    /// HYPER BEAM's camera of frames 119 to 174 stands (150, 90, 700) from the mouth and looks at (-120, -40, 0) through a lens of
+    /// 30. On its one side of the row the beam's root, the mouth, shows a third of the half-width left of the middle and a sixth
+    /// of the half-height above it.
+    #[test]
+    fn the_beams_root_shows_left_of_the_middle_from_the_users_shot() {
+        use super::{made_move::{Anchor, Shot}, shot_pose};
+        use bevy::prelude::Vec3;
+        let mouth = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
+        let shot = Shot { who: 0, node: 2, eye: [150., 90., 700.], look: [-120., -40., 0.], fov: 30., own: false };
+        let (eye, look, lens) = shot_pose(Some(shot), mouth, (Vec3::ONE, Vec3::ZERO, 0.7));
+        let ahead = (look - eye).normalize();
+        let right = ahead.cross(Vec3::Y).normalize();
+        let half = (Vec3::ZERO - eye).dot(ahead) * (lens / 2.).tan();
+        let at = [(Vec3::ZERO - eye).dot(right) / (half * 16. / 9.), (Vec3::ZERO - eye).dot(right.cross(ahead)) / half];
+        assert!((at[0] + 0.33).abs() < 0.01 && (at[1] - 0.17).abs() < 0.01, "{at:?}");
+    }
+
     /// HYPER BEAM's and HYDRO PUMP's beam is a half shell: laid along its flight and no more, its hollow faced the ground and the
     /// camera saw a level plate edge on. Rolled about its way, its own z axis points at the eye.
     #[test]
