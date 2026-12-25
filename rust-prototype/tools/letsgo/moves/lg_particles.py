@@ -359,10 +359,11 @@ PLACE = 0x770
 
 
 def stand(e, block):
-    """`e` at its own place in its effect, as the key of its movement the player plays; a moving one's keys are all moved by it."""
+    """`e` at its own place in its effect, as the key of its movement the player plays. A moving one's keys say where it is already
+    (11 of the 19 move emitters that hold both begin at the very place, and added it stood twice as far out)."""
     place = _three(block, PLACE)
-    if any(place):
-        e['path'] = [[k[0]] + [round(a + b, 4) + 0.0 for a, b in zip(k[1:], place)] for k in e.get('path', [[0, 0.0, 0.0, 0.0]])]
+    if any(place) and 'path' not in e:
+        e['path'] = [[0] + [round(a, 4) + 0.0 for a in place]]
     return e
 
 
