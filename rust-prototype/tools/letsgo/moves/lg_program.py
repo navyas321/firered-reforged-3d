@@ -1,5 +1,102 @@
-"""Which of an emitter's pictures its own program reads at the mesh's second places (not written yet)."""
+"""Which of an emitter's pictures its own shader program reads at the mesh's second places.
+
+A particle file carries its programs as readable assembly in a shader archive (BNSH, in its GRSN section); the emitter block
+gives the number of its own. A mesh's two sets of places reach the vertex program in one input, vertex.attrib[1]: the first in
+x and y, the second in z and w. What is worked out from z and w is followed through the vertex program into the fragment
+program, to the picture reads it reaches."""
+import re
+import struct
+
+PROGRAM = 0x914             # in the emitter block: the number of the emitter's program in the archive
+PLACES = 'vertex.attrib[1]'
+_XYZW = 'xyzw'
+_REGISTER = re.compile(r'(R\d+|HC|RC|H\d+|D\d+|vertex\.attrib\[\d+\]|fragment\.attrib\[\d+\]|result\.attrib\[\d+\])(?:\.([xyzw]+))?')
 
 
-def second_slots(vertex, pixel):
-    return []
+def programs(section):
+    """[(vertex text, fragment text)] of a particle file's shader archive, in the archive's order; [] where it is not read."""
+    base = section.find(b'BNSH')
+    if base < 0:
+        return []
+    b = section[base:]
+    try:
+        count, entries = struct.unpack_from('<I', b, 0x7c)[0], struct.unpack_from('<Q', b, 0x80)[0]
+
+        def text(program, at):
+            source = struct.unpack_from('<Q', b, struct.unpack_from('<Q', b, program + at)[0] + 8)[0]
+            start, length = struct.unpack_from('<II', b, source + 0x14)
+            found = b[source + start:source + start + length]
+            return found.decode('latin1') if found[:4] == b'!!NV' else None
+
+        out = []
+        for i in range(count):
+            program = struct.unpack_from('<Q', b, entries + 0x40 * i + 0x10)[0]
+            out.append((text(program, 0x08), text(program, 0x28)))
+        return out
+    except struct.error:
+        return []
+
+
+def _followed(text, seed):
+    """Runs through a program's lines in order, carrying which components hold something worked out from `seed`. Gives the
+    components so held at the end and the picture slots read at such a place. A write inside an IF leaves what was held."""
+    held, inside, read, slots = set(seed), 0, [], {}
+    for line in text.split('\n'):
+        line = line.strip().rstrip(';')
+        if line.startswith('IF '):
+            inside += 1
+            continue
+        if line.startswith('ENDIF'):
+            inside -= 1
+            continue
+        handle = re.match(r'LDC\.U64 (D\d+)\.x, buf\d+\[(\d+)\]', line)
+        if handle:
+            slots[handle.group(1)] = int(handle.group(2)) // 8
+            continue
+        found = re.match(r'(\S+) (.*)', line)
+        if not found or found.group(1) in ('TEMP', 'ATTRIB', 'OUTPUT', 'CBUFFER', 'OPTION', 'SHORT', 'LONG'):
+            continue
+        op = found.group(1)
+        parts = [x.strip() for x in re.split(r',(?![^{]*\})', found.group(2))]
+        to = re.match(r'(R\d+|HC|RC|H\d+|result\.attrib\[\d+\]|result\.color\w*)(?:\.([xyzw]+))?', parts[0])
+        if not to:
+            continue
+        name, mask = to.group(1), to.group(2) or _XYZW
+        sources = [m.groups() for part in parts[1:] for m in _REGISTER.finditer(part)]
+        if op.startswith('TEX'):
+            at, swizzle = sources[0]
+            swizzle = swizzle or _XYZW
+            used = swizzle[:2] if len(swizzle) != 1 else swizzle
+            picture = re.search(r'handle\((D\d+)', found.group(2))
+            if picture and any((at, c) in held for c in used) and picture.group(1) in slots:
+                read.append(slots[picture.group(1)])
+            now = [False] * 4
+        else:
+            # A dot product and its like take every component of each source to every one written; the rest go component by component.
+            across = op.startswith(('DP', 'NRM', 'XPD', 'LIT', 'RFL'))
+            now = []
+            for k, c in enumerate(_XYZW):
+                of = False
+                for register, swizzle in sources:
+                    if across:
+                        used = swizzle or _XYZW
+                    elif not swizzle:
+                        used = c
+                    else:
+                        used = swizzle if len(swizzle) == 1 else swizzle[k:k + 1]
+                    of = of or any((register, x) in held for x in used)
+                now.append(of)
+        for k, c in enumerate(_XYZW):
+            if c in mask:
+                if now[k]:
+                    held.add((name, c))
+                elif not inside:
+                    held.discard((name, c))
+    return held, sorted(set(read))
+
+
+def second_slots(vertex, fragment):
+    """The picture slots (0 the first picture, 1 the second) that a program pair reads at the mesh's second places."""
+    held, _ = _followed(vertex, {(PLACES, 'z'), (PLACES, 'w')})
+    passed = {(name.replace('result.', 'fragment.'), c) for name, c in held if name.startswith('result.attrib')}
+    return _followed(fragment, passed)[1]

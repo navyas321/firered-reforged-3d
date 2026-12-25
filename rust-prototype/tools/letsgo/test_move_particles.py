@@ -334,6 +334,19 @@ END
     assert lg_program.second_slots(vertex.replace('.zwzw', ''), pixel) == []
 
 
+def test_a_mesh_keeps_its_second_places_only_where_the_emitters_program_reads_them():
+    mesh = {'pos': [], 'uv': [], 'uv2': [[0.5, 0.5]], 'tris': []}
+    pair = ('MOV.F R4.xy, vertex.attrib[1].zwzw;\nMOV.F result.attrib[2].xy, R4;',
+            'LDC.U64 D1.x, buf14[8];\nTEX.F R1.xyz, fragment.attrib[2], handle(D1.x), 2D;')
+    block = bytearray(lg_particles.BLOCK)
+    one = {'mesh': mesh}
+    lg_particles.at_second_places(one, block, [pair])
+    assert one['second_places'] == [1] and one['mesh']['uv2'] == [[0.5, 0.5]]
+    other = {'mesh': mesh}
+    lg_particles.at_second_places(other, block, [(pair[0].replace('.zwzw', ''), pair[1])])
+    assert 'second_places' not in other and 'uv2' not in other['mesh'] and 'uv2' in mesh
+
+
 def test_a_meshs_picture_places_held_as_whole_numbers_are_read():
     # Tail Whip's, Sand Attack's, String Shot's and Confusion's meshes hold them as shares of a whole number. Not read, every point
     # took the picture's corner: the whole mesh wore one dot of its picture.
