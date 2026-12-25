@@ -148,6 +148,9 @@ pub struct Layer {
     /// A trainer turned this way whatever his spot says.
     #[serde(default)]
     pub faces: HashMap<String, Side>,
+    /// A trainer who sees farther than FireRed's figure (`npc:<local id>`, in cells): the zone's way is wider than FireRed's, to the far rail.
+    #[serde(default)]
+    pub reach: HashMap<String, u8>,
     #[serde(default)]
     pub stands: Vec<Cell>,
     #[serde(default)]
@@ -685,7 +688,7 @@ impl Laid {
         for layer in &self.layers {
             if let Some(map) = data.maps.get_mut(&layer.firered) {
                 lay_actors(map, layer, self.known.get(&layer.firered).map_or(&[], Vec::as_slice));
-                turn(map, self.turned.get(&layer.firered));
+                turn(map, self.turned.get(&layer.firered), &layer.reach);
                 // After the move: the trees stand on the zone's cells already.
                 more_trees(map, &layer.trees);
             }
@@ -743,9 +746,12 @@ fn facing_type(side: Side) -> u8 {
 }
 
 /// A trainer on a Let's Go trainer's spot takes its facing (design 4 rule 4; `faces` over it). One who looks about keeps his own type.
-/// His sight stays FireRed's and the game cuts it at the first blocked cell (field_screen.rs, the trainer's look).
-fn turn(map: &mut actors::Map, turned: Option<&HashMap<u16, (Side, bool)>>) {
+/// His sight is FireRed's, or the layer's `reach` where that is farther; the game cuts it at the first blocked cell (field_screen.rs).
+fn turn(map: &mut actors::Map, turned: Option<&HashMap<u16, (Side, bool)>>, reach: &HashMap<String, u8>) {
     for object in &mut map.objects {
+        if let Some(&far) = reach.get(&format!("npc:{}", object.local_id)) {
+            object.trainer_sight = object.trainer_sight.max(far);
+        }
         if let Some(&(side, forced)) = turned.and_then(|t| t.get(&object.local_id)) {
             if forced || (object.trainer_type != 0 && (0x07..=0x0a).contains(&object.movement)) {
                 object.movement = facing_type(side);
@@ -1078,6 +1084,7 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
     layer.off.extend(other.off);
     layer.poses.extend(other.poses);
     layer.faces.extend(other.faces);
+    layer.reach.extend(other.reach);
     layer.named.extend(other.named);
     layer.triggers.extend(other.triggers);
     layer.stands.extend(other.stands);
@@ -3026,7 +3033,10 @@ mod tests {
         let mut data: actors::Data = serde_json::from_value(json!({"revision": "", "inanimate": [], "maps": {"town": {
             "number": [0, 0], "script": "", "objects": [object(1, 0, 0x08), object(2, 1, 0x08), object(3, 1, 0x01)], "coords": [], "hidden": []}}})).unwrap();
         let turned = HashMap::from([(1, (Side::North, true)), (2, (Side::West, false)), (3, (Side::East, false))]);
-        turn(data.maps.get_mut("town").unwrap(), Some(&turned));
+        turn(data.maps.get_mut("town").unwrap(), Some(&turned), &HashMap::from([("npc:2".to_owned(), 4u8)]));
+        let sight: Vec<u8> = data.maps["town"].objects.iter().take(3).map(|o| o.trainer_sight).collect();
+        assert_eq!(sight[1], 4, "the layer's reach: he sees to the far rail");
+        assert_eq!(sight[0], sight[2], "the others keep FireRed's");
         assert_eq!(data.maps["town"].objects.iter().map(|o| o.movement).collect::<Vec<_>>(), [0x07, 0x09, 0x01]);
     }
 
