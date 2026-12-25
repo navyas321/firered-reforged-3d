@@ -11,6 +11,7 @@ import sys
 
 import anchors
 import held
+import walks
 import things
 import walks
 import zone_form
@@ -178,6 +179,38 @@ def with_ours(maps, layers):
         theirs = {"npc:%d" % n["local_id"] for n in maps[layer["firered"]].get("npcs", [])}
         ours = [list(c) for k, c in layer["cells"].items() if k.startswith("npc:") and k not in theirs]
         out.append(dict(layer, blocked=list(layer.get("blocked", [])) + [{"cell": c} for c in ours]))
+    return out
+
+
+# the places whose people and balls give what opens a way (HMs, the Gold Teeth, the FLUTE, keys, tickets, passes, the Tea, the bicycle)
+GIVERS = ("ssanne_captains_office", "route16_house", "safari_zone_secret_house", "safari_zone_west", "safari_wardens_house", "route2_east_building", "ember_spa",
+          "lavender_volunteer_house", "silph_co_5f", "rocket_hideout_b4f", "pokemon_mansion_b1f", "route25_sea_cottage", "one_island_center", "celadon_condominiums_1f",
+          "vermilion_fan_club", "cerulean_bike_shop", "icefall_cave_1f", "viridian_mart", "celadon_game_corner", "cinnabar_lab", "one_island")
+
+
+def giver_faults(maps, zones, layers, field):
+    """-> [(place, event, FireRed's step, the made one's or None)] of each giver reached later than FireRed reaches it."""
+    for place in maps.values():
+        posts = walks.posted(field, "%s_OnTransition" % place.get("source")) if field else {}
+        for n in place.get("npcs", []):
+            if n["local_id"] in posts and held.needs(n):
+                n["posted"] = list(posts[n["local_id"]])
+    steps = [s[0] for s in held.STAGES]
+    return [(p, i, steps[a], None if b is None else steps[b]) for (p, i), (a, b) in sorted(held.late(maps, zones, layers).items())
+            if p in GIVERS and i.startswith("npc:")]
+
+
+def posted_faults(maps, layers, field):
+    """-> [(place, event)] of each person whose own made cell is the post a script stands him on till a flag, where FireRed's two differ."""
+    out = []
+    for layer in layers:
+        place = maps[layer["firered"]]
+        made = {(x, z): (a, b) for x, z, a, b in layer.get("named", [])}
+        posts = walks.posted(field, "%s_OnTransition" % place.get("source"))
+        for n in place.get("npcs", []):
+            ident, post = "npc:%d" % n["local_id"], tuple(posts.get(n["local_id"], ()))
+            if post and post != tuple(n["at"]) and ident in layer["cells"] and made.get(post) == tuple(layer["cells"][ident]):
+                out.append((layer["firered"], ident))
     return out
 
 

@@ -1,3 +1,4 @@
+import json
 import os
 
 import pytest
@@ -41,3 +42,13 @@ def test_in_every_story_state_each_story_person_and_center_is_reached():
     _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
     rows = reach.states(maps, zones, layers)
     assert not [r for r in rows if r[3] is None], rows
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_every_giver_is_reached_as_early_as_firered_reaches_him_and_no_posted_person_keeps_his_post():
+    data = os.path.join(WORLD, "..", "..", "..", "data")
+    _, maps, zones, layers = things.read(WORLD, data)
+    with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
+        field = json.load(f)
+    assert not reach.posted_faults(maps, layers, field)
+    assert not reach.giver_faults(maps, zones, layers, field)
