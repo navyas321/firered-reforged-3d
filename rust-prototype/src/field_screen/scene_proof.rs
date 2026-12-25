@@ -149,6 +149,7 @@ fn a_walk_is_judged_by_where_it_ends() {
     // The guide is there first: the player's own walk, still going, ends beside him (Pewter).
     let guide = came(Cell(15, 20), Cell(12, 20));
     let late = Walk { who: 0xff, end: Cell(14, 20), player: Cell(14, 20), ..at(0, 0) };
+    let fr = [came(Cell(3, 3), Cell(3, 4))];
     assert_eq!(walks_off(&[guide, late], &fr, &door), (1, Vec::new()));
 }
 
