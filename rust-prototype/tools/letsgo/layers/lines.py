@@ -275,6 +275,9 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
                 ground = ground - set(plan.trees) - {plan.cells["npc:%d" % n["local_id"]] for n in place["npcs"] if tuple(n["at"]) in felled and "npc:%d" % n["local_id"] in plan.cells}
                 mine = [plan.cells[e["id"]] for e in line]
                 runs = sorted(runs, key=lambda r: min(abs(a - x) + abs(b - y) for a, b in r for x, y in mine))
+            own, his = _by_its_person(place, plan, line, zone["walked"])      # FireRed's length and distance from its person, where that parts the same
+            if own and _parted(ground - {his}, zone.get("ledges"), own, tuple(zone_entrance), {**keep, **there}) == set(there):      # he stands while the line is up
+                cells = sorted(own, key=lambda c: (c[1], c[0]))
             for shut, shuts, keeps in [(s, a, k) for a, k in asked for s in ways + runs if not s & short] if cells is None else ():
                 if _parted(ground, zone.get("ledges"), shut, tuple(zone_entrance), {**keeps, **shuts}) == set(shuts) and not any(
                         _meets(ground - shut, zone.get("ledges"), s, shuts) for s in starts if s not in shut):
@@ -309,6 +312,37 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
         out.append({"events": [e["id"] for e in line], "cells": cells})
     _apart(out, zone, plan)
     return out
+
+
+def _by_its_person(place, plan, line, walked):
+    """A line beside somebody in FireRed (the rival who stops the player) as it lies from him there, from where he stands here: its own
+    cells, its own distance, so the walk up to the player ends where the script ends it. -> (cells, his cell), or (None, None): nobody of its
+    own, or a cell of it is no floor here."""
+    far = lambda a, b: abs(a[0] - b[0]) + abs(a[1] - b[1])
+    near = sorted((min(far(n["at"], e["at"]) for e in line), n["local_id"], n) for n in place.get("npcs", []) if "at" in n)
+    if not near or near[0][0] > 2 or "npc:%d" % near[0][1] not in plan.cells:
+        return None, None
+    his, mine = near[0][2]["at"], plan.cells["npc:%d" % near[0][1]]
+    out = {(mine[0] + e["at"][0] - his[0], mine[1] + e["at"][1] - his[1]) for e in line}
+    return (out, mine) if out <= walked else (None, None)
+
+
+def near_its_person(out, place, plan, walked):
+    """Once everybody stands where he will stand: a line beside somebody in FireRed that lies two cells or more farther from him here (he
+    was moved after the line was laid: Pokemon Tower's rival) goes to FireRed's own cells around him. Changes `out` and `plan.cells`."""
+    at = {e["id"]: e["at"] for e in anchors.events(place)}
+    far = lambda a, b: abs(a[0] - b[0]) + abs(a[1] - b[1])
+    for line in out:
+        events = [{"id": i, "at": at[i]} for i in line["events"]]
+        own, his = _by_its_person(place, plan, events, walked)
+        if not own or own & {tuple(c) for other in out if other is not line for c in other["cells"]}:
+            continue
+        theirs = min(far(n["at"], e["at"]) for n in place.get("npcs", []) if "at" in n for e in events)
+        if min(far(his, c) for c in line["cells"]) < theirs + 2:
+            continue
+        line["cells"] = sorted(own, key=lambda c: (c[1], c[0]))
+        for i, e in enumerate(events):
+            plan.cells[e["id"]] = line["cells"][i * len(line["cells"]) // len(events)]
 
 
 def _together(place, zone, plan, line):
