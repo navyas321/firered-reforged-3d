@@ -2,14 +2,6 @@
   "about": "The one list of the game's known faults and left-out features. The README's 'What doesn't work yet?' list and the release notes' 'Known problems' section are both made from it (rust-prototype/tools/known_faults.py); tools/test_known_faults.py fails when the README lists something this file does not. Public wording only: say what the player sees. kind is fault (it should work and does not), not-built (FireRed has it, we have not built it yet) or left-out (decided not to build). in_readme puts the line in the README.",
   "faults": [
     {
-      "id": "made-story-not-all-played",
-      "area": "Game",
-      "sees": "Most story scenes, the boulder puzzles and the legendary Pokémon have not been played through on the new maps yet: a person may stand in the wrong place or a scene may not start. Keep more than one save.",
-      "since": "2.0.0",
-      "kind": "fault",
-      "in_readme": false
-    },
-    {
       "id": "made-added-places-unfinished",
       "area": "Sevii Islands",
       "sees": "The Sevii Islands, the Safari Zone and the other places Let's Go does not have are not finished: flat lawns, torn cliffs, bare trees, and caves and rooms with walls missing.",
@@ -159,27 +151,10 @@
       "in_readme": false
     },
     {
-      "id": "people-hidden-from-camera",
-      "area": "Game",
-      "sees": "A house or a tree can hide a person or an item near you.",
-      "since": "1.3.2",
-      "kind": "fault",
-      "in_readme": false,
-      "mended": true
-    },
-    {
       "id": "audio-not-firered",
       "area": "Game",
       "sees": "Some music and sounds still differ from FireRed's.",
       "since": "1.3.2",
-      "kind": "fault",
-      "in_readme": false
-    },
-    {
-      "id": "puzzles-not-walked",
-      "area": "Game",
-      "sees": "Two puzzles may still have faults: the thin and sliding ice of the Icefall Cave, and the Dotted Hole.",
-      "since": "1.3.3",
       "kind": "fault",
       "in_readme": false
     },
@@ -206,15 +181,6 @@
       "since": "0.17.0",
       "kind": "left-out",
       "in_readme": false
-    },
-    {
-      "id": "caves-letsgo-lacks-plain",
-      "area": "Caves",
-      "sees": "The caves Let's Go does not have look plain, with rocks, holes and steps of FireRed's missing.",
-      "since": "1.3.2",
-      "kind": "fault",
-      "in_readme": false,
-      "mended": true
     },
     {
       "id": "sevii-cliff-black-slits",
