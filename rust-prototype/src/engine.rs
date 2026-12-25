@@ -18127,6 +18127,34 @@ pub(crate) mod tests {
         assert_eq!(flat(&b.log), vec!["BULBASAUR used MUD-SLAP!", "Foe PIDGEY makes GROUND moves miss with LEVITATE!"]);
     }
 
+    /// A charge stopped on its second turn (a flinch, sleep, full paralysis) brings its user back, and the show is told: what a made
+    /// move's file hid on the first turn is seen again.
+    #[test]
+    fn a_stopped_second_turn_shows_the_user_again() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        for (way, said) in [("flinch", "flinched"), ("sleep", "asleep"), ("paralysis", "paralyzed")] {
+            // (full paralysis is one turn in four: the first seed that draws it)
+            let stopped = (1..200).find_map(|seed| {
+                let (mut b, d2) = engine_battle(&d, &all, seed, &["MOVE_FLY", "MOVE_GROWL"], &["MOVE_GROWL"]);
+                b.play(&d2, 0).unwrap();
+                assert_ne!(b.mons[0].status3 & (1 << 6), 0, "{way}: up in the air");
+                match way {
+                    "flinch" => b.mons[0].status2 |= 1 << 3,
+                    "sleep" => b.mons[0].status = 3,
+                    _ => b.mons[0].status |= 1 << 6,
+                }
+                b.log.clear();
+                b.events.clear();
+                b.play(&d2, 1).unwrap();
+                b.log.iter().any(|l| l.contains(said)).then_some(b)
+            });
+            let b = stopped.unwrap_or_else(|| panic!("{way}: never stopped the move"));
+            assert_eq!(b.mons[0].status3 & battle::SEMI_INVULNERABLE, 0, "{way}");
+            assert!(b.events.iter().any(|e| matches!(e, crate::show::ShowEvent::AwayChanged { side: 0, away: false })), "{way}: {:?}", b.events);
+        }
+    }
+
     /// M3: FLY, DIG, DIVE and BOUNCE. The first turn says only where the user went and puts it out of reach: the foe's
     /// move misses without a draw, unless it is one that reaches it (GUST in the air, SURF underwater), which
     /// hits for double. The second turn comes back and hits, with no PP spent. A cancel (a stop on the second
