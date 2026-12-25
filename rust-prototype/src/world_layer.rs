@@ -2389,6 +2389,23 @@ mod tests {
         assert_eq!(goes(50, Cell(3, 1)), Cell(2, 3), "a walk that says none goes to its written end");
     }
 
+    /// Cinnabar Gym's quiz 6: where no way is found, FireRed's own list is not played onto the player: it stops short of him, as his
+    /// trainer does on FireRed's map.
+    #[test]
+    fn a_scripted_walk_with_no_way_stops_short_of_the_player() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 1, "movement": 90, "kind": "short", "steps": ["right", "right"], "ends": [{"from": [0, 1], "to": [9, 9]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let way = |him: Cell| laid.walk_to(&world, "town", 1, 90, Cell(0, 1), 3, him, &[]);
+        assert_eq!(way(Cell(2, 1)), Some(vec![Cell(1, 0)]), "one step, short of him");
+        assert_eq!(way(Cell(1, 1)), Some(vec![]), "he stands where its first step goes");
+        assert_eq!(way(Cell(4, 3)), None, "nobody on its cells: the list as it is");
+    }
+
     /// BUG-57e9ab0a: a person a script walks goes round the player, never through his cell (FireRed's RivalExit lists step aside first).
     #[test]
     fn a_scripted_walk_goes_round_the_player() {
