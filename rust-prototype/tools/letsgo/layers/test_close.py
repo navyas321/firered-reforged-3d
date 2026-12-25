@@ -1020,3 +1020,23 @@ def test_a_story_line_takes_the_made_way_s_whole_width_and_nothing_more():
     close.widen([one])
     cells = {tuple(c) for t in one["layer"]["triggers"] for c in t["cells"]} | {(4, 1)}
     assert len(cells) == 2 and len({x for x, _ in cells}) == 1 and {z for _, z in cells} == {1, 2}
+
+
+def test_a_bridge_s_line_and_a_diagonal_barrier_lose_no_cell_to_a_later_step():
+    """Route 24 and Cerulean (12-25), in made-up shape: each cell of them is needed on foot, and both stay as they are."""
+    # a barrier stepping down corner to corner, wall to wall: no four-way step passes it, and every cell of it opens a way
+    room = floor("......", "......", "......", "......", "......", "......", "......")
+    stair = [(i, i + 1) for i in range(6)]
+    one = case("ticket", room, {"cells": {}, "gates": [{"cells": [list(c) for c in stair], "shut": True}]}, {"warp:5,0": (5, 0), "warp:0,6": (0, 6)}, {})
+    assert not close._walk(room - set(stair), {(5, 0)}, {(0, 6)}, ())
+    close.prune(one, set(stair))
+    assert [tuple(c) for c in one["layer"]["gates"][0]["cells"]] == stair
+    # a line across a bridge that FireRed parts nothing with (the scene stops whoever crosses): every cell stays
+    scene = {"at": [1, 1], "script": "X_EventScript_RocketTrigger"}
+    maps = {"a": {"id": "a", "tiles": [[0] * 4] * 3, "cells": [0x400, 0, 0, 0x400] * 3, "behaviors": [0] * 12, "terrains": [0] * 12,
+                  "npcs": [], "warps": [{"at": [1, 2], "map": "b"}], "coords": [scene], "signs": []}}
+    zones = {"z": {"zone": "z", "width": 6, "cells": ["#....~", "#....~", "#....~"], "spots": [], "doors": [], "joins": []}}
+    bridge = [[1, 1], [2, 1], [3, 1], [4, 1]]
+    layer = {"zone": "z", "firered": "a", "cells": {"warp:1,2": [1, 2], "trigger:1,1": [1, 1]}, "triggers": [{"events": ["trigger:1,1"], "cells": [list(c) for c in bridge]}]}
+    close.trim_lines(maps, zones, layer)
+    assert layer["triggers"][0]["cells"] == bridge
