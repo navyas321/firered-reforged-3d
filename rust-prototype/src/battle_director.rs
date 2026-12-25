@@ -5109,8 +5109,9 @@ fainted!".into(), id: None },
         let dt = 1. / 60.;
         let mut p = Player { light_files: Some(files), ..Default::default() };
         let opening = vec!["TWINS ELI & ANNE\nwould like to battle!".to_string(), "TWINS ELI & ANNE sent\nout CLEFAIRY and JIGGLYPUFF!".to_string()];
-        p.begin(start_beats_from(&opening, "Charmander", &[]));
-        p.doubles = true;
+        p.begin(start_beats_staged(&opening, "PIDGEY and\nPIKACHU", &[], false));
+        p.double = true;
+        p.release = [1.27, 1.0, 1.0];
         let mut both = false;
         for _ in 0..4000 {
             p.step(dt, p.waiting_for_button(), false);
@@ -5120,7 +5121,7 @@ fainted!".into(), id: None },
                 assert_eq!((a.side & 1, b.side & 1), (1, 1));
                 assert_ne!(a.side, b.side, "each at its own Pokemon");
                 if a.t * 60. > 160. && b.t * 60. > 160. {
-                    assert_eq!((p.ball.filter(|_| p.ball_side & 1 == 1), p.second.ball), (None, None), "both balls are gone");
+                    assert_eq!((p.ball.filter(|_| p.ball_side & 1 == 1), p.second.ball.filter(|_| p.second.side & 1 == 1)), (None, None), "both balls are gone");
                 }
             }
             if p.choosing() {
