@@ -8291,13 +8291,49 @@ fn begin_map_load(session: &mut Session, world: &firered_native_prototype::World
 #[cfg(test)]
 mod map_load_tests {
     use super::*;
+    /// A script that walks him onto a trigger's cell does not run it: FireRed runs a step's script only after his own step. (On the game
+    /// before this rule OAK's trigger fires here at once.)
     #[test]
-    fn a_trigger_fires_on_the_player_s_own_step_and_never_where_a_script_sets_him_down() {
-        let mut set_down = Some("the door");
-        assert!(!super::stepped_onto(&mut set_down, &"the door"), "a script put him there");
-        assert!(!super::stepped_onto(&mut set_down, &"the door"), "and he still stands there");
-        assert!(super::stepped_onto(&mut set_down, &"the mat"), "his own step off it");
-        assert!(super::stepped_onto(&mut set_down, &"the door"), "and his own step back");
+    fn a_trigger_does_not_fire_where_a_script_set_him_down() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut session = Session::new_game(Default::default(), &mut game, &world);
+        let mut simulation = Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        };
+        let mut field = Field::new(0);
+        // The map is taken in, with its entry scripts behind him.
+        field.scene(&mut simulation, &mut session, true).unwrap();
+        field.entry.clear();
+        field.entering = false;
+        simulation.game.pending_script = None;
+        // A script runs and walks him onto the cell of OAK's trigger (Pallet's north way).
+        let trigger = firered_native_prototype::Cell(12, 1);
+        field.vm = Some(Vm::start(&field.data, "PalletTown_EventScript_OakTriggerLeft").unwrap());
+        simulation.game.position = trigger;
+        field.scene(&mut simulation, &mut session, true).unwrap();
+        field.vm = None;
+        field.scene(&mut simulation, &mut session, true).unwrap();
+        assert_eq!(simulation.game.pending_script, None, "a script set him there: nothing fires");
+        // His own step off it and back: it fires.
+        simulation.game.position = firered_native_prototype::Cell(12, 2);
+        field.scene(&mut simulation, &mut session, true).unwrap();
+        simulation.game.position = trigger;
+        field.scene(&mut simulation, &mut session, true).unwrap();
+        assert!(simulation.game.pending_script.is_some(), "his own step onto it");
     }
 
 
