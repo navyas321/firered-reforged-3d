@@ -406,6 +406,12 @@ pub struct Emitter {
     pub radial: f32,
     pub orbit: [f32; 3],
     pub speed_share: Option<f32>,
+    /// Let's Go: the share of its whole first speed (the way out and the push) a particle may lose by chance.
+    pub speed_random: f32,
+    /// Let's Go: a speed out from the emitter's upright axis, a particle's own at birth.
+    pub outward: f32,
+    /// Let's Go: a card nearer the lens than these two numbers melts (`near_fade_at`).
+    pub near_fade: Option<[f32; 2]>,
     /// Its particles thin where the solid scene is closer than this many cells behind them (Let's Go's mist).
     pub soft: Option<f32>,
 }
@@ -701,6 +707,11 @@ impl Sprite {
         let light = |v: f32| if self.screen { v.max(0.).powf(2.2) } else { v };
         [light(r), light(g), light(b), a]
     }
+}
+
+/// Let's Go: the share of its alpha a card keeps `far` units from the lens, none at the first number and whole from the second.
+pub fn near_fade_at([from, to]: [f32; 2], far: f32) -> f32 {
+    ((far - from) / (to - from).max(1e-6)).clamp(0., 1.)
 }
 
 /// What is left of a part whose face stands `facing` to the eye (1 square on, 0 edge on): a smooth step from the first number
@@ -1667,6 +1678,10 @@ impl Made {
         }
         // The share of its speed this particle keeps, and the way straight out from the emitter.
         let keeps = e.speed_share.map_or(1., |low| low + (1. - low) * r(15));
+        let kept = 1. - e.speed_random * r(22);
+        let level = if start[0] == 0. && start[2] == 0. { way } else { start };
+        let wide = (level[0] * level[0] + level[2] * level[2]).sqrt().max(1e-6);
+        let outward = [level[0] / wide, 0., level[2] / wide].map(|v| v * e.outward * kept);
         let from_middle = if start == [0.; 3] { way } else { start };
         let far = from_middle.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
         // Unity's axes are mirrored as the game's points are: x turns over, and with it the turns about y and z.
@@ -1675,7 +1690,7 @@ impl Made {
         // Where the emitter itself has moved to: by the particle's birth, or by now where the particle goes with it.
         let moved = along_path(&e.path, if follows { when } else { born } - s.at - e.delay);
         let mut own: [f32; 3] = std::array::from_fn(|a| {
-            let speed = out_of[a] * keeps + e.direction[a] * e.push;
+            let speed = (out_of[a] * keeps + e.direction[a] * e.push) * kept + outward[a];
             start[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + velocity[a] * age + from_middle[a] / far * e.radial * age
         });
         if orbit != [0.; 3] {
@@ -2418,6 +2433,47 @@ mod tests {
         assert_eq!(made("").sprites(10., anchor).len(), 3);
         assert_eq!(made(r#","ahead":8"#).sprites(10., anchor).len(), 6);
         assert!(made(r#","ahead":8"#).sprites(9., anchor).is_empty(), "nothing before the step's own start");
+    }
+
+    #[test]
+    fn a_card_keeps_a_chance_share_of_its_whole_first_speed_where_its_emitter_says_so() {
+        // BILL's smoke: a line's push along its way, a share of 0.8 by chance. Without the number every card goes all of it.
+        let of = |more: &str| lone(&format!(r#"{{"count":24,"life":100,"size":[5,5,5],"push":10,"direction":[1,0,0]{more}}}"#)).sprites(10., anchor);
+        let (full, shared) = (of(""), of(r#","speed_random":0.8"#));
+        let from = anchor(0, 0).pos;
+        let went = |cards: &[Sprite]| -> Vec<f32> { cards.iter().map(|c| (c.pos[0] - from[0]).abs()).collect() };
+        let (full, shared) = (went(&full), went(&shared));
+        assert_eq!((full.len(), shared.len()), (24, 24));
+        let whole = full[0];
+        assert!(whole > 0. && full.iter().all(|&w| (w - whole).abs() < 1e-4), "{full:?}");
+        assert!(shared.iter().all(|&w| w >= 0.2 * whole - 1e-4 && w <= whole + 1e-4), "{shared:?}");
+        assert!(shared.iter().any(|&w| w < 0.5 * whole) && shared.iter().any(|&w| w > 0.7 * whole), "{shared:?}");
+    }
+
+    #[test]
+    fn a_card_melts_as_it_nears_the_lens_between_its_emitters_two_numbers() {
+        // Let's Go's ground smoke: gone at 0.3 m from the lens, whole from 1 m on.
+        for (far, share) in [(0.1, 0.), (0.3, 0.), (0.65, 0.5), (1., 1.), (4., 1.)] {
+            assert!((near_fade_at([0.3, 1.], far) - share).abs() < 1e-4, "{far}");
+        }
+    }
+
+    #[test]
+    fn a_card_moves_out_from_its_emitters_upright_axis_at_its_outward_speed_under_its_drag() {
+        // BILL's scene: the burst's ground smoke, 7 a frame out, a drag of 0.97: 10.2 frames' way by the twelfth.
+        let of = |more: &str, frame: f32| {
+            let m = Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":60,"end":200,"steps":[{{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}}]}},"files":{{"f":[{{"count":1,"life":100,"size":[5,5,5],"shape":"circle","radius":[10,10,10],"drag":0.97{more}}}]}}}}"#
+            ))
+            .expect("the made-up move reads");
+            m.sprites(frame, anchor)[0].pos
+        };
+        let out = |p: [f32; 3]| (p[0] * p[0] + (p[2] - 1.) * (p[2] - 1.)).sqrt();
+        let run = (1. - 0.97f32.powf(12.)) / 0.03;
+        let (born, later) = (of(r#","outward":7"#, 0.), of(r#","outward":7"#, 12.));
+        assert!((out(later) - out(born) - 0.07 * run).abs() < 0.02, "{born:?} {later:?}");
+        assert!((later[1] - born[1]).abs() < 1e-4, "outward is level: {born:?} {later:?}");
+        assert!((out(of("", 12.)) - out(of("", 0.))).abs() < 1e-4, "no number, no way out");
     }
 
     #[test]

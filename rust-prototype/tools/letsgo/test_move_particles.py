@@ -1125,3 +1125,14 @@ def test_a_part_that_fades_with_the_view_angle_says_its_two_numbers():
     assert of(1, 1.0, 0.0) == [1.0, 0.0]
     assert of(2, 1.0, 0.3) == [1.0, 0.3]
     assert of(0, 1.0, 0.0) is None
+
+
+def test_a_scenes_emitter_says_its_speed_outward_and_how_much_of_it_is_chance():
+    """BILL's scene: a speed out from the emitter's upright axis at 0x97c, and at 0x98c the share of its first speed, in
+    hundredths, that a card may lose by chance. Both only where the scene's own reading asks."""
+    data = vfxb(block(floats=[(0x97c, 6.0), (0x98c, 80.0)]), block(ints=[(0x7f8, 100)]))
+    one, two = lg_particles.read(data, first_speed=True)
+    assert (one['outward'], one['speed_random']) == (6.0, 0.8)
+    assert 'outward' not in two and 'speed_random' not in two
+    plain = lg_particles.read(data)[0]
+    assert 'outward' not in plain and 'speed_random' not in plain
