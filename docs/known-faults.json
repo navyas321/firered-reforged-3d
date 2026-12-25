@@ -26,30 +26,6 @@
       "in_readme": false
     },
     {
-      "id": "made-room-wall-hides-you",
-      "area": "Maps",
-      "sees": "In a few places a wall stands between the camera and you: the Rocket Hideout's first and fourth basement floors, Cinnabar Island's and Viridian City's Gyms, and two spots on Route 23.",
-      "since": "2.0.0",
-      "kind": "fault",
-      "in_readme": false
-    },
-    {
-      "id": "made-people-grey",
-      "area": "Maps",
-      "sees": "People stand in grey shade, most of all seen from behind and in rooms.",
-      "since": "2.0.0",
-      "kind": "fault",
-      "in_readme": false
-    },
-    {
-      "id": "made-center-screen-blue",
-      "area": "Maps",
-      "sees": "In the Pokémon Centers the big screen glows blue where Let's Go's is orange, the counter is pale and the nurse stands beside its middle.",
-      "since": "2.0.0",
-      "kind": "fault",
-      "in_readme": false
-    },
-    {
       "id": "made-house-door-open",
       "area": "Maps",
       "sees": "A house's door can stand open while nobody goes in or out.",
@@ -66,49 +42,9 @@
       "in_readme": false
     },
     {
-      "id": "made-oak-behind-shelf",
-      "area": "Pallet Town",
-      "sees": "In Oak's lab a bookshelf hides you while you talk to him from the front.",
-      "since": "2.0.0",
-      "kind": "fault",
-      "in_readme": false
-    },
-    {
-      "id": "made-speaker-tag",
-      "area": "Game",
-      "sees": "Over the lines of a few people, as the old man in Viridian City, the name tag reads VAR 0.",
-      "since": "2.0.0",
-      "kind": "fault",
-      "in_readme": false
-    },
-    {
-      "id": "made-placed-effects",
-      "area": "Maps",
-      "sees": "Torches, mist, cave drips and Cerulean City's fountain spray are not drawn.",
-      "since": "2.0.0",
-      "kind": "fault",
-      "in_readme": false
-    },
-    {
-      "id": "made-forest-ground",
-      "area": "Maps",
-      "sees": "The ground in Viridian Forest is smooth and its dirt has a hard edge.",
-      "since": "2.0.0",
-      "kind": "fault",
-      "in_readme": false
-    },
-    {
       "id": "made-water-looks",
       "area": "Maps",
       "sees": "Water differs from Let's Go's: Cerulean City's Gym pool is washed out, square patches lie in Seafoam Islands' water, and ponds look flat.",
-      "since": "2.0.0",
-      "kind": "fault",
-      "in_readme": false
-    },
-    {
-      "id": "made-people-in-furniture",
-      "area": "Maps",
-      "sees": "In a few rooms a person stands inside a piece of furniture or beside the place they belong.",
       "since": "2.0.0",
       "kind": "fault",
       "in_readme": false
@@ -172,28 +108,10 @@
       "mended": true
     },
     {
-      "id": "people-height-on-furniture",
-      "area": "Maps",
-      "sees": "People on furniture stand at the wrong height: in Pewter's museum a man stands on a chair, and in a Pokémon Center a man stands on top of a low seat.",
-      "since": "1.3.2",
-      "kind": "fault",
-      "in_readme": false,
-      "mended": true
-    },
-    {
       "id": "ssanne-jetty-torn",
       "area": "Maps",
       "sees": "At the S.S. ANNE's jetty the far half is broken, with gaps and coloured pieces, a loose board lies on the water, and a flat yellow patch of sand lies at the near end, and a yellow rock sits on the planks.",
       "since": "1.3.2",
-      "kind": "fault",
-      "in_readme": false,
-      "mended": true
-    },
-    {
-      "id": "nugget-arch-grey-patches",
-      "area": "Maps",
-      "sees": "Nugget Bridge's golden arches and posts have jagged grey patches.",
-      "since": "1.4.0",
       "kind": "fault",
       "in_readme": false,
       "mended": true
