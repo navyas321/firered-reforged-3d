@@ -183,17 +183,35 @@ impl Sight {
 
     /// `clear_with` with the pieces `off` taken away.
     pub fn clear_off(&self, view: View, shown: &[Stand], points: &[Vec3], bodies: &[Stand], floor: f32, off: &[u32]) -> bool {
-        if view.eye.y - floor < EYE_HEIGHT || self.near_off(view.eye, EYE_ROOM, off) {
+        self.sees(view.eye, shown, points, bodies, floor, off) && self.picture_free(view, off)
+    }
+
+    /// (a) and (b): the eye has room and sees what it must.
+    pub fn sees(&self, eye: Vec3, shown: &[Stand], points: &[Vec3], bodies: &[Stand], floor: f32, off: &[u32]) -> bool {
+        if eye.y - floor < EYE_HEIGHT || self.near_off(eye, EYE_ROOM, off) {
             return false;
         }
         let seen = shown.iter().all(|one| {
             PARTS.iter().all(|k| {
                 let to = one.feet + Vec3::Y * one.height * *k;
-                !self.crosses_off(view.eye, to, off) && bodies.iter().all(|b| b.feet.distance(one.feet) < 0.01 || !b.crosses(view.eye, to))
+                !self.crosses_off(eye, to, off) && bodies.iter().all(|b| b.feet.distance(one.feet) < 0.01 || !b.crosses(eye, to))
             })
         });
-        let pointed = points.iter().all(|to| !self.crosses_off(view.eye, *to, off) && bodies.iter().all(|b| !b.crosses(view.eye, *to)));
-        seen && pointed && picture(view).all(|to| !self.crosses_off(view.eye, to, off))
+        seen && points.iter().all(|to| !self.crosses_off(eye, *to, off) && bodies.iter().all(|b| !b.crosses(eye, *to)))
+    }
+
+    /// (c): nothing stands close in the picture.
+    pub fn picture_free(&self, view: View, off: &[u32]) -> bool {
+        picture(view).all(|to| !self.crosses_off(view.eye, to, off))
+    }
+
+    /// A camera's slide, one view a frame: (a) and (b) at every sixth frame and the last, (c) at the first and the last (D-1815,
+    /// step 6).
+    pub fn sweep(&self, frames: &[View], shown: &[Stand], points: &[Vec3], floor: f32) -> bool {
+        let last = frames.len().saturating_sub(1);
+        frames.iter().enumerate().filter(|(i, _)| i % 6 == 0 || *i == last).all(|(i, v)| {
+            self.sees(v.eye, shown, points, &[], floor, &[]) && (i != 0 && i != last || self.picture_free(*v, &[]))
+        })
     }
 }
 
@@ -426,6 +444,50 @@ mod tests {
         let mut model = Sight::default();
         model.add_piece(block(Vec3::new(-0.3, 0., 3.), Vec3::new(0.3, 3., 3.4)), Vec3::ZERO, Vec3::ZERO, false);
         assert!(model.at_lens(EYE).is_empty(), "a zone's own model never goes");
+    }
+
+    /// Step 6's numbers (the designer's, from Let's Go's files; metres from the stage's middle): three waiting slides on open flat
+    /// ground, then with a wall 3 m high at x = 6 from z -6 to 10.
+    #[test]
+    fn a_slide_behind_a_wall_is_not_played_and_those_before_it_are() {
+        let slide = |from: Vec3, to: Vec3, yaw: f32, pitch: f32, lens: (f32, f32), frames: usize| -> Vec<View> {
+            let (yaw, pitch) = (yaw.to_radians(), pitch.to_radians());
+            let ahead = Vec3::new(yaw.sin() * pitch.cos(), -pitch.sin(), -yaw.cos() * pitch.cos());
+            (0..frames).map(|i| {
+                let k = i as f32 / (frames - 1) as f32;
+                let eye = from.lerp(to, k);
+                View { eye, look: eye + ahead, lens: lens.0 + (lens.1 - lens.0) * k }
+            }).collect()
+        };
+        let default = slide(Vec3::new(0.96, 1.32, 8.84), Vec3::new(5.18, 1.33, 8.58), -11., 3.2, (20.6, 35.2), 331);
+        let f102 = slide(Vec3::new(0.40, 0.58, 8.90), Vec3::new(2.86, 0.58, 8.33), -10., 2.2, (22., 22.), 180);
+        let f101 = slide(Vec3::new(7.97, 0.39, 2.39), Vec3::new(7.97, 0.39, -1.63), -95., 4.0, (22., 40.), 300);
+        let both = [mon(1.6, 0.4), mon(-2.2, 0.7)];
+        let open = Sight::default();
+        assert!(open.sweep(&default, &both, &[], 0.) && open.sweep(&f102, &both, &[], 0.), "open ground");
+        let wall = Sight::new(block(Vec3::new(6., 0., -6.), Vec3::new(6.1, 3., 10.)), Vec3::ZERO);
+        assert!(wall.sweep(&default, &both, &[], 0.) && wall.sweep(&f102, &both, &[], 0.), "the wall stands beside these two");
+        assert!(!wall.sweep(&f101, &both, &[], 0.), "behind the wall");
+    }
+
+    /// Step 6: the game's own arc ends where a wall crosses it.
+    #[test]
+    fn the_arc_ends_before_a_wall() {
+        let foe = [mon(-2.2, 0.7)];
+        let eye = |degrees: f32| {
+            let (s, c) = degrees.to_radians().sin_cos();
+            Vec3::new(7. * s, 1.5, 7. * c - 1.)
+        };
+        // (a wall standing across the arc's sweep at 20 degrees, between the eye and the middle)
+        let at = |degrees: f32| {
+            let mid = eye(degrees).lerp(Vec3::new(0., 0.35, -2.2), 0.3);
+            Sight::new(block(Vec3::new(mid.x - 0.05, 0., mid.z - 0.4), Vec3::new(mid.x + 0.05, 3., mid.z + 0.4)), Vec3::ZERO)
+        };
+        for (wall, most) in [(20., 18.), (4., 0.)] {
+            let sight = at(wall);
+            let far = crate::battle_camera::far_end(40., |d| sight.sees(eye(d), &foe, &[], &[], 0., &[]));
+            assert!(far <= most, "a wall at {wall}: the arc ran to {far}");
+        }
     }
 
     #[test]

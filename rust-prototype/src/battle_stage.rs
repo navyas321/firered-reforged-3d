@@ -1979,7 +1979,7 @@ pub(super) fn camera(
             }
             // The arena's catch has Let's Go's own camera for the ball's fall, shakes and click, where Setup made it; a break-out, the
             // world's floor and BATTLE CAMERA STATIC keep the close view above.
-            let own = director.player.ball_clip.filter(|_| !battle_strip::in_world() && director.player.battle_camera).and_then(|(clip, t)| {
+            let own = director.player.ball_clip.filter(|_| (!battle_strip::in_world() || state.outdoor.is_some()) && director.player.battle_camera).and_then(|(clip, t)| {
                 use super::battle_director::BallClip;
                 let name = match clip {
                     BallClip::Fall => "catch_fall",
@@ -1989,7 +1989,19 @@ pub(super) fn camera(
                 };
                 let track = stages.views.iter().find(|c| c.name == name)?;
                 let spot = ball - Vec3::Y * BALL_RADIUS;
-                Some(battle_waiting::at_ball(track, t * track.fps, spot.to_array(), (STAGE + MAIN_EYE - ball).to_array()))
+                let pose = |frame_no: f32| battle_waiting::at_ball(track, frame_no, spot.to_array(), (STAGE + MAIN_EYE - ball).to_array());
+                // Out of doors the whole slide sees the ball, or ours plays.
+                if let Some(o) = state.outdoor.as_ref() {
+                    let frames: Vec<Sighted> = (0..track.position.len()).map(|i| {
+                        let p = pose(i as f32);
+                        let eye = Vec3::from(p.eye);
+                        Sighted { eye: frame.from_stage(eye), look: frame.from_stage(eye + Vec3::from(p.forward)), lens: p.fov.to_degrees() }
+                    }).collect();
+                    if !o.sight.sweep(&frames, &[], &ball_points(spot).map(|p| frame.from_stage(p)), o.floor) {
+                        return None;
+                    }
+                }
+                Some(pose(t * track.fps))
             });
             if let Some(p) = own {
                 eye = Vec3::from(p.eye);
@@ -2063,7 +2075,10 @@ pub(super) fn camera(
         battlers.extend((0..people_n).filter(|i| *i == 0 || heads.0[*i].is_some())
             .map(|i| battle_waiting::Battler { at: (layout.person(i) - STAGE).to_array(), yaw: turned(i == 0), height: trainer_height(heads.0[i]), own: i == 0, trainer: true }));
         let safe = battle_waiting::Safe { aspect: win_w / win_h.max(1.), bottom: safe_bottom(), cards: card_columns_for(win_w, win_h).columns };
-        (state.wait_clips, state.wait_ok) = battle_waiting::fitted(&stages.waiting, &battlers, safe, &state.wait_walls);
+        (state.wait_clips, state.wait_ok) = match state.outdoor.as_ref() {
+            Some(o) => battle_waiting::fitted_by(&stages.waiting, &battlers, safe, &[], &|clip, keep| o.clip(frame, clip, keep, &[])),
+            None => battle_waiting::fitted(&stages.waiting, &battlers, safe, &state.wait_walls),
+        };
     }
     state.arc.mix = (state.arc.mix + dt / 0.5).min(1.);
     // The clock runs while the wide view is the camera's whole view; it eases in over two seconds after it stopped (BC-5).
@@ -2131,19 +2146,31 @@ pub(super) fn camera(
     // While the battle waits the clip wins over the arc's lean; at a faint or a catch the arc's closer view has the camera and the
     // clip starts again after it.
     let event = state.arc.answer.closer_on();
-    let clip = if battle_strip::in_world() || !director.player.battle_camera {
+    // (on the world's floor the clips play only where the faces are read to fit them: a made place out of doors)
+    let barred = battle_strip::in_world() && state.outdoor.is_none();
+    let clip = if barred || !director.player.battle_camera {
         None
     } else {
         let StageState { wait, wait_clips, wait_ok, .. } = &mut *state;
         wait.beside(event, wait_clips, wait_ok, if running { dt } else { 0. })
     };
     // A send-out, and a legendary's arrival, have Let's Go's own camera: it cuts there, told from the Pokemon it is about.
-    let own = (!battle_strip::in_world() && director.player.battle_camera).then(|| {
+    let (outdoor, row) = (state.outdoor.as_ref(), frame);
+    let own = (!barred && director.player.battle_camera).then(|| {
         let by = |b: usize, height: f32| battle_waiting::Battler { at: (layout.battler(b) - STAGE).to_array(), yaw: if b % 2 == 0 { std::f32::consts::PI } else { 0. }, height, own: b % 2 == 0, trainer: false };
         let shown = |name: &str, b: usize, frame: &dyn Fn(&battle_waiting::Clip) -> f32| {
             let track = stages.views.iter().find(|c| c.name == name)?;
             let n = frame(track);
-            (n < track.position.len() as f32).then(|| battle_waiting::at(&battle_waiting::carry(track, &by(b, heights.get(b).copied().unwrap_or(1.))), n))
+            let one = by(b, heights.get(b).copied().unwrap_or(1.));
+            let mut played = battle_waiting::carry(track, &one);
+            if let Some(o) = outdoor {
+                let (as_here, may) = o.clip(row, &played, &[one], &[]);
+                if !may {
+                    return None;
+                }
+                played = as_here;
+            }
+            (n < track.position.len() as f32).then(|| battle_waiting::at(&played, n))
         };
         if let Some((b, t, release, opens)) = director.player.coming_out() {
             return shown(battle_waiting::send_out_name(b, heights.get(b).copied().unwrap_or(1.)), b, &|c| battle_waiting::send_out_frame(c, t, release, opens));
@@ -2456,7 +2483,11 @@ pub(super) fn sync(
         }
         battle_strip::set_lifts(state.world.map_or([0.; 8], |frame| place_lifts(&p, &s, &scenery, &screen, frame)));
         battle_strip::set_back_room(state.world.map_or(f32::MAX, |frame| back_room_for(&s, &p, &scenery, &screen, frame)));
-        battle_strip::set_arc_room(state.world.map_or(0., |frame| arc_room_for(&s, &p, &scenery, &screen, frame)));
+        battle_strip::set_arc_room(state.world.map_or(0., |frame| match state.outdoor.as_ref() {
+            // Out of doors on a made place the faces say how far the arc goes: every sample sees all who stand there.
+            Some(o) => outdoor_arc(o, &screen, frame),
+            None => arc_room_for(&s, &p, &scenery, &screen, frame),
+        }));
         if camera_measure::on() {
             if let Some(map) = s.world.maps.iter().find(|m| m.id == s.game.map) {
                 state.measure.place = format!("map {} cell ({:.0},{:.0}) {}", map.id, s.displayed.x, s.displayed.z, camera_measure::kind_of(map));
@@ -2479,6 +2510,20 @@ fn arc_room_for(s: &Simulation, p: &Preferences, scenery: &models::Scenery, scre
     let range = arc_range(layout);
     let eye_at = |degrees: f32| frame.from_stage(arc_eye(layout, degrees, range));
     strip_ground(map, p.letsgo_scenery, scenery, |g| battle_strip::arc_room_of(&eye_at, frame.from_stage(layout.aim()), range, g))
+}
+
+/// `arc_room_for` on the real faces (D-1815): the last sample of the idle arc, from home on, that sees the Pokemon and the people.
+fn outdoor_arc(o: &Outdoor, screen: &battle_screen::Screen, frame: Frame) -> f32 {
+    let local = Layout { double: screen.battle.double, pair: screen.second_person(), frame: Frame::STAGE };
+    let real = Layout { frame, ..local };
+    let shown: Vec<Stand> = (0..local.count())
+        .map(|b| (real.battler(b), 0.7))
+        .chain([(real.person(0), red_height())])
+        .chain(screen.trainer_graphics.is_some().then(|| (real.person(1), FOE_PERSON_HEIGHT)))
+        .map(|(feet, height)| Stand { feet, height, radius: half_width(height) })
+        .collect();
+    let range = arc_range(local);
+    battle_camera::far_end(range, |degrees| o.sight.sees(frame.from_stage(arc_eye(local, degrees, range)), &shown, &[], &[], o.floor, &[]))
 }
 
 /// The free ground behind the foe's battlers (the least of them).
@@ -2680,6 +2725,25 @@ impl Outdoor {
         let found = found.map(|(v, _)| (frame.to_stage(v.eye), frame.to_stage(v.look)));
         self.seen.insert(key, found);
         found
+    }
+
+    /// Let's Go's `clip` as this place plays it, and whether it may: its whole slide clear to each it must keep. A clip by one
+    /// Pokemon or person is carried to that one's place unscaled; an arena clip is drawn in with a squeezed row, as the places are.
+    fn clip(&self, frame: Frame, clip: &battle_waiting::Clip, keep: &[battle_waiting::Battler], points: &[Vec3]) -> (battle_waiting::Clip, bool) {
+        let mut played = clip.clone();
+        if let (false, [one]) = (clip.subject == 0, keep) {
+            for p in &mut played.position {
+                (p[0], p[2]) = (one.at[0] + (p[0] - one.at[0]) / frame.scale, one.at[2] + (p[2] - one.at[2]) / frame.scale);
+            }
+        }
+        let shown: Vec<Stand> = keep.iter().map(|b| Stand { feet: frame.from_stage(STAGE + Vec3::from(b.at)), height: b.height, radius: half_width(b.height) }).collect();
+        let frames: Vec<Sighted> = (0..played.position.len()).map(|i| {
+            let pose = battle_waiting::at(&played, i as f32);
+            let eye = STAGE + Vec3::from(pose.eye);
+            Sighted { eye: frame.from_stage(eye), look: frame.from_stage(eye + Vec3::from(pose.forward)), lens: pose.fov.to_degrees() }
+        }).collect();
+        let may = self.sight.sweep(&frames, &shown, points, self.floor);
+        (played, may)
     }
 }
 
