@@ -41,6 +41,11 @@ pub(super) struct CellPlay {
     played: bool,
 }
 
+/// What the made room of the zone `zone` lies off Let's Go's own room, x and z: what its `origin` takes away from Let's Go's places.
+fn room_of(folder: &std::path::Path, zone: &str) -> [f32; 2] {
+    firered_native_prototype::world_zone::origin(folder, zone).map(|v| -v as f32)
+}
+
 /// Whether the scene starts now: on the made cottage, the machines at work, with its file there, and not played yet.
 fn starts(map: &str, made: bool, working: bool, there: bool, played: bool) -> bool {
     map == COTTAGE && made && working && there && !played
@@ -89,7 +94,7 @@ pub(super) fn update(
     mut play: ResMut<CellPlay>,
     mut field: ResMut<Field>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
-    (s, session, time): (Res<Simulation>, Option<Res<super::persistence::Session>>, Res<Time>),
+    (s, session, time, zones): (Res<Simulation>, Option<Res<super::persistence::Session>>, Res<Time>, Option<Res<super::zone_scene::ZoneScenes>>),
     mut kit: ResMut<super::move_kit::Kit>,
     server: Res<AssetServer>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
@@ -118,6 +123,11 @@ pub(super) fn update(
     }
     if starts(&s.game.map, !map.heights.is_empty(), working, play.scene.is_some(), play.played) {
         (play.at, play.played, play.heard) = (Some(0.), true, None);
+        if let (Some((folder, _)), Some((scene, _))) = (zones.as_deref().and_then(|z| z.0.as_ref()), &mut play.scene) {
+            if let Some((zone, _)) = super::zone_scene::shown(map, s.world.laid.as_deref(), s.game.position).first() {
+                scene.room = room_of(folder, zone);
+            }
+        }
     }
     // Leaving the room ends it.
     if s.game.map != COTTAGE {
@@ -168,7 +178,7 @@ pub(super) fn update(
         let many = if scene.paths.contains_key(&clip.name) { 2 } else { 1 };
         let clips = (0..many).map(|n| server.load(GltfAssetLabel::Animation(n).from_asset(file.clone()))).collect();
         let body: Handle<bevy::scene::Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(file));
-        let stand = Transform::from_translation(Vec3::from(firered_native_prototype::world_zone::placed([0.; 3])));
+        let stand = Transform::from_translation(Vec3::from(scene.stand([0.; 3])));
         c.spawn((CellModel { name: clip.name.clone(), track: clip.track, began: clip.start, node: None, clips }, SceneRoot(body), stand, InCell));
     }
     for (e, mut model, mut place, mut seen) in &mut models {
@@ -207,7 +217,7 @@ pub(super) fn update(
     }
 
     let files = &particles.files;
-    let sprites = particles.sprites(at, Scene::anchor).into_iter().map(move |sprite| (sprite, files));
+    let sprites = particles.sprites(at, scene.anchor()).into_iter().map(move |sprite| (sprite, files));
     made_play::lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects/cell", sprites, &camera.0, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (InWorld, InCell), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), true, false));
 }
 
@@ -222,6 +232,16 @@ pub(super) fn seen_where_they_go(mut c: Commands, models: Query<Entity, With<Cel
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_scenes_room_is_read_from_the_made_zones_origin() {
+        let dir = std::env::temp_dir().join(format!("fr3d-cell-room-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("zones")).expect("folder");
+        std::fs::write(dir.join("zones").join("r025r0101.json"), r#"{"origin":[-1,-1]}"#).expect("written");
+        std::fs::write(dir.join("zones").join("at_zero.json"), "{}").expect("written");
+        assert_eq!((room_of(&dir, "r025r0101"), room_of(&dir, "at_zero"), room_of(&dir, "not_made")), ([1., 1.], [0., 0.], [0., 0.]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn every_part_of_the_scenes_people_is_drawn_wherever_their_bones_take_them() {

@@ -88,6 +88,11 @@ impl Cell {
         Ok(cell)
     }
 
+    /// Where a point of Let's Go's room stands in the game: in the made room, which lies `room` off Let's Go's own.
+    pub fn stand(&self, at: [f32; 3]) -> [f32; 3] {
+        crate::world_zone::placed([at[0] + self.room[0], at[1], at[2] + self.room[1]])
+    }
+
     /// The camera at `frame`, the frames between two kept between; the room's metres laid where the game stands them.
     pub fn shot(&self, frame: f32) -> Shot {
         let c = &self.camera;
@@ -100,7 +105,7 @@ impl Cell {
         let way = if a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>() < 0. { -1. } else { 1. };
         let mixed: [f32; 4] = std::array::from_fn(|n| a[n] + (b[n] * way - a[n]) * k);
         let long = mixed.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
-        Shot { pos: crate::world_zone::placed(pos), turn: mixed.map(|v| v / long), fov: c.fov.at(i), near: c.near.at(i), far: c.far.at(i) }
+        Shot { pos: self.stand(pos), turn: mixed.map(|v| v / long), fov: c.fov.at(i), near: c.near.at(i), far: c.far.at(i) }
     }
 
     /// The scene's particle files as a made move, so the moves' own drawer draws them (`Made::sprites`): each effect a
@@ -119,13 +124,14 @@ impl Cell {
     }
 
     /// Where the room stands, as the drawer asks a Pokemon for its point.
-    pub fn anchor(_who: usize, _node: u32) -> crate::made_move::Anchor {
-        crate::made_move::Anchor { pos: crate::world_zone::placed([0.; 3]), yaw: 0. }
+    pub fn anchor(&self) -> impl Fn(usize, u32) -> crate::made_move::Anchor + use<> {
+        let pos = self.stand([0.; 3]);
+        move |_who, _node| crate::made_move::Anchor { pos, yaw: 0. }
     }
 
     /// The effects standing at `frame`, with their places in the game.
     pub fn effects_at(&self, frame: u32) -> impl Iterator<Item = (&Effect, [f32; 3])> {
-        self.effects.iter().filter(move |e| e.start <= frame && frame < e.end).map(|e| (e, crate::world_zone::placed(e.at)))
+        self.effects.iter().filter(move |e| e.start <= frame && frame < e.end).map(move |e| (e, self.stand(e.at)))
     }
 
     /// The motions each track was last asked for at `frame` (the ones asked for together all play: one track carries four).
@@ -142,7 +148,7 @@ impl Cell {
     /// (radians about the upright) and whether it walks. None past the path's end, or for a motion with no path.
     pub fn stands(&self, clip: &str, frame: u32) -> Option<([f32; 3], f32, bool)> {
         let [x, y, z, yaw, walking] = *self.paths.get(clip)?.get(frame as usize)?;
-        Some((crate::world_zone::placed([x, y, z]), yaw, walking > 0.5))
+        Some((self.stand([x, y, z]), yaw, walking > 0.5))
     }
 
     /// The waves of the cues passed going from frame `from` (None: the scene's start, frame 0's cues with it) to frame `to`.
@@ -241,10 +247,10 @@ mod tests {
         let mut c = cell();
         c.files = serde_json::from_str(r#"{"ev0330_PClight.ptcl":[{"delay":0,"duration":10,"count":1,"every":5,"life":20,"size":[10,10,10],"colour":[[0,1,1,1]]}]}"#).expect("files");
         let made = c.particles().expect("a made move");
-        let drawn = made.sprites(2., Cell::anchor);
+        let drawn = made.sprites(2., c.anchor());
         let at = crate::world_zone::placed([2.95, 1.065, 5.3]);
         assert!(!drawn.is_empty() && drawn.iter().all(|s| (0..3).all(|a| (s.pos[a] - at[a]).abs() < 0.05)), "{:?}", drawn.first().map(|s| s.pos));
-        assert!(made.sprites(400., Cell::anchor).is_empty());
+        assert!(made.sprites(400., c.anchor()).is_empty());
     }
 
     #[test]
