@@ -88,15 +88,24 @@ def own(place, cells, walked, triggers=(), held=()):
 GAP = 4  # the most cells a wall across a gap takes: more is no gap, and no cells are scattered to make one
 
 
-def straight(floor, sources, sinks, free, got):
+def joined(floor, cut, marks):
+    """Which of `marks` (cells of things, ways and gates) are walked between with `cut` walled: {(one, another)}."""
+    pieces = parts(floor - cut)
+    touched = [(m, of(m, pieces)) for m in sorted(marks)]
+    return {(a, b) for a, x in touched for b, y in touched if a <= b and x & y}
+
+
+def straight(floor, sources, sinks, free, got, marks=()):
     """A straight run of `free` cells, as few as `got`, that parts `sources` from `sinks` as `got` does: the nearest to it. `got` where
-    there is none: a wall of blocks set cornerwise stands like a flight of steps."""
+    there is none: a wall of blocks set cornerwise stands like a flight of steps. It leaves every two of `marks` joined or parted as `got`
+    does: a third room's way must not be shut with it (Pokemon Mansion 2F: the way to B1F)."""
     sources, sinks = sources & floor, sinks & floor
-    lines = []
+    lines, as_got = [], joined(floor, got, marks)
     for x, y in free:
         for dx, dy in ((1, 0), (0, 1)):
             run = {(x + k * dx, y + k * dy) for k in range(len(got))}
-            if run <= free and not run & (sources | sinks) and not any(p & sources and p & sinks for p in parts(floor - run)):
+            if run <= free and not run & (sources | sinks) and not any(p & sources and p & sinks for p in parts(floor - run)) \
+                    and joined(floor, run, marks) == as_got:
                 lines.append((sum(min(abs(a - c) + abs(b - d) for c, d in got) for a, b in run), sorted(run)))
     return set(min(lines)[1]) if lines else got
 
@@ -126,7 +135,7 @@ def walls(place, cells, walked, held=(), gap=GAP):
             got = close.cut(floor, sources, sinks, floor - taken)
             if not got or len(got) > gap:
                 continue
-            got = straight(floor, sources, sinks, floor - taken, got)
+            got = straight(floor, sources, sinks, floor - taken, got, taken)
             left = floor - got
             # everything of each room stays on the piece its own way opens onto
             whole = True
