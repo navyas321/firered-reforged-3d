@@ -2719,6 +2719,36 @@ mod tests {
         assert!(m.looks("models/b.glb").is_empty());
     }
 
+    /// Let's Go's distortion: the scene is read `25 x own x strength / distance in units` of the picture away, the way the map's
+    /// red and green lean from their middle.
+    #[test]
+    fn a_bent_parts_shift_is_its_files_arithmetic() {
+        let near = |a: [f32; 2], b: [f32; 2]| assert!((a[0] - b[0]).abs() < 2e-4 && (a[1] - b[1]).abs() < 2e-4, "{a:?} for {b:?}");
+        near(bend_shift([1., 0.5], [2.1, 2.1], 1., 1., 1., 25., 3.29), [0.1596, 0.]);
+        near(bend_shift([0.75, 0.75], [2.1, 2.1], 0.38, 1., 1., 25., 3.29), [0.0303, 0.0303]);
+        near(bend_shift([1., 0.5], [2.1, 2.1], 1., 1., 0., 25., 3.29), [0., 0.]);
+        near(bend_shift([1., 0.5], [2.1, 2.1], 1., 1., 1., 25., 6.58), [0.0798, 0.]);
+        // No reach (Brilliant Diamond's): its own sum, about the map's middle, a quarter of the picture at full strength.
+        near(bend_shift([1., 0.5], [0.2, 0.1], 1., 1., 1., 0., 3.29), [0.025, 0.]);
+    }
+
+    #[test]
+    fn a_bent_parts_strength_goes_by_its_own_keys_over_its_life() {
+        let rise = [[0., 0.05], [0.9, 1.]];
+        assert!((bend_share(&rise, 0.45) - 0.525).abs() < 1e-5 && bend_share(&rise, 0.95) == 1.);
+        let and_back = [[0., 0.], [0.12, 1.], [0.56, 1.], [1., 0.]];
+        assert!((bend_share(&and_back, 0.78) - 0.5).abs() < 1e-5);
+        assert_eq!(bend_share(&[], 0.5), 1., "no keys: whole");
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+                {"count":1,"life":20,"size":[1,1,1],"bend":[2.1,2.1],"bend_over":[[0,0.05],[0.9,1]],"bend_reach":25,"bend_masked":true}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let e = &m.files["f"][0];
+        assert_eq!((e.bend, e.bend_over.as_slice(), e.bend_reach, e.bend_masked), (Some([2.1, 2.1]), &[[0., 0.05], [0.9, 1.]][..], 25., true));
+        assert!((m.sprites(9., anchor)[0].bend - 0.525).abs() < 1e-4, "half way up its rise at 9 of 20 frames");
+    }
+
     #[test]
     fn an_emitter_that_bends_what_is_behind_it_says_how_strongly() {
         let m = Made::parse(

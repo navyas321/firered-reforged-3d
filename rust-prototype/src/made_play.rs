@@ -781,6 +781,43 @@ mod tests {
         (material.particle.soft.x, material.particle.soft.y, material.depth == depth)
     }
 
+    /// One sprite of an emitter that bends, laid: (bending entities, two-colour ones, plain ones).
+    fn laid_bent(mesh: bool, strip: bool) -> (usize, usize, usize) {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_asset::<Image>().init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<TwoColour>().init_asset::<Bend>();
+        let world = app.world_mut();
+        let kit = world.resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| world.resource_scope(|_, mut images: Mut<Assets<Image>>| Kit::new(&mut meshes, &mut images)));
+        world.insert_resource(kit);
+        let depth = world.resource_mut::<Assets<Image>>().add(Image::default());
+        world.run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+            mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
+            let picture: made_move::Picture = serde_json::from_str(r#"{"file":"map.png","across":1,"down":1,"frames":1}"#).unwrap();
+            let shape = mesh.then(|| serde_json::from_str(r#"{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}"#).unwrap());
+            let files = std::collections::HashMap::from([("f".to_string(), vec![made_move::Emitter { picture: Some(picture), bend: Some([2., 2.]), bend_reach: 25., mesh: shape, ..Default::default() }])]);
+            let line = if strip { vec![([0.; 3], [1.; 4]), ([0., 1., 0.], [1.; 4])] } else { Vec::new() };
+            let sprite = made_move::Sprite { file: "f".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
+                second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, lens: false, strip: line, lie: None, bend: 1. };
+            let mut made = Made::default();
+            lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
+                std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
+        }).unwrap();
+        app.world_mut().flush();
+        let world = app.world_mut();
+        let bent = world.query_filtered::<(), With<MadeBend>>().iter(world).count();
+        let two = world.query_filtered::<(), With<MadeTwo>>().iter(world).count();
+        let all = world.query_filtered::<(), With<MadeSprite>>().iter(world).count();
+        (bent, two, all - bent - two)
+    }
+
+    #[test]
+    fn a_part_that_bends_is_never_painted() {
+        assert_eq!(laid_bent(true, false), (1, 0, 0), "a mesh bends");
+        assert_eq!(laid_bent(false, false), (1, 0, 0), "a card bends");
+        assert_eq!(laid_bent(false, true), (0, 0, 0), "a trail of it is not drawn at all");
+    }
+
     #[test]
     fn a_soft_emitter_s_sprite_wears_the_own_material_with_its_distance() {
         assert_eq!(laid_soft(Some(1.), true, true), (1., 1., true), "the world's: thinned, and marked as the world's");
