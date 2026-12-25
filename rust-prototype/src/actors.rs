@@ -91,10 +91,11 @@ impl Map {
                 line.push(c.at);
             }
         }
-        if line.contains(&ahead) && walked(from) {
+        if line.contains(&ahead) && walked(ahead) && walked(from) {
             return Ok(Some((from, facing)));
         }
-        line.sort_by_key(|c| ((c.0 - ahead.0).abs() + (c.1 - ahead.1).abs(), c.1, c.0));
+        // (a cell of the line laid in a wall is stepped into by nobody: the walked ones first)
+        line.sort_by_key(|c| (!walked(*c), (c.0 - ahead.0).abs() + (c.1 - ahead.1).abs(), c.1, c.0));
         Ok(line.iter().find_map(|at| [facing, NORTH, SOUTH, WEST, EAST].into_iter().map(|d| (Cell(at.0 - d.0, at.1 - d.1), d)).find(|(stand, _)| walked(*stand) && !line.contains(stand) && !self.objects.iter().any(|o| o.at == *stand && o.here(state)))))
     }
     /// The object a drawn person is: by local id, else by cell and script (the exploration fixture).
@@ -1655,6 +1656,7 @@ mod tests {
         assert_eq!(step(Cell(6, 3), NORTH, &all), Some((Cell(4, 3), NORTH)), "the nearest cell of the line");
         assert_eq!(step(Cell(3, 3), NORTH, &|c| c.1 != 3), Some((Cell(3, 1), SOUTH)), "from the side that is walked");
         assert_eq!(step(Cell(2, 2), EAST, &all), Some((Cell(2, 2), EAST)));
+        assert_eq!(step(Cell(3, 4), NORTH, &|c| c != Cell(3, 2)), Some((Cell(4, 3), NORTH)), "a line's cell in a wall is stepped into by nobody");
         // The cell a step would be taken from is a person's (Pewter's aide beside his line): he is not stood on.
         let held: super::Map = serde_json::from_value(serde_json::json!({"number": [0, 0], "script": "s",
             "objects": [{"local_id": 1, "at": [4, 3], "elevation": 3, "flag": 0, "movement": 0, "graphics": "g", "script": "s", "trainer_type": 0, "trainer_sight": 0}],

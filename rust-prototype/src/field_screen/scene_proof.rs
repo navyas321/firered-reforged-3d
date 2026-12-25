@@ -569,6 +569,14 @@ fn go_to_the_person(app: &mut App, about: &str) {
     // (not where a trainer looks on: his battle would come before the talk)
     let watched: Vec<Cell> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible && a.object.trainer_type != 0 && a.at != there)
         .flat_map(|a| (1..=i32::from(a.object.trainer_sight)).map(|k| Cell(a.at.0 + a.facing.0 * k, a.at.1 + a.facing.1 * k))).collect();
+    // (nor on a step box: its script would run in the talk's place, as at Pewter's museum door by one of our own)
+    let watched: Vec<Cell> = {
+        let (sim, state) = (app.world().resource::<Simulation>(), &app.world().resource::<Session>().state);
+        let line = app.world().resource::<Field>().line_map(&sim.game.map);
+        let boxed = [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| Cell(there.0 - d.0, there.1 - d.1))
+            .filter(|c| line.is_some_and(|m| !matches!(m.coord_at(*c, sim.game.elevation, state), Ok(None))));
+        watched.into_iter().chain(boxed).collect()
+    };
     let mut sim = app.world_mut().resource_mut::<Simulation>();
     let (from, facing) = (sim.game.position, sim.game.facing);
     // (in front of him, or across a counter)
