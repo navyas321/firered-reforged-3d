@@ -1060,6 +1060,10 @@ mod tests {
 
     /// One mist sprite of an emitter that says `soft`, laid as the made world's effects are (`fades`) or as a move's.
     fn laid_soft(soft: Option<f32>, fades: bool, world_s: bool) -> (f32, f32, bool) {
+        laid_soft_as(Blend::Over, soft, fades, world_s)
+    }
+
+    fn laid_soft_as(blend: Blend, soft: Option<f32>, fades: bool, world_s: bool) -> (f32, f32, bool) {
         use bevy::ecs::system::RunSystemOnce;
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()));
@@ -1073,7 +1077,7 @@ mod tests {
             mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
             let files = std::collections::HashMap::from([("mist".to_string(), vec![made_move::Emitter { picture: Some(picture), soft, ..Default::default() }])]);
-            let sprite = made_move::Sprite { file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
+            let sprite = made_move::Sprite { file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend,
                 second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, strip: Vec::new(), lie: None, bend: 1. };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
@@ -1082,6 +1086,14 @@ mod tests {
         let twos = app.world().resource::<Assets<TwoColour>>();
         let (_, material) = twos.iter().next().expect("the sprite wears the own material");
         (material.particle.soft.x, material.particle.soft.y, material.depth == depth)
+    }
+
+    /// JUMP KICK's ring takes light away and says it is soft: the floor thins it as it thins any soft part, and draws no line.
+    #[test]
+    fn a_soft_part_that_takes_light_away_wears_the_own_material() {
+        for blend in [Blend::Subtract, Blend::Multiply] {
+            assert_eq!(laid_soft_as(blend, Some(1.), MOVES_FADE, false), (1., 0., true));
+        }
     }
 
     /// One sprite of an emitter that bends, laid: (bending entities, two-colour ones, plain ones).
