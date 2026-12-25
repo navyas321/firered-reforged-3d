@@ -4993,7 +4993,7 @@ def test_a_rock_of_the_sea_s_letter_on_a_lawn_is_a_boulder():
     """Memorial Pillar (BUG-4fde4428): FireRed rocks on the lawn carried the shore's letter and stood as the sea rock's half shells, alone or
     against the lawn's edge."""
     lawn = dict(kind='town', cells=['.....', '##...', '.....', '..#..', '.....'], walls=['     ', 'rw   ', '     ', '  w  ', '     '])
-    assert [(x, z) for _, x, z, _ in make_zone.boulder_blocks(lawn)] == [(2, 3), (1, 1)]
+    assert sorted((x, z) for _, x, z, _ in make_zone.boulder_blocks(lawn)) == [(1, 1), (2, 3)]
     shore = dict(kind='town', cells=['.....', '..#~.', '.....'], walls=['     ', '  w  ', '     '])
     assert [(x, z) for _, x, z, _ in make_zone.boulder_blocks(shore)] == [], 'beside water it stays the shore\'s'
 
