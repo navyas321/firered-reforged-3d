@@ -313,7 +313,7 @@ pub fn read(folder: &Path) -> Result<Made, String> {
 /// cave's door (taken by any step), one with a way is that way's arrow warp.
 const TALL_GRASS: u16 = 0x02;
 const DEEP_WATER: u16 = 0x12;
-const DOOR_ANY_STEP: u16 = 0x60;
+pub const DOOR_ANY_STEP: u16 = 0x60;
 /// The other spinner tiles beside `MB_SPIN_RIGHT` (metatile_behaviors.h).
 use crate::MB_SPIN_RIGHT;
 const MB_SPIN_LEFT: u16 = 0x55;
