@@ -121,6 +121,8 @@ pub struct Status {
     pub fraction: Option<f32>,
     pub finished: bool,
     pub cancelled: bool,
+    /// The places (maps, rooms) a finished import left unbuilt: the last screen names them.
+    pub unfinished: usize,
     pub log_path: Option<PathBuf>,
     /// Counts every sign that a helper is still working: a new line it printed, processor time it used, bytes it
     /// wrote. The no-progress watch (`watch`) counts it as progress, so a long step that keeps working is never ended.
@@ -614,6 +616,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         let ok = if cx.stopped.is_empty() || result.is_err() {
             ok
         } else {
+            cx.st.lock().unwrap().unfinished = unfinished_places(&cx.stopped);
             format!("{ok} {} area(s) could not be finished; the next update makes them again (the log names them).", cx.stopped.len())
         };
         finish_part(&mut cx, index, result.map(|_| ()), &ok);
@@ -1796,6 +1799,11 @@ fn is_time_line(line: &str) -> bool {
 /// The start of the line an importer says for each map (or room) whose own rule stopped while the others were made, and the exit code it then ends with.
 const STOPPED_MAP: &str = "STOPPED MAP ";
 const EXIT_STOPPED: i32 = 3;
+
+/// How many places `stopped` (name, step) names: one that stopped in two steps is one place.
+pub(crate) fn unfinished_places(stopped: &[(String, String)]) -> usize {
+    stopped.iter().map(|(name, _)| name.as_str()).collect::<std::collections::BTreeSet<_>>().len()
+}
 
 /// The areas of `group` the helper named as stopped: a step "world ..." is the world's, every other step is the scenery's.
 fn stopped_of(group: &str, stopped: &[(String, String)]) -> Vec<String> {

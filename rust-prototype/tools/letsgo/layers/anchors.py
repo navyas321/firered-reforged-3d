@@ -250,6 +250,11 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
             cells[row["event"]] = (cells[row["by"]][0] + row["offset"][0], cells[row["by"]][1] + row["offset"][1])
         else:
             unplaced.append(row["event"])
+    hand = {row["event"] for row in rows if "event" in row}
+    start = tuple(zone_entrance)
+    if not any((start[0] + dx, start[1] + dy) in ground for dx, dy in ((0, 0),) + STEPS):      # a stair's cell off the floor: where it puts one down
+        start = _free(ground, set(), start) or start
+    along([e for e in all_events if e["id"] not in hand], cells, spot_of, here, distances(ground, start, zone.get("ledges")))
     return Anchored(cells, spot_of, unplaced)
 
 
@@ -297,6 +302,30 @@ def in_line(events_, cells, spot_of, spots, held):
             for i, e in enumerate(run):
                 cells[e["id"]], spot_of[e["id"]] = pairs[i]["cell"], pairs[i]["id"]
                 held.add(pairs[i]["cell"])
+
+
+def along(events_, cells, spot_of, here, there):
+    """Where FireRed's order shows on no straight line (a way that bends, a floor with fewer of Let's Go's spots than people: Pokemon Tower's
+    seventh floor), it is counted as the player meets them: along the walked way from where he enters. The run's own cells are dealt again in that
+    order (nobody stands on a new cell), each with its spot. `here`, `there`: the steps from the entrance to each walked cell, FireRed's and the
+    zone's."""
+    stood = [e for e in events_ if e["kind"] == "trainer" and e["id"] in cells]
+    for run in runs(stood):
+        if not disordered(run, cells):
+            continue
+        theirs = {e["id"]: _met(here, e["at"]) for e in run}
+        ours = {e["id"]: _met(there, cells[e["id"]]) for e in run}
+        if FAR in theirs.values() or FAR in ours.values():
+            continue
+        order = sorted(run, key=lambda e: (theirs[e["id"]], e["at"][1], e["at"][0]))
+        places = sorted(((ours[e["id"]], cells[e["id"]][1], cells[e["id"]][0], e["id"]) for e in run))
+        dealt = [(cells[i], spot_of.get(i)) for *_, i in places]
+        for e, (cell, spot) in zip(order, dealt):
+            cells[e["id"]] = cell
+            if spot:
+                spot_of[e["id"]] = spot
+            else:
+                spot_of.pop(e["id"], None)
 
 
 THINGS = ("TOWN_MAP", "ITEM_BALL", "POKEDEX")  # the graphics of what lies, not stands: on furniture where FireRed has it so
