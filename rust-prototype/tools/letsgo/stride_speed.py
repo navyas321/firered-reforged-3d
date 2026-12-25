@@ -846,7 +846,7 @@ def write_again(manifest, keys=None):
         e.update(made)
         done += 1
     with open(manifest + '.tmp', 'w', encoding='utf-8') as f:
-        json.dump(entries, f)
+        json.dump(entries, f, indent=2)
     os.replace(manifest + '.tmp', manifest)
     return done
 
