@@ -65,6 +65,28 @@ fn in_reach(people: &[(i32, i32)], red: (i32, i32)) -> Vec<(usize, f32)> {
     near
 }
 
+/// Who of the map's people `(local id, model, cell)` may stand round the battle: never the foe's own figure, however the battle was
+/// started (BUG-5e1a7b4e: BLUE stood twice in his own battle, which a script starts with nobody talked to). `foe_people`: the objects
+/// of the map that are the foe (the one talked to, and those whose script names his trainer: a double battle's both). `foe_model`:
+/// the model the stage draws the foe with. Somebody there is only one of (`alone`: BLUE, a leader, GIOVANNI) is left out wherever he
+/// is drawn; of the others only where no object is the foe (a script's battle), and then the nearest to `red` of his model, who
+/// walked up to him. Another person who merely shares the model stays.
+pub(super) fn not_the_foe<'a>(mut people: Vec<(u16, &'a str, (i32, i32))>, red: (i32, i32), foe_people: &[u16], foe_model: Option<&str>, alone: bool) -> Vec<(u16, &'a str, (i32, i32))> {
+    people.retain(|(id, key, _)| !foe_people.contains(id) && !(alone && foe_model == Some(*key)));
+    if foe_people.is_empty() && !alone {
+        let far = |c: (i32, i32)| (c.0 - red.0).pow(2) + (c.1 - red.1).pow(2);
+        if let Some(n) = (0..people.len()).filter(|&n| foe_model == Some(people[n].1)).min_by_key(|&n| far(people[n].2)) {
+            people.remove(n);
+        }
+    }
+    people
+}
+
+/// Whether a trainer's picture is of somebody there is only one of.
+pub(super) fn one_of_a_kind(pic: &str) -> bool {
+    ["TRAINER_PIC_LEADER_", "TRAINER_PIC_ELITE_FOUR_", "TRAINER_PIC_CHAMPION_", "TRAINER_PIC_RIVAL_"].iter().any(|p| pic.starts_with(p))
+}
+
 /// The bearing a person had from RED on the map, from the line towards the foe: `step` is the cell offset from RED, `toward` the way
 /// that becomes the arena's forward. -180 to 180 degrees (in radians), positive to RED's right.
 fn bearing_of(step: (i32, i32), toward: (i32, i32)) -> f32 {
@@ -120,6 +142,27 @@ pub(super) fn ring(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i32), v
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_foe_s_own_figure_never_stands_among_the_onlookers() {
+        let (blue, young) = ("tr0023_00_green", "tr0001_00_youngster");
+        let people = vec![(1, blue, (10, 8)), (2, young, (10, 9)), (3, blue, (13, 9)), (4, young, (15, 9)), (5, "tr0072_00_lass", (8, 9))];
+        let ids = |foe: &[u16], model: &str, alone: bool| not_the_foe(people.clone(), (10, 10), foe, Some(model), alone).iter().map(|p| p.0).collect::<Vec<_>>();
+        // BLUE: a script's battle with nobody selected, and one begun by talking: no figure of him anywhere
+        assert_eq!(ids(&[], blue, true), [2, 4, 5]);
+        assert_eq!(ids(&[1], blue, true), [2, 4, 5]);
+        // a YOUNGSTER, by talking or by his trainer id: the second YOUNGSTER 5 cells off watches
+        assert_eq!(ids(&[2], young, false), [1, 3, 4, 5]);
+        // the same started by a script whose object is not known: the one who walked up is out, the other watches
+        assert_eq!(ids(&[], young, false), [1, 3, 4, 5]);
+        // a double battle's both, by their trainer id
+        assert_eq!(ids(&[2, 5], young, false), [1, 3, 4]);
+        assert_eq!(not_the_foe(people.clone(), (10, 10), &[], None, false).len(), 5, "a wild battle: everyone");
+        assert!(one_of_a_kind("TRAINER_PIC_CHAMPION_RIVAL") && one_of_a_kind("TRAINER_PIC_LEADER_GIOVANNI") && !one_of_a_kind("TRAINER_PIC_YOUNGSTER"));
+        // the champion: the figure the field draws of him is the model the stage draws his trainer picture with
+        use firered_native_prototype::people_models::{model_key, pic_key};
+        assert_eq!((model_key("OBJ_EVENT_GFX_BLUE"), pic_key("TRAINER_PIC_CHAMPION_RIVAL")), (Some(blue), Some(blue)));
+    }
 
     const MIDDLE: Vec3 = Vec3::new(0., 0., -0.3);
     const BATTLERS: [Vec3; 4] = [Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -2.2), Vec3::new(-0.3, 0., 3.9), Vec3::new(0.3, 0., -4.5)];
