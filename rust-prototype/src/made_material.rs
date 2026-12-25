@@ -76,6 +76,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if (p.added.y > 0.5) {
         colour = p.first.rgb * t.rgb;
     }
+    // A mesh whose points hold their own colour is multiplied by it (white where they hold none).
+#ifdef VERTEX_COLORS
+    colour *= in.color.rgb;
+#endif
     let stood = max(colour.r, max(colour.g, colour.b));
     // z: the numbers are screen values: made linear light once put together.
     if (p.added.z > 0.5) {

@@ -194,7 +194,11 @@ fn particle_mesh(data: &made_move::MeshData) -> Mesh {
     mesh.compute_smooth_normals();
     // (a file that gives no alpha by point, or not one for every point: whole)
     let own = data.alpha.len() == data.pos.len();
-    let colours: Vec<[f32; 4]> = (0..data.pos.len()).map(|i| [1., 1., 1., if own { data.alpha[i] } else { 1. }]).collect();
+    let coloured = data.colour.len() == data.pos.len();
+    let colours: Vec<[f32; 4]> = (0..data.pos.len()).map(|i| {
+        let [r, g, b] = if coloured { data.colour[i] } else { [1.; 3] };
+        [r, g, b, if own { data.alpha[i] } else { 1. }]
+    }).collect();
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
     mesh
 }
@@ -597,7 +601,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let soft = emitter.soft.filter(|d| fades && *d > 0.).unwrap_or(0.);
         // (a part whose program reads a picture at its second places is the own material's work)
         let places: &[u32] = emitter.mesh.as_ref().map_or(&[][..], |_| &emitter.second_places[..]);
-        let own = !strip && (second.is_some() || !places.is_empty() && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || soft > 0. || s.view_fade.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        let coloured = emitter.mesh.as_ref().is_some_and(|m| !m.colour.is_empty());
+        let own = !strip && (second.is_some() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || soft > 0. || s.view_fade.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
