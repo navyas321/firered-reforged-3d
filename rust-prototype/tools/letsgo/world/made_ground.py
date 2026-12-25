@@ -9,7 +9,7 @@ import made_ice
 import skirt
 
 UNITS = 100.0
-COURSES = (1, 1, 2, 3)      # D-1665: how many courses a cave's rock stands, by its step from the walk (the fourth and on: three)
+COURSES = (1, 2, 2, 3)      # D-1665: how many courses a cave's rock stands, by its step from the walk (the fourth and on: three)
 TOP = 1.0      # cells: how far a mass of rock's flat top stands over the highest walk beside it (one whole course)
 KERB = 0.5      # cells: rock with one height all round it and no top stands half a course over that ground
 LEAN = 0.5      # cells: how far back from its foot a cave's wall runs
@@ -952,16 +952,18 @@ def course_mesh(courses, wear):
                         have[i] += n[i] / length
                 rows = band['rows']
                 worn = all(r['fringe'] for r in rows)
-                faces_.append((q, rows, worn, along, made[band['course']]))
-        for q, rows, worn, along, profile in faces_:
-            for p, row in zip(q, (rows[0], rows[0], rows[1], rows[1])):
+                # a cave's picture runs by (x - z) of each upright line's foot: no shear up the slope, one value where two faces meet
+                feet = [side[i][0] for i in (0, 1, 1, 0)] if role == 'course_cave' else None
+                faces_.append((q, rows, worn, along, made[band['course']], feet))
+        for q, rows, worn, along, profile, feet in faces_:
+            for i, (p, row) in enumerate(zip(q, (rows[0], rows[0], rows[1], rows[1]))):
                 n = normals[p]
                 length = math.sqrt(sum(c * c for c in n)) or 1.0
                 n = [c / length for c in n]
                 if n[1] > COURSE_UP:      # where two top bands meet in an inside corner their sum points up past the piece writer's limit
                     level = math.sqrt(1 - COURSE_UP * COURSE_UP) / (math.hypot(n[0], n[2]) or 1.0)
                     n = [n[0] * level, COURSE_UP, n[2] * level]
-                s = p[along]
+                s = feet[i][0] - feet[i][2] if feet else p[along]
                 fringe = (s * row['fringe'][0], row['fringe'][1]) if worn else (-0.05, 0.9)
                 data += struct.pack('<12f4B', p[0] * UNITS, p[1] * UNITS, p[2] * UNITS, *n,
                                     p[0] / 3, -p[2] / 3, s * profile['rate'], row['up_value'], *fringe, *row['colour'])
