@@ -651,7 +651,7 @@ impl Laid {
                 Some(way)
             })
         };
-        let way = by_the_run().or_else(|| go(to)).or_else(|| {
+        by_the_run().or_else(|| go(to)).or_else(|| {
             let door = map.warps.iter().any(|w| w.at == to);
             let mut sides = [NORTH, SOUTH, WEST, EAST].map(|d| (to.offset(d), d));
             sides.sort_by_key(|(c, _)| (c.0 - from.0).abs() + (c.1 - from.1).abs());
@@ -662,18 +662,7 @@ impl Laid {
                 }
                 Some(way)
             })
-        }).or_else(short_of_him)?;
-        // Where the only way found leads through him, it ends on the cell before him.
-        let Some(him) = him else { return Some(way) };
-        let mut at = from;
-        let before = way.iter().position(|d| {
-            at = at.offset(*d);
-            at == him
-        });
-        Some(match before {
-            Some(n) => way[..n].to_vec(),
-            None => way,
-        })
+        }).or_else(short_of_him)
     }
 
     /// `walk`, for one who comes to the player at `him`, among `others` standing on their cells.
@@ -2514,25 +2503,6 @@ mod tests {
             assert_ne!(at, him, "through the player");
         }
         assert_eq!(at, Cell(0, 3), "and still to its end");
-    }
-
-    /// The story proof of 12-25 (Mt. Moon's fossils, Cinnabar's quiz, Icefall's back): where the only way leads through the player, the
-    /// walker stops before him.
-    #[test]
-    fn a_scripted_walk_with_no_way_round_the_player_stops_before_him() {
-        let mut world = laid_world();
-        let walks: Vec<Walk> = serde_json::from_value(json!([
-            {"actor": 1, "movement": 50, "kind": "turn", "steps": ["right"], "ends": [{"from": [0, 1], "to": [3, 1]}]}
-        ])).unwrap();
-        let mut laid = (**world.laid.as_ref().unwrap()).clone();
-        laid.layers[0].walks = walks;
-        world.laid = Some(Arc::new(laid.clone()));
-        let town = world.maps.iter_mut().find(|m| m.id == "town").unwrap();
-        let width = town.width();
-        for y in (0..town.height()).filter(|y| *y != 1) {
-            town.cells[y * width + 2] |= BLOCKED;
-        }
-        assert_eq!(laid.walk_to(&world, "town", 1, 50, Cell(0, 1), 3, Cell(2, 1), &[]), Some(vec![EAST]));
     }
 
     /// Wave 0 with the layer on, as far as a library test goes: the real six zones take FireRed's ids and are walked from the bedroom to

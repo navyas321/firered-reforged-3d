@@ -1294,6 +1294,7 @@ impl Actors {
                 self.player = None;
             }
         }
+        let player_walks = self.player.is_some();
         for a in &mut self.actors {
             a.emote = a.emote.saturating_sub(1);
             if let Some(t) = &mut a.task {
@@ -1314,6 +1315,9 @@ impl Actors {
                     Some(&HIDE) => a.visible = false,
                     Some(&SHOW) => a.visible = true,
                     _ => {}
+                }
+                if !player_walks {
+                    stop_before_him(t, a.at, game.position);
                 }
                 if step(t, data, &mut a.at, &mut a.facing, a.original, game.position)? {
                     a.task = None;
@@ -1436,6 +1440,14 @@ fn display(at: Cell, task: Option<&Task>) -> [f32; 2] {
         [at.0 as f32, at.1 as f32]
     }
 }
+/// A way laid on a made room whose next step is onto the standing player ends there, keeping its hiding and showing (the story proof
+/// of 12-25: Mt. Moon's fossils, Cinnabar's quiz, Icefall's back). Not while he walks too: an escort walks into the cell he leaves.
+fn stop_before_him(t: &mut Task, at: Cell, him: Cell) {
+    if t.remaining == 0 && t.way.front().is_some_and(|&d| !matches!(d, Cell(0, 0) | HIDE | SHOW) && at.offset(d) == him) {
+        t.way.retain(|d| matches!(*d, Cell(0, 0) | HIDE | SHOW));
+    }
+}
+
 fn step(
     t: &mut Task,
     data: &Scripts,
@@ -1695,6 +1707,32 @@ mod tests {
             actors.tick(&scripts, &mut game, &Around { world: &world, frozen: true, selected: 0 }).unwrap();
         }
         assert!(!actors.actors[0].visible, "hidden at the end of his way");
+    }
+
+    #[test]
+    fn a_laid_way_stops_before_the_standing_player_and_follows_the_walking_one() {
+        use super::{Actor, Actors, Around, Object};
+        use crate::Cell;
+        let east = Cell(1, 0);
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
+        let scripts = crate::field::Data::source();
+        for (he_walks, ends) in [(false, Cell(6, 5)), (true, Cell(8, 5))] {
+            let object = serde_json::from_value::<Object>(serde_json::json!({
+                "local_id": 1, "at": [5, 5], "movement": 8, "graphics": "0", "script": "0", "flag": 0, "trainer_type": 0, "trainer_sight": 0, "range": [0, 0], "elevation": 3
+            })).unwrap();
+            let mut actors = Actors::default();
+            actors.actors = vec![Actor::new(object, true, true)];
+            let mut game = crate::Game::new(&world, "pallet");
+            game.position = Cell(7, 5);
+            if he_walks {
+                actors.apply_way(0xff, vec![east; 3], &game);
+            }
+            actors.apply_way(1, vec![east; 3], &game);
+            for _ in 0..80 {
+                actors.tick(&scripts, &mut game, &Around { world: &world, frozen: true, selected: 0 }).unwrap();
+            }
+            assert_eq!(actors.actors[0].at, ends, "he walks: {he_walks}");
+        }
     }
 
     /// A world that changed under a save: a person saved on a cell no longer walked is left at his own place, the others are laid.
