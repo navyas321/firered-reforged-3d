@@ -320,6 +320,28 @@ def others(folder, data):
     return out, asked
 
 
+def walled(zone, layer):
+    """[(movement, from, to)] of the player's scripted walks that no way leads round the people standing: the game walks him round them,
+    and where it cannot, through them. Those who walk in the place's scenes are no wall."""
+    rows = zone["cells"]
+    walkers = {w["actor"] for w in layer.get("walks", [])}
+    held = {tuple(c) for k, c in layer["cells"].items() if k.startswith("npc:") and int(k[4:]) not in walkers}
+
+    def reaches(a, b, shut):
+        seen, todo = {a}, [a]
+        while todo:
+            x, y = todo.pop()
+            for c in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if c not in seen and c not in shut and 0 <= c[1] < len(rows) and 0 <= c[0] < len(rows[c[1]]) and (rows[c[1]][c[0]] == "." or c == b):
+                    seen.add(c)
+                    todo.append(c)
+        return b in seen
+
+    ends = [(w["movement"], tuple(e["from"]), tuple(e["to"])) for w in layer.get("walks", []) if w["actor"] == 255 and w.get("kind") != "still"
+            for e in w.get("ends", [])]
+    return [(m, a, b) for m, a, b in ends if not reaches(a, b, held) and reaches(a, b, set())]
+
+
 if __name__ == "__main__":
     for row in others(sys.argv[1], sys.argv[2])[0]:
         print("%s %s made %s: %s" % row)

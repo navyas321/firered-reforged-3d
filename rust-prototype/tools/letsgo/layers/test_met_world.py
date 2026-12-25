@@ -31,3 +31,16 @@ def test_every_trainer_and_item_ball_of_the_made_world_can_be_met_once_the_layer
                     met.mend(place, zone, layer, arrivals)
                     left += [(layer["firered"], i, why) for i, why in met.unmet(place, zone, layer, arrivals)]
     assert left == []
+
+
+@pytest.mark.skipif(not os.path.isdir(os.path.join(WORLD, "layers")), reason="no made world here")
+def test_no_person_of_the_made_world_walls_a_scripted_walk_of_the_player():
+    zones, _ = met._zones(WORLD)
+    left = []
+    for name in sorted(os.listdir(os.path.join(WORLD, "layers"))):
+        if name.endswith(".json"):
+            with open(os.path.join(WORLD, "layers", name), encoding="utf-8") as f:
+                data = json.load(f)
+            left += [(layer["firered"], *w) for layer in [data] + data.get("also", []) if layer["zone"] in zones for w in met.walled(zones[layer["zone"]], layer)]
+    assert left == []
+

@@ -4,27 +4,10 @@ import json
 import os
 
 from .zones import CELL
+from .placing import EFFECTS as LIST, effects as placed, NONE      # noqa: F401  (the reading asks placing.py alone)
 
-LIST = 9                              # the placement list that holds them
-NONE = 0xcbf29ce484222645             # a row's condition mark when it has none (FNV-1a of no name)
 PARTICLES = 'bin/field/effect/particle'
 BATTLE_PARTICLES = 'bin/battle/waza/particle'
-
-
-def placed(rows, origin):
-    """The `effects` of a zone from the rows of its list 9 (source.rows): a row never put anywhere is left out (a script places it)."""
-    out = []
-    for row in rows:
-        name = row and next((s for s in row['strings'] if s.endswith('.ptcl')), None)
-        if not name:
-            continue
-        x, y, z = row['at']
-        e = {'name': name.rsplit('/', 1)[-1][:-len('.ptcl')], 'file': name, 'at': [round(x / CELL - origin[0], 3), round(y / CELL, 3), round(z / CELL - origin[1], 3)],
-             'turn': round(row['yaw'], 3), 'scale': [round(v, 4) for v in row['scale']]}
-        if row.get('mark') not in (None, NONE):
-            e['when'] = '%016x' % row['mark']
-        out.append(e)
-    return out
 
 
 def named(world):

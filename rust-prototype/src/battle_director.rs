@@ -1460,6 +1460,8 @@ pub(super) struct Player {
     pub made_hurt: [bool; 4],
     /// The battlers whose made move's knock back blinks them as the battle's own hit does (`Made::blinks_target`).
     pub made_blink: [bool; 4],
+    /// Such a blink's frames gone by, by the look's own clock (`Made::blink_frames`); None before it starts and after it.
+    pub made_blink_frames: [Option<u32>; 4],
     /// The run a made move last asked of each battler (a count that goes up with each asking, and its seconds).
     pub made_run: [(u32, f32); 4],
     pub screen_fx: ScreenFx,

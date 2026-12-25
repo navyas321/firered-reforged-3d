@@ -8,11 +8,11 @@ import sys
 
 import numpy as np
 
-from . import furniture, gfbcol, grid, made_cameras, made_effects, made_fog, made_sounds, source, spots, zones
+from . import furniture, gfbcol, grid, placing, source, spots, zones
 
 WAVE0 = ('town001', 'road001', 't001r0101', 't001r0102', 't001r0201', 't001r0301')
 START = 't001r0102'                                     # the bedroom: a walk of the world alone begins here
-LISTS = tuple(spots.KINDS) + (made_effects.LIST, made_fog.LIST, made_sounds.LIST, made_cameras.LIST)
+LISTS = tuple(spots.KINDS) + (placing.EFFECTS, placing.FOG, placing.SOUNDS, placing.CAMERAS)
 
 
 def kind_of(zone, where):
@@ -189,10 +189,10 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             'cells': cells, 'floor_kinds': kinds, 'floor': floor_rows, 'heights': g['heights'],
             'grass': sorted([list(c) for c in g['grass'] if c in walked[name]]),
             **({'water_kind': water} if (water := water_of(meshes[name][0])) else {}),      # whose arena a battle on its water takes (arenas.py)
-            **({'effects': found} if (found := made_effects.placed(lists.get(name, {}).get(made_effects.LIST, []), f['origin'])) else {}),
-            **({'fog': fog} if (fog := made_fog.placed(lists.get(name, {}).get(made_fog.LIST, []), f['origin'])) else {}),
-            **({'sounds': heard} if (heard := made_sounds.placed(lists.get(name, {}).get(made_sounds.LIST, []), f['origin'])) else {}),
-            **({'cameras': views} if (views := made_cameras.placed(lists.get(name, {}).get(made_cameras.LIST, []), f['origin'], walked[name] | {tuple(c) for c in shut(name, g, walked[name])})) else {}),
+            **({'effects': found} if (found := placing.effects(lists.get(name, {}).get(placing.EFFECTS, []), f['origin'])) else {}),
+            **({'fog': fog} if (fog := placing.fog(lists.get(name, {}).get(placing.FOG, []), f['origin'])) else {}),
+            **({'sounds': heard} if (heard := placing.sounds(lists.get(name, {}).get(placing.SOUNDS, []), f['origin'])) else {}),
+            **({'cameras': views} if (views := placing.cameras(lists.get(name, {}).get(placing.CAMERAS, []), f['origin'], walked[name] | {tuple(c) for c in shut(name, g, walked[name])})) else {}),
             'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
             'spots': made,
             **({'furniture': pieces} if (pieces := furniture.read(romfs, where[name], f['origin'], f['width'], f['height'], g['heights'])) else {}),
