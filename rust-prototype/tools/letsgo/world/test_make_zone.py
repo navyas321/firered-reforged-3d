@@ -4383,8 +4383,6 @@ def test_dotted_hole_stands_pale_as_fire_red_s_does():
         assert make_zone.dress_kind(zone) == 'cave_seafoam', floor
     assert make_zone.dress_kind(dict(kind='cave', zone='navel_rock_1f', tileset='navel_rock')) == 'cave_cerulean'
 
-||||||| 7425e7f44f2
-
 
 def test_the_trunk_row_under_a_town_s_two_by_two_is_the_same_tree():
     """Two Island (30..39,13..15): FireRed's one row of firs is three rows of tiles (crown, middle, base); the base stood as a second rank of firs before the camera."""
