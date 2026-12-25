@@ -1932,6 +1932,21 @@ def test_the_maker_counts_every_place_it_passes_kept_ones_too(tmp_path, monkeypa
     assert counted == [(1, 2), (2, 2)], 'the kept ones are counted'
 
 
+def test_a_kept_zone_s_people_leave_the_crowns_again(tmp_path, monkeypatch):
+    """An update lays the layers anew and keeps the zones it need not make: their people stood in the leaves, on an updated install alone."""
+    asked = []
+    monkeypatch.setattr(make_zone.under_crowns, 'clear_layers', lambda world, name, zone, rows, own=True: asked.append((name, rows, own)))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'models').mkdir()
+    zone = dict(zone='r', kind='route', cells=['.'], source=dict(pack='made/up'))
+    (tmp_path / 'models' / 'r.json').write_text(json.dumps(dict(pieces=['as kept'])))
+    make_zone.lay_again(str(tmp_path), 'r', zone, None, None)
+    (tmp_path / 'models' / 'r.letsgo.json').write_text(json.dumps(dict(pieces=['the maker s own'])))      # dressed since
+    make_zone.lay_again(str(tmp_path), 'r', zone, None, None)
+    make_zone.lay_again(str(tmp_path), 'h', dict(zone='h', kind='room', cells=['.']), None, None)
+    assert asked == [('r', ['as kept'], True), ('r', ['the maker s own'], True)]
+
+
 def test_the_route_s_and_the_town_s_dress_has_a_path_floor_of_let_s_go_s_soil(tmp_path, monkeypatch):
     with open(make_zone.DRESS, encoding='utf-8') as f:
         table = json.load(f)

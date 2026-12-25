@@ -521,13 +521,21 @@ def recorded(record):
 
 
 def lay_again(world, name, zone, rows, drawn):
-    """The reader writes every zone file anew: what only the maker's step lays on a zone (a town's drawn water, black cells and banks shut) is
-    written again from its record when the zone is not made in this run."""
+    """The reader writes every zone file anew, and the layers step every layer: what only the maker's step lays on them (a town's drawn water,
+    black cells and banks shut; nobody left in a tree's leaves) is done again when the zone is not made in this run."""
     new = dict(zone, **(drawn or {}))
     if rows:
         new['cells'] = rows
     if new != zone:
         write(os.path.join(world, 'zones', name + '.json'), json.dumps(new).encode())
+    if new.get('kind') in skirt.OUTDOOR and new.get('cells'):
+        # its pieces as the maker listed them: the second dress keeps that list beside the one it wrote
+        listed = next((f for f in (os.path.join(world, 'models', name + end) for end in ('.letsgo.json', '.json')) if os.path.isfile(f)), None)
+        pieces = []
+        if listed:
+            with open(listed, encoding='utf-8') as f:
+                pieces = json.load(f)['pieces']
+        under_crowns.clear_layers(world, name, new, pieces, own=bool(new.get('source')))
 
 
 def joined_cells(cells):
