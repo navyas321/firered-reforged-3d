@@ -8,6 +8,7 @@ import things
 from test_things import place
 
 WORLD = os.environ.get("FIRERED_MADE_WORLD")
+SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "reference", "pokefirered", "data", "event_scripts.s")
 
 
 def test_a_leader_past_an_arrow_and_one_past_a_person_who_stays():
@@ -27,12 +28,12 @@ def test_a_leader_past_an_arrow_and_one_past_a_person_who_stays():
 
 
 def test_the_new_game_s_hidden_people_are_read_from_its_script():
-    assert "FLAG_HIDE_OAK_IN_PALLET_TOWN" in reach.new_game_flags()
+    assert "FLAG_HIDE_OAK_IN_PALLET_TOWN" in reach.new_game_flags(SCRIPTS)
 
 
 @pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
 def test_every_leader_and_story_person_is_walked_to():
-    rows = reach.all_of(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    rows = reach.all_of(WORLD, os.path.join(WORLD, "..", "..", "..", "data"), reach.new_game_flags(SCRIPTS))
     assert not [r for r in rows if r[2] and r[3] is False], rows
 
 
