@@ -617,7 +617,7 @@ def _apart_one(name, e, told, infos, out_dir):
 
 
 # A move the two pictures laid apart would free, held until a frame of the real game stands for what it then shows.
-AWAITS_A_FRAME = (143,)        # SKY ATTACK: its tails' side streaks
+AWAITS_A_FRAME = ()
 
 
 def apart(files, before, manifest, infos, out_dir, stood=()):
