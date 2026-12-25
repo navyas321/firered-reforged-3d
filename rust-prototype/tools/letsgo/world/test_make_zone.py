@@ -2639,6 +2639,13 @@ def test_a_boulder_at_the_water_s_edge_is_one_rock_too_and_a_sea_rock_stays():
     assert [(sorted(group), side) for group, _, _, side in make_zone.boulder_blocks(zone)] == [([(1, 1), (1, 2), (2, 1), (2, 2)], 2)]
 
 
+def test_a_boulder_stands_level_with_the_ground_beside_it_and_in_no_pit():
+    """Green Path's west boulder: FireRed's rock cells lie at the water's height, so their floor was a pit with a sand rim full of water."""
+    zone = dict(zone='path', kind='route', cells=['~...', '~##.', '~##.', '~...'], walls=['    ', ' ww ', ' rr ', '    '],
+                heights=[[0, 31, 31, 31], [0, 0, 0, 31], [0, 0, 31, 31], [0, 31, 31, 31]])
+    assert [row[1:3] for row in make_zone.boulder_heights(zone)[1:3]] == [[31, 31], [31, 31]]
+
+
 def test_the_two_rooms_door_and_escalator_have_their_let_s_go_piece_on_fire_red_s_cells():
     with open(make_zone.DRESS, encoding='utf-8') as f:
         rows = json.load(f)['furnished']

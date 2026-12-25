@@ -2467,6 +2467,19 @@ def under_boulders(zone):
     return [''.join(row) for row in floor]
 
 
+def boulder_heights(zone):
+    """The zone's `heights` with a lone boulder's cells level with the walked ground beside them, the highest of it."""
+    cells, heights = zone.get('cells', []), [list(row) for row in zone.get('heights', [])]
+    if not heights:
+        return heights
+    for group, _, _, _ in boulder_blocks(zone):
+        high = max(zone['heights'][z + b][x + a] for x, z in group for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                   if 0 <= z + b < len(cells) and 0 <= x + a < len(cells[z + b]) and cells[z + b][x + a] not in '# ~')
+        for x, z in group:
+            heights[z][x] = high
+    return heights
+
+
 def mounds(zone, kind, pieces, log):
     """(pieces, files, shut cells they stand in) for the lone shut cells of a place whose dress names rocks for them (dress.json `lone`:
     Icefall's mounds, Seafoam's rocks): a shut cell with walked floor on all four sides wears one rock, shrunk to the cell, on the floor."""
@@ -2479,7 +2492,7 @@ def mounds(zone, kind, pieces, log):
             continue
         uri, used, wide, _ = made
         scale = round(side / wide, 4) if wide else 1
-        floor = zone['heights'][z0][x0] / 100 if 'heights' in zone else 0.0
+        floor = boulder_heights(zone)[z0][x0] / 100 if 'heights' in zone else 0.0
         out.append(dict(model=uri, at=[x0 + side / 2, round(floor - pieces.low.get(uri, 0) * scale, 4), z0 + side / 2], turn=0, scale=[scale, scale, scale]))
         files |= {uri, *used}
         taken |= group
@@ -4336,6 +4349,8 @@ class Maker:
                         laid = dict(zone, cells=flooded(floored(cells, filled), wet))
                         if 'floor' in zone:
                             laid['floor'] = under_boulders(zone)
+                        if 'heights' in zone:
+                            laid['heights'] = boulder_heights(zone)
                         base, theirs = ground_of_place(world, laid, dress, under=housed - wet)
                         walls_, their_walls, walled = room_walls(world, laid, walled_in, laid['cells'])
                         return base + walls_ + dressed(laid, dress, set(taken) | walled, busy, ground=not base, under=housed), theirs | their_walls
