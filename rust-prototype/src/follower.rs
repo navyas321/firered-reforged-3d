@@ -394,6 +394,18 @@ pub fn talk_line(name: &str, friendship: u8) -> String {
     }
 }
 
+/// Which of Let's Go's own mood motions it plays when talked to, by how close they are (the bands of `talk_line`): the first
+/// of these its model has.
+pub fn mood_clips(friendship: u8) -> &'static [&'static str] {
+    match friendship {
+        0..=49 => &["kw30_hate"],
+        50..=99 => &["kw34_lonely"],
+        100..=149 => &["kw31_question"],
+        150..=219 => &["kw32_happyB", "kw32_happyA"],
+        _ => &["kw32_happyA"],
+    }
+}
+
 /// How long the ball takes the Pokemon in, and how long it takes to open and let it out: the battle's own (battle_director.rs ABSORB_SECS and
 /// OPEN_SECS, which a test below holds equal), so the follower goes into and comes out of its ball with the same look as the battle's send-out.
 pub const BALL_IN_SECS: f32 = 20. / 60.;

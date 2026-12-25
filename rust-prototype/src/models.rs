@@ -16,6 +16,13 @@ pub(super) fn held_by_battle(role: Role, battle_active: bool) -> bool {
     battle_active && !matches!(role, Role::Battle(_) | Role::Trainer(_) | Role::Onlooker(_) | Role::Wild(_))
 }
 
+/// Asks the follower's model for the mood motion it plays when talked to.
+pub(super) fn follower_mood(roots: &mut Query<&mut Character>, asked: &'static [&'static str]) {
+    for mut root in roots.iter_mut().filter(|r| matches!(r.role, Role::Follower)) {
+        root.mood = Some(asked);
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Role {
     Player,
@@ -119,6 +126,8 @@ pub(super) struct Character {
     /// The ride sheet's motion (R5): a `Ride...` clip of the model by name, held at a moment (seconds) or playing, in place of
     /// the usual clips while it is set.
     ride: Option<(String, Option<f32>)>,
+    /// The follower's mood motion asked for when it is talked to (follower::mood_clips), until it has played or it walks.
+    mood: Option<&'static [&'static str]>,
     /// How fast the ride motion plays (1 at the pace it was made for), set with `ride` by the field while riding.
     ride_rate: f32,
     /// A swimmer lying on a water cell this frame (swim::lies): the pitch his rotation carries, taken off before the next turn is blended; his Walk plays at half speed.
@@ -2499,6 +2508,22 @@ pub(super) struct Playback {
     /// Where a warped Walk or Run is in its cycle (gait::Warp).
     phase: f32,
 }
+/// What a follower's mood does this frame.
+#[derive(Debug, PartialEq)]
+enum Mood { Start(String, AnimationNodeIndex), Play, Over }
+
+/// `asked` against the model's named clips; `riding` the named clip playing now and `done` that it has played to its end;
+/// `free`: it stands, outside a battle and the menus, with animation on.
+fn mood_step(asked: &[&str], named: &[(String, AnimationNodeIndex)], riding: Option<&str>, done: bool, free: bool) -> Mood {
+    let found = asked.iter().find_map(|want| named.iter().find(|(name, _)| name == want));
+    match found {
+        Some((name, node)) if free => match riding {
+            Some(playing) if playing == name => if done { Mood::Over } else { Mood::Play },
+            _ => Mood::Start(name.clone(), *node),
+        },
+        _ => Mood::Over,
+    }
+}
 const MOTIONS: [&str; 15] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow", "Sleep", "Sit"];
 /// A sleeping battler's own motion (Let's Go's kw21_sleepA, 19 kinds). A pack without one has its Idle in that place and the battler idles
 /// slowly instead (`sleep_motion`). (kw20_drowseA is not used: its pose has the eyes open, picture-checked.)
@@ -3065,7 +3090,7 @@ fn attach_clips(
                 named("Sit").unwrap_or_else(|| base[0].clone()),
             ];
             // The riding motions (RD-6) follow the twelve, each under its own name.
-            let mut ride: Vec<String> = gltf.named_animations.keys().filter(|n| n.starts_with("Ride")).map(|n| n.to_string()).collect();
+            let mut ride: Vec<String> = gltf.named_animations.keys().filter(|n| n.starts_with("Ride") || n.starts_with("kw3")).map(|n| n.to_string()).collect();
             ride.sort();
             let riding: Vec<_> = ride.iter().filter_map(|n| gltf.named_animations.get(n.as_str()).cloned()).collect();
             let (graph, indices) = AnimationGraph::from_clips(base.into_iter().chain(extra).chain(riding));
@@ -3781,6 +3806,7 @@ pub(super) fn update(
         director.player.acting = acting;
     }
     let mut finished = Vec::new();
+    let mut moods_over = Vec::new();
     for (mut player, mut transitions, mut playback) in &mut playback {
         let Ok((_, root, _, _, _)) = roots.get(playback.owner) else { continue };
         // The ride sheet's motion (R5): a named riding clip, held at a moment or playing, instead of the usual clips.
@@ -3804,6 +3830,25 @@ pub(super) fn update(
                 }
             }
             continue;
+        }
+        // A follower's mood (a named clip too), once; when it is over the usual clip comes back as off a mount.
+        if let Some(asked) = root.mood {
+            let riding = playback.riding.clone();
+            let done = riding.as_ref().and_then(|r| playback.named.iter().find(|(n, _)| n == r)).is_some_and(|&(_, node)| player.animation(node).is_some_and(|a| a.is_finished()));
+            let free = root.motion == 0 && !battle.active && p.character_animation && !still;
+            match mood_step(asked, &playback.named, riding.as_deref(), done, free) {
+                Mood::Start(name, node) => {
+                    transitions.play(&mut player, node, Duration::from_millis(140));
+                    playback.riding = Some(name);
+                    player.resume_all();
+                    continue;
+                }
+                Mood::Play => {
+                    player.resume_all();
+                    continue;
+                }
+                Mood::Over => moods_over.push(playback.owner),
+            }
         }
         // Off the mount: the usual clip is played again even when it is the one that was current before he got on (the bicycle row,
         // 12-08 v0.18.6 install copy: RED stayed crouched on foot, the riding motion still playing, because Idle "had not changed").
@@ -3897,6 +3942,11 @@ pub(super) fn update(
         if pause { player.pause_all(); } else { player.resume_all(); }
         if !p.character_animation {
             if let Some(active) = player.animation_mut(playback.clips[0]) { active.seek_to(0.); }
+        }
+    }
+    for owner in moods_over {
+        if let Ok((_, mut root, _, _, _)) = roots.get_mut(owner) {
+            root.mood = None;
         }
     }
     for owner in finished {
@@ -4314,7 +4364,7 @@ impl Character {
         }
     }
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, in_light: false, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
+        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, mood: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, in_light: false, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
