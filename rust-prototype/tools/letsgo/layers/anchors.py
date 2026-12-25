@@ -1131,19 +1131,39 @@ def on_points(place, cells, furniture, faults=None):
     return out
 
 
-def statues(place, cells, spot_of, spots):
-    """A statue one presses (FireRed's `EventScript_Statue`: the Mansion's switch) is read where the zone draws its statue: the cell before
-    the object, whatever Let's Go's sign spot the order gave it (2F's switch was read 24 cells from its statue). What held that cell takes the
-    old one. Nearest pairing; nothing where the zone draws fewer statues than FireRed has. Moves `cells`; -> the events moved."""
-    ids = {"sign:%d,%d" % tuple(s["at"]): tuple(s["at"]) for s in place.get("signs", []) if str(s.get("script", "")).endswith("EventScript_Statue")}
-    ids = sorted(i for i in ids.items() if i[0] in cells)
-    drawn = [tuple(s["cell"]) for s in spots if s.get("kind") == "object" and "statue" in str(s.get("model"))]
+def statues(place, cells, spot_of, spots, furniture=()):
+    """A statue one presses (FireRed's `EventScript_Statue`, the Mansion's switch; `EventScript_GymStatue`) is read where the zone draws its
+    statue: the cell before it, whatever Let's Go's sign spot the order gave it (2F's switch was read 24 cells from its statue). The zone draws
+    one as an object's spot or as a piece of the room (`furniture`: each block of its cells a statue); a sign already on a piece's cell stays.
+    What held the cell takes the old one. Nearest pairing; nothing where the zone draws fewer statues than FireRed has. Moves `cells`;
+    -> the events moved."""
+    ids = sorted({"sign:%d,%d" % tuple(s["at"]) for s in place.get("signs", []) if str(s.get("script", "")).endswith(("EventScript_Statue", "EventScript_GymStatue"))} & set(cells))
+    drawn = [({tuple(s["cell"])}, False) for s in spots if s.get("kind") == "object" and "statue" in str(s.get("model"))]
+    if not drawn:
+        left = {tuple(c) for f in furniture if "statue" in f["name"].lower() for c in f["cells"]}
+        while left:
+            block = [left.pop()]
+            for x, z in block:
+                for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                    if n in left:
+                        left.remove(n)
+                        block.append(n)
+            drawn.append((set(block), True))
+        drawn.sort(key=lambda d: min(d[0]))
     if not ids or len(drawn) < len(ids):
         return []
-    far = lambda pick: sum(abs(at[0] - c[0]) + abs(at[1] - c[1]) for (_, at), c in zip(ids, pick))
+
+    def best(ident, statue):
+        block, piece = statue
+        was = tuple(cells[ident])
+        front = [(x, max(z for a, z in block if a == x) + 1) for x in {x for x, _ in block}]
+        to = was if was in front or piece and was in block else min(front, key=lambda c: (abs(c[0] - was[0]) + abs(c[1] - was[1]), c))
+        return abs(to[0] - was[0]) + abs(to[1] - was[1]), to
+
+    pick = min(itertools.permutations(drawn, len(ids)), key=lambda pick: sum(best(i, d)[0] for i, d in zip(ids, pick)))
     out = []
-    for (ident, _), (x, z) in zip(ids, min(itertools.permutations(drawn, len(ids)), key=far)):
-        to, was = (x, z + 1), tuple(cells[ident])
+    for ident, to in [(i, best(i, d)[1]) for i, d in zip(ids, pick)]:
+        was = tuple(cells[ident])
         if to == was:
             continue
         for other in [k for k, c in cells.items() if tuple(c) == to and k != ident]:
@@ -1152,6 +1172,27 @@ def statues(place, cells, spot_of, spots):
         cells[ident] = to
         spot_of.pop(ident, None)
         out.append(ident)
+    return out
+
+
+def computers(place, cells, spot_of, furniture):
+    """A computer one reads with no piece of the room at it or beside it is read before the nearest computer the zone draws (`bm_pc`), a free
+    cell. Moves `cells`; -> the events moved."""
+    drawn = {tuple(c) for f in furniture for c in f["cells"]}
+    pcs = {tuple(c) for f in furniture if "bm_pc" in f["name"] for c in f["cells"]}
+    out = []
+    for s in place.get("signs", []):
+        ident = "sign:%d,%d" % tuple(s["at"])
+        if "EventScript_Computer" not in str(s.get("script", "")) or ident not in cells or not pcs:
+            continue
+        x, z = was = tuple(cells[ident])
+        if drawn & {was, (x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)}:
+            continue
+        free = {(a, b + 1) for a, b in pcs} - drawn - {tuple(c) for c in cells.values()}
+        if free:
+            cells[ident] = min(free, key=lambda c: (abs(c[0] - x) + abs(c[1] - z), c))
+            spot_of.pop(ident, None)
+            out.append(ident)
     return out
 
 
