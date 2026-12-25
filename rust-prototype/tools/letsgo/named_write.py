@@ -56,6 +56,20 @@ def lead_to(made, world, places):
             _save(os.path.join(folder, file), stands)
 
 
+# what the maker's own step lays on a town it makes, over what the reader reads (make_zone.drawn_water)
+DRAWN = ('cells', 'width', 'height', 'floor_kinds', 'heights', 'floor')
+
+
+def keep_water(new, old):
+    """A town that is only beside a named place is read again and not made: one that stood with water and is read with none keeps the
+    cells it stood with."""
+    fresh, stood = _load(new), _load(old)
+    wet = lambda zone: any('~' in row for row in zone.get('cells', ()))
+    if fresh.get('kind') == 'town' and wet(stood) and not wet(fresh):
+        fresh.update((k, stood[k]) for k in DRAWN if k in stood)
+        _save(new, fresh)
+
+
 def lay(made, world, names):
     """Lays of `made` into `world` the zones and layers of `names` and of the places their borders touch, and their rows of the index and the
     lights."""
@@ -66,6 +80,8 @@ def lay(made, world, names):
     for name in places:
         new, old = (os.path.join(folder, 'zones', name + '.json') for folder in (made, world))
         if os.path.isfile(new):
+            if name not in names:
+                keep_water(new, old)
             shutil.copy2(new, old)
             lights.add(_load(new).get('light'))
         elif os.path.isfile(old):
