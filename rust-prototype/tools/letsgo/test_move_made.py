@@ -1245,3 +1245,18 @@ def test_a_streak_of_a_move_with_nothing_open_stays_as_it_was(tmp_path):
     del files['f.ptcl'][0]['open_card']
     made.apart(files, before, manifest, infos, str(tmp_path))
     assert 'second' not in files['f.ptcl'][0]['picture'] and 'places' not in files['f.ptcl'][0]
+
+
+def test_setups_log_gives_a_card_laid_apart_its_alpha_at_each_border(tmp_path, capsys):
+    from PIL import Image
+    files, before, manifest, infos = _sky(tmp_path)
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    said = 'card laid apart: f.ptcl a; largest alpha at its left 0.00, right 0.00, top 0.00, bottom 0.00'
+    assert said in capsys.readouterr().out
+    # The second picture open to the left alone: the card shows there and nowhere else.
+    files, before, manifest, infos = _sky(tmp_path)
+    shut = Image.new('RGBA', (8, 8), (255, 255, 255, 0))
+    shut.paste((255, 255, 255, 255), (0, 2, 6, 6))
+    shut.save(tmp_path / 'pictures' / 'shut.png')
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    assert made.edges(files['f.ptcl'][0], str(tmp_path)) == [1.0, 0.0, 0.0, 0.0]
