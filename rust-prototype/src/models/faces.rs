@@ -196,6 +196,14 @@ mod tests {
         // A blink's edge may fall on a frame's own moment: a frame more or less there.
         let good = blinks.iter().filter(|b| **b == "sssshh").count();
         assert!(good * 10 > blinks.len() * 9 && blinks.iter().all(|b| b.starts_with("sss") && b.ends_with('h') && (5..=7).contains(&b.len())), "{blinks:?}");
+        // In the ball's light, appearing or going back, it never blinks, as at a faint.
+        app.world_mut().get_mut::<Character>(root).unwrap().in_light = true;
+        for _ in 0..1200 {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f64(1. / 60.));
+            app.update();
+            assert_eq!(app.world().get::<Mesh3d>(part).unwrap().0, open);
+        }
+        app.world_mut().get_mut::<Character>(root).unwrap().in_light = false;
         // Posed for a still picture it never blinks.
         app.world_mut().entity_mut(root).insert(super::super::StillPicture);
         for _ in 0..1200 {
