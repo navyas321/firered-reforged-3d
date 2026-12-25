@@ -1792,6 +1792,7 @@ COMPUTER = 'pc01_1|bm_desk02_1'
 
 
 UNDER_COMPUTER = 'under the computer'
+BEHIND_ROCKS = 'water behind the rocks'      # layers/added/make.py's word: shut, nothing drawn
 
 
 def beside_free(model, zone, x, z, floor):
@@ -3933,6 +3934,8 @@ def made_blocked(rows, zone, pieces, log, hops=None):
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
     for row in rows:
         (x, z), what = row['cell'], row['what']
+        if what == BEHIND_ROCKS:      # open sea to the eye: only its collision is shut
+            continue
         if what == UNDER_COMPUTER:      # the computer's desk lies over it (layers/centre.py under): nothing more is drawn
             continue
         if what == 'truck':      # the dock's truck lies over it: Let's Go's own, which the game stands on the object (truck_draw.rs)
