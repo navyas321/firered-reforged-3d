@@ -43,6 +43,7 @@ class Room:
         self.zone, self.target = zone, target
         self.a, self.e1, self.e2 = t[:, 0], t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
         self.x0, self.x1, self.z1 = t[:, :, 0].min(1), t[:, :, 0].max(1), t[:, :, 2].max(1)
+        self.y0, self.y1, self.z0 = t[:, :, 1].min(1), t[:, :, 1].max(1), t[:, :, 2].min(1)
         self.near = {}
 
     def covered(self, cell, pitch, boom, up):
@@ -52,10 +53,12 @@ class Room:
         feet = np.array([x + 0.5, heights[z][x] / 100 if heights else 0.0, z + 0.5])
         if cell not in self.near:
             self.near[cell] = np.nonzero((self.x0 <= x + 0.5) & (self.x1 >= x + 0.5) & (self.z1 >= z))[0]
-        k = self.near[cell]
-        a, e1, e2 = self.a[k], self.e1[k], self.e2[k]
         body = feet + (0, up, 0)
-        d = feet + (0, self.target + boom * math.sin(pitch), boom * math.cos(pitch)) - body
+        eye = feet + (0, self.target + boom * math.sin(pitch), boom * math.cos(pitch))
+        d = eye - body
+        k = self.near[cell]      # and of those only the ones whose box the line itself reaches
+        k = k[(self.z0[k] <= eye[2]) & (self.z1[k] >= body[2]) & (self.y0[k] <= max(body[1], eye[1])) & (self.y1[k] >= min(body[1], eye[1]))]
+        a, e1, e2 = self.a[k], self.e1[k], self.e2[k]
         p = np.cross(d, e2)
         det = (e1 * p).sum(1)
         ok = np.abs(det) > 1e-9
