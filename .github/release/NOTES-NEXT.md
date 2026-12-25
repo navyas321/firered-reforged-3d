@@ -35,6 +35,7 @@ Signs, bushes and trees standing in shade came out almost black; they keep their
 **Game**
 
 - Signs, bushes and other things standing in shade are no longer drawn almost black.
+- The Seafoam Islands and Icefall Cave are lit as brightly as in Let's Go, where they were dark and gloomy.
 - In scenes, a person walking to their place no longer walks through a door and onto other people.
 - POISON GAS's cloud leaves the user's mouth toward the target, where it sat on the ground.
 - On Route 24 the TEAM ROCKET man at the end of the bridge battles you whichever side you walk up.
