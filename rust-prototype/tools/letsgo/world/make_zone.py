@@ -2402,13 +2402,18 @@ def furnished(zone, pieces, log):
 
 
 def harbour_feet(zone):
-    """The blocked cells a harbour's hall fills, south of its door (buildings()): FireRed draws its roof over the sea there."""
+    """The blocked cells a harbour's hall fills, south of its door (buildings()): FireRed draws its roof over the sea there. With them the cells
+    beside the hall that are marked walked but have only water and wall round them: nobody stands there, and they were lawn at the pier's corners."""
     feet = set()
+    cells = zone.get('cells', [])
     for door in zone.get('doors', []):
         if door.get('dir') == 'south' and door.get('to', '').endswith('_harbor') and door.get('cells'):
             x, z = door['cells'][0]
-            feet |= block_from(zone.get('cells', []), (x, z + 1))
-    return feet
+            feet |= block_from(cells, (x, z + 1))
+    at = lambda x, z: cells[z][x] if 0 <= z < len(cells) and 0 <= x < len(cells[z]) else '#'
+    beside = {(x + dx, z + dz) for x, z in feet for dx, dz in ((1, 0), (-1, 0))}
+    return feet | {(x, z) for x, z in beside - feet if at(x, z) == '.'
+                   and all(at(x + dx, z + dz) in '#~' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
 
 
 def flooded(cells, wet):

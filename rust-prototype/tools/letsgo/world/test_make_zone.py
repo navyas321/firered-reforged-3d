@@ -2611,6 +2611,14 @@ def test_a_harbour_hall_stands_over_water_and_not_on_squares_of_lawn():
     assert make_zone.harbour_feet(dict(zone, doors=[dict(cells=[[5, 0]], to='isle_house', dir='south')])) == set()
 
 
+def test_a_cell_nobody_can_reach_beside_the_hall_is_water_too():
+    """Two Island: under the hall's eaves FireRed marks a cell each side walked, with water and wall all round: lawn squares at the pier's corners."""
+    cells = ['~~~~...~~~~', '~~~~~.~~~~~', '~~~~.#.~~~~', '~~~~###~~~~', '~~~~~~~~~~~']
+    zone = dict(zone='isle', kind='town', cells=cells, doors=[dict(cells=[[5, 1]], to='isle_harbor', dir='south')])
+    assert make_zone.harbour_feet(zone) == {(4, 2), (5, 2), (6, 2), (4, 3), (5, 3), (6, 3)}
+    assert (5, 1) not in make_zone.harbour_feet(zone)
+
+
 def test_the_ground_under_a_lone_boulder_is_the_ground_round_it():
     """Green Path: the boulder stood on a square of lawn in the sand."""
     zone = dict(zone='path', kind='route', cells=['...', '.#.', '...'], walls=['   ', ' r ', '   '], floor=['sss', 'sgs', 'sss'])
