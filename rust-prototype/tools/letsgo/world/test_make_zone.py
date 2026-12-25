@@ -4227,3 +4227,17 @@ def test_a_corner_cut_too_low_for_its_side_leaves_the_two_sides_their_lengths():
     assert not [r for r in rows if r['model'] == 'cnr']
     assert [r for r in rows if r['turn'] == 0 and 1 < r['at'][0] < 2 and 1 < r['at'][2] < 2], 'the corner cell s south side'
     assert [r for r in rows if r['turn'] == 90 and 1 < r['at'][0] < 2 and 1 < r['at'][2] < 2], 'and its east side'
+
+
+def test_a_flight_s_stair_stands_over_the_slope_the_ground_lays_under_it():
+    """The stair lay 0.01 over the slope and 0.93 of a cell deep: the lawn of the slope showed through at every step's back and between the
+    cells as green stripes (the Sevii flights)."""
+    zone = dict(kind='route', cells=['.', '.', '.'], heights=[[81], [56], [31]], floor=['g', 's', 'g'], floor_kinds={'g': 'grass', 's': 'stairs'})
+    cuts = {part: ('s', 0.0) for part in ('narrow_left', 'narrow_right')}
+    piece = make_zone.stair_pieces(zone, cuts)[0]
+    deep = piece['scale'][2]
+    middle, rise = make_zone.made_ground.flights(zone)[0, 1]
+    assert abs(0.93 * deep - 1.0) < 0.01, 'from one end of its cell to the other'
+    for z, y in ((-0.185, 0.32), (0.14, 0.155), (0.465, 0.0)):      # the back corner of each tread of Let's Go's stair, and its foot
+        line = middle - rise * z * deep
+        assert piece['at'][1] + y >= line - 1e-6, (z, y)
