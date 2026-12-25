@@ -1,0 +1,7 @@
+{
+  "id": "moves-slide-own-set",
+  "areas": "all",
+  "changes": "Each picture in a move's effects flows at its own speed, where it took the speed of the picture after it",
+  "gains": "Flames, beams, splashes and clouds flow as in Let's Go",
+  "at": "2.2.0"
+}

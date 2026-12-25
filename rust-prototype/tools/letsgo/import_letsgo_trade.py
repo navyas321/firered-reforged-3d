@@ -16,6 +16,7 @@ part naming the same frames. The camera files' tracks are the animation tracks o
 import bisect
 import hashlib
 import io
+import functools
 import json
 import math
 import os
@@ -636,11 +637,12 @@ def placed_emitters(data, read):
 
 def unseen_offsets(emitters, out_dir):
     """An emitter whose picture holds two offsets (red and green, no blue, no see-through: where the screen behind it is bent
-    from) is shown by nothing here: drawn as a colour it laid a yellow sheet over the whole picture."""
+    from) is shown by nothing here: drawn as a colour it laid a yellow sheet over the whole picture. One the maker reads as
+    bending the scene behind it (`bend`) is drawn so, and stays."""
     from PIL import Image
     for e in emitters:
         file = e.get('picture', {}).get('file')
-        if not file or not os.path.isfile(os.path.join(out_dir, file)):
+        if 'bend' in e or not file or not os.path.isfile(os.path.join(out_dir, file)):
             continue
         with Image.open(os.path.join(out_dir, file)) as img:
             red, green, blue, alpha = img.convert('RGBA').getextrema()
@@ -794,7 +796,7 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
     read_path = read_path or nidorino_path
     if read_particles is None:
         from moves import lg_particles
-        read_particles = lambda data: placed_emitters(data, lg_particles.read)
+        read_particles = lambda data: placed_emitters(data, functools.partial(lg_particles.read, first_speed=True))
     demo = os.path.join(romfs, DEMO)
     infos = {}
     real = read_slots is None
