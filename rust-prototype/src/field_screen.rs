@@ -759,9 +759,11 @@ impl Field {
         }
     }
     /// The foe's own figures on the map, whatever their models: the objects whose script battles `trainer`, and the object whose script
-    /// starts this battle: VAR_LAST_TALKED (the one talked to, or whom the script names by it), else whom the script last moved.
+    /// starts this battle: in a script no talk began (LADY SELPHY's own scene) whom the script last moved, since VAR_LAST_TALKED then
+    /// still holds the last A press of any map; else VAR_LAST_TALKED (the one talked to, or whom the script names by it).
     fn foe_figures(&self, trainer: u16, state: &State) -> Vec<u16> {
-        let by = state.events.var_get(0x800f).ok().filter(|&id| !matches!(id, 0 | 0x7f | 0xff)).unwrap_or(self.moved);
+        let named = state.events.var_get(0x800f).ok().filter(|&id| !matches!(id, 0 | 0x7f | 0xff));
+        let by = if self.selected == 0 && self.moved != 0 { self.moved } else { named.unwrap_or(self.moved) };
         let mut figures = self.objects_of_trainer(trainer);
         if by != 0 && !figures.contains(&by) {
             figures.push(by);
@@ -9528,8 +9530,12 @@ pub(crate) mod trainer_battle_tests {
         field.moves(0x7f);
         start_trainer_battle(&mut field, &mut screen, &mut session, 326).unwrap();
         assert_eq!(screen.foe_people, [1]);
-        // named by VAR_LAST_TALKED, which goes before whom it moved
+        // a number left from an earlier talk does not stand for a scene nobody was talked to in
         session.state.events.var_set(0x800f, 2).unwrap();
+        start_trainer_battle(&mut field, &mut screen, &mut session, 326).unwrap();
+        assert_eq!(screen.foe_people, [1]);
+        // in a script a talk began, VAR_LAST_TALKED goes before whom it moved
+        field.selected = 2;
         start_trainer_battle(&mut field, &mut screen, &mut session, 326).unwrap();
         assert_eq!(screen.foe_people, [2]);
         // the script ended: nobody
