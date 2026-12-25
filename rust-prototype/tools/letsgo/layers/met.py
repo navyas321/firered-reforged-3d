@@ -28,29 +28,15 @@ def _walked(layer, zone, arrivals, place):
     cells = layer["cells"]
     seeds = {tuple(v) for k, v in cells.items() if k.startswith("warp:")} | set(arrivals.get(layer["zone"], ()))
     seeds |= {(c[0] + dx, c[1] + dy) for d in zone.get("doors", []) for c in d["cells"] for dx, dy in STEPS}
-    if zone.get("joins") or not seeds:  # a way on to the next place: floor where the zone's own cells end
-        there = lambda x, y: 0 <= y < len(rows) and 0 <= x < len(rows[y]) and rows[y][x] != " "
-        seeds |= {c for c in floor if not all(there(c[0] + dx, c[1] + dy) for dx, dy in STEPS)}
+    if zone.get("joins") or not seeds:
+        wide = max(len(row) for row in rows)
+        seeds |= {c for c in floor if c[0] in (0, wide - 1) or c[1] in (0, len(rows) - 1)}
     walk = floor - people
     seen = set()
     for seed in seeds:
         if seed not in seen:
             seen |= set(anchors.distances(walk, seed))
     return floor, seen & walk, people
-
-
-SIDES = {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
-
-
-def _faced(n, ident, zone, layer, trainer):
-    """The way he looks (world_layer.rs `turn`): the layer's `faces`, else his spot's facing where FireRed stands him facing one way."""
-    movement = n.get("movement", "")
-    own = next((v for k, v in LOOK.items() if movement.endswith(k)), None)
-    spot = layer.get("spots", {}).get(ident)
-    facing = next((s.get("facing") for s in zone.get("spots", []) if s.get("id") == spot), None)
-    forced = layer.get("faces", {}).get(ident)
-    turned = forced or (facing if trainer and own else None)
-    return [SIDES[turned]] if turned in SIDES else own or STEPS
 
 
 def unmet(place, zone, layer, arrivals):
@@ -63,11 +49,11 @@ def unmet(place, zone, layer, arrivals):
         if ident not in layer["cells"] or not (trainer or "ITEM_BALL" in n["graphics"]):
             continue
         x, y = layer["cells"][ident]
-        if trainer and (x, y) not in floor:
+        if (x, y) not in floor:
             out.append((ident, "stands on no walkable cell"))
             continue
         reach = int(n.get("trainer_sight") or 0) if trainer else 0
-        faced = _faced(n, ident, zone, layer, trainer)
+        faced = next((v for k, v in LOOK.items() if n.get("movement", "").endswith(k)), STEPS)
         if reach == 0:
             faced, reach = STEPS, 1
         met_at = False
@@ -80,62 +66,6 @@ def unmet(place, zone, layer, arrivals):
         if not met_at:
             out.append((ident, "no cell he sees is walked to" if trainer else "no cell beside it is walked to"))
     return out
-
-
-def mend(place, zone, layer, arrivals):
-    """Each trainer and item ball of the layer that cannot be met takes the nearest free floor on which it can, where standing there
-    takes no walked cell from anything else. -> how many moved; changes layer["cells"]."""
-    moved = 0
-    for ident, _ in unmet(place, zone, layer, arrivals):
-        floor, seen, _ = _walked(layer, zone, arrivals, place)
-        x, y = layer["cells"][ident]
-        held = {tuple(v) for v in layer["cells"].values()} | {tuple(c) for t in layer.get("triggers", []) for c in t["cells"]}
-        held |= {tuple(c) for d in zone.get("doors", []) for c in d["cells"]}
-        failing = {i for i, _ in unmet(place, zone, layer, arrivals)}
-        for c in sorted(floor & seen - held, key=lambda c: (abs(c[0] - x) + abs(c[1] - y), c[1], c[0])):
-            layer["cells"][ident] = list(c)
-            after = _walked(layer, zone, arrivals, place)[1]
-            if seen - after <= {c} and {i for i, _ in unmet(place, zone, layer, arrivals)} < failing:
-                moved += 1
-                break
-            layer["cells"][ident] = [x, y]
-    return moved
-
-
-def mend_world(folder, data):
-    """`mend` over every written layer of the world. -> [report line]."""
-    return ["%s: %d trainers or item balls moved to where they can be met" % (name, n) for name, n in _each(folder, data, mend) if n]
-
-
-def _each(folder, data, step):
-    with open(os.path.join(data, "world.json"), encoding="utf-8") as f:
-        maps = {m["id"]: m for m in json.load(f)["maps"]}
-    zones, arrivals = _zones(folder)
-    for name in sorted(os.listdir(os.path.join(folder, "layers"))):
-        if not name.endswith(".json"):
-            continue
-        path = os.path.join(folder, "layers", name)
-        with open(path, encoding="utf-8") as f:
-            got = json.load(f)
-        n = sum(step(maps[x["firered"]], zones[x["zone"]], x, arrivals) for x in [got] + got.get("also", []) if x["firered"] in maps and x["zone"] in zones)
-        if n:
-            with open(path, "w", encoding="utf-8", newline="\n") as f:
-                json.dump(got, f, separators=(",", ":"))
-        yield name[:-5], n
-
-
-def _zones(folder):
-    """(the zones by id, the cells a door arrives on by zone)."""
-    zones, arrivals = {}, {}
-    for name in sorted(os.listdir(os.path.join(folder, "zones"))):
-        if name.endswith(".json"):
-            with open(os.path.join(folder, "zones", name), encoding="utf-8") as f:
-                zones[name[:-5]] = json.load(f)
-    for z in zones.values():
-        for d in z.get("doors", []):
-            if d.get("arrive") and d.get("to"):
-                arrivals.setdefault(d["to"], set()).add(tuple(d["arrive"]))
-    return zones, arrivals
 
 
 def world(folder, data):

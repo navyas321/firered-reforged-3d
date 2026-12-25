@@ -1,9 +1,0 @@
-{
- "id": "saffron-rockets-apart",
- "areas": [
-  "town011"
- ],
- "changes": "Two of Team Rocket in Saffron City no longer stand on one spot",
- "gains": "Each of them can be met and spoken to",
- "at": "2.1.2"
-}

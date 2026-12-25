@@ -846,14 +846,3 @@ def test_a_sleeper_with_no_spot_of_let_s_go_s_stands_as_he_did():
     layer = {"cells": {"npc:1": [10, 13]}, "blocked": [{"cell": [10, 12], "what": "tree"}]}
     close.sleeper(layer, {"npcs": [{"local_id": 1, "graphics": "OBJ_EVENT_GFX_SNORLAX", "flag": "FLAG_HIDE_ROUTE_16_SNORLAX"}]}, {"spots": []})
     assert layer == {"cells": {"npc:1": [10, 13]}, "blocked": [{"cell": [10, 12], "what": "tree"}]}
-
-
-def test_two_who_hold_a_way_one_cell_wide_never_stand_on_one_cell():
-    """Saffron City: eight Rockets hold a way narrower than they are; one was given the cell another already stood on."""
-    room = floor("....#..",
-                 ".......",
-                 "....#..")
-    one = case("flute", room, {"cells": {"npc:1": [2, 1], "npc:2": [4, 1]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, people=["npc:1", "npc:2"])
-    assert close.widen([one]) == []
-    cells = one["layer"]["cells"]
-    assert cells["npc:1"] != cells["npc:2"] and [4, 1] in cells.values()
