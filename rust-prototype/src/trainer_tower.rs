@@ -473,12 +473,15 @@ pub fn board_text(rows: &[(String, String)]) -> String {
 
 /// `Call::layout_offset` of the roof: LAYOUT_TRAINER_TOWER_ROOF follows the eight floors' layouts (data/layouts/layouts.json).
 pub const ROOF: u16 = 9;
+/// `Call::layout_offset` of the elevator: no floor's and not the roof's, one past it.
+const ELEVATOR: u16 = 10;
 
-/// `Call::layout_offset` of a map (HOOK(TT-1 specials)): 0 the lobby, 1 to 8 the floors, 9 the roof; None for any other map.
+/// `Call::layout_offset` of a map (HOOK(TT-1 specials)): 0 the lobby, 1 to 8 the floors, 9 the roof, 10 the elevator; None for any other map.
 pub fn layout_offset(map: &str) -> Option<u16> {
     match map {
         "trainer_tower_lobby" => Some(0),
         "trainer_tower_roof" => Some(ROOF),
+        "trainer_tower_elevator" => Some(ELEVATOR),
         _ => map.strip_prefix("trainer_tower_").and_then(|f| f.strip_suffix('f')).and_then(|n| n.parse::<u16>().ok()).filter(|n| (1..=8).contains(n)),
     }
 }
@@ -566,10 +569,10 @@ pub fn call(env: &Env, state: &mut State, c: Call) -> Result<Out, String> {
             // is floors[8], one past the state's MAX_TRAINER_TOWER_FLOORS: the byte lies just past the state's AllocZeroed block. In the
             // field's heap AllocInternal splits a free block with 32 bytes or more to spare (src/malloc.c 64-89), so the bytes there are
             // the next block's header (struct MemBlock, bool16 flag first), whose second byte is 0. So 9 <= 0 is false and the roof
-            // answers TRUE.
+            // answers TRUE. The elevator's ON_FRAME is the same script: its map's layout is no floor's either, and it answers TRUE.
             let floor_idx = match floor {
                 Some(f) => f.floor_idx,
-                None if c.layout_offset == ROOF => 0,
+                None if c.layout_offset == ROOF || c.layout_offset == ELEVATOR => 0,
                 None => return Err("This function is called on one of the Tower's floors or its roof".to_string()),
             };
             let r = state.tower.record();
@@ -646,6 +649,19 @@ mod tests {
         fn call(&self, state: &mut State, func: u16, arg5: u16, layout_offset: u16) -> Out {
             call(&self.env(), state, Call { func, arg5, layout_offset, ..Call::default() }).unwrap()
         }
+    }
+
+    /// The elevator's own entry script (TrainerTower_OnFrame) asks what the floors' does, whether the floor is cleared; FireRed
+    /// runs it there, so the game answers as on the roof instead of ending the script with an error.
+    #[test]
+    fn the_elevator_s_entry_script_is_answered() {
+        let w = World::new();
+        let mut state = w.state(&[30]);
+        w.call(&mut state, func::START_CHALLENGE, 0, 0);
+        let here = layout_offset("trainer_tower_elevator").expect("the elevator is one of the Tower's maps");
+        assert_eq!(w.call(&mut state, func::GET_FLOOR_CLEARED, 0, here).result, Some(1));
+        assert_eq!(w.call(&mut state, func::SHOULD_WARP_TO_COUNTER, 0, here).result, Some(0));
+        w.call(&mut state, func::RESUME_TIMER, 0, here);
     }
 
     /// TT-8: a SINGLE run from the lobby to the roof through the specials the floors' scripts call: the levels are the party's highest,
