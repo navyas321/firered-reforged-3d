@@ -8,7 +8,6 @@ import os
 import sys
 
 import alias
-import audience
 import close
 import gates
 import met
@@ -31,7 +30,7 @@ def lay(world, data, read, rows=alias.ROWS, only=None):
     gates.signs_on_doors_of(world)
     mine = own_people.lay(world, maps)
     mine += pads.keep_rooms_world(world, maps) + met.mend_world(world, data)
-    return "\n".join([plan.report(got)] + left + mine + poses.lay(world, maps) + audience.lay(world))
+    return "\n".join([plan.report(got)] + left + mine + poses.lay(world, maps))
 
 
 def _read(world):

@@ -291,10 +291,9 @@ def primitives(d):
 
 
 def flattened(mesh, size):
-    """`mesh` for an emitter of `size`: the player makes a mesh `size[0]` times as large every way, so its depth takes the
-    emitter's own share of that here."""
-    k = size[2] / size[0] if size[0] else 1.0
-    return dict(mesh, pos=[[x, y, round(z * k, 4) + 0.0] for x, y, z in mesh['pos']])
+    """`mesh` for an emitter of `size`, as its file gives it: the player sizes a mesh each way (its depth by `size[2]`), so none of
+    that is taken here."""
+    return mesh
 
 
 def _meshes(data, flat):

@@ -194,22 +194,3 @@ def test_a_mover_keeps_its_box_in_cells():
     stream, arrow = dict(row(1150, 250), way=1, type=1, half=(300.0, 180.0)), dict(row(1250, 250), way=3, type=0, half=(50.0, 50.0))
     out = spots.spots('z', {26: [stream, arrow]}, [10, 0], 4, 4)
     assert [s['half'] for s in out] == [[3.0, 1.8], [0.5, 0.5]]
-
-
-def test_a_seated_person_s_row_names_the_model_let_s_go_s_table_gives_their_hash():
-    """The gym stands are drawn from this: the row holds a hash, chara_model_data.bin the model."""
-    row = {'at': (100.0, 0.0, 100.0), 'yaw': 90.0, 'scale': (1, 1, 1), 'strings': ['chairwait01'], 'mark': None, 'who': (1, 77)}
-    standing = dict(row, strings=['speak01'])
-    got = spots.spots('z', {1: [row, standing]}, (0, 0), 10, 10, models={77: 'tr0028_02_miniskirt'})
-    assert [s.get('model') for s in got] == ['tr0028_02_miniskirt', None]
-    assert spots.spots('z', {1: [row]}, (0, 0), 10, 10)[0].get('model') is None
-
-
-def test_the_table_of_people_gives_each_hash_the_model_named_before_it(tmp_path):
-    import struct
-    table = tmp_path / 'bin' / 'chara' / 'table'
-    table.mkdir(parents=True)
-    record = lambda path, name: path.encode() + b'\0' * 8 + struct.pack('<QQ', source.PERSON_SORT, name)
-    (table / 'chara_model_data.bin').write_bytes(record('bin/chara/data/tr/tr0027_02_shortpants/mdl/tr0027_02.gfbmdl', 5) + record('bin/chara/data/tr/tr0065_00_oldf/mdl/tr0065_00.gfbmdl', 9))
-    assert source.person_models(str(tmp_path)) == {5: 'tr0027_02_shortpants', 9: 'tr0065_00_oldf'}
-    assert source.person_models(str(tmp_path / 'none')) == {}
