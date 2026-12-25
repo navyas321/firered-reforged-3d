@@ -43,6 +43,8 @@ pub(super) enum Event {
     /// RED walks to `stand`, turns to `face` and talks (A): a trainer's battle (then as above) or a script: REYLEY's trade, whose scene is
     /// marked `scene-start` and `scene-end` in frames.txt.
     Talk { stand: Cell, face: Cell },
+    /// The A/B films of D-1764: RED stands, and the battle of the FireRed trainer named is begun as the map's nearest shown person would start it.
+    Trainer { trainer: &'static str },
     /// The closing-card take (`card`): the game's own closing card (closing_card.rs) is put on screen from the first frame, with the release's one line
     /// and its link under the name; RED stands, nothing is walked.
     Card,
@@ -437,7 +439,39 @@ pub(super) fn join_frames(frames: u32, fps: u32, bar: f64) -> u32 {
 /// The release tour's two scripted takes (promo/next/tour-takes.md): not reel shots (no cut, no card), filmed by name with `--reel` like them.
 /// door-open-anim: from two cells south of the Viridian Center's door (26,26) in, to the cell inside two rows above its exit warps (6..8,8), and back out
 /// to the cell south of the door. battle-wild-freeze: Route 1's battle (as route1-battle) with the battle screen held up 240 frames before the first move.
-pub(super) const TAKES: [Shot; 25] = [
+pub(super) const TAKES: [Shot; 35] = [
+    // The A/B films of D-1764, one take for each of the ten battles, both arms by FR3D_BATTLE_STAGE: the opening, the menu up 5 seconds, then
+    // THUNDERBOLT and its cameras. The made cells are in the cells file.
+    Shot { name: "ab-1", start: ("pallet", Cell(8, 3)), waypoints: &[], hour: 12., follower: None, roaming: true, turn: None, tail: 90, cut_seconds: 20,
+        sound: Sound::Effects, event: Event::Chase { species: "Rattata", level: 4, at: Cell(12, 3) }, party_extra: None, moves: &["MOVE_THUNDERBOLT"], lead: Some(("PIKACHU", 50)), end: End::Hit,
+        camera: None, event_frames: 9000, battle: true, hold: 0, max_frames: 12000 },
+    Shot { name: "ab-2", start: ("route6", Cell(10, 17)), waypoints: &[], hour: 12., follower: None, roaming: false, turn: None, tail: 90, cut_seconds: 20,
+        sound: Sound::Effects, event: Event::Trainer { trainer: "TRAINER_PICNICKER_NANCY" }, party_extra: None, moves: &["MOVE_THUNDERBOLT"], lead: Some(("PIKACHU", 50)), end: End::Hit,
+        camera: None, event_frames: 9000, battle: true, hold: 0, max_frames: 12000 },
+    Shot { name: "ab-3", start: ("route24", Cell(11, 28)), waypoints: &[], hour: 12., follower: None, roaming: false, turn: None, tail: 90, cut_seconds: 20,
+        sound: Sound::Effects, event: Event::Trainer { trainer: "TRAINER_LASS_RELI" }, party_extra: None, moves: &["MOVE_THUNDERBOLT"], lead: Some(("PIKACHU", 50)), end: End::Hit,
+        camera: None, event_frames: 9000, battle: true, hold: 0, max_frames: 12000 },
+    Shot { name: "ab-4", start: ("route3", Cell(17, 3)), waypoints: &[], hour: 12., follower: None, roaming: false, turn: None, tail: 90, cut_seconds: 20,
+        sound: Sound::Effects, event: Event::Trainer { trainer: "TRAINER_BUG_CATCHER_COLTON" }, party_extra: None, moves: &["MOVE_THUNDERBOLT"], lead: Some(("PIKACHU", 50)), end: End::Hit,
+        camera: None, event_frames: 9000, battle: true, hold: 0, max_frames: 12000 },
+    Shot { name: "ab-5", start: ("mt_moon_1f", Cell(36, 33)), waypoints: &[], hour: 12., follower: None, roaming: false, turn: None, tail: 90, cut_seconds: 20,
+        sound: Sound::Effects, event: Event::Trainer { trainer: "TRAINER_LASS_IRIS" }, party_extra: None, moves: &["MOVE_THUNDERBOLT"], lead: Some(("PIKACHU", 50)), end: End::Hit,
+        camera: None, event_frames: 9000, battle: true, hold: 0, max_frames: 12000 },
+    Shot { name: "ab-6", start: ("route19", Cell(35, 11)), waypoints: &[], hour: 12., follower: None, roaming: false, turn: None, tail: 90, cut_seconds: 20,
+        sound: Sound::Effects, event: Event::Trainer { trainer: "TRAINER_SWIMMER_MALE_TONY" }, party_extra: None, moves: &["MOVE_THUNDERBOLT"], lead: Some(("PIKACHU", 50)), end: End::Hit,
+        camera: None, event_frames: 9000, battle: true, hold: 0, max_frames: 12000 },
+    Shot { name: "ab-7", start: ("cerulean_gym", Cell(14, 7)), waypoints: &[], hour: 12., follower: None, roaming: false, turn: None, tail: 90, cut_seconds: 20,
+        sound: Sound::Effects, event: Event::Trainer { trainer: "TRAINER_LEADER_MISTY" }, party_extra: None, moves: &["MOVE_THUNDERBOLT"], lead: Some(("PIKACHU", 50)), end: End::Hit,
+        camera: None, event_frames: 9000, battle: true, hold: 0, max_frames: 12000 },
+    Shot { name: "ab-8", start: ("celadon_gym", Cell(23, 13)), waypoints: &[], hour: 12., follower: None, roaming: false, turn: None, tail: 90, cut_seconds: 20,
+        sound: Sound::Effects, event: Event::Trainer { trainer: "TRAINER_LEADER_ERIKA" }, party_extra: None, moves: &["MOVE_THUNDERBOLT"], lead: Some(("PIKACHU", 50)), end: End::Hit,
+        camera: None, event_frames: 9000, battle: true, hold: 0, max_frames: 12000 },
+    Shot { name: "ab-9", start: ("cerulean", Cell(24, 4)), waypoints: &[], hour: 12., follower: None, roaming: false, turn: None, tail: 90, cut_seconds: 20,
+        sound: Sound::Effects, event: Event::Trainer { trainer: "TRAINER_RIVAL_CERULEAN_CHARMANDER" }, party_extra: None, moves: &["MOVE_THUNDERBOLT"], lead: Some(("PIKACHU", 50)), end: End::Hit,
+        camera: None, event_frames: 9000, battle: true, hold: 0, max_frames: 12000 },
+    Shot { name: "ab-10", start: ("ssanne_deck", Cell(11, 7)), waypoints: &[], hour: 12., follower: None, roaming: false, turn: None, tail: 90, cut_seconds: 20,
+        sound: Sound::Effects, event: Event::Trainer { trainer: "TRAINER_SAILOR_TREVOR" }, party_extra: None, moves: &["MOVE_THUNDERBOLT"], lead: Some(("PIKACHU", 50)), end: End::Hit,
+        camera: None, event_frames: 9000, battle: true, hold: 0, max_frames: 12000 },
     // The reel's opening (owner 12-25: a BLUE battle in the place of the short MISTY one): the Champion's room, BLUE's BLASTOISE first (the take puts
     // it first), PIKACHU's THUNDERBOLT; the take ends 3 seconds after the hit.
     Shot { name: "blue-bolt", start: ("league_champion", Cell(6, 19)), waypoints: &[], hour: 12., follower: None, roaming: false, turn: None, tail: 90, cut_seconds: 3,
@@ -968,6 +1002,45 @@ fn ace_first(data: &mut firered_native_prototype::core::Data, trainer: &str, spe
     Ok(())
 }
 
+/// Frames an A/B take's menu stands before its move is chosen: 5 seconds (game frames, 60 a second).
+const AB_MENU_FRAMES: u32 = 300;
+
+fn menu_held(name: &str, t: u32, menu_from: Option<u32>) -> bool {
+    name.starts_with("ab-") && menu_from.is_some_and(|from| t < from + AB_MENU_FRAMES)
+}
+
+/// Begins an A/B take's trainer battle where RED stands, 30 frames after the walk's end (the place's people stand a little after he does).
+pub(super) fn ab_begin(
+    mut rs: ResMut<ReelState>,
+    mut s: ResMut<Simulation>,
+    mut session: ResMut<persistence::Session>,
+    mut field: ResMut<field_screen::Field>,
+    mut battle: ResMut<battle_screen::Screen>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let Some(path) = rs.result.clone() else { return };
+    let rs = &mut *rs;
+    let Some((shot, _)) = rs.film.clone() else { return };
+    let Event::Trainer { trainer } = shot.event else { return };
+    if !rs.counted || rs.stage != Stage::Talk || battle.active || rs.ab_begun.is_some_and(|at| at == u32::MAX) {
+        return;
+    }
+    let at = *rs.ab_begun.get_or_insert(rs.t);
+    if rs.t < at + 30 {
+        return;
+    }
+    rs.ab_begun = Some(u32::MAX);
+    let cell = (s.game.position.0, s.game.position.1);
+    let shown = field.actors.actors.iter().filter(|a| a.present && a.visible && !firered_native_prototype::actors::Data::is_inanimate(&a.object.graphics));
+    let person = super::trainer_look::nearest(shown.map(|a| (a.object.local_id, a.at.0, a.at.1)), cell);
+    let begun = session.data.ids.get(trainer).copied().ok_or_else(|| format!("no {trainer} in the data"))
+        .and_then(|id| field_screen::begin_trainer_battle_from_person_for_smoke(id, person, false, &mut field, &mut s, &mut session, &mut battle));
+    if let Err(e) = begun {
+        rs.check("the take's trainer battle begins", false, e);
+        finish(rs, &path, &session, &mut exit);
+    }
+}
+
 /// The shot or take called `name`.
 pub(super) fn shot_named(name: &str) -> Option<&'static Shot> {
     SHOTS.iter().chain(TAKES.iter()).find(|s| s.name == name)
@@ -1219,6 +1292,9 @@ pub(super) struct ReelState {
     won_at: Option<u32>,
     won: bool,
     talked: bool,
+    /// The frame the menu was first up (an A/B take waits there) and whether its battle was begun.
+    menu_from: Option<u32>,
+    ab_begun: Option<u32>,
     scene: bool,
 }
 
@@ -1502,7 +1578,7 @@ pub(super) fn drive(
 pub(super) fn stage_after_walk(event: &Event, turn_left: u32) -> Stage {
     match event {
         Event::Chase { .. } => Stage::Chase,
-        Event::Talk { .. } => Stage::Talk,
+        Event::Talk { .. } | Event::Trainer { .. } => Stage::Talk,
         Event::None if turn_left > 0 => Stage::Turn,
         Event::None | Event::Card => Stage::Tail,
     }
@@ -1605,7 +1681,7 @@ pub(super) fn walk_steps(world: &World, shot: &Shot) -> (Option<usize>, (&'stati
     let mut steps = 0usize;
     let mut legs: Vec<Spot> = shot.waypoints.to_vec();
     match shot.event {
-        Event::None | Event::Card => {}
+        Event::None | Event::Card | Event::Trainer { .. } => {}
         Event::Chase { at, .. } => legs.push((shot.start.0, at)),
         Event::Talk { stand, .. } => legs.push((shot.start.0, stand)),
     }
@@ -1887,7 +1963,11 @@ pub(super) fn act(
                 keys.press(KeyCode::Space);
             }
             let choosing = battle.active && director.player.choosing();
-            if choosing && !rs.picked {
+            if choosing && rs.menu_from.is_none() {
+                rs.menu_from = Some(rs.t);
+                rs.marks.push(("menu".into(), rs.asked));
+            }
+            if choosing && !rs.picked && !menu_held(shot.name, rs.t, rs.menu_from) {
                 rs.picked = true;
                 keys.press(move_key(shot.moves.len(), rs.turns));
                 rs.turns += 1;
@@ -2057,7 +2137,7 @@ mod tests {
         match shot.event {
             Event::Chase { at, .. } => places.push((shot.start.0, at)),
             Event::Talk { stand, .. } => places.push((shot.start.0, stand)),
-            Event::None | Event::Card => {}
+            Event::None | Event::Card | Event::Trainer { .. } => {}
         }
         let mut bad: Vec<String> = places.iter().filter(|(map, c)| !open_on(map, *c)).map(|(map, c)| format!("{map} {c:?} is shut in the made zone")).collect();
         for pair in places.windows(2).filter(|pair| pair[0].0 == pair[1].0) {
@@ -2123,7 +2203,7 @@ mod tests {
         for name in cells.as_object().unwrap().keys() {
             let Some(take) = shot_named(name) else { continue };
             let take = on_made_cells(take, &cells).unwrap();
-            bad.extend(made_problems(&made, take, name == "title-lapras").into_iter().map(|p| format!("{name}: {p}")));
+            bad.extend(made_problems(&made, take, name == "title-lapras" || name == "ab-6").into_iter().map(|p| format!("{name}: {p}")));
         }
         assert!(bad.is_empty(), "{bad:#?}");
     }

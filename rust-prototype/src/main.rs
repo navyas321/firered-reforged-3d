@@ -1821,6 +1821,7 @@ fn main() {
         .insert_resource(reel::ReelState::new(reel_film.as_ref(), base.join("reel-result.json")))
         .add_systems(PreUpdate, reel::drive.after(gamepad::translate))
         .add_systems(PreUpdate, reel::act.after(reel::drive))
+        .add_systems(PreUpdate, reel::ab_begin.after(reel::act))
         .add_systems(PreUpdate, reel::card.after(reel::drive))
         .insert_resource(pc_smoke::PcSmoke::new(pc_smoke, base.join("pc-smoke-result.json")))
         .add_systems(PreUpdate, pc_smoke::drive.after(gamepad::translate))

@@ -81,7 +81,7 @@ pub(super) fn asked(args: &[String]) -> Result<Option<Ask>, String> {
 }
 
 /// The foe's person: of the map's shown people (`(local id, x, z)`), the nearest to the battle's cell within 6 cells; 0 none.
-fn nearest(people: impl Iterator<Item = (u16, i32, i32)>, cell: (i32, i32)) -> u16 {
+pub(super) fn nearest(people: impl Iterator<Item = (u16, i32, i32)>, cell: (i32, i32)) -> u16 {
     people.map(|(id, x, z)| ((x - cell.0).abs() + (z - cell.1).abs(), id)).filter(|p| p.0 <= 6).min().map_or(0, |p| p.1)
 }
 
