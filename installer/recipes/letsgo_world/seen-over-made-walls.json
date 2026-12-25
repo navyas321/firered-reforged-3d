@@ -1,4 +1,4 @@
 {"id":"seen-over-made-walls","areas":["four_island_lorelei_house","rocket_warehouse","trainer_tower_1f","trainer_tower_2f","trainer_tower_3f","trainer_tower_4f","trainer_tower_5f","trainer_tower_6f","trainer_tower_7f","trainer_tower_8f"],
  "changes":"Walls of rooms made for this game stand lower before people and things on a shelf",
  "gains":"The dolls on the shelf in Lorelei's house are seen",
- "at":"2.1.7"}
+ "at":"2.2.0"}
