@@ -66,6 +66,7 @@ fn verdict(made: &End, firered: Option<&End>) -> Verdict {
         (End::Ran(_), _) => Verdict::Played,
         (End::NotJudged(_), _) => Verdict::NotJudged,
         (End::Failed(why), _) if why.starts_with(TAGGED) => Verdict::GameFault,
+        (End::Failed(m), Some(End::Failed(f))) if firereds_own_overlap(m, f) => Verdict::Played,
         (End::Failed(_), Some(End::Ran(_)) | None) => Verdict::GameFault,
         (End::Failed(_), Some(_)) => Verdict::Both,
         (End::Unlisted { who, did, .. }, Some(End::Ran(f))) if differs(did, f).is_none() && who.iter().all(|n| did.moved.get(n).is_some_and(|by| f.moved.get(n) == Some(by))) => Verdict::Played,
@@ -252,6 +253,18 @@ fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> 
     Some(format!("{class}: {name} stepped to {},{}", to.0, to.1))
 }
 
+#[derive(Debug, PartialEq)]
+enum Goal {
+    /// `goal flag 0x849`.
+    Flag(u16),
+    /// `goal var 0x4064 100`.
+    Var(u16, u16),
+    /// `goal at victory_road_1f 23,20`: the map and the cell.
+    At(String, Cell),
+    /// `goal off victory_road`: on no map whose name begins so.
+    Off(String),
+}
+
 /// A line of the QA bot's script (story_bot.rs) that the rig feeds as keys.
 #[derive(Debug, PartialEq)]
 enum Line {
@@ -269,11 +282,27 @@ enum Line {
     Save,
     /// The map the walk must have reached (`at rock_tunnel_1f`: a door was taken).
     At(String),
+    /// What a puzzle's walk is for, asked at its end: a switch's variable or flag set, or where the player stands.
+    Goal(Goal),
     /// The slot machine the script before it opens: one bet, one spin, and the player leaves it. The rig has not the machine's
     /// screen, so the keys go to the machine itself, as slot_screen.rs gives them.
     Spin,
     /// The row the next list that is asked answers with (`choose 2`: the lift's third floor); a list unnamed takes its first.
     Choose(u16),
+}
+
+thread_local! {
+    /// Set for FireRed's run of a scene whose made run stopped on an overlap: its own walks are then held against each other too.
+    static OVERLAPS_TOO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The first words of a step onto somebody.
+const OVERLAP: &str = "two on a cell: ";
+
+/// FireRed's own lists stand the same walker on somebody (Icefall's two Rockets leave by one door): the game does as FireRed does.
+fn firereds_own_overlap(made: &str, firered: &str) -> bool {
+    let who = |why: &str| why.strip_prefix(OVERLAP).and_then(|w| w.split_once(" stepped to ")).map(|w| w.0.to_owned());
+    who(made).is_some() && who(made) == who(firered)
 }
 
 thread_local! {
@@ -508,7 +537,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     if about.contains("push the boulder") {
         app.world_mut().resource_mut::<Session>().state.events.flag_set(firered_native_prototype::field_move::FLAG_SYS_USE_STRENGTH);
     }
-    let mut line = !talk && (state_maker::walks_into_line(spec) || about.contains("push the boulder") || about.contains("(walk into sight)"));
+    let mut line = !talk && turns_to_a_line(about, state_maker::walks_into_line(spec));
     let (mut facing, at) = {
         let game = &app.world().resource::<Simulation>().game;
         (game.facing, game.map.clone())
@@ -520,6 +549,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     HIDES.with_borrow_mut(Vec::clear);
     let mut first: std::collections::HashMap<u16, Cell> = Default::default();
     let mut trail: Vec<(u16, Cell)> = Vec::new();
+    // (each person's cells in the order stood on: `trail` keeps a cell once, so a step straight back shows only here)
+    let mut path: std::collections::BTreeMap<u16, Vec<Cell>> = Default::default();
     let mut speakers = std::collections::BTreeSet::new();
     // (every line said, named or not, and where the run went quiet: what the log did not keep for pewter-4, ssanne_2f_corridor-3
     // and safari_zone_entrance-4)
@@ -643,16 +674,19 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 stood.clear();
                 first.clear();
                 trail.clear();
+                path.clear();
                 on_map = sim.game.map.clone();
             }
             let here: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
             for p in &here { if !trail.contains(p) { trail.push(*p); } }
+            for &(id, at) in &here { let cells = path.entry(id).or_default(); if cells.last() != Some(&at) { cells.push(at); } }
             let left = HIDES.with_borrow_mut(|due| still_in_view(due, |id| field.actors.moving(id), |id| here.iter().any(|p| p.0 == id)));
             stepped = stepped.or(left);
             for &(id, at) in &here {
                 first.entry(id).or_insert(at);
-                if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && steps_are_judged(&on.world) {
-                    let floor = sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at));
+                if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && (steps_are_judged(&on.world) || OVERLAPS_TOO.get()) {
+                    // (FireRed's floor is the measure: only who stands on whom is asked of it)
+                    let floor = !steps_are_judged(&on.world) || sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at));
                     let flies = field.actors.actors.iter().any(|a| a.object.local_id == id && step_stands(&a.object.graphics, false));
                     let others: Vec<Cell> = here.iter().filter(|p| p.0 != id).map(|p| p.1).chain([sim.game.position]).collect();
                     stepped = bad_step(id, at, floor || flies, &others);
@@ -780,7 +814,12 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 ran.insert(field.script_label.clone());
                 let session = app.world().resource::<Session>();
                 let on = app.world().resource::<Simulation>().game.map.clone();
-                let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing, map: &on };
+                let turned: Vec<u16> = path.iter().filter(|(_, cells)| turned_back(cells)).map(|(&id, _)| id).collect();
+                // (an 'onward' that fails is read from the cells he walked)
+                for (id, cells) in path.iter().filter(|(id, _)| turned.contains(id) && expects.iter().any(|e| e.starts_with("onward"))) {
+                    println!("PROOF TURNED person {id}: {}", cells.iter().map(|c| format!("{},{}", c.0, c.1)).collect::<Vec<_>>().join(" "));
+                }
+                let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing, map: &on, turned: &turned };
                 unmet(&expects, &seen, |f| session.state.events.flag_get(f), |item, n| session.data.ids.get(item).is_some_and(|&id| session.state.bag.has(&session.data, id, n)))
             }).flatten();
             if let Some(why) = tagged.or_else(|| stepped.take()).or(cut).or(missed) {
@@ -826,7 +865,7 @@ fn battles_not_compared(about: &str) -> bool {
     about.split_once("| NOT: ").is_some_and(|(_, rest)| rest.split('|').next().unwrap_or("").split(", ").any(|w| w.trim() == "battles"))
 }
 
-/// What a scene's line says is so after it (`| EXPECT: flag 0x5a1, battle 1, item ITEM_POTION 1, gone <script>, ran <script>, said`):
+/// What a scene's line says is so after it (`| EXPECT: flag 0x5a1, battle 1, item ITEM_POTION 1, gone <script>, ran <script>, said, onward <local id>` - that person never steps straight back onto the cell he just left):
 /// a generated scene has no list of where people are seen, only this. One part per thing.
 fn expects_of(about: &str) -> Vec<&str> {
     let Some((_, rest)) = about.split_once("| EXPECT: ") else { return Vec::new() };
@@ -843,6 +882,19 @@ struct Seen<'a> {
     standing: &'a [String],
     /// The place the player stands in at its end.
     map: &'a str,
+    /// The people who stepped straight back onto the cell they had just left, by local id.
+    turned: &'a [u16],
+}
+
+/// A scene that is walked into a line, a boulder's push or a sight is stood before it. One that "plays on arrival" is not: the map's
+/// entry plays it, and a step onto a trigger after its own walk would be a second scene (FireRed fires none on a scripted step).
+fn turns_to_a_line(about: &str, walks: bool) -> bool {
+    !about.contains("(plays on arrival)") && (walks || about.contains("push the boulder") || about.contains("(walk into sight)"))
+}
+
+/// A step straight back: one cell, the next, and the first again.
+fn turned_back(cells: &[Cell]) -> bool {
+    cells.windows(3).any(|w| w[0] == w[2])
 }
 
 /// The first expectation that does not hold, said.
@@ -858,6 +910,7 @@ fn unmet(expects: &[&str], seen: &Seen, flag: impl Fn(u16) -> bool, has: impl Fn
             "ran" => seen.ran.iter().any(|s| s.ends_with(a)),
             "said" => seen.said,
             "map" => seen.map == a,
+            "onward" => a.parse().is_ok_and(|id| !seen.turned.contains(&id)),
             _ => false,
         }
     }).map(|e| format!("not so after it: {e}"))
@@ -1047,6 +1100,9 @@ fn line(id: &str, verdict: Verdict, made: &End, firered: Option<&End>) -> String
     if verdict == Verdict::Played && matches!(made, End::Unlisted { .. }) && matches!(firered, Some(End::Ran(_))) {
         line += " | the list's cell is old: FireRed's run moves them the same way";
     }
+    if verdict == Verdict::Played && matches!(made, End::Failed(_)) {
+        line += " | FireRed's own walks stand them so too";
+    }
     line
 }
 
@@ -1120,7 +1176,10 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         let on_made = tried(&spec, about, seen.get(id).map_or(&[], Vec::as_slice), made);
         let beside = firered.filter(|_| !matches!(on_made, End::NotJudged(_))).map(|g| {
             println!("PROOF RUN firered {spec}");
-            tried(&spec, about, &[], g)
+            OVERLAPS_TOO.set(matches!(&on_made, End::Failed(why) if why.starts_with(OVERLAP)));
+            let end = tried(&spec, about, &[], g);
+            OVERLAPS_TOO.set(false);
+            end
         });
         let v = verdict(&on_made, beside.as_ref());
         let said = line(id, v, &on_made, beside.as_ref());
@@ -1155,13 +1214,26 @@ fn a_thing_behind_a_rock_is_talked_to_from_the_cell_the_rock_stood_on() {
 }
 
 #[test]
+fn a_person_who_steps_straight_back_is_told() {
+    // CLEFAIRY at BILL's machine (owner 12-25): up, up, and one step down.
+    assert!(turned_back(&[Cell(10, 6), Cell(10, 5), Cell(10, 4), Cell(10, 5)]));
+    assert!(!turns_to_a_line("safari_zone_entrance: ExitWarpIn (plays on arrival), at the start of leg K11", true));
+    assert!(turns_to_a_line("safari_zone_entrance: EntryTriggerMid (walk into the line)", true) && turns_to_a_line("x: push the boulder", false));
+    assert!(!turned_back(&[Cell(10, 6), Cell(11, 6), Cell(11, 5), Cell(11, 4), Cell(10, 4), Cell(10, 3)]));
+    let ran = Default::default();
+    let seen = Seen { battles: 0, said: false, ran: &ran, standing: &[], map: "m", turned: &[2] };
+    assert_eq!(unmet(&["onward 2"], &seen, |_| false, |_, _| false).as_deref(), Some("not so after it: onward 2"));
+    assert_eq!(unmet(&["onward 1"], &seen, |_| false, |_, _| false), None);
+}
+
+#[test]
 fn a_scene_s_expectations_are_read_and_judged() {
     let about = "m: #3 (walk into sight) | THEN: T | EXPECT: battle 1, flag 0x5a1, item ITEM_POTION 1, gone Ball, ran Sign, said";
     let expects = expects_of(about);
     assert_eq!(expects.len(), 6);
     let ran = ["X_EventScript_Sign".to_string()].into();
     let standing = ["X_EventScript_Other".to_string()];
-    let seen = Seen { battles: 1, said: true, ran: &ran, standing: &standing, map: "silph_co_1f" };
+    let seen = Seen { battles: 1, said: true, ran: &ran, standing: &standing, map: "silph_co_1f", turned: &[2] };
     assert_eq!(unmet(&expects, &seen, |f| f == 0x5a1, |i, _| i == "ITEM_POTION"), None);
     assert_eq!(unmet(&expects, &seen, |_| false, |_, _| true).as_deref(), Some("not so after it: flag 0x5a1"));
     assert_eq!(unmet(&["battle 1"], &Seen { battles: 2, ..seen }, |_| true, |_, _| true).as_deref(), Some("not so after it: battle 1"));
@@ -1280,6 +1352,10 @@ fn a_scene_s_verdict_is_told_from_both_grids() {
     assert_eq!(verdict(&failed, Some(&ran)), Verdict::GameFault);
     assert_eq!(verdict(&failed, None), Verdict::GameFault);
     assert_eq!(verdict(&failed, Some(&failed)), Verdict::Both);
+    let onto = |who: &str, x: u8| End::Failed(format!("two on a cell: {who} stepped to {x},22"));
+    assert_eq!(verdict(&onto("person 2", 12), Some(&onto("person 2", 9))), Verdict::Played, "FireRed's lists do it too");
+    assert_eq!(verdict(&onto("person 2", 12), Some(&onto("person 1", 12))), Verdict::Both);
+    assert_eq!(verdict(&onto("person 2", 12), Some(&ran)), Verdict::GameFault);
     // The list's cells are the made world's: where FireRed's own run moves the same ones the same way, the cell is what is old:
     // the scene does what FireRed's does, so it is played, and its line still says the list wants a new cell.
     let moved = |who: u16, by: (i32, i32)| Changes { moved: [(who, by)].into(), ..Default::default() };
@@ -1439,18 +1515,23 @@ fn a_made_up_walk_is_fed_to_the_rig_and_a_blocked_way_is_told() {
         (-1, 0) => "left",
         _ => "right",
     };
-    let talked = walk(&spec, &bot_lines(&format!("wait 2\nface {toward}\na\ntalk 5\n")).unwrap(), &on);
+    let talked = walk(&spec, &bot_lines(&format!("wait 2\nface {toward}\na\ntalk 5\ngoal at pallet {},{}\n", beside.0, beside.1)).unwrap(), &on);
+    let short = walk(&spec, &bot_lines("goal var 0x4064 100\n").unwrap(), &on);
+    assert!(matches!(&short, End::Failed(why) if why.starts_with("the goal is not reached: var 0x4064")), "{short:?}");
+    let elsewhere = walk(&spec, &bot_lines("goal at pallet 0,0\n").unwrap(), &on);
+    assert!(matches!(&elsewhere, End::Failed(why) if why.contains("he stands at pallet")), "{elsewhere:?}");
+    assert!(asks_no_goal("puzzle-01", &bot_lines("walk up 1\n").unwrap()) && !asks_no_goal("girl-walk", &[]) && !asks_no_goal("puzzle-01", &bot_lines("goal off x\n").unwrap()));
     assert!(matches!(talked, End::Ran(_)), "{talked:?}");
     // The man stands in the way: a walk into him is told.
     let blocked = walk(&spec, &bot_lines(&format!("walk {toward} 1\n")).unwrap(), &on);
     // Meant as far as the way goes, the same walk ends there and the script goes on.
     let bumped = walk(&spec, &bot_lines(&format!("bump {toward} 2\nwait 1\n")).unwrap(), &on);
     assert!(matches!(bumped, End::Ran(_)), "{bumped:?}");
-    // As the QA bot, which stops at what is in the way and goes on: a script whose last press is answered has reached its goal.
+    // A stop on the way is a fault, however the script's last press is answered.
     let stopped_then_talked = walk(&spec, &bot_lines(&format!("walk {toward} 2\na\ntalk 5\n")).unwrap(), &on);
     std::fs::remove_file(&list).unwrap();
     assert!(matches!(&blocked, End::Failed(why) if why.contains("blocked")), "{blocked:?}");
-    assert!(matches!(stopped_then_talked, End::Ran(_)), "{stopped_then_talked:?}");
+    assert!(matches!(&stopped_then_talked, End::Failed(why) if why.contains("blocked")), "{stopped_then_talked:?}");
 }
 
 /// `capture`, `log` and `camera` show something and change nothing; `end` ends the script.
@@ -1479,6 +1560,20 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
             Some("refused") => Line::Refused(words.get(1).ok_or_else(|| format!("no item: {raw}"))?.to_string()),
             Some("save") => Line::Save,
             Some("spin") => Line::Spin,
+            Some("goal") => {
+                let hex = |w: Option<&&str>| w.and_then(|n| u16::from_str_radix(n.strip_prefix("0x")?, 16).ok()).ok_or_else(|| format!("no 0x number: {raw}"));
+                let name = |w: Option<&&str>| w.map(|n| n.to_string()).ok_or_else(|| format!("no map: {raw}"));
+                Line::Goal(match words.get(1).copied() {
+                    Some("flag") => Goal::Flag(hex(words.get(2))?),
+                    Some("var") => Goal::Var(hex(words.get(2))?, count(words.get(3))? as u16),
+                    Some("off") => Goal::Off(name(words.get(2))?),
+                    Some("at") => {
+                        let cell = words.get(3).and_then(|c| c.split_once(',')).and_then(|(x, y)| Some(Cell(x.parse().ok()?, y.parse().ok()?)));
+                        Goal::At(name(words.get(2))?, cell.ok_or_else(|| format!("no cell: {raw}"))?)
+                    }
+                    _ => return Err(format!("no goal the rig knows: {raw}")),
+                })
+            }
             Some("choose") => Line::Choose(count(words.get(1))? as u16),
             Some("at") => Line::At(words.get(1).ok_or_else(|| format!("no map: {raw}"))?.to_string()),
             Some(_) => return Err(format!("the rig has no such line: {raw}")),
@@ -1732,8 +1827,10 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
         (game.map.clone(), game.position)
     };
     settled(&mut app);
-    // A walk that stops at a wall goes on, as the QA bot's does; it is told only when the script's last press then finds nothing.
-    let (mut stopped_at, mut answered) = (None, false);
+    // A walk that stops at a wall goes on, so that the whole of it is read; the first stop is a fault whatever was answered later
+    // (12-25: seven puzzles stood as PLAYED behind the answered talk about STRENGTH).
+    let mut stopped_at: Option<String> = None;
+    let mut goals = Vec::new();
     for (number, line) in lines.iter().enumerate() {
         match *line {
             Line::Walk(way, steps) | Line::Bump(way, steps) => {
@@ -1806,10 +1903,8 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                 }
             }
             Line::Face(way) => app.world_mut().resource_mut::<Simulation>().game.facing = way,
-            Line::A => {
-                key(&mut app, None, true, false);
-                answered = app.world().resource::<Field>().active() || app.world().resource::<Simulation>().game.dialogue.is_some();
-            }
+            Line::A => key(&mut app, None, true, false),
+            Line::Goal(ref goal) => goals.push(goal),
             Line::Talk => {
                 if !settled(&mut app) {
                     return End::Failed(format!("line {}: the talk did not end: {}", number + 1, holds(&app)));
@@ -1855,10 +1950,22 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     if !settled(&mut app) {
         return End::Failed(format!("did not end: {}", holds(&app)));
     }
-    if let Some(why) = stopped_at.filter(|_| !answered) {
+    if let Some(why) = stopped_at {
         return End::Failed(why);
     }
     let at = place(&app);
+    for goal in goals {
+        let state = &app.world().resource::<Session>().state;
+        let short = match goal {
+            Goal::Flag(f) => (!state.events.flag_get(*f)).then(|| format!("flag 0x{f:x} is not set")),
+            Goal::Var(v, n) => (state.events.var_get(*v) != Ok(*n)).then(|| format!("var 0x{v:x} is {:?}, not {n}", state.events.var_get(*v))),
+            Goal::At(map, cell) => (at.0 != *map || at.1 != *cell).then(|| format!("he stands at {} {},{}, not {map} {},{}", at.0, at.1 .0, at.1 .1, cell.0, cell.1)),
+            Goal::Off(name) => at.0.starts_with(name.as_str()).then(|| format!("he stands still at {} {},{}", at.0, at.1 .0, at.1 .1)),
+        };
+        if let Some(why) = short {
+            return End::Failed(format!("the goal is not reached: {why}"));
+        }
+    }
     println!("PROOF WALK {spec}: ended at {} {},{}", at.0, at.1 .0, at.1 .1);
     let after = events(&app);
     End::Ran(changes((&before.0, &before.1), (&after.0, &after.1)))
@@ -1992,6 +2099,10 @@ fn a_boulder_set_at_its_switch_stands_in_the_way() {
     assert!(sim.world.map("victory_road_1f").npcs.iter().any(|n| n.at == ahead), "nobody stands at {ahead:?}");
 }
 
+fn asks_no_goal(id: &str, lines: &[Line]) -> bool {
+    (id.starts_with("puzzle-") || id.starts_with("victory-road")) && !lines.iter().any(|l| matches!(l, Line::Goal(_)))
+}
+
 /// Every bot script of `folder` (FR3D_PROOF_WALKS) from its start in the folder's scenes.json, on both grids.
 #[test]
 fn the_puzzle_walks_are_fed_to_the_rig() {
@@ -2008,6 +2119,8 @@ fn the_puzzle_walks_are_fed_to_the_rig() {
         }
         let spec = format!("{folder}/scenes.json#{id}");
         let run = |on: &Ground| match bot_lines(&std::fs::read_to_string(&file).unwrap()) {
+            // (a puzzle's walk with nothing asked at its end proves nothing)
+            Ok(lines) if asks_no_goal(&id, &lines) => End::Failed("a puzzle's walk asks for no goal".into()),
             Ok(lines) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| walk(&spec, &lines, on)))
                 .unwrap_or_else(|_| End::Failed("the game panicked".into())),
             Err(why) => End::NotJudged(why),

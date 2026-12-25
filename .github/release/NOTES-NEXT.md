@@ -14,7 +14,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own ru
 - Your own files, all optional:
   - **Pokémon FireRed:** a copy you made from a cartridge you own (USA, original or Rev 1, a .gba file). Adds the battle sprites, the music and the sounds.
   - **Pokémon: Let's Go, Pikachu! or Eevee!:** a copy you made from a game you own, with its update 1.0.2 and the keys file from the same Switch. Adds the new maps and rooms, the 3D characters and the Poké Balls.
-  - **Pokémon Brilliant Diamond** (with its update 1.3.0 and the same keys file): adds 3D models for the Pokémon from number 152 on, people for eleven trainer classes and the seven Poké Balls Let's Go lacks.
+  - **Pokémon Brilliant Diamond or Shining Pearl** (with its update 1.3.0 and the same keys file): adds 3D models for the Pokémon from number 152 on, people for eleven trainer classes and the seven Poké Balls Let's Go lacks.
 - Without any of them the game plays with simpler 3D characters and textures, and no battle sprites, music or sounds.
 - No game files are included in this download, and none are asked for or shared here.
 
@@ -28,31 +28,20 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: No more walls you cannot see, followers keep their pace, softer smoke and mist
+### What's new in <version>: Pokémon rest with calm faces, starter balls where you stand
 
-This release is about the places and what walks beside you: a way that is shut now shows what shuts it, a follower's legs step at a steady rate, and smoke and mist thin where they meet what stands behind them. The list below is everything that changed since 2.1.4.
-
-**Setup**
-
-- Setup no longer leaves a place unbuilt when two of its workers reach for the same piece at once.
-- If building from your game files fails, Setup remembers which files you chose, so Update tries again without asking.
+A small release: Pokémon at rest wear their own calm face, Oak's three balls line up with where you stand to choose, and rooms and people that stood wrong are set straight. The list below is everything that changed.
 
 **Game**
 
-- A Pokemon walking with you steps at three steps a second instead of hurrying its legs, and its walk and hop keep one rhythm.
-- A short-legged Pokemon walking with you leaps to keep your pace instead of whirling its legs.
-- A following Pokemon's body rises into a step instead of jumping up to it, and its hop starts where it sets off.
-- Many Brilliant Diamond Pokemon that slid or skated beside you now have their feet measured and walk at their own pace.
-- Smoke and mist in moves and in Bill's scene thin where they meet what stands behind them.
-- A move's camera gathers and eases its pace the way Let's Go's does.
-- People who walk in a scene stop before you instead of stepping into you, as at Mt. Moon's fossils and Cinnabar's quiz.
-- The Safari Zone's gate always brings you to its centre.
-- In Silph Co. the lift on the tenth floor takes you in instead of sending you up the stairs.
-- Mists, torch fires, drips and the fountain thin where they meet walls and people, mostly over a shorter distance than before.
+- Pokémon rest with their own round eyes and shut mouth instead of the cross look of their attacks.
+- A Pokémon is sent out in Let's Go's ball light.
+- In Cerulean the woman by the tree you cut stands clear of it.
 
 **Maps**
 
-- Where a way is shut, something now stands there: a hedge out of doors, a wall indoors.
-- On Victory Road's second floor the way to a ladder is no longer shut by the trainer beside the boulder.
-- No two people of Saffron's Fan Club are seated on one spot.
-- A save left in the Rocket Hideout's lift hall without the LIFT KEY wakes at the last place you healed.
+- In Oak's lab each starter ball sits in front of the place you choose it from.
+- Celadon's Prize Room wears the Game Corner's walls.
+- A town map on a wall no longer hangs behind furniture.
+- The Rocket Warehouse's inner walls have their own tops.
+- Trainers who stood facing a wall now face the open floor.

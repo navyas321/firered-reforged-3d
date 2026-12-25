@@ -310,6 +310,8 @@ fn through_lens(pos: &mut [f32; 3], along: &mut Option<[f32; 3]>, strip: &mut [(
 fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye: Quat) -> Transform {
     let [wide, long] = s.size;
     let back = eye * Vec3::Z;
+    // A card told which way it reaches (`particle_length`) lies along that way.
+    let draw = if draw == "flat" && s.along.is_some() { "stretched" } else { draw };
     let rotation = match draw {
         "flat" => Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2) * Quat::from_rotation_z(s.turn),
         "upright" => Quat::from_rotation_y(back.x.atan2(back.z)) * Quat::from_rotation_z(s.turn),
@@ -802,6 +804,19 @@ mod tests {
 
     /// HYPER BEAM's and HYDRO PUMP's beam is a half shell: laid along its flight and no more, its hollow faced the ground and the
     /// camera saw a level plate edge on. Rolled about its way, its own z axis points at the eye.
+    #[test]
+    fn a_stretched_mesh_rolls_to_the_eye_and_a_reaching_card_lies_along_its_way() {
+        use super::{drawn, made_move};
+        use bevy::prelude::{Quat, Vec3};
+        // A flat card that was told which way it reaches (the ball's beam) lies along it, not on the floor.
+        let m = made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":20,"steps":[{"at":0,"to":20,"do":"particle","handle":1,"file":"f"}]},
+            "files":{"f":[{"count":1,"every":100,"duration":1,"life":100,"size":[40,50,70],"draw":"flat","follows":true}]}}"#).expect("reads");
+        let mut one = m.sprites(0., |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. }).remove(0);
+        one.along = Some([1., 0., 0.]);
+        let t = drawn("flat", [0.; 3], false, &one, Quat::IDENTITY);
+        assert!((t.rotation * Vec3::Y - Vec3::X).length() < 1e-4, "{:?}", t.rotation * Vec3::Y);
+    }
+
     #[test]
     fn a_stretched_mesh_rolls_to_the_eye() {
         use super::{made_move, mesh_turn};

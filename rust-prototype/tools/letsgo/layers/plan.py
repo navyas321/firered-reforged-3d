@@ -159,7 +159,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
         walked = {(x, y) for x, y in walked if x0 <= x < x1 and y0 <= y < y1}
     ways = _ways(place, file, table, data)
     for source in ways:
-        fr_from = zone_form.fr_entrance(place, source, walked, firered.get(source))
+        fr_from = zone_form.fr_entrance(place, source, walked)
         zone_from = next((c for c in (zone_form.entrance(zone, z) for z in table.zones_of.get(source, ())) if c is not None), None)
         if zone_from is None and source in here:  # come from the other part of this zone: the edge of this one that faces it
             side = next((c["direction"] for c in place.get("connections", []) if c["map"] == source), None)
@@ -344,9 +344,10 @@ def _lay(key, place, table, zone_id, data, firered, field):
     for ident in sights.apart(place, made.cells, zone["walked"] | zone.get("water", set()), data[zone_id]["cells"], tuple(zone_from), turned, facing, held + shut, triggers,
                               under=anchors.furnished(data[zone_id].get("furniture", ()))):
         made.spot_of.pop(ident, None)
-    for ident in anchors.off_rocks(place, made.cells, zone.get("water", set()), data[zone_id].get("rocks", ()), held):  # a swimmer clear of the model's rocks
+    for ident in anchors.off_rocks(made.cells, zone.get("water", set()), data[zone_id].get("rocks", ()), held):  # a swimmer clear of the model's rocks
         made.spot_of.pop(ident, None)
-    anchors.statues(place, made.cells, made.spot_of, data[zone_id]["spots"])
+    anchors.statues(place, made.cells, made.spot_of, data[zone_id]["spots"], data[zone_id].get("furniture", ()))
+    anchors.computers(place, made.cells, made.spot_of, data[zone_id].get("furniture", ()))
     things = ["npc:%d" % n["local_id"] for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith(anchors.THINGS + anchors.OBSTACLES)]
     return Place(zone_id, anchors.events(place), made, faults + laid.faults + unmatched, triggers, laid.walks, laid.named, stands, turned, doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes + [a for a in acts.falls(place, made.cells) if a not in holes] + counters, answers[1], gated, shown,
                  tall + acts.grass(place, data[zone_id], zone["walked"] - {tuple(c) for c in held} - {tuple(c) for c in tall},

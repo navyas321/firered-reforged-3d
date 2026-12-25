@@ -128,6 +128,18 @@ pub enum Current {
     Waterfall,
 }
 
+/// One who sits in a gym's stands (the layer's `audience`, audience.py): drawn and nothing else. No walk, no talk, no sight; the
+/// seat's own shut cell is all that stops a walker.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Seat {
+    /// The seat's own place, in the zone's metres (its height the seat's, not the floor's).
+    pub at: [f32; 3],
+    #[serde(default)]
+    pub facing: Option<Side>,
+    /// Let's Go's model, by its pack's name.
+    pub model: String,
+}
+
 /// What the game reads of `layers/<zone>.json`.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Layer {
@@ -173,6 +185,8 @@ pub struct Layer {
     pub doors_made: Vec<DoorMade>,
     #[serde(default)]
     pub pc: Option<Pc>,
+    #[serde(default)]
+    pub audience: Vec<Seat>,
     /// The zone's cells that are this place's, `[x0, z0, x1, z1]` (x1, z1 out), where the zone holds two places.
     #[serde(default)]
     pub part: Option<[i32; 4]>,
@@ -348,6 +362,11 @@ impl Laid {
         self.layers.iter().any(|l| l.firered == place)
     }
 
+    /// Those who sit in `place`'s stands.
+    pub fn audience(&self, place: &str) -> impl Iterator<Item = &Seat> {
+        self.layers.iter().filter(move |l| l.firered == place).flat_map(|l| l.audience.iter())
+    }
+
     /// The gates of `place`'s layer.
     pub fn gates(&self, place: &str) -> impl Iterator<Item = &Gate> {
         self.layers.iter().filter(move |l| l.firered == place).flat_map(|l| l.gates.iter())
@@ -518,7 +537,10 @@ impl Laid {
 
     /// FireRed's cell `at` of `place` on its zone as it is, walked or not (a floor change, a door); `at` for a place that is not laid.
     pub fn exact(&self, place: &str, at: Cell) -> Cell {
-        self.known.get(place).and_then(|k| plan_cell(k, at)).unwrap_or(at)
+        // FireRed's warp that the maker stood a door for is that door: a lift's ride ends there, not where the nearest anchor would put it.
+        let made = self.layers.iter().filter(|l| l.firered == place && !OWN_PLACES.iter().any(|p| p.0 == place));
+        let door = made.flat_map(|l| &l.doors_made).find(|d| cell_of(&d.event) == Some(at)).map(|d| d.cell);
+        door.or_else(|| self.known.get(place).and_then(|k| plan_cell(k, at))).unwrap_or(at)
     }
 
     /// The way back: FireRed's cell for the zone's cell `at` (what `getplayerxy` hands a script), by the nearest pair on the zone.
@@ -762,15 +784,14 @@ fn turn(map: &mut actors::Map, turned: Option<&HashMap<u16, (Side, bool)>>, reac
 
 /// A cut tree's graphics: what `trees` stands more of.
 const CUT_TREE: &str = "OBJ_EVENT_GFX_CUT_TREE";
-/// The first local id of a tree the layer adds.
-const ADDED_TREE: u16 = 200;
 
 /// More cut trees than FireRed has: each a copy of the nearest one (its script and hide flag, so CUT takes them all).
 fn more_trees(map: &mut actors::Map, trees: &[Cell]) {
-    for (i, &at) in trees.iter().enumerate() {
-        let near = map.objects.iter().filter(|o| o.graphics == CUT_TREE && o.local_id < ADDED_TREE).min_by_key(|o| (o.at.0 - at.0).abs() + (o.at.1 - at.1).abs());
+    for &at in trees {
+        let near = map.objects.iter().filter(|o| o.graphics == CUT_TREE && crate::added_ids::FIRERED.contains(&o.local_id)).min_by_key(|o| (o.at.0 - at.0).abs() + (o.at.1 - at.1).abs());
         if let Some(tree) = near.cloned() {
-            map.objects.push(actors::Object { at, local_id: ADDED_TREE + i as u16, ..tree });
+            let local_id = crate::added_ids::TREES.into_iter().find(|id| map.objects.iter().all(|o| o.local_id != *id)).expect("a free number for a tree");
+            map.objects.push(actors::Object { at, local_id, ..tree });
         }
     }
 }
@@ -1693,6 +1714,23 @@ mod tests {
         assert_eq!(town.door_faces.len(), town.warps.len());
     }
 
+    /// BUG (Silph Co. 8F, 12-25): the lift put the player out where the nearest anchor moved FireRed's door cell, a stair door's cell,
+    /// while the made lift door stood elsewhere on the floor.
+    #[test]
+    fn a_ride_to_a_made_door_s_warp_ends_on_that_door() {
+        let mut town = zone("mt", &["....#", ".....", ".....", "....."]);
+        town.doors = vec![Door { cells: vec![Cell(2, 0)], dir: None, to: "mh".into(), arrive: Cell(1, 2), face: Side::North }];
+        let zones = ZonePlaces(vec![town, zone("mh", &["....", "....", "...."]), zone("mr", &[".."])]).world(&|_, _| true).unwrap();
+        let (_, _, mut present) = made();
+        present.maps[0].warps = vec![crate::Warp { at: Cell(7, 7), map: "mr".into(), to: Cell(0, 0), source_index: 0, to_indoor: None }];
+        let layers: Vec<Layer> = serde_json::from_value(json!([
+            {"zone": "mt", "firered": "town", "doors_made": [{"cell": [3, 2], "event": "warp:7,7"}]},
+            {"zone": "mh", "firered": "house"}
+        ])).unwrap();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        assert_eq!(world.zone_cell("town", Cell(7, 7)), Cell(3, 2));
+    }
+
     #[test]
     fn a_laid_zone_is_firered_s_place_on_the_zone_s_ground() {
         let world = laid_world();
@@ -2367,21 +2405,29 @@ mod tests {
     fn a_trainer_takes_his_spot_s_facing_and_more_trees_are_cut_together() {
         let object = |id: u16, x: i32, movement: u8, trainer: u8, graphics: &str, flag: u16| json!({"local_id": id, "at": [x, 0], "elevation": 3, "flag": flag, "movement": movement, "graphics": graphics, "script": "S", "trainer_type": trainer, "trainer_sight": 3});
         let mut data: actors::Data = serde_json::from_value(json!({"revision": "", "inanimate": [], "maps": {"town": {"number": [0, 0], "script": "", "coords": [], "hidden": [],
-            "objects": [object(1, 0, 8, 1, "", 0), object(2, 1, 1, 1, "", 0), object(3, 2, 8, 0, "", 0), object(4, 3, 8, 1, "", 0), object(5, 4, 1, 0, "OBJ_EVENT_GFX_CUT_TREE", 17)]}}})).unwrap();
+            "objects": [object(1, 0, 8, 1, "", 0), object(2, 1, 1, 1, "", 0), object(3, 2, 8, 0, "", 0), object(4, 3, 8, 1, "", 0), object(5, 4, 1, 0, "OBJ_EVENT_GFX_CUT_TREE", 17), object(200, 5, 8, 0, "OBJ_EVENT_GFX_LASS", 0)]}}})).unwrap();
         let mut laid = Laid::default();
         laid.layers = serde_json::from_value(json!([{"zone": "mt", "firered": "town", "trees": [[2, 2]]}])).unwrap();
         laid.turned.insert("town".into(), HashMap::from([(1, (Side::West, false)), (2, (Side::West, false)), (3, (Side::West, false)), (4, (Side::North, true))]));
         laid.lay_actors(&mut data);
         let town = &data.maps["town"];
         assert_eq!(town.objects.iter().take(4).map(|o| o.movement).collect::<Vec<_>>(), [0x09, 1, 8, 0x07], "standing trainer turned; one who looks about and one who is none keep theirs; faces holds");
-        let added = town.objects.iter().find(|o| o.local_id == ADDED_TREE).unwrap();
+        // The lass of the game's own holds 200, the number the trees took before they had a row of their own (BUG-5e1a7b4b).
+        let added = town.objects.iter().find(|o| o.graphics == CUT_TREE && crate::added_ids::TREES.contains(&o.local_id)).unwrap();
+        assert_eq!(town.objects.iter().filter(|o| o.local_id == added.local_id).count(), 1, "one id, one object");
         assert_eq!((added.at, added.flag, added.graphics.as_str()), (Cell(2, 2), 17, CUT_TREE));
         let core = crate::core::Data::source();
         let mut state = crate::core::State::new(&core, 42, 1234);
         let mut shown = actors::Actors::default();
         shown.load(&data, "town", &state, &[]).unwrap();
         shown.remove(5, &mut state);
-        assert!(!shown.object(ADDED_TREE).unwrap().present, "CUT on the one takes them all");
+        assert!(!shown.object(added.local_id).unwrap().present, "CUT on the one takes them all");
+        // And the added tree itself, as CUT's script does it (removeobject of the one in front).
+        let mut state = crate::core::State::new(&core, 42, 1234);
+        let mut cut = actors::Actors::default();
+        cut.load(&data, "town", &state, &[]).unwrap();
+        cut.command(&mut state, "removeobject", added.local_id, &[]).unwrap();
+        assert!(!cut.object(added.local_id).unwrap().present, "the tree the script cuts is gone");
     }
 
     #[test]
@@ -2944,8 +2990,9 @@ mod tests {
     /// is named they return at once, and this one line says how many did.
     #[test]
     fn the_made_world_checks_that_need_the_real_files_are_counted() {
-        const REAL_ONLY: [&str; 5] = ["the Centers' nurse, PC and healing machine", "the lab's rival battle", "the clerks' counters",
-            "the guides' walks", "the first six beats' ways"];
+        const REAL_ONLY: [&str; 6] = ["the Centers' nurse, PC and healing machine", "the lab's rival battle", "the clerks' counters",
+            "the guides' walks", "the first six beats' ways",
+            "every lift's landing"];
         if crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)).is_none() {
             // (written to the stream itself: a passing test's eprintln is not shown)
             use std::io::Write;
@@ -2961,6 +3008,32 @@ mod tests {
         let mut actors = actors::Data::source();
         world.laid.as_deref().expect("the folder holds layers").lay_actors(&mut actors);
         (folder, world, actors)
+    }
+
+    /// Every floor each of the four lifts rides to: the player comes out on that floor's own door into the lift (`setdynamicwarp`'s
+    /// cell, moved as the field moves it). It runs where FR3D_WORLD_ZONES names a made world of the real files.
+    #[test]
+    fn every_lift_lands_at_its_own_door_on_every_floor() {
+        if crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)).is_none() {
+            return;
+        }
+        let world = crate::world_zone::places(Some(&made_folder()), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
+        // (the floor and the cell pokefirered's lift script names for it)
+        const STORE: [(&str, i32, i32); 5] = [("celadon_dept_store_1f", 6, 1), ("celadon_dept_store_2f", 6, 1), ("celadon_dept_store_3f", 6, 1),
+            ("celadon_dept_store_4f", 6, 1), ("celadon_dept_store_5f", 6, 1)];
+        const HIDEOUT: [(&str, i32, i32); 3] = [("rocket_hideout_b1f", 24, 25), ("rocket_hideout_b2f", 28, 16), ("rocket_hideout_b4f", 20, 23)];
+        const SILPH: [(&str, i32, i32); 11] = [("silph_co_1f", 22, 3), ("silph_co_2f", 22, 3), ("silph_co_3f", 22, 3), ("silph_co_4f", 22, 3),
+            ("silph_co_5f", 22, 3), ("silph_co_6f", 20, 3), ("silph_co_7f", 23, 3), ("silph_co_8f", 22, 3), ("silph_co_9f", 24, 3),
+            ("silph_co_10f", 13, 3), ("silph_co_11f", 13, 3)];
+        const TOWER: [(&str, i32, i32); 2] = [("trainer_tower_lobby", 17, 8), ("trainer_tower_roof", 13, 5)];
+        let lifts: [(&str, &[(&str, i32, i32)]); 4] = [("celadon_dept_store_elevator", &STORE), ("rocket_hideout_elevator", &HIDEOUT),
+            ("silph_co_elevator", &SILPH), ("trainer_tower_elevator", &TOWER)];
+        let wrong: Vec<String> = lifts.iter().flat_map(|(lift, floors)| floors.iter().filter_map(|&(floor, x, y)| {
+            let at = world.zone_cell(floor, Cell(x, y));
+            let doors: Vec<Cell> = world.maps.iter().filter(|m| m.id == floor).flat_map(|m| &m.warps).filter(|w| w.map == *lift).map(|w| w.at).collect();
+            (!doors.contains(&at)).then(|| format!("{floor}: the ride ends at {at:?}, the floor's door into the lift is at {doors:?}"))
+        }).collect::<Vec<_>>()).collect();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     /// The laid places, in order.

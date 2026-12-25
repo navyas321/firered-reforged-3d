@@ -4,6 +4,7 @@ models/<zone>.json; Let's Go's list is kept beside it (<zone>.letsgo.json). It w
 (the Tanoby chambers: one Sinnoh ruin room whole,
 as the shell round FireRed's walked cells; where its floor is smaller than them, as FireRed's chambers are, its floor and wall pictures on the plan's
 own shape). Not wired into Setup."""
+import hashlib
 import json
 import math
 import os
@@ -311,7 +312,7 @@ def undressed(world, name, door=None, facade=None, shell=True):
 
 
 def _recorded(world, name, file):
-    """The maker's record of the zone (goes_on) takes the size of the list the dress wrote: it is the finished place's own file."""
+    """The maker's record of the zone (goes_on) takes the size and the SHA-1 of the list the dress wrote: it is the finished place's own file."""
     record = os.path.join(world, '.made', name + '.json')
     if not os.path.isfile(record):
         return
@@ -319,6 +320,8 @@ def _recorded(world, name, file):
         kept = json.load(f)
     if file in kept.get('sizes', {}):
         kept['sizes'][file] = os.path.getsize(os.path.join(world, file))
+        with open(os.path.join(world, file), 'rb') as f:
+            kept.setdefault('sha1', {})[file] = hashlib.sha1(f.read()).hexdigest()
         make_zone.write(record, json.dumps(kept).encode())
 
 
