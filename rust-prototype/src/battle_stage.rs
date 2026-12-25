@@ -2809,9 +2809,14 @@ pub(super) fn backdrop(
     };
     let (fov, aspect) = (projection.fov, window.width() / window.height());
     for (material, mut visibility, mut at) in &mut lines {
-        let want = if versus { Visibility::Inherited } else { Visibility::Hidden };
+        // In a battle the panel is drawn all along, covering nothing until its shot: a hidden mesh has no render pipeline, so a panel first
+        // shown on the frame that hides the scenery left that frame with neither, one black frame (BUG-5e1a7b46).
+        let want = if screen.active { Visibility::Inherited } else { Visibility::Hidden };
         if *visibility != want {
             *visibility = want;
+        }
+        if screen.active && !versus {
+            *at = Transform { translation: Vec3::new(0., 0., -BACKDROP_DISTANCE), rotation: Quat::IDENTITY, scale: Vec3::ZERO };
         }
         if versus {
             // 30 m in front of the camera (its own child: square to it), exactly as big as its view there.
