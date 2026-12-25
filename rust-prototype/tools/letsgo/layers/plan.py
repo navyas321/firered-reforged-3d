@@ -344,7 +344,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     for ident in sights.apart(place, made.cells, zone["walked"] | zone.get("water", set()), data[zone_id]["cells"], tuple(zone_from), turned, facing, held + shut, triggers,
                               under=anchors.furnished(data[zone_id].get("furniture", ()))):
         made.spot_of.pop(ident, None)
-    for ident in anchors.off_rocks(place, made.cells, zone.get("water", set()), data[zone_id].get("rocks", ()), held):  # a swimmer clear of the model's rocks
+    for ident in anchors.off_rocks(made.cells, zone.get("water", set()), data[zone_id].get("rocks", ()), held):  # a swimmer clear of the model's rocks
         made.spot_of.pop(ident, None)
     anchors.statues(place, made.cells, made.spot_of, data[zone_id]["spots"], data[zone_id].get("furniture", ()))
     anchors.computers(place, made.cells, made.spot_of, data[zone_id].get("furniture", ()))
