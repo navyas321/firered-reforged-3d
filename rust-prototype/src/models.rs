@@ -3174,8 +3174,8 @@ pub(super) fn update(
     let watching: Vec<(u16, String, Vec3, Quat)> = if battle.active && stage && p.trainer_models && stage_state.as_ref().is_some_and(|s| s.in_arena()) {
         let keys: Vec<(u16, String)> = roots.iter().filter_map(|(_, r, _, _, thing)| match r.role { Role::Npc(id) if thing.is_none() => Some((id, r.key.clone())), _ => None }).collect();
         let talked = battle.trainer_graphics.is_some().then(|| field.selected_person());
-        let people: Vec<(u16, &str, (i32, i32))> = field.actors.actors.iter()
-            .filter(|a| a.present && a.visible && Some(a.object.local_id) != talked)
+        let people: Vec<(u16, &str, (i32, i32))> = field.actors.shown()
+            .filter(|a| Some(a.object.local_id) != talked)
             .filter_map(|a| keys.iter().find(|(id, key)| *id == a.object.local_id && Some(key.as_str()) != foe_trainer2).map(|(id, key)| (*id, key.as_str(), (a.at.0, a.at.1))))
             .collect();
         let cells: Vec<(i32, i32)> = people.iter().map(|p| p.2).collect();

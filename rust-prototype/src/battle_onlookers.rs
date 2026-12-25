@@ -5,6 +5,8 @@
 use bevy::math::{Quat, Vec3};
 
 /// How near RED (cells) a person has to stand on the map, and how many are taken, the nearest first.
+// The reach is the owner's to choose. In the ten battles of the arena page, on the made maps (a first reading), 8 cells leave five
+// with nobody, one with one and four with two or more; 12 cells: two, three, five; 16 cells: one, one, eight.
 const REACH: f32 = 8.;
 const MOST: usize = 8;
 /// The ring's radii round the arena's middle (metres): the nearest on the map stands on the inner one.
