@@ -202,9 +202,10 @@ def layer(place, made, field=None):
             walk["kind"] = "still"
     answers = [{"cell": [i % w, i // w], "behavior": b} for w in (len(place["tiles"][0]),)
                for i, b in enumerate(place["behaviors"]) if b in acts.ACTS or b in ICE or b in (boulders.BUTTON, boulders.HOLE)]  # the grid being FireRed's, each on its own cell
+    flows = acts.currents(place, made["cells"], own=True)      # a fall is floor to FireRed's collision: only this shuts it
     second = dress2.of(place)
     healer = centre.healer(place, seen["spots"], plan.cells, seen["walked"])
-    return {**({"dress2": second} if second else {}), **({"acts": answers} if answers else {}), **({"gates": shut} if shut else {}), **({"blocked": shut_rows(place["id"])} if shut_rows(place["id"]) else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
+    return {**({"dress2": second} if second else {}), **({"acts": answers} if answers else {}), **({"currents": flows} if flows else {}), **({"gates": shut} if shut else {}), **({"blocked": shut_rows(place["id"])} if shut_rows(place["id"]) else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
             "unplaced": [], "triggers": [], "walks": laid.walks, "named": laid.named, "stands": [], "trees": [], "faces": checks.faces(place, zone_form.zone(made), plan, zone_form.fr_grid(place)[0]), "doors_made": [], "pc": None, **({"healer": healer} if healer else {})}
 
 
