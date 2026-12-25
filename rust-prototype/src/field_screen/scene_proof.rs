@@ -429,6 +429,12 @@ fn set_at_the_switch(app: &mut App, about: &str) -> Option<Cell> {
     let free = firered_native_prototype::free::Controller::new(&sim.game);
     sim.free = free;
     app.world_mut().resource_mut::<Session>().state.events.flag_set(firered_native_prototype::field_move::FLAG_SYS_USE_STRENGTH);
+    // The world learns where the boulder stands: a boulder moved in the actors alone is walked through, never pushed.
+    app.world_mut().resource_scope::<Field, _>(|world, field| {
+        world.resource_scope::<Session, _>(|world, session| {
+            field.actors.sync(&mut world.resource_mut::<Simulation>().world, &session.state);
+        });
+    });
     Some(way)
 }
 
@@ -1867,6 +1873,28 @@ fn a_walk_into_a_boulder_pushes_it_and_goes_on() {
         End::Ran(_) => {}
         End::Failed(why) | End::NotJudged(why) | End::Unlisted { why, .. } => panic!("{why}"),
     }
+}
+
+/// The story proof of 12-25 (17 scenes of Tanoby Key and Victory Road): the boulder brought to its switch was not in the player's way.
+#[test]
+fn a_boulder_set_at_its_switch_stands_in_the_way() {
+    let on = ground(None);
+    let spawn = on.world.map("victory_road_1f").spawn;
+    let list = std::env::temp_dir().join(format!("fr3d-proof-switch-{}.json", std::process::id()));
+    std::fs::write(&list, format!(
+        r#"{{"scenes": {{"switch": {{"about": "a test", "steps": [], "place": {{"map": "victory_road_1f", "cell": [{}, {}], "facing": [0, 1]}}}}}}}}"#, spawn.0, spawn.1)).unwrap();
+    let (mut app, _dir) = match stand(&format!("{}#switch", list.display()), &on) {
+        Ok(stood) => stood,
+        Err(_) => panic!("the scene does not stand"),
+    };
+    std::fs::remove_file(&list).unwrap();
+    for _ in 0..10 {
+        run_frame(&mut app, false);
+    }
+    let way = set_at_the_switch(&mut app, "victory_road_1f: FloorSwitch (walk into the line)").expect("a push at the switch");
+    let sim = app.world().resource::<Simulation>();
+    let ahead = sim.game.position.offset(way);
+    assert!(sim.world.map("victory_road_1f").npcs.iter().any(|n| n.at == ahead), "nobody stands at {ahead:?}");
 }
 
 /// Every bot script of `folder` (FR3D_PROOF_WALKS) from its start in the folder's scenes.json, on both grids.
