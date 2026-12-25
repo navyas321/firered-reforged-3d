@@ -209,6 +209,15 @@ def test_a_thing_placed_by_its_offset_stays_on_the_side_firered_reaches_it_from(
     assert made.cells["npc:1"][0] > 5, made.cells
 
 
+def test_a_hidden_item_s_spot_is_no_landmark_for_what_stands_beside_it():
+    """Route 12: the hidden item at FireRed's foot of the route took a spot far up it, and the Cut tree beside it went there with it."""
+    fr = place(npcs=[npc(1, (2, 1)), npc(2, (5, 6), graphics="OBJ_EVENT_GFX_CUT_TREE")], hidden_items=[{"at": [5, 7]}])
+    z = zone([spot("1:0", "person", (2, 1)), spot("1:1", "item", (6, 0))])
+    made = anchors.anchor(fr, z, fr_entrance=(2, 7), zone_entrance=(2, 7), fr_walked=room())
+    assert made.cells["hidden:5,7"] == (6, 0)
+    assert made.cells["npc:2"] == (5, 6), "three east and five south of the person, not one above the hidden item's spot"
+
+
 def test_ice_carries_one_the_way_one_stepped_and_puts_one_down_past_it():
     pond = {(x, y) for x in range(6) for y in range(2)}
     movers = {(x, 0): (None, "ice") for x in (1, 2, 3)}
