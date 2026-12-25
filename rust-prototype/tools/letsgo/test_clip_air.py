@@ -51,6 +51,19 @@ def test_a_kind_that_bounds_is_given_no_hop_over_and_one_that_cannot_keeps_it():
     assert S.choose_hop_over(clips, slide=slide) == RUN, 'no air told: held at the cap, it hops at a run as before'
 
 
+def test_the_measure_is_written_again_into_a_made_manifest_for_the_kinds_named():
+    import json
+    with tempfile.TemporaryDirectory() as d:
+        ts.make_glb(os.path.join(d, 'run.glb'), ts.CYCLE, clip='Run')
+        mf = os.path.join(d, 'slice-models.json')
+        rows = [dict(key=k, dex=1, file='models/run.glb', clip_speed=[0, 0, 1], hop_over=7.0, height=1) for k in ('a', 'b')]
+        json.dump(rows, open(mf, 'w'))
+        assert S.write_again(mf, {'a'}) == 1
+        a, b = json.load(open(mf))
+        assert a['clip_s'] == [0.0, 0.0, 1.0] and a['clip_air'][2] and 'hop_over' not in a and a['height'] == 1
+        assert b['hop_over'] == 7.0 and 'clip_air' not in b
+
+
 def test_a_made_clip_is_given_its_length_and_its_air():
     with tempfile.TemporaryDirectory() as d:
         run = os.path.join(d, 'run.glb')
