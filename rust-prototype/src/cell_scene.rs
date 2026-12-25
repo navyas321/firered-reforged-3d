@@ -63,6 +63,9 @@ pub struct Cell {
     /// Each effect's particle file as the moves' maker reads one: its emitters.
     #[serde(default)]
     pub files: serde_json::Map<String, serde_json::Value>,
+    /// What the made room's own zero lies off Let's Go's, x and z: its zone's `origin` turned round (`world_zone::origin`).
+    #[serde(skip)]
+    pub room: [f32; 2],
 }
 
 /// The camera at one moment: its place in the game, its turn, its lens (radians) and how near and far it sees.
@@ -174,6 +177,18 @@ mod tests {
         let shot = cell().shot(0.5);
         assert_eq!(shot.pos, crate::world_zone::placed([5.0, 0.6, 4.9]));
         assert_eq!((shot.turn, shot.fov, shot.near), ([0., 0., 0., 1.], 0.5, 0.1));
+    }
+
+    /// The made cottage's zone has `origin` [-1, -1]: its room lies a metre further in x and z than Let's Go's own, and the whole scene played
+    /// that metre off it (BILL's scene: RED inside a machine, the smoke inside the machines).
+    #[test]
+    fn the_scene_stands_in_the_made_room_not_a_metre_off_it() {
+        let mut c = cell();
+        c.room = [1., 1.];
+        c.paths.insert("b.gfbanmcfg".into(), vec![[8.0, 0.36, 4.3, -0.3, 0.0]]);
+        assert_eq!(c.shot(0.).pos, crate::world_zone::placed([5.5, 0.6, 5.9]));
+        assert_eq!(c.effects_at(0).next().map(|(_, at)| at), Some(crate::world_zone::placed([3.95, 1.065, 6.3])));
+        assert_eq!(c.stands("b.gfbanmcfg", 0).map(|s| s.0), Some(crate::world_zone::placed([9.0, 0.36, 5.3])));
     }
 
     #[test]
