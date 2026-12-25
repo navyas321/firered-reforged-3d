@@ -2954,8 +2954,9 @@ mod tests {
     /// is named they return at once, and this one line says how many did.
     #[test]
     fn the_made_world_checks_that_need_the_real_files_are_counted() {
-        const REAL_ONLY: [&str; 5] = ["the Centers' nurse, PC and healing machine", "the lab's rival battle", "the clerks' counters",
-            "the guides' walks", "the first six beats' ways"];
+        const REAL_ONLY: [&str; 6] = ["the Centers' nurse, PC and healing machine", "the lab's rival battle", "the clerks' counters",
+            "the guides' walks", "the first six beats' ways",
+            "every lift's landing"];
         if crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)).is_none() {
             // (written to the stream itself: a passing test's eprintln is not shown)
             use std::io::Write;
@@ -2971,6 +2972,32 @@ mod tests {
         let mut actors = actors::Data::source();
         world.laid.as_deref().expect("the folder holds layers").lay_actors(&mut actors);
         (folder, world, actors)
+    }
+
+    /// Every floor each of the four lifts rides to: the player comes out on that floor's own door into the lift (`setdynamicwarp`'s
+    /// cell, moved as the field moves it). It runs where FR3D_WORLD_ZONES names a made world of the real files.
+    #[test]
+    fn every_lift_lands_at_its_own_door_on_every_floor() {
+        if crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)).is_none() {
+            return;
+        }
+        let world = crate::world_zone::places(Some(&made_folder()), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
+        // (the floor and the cell pokefirered's lift script names for it)
+        const STORE: [(&str, i32, i32); 5] = [("celadon_dept_store_1f", 6, 1), ("celadon_dept_store_2f", 6, 1), ("celadon_dept_store_3f", 6, 1),
+            ("celadon_dept_store_4f", 6, 1), ("celadon_dept_store_5f", 6, 1)];
+        const HIDEOUT: [(&str, i32, i32); 3] = [("rocket_hideout_b1f", 24, 25), ("rocket_hideout_b2f", 28, 16), ("rocket_hideout_b4f", 20, 23)];
+        const SILPH: [(&str, i32, i32); 11] = [("silph_co_1f", 22, 3), ("silph_co_2f", 22, 3), ("silph_co_3f", 22, 3), ("silph_co_4f", 22, 3),
+            ("silph_co_5f", 22, 3), ("silph_co_6f", 20, 3), ("silph_co_7f", 23, 3), ("silph_co_8f", 22, 3), ("silph_co_9f", 24, 3),
+            ("silph_co_10f", 13, 3), ("silph_co_11f", 13, 3)];
+        const TOWER: [(&str, i32, i32); 2] = [("trainer_tower_lobby", 17, 8), ("trainer_tower_roof", 13, 5)];
+        let lifts: [(&str, &[(&str, i32, i32)]); 4] = [("celadon_dept_store_elevator", &STORE), ("rocket_hideout_elevator", &HIDEOUT),
+            ("silph_co_elevator", &SILPH), ("trainer_tower_elevator", &TOWER)];
+        let wrong: Vec<String> = lifts.iter().flat_map(|(lift, floors)| floors.iter().filter_map(|&(floor, x, y)| {
+            let at = world.zone_cell(floor, Cell(x, y));
+            let doors: Vec<Cell> = world.maps.iter().filter(|m| m.id == floor).flat_map(|m| &m.warps).filter(|w| w.map == *lift).map(|w| w.at).collect();
+            (!doors.contains(&at)).then(|| format!("{floor}: the ride ends at {at:?}, the floor's door into the lift is at {doors:?}"))
+        }).collect::<Vec<_>>()).collect();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     /// The laid places, in order.
