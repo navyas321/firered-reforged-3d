@@ -1175,7 +1175,7 @@ def lay(world, maps, field=None, hand=None, only=None):
             layer.update(kept)      # a gate's own line holds by those cells
     import parted      # (it cuts with this file's cut)
 
-    parted.keep(maps, zones, mine, world)      # a cave FireRed makes the only way stays it
+    parted.keep(maps, zones, mine)      # a cave FireRed makes the only way stays it
     import rooms
 
     rooms.part(maps, zones, mine)      # rooms FireRed parts are not one floor
