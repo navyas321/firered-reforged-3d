@@ -43,7 +43,7 @@ pub(super) struct CellPlay {
     heard: Option<u32>,
     /// The scene has played since the machines last stood idle: one run of them plays it once.
     played: bool,
-    /// Frames the scene's start has waited for its first models.
+    /// Frames in the cottage with the scene not yet played: how long its first models have had.
     waited: u8,
 }
 
@@ -68,6 +68,11 @@ fn wanted(scene: &Scene, frame: u32, girl: bool, partner: bool) -> Vec<&Clip> {
 /// How far under the floor the models stand while the scene has not started: out of sight, yet drawn once, so that all they are
 /// drawn with is ready when it does.
 const UNDER: f32 = -100.;
+
+/// The count of `Play::waited` one frame on.
+fn counted(map: &str, waited: u8) -> u8 {
+    if map == COTTAGE { waited.saturating_add(1) } else { 0 }
+}
 
 /// The model file a clip moves: `ev0330_pm0033.gfbanmcfg` is `cell/models/ev0330_pm0033.glb`.
 fn model_of(clip: &str) -> String {
@@ -199,11 +204,7 @@ pub(super) fn update(
         wanted(scene, 0, girl, scene.partner).into_iter().filter(|w| w.start == 0).filter(there)
             .map(|w| models.iter().any(|(_, m, ..)| m.name == w.name && m.began == w.start && posed(m))).collect()
     });
-    if working && !play.played {
-        play.waited = play.waited.saturating_add(1);
-    } else {
-        play.waited = 0;
-    }
+    play.waited = counted(&s.game.map, play.waited);
     if starts(&s.game.map, !map.heights.is_empty(), working, play.scene.is_some(), play.played, &ready, play.waited) {
         (play.at, play.played, play.heard) = (Some(0.), true, None);
         if let (Some((folder, _)), Some((scene, _))) = (zones.as_deref().and_then(|z| z.0.as_ref()), &mut play.scene) {
