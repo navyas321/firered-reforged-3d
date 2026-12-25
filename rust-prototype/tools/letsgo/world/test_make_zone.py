@@ -586,7 +586,7 @@ def test_a_shut_cell_in_a_garden_room_is_a_hedge_not_a_block_of_the_building_s_w
     class Pieces:
         world, made = str(tmp_path), {('dress', 'town'): (dict(edges=dict(b=dict(model='pieces/hedge.glb', length=1))), set())}
 
-        def worn_rule(self, kind, zone, material):
+        def worn_rule(self, kind, zone, material, length=1):
             return 'pieces/roomwall.glb', set()
 
     rows = [dict(cell=[1, 1], what='wall')]
@@ -3012,7 +3012,7 @@ def test_fire_red_s_ice_spikes_stand_as_made_cones_in_seafoam_s_rock(tmp_path, m
     said = []
 
     class Rows(make_zone.Pieces):
-        def worn_rule(self, kind, zone, material):
+        def worn_rule(self, kind, zone, material, length=1):
             self.size['spike'] = [1.0, 1.0]
             return 'spike', set(), 0, True
     cells = ['#' * 30] * 30
@@ -3245,7 +3245,7 @@ def test_a_let_s_go_room_s_shut_cell_wears_that_room_s_own_wall(tmp_path):
     class Pieces:
         world = str(tmp_path)
 
-        def worn_rule(self, kind, zone, material):
+        def worn_rule(self, kind, zone, material, length=1):
             return ('pieces/%s-%s-%s.glb' % (kind, zone, material), set(), 0, True)
 
         def piece(self, *a):
@@ -3253,6 +3253,27 @@ def test_a_let_s_go_room_s_shut_cell_wears_that_room_s_own_wall(tmp_path):
     room = dict(zone='silph', kind='room', source=dict(room='t011r04/t011r0405_00'))
     out, files = make_zone.made_blocked([dict(cell=[1, 1], what='wall')], room, Pieces(), print)
     assert [row['model'] for row in out] == ['pieces/dress_wall-silph-wall03.glb'] and files == {out[0]['model']}, 'the wall with the most faces'
+
+
+def test_wall_cells_side_by_side_are_one_length(tmp_path):
+    """A wall of ours stood one block a cell read as steps (BUG-20759543): four in a row are one piece four long, a turned arm its own."""
+    (tmp_path / 'models').mkdir()
+    materials = [dict(name='wall02')]
+    body = json.dumps(dict(materials=materials, accessors=[dict(count=6)], meshes=[dict(primitives=[dict(indices=0, material=0)])])).encode()
+    (tmp_path / 'models' / 'silph.glb').write_bytes(struct.pack('<4sIIII', b'glTF', 2, 20 + len(body), len(body), 0x4E4F534A) + body)
+
+    class Pieces:
+        world = str(tmp_path)
+
+        def worn_rule(self, kind, zone, material, length=1):
+            return ('pieces/%s-%d.glb' % (kind, length), set(), 0, True)
+
+        def piece(self, *a):
+            return None
+    room = dict(zone='silph', kind='room', source=dict(room='t011r04/t011r0405_00'))
+    rows = [dict(cell=[x, 1], what='wall') for x in range(1, 5)] + [dict(cell=[4, z], what='wall') for z in (2, 3)]
+    out, _ = make_zone.made_blocked(rows, room, Pieces(), print)
+    assert [(r['model'], r['at'], r['turn']) for r in out] == [('pieces/dress_wall-4.glb', [3.0, 0.0, 1.5], 0), ('pieces/dress_wall-2.glb', [4.5, 0.0, 3.0], 90)]
 
 
 def test_a_mesh_s_vertices_stood_at_once_are_the_same_numbers_to_the_last_bit():
@@ -4749,7 +4770,7 @@ def test_a_cave_course_s_crest_wears_the_top_s_own_rim(tmp_path):
 def test_a_thing_made_by_rule_is_held_by_the_cells_it_takes(tmp_path):
     # A part cut from Let's Go says its own size; a thing made by rule says none, and asking it stopped the whole place.
     class Rows(make_zone.Pieces):
-        def worn_rule(self, kind, zone, material):
+        def worn_rule(self, kind, zone, material, length=1):
             return 'spike', set(), 0, True
     solid = {}
     rows, _, _ = make_zone.furnished(dict(zone='icefall_cave_1f', width=30, height=30, cells=['#' * 30] * 30), Rows('', str(tmp_path), str(tmp_path)), print, solid)
@@ -4770,7 +4791,7 @@ def test_a_room_holding_one_of_every_kind_of_thing_is_made_to_its_end(tmp_path, 
             self.low[uri], self.size[uri] = 0.0, (1.0, 1.0)
             return uri, set(), 0, False
 
-        def worn_rule(self, kind, zone, material):
+        def worn_rule(self, kind, zone, material, length=1):
             return plain(self.world)[0]['wall'], set(), 0, True
 
     monkeypatch.setattr(make_zone, 'Pieces', Parts)
@@ -4950,7 +4971,7 @@ def test_a_shut_cell_of_a_place_of_let_s_go_s_wears_that_place_s_own_wall(monkey
         world = work = romfs = None
         made = {('dress', k): (dict(wall='pieces/%s.glb' % k), set()) for k in ('cave', 'room', 'town')}
 
-        def worn_rule(self, kind, zone, material):
+        def worn_rule(self, kind, zone, material, length=1):
             return 'pieces/%s-%s.glb' % (zone, material), {'a.png'}, 1.0, False
 
         def piece(self, what):

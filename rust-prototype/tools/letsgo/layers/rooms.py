@@ -95,24 +95,76 @@ def joined(floor, cut, marks):
     return {(a, b) for a, x in touched for b, y in touched if a <= b and x & y}
 
 
-def straight(floor, sources, sinks, free, got, marks=()):
-    """A straight run of `free` cells, as few as `got`, that parts `sources` from `sinks` as `got` does: the nearest to it. `got` where
-    there is none: a wall of blocks set cornerwise stands like a flight of steps. It leaves every two of `marks` joined or parted as `got`
-    does: a third room's way must not be shut with it (Pokemon Mansion 2F: the way to B1F)."""
+SIDES = ((1, 0), (-1, 0), (0, 1), (0, -1))
+LEVEL = 0.05      # a wall's cells stand on one floor height, within this (cells)
+BY_A_WAY = 1000   # the fewest cut's weight of a cell beside a way: it never shuts a stair or a lift in
+
+
+def corner_touches(cells, floor):
+    """How often a cell of `cells` (walled) meets a shut cell by a corner alone: both cells between them open. Such blocks read as steps.
+    `floor`: what is open with nothing of ours on it."""
+    open_ = set(floor) - set(cells)
+    n = 0
+    for x, y in cells:
+        for dx in (-1, 1):
+            for dy in (-1, 1):
+                n += (x + dx, y + dy) not in open_ and (x + dx, y) in open_ and (x, y + dy) in open_
+    return n
+
+
+def shapes(free):
+    """Every wall the rule may stand on `free`: a straight run of 1 to GAP cells, or an elbow (two arms from a corner) of 3 to 5. -> {(cells, turned)}."""
+    out = set()
+
+    def arm(at, way):
+        x, y = at
+        got = []
+        while (x + way[0], y + way[1]) in free and len(got) < 4:
+            x, y = x + way[0], y + way[1]
+            got.append((x, y))
+        return got
+
+    for at in free:
+        arms = [arm(at, way) for way in SIDES]
+        for k in (0, 2):      # east, south: a run from its first cell
+            out |= {(frozenset([at] + arms[k][:n]), False) for n in range(GAP)if n <= len(arms[k])}
+        for a in (0, 1):
+            for b in (2, 3):
+                out |= {(frozenset([at] + arms[a][:m] + arms[b][:n]), True)
+                        for m in range(1, len(arms[a]) + 1) for n in range(1, len(arms[b]) + 1) if m + n <= 4}
+    return out
+
+
+def one_piece_straight(cells):
+    return all(len({x for x, _ in p}) == 1 or len({y for _, y in p}) == 1 for p in parts(cells))
+
+
+def squared(floor, sources, sinks, free, got, marks=(), heights=None, keeps=None):
+    """A wall of `free` cells in one straight run or one elbow that parts `sources` from `sinks` as `got` (the fewest cut) does, and leaves every
+    two of `marks` joined or parted as `got` does (Pokemon Mansion 2F: the way to B1F stays). Of those: fewest corner touches, fewest cells, no
+    turn, fewest beside a thing, nearest `got`. `got` itself where its pieces are straight and touch nothing by a corner, or where no shape passes.
+    `keeps`(cells) -> bool: the caller's own test of a wall."""
     sources, sinks = sources & floor, sinks & floor
-    lines, as_got = [], joined(floor, got, marks)
-    for x, y in free:
-        for dx, dy in ((1, 0), (0, 1)):
-            run = {(x + k * dx, y + k * dy) for k in range(len(got))}
-            if run <= free and not run & (sources | sinks) and not any(p & sources and p & sinks for p in parts(floor - run)) \
-                    and joined(floor, run, marks) == as_got:
-                lines.append((sum(min(abs(a - c) + abs(b - d) for c, d in got) for a, b in run), sorted(run)))
-    return set(min(lines)[1]) if lines else got
+    if one_piece_straight(got) and not corner_touches(got, floor):
+        return got
+    as_got, near = joined(floor, got, marks), {(x + dx, y + dy) for x, y in marks for dx, dy in SIDES}
+    level = lambda run: heights is None or max(heights[y][x] for x, y in run) - min(heights[y][x] for x, y in run) <= LEVEL
+    ranked = sorted((corner_touches(run, floor), len(run), turned, len(run & near),
+                     sum(min(abs(a - c) + abs(b - d) for c, d in got) for a, b in run), sorted(run))
+                    for run, turned in shapes(free) if len(run) <= max(len(got) + 2, 1) and level(run))
+    for touches, *_, cells in ranked:
+        run = set(cells)
+        if touches > corner_touches(got, floor):
+            break
+        if (sources - run or not sources) and (sinks - run or not sinks) and not any(p & sources and p & sinks for p in parts(floor - run)) and joined(floor, run, marks) == as_got and (keeps is None or keeps(run)):
+            return run
+    return got
 
 
-def walls(place, cells, walked, held=(), gap=GAP):
+def walls(place, cells, walked, held=(), gap=GAP, opened=None, heights=None):
     """Where two rooms FireRed parts are one piece of the made floor and a gap of at most `gap` cells joins them: the cells of the wall
-    across it. Everything of each room stays walked to from its own way, and no thing or way is walled over. -> {cell}."""
+    across it. Everything of each room stays walked to from its own way, and no thing or way is walled over. -> {cell}.
+    `walked`: the floor with the shut gates shut; `opened`: the same with every gate open (what a room's own way reaches is judged there)."""
     if place.get("map_type") in OUTDOORS:
         return set()
     theirs, _, _ = paired(place, cells, walked)
@@ -124,6 +176,8 @@ def walls(place, cells, walked, held=(), gap=GAP):
         if len(room) == 1:
             by.setdefault(min(room), []).append(made)
     floor, out = set(walked), set()
+    every = set(walked) if opened is None else set(opened)
+    by_way = {(m[0] + dx, m[1] + dy) for ident, (_, m) in found.items() if ident.startswith("warp:") for dx, dy in NEAR}
     beside = lambda some: {(x + dx, y + dy) for x, y in some for dx, dy in NEAR} & floor
     for group in run_together(place, cells, walked):
         asked = [min(of(ws[0], theirs)) for ws in group]
@@ -132,23 +186,66 @@ def walls(place, cells, walked, held=(), gap=GAP):
             sinks = beside([c for other in asked[i + 1:] for c in by.get(other, [])])
             if not sources or not sinks or sources & sinks:
                 continue
-            got = close.cut(floor, sources, sinks, floor - taken)
+            free = floor - taken
+            got = close.cut(floor, sources, sinks, {c: BY_A_WAY if c in by_way else 1 for c in free})
             if not got or len(got) > gap:
                 continue
-            got = straight(floor, sources, sinks, floor - taken, got, taken)
-            left = floor - got
-            # everything of each room stays on the piece its own way opens onto
-            whole = True
-            for r in asked:
-                ways = [m for i2, (at, m) in found.items() if i2.startswith("warp:") and of(at, theirs) == {r}]
-                reach = [p for p in parts(left) if any((w[0] + dx, w[1] + dy) in p for w in ways for dx, dy in NEAR)]
-                opened = set().union(set(), *reach)
-                for c in by.get(r, []):
-                    near = {(c[0] + dx, c[1] + dy) for dx, dy in NEAR}
-                    whole &= bool(near & opened) or not near & floor
-            if whole:
-                floor, out = left, out | got
+
+            def keeps(run):      # everything of each room stays on the piece its own way opens onto, every gate open
+                left = every - out - run
+                pieces = parts(left)
+                for r in asked:
+                    ways = [m for i2, (at, m) in found.items() if i2.startswith("warp:") and of(at, theirs) == {r}]
+                    open_ = set().union(set(), *[p for p in pieces if any((w[0] + dx, w[1] + dy) in p for w in ways for dx, dy in NEAR)])
+                    for c in by.get(r, []):
+                        near = {(c[0] + dx, c[1] + dy) for dx, dy in NEAR}
+                        if not near & open_ and near & floor:
+                            return False
+                return True
+
+            got = squared(floor, sources, sinks, free, got, taken, heights, keeps)
+            if keeps(got):
+                floor, out = floor - got, out | got
     return out
+
+
+def square_standing(maps, zones, layers):
+    """A wall another pass wrote (layers/close.py) that touches a shut cell by a corner alone is stood in the same shapes, each cluster by
+    itself: the things, ways and gates stay joined as they were, with the shut gates shut and open. -> the places still with a corner touch."""
+    named = []
+    for layer in layers:
+        place, zone = maps[layer["firered"]], zones[layer["zone"]]
+        if not zone.get("source") or place.get("map_type") in OUTDOORS:
+            continue
+        walls_ = {tuple(b["cell"]) for b in layer.get("blocked", []) if b.get("what") == "wall"}
+        if not walls_:
+            continue
+        rest = [b for b in layer["blocked"] if b.get("what") != "wall"]
+        floor = ground(zone, dict(layer, blocked=rest))
+        gates = layer.get("gates", [])
+        shut = {tuple(c) for g in gates if g.get("shut") for c in g["cells"]}
+        marks = {tuple(c) for c in layer["cells"].values()} | {tuple(c) for g in gates for c in g["cells"]}
+        left = set(walls_)
+        while left:
+            cluster, todo = set(), [min(left)]
+            while todo:
+                x, y = todo.pop()
+                if (x, y) in left:
+                    left.discard((x, y))
+                    cluster.add((x, y))
+                    todo += [(x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
+            others = walls_ - cluster
+            start = floor - others - shut
+            if not corner_touches(cluster, start):
+                continue
+            opened = floor - others
+            as_open = joined(opened, cluster, marks)
+            got = squared(start, set(), set(), start - marks, cluster, marks, zone.get("heights"), lambda run: joined(opened, run, marks) == as_open)
+            walls_ = others | got
+            if corner_touches(got, start):
+                named.append("%s: a wall at %s still touches a shut cell by a corner" % (layer["firered"], sorted(got)))
+        layer["blocked"] = rest + [{"cell": list(c), "what": "wall"} for c in sorted(walls_)]
+    return named
 
 
 def ground(zone, layer):
@@ -187,7 +284,7 @@ def part(maps, zones, layers):
         gated = {tuple(c) for g in gates for c in g["cells"]}
         start = floor - {tuple(c) for g in gates if g.get("shut") for c in g["cells"]}
         cells = {i: tuple(c) for i, c in layer["cells"].items()}
-        got = walls(place, cells, start, gated)
+        got = walls(place, cells, start, gated, opened=floor, heights=zone.get("heights"))
         if not got:
             continue
         layer.setdefault("blocked", []).extend({"cell": list(c), "what": "wall"} for c in sorted(got))

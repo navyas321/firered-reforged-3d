@@ -148,10 +148,10 @@ def test_a_wall_across_a_gap_stands_in_a_straight_line():
     rows = ["..####..", "..#...##", "...B..##", "....BB..", "........"]
     floor = {(x, y) for y, row in enumerate(rows) for x, c in enumerate(row) if c != "#"}
     corner = {(3, 2), (4, 3), (5, 3)}
-    got = rooms.straight(floor, {(0, 0)}, {(7, 3)}, floor, corner)
-    assert len(got) == 3 and (len({x for x, _ in got}) == 1 or len({y for _, y in got}) == 1)
+    got = rooms.squared(floor, {(0, 0)}, {(7, 3)}, floor, corner)
+    assert len(got) <= 3 and rooms.corner_touches(got, floor) == 0 and rooms.one_piece_straight(got)
     assert not any((0, 0) in p and (7, 3) in p for p in rooms.parts(floor - got))
-    assert rooms.straight(floor, {(0, 0)}, {(7, 3)}, floor - {(x, y) for x in range(8) for y in range(5)} | corner, corner) == corner
+    assert rooms.squared(floor, {(0, 0)}, {(7, 3)}, floor - {(x, y) for x in range(8) for y in range(5)} | corner, corner) == corner
 
 
 def test_a_straight_wall_closes_no_way_the_cornerwise_one_leaves_open():
@@ -159,8 +159,8 @@ def test_a_straight_wall_closes_no_way_the_cornerwise_one_leaves_open():
     floor = {(x, y) for y, row in enumerate([".....", ".....", "....#", "....."]) for x, c in enumerate(row) if c == "."}
     one, two, third, corner = (0, 0), (4, 0), (2, 0), {(1, 0), (0, 1)}
     free = floor - {one, two, third}
-    assert rooms.straight(floor, {one}, {two}, free, corner) != corner, "a straight run parts the two"
-    got = rooms.straight(floor, {one}, {two}, free, corner, {one, two, third})
+    assert rooms.squared(floor, {one}, {two}, free, corner) != corner, "a straight run parts the two"
+    got = rooms.squared(floor, {one}, {two}, free, corner, {one, two, third})
     assert rooms.joined(floor, got, {one, two, third}) == rooms.joined(floor, corner, {one, two, third}), got
 
 
@@ -178,7 +178,7 @@ def test_no_straight_wall_on_any_floor_shuts_what_the_cornerwise_one_leaves_open
         if not got or len(got) > rooms.GAP:
             continue
         judged += 1
-        run = rooms.straight(floor, {one}, {two}, floor - marks, got, marks)
+        run = rooms.squared(floor, {one}, {two}, floor - marks, got, marks)
         assert rooms.joined(floor, run, marks) == rooms.joined(floor, got, marks), (sorted(floor), sorted(marks), sorted(got), sorted(run))
 
 
@@ -199,3 +199,84 @@ def test_no_made_wall_of_any_place_parts_two_ways_firered_walks_between():
     found = [(x["firered"], pair) for x in layers
              for pair in rooms.shut_ways(maps[x["firered"]], zones[x["zone"]], x, walks.read(maps[x["firered"]], field).tiles)]
     assert not found, found
+
+
+def floor_of(rows):
+    return {(x, y) for y, row in enumerate(rows) for x, c in enumerate(row) if c != "#"}
+
+
+def test_no_wall_cell_touches_a_shut_cell_by_a_corner_alone():
+    """Hideout B4F and Mansion 2F: blocks set corner to corner read as steps (BUG-20759543)."""
+    floor = floor_of([".....", ".....", ".....", "....."])
+    assert rooms.corner_touches({(1, 1), (2, 2)}, floor) == 2
+    assert rooms.corner_touches({(1, 1), (2, 1), (3, 1)}, floor) == 0
+    assert rooms.corner_touches({(1, 1), (2, 1), (2, 2)}, floor) == 0
+    assert rooms.corner_touches({(2, 1)}, floor - {(1, 0)}) == 1
+
+
+def test_a_cut_across_a_corner_becomes_one_straight_run():
+    floor = floor_of(["#....#", "#....#", "#....#", "#....#", "#....#"])
+    got = rooms.squared(floor, {(1, 0), (4, 0)}, {(1, 4), (4, 4)}, floor, {(1, 2), (2, 3), (3, 2), (4, 1)})
+    assert rooms.corner_touches(got, floor) == 0 and len({y for _, y in got}) == 1 and len(got) == 4
+
+
+def test_a_wall_turns_one_square_corner_where_the_straight_run_shuts_a_third_way():
+    """Mansion 2F: the one straight run of two shut the way to B1F."""
+    floor = floor_of(["....", "....", "....", "#..#"])
+    marks = {(0, 0), (3, 0), (1, 3)}
+    got = rooms.squared(floor, {(0, 0)}, {(3, 0)}, floor - marks, {(1, 0), (2, 1), (2, 2), (2, 3)}, marks)
+    assert rooms.corner_touches(got, floor) == 0
+    assert rooms.joined(floor, got, marks) == rooms.joined(floor, {(1, 0), (2, 1), (2, 2), (2, 3)}, marks)
+
+
+def test_a_wall_stands_on_one_floor_height():
+    floor = floor_of(["#....#", "#....#", "#....#", "#....#", "#....#"])
+    heights = [[0.0] * 6 for _ in range(5)]
+    heights[2][3] = 0.44
+    got = rooms.squared(floor, {(1, 0), (4, 0)}, {(1, 4), (4, 4)}, floor, {(1, 2), (2, 3), (3, 2), (4, 1)}, heights=heights)
+    assert got and max(heights[y][x] for x, y in got) == min(heights[y][x] for x, y in got) and len({y for _, y in got}) == 1
+
+
+def test_a_thing_behind_a_shut_gate_is_not_lost():
+    """Hideout B4F: GIOVANNI's room is behind a shutter, so the start floor lost him and every wall was refused."""
+    fr = place(["..#..", "..#..", "..#.."], [(0, 0), (4, 0)], [(3, (1, 2)), (4, (3, 2))])
+    floor = {(x, y) for x in range(7) for y in range(3)}
+    gate = {(0, 1), (1, 2)}
+    cells = {"warp:0,0": (0, 0), "warp:4,0": (6, 0), "npc:3": (0, 2), "npc:4": (5, 2)}
+    assert rooms.walls(fr, cells, floor - gate, gate) == set()
+    assert rooms.walls(fr, cells, floor - gate, gate, opened=floor)
+
+
+def test_a_wall_another_pass_wrote_corner_to_corner_is_squared():
+    """Silph 3F: a wall cell touched the gate and Let's Go's wall by corners."""
+    fr = place(["....", "....", "....", "...."], [(0, 0)], [])
+    zone = {"source": "w", "cells": ["....#", ".....", ".....", "....."]}
+    layer = {"firered": "a", "zone": "z", "cells": {"warp:0,0": [0, 3]}, "blocked": [{"cell": [3, 1], "what": "wall"}]}
+    assert rooms.corner_touches({(3, 1)}, rooms.ground(zone, {})) == 1
+    assert rooms.square_standing({"a": fr}, {"z": zone}, [layer]) == []
+    got = {tuple(b["cell"]) for b in layer["blocked"]}
+    assert rooms.corner_touches(got, rooms.ground(zone, {})) == 0 and rooms.one_piece_straight(got)
+
+
+@pytest.mark.skipif(not os.environ.get("FIRERED_MADE_WORLD"), reason="FIRERED_MADE_WORLD names no made world")
+def test_no_made_wall_indoors_touches_by_a_corner():
+    """BUG-20759543, on the made world: no wall of ours stands corner to corner with a shut cell."""
+    world = os.environ["FIRERED_MADE_WORLD"]
+    _, maps, zones, layers = things.read(world, os.path.join(world, "..", "..", "..", "data"))
+    bad = []
+    for layer in layers:
+        zone = zones[layer["zone"]]
+        walls_ = {tuple(b["cell"]) for b in layer.get("blocked", []) if b.get("what") == "wall"}
+        if not walls_ or not zone.get("source") or maps[layer["firered"]].get("map_type") in rooms.OUTDOORS:
+            continue
+        rest = [b for b in layer["blocked"] if b.get("what") != "wall"]
+        shut = {tuple(c) for g in layer.get("gates", []) if g.get("shut") for c in g["cells"]}
+        if rooms.corner_touches(walls_, rooms.ground(zone, dict(layer, blocked=rest)) - shut):
+            bad.append((layer["firered"], sorted(walls_)))
+    assert not bad, "%d places: %s" % (len(bad), bad[:8])
+
+
+def test_the_hideout_s_lift_hall_wall_is_the_rule_s_not_a_hand_row_s():
+    """Hideout B4F: a hand row wrote three cells set corner to corner, so no mend of the rule changed them (BUG-20759543)."""
+    with open(os.path.join(os.path.dirname(rooms.__file__), "rows", "t007r0804.json"), encoding="utf-8") as f:
+        assert not any("block" in row for row in json.load(f)["rows"])
