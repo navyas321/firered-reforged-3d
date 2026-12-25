@@ -356,15 +356,17 @@ mod tests {
     }
 
     #[test]
-    fn the_partners_cries_are_heard_only_with_pikachu_beside_red() {
+    fn each_partners_cries_are_heard_only_with_it_beside_red() {
         let mut c = cell();
         for (name, wave) in [("Play_vo_bl_pk_demo_007", "pika"), ("Play_vo_bl_evee_demo_006", "eevee"), ("Play_01", "machine")] {
             c.waves.insert(name.into(), vec![wave.into()]);
             c.cues.push((0, name.into()));
         }
         assert_eq!(c.waves_in(None, 0).collect::<Vec<_>>(), ["machine"]);
-        c.partner = true;
+        c.partner = Partner::Pikachu;
         assert_eq!(c.waves_in(None, 0).collect::<Vec<_>>(), ["pika", "machine"]);
+        c.partner = Partner::Eevee;
+        assert_eq!(c.waves_in(None, 0).collect::<Vec<_>>(), ["eevee", "machine"]);
     }
 
     #[test]
@@ -374,8 +376,20 @@ mod tests {
         c.camera_own = Some(OwnCamera { first, rotation: vec![[0., 1., 0., 0.]] });
         let turned = c.shot(0.).turn;
         assert_ne!(turned, [0., 1., 0., 0.]);
-        c.partner = true;
+        c.partner = Partner::Pikachu;
         assert_eq!(c.shot(0.).turn, [0., 1., 0., 0.]);
+    }
+
+    /// Let's Go, Eevee has its own camera for the whole scene.
+    #[test]
+    fn with_eevee_the_camera_is_lets_go_eevees() {
+        let mut c = cell();
+        let mut own = c.camera.clone();
+        own.position = vec![[9., 1., 9.]; 2];
+        c.camera_eevee = Some(own);
+        assert_ne!(c.shot(0.).pos, c.stand([9., 1., 9.]));
+        c.partner = Partner::Eevee;
+        assert_eq!(c.shot(0.).pos, c.stand([9., 1., 9.]));
     }
 
     #[test]

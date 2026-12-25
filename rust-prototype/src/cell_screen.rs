@@ -376,15 +376,26 @@ mod tests {
 
     #[test]
     fn of_the_two_players_the_chosen_one_is_drawn() {
-        assert!(drawn("ev0330_tr0001.gfbanmcfg", false, false) && !drawn("ev0330_tr0002.gfbanmcfg", false, false));
-        assert!(drawn("ev0330_tr0002.gfbanmcfg", true, false) && !drawn("ev0330_tr0001.gfbanmcfg", true, false));
-        assert!(drawn("ev0330_tr0006.gfbanmcfg", true, false) && drawn("ev0330_BG01.gfbanmcfg", false, false));
+        let none = Partner::None;
+        assert!(drawn("ev0330_tr0001.gfbanmcfg", false, none) && !drawn("ev0330_tr0002.gfbanmcfg", false, none));
+        assert!(drawn("ev0330_tr0002.gfbanmcfg", true, none) && !drawn("ev0330_tr0001.gfbanmcfg", true, none));
+        assert!(drawn("ev0330_tr0006.gfbanmcfg", true, none) && drawn("ev0330_BG01.gfbanmcfg", false, none));
     }
 
     #[test]
-    fn pikachu_is_drawn_when_it_is_the_one_following() {
-        assert!(drawn("ev0330_bd0001.gfbanmcfg", false, true));
-        assert!(!drawn("ev0330_bd0001.gfbanmcfg", false, false) && !drawn("ev0330_bd0002.gfbanmcfg", false, true));
+    fn the_partner_drawn_is_the_one_following() {
+        let drawn_with = |partner| (drawn("ev0330_bd0001.gfbanmcfg", false, partner), drawn("ev0330_bd0002.gfbanmcfg", false, partner));
+        assert_eq!([drawn_with(Partner::None), drawn_with(Partner::Pikachu), drawn_with(Partner::Eevee)], [(false, false), (true, false), (false, true)]);
+    }
+
+    /// Let's Go, Eevee moves the player its own way.
+    #[test]
+    fn with_eevee_the_player_moves_as_in_lets_go_eevee() {
+        let has = |f: &str| f.ends_with("tr0001_e.glb");
+        assert_eq!(version("a/ev0330_tr0001.glb", Partner::Eevee, has), "a/ev0330_tr0001_e.glb");
+        assert_eq!(version("a/ev0330_tr0001.glb", Partner::Pikachu, has), "a/ev0330_tr0001.glb");
+        // Where Setup made none, the one there is.
+        assert_eq!(version("a/ev0330_tr0006.glb", Partner::Eevee, has), "a/ev0330_tr0006.glb");
     }
 
     #[test]
