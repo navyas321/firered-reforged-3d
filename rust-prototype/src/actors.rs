@@ -1726,7 +1726,7 @@ mod tests {
             "safari_zone_entrance 7,3",
         ];
         assert_eq!(clerks, behind, "engineers {engineers}");
-        assert_eq!(engineers, 19, "{clerks:?}");
+        assert_eq!(engineers, 20, "{clerks:?}");
     }
 
     #[test]
