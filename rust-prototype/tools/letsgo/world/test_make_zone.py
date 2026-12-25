@@ -1932,6 +1932,21 @@ def test_the_maker_counts_every_place_it_passes_kept_ones_too(tmp_path, monkeypa
     assert counted == [(1, 2), (2, 2)], 'the kept ones are counted'
 
 
+def test_a_kept_zone_s_people_leave_the_crowns_again(tmp_path, monkeypatch):
+    """An update lays the layers anew and keeps the zones it need not make: their people stood in the leaves, on an updated install alone."""
+    asked = []
+    monkeypatch.setattr(make_zone.under_crowns, 'clear_layers', lambda world, name, zone, rows, own=True: asked.append((name, rows, own)))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'models').mkdir()
+    zone = dict(zone='r', kind='route', cells=['.'], source=dict(pack='made/up'))
+    (tmp_path / 'models' / 'r.json').write_text(json.dumps(dict(pieces=['as kept'])))
+    make_zone.lay_again(str(tmp_path), 'r', zone, None, None)
+    (tmp_path / 'models' / 'r.letsgo.json').write_text(json.dumps(dict(pieces=['the maker s own'])))      # dressed since
+    make_zone.lay_again(str(tmp_path), 'r', zone, None, None)
+    make_zone.lay_again(str(tmp_path), 'h', dict(zone='h', kind='room', cells=['.']), None, None)
+    assert asked == [('r', ['as kept'], True), ('r', ['the maker s own'], True)]
+
+
 def test_the_route_s_and_the_town_s_dress_has_a_path_floor_of_let_s_go_s_soil(tmp_path, monkeypatch):
     with open(make_zone.DRESS, encoding='utf-8') as f:
         table = json.load(f)
@@ -4934,9 +4949,6 @@ def test_a_shut_cell_of_a_place_of_let_s_go_s_wears_that_place_s_own_wall(monkey
             zone = dict(zone=name, kind=kind, cells=['.....', '..#..', '.....'], source=source)
             rows, files = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], zone, Pieces(), print)
             assert [r['model'] for r in rows] == ['pieces/%s-%s.glb' % (name, material)] and 'a.png' in files, name
-    kept = dict(zone='t008gym01', kind='room', cells=['.....', '..#..', '.....'], source=dict(room='t008gym/t008gym01_00'))
-    rows, _ = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], kept, Pieces(), print)
-    assert make_zone.KEEPS_TODAYS_SET == ('t008gym01',) and [r['model'] for r in rows] == ['pieces/room.glb'], 'Fuchsia Gym waits for a frame of Let\'s Go\'s'
     made = dict(zone='path', kind='route', cells=['.....', '..#..', '.....'])
     rows, _ = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], made, Pieces(), print)
     assert [r['model'] for r in rows] == ['pieces/town.glb'], 'in the open the town is hedged: no cave wall'
@@ -4985,6 +4997,30 @@ def test_no_made_room_wears_the_plain_room_s_set_unless_let_s_go_s_own_wall_is_r
                  trainer_tower_lobby='trainer_tower', trainer_tower_1f='trainer_tower')
     for name, tileset in rooms.items():
         assert make_zone.dress_kind(dict(zone=name, kind='room', tileset=tileset)) != 'room', name
+
+
+def test_a_piece_a_layer_stands_by_our_rule_says_it_is_ours():
+    rows = [dict(model='pieces/fir.glb'), dict(model='pieces/wall.glb', dress='wall'), dict(model='pieces/tile.glb', dress=True)]
+    assert make_zone.by_our_rule(rows) == [dict(model='pieces/fir.glb', ours=True), rows[1], rows[2]]
+
+
+def test_a_rock_of_the_sea_s_letter_on_a_lawn_is_a_boulder():
+    """Memorial Pillar (BUG-4fde4428): FireRed rocks on the lawn carried the shore's letter and stood as the sea rock's half shells, alone or
+    against the lawn's edge."""
+    lawn = dict(kind='town', cells=['.....', '##...', '.....', '..#..', '.....'], walls=['     ', 'rw   ', '     ', '  w  ', '     '])
+    assert sorted((x, z) for _, x, z, _ in make_zone.boulder_blocks(lawn)) == [(1, 1), (2, 3)]
+    shore = dict(kind='town', cells=['.....', '..#~.', '.....'], walls=['     ', '  w  ', '     '])
+    assert [(x, z) for _, x, z, _ in make_zone.boulder_blocks(shore)] == [], 'beside water it stays the shore\'s'
+
+
+def test_a_place_made_anew_drops_the_old_second_dress_s_model(tmp_path):
+    """Mt. Ember's two item balls lay under Brilliant Diamond's floor of an earlier make: the model stayed, drawn over the new ground."""
+    models = tmp_path / 'models'
+    models.mkdir()
+    for file in ('mt_ember.glb', 'mt_ember.letsgo.json', 'mt_ember.json', 'mt_ember_summit.glb'):
+        (models / file).write_bytes(b'x')
+    make_zone.forget_kept(str(tmp_path), 'mt_ember')
+    assert sorted(os.listdir(models)) == ['mt_ember.json', 'mt_ember_summit.glb']
 
 
 def test_a_place_made_anew_drops_the_second_dress_s_old_model(tmp_path):

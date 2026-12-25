@@ -1077,3 +1077,18 @@ def test_the_end_under_the_edge_beside_a_drawn_back_crest_looks_at_the_gap(monke
     for a, b, c, d in ends:
         u, v = [c[n] - a[n] for n in range(3)], [d[n] - b[n] for n in range(3)]
         assert u[0] * v[1] - u[1] * v[0] > 0, 'it looks south, at the run that was drawn back'
+
+
+def test_a_bank_cut_over_water_stands_its_sides_down_to_the_water():
+    """Route 12 (BUG-1f017983): the ledge left out over FireRed's water was a bare square hole with pale water far below."""
+    def flat(x, z, y=0.5):
+        a, b, c, d = (x, y, z), (x + 1, y, z), (x + 1, y, z + 1), (x, y, z + 1)
+        return [[a, c, b], [a, d, c]]
+    quads = made_ground.cut_faces(flat(1, 0), flat(0, 0) + flat(2, 0), -0.6)
+    assert len(quads) == 2, 'one side under each edge the cut shares with kept ground; its open ends stand none'
+    for q in quads:
+        assert {p[1] for p in q} == {-0.7, 0.5}
+        u, v = [q[1][i] - q[0][i] for i in range(3)], [q[2][i] - q[0][i] for i in range(3)]
+        facing = u[1] * v[2] - u[2] * v[1]
+        assert facing > 0 if q[0][0] == 1 else facing < 0, 'it looks over the water'
+    assert made_ground.cut_faces(flat(1, 0), [], -0.6) == []
