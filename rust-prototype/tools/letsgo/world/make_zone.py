@@ -2039,7 +2039,8 @@ def free_place(cells, covers, want, taken, from_z=None):
 
 
 FERRY_LEAST = 0.6      # the ferry house is never drawn smaller than this of Let's Go's own (SIZES' least)
-FERRY_SINK = 2.4       # and stands this far under the water (cells at its full size): its roof alone above, FireRed's roof over the sea
+FERRY_SINK = 3.2       # and stands this far under the water (cells at its full size): its roof alone above, FireRed's roof over the sea,
+                       # low enough that it covers no more than the shins of who walks the pier north of it (32 degrees down)
 WAYS = dict(north=(0, -1), south=(0, 1), west=(-1, 0), east=(1, 0))      # the way an arrow door is walked through
 
 
@@ -2080,7 +2081,8 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             at_z = z + 1 + size * (covers[3] - 0.5)
             # on the water, not at the pier's height: the cells under it are water (sunk)
             height = heights[max(c[1] for c in foot)][x] / UNITS if heights else 0.0
-            sea = [heights[v][u] for a, b in foot for u, v in ((a + 1, b), (a - 1, b), (a, b + 1))
+            # two cells round, as rocks and the pier's end cells can lie between the hall and the water (One Island)
+            sea = [heights[v][u] for a, b in foot for u, v in ((a + i, b + j) for i in range(-2, 3) for j in range(0, 3))
                    if 0 <= v < len(zone.get('cells', [])) and 0 <= u < len(zone['cells'][v]) and zone['cells'][v][u] == '~'] if heights else []
             height = min(sea) / UNITS if sea else height
             rows.append(dict(model=uri, at=[round(at_x, 4), round(height + (lift - FERRY_SINK) * size, 4), round(at_z, 4)], turn=180, scale=[size, size, size], house=door['id']))
