@@ -1,4 +1,4 @@
 {"id":"everyone-shows","areas":["five_isle_meadow","forest001","four_island","kindle_road","pattern_bush","r010d0101","r010r0101","r020d0103","r023d0103","road004_2","road011_2","road015_1","road024","rocket_warehouse","safari_zone_east","safari_zone_west","sevault_canyon","six_island","t001r0301","t004d0102","t005fs01","t005r0101","t005r0304","t005r0306","t006r0307","t007gym01","t007r0104","t007r0506","t007r0801","t007r0803","t007r0804","t008r0201","t009fs01","t009r0204","t010champ01","t011r0403","t011r0404","t011r0407","t011r0410","three_island","town002","town006","water_path"],
  "changes":"A person or an item ball the camera cannot see stands on the nearest cell of the same spot where it can",
  "gains":"People and items who stood hidden behind trees, walls and furniture are seen",
- "at":"2.1.6"}
+ "at":"2.1.7"}
