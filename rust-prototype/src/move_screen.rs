@@ -303,6 +303,12 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
     if let Some(m) = firered_native_prototype::made_move::plays(&look.move_id, look.charging) {
         let frame = m.frame(look.turn, look.t);
         out = made_out(m, frame, [look.side, target_side], heights, &m_spots);
+        // A second light at once (a double's send-out) poses its own Pokemon.
+        if let Some(two) = player.second_look.as_ref() {
+            if let Some(other) = firered_native_prototype::made_move::plays(&two.move_id, false) {
+                out.pose[two.side] = made_out(other, other.frame(0, two.t), [two.side; 2], heights, &m_spots).pose[two.side];
+            }
+        }
         // D-1682: the target of a move in `made_move::PUSHES` slides back from the user and returns.
         let push = if look.at_self { 0. } else { m.push(&look.move_id, look.turn, frame) };
         if push > 0. {

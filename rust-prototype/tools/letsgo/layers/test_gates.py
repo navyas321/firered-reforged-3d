@@ -201,7 +201,6 @@ def test_from_every_landing_of_a_floor_with_a_boulder_switch_some_door_is_reache
             assert any((x + dx, z + dz) in doors for x, z in got for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1), (0, 0))), (layer["firered"], at)
 
 
-
 def test_nothing_is_laid_on_a_gate_s_own_cell_but_what_firered_has_there():
     zone = {"cells": ["......", "......"]}
     layer = {"cells": {"npc:1": [3, 0], "npc:2": [2, 0], "hidden:9,9": [3, 1], "warp:0,0": [0, 0]},
@@ -228,3 +227,17 @@ def test_a_gate_s_cells_that_touch_only_at_a_corner_are_two_gates():
     assert gates.apart(layer) == 2
     assert [g["cells"] for g in layer["gates"]] == [[[19, 11], [20, 11]], [[28, 15]], [[27, 16]], [[1, 1], [3, 3]]]
     assert all(g["opens"] == opens and g["make"] == "barrier" and g["shut"] for g in layer["gates"][:3])
+
+
+def test_every_piece_the_layers_place_says_it_is_ours(tmp_path):
+    (tmp_path / "layers").mkdir()
+    made = {"cells": [[1, 1]], "model": None, "make": "barrier", "shut": True}
+    theirs = {"cells": [[2, 2]], "model": "kairiki_wall.gfbmdl", "spot": "z:object:1", "shut": True}
+    layer = {"gates": [made, theirs], "blocked": [{"cell": [0, 0], "what": "tree"}], "pc": None,
+             "also": [{"doors_made": [{"cell": [3, 3], "to": "there", "event": "warp:1,1"}], "pc": {"cell": [4, 4], "from": [4, 5]}}]}
+    path = tmp_path / "layers" / "z.json"
+    path.write_text(json.dumps(layer), encoding="utf-8")
+    gates.mark_ours(str(tmp_path))
+    got = json.loads(path.read_text(encoding="utf-8"))
+    assert [g.get("ours") for g in got["gates"]] == [True, None]
+    assert got["blocked"][0]["ours"] and got["also"][0]["doors_made"][0]["ours"] and got["also"][0]["pc"]["ours"]
