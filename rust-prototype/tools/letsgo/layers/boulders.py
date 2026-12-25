@@ -1,5 +1,6 @@
 """The STRENGTH puzzles on the plan: every boulder on its cell, every floor switch and hole FireRed's boulders can be pushed to, searched
 push by push. FireRed's own grid says which of them a boulder reaches; the plan must reach as many."""
+import heapq
 from collections import deque
 
 import anchors
@@ -40,6 +41,37 @@ def pushes(ground, box, starts):
                 got.add(ahead)
                 todo.append((ahead, box_at))
     return got
+
+
+def trail(ground, box, goal, start):
+    """(cells the player walks and stands on, cells the boulder lies on) of the push solution from `start` with the fewest pushes, then
+    steps, that leaves the boulder on `goal`; None where there is none. `ground` holds no other boulder."""
+    if start not in ground or start == box:
+        return None
+    came, todo = {(box, start): None}, [(0, 0, box, start)]
+    best = {(box, start): (0, 0)}
+    while todo:
+        shoves, steps, at, me = heapq.heappop(todo)
+        if at == goal:
+            walked, lain, state = set(), set(), (at, me)
+            while state:
+                lain.add(state[0])
+                walked.add(state[1])
+                state = came[state]
+            return walked, lain
+        for dx, dy in STEPS:
+            to = (me[0] + dx, me[1] + dy)
+            if to not in ground:
+                continue
+            ahead = (at[0] + dx, at[1] + dy) if to == at else at
+            if to == at and ahead not in ground:
+                continue
+            cost = (shoves + (to == at), steps + 1)
+            if cost < best.get((ahead, to), (10 ** 9, 0)):
+                best[(ahead, to)] = cost
+                came[(ahead, to)] = (at, me)
+                heapq.heappush(todo, (*cost, ahead, to))
+    return None
 
 
 def solve(ground, boulders, goals, starts, opens=None):

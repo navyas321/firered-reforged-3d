@@ -98,7 +98,8 @@ def test_every_row_names_a_real_part_and_changes_something():
                 for p in mesh['polys']:
                     if p['material'] == mi and 3 in cols:
                         raw += [cols[3][v] for v in set(p['faces'])]
-            if raw and tuple(char2glb.eye_rest_translate_by_rule(mat, raw)) == tuple(r['value']):
+            row = tuple(char2glb.laid_translate(t, mat['values'].get('ColorUVScale' + a, 1.0)) for t, a in zip(r['value'], 'UV'))
+            if raw and tuple(char2glb.eye_rest_translate_by_rule(mat, raw)) == row:
                 failures.append('%s %s: the row gives what the rule gives; remove it' % (r['pack'], r['part']))
     assert not failures, '\n'.join(failures)
 

@@ -33,3 +33,10 @@ def test_the_cut_lies_on_the_rocks_the_model_draws_where_it_can(monkeypatch):
     monkeypatch.setattr(parted, "drawn", lambda world, zone: {(5, 0), (5, 1), (5, 2)})
     parted.keep(maps, zones, layers, "w")
     assert {tuple(b["cell"]) for b in layers[0]["blocked"]} == {(5, 0), (5, 1), (5, 2)}
+
+
+def test_the_edge_into_the_next_map_is_guarded_though_the_run_lays_no_layer_of_it():
+    """Route 20's east edge leads to Route 19, which a run of Cinnabar alone does not lay: the rock left that edge to both sides."""
+    place = {"connections": [{"direction": "right", "map": "next"}]}
+    zones = {"z": {"cells": ["~~~"], "joins": [{"to": "y", "side": "east", "offset": [3, 0]}]}, "y": {"cells": ["~~"]}}
+    assert parted.side_cells(place, "east", {"z": {(2, 0)}}, {"z": (0, 0)}, zones, []) == {(2, 0)}

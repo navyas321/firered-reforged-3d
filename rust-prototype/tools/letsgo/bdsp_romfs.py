@@ -25,7 +25,9 @@ import sys
 
 # the ticket's data block comes after its signature, whose size depends on the signature type (files.rs `ticket_data_offset`)
 SIG = {0x10000: 0x200 + 0x3C, 0x10003: 0x200 + 0x3C, 0x10001: 0x100 + 0x3C, 0x10004: 0x100 + 0x3C, 0x10002: 0x3C + 0x40, 0x10005: 0x3C + 0x40}
-BRILLIANT_DIAMOND = 0x0100000011D90000     # the game's title id; its update is this | 0x800
+BRILLIANT_DIAMOND = 0x0100000011D90000     # the games' title ids (installer/src/files.rs); each update is its game's | 0x800
+SHINING_PEARL = 0x010018E011D92000
+GAMES = (BRILLIANT_DIAMOND, SHINING_PEARL)
 
 
 class RomfsError(Exception):
@@ -123,14 +125,14 @@ def remove_tree(path):
         shutil.rmtree(path)
 
 
-def unpack(game, keys, out, update=None, hactool='hactool', game_id=BRILLIANT_DIAMOND):
+def unpack(game, keys, out, update=None, hactool='hactool', games=GAMES):
     """Opens the game (and its update) into <out>/romfs. Returns that folder. Raises RomfsError with a plain sentence."""
     tool = hactool if isinstance(hactool, list) else [hactool]
     work = os.path.join(out, 'work')
     remove_tree(work)
     os.makedirs(os.path.join(work, '.switch'))
     env = dict(os.environ, HOME=work, USERPROFILE=work)
-    ids = []
+    ids, opened = [], None
     try:
         for label, nsp in (('game', game), ('update', update)):
             if nsp is None:
@@ -141,9 +143,11 @@ def unpack(game, keys, out, update=None, hactool='hactool', game_id=BRILLIANT_DI
             tik, program = pick_files(folder)
             with open(tik, 'rb') as f:
                 rights, key = ticket_keys(f.read())
-            want = game_id | (0x800 if label == 'update' else 0)
-            if title_id(rights) != want:
-                raise RomfsError('this is not Pokemon Brilliant Diamond%s' % (' (its update)' if label == 'update' else ''))
+            title = title_id(rights)
+            if label == 'game' and title in games:
+                opened = title
+            elif label == 'game' or title != opened | 0x800:
+                raise RomfsError('this is not Pokemon Brilliant Diamond or Shining Pearl%s' % (' (its update)' if label == 'update' else ''))
             ids.append((rights, key))
             shutil.move(program, os.path.join(work, label + '.nca'))
         with open(os.path.join(work, '.switch', 'title.keys'), 'w') as f:
