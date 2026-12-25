@@ -257,3 +257,31 @@ def test_the_cells_room_is_made_with_the_walls_and_things_the_scene_adds_and_not
     nodes = json.loads(data[20:20 + size])['nodes']
     assert nodes == [{'name': 'mesh_floor_00'}, {'name': 'mesh_demo_wall_09', 'mesh': 1}]
     assert struct.unpack_from('<I', data, 8)[0] == len(data) and data.endswith(b'body')
+
+
+def test_a_picture_of_two_offsets_is_the_shimmer_of_the_air_and_no_colour_to_show(tmp_path):
+    """BILL's flash: the blur's picture holds where the screen behind is bent from (red and green, no blue, no see-through); drawn as a
+    colour it laid a yellow sheet over the whole picture (the owner's reel, 12-24). A mask and a smoke are drawn as before."""
+    from PIL import Image
+    for name, pixels in (('bend', [(255, 0, 0, 255), (0, 255, 0, 255)]), ('mask', [(255, 255, 255, 255), (0, 0, 0, 0)])):
+        img = Image.new('RGBA', (2, 1))
+        img.putdata(pixels)
+        img.save(tmp_path / (name + '.png'))
+    emitters = [{'alpha': [[0, 0.7]], 'picture': {'file': 'bend.png'}}, {'alpha': [[0, 0.7]], 'picture': {'file': 'mask.png'}}, {'alpha': [[0, 1]]}]
+    assert [e['alpha'] for e in trade.unseen_offsets(emitters, str(tmp_path))] == [[[0.0, 0.0]], [[0, 0.7]], [[0, 1]]]
+
+
+def test_a_part_of_the_scene_stands_at_its_own_place_and_a_part_that_moves_keeps_its_way():
+    """The slide's smoke says 7 metres along from the file's point, the machine's window 1.6 metres up: read from no place they lay
+    at the room's corner and on the floor. A moving part's keys say where it is already."""
+    way = {True: [{'path': [[0, 7.0, 0.0, 0.0]]}, {'path': [[9, 14.0, 0.0, 0.0]]}, {}], False: [{}, {'path': [[9, 7.0, 0.0, 0.0]]}, {}]}
+    got = trade.placed_emitters(b'', lambda data, world=False: [dict(e) for e in way[world]])
+    assert got == [{'path': [[0, 7.0, 0.0, 0.0]]}, {'path': [[9, 7.0, 0.0, 0.0]]}, {}]
+
+
+def test_the_computers_light_adds_to_what_is_there_and_covers_nothing():
+    """Let's Go's frame at BILL's computer shows the wall's seams through the screen's light; drawn over, it was a cyan disc 4 m across."""
+    emitters = [{'name': 'light', 'blend': 'over', 'alpha': [[0.0, 1.0]]}, {'name': 'light', 'blend': 'add', 'alpha': [[0.0, 0.35]]},
+                {'name': 'smoke_C', 'blend': 'over', 'alpha': [[0.0, 1.0]]}]
+    got = trade.screen_lights(emitters)
+    assert [(e['blend'], e['alpha']) for e in got] == [('add', [[0.0, 0.22]]), ('add', [[0.0, 0.35]]), ('over', [[0.0, 1.0]])]

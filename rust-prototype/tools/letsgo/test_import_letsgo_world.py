@@ -111,10 +111,10 @@ def test_no_memory_stops_the_run_and_is_no_zone_s_fault(tmp_path, monkeypatch):
 
 
 def test_the_stage_makes_firered_s_added_places_and_then_their_second_dress(tmp_path, monkeypatch):
-    """The two steps run for real on a made-up game: a chamber Let's Go lacks and an upper floor of a Center (which gets nothing)."""
+    """The two steps run for real on a made-up game: a room Let's Go lacks and an upper floor of a Center (which gets nothing)."""
     out = game(tmp_path)
     cells = [0x3400 if y == 0 or x == 0 else 0x3000 for y in range(5) for x in range(6)]
-    place = dict(id='tanoby_ruins_monean_chamber', indoor=True, map_type='MAP_TYPE_UNDERGROUND', tiles=['a' * 6] * 5, cells=cells, behaviors=[0] * 30,
+    place = dict(id='lost_cave_room1', indoor=True, map_type='MAP_TYPE_UNDERGROUND', tiles=['a' * 6] * 5, cells=cells, behaviors=[0] * 30,
                  terrains=[0] * 30, encounter_types=[0] * 30, connections=[], npcs=[], signs=[], hidden_items=[], coords=[],
                  warps=[dict(at=[2, 4], map='made_town', to=[1, 1])])
     upstairs = dict(place, id='made_center_2f')
@@ -141,16 +141,16 @@ def test_the_stage_makes_firered_s_added_places_and_then_their_second_dress(tmp_
         born = json.load(f)
     assert 'cave' in born['floor_kinds'].values() and born['walls'][0] == 'r' * 6      # born with its cell table (world/added_cells.py)
     world = os.path.join(out, 'world')
-    assert sorted(os.listdir(os.path.join(world, 'zones'))) == ['made_meadow.json', 'tanoby_ruins_monean_chamber.json']
+    assert sorted(os.listdir(os.path.join(world, 'zones'))) == ['lost_cave_room1.json', 'made_meadow.json']
     with open(os.path.join(world, 'zones', 'made_meadow.json')) as f:
         open_air = json.load(f)
     assert open_air['border'] == 'tttt' and 'border' not in born      # what FireRed draws past an open-air place's edge
-    with open(os.path.join(world, 'zones', 'tanoby_ruins_monean_chamber.json')) as f:
+    with open(os.path.join(world, 'zones', 'lost_cave_room1.json')) as f:
         zone = json.load(f)
     # caves-in-daylight: an added cave is lit as a cave, not as a room
     assert (zone['kind'], zone['light'], zone['light_level']) == ('cave', 'dungeon', 0.3)
     assert zone['toward'] == dict(directed=[[0, -1, 1]] * 4, shadow=[0, -1, 1])
-    assert ('tanoby_ruins_monean_chamber', 'ruin_room') in dressed
+    assert ('lost_cave_room1', 'turnback') in dressed
 
 
 def test_without_brilliant_diamond_s_files_the_second_dress_is_said_to_be_left_out(tmp_path):
@@ -351,3 +351,123 @@ def test_beside_other_importers_the_world_claims_what_its_largest_place_takes(tm
     steps[0] = lambda romfs, world, say: seen.append(stage.par.read_figure(stage.par.claim_file(claims, os.getpid())))
     stage.make('romfs', game(tmp_path), say=lambda line: None, steps=steps)
     assert seen == [stage.LARGEST] and not os.path.exists(stage.par.claim_file(claims, os.getpid()))
+
+
+def test_a_run_of_named_places_takes_what_was_read_last_time_while_nothing_it_was_read_from_changed(tmp_path, monkeypatch):
+    """The reading cost every run of the standing world minutes, whatever places it named. The layers and the added places are made every time:
+    a kept copy of theirs did not see every file they read."""
+    ran = []
+    out = game(tmp_path)
+    data = tmp_path / 'data'
+    monkeypatch.setenv('FR3D_WORLD_READ_CACHE', str(tmp_path / 'kept'))
+
+    def read(romfs, world, say):
+        ran.append('read')
+        with open(data / 'world.json') as f:
+            said = f.read()
+        os.makedirs(os.path.join(world, 'zones'), exist_ok=True)
+        with open(os.path.join(world, 'zones', 'a.json'), 'w') as f:
+            f.write(said)
+
+    def lay(world, data):
+        ran.append('lay')
+        with open(os.path.join(data, 'field.json')) as f:
+            f.read()
+        os.makedirs(os.path.join(world, 'layers'), exist_ok=True)
+        with open(os.path.join(world, 'layers', 'a.json'), 'w') as f:
+            f.write('laid')
+        return 'laid'
+    add = lambda world, data, say: ran.append('added')
+
+    def make(romfs, world, work, log, only=None):
+        with open(os.path.join(world, 'zones', 'a.json')) as f:
+            ran.append(f.read())
+        with open(os.path.join(world, 'zones', 'a.json'), 'w') as f:
+            f.write('{"shut": "by the maker"}')
+
+    def dress(second, world, say, only=None):
+        return []
+    run = lambda only: stage.make('romfs', out, say=lambda line: None, steps=(read, lay, add, make, dress), **only)
+    run(dict(only=['a']))
+    assert ran[:3] == ['read', 'lay', 'added']
+    first = ran[3]      # the zone as the reading, the added places and the arenas leave it
+    ran.clear()
+    run(dict(only=['a']))
+    assert ran == ['lay', 'added', first], 'the zones are as the reading left them, not as the maker did'
+    with open(os.path.join(out, 'world', 'layers', 'a.json')) as f:
+        assert f.read() == 'laid'
+    (data / 'world.json').write_text('{"new": 1}')
+    ran.clear()
+    run(dict(only=['a']))
+    assert ran[:3] == ['read', 'lay', 'added'] and '"new": 1' in ran[3]
+    ran.clear()
+    run({})
+    assert ran[0] == 'read', 'a run of the whole world reads it'
+
+
+def test_a_run_of_named_places_writes_those_and_the_places_their_borders_touch_and_no_other(tmp_path, monkeypatch):
+    """A run that named a few places wrote every place's zone and layer again, so an older copy took another seat's place back."""
+    out = game(tmp_path)
+    data = tmp_path / 'data'
+    monkeypatch.delenv('FR3D_WORLD_READ_CACHE', raising=False)
+    world = os.path.join(out, 'world')
+
+    def put(folder, name, what):
+        os.makedirs(os.path.join(folder, os.path.dirname(name)), exist_ok=True)
+        with open(os.path.join(folder, name), 'w') as f:
+            json.dump(what, f)
+
+    def read(romfs, world, say):
+        said = json.loads((data / 'world.json').read_text() or '{}').get('rule', 1)
+        for name, to in (('a', 'b'), ('b', 'a'), ('c', None)):
+            put(world, 'zones/%s.json' % name, {'zone': name, 'rule': said, 'light': name, 'joins': [{'to': to}] if to else []})
+        put(world, 'index.json', {'zones': ['a', 'b', 'c'], 'areas': {n: [n] for n in 'abc'}, 'start': said})
+        put(world, 'lights.json', {'sets': {n: said for n in 'abc'}})
+
+    def lay(world, data):
+        said = json.loads(open(os.path.join(data, 'world.json')).read() or '{}').get('rule', 1)
+        for name in 'abc':
+            put(world, 'layers/%s.json' % name, {'zone': name, 'rule': said})
+        return 'laid'
+    steps = (read, lay, lambda world, data, say: None, lambda romfs, world, work, log, only=None: None, lambda second, world, say, only=None: [])
+    run = lambda **only: stage.make('romfs', out, say=lambda line: None, steps=steps, **only)
+    (data / 'world.json').write_text('{}')
+    run()
+    files = lambda: {n: open(os.path.join(world, n), 'rb').read() for n in ('zones/a.json', 'zones/b.json', 'zones/c.json', 'layers/a.json', 'layers/b.json',
+                                                                           'layers/c.json')}
+    before = files()
+    (data / 'world.json').write_text('{"rule": 2}')
+    run(only=['a'])
+    after = files()
+    assert [n for n in sorted(before) if after[n] != before[n]] == ['layers/a.json', 'layers/b.json', 'zones/a.json', 'zones/b.json']
+    with open(os.path.join(world, 'lights.json')) as f:
+        assert json.load(f)['sets'] == {'a': 2, 'b': 2, 'c': 1}
+    with open(os.path.join(world, 'index.json')) as f:
+        assert json.load(f)['zones'] == ['a', 'b', 'c']
+    assert not os.path.exists(os.path.join(world, '.named'))
+
+
+def test_a_keeping_stands_whole_until_the_next_one_is_whole_and_takes_its_name(tmp_path, monkeypatch):
+    """Two runs side by side keep the reading in one place: the second removed the first's before it had written its own."""
+    import read_cache
+    world, data, kept = tmp_path / 'world', tmp_path / 'data', str(tmp_path / 'kept' / 'read')
+    (world / 'zones').mkdir(parents=True)
+    data.mkdir()
+    (world / 'zones' / 'a.json').write_text('one')
+    read_cache.watch()
+    read_cache.keep(kept, str(world), str(data), 'romfs')
+
+    def broke(*args, **more):
+        raise OSError('the disk is full')
+    (world / 'zones' / 'a.json').write_text('two')
+    with monkeypatch.context() as m:
+        m.setattr(read_cache.shutil, 'copytree', broke)
+        read_cache.watch()
+        read_cache.keep(kept, str(world), str(data), 'romfs')      # nothing kept is no fault: the run goes on
+    assert read_cache.take(kept, str(tmp_path / 'other'), str(data), 'romfs', say=lambda line: None)
+    assert (tmp_path / 'other' / 'zones' / 'a.json').read_text() == 'one'
+    read_cache.watch()
+    read_cache.keep(kept, str(world), str(data), 'romfs')
+    assert read_cache.take(kept, str(tmp_path / 'third'), str(data), 'romfs', say=lambda line: None)
+    assert (tmp_path / 'third' / 'zones' / 'a.json').read_text() == 'two'
+    assert [n[:5] for n in os.listdir(kept)] == ['read-'], 'one keeping for one key, and no half of one'

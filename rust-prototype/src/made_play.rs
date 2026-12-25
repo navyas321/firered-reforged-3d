@@ -460,7 +460,7 @@ pub(super) fn draw(
         }
         (s, &m.files)
     });
-    lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", drawn, camera.0.rotation, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), MOVES_FADE, false));
+    lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", drawn, &camera.0, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), MOVES_FADE, false));
 }
 
 /// What a particle's entity is asked for by the query that moves it again.
@@ -471,12 +471,12 @@ type Held<'w, M> = (Entity, Mut<'w, Transform>, Mut<'w, MeshMaterial3d<M>>, Mut<
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, server: &AssetServer, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>,
     (twos, bends): (&mut Assets<TwoColour>, &mut Assets<Bend>), made: &mut Made, root: &str,
-    sprites: impl Iterator<Item = (made_move::Sprite, &'a std::collections::HashMap<String, Vec<made_move::Emitter>>)>, eye: Quat,
+    sprites: impl Iterator<Item = (made_move::Sprite, &'a std::collections::HashMap<String, Vec<made_move::Emitter>>)>, camera: &Transform,
     mut entities: impl Iterator<Item = Held<'w, StandardMaterial>>, mut entities_two: impl Iterator<Item = Held<'w, TwoColour>>,
     mut entities_bend: impl Iterator<Item = Held<'w, Bend>>, mark: T,
     // The scene's depth, whether these sprites thin by it, and whether they are the made world's.
     (depth, fades, world): (&Handle<Image>, bool, bool)) {
-    let turned = eye;
+    let turned = camera.rotation;
     let quad = made.quad.get_or_insert_with(|| meshes.add(Rectangle::new(1., 1.))).clone();
     for (s, files) in sprites {
         let Some(emitter) = files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
@@ -491,7 +491,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let (shape, place) = match &emitter.mesh {
             _ if strip => (meshes.add(strip_mesh(&s, turned * Vec3::Z)), Transform::from_translation(Vec3::from(s.pos))),
             Some(data) => {
-                let rotation = mesh_turn(&emitter.draw, &s, turned);
+                let rotation = mesh_turn(&emitter.draw, &s, turned, camera.translation - Vec3::from(s.pos));
                 (
                     made.meshes.entry((s.file.clone(), s.emitter)).or_insert_with(|| meshes.add(particle_mesh(data))).clone(),
                     Transform { translation: Vec3::from(s.pos), rotation, scale: mesh_scale(&s) },
@@ -659,10 +659,16 @@ fn mesh_scale(s: &made_move::Sprite) -> Vec3 {
 
 /// How a particle's mesh is turned: about the upright, or as its whole start turn says; a stretched one is made along +y and
 /// lies along its flight (which the camera has already turned, where it flies before the lens).
-fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat) -> Quat {
+fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat, to_eye: Vec3) -> Quat {
     let rotation = s.turn3.map_or_else(|| Quat::from_rotation_y(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z));
     if let Some(way) = s.along.filter(|_| draw == "stretched") {
-        return Quat::from_rotation_arc(Vec3::Y, Vec3::from(way)) * rotation;
+        // Laid along its way, rolled about it until its own z axis points at the eye (which face shows is a reading), then the
+        // particle's turn about its length. The emitter's turn is in the way it flies and is not taken again.
+        let way = Vec3::from(way).normalize_or_zero();
+        let lay = Quat::from_rotation_arc(Vec3::Y, way);
+        let (front, wanted) = (lay * Vec3::Z, (to_eye - way * way.dot(to_eye)).normalize_or_zero());
+        let roll = if wanted == Vec3::ZERO { 0. } else { way.dot(front.cross(wanted)).atan2(front.dot(wanted)) };
+        return Quat::from_axis_angle(way, roll) * lay * Quat::from_rotation_y(s.turn);
     }
     // Before the lens a mesh turns with the camera.
     if s.lens { eye * rotation } else { rotation }
@@ -670,6 +676,28 @@ fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat) -> Quat {
 
 #[cfg(test)]
 mod tests {
+
+    /// HYPER BEAM's and HYDRO PUMP's beam is a half shell: laid along its flight and no more, its hollow faced the ground and the
+    /// camera saw a level plate edge on. Rolled about its way, its own z axis points at the eye.
+    #[test]
+    fn a_stretched_mesh_rolls_to_the_eye() {
+        use super::{made_move, mesh_turn};
+        use bevy::prelude::{Quat, Vec3};
+        let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+            {"count":1,"life":60,"size":[1,1,1],"draw":"stretched","speed":0.005,"direction":[0,0,1]}]}}"#;
+        let made = made_move::Made::parse(text).expect("the made-up move reads");
+        let mut s = made.sprites(10., |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. }).remove(0);
+        s.along = Some([0., 0., -1.]);
+        for (eye, wanted) in [(Vec3::new(1., 0.25, 2.8), Vec3::new(0.97, 0.24, 0.)), (Vec3::new(-1., 0.25, 2.8), Vec3::new(-0.97, 0.24, 0.))] {
+            let turn = mesh_turn("stretched", &s, Quat::IDENTITY, eye);
+            assert!((turn * Vec3::Z).abs_diff_eq(wanted, 0.01), "{eye:?}: {:?}", turn * Vec3::Z);
+            assert!((turn * Vec3::Y).abs_diff_eq(-Vec3::Z, 1e-4), "it still lies along its way");
+        }
+        // The emitter's turn is in the way it flies; the roll takes no more of it.
+        s.turn3 = Some([3.14159, 0., 0.]);
+        let turn = mesh_turn("stretched", &s, Quat::IDENTITY, Vec3::new(1., 0.25, 2.8));
+        assert!((turn * Vec3::Z).abs_diff_eq(Vec3::new(0.97, 0.24, 0.), 0.01), "{:?}", turn * Vec3::Z);
+    }
 
     #[test]
     fn a_mesh_is_made_as_large_as_its_file_says_each_way() {
@@ -694,9 +722,9 @@ mod tests {
         let made = made_move::Made::parse(text).expect("the made-up move reads");
         let mut s = made.sprites(10., |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. }).remove(0);
         s.along = Some([0., 0., 1.]);
-        let end = mesh_turn("stretched", &s, Quat::IDENTITY) * Vec3::Y;
+        let end = mesh_turn("stretched", &s, Quat::IDENTITY, Vec3::X) * Vec3::Y;
         assert!(end.abs_diff_eq(Vec3::Z, 1e-4), "{end:?}");
-        assert!((mesh_turn("mesh", &s, Quat::IDENTITY) * Vec3::Y).abs_diff_eq(Vec3::Y, 1e-4), "one that is not stretched stands as made");
+        assert!((mesh_turn("mesh", &s, Quat::IDENTITY, Vec3::X) * Vec3::Y).abs_diff_eq(Vec3::Y, 1e-4), "one that is not stretched stands as made");
     }
     /// A particle's picture is drawn far larger than its pixels: read with the loader's own default (nearest) its edges are steps.
     #[test]
@@ -745,7 +773,7 @@ mod tests {
             let sprite = made_move::Sprite { file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
                 second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, lens: false, strip: Vec::new(), lie: None };
             let mut made = Made::default();
-            lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), Quat::IDENTITY,
+            lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&lent, fades, world_s));
         }).unwrap();
         let twos = app.world().resource::<Assets<TwoColour>>();

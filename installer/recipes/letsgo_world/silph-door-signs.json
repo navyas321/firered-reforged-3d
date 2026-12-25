@@ -1,0 +1,18 @@
+{
+ "id": "silph-door-signs",
+ "areas": [
+  "t011r0402",
+  "t011r0403",
+  "t011r0404",
+  "t011r0405",
+  "t011r0406",
+  "t011r0407",
+  "t011r0408",
+  "t011r0409",
+  "t011r0410",
+  "t011r0411"
+ ],
+ "changes": "Silph Co.'s card key doors can be read and opened by pressing A at them",
+ "gains": "The story goes on through Silph Co.",
+ "at": "2.1.3"
+}

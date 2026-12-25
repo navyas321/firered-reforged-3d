@@ -1,0 +1,16 @@
+{
+ "id": "signs-can-be-read",
+ "areas": [
+  "t002r0101",
+  "t007r0103",
+  "t007r0503",
+  "t007r0601",
+  "t009gym01",
+  "t009r0202",
+  "t009r0204",
+  "t011r0410"
+ ],
+ "changes": "Switches, machines and signs that could not be reached can be read and used",
+ "gains": "Every sign and machine of the story answers",
+ "at": "2.1.3"
+}

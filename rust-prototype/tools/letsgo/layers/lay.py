@@ -9,22 +9,27 @@ import sys
 
 import alias
 import close
+import gates
+import met
 import own_people
+import pads
 import poses
 import plan
 
 
-def lay(world, data, read, rows=alias.ROWS):
+def lay(world, data, read, rows=alias.ROWS, only=None):
     if not os.path.exists(os.path.join(world, "index.json")):
         read(world)
     with open(os.path.join(data, "world.json"), encoding="utf-8") as f:
         maps = {m["id"]: m for m in json.load(f)["maps"]}
     with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
         field = json.load(f)
-    got = plan.run(world, maps, rows, field)
+    got = plan.run(world, maps, rows, field, only=only)      # `only`: a run of named places lays theirs (plan.wanted)
     plan.write(got, world)
     left = close.lay(world, maps, field, rows)
+    gates.signs_on_doors_of(world)
     mine = own_people.lay(world, maps)
+    mine += pads.keep_rooms_world(world, maps) + met.mend_world(world, data)
     return "\n".join([plan.report(got)] + left + mine + poses.lay(world, maps))
 
 

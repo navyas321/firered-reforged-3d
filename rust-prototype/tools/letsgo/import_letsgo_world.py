@@ -31,7 +31,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)      # before the importer's own modules: Setup starts a stage isolated (test_isolated_start.py)
 import arenas  # noqa: E402
+import named_write  # noqa: E402
 import par  # noqa: E402
+import read_cache  # noqa: E402
 import stopped  # noqa: E402
 for folder in ('layers', 'world'):
     sys.path.append(os.path.join(HERE, folder))
@@ -75,9 +77,9 @@ def reader(romfs, world, say):
     read.make(romfs, world, read.all_zones(romfs), say=say)
 
 
-def layers(world, data):
+def layers(world, data, only=None):
     import lay
-    return lay.lay(world, data, read=None)      # the zones are there: the reader ran
+    return lay.lay(world, data, read=None, only=only)      # the zones are there: the reader ran
 
 
 def maker(romfs, world, work, log, only=None):
@@ -147,9 +149,26 @@ def added(world, data, say):
             zone = added_cells.applied(maps[name], zone)
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(zone, f)
+    level_seams(world, [n for n in lacking if n not in rooms])
     say('world: %d places Let\'s Go lacks made (%d of them copies of its rooms), %d with a fault' % (len(lacking), len(rooms), len(faults)))
     for name, found in faults.items():
         say('world: %s: %s' % (name, found[0]))
+
+
+def level_seams(world, names):
+    """Added places that join meet at one height where a walk crosses (world/added_cells.py `levelled`)."""
+    from world import added_cells, skirt
+    zones = {}
+    for name in names:
+        path = os.path.join(world, 'zones', name + '.json')
+        if os.path.isfile(path):
+            with open(path, encoding='utf-8') as f:
+                zone = json.load(f)
+            if zone.get('kind') in skirt.OUTDOOR:
+                zones[name] = zone
+    for name in added_cells.levelled(zones):
+        with open(os.path.join(world, 'zones', name + '.json'), 'w', encoding='utf-8') as f:
+            json.dump(zones[name], f)
 
 
 ENVIRONMENTS = 'Data/StreamingAssets/AssetAssistant/Environments'
@@ -276,18 +295,37 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     mark = os.path.join(world, 'whole')
     if os.path.exists(mark):
         os.remove(mark)
-    say(SCREEN[0])
-    room()
-    read_zones(romfs, world, say)
+    # A run of named places over a whole world makes the reading, the layers and the added places apart and writes only those places (named_write.py).
+    stands = world
+    if only is not None and os.path.isfile(os.path.join(stands, 'index.json')):
+        world = os.path.join(stands, '.named')
+        shutil.rmtree(world, ignore_errors=True)
+        os.makedirs(world)
+    # (a tool's speed-up, tools/world_run.py: a run of named places takes a kept reading made of what is here now, read_cache.py)
+    kept = os.environ.get('FR3D_WORLD_READ_CACHE')
+    # a run of named places over a whole world writes theirs alone (named_write.py), so it lays theirs alone
+    few = sorted(only) if only is not None and world != stands else None
+    if not (kept and only is not None and read_cache.take(kept, world, data, romfs, say)):
+        if kept:
+            read_cache.watch()
+        say(SCREEN[0])
+        room()
+        read_zones(romfs, world, say)
+        if kept:
+            read_cache.keep(kept, world, data, romfs, say=say)
     say(SCREEN[1])
     room()
     # (an update keeps the world folder: the two layer steps write every layer, so one an earlier build left is taken out first)
     shutil.rmtree(os.path.join(world, 'layers'), ignore_errors=True)
-    say(lay_layers(world, data))
+    say(lay_layers(world, data, only=few) if few and lay_layers is layers else lay_layers(world, data))
     say(SCREEN[2])
     room()
     add_places(world, data, say)
     arenas.name_zones(world, arenas.read(romfs))      # where each place's battles are fought, for every zone read and added
+    if world != stands:
+        named_write.lay(world, stands, only)
+        shutil.rmtree(world, ignore_errors=True)
+        world = stands
     say(SCREEN[3])
     forget(world, os.environ.get('FR3D_LETSGO_WORLD_AREAS'))
     refused = []
@@ -310,7 +348,8 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     room()
     refused += [name for name in dress_places(second, world, say, **(dict(only=only) if only is not None else {})) if name not in refused]
     from world import bare
-    bare.report(world, say)      # what is walked over nothing drawn, by place: the collision's checks cannot see it
+    # what is walked over nothing drawn, by place: the collision's checks cannot see it (a run of named places: those it wrote)
+    bare.report(world, say, only=None if only is None else named_write.touching(world, world, only))
     from world import takes
     takes.report(world, say)     # the zones the game would refuse or choke on, found now and not at its start
     with open(mark, 'w') as f:

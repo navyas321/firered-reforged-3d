@@ -1,0 +1,10 @@
+{
+  "id": "ice-veins-light",
+  "areas": [
+    "icefall_cave_1f",
+    "icefall_cave_b1f"
+  ],
+  "changes": "The ice sheet's veins are a lighter blue",
+  "gains": "The ice in Icefall Cave no longer shows short dark streaks",
+  "at": "2.1.3"
+}
