@@ -1036,7 +1036,7 @@ mod lens_tests {
 mod view_fade_tests {
     #[test]
     fn a_particles_mesh_has_a_normal_for_every_point_and_its_program_fades_by_the_view_angle() {
-        let data = super::made_move::MeshData { pos: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], uv: vec![[0., 0.]; 3], uv2: Vec::new(), tris: vec![0, 1, 2], alpha: Vec::new() };
+        let data = super::made_move::MeshData { pos: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], uv: vec![[0., 0.]; 3], uv2: Vec::new(), colour: Vec::new(), tris: vec![0, 1, 2], alpha: Vec::new() };
         let mesh = super::particle_mesh(&data);
         let normals = mesh.attribute(bevy::prelude::Mesh::ATTRIBUTE_NORMAL).map_or(0, |a| a.len());
         assert_eq!(normals, 3);
@@ -1055,7 +1055,7 @@ mod view_fade_tests {
     /// seen for the 1.3 s HYPER BEAM's beam leaves the mouth. The card and every mesh name the same things per point.
     #[test]
     fn a_card_and_a_shaped_part_hold_the_same_things_by_point() {
-        let data = super::made_move::MeshData { pos: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], uv: vec![[0., 0.]; 3], uv2: Vec::new(), tris: vec![0, 1, 2], alpha: Vec::new() };
+        let data = super::made_move::MeshData { pos: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], uv: vec![[0., 0.]; 3], uv2: Vec::new(), colour: Vec::new(), tris: vec![0, 1, 2], alpha: Vec::new() };
         let (card, mesh) = (super::card_mesh(), super::particle_mesh(&data));
         assert_eq!(colours_of(&card), vec![[1.; 4]; 4]);
         let names = |m: &bevy::prelude::Mesh| m.attributes().map(|(a, _)| a.name).collect::<Vec<_>>();
@@ -1084,10 +1084,20 @@ mod view_fade_tests {
     }
 
     #[test]
+    fn a_meshs_own_colour_reaches_its_points_and_the_program_multiplies_by_it() {
+        // HYDRO PUMP's jet: blue at the points its file colours so, over the alpha it already holds.
+        let jet: super::made_move::MeshData = serde_json::from_str(r#"{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"alpha":[1,0.5,0],"colour":[[0.7,0.82,1],[1,1,1],[0.5,0.25,0]],"tris":[0,1,2]}"#).unwrap();
+        assert_eq!(colours_of(&super::particle_mesh(&jet)), vec![[0.7, 0.82, 1., 1.], [1., 1., 1., 0.5], [0.5, 0.25, 0., 0.]]);
+        let shader = crate::made_material::WGSL;
+        let (tinted, lit) = (shader.find("colour *= in.color.rgb;"), shader.find("let stood = max(colour.r"));
+        assert!(tinted.is_some() && tinted < lit, "the colour is multiplied among screen values, before they are made linear");
+    }
+
+    #[test]
     fn a_meshs_own_alpha_thins_it_point_by_point() {
         // HYPER BEAM's beam fades to nothing at its end on the target.
         let pos = vec![[0., 0., -13.], [1., 0., -5.], [0., 1., 5.]];
-        let data = super::made_move::MeshData { pos, uv: vec![[0., 0.]; 3], uv2: Vec::new(), tris: vec![0, 1, 2], alpha: vec![0., 0.2, 1.] };
+        let data = super::made_move::MeshData { pos, uv: vec![[0., 0.]; 3], uv2: Vec::new(), colour: Vec::new(), tris: vec![0, 1, 2], alpha: vec![0., 0.2, 1.] };
         let mesh = super::particle_mesh(&data);
         let Some(bevy::mesh::VertexAttributeValues::Float32x4(colours)) = mesh.attribute(bevy::prelude::Mesh::ATTRIBUTE_COLOR) else {
             panic!("the mesh holds no colour by point");

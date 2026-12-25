@@ -383,6 +383,9 @@ pub struct MeshData {
     /// The points' second places in the pictures, where the file holds them and a picture is read there.
     #[serde(default)]
     pub uv2: Vec<[f32; 2]>,
+    /// The points' own colour, where the file's program multiplies the picture by it.
+    #[serde(default)]
+    pub colour: Vec<[f32; 3]>,
     pub tris: Vec<u32>,
     /// The points' own alpha, where the file gives less than one anywhere.
     #[serde(default)]
