@@ -1159,8 +1159,16 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                             break;
                         }
                     }
-                    // (a push is one press of the recipe's: the key held on would take him after the boulder and count one press for two)
+                    // (a push of the recipe's is the push and the step into the cell the boulder left, its solver's one move; the game
+                    // stands him still while it rolls)
                     if place(&app) == from && pushed(stone, boulder_on(&app, ahead)) {
+                        settled(&mut app);
+                        for _ in 0..150 {
+                            key(&mut app, Some(way), false, false);
+                            if place(&app) != from || !idle(&app) {
+                                break;
+                            }
+                        }
                         settled(&mut app);
                         continue;
                     }

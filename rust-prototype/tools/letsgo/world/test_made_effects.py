@@ -215,8 +215,10 @@ def test_a_floor_mist_the_game_fades_by_depth_wears_its_grain_once(tmp_path, mon
     assert (e['picture']['across'], e['picture']['down'], e['picture']['frames']) == (2, 2, 4), e['picture']
     with Image.open(world / 'effects' / e['picture']['file']) as img:
         assert img.convert('RGBA').size == (8, 8)
-        assert img.convert('RGBA').getpixel((5, 4)) == (40, 40, 40, 40)     # the puff's fifth, not a twenty-fifth
-        assert img.convert('RGBA').getpixel((5, 6)) == (40, 40, 40, 40)     # whole: the game fades it at the floor
+        # The colour is the puff broken by its grain once; the see-through is the puff's own: the grain thinning it too left a
+        # quarter of the mist, patches on the water where Let's Go lays a veil over the whole floor.
+        assert img.convert('RGBA').getpixel((5, 4)) == (40, 40, 40, 200)
+        assert img.convert('RGBA').getpixel((5, 6)) == (40, 40, 40, 200)    # whole: the game fades it at the floor
 
 
 def test_an_emitter_whose_picture_lies_in_a_battle_effect_s_file_wears_it(tmp_path, monkeypatch):
