@@ -1,4 +1,4 @@
-{"id":"hung-clear-of-shelves","areas":["cerulean_house3","lavender_house1","lavender_house2","saffron_house"],
+{"id":"hung-clear-of-shelves","areas":["t004r0301","t005r0201","t005r0401","t011r0301"],
  "changes":"A wall map two cells wide hangs where the wall is clear over both cells",
  "gains":"Town maps in houses are no longer half behind a shelf or a clock",
  "at":"2.1.6"}
