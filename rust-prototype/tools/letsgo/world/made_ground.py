@@ -502,7 +502,7 @@ def banded(left, right, courses, straight=(False, False)):
                     return b
                 t = (u - a['up']) / (b['up'] - a['up'])
                 mix = lambda m, n: m + (n - m) * t
-                return dict(up=u, back=mix(a['back'], b['back']), up_value=mix(a['up_value'], b['up_value']),
+                return dict(b, up=u, back=mix(a['back'], b['back']), up_value=mix(a['up_value'], b['up_value']),
                             fringe=a['fringe'] and b['fringe'] and (a['fringe'][0], mix(a['fringe'][1], b['fringe'][1])),
                             colour=tuple(int(round(mix(m, n))) for m, n in zip(a['colour'], b['colour'])))
         return rows[-1]
@@ -978,7 +978,7 @@ def course_mesh(courses, wear):
                     fringe = (s * row['fringe'][0], row['fringe'][1]) if worn else (-0.05, 0.9)
                 data += struct.pack('<12f4B', p[0] * UNITS, p[1] * UNITS, p[2] * UNITS, *n,
                                     p[0] / 3, -p[2] / 3, s * profile['rate'], row['up_value'], *fringe, *row['colour'])
-            polys.setdefault(profile['material'], []).extend([count, count + 1, count + 2, count, count + 2, count + 3])
+            polys.setdefault(rows[1].get('material', profile['material']), []).extend([count, count + 1, count + 2, count, count + 2, count + 3])
             count += 4
     attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3)] + [dict(type=k, fmt=0, count=2) for k in (3, 4, 5)] + [dict(type=7, fmt=3, count=4)]
     return dict(polys=[dict(material=m, faces=f) for m, f in sorted(polys.items())], attrs=attrs, data=bytes(data))

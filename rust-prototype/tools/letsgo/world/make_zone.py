@@ -3341,7 +3341,7 @@ def ground_wear(romfs, world, work, entry, table):
             roles['lid'] = over[0], said and said[1], over[1]
             rock = entry.get('rock')
             if rock and rock.get('top') and 'foot' not in rock:      # a cave's rock, never a room's wall: its course's own rows
-                got = made_edges.profile(model, source[3], asked['material'], 1.0, CLIFF_ROWS['cave'])
+                got = made_edges.profile(model, source[3], asked['material'], 1.0, CLIFF_ROWS['cave'], worn_by_row=True)
                 if got:
                     roles['course_cave'] = None, {'whole': dict(got, material=found, donor=asked.get('from', entry['from']))}, 1.0
                 else:

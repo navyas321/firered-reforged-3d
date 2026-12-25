@@ -384,10 +384,11 @@ def upright(model, placed, name, length, count, high):
     return straights(model, placed, (name, 'edge_' + name), length, count, high=high, upright=True)
 
 
-def profile(model, placed, name, high, heights, standing=False):
+def profile(model, placed, name, high, heights, standing=False, worn_by_row=False):
     """The rows of one course `high` cells of the cliff `name`, read from one complete cut of it, at the row `heights` (cells over its foot):
     dict(high, rate (its pictures' run a cell), rows: [dict(up, back (cells behind the foot), up_value (the second set's height), fringe
-    ((the third set's run a cell, its height) or None on the bare rock), colour)]). None where the source has no whole cut."""
+    ((the third set's run a cell, its height) or None on the bare rock), colour)]). None where the source has no whole cut. `worn_by_row`:
+    each row also says the material the donor wears up to it (`material`), for a course that changes its material up its height."""
     cut_of = upright if standing else course
     found = next((f for n in (2, 1, 4) for f in [cut_of(model, placed, name, n, 3, high)] if f), None)
     if not found:
@@ -395,10 +396,12 @@ def profile(model, placed, name, high, heights, standing=False):
     cut, (mx, level, _) = found[0]
     points = {}      # (mesh, vertex) -> (x, height over the foot, z, second set, third set, colour)
     read = {}
+    spans = []      # (the height of a face's middle over the foot, its material)
     for f in faced(cut, placed, name):
         if min(p[1] for p in f[6]) - level < -0.02:      # a skirt under the foot: not a row of the course
             continue
         mesh = cut['meshes'][f[0]]
+        spans.append((f[3][1] - level, mesh['polys'][f[1]]['material']))
         if f[0] not in read:
             form = '<' + ''.join(gf2glb.FS[a['fmt']][0] * a['count'] for a in mesh['attrs'])
             read[f[0]] = list(struct.iter_unpack(form, bytes(mesh['data'])))
@@ -424,6 +427,10 @@ def profile(model, placed, name, high, heights, standing=False):
         rows.append(dict(up=round(h / high, 4) if h < high else 1.0, z=mean(lambda v: v[2]), up_value=round(mean(lambda v: v[3][1]), 3), fringe=fringe,
                          colour=tuple(int(round(mean(lambda v, i=i: v[5][i]))) for i in range(4))))
     rows[-1]['up'] = 1.0      # the last row is the crest, on the land
+    for n, row in enumerate(rows if worn_by_row else ()):      # the band under a row (the foot's row: the band over it)
+        low, top = heights[max(n - 1, 0)], heights[max(n, 1)]
+        within = [material for h, material in spans if low <= h < top] or [min(spans, key=lambda s: abs(s[0] - (low + top) / 2))[1]]
+        row['material'] = max(sorted(set(within)), key=within.count)
     foot = rows[0]['z']
     for row in rows:
         row['back'] = round(foot - row.pop('z'), 3)

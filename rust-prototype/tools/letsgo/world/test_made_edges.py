@@ -436,3 +436,16 @@ def test_a_corner_wholly_under_the_water_is_no_sea_rock_s_corner():
     deep = lambda bone, point, direction=False: at_cells(model)(bone, point, direction) if direction else [
         v - (0.5 if n == 1 else 0) for n, v in enumerate(at_cells(model)(bone, point, direction))]
     assert made_edges.corner(model, deep, 'cliff0', over=0.0)[1][1] == 0.0      # not lifted a cell by its footing
+
+
+def test_a_course_s_rows_say_which_material_the_donor_wears_up_to_each():
+    """A cave's course: its foot's material to the seam, the upper one from there to the crest."""
+    donor = banded_donor()
+    donor['materials'] = [dict(name='cliff03_grd002', shader='FieldCliffShader01'), dict(name='cliff03_grd004', shader='FieldCliffShader01')]
+    mesh = donor['meshes'][0]
+    faces = mesh['polys'][0]['faces']      # five bands of two quads each, twelve corners a band, the foot first
+    mesh['polys'] = [dict(material=0, faces=faces[:24]), dict(material=1, faces=faces[24:])]
+    placed = lambda bone, v, direction=False: tuple(v) if direction else tuple(c / 100 for c in v)
+    got = made_edges.profile(donor, placed, 'cliff03', 1.0, (0.0, 0.39, 0.88, 1.0), worn_by_row=True)
+    assert [r['material'] for r in got['rows']] == [0, 0, 1, 1]
+    assert 'material' not in made_edges.profile(donor, placed, 'cliff03', 1.0, (0.0, 1.0))['rows'][0]

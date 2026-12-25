@@ -1016,3 +1016,16 @@ def test_a_cave_s_rim_is_laid_where_z_is_past_x():
     assert [c for c in crest if abs(c[0] / made_ground.UNITS - 1) < 1e-3 and abs(c[2] / made_ground.UNITS - 8.5) < 1e-3]
     assert all(c[10] > -0.04 for c in crest)
     assert all(abs(c[8] - (c[0] - c[2]) / made_ground.UNITS * 0.5) < 2 for c in corners)
+
+
+def test_a_cave_s_band_wears_its_row_s_material():
+    shapes = made_ground.faces(_cave('######', '#....#', '######'), {'r': 1.0}, lambda role: 'cave')
+    rows = [dict(up=u, back=u * 0.5, up_value=u, fringe=None, colour=(255, 255, 255, 255), material=m)
+            for u, m in ((0.0, 0), (0.37, 0), (0.9, 1), (1.0, 1))]
+    wear = {'course_cave': (None, {'whole': dict(high=1.0, rows=rows, material=0, rate=1.0, donor='d')}, 1.0)}
+    mesh = made_ground.model_of({'course_cave': shapes['course_cave']}, wear, dict(textures=[], materials=[{}, {}]))['meshes'][-1]
+    heights = {}
+    for poly in mesh['polys']:
+        for at in poly['faces']:
+            heights.setdefault(poly['material'], set()).add(round(struct.unpack_from('<12f', mesh['data'], at * 52)[9], 2))
+    assert heights == {0: {0.0, 0.37}, 1: {0.37, 0.9, 1.0}}
