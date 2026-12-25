@@ -24,6 +24,14 @@ pub struct WalkEnd {
     pub to: Cell,
 }
 
+/// The end written for the start nearest `from`. Where several of FireRed's starts lie on that one made cell (the three mats of OAK's
+/// lab are one made door), the ends stand in FireRed's order and the middle one is meant: the end of the middle start (the first of two).
+fn end_from(ends: &[WalkEnd], from: Cell) -> Option<Cell> {
+    let near = ends.iter().min_by_key(|e| (e.from.0 - from.0).abs() + (e.from.1 - from.1).abs())?.from;
+    let tied: Vec<&WalkEnd> = ends.iter().filter(|e| e.from == near).collect();
+    Some(tied[(tied.len() - 1) / 2].to)
+}
+
 /// One scripted walk of FireRed's, with its ends on the zone (FORM.md "A walk").
 #[derive(Clone, Debug, Deserialize)]
 pub struct Walk {
@@ -615,7 +623,7 @@ impl Laid {
         }
         let to = match beside {
             Some(to) => to,
-            None => walk.ends.iter().min_by_key(|e| (e.from.0 - from.0).abs() + (e.from.1 - from.1).abs())?.to,
+            None => end_from(&walk.ends, from)?,
         };
         let at = route::At { map: place.to_owned(), cell: from, elevation };
         // Round those who stand there now (and him); where there is no way round them, the way there is. None ends on one of them or on him.
@@ -2450,6 +2458,23 @@ mod tests {
         assert_eq!(turn.iter().fold(Cell(3, 3), |at, d| at.offset(*d)), Cell(3, 1), "the end written for the nearest start");
         assert_eq!(turn.len(), 2);
         assert_eq!(walk(99, Cell(0, 1)), None, "a list the layer does not name");
+    }
+
+    /// The new game's first scene (story proof 12-25): RED walks up to OAK from one made door that stands for FireRed's three mats, and
+    /// took the left mat's end, four cells short of OAK.
+    #[test]
+    fn several_of_firered_s_starts_on_one_cell_end_where_the_middle_one_does() {
+        let world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 255, "movement": 90, "kind": "straight", "steps": ["up", "up"], "ends": [
+                {"from": [0, 3], "to": [0, 1]}, {"from": [0, 3], "to": [2, 1]}, {"from": [0, 3], "to": [3, 1]}]},
+            {"actor": 255, "movement": 91, "kind": "straight", "steps": ["up", "up"], "ends": [
+                {"from": [0, 3], "to": [0, 1]}, {"from": [0, 3], "to": [2, 1]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        let end = |movement: u32| laid.walk(&world, "town", 255, movement, Cell(0, 3), 3).unwrap().iter().fold(Cell(0, 3), |at, d| at.offset(*d));
+        assert_eq!((end(90), end(91)), (Cell(2, 1), Cell(0, 1)), "the middle of three; the first of two");
     }
 
     /// The story proof of 12-24: an exit ends on the door's cell, which no way ends on, and the list was replayed off the floor.
