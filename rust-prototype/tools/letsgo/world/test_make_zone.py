@@ -2611,6 +2611,13 @@ def test_a_harbour_hall_stands_over_water_and_not_on_squares_of_lawn():
     assert make_zone.harbour_feet(dict(zone, doors=[dict(cells=[[5, 0]], to='isle_house', dir='south')])) == set()
 
 
+def test_the_ground_under_a_lone_boulder_is_the_ground_round_it():
+    """Green Path: the boulder stood on a square of lawn in the sand."""
+    zone = dict(zone='path', kind='route', cells=['...', '.#.', '...'], walls=['   ', ' r ', '   '], floor=['sss', 'sgs', 'sss'])
+    assert make_zone.under_boulders(zone) == ['sss', 'sss', 'sss']
+    assert make_zone.under_boulders(dict(zone, walls=['   '] * 3)) == ['sss', 'sgs', 'sss']
+
+
 def test_the_two_rooms_door_and_escalator_have_their_let_s_go_piece_on_fire_red_s_cells():
     with open(make_zone.DRESS, encoding='utf-8') as f:
         rows = json.load(f)['furnished']
