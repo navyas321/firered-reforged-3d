@@ -339,3 +339,60 @@ def test_a_picture_of_packed_masks_is_not_drawn_as_a_colour(tmp_path):
     plain = dict(two, name='smoke', picture={'file': 'pictures/grey.png'})
     made_effects.unpack(plain, str(out))
     assert plain == dict(two, name='smoke', picture={'file': 'pictures/grey.png'})
+
+
+def test_a_mesh_whose_file_names_no_picture_wears_a_plain_white_one(tmp_path, monkeypatch):
+    """A fountain's jet: a mesh with a colour and no texture. The game draws no emitter without a picture. One whose picture only
+    lies in another file, or is not a mesh, is left as it is."""
+    from moves import lg_particles
+    romfs, world = tmp_path / 'romfs', tmp_path / 'world'
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a').mkdir(parents=True)
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a' / 'ef_a.ptcl').write_bytes(one_emitter())
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'one.json').write_text(json.dumps({'effects': [{'name': 'ef_a', 'file': 'bin/field/effect/particle/a/ef_a.ptcl'}]}))
+    reading = lg_particle.read(one_emitter())
+    first = reading['emitters'][0]
+    first.update(slots=[], name='jet')
+    first.pop('unnamed', None)
+    reading['emitters'] = [first, dict(first, name='borrowed', unnamed=[(0, 7)]), dict(first, name='speck')]
+    monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: reading)
+    record = dict(lg_particles.read(one_emitter(), world=True)[0], life=100, every=20, duration=1)
+    record.pop('loop', None)
+    mesh = {'positions': [[0, 0, 0], [1, 0, 0], [0, 1, 0]], 'uvs': [[0, 0], [1, 0], [0, 1]], 'indices': [0, 1, 2]}
+    monkeypatch.setattr(lg_particles, 'read', lambda data, world=False: [dict(record, name='jet', mesh=mesh), dict(record, name='borrowed', mesh=mesh), dict(record, name='speck')])
+    made_effects.make(str(romfs), str(world), log=lambda line: None)
+    jet, borrowed, speck = json.loads((world / 'effects.json').read_text())['effects']['ef_a']['emitters']
+    assert jet['picture'] == {'file': 'made/pictures/plain.png', 'across': 1, 'down': 1, 'frames': 1}
+    from PIL import Image
+    assert Image.open(world / 'effects' / jet['picture']['file']).convert('RGBA').getpixel((1, 1)) == (255, 255, 255, 255)
+    assert 'picture' not in borrowed and 'picture' not in speck
+    # and it stands: one born as the last one ends, where the file fires it once
+    assert (jet['loop'], jet['every'], jet['duration']) == (True, jet['life'], jet['life'])
+
+
+def test_a_picture_the_file_takes_for_its_see_through_alone_is_white(tmp_path):
+    """`combine` colour: the particle's colour, the picture's own taken as white. A grey mask drawn as a colour too made the
+    fountain's plume a faint grey where Let's Go's is white."""
+    from PIL import Image
+    out = tmp_path / 'effects'
+    (out / 'made' / 'pictures').mkdir(parents=True)
+    Image.new('RGBA', (4, 4), (60, 60, 60, 60)).save(out / 'made' / 'pictures' / 'mask.png')
+    Image.new('RGBA', (4, 4), (60, 60, 60, 255)).save(out / 'made' / 'pictures' / 'solid.png')
+    def made(name, combine):
+        e = {'combine': combine, 'picture': {'file': 'made/pictures/%s.png' % name, 'across': 1, 'down': 1, 'frames': 1}}
+        made_effects.white(e, str(out))
+        with Image.open(out / e['picture']['file']) as img:
+            return img.convert('RGBA').getpixel((1, 1))
+    assert made('mask', 'colour') == (255, 255, 255, 60)
+    assert made('mask', 'add') == (60, 60, 60, 60)
+    assert made('solid', 'colour') == (60, 60, 60, 255), 'a picture with no see-through of its own would be a white square'
+    with Image.open(out / 'made' / 'pictures' / 'mask.png') as img:
+        assert img.convert('RGBA').getpixel((1, 1)) == (60, 60, 60, 60), 'others wear it as it is'
+
+
+def test_an_emitter_stands_at_its_own_place_in_its_effect():
+    """The fountain's froth says 121 units up, the top of its water column; read from no place it lay as a low mound at the foot."""
+    held = bytearray(one_emitter())
+    struct.pack_into('<3f', held, len(held) - lg_particles.BLOCK + 0x770, 0.0, 121.0, 0.0)
+    assert lg_particles.read(bytes(held), world=True)[0]['path'] == [[0, 0.0, 121.0, 0.0]]
+    assert 'path' not in lg_particles.read(one_emitter(), world=True)[0]

@@ -1,0 +1,9 @@
+{
+  "id": "fountain-jet",
+  "areas": [
+    "forest001", "r004d0101", "r004d0102", "r004d0103", "r010d0101", "r010d0102", "r020d0101", "r020d0102", "r020d0103", "r020d0104_1", "r020d0104_2", "r020d0105_1", "r020d0105_2", "r023d0101", "r023d0102", "r023d0103", "road010_2", "road017", "t004d0101", "t004d0102", "t004d0103", "t005r0302", "t005r0303", "t005r0304", "t005r0305", "t005r0306", "t005r0307", "t006gym01", "t008gym01", "t009r0201", "t009r0202", "t009r0203", "t009r0204", "t010champ02", "t010champ03", "t010champ04", "t010champ05", "t010champ06", "t011r0401", "town004", "town007"
+  ],
+  "changes": "The fountains send up their white plume, and the places' effects stand at their own height",
+  "gains": "the white plume of the town fountains; drips, flames, mists and light shafts at their own height",
+  "at": "2.1.1"
+}
