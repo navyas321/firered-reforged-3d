@@ -183,10 +183,25 @@ def _mouth(walked, shut, ground, mine):
     return None
 
 
+def _afloat(water, cells, line):
+    """A step FireRed fires only on a surfer (elevation 1: Seafoam's current, Route 23's badge guards) lies across the zone's water nearest
+    `cells`, from shore to shore as the line runs: laid on the land beside it no surfer ever stepped on it."""
+    dx = 1 if len({e["at"][1] for e in line}) == 1 else 0
+    x, y = min(water, key=lambda w: (min(abs(w[0] - a) + abs(w[1] - b) for a, b in cells), w[1], w[0]))
+    found = [(x, y)]
+    for way in (-1, 1):
+        at = (x + way * dx, y + way * (1 - dx))
+        while at in water:
+            found.append(at)
+            at = (at[0] + way * dx, at[1] + way * (1 - dx))
+    return sorted(found, key=lambda c: (c[1], c[0]))
+
+
 def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None, rows=()):
     """Lays each line on the zone (the trigger events' cells in `plan` are set to it): [{"events", "cells"}]. A row {"line": [events],
     "cells"} of the zone's rows file names the run itself."""
-    zone = dict(zone, walked=zone["walked"] | zone.get("water", set()))  # a line shuts the water beside the way too
+    water = zone.get("water", set())
+    zone = dict(zone, walked=zone["walked"] | water)  # a line shuts the water beside the way too
     found = anchors.events(place)
     silent = checks.mute(place)
     others = [e for e in found if e["kind"] not in ("trigger",) + checks.BLOCKS and e["id"] not in silent]
@@ -282,6 +297,11 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
                 plan.cells[e["id"]] = cells[first]
         if parted:
             laid.append((fr_shut, set(cells)))
+        surfed = {tuple(c["at"]) for c in place.get("coords", []) if c.get("type", "trigger") == "trigger" and c.get("elevation") == 1}
+        if water and all(tuple(e["at"]) in surfed for e in line):
+            cells = _afloat(water, cells, line)
+            for i, e in enumerate(line):
+                plan.cells[e["id"]] = cells[i * len(cells) // len(line)]
         out.append({"events": [e["id"] for e in line], "cells": cells})
     _apart(out, zone, plan)
     return out
