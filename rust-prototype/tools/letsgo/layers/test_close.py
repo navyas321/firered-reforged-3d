@@ -978,3 +978,45 @@ def test_one_the_gate_puts_across_is_never_put_into_furniture():
     two = cells(furnished={shelf})
     close.widen([two])
     assert tuple(two["layer"]["cells"]["npc:2"]) not in (shelf, (5, 0)) and two["layer"]["cells"]["npc:2"][0] < 3
+
+
+def test_a_story_line_takes_no_cell_where_a_cut_tree_already_parts_the_ways():
+    """Vermilion (12-25): the yard behind the Gym's tree got a second ticket check of its own."""
+    room = floor(".......",
+                 "###.###",
+                 ".......")
+    ticket = lambda **more: case("ticket", room, {"cells": {"trigger:1,0": [6, 0]}, "triggers": []}, {"warp:0,0": (0, 0), "warp:0,2": (0, 2)}, {},
+                                 lines={"trigger:1,0"}, **more)
+    assert (3, 1) not in close._trees_stand(ticket(cut_trees={(3, 1)}))["floor"]
+    one = ticket(cut_trees={(3, 1)})
+    close.widen([one])
+    assert one["layer"]["triggers"] == []
+    two = ticket()
+    close.widen([two])
+    assert two["layer"]["triggers"], "with no tree the line has to part them"
+
+
+def test_a_story_line_rings_no_hidden_item_with_cells_of_its_own():
+    """Route 23 (12-25): three of the Soul Badge guard's cells shut a hidden item into a pocket with no guard by it."""
+    room = floor(".........",
+                 ".........",
+                 ".........")
+    one = case("badge5", room, {"cells": {"trigger:4,0": [4, 0], "hidden:1,2": [7, 2]}, "triggers": []}, {"warp:0,0": (0, 0), "warp:8,0": (8, 0)},
+               {"hidden:1,2": ["warp:0,0"]}, lines={"trigger:4,0"})
+    close.widen([one])
+    cells = {tuple(c) for t in one["layer"]["triggers"] for c in t["cells"]}
+    at = tuple(one["layer"]["cells"]["hidden:1,2"])
+    assert at[0] < min(x for x, _ in cells) and not all((at[0] + dx, at[1] + dy) in cells or (at[0] + dx, at[1] + dy) not in room for dx, dy in close.STEPS)
+
+
+def test_a_story_line_takes_the_made_way_s_whole_width_and_nothing_more():
+    """FireRed's way is one cell, the made way two: the line covers both, each needed, and no cell beside them."""
+    room = floor("...###...",
+                 ".........",
+                 ".........",
+                 "...###...")
+    room = {c for c in room if not (3 <= c[0] <= 5 and c[1] in (0, 3))}
+    one = case("badge5", room, {"cells": {"trigger:4,1": [4, 1]}, "triggers": []}, {"warp:0,1": (0, 1), "warp:8,1": (8, 1)}, {}, lines={"trigger:4,1"})
+    close.widen([one])
+    cells = {tuple(c) for t in one["layer"]["triggers"] for c in t["cells"]} | {(4, 1)}
+    assert len(cells) == 2 and len({x for x, _ in cells}) == 1 and {z for _, z in cells} == {1, 2}

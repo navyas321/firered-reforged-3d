@@ -153,6 +153,9 @@ pub struct Picture {
     /// Let's Go, a mesh: the picture worn over this one, and both their wraps (`mirror`, `repeat`, `clamp`; across, down).
     #[serde(default)]
     pub second: Option<Box<Picture>>,
+    /// Let's Go, a part that bends: what scales its shift, where that is not the second picture's alpha.
+    #[serde(default)]
+    pub scale: Option<Box<Picture>>,
     #[serde(default)]
     pub wrap: Vec<[String; 2]>,
     /// The second picture's: `add` or `subtract` where its alpha is not multiplied into the first's.
@@ -308,6 +311,13 @@ pub struct Emitter {
     /// Brilliant Diamond: the picture is no colour but an offset map, and the particle bends what is behind it, this strongly
     /// across and down.
     pub bend: Option<[f32; 2]>,
+    /// Let's Go's bending (`bend` then is the emitter's own strength): the strength over a life as keys of (share, value), how far it
+    /// reaches (`bend_reach`, units of its world; 0: Brilliant Diamond's own sum) and whether the mask also scales the shift.
+    pub bend_over: Vec<[f32; 2]>,
+    pub bend_reach: f32,
+    pub bend_masked: bool,
+    /// Let's Go, 0x908 = 2: the worn picture only shifts where the first is read, this strongly (`bend_over` of it now).
+    pub shift: Option<[f32; 2]>,
     /// Let's Go: the emitter's own movement, keys of (frame from its start, x, y, z).
     pub path: Vec<[f32; 4]>,
     /// Brilliant Diamond: a colour said as two, the other end of each of the keys above; each particle takes its own share
@@ -332,6 +342,13 @@ pub struct Emitter {
     /// Let's Go: the part fades by how squarely its face is to the eye, between these two numbers (`view_fade_at`).
     #[serde(default)]
     pub view_fade: Option<[f32; 2]>,
+    /// Let's Go: a mesh's light tables put together (moves/made.py, `light_picture`): read across by how its face stands to the
+    /// light, red mixes the second colour into the first and green is added.
+    #[serde(default)]
+    pub light: Option<Picture>,
+    /// Let's Go: a lit mesh's own highlight, added where the mesh's places say (PAY DAY's coin).
+    #[serde(default)]
+    pub shine: Option<Picture>,
     /// Let's Go: no depth test, so it is laid over whatever stands before it (moves/FORM.md, `through`).
     #[serde(default)]
     pub through: bool,
@@ -614,6 +631,8 @@ pub struct Sprite {
     pub through: bool,
     /// A mesh's fade by the view angle (`view_fade_at`), done by its program.
     pub view_fade: Option<[f32; 2]>,
+    /// A bent part's strength now (`bend_share` of its life).
+    pub bend: f32,
     /// Its places are the lens's own (x right, y up, z ahead of the camera), not the world's (`before_lens`).
     pub lens: bool,
     /// A trail: its points in the world from head to tail with their colours; `size[0]` is its width. Empty: a particle.
@@ -726,6 +745,43 @@ fn at_keys<const N: usize>(keys: &[[f32; N]], t: f32, value: usize, none: f32) -
         }
     }
     keys[keys.len() - 1][value]
+}
+
+/// A picture's lie [times across, times down, slid across, down] moved about the middle of what wears it, each way its edge is
+/// drawn out (`clamped`): laid from the corner, a disc sat to one side of its card.
+pub fn about_middle([x, y, across, down]: [f32; 4], clamped: [bool; 2]) -> [f32; 4] {
+    [x, y, across + if clamped[0] { (1. - x) * 0.5 } else { 0. }, down + if clamped[1] { (1. - y) * 0.5 } else { 0. }]
+}
+
+/// The colour of a bent part with two colours: the scene `seen` through it and its picture's colour, taken from `second` to
+/// `first` (`BEND_WGSL` does the same).
+pub fn bend_colour(seen: [f32; 3], picture: [f32; 3], first: [f32; 3], second: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| second[i] + (seen[i] + picture[i]) * (first[i] - second[i]))
+}
+
+/// Where the second picture is read when the first shifts it (0x908 = 2): the map's red and green about their middles times the
+/// emitter's strength, `share` of it now, in shares of the picture read (`made_material` does the same).
+pub fn shifted([u, v]: [f32; 2], [red, green]: [f32; 2], own: [f32; 2], share: f32) -> [f32; 2] {
+    [u + (red * 2. - 1.) * own[0] * share, v + (green * 2. - 1.) * own[1] * share]
+}
+
+/// A bent part's strength at share `t` of its life (its keys; none: whole).
+pub fn bend_share(keys: &[[f32; 2]], t: f32) -> f32 {
+    at_keys(keys, t, 1, 1.)
+}
+
+/// How far from a pixel the scene is read for a bent part, as shares of the picture's width and height (across to the right, down):
+/// by the map's red and green about their middle. Let's Go (`reach` above 0): `reach x own x strength` units of its world at the
+/// part's distance (`distance` in metres, 100 units each), times the map's alpha and the mask. Its program's sum; that green pushes
+/// DOWN the picture is a reading. No reach: Brilliant Diamond's, a quarter of the picture at full strength (`mask`: its falloff).
+/// The shader (`made_material::BEND_WGSL`) does the same.
+pub fn bend_shift([red, green]: [f32; 2], own: [f32; 2], strength: f32, map_alpha: f32, mask: f32, reach: f32, distance: f32) -> [f32; 2] {
+    if reach > 0. {
+        let k = reach * strength * map_alpha * mask / (distance.max(0.01) * 100.);
+        return [(red * 2. - 1.) * own[0] * k, (green * 2. - 1.) * own[1] * k];
+    }
+    let k = strength * mask * 0.25;
+    [(red - 0.5) * own[0] * k, (green - 0.5) * own[1] * k]
 }
 
 /// Where an emitter's own movement has it `age` frames from its start: even between keys, the first before them and the
@@ -852,6 +908,9 @@ impl Made {
             picture.screen = screen;
             if let Some(second) = picture.second.as_mut() {
                 second.screen = screen;
+            }
+            if let Some(scale) = picture.scale.as_mut() {
+                scale.screen = screen;
             }
         }
         Ok(Made { screen, rate, end, steps, hits, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None })
@@ -1587,12 +1646,16 @@ impl Made {
         // A particle that goes with its emitter is as large as that is made now; one left where it was born keeps the size the
         // emitter had then, so a stream that grows as it goes is thin at its start and wide at its end.
         let now = self.emitter_scale(s, frame, frame);
+        // Over the guard's count the emitter is thinned over all its ages: cut at the count, the oldest alone were kept, and no
+        // particle was seen young.
+        let living = fired.iter().filter(|(index, born)| frame - born < e.life * (1. - e.life_random * roll(s.handle, n as u32, *index, 0)) * e.stays()).count();
+        let share = MOST as f32 / living.max(MOST) as f32;
         for (index, born) in fired {
             let r = |d: u32| roll(s.handle, n as u32, index, d);
             let life = e.life * (1. - e.life_random * r(0));
             let age = frame - born;
             // A trail that does not go with its particle is seen until its tail reaches the particle's end.
-            if life <= 0. || age >= life * e.stays() || *alive >= MOST {
+            if life <= 0. || age >= life * e.stays() || *alive >= MOST || (share < 1. && r(15) >= share) {
                 continue;
             }
             *alive += 1;
@@ -1660,6 +1723,8 @@ impl Made {
             let turn = if e.draw != "stretched" { turn } else if e.rotation.cos() < -0.999 { std::f32::consts::PI } else { 0. };
             // The material's word says whether the second colour is used; without it, a mask picture's or a mixing material's.
             let (combine, used) = match e.combine.as_str() {
+                // A lit mesh: its light tables mix its two colours, whatever its picture's word says.
+                _ if e.light.is_some() && e.mesh.is_some() => (Combine::Mix, true),
                 "add" => (Combine::Add, true),
                 "mix" => (Combine::Mix, true),
                 "colour" | "picture" => (Combine::Product, false),
@@ -1720,7 +1785,7 @@ impl Made {
             rgba[3] *= view_fade_at(fade, 1.);
         }
         let view_fade = e.view_fade.filter(|_| e.mesh.is_some());
-        let sprite = Sprite { view_fade, file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
+        let sprite = Sprite { view_fade, file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, bend: bend_share(&e.bend_over, t), lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
@@ -1750,18 +1815,33 @@ impl Made {
     }
 }
 
-/// The moves Setup made under `made` (`<number>.json`), each under the game's name for that number. Which moves are made is
-/// Setup's to say; a file under a number no shipped move has is left alone.
-fn made_files(made: &std::path::Path) -> Vec<(&'static str, u32)> {
+/// Let's Go's own sequences of the status conditions (es001 to es007, made under those names), each with the name the battle asks
+/// its look by. No file of a curse or a nightmare was found: those keep our look.
+const STATUS_FILES: [(&str, &str); 7] = [
+    ("es001", "B_ANIM_STATUS_SLP"),
+    ("es002", "B_ANIM_STATUS_PSN"),
+    ("es003", "B_ANIM_STATUS_BRN"),
+    ("es004", "B_ANIM_STATUS_FRZ"),
+    ("es005", "B_ANIM_STATUS_PRZ"),
+    ("es006", "B_ANIM_STATUS_CONFUSION"),
+    ("es007", "B_ANIM_STATUS_INFATUATION"),
+];
+
+/// The files Setup made under `made`, each as (the name it is played by, its file's stem): a status's sequence (`STATUS_FILES`)
+/// and `<number>.json` under the game's name for that number. Which are made is Setup's to say; a file under a number no shipped
+/// move has is left alone.
+fn made_files(made: &std::path::Path) -> Vec<(&'static str, String)> {
     let Ok(entries) = std::fs::read_dir(made) else { return Vec::new() };
-    let numbers: Vec<u32> = entries.filter_map(|e| e.ok()?.file_name().to_str()?.strip_suffix(".json")?.parse().ok()).collect();
-    if numbers.is_empty() {
-        return Vec::new();
+    let stems: Vec<String> = entries.filter_map(|e| Some(e.ok()?.file_name().to_str()?.strip_suffix(".json")?.to_string())).collect();
+    let mut out: Vec<(&'static str, String)> = STATUS_FILES.iter().filter(|(stem, _)| stems.iter().any(|s| s == stem)).map(|&(stem, name)| (name, stem.to_string())).collect();
+    let numbers: Vec<u32> = stems.iter().filter_map(|s| s.parse().ok()).collect();
+    if !numbers.is_empty() {
+        // FireRed's numbers and, above them, the added moves' (core::Data::source).
+        let ids = crate::core::Data::source().ids;
+        let names: HashMap<u32, &'static str> = crate::move_looks::looks().moves.keys().filter_map(|name| Some((u32::from(*ids.get(name)?), name.as_str()))).collect();
+        out.extend(numbers.into_iter().filter_map(|n| Some((*names.get(&n)?, n.to_string()))));
     }
-    // FireRed's numbers and, above them, the added moves' (core::Data::source).
-    let ids = crate::core::Data::source().ids;
-    let names: HashMap<u32, &'static str> = crate::move_looks::looks().moves.keys().filter_map(|name| Some((u32::from(*ids.get(name)?), name.as_str()))).collect();
-    numbers.into_iter().filter_map(|n| Some((*names.get(&n)?, n))).collect()
+    out
 }
 
 static MADE: std::sync::OnceLock<HashMap<&'static str, Made>> = std::sync::OnceLock::new();
@@ -1769,8 +1849,8 @@ static MADE: std::sync::OnceLock<HashMap<&'static str, Made>> = std::sync::OnceL
 /// The made moves of an asset folder; a file that is not there or does not read leaves its move with our look, the latter said.
 pub fn read(assets: &std::path::Path) -> HashMap<&'static str, Made> {
     let mut out = HashMap::new();
-    for (name, number) in made_files(&assets.join("letsgo_effects/made")) {
-        let path = assets.join(format!("letsgo_effects/made/{number}.json"));
+    for (name, stem) in made_files(&assets.join("letsgo_effects/made")) {
+        let path = assets.join(format!("letsgo_effects/made/{stem}.json"));
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         match Made::parse(&text) {
             Ok(mut made) => {
@@ -1936,6 +2016,25 @@ mod tests {
         let mut names: Vec<_> = found.keys().copied().collect();
         names.sort_unstable();
         assert_eq!(names, ["MOVE_DUAL_WINGBEAT", "MOVE_GROWL", "MOVE_JUMP_KICK"]);
+    }
+
+    /// A status condition's own made file, named by its sequence, is played under the name the battle asks by; a sequence
+    /// number with no status is left alone.
+    #[test]
+    fn a_statuss_made_file_is_taken_under_the_statuss_name() {
+        let dir = std::env::temp_dir().join(format!("made-statuses-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        let one = r#"{"format":1,"move":{"rate":60,"end":1,"steps":[]},"files":{}}"#;
+        for n in 1..=8 {
+            std::fs::write(dir.join(format!("letsgo_effects/made/es{n:03}.json")), one).expect("file");
+        }
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        let mut names: Vec<_> = found.keys().copied().collect();
+        names.sort_unstable();
+        let mut want = ["SLP", "PSN", "BRN", "FRZ", "PRZ", "CONFUSION", "INFATUATION"].map(|s| format!("B_ANIM_STATUS_{s}"));
+        want.sort();
+        assert_eq!(names, want);
     }
 
     /// A move that brings its own sounds gives each at its step's time, by the folder they lie in; one that lacks a wave
@@ -2770,6 +2869,62 @@ mod tests {
         assert!(m.looks("models/b.glb").is_empty());
     }
 
+    /// Let's Go's distortion: the scene is read `25 x own x strength / distance in units` of the picture away, the way the map's
+    /// red and green lean from their middle.
+    #[test]
+    fn a_bent_parts_shift_is_its_files_arithmetic() {
+        let near = |a: [f32; 2], b: [f32; 2]| assert!((a[0] - b[0]).abs() < 2e-4 && (a[1] - b[1]).abs() < 2e-4, "{a:?} for {b:?}");
+        near(bend_shift([1., 0.5], [2.1, 2.1], 1., 1., 1., 25., 3.29), [0.1596, 0.]);
+        near(bend_shift([0.75, 0.75], [2.1, 2.1], 0.38, 1., 1., 25., 3.29), [0.0303, 0.0303]);
+        near(bend_shift([1., 0.5], [2.1, 2.1], 1., 1., 0., 25., 3.29), [0., 0.]);
+        near(bend_shift([1., 0.5], [2.1, 2.1], 1., 1., 1., 25., 6.58), [0.0798, 0.]);
+        // No reach (Brilliant Diamond's): its own sum, about the map's middle, a quarter of the picture at full strength.
+        near(bend_shift([1., 0.5], [0.2, 0.1], 1., 1., 1., 0., 3.29), [0.025, 0.]);
+    }
+
+    /// HYPER BEAM's mask is laid 16 to 9 across its card, about the card's middle: a round disc as wide as the card is high.
+    #[test]
+    fn a_bent_parts_clamped_mask_lies_about_its_cards_middle() {
+        let [x, y, across, down] = about_middle([1.7778, 1., 0., 0.], [true, true]);
+        assert!((x - 1.7778).abs() < 1e-4 && y == 1. && (across + 0.3889).abs() < 1e-4 && down == 0.);
+        assert!((0.5 * x + across - 0.5).abs() < 1e-4, "the card's middle reads the mask's middle");
+        assert_eq!(about_middle([2., 3., 0.5, 0.], [false, false]), [2., 3., 0.5, 0.], "a repeating one lies as it says");
+    }
+
+    /// AQUA JET's glass: the scene and its picture's colour, taken from the second colour to the first.
+    #[test]
+    fn a_bent_parts_two_colours_are_mixed_over_the_scene_and_its_picture() {
+        let out = bend_colour([0.2, 0.4, 0.6], [0.1; 3], [0.676, 1., 1.], [0., 0., 0.187]);
+        for (got, want) in out.into_iter().zip([0.203, 0.5, 0.756]) {
+            assert!((got - want).abs() < 2e-3, "{out:?}");
+        }
+    }
+
+    /// SLEEP POWDER's puff: what is seen is read where the first picture's red and green, about their middles, push it.
+    #[test]
+    fn a_shifting_picture_moves_the_place_the_second_is_read_at() {
+        let [x, y] = shifted([0.5, 0.5], [0.75, 1.], [0.1, 0.05], 0.5);
+        assert!((x - 0.525).abs() < 1e-6 && (y - 0.525).abs() < 1e-6, "{x} {y}");
+        assert_eq!(shifted([0.2, 0.3], [0.5, 0.5], [2., 2.], 1.), [0.2, 0.3], "the middle of the map shifts nothing");
+    }
+
+    #[test]
+    fn a_bent_parts_strength_goes_by_its_own_keys_over_its_life() {
+        let rise = [[0., 0.05], [0.9, 1.]];
+        assert!((bend_share(&rise, 0.45) - 0.525).abs() < 1e-5 && bend_share(&rise, 0.95) == 1.);
+        let and_back = [[0., 0.], [0.12, 1.], [0.56, 1.], [1., 0.]];
+        assert!((bend_share(&and_back, 0.78) - 0.5).abs() < 1e-5);
+        assert_eq!(bend_share(&[], 0.5), 1., "no keys: whole");
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+                {"count":1,"life":20,"size":[1,1,1],"bend":[2.1,2.1],"bend_over":[[0,0.05],[0.9,1]],"bend_reach":25,"bend_masked":true}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let e = &m.files["f"][0];
+        assert_eq!((e.bend, e.bend_over.as_slice(), e.bend_reach, e.bend_masked), (Some([2.1, 2.1]), &[[0., 0.05], [0.9, 1.]][..], 25., true));
+        assert!((m.sprites(9., anchor)[0].bend - 0.525).abs() < 1e-4, "half way up its rise at 9 of 20 frames");
+    }
+
     #[test]
     fn an_emitter_that_bends_what_is_behind_it_says_how_strongly() {
         let m = Made::parse(
@@ -3118,6 +3273,16 @@ mod tests {
     }
 
     #[test]
+    fn an_emitter_over_the_guards_count_is_thinned_over_all_its_ages() {
+        // The ice grains of a mist ask about a thousand alive; a particle's size here says how old it is.
+        let made = brilliant(r#"{"count":50,"every":1,"duration":60,"life":20,"size":[1,1,1],"grow":[[0,0,0,0],[1,1,1,1]]}"#);
+        let sizes: Vec<f32> = made.sprites(40., anchor).iter().map(|s| s.size[1]).collect();
+        let most = sizes.iter().cloned().fold(0., f32::max);
+        assert!(sizes.len() <= MOST && sizes.len() >= MOST * 3 / 4, "{}", sizes.len());
+        assert!(sizes.iter().any(|s| *s < most * 0.2) && sizes.iter().any(|s| *s > most * 0.8), "young and old are both seen");
+    }
+
+    #[test]
     fn a_coin_tumbles_about_x_and_y_as_it_flies() {
         // PAY DAY's coin file spins it on all three axes; only z was played, so every coin lay flat.
         let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
@@ -3139,6 +3304,9 @@ mod tests {
         let two = r#"{"count":1,"life":100,"size":[1,1,1],"colour":[[0,1,0,0]],"colour_2":[[0,0,0,1]],"combine":"WORD"}"#;
         assert_eq!(at(&lets_go(&two.replace("WORD", "picture")), 1.).second, None);
         assert_eq!(at(&lets_go(&two.replace("WORD", "add")), 1.).combine, Combine::Add);
+        // a lit mesh: its light tables mix the two colours, whatever its picture's word says
+        let rock = two.replace("\"WORD\"", r#""picture","mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]},"light":{"file":"l","across":1,"down":1,"frames":1,"linear":true}"#);
+        assert_eq!(at(&lets_go(&rock), 1.).second, Some([0., 0., 1.]));
         let gain = r#"{"count":1,"life":100,"size":[1,1,1],"alpha_2":[[0.22,1],[1,0]],"alpha_gain":GAIN}"#;
         let [with, without] = ["true", "false"].map(|g| at(&lets_go(&gain.replace("GAIN", g)), 61.).rgba[3]);
         assert!((with / without - 0.5).abs() < 0.05, "{with} {without}");

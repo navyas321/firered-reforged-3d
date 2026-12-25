@@ -78,8 +78,8 @@ def tops(triangles, cells, heights):
     return [[x, z, round(h * 100)] for (x, z), h in sorted(found.items(), key=lambda i: (i[0][1], i[0][0]))]
 
 
-# D-1561: what a camera may pass through: water, sky, and the tufts and grass cards one walks in. A walked cell's own ground is no solid either.
-THIN = ('FieldWater', 'FieldGrassShader', 'FieldEncGrassShader')
+# D-1561: what a camera may pass through: water, sky, a forest's sheet of shade, and the tufts and grass cards one walks in. A walked cell's own ground is no solid either.
+THIN = ('FieldWater', 'FieldGrassShader', 'FieldEncGrassShader', 'FieldForestShadowShader')
 
 
 def _over(x, z, corners):

@@ -3067,6 +3067,19 @@ def test_let_s_go_s_black_backdrop_is_no_ground_to_walk_on():
     assert make_zone.undrawn(zone, drawn, [{}])[0][10] == ' '
 
 
+def test_the_top_of_a_room_s_own_wall_frame_is_no_floor():
+    """BUG-5d77d7e4: the Cinnabar lab's walked ring lay under its wall frame's top, 3 cells up, with no floor: the player walked into the wall.
+    The frame's strip lying on the floor still counts."""
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
+    at = lambda x, y: b''.join(struct.pack('<5f', x + dx, y, dz, 0, 0) for dx, dz in ((0, 0), (100, 0), (0, 100)))
+    poly = lambda material: [dict(material=material, faces=[0, 1, 2])]
+    model = dict(materials=[dict(name='floor01_t009r01'), dict(name='base_frame01_t009r01')], bones=[part()],
+                 groups=[dict(bone=0, mesh=0), dict(bone=0, mesh=1), dict(bone=0, mesh=2)],
+                 meshes=[dict(attrs=attrs, data=at(0, 0), polys=poly(0)), dict(attrs=attrs, data=at(500, 300), polys=poly(1)), dict(attrs=attrs, data=at(1000, 2), polys=poly(1))])
+    drawn = make_zone.ground_drawn(model, (0, 0))
+    assert (0, 0) in drawn and (10, 0) in drawn and (5, 0) not in drawn
+
+
 def test_a_long_zone_s_model_is_all_its_packs_not_the_first(tmp_path, monkeypatch):
     """Route 12 is three packs (`more`): only the first was drawn, so the route's middle and south were open sea under a walked boardwalk."""
     attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
@@ -4685,3 +4698,46 @@ def test_every_thing_made_by_rule_has_a_colour():
     assert {'ice_spike', 'pillar', 'rug', 'statue', 'dress_wall', 'kerb'} <= kinds
     bare = {kind: sorted({name for name, _ in made_gates.parts(kind, 1)} - set(made_gates.OWN) - {'hole_soft'}) for kind in kinds | set(made_gates.KINDS)}
     assert not {kind: names for kind, names in bare.items() if names}
+
+
+def test_a_rows_condition_is_said_on_a_placed_things_spot():
+    from world import spots
+    row = lambda mark: dict(at=(150.0, 0.0, 150.0), yaw=0.0, scale=(1, 1, 1), strings=['a/cover.gfbmdl'], size=None, mark=mark)
+    made = spots.spots('A', {2: [row(0x79bd8028d246642b), row(spots.NONE), row(None)]}, (0, 0), 4, 4)
+    assert [s.get('conditioned') for s in made] == [True, None, None]
+
+
+def test_a_model_fades_away_when_its_own_clip_ends_with_no_alpha(tmp_path, monkeypatch):
+    anm = tmp_path / 'bin' / 'field' / 'model' / 'anm'
+    anm.mkdir(parents=True)
+    for name in ('cover', 'glow', 'ball_s'):
+        (anm / (name + '.gfbanm')).write_bytes(name.encode())
+    keys = {'cover': [[0, 1.0], [5, 0.0]], 'glow': [[0, 0.0], [5, 1.0]], 'ball_s': [[0, 1.0], [5, 0.0]]}
+    monkeypatch.setattr(make_zone.material_anim, 'decode', lambda data: dict(materials=dict(m=dict(OnGameAlpha=dict(keys=keys[data.decode()])))))
+    assert [make_zone.fades_away(str(tmp_path), n + '.gfbmdl') for n in ('cover', 'glow', 'ball', 'gone')] == [True, False, False, False]
+
+
+def test_a_cover_over_walked_cells_stands_lifted_and_one_over_walls_stays(tmp_path, monkeypatch):
+    # Viridian Gym's darkness covers: Let's Go fades them away once its own condition holds; FireRed lets the player walk under them.
+    monkeypatch.setattr(make_zone, 'fades_away', lambda romfs, name: name == 'cover.gfbmdl')
+    monkeypatch.setattr(make_zone, 'made_triangles', lambda data, at=(0, 0, 0), turn=0, scale=(1, 1, 1): [
+        ('s', [(at[0], 0, at[2]), (at[0] + 2.8, 0, at[2]), (at[0], 3.2, at[2] - 4.5)])])
+
+    class Pieces:
+        romfs, world = 'r', str(tmp_path)
+
+        def piece(self, name, parts=None, opens=False):
+            return 'pieces/p.glb', set(), 0
+
+    (tmp_path / 'pieces').mkdir()
+    (tmp_path / 'pieces' / 'p.glb').write_bytes(b'')
+    cells = ['..##....'] * 6 + ['########'] * 6
+    spot = lambda n, x, z, model='cover.gfbmdl', conditioned=True: dict(id='A:object:%d' % n, kind='object', cell=[x, z], at=[x + 0.1, 0.12, z], model=model,
+                                                                        **({'conditioned': True} if conditioned else {}))
+    zone = dict(zone='A', cells=cells, spots=[spot(0, 0, 5), spot(1, 4, 11), spot(2, 0, 5, conditioned=False), spot(3, 0, 5, model='desk.gfbmdl'),
+                                              spot(4, 0, 5)])
+    said = []
+    rows, _ = make_zone.place(zone, Pieces(), said.append, shut={'A:object:4': [[0, 4]]})
+    assert [r['at'] for r in rows] == [[4.1, 0.12, 11], [0.1, 0.12, 5], [0.1, 0.12, 5], [0.1, 0.12, 5]]
+    assert rows[-1]['gate'] == [[0, 4]]        # a shut way FireRed's own script holds keeps its cover
+    assert [line for line in said if 'lifted' in line] == ['world: A: cover.gfbmdl stands lifted (A:object:0)']

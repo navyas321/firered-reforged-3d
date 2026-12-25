@@ -1,0 +1,9 @@
+{
+  "id": "gym-covers-lifted",
+  "areas": [
+    "t002gym01"
+  ],
+  "changes": "Darkness covers that Let's Go lifts stand lifted where you walk",
+  "gains": "In Viridian Gym no black wall stands across the way to the leader",
+  "at": "2.1.4"
+}

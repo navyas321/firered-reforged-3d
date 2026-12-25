@@ -51,6 +51,7 @@ mod made_light;
 mod made_material;
 mod made_play;
 mod scene_depth;
+mod bend_layer;
 mod move_screen;
 use fr3d_app_base::move_kit;
 mod looks_smoke;
@@ -1525,6 +1526,7 @@ fn main() {
         // A made move's two-colour particles.
         .add_plugins(made_material::plugin())
         .add_plugins(scene_depth::SceneDepthPlugin)
+        .add_plugins(bend_layer::BendLayerPlugin)
         .add_plugins(made_material::glow_plugin())
         .add_plugins(made_material::bend_plugin())
         .add_plugins(made_light::plugin())
@@ -1934,6 +1936,7 @@ fn main() {
         .add_plugins(cpu_copies::GpuWatch { on: qa })
         .add_plugins(picture_share::PictureShare)
         .insert_resource(sky_band::SkyBand::new(qa && !stutter_smoke))
+        .add_systems(PostUpdate, world_material::roof_shadows.after(bevy::transform::TransformSystems::Propagate).after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).before(bevy::camera::visibility::VisibilitySystems::CheckVisibility))
         .add_systems(PostUpdate, sky_band::note.after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).before(cpu_copies::release))
         .add_systems(PostUpdate, (cpu_copies::release, cpu_copies::restore).chain().after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).after(bevy::asset::AssetEventSystems))
         .init_resource::<letsgo_material::MipWork>()

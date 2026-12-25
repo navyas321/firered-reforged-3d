@@ -44,7 +44,7 @@ ROWS = {
         mesh('streak', 'start', 'end', 0.22, 0.36, 0.045, alpha=(1, 0.6), jag=0.2, count=6, white=0.7),
         mesh('streak', 'start', 'end', 0.41, 0.55, 0.045, alpha=(1, 0.6), jag=0.16, count=6, white=0.7),
         mesh('streak', 'start', 'end', 0.60, 0.74, 0.045, alpha=(1, 0.6), jag=0.2, count=6, white=0.7),
-        emit('mid', 'mid', 0.0, 0.85, 22, 0.2, 1.2, 180, (0.14, 0.03), 'spark', aim='out', white=0.5, area=0.35),
+        emit('mid', 'mid', 0.0, 0.85, 22, 0.2, 1.2, 180, (0.15, 0.15), 'spark', aim='out', white=0.5, area=0.35),
     ]),
     # Status_Sleep: two letter Z, thirty frames apart, rise from the Pokemon's head.
     'B_ANIM_STATUS_SLP': row('FLYING', 'user.center', 'user.over', 80, 'Status_Sleep: two Z', [
@@ -67,7 +67,7 @@ ROWS = {
     ]),
     # Status_Confusion: five ducks circle the Pokemon's head.
     'B_ANIM_STATUS_CONFUSION': row('ELECTRIC', 'user.over', 'user.over', 90, 'Status_Confusion: five ducks circle the head', [
-        mesh('glow', 'start', 'start', 0.0, 1.0, 0.11, alpha=(1.0, 1.0), count=5, spread=0.3, spin=1.5, white=0.2, picture='duck', min_screen=0.04),
+        mesh('glow', 'start', 'start', 0.0, 1.0, 0.07, alpha=(1.0, 1.0), count=5, spread=0.3, spin=1.5, white=0.2, picture='duck', min_screen=0.04),
     ]),
     # Status_Curse: a ghostly spirit rises over the dimmed Pokemon, which shakes.
     'B_ANIM_STATUS_CURSED': row('GHOST', 'user.center', 'user.over', 50, 'Status_Curse: a ghostly spirit', [

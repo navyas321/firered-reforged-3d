@@ -5,6 +5,62 @@ import json
 import os
 
 import anchors
+import checks
+import close
+import zone_form
+
+
+def shut_ways(place, data, layer):
+    """A story line never shuts a way FireRed leaves open: with the line's cells shut, each door and way side is still walked to on foot
+    from each other one that FireRed walks to with its own line shut. -> [("a line shuts a way", line, "from to")]."""
+    if not place.get("coords") or not place.get("warps"):
+        return []
+    zone = zone_form.zone(data)
+    cells = {k: tuple(v) for k, v in layer.get("cells", {}).items()}
+    # one who is there for good and never walks stands in a way as a wall does
+    staying = [n for n in place.get("npcs", []) if str(n.get("flag") or "0") == "0" and "WANDER" not in str(n.get("movement", ""))
+               and str(n.get("graphics", "")) not in ("", "0") and not str(n.get("graphics", "")).endswith(anchors.THINGS + anchors.OBSTACLES)]
+    land = zone["walked"] - {tuple(b["cell"]) for b in layer.get("blocked", [])} - {cells["npc:%d" % n["local_id"]] for n in staying if "npc:%d" % n["local_id"] in cells}
+    fr, ledges = zone_form.fr_grid(place)
+    fr = fr - {tuple(n["at"]) for n in staying}
+    ways = {k: ([tuple(w["at"])], [cells[k]]) for w in place["warps"] for k in ["warp:%d,%d" % tuple(w["at"])] if k in cells}
+    for side, (theirs, ours) in checks.joins(place, zone, fr, land, tuple(place["warps"][0]["at"]), ledges).items():
+        ways[side] = (sorted(theirs), sorted(ours))
+    met = lambda far, at, floor: at in far if at in floor else anchors._met(far, at) < anchors.FAR
+    out = []
+    for line in checks._lines(anchors.events(place)):
+        if line[0]["kind"] != "trigger" or not all(e["id"] in cells for e in line):
+            continue
+        laid = next((t["cells"] for t in layer.get("triggers", []) if line[0]["id"] in t["events"]), None)
+        shut = {tuple(c) for c in laid} if laid else {cells[e["id"]] for e in line}
+        theirs_shut = checks.closers(place, line)
+        for a, (from_fr, from_zone) in sorted(ways.items()):
+            if from_fr[0] in theirs_shut or not from_zone or from_zone[0] in shut:
+                continue
+            open_fr = anchors.distances(fr - theirs_shut, from_fr[0], ledges)
+            open_ours, far = {}, {}
+            for start in from_zone:
+                open_ours.update(anchors.distances(land, start, zone["ledges"]))
+                far.update(anchors.distances(land - shut, start, zone["ledges"]))
+            out += [("a line shuts a way", min(e["id"] for e in line), "%s to %s" % (a, b)) for b, (to_fr, to_zone) in sorted(ways.items())
+                    if b != a and any(met(open_fr, c, fr) for c in to_fr) and any(met(open_ours, c, land) for c in to_zone)
+                    and not any(met(far, c, land) for c in to_zone)]
+    return out
+
+
+def far_cells(data, layer):
+    """A story line keeps by its own events: -> [("a line gains a far cell", line, cell)] of the land cells it took more than close.SEAL_NEAR
+    from the box round them (water is where a way round is parted: it is not asked)."""
+    cells, out = layer.get("cells", {}), []
+    for line in layer.get("triggers", []):
+        own = [cells[e] for e in line["events"] if e in cells]
+        if not own:
+            continue
+        x0, x1 = min(c[0] for c in own), max(c[0] for c in own)
+        z0, z1 = min(c[1] for c in own), max(c[1] for c in own)
+        out += [("a line gains a far cell", line["events"][0], (x, z)) for x, z in sorted(map(tuple, line["cells"]))
+                if data["cells"][z][x] == "." and max(x0 - x, x - x1, 0) + max(z0 - z, z - z1, 0) > close.SEAL_NEAR]
+    return out
 
 
 def broken(place, zone, layer):
@@ -44,7 +100,8 @@ def world(folder, maps):
             zone = os.path.join(folder, "zones", "%s.json" % layer["zone"])
             if layer["firered"] in maps and os.path.exists(zone):
                 with open(zone, encoding="utf-8") as f:
-                    out += [(layer["firered"],) + row for row in broken(maps[layer["firered"]], json.load(f), layer)]
+                    read = json.load(f)
+                out += [(layer["firered"],) + row for row in broken(maps[layer["firered"]], read, layer) + shut_ways(maps[layer["firered"]], read, layer) + far_cells(read, layer)]
     return out
 
 
