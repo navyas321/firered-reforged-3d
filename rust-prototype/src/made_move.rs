@@ -1635,12 +1635,16 @@ impl Made {
         // A particle that goes with its emitter is as large as that is made now; one left where it was born keeps the size the
         // emitter had then, so a stream that grows as it goes is thin at its start and wide at its end.
         let now = self.emitter_scale(s, frame, frame);
+        // Over the guard's count the emitter is thinned over all its ages: cut at the count, the oldest alone were kept, and no
+        // particle was seen young.
+        let living = fired.iter().filter(|(index, born)| frame - born < e.life * (1. - e.life_random * roll(s.handle, n as u32, *index, 0)) * e.stays()).count();
+        let share = MOST as f32 / living.max(MOST) as f32;
         for (index, born) in fired {
             let r = |d: u32| roll(s.handle, n as u32, index, d);
             let life = e.life * (1. - e.life_random * r(0));
             let age = frame - born;
             // A trail that does not go with its particle is seen until its tail reaches the particle's end.
-            if life <= 0. || age >= life * e.stays() || *alive >= MOST {
+            if life <= 0. || age >= life * e.stays() || *alive >= MOST || (share < 1. && r(15) >= share) {
                 continue;
             }
             *alive += 1;
@@ -3255,6 +3259,16 @@ mod tests {
         assert_eq!(turned("", 0.), Some([0.; 3]), "a row that is not turned lays it as before");
         let mesh = r#","mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}"#;
         assert_eq!(turned(mesh, quarter), Some([0., quarter, 0.]), "a mesh");
+    }
+
+    #[test]
+    fn an_emitter_over_the_guards_count_is_thinned_over_all_its_ages() {
+        // The ice grains of a mist ask about a thousand alive; a particle's size here says how old it is.
+        let made = brilliant(r#"{"count":50,"every":1,"duration":60,"life":20,"size":[1,1,1],"grow":[[0,0,0,0],[1,1,1,1]]}"#);
+        let sizes: Vec<f32> = made.sprites(40., anchor).iter().map(|s| s.size[1]).collect();
+        let most = sizes.iter().cloned().fold(0., f32::max);
+        assert!(sizes.len() <= MOST && sizes.len() >= MOST * 3 / 4, "{}", sizes.len());
+        assert!(sizes.iter().any(|s| *s < most * 0.2) && sizes.iter().any(|s| *s > most * 0.8), "young and old are both seen");
     }
 
     #[test]
