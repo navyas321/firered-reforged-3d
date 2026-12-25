@@ -52,6 +52,19 @@ pub(super) enum Role {
     Mount,
     /// The Pokemon the player chose to walk behind him (follower.rs, follow_field.rs): put where the trail of his way has it.
     Follower,
+    /// One in a gym's stands (world_layer::Seat), by its place in the map's list: sits where the layer has it, and nothing else.
+    Seated(usize),
+}
+
+/// The key that draws a seat's model: its own, else the first look of the same number (`tr0027_02_..` as `tr0027_00_..`), Let's Go's
+/// Pikachu as the game's. None: nobody is drawn there.
+fn seat_key<'a>(model: &str, keys: impl Iterator<Item = &'a str> + Clone) -> Option<&'a str> {
+    let own = keys.clone().find(|k| *k == model);
+    if own.is_some() || model.ends_with("_pikachu") {
+        return own.or_else(|| keys.clone().find(|k| *k == "pikachu"));
+    }
+    let first = format!("{}_00_", model.split('_').next()?);
+    keys.filter(|k| k.starts_with(&first) && !k.contains(['-', '@'])).min()
 }
 /// Size factor for a battle model (D-31): one that was not ready when the stage appeared grows in over
 /// 0.3 s instead of popping in; one that was ready at once is full size. (The W2 battle director will
@@ -3619,6 +3632,18 @@ pub(super) fn update(
                 (transform.translation, transform.rotation) = (*at, *facing);
                 onlooker_shown(battle.active, director.player.view, battle.film)
             }
+            Role::Seated(i) => {
+                let seat = s.world.laid.as_deref().and_then(|l| l.audience(&s.game.map).nth(i));
+                // (another map's list: this one goes, and the list's own is made below)
+                let Some(seat) = seat.filter(|seat| seat_key(&seat.model, catalog.0.keys().map(String::as_str)) == Some(root.key.as_str())) else {
+                    c.entity(entity).despawn();
+                    continue;
+                };
+                transform.translation = Vec3::from(firered_native_prototype::world_zone::placed(seat.at));
+                let facing = seat.facing.map_or(firered_native_prototype::SOUTH, firered_native_prototype::world_zone::Side::step);
+                transform.rotation = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
+                p.trainer_models
+            }
             Role::Trainer(side) => {
                 // RED stands behind the player's Pokemon; the person the battle is with behind the foe's, from the battle's
                 // opening to its end (a wild battle has none: no key); a double's second foe person behind the foe's right one.
@@ -3715,7 +3740,7 @@ pub(super) fn update(
                 // a kind that hops (no walking clip, or feet that cannot keep the pace: `hop_over`) stands on its idle clip and lifts
                 _ => (false, None),
             },
-            Role::Battle(_) | Role::Trainer(_) | Role::Onlooker(_) | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) | Role::Mount => (false, None),
+            Role::Battle(_) | Role::Trainer(_) | Role::Onlooker(_) | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) | Role::Mount | Role::Seated(_) => (false, None),
         };
         let moving = going && enabled && p.character_animation && !still && !held_by_battle(root.role, battle.active);
         let mut mover = std::mem::take(&mut root.mover);
@@ -3751,8 +3776,9 @@ pub(super) fn update(
         if matches!(root.role, Role::Npc(id) if talking == Some(id)) && thing.is_none() && root.motion == 0 && enabled && p.character_animation && !still && !battle.active {
             root.motion = TALK;
         }
-        // A person on a seat sits (and stays sitting while he talks: the talking move is made standing).
-        if root.seated && (root.motion == 0 || root.motion == TALK) {
+        // A person on a seat sits (and stays sitting while he talks: the talking move is made standing). One in the stands always does;
+        // a model with no chair loop stands in its idle (attach_clips).
+        if matches!(root.role, Role::Seated(_)) || root.seated && (root.motion == 0 || root.motion == TALK) {
             root.motion = SIT;
         }
         // A person bows (the Bow clip, once) for each bow a script's movement made them take: the action 0x5b of FireRed's movement
@@ -3778,6 +3804,13 @@ pub(super) fn update(
         if !roots.iter().any(|(_, r, _, _, _)| matches!(r.role, Role::FieldMove)) {
             if let Some(key) = catalog.kind_of_dex(fx.species) {
                 spawn(&mut c, &catalog, &key, Role::FieldMove, s.displayed);
+            }
+        }
+    }
+    for (i, seat) in s.world.laid.as_deref().into_iter().flat_map(|l| l.audience(&s.game.map)).enumerate() {
+        if !roots.iter().any(|(_, r, _, _, _)| matches!(r.role, Role::Seated(n) if n == i)) {
+            if let Some(key) = seat_key(&seat.model, catalog.0.keys().map(String::as_str)) {
+                spawn(&mut c, &catalog, key, Role::Seated(i), Vec3::ZERO);
             }
         }
     }
@@ -4380,7 +4413,7 @@ impl Character {
     }
     /// A person whose model is still loading: the arrival fade waits for it (fade.rs).
     pub(super) fn person_pending(&self) -> bool {
-        matches!(self.role, Role::Npc(_)) && self.load() == Load::Pending
+        matches!(self.role, Role::Npc(_) | Role::Seated(_)) && self.load() == Load::Pending
     }
     /// A person, the follower or the Pokemon the player rides (a mount, or the one he surfs on) whose model is still loading: a still of
     /// the place waits for it (world_shots::people_loading). A model that cannot load is marked failed (`watch_loads`), so nothing waits for it.
@@ -4746,6 +4779,32 @@ pub(super) fn sleep_zzz(
                 RenderLayers::from_layers(&[0, i + 1]),
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod stands_tests {
+    use super::seat_key;
+
+    #[test]
+    fn a_seat_s_model_is_its_own_or_the_first_look_of_its_number() {
+        let keys = ["tr0027_00_shortpants", "tr0064_00_oldm", "tr0064_00_oldm-ev9999_sleep01_loop", "tr0065_02_oldf", "pikachu"];
+        let of = |m| seat_key(m, keys.into_iter());
+        assert_eq!(of("tr0065_02_oldf"), Some("tr0065_02_oldf"));
+        assert_eq!(of("tr0027_02_shortpants"), Some("tr0027_00_shortpants"));
+        assert_eq!(of("tr0064_01_oldm"), Some("tr0064_00_oldm"), "never a clip's own pack");
+        assert_eq!(of("bd0001_00_pikachu"), Some("pikachu"));
+        assert_eq!(of("tr0059_00_youngm"), None);
+    }
+
+    /// The layer's `audience` as audience.py writes it.
+    #[test]
+    fn a_layer_s_stands_are_read() {
+        let layer: firered_native_prototype::world_layer::Layer = serde_json::from_str(
+            r#"{"zone":"t","firered":"cerulean_gym","audience":[{"spot":"t:person:1","cell":[2,3],"at":[2.5,1.6,3.5],"facing":"east","model":"tr0027_02_shortpants"}]}"#,
+        ).unwrap();
+        assert_eq!(layer.audience.len(), 1);
+        assert_eq!((layer.audience[0].at, layer.audience[0].model.as_str()), ([2.5, 1.6, 3.5], "tr0027_02_shortpants"));
     }
 }
 

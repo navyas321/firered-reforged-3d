@@ -54,6 +54,9 @@ pub struct Step {
     pub power_from: f32,
     pub power_to: f32,
     pub toward: usize,
+    /// `model_turn_to`: degrees added to the turn, and whether the model also tips up or down to the point.
+    pub degrees: f32,
+    pub vertical: u32,
     /// A special turn's spot (1: the middle of the other side).
     pub spot: u32,
     /// The effect model (its handle) a particle is sent to or goes with; -1 on a follow step: that one lets it go.
@@ -475,6 +478,8 @@ pub struct Made {
     looks: HashMap<String, HashMap<String, Look>>,
     /// The move as a foe plays it, where a step of it is for one side.
     foe: Option<Box<Made>>,
+    /// A two-turn move's first turn, made from its own file; the rest of this is its strike.
+    charge: Option<Box<Made>>,
 }
 
 /// An effect model as it is drawn: whose step holds it, its file, and where, which way and how large it stands.
@@ -840,6 +845,11 @@ impl Made {
         Ok(made)
     }
 
+    /// The file that plays a turn of the move: the charging turn of a two-turn move has its own, and keeps our look without one.
+    pub fn turn(&self, charging: bool) -> Option<&Made> {
+        if charging { self.charge.as_deref() } else { Some(self) }
+    }
+
     /// The move as the battler who uses it plays it (FireRed's numbers: odd ones are the foe's).
     pub fn seen_by(&self, user: usize) -> &Made {
         self.foe.as_deref().filter(|_| user & 1 == 1).unwrap_or(self)
@@ -871,7 +881,7 @@ impl Made {
                 second.screen = screen;
             }
         }
-        Ok(Made { screen, rate, end, steps, hits, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None })
+        Ok(Made { screen, rate, end, steps, hits, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None, charge: None })
     }
 
     /// The frames the look of the engine's hit number `turn` plays: the whole move, or a chain attack's window for that hit (the last
@@ -1156,7 +1166,7 @@ impl Made {
                     fade = [r, g, b, share(s.alpha) * k];
                 }
                 "fade_in" => fade[3] *= 1. - k,
-                "visible" => out.visible[who] = s.visible != 0,
+                "visible" | "away" => out.visible[who] = s.visible != 0,
                 "visible_others" => out.others = s.visible != 0,
                 "visible_all" => (out.visible, out.others) = ([s.visible != 0; 2], s.visible != 0),
                 "motion_speed" => out.speed[who] = s.speed.max(0.),
@@ -1314,7 +1324,19 @@ impl Made {
                     (clip, began) = (index, p.at);
                 }
             }
-            let (pos, yaw) = self.placed("model", s.handle, frame, &anchor);
+            let (pos, mut yaw) = self.placed("model", s.handle, frame, &anchor);
+            // Turned to face a Pokemon: the way is taken once, from where the model stood at that step, and stands in place of
+            // the facing of its place.
+            let mut tip = 0.;
+            if let Some(p) = held("model_turn_to") {
+                let from = self.placed("model", s.handle, p.at, &anchor).0;
+                let at = anchor(p.toward.min(1), p.node).pos;
+                let way: [f32; 3] = std::array::from_fn(|i| at[i] - from[i]);
+                yaw = way[0].atan2(way[2]) + p.degrees.to_radians();
+                if p.vertical != 0 {
+                    tip = (-way[1]).atan2(way[0].hypot(way[2]));
+                }
+            }
             // A turn that is relative adds to the one before it.
             let mut turn = [0.; 3];
             for p in self.steps.iter().filter(|p| p.what == "model_turn" && p.handle == s.handle && p.at <= frame) {
@@ -1329,7 +1351,7 @@ impl Made {
                 handle: s.handle,
                 file: file.clone(),
                 pos,
-                rot: [x, yaw + y, z],
+                rot: [tip + x, yaw + y, z],
                 scale: self.along("model_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]),
                 clip,
                 light: self.light(s.handle, frame, anchor(0, 0).yaw),
@@ -1355,6 +1377,12 @@ impl Made {
                 }
                 Some("_move") if s.relative != 0 => Anchor { pos: now.unwrap_or(user.pos), yaw }.place(s.pos),
                 Some("_move") => field.place(s.pos),
+                // A model that goes with a Pokemon's point: there while it is on. Let go (`on` 0: no arm), it stays.
+                Some("_follow") if kind == "model" && s.on != 0 => {
+                    let beside = anchor(s.who, s.node);
+                    yaw = beside.yaw;
+                    beside.place(s.offset)
+                }
                 // To a model: where that one stands at this frame (its node is not read).
                 Some("_to_model") => self.placed("model", s.model as u32, s.at, anchor).0,
                 // Let go by its model: it stays where it was with that one then.
@@ -1802,28 +1830,32 @@ static MADE: std::sync::OnceLock<HashMap<&'static str, Made>> = std::sync::OnceL
 pub fn read(assets: &std::path::Path) -> HashMap<&'static str, Made> {
     let mut out = HashMap::new();
     for (name, stem) in made_files(&assets.join("letsgo_effects/made")) {
-        let path = assets.join(format!("letsgo_effects/made/{stem}.json"));
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
-        match Made::parse(&text) {
-            Ok(mut made) => {
-                for step in &mut made.steps {
-                    for wave in &mut step.waves {
-                        *wave = assets.join("letsgo_effects").join(wave.as_str()).to_string_lossy().into_owned();
-                    }
-                    // A file that is not there would leave its step silent: the step counts as not made, and ours play.
-                    if !step.waves.iter().all(|w| std::path::Path::new(w).is_file()) {
-                        step.waves.clear();
-                    }
-                }
-                if made.sounds_unmade() {
-                    eprintln!("{name}: its own sounds are not made; this game's play (Setup's next effects import makes them)");
-                }
-                out.insert(name, made);
-            }
-            Err(e) => eprintln!("{}: not read: {e}", path.display()),
+        if let Some(mut made) = read_one(assets, name, &stem) {
+            made.charge = read_one(assets, name, &format!("{stem}_charge")).map(Box::new);
+            out.insert(name, made);
         }
     }
     out
+}
+
+/// One made file of the folder, its sounds' paths made whole; none: not there, or it does not read (said).
+fn read_one(assets: &std::path::Path, name: &str, stem: &str) -> Option<Made> {
+    let path = assets.join(format!("letsgo_effects/made/{stem}.json"));
+    let text = std::fs::read_to_string(&path).ok()?;
+    let mut made = Made::parse(&text).map_err(|e| eprintln!("{}: not read: {e}", path.display())).ok()?;
+    for step in &mut made.steps {
+        for wave in &mut step.waves {
+            *wave = assets.join("letsgo_effects").join(wave.as_str()).to_string_lossy().into_owned();
+        }
+        // A file that is not there would leave its step silent: the step counts as not made, and ours play.
+        if !step.waves.iter().all(|w| std::path::Path::new(w).is_file()) {
+            step.waves.clear();
+        }
+    }
+    if made.sounds_unmade() {
+        eprintln!("{name}: its own sounds are not made; this game's play (Setup's next effects import makes them)");
+    }
+    Some(made)
 }
 
 /// Takes the folder's made moves for the run (main, before anything draws).
@@ -1831,9 +1863,9 @@ pub fn install(assets: &std::path::Path) {
     let _ = MADE.set(read(assets));
 }
 
-/// The made move a look plays, if Setup made it. The charging turn of a two-turn move keeps our look.
+/// The made move a look plays, if Setup made it.
 pub fn plays(move_id: &str, charging: bool) -> Option<&'static Made> {
-    MADE.get().filter(|_| !charging).and_then(|m| m.get(move_id))
+    MADE.get().and_then(|m| m.get(move_id)).and_then(|m| m.turn(charging))
 }
 
 /// The moves whose target is pushed back and returns, each with how far as a share of its size (D-1682, "Copy it"): seen in footage of the
@@ -1968,6 +2000,23 @@ mod tests {
         let mut names: Vec<_> = found.keys().copied().collect();
         names.sort_unstable();
         assert_eq!(names, ["MOVE_DUAL_WINGBEAT", "MOVE_GROWL", "MOVE_JUMP_KICK"]);
+    }
+
+    #[test]
+    fn a_two_turn_move_plays_its_own_file_on_each_turn_and_stays_away_between() {
+        let dir = std::env::temp_dir().join(format!("made-turns-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        let file = |end: u32, steps: &str| format!(r#"{{"format":1,"move":{{"rate":60,"end":{end},"steps":[{steps}]}},"files":{{}}}}"#);
+        let away = r#"{"at":0,"to":0,"do":"away","who":0,"visible":0},{"at":22,"to":22,"do":"away","who":0,"visible":1}"#;
+        std::fs::write(dir.join("letsgo_effects/made/19.json"), file(230, away)).expect("file");
+        std::fs::write(dir.join("letsgo_effects/made/19_charge.json"), file(61, "")).expect("file");
+        std::fs::write(dir.join("letsgo_effects/made/26.json"), file(30, "")).expect("file");
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        let fly = &found["MOVE_FLY"];
+        assert_eq!((fly.turn(true).map(|m| m.end), fly.turn(false).map(|m| m.end)), (Some(61.), Some(230.)));
+        assert!(found["MOVE_JUMP_KICK"].turn(true).is_none());
+        assert_eq!((fly.stage(10., anchor).visible, fly.stage(22., anchor).visible), ([false, true], [true, true]));
     }
 
     /// A status condition's own made file, named by its sequence, is played under the name the battle asks by; a sequence
@@ -2399,6 +2448,38 @@ mod tests {
         assert!(at(50.).is_empty());
     }
 
+    /// A needle sent from the user's mouth to the target's body points at the body all the way (it turned to the target's own
+    /// facing, back at the user, the frame it set off).
+    #[test]
+    fn a_model_told_to_face_a_pokemon_points_at_it_from_where_it_stood() {
+        let points = |who: usize, node: u32| match (who, node) {
+            (0, 2) => Anchor { pos: [0., 1., 1.], yaw: std::f32::consts::PI },
+            (1, 5) => Anchor { pos: [0., 0.4, -2.], yaw: 0. },
+            _ => anchor(who, node),
+        };
+        let forward = |turn: &str, frame: f32| {
+            let m = Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":60,"end":30,"steps":[
+                    {{"at":0,"to":30,"do":"model","handle":1,"file":"made.gfbmdl"}},
+                    {{"at":0,"to":0,"do":"model_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}},
+                    {turn}
+                    {{"at":2,"to":19,"do":"model_place","handle":1,"who":1,"node":5,"pos":[0,0,0]}}]}},
+                  "files":{{}},"models":{{"made.gfbmdl":"models/made.glb"}}}}"#
+            ))
+            .expect("the made-up move reads");
+            let [x, y, _] = m.models(frame, points)[0].rot;
+            [x.cos() * y.sin(), -x.sin(), x.cos() * y.cos()]
+        };
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 0.01);
+        let turned = |vertical: u32, degrees: f32| format!(r#"{{"at":0,"to":0,"do":"model_turn_to","handle":1,"toward":1,"node":5,"degrees":{degrees},"vertical":{vertical}}},"#);
+        for frame in [0., 10., 19.] {
+            assert!(near(forward(&turned(1, 0.), frame), [0., -0.196, -0.981]), "{frame}: {:?}", forward(&turned(1, 0.), frame));
+            assert!(near(forward(&turned(0, 0.), frame), [0., 0., -1.]));
+            assert!(near(forward(&turned(0, 180.), frame), [0., 0., 1.]));
+        }
+        assert!(near(forward("", 10.), [0., 0., 1.]));
+    }
+
     #[test]
     fn a_camera_step_beside_the_one_before_moves_it_and_changes_its_lens() {
         let m = Made::parse(
@@ -2640,6 +2721,31 @@ mod tests {
         // The emitter travels sideways (the field is turned as the user is, so its +x is the world's -x): what it pushes out goes that way,
         // no longer the way the user faces (-z).
         assert!(turning[0] < plain[0] - 0.5 && turning[2] > plain[2] + 0.5, "{plain:?} {turning:?}");
+    }
+
+    /// DRAGON PULSE's last burst goes with a model that has no place of its own, only the target's point to go with: it was drawn
+    /// on the user.
+    #[test]
+    fn a_model_that_goes_with_a_pokemons_point_stands_there_and_stays_when_let_go() {
+        let made = |who: usize, node: u32, down: f32| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":60,"end":250,"steps":[
+                {{"at":113,"to":250,"do":"model","handle":0,"file":"m"}},
+                {{"at":113,"to":113,"do":"model_follow","handle":0,"on":1,"who":{who},"node":{node},"offset":[0,{down},0]}},
+                {{"at":116,"to":116,"do":"model_follow","handle":0,"on":0,"who":{who},"node":{node},"offset":[0,{down},0]}},
+                {{"at":191,"to":250,"do":"particle","handle":6,"file":"f"}},
+                {{"at":191,"to":250,"do":"particle_follow_model","handle":6,"model":0,"on_pos":1,"offset":[0,0,0]}}]}},
+              "files":{{"f":[{{"count":1,"every":10,"duration":40,"life":100,"size":[50,50,50],"follows":true}}]}},"models":{{"m":"m.glb"}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 0.001);
+        let points = |who: usize, _: u32| if who == 0 { Anchor { pos: [0., 0., 1.], yaw: 0. } } else { Anchor { pos: [0., 0.5, -2.], yaw: 0. } };
+        let on_target = made(1, 5, 0.);
+        assert!(near(on_target.models(120., points)[0].pos, [0., 0.5, -2.]));
+        assert!(near(on_target.sprites(200., points)[0].pos, [0., 0.5, -2.]));
+        let under = made(0, 0, -3.5);
+        assert!(near(under.models(120., points)[0].pos, [0., -3.5 * UNIT, 1.]));
     }
 
     /// A particle system sent to an effect model stands where that model stands at that frame, and stays there.
@@ -2971,7 +3077,7 @@ mod tests {
             .flatten()
             .map(|e| e.path())
             .filter(|p| p.extension().is_some_and(|x| x == "json"))
-            .filter_map(|p| Some((p.file_stem()?.to_str()?.parse().ok()?, p)))
+            .filter_map(|p| Some((p.file_stem()?.to_str()?.trim_end_matches("_charge").parse().ok()?, p)))
             .collect();
         made.sort();
         let (mut used, mut by_cause, mut failed) = (std::collections::BTreeSet::new(), std::collections::BTreeMap::new(), 0);

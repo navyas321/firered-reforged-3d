@@ -741,17 +741,30 @@ def ways(movement):
 
 
 def turns(place, cells, floor, faced):
-    """(event, side) of each trainer whose face (`faced` {event: side}: the layer's, or his spot's) looks at no floor while a way FireRed's
-    looks does: that way."""
+    """(event, side) of each trainer whose face (`faced` {event: side}: the layer's, or his spot's; else FireRed's one way) looks at no
+    floor: a way FireRed's looks that does, else the side with the longest floor before him, for his sight's length."""
     sides = {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
     for n in place.get("npcs", []):
         ident = "npc:%d" % n["local_id"]
-        face, here = sides.get(faced.get(ident)), cells.get(ident)
-        if face is None or here is None or int(n.get("trainer_sight") or 0) <= 0:
+        face, here, sight = sides.get(faced.get(ident)), cells.get(ident), int(n.get("trainer_sight") or 0)
+        looks = ways(n.get("movement"))
+        face = face or (looks[0] if len(looks) == 1 else None)
+        if face is None or here is None or sight <= 0:
             continue
-        taken = {tuple(c) for i, c in cells.items() if i != ident and not i.startswith("trigger:")}      # one who sees somebody's back sees no floor
-        ahead = lambda way: (here[0] + way[0], here[1] + way[1]) in floor - taken
-        found = None if ahead(face) else next((way for way in ways(n.get("movement")) if ahead(way)), None)
+        free = floor - {tuple(c) for i, c in cells.items() if i != ident and not i.startswith("trigger:")}   # one who sees somebody's back sees no floor
+
+        def run(way):
+            k = 0
+            while k < sight and (here[0] + way[0] * (k + 1), here[1] + way[1] * (k + 1)) in free:
+                k += 1
+            return k
+
+        if run(face):
+            continue
+        found = next((way for way in looks if run(way)), None)
+        rows, at = place.get("tiles"), n.get("at")
+        if not found and (not rows or any(0 <= at[1] + w[1] < len(rows) and 0 <= at[0] + w[0] < len(rows[0]) and rows[at[1] + w[1]][at[0] + w[0]] != "X" for w in looks)):
+            found = max((way for way in sides.values() if run(way)), key=run, default=None)      # FireRed's looks at floor: his does too
         if found:
             yield ident, next(name for name, way in sides.items() if way == found)
 

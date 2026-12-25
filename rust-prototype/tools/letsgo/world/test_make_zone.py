@@ -4037,6 +4037,16 @@ def test_a_thing_hung_behind_a_counter_is_lifted_over_it_and_not_over_a_fridge()
     assert make_zone.over_furniture([], 3, 2, 0.43) == 0.43
 
 
+def test_a_thing_two_cells_wide_hangs_clear_of_the_furniture_over_both():
+    """BUG-893e1a13: the Saffron house's town map hung free by its first cell and behind the bookshelf by its second."""
+    box = lambda x, top: [[(x, 0.0, 2), (x + 1, top, 2), (x + 1, top, 3)]]
+    cells = ['.......', '#######', '.......']
+    shelf = box(4, 2.3)
+    assert make_zone.hung_place(shelf, cells, 3, 2, 0.8, (), 1) == (3, 0.8)
+    assert make_zone.hung_place(shelf, cells, 3, 2, 0.8, (), 2)[0] == 2, "one column over, clear of the shelf by both"
+    assert make_zone.hung_place(shelf, cells, 3, 2, 0.8, {2}, 2)[0] == 5, "nor on another hung thing"
+
+
 def test_a_cave_s_corner_cut_is_not_buried_in_the_slope():
     """The corner cut leans from its cell's edges to the middle already: moved back with the straight cuts it lay inside the slope, and a one-cell
     east or west face was the smooth made one."""
