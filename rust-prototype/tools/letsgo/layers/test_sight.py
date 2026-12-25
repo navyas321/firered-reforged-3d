@@ -134,6 +134,16 @@ def test_whom_a_walk_of_firered_s_ends_beside_stays(monkeypatch):
     assert moved == [] and left == [("npc:1", sight.TABLE_REASON)]
 
 
+def test_the_cell_under_an_item_firered_blocks_is_shut_unless_the_floor_parts():
+    """Indigo Center's journal, Hideout B4F's CALCIUM: FireRed blocks the cell, ours let the player walk over it."""
+    zone, place = zone_of(10, 10), place_of(10, 10, [npc(1, (4, 4), "ITEM_BALL"), npc(2, (7, 7), "ITEM_BALL")])
+    place["cells"][4 * 10 + 4] = 0x400
+    layer = {"cells": {"npc:1": [4, 4], "npc:2": [7, 7]}}
+    assert sight.shut_under(layer, place, zone) == [(4, 4)] and layer["blocked"] == [{"cell": [4, 4], "what": "under"}]
+    narrow = {"kind": "town", "cells": ["#" * 10] * 4 + ["." * 10] + ["#" * 10] * 5}
+    assert sight.shut_under({"cells": {"npc:1": [4, 4]}}, place, narrow) == []
+
+
 def test_no_free_cell_leaves_him_named():
     shut = {(x, z) for x in range(10) for z in range(10)} - {(4, 4), (5, 4)}
     zone = zone_of(10, 10, shut)

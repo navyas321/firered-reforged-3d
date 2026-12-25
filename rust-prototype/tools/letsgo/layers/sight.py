@@ -412,6 +412,34 @@ def shut_cut(layer, zone, seen_at):
     return out
 
 
+def shut_under(layer, place, zone):
+    """An item on a cell FireRed blocks lies on a shut cell of the made floor too, so nobody walks over its place once it is taken (the
+    Indigo Center's journal, the Hideout's CALCIUM); unless the floor would part. -> the cells shut."""
+    if not place.get("cells"):
+        return []
+    width = len(place["tiles"][0])
+    walked = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "."}
+    floor = (walked | {tuple(c) for c in layer.get("open", [])}) - {tuple(b["cell"]) for b in layer.get("blocked", [])}
+    out = []
+    for n in place.get("npcs", []):
+        ident, graphics = "npc:%d" % n["local_id"], str(n.get("graphics", ""))
+        if ident not in layer.get("cells", {}) or "at" not in n or not ("ITEM_BALL" in graphics or "PAPER" in graphics or graphics == "0"):
+            continue
+        cell = tuple(layer["cells"][ident])
+        if cell not in floor or not (place["cells"][n["at"][1] * width + n["at"][0]] >> 10) & 3:
+            continue
+        rest = floor - {cell}
+        beside = [(cell[0] + dx, cell[1] + dy) for dx, dy in anchors.STEPS if (cell[0] + dx, cell[1] + dy) in rest]
+        lies = [tuple(layer["cells"]["npc:%d" % m["local_id"]]) for m in place["npcs"] if "npc:%d" % m["local_id"] in layer["cells"]]
+        walled = [c for c in out + [cell] if c in lies and all((c[0] + dx, c[1] + dy) not in rest for dx, dy in anchors.STEPS)]
+        if beside and not walled and not set(beside) - set(anchors.distances(rest, beside[0])):
+            floor = rest
+            out.append(cell)
+    if out:
+        layer.setdefault("blocked", []).extend({"cell": list(c), "what": "under"} for c in out)
+    return out
+
+
 def cover(world, zone_id, cache, form=None):
     """The drawn faces of a zone in its own cells: Let's Go's model and every placed piece but a gate's (a script opens it). A place made for
     this game has a model of its own only from the second dress (world/dressed says that ran): without it a models/<zone>.glb beside the
@@ -512,7 +540,10 @@ def _judge_file(unit):
 
         moved, left = found(layer, place, zone, seen, field)
         shut = shut_cut(layer, zone, seen) if zone.get("source") and layer.get("open") else []
-        changed = changed or bool(moved) or bool(shut)
+        under = shut_under(layer, place, zone) if zone.get("source") else []
+        changed = changed or bool(moved) or bool(shut) or bool(under)
+        if under:
+            out.append("%s: %d cells under an item are shut as FireRed has them (%s)" % (name[:-5], len(under), ", ".join("%d,%d" % c for c in under)))
         if shut:
             out.append("%s: %d cut cells the camera cannot see are shut again (%s)" % (name[:-5], len(shut), ", ".join("%d,%d" % c for c in shut)))
         if moved:

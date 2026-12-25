@@ -689,7 +689,7 @@ pub(super) fn setup(
         super::scene_depth::lender(),
         Camera {
             target: RenderTarget::Image(image.clone().into()),
-            order: -1,
+            order: super::bend_layer::SCENE_ORDER,
             ..default()
         },
         Projection::Orthographic(OrthographicProjection {
@@ -703,7 +703,7 @@ pub(super) fn setup(
         bevy::render::view::Hdr,
         Transform::default(),
     ));
-    // Order 1: the feedback's composing camera (feedback.rs) stands between the scene's (-1) and this one.
+    // Order 1: the feedback's composing camera (feedback.rs, 0) stands between the scene's cameras (bend_layer.rs) and this one.
     c.spawn((Camera2d, Camera { order: 1, ..default() }, IsDefaultUiCamera));
     c.spawn((
         ImageNode::new(image),
@@ -5495,6 +5495,34 @@ pub(super) fn pair_turn(angle: f32, red: [f32; 2], trainer: [f32; 2]) -> f32 {
     }
     0.
 }
+/// The least turn to the side of `sign` that leaves the line between RED and `other` 65 degrees or more off the view.
+fn pair_turn_to(angle: f32, red: [f32; 2], other: [f32; 2], sign: f32) -> Option<f32> {
+    let axis = (other[0] - red[0], other[1] - red[1]);
+    let len = axis.0.hypot(axis.1).max(1e-3);
+    let along = |a: f32| ((axis.0 * -a.sin() + axis.1 * -a.cos()) / len).abs();
+    (1..=130).map(|degrees| sign * (degrees as f32).to_radians()).find(|&turn| along(angle + turn) <= 65_f32.to_radians().cos())
+}
+/// `pair_turn`, kept to a view that sees both (`sees(turn)`): its own side where that view does, else the other side's where that one
+/// does, else no turn. Pallet's first scene turned the eye over BLUE's roof and OAK was gone behind it.
+pub(super) fn pair_turn_seen(angle: f32, red: [f32; 2], other: [f32; 2], sees: impl Fn(f32) -> bool) -> f32 {
+    let first = pair_turn(angle, red, other);
+    if first == 0. || sees(first) {
+        return first;
+    }
+    pair_turn_to(angle, red, other, -first.signum()).filter(|&turn| sees(turn)).unwrap_or(0.)
+}
+/// Whether no line from `eye` to one of `heads` runs under the solid height of a cell it crosses (`top`, the camera's own measure,
+/// D-1561): from 0.8 off the head, so his own cell's eave hides nobody. A few hundred look-ups, so it may be asked every frame.
+pub(super) fn heads_seen(top: impl Fn(Cell) -> Option<f32>, eye: Vec3, heads: &[Vec3]) -> bool {
+    heads.iter().all(|&head| {
+        let way = eye - head;
+        let steps = (way.length() * 10.).ceil() as i32;
+        (8..steps).all(|k| {
+            let p = head + way * (k as f32 / steps as f32);
+            top(Cell(p.x.round() as i32, p.z.round() as i32)).is_none_or(|top| p.y >= top)
+        })
+    })
+}
 /// The scene camera for a made-up scene, no window and no assets: RED at cell 0,0 on flat ground, one other person, the game's own
 /// steps in `animate`'s order, held still (no easing, no walls, no camera box).
 #[cfg(test)]
@@ -5547,6 +5575,42 @@ pub(super) mod scene_rig {
         for (angle, ahead) in [(0., [0., -1.]), (std::f32::consts::PI, [0., 1.]), (std::f32::consts::FRAC_PI_2, [-1., 0.])] {
             let scene = Scene { other: ahead, focus: Some(1), active: true };
             assert!(apart(&scene, angle) > 0.08, "angle {angle}: {}", apart(&scene, angle));
+        }
+    }
+
+    /// Pallet's first scene: RED on the trigger (9,0), OAK one south (9,1), the camera at home looking north at 32 degrees from 10.5.
+    /// `pair_turn` swings the eye east, over BLUE's house (cells 12..15 by 3..6, 4.2 high), whose roof covers OAK; the player's own house
+    /// stands the same way to the west.
+    #[test]
+    fn the_pair_is_turned_only_to_a_view_that_sees_both() {
+        let house = |x0: i32, x1: i32| (x0..=x1).flat_map(|x| (3..=6).map(move |z| (Cell(x, z), 4.2f32)));
+        let (red, oak) = ([9., 0.], [9., 1.]);
+        let heads = [Vec3::new(9., HEAD, 0.), Vec3::new(9., HEAD, 1.)];
+        let turned = |standing: &std::collections::HashMap<Cell, f32>| {
+            pair_turn_seen(0., red, oak, |turn| heads_seen(|c| standing.get(&c).copied(), eye_of(sighting_goal(heads[0], heads[1]), boom_direction(turn, 32f32.to_radians()), 10.5, |_, _| 0.), &heads))
+        };
+        let first = pair_turn(0., red, oak);
+        assert!(first > 0., "the eye swings east first: {first}");
+        assert_eq!(turned(&Default::default()), first, "nothing stands there");
+        let blue: std::collections::HashMap<Cell, f32> = house(12, 15).collect();
+        assert!(!heads_seen(|c| blue.get(&c).copied(), eye_of(sighting_goal(heads[0], heads[1]), boom_direction(first, 32f32.to_radians()), 10.5, |_, _| 0.), &heads), "OAK behind BLUE's roof");
+        assert_eq!(turned(&blue), -first, "the other side");
+        let both: std::collections::HashMap<Cell, f32> = house(12, 15).chain(house(4, 7)).collect();
+        assert_eq!(turned(&both), 0., "both sides hide him: no turn");
+    }
+
+    /// The cost, as a count and not a clock: a turn's choice reads the height map once each tenth of a tile along its lines, and it
+    /// has at most four of them (two heads, two sides).
+    #[test]
+    fn the_sight_test_reads_the_height_map_a_bounded_number_of_times() {
+        let heads = [Vec3::new(9., HEAD, 0.), Vec3::new(9., HEAD, 1.)];
+        for standing in [None, Some(100.)] {
+            let reads = std::cell::Cell::new(0);
+            pair_turn_seen(0., [9., 0.], [9., 1.], |turn| {
+                let eye = eye_of(sighting_goal(heads[0], heads[1]), boom_direction(turn, 32f32.to_radians()), 10.5, |_, _| 0.);
+                heads_seen(|_| { reads.set(reads.get() + 1); standing }, eye, &heads)
+            });
+            assert!((1..=4 * 110).contains(&reads.get()), "{standing:?}: {}", reads.get());
         }
     }
 
@@ -6610,7 +6674,17 @@ pub(super) fn animate(
         // comes straight at him from ahead is behind RED), so the camera is turned about them (Let's Go turns the camera to the pair) and aims between them.
         let pair = look.0.filter(|_| focus.is_some() || field.active()).and_then(|id| field.actors.displayed(id))
             .filter(|(at, _)| pair_near([s.displayed.x, s.displayed.z], *at));
-        let turn = pair.map_or(0., |(at, _)| pair_turn(p.angle, [s.displayed.x, s.displayed.z], at));
+        // (never to a view a piece stands in: both heads are looked for from the turned eye, at the place's own angle and distance)
+        let turn = pair.map_or(0., |(at, _)| {
+            let red = head_of(&scenery, p.letsgo_scenery, &s.game.map, [s.displayed.x, s.displayed.z]);
+            let other = head_of(&scenery, p.letsgo_scenery, &s.game.map, at);
+            pair_turn_seen(p.angle, [s.displayed.x, s.displayed.z], at, |turn| {
+                solid.as_deref().filter(|_| made.is_some()).is_none_or(|solid| {
+                    let eye = eye_of(sighting_goal(red, other), boom_direction(p.angle + turn, pitch), frame_boom, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
+                    heads_seen(|cell| solid.tops.get(&cell).copied(), eye, &[red, other])
+                })
+            })
+        });
         rig.4 += (turn - rig.4) * (1. - (-4. * time.delta_secs().min(0.1)).exp());
         // Let's Go's own camera of the spot he stands on, where the place has one: our figures give way to it, eased over the step.
         let boxed = made.and_then(|_| firered_native_prototype::riding::camera_in(&s.world.map(&s.game.map).cameras, s.game.position));
