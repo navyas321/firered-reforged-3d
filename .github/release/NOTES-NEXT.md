@@ -33,7 +33,8 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 Silph Co.'s CARD KEY doors have their signs on the doors, SAFFRON GYM's warp pads keep FireRed's rooms, and seven Trainers and a SUPER POTION that stood where nobody could get to them can be met. The list below is everything that changed since 2.1.2.
 
 **Game**
-- Bill's Cell Separation System no longer washes the room in yellow, and its smoke and lights sit on their machines.
+- A trainer battle's opening is in one set of fire colours from its first moment, and no longer flashes a pale sky.
+- A move's darkening covers the ground too, and the target of a hit blinks after the hit mark has died, not under it.
 - PAY DAY's coins are solid gold.
 - Moves from Brilliant Diamond draw their effect parts where that game puts them.
 - The TRAINER TOWER's elevator no longer ends its entry script with an error.

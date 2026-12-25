@@ -39,7 +39,7 @@ def test_the_gyms_stands_of_the_made_world_seat_97_and_none_on_a_walked_cell():
     with open(os.path.join(DATA, "world.json"), encoding="utf-8") as f:
         maps = {m["id"]: m for m in json.load(f)["maps"]}
     zones, arrivals = met._zones(WORLD)
-    if not any(s.get("model") for z, zone in zones.items() if "gym" in z for s in zone.get("spots", []) if s.get("pose", "").startswith("chairwait")):
+    if not any(s.get("sits") for z, zone in zones.items() if "gym" in z for s in zone.get("spots", []) if s.get("pose", "").startswith("chairwait")):
         pytest.skip("this world was read before the seats named who sits on them")
     seated, on_a_path = 0, []
     for name in sorted(os.listdir(os.path.join(WORLD, "layers"))):
