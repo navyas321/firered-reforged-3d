@@ -4990,10 +4990,6 @@ fainted!".into(), id: None },
         }
     }
 
-    /// BL-3233, through the director's real path: a trainer's battle plays the rings, the smear and the white over the field
-    /// (the stage's camera waits), the wipe with the foe's trainer in its pose, the versus shot with the first line, the close
-    /// shot as the second begins, the mid shot as the ball leaves the hand, then the main view as the Pokemon lands. A wild
-    /// battle fades the white off to the main view with no versus shot. Holding hurries nothing and passes no waiting page.
     // A trainer's opening has the party balls' sounds ahead of its rings (with_party_tray): the rings are still the field's,
     // or the stage is drawn under them before its ground is there (the pale sky the owner saw, 12-24).
     #[test]
@@ -5006,6 +5002,10 @@ fainted!".into(), id: None },
         assert!(!d.covered(), "the battle is laid on the world before the opening has covered the screen");
     }
 
+    /// BL-3233, through the director's real path: a trainer's battle plays the rings, the smear and the white over the field
+    /// (the stage's camera waits), the wipe with the foe's trainer in its pose, the versus shot with the first line, the close
+    /// shot as the second begins, the mid shot as the ball leaves the hand, then the main view as the Pokemon lands. A wild
+    /// battle fades the white off to the main view with no versus shot. Holding hurries nothing and passes no waiting page.
     #[test]
     fn a_battle_starts_as_let_s_go_starts_it() {
         let dt = 1. / 60.;
