@@ -4989,18 +4989,23 @@ fainted!".into(), id: None },
     #[test]
     fn a_send_out_with_the_balls_light_opens_in_it_and_loses_its_ball() {
         use firered_native_prototype::made_move::{Anchor, Made};
-        let made = Made::parse(
-            r#"{"format":1,"marks":{"land":140,"appear":151,"shown":155,"grown":185,"ball_gone":158},"move":{"rate":60,"end":250,"steps":[
-                {"at":0,"to":0,"do":"visible","who":0,"visible":0},
-                {"at":155,"to":155,"do":"visible","who":0,"visible":1},
-                {"at":155,"to":155,"do":"scale","who":0,"scale":[0.01,0.01,0.01]},
-                {"at":155,"to":185,"do":"scale","who":0,"scale":[1,1,1]}]},"files":{}}"#,
-        )
+        let text = serde_json::json!({
+            "format": 1,
+            "marks": {"land": 140, "appear": 151, "shown": 155, "grown": 185, "ball_gone": 158},
+            "move": {"rate": 60, "end": 250, "steps": [
+                {"at": 0, "to": 0, "do": "visible", "who": 0, "visible": 0},
+                {"at": 155, "to": 155, "do": "visible", "who": 0, "visible": 1},
+                {"at": 155, "to": 155, "do": "scale", "who": 0, "scale": [0.01, 0.01, 0.01]},
+                {"at": 155, "to": 185, "do": "scale", "who": 0, "scale": [1, 1, 1]}]},
+            "files": {}
+        });
+        let made = Made::parse(&text.to_string())
         .expect("the made-up send-out reads");
         let files: &'static std::collections::HashMap<&'static str, Made> = Box::leak(Box::new([("ee420", made)].into_iter().collect()));
         let dt = 1. / 60.;
-        let mut p = Player { light_files: Some(files), ..Default::default() };
+        let mut p = Player::default();
         p.begin(start_beats_from(&opening_lines(Some("YOUNGSTER BEN"), "Pidgey"), "Charmander", &[]));
+        p.light_files = Some(files);
         let foe = p.release[p.person_of(1)];
         assert!((p.send_out_secs(1) - (foe + FLIGHT_SECS + 34. / 60.)).abs() < 1e-4, "{}", p.send_out_secs(1));
         let opens = foe + FLIGHT_SECS;
