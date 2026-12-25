@@ -136,6 +136,8 @@ mod palette;
 mod dex_model;
 mod fade;
 mod mosaic;
+#[cfg(test)]
+mod first_frame_tests;
 mod feedback;
 mod darkness;
 mod battle_start;
@@ -1937,6 +1939,7 @@ fn main() {
         .add_systems(Update, scenery_loaded::tour_counts.after(scenery_loaded::track))
         .add_systems(PostUpdate, display::pointer)
         .add_systems(Update, scene_anim::play.after(letsgo_material::swap))
+        .add_systems(Update, letsgo_material::water_ready.after(letsgo_material::swap))
         .add_systems(Update, letsgo_material::side_uv_cliffs.after(letsgo_material::swap))
         .add_systems(Update, letsgo_material::fade_made_rock.after(letsgo_material::swap))
         .add_systems(Update, letsgo_material::plain_broadleaf_trees.after(letsgo_material::swap))
