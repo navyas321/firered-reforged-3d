@@ -3733,6 +3733,21 @@ def test_a_shut_cell_deep_inside_a_room_stands_as_a_block_and_the_rooms_outside_
     assert not any(y == 7 for x, y in blocks), 'past the walls'
 
 
+def test_a_low_block_against_a_rooms_north_wall_still_has_the_wall_behind_it():
+    """BUG-147b0868, the Prize Room: the cells behind the middle of the counter stood as a low block with no wall behind it, a black square."""
+    cells = ['#########', '#..###..#', '#.......#', '#.......#', '#########']
+    quads = make_zone.made_rooms.walls(cells, 2.36, 26)
+    behind = {cell for cell, _, corners, way in quads if way == (0, 0, 1) and {p[2] for p, _ in corners} == {1.0}
+              and max(p[1] for p, _ in corners) == 2.36}
+    assert {(3, 1), (4, 1), (5, 1)} <= behind, behind
+    assert any(cell == (4, 1) and way == (0, 1, 0) for cell, _, _, way in quads), 'the counter block keeps its top'
+    # a low block with a passage north of it is no part of the outer wall: nothing is raised behind it
+    cells = ['#########', '#.......#', '#..###..#', '#.......#', '#########']
+    assert not [c for c, _, corners, way in make_zone.made_rooms.walls(cells, 2.36, 26)
+                if c in ((3, 2), (4, 2), (5, 2)) and way == (0, 0, 1) and {p[2] for p, _ in corners} == {2.0}
+                and max(p[1] for p, _ in corners) > 1]
+
+
 def test_a_change_of_the_made_walls_number_makes_only_added_rooms_again(monkeypatch):
     """One part of the maker has its own number: a mend of the walls made by rule costs the added rooms alone, not every place."""
     zones = dict(added=dict(zone='added', kind='room', cells=['#']), theirs=dict(zone='theirs', kind='room', source=dict(pack='a/b')),
