@@ -75,6 +75,9 @@ def shut_in(open_, landings, doors, gates, switches, rocks=()):
     lie on, one walked to or beside. `rocks`: where a boulder presses the switch, the boulders: one stands on the walked floor, no gate cell."""
     out = []
     for at in sorted(landings):
+        if at in gates:
+            out.append(at)
+            continue
         seen, todo = {at} & open_, list({at} & open_)
         while todo:
             x, z = todo.pop()
