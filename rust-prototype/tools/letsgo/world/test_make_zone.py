@@ -3021,6 +3021,11 @@ def test_five_island_houses_wear_the_floor_and_wall_of_the_nearest_let_s_go_room
     assert make_zone.dress_kind(dict(zone='route16_gate_1f', kind='room', tileset='GenericBuilding2')) == 'room_gate'
 
 
+def test_celadon_s_prize_room_wears_the_game_corner_s_wall():
+    """It wore the plain room's (Oak's lab): bare pale mint walls, and the low front wall's mint tops read as holes in the boards."""
+    assert make_zone.dress_kind(dict(zone='celadon_prize_room', kind='room', tileset='game_corner')) == 'room_corner'
+
+
 def test_a_model_without_indices_is_read_as_its_corners_in_order():
     """Two Pokemon models carry none: the solid heights' reader stopped Route 24 and Cinnabar Island (KeyError)."""
     binary = struct.pack('<9f', 0, 0, 0, 256, 0, 0, 0, 0, 256)
