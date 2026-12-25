@@ -13,7 +13,7 @@ use std::time::Duration;
 /// Whether a model stands still because a battle runs: everything of the field does, except what the battle's own picture plays (its Pokemon and
 /// people) and the wild Pokemon that roam on beside it, which keep their idle and walk clips as in the field (`roam::RoamCtx::battle`).
 pub(super) fn held_by_battle(role: Role, battle_active: bool) -> bool {
-    battle_active && !matches!(role, Role::Battle(_) | Role::Trainer(_) | Role::Wild(_))
+    battle_active && !matches!(role, Role::Battle(_) | Role::Trainer(_) | Role::Onlooker(_) | Role::Wild(_))
 }
 
 #[derive(Clone, Copy)]
@@ -28,6 +28,8 @@ pub(super) enum Role {
     /// A person standing behind its Pokemon on the 3D battle stage: 0 the player's RED, 1 the person the battle is with, 2 a double
     /// battle's second foe person.
     Trainer(usize),
+    /// A person of the map who stands round an arena battle and watches (their local id, `battle_onlookers`).
+    Onlooker(u16),
     /// Drawn alone for the look report (`--model-sheet`), on its own render layer.
     Sheet,
     /// The same, idling with the idle it roams with (the look report's field picture, D-37).
@@ -110,8 +112,6 @@ pub(super) struct Character {
     bows_seen: u32,
     /// When the hit that blinks this Pokemon began (the game's seconds), for the 32 frames of FireRed's blink.
     hit_at: Option<f32>,
-    /// The last made look that blinked this Pokemon (`Player::look_serial`).
-    blink_look: u32,
     /// The last clip asking of a made move that was taken up (`Player::made_clip`).
     clip_seen: u32,
     /// The last run of a made move that was taken up (`Player::made_run`).
@@ -3117,6 +3117,11 @@ pub(super) fn late_clips(
         }
     }
 }
+/// Whether the people round an arena battle are drawn: not in the versus shot, which holds the two who meet (BUG-5e1a7b4a).
+fn onlooker_shown(battle: bool, view: Option<super::battle_director::View>, film: Option<u32>) -> bool {
+    !battle_stage::in_its_own_set(battle, view, film)
+}
+
 pub(super) fn update(
     mut c: Commands,
     s: Res<Simulation>, p: Res<Preferences>, time: Res<Time>,
@@ -3128,7 +3133,7 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    (roamers, mut director, team, close, replay, lift, follow, held, printer, gltfs, session): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>, Res<super::field_hud::BoxPrinter>, Res<Assets<bevy::gltf::Gltf>>, Option<Res<super::persistence::Session>>),
+    (roamers, mut director, team, close, replay, lift, follow, held, printer, gltfs, session, stage_state): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>, Res<super::field_hud::BoxPrinter>, Res<Assets<bevy::gltf::Gltf>>, Option<Res<super::persistence::Session>>, Option<Res<battle_stage::StageState>>),
     mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
@@ -3168,6 +3173,29 @@ pub(super) fn update(
         Some(lesson) => lesson.man,
         None => Some(player_key(session.as_ref().is_some_and(|s| s.state.girl), |k| catalog.has(k))).filter(|_| p.red_model),
     };
+    // An arena battle's onlookers: the map's own people near RED, each drawn with the model it has on the field.
+    let watching: Vec<(u16, String, Vec3, Quat)> = if battle.active && stage && p.trainer_models && stage_state.as_ref().is_some_and(|s| s.in_arena()) {
+        let keys: Vec<(u16, String)> = roots.iter().filter_map(|(_, r, _, _, thing)| match r.role { Role::Npc(id) if thing.is_none() => Some((id, r.key.clone())), _ => None }).collect();
+        let talked = battle.trainer_graphics.is_some().then(|| field.selected_person());
+        let people: Vec<(u16, &str, (i32, i32))> = field.actors.shown()
+            .filter(|a| Some(a.object.local_id) != talked)
+            .filter_map(|a| keys.iter().find(|(id, key)| *id == a.object.local_id && Some(key.as_str()) != foe_trainer2).map(|(id, key)| (*id, key.as_str(), (a.at.0, a.at.1))))
+            .collect();
+        let cells: Vec<(i32, i32)> = people.iter().map(|p| p.2).collect();
+        let stage_local = layout.local();
+        let battlers: Vec<Vec3> = (0..stage_local.count()).map(|b| stage_local.battler(b)).chain((0..if layout.double { 3 } else { 2 }).map(|i| stage_local.person(i))).collect();
+        let view = battle_onlookers::View { middle: Vec3::new(0., 0., -0.3), eye: stage_local.eye(), aim: stage_local.aim(), lens: stage_local.lens(), battlers: &battlers };
+        let red = (s.displayed.x.round() as i32, s.displayed.z.round() as i32);
+        // Turned so that the foe the map shows lies ahead, as in the arena; else the way RED faces.
+        let foe = talked.and_then(|id| field.actors.actors.iter().find(|a| a.object.local_id == id && a.present)).map(|a| (a.at.0 - red.0, a.at.1 - red.1)).filter(|w| *w != (0, 0));
+        battle_onlookers::ring(&cells, red, foe.unwrap_or((s.game.facing.0 as i32, s.game.facing.1 as i32)), &view)
+            .into_iter()
+            .map(|o| (people[o.who].0, people[o.who].1.to_string(), layout.frame.world(o.at), layout.frame.rot() * o.facing))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut watched: Vec<u16> = Vec::new();
     for (entity, mut root, mut transform, mut visibility, thing) in &mut roots {
         if shift.is_changed() && matches!(root.role, Role::Player) {
             root.previous = root.previous.map(|v| v + shift.0);
@@ -3424,9 +3452,12 @@ pub(super) fn update(
                         root.action = Some((clip, now + ATTACK_LIMIT_SECS));
                         root.acting = true;
                     }
-                    Some(battle_director::Act::Hit { side }) if *side == i && !director.player.made_hurt[i] => {
-                        root.action = Some((4, now + HURT_SECS));
-                        root.acting = true;
+                    // The battle's own blink comes with every hit; a made move's own hurt clip stands in for ours.
+                    Some(battle_director::Act::Hit { side }) if *side == i => {
+                        if !director.player.made_hurt[i] {
+                            root.action = Some((4, now + HURT_SECS));
+                            root.acting = true;
+                        }
                         root.hit_at = Some(now);
                     }
                     Some(battle_director::Act::Faint { side }) if *side == i => {
@@ -3436,15 +3467,6 @@ pub(super) fn update(
                     _ => {}
                 }
                 // A made move's own clips, each as its step comes (made_move.rs).
-                if directed && director.player.made_blink[i] {
-                    // A new look on the target ends a blink still running; a made move's blink counts the look's frames.
-                    if root.blink_look != director.player.look_serial {
-                        (root.blink_look, root.hit_at) = (director.player.look_serial, None);
-                    }
-                    if let Some(frames) = director.player.made_blink_frames[i] {
-                        root.hit_at = Some(now - frames as f32 / 60. / game_speed);
-                    }
-                }
                 let (asked, hurt) = director.player.made_clip[i];
                 if directed && asked != root.clip_seen {
                     root.clip_seen = asked;
@@ -3502,6 +3524,15 @@ pub(super) fn update(
             }
             // The look report places and turns it itself; warming and probe draws stay where they were put.
             Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) | Role::Mount => true,
+            Role::Onlooker(id) => {
+                let Some((_, _, at, facing)) = watching.iter().find(|w| w.0 == id && w.1 == root.key) else {
+                    c.entity(entity).despawn();
+                    continue;
+                };
+                watched.push(id);
+                (transform.translation, transform.rotation) = (*at, *facing);
+                onlooker_shown(battle.active, director.player.view, battle.film)
+            }
             Role::Trainer(side) => {
                 // RED stands behind the player's Pokemon; the person the battle is with behind the foe's, from the battle's
                 // opening to its end (a wild battle has none: no key); a double's second foe person behind the foe's right one.
@@ -3598,7 +3629,7 @@ pub(super) fn update(
                 // a kind that hops (no walking clip, or feet that cannot keep the pace: `hop_over`) stands on its idle clip and lifts
                 _ => (false, None),
             },
-            Role::Battle(_) | Role::Trainer(_) | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) | Role::Mount => (false, None),
+            Role::Battle(_) | Role::Trainer(_) | Role::Onlooker(_) | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) | Role::Mount => (false, None),
         };
         let moving = going && enabled && p.character_animation && !still && !held_by_battle(root.role, battle.active);
         let (stride, edge) = catalog.0.get(&root.key).map_or(([0.; 3], [0.; 3]), |m| (m.stride, m.edge));
@@ -3668,6 +3699,9 @@ pub(super) fn update(
     }
     if let Some(key) = foe_trainer2.filter(|_| battle.active && stage && p.trainer_models && battle.battle.double && !trainers[2]) {
         spawn(&mut c, &catalog, key, Role::Trainer(2), layout.person(2));
+    }
+    for (id, key, at, _) in watching.iter().filter(|w| !watched.contains(&w.0) && catalog.0.contains_key(&w.1)) {
+        spawn(&mut c, &catalog, key, Role::Onlooker(*id), *at);
     }
     if battle.active && p.pokemon_models {
         for (i, present) in previews.into_iter().enumerate().take(battle.battle.mons.len()) {
@@ -4183,6 +4217,7 @@ impl Character {
             Role::Battle(_) => ("battle", None),
             Role::Wild(_) => ("wild", None),
             Role::Trainer(_) => ("trainer", None),
+            Role::Onlooker(id) => ("onlooker", Some(id)),
             Role::Follower => ("follower", None),
             Role::Warm => ("warm", None),
             Role::Mount => ("mount", None),
@@ -4191,7 +4226,7 @@ impl Character {
         }
     }
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, seated: false, hit_at: None, blink_look: 0, clip_seen: 0, run_seen: 0, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
+        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -4604,6 +4639,17 @@ mod crossing_tests {
 
 #[cfg(test)]
 mod tests {
+    /// BUG-5e1a7b4a: three onlookers stood in the versus shot, one without his head in the picture. None is drawn in any of its frames,
+    /// and all are drawn again in the frame after it.
+    #[test]
+    fn no_onlooker_is_drawn_in_the_versus_shot_and_all_are_the_frame_after() {
+        use super::super::battle_director::View;
+        let drawn = |view| (0..3).filter(|_| super::onlooker_shown(true, Some(view), None)).count();
+        let frames = [View::Pose, View::Versus, View::Versus, View::Versus, View::Close];
+        assert_eq!(frames.map(drawn), [3, 0, 0, 0, 3]);
+        assert!(super::onlooker_shown(true, None, None), "a battle with no directed shot");
+    }
+
     /// 2.0.0: the player is drawn by the save's answer. The girl's model where the save is a girl's and it is installed, else RED's.
     #[test]
     fn the_player_is_drawn_by_the_save_s_answer() {

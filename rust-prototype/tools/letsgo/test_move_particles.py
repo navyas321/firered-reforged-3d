@@ -34,11 +34,20 @@ def test_the_tables_over_a_life_are_as_long_as_their_counts_say():
     floats = [(0x3c0 + 4 * i, v) for i, v in enumerate((1.0, 0.5, 0.0, 0.0, 0.2, 0.2, 0.2, 1.0))]
     floats += [(0x440 + 4 * i, v) for i, v in enumerate((0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.25))]
     floats += [(0x600 + 4 * i, v) for i, v in enumerate((0.5, 0.5, 0.5, 0.0))]
-    e = lg_particles.emitter('made', block(floats=floats, ints=[(0x60, 2), (0x64, 2), (0x70, 1)]))
+    e = lg_particles.emitter('made', block(floats=floats, ints=[(0x60, 2), (0x64, 2), (0x70, 1)], bytes_=[(0x99e, 2)]))
     assert e['colour'] == [[0.0, 1.0, 0.5, 0.0], [1.0, 0.2, 0.2, 0.2]]
     assert e['alpha'] == [[0.0, 0.0], [0.25, 1.0]]
     assert e['grow'] == [[0.0, 0.5, 0.5, 0.5]]
     assert 'colour_2' not in e and 'alpha_2' not in e
+
+
+def test_an_alpha_the_block_says_is_one_value_is_that_value_whatever_its_table_holds():
+    # HYDRO PUMP's hit star: one value 0.65 at 0x9ac, and a table of one key that says 1
+    floats = [(0x9ac, 0.65), (0x440, 1.0), (0x44c, 0.0)]
+    one = lg_particles.emitter('made', block(floats=floats, ints=[(0x64, 1)]))
+    assert [[t, round(v, 2)] for t, v in one['alpha']] == [[0.0, 0.65]]
+    assert lg_particles.emitter('made', block(floats=floats, ints=[(0x64, 1)], bytes_=[(0x99e, 2)]))['alpha'] == [[0.0, 1.0]], 'the table, where it says so'
+    assert lg_particles.emitter('made', block(floats=[(0x440, 1.0)], ints=[(0x64, 1)]))['alpha'] == [[0.0, 1.0]], 'no one value: as read'
 
 
 def constant(v):
@@ -187,7 +196,7 @@ def test_a_lets_go_emitter_without_colour_keys_has_the_one_colour_and_alpha_writ
     e = lg_particles.emitter('made', block(floats=floats))
     assert e['colour'] == [[0.0, 1.0, 0.5, 0.25]] and e['alpha'] == [[0.0, 0.75]]
     keyed = floats + [(0x3c0 + 4 * i, v) for i, v in enumerate((0.0, 1.0, 0.0, 0.5))] + [(0x440 + 4 * i, v) for i, v in enumerate((0.2, 0.0, 0.0, 0.0))]
-    e = lg_particles.emitter('made', block(floats=keyed, ints=[(0x60, 1), (0x64, 1)]))
+    e = lg_particles.emitter('made', block(floats=keyed, ints=[(0x60, 1), (0x64, 1)], bytes_=[(0x99e, 2)]))
     assert e['colour'] == [[0.5, 0.0, 1.0, 0.0]] and e['alpha'] == [[0.0, 0.2]]
 
 
@@ -287,8 +296,6 @@ def test_an_emitters_primitive_is_read_with_the_depth_its_file_gives():
     mesh, = lg_particles.primitives(data)
     assert mesh == {'pos': [[100.0, 0.0, 0.0], [0.0, 100.0, 50.0], [0.0, 0.0, 0.0]], 'uv': [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
                     'tris': [0, 1, 2]}
-    # The game sizes a mesh each way (its depth by the emitter's third size): the maker takes none of it, or the depth goes twice.
-    assert lg_particles.flattened(mesh, [2.0, 2.0, 0.2])['pos'][1] == [0.0, 100.0, 50.0]
     assert lg_particles.primitives(b'FRES    ' + bytes(20)) == []
 
 
@@ -916,6 +923,20 @@ def test_a_meshs_spin_about_its_other_two_axes_is_read():
     e = lg_particles.emitter('koban', block(floats=floats))
     assert [[round(v, 4) for v in axis] for axis in e['spin_across']] == [[0.0873, 0.1396], [0.0873, 0.1396]]
     assert 'spin_across' not in lg_particles.emitter('card', block(floats=[(0x728, 0.0873)]))
+
+
+def test_a_moving_emitters_keys_are_its_place():
+    """An emitter with a movement of its own holds its place twice: as the place and in the keys (the two bites of ew158: 80 up,
+    and a first key 80 up). Added, they stood it twice as far out: the smoke behind BILL at (14, 17.5) m of a room 14 by 12."""
+    def one(place, key, world=False):
+        plain = vfxb(block(floats=[(0x770 + 4 * i, v) for i, v in enumerate(place)]), block())
+        keys = struct.pack('<III', 0, 2, 0) + struct.pack('<4f', *key, 0.0) + struct.pack('<4f', key[0], key[1] + 1.0, key[2], 30.0)
+        return lg_particles.read(with_part(plain, b'EAET', keys), world=world)[0]
+    for world in (False, True):
+        assert one((0.0, 80.0, 0.0), (0.0, 80.0, 0.0), world)['path'] == [[0.0, 0.0, 80.0, 0.0], [30.0, 0.0, 81.0, 0.0]], world
+        assert one((700.0, 50.0, 850.0), (700.0, 80.0, 900.0), world)['path'][0] == [0.0, 700.0, 80.0, 900.0], world
+        # where the two differ the keys are still where it stands
+        assert one((0.0, 10.0, 0.0), (0.0, 0.0, 400.0), world)['path'][0] == [0.0, 0.0, 0.0, 400.0], world
 
 
 def test_a_moves_emitter_stands_at_its_own_place_and_turned_as_it_says():

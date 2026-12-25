@@ -251,3 +251,20 @@ def test_a_trainer_whose_every_side_is_a_wall_in_firered_still_faces_a_walked_ce
     z = zone([], walked=walked)
     fr = place(npcs=[dict(npc(1, (2, 3), trainer=True), movement="MOVEMENT_TYPE_FACE_DOWN", trainer_sight="3")])
     assert checks.faces(fr, z, made({"npc:1": (2, 3)}), room() - {(2, 4)})["npc:1"] != "south"
+
+
+def test_a_way_that_leaned_on_a_ledge_of_firered_s_is_told():
+    walked = {c for c in room() if c[1] != 3}
+    faults = checks.check(place(npcs=[npc(1, (5, 6))]), zone([], walked=walked), made({"npc:1": (5, 6)}), walked, (0, 0), (0, 0),
+                          {(4, 3): (0, 1)})
+    assert faults == ["npc:1 at (5, 6) cannot be reached from the entrance"]
+
+
+def test_a_drop_that_leads_to_no_way_out_is_told():
+    door = spot("w1", "warp", (0, 0))
+    shut = zone([door], walked={c for c in room() if c[1] != 3}, ledges={(4, 3): (0, 1)})
+    assert checks.stranded(shut, shut["walked"]) == ["the drop at (4, 3) leads to no way out"]
+    round_it = zone([door], walked=wall(7), ledges={(4, 3): (0, 1)})
+    assert checks.stranded(round_it, round_it["walked"]) == []
+    below = zone([door, spot("w2", "warp", (0, 7))], walked=shut["walked"], ledges={(4, 3): (0, 1)})
+    assert checks.stranded(below, below["walked"]) == []

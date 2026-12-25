@@ -7,6 +7,7 @@ import glob
 import json
 import sys
 
+import anchors
 from checks import FACES, SIDE_OF, _run
 
 
@@ -33,6 +34,71 @@ def pairs(place, cells, sides, walked):
     names = sorted(made)
     return [(a, b, how) for i, a in enumerate(names) for b in names[i + 1:]
             for how in [meet(walked, made[a], made[b])] if how and not meet(free, theirs[a], theirs[b])]
+
+
+def apart(place, cells, walked, grid, entrance, turned, facing, held=(), lines=()):
+    """Stands apart the trainers of a failing pair: the second goes to the nearest free cell of his part of the room from which the two
+    do not meet (the first, where the second has none), at FireRed's offset from the other where the floor has it. Where he still cannot
+    from there looking as the zone turned him, he looks as FireRed has him. `facing`: the way each one's spot turns him. Moves `cells`,
+    `turned` ({event: side}); -> the ids moved (their spot's facing no longer holds)."""
+    way_of = {name: side for side, name in SIDE_OF.items()}
+    npcs = {'npc:%d' % n['local_id']: n for n in place.get('npcs', []) if int(n.get('trainer_sight') or 0) > 0}
+    moved = []
+
+    def own(ident):
+        return FACES.get(npcs[ident].get('movement'))
+
+    def now(ident):
+        return own(ident) and way_of.get(turned.get(ident)) or own(ident) and (None if ident in moved else facing.get(ident)) or own(ident)
+
+    def failing():
+        return pairs(place, cells, {i: now(i) for i in npcs if i in cells and now(i)}, walked)
+
+    land = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == '.' and (x, y) in walked}
+    water = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == '~' and (x, y) in walked}
+    stepped = {tuple(c) for t in lines for c in t['cells']}
+    for _ in range(len(npcs)):
+        bad = failing()
+        if not bad:
+            break
+        for mover, other in [(m, o) for a, b, _how in bad for m, o in ((b, a), (a, b))]:
+            here = tuple(cells[mover])
+            ground = water if here in water else land
+            taken = {tuple(c) for i, c in cells.items() if i != mover and not i.startswith('trigger:')} | {tuple(entrance)}
+            shut = {tuple(c) for c in held}
+            floor = ground - shut - taken
+            near = anchors.distances(ground, here)
+            start = tuple(entrance) if ground is land else here
+            reached = set(anchors.distances(ground - shut - taken, start)) if ground is land else set(near)
+            offset = tuple(npcs[mover]['at'][k] - npcs[other]['at'][k] + cells[other][k] for k in (0, 1))
+            best = None
+            for c in floor - stepped:
+                if c not in reached or near.get(c, anchors.FAR) > anchors.SIGHT_WAY or (ground is land and c != here and len(set(anchors.distances(ground - shut - taken - {c}, start))) < len(reached) - 1):
+                    continue
+                for turn, way in enumerate(dict.fromkeys((now(mover), own(mover)))):
+                    if way and not _run(walked, c, way, 1):
+                        continue
+                    trial = dict(cells, **{mover: c})
+                    sides = {i: now(i) for i in npcs if i in cells and now(i)}
+                    if way:
+                        sides[mover] = way
+                    if any(mover in (a, b) for a, b, _ in pairs(place, trial, sides, walked)):
+                        continue
+                    key = (c != offset, turn, near[c], c[1], c[0])
+                    if best is None or key < best[0]:
+                        best = (key, c, way)
+            if best:
+                _key, c, way = best
+                cells[mover] = c
+                moved.append(mover)
+                if way and way != own(mover):
+                    turned[mover] = SIDE_OF[way]
+                else:
+                    turned.pop(mover, None)
+                break
+        else:
+            break
+    return moved
 
 
 def of_world(folder):

@@ -18,6 +18,7 @@ import floors
 import gates
 import ledges
 import checks
+import sights
 import lines
 import meadow
 import split
@@ -107,6 +108,12 @@ def _ways(place, file, table, data):
     ways = [w["map"] for w in place.get("warps", [])] + [c["map"] for c in place.get("connections", [])]
     listed = [w for w in ways if w in table.zone_of]
     return sorted(listed, key=lambda w: not any(z in data for z in table.zones_of[w]))
+
+
+def seated(rows, spots):
+    """The events a row seats on one of Let's Go's chairs: they sit, whatever furniture is under them."""
+    chairs = {s["id"] for s in spots if str(s.get("pose", "")).startswith("chair")}
+    return {r.get("event") for r in rows if r.get("spot") in chairs}
 
 
 def _lay(key, place, table, zone_id, data, firered, field):
@@ -210,7 +217,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     for row in (r for r in file["rows"] if r.get("event") in leads and "cell" in r and tuple(r["cell"]) not in doored):  # a row's way with no door there
         doors_made.append({"cell": tuple(row["cell"]), "to": leads[row["event"]], "event": row["event"]})
     doors.unled(place, zone, made.cells, doors_made, table.zones_of, {e["id"] for e in found if e.get("arrival")})
-    doors.marked(place, doors_made)
+    doors.marked(place, doors_made, data[zone_id])
     pc = centre.lay(place, zone, made)
     if pc:
         zone["walked"] -= {pc["cell"]}
@@ -250,7 +257,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     led = anchors.leaders(dict(place, npcs=[n for n in place.get("npcs", []) if "npc:%d" % n["local_id"] not in hand]), made.cells, data[zone_id]["spots"], zone["walked"])
     made.spot_of.update(led)
     for ident in anchors.off_furniture(place, made.cells, zone["walked"], data[zone_id]["cells"], data[zone_id].get("furniture", ()), tuple(zone_from), held,
-                                       set(served) | set(led), data[zone_id]["spots"]):
+                                       set(served) | set(led) | seated(file["rows"], data[zone_id]["spots"]), data[zone_id]["spots"]):
         made.spot_of.pop(ident, None)
     for ident in anchors.workable(place, made.cells, zone["walked"], tuple(zone_from), held, set(served) | set(led)):
         made.spot_of.pop(ident, None)
@@ -306,7 +313,18 @@ def _lay(key, place, table, zone_id, data, firered, field):
     if field:  # again, now that everybody stands where he stays: a walk starts from its actor's own cell
         again = walks.lay(found_walks, place, zone, made, file["rows"])
         laid = walks.Laid(again.walks, laid.named, again.faults)
-    return Place(zone_id, anchors.events(place), made, faults + laid.faults + unmatched, triggers, laid.walks, laid.named, stands, turned, doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes + [a for a in acts.falls(place, made.cells) if a not in holes] + counters, answers[1], gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field), watched=checks.watched(place, made.cells)), laid.named, walked), shown,
+    gated = gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field), watched=checks.watched(place, made.cells)), laid.named, walked)
+    # a shut gate is a wall to a trainer too: FireRed's own door may lie further from him than the zone's does
+    shut = [c for g in gated if g.get("shut") for c in g["cells"]]
+    for ident in anchors.seeing(place, made.cells, zone["walked"], data[zone_id]["cells"], tuple(zone_from), held + shut, triggers, under=anchors.furnished(data[zone_id].get("furniture", ()))):
+        made.spot_of.pop(ident, None)
+    # and no two of them in each other's way where FireRed has none so: one walk would start two battles
+    ways_of = {side: way for way, side in checks.SIDE_OF.items()}
+    looks = {s["id"]: s.get("facing") for s in data[zone_id]["spots"]}
+    facing = {e: ways_of[looks[s]] for e, s in made.spot_of.items() if looks.get(s) in ways_of}
+    for ident in sights.apart(place, made.cells, zone["walked"] | zone.get("water", set()), data[zone_id]["cells"], tuple(zone_from), turned, facing, held + shut, triggers):
+        made.spot_of.pop(ident, None)
+    return Place(zone_id, anchors.events(place), made, faults + laid.faults + unmatched, triggers, laid.walks, laid.named, stands, turned, doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes + [a for a in acts.falls(place, made.cells) if a not in holes] + counters, answers[1], gated, shown,
                  tall + acts.grass(place, data[zone_id], zone["walked"] - {tuple(c) for c in held} - {tuple(c) for c in tall},
                                    [(tuple(e["at"]), tuple(made.cells[e["id"]])) for e in anchors.events(place) if e["id"] in made.cells]
                                    + [((n[0], n[1]), (n[2], n[3])) for n in laid.named],
@@ -413,11 +431,13 @@ def opened_where_needed(key, place, table, zone_id, data, firered, field, lay=No
 
 def wanted(only, data, zones_of, firered):
     """The FireRed places a run of the zones `only` lays: those on them and on the zones they join, and those a warp of theirs leads to or
-    comes from (a way's two ends take one door: doors.agree)."""
+    comes from (a way's two ends take one door: doors.agree). A zone of `only` that no row names is an added place under its FireRed name:
+    the places its warps lead to are laid too, or its doors are left naming them (added/make.py retarget), and the game drops such a door."""
     near = set(only) | {j["to"] for z in only for j in data.get(z, {}).get("joins", []) if j.get("to")}
     out = {name for name, ids in zones_of.items() if near & set(ids)}
     ends = lambda name: {w["map"] for w in firered.get(name, {}).get("warps", [])}
-    return out | {end for name in out for end in ends(name)} | {name for name in zones_of if ends(name) & out}
+    named = out | set(only)
+    return out | {end for name in named for end in ends(name)} | {name for name in zones_of if ends(name) & named}
 
 
 def run(folder, firered, rows=alias.ROWS, field=None, only=None):

@@ -56,6 +56,12 @@ def _parts(floor):
     return parts
 
 
+def _inside(layer, cell):
+    """A zone of two places (FORM.md `also`): each is a map of its own, and its people stand in its own `part` of the zone."""
+    x0, z0, x1, z1 = layer.get("part") or (cell[0], cell[1], cell[0] + 1, cell[1] + 1)
+    return x0 <= cell[0] < x1 and z0 <= cell[1] < z1
+
+
 def _ground(layer, zone, arrivals):
     """(the floor one walks, what of it is walked to from a way into the zone, the cells something already stands on)."""
     rows = zone["cells"]
@@ -67,6 +73,9 @@ def _ground(layer, zone, arrivals):
     if zone.get("joins"):
         wide = max(len(row) for row in rows)
         seeds |= {c for c in walk if c[0] in (0, wide - 1) or c[1] in (0, len(rows) - 1)}
+    if layer.get("part"):
+        walk = {c for c in walk if _inside(layer, c)}
+        seeds &= walk
     taken = {tuple(v) for v in layer.get("cells", {}).values()} | doors | set(arrivals.get(layer["zone"], ()))
     taken |= {tuple(c) for t in layer.get("triggers", []) for c in t["cells"]}
     taken |= {tuple(c) for c in layer.get("trees", [])} | {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
@@ -136,7 +145,7 @@ def lay_place(people, place, layer, zone, arrivals):
         base = None
         if len(group) == 1 and not any(on) and _on_the_sea(place, first["at"]):      # a swimmer of ours stands on made water, as FireRed's do
             used = taken | stood | {tuple(v) for v in layer.get("cells", {}).values()}
-            water = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "~"} - used
+            water = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "~" and _inside(layer, (x, z))} - used
             base = min(water, key=lambda c: (abs(c[0] - start[0]) + abs(c[1] - start[1]), c[1], c[0]), default=None)
         base = base or nearest()
         if base is None and any(on):  # no two cells of a desk free side by side: ours runs back from the one who sits at it
