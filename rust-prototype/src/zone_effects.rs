@@ -52,6 +52,7 @@ pub(super) fn draw(
     if state.effects.is_empty() {
         return;
     }
+    let _slow = super::presentation::Slow::new("zone_effects");
     let map = s.world.map(&s.game.map);
     // (a place whose two grids stand apart draws the one stood on: its own key)
     let part = s.world.laid.as_deref().and_then(|laid| laid.part_on(&map.id, s.game.position)).map_or_else(String::new, |(zone, _)| zone);

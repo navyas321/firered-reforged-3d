@@ -316,9 +316,45 @@ pub(super) struct StutterSmoke {
     done: bool,
 }
 
+/// A walk of its own (FR3D_STUTTER_ROUTE): for each row `{label, map, x, z, key, to}` the player is placed at the cell of `map`
+/// and holds the arrow (`up`, `down`, `left`, `right`) until he is on `to`.
+fn route_script(text: &str) -> Vec<Step> {
+    let rows: Vec<serde_json::Value> = serde_json::from_str(text).expect("the route file is a list of rows");
+    let mut s = vec![Step::Wait(4000), Step::Setup];
+    for row in rows {
+        let word = |k: &str| -> &'static str { Box::leak(row[k].as_str().unwrap_or_else(|| panic!("a route row has no {k}")).to_owned().into_boxed_str()) };
+        let cell = |k: &str| row[k].as_i64().unwrap_or_else(|| panic!("a route row has no {k}")) as i32;
+        let (key, facing) = match word("key") {
+            "up" => (KeyCode::ArrowUp, Cell(0, -1)),
+            "down" => (KeyCode::ArrowDown, Cell(0, 1)),
+            "left" => (KeyCode::ArrowLeft, Cell(-1, 0)),
+            "right" => (KeyCode::ArrowRight, Cell(1, 0)),
+            other => panic!("a route row's key is {other}"),
+        };
+        s.push(Step::Place(word("map"), cell("x"), cell("z"), facing));
+        s.push(Step::Cross { label: word("label"), key, to: word("to"), then_ms: 2000 });
+    }
+    s
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+
+    #[test]
+    fn a_route_file_s_rows_are_walked_in_order() {
+        let s = route_script(include_str!("../crossing-walk.json"));
+        let walks: Vec<&str> = s.iter().filter_map(|s| match s { Step::Cross { label, .. } => Some(*label), _ => None }).collect();
+        assert_eq!(walks, ["route to town", "route to route", "into a cave"]);
+    }
+}
+
 /// The walk the smoke takes, in order. The crossings labelled " bicycle #n" come last: the base build players have walks its own
 /// older script, which has none of them, so they are told for the build under test alone (tools/stutter_paired.py).
 fn walk_script() -> Vec<Step> {
+    if let Ok(path) = std::env::var("FR3D_STUTTER_ROUTE") {
+        return route_script(&std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}")));
+    }
     let mut s = vec![Step::Wait(4000), Step::Setup];
     // Pallet Town <-> Route 1, three times: the first crossing makes Route 1's pieces, the next ones should make nothing.
     s.push(Step::Place("pallet", 12, 6, Cell(0, -1)));
