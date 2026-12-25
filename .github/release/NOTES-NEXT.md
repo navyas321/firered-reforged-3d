@@ -28,20 +28,4 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: Pokémon rest with calm faces, starter balls where you stand
-
-A small release: Pokémon at rest wear their own calm face, Oak's three balls line up with where you stand to choose, and rooms and people that stood wrong are set straight. The list below is everything that changed.
-
-**Game**
-
-- Pokémon rest with their own round eyes and shut mouth instead of the cross look of their attacks.
-- A Pokémon is sent out in Let's Go's ball light.
-- In Cerulean the woman by the tree you cut stands clear of it.
-
-**Maps**
-
-- In Oak's lab each starter ball sits in front of the place you choose it from.
-- Celadon's Prize Room wears the Game Corner's walls.
-- A town map on a wall no longer hangs behind furniture.
-- The Rocket Warehouse's inner walls have their own tops.
-- Trainers who stood facing a wall now face the open floor.
+### What's new in <version>
