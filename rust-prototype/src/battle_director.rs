@@ -73,6 +73,9 @@ pub(super) enum Beat {
     /// The player's own Pokemon, already out beside him as the follower and first in the party, walks into its place with no ball
     /// (Let's Go): its walking clip plays while it comes up from behind him, then it cries.
     WalkIn(usize),
+    /// The opening's HP cards come in, all in one frame (BUG-5e1a7b47): `wait` frames after the last Pokemon of the send-outs stands (0 where
+    /// none is sent out), then `hold` frames to the next beat. No send-out beat of an opening shows a card.
+    CardsIn { wait: u32, hold: u32 },
     /// The buttons: the queue waits here for the player's choice.
     Choose,
     /// A screen of the after-catch flow (after_catch.rs) is open: the queue waits here until the player has answered it.
@@ -895,6 +898,13 @@ pub(super) fn start_beats_staged(opening: &[String], own: &str, after: &[(String
 }
 
 /// The opening beats; `walks_in`: the player's Pokemon is the follower beside him and walks in with no ball and no "Go!" line.
+/// A walking lead's row fills over this long (the made send-out's opens-to-grown: 35 frames).
+const ROW_FILL_SECS: f32 = 35. / 60.;
+
+/// The cards' wait after the last Pokemon of an opening stands, and the wheel's after the cards, in frames.
+const CARDS_WAIT: u32 = 45;
+const CARDS_HOLD: u32 = 30;
+
 pub(super) fn start_beats_entering(opening: &[String], own: &str, after: &[(String, bool)], staged: bool, walks_in: bool) -> Vec<Beat> {
     let mut beats = vec![Beat::Fx(Fx::Rings), Beat::Fx(Fx::Smear), Beat::Fx(Fx::White)];
     let trainer = trainer_opening(opening);
@@ -929,6 +939,8 @@ pub(super) fn start_beats_entering(opening: &[String], own: &str, after: &[(Stri
     } else if !own.is_empty() {
         beats.push(Beat::LineOut(format!("Go! {}!", if own.contains('\n') { own.to_string() } else { own.to_uppercase() }), 0));
     }
+    // Both cards 0.75 s after the last Pokemon stands (the owner's pick; Let's Go's frames show 2 s), the wheel half a second later.
+    beats.push(Beat::CardsIn { wait: if own.is_empty() { 0 } else { CARDS_WAIT }, hold: CARDS_HOLD });
     beats.extend(after.iter().map(|(l, goes_on)| Beat::Page(l.clone(), *goes_on)));
     beats.push(Beat::Choose);
     beats
@@ -1199,7 +1211,7 @@ fn waits_for_look(b: &Beat) -> bool {
         b,
         Beat::Line(_) | Beat::Message(..) | Beat::Page(..) | Beat::Prize { .. } | Beat::LineOut(..) | Beat::Choose | Beat::Return | Beat::Click | Beat::Wait(_) | Beat::WalkIn(_) | Beat::Fx(_)
             | Beat::Throw(_) | Beat::Rock | Beat::BreakOut | Beat::Recall(..) | Beat::FaintRecall(_) | Beat::SendOut(..) | Beat::ExpFill { .. }
-            | Beat::MoveLook { plays: true, .. }
+            | Beat::MoveLook { plays: true, .. } | Beat::CardsIn { .. }
     )
 }
 
@@ -1420,6 +1432,14 @@ pub(super) struct Player {
     /// A trainer's Pokemon that has not been sent out yet in the opening: its card is not shown until its send-out begins (FireRed shows the
     /// healthbox with the Pokemon, after the trainer's ball row).
     pub unsent: [bool; 4],
+    /// Seconds since the last send-out beat ended (`CardsIn`'s wait counts from there), and the beat's own clock as its cards came in.
+    since_stood: f32,
+    cards_at: Option<f32>,
+    /// The ball rows of an opening (party_balls::row_state): held back until their moments; whether the foe's is up; the seconds since the
+    /// player's began to fill, and how long it fills.
+    rows_held: bool,
+    foe_row: bool,
+    own_row: Option<(f32, f32)>,
     /// What the stage was last asked to do (read by the models), counting up with each ask; `acting` is the stage
     /// saying it is still playing it, `taken` the ask it has seen.
     pub act: Option<Act>,
@@ -1633,17 +1653,15 @@ impl Player {
         self.tasks_not_ours = not_ours;
         // (A trainer's opening sounds the party balls ahead of its rings; a sound takes no time.)
         self.over_field = matches!(beats.iter().find(|b| !matches!(b, Beat::Sound(..))), Some(Beat::Fx(Fx::Rings)));
-        // An opening sends its Pokemon out, thrown or walking in (a wild foe is on the stage from the start): until then their cards stay away,
-        // and a trainer battle's ball rows show.
+        // An opening's cards all stay away until its CardsIn beat; a send-out in mid battle keeps its own side's away until it begins.
         for beat in &beats {
-            let out: Vec<usize> = match beat {
-                Beat::LineOut(_, side) | Beat::WalkIn(side) if *side & 1 == 1 => vec![1, 3],
-                Beat::LineOut(..) | Beat::WalkIn(_) => vec![0, 2],
-                Beat::SendOut(m, _) => vec![m.side],
-                _ => continue,
-            };
-            for side in out {
-                self.unsent[side] = true;
+            match beat {
+                Beat::CardsIn { .. } => {
+                    self.unsent = [true; 4];
+                    self.rows_held = true;
+                }
+                Beat::SendOut(m, _) => self.unsent[m.side] = true,
+                _ => {}
             }
         }
         self.queue.extend(beats);
@@ -1871,6 +1889,16 @@ impl Player {
         }
         k >= 1.
     }
+    /// How many of a side's balls its row shows yet; None: no row (party_balls::row_state).
+    pub fn row(&self, side: usize) -> Option<usize> {
+        let whole = crate::party_balls::SLOTS;
+        match (self.rows_held, side) {
+            (false, _) => Some(whole),
+            (true, 0) => self.own_row.map(|(since, span)| (((since + 1e-3) / (span.max(1e-3) / whole as f32)) as usize).min(whole)),
+            (true, _) => self.foe_row.then_some(whole),
+        }
+    }
+
     /// How long a send-out of a battler lasts, from its start (the line's, or the switch's) to the Pokemon standing: the
     /// moment its person's hand lets the ball go, the ball's flight, and the opening of its lid.
     pub fn send_out_secs(&self, side: usize) -> f32 {
@@ -2359,6 +2387,10 @@ impl Player {
         let real = dt;
         self.wall += real;
         let dt = self.clock.tick(dt);
+        self.since_stood += dt;
+        if let Some((since, _)) = self.own_row.as_mut() {
+            *since += dt;
+        }
         // A held button never changes a beat's pace (D-462, BL-3236): in FireRed a held A or B only prints text faster (the printer, below),
         // and a press passes a waiting line. The run button held in the field, or A or B held through the text, hurries nothing here.
         for (left, ask) in std::mem::take(&mut self.later) {
@@ -2438,6 +2470,8 @@ impl Player {
             self.printed_at = None;
             if let Some(l) = self.current.as_ref().and_then(Self::text) {
                 self.shown.push(l.to_owned());
+                // The foe's row comes up with the first line.
+                self.foe_row = true;
                 self.line_cleared = false;
                 self.prize_kept = false;
             }
@@ -2453,16 +2487,16 @@ impl Player {
                     self.line_cleared = true;
                     self.flow_done = false;
                 }
-                Some(Beat::WalkIn(side)) => {
-                    for b in self.out_with(side) {
-                        self.unsent[*b] = false;
-                    }
+                Some(Beat::CardsIn { .. }) => {
+                    self.cards_at = None;
+                    self.rows_held = false;
                 }
+                // A walking lead has no ball to open: its side's row fills from the walk's first frame.
+                Some(Beat::WalkIn(side)) if side & 1 == 0 => self.own_row = Some((0., ROW_FILL_SECS)),
                 // A trainer's send-out is a throw: its trainer's Throw clip plays once, from here.
                 Some(Beat::LineOut(_, side)) => {
                     self.lit = 0;
                     for b in self.out_with(side) {
-                        self.unsent[*b] = false;
                         let person = self.person_of(*b);
                         self.throw_serial[person] = self.throw_serial[person].wrapping_add(1);
                     }
@@ -2642,6 +2676,12 @@ impl Player {
                         self.send_out_sounds(*b, before, self.t);
                     }
                     self.come_out(self.out_with(*side), self.t);
+                    if *side == 0 && self.own_row.is_none() {
+                        let opens = self.opens_at(self.out_with(0)[0]);
+                        if self.t >= opens - 1e-3 {
+                            self.own_row = Some((0., self.send_out_secs(self.out_with(0)[0]) - opens));
+                        }
+                    }
                     if *side == 1 && self.staged {
                         self.view = Some(self.send_out_view(1, self.t));
                     }
@@ -2706,6 +2746,13 @@ impl Player {
                     }
                 }
                 k >= 1.
+            }
+            Beat::CardsIn { wait, hold } => {
+                if self.cards_at.is_none() && self.since_stood >= *wait as f32 / 60. - 1e-3 {
+                    self.unsent = [false; 4];
+                    self.cards_at = Some(self.t);
+                }
+                self.cards_at.is_some_and(|at| self.t - at >= *hold as f32 / 60. - 1e-3)
             }
             Beat::Choose => false,
             // The after-catch screens answer for themselves (after_catch.rs sets `flow_done`).
@@ -3042,6 +3089,9 @@ impl Player {
             self.inside[1] = 1.;
         }
         if done {
+            if matches!(beat, Beat::LineOut(..) | Beat::WalkIn(_) | Beat::SendOut(..)) {
+                self.since_stood = 0.;
+            }
             match &beat {
                 Beat::LineOut(_, side) => {
                     self.finish_send_out(self.out_with(*side));
@@ -4859,6 +4909,178 @@ fainted!".into(), id: None },
         assert!(walked && d.player.choosing() && !d.player.unsent[0], "out, its card shows");
     }
 
+    /// Every frame of an opening as (beat, unsent, choosing), stepped as a player passes its pages.
+    fn opening_frames(beats: Vec<Beat>, double: bool, files: Option<&'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made>>) -> Vec<(Option<Beat>, [bool; 4], bool, [f32; 4])> {
+        let mut p = Player { double, ..Default::default() };
+        p.begin(beats);
+        p.double = double;
+        p.light_files = files;
+        p.release = [1.27, 1., 1.];
+        p.inside = [1.; 4];
+        let mut out = vec![(None, p.unsent, false, p.inside)];
+        while !p.choosing() {
+            p.step(1. / 60., p.waiting_for_button(), false);
+            out.push((p.current.clone(), p.unsent, p.choosing(), p.inside));
+            assert!(out.len() < 6000, "the opening ends");
+        }
+        out
+    }
+    fn rick() -> Vec<Beat> {
+        start_beats_from(&opening_lines(Some("BUG CATCHER RICK"), "Weedle"), "Charmander", &[])
+    }
+    /// The first frame after the last send-out beat of the opening is over (`stood`).
+    fn stood(frames: &[(Option<Beat>, [bool; 4], bool, [f32; 4])]) -> usize {
+        1 + frames.iter().rposition(|f| matches!(f.0, Some(Beat::LineOut(_, 0) | Beat::WalkIn(0)))).expect("the player's Pokemon comes out")
+    }
+    fn cards_in(frames: &[(Option<Beat>, [bool; 4], bool, [f32; 4])], side: usize) -> usize {
+        frames.iter().position(|f| !f.1[side]).expect("the card comes in")
+    }
+
+    /// The opening's cards (BUG-5e1a7b47, seen wrong twice): each was shown as its send-out BEGAN, the ball still in the hand, and the two a
+    /// whole send-out apart. Let's Go shows none until both Pokemon stand, then both in one frame, then the wheel.
+    #[test]
+    fn a_trainer_s_opening_shows_both_cards_at_once_after_both_stand() {
+        let f = opening_frames(rick(), false, None);
+        let (own, foe, up) = (cards_in(&f, 0), cards_in(&f, 1), stood(&f));
+        assert_eq!(own, foe, "both cards in the same frame");
+        assert!((own as i64 - up as i64 - 45).abs() <= 1, "0.75 s after the last one stands: {}", own as i64 - up as i64);
+        let wheel = f.iter().position(|x| x.2).unwrap();
+        assert!((wheel as i64 - own as i64 - 30).abs() <= 1, "the wheel half a second after: {}", wheel - own);
+        assert!(f[..own].iter().all(|x| x.1[0] && x.1[1]), "no card before");
+        assert!(f[own..].iter().all(|x| !x.1[0] && !x.1[1]), "and they stay");
+    }
+
+    #[test]
+    fn a_trainer_s_cards_wait_for_the_made_lights_too() {
+        let made = |appear: u32| {
+            firered_native_prototype::made_move::Made::parse(&format!(
+                r#"{{"format":1,"marks":{{"land":{},"appear":{appear},"shown":{},"grown":{},"ball_gone":{}}},"move":{{"rate":60,"end":250,"steps":[]}},"files":{{}}}}"#,
+                appear - 10, appear + 4, appear + 35, appear + 7
+            ))
+            .expect("a made-up send-out reads")
+        };
+        let files: &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> = Box::leak(Box::new([("ee420", made(151)), ("ee410", made(170))].into_iter().collect()));
+        let f = opening_frames(rick(), false, Some(files));
+        let card = cards_in(&f, 0).min(cards_in(&f, 1));
+        for side in 0..2 {
+            assert!(f[..card].iter().filter(|x| x.3[side] == 0.).count() >= 45, "side {side} stands 0.75 s before any card");
+        }
+    }
+
+    #[test]
+    fn the_opening_holds_one_cards_in_beat_before_oak_s_pages_and_the_start_abilities() {
+        let beats = start_beats_entering(&opening_lines(Some("BUG CATCHER RICK"), "Weedle"), "Charmander", &[("OAK: Hm!".into(), false)], true, false);
+        let at = beats.iter().position(|b| matches!(b, Beat::CardsIn { .. })).expect("a CardsIn beat");
+        assert_eq!(beats[at], Beat::CardsIn { wait: 45, hold: 30 });
+        assert_eq!(beats.iter().filter(|b| matches!(b, Beat::CardsIn { .. })).count(), 1);
+        assert!(matches!(beats[at - 1], Beat::LineOut(_, 0)), "{beats:?}");
+        assert!(matches!(beats[at + 1], Beat::Page(..)), "{beats:?}");
+        let early = [ShowEvent::Line { text: "GYARADOS's INTIMIDATE cuts\nRATTATA's ATTACK!".into(), id: None }];
+        let with = with_start_events(beats.clone(), &early, "WEEDLE");
+        assert!(with.iter().position(|b| matches!(b, Beat::CardsIn { .. })).unwrap() < with.len() - beats.len() + at + 1, "the abilities come after: {with:?}");
+        let safari = start_beats_entering(&opening_lines(None, "Pidgey"), "", &[], false, false);
+        assert!(safari.contains(&Beat::CardsIn { wait: 0, hold: 30 }), "{safari:?}");
+    }
+
+    #[test]
+    fn a_wild_pokemon_s_card_comes_with_the_player_s() {
+        let f = opening_frames(start_beats("Pidgey", "Charmander"), false, None);
+        assert!(f[0].1[1], "the wild Pokemon's card waits too");
+        let (own, foe, up) = (cards_in(&f, 0), cards_in(&f, 1), stood(&f));
+        assert_eq!(own, foe);
+        assert!((own as i64 - up as i64 - 45).abs() <= 1, "{}", own as i64 - up as i64);
+    }
+
+    #[test]
+    fn a_walking_lead_s_card_waits_two_seconds_after_the_walk() {
+        let f = opening_frames(start_beats_entering(&opening_lines(Some("LEADER MISTY"), "Staryu"), "PIKACHU", &[], true, true), false, None);
+        let (own, up) = (cards_in(&f, 0), stood(&f));
+        assert!((own as i64 - up as i64 - 45).abs() <= 1, "{}", own as i64 - up as i64);
+    }
+
+    #[test]
+    fn a_safari_s_wild_card_comes_as_the_view_settles() {
+        let f = opening_frames(start_beats_entering(&opening_lines(None, "Pidgey"), "", &[], false, false), false, None);
+        let card = cards_in(&f, 1);
+        assert!(f[0].1[1]);
+        assert_eq!(f[card].0, Some(Beat::CardsIn { wait: 0, hold: 30 }));
+        assert!(!matches!(f[card - 1].0, Some(Beat::CardsIn { .. })), "on that beat's first frame");
+        let wheel = f.iter().position(|x| x.2).unwrap();
+        assert!((wheel as i64 - card as i64 - 30).abs() <= 1, "{}", wheel - card);
+    }
+
+    #[test]
+    fn a_double_s_four_cards_come_in_one_frame() {
+        let beats = start_beats_from(&opening_lines(Some("TWINS ELI & ANNE"), "Pidgey"), "Charmander and\nRattata", &[]);
+        let f = opening_frames(beats, true, None);
+        let first = cards_in(&f, 0);
+        assert!(f[..first].iter().all(|x| x.1 == [true; 4]), "all four away until then");
+        assert_eq!(f[first].1, [false; 4]);
+    }
+
+    /// The rows' moments (Let's Go, seen in its frames): none over the rings, the foe's with its first line, the player's with his own ball.
+    #[test]
+    fn no_ball_row_over_the_rings_and_the_foe_s_comes_with_the_first_line() {
+        let row = crate::party_balls::row_state;
+        let mut p = Player::default();
+        p.begin(rick());
+        p.release = [1.27, 1., 1.];
+        p.inside = [1.; 4];
+        let mut said = false;
+        for _ in 0..6000 {
+            p.step(1. / 60., p.waiting_for_button(), false);
+            said |= !p.shown.is_empty();
+            if !said {
+                assert_eq!((row(0, &p), row(1, &p)), (None, None), "{:?}", p.current);
+                continue;
+            }
+            assert_eq!(row(1, &p), Some(6), "the foe's is whole from the first line");
+            if p.shown.iter().all(|l| !l.starts_with("Go!")) {
+                assert_eq!(row(0, &p), None, "not the player's yet");
+            }
+            if p.choosing() {
+                break;
+            }
+        }
+        assert_eq!((row(0, &p), row(1, &p)), (Some(6), Some(6)));
+        p.chosen(vec![Beat::Hp { side: 1, to: 0, max: 20 }, Beat::Gone(1), Beat::Choose]);
+        while !p.choosing() {
+            p.step(1. / 60., p.waiting_for_button(), false);
+            assert_eq!((row(0, &p), row(1, &p)), (Some(6), Some(6)), "whole for the rest of the battle");
+        }
+    }
+
+    #[test]
+    fn the_player_s_row_fills_ball_by_ball_as_his_pokemon_comes_out() {
+        use crate::party_balls::{filled, player_balls, row_state, Ball};
+        let made = firered_native_prototype::made_move::Made::parse(
+            r#"{"format":1,"marks":{"land":160,"appear":170,"shown":174,"grown":205,"ball_gone":177},"move":{"rate":60,"end":250,"steps":[]},"files":{}}"#,
+        )
+        .expect("a made-up send-out reads");
+        let files: &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> = Box::leak(Box::new([("ee410", made)].into_iter().collect()));
+        let mut p = Player::default();
+        p.begin(rick());
+        p.light_files = Some(files);
+        p.release = [1.27, 1., 1.];
+        p.inside = [1.; 4];
+        // (frames since the row came up, how many it holds)
+        let mut seen = Vec::new();
+        for _ in 0..6000 {
+            p.step(1. / 60., p.waiting_for_button(), false);
+            if let Some(n) = row_state(0, &p) {
+                seen.push(n);
+            }
+            if p.choosing() {
+                break;
+            }
+        }
+        assert_eq!([seen[0], seen[5], seen[6], seen[18], seen[34], seen[35]], [0, 0, 1, 3, 5, 6], "{:?}", &seen[..40]);
+        let three = player_balls(&[(20, 0), (18, 1), (15, 0)]);
+        assert_eq!(filled(three, 1), [Ball::Healthy, Ball::Empty, Ball::Empty, Ball::Empty, Ball::Empty, Ball::Empty]);
+        assert_eq!(filled(three, 3), three);
+        assert_eq!(filled(three, 6)[1], Ball::Status);
+    }
+
     /// The card and the ball row of a trainer's Pokemon (owner finds 0.17.1): the foe's card is hidden every frame until its send-out begins; the ball
     /// rows are up only from the opening until the send-outs are over, and again around a later send-out, never in between; a ball is grey only
     /// at or after the faint beat, not while the finishing move's look and the bar's run are still playing.
@@ -4871,20 +5093,17 @@ fainted!".into(), id: None },
         p.inside = [1., 1., 1., 1.];
         // D-575: both rows are up at every moment of a trainer battle (the opening, a turn of moves, a faint, a send-out), so each frame of each
         // phase asks the screen's own rule for the rows and finds both.
-        let rows_up = |p: &Player| {
-            let (own, foe) = ([crate::party_balls::Ball::Healthy; crate::party_balls::SLOTS], [crate::party_balls::Ball::Healthy; crate::party_balls::SLOTS]);
-            let _ = p;
-            crate::party_balls::rows(true, Some(own), Some(foe)).iter().all(Option::is_some)
-        };
-        assert!(rows_up(&p) && p.unsent[1], "the opening begins with the rows up and the foe's card away");
-        let mut frames = 0;
+        let rows_up = |p: &Player| (0..2).all(|side| crate::party_balls::row_state(side, p) == Some(crate::party_balls::SLOTS));
+        assert!(!rows_up(&p) && p.unsent[1], "the opening begins with no rows and no card");
+        let (mut frames, mut up) = (0, false);
         while !p.choosing() {
             p.step(dt, p.waiting_for_button(), false);
             frames += 1;
             assert!(frames < 4000, "the opening ends");
-            assert!(rows_up(&p), "the rows stay up through the opening, frame {frames}");
-            // The card is away until the throw (its send-out) has begun, and only then.
-            assert_eq!(p.unsent[1], p.throw_serial[1] == 0, "the foe's card shows with its send-out, frame {frames}");
+            assert!(!up || rows_up(&p), "a row once whole stays up, frame {frames}");
+            up |= rows_up(&p);
+            // Both cards come in together (the CardsIn beat's own tests).
+            assert_eq!(p.unsent[1], p.unsent[0], "the two cards are one, frame {frames}");
         }
         assert!(rows_up(&p), "the rows stay up once the opening's send-outs are over");
         assert!(crate::party_balls::rows(false, Some([crate::party_balls::Ball::Healthy; crate::party_balls::SLOTS]), None).iter().all(Option::is_none), "a wild battle has none");
@@ -5367,11 +5586,12 @@ fainted!".into(), id: None },
             p.step(1. / 60., p.waiting_for_button(), false);
             saw_white |= p.white > 0.99;
             secs += 1. / 60.;
-            assert!(secs < 6., "the start never reached the buttons");
+            assert!(secs < 8., "the start never reached the buttons");
         }
         assert!(saw_white);
         assert_eq!(p.shown, vec!["Wild PIDGEY appeared!".to_string(), "Go! CHARMANDER!".to_string()]);
-        assert!(secs < 4.2, "start took {secs:.2} s");
+        // The cards come 0.75 s after the Pokemon stands and the buttons 0.5 s after them (BUG-5e1a7b47): 1.25 s of the whole.
+        assert!(secs > 3.7 && secs < 4.45, "start took {secs:.2} s");
         assert_eq!((p.black, p.white, p.fx), (0., 0., None));
     }
 
