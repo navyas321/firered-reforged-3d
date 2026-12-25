@@ -58,5 +58,8 @@ def test_nobody_on_the_made_world_cuts_an_arrow_floor():
         walk -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
         ways = [(c[0] + x, c[1] + z) for d in data.get("doors", []) for c in d["cells"] for x, z in anchors.STEPS]
         cells = {k: tuple(v) for k, v in layer["cells"].items()}
+        stood = {tuple(s["cell"]) for s in data.get("spots", []) if s.get("kind") == "mover"}      # arrows and ice alike
+        stood |= {cells["warp:%d,%d" % tuple(w["at"])] for w in maps[layer["firered"]].get("warps", []) if "warp:%d,%d" % tuple(w["at"]) in cells}
+        cut += [(layer["firered"], k) for k, c in cells.items() if k.startswith("npc:") and c in stood]
         cut += [(layer["firered"], who) for who in anchors.off_lanes(maps[layer["firered"]], cells, walk, movers, [c for c in ways if c in walk])]
     assert not cut, "on an arrow's lane: %s" % cut

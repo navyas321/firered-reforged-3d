@@ -784,3 +784,11 @@ def _with(movers):
     ledges = anchors.Ledges()
     ledges.movers = movers
     return ledges
+
+
+def test_nobody_stands_on_an_arrow_s_own_cell():
+    movers = {(1, 1): ((1, 0), "arrow")}
+    cells = {"npc:1": (1, 1)}
+    walked = {(x, y) for x in range(4) for y in range(3)}
+    assert anchors.off_lanes({"npcs": [{"local_id": 1}]}, cells, walked, movers, [(0, 0)]) == ["npc:1"]
+    assert cells["npc:1"] != (1, 1)

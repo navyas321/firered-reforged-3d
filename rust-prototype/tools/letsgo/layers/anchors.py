@@ -725,8 +725,8 @@ def underfoot_found(place, cells, floor):
 
 
 def off_lanes(place, cells, walked, movers, starts):
-    """No person stands where he cuts off what the arrow floors carry one to (Viridian Gym's Leader could not be reached: three trainers on the
-    lanes). One whose going would open more than a step or two goes to the nearest floor that is no mover and cuts nothing. `movers`: the
+    """No person stands on a mover (FireRed has nobody on one), nor where he cuts off what the arrow floors carry one to (Viridian Gym's Leader
+    could not be reached: three trainers on the lanes). Such a one goes to the nearest floor that is no mover and cuts nothing. `movers`: the
     zone's; `starts`: where one comes in. Moves `cells`; -> the events moved."""
     if not any(kind == "arrow" for _, kind in movers.values()):
         return []
@@ -748,7 +748,9 @@ def off_lanes(place, cells, walked, movers, starts):
         here = len(reach(taken))
         gain, who = max(((len(reach(taken - {tuple(cells[p])})) - here, p) for p in people), default=(0, None))
         if gain <= 2:
-            break
+            who = next((p for p in people if tuple(cells[p]) in movers and p not in out), None)
+            if who is None:
+                break
         was = tuple(cells[who])
         rest = taken - {was}
         open_ = len(reach(rest))
