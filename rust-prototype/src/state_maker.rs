@@ -1068,7 +1068,9 @@ fn walked_into(about: &str, session: &Session, game: &mut Game, world: &World) {
     let cells: Vec<Cell> = event.iter().copied().min_by_key(|c| (map.elevation(*c) == 1, event.first() != Some(c), near(c))).into_iter().collect();
     // (nor on a trigger of another name: a step along its own line fires nothing, ssanne_2f_corridor-3)
     let free = |c: Cell| map.terrain_walkable(c) && !people.coords.iter().any(|t| t.at == c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
-    if let Some((at, facing)) = before_trigger(&cells, game.position, game.facing, free) {
+    // (another event's line lies right before this one: one walks in through it, from the cell behind it, vermilion-2)
+    let through = |c: &Cell| before_trigger(&[Cell(c.0 - game.facing.0, c.1 - game.facing.1)], game.position, game.facing, free);
+    if let Some((at, facing)) = before_trigger(&cells, game.position, game.facing, free).or_else(|| cells.iter().find_map(through)) {
         (game.position, game.facing, game.elevation) = (at, facing, map.elevation(at));
     }
 }
