@@ -327,6 +327,9 @@ pub struct Emitter {
     /// (`_AlphaExpression`); 0 none.
     #[serde(default)]
     pub alpha_erode: u8,
+    /// Let's Go: the part fades by how squarely its face is to the eye, between these two numbers (`view_fade_at`).
+    #[serde(default)]
+    pub view_fade: Option<[f32; 2]>,
     /// Let's Go: no depth test, so it is laid over whatever stands before it (moves/FORM.md, `through`).
     #[serde(default)]
     pub through: bool,
@@ -598,6 +601,8 @@ pub struct Sprite {
     pub erode: Option<[f32; 2]>,
     /// Drawn with no depth test (`through`).
     pub through: bool,
+    /// A mesh's fade by the view angle (`view_fade_at`), done by its program.
+    pub view_fade: Option<[f32; 2]>,
     /// Its places are the lens's own (x right, y up, z ahead of the camera), not the world's (`before_lens`).
     pub lens: bool,
     /// A trail: its points in the world from head to tail with their colours; `size[0]` is its width. Empty: a particle.
@@ -613,6 +618,13 @@ impl Sprite {
         let light = |v: f32| if self.screen { v.max(0.).powf(2.2) } else { v };
         [light(r), light(g), light(b), a]
     }
+}
+
+/// What is left of a part whose face stands `facing` to the eye (1 square on, 0 edge on): a smooth step from the first number
+/// to the second (`made_material` does the same for a mesh).
+pub fn view_fade_at([first, second]: [f32; 2], facing: f32) -> f32 {
+    let t = ((facing - first) / (second - first)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
 }
 
 /// A number from 0 to 1 that is the same for the same particle every frame.
@@ -1658,7 +1670,13 @@ impl Made {
             });
             [x, -y, -turn]
         });
-        let sprite = Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
+        // A card faces the eye: it takes the fade's value there, once. A mesh's program fades it point by point.
+        let mut rgba = rgba;
+        if let Some(fade) = e.view_fade.filter(|_| e.mesh.is_none() && e.draw.is_empty()) {
+            rgba[3] *= view_fade_at(fade, 1.);
+        }
+        let view_fade = e.view_fade.filter(|_| e.mesh.is_some());
+        let sprite = Sprite { view_fade, file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
