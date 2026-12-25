@@ -6,7 +6,6 @@ use std::sync::OnceLock;
 use crate::floor_geom::{Rect, Side};
 use crate::cell_kinds::*;
 use crate::stair_lanes::*;
-use crate::open_sky::*;
 
 /// Back walls: the height today's rooms and the indoor camera use for the first two rows; every other wall is
 /// cut low so the camera always sees the player (RC-7).
@@ -1162,7 +1161,7 @@ pub fn built(map: &Map) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{cell_kinds::*, stair_lanes::*, open_sky::*, floor_geom::{step_runs, Rect, Side}};
+    use crate::{cell_kinds::*, stair_lanes::*, floor_geom::{step_runs, Rect, Side}};
     use crate::World;
 
     /// The owner's find of 2026-12-07 (0.17.3, "pressing just the first switch in LT. SURGE's gym removes all Let's Go assets"): a script's
@@ -3863,7 +3862,7 @@ mod tests {
 #[cfg(test)]
 mod rail_tests {
     use super::*;
-    use crate::{cell_kinds::*, stair_lanes::*, open_sky::*, floor_geom::{Rect, Side}};
+    use crate::{cell_kinds::*, stair_lanes::*, floor_geom::{Rect, Side}};
 
     /// link-rooms-honest-upstairs: every Pokemon Center's upstairs (19) is a built room whose ways all lead to a map of the world, and whose
     /// two link-room doors (the warps tools/import_world.py deleted by name, world-report.json `deleted_link_warps`: the Union Room's and the

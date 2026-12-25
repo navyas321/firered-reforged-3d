@@ -5,7 +5,10 @@
             "places": {"pokemon_mansion_": [50, 10], "rocket_hideout_": [48, 9], "silph_co_": [48, 9], "cerulean_gym": [34.5, 11.4],
                        "vermilion_gym": [20, 6.9], "ssanne_deck": [48, 13.7], "ssanne_1f_corridor": [20, 6.9]}},
   "ground_from": {"sand": {"from": "road020", "material": "cliff06_com_sand01_com"}, "plank": {"from": "town006", "material": "roadbrige01"}, "rock": {"from": "road022", "material": "cliff04_com_soil09_com"}, "ice": {"from": "r020d0101", "material": "cliff002", "sheet": true}},
-  "made": ["room_tanoby", "cave", "room", "room_center", "room_mart", "room_gym", "route", "town", "safari", "room_harbor", "mountain", "cave_seafoam", "room_hideout", "forest", "cave_cerulean", "cave_moon", "cave_diglett", "room_museum", "room_gate", "room_lodge", "room_corner", "room_warden"],
+  "made": ["room_tanoby", "cave", "room", "room_center", "room_mart", "room_gym", "route", "town", "safari", "room_harbor", "mountain", "cave_seafoam", "room_hideout", "forest", "cave_cerulean", "cave_moon", "cave_diglett", "cave_navel", "room_museum", "room_gate", "room_lodge", "room_corner", "room_warden"],
+  "skins": {"pale": [
+    {"from": "town003", "picture": "cliff01_01_area03", "over": ["cliff001_01_t004d01", "cliff001_02_t004d01", "cliff001_03_t004d01"]},
+    {"from": "town003", "picture": "rock01_02_area03", "gain": 1.5, "over": ["grass001_t004d01", "grass002_t004d01", "grd001_01_t004d01", "grd001_02_t004d01", "grd001_03_t004d01", "grd002_01_t004d01", "grd004_02_t004d01", "grd004_03_t004d01", "grd009_02_t004d01"]}]},
   "kinds": {"room_tanoby": {"from": "t005r0303", "floor": "floor01_t005r03_ref", "wall": "wall01_t005r03"}, 
     "cave": {"from": "r010d0101", "lone": {"from": "r010d0101", "boulder": true}, "floor": "greenblend01_com", "wall": "cliff002_01_r020d01_grd004", "rock": {"from": "r010d0101", "material": "cliff001_01", "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0}, "litter": {"from": "r004d0101", "spot": "rockmask02_r004d01", "patch": "grd007_r004d01"}},
     "room_museum": {"cap": "frame01_t003r01", "from": "t003r0102", "floor": "floor01_t003r01", "wall": "wall02_t003r01", "rock": {"from": "t003r0102", "material": ["wall02_t003r01"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270], "low": 0.46}},
@@ -20,11 +23,12 @@
     "route": {"from": "road001", "floor": "grass01_com_soil01_com", "path": "soil01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree004_sha"}},
     "town": {"from": "road001", "floor": "grass01_com_soil01_com", "path": "soil01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree004_sha"}},
     "cave_cerulean": {"from": "t004d0103", "lone": {"from": "t004d0103", "boulder": true}, "floor": "greenblend01_com", "wall": "cliff002_01_t004_grd001_01", "rock": {"from": "t004d0103", "material": "cliff001_01", "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0}},
+    "cave_navel": {"from": "t004d0103", "skin": "pale", "lone": {"from": "t004d0103", "boulder": true, "skin": "pale"}, "floor": "greenblend01_com", "wall": "cliff002_01_t004_grd001_01", "rock": {"from": "t004d0103", "material": "cliff001_01", "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0, "skin": "pale"}},
     "cave_moon": {"from": "r004d0101", "lone": {"from": "r004d0101", "boulder": true}, "floor": "greenblend01_com", "wall": "cliff002_01_r004d01_grd002_01", "rock": {"from": "r004d0101", "material": "cliff001_01", "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0}},
     "cave_diglett": {"from": "r011d0101", "lone": {"from": "r011d0101", "boulder": true}, "floor": "greenblend01_com", "wall": "cliff002_01_r011d01_grd002_01", "rock": {"from": "r011d0101", "material": "cliff001_01", "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0}},
     "forest": {"from": "forest001", "floor": "greenblend01_com", "tree": {"trunk": "tree08_01", "crown": "tree08_01"}},
     "safari": {"from": "gogo_park01", "floor": "greenblend01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_sha"}},
-    "mountain": {"from": "r023d0101", "lone": {"from": "r023d0101", "boulder": true}, "floor": "greenblend01_com", "wall": "cliff002_01_r023d01_grd002_01", "rock": {"from": "r023d0101", "material": "cliff001_01", "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0}},
+    "mountain": {"from": "r023d0101", "tuft": {"from": "road003", "material": "grass08_3_com|grass01_com__grassdecoration03_com__tufts"}, "lone": {"from": "r023d0101", "boulder": true}, "floor": "greenblend01_com", "wall": "cliff002_01_r023d01_grd002_01", "rock": {"from": "r023d0101", "material": "cliff001_01", "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0}},
     "cave_seafoam": {"from": "r020d0101", "floor": "greenblend01_com", "wall": "cliff002_01_r020d01_grd001", "lone": {"from": "r020d0101", "parts": ["r020d0101_00_iwa_08_001", "r020d0101_00_iwa_03_028"]}, "rock": {"from": "r020d0101", "material": "cliff001_01", "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0}},
     "room_hideout": {"cap": "base01_t007r08", "from": "t007r0801", "floor": "floor01_t007r08", "wall": "wall01_t007r08", "rock": {"from": "t007r0801", "material": ["wall01_t007r08"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270], "low": 0.46}},
     "room_harbor": {"cap": "tile03_01_area09", "from": "t006r0301", "floor": "asphalt01_area02", "wall": "tile03_01_area09"}
@@ -371,8 +375,11 @@
       {"cells": [27, 4, 1, 1], "from": "r025r0101", "part": "chair08_1"},
       {"cells": [18, 4, 1, 1], "from": "r025r0101", "part": "chair08_1"},
       {"cells": [24, 11, 1, 1], "from": "r025r0101", "part": "chair08_1"}],
+    "route16_gate_1f": [
+      {"cells": [10, 15, 2, 3], "from": "t011r0402", "part": "stairsup_1", "turn": 270}],
     "trainer_tower_lobby": [
       {"cells": [10, 1, 2, 2], "from": "t011r0402", "part": "stairsup_1", "turn": 270},
+      {"cells": [10, 3, 2, 1], "rule": "rail"},
       {"cells": [0, 10, 1, 1], "rule": "counter"},
       {"cells": [2, 8, 2, 2], "from": "r025r0101", "part": "machine01"},
       {"cells": [4, 8, 2, 0], "from": "s001r0101", "part": "wall_moniter4", "wall": true},
@@ -415,7 +422,7 @@
       {"cells": [11, 4, 1, 1], "from": "t001r0201", "part": "lamp01"},
       {"cells": [13, 5, 1, 0], "from": "t007r0401", "part": "door01_t007r0401", "turn": 270, "wall": true}]
   },
-  "cave_sets": {"cave": "cave", "rock_tunnel": "cave", "tanoby_ruins": "cave", "mt_ember": "mountain", "sevii_islands_123": "mountain", "seafoam_islands": "cave_seafoam", "navel_rock": "cave_cerulean", "digletts_cave": "cave_diglett"},
+  "cave_sets": {"cave": "cave", "rock_tunnel": "cave", "tanoby_ruins": "cave", "mt_ember": "mountain", "sevii_islands_123": "mountain", "seafoam_islands": "cave_seafoam", "navel_rock": "cave_navel", "digletts_cave": "cave_diglett"},
   "room_sets": {"pokemon_center": "room_center", "mart": "room_mart", "department_store": "room_mart", "trainer_tower": "room_gym", "_gym": "room_gym", "cave": "cave", "island_harbor": "room_harbor", "game_corner": "room_corner", "safari_zone_building": "room_lodge", "silph_co": "room_hideout"},
   "cliffs": {"rows": {
     "grass": {"whole": {"from": "road003", "material": "cliff03_com_grass01_com"}, "half": {"from": "road003", "material": "cliff01_com_grass01_com"}, "wall": {"from": "road025", "material": "cliff07_com_grass01_com"}},

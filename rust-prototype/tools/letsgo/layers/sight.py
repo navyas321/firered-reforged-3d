@@ -208,7 +208,8 @@ def found(layer, place, zone, seen_at, field=None):
               if place.get("cells") else set())
     moved, left = [], []
     held = _held(place, field, theirs)
-    for ident in sorted((k for k in cells if k.startswith("npc:")), key=lambda k: int(k[4:])):
+    hand = set(layer.get("hand", ()))      # a row's cell of a final file is the last word (D-1876)
+    for ident in sorted((k for k in cells if k.startswith("npc:") and k not in hand), key=lambda k: int(k[4:])):
         n = npcs.get(ident, {})
         graphics = str(n.get("graphics", ""))
         if graphics.endswith("_TRAINER_TOWER_DUDE") and n.get("flag") == "FLAG_TEMP_6":
@@ -449,7 +450,7 @@ def pair_signs(layer, place, zone):
     moved = []
     for x, y in sorted(at):
         left, right = "sign:%d,%d" % (x, y), "sign:%d,%d" % (x + 1, y)
-        if (x + 1, y) not in at or left not in cells or right not in cells:
+        if (x + 1, y) not in at or left not in cells or right not in cells or {left, right} & set(layer.get("hand", ())):
             continue
         a, b = tuple(cells[left]), tuple(cells[right])
         if a[1] == b[1] and b[0] - a[0] == 1 or a not in walked and (a[0], a[1] + 1) not in walked:
@@ -476,7 +477,7 @@ def at_their_machines(layer, place, zone, walked_ends, seen=lambda c, ball: True
     for who, end in walked_ends:
         sign, n, ident = (end[0] - 1, end[1] - 1), people.get(who), "npc:%d" % who
         made = cells.get("sign:%d,%d" % sign)
-        if n is None or made is None or ident not in cells or ident in moved:
+        if n is None or made is None or ident not in cells or ident in moved or ident in layer.get("hand", ()):
             continue
         want = (made[0] + n["at"][0] - sign[0], made[1] + n["at"][1] - sign[1])
         here, taken = tuple(cells[ident]), {tuple(c) for k, c in cells.items() if k.startswith("npc:") and k != ident}
@@ -603,7 +604,7 @@ def _judge_file(unit):
             return shows(met, c, view[0](c), ball)
 
         moved, left = found(layer, place, zone, seen, field)
-        shut = shut_cut(layer, zone, seen) if zone.get("source") and layer.get("open") else []
+        shut = shut_cut(layer, zone, seen) if zone.get("source") and layer.get("open") and not layer.get("hand") else []
         under = shut_under(layer, place, zone) if zone.get("source") else []
         paired = pair_signs(layer, place, zone) if zone.get("source") else []
         if zone.get("source") and field and "bytes" in field and place.get("signs"):

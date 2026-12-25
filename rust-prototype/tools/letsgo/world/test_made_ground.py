@@ -1281,3 +1281,13 @@ def test_every_edge_of_a_cave_s_rock_is_shared(monkeypatch):
         if left:
             bad.append((n, left[:3]))
     assert not bad, (len(bad), bad[:4])
+
+
+def test_a_flight_hands_the_rock_beside_it_the_height_of_the_walk_at_its_head():
+    """Mt. Ember (20,13): a flight's middle is written in hundredths, so its middle and half its climb stood 0.0033 off the walk at its head,
+    and the rock beside it stood a step under that walk."""
+    zone = _cave('.#', '.#', '.#', '.#', '.#', heights=[[650, 0], [633, 0], [600, 0], [567, 0], [550, 0]], floor=['g ', 'x ', 'x ', 'x ', 'g '],
+                 floor_kinds={'g': 'ground', 'x': 'stairs'})
+    zone['kind'] = 'town'
+    _, faces = made_ground.rock_field(zone)
+    assert faces[1, 1][0] == 6.5

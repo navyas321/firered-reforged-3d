@@ -180,7 +180,10 @@ def rock_field(zone):
         if not (0 <= z < len(cells) and 0 <= x < len(cells[z])) or cells[z][x] in '#~ ' or (x, z) in falls:
             return None
         if (x, z) in stairs:      # a flight hands on its top level: its middle stood a step beside it that neither end of it has
-            return round(heights[z][x] / 100 + abs(stairs[x, z][1]) / 2, 4), plain
+            top = heights[z][x] / 100 + abs(stairs[x, z][1]) / 2
+            # its middle is written in hundredths: beside the walk at its head, that walk's height is the flight's top
+            head = [heights[n][x] / 100 for n in (z - 1, z + 1) if 0 <= n < len(cells) and cells[n][x] not in '#~ ' and (x, n) not in stairs]
+            return round(next((h for h in head if abs(h - top) < 0.02), top), 4), plain
         return round(heights[z][x] / 100, 4), plain if not floor else kinds.get(floor[z][x], plain)
 
     def water(x, z):      # the height of the water's land beside, which keeps a patch from being a lump of one height

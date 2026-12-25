@@ -377,6 +377,15 @@ mod tests {
 
     use super::*;
 
+    /// The summit of Navel Rock is a cave to FireRed's map type and open to the sky: seen as out of doors.
+    #[test]
+    fn a_summit_under_the_sky_is_seen_as_out_of_doors() {
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
+        let row = view_on("navel_rock_summit", Some(false), world.map("navel_rock_summit").under_rock());
+        assert_eq!(row, view_of("navel_rock_summit", Some(false)));
+        assert!(world.map("mt_moon_1f").under_rock(), "a cave stays a cave");
+    }
+
     #[test]
     fn the_speed_line_sorts_kinds_into_firered_s_two_speeds() {
         // Let's Go's own ride-walk speeds: ARCANINE 8.0, MACHAMP 6.0 (on the line), STARMIE 4.2, SNORLAX 4.0.

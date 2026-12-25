@@ -2857,14 +2857,14 @@ mod outside_tests {
         assert!(!open_arena_under_a_roof(true, true, false), "the field itself is decided as before");
     }
 
-    /// C8: a battle in any room or cave never shows the sky, whether it stands on the map's world (black round it) or on the far set (a cave's
+    /// C8: a battle in any room or cave that is not under the open sky (a roof, a dock, a summit) never shows the sky, whether it stands on the map's world (black round it) or on the far set (a cave's
     /// rock or a room's walls).
     #[test]
     fn no_battle_under_the_ground_shows_sky() {
         use super::*;
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut under = 0;
-        for map in world.maps.iter().filter(|m| m.indoor || m.map_type == "MAP_TYPE_UNDERGROUND") {
+        for map in world.maps.iter().filter(|m| (m.indoor || m.map_type == "MAP_TYPE_UNDERGROUND") && !m.open_sky()) {
             under += 1;
             for world_battle in [true, false] {
                 if world_battle {
@@ -2958,7 +2958,7 @@ pub(super) fn sky(
     // (a battle on the spot on a ship's deck: its camera is low and looks past the model, where the sky is, not a room's black)
     let deck = p.letsgo_scenery && super::battle_stage::scene_up(&battle, &director) && super::battle_stage::world_battle()
         && super::zone_scene::on_deck(zones.as_deref(), &s.world, &s.game.map, s.game.position);
-    let indoor = map.closed_over() && !firered_native_prototype::open_sky::under_sky(map) && !open && !deck;      // SV-7: the sky goes by the tileset
+    let indoor = map.closed_over() && !open && !deck;
     if !shots.probe() {
         // A battle on the far stage has its own sky; a battle on the world of a room or a cave keeps the black (C8: never a sky under the ground).
         // The black stays while the field is what shows: the opening's rings and smear are the FIELD's picture (`scene_up` is false until they have covered it).
@@ -3380,7 +3380,7 @@ mod tests {
         use super::*;
 
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        for (map, closed, cap, at) in [("viridian_forest", false, 0.85f32, (10., 10.)), ("mt_moon_1f", true, 1.0f32, (18., 36.))] {
+        for (map, closed, cap, at) in [("viridian_forest", false, 0.85f32, (10., 10.)), ("mt_moon_1f", true, 1.0f32, (18., 36.)), ("navel_rock_summit", false, 0.85f32, (10., 10.))] {
             assert_eq!(world.map(map).closed_over(), closed, "{map}");
             assert!(!world.map(map).indoor, "{map}: the fade acts on it");
             let game = firered_native_prototype::Game::new(&world, map);
