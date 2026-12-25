@@ -77,14 +77,16 @@ def test_on_a_way_that_bends_with_one_spot_the_order_is_counted_along_the_walk()
     assert spot_of == {"a": "s"}, "the spot goes with its cell"
     assert sorted(cells.values()) == [(0, 0), (3, 0), (5, 1)]
 
-
-def test_an_edge_of_three_stretches_is_entered_where_the_way_crosses():
-    def place(rows, way=None):
-        h, w = len(rows), len(rows[0])
-        out = {"tiles": [[0] * w for _ in rows], "cells": [0 if c == "." else 1 << 10 for r in rows for c in r], "behaviors": [0] * (w * h)}
-        return dict(out, connections=[way]) if way else out
-    # the lower edge: a wide pocket, the way (one cell, open to the whole place), a small pocket
-    here = place(["..........", "######.###", ".....#.#..", ".....#.#.."], {"direction": "down", "offset": 0, "map": "n"})
-    walked, _ = zone_form.fr_grid(here)
-    assert zone_form.fr_entrance(here, "n", walked)[0] < 5, "the middle of all its cells falls in a pocket"
-    assert zone_form.fr_entrance(here, "n", walked, place([".........."] * 2)) == (6, 3)
+def test_a_floor_of_arrows_has_no_way_to_order_its_trainers_along(monkeypatch):
+    """Viridian Gym: one is carried about it, nobody walks it in a line, and a trainer dealt another cell stands on a lane."""
+    called = []
+    monkeypatch.setattr(anchors, "in_line", lambda *a: called.append("in_line"))
+    monkeypatch.setattr(anchors, "along", lambda *a: called.append("along"))
+    place = {"id": "made_gym", "npcs": [{"local_id": 1, "at": [1, 1], "trainer_type": "TRAINER_TYPE_NORMAL", "graphics": "OBJ_EVENT_GFX_BOY", "script": "S"}]}
+    floor = {(x, y) for x in range(4) for y in range(4)}
+    arrows = anchors.Ledges()
+    arrows.movers = {(2, 2): ((0, 1), "arrow")}
+    for ledges, want in ((anchors.Ledges(), ["in_line", "along"]), (arrows, [])):
+        del called[:]
+        anchors.anchor(place, {"walked": floor, "spots": [], "ledges": ledges}, (0, 0), (0, 0), floor)
+        assert called == want

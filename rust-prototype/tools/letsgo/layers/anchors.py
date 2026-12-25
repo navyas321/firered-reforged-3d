@@ -225,7 +225,9 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
                 held.add(spot["cell"])
                 used.add(spot["id"])
                 cells[e["id"]], spot_of[e["id"]] = spot["cell"], spot["id"]
-    in_line(all_events, cells, spot_of, spots, held)
+    carried = any(kind == "arrow" for _, kind in getattr(zone.get("ledges"), "movers", {}).values())  # an arrow floor: no way runs along it
+    if not carried:
+        in_line(all_events, cells, spot_of, spots, held)
     # A hidden item is no landmark: its spots are taken in the order met, whatever place each stood for, so one far off carries all beside it
     # (Route 12's last Cut tree went 40 cells up the route, and from there onto the pier).
     landmarks = [e for e in all_events if e["id"] in cells and not e["id"].startswith("hidden:")] or [e for e in all_events if e["id"] in cells]
@@ -254,7 +256,8 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
     start = tuple(zone_entrance)
     if not any((start[0] + dx, start[1] + dy) in ground for dx, dy in ((0, 0),) + STEPS):      # a stair's cell off the floor: where it puts one down
         start = _free(ground, set(), start) or start
-    along([e for e in all_events if e["id"] not in hand], cells, spot_of, here, distances(ground, start, zone.get("ledges")))
+    if not carried:
+        along([e for e in all_events if e["id"] not in hand], cells, spot_of, here, distances(ground, start, zone.get("ledges")))
     return Anchored(cells, spot_of, unplaced)
 
 
@@ -1125,6 +1128,30 @@ def on_points(place, cells, furniture, faults=None):
         if fits:
             best = max(fits, key=len)
             out.update({ident: list(f["at"]) for ident, f in zip(sorted(row, key=lambda i: cells[i]), best)})
+    return out
+
+
+def statues(place, cells, spot_of, spots):
+    """A statue one presses (FireRed's `EventScript_Statue`: the Mansion's switch) is read where the zone draws its statue: the cell before
+    the object, whatever Let's Go's sign spot the order gave it (2F's switch was read 24 cells from its statue). What held that cell takes the
+    old one. Nearest pairing; nothing where the zone draws fewer statues than FireRed has. Moves `cells`; -> the events moved."""
+    ids = {"sign:%d,%d" % tuple(s["at"]): tuple(s["at"]) for s in place.get("signs", []) if str(s.get("script", "")).endswith("EventScript_Statue")}
+    ids = sorted(i for i in ids.items() if i[0] in cells)
+    drawn = [tuple(s["cell"]) for s in spots if s.get("kind") == "object" and "statue" in str(s.get("model"))]
+    if not ids or len(drawn) < len(ids):
+        return []
+    far = lambda pick: sum(abs(at[0] - c[0]) + abs(at[1] - c[1]) for (_, at), c in zip(ids, pick))
+    out = []
+    for (ident, _), (x, z) in zip(ids, min(itertools.permutations(drawn, len(ids)), key=far)):
+        to, was = (x, z + 1), tuple(cells[ident])
+        if to == was:
+            continue
+        for other in [k for k, c in cells.items() if tuple(c) == to and k != ident]:
+            cells[other] = was
+            spot_of.pop(other, None)
+        cells[ident] = to
+        spot_of.pop(ident, None)
+        out.append(ident)
     return out
 
 

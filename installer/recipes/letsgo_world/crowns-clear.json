@@ -1,0 +1,11 @@
+{
+ "id": "crowns-clear",
+ "areas": [
+  "road011_1",
+  "road015_1",
+  "town007"
+ ],
+ "changes": "Nobody stands inside a tree's leaves",
+ "gains": "Three people on Routes 11 and 15 and in Celadon City stand clear of the trees",
+ "at": "2.1.5"
+}
