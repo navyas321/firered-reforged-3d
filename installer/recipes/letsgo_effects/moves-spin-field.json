@@ -1,7 +1,7 @@
 {
   "id": "moves-spin-field",
   "areas": "all",
-  "changes": "Move effects turn as Let's Go's do: RECOVER's stars, GUST's and WHIRLWIND's winds, BUBBLE's and EMBER's particles",
+  "changes": "Move effects turn as Let's Go's do: EMBER's, BUBBLE's, RECOVER's, GUST's and 41 more moves' particles",
   "gains": "turning move effects",
   "at": "2.1.4"
 }
