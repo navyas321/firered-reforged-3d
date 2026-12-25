@@ -2780,6 +2780,30 @@ pub(super) fn sky(
 }
 
 #[cfg(test)]
+mod follower_dusk_tests {
+    use firered_native_prototype::daynight::{look_at, Look};
+
+    /// What the hour's light makes of a white surface, red against blue, as the shader adds it up (`char_light`'s `full`).
+    fn red_to_blue(l: &Look) -> f32 {
+        let of = |i: usize| l.ambient_colour[i] * l.ambient_brightness + l.light_colour[i] * l.light_illuminance / std::f32::consts::PI;
+        of(0) / of(2)
+    }
+
+    /// BUG: at 18:30 PIKACHU stood pale grey-green behind a warm RED: a Pokemon's classic colour kept only how bright the lit result
+    /// was and threw the light's colour away, so it alone was drawn as under white light.
+    #[test]
+    fn a_follower_takes_the_hours_colour_as_the_player_and_a_townsman_do() {
+        // A person is drawn by the light's own colour (`char_shading`): warm at dusk, cool at night. The numbers the follower must take too.
+        let (noon, dusk, night) = (red_to_blue(&look_at(12.)), red_to_blue(&look_at(18.5)), red_to_blue(&look_at(22.)));
+        assert!((0.95..1.2).contains(&noon) && dusk > 1.25 && night < 0.9, "noon {noon}, dusk {dusk}, night {night}");
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let from = shader.find("fn classic_colour(").expect("the classic colour");
+        let body = &shader[from..from + shader[from..].find("\n}\n").expect("its end")];
+        assert!(body.contains("let light = char_light(pbr_input).full;") && body.contains("* (light / max(dot(light, LUMA), 1e-4))"), "{body}");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::{CharShading, fire_mix, is_eye_material, keeps_painted_darks, tree_bits, uses_ramp, KIND_CHAR, KIND_TREE};
 
