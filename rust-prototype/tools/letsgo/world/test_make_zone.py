@@ -1976,6 +1976,15 @@ def test_a_hung_thing_is_made_once_and_not_at_all_where_the_room_has_its_own():
     assert made_furniture.lacking([{"cell": [1, 0], "behavior": 0x81}, {"cell": [2, 0], "behavior": 0x81}], {}) == [((1, 0), 0x81), ((2, 0), 0x81)]
 
 
+def test_a_sign_two_cells_wide_is_one_board_and_none_stands_before_a_doorway():
+    """BUG-5e1a7b79: Viridian's Mart and Cerulean's Center had two boards side by side, the second over the glass door."""
+    from world import made_furniture
+    pair = [{"cell": [3, 2], "behavior": 0x88}, {"cell": [4, 2], "behavior": 0x88}]
+    assert made_furniture.lacking(pair, {}) == [((3, 2), 0x88)]
+    assert made_furniture.lacking(pair, {"doors": [{"cells": [[3, 3]]}]}) == [((4, 2), 0x88)]
+    assert made_furniture.lacking(pair[:1], {"doors": [{"cells": [[3, 3]]}]}) == []
+
+
 def test_a_small_thing_lies_on_the_holder_under_it_or_on_the_floor():
     """BUG-1a24b07d: never at a height with nothing under it."""
     from world import made_furniture
