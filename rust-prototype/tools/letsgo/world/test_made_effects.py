@@ -333,3 +333,29 @@ def test_a_picture_of_packed_masks_is_not_drawn_as_a_colour(tmp_path):
     plain = dict(two, name='smoke', picture={'file': 'pictures/grey.png'})
     made_effects.unpack(plain, str(out))
     assert plain == dict(two, name='smoke', picture={'file': 'pictures/grey.png'})
+
+
+def test_a_mesh_whose_file_names_no_picture_wears_a_plain_white_one(tmp_path, monkeypatch):
+    """A fountain's jet: a mesh with a colour and no texture. The game draws no emitter without a picture. One whose picture only
+    lies in another file, or is not a mesh, is left as it is."""
+    from moves import lg_particles
+    romfs, world = tmp_path / 'romfs', tmp_path / 'world'
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a').mkdir(parents=True)
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a' / 'ef_a.ptcl').write_bytes(one_emitter())
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'one.json').write_text(json.dumps({'effects': [{'name': 'ef_a', 'file': 'bin/field/effect/particle/a/ef_a.ptcl'}]}))
+    reading = lg_particle.read(one_emitter())
+    first = reading['emitters'][0]
+    first.update(slots=[], name='jet')
+    first.pop('unnamed', None)
+    reading['emitters'] = [first, dict(first, name='borrowed', unnamed=[(0, 7)]), dict(first, name='speck')]
+    monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: reading)
+    record = lg_particles.read(one_emitter(), world=True)[0]
+    mesh = {'positions': [[0, 0, 0], [1, 0, 0], [0, 1, 0]], 'uvs': [[0, 0], [1, 0], [0, 1]], 'indices': [0, 1, 2]}
+    monkeypatch.setattr(lg_particles, 'read', lambda data, world=False: [dict(record, name='jet', mesh=mesh), dict(record, name='borrowed', mesh=mesh), dict(record, name='speck')])
+    made_effects.make(str(romfs), str(world), log=lambda line: None)
+    jet, borrowed, speck = json.loads((world / 'effects.json').read_text())['effects']['ef_a']['emitters']
+    assert jet['picture'] == {'file': 'made/pictures/plain.png', 'across': 1, 'down': 1, 'frames': 1}
+    from PIL import Image
+    assert Image.open(world / 'effects' / jet['picture']['file']).convert('RGBA').getpixel((1, 1)) == (255, 255, 255, 255)
+    assert 'picture' not in borrowed and 'picture' not in speck

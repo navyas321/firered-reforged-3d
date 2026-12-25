@@ -166,6 +166,16 @@ def grain(made, e, slots, infos, out_dir):
     picture['file'] = rel
 
 
+def plain(out_dir):
+    """The picture of a mesh whose file names none (a fountain's jet): white, so that it shows the colour and the blend the file
+    gives it. The game draws no emitter without a picture."""
+    from PIL import Image
+    rel = 'made/pictures/plain.png'
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    Image.new('RGBA', (4, 4), (255, 255, 255, 255)).save(os.path.join(out_dir, rel))
+    return {'file': rel, 'across': 1, 'down': 1, 'frames': 1}
+
+
 def make(romfs, world, log=print):
     """world/effects.json: {"effects": {name: {"emitters": the made moves' form of a particle file (moves/FORM.md, "Particle files"),
     each with its set's name}}, "not_made": [names]}, for every effect a zone places; their pictures under world/effects, which an
@@ -218,6 +228,9 @@ def make(romfs, world, log=print):
                     made.in_step(e, steps[i])
             made.square_ends(laid, out_dir)
             made.open_cards(laid, out_dir)
+            for e, said in zip(laid[key], told):
+                if 'mesh' in e and 'picture' not in e and e['name'] == said['name'] and not said['slots'] and not said.get('unnamed'):
+                    e['picture'] = plain(out_dir)
             effects[name] = {'emitters': [dict(e, set=t['set']) for e, t in zip(laid[key], r['emitters'])]}
         except MemoryError:
             raise

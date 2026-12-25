@@ -1,0 +1,9 @@
+{
+  "id": "fountain-jet",
+  "areas": [
+    "t011r0401", "town004", "town007"
+  ],
+  "changes": "The fountains send up their jet",
+  "gains": "the white jet of the town fountains",
+  "at": "2.1.1"
+}
