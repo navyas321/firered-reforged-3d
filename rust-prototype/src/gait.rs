@@ -164,6 +164,8 @@ pub struct Legs {
     pub dur: [f32; 3],
     /// Whether the stride is a measured planted foot.
     pub measured: [bool; 3],
+    /// The phase at which each clip is started: a foot has just been planted.
+    pub start: [f32; 3],
     /// The stretches of each clip with every limb off the ground (`clip_air`), in the walk's phase (start, end; end past 1 goes round).
     /// None: an import from before it.
     pub air: Option<[Vec<(f32, f32)>; 3]>,
@@ -326,6 +328,9 @@ impl Mover {
         }
         let playing = (self.clip != 0).then_some(self.clip);
         let chosen = keep_or_choose_edged(legs.stride, legs.edge, self.pace, playing);
+        if chosen.clip != before {
+            self.phase = legs.start[chosen.clip];
+        }
         self.clip = chosen.clip;
         self.bound = None;
         self.rate = match plan(legs, self.pace, playing) {
@@ -700,6 +705,7 @@ mod tests {
                 dur,
                 measured: measured.map(|v| v > 0.),
                 air: row["clip_air"].is_array().then(|| [vec![], stretches(1), stretches(2)]),
+                ..Legs::default()
             };
             let key = row["key"].as_str().unwrap_or("?");
             for pace in [walk_pace(), run_pace()] {

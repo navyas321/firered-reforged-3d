@@ -2880,11 +2880,20 @@ fn legs_of(entry: &serde_json::Value, recorded: [f32; 3]) -> firered_native_prot
             }).collect()
         })
     });
+    // where a walk starts: the moment a foot has just been planted, as a phase
+    let plant = triple(&entry["plant_start_s"]);
+    let dur = triple(&entry["clip_s"]);
+    let start = std::array::from_fn(|i| match &warp[i] {
+        Some(w) => w.phase_of(plant[i] / w.dur),
+        None if dur[i] > 0. => (plant[i] / dur[i]).rem_euclid(1.),
+        None => 0.,
+    });
     firered_native_prototype::gait::Legs {
+        start,
         stride: stride_speeds(entry, recorded),
         edge: clip_rates(&entry["clip_rate"]),
         hop_over: hop_over_pace(&entry["hop_over"]),
-        dur: triple(&entry["clip_s"]),
+        dur,
         measured: triple(&entry["stride_speed"]).map(|v| v > 0.),
         air,
     }
@@ -3814,10 +3823,6 @@ pub(super) fn update(
             if (1..=2).contains(&want) && root.action.is_none() {
                 active.seek_to(catalog.0.get(&root.key).map_or(0., |m| m.plant[want]));
                 playback.phase = catalog.0.get(&root.key).and_then(|m| m.warp[want].as_ref().map(|w| w.phase_of(m.plant[want] / w.dur))).unwrap_or(0.);
-                root.mover.phase = match catalog.0.get(&root.key) {
-                    Some(m) if m.warp[want].is_none() && m.legs.dur[want] > 0. => (m.plant[want] / m.legs.dur[want]).rem_euclid(1.),
-                    _ => playback.phase,
-                };
             }
             playback.current = want;
             eprintln!("[slice-model] {} {}", root.key, MOTIONS[want]);
@@ -5221,6 +5226,7 @@ mod tests {
     /// curve; an import from before them has none.
     #[test]
     fn a_clip_air_is_read_into_the_walk_s_phase() {
+        let j = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
         let entry = j(r#"{"file": "models/x/x.glb", "stride_speed": [0, 0.7, 1.9], "clip_s": [0, 1.0, 0.4], "clip_air": [null, [], [[0.25, 0.5], [0.9, 1.15]]],
             "clip_warp": [null, null, {"dur": 0.4, "knots": [[0,0],[0.5,0.25],[1,1]]}]}"#);
         let legs = super::model_from_entry(&entry).legs;
