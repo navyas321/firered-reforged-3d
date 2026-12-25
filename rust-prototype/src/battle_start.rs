@@ -21,7 +21,7 @@ pub(crate) const WGSL: &str = r#"
 
 // grow, smear, white, wipe
 @group(1) @binding(0) var<uniform> p: vec4<f32>;
-// on the field's picture (1) or not, the window's aspect, seconds
+// on the field's picture (1) or not, the window's aspect, seconds, how far the field has gone into the fire ramp
 @group(1) @binding(1) var<uniform> f: vec4<f32>;
 @group(1) @binding(2) var<uniform> deep: vec4<f32>;
 @group(1) @binding(3) var<uniform> fire: vec4<f32>;
@@ -67,11 +67,13 @@ fn fire_ramp(c: vec3<f32>) -> vec3<f32> {
     return heat * (0.55 + 0.75 * lum);
 }
 
-// The picture in the fire ramp from the first frame (one colour language through the whole opening), the rings over it.
+// The picture going from its own colours into the fire ramp (f.w) over the rings' part, one colour language from there on;
+// the rings over it in the ramp's brightest colour from their first frame.
 fn field_with_rings(uv: vec2<f32>) -> vec3<f32> {
-    let base = fire_ramp(textureSampleLevel(scene, scene_sampler, clamp(uv, vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).rgb);
-    // Pale warm white with an orange cast, about 55 per cent opaque.
-    let ring = mix(warm.rgb, orange.rgb, 0.25);
+    let own = textureSampleLevel(scene, scene_sampler, clamp(uv, vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).rgb;
+    let base = mix(own, fire_ramp(own), f.w);
+    // About 55 per cent opaque.
+    let ring = fire_ramp(vec3<f32>(1.0));
     return mix(base, ring, rings(uv) * 0.55);
 }
 
@@ -161,7 +163,8 @@ impl StartMaterial {
     }
     fn show(&mut self, p: FxParams, aspect: f32, secs: f32) {
         self.params = Vec4::new(p.grow, p.smear, p.white, p.wipe);
-        self.flags = Vec4::new(if p.field { 1. } else { 0. }, aspect, secs, 0.);
+        // (The rings' part runs `grow` from 0 to a half.)
+        self.flags = Vec4::new(if p.field { 1. } else { 0. }, aspect, secs, (p.grow * 2.).clamp(0., 1.));
     }
 }
 
