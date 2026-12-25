@@ -625,6 +625,21 @@ fn row_todo(ui: &mut egui::Ui, line: &str) {
 
 /// One row: label | file name | Browse | Clear, all left-aligned in fixed columns.
 /// Returns a newly chosen path, and whether Clear was pressed.
+#[cfg(test)]
+std::thread_local! {
+    /// The longer title the card may come to carry, laid out by the fit test.
+    static BD_TITLE_LONG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The title of the optional Switch game's card.
+fn bd_card_title() -> &'static str {
+    #[cfg(test)]
+    if BD_TITLE_LONG.get() {
+        return "Pokémon Brilliant Diamond or Shining Pearl";
+    }
+    "Pokémon Brilliant Diamond"
+}
+
 fn file_row(ui: &mut egui::Ui, label: &str, current: Option<&Path>, filter: (&str, &[&str]), title: &str) -> (Option<PathBuf>, bool) {
     let mut picked = None;
     let mut cleared = false;
@@ -1253,7 +1268,7 @@ impl App {
             let bd_chip = file_chip(installed, bd_added, bd_stale.is_some(), bd_chosen, bd_problem);
             card(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Pokémon Brilliant Diamond").text_style(egui::TextStyle::Name("card".into())).strong());
+                    ui.label(RichText::new(bd_card_title()).text_style(egui::TextStyle::Name("card".into())).strong());
                     ui.label(RichText::new("adds the Pokémon beyond the first 151").color(DIM));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| chip(ui, bd_chip));
                 });
@@ -1442,7 +1457,9 @@ mod tests {
     #[test]
     fn every_screen_fits_its_box_in_both_fonts() {
         use eframe::egui;
-        for firered in [false, true] {
+        // (and once with the card's title as long as it may come to be: "or Shining Pearl")
+        for (firered, long) in [(false, false), (true, false), (false, true), (true, true)] {
+            super::BD_TITLE_LONG.set(long);
             for (w, h, _) in crate::pictures::SIZES {
                 for (at, (_, page)) in crate::pictures::PAGES.iter().enumerate() {
                     let ctx = egui::Context::default();
@@ -1459,7 +1476,7 @@ mod tests {
                     for _ in 0..6 {
                         let _ = ctx.run_ui(input.clone(), |ui| eframe::App::ui(&mut app, ui, &mut frame));
                     }
-                    assert!(app.wide.is_empty(), "{page} at {w}x{h}, FireRed's font {firered}: {:?}", app.wide);
+                    assert!(app.wide.is_empty(), "{page} at {w}x{h}, FireRed's font {firered}, long title {long}: {:?}", app.wide);
                 }
             }
         }
