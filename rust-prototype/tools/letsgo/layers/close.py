@@ -888,6 +888,31 @@ def seal(leak, water=()):
     return sorted(more)
 
 
+def trim_lines(maps, zones, layer):
+    """A story line's cell the ways are parted without comes off, the farthest from the line's own first: the scene starts where FireRed's
+    line lies, not far down the made ground beside it. A line FireRed parts nothing with cannot be judged and keeps its cells."""
+    import held
+
+    for line in layer.get("triggers", []):
+        own = {tuple(layer["cells"][e]) for e in line["events"] if e in layer["cells"]}
+        leaks = lambda: any(g["line"] in line["events"] for g in held.story_leaks(maps, zones, [layer]))
+        laid = line["cells"]
+        if not own or leaks():
+            continue
+        line["cells"] = [list(c) for c in sorted(own)]
+        judged, line["cells"] = leaks(), laid
+        if not judged:
+            continue
+        rows = zones[layer["zone"]]["cells"]      # a cell on the zone's edge stays: what lies past it is the next zone's, not judged here
+        for cell in sorted((tuple(c) for c in laid if 0 < c[0] < len(rows[0]) - 1 and 0 < c[1] < len(rows) - 1), key=lambda c: (-min(abs(c[0] - x) + abs(c[1] - y) for x, y in own), c)):
+            if cell in own:
+                continue
+            kept = line["cells"]
+            line["cells"] = [c for c in kept if tuple(c) != cell]
+            if leaks():
+                line["cells"] = kept
+
+
 def walked_round(maps, zones, layers, gates):
     """The gates the finished layers leave a way round (a tree, a boulder, a guard), judged with every wall and gate laid: what FireRed
     gets to later and the zone walks to now. -> [(place, kind, why)], one a place and kind."""
@@ -1042,6 +1067,11 @@ def lay(world, maps, field=None, hand=None):
         if layer != kept and set(walked_round(maps, zones, [layer], gates)) - set(walked_round(maps, zones, [kept], gates)):
             layer.clear()
             layer.update(kept)      # he holds something after all
+        kept = copy.deepcopy(layer)
+        trim_lines(maps, zones, layer)
+        if layer != kept and set(walked_round(maps, zones, [layer], gates)) - set(walked_round(maps, zones, [kept], gates)):
+            layer.clear()
+            layer.update(kept)      # a gate's own line holds by those cells
     left += walked_round(maps, zones, layers, gates)
     for name, data in files.items():
         with open(os.path.join(world, "layers", name), "w", encoding="utf-8", newline="\n") as f:
