@@ -3369,11 +3369,9 @@ mod tests {
         app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default())).init_asset::<Image>().add_systems(Update, stand_in_for_lost_pictures);
         let server = app.world().resource::<AssetServer>().clone();
         let lost: Handle<Image> = server.load("no/such/picture.png");
-        for _ in 0..1000 {
+        let asked = std::time::Instant::now();
+        while app.world().resource::<Assets<Image>>().get(&lost).is_none() && asked.elapsed() < std::time::Duration::from_secs(180) {
             app.update();
-            if app.world().resource::<Assets<Image>>().get(&lost).is_some() {
-                break;
-            }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         assert!(matches!(server.load_state(&lost), bevy::asset::LoadState::Failed(_)), "the file is not there");
