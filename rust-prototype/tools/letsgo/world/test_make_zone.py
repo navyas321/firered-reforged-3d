@@ -4190,3 +4190,12 @@ def test_a_shut_cell_where_firered_s_sign_stands_gets_a_signboard_and_no_tree(tm
     asked = make_zone.asked_of(str(tmp_path), 'T')
     assert [(what, row['cell']) for what, row in asked] == [('act', [3, 4]), ('blocked', [5, 4])]
     assert asked[0][1]['behavior'] == 0x87
+
+
+def test_a_row_of_shut_trees_across_open_ground_is_a_barrier_and_a_tree_alone_stays():
+    rows = [dict(cell=[x, 14], what='tree') for x in (7, 8, 9)] + [dict(cell=[x, z], what='tree') for x, z in ((20, 3), (21, 4))]
+    alone, fence = dict(cell=[30, 30], what='tree'), dict(cell=[1, 13], what='fence')
+    cells, rest = make_zone.ruled_trees(rows + [alone, fence], dict(kind='route'))
+    assert cells == [(7, 14), (8, 14), (9, 14), (20, 3), (21, 4)]
+    assert rest == [alone, fence]
+    assert make_zone.ruled_trees(rows, dict(kind='forest')) == ([], rows), 'a forest is trees'

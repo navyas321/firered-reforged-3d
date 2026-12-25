@@ -3394,6 +3394,16 @@ def steps_down(zone, cell, way):
     return bool(sides[0] and sides[1]) and max(sides[0]) - min(sides[1]) >= STEP
 
 
+def ruled_trees(rows, zone):
+    """(cells, the other rows): out of doors, shut cells the layers give a tree side by side or corner to corner. A row of equal firs across ground
+    Let's Go leaves open stands as a wall of our own and hides what lies behind: those are shut by the barrier piece. A tree alone stays a tree."""
+    if zone.get('kind') not in ('town', 'route'):
+        return [], rows
+    trees = {tuple(r['cell']) for r in rows if r['what'] == 'tree'}
+    row = {(x, z) for x, z in trees if any((x + dx, z + dz) in trees for dx in (-1, 0, 1) for dz in (-1, 0, 1) if dx or dz)}
+    return sorted(row), [r for r in rows if r['what'] != 'tree' or tuple(r['cell']) not in row]
+
+
 def made_blocked(rows, zone, pieces, log, hops=None):
     """(pieces, files) for the layers' `blocked` rows: nothing blocks unseen. In a town or on a route a tree is the town's tree and a fence, rock,
     bush or wall Let's Go's own length of it, joined in runs; in a room or a cave each is that kind's wall block (a fence keeps its own length).
@@ -3630,7 +3640,12 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
         out.append(dict(model=uri, at=[x + span / 2 + dx * edge, floor, south or row + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
         files.update([uri], used)
     made_ledges = [row for what, row in asked if what == 'ledge']      # a made ledge wears the lip a hop wears
-    blocked, theirs = made_blocked([row for what, row in asked if what == 'blocked'] + [dict(cell=r['cell'], what='fence') for r in made_ledges], zone, pieces, log,
+    barred, shut_rows = ruled_trees([row for what, row in asked if what == 'blocked'], zone)
+    if barred:
+        made_, used_ = made_gate(dict(make='barrier', cells=barred), zone, model, materials, pictures, world)
+        out += [{k: v for k, v in piece.items() if k != 'gate'} for piece in made_]      # nothing opens it: a wall's piece, no gate's
+        files.update(used_)
+    blocked, theirs = made_blocked(shut_rows + [dict(cell=r['cell'], what='fence') for r in made_ledges], zone, pieces, log,
                                    {**{tuple(row['cell']): row['behavior'] for what, row in asked if what == 'act'},
                                     **{tuple(r['cell']): LEDGE_WAYS[r['way']][1] for r in made_ledges}})
     out += blocked
