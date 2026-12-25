@@ -637,7 +637,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             continue;
         }
         // Two colours are laid on by the own material, as is every particle whose colours are screen values (the picture and
-        // the colours meet there before they are made linear); subtracting and multiplying ones keep their one colour.
+        // the colours meet there before they are made linear); subtracting and multiplying ones keep their one colour. A
+        // subtracting part is always the own material's: the plain one cannot take light away.
         let second = s.second.filter(|_| matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         // (a soft particle's thinning is the own material's work too, whatever its blend: a plain one is cut hard by the floor)
         let soft = emitter.soft.filter(|d| fades && *d > 0.).unwrap_or(0.);
@@ -647,7 +648,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let light = emitter.light.as_ref().filter(|_| emitter.mesh.is_some());
         // The shift now, in shares of the picture, where the worn picture only shifts it.
         let push: [f32; 2] = emitter.shift.map_or([0., 0.], |own| own.map(|v| v * s.bend));
-        let own = !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || soft > 0. || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        let own = !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || soft > 0. || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -667,8 +668,6 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let image = image_of(kit, server, root, picture);
                     let (size, corner) = cell_of(picture, s.cell);
                     let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
-                    // The material cannot take light away: a subtracting picture darkens by its shape instead.
-                    let [r, g, b] = if s.blend == Blend::Subtract { [0.; 3] } else { [r, g, b] };
                     let [x, y, z] = dark.map(|v| f32::from(v) / 16.);
                     // A lit mesh wears its light tables (it has no second sliding picture).
                     let worn = light.or(picture.second.as_deref().filter(|_| s.lie.is_some())).map(|second| image_of(kit, server, root, second));
@@ -793,13 +792,15 @@ fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat, to_eye: Vec3) -> Quat
     if s.lens { eye * rotation } else { rotation }
 }
 
-/// How the own material lays a particle on (`made_material`): 0 over, 1 added, 2 solid, 3 premultiplied, 4 multiplied.
+/// How the own material lays a particle on (`made_material`): 0 over, 1 added, 2 solid, 3 premultiplied, 4 multiplied,
+/// 5 taken away.
 fn laid_with(blend: Blend, premultiplied: bool, solid: bool) -> u8 {
     match blend {
         Blend::Over if premultiplied => 3,
         Blend::Over if solid => 2,
-        // (a subtracting one lies over with black: see where its colour is made)
-        Blend::Over | Blend::Subtract => 0,
+        Blend::Over => 0,
+        // What is behind, less its colour (`made_material::takes_away`).
+        Blend::Subtract => 5,
         Blend::Add | Blend::Screen => 1,
         Blend::Multiply => 4,
     }
