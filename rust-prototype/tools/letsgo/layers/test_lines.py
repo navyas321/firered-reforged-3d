@@ -256,3 +256,27 @@ def test_a_line_as_wide_as_its_way_spans_the_zone_s_way_though_another_leads_rou
     plan = anchors.Anchored({"npc:1": (6, 1), "trigger:2,3": (4, 3), "trigger:3,3": (5, 3)}, {}, [])
     got = lines.lay(fr, z, plan, fr_walked, (3, 7), (3, 7))[0]["cells"]
     assert got == [(2, 3), (3, 3), (4, 3), (5, 3)], got
+
+
+def test_a_tree_stands_on_lets_go_s_own_cut_tree_cell_where_it_shuts_the_same_way():
+    """Route 2: Let's Go's tree, turned a quarter, fills a gap two cells long; ours stood a corner away beside its fence (D-1743)."""
+    fr = place(npcs=[npc(1, (6, 1)), npc(2, (3, 3), graphics="OBJ_EVENT_GFX_CUT_TREE")])
+    theirs = {"id": "t:0", "cell": (5, 3), "turn": 0.0, "at": [5.5, 0.0, 3.0]}
+    plan = anchors.Anchored({"npc:1": (6, 1), "npc:2": (1, 6)}, {}, [])
+    lines.lay(fr, zone([], walked=wall({4, 5}), cut_trees=[theirs]), plan, wall({3}), (0, 7), (0, 7))
+    assert plan.cells["npc:2"] == (5, 3) and plan.trees == [(4, 3)], "its own cell, and the other cell its crown fills"
+    turned = {"id": "t:0", "cell": (3, 5), "turn": 90.0, "at": [3.0, 0.0, 5.0]}
+    gap = {c for c in room() if c[0] != 3 or c[1] in (4, 5)}
+    fr = place(npcs=[npc(1, (6, 1)), npc(2, (3, 3), graphics="OBJ_EVENT_GFX_CUT_TREE")])
+    plan = anchors.Anchored({"npc:1": (6, 1), "npc:2": (1, 1)}, {}, [])
+    lines.lay(fr, zone([], walked=gap, cut_trees=[turned]), plan, {c for c in room() if c[0] != 3 or c[1] == 3}, (0, 7), (0, 7))
+    assert {plan.cells["npc:2"], *plan.trees} == {(3, 4), (3, 5)} and plan.cells["npc:2"] == (3, 5)
+
+
+def test_a_tree_that_shuts_nothing_takes_lets_go_s_cell_only_from_beside_it():
+    fr = place(npcs=[npc(2, (3, 3), graphics="OBJ_EVENT_GFX_CUT_TREE")])
+    theirs = {"id": "t:0", "cell": (5, 5), "turn": 0.0, "at": [5.5, 0.0, 5.5]}
+    for was, stands in (((4, 5), (5, 5)), ((1, 1), (1, 1))):
+        plan = anchors.Anchored({"npc:2": was}, {}, [])
+        lines.lay(fr, zone([], cut_trees=[theirs]), plan, room(), (0, 7), (0, 7))
+        assert plan.cells["npc:2"] == stands and plan.trees == []
