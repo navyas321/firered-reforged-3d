@@ -110,7 +110,7 @@ pub(super) fn where_am_i(s: Res<Simulation>, p: Res<Preferences>, scenery: Optio
     let map = s.world.map(&s.game.map);
     let cave = p.letsgo_scenery && scenery.is_some_and(|sc| sc.caves.contains(s.game.map.as_str()));
     let open = p.letsgo_scenery && super::zone_scene::open_sky(&mut seen, zones.as_deref(), &s.world, &s.game.map, s.game.position);
-    let now = (map.closed_over() && !firered_native_prototype::open_sky::under_sky(map) && !open) || cave;      // SV-7: under the ground on an outdoor tileset (Mt. Ember's summit) has the day's light
+    let now = (map.closed_over() && !open) || cave;      // SV-7: under the ground on an outdoor tileset (Mt. Ember's summit) has the day's light
     if indoors.0 != now {
         indoors.0 = now;
     }
