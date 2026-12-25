@@ -592,9 +592,11 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 // third speeds against itself, passes the band's Min to Max; the sky picture, pushed by the normal map, shows more at a flat view;
 // all times the vertex colour (teal out at sea), at the vertex's alpha. Not lit as a glossy surface: the day's light multiplies it.
 // What the numbers are is read from Let's Go's files; how they are put together is a reading.
-// D-1742: the mirrored sky's repeat in the water, as a part of the sheet's own uv (1 tile per 6 cells): 6/48, one tile per 48 cells. At the sheet's uv
-// its clouds came every 2 to 3 cells in a grid; Let's Go shows one large soft patch ten cells and more across.
-const SKY_SCALE: f32 = 0.125;
+// The repeats, the sky's place and its share are read from Let's Go's own water program (FieldWaterShader01): the first net at twice
+// the sheet's uv, the light picture at three times with the first speed and twice with the third, the sky at a tenth of the uv moved
+// by half the eye's x, shown by Fresnel between the material's Min and Max times its Strength. Which speed goes with which read is
+// a reading of the constants' order.
+const SKY_SCALE: f32 = 0.1;
 fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
 #ifdef VERTEX_UVS_A
     let uv = in.uv;
@@ -603,28 +605,24 @@ fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
 #endif
     let t = globals.time * WATER_RATE;
     let s1 = lg.scroll_a.xy;
-    let s2 = lg.scroll_a.zw;
+    let s3 = lg.scroll_b.xy;
     var n1 = 0.0;
     var n2 = 0.0;
     if ((lg.flags & F_T0) != 0u) {
-        n1 = textureSampleBias(t0_tex, t0_smp, uv + s1 * t, lg.mip_bias).r;
+        n1 = textureSampleBias(t0_tex, t0_smp, (uv + s1 * t) * 2.0, lg.mip_bias).r;
     }
     if ((lg.flags & F_T1) != 0u) {
-        n2 = textureSampleBias(t1_tex, t1_smp, uv + s2 * t, lg.mip_bias).r;
+        n2 = textureSampleBias(t1_tex, t1_smp, uv + s3 * t, lg.mip_bias).r;
     }
     var col = mix(lg.deep.rgb, lg.base.rgb, n1) + vec3<f32>(n1 * lg.scroll_b.z + n2 * lg.scroll_b.w);
     if ((lg.flags & F_T2) != 0u) {
-        // The second read at twice the repeat: at one place the two are the net itself, thick lines in large cells; apart, short flecks. A reading.
-        let crest = textureSampleBias(t2_tex, t2_smp, uv + s1 * t, lg.mip_bias).r * textureSampleBias(t2_tex, t2_smp, uv * 2.0 + lg.scroll_b.xy * t, lg.mip_bias).r;
-        col = col + lg.rim_color.rgb * smoothstep(lg.rim.x, lg.rim.y, crest) * lg.rim.z;
+        let crest = textureSampleBias(t2_tex, t2_smp, (uv + s1 * t) * 3.0, lg.mip_bias).r * textureSampleBias(t2_tex, t2_smp, (uv + s3 * t) * 2.0, lg.mip_bias).r;
+        col = col + lg.rim_color.rgb * crest;
     }
     if ((lg.flags & F_T3) != 0u) {
-        var push = vec2<f32>(0.0);
-        if ((lg.flags & F_T4) != 0u) {
-            push = (textureSampleBias(t4_tex, t4_smp, uv + s1 * t, lg.mip_bias).xy * 2.0 - 1.0) * 0.05;
-        }
         let ndv = saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
-        col = mix(col, textureSampleBias(t3_tex, t3_smp, (uv + push) * SKY_SCALE, lg.mip_bias).rgb, 0.5 * (1.0 - ndv));
+        let share = saturate((1.0 - ndv - lg.rim.x) / max(max(lg.rim.x, lg.rim.y) - lg.rim.x, 0.0001)) * lg.rim.z;
+        col = mix(col, textureSampleBias(t3_tex, t3_smp, uv * SKY_SCALE - vec2<f32>(0.5 * pbr_input.V.x, 0.0), lg.mip_bias).rgb, share);
     }
     var vc = vec4<f32>(1.0);
 #ifdef VERTEX_COLORS
