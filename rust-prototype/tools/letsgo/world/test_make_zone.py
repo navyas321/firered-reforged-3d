@@ -3740,7 +3740,8 @@ def test_a_low_block_against_a_rooms_north_wall_still_has_the_wall_behind_it():
     behind = {cell for cell, _, corners, way in quads if way == (0, 0, 1) and {p[2] for p, _ in corners} == {1.0}
               and max(p[1] for p, _ in corners) == 2.36}
     assert {(3, 1), (4, 1), (5, 1)} <= behind, behind
-    assert any(cell == (4, 1) and way == (0, 1, 0) for cell, _, _, way in quads), 'the counter block keeps its top'
+    field = make_zone.made_rooms.field(cells, (), 2.36, 26)
+    assert {field[x, 1] for x in (3, 4, 5)} == {('wall', 2.36)}, 'a cell of the north wall is that wall, whole'
     # a low block with a passage north of it is no part of the outer wall: nothing is raised behind it
     cells = ['#########', '#.......#', '#..###..#', '#.......#', '#########']
     assert not [c for c, _, corners, way in make_zone.made_rooms.walls(cells, 2.36, 26)
