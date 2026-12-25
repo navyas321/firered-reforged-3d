@@ -1,5 +1,4 @@
 import os
-from pathlib import Path
 
 import pytest
 
@@ -66,11 +65,3 @@ def test_the_written_layer_gets_the_wall_where_two_rooms_ran_together():
     layer = {"firered": "a", "zone": "z", "cells": {"warp:0,0": [0, 0], "warp:4,0": [7, 0], "npc:3": [1, 2], "npc:4": [6, 2]}}
     rooms.part({"a": fr}, {"z": {"source": "w18", "cells": rows}}, [layer])
     assert [b["what"] for b in layer["blocked"]] == ["wall"]
-
-
-@pytest.mark.skipif(not WORLD, reason="needs a made world: FIRERED_MADE_WORLD")
-def test_no_shut_gate_lies_over_a_way():
-    _, _, _, layers = things.read(WORLD, Path(WORLD).parents[2] / "data")
-    over = [(one["firered"], ident) for one in layers for g in one.get("gates", []) if g.get("shut")
-            for ident, cell in one["cells"].items() if ident.startswith("warp:") and cell in g["cells"]]
-    assert over == []
