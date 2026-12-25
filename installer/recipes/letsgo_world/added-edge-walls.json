@@ -1,0 +1,4 @@
+{"id":"added-edge-walls","areas":["mt_ember_summit_path_2f"],
+ "changes":"Mt. Ember's summit path: the ledge walls stop RED where FireRed's do",
+ "gains":"No more stepping over a wall on the way up Mt. Ember",
+ "at":"2.2.0"}
