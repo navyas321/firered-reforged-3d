@@ -77,3 +77,11 @@ def test_what_firered_s_own_map_does_is_no_fault():
 def test_no_two_sights_of_the_made_world_meet_where_firered_s_do_not():
     judged, failed = sights.of_world(os.environ['FR3D_SIGHTS_WORLD'])
     assert judged and failed == [], failed
+
+
+def test_the_second_is_never_stood_into_furniture():
+    """S.S. Anne B1F (12-25): the sailor stood apart went onto the desk."""
+    room = place((1, 5, 2, 2), (2, 3, 2, 2))
+    cells = {'npc:1': (4, 4), 'npc:2': (4, 5)}
+    moved = sights.apart(room, cells, ROOM, grid(ROOM), (0, 7), {}, {}, under={(2, 4)})
+    assert moved == ['npc:2'] and cells['npc:2'] not in ((2, 4), (4, 5))

@@ -498,7 +498,8 @@ def widen_one(case):
             left.append("%s has no cell on its own side" % ident)
         else:
             water = case.get("water", set())  # one on land stays on land where its side has any
-            fits.sort(key=lambda c: ((c in water) != (at in water), abs(c[0] - at[0]) + abs(c[1] - at[1]), c[1], c[0]))
+            beds = case.get("furnished", set()) if ident.startswith("npc:") else set()      # nobody is put into furniture while any other cell will do
+            fits.sort(key=lambda c: (c in beds, (c in water) != (at in water), abs(c[0] - at[0]) + abs(c[1] - at[1]), c[1], c[0]))
             if ident.startswith("npc:"):  # one who stands never plugs a road that is walked once every gate is open
                 others = {tuple(v) for k, v in layer["cells"].items() if k.startswith("npc:") and k != ident and k not in case["people"]}
                 full = (case["floor"] | set(now)) - others - {tuple(b["cell"]) for b in layer.get("blocked", [])}
@@ -985,6 +986,7 @@ def lay(world, maps, field=None, hand=None):
         case["fr_shut"] = stands_on(maps[case["place"]], case["layer"])
         case["watched"] = checks.watched(maps[case["place"]], case["layer"]["cells"])
         case["under"] = underfoot(maps[case["place"]], case["layer"], case["people"])
+        case["furnished"] = anchors.furnished(zones[case["layer"]["zone"]].get("furniture", []))
         case["until"] = next((n["until"] for n in maps[case["place"]].get("npcs", []) if n.get("until") and "npc:%d" % n["local_id"] in case["people"]), None)
         # where Let's Go's water has no current FireRed's keeps apart, a gate stands until the flag that stops the current
         stops = field and case["kind"] == "strength" and case["layer"].get("currents") and walks.stops(field, "%s_OnTransition" % maps[case["place"]].get("source"))
