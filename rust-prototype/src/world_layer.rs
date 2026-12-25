@@ -649,8 +649,9 @@ impl Laid {
         // No way ends on a door's or a pad's cell (the step onto it leaves the map) nor on one somebody stands on: to a free cell
         // beside it, the nearest to where he is, and onto a door by the last step. Where there is none, the list's own steps are
         // played, but never onto the player: they stop short of him.
-        let short_of_him = || {
-            let him = him?;
+        // On a made place the list's own steps are never played through a cell that is not walked (a door or a pad is stepped onto):
+        // they end ahead of the first such cell, as they end short of him.
+        let cut_short = || {
             let (mut at, mut way) = (from, Vec::new());
             for s in &walk.steps {
                 let step = match s.as_str() {
@@ -661,7 +662,7 @@ impl Laid {
                     _ => return None,
                 };
                 at = at.offset(step);
-                if at == him {
+                if him == Some(at) || !(map.terrain_walkable(at) || map.warps.iter().any(|w| w.at == at)) {
                     return Some(way);
                 }
                 way.push(step);
@@ -703,7 +704,7 @@ impl Laid {
                 }
                 Some(way)
             })
-        }).or_else(short_of_him)
+        }).or_else(cut_short)
     }
 
     /// The way out of play's view for one a script takes away in sight of RED, on a made place (`way_out`).
@@ -2674,6 +2675,21 @@ mod tests {
         let way = laid.walk_to(&world, "town", 1, 60, Cell(0, 1), 3, him, &[]).expect("a way to him");
         let end = way.iter().fold(Cell(0, 1), |at, d| at.offset(*d));
         assert_eq!((end.0 - him.0).abs() + (end.1 - him.1).abs(), 1, "{way:?}");
+    }
+
+    /// Where no way is found on a made place, FireRed's list is played only as far as it is walked: never through a wall.
+    #[test]
+    fn a_raw_list_with_no_way_ends_ahead_of_a_cell_that_is_not_walked() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 1, "movement": 90, "kind": "turn", "steps": ["left", "left"], "ends": [{"from": [0, 1], "to": [9, 9]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let way = |from: Cell| laid.walk_to(&world, "town", 1, 90, from, 3, Cell(4, 3), &[]);
+        assert_eq!(way(Cell(0, 1)), Some(vec![]), "its first step leaves the walked cells");
+        assert_eq!(way(Cell(1, 1)), Some(vec![WEST]), "one step, then the wall");
     }
 
     /// pewter-2 and -9: FireRed's list ends walking east, and the walker behind comes in behind; cut straight to its end, the way of
