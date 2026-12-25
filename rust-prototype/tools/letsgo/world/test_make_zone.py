@@ -5148,3 +5148,15 @@ def test_a_block_s_top_takes_the_floor_s_tint_not_the_black_under_the_cliff_s_ma
     source = dict(materials=[dict(name='cliff001_01_grd002_01'), dict(name='cliff001_01_grd004_02'), dict(name='tenjo_01')],
                   groups=[dict(mesh=0)], meshes=[dict(attrs=attrs, data=data, polys=polys)])
     assert make_zone.face_colours(source, 0) == ((126, 151, 167, 255), (41, 72, 107, 255))
+
+
+def test_a_sign_s_cell_that_a_quiz_desk_or_let_s_go_s_own_thing_shuts_is_no_signboard(tmp_path):
+    """Cinnabar's quiz machines are signs to FireRed: each stood as a town's signboard, and no desk was made."""
+    layer = dict(cells={'sign:22,10': [1, 1], 'sign:23,10': [2, 1], 'sign:3,1': [4, 1], 'sign:9,9': [5, 1]},
+                 blocked=[dict(cell=[1, 1], what=make_zone.QUIZ_DESK_ROW), dict(cell=[2, 1], what=make_zone.QUIZ_DESK_ROW),
+                          dict(cell=[4, 1], what=make_zone.THEIRS), dict(cell=[5, 1], what='tree')])
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(layer))
+    asked = make_zone.asked_of(str(tmp_path), 'z')
+    assert [a['cell'] for what, a in asked if what == 'act'] == [[5, 1]], asked
+    assert [a['cell'] for what, a in asked if what == 'blocked'] == [[1, 1], [2, 1], [4, 1]], asked

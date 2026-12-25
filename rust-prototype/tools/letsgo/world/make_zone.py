@@ -1889,7 +1889,7 @@ def asked_of(world, zone):
     shut = [b for each in [layer] + layer.get('also', []) for b in each.get('blocked', [])]
     # A shut cell where FireRed's sign stands is that sign's (Vermilion's gym sign stood as a full fir): Pallet's signboard, nothing else.
     signs = {tuple(cell) for name, cell in layer.get('cells', {}).items() if name.startswith('sign')}
-    boards = {tuple(b['cell']) for b in shut if tuple(b['cell']) in signs}
+    boards = {tuple(b['cell']) for b in shut if tuple(b['cell']) in signs and b['what'] not in (QUIZ_DESK_ROW, THEIRS)}      # (a sign a thing of its own shows)
     answers += [('act', dict(cell=list(cell), behavior=SIGN)) for cell in sorted(boards)]
     shut = [b for b in shut if tuple(b['cell']) not in boards]
     lain = [('stand', b['cell']) for b in shut if b['what'] == LIES_ON]      # the table a thing lies on: made as a stand is
