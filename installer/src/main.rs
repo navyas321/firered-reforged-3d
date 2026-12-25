@@ -247,7 +247,7 @@ fn unattended(args: &[String], source: payload::Source, registry: &system::Regis
     // Brilliant Diamond (0.20.0): --bdsp <game.nsp> [--bdsp-update <update.nsp>], with the same --keys file as Let's Go.
     let bdsp = match (arg_value(args, "--bdsp"), arg_value(args, "--keys")) {
         (None, _) => None,
-        (Some(_), None) => return write(false, vec![("Brilliant Diamond files".into(), "Failed".into(), "--bdsp needs --keys".into())]),
+        (Some(_), None) => return write(false, vec![("Brilliant Diamond or Shining Pearl files".into(), "Failed".into(), "--bdsp needs --keys".into())]),
         (Some(game), Some(keys)) => {
             let game = files::identify_nsp(&PathBuf::from(game));
             let update = arg_value(args, "--bdsp-update").map(|u| files::identify_nsp(&PathBuf::from(u)));
@@ -255,15 +255,15 @@ fn unattended(args: &[String], source: payload::Source, registry: &system::Regis
             match (game, update.transpose(), keys) {
                 (Ok(game), Ok(update), Ok(keys)) => match install::Bdsp::checked(game, update, keys) {
                     Ok(bd) => Some(bd),
-                    Err(e) => return write(false, vec![("Brilliant Diamond files".into(), "Failed".into(), e)]),
+                    Err(e) => return write(false, vec![("Brilliant Diamond or Shining Pearl files".into(), "Failed".into(), e)]),
                 },
-                (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => return write(false, vec![("Brilliant Diamond files".into(), "Failed".into(), e)]),
+                (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => return write(false, vec![("Brilliant Diamond or Shining Pearl files".into(), "Failed".into(), e)]),
             }
         }
     };
     // Its models join Let's Go's (the game reads the models folder only when Let's Go's are there): Let's Go comes first.
     if bdsp.is_some() && letsgo.is_none() && !dir.join("assets/models/slice-models.json").is_file() {
-        return write(false, vec![("Brilliant Diamond files".into(), "Failed".into(), "Brilliant Diamond adds to Let's Go's models: add Let's Go too (or first)".into())]);
+        return write(false, vec![("Brilliant Diamond or Shining Pearl files".into(), "Failed".into(), "Brilliant Diamond or Shining Pearl adds to Let's Go's models: add Let's Go too (or first)".into())]);
     }
     let (start_menu, desktop, leave_shortcuts) = shortcut_choice(args);
     let plan = install::Plan {

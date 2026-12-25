@@ -59,6 +59,7 @@ KINDS = [
     K('visible', 0x0c, 'PokemonVisible', [who(), ('visible', 'i', 1, 'visible')]),
     K('visible_others', 0x0d, 'PokemonVisibleOther', [('visible', 'i', 0, 'visible')]),
     K('visible_all', 0x0e, 'PokemonVisibleAll', [('visible', 'i', 0, 'visible')], True),
+    K('away', 0xb9, 'SpecialTameVisible', [who(), ('visible', 'i', 1, 'visible')]),
     K('shadow_visible', 0x0f, 'PokemonVisibleShadow', [who(), ('visible', 'i', 1, 'visible')], True),
     K('float', 0x1e, 'PokemonSetEnableFloat', [who(), ('on', 'i', 1, 'enable')]),
     K('tint', 0x18, 'PokemonShaderCol', [who(), ('colour_from', '3', 1, 'start_col'), ('power_from', 'f', 4, 'start_pow'),
@@ -88,6 +89,15 @@ KINDS = [
     K('particle_scale', 0x3e, 'ParticleScale', scaled()),
     K('particle_turn', 0x3f, 'ParticleRotate', turned()),
     K('particle_turn_to', 0x40, 'ParticleRotatePoke', [('toward', 'i', 0, 'dirPoke')]),
+    # The ball's light (ee610, ee620): the beam stretched to reach a node (Brilliant Diamond's `ParticleLengthScale`, LIKELY by
+    # that twin), a particle put at or sent to a trainer's joint (Let's Go's own, a reading) and that trainer, unseen, placed
+    # from the Pokemon. `particle_to_point` is what the event maker makes of the last two (moves/events.py).
+    K('particle_length', 0x43, 'ParticleLengthScale', [who(0, 'trg'), ('node', 'i', 1, 'node'), ('base', 'f', 2, 'baseLen')], True),
+    K('particle_to_joint', 0x3d, 'ParticleMoveToTrainerJoint', [('trainer', 'i', 0, 'trainer'), ('frames', 'i', 14, 'frames')], True),
+    K('trainer_place', 0xa2, 'TrainerMoveRelativePoke', [('trainer', 'i', 0, 'trainer'), who(1, 'trg'), ('node', 'i', 2, 'node'),
+                                                       ('pos', '3', 3, 'pos'), ('rate', 'i', 6, 'rate')], True),
+    K('particle_to_point', None, 'MadeParticleToPoint', [('point', '3', None, 'point'), ('waist', 'i', None, 'waist'),
+                                                         ('frames', 'i', None, 'frames')]),
     # A reading for Let's Go: its 0x47 stands where Brilliant Diamond's same move has this (ABSORB, FLASH: the same moment).
     K('particle_auto_turn', 0x47, 'ParticleSetAutoRotate', [('on', 'i', 0, 'isEnable')], True),
     K('particle_follow', 0x45, 'ParticleFollowPoke', [('on', 'i', 0, 'isEnable'), ('node', 'i', 2, 'node'), ('offset', '3', 3, 'posOfs')], True),
