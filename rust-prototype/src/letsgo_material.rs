@@ -198,17 +198,6 @@ fn is_grass_card(shader: &str, alpha_mode: &AlphaMode, double_sided: bool) -> bo
     shader.starts_with("FieldGrassShader") && matches!(alpha_mode, AlphaMode::Mask(_)) && double_sided
 }
 
-/// A two-sided leaf or petal (a cut-out of a tree shader, or of the plain object shader where the file marks foliage or the
-/// material is a flower's) keeps its front's shading on its back: the game draws both faces and turns no normal round.
-fn keep_front_shading(std: &mut StandardMaterial, lg: &serde_json::Value, name: &str) {
-    let shader = lg["shader"].as_str().unwrap_or("");
-    let green = shader.starts_with("FieldTreeShader") || shader == "FieldObjectShader" && (lg["foliage"].as_u64() == Some(1) || name.contains("flower"));
-    if green && std.double_sided && matches!(std.alpha_mode, AlphaMode::Mask(_)) {
-        // (`cull_mode` stays none: both faces are still drawn)
-        std.double_sided = false;
-    }
-}
-
 /// Whether the entity of a material with these flags casts no shadow (a grass card).
 fn casts_no_shadow(flags: u32) -> bool {
     flags & F_CARD != 0
@@ -1327,7 +1316,6 @@ pub(super) fn swap(
         let scroll: Vec<f32> = lg["scroll"].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
         let sc = |i: usize| *scroll.get(i).unwrap_or(&0.);
         let mut std = base.clone();
-        keep_front_shading(&mut std, lg, material_name.map_or("", |n| n.0.as_str()));
         let turn = picture_turn(shader, kind, material_name.map_or("", |n| n.0.as_str()), &path.to_string(), upright());
         if turn { flags |= F_V_TURNED; }
         std.uv_transform = turned_uv_transform(turn, std.uv_transform);
