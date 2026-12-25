@@ -1175,7 +1175,7 @@ mod view_fade_tests {
         assert_eq!(super::at_second(&[0, 1]), bevy::prelude::Vec4::new(0., 0., 1., 1.));
         assert_eq!(super::at_second(&[]), bevy::prelude::Vec4::ZERO);
         let shader = crate::made_material::WGSL;
-        assert!(shader.contains("laid(select(in.uv, second, p.join.z > 0.5), p.lie, p.wrap.xy)"));
+        assert!(shader.contains("laid(select(in.uv, second, p.join.z > 0.5), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy)"));
         assert!(shader.contains("laid(select(in.uv, second, p.join.w > 0.5), p.over, p.wrap.zw)"));
     }
 
