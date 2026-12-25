@@ -388,3 +388,11 @@ def test_a_picture_the_file_takes_for_its_see_through_alone_is_white(tmp_path):
     assert made('solid', 'colour') == (60, 60, 60, 255), 'a picture with no see-through of its own would be a white square'
     with Image.open(out / 'made' / 'pictures' / 'mask.png') as img:
         assert img.convert('RGBA').getpixel((1, 1)) == (60, 60, 60, 60), 'others wear it as it is'
+
+
+def test_an_emitter_stands_at_its_own_place_in_its_effect():
+    """The fountain's froth says 121 units up, the top of its water column; read from no place it lay as a low mound at the foot."""
+    held = bytearray(one_emitter())
+    struct.pack_into('<3f', held, len(held) - lg_particles.BLOCK + 0x770, 0.0, 121.0, 0.0)
+    assert lg_particles.read(bytes(held), world=True)[0]['path'] == [[0, 0.0, 121.0, 0.0]]
+    assert 'path' not in lg_particles.read(one_emitter(), world=True)[0]
