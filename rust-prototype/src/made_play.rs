@@ -269,6 +269,9 @@ pub(super) fn pose(
     }
 }
 
+/// What one of the own materials is made from.
+type TwoState = (String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8, [u8; 2], [i16; 8], u8, (u16, Option<[u32; 2]>, Option<(String, Option<String>)>, [i16; 2]));
+
 /// The materials made so far in this battle, by picture, cell, colour in sixteenths and how it is laid on.
 #[derive(Default)]
 pub(super) struct Made {
@@ -276,7 +279,9 @@ pub(super) struct Made {
     /// The meshes of mesh particles, by particle file and emitter.
     meshes: HashMap<(String, usize), Handle<Mesh>>,
     materials: HashMap<(String, u32, [u8; 4], Blend), Handle<StandardMaterial>>,
-    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8, [u8; 2], [i16; 8], u8, (u16, Option<[u32; 2]>, Option<(String, Option<String>)>, [i16; 2])), Handle<TwoColour>>,
+    two: HashMap<TwoState, Handle<TwoColour>>,
+    /// The materials of the parts ordered from their file's place: one for each particle, rewritten as it moves.
+    ordered: HashMap<(String, usize, usize), (TwoState, i32, Handle<TwoColour>)>,
     bends: HashMap<BendState, Handle<Bend>>,
 }
 
@@ -397,6 +402,7 @@ pub(super) fn draw(
     if !screen.active {
         made.materials.clear();
         made.two.clear();
+        made.ordered.clear();
         made.bends.clear();
         made.meshes.clear();
     }
@@ -563,6 +569,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
     (depth, fades, world): (&Handle<Image>, bool, bool)) {
     let turned = camera.rotation;
     let quad = made.quad.get_or_insert_with(|| meshes.add(card_mesh())).clone();
+    // How many particles of each emitter have been ordered from their file's place.
+    let mut ordered: HashMap<(String, usize), usize> = HashMap::new();
     for (s, files) in sprites {
         let Some(emitter) = files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
         let Some(picture) = emitter.picture.as_ref() else { continue };
@@ -655,7 +663,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let light = emitter.light.as_ref().filter(|_| emitter.mesh.is_some());
         // The shift now, in shares of the picture, where the worn picture only shifts it.
         let push: [f32; 2] = emitter.shift.map_or([0., 0.], |own| own.map(|v| v * s.bend));
-        let own = !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || soft > 0. || s.view_fade.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        let own = !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || soft > 0. || s.view_fade.is_some() || s.file_place.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -668,10 +676,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             // A sliding picture's place, in steps of a 64th of it: one material for each step it stands at.
             let lie = s.lie.unwrap_or([[1., 1., 0., 0.]; 2]);
             let stands: [i16; 8] = std::array::from_fn(|i| (lie[i / 4][i % 4] * 64.).round() as i16);
-            let material = made
-                .two
-                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through) + 16 * u8::from(world), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8) + 16 * (at_second(places).x as u8 + 2 * at_second(places).y as u8), ((soft * 100.).round() as u16, s.view_fade.map(|f| f.map(f32::to_bits)), light.map(|l| (l.file.clone(), emitter.shine.as_ref().map(|s| s.file.clone()))), push.map(|v| (v * 256.).round() as i16))))
-                .or_insert_with(|| {
+            let state: TwoState = (picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through) + 16 * u8::from(world), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8) + 16 * (at_second(places).x as u8 + 2 * at_second(places).y as u8), ((soft * 100.).round() as u16, s.view_fade.map(|f| f.map(f32::to_bits)), light.map(|l| (l.file.clone(), emitter.shine.as_ref().map(|s| s.file.clone()))), push.map(|v| (v * 256.).round() as i16)));
+            let mut build = || {
                     let image = image_of(kit, server, root, picture);
                     let (size, corner) = cell_of(picture, s.cell);
                     let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
@@ -684,9 +690,34 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let [one, over] = std::array::from_fn(|k| Vec4::from_array(std::array::from_fn(|i| f32::from(stands[4 * k + i]) / 64.)));
                     let wrap = if s.lie.is_some() { Vec4::from_array(picture.wraps()) } else { Vec4::ZERO };
                     let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if light.is_some() { 3. } else { f32::from(combine as u8) }, f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| s.lie.is_some())) + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), 0.), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), 0.), places: at_second(places) };
-                    twos.add(TwoColour { particle, picture: image, worn, shine, through: s.through, depth: depth.clone() })
-                })
-                .clone();
+                    TwoColour { particle, picture: image, worn, shine, through: s.through, depth: depth.clone(), order: 0. }
+            };
+            let material = if s.file_place.is_none() {
+                made.two.entry(state).or_insert_with(|| twos.add(build())).clone()
+            } else {
+                let order = order_bias(camera, s.file_place, s.emitter, place.translation);
+                // (to the millimetre: a material is rewritten only where it changes)
+                let at = (order * 1000.).round() as i32;
+                let nth = ordered.entry((s.file.clone(), s.emitter)).or_default();
+                let key = (s.file.clone(), s.emitter, *nth);
+                *nth += 1;
+                match made.ordered.get_mut(&key) {
+                    Some((was, stood, handle)) => {
+                        if *was != state || *stood != at {
+                            if let Some(worn) = twos.get_mut(handle.id()) {
+                                *worn = TwoColour { order, ..build() };
+                            }
+                            (*was, *stood) = (state, at);
+                        }
+                        handle.clone()
+                    }
+                    None => {
+                        let handle = twos.add(TwoColour { order, ..build() });
+                        made.ordered.insert(key, (state, at, handle.clone()));
+                        handle
+                    }
+                }
+            };
             match entities_two.next() {
                 Some((entity, mut transform, mut worn, mut seen, mut drawn)) => {
                     *transform = place;
@@ -780,8 +811,10 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
 /// What is added to a part's view depth so that it is drawn in its file's turn: a file that holds a stretched mesh is ordered at the
 /// view depth of the place it stands at, 0.01 m toward the lens for each emitter number (lower numbers first). The tubes' own places
 /// stand far up the beam, behind the lens in a shot at the target, and would draw them over the glow laid on it.
-fn order_bias(_camera: &Transform, _file_place: Option<[f32; 3]>, _emitter: usize, _own: Vec3) -> f32 {
-    0.
+fn order_bias(camera: &Transform, file_place: Option<[f32; 3]>, emitter: usize, own: Vec3) -> f32 {
+    let Some(place) = file_place else { return 0. };
+    let depth = |p: Vec3| (camera.rotation.inverse() * (p - camera.translation)).z;
+    depth(Vec3::from(place)) + 0.01 * emitter as f32 - depth(own)
 }
 
 /// How large a particle's mesh is made: each of Let's Go's three sizes its own way (a beam grows ten times as long as it grows wide); a file of
@@ -823,6 +856,7 @@ fn laid_with(blend: Blend, premultiplied: bool, solid: bool) -> u8 {
 #[cfg(test)]
 mod tests {
 
+
     /// HYPER BEAM's hit shot: the tubes' own places are behind the lens, the glow's on the target; the file's place orders both.
     #[test]
     fn the_parts_of_a_stretched_mesh_file_are_drawn_in_the_files_turn() {
@@ -840,7 +874,6 @@ mod tests {
         let card = Vec3::new(0., 0., -1.05);
         assert!((drawn(None, 3, card) + 4.58).abs() < 0.005, "{}", drawn(None, 3, card));
     }
-
     /// THUNDERBOLT's bolt is a mesh in its emitter's own plane, running from the root 6 m along the effect's +z. PIKACHU on the
     /// player's side faces half a turn from the foe: the bolt runs the way PIKACHU faces, not away behind it.
     #[test]
