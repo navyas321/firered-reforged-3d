@@ -192,7 +192,12 @@ def found(layer, place, zone, seen_at, field=None):
         goals = [g for g in edges if g] + [{w} for w in warps.values()]
         goals += [{(x + dx, y + dy) for dx, dy in anchors.STEPS} for x, y in others if (x, y) not in warps.values()]
         why = NO_CELL
-        for c in sorted(far, key=lambda c: (far[c], c[1] != here[1], c[1], c[0])):
+        # one who stands beside another in FireRed and near them here stays near them (the boy who hugs his Pokemon)
+        beside = lambda a, b: max(abs(a[0] - b[0]), abs(a[1] - b[1])) <= 1
+        company = [cells[k] for k, m in npcs.items() if k != ident and k in cells and "at" in m and "at" in n and not ball
+                   and not any(w in str(m.get("graphics", "")) for w in LOW_THINGS + ("ITEM_BALL",))
+                   and abs(m["at"][0] - n["at"][0]) + abs(m["at"][1] - n["at"][1]) == 1 and beside(cells[k], here)]
+        for c in sorted(far, key=lambda c: (not all(beside(c, o) for o in company), far[c], c[1] != here[1], c[1], c[0])):
             if c == here or c in nobody or c in scripted or (c[0], c[1] + 1) in trees | (others - set(warps.values())):
                 continue
             if not ball and parts(open_ - others, c, goals):

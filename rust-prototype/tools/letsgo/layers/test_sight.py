@@ -131,3 +131,12 @@ def test_the_tower_s_owner_is_not_judged_on_a_floor_that_hides_him():
     layer = {"cells": {"npc:1": [9, 7]}}
     _, (moved, left) = judged(zone, place_of(20, 20, [owner]), layer, box(8, 11, 7.6, 8.5, 2.5))
     assert (moved, left) == ([], [])
+
+
+def test_one_who_stands_beside_his_pokemon_stays_beside_it():
+    zone = zone_of(20, 20)
+    place = place_of(20, 20, [npc(1, (5, 5), "LITTLE_BOY"), npc(2, (5, 6), "PSYDUCK")])
+    layer = {"cells": {"npc:1": [5, 5], "npc:2": [6, 4]}}
+    _, (moved, _) = judged(zone, place, layer, box(3.8, 5.9, 5.75, 6.5, 2.5))
+    at, pet = layer["cells"]["npc:1"], layer["cells"]["npc:2"]
+    assert moved == ["npc:1"] and max(abs(at[0] - pet[0]), abs(at[1] - pet[1])) <= 1
