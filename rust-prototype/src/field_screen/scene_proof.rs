@@ -494,7 +494,7 @@ fn boulders(app: &mut App) {
     app.world_mut().resource_scope::<Field, _>(|world, mut field| {
         world.resource_scope::<Session, _>(|world, mut session| {
             let sim = &mut *world.resource_mut::<Simulation>();
-            field.actors.advance_falls();
+            field.actors.advance_falls(&mut sim.world);
             for _ in field.actors.boulders_through_holes(&sim.world, &mut session.state) {
                 sim.dirty = true;
             }
