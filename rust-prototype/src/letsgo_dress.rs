@@ -79,6 +79,9 @@ pub struct ParticleFx {
 pub struct EmitterFx {
     #[serde(default)]
     pub slots: Vec<SlotFx>,
+    /// The first slot's picture only shifts where the second is read: no card wears it.
+    #[serde(default)]
+    pub shifts: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -211,7 +214,7 @@ impl Effects {
         let mut out: Vec<String> = Vec::new();
         for r in files {
             for e in self.particles.get(&r.file).map(|p| p.emitters.as_slice()).unwrap_or_default() {
-                for s in &e.slots {
+                for s in e.slots.iter().skip(usize::from(e.shifts)) {
                     if let Some(name) = s.worn(self) {
                         if !out.contains(&name) {
                             out.push(name);
@@ -231,7 +234,7 @@ impl Effects {
         let mut out = Vec::new();
         for name in &t.pictures {
             let found = files.iter().find_map(|f| {
-                self.particles[*f].emitters.iter().flat_map(|e| e.slots.iter()).find(|s| &s.picture == name).and_then(|s| s.worn(self))
+                self.particles[*f].emitters.iter().flat_map(|e| e.slots.iter().skip(usize::from(e.shifts))).find(|s| &s.picture == name).and_then(|s| s.worn(self))
             });
             if let Some(f) = found {
                 if !out.contains(&f) {
