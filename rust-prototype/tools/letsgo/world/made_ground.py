@@ -748,8 +748,13 @@ def faces(zone, tops, row=None):
 
     none = (0.0, 'out')
 
-    def strip(role, coursed, left, right):
-        """The face between two lines that run upward: into the courses, or as triangles."""
+    def strip(role, coursed, left, right, ground):
+        """The face between two lines that run upward: into the courses, or as triangles. A course that climbs nothing is none: nothing where
+        both lines are a point, else it lies level and wears `ground`."""
+        if coursed and left[-1][1] - left[0][1] < EDGE and right[-1][1] - right[0][1] < EDGE:
+            if left[0] == left[-1] and right[0] == right[-1]:
+                return
+            coursed, role = False, ground
         if coursed:
             out.setdefault(role, []).append((left, right))
         elif len(left) == 2 and len(right) == 2:
@@ -789,14 +794,14 @@ def faces(zone, tops, row=None):
         bank = name and pooled.get((qh, a if rising else b), bank)      # a pool's one row dresses its water walls alone
         face = ('course_' + course, True) if name else (role, False)
         if len(left) == len(right) == 4:      # a low shore: the bank, the level strip at the land's height, the cliff
-            strip(*(('bank_' + bank, True) if name else (role, False)), left[:2], right[:2])
-            strip(high[1], False, left[1:3], right[1:3])
-            strip(*face, left[2:], right[2:])
+            strip(*(('bank_' + bank, True) if name else (role, False)), left[:2], right[:2], high[1])
+            strip(high[1], False, left[1:3], right[1:3], high[1])
+            strip(*face, left[2:], right[2:], high[1])
         elif len(left) == len(right) == 6:      # a pier's deck: wood from the deck to the bed
             for n in range(5):
-                strip('pier', False, left[n:n + 2], right[n:n + 2])
+                strip('pier' if n < 4 else high[1], False, left[n:n + 2], right[n:n + 2], 'pier')      # the last: the deck's own strip
         else:
-            strip(*face, left, right)
+            strip(*face, left, right, high[1])
 
     # the caps: what the four lines round one corner point leave open
     for vi, vj in sorted({(q[0] + dx, q[1] + dz) for q in half for dx in (0, 1) for dz in (0, 1)}, key=lambda v: (v[1], v[0])):

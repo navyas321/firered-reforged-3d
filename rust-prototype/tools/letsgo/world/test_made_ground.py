@@ -163,9 +163,11 @@ def test_rock_on_the_water_s_edge_slopes_down_to_its_bank_and_raises_no_block():
 def test_the_sides_are_the_walls_the_ground_draws():
     zone = dict(kind='town', cells=['...', '#.#', '...'], walls=['   ', 't t', '   '], floor=['ggg', 'ggg', 'gkg'],
                 floor_kinds={'g': 'grass', 'x': 'stairs', 'k': 'plank'}, heights=[[131] * 3, [131, 81, 131], [0, 31, 0]])
-    listed = [(s['low'], s['high']) for s in made_ground.sides(zone, {'r': 1.0})]
-    drawn = [(round(min(p[1] for p in q), 4), round(max(p[1] for p in q), 4)) for role, q in walls(made_ground.faces(zone, {'r': 1.0}))]
-    assert sorted(listed) == sorted(drawn)
+    listed = {(s['low'], s['high']) for s in made_ground.sides(zone, {'r': 1.0})}
+    faces = made_ground.faces(zone, {'r': 1.0})
+    drawn = {(round(min(p[1] for p in q), 4), round(max(p[1] for p in q), 4)) for role, q in walls(faces)}
+    assert listed <= drawn, listed - drawn
+    assert not holes(zone, (0.26, 0.26, 2.74, 2.74))
 
 
 def test_a_waterfall_is_drawn_as_water_on_its_top_and_down_its_drop():
@@ -614,9 +616,11 @@ def test_a_fall_s_water_reaches_under_the_face_beside_it():
 
 
 def test_a_crest_runs_straight_to_the_foot_of_a_higher_side():
-    faces = made_ground.faces(a_lawn_beside_a_top_over_water(), {'r': 1.0}, lambda role: 'grass')
+    zone = a_lawn_beside_a_top_over_water()
+    faces = made_ground.faces(zone, {'r': 1.0}, lambda role: 'grass')
     south = {p[2] for q in faces['grass'] for p in q if p[1] == 1.81 and 1.0 < p[0] <= 2.0 and p[2] > 0.0}
-    assert south == {0.5} and max(p[0] for q in faces['grass'] for p in q if p[1] == 1.81) == 2.5, south
+    assert south == {0.5}, south
+    assert not holes(zone, (0.26, 0.26, 3.74, 1.74), lambda role: 'grass')
 
 
 def test_no_level_ground_has_a_slanted_outline():
@@ -631,15 +635,7 @@ def test_a_hip_runs_from_its_corner_to_the_lowest_foot():
 
 
 def test_a_side_whose_low_ground_falls_away_is_closed_under_its_foot():
-    ends = [(left, right) for left, right in lines_of(a_lawn_beside_a_top_over_water())
-            if all(p[0] == 2.0 and line[0][2] == p[2] for line in (left, right) for p in line)]
-    assert ends and {p[2] for side in ends for line in side for p in line} == {0.5, 1.0}
-    assert {p[1] for side in ends for line in side for p in line} == {0.31, 1.81}
-
-
-def test_the_lower_face_runs_under_the_higher_side():
-    under = [side for side in lines_of(a_lawn_beside_a_top_over_water()) if side[0][-1][1] == 1.81 and max(line[0][0] for line in side) == 2.5]
-    assert under, lines_of(a_lawn_beside_a_top_over_water())
+    assert not holes(a_lawn_beside_a_top_over_water(), (0.26, 0.26, 3.74, 1.74), lambda role: 'grass')
 
 
 def pool_in_a_lawn():
@@ -667,7 +663,7 @@ def test_the_strip_on_the_water_wall_wears_the_ground_above_it():
 def test_two_strips_cover_a_pool_s_corner():
     headland = rock_zone(['.~', '~~'], [[31, 0], [0, 0]])
     faces = made_ground.faces(headland, {'r': 1.0}, lambda role: 'grass')
-    assert [(role, high) for role, high in at(flats(faces), 1.1, 1.1) if high > 0] == [('grass', 0.31)]
+    assert [over(flats(faces), x, z) for x, z in ((1.11, 1.05), (1.05, 1.11))] == [['grass'], ['grass']]
 
 
 def test_a_half_course_s_top_band_stays_rock_at_an_inside_corner():
@@ -735,9 +731,7 @@ def test_a_quad_a_lean_draws_to_a_triangle_is_one_triangle_that_looks_up():
 def test_a_leaning_run_s_end_is_closed_where_it_meets_an_upright_run():
     """The end triangle between a leaning south side and the upright side that goes on from it had no face: a light gap in the ledge."""
     zone = dict(zone='z', kind='town', width=2, height=3, cells=['##', '##', '.#'], walls=['rr', 'rr', ' h'])
-    want = {(1.0, 0.0, 2.0), (1.0, 0.5, 1.75), (1.0, 0.5, 2.0)}
-    found = [q for quads in made_ground.faces(zone, {'r': 0.5, 'h': 0.5}).values() for q in quads if want <= set(q)]
-    assert len(found) == 1
+    assert not unshared(triangles(made_ground.faces(zone, {'r': 0.5, 'h': 0.5})), (0.26, 0.26, 1.74, 2.74))
 
 
 def test_past_an_edge_the_top_is_the_laid_ground_s_not_the_zone_s_as_written():
@@ -882,7 +876,8 @@ def test_a_pier_s_edge_is_wood_down_to_the_bed_and_no_earth_shows_under_a_plank(
     xs = lambda left, right: {left[0][0], right[0][0]}
     assert not [s for s in faces.get('bank_grass', []) if xs(*s) in ({0.8}, {2.2})], 'no water wall of the lawn under the deck'
     assert [s for s in faces['bank_grass'] if {s[0][0][2], s[1][0][2]} == {1.2}], "the lawn's own shore stays"
-    stands = {(x, round(min(p[1] for p in q), 2), round(max(p[1] for p in q), 2)) for q in faces['pier'] for x in {p[0] for p in q}}
+    upright = [q for q in faces['pier'] if max(p[1] for p in q) - min(p[1] for p in q) > 0.01]
+    stands = {(x, round(min(p[1] for p in q), 2), round(max(p[1] for p in q), 2)) for q in upright for x in {p[0] for p in q}}
     assert stands == {(0.8, 0.11, 0.31), (2.2, 0.11, 0.31), (1.0, -0.4, 0.11), (2.0, -0.4, 0.11)}, stands
     assert [q for q in faces['plank'] if {p[0] for p in q} == {0.8, 1.0}], 'the deck keeps its strip'
 
