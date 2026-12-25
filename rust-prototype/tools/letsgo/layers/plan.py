@@ -52,6 +52,7 @@ class Place(NamedTuple):
     currents: list = []  # FireRed's currents and waterfall on the zone's water: [[x, z, way]]
     currents_stopped: list = []  # those its current_stopped layout keeps
     ledges: list = []  # the one-way ledges a zone's rows ask of the maker: [{"cell", "way"}]
+    reach: dict = {}  # trainers who see one cell farther than FireRed's figure, to the far rail: {event: cells}
     off: dict = {}  # keepers drawn off their cell's middle, where Let's Go's own stands: {event: [dx, dz]}
 
 
@@ -342,6 +343,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
     for ident in sights.apart(place, made.cells, zone["walked"] | zone.get("water", set()), data[zone_id]["cells"], tuple(zone_from), turned, facing, held + shut, triggers,
                               under=anchors.furnished(data[zone_id].get("furniture", ()))):
         made.spot_of.pop(ident, None)
+    for ident in anchors.off_rocks(place, made.cells, zone.get("water", set()), data[zone_id].get("rocks", ()), held):  # a swimmer clear of the model's rocks
+        made.spot_of.pop(ident, None)
     return Place(zone_id, anchors.events(place), made, faults + laid.faults + unmatched, triggers, laid.walks, laid.named, stands, turned, doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes + [a for a in acts.falls(place, made.cells) if a not in holes] + counters, answers[1], gated, shown,
                  tall + acts.grass(place, data[zone_id], zone["walked"] - {tuple(c) for c in held} - {tuple(c) for c in tall},
                                    [(tuple(e["at"]), tuple(made.cells[e["id"]])) for e in anchors.events(place) if e["id"] in made.cells]
@@ -349,7 +352,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
                                    ways)[:max(0, place["behaviors"].count(acts.TALL_GRASS) - len(tall))],
                  land, flows,
                  still,
-                 off=anchors.keepers_off(place, made.cells, made.spot_of, data[zone_id]["spots"]))
+                 off=anchors.keepers_off(place, made.cells, made.spot_of, data[zone_id]["spots"]),
+                 reach=checks.reach(place, zone, made.cells, made.spot_of, turned, walked))
 
 
 LEDGE = {">": (1, 0), "<": (-1, 0), "v": (0, 1), "^": (0, -1)}
@@ -519,6 +523,8 @@ def write(got, folder):
             made["gates"] = p.gates
         if p.shown:
             made["shown"] = p.shown
+        if p.reach:
+            made["reach"] = p.reach
         if p.grass:
             made["grass"] = p.grass
         if p.land:

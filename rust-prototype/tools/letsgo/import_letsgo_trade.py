@@ -397,7 +397,9 @@ def slots_of(data, out_dir, shared=None, infos=None):
     wanted = {(s['picture'], fx.form_of(s)) for e in read['emitters'] for s in e['slots']}
     os.makedirs(out_dir, exist_ok=True)
     files = fx.export_pictures(data, read, wanted, out_dir, {}, {}) if wanted and read['bntx'] else {}
-    out = [dict(name=e['name'], slots=[dict(s, file=files.get((s['picture'], fx.form_of(s)))) for s in e['slots']]) for e in read['emitters']]
+    # (how a card thins by what stands behind it, and near the lens, goes with its pictures: left out, every card was drawn hard)
+    out = [dict(name=e['name'], **{k: e[k] for k in ('soft', 'near_fade') if k in e},
+                slots=[dict(s, file=files.get((s['picture'], fx.form_of(s)))) for s in e['slots']]) for e in read['emitters']]
     if shared:
         from moves import made
         for (i, _name), worn in made.give_borrowed(None, data, os.path.dirname(out_dir), {} if infos is None else infos, folder=shared).items():
@@ -410,6 +412,9 @@ def worn(name, emitters, slots, infos, out_dir):
     `made.lay`: a picture of one channel is its colour and cover, not a grey square); `infos` {picture: {map, fmt}}."""
     from moves import made
     files = made.merge({'steps': []}, {name: emitters}, {name: {'emitters': slots}})['files']
+    for e, told in zip(files[name], slots):
+        if told['name'] == e['name'] and 'near_fade' in told:     # nothing draws it yet
+            e['near_fade'] = told['near_fade']
     made.lay(files, {name: infos}, out_dir)
     made.square_ends(files, out_dir)
     return files[name]
@@ -434,7 +439,7 @@ def with_pictures(emitters, slots):
 # Who the sequence's motions move, and the pack the game keeps each in (bin/archive/). Of the partner's two, PIKACHU (bd0001) is made,
 # drawn when it follows RED; FireRed has no partner EEVEE. The two players are FireRed's own, RED and GREEN, as the field draws them.
 ACTORS = {'tr0001': 'chara/data/tr/tr0022_00_red', 'tr0002': 'chara/data/tr/tr0023_00_green',
-          'tr0006': 'chara/data/tr/tr0006_00_masaki', 'pm0033': 'pokemon/pm0033_00', 'bd0001': 'chara/data/bd/bd0001_00_pikachu'}
+          'tr0006': 'chara/data/tr/tr0006_00_masaki', 'pm0033': 'pokemon/pm0033_00', 'bd0001': 'chara/data/bd/bd0001_00_pikachu', 'bd0002': 'chara/data/bd/bd0002_00_eievui'}
 # FireRed's Pokemon is CLEFAIRY: it takes the path Let's Go's NIDORINO is moved on, with its own motions (their bones differ).
 STANDS = {'pm0033': 'pokemon/pm0035_00'}
 
@@ -718,9 +723,12 @@ def stage(folder, anime, name, out_path):
         return stage_moves(model, gfbanm.load(f.read()))
 
 
+PLAYERS = ('tr0001', 'tr0002')
+
+
 def motion_name(who, clip):
     """The motion file of an actor: the two players have one for each partner, and Pikachu's (_p) is taken, as its camera is."""
-    return clip + ('_motion01_p.gfbanm' if who in ('tr0001', 'tr0002') else '_motion01.gfbanm')
+    return clip + ('_motion01_p.gfbanm' if who in PLAYERS else '_motion01.gfbanm')
 
 
 def own_camera(manifest):
@@ -750,6 +758,11 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
     paths = [p['path'] for p in sequence(seq)['paths']]
     lens = next(p for p in paths if p.endswith('_p.gfbcama'))
     manifest = cell_manifest(seq, read_camera(os.path.join(demo, 'res', os.path.dirname(lens)), os.path.basename(lens)[:-len('.gfbcama')]))
+    # A following EEVEE has Let's Go, Eevee's version of the scene: its own camera and its own motions of the player.
+    eevee = next((p for p in paths if p.endswith('_e.gfbcama')), None)
+    if eevee:
+        shot = cell_manifest(seq, read_camera(os.path.join(demo, 'res', os.path.dirname(eevee)), os.path.basename(eevee)[:-len('.gfbcama')]))
+        manifest['camera_eevee'] = shot['camera']
     manifest['files'], manifest['models'], manifest['paths'] = {}, [], {}
     for p in paths:
         model = re.fullmatch(r'(.+)/([^/]+)/model/([^/]+)\.gfbmdl', p)
@@ -784,6 +797,9 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
                 pack, motion = os.path.join(romfs, 'bin', 'archive', *STANDS[who].split('/')) + '.gfpak', None
             convert_actor(pack, motion, os.path.join(out_dir, 'models', clip + '.glb'))
             manifest['models'].append(clip)
+            if eevee and who in PLAYERS:
+                convert_actor(pack, os.path.join(anime, clip + '_motion01_e.gfbanm'), os.path.join(out_dir, 'models', clip + '_e.glb'))
+                manifest['models'].append(clip + '_e')
     own_camera(manifest)
     face_shot(manifest, out_dir)
     manifest['waves'] = cell_waves(romfs, out_dir, manifest['cues'], sounds)

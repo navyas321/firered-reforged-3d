@@ -131,6 +131,35 @@ def test_the_scenes_people_and_pokemon_are_made_from_their_own_packs_and_the_sce
     assert got['paths'] == {'ev0330_pm0033.gfbanmcfg': [[1.0, 0.0, 2.0, 0.0, 1]]}
 
 
+def test_eevee_has_lets_gos_own_version_of_the_scene_camera_player_and_partner(tmp_path):
+    def head(start, end, track, op):
+        return struct.pack('<4I', start, end, track, op << 16)
+
+    def text(value):
+        return value.encode() + b'\0' * (4 - len(value) % 4)
+
+    seq = (struct.pack('<4I', 0, 0, 0, 1353)
+           + head(0, 0, 0, 0x35) + text('data:/bin/demo/res/ev/camera/cam_p.gfbcama')
+           + head(0, 0, 0, 0x35) + text('data:/bin/demo/res/ev/camera/cam_e.gfbcama')
+           + b''.join(head(0, 0, 23, 7) + text('data:/bin/demo/res/ev/%s/anime/ev0330_%s.gfbanmcfg' % (a, a)) for a in ('tr0001', 'bd0002')))
+    demo = tmp_path / 'romfs' / 'bin' / 'demo'
+    (demo / 'sequence').mkdir(parents=True)
+    (demo / 'sequence' / 'ev0330_masaki.bseq').write_bytes(seq)
+
+    def lens(folder, stem):
+        return dict(position=[[2 if stem == 'cam_e' else 1, 0, 0]], rotation=[[0, 0, 0, 1]], fov=0.5, near=0.1, far=100.0, fps=60, frames=1)
+
+    seen = []
+    got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lens, convert_actor=lambda *a: seen.append(a))
+    assert (got['camera']['position'], got['camera_eevee']['position']) == ([[1, 0, 0]], [[2, 0, 0]])
+    assert got['models'] == ['ev0330_tr0001', 'ev0330_tr0001_e', 'ev0330_bd0002']
+    archive = tmp_path / 'romfs' / 'bin' / 'archive'
+    made = [(os.path.basename(a[1]), os.path.basename(a[2])) for a in seen]
+    assert made == [('ev0330_tr0001_motion01_p.gfbanm', 'ev0330_tr0001.glb'), ('ev0330_tr0001_motion01_e.gfbanm', 'ev0330_tr0001_e.glb'),
+                    ('ev0330_bd0002_motion01.gfbanm', 'ev0330_bd0002.glb')]
+    assert seen[2][0] == str(archive / 'chara' / 'data' / 'bd' / 'bd0002_00_eievui.gfpak')
+
+
 def test_the_scenes_cues_come_with_lets_gos_own_waves_made_from_its_banks(tmp_path):
     def head(start, end, track, op):
         return struct.pack('<4I', start, end, track, op << 16)
@@ -173,6 +202,18 @@ def test_an_emitter_wears_a_picture_that_lies_in_another_effects_file(tmp_path, 
     slots = trade.slots_of(b'', str(tmp_path / 'out' / 'pictures'), 'shared')
     assert slots[0]['slots'][0]['slot'] == 0
     assert asked == ['shared'] and trade.with_pictures([{'name': 'light'}], slots)[0]['picture'] == {'file': 'pictures/glow.png', 'across': 2, 'down': 1, 'frames': 2}
+
+
+def test_a_scenes_emitter_keeps_how_it_thins_by_the_scene(tmp_path, monkeypatch):
+    """The scene's import took each emitter's name and pictures alone, so every smoke card was drawn hard."""
+    import lg_particle
+    from moves import made
+    monkeypatch.setattr(lg_particle, 'read', lambda data: {'emitters': [{'name': 'smoke', 'slots': [], 'soft': 1.5, 'near_fade': [0.2, 0.5]},
+                                                                        {'name': 'light', 'slots': []}], 'pictures': {}, 'bntx': None})
+    slots = trade.slots_of(b'', str(tmp_path / 'out' / 'pictures'))
+    got = trade.worn('s.ptcl', [{'name': 'smoke'}, {'name': 'light'}], slots, {}, str(tmp_path / 'out'))
+    assert (got[0]['soft'], got[0]['near_fade']) == (1.5, [0.2, 0.5])
+    assert 'soft' not in got[1] and 'near_fade' not in got[1]
 
 
 def test_the_path_one_pokemon_is_moved_on_is_read_frame_by_frame_for_another_to_walk():

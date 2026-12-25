@@ -1,0 +1,9 @@
+{
+  "id": "silph-door-step",
+  "areas": [
+    "town011"
+  ],
+  "changes": "Nobody stands on the step of Silph Co's door once Mr. Fuji is rescued",
+  "gains": "Silph Co can be entered, so the story can be finished",
+  "at": "2.1.4"
+}

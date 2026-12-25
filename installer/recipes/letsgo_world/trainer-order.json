@@ -1,0 +1,24 @@
+{
+ "id": "trainer-order",
+ "areas": [
+  "r010d0101",
+  "road003",
+  "road008",
+  "road009",
+  "road010_1",
+  "road012",
+  "road014",
+  "road015_1",
+  "road016_1",
+  "road019",
+  "road024",
+  "t005r0305",
+  "t005r0307",
+  "t006gym01",
+  "t008gym01",
+  "t011r0501"
+ ],
+ "changes": "Trainers along one way stand in FireRed's order, at the sides where they stood; on Nugget Bridge they see across it",
+ "gains": "Nugget Bridge's trainers are at its rails again",
+ "at": "2.1.6"
+}

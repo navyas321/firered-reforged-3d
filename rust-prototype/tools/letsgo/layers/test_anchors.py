@@ -847,3 +847,11 @@ def test_an_obstacle_moved_opens_nothing_firered_keeps_shut():
     assert anchors.open_ways(place, cells, walked, (0, 0), fr_walked, (0, 0)) == ["npc:2"]
     far = set(anchors.distances(walked - {cells["npc:2"]}, (0, 0)))
     assert (4, 0) in far and (2, 3) not in far, cells["npc:2"]
+
+
+def test_a_swimmer_beside_a_sea_rock_takes_clear_water():
+    place = {"npcs": [{"local_id": 1}, {"local_id": 2}]}
+    cells = {"npc:1": (3, 1), "npc:2": (8, 1)}
+    water = {(x, z) for x in range(10) for z in range(3)}
+    assert anchors.off_rocks(place, cells, water, [[2, 1]]) == ["npc:1"]
+    assert cells["npc:1"] == (4, 1) and cells["npc:2"] == (8, 1)

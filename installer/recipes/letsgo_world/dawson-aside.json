@@ -1,0 +1,9 @@
+{
+  "id": "dawson-aside",
+  "areas": [
+    "r023d0102"
+  ],
+  "changes": "A trainer on Victory Road 2F no longer stands in the one way to a ladder",
+  "gains": "The ladder can be reached from the rest of the floor",
+  "at": "2.1.5"
+}

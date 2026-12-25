@@ -25,6 +25,8 @@ THINGS = {"OBJ_EVENT_GFX_CUT_TREE": "cut", "OBJ_EVENT_GFX_ROCK_SMASH_ROCK": "sma
 THINGS_ONLY = ("cut", "smash", "strength")  # no person: a gate is judged with these gone
 FLAGS = {"FLAG_HIDE_SAFFRON_ROCKETS": "silph", "FLAG_HIDE_CERULEAN_ROCKET": "ticket", "FLAG_HIDE_CERULEAN_CAVE_GUARD": "champion"}
 PEOPLE = {"CeruleanCity_EventScript_Policeman": "ticket"}
+# the flag that ends a posting (walks.posted_until) -> the beat of STAGES it is set with: FLAG_RESCUED_MR_FUJI, for the Poke Flute
+UNTIL = {0x23C: "flute"}
 BADGES = ["Boulder", "Cascade", "Thunder", "Rainbow", "Soul", "Marsh", "Volcano", "Earth"]
 TRIGGERS = [(r"RoadBlocked|TutorialTrigger", "dex"), (r"GymGuideTrigger", "badge1"), (r"_EventScript_GuardTrigger", "tea"),
             (r"CheckTicket", "ticket"), (r"NeedBike", "bike"), (r"MarowakGhost", "scope")]
@@ -35,8 +37,10 @@ STEPS = ((0, 1), (0, -1), (1, 0), (-1, 0))
 
 
 def stands(npc, held):
-    """Where this one stands in the way: where the place's OnTransition posts him (`posted`, walks.posted) while his need is not held."""
-    return tuple(npc.get("posted", npc["at"]) if needs(npc) not in held else npc["at"])
+    """Where this one stands in the way: where the place's OnTransition posts him (`posted`, walks.posted) while his need is not held and
+    the flag that ends the posting (`until`) is not set."""
+    over = needs(npc) in held or UNTIL.get(npc.get("until")) in held
+    return tuple(npc["at"] if over else npc.get("posted", npc["at"]))
 
 
 def fixtures(place, layer):

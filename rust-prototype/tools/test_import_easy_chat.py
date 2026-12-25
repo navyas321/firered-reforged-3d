@@ -25,7 +25,10 @@ def speech_words():
                     yield t['name'], k, t[k]
 
 
+NEEDS_REF = unittest.skipUnless(REF.is_dir(), 'no FireRed reference folder (reference/pokefirered) in this tree')
+
 class EasyChat(unittest.TestCase):
+    @NEEDS_REF
     def test_the_alphabetical_lists_are_read(self):
         # easy_chat_words_by_letter.h: 27 lists (others, then A to Z), the counts of its pointer table, a line for each word or each doubled species.
         by_letter = ec['by_letter']
@@ -38,6 +41,7 @@ class EasyChat(unittest.TestCase):
         self.assertEqual(by_letter[0][0], [ec['values']['EC_WORD_EXCL']])
         self.assertTrue(all(isinstance(v, int) and 0 <= v < 0x10000 for letter in by_letter for line in letter for v in line))
 
+    @NEEDS_REF
     def test_every_plain_word_is_read(self):
         ids = re.findall(r'#define\s+(EC_WORD_\w+)\s+\(EC_GROUP_\w+ << 9\)', (REF / 'include/constants/easy_chat.h').read_text(encoding='utf-8'))
         plain = [n for n in ids if n in ec['words']]
@@ -46,6 +50,7 @@ class EasyChat(unittest.TestCase):
         self.assertEqual(ec['words']['EC_WORD_GOTCHA'], 'GOTCHA')
         self.assertEqual(ec['words']['EC_WORD_POKEMON'], 'POKéMON')
 
+    @NEEDS_REF
     def test_pokemon_and_move_words_use_the_games_names(self):
         self.assertEqual(ec['words']['EC_MOVE2(THIEF)'], 'THIEF')
         names = dict(re.findall(r'\[MOVE_(\w+)\]\s*=\s*_\("([^"]*)"\)', (REF / 'src/data/text/move_names.h').read_text(encoding='utf-8')))
@@ -68,6 +73,7 @@ class EasyChat(unittest.TestCase):
                 seen += 1
         self.assertGreater(seen, 1000)
 
+    @NEEDS_REF
     def test_the_screens_groups_list_what_the_decompilation_counts(self):
         sizes = re.findall(r'\.numWords = (\d+),\s*\.numEnabledWords = (\d+)', (REF / 'src/data/easy_chat/easy_chat_groups.h').read_text(encoding='utf-8'))
         self.assertEqual(len(sizes), 22)
@@ -89,6 +95,7 @@ class EasyChat(unittest.TestCase):
         self.assertEqual(ec['values']['EC_WORD_MYSTERY'], (0xa << 9) | 0x3a)
         self.assertEqual(len(ec['values']), len(ec['words']) - len([k for k in ec['words'] if k.startswith('EC_MOVE') or k.startswith('EC_POKEMON')]))
 
+    @NEEDS_REF
     def test_font_widths_are_firered_s(self):
         w = ec['widths']
         self.assertEqual((w[' '], w['A'], w['I'], w['é']), (6, 6, 6, 6))

@@ -15,3 +15,5 @@ FILES = sorted(p.name for p in TOOLS.glob('test_*.py') if p.name != 'test_script
 def test_the_tools_own_test_passes(name):
     r = subprocess.run([sys.executable, str(TOOLS / name)], capture_output=True, text=True, cwd=str(TOOLS.parent), timeout=900)
     assert r.returncode == 0, f'{name} exit {r.returncode}\n{(r.stdout + r.stderr)[-1500:]}'
+    if r.stdout.startswith('SKIP '):      # (a script that lacks what it reads says why and ends well)
+        pytest.skip(r.stdout.splitlines()[0][5:])
