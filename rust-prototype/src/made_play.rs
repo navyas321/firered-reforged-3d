@@ -35,6 +35,20 @@ pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32, own: Op
 }
 use std::collections::HashMap;
 
+/// The user's mouth and head as its model names them, held where they stood at the look's first frame.
+#[derive(Default)]
+pub(super) struct HeldHead {
+    look: Option<u32>,
+    at: [Option<Vec3>; 2],
+}
+
+impl HeldHead {
+    fn hold(&mut self, _serial: u32, _named: [Option<Vec3>; 8]) {}
+    fn point(&self, _node: u32) -> Option<Vec3> {
+        None
+    }
+}
+
 /// Where a Pokemon's points are counted from when the model names none.
 fn hovering(spot: Vec3, float: f32, node: u32) -> Vec3 {
     // (point 0 is the ground under it)
@@ -749,6 +763,27 @@ mod tests {
         let (eye, head) = (point + Vec3::new(1.2, 0.6, 3.0), Vec3::new(0., 0.6 + 2.2, 0.));
         let pitch = |to: Vec3| (to - eye).y.atan2(Vec3::new((to - eye).x, 0., (to - eye).z).length()).to_degrees();
         assert!((pitch(head) - pitch(point)).abs() < 15., "{}", pitch(head) - pitch(point));
+    }
+
+    /// DRAGONITE hovering: its mouth as its model names it, not a share of its height, and it does not sway with the idle.
+    #[test]
+    fn a_camera_on_the_users_head_holds_the_models_own_mouth_from_the_first_frame() {
+        use super::HeldHead;
+        use bevy::prelude::Vec3;
+        let (mouth, head) = (Vec3::new(0., 2.06, 0.33), Vec3::new(0., 2.4, 0.2));
+        let mut named = [None; 8];
+        (named[2], named[6], named[5]) = (Some(mouth), Some(head), Some(Vec3::ONE));
+        let mut held = HeldHead::default();
+        held.hold(1, named);
+        assert_eq!((held.point(2), held.point(6)), (Some(mouth), Some(head)));
+        assert_eq!(held.point(5), None, "the middle stays a share of the height");
+        named[2] = Some(mouth + Vec3::Y * 0.2);
+        held.hold(1, named);
+        assert_eq!(held.point(2), Some(mouth), "the same look: it rode the idle");
+        held.hold(2, named);
+        assert_eq!(held.point(2), Some(mouth + Vec3::Y * 0.2), "a new look takes the point anew");
+        held.hold(3, [None; 8]);
+        assert_eq!(held.point(2), None, "a model that names none keeps the share and its hover");
     }
 
     /// A particle's picture is drawn far larger than its pixels: read with the loader's own default (nearest) its edges are steps.
