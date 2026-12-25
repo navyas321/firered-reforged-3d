@@ -1747,6 +1747,13 @@ pub(super) fn cloud_shade(cloud: f32, open: f32, ambient: f32) -> f32 {
     lit(open.min(cloud)) / lit(open).max(1e-4)
 }
 
+/// How much of its edge light a surface keeps where the place is lit at `level` of the full light: the shader's `edge_level`. Added
+/// light goes inside the hour's light, as Let's Go's own programs have it (a Pokemon's was added whole at dusk, at night and in caves).
+#[allow(dead_code)]
+pub(super) fn edge_level(level: f32) -> f32 {
+    level.min(1.)
+}
+
 /// Where a water picture is read `t` seconds on (the shader's `lg_slide`): moved by its speed times `WATER_RATE`.
 #[allow(dead_code)]
 pub(super) fn water_uv(uv: [f32; 2], speed: [f32; 2], t: f32) -> [f32; 2] {
@@ -2832,6 +2839,19 @@ mod follower_dusk_tests {
 
     /// BUG: at 18:30 PIKACHU stood pale grey-green behind a warm RED: a Pokemon's classic colour kept only how bright the lit result
     /// was and threw the light's colour away, so it alone was drawn as under white light.
+    #[test]
+    fn a_pokemons_edge_light_takes_the_hours_level() {
+        assert_eq!(super::edge_level(0.3), 0.3);
+        assert_eq!(super::edge_level(1.4), 1.);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let end = shader.find("out.color = vec4<f32>((lit + edge) * lg.tune.z, out.color.a);").expect("where the edge is added");
+        let from = shader[..end].rfind("Every rim but a person's").expect("the edge's level");
+        let block = &shader[from..end];
+        assert!(block.contains("edge *= min(char_light(pbr_input).full / lg.light_ref, vec3<f32>(1.0));"), "{block}");
+        assert!(!block.contains("lg.kind != KIND_CHAR"), "a Pokemon is KIND_CHAR: its edge is left out of the hour's level\n{block}");
+        assert!(shader.contains("col = (albedo + rim) * level;") || shader.contains("(albedo + rim) * level"), "people's own edge is as it was");
+    }
+
     #[test]
     fn a_follower_takes_the_hours_colour_as_the_player_and_a_townsman_do() {
         // A person is drawn by the light's own colour (`char_shading`): warm at dusk, cool at night. The numbers the follower must take too.
