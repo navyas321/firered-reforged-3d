@@ -1031,7 +1031,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                     infos[step['file']] = dict(reading['pictures'])
                     steps[step['file']] = tables(data, reading)
                     further[step['file']] = {}
-                    lent[step['file']] = give_borrowed(waza, data, out_dir, infos[step['file']], further[step['file']])
+                    lent[step['file']] = give_borrowed(waza, data, out_dir, infos[step['file']], further=further[step['file']])
             points.bake(move, waza)
             made = merge(move, records, with_further(manifest['particles'], further))
             for file, pictures in lent.items():
