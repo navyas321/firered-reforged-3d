@@ -2835,7 +2835,9 @@ pub(super) enum FarSet {
     Room,
 }
 pub(super) fn far_set(map: &firered_native_prototype::Map) -> FarSet {
-    if map.indoor {
+    if map.open_sky() {
+        FarSet::Outdoor
+    } else if map.indoor {
         FarSet::Room
     } else if map.map_type == "MAP_TYPE_UNDERGROUND" {
         FarSet::Cave
