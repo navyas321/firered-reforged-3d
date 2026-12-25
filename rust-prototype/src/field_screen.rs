@@ -96,6 +96,15 @@ fn trade_sent(field: &Field, session: &Session, slot: usize) -> Option<firered_n
     trade_sent_in(field.trade_from, &session.data, &session.state, slot)
 }
 
+/// Whether the player came onto `here` by his own step: not while he stands where a script set him down (`set_down`, forgotten once he
+/// has left).
+fn stepped_onto<T: PartialEq>(set_down: &mut Option<T>, here: &T) -> bool {
+    if set_down.as_ref().is_some_and(|cell| cell != here) {
+        *set_down = None;
+    }
+    set_down.is_none()
+}
+
 /// Whom a script names by its command (D-569): the person an `applymovement` moves or a `turnobject` turns; nothing else names anyone.
 fn host_speaker(map: &firered_native_prototype::Map, host: &Host) -> Option<String> {
     match host {
@@ -196,6 +205,8 @@ pub(super) struct Field {
     pub after_whiteout: Option<String>,
     blocked: std::collections::HashSet<String>,
     coord_cell: Option<(String, firered_native_prototype::Cell)>,
+    /// The cell a script left the player on (its walk or its warp): no coordinate trigger fires there until he has left it.
+    set_down: Option<(String, firered_native_prototype::Cell)>,
     /// The title is over the game (`Preferences::title`): the game behind it is nobody's, and no trainer sees it.
     title_up: bool,
     selected: u16,
@@ -555,6 +566,7 @@ impl Field {
             after_whiteout: None,
             blocked: Default::default(),
             coord_cell: None,
+            set_down: None,
             title_up: false,
             selected: 0,
             moved: 0,
@@ -953,6 +965,8 @@ impl Field {
         enabled: bool,
     ) -> Result<(), String> {
         if self.active() {
+            // (the last of these frames leaves where the script put him)
+            self.set_down = Some((simulation.game.map.clone(), simulation.game.position));
             return Ok(());
         }
         // A warp taken since the last load is a map load too, also onto the same map (FireRed's LoadMapFromWarp).
@@ -1121,7 +1135,9 @@ impl Field {
         if address.is_none() {
             address = self.actor_data.table(&self.data, &map, 2, &session.state)?;
         }
-        if fresh && address.is_none() {
+        // FireRed runs a step's script only after the player's own step (field_control_avatar.c ProcessPlayerFieldInput, `tookStep`).
+        let own = stepped_onto(&mut self.set_down, &cell);
+        if fresh && own && address.is_none() {
             self.coord_cell = Some(cell);
             // A made zone has no FireRed people or triggers of its own.
             let here = self.actor_data.maps.get(&map).map(|m| m.coord_at(simulation.game.position, simulation.game.elevation, &session.state)).transpose()?.flatten();
@@ -2513,6 +2529,7 @@ fn warp_by_script(field: &mut Field, simulation: &mut Simulation, session: &mut 
     field.entry = std::collections::VecDeque::from([3, 1, 4, 5]);
     field.blocked.clear();
     field.coord_cell = None;
+    field.set_down = Some((simulation.game.map.clone(), simulation.game.position));
     field.entering = true;
     simulation.game.script_locked = true;
     simulation.game.dialogue = None;
@@ -8274,6 +8291,15 @@ fn begin_map_load(session: &mut Session, world: &firered_native_prototype::World
 #[cfg(test)]
 mod map_load_tests {
     use super::*;
+    #[test]
+    fn a_trigger_fires_on_the_player_s_own_step_and_never_where_a_script_sets_him_down() {
+        let mut set_down = Some("the door");
+        assert!(!super::stepped_onto(&mut set_down, &"the door"), "a script put him there");
+        assert!(!super::stepped_onto(&mut set_down, &"the door"), "and he still stands there");
+        assert!(super::stepped_onto(&mut set_down, &"the mat"), "his own step off it");
+        assert!(super::stepped_onto(&mut set_down, &"the door"), "and his own step back");
+    }
+
 
     /// BL-3200 (the owner: "red teleports if talking to someone / something while being a little off center from a cell"):
     /// in free movement a script that does not move the player leaves him exactly where he stood, facing what it left him
