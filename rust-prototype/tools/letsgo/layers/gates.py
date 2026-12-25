@@ -4,6 +4,9 @@ import json
 import os
 import re
 
+import anchors
+import close
+
 PIECES = ("door", "wall", "curtain", "gimmick")  # the zone's object models that shut a way
 NEAR = 2
 REACH = 4  # cells round the matched ones a gate is set in
@@ -114,6 +117,103 @@ def signs_on_doors_of(world):
                 json.dump(data, f, separators=(",", ":"))
         total += moved
     return total
+
+
+def off_gates(layer, place, zone):
+    """Nobody and nothing is laid on a gate's own cell unless FireRed has it on one: it is drawn inside the shutter or the door. One the
+    pairing set there takes the nearest free floor that is reached from the place's own ways with every gate shut, shutting no way itself.
+    A counter is furniture its keeper stands at. -> [(id, from, to)]; changes layer["cells"]."""
+    gates = [g for g in layer.get("gates", []) if g.get("make") != "counter"]
+    shut = {tuple(c) for g in gates for c in g["cells"]}
+    back = {(n[2], n[3]): (n[0], n[1]) for n in layer.get("named", [])}
+    theirs = {back[c] for c in shut if c in back}
+    at = {"npc:%d" % n["local_id"]: tuple(n["at"]) for n in place.get("npcs", [])}
+    at.update({"hidden:%d,%d" % tuple(h["at"]): tuple(h["at"]) for h in place.get("hidden_items", [])})
+    cells = {i: tuple(c) for i, c in layer.get("cells", {}).items()}
+    there = [i for i in sorted(cells) if cells[i] in shut and i in at and at[i] not in theirs]
+    if not there:
+        return []
+    walked = {(x, y) for y, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "."} | {tuple(c) for c in layer.get("open", [])}
+    walked -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+    floor, moved = walked - shut, []
+    ways = {i: {c} for i, c in cells.items() if i.startswith("warp:")}
+    for ident in there:
+        others = {c for i, c in cells.items() if i != ident and not i.startswith("warp:")}
+        reached = set().union(set(), *(anchors.distances(floor - others, w) for w, in ways.values() if w in floor))
+        goals = dict(ways, **{i: {(x + dx, y + dy) for dx, dy in anchors.STEPS} for i, (x, y) in cells.items() if i != ident and i.startswith(("npc:", "hidden:", "sign:"))})
+        x, y = cells[ident]
+        for c in sorted(reached - others - {w for w, in ways.values()}, key=lambda c: (abs(c[0] - x) + abs(c[1] - y), c[1], c[0])):
+            if not close.shuts_a_way(floor - others, goals, c):
+                moved.append((ident, list(cells[ident]), list(c)))
+                cells[ident], layer["cells"][ident] = c, list(c)
+                layer.get("spots", {}).pop(ident, None)
+                break
+    return moved
+
+
+def off_gates_of(world, maps):
+    """off_gates over every written layer of the world. -> report lines."""
+    folder, out = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            data = json.load(f)
+        moved = []
+        for layer in [data] + data.get("also", []):
+            path = os.path.join(world, "zones", "%s.json" % layer["zone"])
+            if layer.get("firered") in maps and os.path.isfile(path):
+                with open(path, encoding="utf-8") as f:
+                    zone = json.load(f)
+                moved += off_gates(layer, maps[layer["firered"]], zone)
+        if moved:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+            out += ["%s: %s off a gate's cell %s -> %s" % (name[:-5], i, a, b) for i, a, b in moved]
+    return out
+
+
+def apart(layer):
+    """A made gate's cells that do not touch by a side are gates of their own, each drawn straight: two that touch at a corner alone were one
+    piece leaning across the floor. Three or more along one diagonal are a slanted line, and stay one gate. A gate with the zone's own piece stays as it is. -> how many gates more; changes layer["gates"]."""
+    out = []
+    for gate in layer.get("gates", []):
+        if gate.get("model"):
+            out.append(gate)
+            continue
+        left = {tuple(c) for c in gate["cells"]}
+        all_ = set(left)
+        slant = lambda x, y, dx, dy: (x + dx, y + dy) in all_ and ((x - dx, y - dy) in all_ or (x + 2 * dx, y + 2 * dy) in all_)
+        while left:
+            part = [min(left, key=lambda c: (c[1], c[0]))]
+            left.discard(part[0])
+            for x, y in part:
+                along = [(x + dx, y + dy) for dx in (1, -1) for dy in (1, -1) if slant(x, y, dx, dy)]
+                for n in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] + along:
+                    if n in left:
+                        left.discard(n)
+                        part.append(n)
+            out.append(dict(gate, cells=[list(c) for c in sorted(part, key=lambda c: (c[1], c[0]))]))
+    more = len(out) - len(layer.get("gates", []))
+    if more:
+        layer["gates"] = out
+    return more
+
+
+def apart_of(world):
+    """apart over every written layer of the world. -> report lines."""
+    folder, lines = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            data = json.load(f)
+        more = sum(apart(layer) for layer in [data] + data.get("also", []))
+        if more:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+            lines.append("%s: %d more gates, each straight" % (name[:-5], more))
+    return lines
 
 
 def started(laid, named, walked):

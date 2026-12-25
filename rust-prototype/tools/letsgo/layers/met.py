@@ -254,10 +254,16 @@ def _each(folder, data, step):
 
 
 def _zones(folder):
-    """(the zones by id, the cells a door arrives on by zone)."""
+    """(the zones by id, the cells a door arrives on by zone): those index.json names, which this run's reader has just written; a zone an
+    earlier run added stands in the folder of an updated install alone, and its doors are not read."""
     zones, arrivals = {}, {}
+    index = os.path.join(folder, "index.json")
+    listed = None
+    if os.path.isfile(index):
+        with open(index, encoding="utf-8") as f:
+            listed = set(json.load(f)["zones"])
     for name in sorted(os.listdir(os.path.join(folder, "zones"))):
-        if name.endswith(".json"):
+        if name.endswith(".json") and (listed is None or name[:-5] in listed):
             with open(os.path.join(folder, "zones", name), encoding="utf-8") as f:
                 zones[name[:-5]] = json.load(f)
     for z in zones.values():

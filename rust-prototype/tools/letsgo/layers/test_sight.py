@@ -4,8 +4,10 @@ import math
 import os
 
 import numpy as np
+import pytest
 
 import sight
+import small_world
 
 OPEN = (math.radians(32), 10.5)
 BOX = (math.atan2(9.12 - 1.0, 7.24), math.hypot(9.12 - 1.0, 7.24))
@@ -228,3 +230,38 @@ def test_a_made_places_left_over_model_is_not_judged(tmp_path, monkeypatch):
     (tmp_path / "zones" / "t.json").write_text(json.dumps({"source": None}), encoding="utf-8")
     (tmp_path / "dressed").write_text("", encoding="utf-8")      # the second dress wrote it: it is the place's
     assert len(sight.cover(str(tmp_path), "t", {})) == 1
+
+
+def test_the_layers_step_lays_the_same_world_over_an_earlier_run_s_files(tmp_path, monkeypatch):
+    """An updated install's world holds the last run's models and pieces while this run's layers are laid: the camera is judged after the
+    maker alone, on this run's own, never here."""
+    small_world.make(str(tmp_path / "new"))
+    old = tmp_path / "old"
+    (old / "models").mkdir(parents=True)
+    (old / "models" / "town001.json").write_text('{"pieces": []}')
+    monkeypatch.setattr(sight, "judge", lambda world, data: pytest.fail("the layers' step judged against the models lying there"))
+    small_world.make(str(old))
+    files = lambda root: {p.name: p.read_text(encoding="utf-8") for p in sorted((root / "layers").iterdir())}
+    assert files(tmp_path / "new") == files(old)
+
+
+def test_a_piece_placed_many_times_is_read_once(tmp_path, monkeypatch):
+    os.makedirs(tmp_path / "zones"), os.makedirs(tmp_path / "models")
+    (tmp_path / "zones" / "t.json").write_text(json.dumps({"zone": "t"}))
+    rows = [{"model": "pieces/tree.glb", "at": [x, 0, 0]} for x in range(5)]
+    (tmp_path / "models" / "t.json").write_text(json.dumps({"pieces": rows}))
+    read = []
+    monkeypatch.setattr(sight.unseen, "parts", lambda path: read.append(path) or [("tree", np.zeros((1, 3, 3)))])
+    monkeypatch.setattr(sight.unseen, "stood", lambda t, row: t)
+    assert len(sight.cover(str(tmp_path), "t", {})) == 5 and len(read) == 1
+
+
+def test_a_place_with_nobody_to_judge_loads_no_model(tmp_path, monkeypatch):
+    for sub in ("layers", "zones", "data"):
+        os.makedirs(tmp_path / sub)
+    (tmp_path / "layers" / "t.json").write_text(json.dumps({"zone": "t", "firered": "p", "cells": {"sign:1,1": [1, 1]}}))
+    (tmp_path / "zones" / "t.json").write_text(json.dumps({"zone": "t", "kind": "town", "cells": ["..."] * 3}))
+    (tmp_path / "data" / "world.json").write_text(json.dumps({"maps": [{"id": "p", "npcs": []}]}))
+    (tmp_path / "data" / "field.json").write_text("{}")
+    monkeypatch.setattr(sight, "cover", lambda *a, **k: pytest.fail("a model was loaded for a place with nobody in it"))
+    assert sight.judge(str(tmp_path), str(tmp_path / "data")) == []

@@ -15,12 +15,13 @@ def sill(pitch):
     return math.floor(50 * math.tan(math.radians(pitch))) / 100
 
 
-INNER = 1.8      # how high a wall run inside a room stands at most: Let's Go's own (Silph Co.'s), with its own top
+INNER = 0.8      # how high a wall cell inside a room stands at most: a counter's height, with its own top (BUG-147b0868)
 
 
 def inside(floor, x, z):
-    """A cell of a wall run inside the room, one or two thick: floor within two cells on both its sides, across or along."""
-    return any(all(any((x + dx * s * k, z + dz * s * k) in floor for k in (1, 2)) for s in (-1, 1)) for dx, dz in ((1, 0), (0, 1)))
+    """A wall cell inside the room, not of its outer wall: floor on both its sides, across or along, however thick the block."""
+    across, along = [a for a, b in floor if b == z], [b for a, b in floor if a == x]
+    return any(c and min(c) < at < max(c) for c, at in ((across, x), (along, z)))
 
 
 def capped(floor, x, z, height, pitch):
@@ -32,7 +33,7 @@ def capped(floor, x, z, height, pitch):
     return min(height, math.floor(100 * (z - (max(north) + 0.5)) * math.tan(math.radians(pitch))) / 100)
 
 
-def walls(cells, height, pitch, repeat=1.0, shown=()):
+def walls(cells, height, pitch, repeat=1.0, stood=(), shown=()):
     """[(wall cell, 'wall' | 'sill', [(point, picture point)] x 4, the way it looks)] of a room whose rows are `cells`: '.' floor, '~' water (floor too, but with no wall at the grid's edge), any other a wall. `shown`: wall cells somebody or a ball stands on, seen over the walls south of them as floor is."""
     rows = len(cells)
     floor = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c in '.~'}
@@ -42,7 +43,7 @@ def walls(cells, height, pitch, repeat=1.0, shown=()):
     # past the grid's north, west and east edges is wall too: a floor that reaches an edge leaves no cell of the grid for it
     for z in range(-1, rows):
         for x in range(-1, wide + 1):
-            if (x, z) in floor:
+            if (x, z) in floor or ((x, z) in stood and inside(floor, x, z)):      # a thing stands there: no block over it
                 continue
             lit = [(dx, dz) for dx, dz in SIDES if (x + dx, z + dz) in floor]
             if not (0 <= z < rows and 0 <= x < len(cells[z])):      # a harbour's hall stands open to the sea: no wall at its water's edge
@@ -64,7 +65,7 @@ def walls(cells, height, pitch, repeat=1.0, shown=()):
     return out
 
 
-def lid(cells, height, reach, south, pitch=None):
+def lid(cells, height, reach, south, pitch=None, stood=()):
     """walls()'s rows of the black that closes a room (D-1665): flat at the walls' `height` over its wall cells and `reach` cells past the grid
     north, west and east, and at UNDER `south` cells past it to the south, and over a south wall, under the floor's level."""
     rows, wide = len(cells), max((len(row) for row in cells), default=0)
@@ -72,7 +73,7 @@ def lid(cells, height, reach, south, pitch=None):
     out = []
     for z in range(-reach, rows + south):
         for x in range(-reach, wide + reach):
-            if (x, z) in floor or inside(floor, x, z):      # an inner run shows its own top
+            if (x, z) in floor or inside(floor, x, z):      # an inner run shows its own top (or the thing on it does)
                 continue
             below = z >= rows or (any((x, n) in floor for n in range(z)) and not any((x, n) in floor for n in range(z + 1, rows)))
             low = pitch is not None and capped(floor, x, z, height, pitch) < height      # over a low wall: its own top is seen
