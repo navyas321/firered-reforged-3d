@@ -367,6 +367,44 @@ def cell_waves(romfs, out_dir, cues, sounds=None):
     return {s['cue']: s['waves'] for s in steps if s.get('waves')}
 
 
+def placed_emitters(data, read):
+    """The scene's emitters, each that does not move standing at its own place in the room (`read` with `world`): read from no
+    place, the slide's smoke lay 7 m from where it rises. A part with a path keeps its own."""
+    emitters = read(data)
+    for e, there in zip(emitters, read(data, world=True)):
+        if 'path' not in e and 'path' in there:
+            e['path'] = there['path']
+    return emitters
+
+
+def unseen_offsets(emitters, out_dir):
+    """An emitter whose picture holds two offsets (red and green, no blue, no see-through: where the screen behind it is bent
+    from) is shown by nothing here: drawn as a colour it laid a yellow sheet over the whole picture."""
+    from PIL import Image
+    for e in emitters:
+        file = e.get('picture', {}).get('file')
+        if not file or not os.path.isfile(os.path.join(out_dir, file)):
+            continue
+        with Image.open(os.path.join(out_dir, file)) as img:
+            red, green, blue, alpha = img.convert('RGBA').getextrema()
+        if blue == (0, 0) and alpha == (255, 255) and red[0] != red[1] and green[0] != green[1]:
+            e['alpha'] = [[0.0, 0.0]]
+    return emitters
+
+
+# Of its colour, what the computer's light adds to the wall behind in Let's Go's own frame (+45, +57, +50 of 203, 255, 255: a reading).
+SCREEN_LIGHT = 0.22
+
+
+def screen_lights(emitters):
+    """A `light` of the scene lights what is there: added, never laid over it."""
+    for e in emitters:
+        if e.get('name') == 'light' and e.get('blend') == 'over':
+            e['blend'] = 'add'
+            e['alpha'] = [[k[0], round(k[1] * SCREEN_LIGHT, 4)] for k in e['alpha']]
+    return emitters
+
+
 def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slots=None, convert_model=None, convert_actor=None, sounds=None, read_path=None, read_infos=None):
     """assets/letsgo_effects/cell/: BILL's cell separator (`cell_scene`), from the player's own file: cell.json with the particle
     files' emitters, their pictures, the effect models the sequence names, and its people and Pokemon each with the sequence's own
@@ -376,7 +414,7 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
     read_path = read_path or nidorino_path
     if read_particles is None:
         from moves import lg_particles
-        read_particles = lg_particles.read
+        read_particles = lambda data: placed_emitters(data, lg_particles.read)
     demo = os.path.join(romfs, DEMO)
     infos = {}
     real = read_slots is None
@@ -396,7 +434,7 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
             infos.clear()
             infos.update(read_infos(data))
             slots = read_slots(data, os.path.join(out_dir, 'pictures'))
-            manifest['files'][os.path.basename(p)] = worn(os.path.basename(p), read_particles(data), slots, infos, out_dir)
+            manifest['files'][os.path.basename(p)] = screen_lights(unseen_offsets(worn(os.path.basename(p), read_particles(data), slots, infos, out_dir), out_dir))
         elif model:
             root, home, name = model.groups()
             # written under the name of the motion that moves it (`cell_screen` asks by the clip's), its own where none does

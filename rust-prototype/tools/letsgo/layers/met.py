@@ -10,9 +10,15 @@ import sys
 import anchors
 import close
 import own_people
+import zone_form
 
 STEPS = anchors.STEPS
 LOOK = {"FACE_UP": [(0, -1)], "FACE_DOWN": [(0, 1)], "FACE_LEFT": [(-1, 0)], "FACE_RIGHT": [(1, 0)]}
+
+
+def _ledges(zone):
+    """The zone's one-way cells, each with the way it is jumped."""
+    return {(x, y): zone_form.SIDES[zone_form.LEDGES[c]] for y, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in zone_form.LEDGES}
 
 
 def _walked(layer, zone, arrivals, place):
@@ -35,7 +41,7 @@ def _walked(layer, zone, arrivals, place):
     seen = set()
     for seed in seeds:
         if seed not in seen:
-            seen |= set(anchors.distances(walk, seed))
+            seen |= set(anchors.distances(walk, seed, _ledges(zone)))
     return floor, seen & walk, people
 
 
@@ -82,6 +88,58 @@ def unmet(place, zone, layer, arrivals):
     return out
 
 
+def _fire_red(place):
+    """FireRed's own ground: (walked cells, ledges)."""
+    walked, ledges = zone_form.fr_grid(place)
+    return walked, ledges
+
+
+def _side(at, walked):
+    return [c for c in ((at[0] + dx, at[1] + dy) for dx, dy in STEPS) if c in walked]
+
+
+def unmet_ways(place, zone, layer, arrivals):
+    """[(warp event, why)]: a door or warp with no floor before it, or cut off in the made world from a way FireRed joins it to."""
+    walked, ledges = _fire_red(place)
+    ways = {"warp:%d,%d" % tuple(w["at"]): tuple(w["at"]) for w in place.get("warps", [])}
+    laid = {i: tuple(layer["cells"][i]) for i in ways if i in layer["cells"]}
+    out = []
+    for ident, at in laid.items():
+        floor, _, people = _walked(layer, zone, arrivals, place)
+        near = [c for c in [at] + [(at[0] + dx, at[1] + dy) for dx, dy in STEPS] if c in floor - people]
+        if not near:
+            out.append((ident, "no floor before it"))
+            continue
+        theirs = set()
+        for c in _side(ways[ident], walked) + ([ways[ident]] if ways[ident] in walked else []):
+            theirs |= set(anchors.distances(walked, c, ledges))
+        joined = [o for o in laid if o != ident and any(c in theirs for c in _side(ways[o], walked) + [ways[o]])]
+        if not joined:
+            continue
+        ours = set()
+        for c in near:
+            ours |= set(anchors.distances(floor - people, c, _ledges(zone)))
+        if not any(tuple(n) in ours for o in joined for n in [laid[o]] + [(laid[o][0] + dx, laid[o][1] + dy) for dx, dy in STEPS]):
+            out.append((ident, "cut off from a way FireRed joins it to"))
+    return out
+
+
+def unmet_read(place, zone, layer, arrivals):
+    """[(sign or hidden item event, why)]: no walked cell beside it, where FireRed has one. The game reads a sign from any side
+    (lib.rs interact takes the cell ahead), so the side FireRed reads it from is not asked."""
+    walked, _ = _fire_red(place)
+    floor, seen, people = _walked(layer, zone, arrivals, place)
+    out = []
+    for kind, key in (("sign", "signs"), ("hidden", "hidden_items")):
+        for s in place.get(key, []):
+            ident = "%s:%d,%d" % ((kind,) + tuple(s["at"]))
+            if ident not in layer["cells"] or not _side(tuple(s["at"]), walked):
+                continue
+            if not _side(tuple(layer["cells"][ident]), seen):
+                out.append((ident, "no walked cell beside it to read it from"))
+    return out
+
+
 def mend(place, zone, layer, arrivals):
     """Each trainer and item ball of the layer that cannot be met takes the nearest free floor on which it can, where standing there
     takes no walked cell from anything else. -> how many moved; changes layer["cells"]."""
@@ -102,9 +160,68 @@ def mend(place, zone, layer, arrivals):
     return moved
 
 
+def unmet_own(ours, place, zone, layer, arrivals):
+    """[(id, why)] of the game's own people and things (own-scenes.json rows of this place): each has a walked cell beside it."""
+    _, seen, _ = _walked(layer, zone, arrivals, place)
+    out = []
+    for p in ours:
+        at = layer["cells"].get("npc:%d" % p["local_id"]) or own_people.plan_cell(own_people.known_of(place, layer), tuple(p["at"]))
+        if at is None:
+            out.append((p["id"], "not laid"))
+        elif not _side(tuple(at), seen):
+            out.append((p["id"], "no walked cell beside it"))
+    return out
+
+
+def own(folder, data, table=own_people.TABLE):
+    """unmet_own over the world. -> ([(id, map, why)], how many asked)."""
+    with open(os.path.join(data, "world.json"), encoding="utf-8") as f:
+        maps = {m["id"]: m for m in json.load(f)["maps"]}
+    with open(table, encoding="utf-8") as f:
+        rows = [p for p in json.load(f)["people"] if p.get("built", True)]
+    zones, arrivals = _zones(folder)
+    layers = {}
+    for name in sorted(os.listdir(os.path.join(folder, "layers"))):
+        if name.endswith(".json"):
+            with open(os.path.join(folder, "layers", name), encoding="utf-8") as f:
+                got = json.load(f)
+            for x in [got] + got.get("also", []):
+                layers.setdefault(x["firered"], []).append(x)
+    out = []
+    for where in sorted({p["map"] for p in rows}):
+        mine = [p for p in rows if p["map"] == where]
+        found = None
+        for layer in layers.get(where, []):  # a place on two zones: one that fails on every one of them fails
+            got = dict(unmet_own(mine, maps[where], zones[layer["zone"]], layer, arrivals))
+            found = got if found is None else {k: v if v != "not laid" else got.get(k, v) for k, v in found.items() if k in got}
+        out += [(k, where, v) for k, v in (found if found is not None else {p["id"]: "not laid" for p in mine}).items()]
+    return out, len(rows)
+
+
+def mend_read(place, zone, layer, arrivals):
+    """Each sign and hidden item with no walked cell to read it from takes the nearest free cell that has one, a wall or furniture where
+    there is one. -> how many moved; changes layer["cells"]."""
+    moved = 0
+    floor, _, _ = _walked(layer, zone, arrivals, place)
+    rows = zone["cells"]
+    own = [(x, y) for y, row in enumerate(rows) for x, c in enumerate(row) if c != " "]
+    for ident, _ in unmet_read(place, zone, layer, arrivals):
+        x, y = layer["cells"][ident]
+        held = {tuple(v) for v in layer["cells"].values()} | {tuple(c) for t in layer.get("triggers", []) for c in t["cells"]}
+        held |= {tuple(c) for d in zone.get("doors", []) for c in d["cells"]} | {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
+        for c in sorted(set(own) - held, key=lambda c: (c in floor, abs(c[0] - x) + abs(c[1] - y), c[1], c[0])):
+            layer["cells"][ident] = list(c)
+            if ident not in dict(unmet_read(place, zone, layer, arrivals)):
+                moved += 1
+                break
+            layer["cells"][ident] = [x, y]
+    return moved
+
+
 def mend_world(folder, data):
     """`mend` over every written layer of the world. -> [report line]."""
-    return ["%s: %d trainers or item balls moved to where they can be met" % (name, n) for name, n in _each(folder, data, mend) if n]
+    out = ["%s: %d trainers or item balls moved to where they can be met" % (name, n) for name, n in _each(folder, data, mend) if n]
+    return out + ["%s: %d signs or hidden items moved to where they can be read" % (name, n) for name, n in _each(folder, data, mend_read) if n]
 
 
 def _each(folder, data, step):
@@ -171,7 +288,34 @@ def world(folder, data):
     return out, asked
 
 
+def others(folder, data):
+    """[(place, event, made cell, why)] of every door, warp, sign and hidden item over the written layers, and how many were asked."""
+    with open(os.path.join(data, "world.json"), encoding="utf-8") as f:
+        maps = {m["id"]: m for m in json.load(f)["maps"]}
+    zones, arrivals = _zones(folder)
+    out, asked = [], 0
+    for name in sorted(os.listdir(os.path.join(folder, "layers"))):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, "layers", name), encoding="utf-8") as f:
+            got = json.load(f)
+        for layer in [got] + got.get("also", []):
+            if layer["firered"] in maps and layer["zone"] in zones:
+                place, zone = maps[layer["firered"]], zones[layer["zone"]]
+                asked += sum(1 for i in layer["cells"] if i.startswith(("warp:", "sign:", "hidden:")))
+                for ident, why in unmet_ways(place, zone, layer, arrivals) + unmet_read(place, zone, layer, arrivals):
+                    out.append((layer["firered"], ident, layer["cells"][ident], why))
+    return out, asked
+
+
 if __name__ == "__main__":
+    for row in others(sys.argv[1], sys.argv[2])[0]:
+        print("%s %s made %s: %s" % row)
+    print("%d doors, warps, signs and hidden items asked, %d fail" % (others(sys.argv[1], sys.argv[2])[1], len(others(sys.argv[1], sys.argv[2])[0])))
+    mine, many = own(sys.argv[1], sys.argv[2])
+    for row in mine:
+        print("%s on %s: %s" % row)
+    print("%d of the game's own asked, %d cannot be met" % (many, len(mine)))
     found, asked = world(sys.argv[1], sys.argv[2])
     for row in found:
         print("%s %s FireRed %s made %s: %s" % row)

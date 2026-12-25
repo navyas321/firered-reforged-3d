@@ -4392,3 +4392,15 @@ def test_the_trunk_row_under_a_town_s_two_by_two_is_the_same_tree():
     assert stood(['....', '####', '####', '####', '....']) == [(1.0, 3.0), (3.0, 3.0)]
     # five deep: a tree, then a tree with its base
     assert stood(['..', '##', '##', '##', '##', '##', '..']) == [(1.0, 2.0), (1.0, 5.0)]
+
+
+def test_a_tanoby_chamber_stands_in_the_pokemon_tower_s_stone_not_a_cave():
+    """D-1760: FireRed's seven chambers are cut stone blocks on pale paving; they were dressed as a cave, each block a near-black cave wall."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    chambers = ['tanoby_ruins_%s_chamber' % n for n in ('dilford', 'liptoo', 'monean', 'rixy', 'scufib', 'viapois', 'weepth')]
+    assert [make_zone.dress_kind(dict(zone=n, kind='cave', tileset='tanoby_ruins')) for n in chambers] == ['room_tanoby'] * 7
+    entry = table['kinds']['room_tanoby']
+    assert 'room_tanoby' in table['made'] and entry['from'] == entry['rock']['from'] == 't005r0303'
+    assert entry['floor'] == 'floor01_t005r03_ref' and all(m.endswith('_t005r03') for m in entry['rock']['material'] + [entry['wall']])
+    assert make_zone.dress_kind(dict(zone='altering_cave', kind='cave', tileset='rock_tunnel')) == 'cave', 'a natural cave stays one'

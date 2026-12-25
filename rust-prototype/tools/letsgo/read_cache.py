@@ -65,16 +65,26 @@ def keep(cache, world, data, romfs, after=None):
                 rel = os.path.relpath(path, folder)
                 if not any(_passing(part) for part in rel.split(os.sep)):
                     inputs.append([root, rel.replace(os.sep, '/'), listed, _digest(path, listed)])
-    shutil.rmtree(cache, ignore_errors=True)
-    os.makedirs(cache)
-    for name in FOLDERS:
-        if os.path.isdir(os.path.join(world, name)):
-            shutil.copytree(os.path.join(world, name), os.path.join(cache, name))
-    for name in FILES:
-        if os.path.isfile(os.path.join(world, name)):
-            shutil.copy2(os.path.join(world, name), os.path.join(cache, name))
-    with open(os.path.join(cache, 'manifest.json'), 'w', encoding='utf-8') as f:      # last: a half-kept one is not taken
-        json.dump(dict(romfs=romfs, inputs=inputs, after=_mark(after)), f)
+    # written beside and given its name when whole: another run's keeping or taking never finds half of one (tools/world_run.py side by side)
+    new, old = '%s.%d.new' % (cache, os.getpid()), '%s.%d.old' % (cache, os.getpid())
+    try:
+        shutil.rmtree(new, ignore_errors=True)
+        os.makedirs(new)
+        for name in FOLDERS:
+            if os.path.isdir(os.path.join(world, name)):
+                shutil.copytree(os.path.join(world, name), os.path.join(new, name))
+        for name in FILES:
+            if os.path.isfile(os.path.join(world, name)):
+                shutil.copy2(os.path.join(world, name), os.path.join(new, name))
+        with open(os.path.join(new, 'manifest.json'), 'w', encoding='utf-8') as f:
+            json.dump(dict(romfs=romfs, inputs=inputs, after=_mark(after)), f)
+        if os.path.isdir(cache):
+            os.rename(cache, old)
+        os.rename(new, cache)
+    except OSError:      # nothing kept is no fault: the next run reads for itself
+        pass
+    shutil.rmtree(new, ignore_errors=True)
+    shutil.rmtree(old, ignore_errors=True)
 
 
 def _stale(cache, data, romfs):
@@ -105,11 +115,14 @@ def take(cache, world, data, romfs, say=print, after=None, what='the reading'):
             say('world: %s is made again: %s changed since it was kept' % (what, changed))
         return False
     shutil.rmtree(os.path.join(world, 'layers'), ignore_errors=True)
-    for name in FOLDERS:
-        if os.path.isdir(os.path.join(cache, name)):
-            shutil.copytree(os.path.join(cache, name), os.path.join(world, name), dirs_exist_ok=True)
-    for name in FILES:
-        if os.path.isfile(os.path.join(cache, name)):
-            shutil.copy2(os.path.join(cache, name), os.path.join(world, name))
+    try:
+        for name in FOLDERS:
+            if os.path.isdir(os.path.join(cache, name)):
+                shutil.copytree(os.path.join(cache, name), os.path.join(world, name), dirs_exist_ok=True)
+        for name in FILES:
+            if os.path.isfile(os.path.join(cache, name)):
+                shutil.copy2(os.path.join(cache, name), os.path.join(world, name))
+    except (OSError, shutil.Error):      # swapped away meanwhile: made again
+        return False
     say('world: %s is taken as it was: nothing it was made from changed' % what)
     return True

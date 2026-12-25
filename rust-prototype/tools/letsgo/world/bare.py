@@ -123,8 +123,8 @@ def floored(zone):
             if c == '.' or c != '~' and z < len(under) and x < len(under[z]) and under[z][x] != ' ' and under[z][x] not in water}
 
 
-def report(world, say):
-    """Says a line for every place and one for all, then one for the land over water; returns {place: its count of bare cells} of those above
+def report(world, say, only=None):
+    """`only`: a run of named places counts those alone. Says a line for every place and one for all, then one for the land over water; returns {place: its count of bare cells} of those above
     0."""
     zones = {}
     folder = os.path.join(world, 'zones')
@@ -140,6 +140,8 @@ def report(world, say):
         return known[name]
 
     for name, zone in zones.items():
+        if only is not None and name not in only:
+            continue
         try:
             # a walk rock walls in on every side is drawn as rock (made_ground.closed): nothing comes to it, so no floor is owed there
             walked = {(x, z): c for z, row in enumerate(made_ground.closed(zone).get('cells', [])) for x, c in enumerate(row) if c in '.~'}
