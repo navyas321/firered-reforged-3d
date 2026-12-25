@@ -1995,7 +1995,8 @@ mod default_folder_tests {
 
 #[cfg(test)]
 mod kept_glb_tests {
-    use super::{Placed, animated, motions, stood};
+    use super::{Placed, animated, motions, solid_lots, stood};
+    use crate::Cell;
     use std::path::Path;
 
     /// A GLB of one triangle at height `y`, with one motion of the given name.
