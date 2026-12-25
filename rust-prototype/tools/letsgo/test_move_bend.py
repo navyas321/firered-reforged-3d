@@ -86,3 +86,59 @@ def test_a_picture_no_move_holds_is_taken_from_the_scenes_the_moves_own_first(tm
 
 def test_hyper_beams_screen_cards_are_no_longer_switched_off():
     assert 'open' not in made.STAND_INS[63]
+
+
+THIRD = {'file': 'grain', 'slot': 2, 'wrap': ['repeat', 'repeat']}
+
+
+def joined(tmp_path, slots, said, masked=True, **more):
+    """A bend emitter's record after `lay`: its mask's alpha is 0.4, its colour 0.1 grey; the third picture's red is 0.3."""
+    os.makedirs(tmp_path / 'pictures', exist_ok=True)
+    for name, pixel in (('map', (200, 100, 0, 51)), ('disc', (26, 26, 26, 102)), ('grain', (77, 0, 0, 255))):
+        Image.new('RGBA', (4, 4), pixel).save(tmp_path / 'pictures' / (name + '.png'))
+    e = record(slots, said=said, bend_masked=masked, **more)
+    made.lay({'f': [e]}, {'f': {n: {'map': made.SAME, 'fmt': 0x0b01} for n in ('map', 'disc', 'grain')}}, str(tmp_path))
+    return e
+
+
+def pixel(tmp_path, one):
+    with Image.open(tmp_path / one['file']) as img:
+        return img.convert('RGBA').getpixel((1, 1))
+
+
+def near(a, b):
+    return abs(a - b * 255) <= 2
+
+
+CONFUSION = {'_AlphaTexture1BlendType': 0, '_AlphaTexture2BlendType': 1, '_AlphaTexture2Channel': 1}
+
+
+def test_a_balls_alpha_is_its_pictures_joined_and_its_shift_goes_by_their_product(tmp_path):
+    e = joined(tmp_path, [MAP, MASK, THIRD], CONFUSION)
+    assert near(pixel(tmp_path, e['picture']['second'])[3], 0.7) and near(pixel(tmp_path, e['picture']['scale'])[3], 0.12)
+    assert 'pictures' not in e and 'said' not in e
+
+
+def test_a_rings_shift_is_not_masked_and_its_alpha_is_the_same(tmp_path):
+    e = joined(tmp_path, [MAP, MASK, THIRD], CONFUSION, masked=False)
+    assert near(pixel(tmp_path, e['picture']['second'])[3], 0.7) and 'scale' not in e['picture']
+
+
+def test_an_alpha_over_one_is_cut_only_at_the_end(tmp_path):
+    # TELEPORT: (first + 1) times the second: 1.4 times 0.3
+    e = joined(tmp_path, [MAP, MASK, THIRD], {'_AlphaTexture1BlendType': 1, '_AlphaTexture2BlendType': 0, '_AlphaTexture2Channel': 1})
+    assert near(pixel(tmp_path, e['picture']['second'])[3], 1.4 * 77 / 255)
+
+
+def test_a_glass_keeps_its_own_pictures_colour_for_the_two_colours(tmp_path):
+    # AQUA JET: the scene plus the picture's colour, taken from the second colour to the first
+    e = joined(tmp_path, [MAP, MASK], {'_AlphaTexture1BlendType': 1, '_ColorTexture1BlendType': 1},
+               colour=[[0.0, 0.676, 1.0, 1.0]], colour_2=[[0.0, 0.0, 0.0, 0.187]])
+    assert e['combine'] == 'mix' and pixel(tmp_path, e['picture']['second'])[:3] == (26, 26, 26)
+    assert pixel(tmp_path, e['picture']['second'])[3] == 255 and near(pixel(tmp_path, e['picture']['scale'])[3], 0.4)
+
+
+def test_a_map_whose_alpha_channel_says_whole_is_kept_whole(tmp_path):
+    # STEALTH ROCK's rocks: the map's own alpha does not scale the shift.
+    e = joined(tmp_path, [MAP, MASK], {'_AlphaTexture0Channel': 2})
+    assert pixel(tmp_path, e['picture']) == (200, 100, 0, 255)
