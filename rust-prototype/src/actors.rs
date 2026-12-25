@@ -680,6 +680,15 @@ fn own_class_graphics(map: &str, object: &Object, graphics: String) -> String {
     }
 }
 
+/// A WORKER_M who serves across a counter (a prize, a ticket or a gate clerk) is drawn as the Mart's clerk, not as an engineer: decided by
+/// where he stands, never by the map.
+fn counter_dress(map: &crate::Map, at: Cell, graphics: String) -> String {
+    if graphics == "OBJ_EVENT_GFX_WORKER_M" && map.served_across_a_counter(at) {
+        return format!("{graphics}{}{}", crate::people_models::CLASS_MARK, crate::people_models::BEHIND_COUNTER);
+    }
+    graphics
+}
+
 impl Actors {
     pub fn load(
         &mut self,
@@ -998,10 +1007,10 @@ impl Actors {
                 // The elevation the person has on its cell now (BUG-77067ad1), not its template's.
                 elevation: a.current_elevation(here),
                 movement: format!("{}", a.object.movement),
-                graphics: own_class_graphics(&self.map, &a.object, {
+                graphics: counter_dress(here, a.at, own_class_graphics(&self.map, &a.object, {
                     let table = crate::people_models::table();
                     table.on_map(&self.map, &table.resolve(&a.object.graphics, |v| state.events.var_get(v).ok()))
-                }),
+                })),
                 local_id: a.object.local_id,
                 leaving: a.also(),
                 invisible: !a.visible,
@@ -1675,6 +1684,51 @@ pub fn hop_lift(frame: u16) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    /// Of FireRed's WORKER_M, the ones who serve across a counter are drawn as the Mart's clerk and every other one stays the engineer.
+    #[test]
+    fn a_worker_behind_a_counter_wears_the_clerk_s_model() {
+        let data = super::Data::source();
+        let mut world = crate::World::load(&crate::game_data("world.json")).unwrap();
+        let state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let table = crate::people_models::table();
+        let key = |g: &str| table.row(g).and_then(|r| r.key());
+        let (clerk, engineer) = (key("OBJ_EVENT_GFX_CLERK"), key("OBJ_EVENT_GFX_WORKER_M"));
+        assert!(clerk.is_some() && engineer.is_some() && clerk != engineer);
+        let worker = |o: &&super::Object| o.graphics == "OBJ_EVENT_GFX_WORKER_M";
+        let mut ids: Vec<&String> = data.maps.iter().filter(|(_, m)| m.objects.iter().any(|o| worker(&o))).map(|(id, _)| id).collect();
+        ids.sort();
+        let (mut clerks, mut engineers) = (Vec::new(), 0);
+        for id in ids {
+            if !world.maps.iter().any(|m| &m.id == id) {
+                continue;
+            }
+            let mut actors = super::Actors::default();
+            actors.load(&data, id, &state, &[]).unwrap();
+            actors.actors.iter_mut().for_each(|a| a.present = true);
+            actors.sync(&mut world, &state);
+            for o in data.maps[id].objects.iter().filter(worker) {
+                let n = world.map(id).npcs.iter().find(|n| n.local_id == o.local_id).unwrap();
+                match key(&n.graphics) {
+                    k if k == clerk => clerks.push(format!("{id} {},{}", n.at.0, n.at.1)),
+                    k if k == engineer => engineers += 1,
+                    k => panic!("{id}: {} is drawn by {k:?}", n.graphics),
+                }
+            }
+        }
+        clerks.sort();
+        let behind = [
+            "celadon_game_corner 6,2",
+            "celadon_prize_room 2,2",
+            "celadon_prize_room 4,2",
+            "celadon_prize_room 6,2",
+            "pewter_museum 16,5",
+            "safari_zone_entrance 1,6",
+            "safari_zone_entrance 7,3",
+        ];
+        assert_eq!(clerks, behind, "engineers {engineers}");
+        assert_eq!(engineers, 19, "{clerks:?}");
+    }
+
     #[test]
     fn a_list_that_ends_in_a_hiding_is_told_from_one_that_shows_again() {
         assert!(super::ends_hidden(&[0x0a, 0x18, 0x60, 0xfe, 0x61], 0));
