@@ -4884,3 +4884,23 @@ def test_the_sea_under_a_harbour_hall_is_water_for_its_sheet_too():
     wet = make_zone.halls_wet(zone)
     assert wet['cells'] == ['~~~~...~~~~', '~~~~.~.~~~~', '~~~~~~~~~~~', '~~~~~~~~~~~']
     assert zone['cells'] == cells and make_zone.halls_wet(dict(zone, doors=[])) == dict(zone, doors=[])
+
+
+def test_the_sea_under_a_harbour_hall_reaches_into_the_next_place_south():
+    """One Island's ferry house stands two cells past the town's edge, and Treasure Beach's rocks came up through its deck."""
+    town = dict(zone='isle', kind='town', width=9, height=3, cells=['~~~~.~~~~', '~~~~.~~~~', '~~~~###~~'],
+                doors=[dict(cells=[[4, 1]], to='isle_harbor', dir='south')], joins=[dict(to='beach', side='south', offset=[0, 3])])
+    beach = dict(zone='beach', kind='route', width=9, height=4, cells=['~~~~###~~'] * 4, walls=['    www  '] * 4, searocks=[[4, 0], [8, 0]], joins=[])
+    zones = dict(isle=town, beach=beach)
+    make_zone.hall_over(zones)
+    under = {tuple(c) for c in zones['beach']['hall_over']}
+    assert under == {(x, z) for x in range(3, 8) for z in range(0, 3)}, under
+    assert under <= make_zone.harbour_feet(zones['beach']) and zones['isle'] is town
+
+    class Pieces:
+        def sea_rock(self, zone, material):
+            return 'pieces/sea.glb', set(), 2.0, -1.2
+
+    rows, _ = make_zone.sea_rocks(zones['beach'], dict(edges=dict(w={})), Pieces(), print)
+    assert [(int(r['at'][0]), int(r['at'][2])) for r in rows] == [(8, 0)]
+    assert make_zone.made_blocked([dict(cell=[4, 1], what='rock')], zones['beach'], Pieces(), print) == ([], set())
