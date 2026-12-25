@@ -95,6 +95,8 @@ KINDS = [
     K('particle_to_joint', 0x3d, 'ParticleMoveToTrainerJoint', [('trainer', 'i', 0, 'trainer'), ('frames', 'i', 14, 'frames')], True),
     K('trainer_place', 0xa2, 'TrainerMoveRelativePoke', [('trainer', 'i', 0, 'trainer'), who(1, 'trg'), ('node', 'i', 2, 'node'),
                                                        ('pos', '3', 3, 'pos'), ('rate', 'i', 6, 'rate')], True),
+    # Brilliant Diamond's lens command (a reading): the particle of its group stands before the camera (FORM.md).
+    K('particle_lens', None, 'ParticlCameraAutoRotate', [('length', 'f', None, 'length'), ('ofs', '3', None, 'ofs')]),
     K('particle_to_point', None, 'MadeParticleToPoint', [('point', '3', None, 'point'), ('waist', 'i', None, 'waist'),
                                                          ('frames', 'i', None, 'frames')]),
     # A reading for Let's Go: its 0x47 stands where Brilliant Diamond's same move has this (ABSORB, FLASH: the same moment).

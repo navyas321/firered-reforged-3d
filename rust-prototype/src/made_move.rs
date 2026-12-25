@@ -24,6 +24,9 @@ pub struct Step {
     pub to: f32,
     /// A particle step that started earlier than it is shown: nothing of it is drawn before this frame.
     pub from: f32,
+    /// The lens command's place before the camera (`particle_lens`): how far ahead, and its offset.
+    pub length: f32,
+    pub ofs: [f32; 3],
     #[serde(rename = "do")]
     pub what: String,
     pub who: usize,
@@ -1459,10 +1462,15 @@ impl Made {
         self.steps.iter().rev().find(|p| kind == "particle" && p.what == "particle_follow_model" && p.handle == handle && p.at <= frame).filter(|p| p.model >= 0)
     }
 
+    /// The lens command on a particle's handle by `frame` (it stays before the lens from its start on: a reading).
+    fn lens_step(&self, handle: u32, frame: f32) -> Option<&Step> {
+        self.steps.iter().rev().find(|p| p.what == "particle_lens" && p.handle == handle && p.at <= frame)
+    }
+
     /// Whether a particle step's effect stands in the lens's own space: a camera file's (`_cam`), which the game puts a hand's
     /// breadth ahead of the camera, and which no Pokemon's point places.
-    fn before_lens(&self, s: &Step) -> bool {
-        s.file.contains("_cam") && !self.steps.iter().any(|p| p.handle == s.handle && matches!(p.what.as_str(), "particle_place" | "particle_follow_model"))
+    fn before_lens(&self, s: &Step, frame: f32) -> bool {
+        self.lens_step(s.handle, frame).is_some() || s.file.contains("_cam") && !self.steps.iter().any(|p| p.handle == s.handle && matches!(p.what.as_str(), "particle_place" | "particle_follow_model"))
     }
 
     /// Every particle alive at a frame. `anchor` gives a Pokemon's point (the user 0, the target 1; the game's node number).
@@ -1470,10 +1478,15 @@ impl Made {
         let mut out = Vec::new();
         for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && s.from <= frame && frame <= s.to.max(s.at)) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
-            let lens = self.before_lens(s);
+            let lens = self.before_lens(s, frame);
             let middle = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
             let origin = |f: f32| {
                 let (mut world, facing) = if lens { self.placed("particle", s.handle, f, &middle) } else { self.placed("particle", s.handle, f, &anchor) };
+                // A carried particle's own place before the camera (x right, y up, z ahead), in the move's centimetres.
+                if let Some(c) = self.lens_step(s.handle, f) {
+                    let base = [c.ofs[0] / 100., c.ofs[1] / 100., (c.length - c.ofs[2]) / 100.];
+                    world = std::array::from_fn(|i| world[i] + base[i]);
+                }
                 let held = |what: &'static str| self.steps.iter().rev().find(move |p| p.what == what && p.handle == s.handle && p.at <= f);
                 // Turned to a Pokemon, it faces that one's point from where it stands; otherwise it keeps the way of its place,
                 // turned by its latest turn.
@@ -3634,6 +3647,22 @@ mod tests {
         assert_eq!(of(""), 0.);
         assert_eq!(of(r#","turn_random":6.2832"#), 0.);
         assert!((of(r#","rotation":3.1416"#) - std::f32::consts::PI).abs() < 1e-3);
+    }
+
+    /// The lens command (`particle_lens`) puts its particle before the lens at (ofs x, ofs y, length less ofs z); another handle's stays in the world.
+    #[test]
+    fn a_lens_command_puts_its_particle_before_the_lens() {
+        let of = |length: f32, ofs: &str, handle: u32| {
+            let text = format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":60,"steps":[{{"at":0,"to":60,"do":"particle","handle":{handle},"file":"f"}},
+                  {{"at":0,"to":60,"do":"particle_lens","handle":9,"length":{length},"ofs":{ofs}}}]}},"files":{{"f":[{{"count":1,"life":20,"size":[1,1,1]}}]}}}}"#
+            );
+            let s = Made::parse(&text).expect("the made-up move reads").sprites(0., anchor).remove(0);
+            (s.lens, s.pos)
+        };
+        assert_eq!(of(30., "[0,-3,0]", 9), (true, [0., -0.03, 0.3]));
+        assert_eq!(of(0., "[0,0,-100]", 9), (true, [0., 0., 1.]));
+        assert!(!of(30., "[0,-3,0]", 1).0);
     }
 
     /// A camera file's particle that no Pokemon places stands in the lens's own space: so far ahead of the camera, wherever the Pokemon are.

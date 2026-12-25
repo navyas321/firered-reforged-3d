@@ -1,5 +1,5 @@
 """Brilliant Diamond's move sequence read into the move form, on made-up commands: nothing here is from either game."""
-from moves import bd, form
+from moves import bd, form, made
 
 
 def command(start, name, group=0, end=None, active=1, **values):
@@ -125,3 +125,14 @@ def test_the_screens_glow_keeps_its_strength_and_threshold():
     move = bd.convert([command(12, 'EffGlareControl', end=21, move='0', reset='0', luminance='20.000000', threshold='0.800000')], 7)
     assert move['steps'] == [{'at': 12, 'to': 21, 'do': 'glare', 'luminance': 20.0, 'threshold': 0.8, 'reset': 0}]
     assert not move.get('unread')
+
+
+def test_the_lens_command_puts_its_particle_before_the_lens():
+    move = bd.convert([command(3, 'ParticlCameraAutoRotate', group=9, end=30, length='30', ofs='0,-3,0')], 195)
+    assert move['unread'] == []
+    step = move['steps'][0]
+    assert (step['do'], step['handle'], step['length'], step['ofs']) == ('particle_lens', 9, 30.0, [0.0, -3.0, 0.0])
+
+
+def test_the_lens_command_holds_no_move():
+    assert made.lacks({'steps': [{'do': 'particle_lens', 'at': 0, 'to': 1, 'handle': 1}], 'unread': []}, {}, {}) == []

@@ -74,6 +74,7 @@ A reader passes over keys and kinds it does not know.
 | `model_place`, `model_move`, `model_scale`, `model_turn`, `model_visible` | handle and as the particle's | |
 | `particle_length` | handle, who, node, base | the particle stretched along its length to reach `who`'s node: by that distance over `base` (the game's units). Let's Go's 0x43, `ParticleLengthScale` |
 | `particle_to_joint`, `trainer_place` | handle or trainer, `joint`, `frames`; trainer, who, node, pos, rate | Let's Go's 0x3d and 0xa2 (readings): a particle at a trainer's joint, and that trainer placed from the Pokemon. A made event holds `particle_to_point` in their place |
+| `particle_lens` | handle, `length`, `ofs` | the particle of that handle stands in the lens's own space (x right, y up, z ahead) at (ofs x, ofs y, length less ofs z) in the move's centimetres, with its own scale and moves on top, from `at` on. Brilliant Diamond's `ParticlCameraAutoRotate` (a reading: a 16 x 9 card at length 17 is the view's own shape) |
 | `particle_to_point` | handle, `point`, `waist`, `frames` | the particle at the subject's place plus `point` (in its own facing), its height a trainer's waist where `waist` is 1; it gets there over `frames` |
 | `particle_to_model`, `particle_follow_model` | handle, `model`, `on_pos`, `on_turn`, `on_scale`, `offset` | it goes to a model; it moves with a model (`model` -1: the model lets it go, and it stays where it then was) |
 | `model_speed` | handle, `speed` | the model's own motion plays this many times as fast (a reading) |
