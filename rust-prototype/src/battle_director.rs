@@ -1893,10 +1893,10 @@ impl Player {
         let Some(look) = self.look.as_ref().filter(|l| l.move_id == id) else { return false };
         self.light_file(id).and_then(|m| m.marks.get("unseen").map(|u| m.frame(0, look.t) >= *u - 1e-3)).unwrap_or(false)
     }
-    /// The camera Let's Go baked for the light of a return, while it plays and the battle's scenes are on: the battler it is
+    /// The camera Let's Go baked for the light of a return, while it plays under BATTLE SCENES FULL: the battler it is
     /// about, the track and where it stands in it.
     pub fn light_view(&self) -> Option<(usize, &'static firered_native_prototype::battle_waiting::Clip, f32)> {
-        let look = self.look.as_ref().filter(|_| self.scenes)?;
+        let look = self.look.as_ref().filter(|_| self.scenes && self.battle_scenes == firered_native_prototype::big_moments::Scenes::Full)?;
         let id = ["ee610", "ee620"].into_iter().find(|id| *id == look.move_id)?;
         let view = self.light_file(id)?.view.as_ref()?;
         Some((look.side, view, (look.t * view.fps).min(view.position.len().saturating_sub(1) as f32)))
@@ -5139,6 +5139,29 @@ fainted!".into(), id: None },
             }
         }
         assert!(both, "two lights at once");
+    }
+
+    /// BATTLE SCENES below FULL: the light of a return plays and its own camera is not taken.
+    #[test]
+    fn a_returns_camera_is_taken_only_under_the_full_battle_scenes_row() {
+        use firered_native_prototype::big_moments::Scenes;
+        let made = firered_native_prototype::made_move::Made::parse(
+            r#"{"format":1,"marks":{"unseen":36},"view":{"name":"ee610","fps":60,"avoid":[],"fov":[0.5],"position":[[0,1,5]],"rotation":[[0,0,0,1]]},"move":{"rate":60,"end":87,"steps":[]},"files":{}}"#,
+        )
+        .expect("the made-up recall reads");
+        let files: &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> = Box::leak(Box::new([("ee610", made)].into_iter().collect()));
+        for (row, taken) in [(Scenes::Full, true), (Scenes::Plain, false), (Scenes::Off, false)] {
+            let mut p = Player { light_files: Some(files), ..Default::default() };
+            p.scenes = true;
+            p.battle_scenes = row;
+            p.balls = [4; 4];
+            p.chosen(vec![Beat::Recall(1, 4), Beat::Choose]);
+            for _ in 0..5 {
+                p.step(1. / 60., false, false);
+            }
+            assert!(p.look.as_ref().is_some_and(|l| l.move_id == "ee610"), "{row:?}: the light plays");
+            assert_eq!(p.light_view().is_some(), taken, "{row:?}");
+        }
     }
 
     /// In mid battle the trainer's hand and throw stay as they are; the light (ee630: the ball lands at 50, the burst at 60)
