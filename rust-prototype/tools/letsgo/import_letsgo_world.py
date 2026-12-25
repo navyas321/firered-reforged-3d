@@ -335,7 +335,8 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     room()
     refused += [name for name in dress_places(second, world, say, **(dict(only=only) if only is not None else {})) if name not in refused]
     from world import bare
-    bare.report(world, say)      # what is walked over nothing drawn, by place: the collision's checks cannot see it
+    # what is walked over nothing drawn, by place: the collision's checks cannot see it (a run of named places: those it wrote)
+    bare.report(world, say, only=None if only is None else named_write.touching(world, world, only))
     from world import takes
     takes.report(world, say)     # the zones the game would refuse or choke on, found now and not at its start
     with open(mark, 'w') as f:
