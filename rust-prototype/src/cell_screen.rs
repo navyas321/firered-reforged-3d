@@ -451,6 +451,15 @@ mod tests {
         assert_eq!([shows(10, 0, true), shows(10, 0, false), shows(1053, 1054, true), shows(1054, 1054, true)], [true, false, false, true]);
     }
 
+    /// The wait is for a model that never loads: it is counted from the cottage's door, so the machine's start is not held again.
+    #[test]
+    fn the_ninety_frames_are_counted_from_entering_the_cottage() {
+        let in_room = (0..WAIT).fold(0, |waited, _| counted(COTTAGE, waited));
+        assert!(starts(COTTAGE, true, true, true, false, &[false], in_room));
+        assert!(!starts(COTTAGE, true, true, true, false, &[false], counted(COTTAGE, 0)));
+        assert_eq!(counted("route25", in_room), 0);
+    }
+
     /// RED was missing from the first frames: his model was first asked for when the scene started.
     #[test]
     fn the_scene_starts_only_with_every_model_of_its_first_frame_ready_and_never_waits_for_ever() {
