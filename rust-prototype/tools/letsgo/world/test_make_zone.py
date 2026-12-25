@@ -5279,3 +5279,11 @@ def test_grass_on_bare_stone_lies_in_the_brown_ground_and_stands_its_tufts(monke
     zone = dict(zone='isle', kind='route', cells=['.....'], floor=['rgggr'], floor_kinds={'g': 'grass', 'r': 'rock'})
     out = make_zone.dressed(zone, dict(floor={'ground': 'g'}, wall='w', tuft=('t', 0.01)), ground=False)
     assert sorted(int(r['at'][0]) for r in out if r['model'] == 't') == [1, 1, 2, 2, 3, 3]
+
+
+def test_the_secret_house_s_computers_stand_on_desks():
+    """FireRed draws desks under them; the computer's piece alone begins at the height of a desk top and hung in the air."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        rows = json.load(f)['furnished']['safari_secret_house']
+    cells = lambda part: [r['cells'] for r in rows if r.get('part') == part]
+    assert cells('pc01_') and cells('bm_desk02_1') == cells('pc01_')
