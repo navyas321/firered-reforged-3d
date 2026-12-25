@@ -596,7 +596,27 @@ impl Laid {
             })
         };
         // No way ends on a door's or a pad's cell (the step onto it leaves the map) nor on one somebody stands on: to a free cell
-        // beside it, the nearest to where he is, and onto a door by the last step. Never the list's own steps on a made room.
+        // beside it, the nearest to where he is, and onto a door by the last step. Where there is none, the list's own steps are
+        // played, but never onto the player: they stop short of him.
+        let short_of_him = || {
+            let him = him?;
+            let (mut at, mut way) = (from, Vec::new());
+            for s in &walk.steps {
+                let step = match s.as_str() {
+                    "up" => NORTH,
+                    "down" => SOUTH,
+                    "left" => WEST,
+                    "right" => EAST,
+                    _ => return None,
+                };
+                at = at.offset(step);
+                if at == him {
+                    return Some(way);
+                }
+                way.push(step);
+            }
+            None
+        };
         go(to).or_else(|| {
             let door = map.warps.iter().any(|w| w.at == to);
             let mut sides = [NORTH, SOUTH, WEST, EAST].map(|d| (to.offset(d), d));
@@ -608,7 +628,7 @@ impl Laid {
                 }
                 Some(way)
             })
-        })
+        }).or_else(short_of_him)
     }
 
     /// `walk`, for one who comes to the player at `him`, among `others` standing on their cells.
