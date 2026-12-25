@@ -1,4 +1,4 @@
-"""What Setup makes for a move that is played as its own game made it: <letsgo_effects>/made/<number>.json =
+"""What Setup makes for a move that is played as its own game made it: <letsgo_effects>/made/<number>.json (a two-turn move of Let's Go has <number>_charge.json beside it, its first turn) =
 {format, move: the read move (FORM.md), files: {particle file: [emitter record with its picture]}}. The game reads it
 (src/made_move.rs); a move without the file keeps our look."""
 import copy
@@ -9,7 +9,7 @@ import re
 
 import lg_particle
 
-from . import bd, lg, lg_particles, points, wwise
+from . import bd, events, lg, lg_particles, points, wwise
 
 MOVES = (26, 53)            # the test moves (D-1522) that Let's Go has; the rest follow once these three read well
 FORMAT = 1
@@ -537,14 +537,29 @@ def shows_at_border(name, e, out_dir, info=None):
     if picture.get('quarter'):                  # its cells are the picture's own, turned
         across, down = down, across
     width, height = alpha.width // across, alpha.height // down
+    return _shown(alpha, across, down, e) > 0
+
+
+def borders(name, e, out_dir):
+    """How many of the four borders the emitter's picture shows at, in the cell that shows at most."""
+    from PIL import Image
+    with Image.open(os.path.join(out_dir, e['picture']['file'])) as img:
+        red, green, blue, alpha = img.convert('RGBA').split()
+    if e.get('blend') in ('add', 'screen', 'subtract') and not e.get('mix') and e.get('combine') not in ('mix', 'add'):
+        from PIL import ImageChops
+        alpha = ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(red, green), blue))
+    across, down = e['picture'].get('across', 1), e['picture'].get('down', 1)
+    if e['picture'].get('quarter'):
+        across, down = down, across
+    return _shown(alpha, across, down, e)
+
+
+def _shown(alpha, across, down, e):
+    width, height = alpha.width // across, alpha.height // down
     shows = 127 if e.get('alpha_cut') else 32   # the cut takes what is under half
     sides = ((0, 0, 1, height), (width - 1, 0, width, height), (0, 0, width, 1), (0, height - 1, width, height))
-    for x in range(across):
-        for y in range(down):
-            cell = alpha.crop((x * width, y * height, (x + 1) * width, (y + 1) * height))
-            if any(cell.crop(side).getextrema()[1] > shows for side in sides):
-                return True
-    return False
+    return max(sum(cell.crop(side).getextrema()[1] > shows for side in sides)
+               for cell in (alpha.crop((x * width, y * height, (x + 1) * width, (y + 1) * height)) for x in range(across) for y in range(down)))
 
 
 def card(e):
@@ -553,12 +568,13 @@ def card(e):
     return bool(e.get('picture')) and 'mesh' not in e and 'trail' not in e and e.get('draw') != 'stretched'
 
 
-def open_cards(files, out_dir):
+def open_cards(files, out_dir, stretched=()):
     """Marks each flat particle of `files` whose picture still shows at the border of a cell: its card's straight edges are seen
     (the shape is another picture's, not read). A mesh has its own shape and a trail its own rule (`square_ends`).
     A sheet drawn twice along an axis is taken to hold half as many cells there where that closes the card (a reading from the
     pictures: four told and drawn twice is a sheet of two whole puffs). So for a streak too (two told and drawn twice is one
-    whole burst, not its two halves), which is otherwise not marked: its ends are its own shape."""
+    whole burst, not its two halves), which is otherwise not marked: its ends are its own shape.
+    A file of `stretched` is a card drawn out from its root by a length step: it is meant to touch that one border."""
     for name, emitters in files.items():
         for e in emitters:
             drawn = e.get('picture', {}).pop('drawn', None)
@@ -568,7 +584,7 @@ def open_cards(files, out_dir):
                 e['picture']['across'], e['picture']['down'] = drawn
                 if shows_at_border(name, e, out_dir):
                     e['picture']['across'], e['picture']['down'] = told
-            if card(e) and shows_at_border(name, e, out_dir):
+            if card(e) and shows_at_border(name, e, out_dir) and not (name in stretched and borders(name, e, out_dir) == 1):
                 e['open_card'] = True
 
 
@@ -582,7 +598,7 @@ def split(numbers, lets_go_has, diamond_has):
 
 
 # What the game's player does with a step (src/made_move.rs, src/made_play.rs), and what the battle's own stands in for.
-PLAYED = frozenset('model_mode model_speed camera_to camera_reset camera_pos camera_shake particle particle_place particle_move particle_scale particle_turn '
+PLAYED = frozenset('particle_length particle_to_point away model_turn_to model_follow model_speed camera_to camera_reset camera_pos camera_shake particle particle_place particle_move particle_scale particle_turn '
                    'particle_turn_to particle_follow particle_shake particle_stop particle_auto_turn particle_to_model particle_follow_model model model_place model_move model_scale model_turn '
                    'model_visible screen_colour screen_colour_on fade_in fade_out visible visible_others visible_all turn scale tint move_to move_pos feedback feedback_on '
                    'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to cry float blur blur_on background model_light tint_particles shadow_visible glare'.split())
@@ -601,7 +617,7 @@ PLAYS_CHILDREN = True
 # which are the particle's own (a reading too). Settled by that; off again if a look at the game says wrong.
 TRAIL_PARTS_SETTLED = True
 # Records with nothing to show.
-NOTHING = frozenset(('0x78', 'EffStencilBufferDisable', 'EffStencilBufferEnable', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
+NOTHING = frozenset(('0x78', '0xa4', '0xba', '0xcc', 'EffStencilBufferDisable', 'EffStencilBufferEnable', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
 
 
 # THE ONE SWITCH for Setup's list: 'three', the test moves above (D-1522); 'gated', every move of each game's own that the gate passes
@@ -634,8 +650,9 @@ def prune(out_dir, game, kept):
     folder = os.path.join(out_dir, 'made')
     for name in os.listdir(folder) if os.path.isdir(folder) else ():
         stem, kind = os.path.splitext(name)
-        move, status = stem.isdigit(), stem[:2] == 'es' and stem[2:].isdigit()
-        if kind == '.json' and (move and int(stem) not in kept or status and stem not in kept):
+        number = stem.removesuffix('_charge')              # a two-turn move's first turn goes with its strike
+        move, status = number.isdigit(), stem[:2] == 'es' and stem[2:].isdigit()
+        if kind == '.json' and (move and int(number) not in kept or status and stem not in kept):
             with open(os.path.join(folder, name), encoding='utf-8') as f:
                 mine = json.load(f).get('move', {}).get('game') == game
             if mine:
@@ -709,8 +726,7 @@ def glint_part(models, held, materials):
 # '0x..', that timeline command, which has no name, is left out.
 STAND_INS = {6: ('glint',),             # PAY DAY
              86: ('0x1b',),             # THUNDER WAVE
-             56: ('0x8c',),             # HYDRO PUMP
-             63: ('0x8c', 'open'),      # HYPER BEAM: its three screen-blur cards
+             63: ('open',),             # HYPER BEAM: its three screen-blur cards
              87: ('open',),             # THUNDER: its background clouds
              125: ('glint',),           # BONE CLUB
              159: ('black', 'glint'),   # SHARPEN
@@ -948,6 +964,9 @@ def make_bd_from(romfs, out_dir, moves=None):
     if setups:
         lets_go = set()
         if SETUP_MOVES == 'gated':                       # the Let's Go stage wrote which moves it has, before this one runs
+            if not os.path.isfile(os.path.join(out_dir, 'effects.json')):   # the run beside Let's Go: Setup asks for the moves once that list is in
+                print("bdsp: moves left for later: Let's Go's list of its moves is not in this folder")
+                return []
             with open(os.path.join(out_dir, 'effects.json'), encoding='utf-8') as f:
                 lets_go = {int(k) for k in json.load(f)['moves']}
         folder = os.path.join(romfs, *SEQUENCES.split('/'))
@@ -1032,12 +1051,26 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
     if setups:
         moves = of_the_game(sorted(int(k) for k in manifest['moves'])) if gated else list(MOVES)
         moves += sorted(manifest.get('statuses', {}))                   # a status's own, named by its sequence (es001)
-    done = []
+        moves += sorted(manifest.get('events', {}))                     # the ball's light (events.py), named so too
+    # A two-turn move has two files: `_attack` is its strike (made/<number>.json), the other its first turn (<number>_charge.json).
+    wanted, halved, held = [], set(), set()
     for number in moves:
+        name = number if isinstance(number, str) else 'ew%03d' % number
+        if not isinstance(number, str) and os.path.isfile(os.path.join(waza, 'sequence', name + '_attack.bseq')):
+            halved.add(number)
+            wanted += [(number, name + '_attack', str(number)), (number, name, '%d_charge' % number)]
+        else:
+            wanted.append((number, name, str(number)))
+    done = []
+    for number, sequence, into in wanted:
         stem = number if isinstance(number, str) else None
         try:
-            with open(os.path.join(waza, 'sequence', (stem or 'ew%03d' % number) + '.bseq'), 'rb') as f:
-                move = lg.read(f.read(), int(stem[2:]) if stem else number)
+            with open(os.path.join(waza, 'sequence', sequence + '.bseq'), 'rb') as f:
+                bytes_ = f.read()
+            move = lg.read(bytes_, int(stem[2:]) if stem else number)
+            event = stem if stem in events.EVENTS else None
+            if event:
+                move, marks = events.shape(event, move, bytes_)
             records, infos, lent, further, steps = {}, {}, {}, {}, {}
             for step in move['steps']:
                 if step['do'] == 'particle' and step['file'] not in records:
@@ -1069,13 +1102,20 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             made['states'] = states_of(made['models'], manifest.get('models', {}))
             lay(made['files'], infos, out_dir)
             square_ends(made['files'], out_dir)
-            open_cards(made['files'], out_dir)
+            stretched = {s['handle'] for s in move['steps'] if s['do'] == 'particle_length'}
+            open_cards(made['files'], out_dir, {s['file'] for s in move['steps'] if s['do'] == 'particle' and s['handle'] in stretched})
+            if event:
+                made['marks'] = marks
+                if event in events.RETURNS:
+                    import import_letsgo_trade
+                    made['view'] = events.view(event, bytes_, waza, import_letsgo_trade.camera)
             if sounds:
                 wwise.give_waves(move, *sounds, out_dir, 'lg')
         except Exception as e:                          # the move keeps our look; Setup goes on
-            print('  move not made:', number, type(e).__name__, e)
+            print('  move not made:', sequence, type(e).__name__, e)
+            held.add(number)
             continue
-        stood = STAND_INS.get(number, ())
+        stood = events.STAND_INS.get(number, ()) if stem else STAND_INS.get(number, ())
         made['move']['unread'] = [u for u in made['move']['unread'] if u['code'] not in stood]
         if 'open' in stood:         # drawn as nothing, its place kept: a child names its parent by place
             for emitters in made['files'].values():
@@ -1089,6 +1129,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                            black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
                            unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
                            'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
+            held.add(number)
             continue
         # The rest of the move plays without them.
         bare = bare_models(made['models'], out_dir, manifest.get('models', {}), lambda source: materials_of(waza, source))
@@ -1100,9 +1141,15 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             made['looks'] = {f: look for f, look in made['looks'].items() if f not in files}
             made['states'] = {n: s for n, s in made['states'].items() if n not in bare}
         os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
-        with open(os.path.join(out_dir, 'made', '%s.json' % number), 'w', encoding='utf-8', newline='\n') as f:
+        with open(os.path.join(out_dir, 'made', into + '.json'), 'w', encoding='utf-8', newline='\n') as f:
             json.dump(made, f, separators=(',', ':'))
-        done.append(number)
+        if number not in done:
+            done.append(number)
+    for number in halved & held:                 # one turn alone would play the charge as the hit: neither is kept
+        for name in ('%d.json' % number, '%d_charge.json' % number):
+            if os.path.isfile(os.path.join(out_dir, 'made', name)):
+                os.remove(os.path.join(out_dir, 'made', name))
+    done = [n for n in done if not (n in halved and n in held)]
     if setups:
         prune(out_dir, 'letsgo', set(done))
     return done

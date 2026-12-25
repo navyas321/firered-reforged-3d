@@ -127,15 +127,39 @@ def test_the_record_of_the_pokemons_voice_is_its_cry():
     assert move['steps'] == [{'at': 36, 'to': 36, 'do': 'cry'}] and move['counts']['likely'] == 1
 
 
+def test_the_screens_glow_is_read_with_its_strength_threshold_and_reset():
+    move = lg.read(timeline(record(85, 100, 1, 0x8c, (0, f(50.0), f(0.8), 0)), record(111, 145, 1, 0x8c, (1, f(2.0), f(0.5), 0))), 404)
+    assert move['unread'] == [] and move['counts']['likely'] == 0
+    assert move['steps'] == [{'at': 85, 'to': 100, 'do': 'glare', 'reset': 0, 'luminance': 50.0, 'threshold': 0.8},
+                             {'at': 111, 'to': 145, 'do': 'glare', 'reset': 1, 'luminance': 2.0, 'threshold': 0.5}]
+
+
+def test_the_record_that_turns_a_model_to_face_a_pokemon_is_read():
+    move = lg.read(timeline(record(22, 22, 1, 0x56, (1, 5, 0, 1, 0)), record(23, 23, 2, 0x56, (1, 0, f(180.0), 0, 0))), 40)
+    assert move['unread'] == [] and move['counts']['likely'] == 0
+    assert move['steps'] == [{'at': 22, 'to': 22, 'do': 'model_turn_to', 'handle': 1, 'toward': 1, 'node': 5, 'degrees': 0.0, 'vertical': 1, 'ease': 0},
+                             {'at': 23, 'to': 23, 'do': 'model_turn_to', 'handle': 2, 'toward': 1, 'node': 0, 'degrees': 180.0, 'vertical': 0, 'ease': 0}]
+
+
+def test_the_record_by_which_a_model_goes_with_a_pokemons_point_is_read():
+    move = lg.read(timeline(record(113, 113, 0, 0x5c, (1, 1, 5, 0, 0, 0, 1, 0)), record(1, 1, 0x6F0000, 0x5c, (1, 0, 5, 0, f(-3.5), 0, 1, 0))), 406)
+    assert move['unread'] == [] and move['counts']['likely'] == 2
+    assert move['steps'] == [{'at': 1, 'to': 1, 'do': 'model_follow', 'handle': 0, 'on': 1, 'who': 0, 'node': 5, 'offset': [0.0, -3.5, 0.0], 'variant': 111},
+                             {'at': 113, 'to': 113, 'do': 'model_follow', 'handle': 0, 'on': 1, 'who': 1, 'node': 5, 'offset': [0.0, 0.0, 0.0]}]
+
+
+def test_the_record_that_keeps_a_pokemon_unseen_between_two_turns_is_read():
+    move = lg.read(timeline(record(72, 72, 0, 0xb9, (0, 0))), 91)
+    assert move['unread'] == [] and move['steps'] == [{'at': 72, 'to': 72, 'do': 'away', 'who': 0, 'visible': 0}]
+
+
 def test_a_reading_from_the_files_alone_reads_nothing_until_its_number_is_confirmed(monkeypatch):
-    mode = lg.timeline.Record(20, 20, 20, 5, 0x56, struct.pack('<5I', 1, 15, 0, 1, 0))
     speed = lg.timeline.Record(20, 20, 20, 5, 0x69, struct.pack('<2I', f(0.9), 0))
     shown = lg.timeline.Record(170, 170, 170, 0, 0x1b, struct.pack('<I', 1))
     monkeypatch.setattr(lg, 'CONFIRMED', ())
-    assert [lg.step(r) for r in (mode, speed, shown)] == [None, None, None]
-    monkeypatch.setattr(lg, 'CONFIRMED', (0x56, 0x69, 0x1b))
-    assert [lg.step(r) for r in (mode, speed, shown)] == [
-        {'at': 20, 'to': 20, 'do': 'model_mode', 'handle': 5, 'mode': 15, 'on': 1, 'likely': True},
+    assert [lg.step(r) for r in (speed, shown)] == [None, None]
+    monkeypatch.setattr(lg, 'CONFIRMED', (0x69, 0x1b))
+    assert [lg.step(r) for r in (speed, shown)] == [
         {'at': 20, 'to': 20, 'do': 'model_speed', 'handle': 5, 'speed': 0.9, 'likely': True},
         {'at': 170, 'to': 170, 'do': 'visible_others', 'visible': 1, 'likely': True}]
 

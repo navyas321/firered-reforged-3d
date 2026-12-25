@@ -2,7 +2,9 @@
 Without that word nothing here reads or writes anything: a developer's import into a folder that is used again makes everything, as ever.
 
 A piece (a model, an effect, an item) is whole once its record is written, after all its files, by a temporary name and a rename. The record
-holds what the piece adds to its list and each file's size; a file that is gone or of another size means the piece is made again."""
+holds what the piece adds to its list and each file's size and SHA-1; a file that is gone or of other bytes means the piece is made again (a
+power cut leaves files of the right size full of zeros)."""
+import hashlib
 import json
 import os
 
@@ -18,17 +20,34 @@ def _path(dest, name):
     return os.path.join(dest, RECORDS, name + '.json')
 
 
+def _sum(path):
+    with open(path, 'rb') as f:
+        return hashlib.sha1(f.read()).hexdigest()
+
+
+def _measured(folder, files):
+    """({file: its size}, {file: its SHA-1}) of a piece's files, as its record holds them."""
+    paths = {f: os.path.join(folder, f) for f in sorted(files)}
+    return {f: os.path.getsize(p) for f, p in paths.items()}, {f: _sum(p) for f, p in paths.items()}
+
+
+def _whole(folder, got):
+    """Every file the record names is there with its size and its bytes. A record with no sums (an earlier Setup's) vouches for nothing."""
+    sums = got['sha1']
+    return all(os.path.getsize(os.path.join(folder, f)) == size and _sum(os.path.join(folder, f)) == sums[f] for f, size in got['sizes'].items())
+
+
 def record_model(folder, name, held, files):
     """The record of one piece (a model, an effect, an item) whose files are all written. `held`: JSON of all it adds to its list, so the run that goes
     on needs neither the game's files nor the work folder. `files`: every file it wrote, paths inside `folder`."""
     try:
-        sizes = {f: os.path.getsize(os.path.join(folder, f)) for f in sorted(files)}
+        sizes, sums = _measured(folder, files)
     except OSError:      # a file it names that is not there: no record, so it is made again
         return
     os.makedirs(os.path.join(folder, RECORDS), exist_ok=True)
     path = _path(folder, name)
     with open(path + '.part', 'w', encoding='utf-8') as f:
-        json.dump({'made': held, 'sizes': sizes}, f)
+        json.dump({'made': held, 'sizes': sizes, 'sha1': sums}, f)
     os.replace(path + '.part', path)
 
 
@@ -37,7 +56,7 @@ def read_model(folder, name):
     try:
         with open(_path(folder, name), encoding='utf-8') as f:
             got = json.load(f)
-        if any(os.path.getsize(os.path.join(folder, f)) != size for f, size in got['sizes'].items()):
+        if not _whole(folder, got):
             return None
         return got['made'], set(got['sizes'])
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -51,12 +70,12 @@ def record(dest, name, made, files):
     held['copies'] = []      # done before the record; their sources are in a work folder the next run does not have
     held['unbound'] = [[room, kind, scale] for (room, kind), scale in made['unbound'].items()]
     try:
-        sizes = {f: os.path.getsize(os.path.join(dest, f)) for f in sorted(files)}
+        sizes, sums = _measured(dest, files)
     except OSError:      # a file the entry names that is not there: no record, so the room is made again
         return
     path = _path(dest, name)
     with open(path + '.part', 'w', encoding='utf-8') as f:
-        json.dump({'made': held, 'sizes': sizes}, f)
+        json.dump({'made': held, 'sizes': sizes, 'sha1': sums}, f)
     os.replace(path + '.part', path)
 
 
@@ -65,7 +84,7 @@ def read(dest, name):
     try:
         with open(_path(dest, name), encoding='utf-8') as f:
             got = json.load(f)
-        if any(os.path.getsize(os.path.join(dest, f)) != size for f, size in got['sizes'].items()):
+        if not _whole(dest, got):
             return None
         made = got['made']
         made['unbound'] = {(room, kind): scale for room, kind, scale in made['unbound']}

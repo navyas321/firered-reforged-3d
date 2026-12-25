@@ -3,7 +3,7 @@
 //! people, signs, hidden items, scripts, music and weather, each moved to the zone's cell the layer names. FireRed's warps are dropped:
 //! the zone's doors are the warps. The world alone is what stands with no layer.
 use crate::world_zone::Side;
-use crate::{Cell, EAST, Map, NORTH, SOUTH, WEST, World, actors, route};
+use crate::{Cell, EAST, LANE, Map, NORTH, SOUTH, WEST, World, actors, route};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -160,6 +160,9 @@ pub struct Layer {
     /// A trainer turned this way whatever his spot says.
     #[serde(default)]
     pub faces: HashMap<String, Side>,
+    /// A trainer who sees farther than FireRed's figure (`npc:<local id>`, in cells): the zone's way is wider than FireRed's, to the far rail.
+    #[serde(default)]
+    pub reach: HashMap<String, u8>,
     #[serde(default)]
     pub stands: Vec<Cell>,
     #[serde(default)]
@@ -534,13 +537,26 @@ impl Laid {
 
     /// FireRed's cell `at` of `place` on its zone as it is, walked or not (a floor change, a door); `at` for a place that is not laid.
     pub fn exact(&self, place: &str, at: Cell) -> Cell {
-        self.known.get(place).and_then(|k| plan_cell(k, at)).unwrap_or(at)
+        // FireRed's warp that the maker stood a door for is that door: a lift's ride ends there, not where the nearest anchor would put it.
+        let made = self.layers.iter().filter(|l| l.firered == place && !OWN_PLACES.iter().any(|p| p.0 == place));
+        let door = made.flat_map(|l| &l.doors_made).find(|d| cell_of(&d.event) == Some(at)).map(|d| d.cell);
+        door.or_else(|| self.known.get(place).and_then(|k| plan_cell(k, at))).unwrap_or(at)
     }
 
     /// The way back: FireRed's cell for the zone's cell `at` (what `getplayerxy` hands a script), by the nearest pair on the zone.
     pub fn firered_cell(&self, place: &str, at: Cell) -> Cell {
         let back: Option<Vec<(Cell, Cell)>> = self.known.get(place).map(|k| k.iter().map(|(from, to)| (*to, *from)).collect());
         back.and_then(|k| plan_cell(&k, at)).unwrap_or(at)
+    }
+
+    /// Where a script's warp to FireRed's cell `at` of `place` lands when a place of the game's own lies on that way (D-1507: the Safari's
+    /// meadow stands before Center): that place, at its door for the other end, as the walked door leads.
+    pub fn way_through(&self, place: &str, at: Cell) -> Option<(&str, Cell)> {
+        self.layers.iter().filter(|l| OWN_PLACES.iter().any(|p| p.0 == l.firered)).find_map(|own| {
+            own.doors_made.iter().any(|d| d.to.as_deref() == Some(place) && cell_of(&d.event) == Some(at)).then_some(())?;
+            let door = own.doors_made.iter().find(|d| d.to.as_deref() != Some(place))?;
+            Some((own.firered.as_str(), door.cell))
+        })
     }
 
     /// The cell `at` of a laid `place` as FireRed's own cell, inside FireRed's map, with that map's size; None for a place not laid.
@@ -694,7 +710,7 @@ impl Laid {
         for layer in &self.layers {
             if let Some(map) = data.maps.get_mut(&layer.firered) {
                 lay_actors(map, layer, self.known.get(&layer.firered).map_or(&[], Vec::as_slice));
-                turn(map, self.turned.get(&layer.firered));
+                turn(map, self.turned.get(&layer.firered), &layer.reach);
                 // After the move: the trees stand on the zone's cells already.
                 more_trees(map, &layer.trees);
             }
@@ -752,9 +768,12 @@ fn facing_type(side: Side) -> u8 {
 }
 
 /// A trainer on a Let's Go trainer's spot takes its facing (design 4 rule 4; `faces` over it). One who looks about keeps his own type.
-/// His sight stays FireRed's and the game cuts it at the first blocked cell (field_screen.rs, the trainer's look).
-fn turn(map: &mut actors::Map, turned: Option<&HashMap<u16, (Side, bool)>>) {
+/// His sight is FireRed's, or the layer's `reach` where that is farther; the game cuts it at the first blocked cell (field_screen.rs).
+fn turn(map: &mut actors::Map, turned: Option<&HashMap<u16, (Side, bool)>>, reach: &HashMap<String, u8>) {
     for object in &mut map.objects {
+        if let Some(&far) = reach.get(&format!("npc:{}", object.local_id)) {
+            object.trainer_sight = object.trainer_sight.max(far);
+        }
         if let Some(&(side, forced)) = turned.and_then(|t| t.get(&object.local_id)) {
             if forced || (object.trainer_type != 0 && (0x07..=0x0a).contains(&object.movement)) {
                 object.movement = facing_type(side);
@@ -833,6 +852,23 @@ fn stand_things(map: &mut Map, layer: &Layer) -> Result<(), String> {
         map.behaviors[i] = crate::MB_PC;
     }
     Ok(())
+}
+
+/// A made cell holds one warp. A door of the zone's can be two cells wide with one of them the made door's cell (Silph Co.'s 10th
+/// floor: the stairs' and the lift's), and the first warp of a cell is the one taken: the zone's door gives that cell up and keeps
+/// its others. A way that stands on this cell alone is left.
+fn yield_cell(map: &mut Map, at: Cell, to: &str) {
+    let given: Vec<usize> = map.warps.iter().enumerate()
+        .filter(|(_, w)| w.at == at && w.map != to && map.warps.iter().any(|o| o.map == w.map && o.at != at))
+        .map(|(i, _)| i)
+        .collect();
+    for i in given.iter().rev() {
+        map.warps.remove(*i);
+        map.door_faces.remove(*i);
+    }
+    if !given.is_empty() {
+        map.warps.iter_mut().enumerate().filter(|(_, w)| w.source_index != LANE).for_each(|(i, w)| w.source_index = i);
+    }
 }
 
 /// A place of the game's own lies on a way of FireRed's: each of its doors names one of FireRed's warps (`to`'s `event`). That warp now
@@ -1070,6 +1106,7 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
     layer.off.extend(other.off);
     layer.poses.extend(other.poses);
     layer.faces.extend(other.faces);
+    layer.reach.extend(other.reach);
     layer.named.extend(other.named);
     layer.triggers.extend(other.triggers);
     layer.stands.extend(other.stands);
@@ -1507,6 +1544,7 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
             return Err(format!("{place}: a made door on a cell that is not walked, {at:?}"));
         }
         map.behaviors[at.1 as usize * width + at.0 as usize] = 0x64; // MB_NORTH_ARROW_WARP: the door is in the wall north of the cell
+        yield_cell(map, at, &to);
         map.warps.push(crate::Warp { at, map: to, to: cell, source_index: map.warps.len(), to_indoor: None });
         map.door_faces.push(crate::SOUTH);
         if is_door {
@@ -1655,6 +1693,43 @@ mod tests {
         assert!(world.maps.iter().all(|m| m.id != "house"), "no old map stands");
         assert!(world.maps.iter().all(|m| m.warps.iter().all(|w| w.map != "house")), "no way leads to it");
         assert_eq!(fallbacks(&world), ["house: no zone of the made world holds it, it is left out", "town: its way to house at Cell(8, 0) is left out"]);
+    }
+
+    /// BUG (Silph Co. 10F, 12-25): one press up from before the lift took the player down the stairs to 11F: the zone's two-cell stair
+    /// door held the lift door's cell, and the first warp of a cell is taken.
+    #[test]
+    fn a_made_door_takes_its_cell_from_the_zone_s_wider_door() {
+        let mut town = zone("mt", &["....#", ".....", ".....", "....."]);
+        town.doors = vec![Door { cells: vec![Cell(2, 0), Cell(3, 0)], dir: None, to: "mh".into(), arrive: Cell(1, 2), face: Side::North }];
+        let zones = ZonePlaces(vec![town, zone("mh", &["....", "....", "...."]), zone("mr", &[".."])]).world(&|_, _| true).unwrap();
+        let (_, _, mut present) = made();
+        present.maps[0].warps = vec![crate::Warp { at: Cell(7, 7), map: "mr".into(), to: Cell(0, 0), source_index: 0, to_indoor: None }];
+        let layers: Vec<Layer> = serde_json::from_value(json!([
+            {"zone": "mt", "firered": "town", "doors_made": [{"cell": [3, 0], "event": "warp:7,7"}]},
+            {"zone": "mh", "firered": "house"}
+        ])).unwrap();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let town = world.map("town");
+        let at = |c: Cell| town.warps.iter().filter(|w| w.at == c).map(|w| w.map.as_str()).collect::<Vec<_>>();
+        assert_eq!((at(Cell(2, 0)), at(Cell(3, 0))), (vec!["house"], vec!["mr"]), "one warp a cell, the made door's on its own");
+        assert_eq!(town.door_faces.len(), town.warps.len());
+    }
+
+    /// BUG (Silph Co. 8F, 12-25): the lift put the player out where the nearest anchor moved FireRed's door cell, a stair door's cell,
+    /// while the made lift door stood elsewhere on the floor.
+    #[test]
+    fn a_ride_to_a_made_door_s_warp_ends_on_that_door() {
+        let mut town = zone("mt", &["....#", ".....", ".....", "....."]);
+        town.doors = vec![Door { cells: vec![Cell(2, 0)], dir: None, to: "mh".into(), arrive: Cell(1, 2), face: Side::North }];
+        let zones = ZonePlaces(vec![town, zone("mh", &["....", "....", "...."]), zone("mr", &[".."])]).world(&|_, _| true).unwrap();
+        let (_, _, mut present) = made();
+        present.maps[0].warps = vec![crate::Warp { at: Cell(7, 7), map: "mr".into(), to: Cell(0, 0), source_index: 0, to_indoor: None }];
+        let layers: Vec<Layer> = serde_json::from_value(json!([
+            {"zone": "mt", "firered": "town", "doors_made": [{"cell": [3, 2], "event": "warp:7,7"}]},
+            {"zone": "mh", "firered": "house"}
+        ])).unwrap();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        assert_eq!(world.zone_cell("town", Cell(7, 7)), Cell(3, 2));
     }
 
     #[test]
@@ -2908,8 +2983,9 @@ mod tests {
     /// is named they return at once, and this one line says how many did.
     #[test]
     fn the_made_world_checks_that_need_the_real_files_are_counted() {
-        const REAL_ONLY: [&str; 5] = ["the Centers' nurse, PC and healing machine", "the lab's rival battle", "the clerks' counters",
-            "the guides' walks", "the first six beats' ways"];
+        const REAL_ONLY: [&str; 6] = ["the Centers' nurse, PC and healing machine", "the lab's rival battle", "the clerks' counters",
+            "the guides' walks", "the first six beats' ways",
+            "every lift's landing"];
         if crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)).is_none() {
             // (written to the stream itself: a passing test's eprintln is not shown)
             use std::io::Write;
@@ -2925,6 +3001,32 @@ mod tests {
         let mut actors = actors::Data::source();
         world.laid.as_deref().expect("the folder holds layers").lay_actors(&mut actors);
         (folder, world, actors)
+    }
+
+    /// Every floor each of the four lifts rides to: the player comes out on that floor's own door into the lift (`setdynamicwarp`'s
+    /// cell, moved as the field moves it). It runs where FR3D_WORLD_ZONES names a made world of the real files.
+    #[test]
+    fn every_lift_lands_at_its_own_door_on_every_floor() {
+        if crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)).is_none() {
+            return;
+        }
+        let world = crate::world_zone::places(Some(&made_folder()), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
+        // (the floor and the cell pokefirered's lift script names for it)
+        const STORE: [(&str, i32, i32); 5] = [("celadon_dept_store_1f", 6, 1), ("celadon_dept_store_2f", 6, 1), ("celadon_dept_store_3f", 6, 1),
+            ("celadon_dept_store_4f", 6, 1), ("celadon_dept_store_5f", 6, 1)];
+        const HIDEOUT: [(&str, i32, i32); 3] = [("rocket_hideout_b1f", 24, 25), ("rocket_hideout_b2f", 28, 16), ("rocket_hideout_b4f", 20, 23)];
+        const SILPH: [(&str, i32, i32); 11] = [("silph_co_1f", 22, 3), ("silph_co_2f", 22, 3), ("silph_co_3f", 22, 3), ("silph_co_4f", 22, 3),
+            ("silph_co_5f", 22, 3), ("silph_co_6f", 20, 3), ("silph_co_7f", 23, 3), ("silph_co_8f", 22, 3), ("silph_co_9f", 24, 3),
+            ("silph_co_10f", 13, 3), ("silph_co_11f", 13, 3)];
+        const TOWER: [(&str, i32, i32); 2] = [("trainer_tower_lobby", 17, 8), ("trainer_tower_roof", 13, 5)];
+        let lifts: [(&str, &[(&str, i32, i32)]); 4] = [("celadon_dept_store_elevator", &STORE), ("rocket_hideout_elevator", &HIDEOUT),
+            ("silph_co_elevator", &SILPH), ("trainer_tower_elevator", &TOWER)];
+        let wrong: Vec<String> = lifts.iter().flat_map(|(lift, floors)| floors.iter().filter_map(|&(floor, x, y)| {
+            let at = world.zone_cell(floor, Cell(x, y));
+            let doors: Vec<Cell> = world.maps.iter().filter(|m| m.id == floor).flat_map(|m| &m.warps).filter(|w| w.map == *lift).map(|w| w.at).collect();
+            (!doors.contains(&at)).then(|| format!("{floor}: the ride ends at {at:?}, the floor's door into the lift is at {doors:?}"))
+        }).collect::<Vec<_>>()).collect();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     /// The laid places, in order.
@@ -2997,7 +3099,10 @@ mod tests {
         let mut data: actors::Data = serde_json::from_value(json!({"revision": "", "inanimate": [], "maps": {"town": {
             "number": [0, 0], "script": "", "objects": [object(1, 0, 0x08), object(2, 1, 0x08), object(3, 1, 0x01)], "coords": [], "hidden": []}}})).unwrap();
         let turned = HashMap::from([(1, (Side::North, true)), (2, (Side::West, false)), (3, (Side::East, false))]);
-        turn(data.maps.get_mut("town").unwrap(), Some(&turned));
+        turn(data.maps.get_mut("town").unwrap(), Some(&turned), &HashMap::from([("npc:2".to_owned(), 4u8)]));
+        let sight: Vec<u8> = data.maps["town"].objects.iter().take(3).map(|o| o.trainer_sight).collect();
+        assert_eq!(sight[1], 4, "the layer's reach: he sees to the far rail");
+        assert_eq!(sight[0], sight[2], "the others keep FireRed's");
         assert_eq!(data.maps["town"].objects.iter().map(|o| o.movement).collect::<Vec<_>>(), [0x07, 0x09, 0x01]);
     }
 
@@ -3157,6 +3262,15 @@ mod tests {
         let mut data = actors::Data::source();
         laid.lay_actors(&mut data);
         assert!(data.maps["safari_meadow"].objects.is_empty() && data.maps["safari_meadow"].script.is_empty());
+        // The story proof of 12-25: the meadow carries Center's map number, and a script's warp took whichever the table listed first.
+        for _ in 0..32 {
+            let mut data = actors::Data::source();
+            laid.lay_actors(&mut data);
+            assert_eq!(data.map_id(data.maps["safari_zone_center"].number).unwrap(), "safari_zone_center");
+        }
+        // The gate house's script sends the player to Center's cell: he goes by the meadow, as through the walked door.
+        assert_eq!(laid.way_through("safari_zone_center", Cell(6, 0)), Some(("safari_meadow", Cell(1, 3))));
+        assert_eq!(laid.way_through("safari_zone_center", Cell(1, 0)), None);
     }
 
     /// FORM.md's `forms`: the Trainer Tower's floors take another layout by the script; the zone's form is that layout, by FireRed's name

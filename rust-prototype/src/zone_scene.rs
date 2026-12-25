@@ -225,6 +225,7 @@ pub(super) fn shown(m: &firered_native_prototype::Map, laid: Option<&firered_nat
 pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>,
     standing: &mut std::collections::HashMap<String, Vec<Entity>>, at: Cell) {
     let Some((folder, name)) = &zones.0 else { return };
+    let _slow = super::presentation::Slow::new("zone_spawn");
     // A gate with a model is the zone's own object, which stands there as a piece.
     let gates: Vec<_> = laid.into_iter().flat_map(|l| l.gates(&m.id)).filter(|g| g.model.is_some())
         .map(|g| (Vec3::from(firered_native_prototype::world_zone::placed(g.at)), g.cells.clone())).collect();
@@ -527,7 +528,15 @@ pub(super) fn room_view(folder: &std::path::Path, world: &firered_native_prototy
     (pitch, hidden, cells.len())
 }
 
+/// The crossing log's count of the pieces' instances: how many are made in a frame, and their nodes.
+pub(super) fn count_piece(event: On<bevy::scene::SceneInstanceReady>, pieces: Query<(), With<ZonePiece>>, children: Query<&Children>) {
+    if pieces.contains(event.entity) {
+        super::crossing_log::note_scene_ready(children.iter_descendants(event.entity).count() + 1);
+    }
+}
+
 pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut solid: ResMut<ZoneSolid>) {
+    let _slow = super::presentation::Slow::new("zone_solid");
     let map = s.world.map(&s.game.map);
     let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path()).filter(|_| !map.heights.is_empty());
     let part = s.world.laid.as_deref().and_then(|laid| laid.part_on(&map.id, s.game.position)).map(|(zone, _)| zone);
