@@ -276,9 +276,22 @@ mod tests {
 
     // The owner, 12-24: the opening showed two colour languages, sky blue with the balls and then red fire. One: what stands
     // under the rings goes through the fire ramp of the streaks, from the first frame.
+    // No sudden turn: the field goes from its own colours into the ramp over the rings' part (the director's `grow` 0 to a
+    // half), and is all of it from the smear's first frame on. Wild and trainer openings play the same parts.
+    #[test]
+    fn the_field_goes_into_the_fire_ramp_over_the_rings_part() {
+        let turned = |grow: f32| {
+            let mut m = super::StartMaterial::new(Default::default());
+            m.show(super::FxParams { field: true, grow, smear: 0., white: 0., wipe: -1. }, 16. / 9., 0.);
+            m.flags.w
+        };
+        assert_eq!([turned(0.), turned(0.25), turned(0.5), turned(1.)], [0., 0.5, 1., 1.]);
+    }
+
     #[test]
     fn the_rings_stand_over_the_picture_in_the_fire_ramp() {
-        assert!(body("field_with_rings").contains("fire_ramp(textureSampleLevel("), "the picture under the rings keeps its own colours");
+        assert!(body("field_with_rings").contains("mix(own, fire_ramp(own), f.w)"), "the picture under the rings keeps its own colours");
+        assert!(body("field_with_rings").contains("fire_ramp(vec3<f32>(1.0))"), "the rings are not drawn in the ramp's colour");
         let ramp = body("fire_ramp");
         for colour in ["deep.rgb", "fire.rgb", "orange.rgb"] {
             assert!(ramp.contains(colour), "{colour} is not on the ramp");
