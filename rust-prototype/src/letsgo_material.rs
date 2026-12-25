@@ -283,6 +283,11 @@ pub(super) struct LgParams {
     gleam: Vec4,
     /// The material's own mip bias (make_zone: `mip_bias`), added to the level every picture of its is read at; 0 none.
     mip_bias: f32,
+    /// A conifer's or flower bush's (FieldTreeShader02) other colours of its program (`conifer`): GreenColor with w 1 (the mark that
+    /// this material is drawn by that program), DirlightColor and rimColor02; zero on every other material.
+    conifer_green: Vec4,
+    conifer_light: Vec4,
+    conifer_rim: Vec4,
 }
 
 /// S-12: the fade's line, in ONE buffer every field material reads (a = eye and strength, b = head and radius): the system
@@ -1365,7 +1370,7 @@ pub(super) fn swap(
                     rim_color,
                     rim,
                     base: v4(&lg["base_color"], flat_says(lg)),
-                    deep: conifer_green(&json).map_or_else(|| v4(&lg["deep_color"], edge_says(lg)), |[r, g, b]| Vec4::new(r, g, b, edge_says(lg))),
+                    deep: v4(&lg["deep_color"], edge_says(lg)),
                     scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
                     scroll_b,
                     tune: if flags & F_LETSGO_CHAR != 0 { CHAR_TUNE } else { TUNE },
@@ -1376,6 +1381,9 @@ pub(super) fn swap(
                     stripe_middle: Vec4::ZERO,
                     gleam: gleam_of(lg),
                     mip_bias: mip_bias_of(lg),
+                    conifer_green: conifer_colours(&json).filter(|_| tex[1].is_some()).map_or(Vec4::ZERO, |c| Vec3::from(c[0]).extend(1.)),
+                    conifer_light: conifer_colours(&json).map_or(Vec4::ZERO, |c| Vec3::from(c[1]).extend(0.)),
+                    conifer_rim: conifer_colours(&json).map_or(Vec4::ZERO, |c| Vec3::from(c[2]).extend(0.)),
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
@@ -1468,6 +1476,9 @@ pub(super) fn fade_made_rock(
                             stripe_middle: Vec4::ZERO,
                             gleam: Vec4::ZERO,
                             mip_bias: 0.,
+                            conifer_green: Vec4::ZERO,
+                            conifer_light: Vec4::ZERO,
+                            conifer_rim: Vec4::ZERO,
                         },
                         fade: fade_buffer.0.clone(),
                         ..default()
@@ -1649,6 +1660,9 @@ pub(super) fn pool_water(
                         stripe_middle: Vec4::ZERO,
                         gleam: Vec4::ZERO,
                         mip_bias: 0.,
+                        conifer_green: Vec4::ZERO,
+                        conifer_light: Vec4::ZERO,
+                        conifer_rim: Vec4::ZERO,
                     },
                     t0: None,
                     t1: None,
@@ -1911,13 +1925,41 @@ fn uses_ramp(shader: &str) -> bool {
 
 /// A material's flag bits with the ramp bit (bit 1) cleared when the material is a tree that does not use a ramp: a conifer's
 /// second picture is another colour picture (S-6), read as a ramp it drew the conifers grey-white.
-/// A conifer's (FieldTreeShader02) own GreenColor, the colour of its shaded side (`foliage_shading`; a reading from Let's Go's Route 1).
-fn conifer_green(said: &serde_json::Value) -> Option<[f32; 3]> {
+/// A conifer's or flower bush's (FieldTreeShader02) GreenColor, DirlightColor and rimColor02, as its file says them.
+fn conifer_colours(said: &serde_json::Value) -> Option<[[f32; 3]; 3]> {
     if said["lg"]["shader"].as_str() != Some("FieldTreeShader02") {
         return None;
     }
-    let c = said["lg_world"]["colors"]["GreenColor"].as_array()?;
-    Some(std::array::from_fn(|i| c.get(i).and_then(serde_json::Value::as_f64).unwrap_or(0.) as f32))
+    let colors = &said["lg_world"]["colors"];
+    colors["GreenColor"].as_array()?;
+    Some(["GreenColor", "DirlightColor", "rimColor02"].map(|name| std::array::from_fn(|i| colors[name].get(i).and_then(serde_json::Value::as_f64).unwrap_or(0.) as f32)))
+}
+
+/// What FieldTreeShader02 draws with, from its material.
+#[allow(dead_code)]
+pub(super) struct Conifer {
+    pub green: [f32; 3],
+    pub shade: [f32; 3],
+    pub rim_colour: [f32; 3],
+    pub light: [f32; 3],
+    pub rim_two: [f32; 3],
+    /// RimLight_Min, RimLight_Max, RimLight_Strength.
+    pub rim: [f32; 3],
+}
+
+/// Let's Go's own program for FieldTreeShader02 (the shader's `conifer_shading`): the dark body (Texture01), plus, only where the mask of
+/// the tufts' tips (Texture02) has them, the edge light, a second edge term and the light the light table gives; where the vertex's alpha
+/// is 0 it is GreenColor instead (a bush's white stamens); all of it times the shade mix.
+#[allow(dead_code)]
+pub(super) fn conifer(body: [f32; 3], mask: f32, vertex: [f32; 4], c: &Conifer, v_dot_n: f32, table_light: f32, lit: f32) -> [f32; 3] {
+    let [min, max, strength] = c.rim;
+    let rim = ((1. - v_dot_n - min) / (max.max(min) - min).max(1e-4)).clamp(0., 1.) * strength;
+    let rim_two = 1. - ((1. - v_dot_n) / 0.6).clamp(0., 1.);
+    std::array::from_fn(|i| {
+        let sum = body[i] + mask * (c.rim_colour[i] * rim + c.rim_two[i] * rim_two + c.light[i] * table_light);
+        let seen = c.green[i] + (vertex[i] * sum - c.green[i]) * vertex[3];
+        seen * (c.shade[i] + (1. - c.shade[i]) * lit)
+    })
 }
 
 fn tree_bits(kind: u32, shader: &str, flags: u32) -> u32 {
@@ -4486,16 +4528,36 @@ mod plain_tree_tests {
         GltfMaterialExtras { value: j.to_string() }
     }
 
-    /// Let's Go's Route 1 shows its fir deep green: drawn with Shadow_Color over the leaf picture's navy foot it was near black.
+    /// Let's Go's own program for FieldTreeShader02, with the files' own numbers (a flower bush, a route's fir, Pewter's fir).
     #[test]
-    fn a_conifers_shade_is_its_own_green() {
-        let said = |shader: &str| serde_json::json!({"lg": {"shader": shader}, "lg_world": {"colors": {"GreenColor": [0.022, 0.113, 0.053]}}});
-        assert_eq!(super::conifer_green(&said("FieldTreeShader02")), Some([0.022, 0.113, 0.053]));
-        assert_eq!(super::conifer_green(&said("FieldTreeShader05")), None, "a broadleaf tree is painted by its ramp");
-        assert_eq!(super::conifer_green(&serde_json::json!({"lg": {"shader": "FieldTreeShader02"}})), None, "a file that says none");
+    fn a_conifer_is_drawn_by_lets_gos_program() {
+        let near = |got: [f32; 3], want: [f32; 3]| assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 2e-3), "{got:?}, want {want:?}");
+        let flower = super::Conifer { green: [1.; 3], shade: [0.235, 0.362, 0.392], rim_colour: [0.234, 0.425, 0.], light: [0.046, 0.379, 0.184], rim_two: [0.; 3], rim: [0., 1., 0.] };
+        let leaf = [0., 0.35, 0.15];
+        near(super::conifer(leaf, 0., [1.; 4], &flower, 1., 0., 0.), [0., 0.127, 0.059]);      // in shade it is a dark leaf, never white
+        near(super::conifer(leaf, 0., [1., 1., 1., 0.], &flower, 1., 0., 1.), [1.; 3]);      // the stamens
+        near(super::conifer(leaf, 0., [1., 1., 1., 0.5], &flower, 1., 0., 1.), [0.5, 0.675, 0.575]);
+        let route = super::Conifer { green: [0.022, 0.113, 0.053], shade: [0.123, 0.264, 0.286], rim_colour: [0.56, 6.90, 1.99], light: [0.0877, 0.3662, 0.0900], rim_two: [0.; 3], rim: [0.3448, 0.9074, 0.2469] };
+        let body = [0.02, 0.07, 0.04];
+        near(super::conifer(body, 1., [1.; 4], &route, 0., 0., 1.), [0.158, 1.773, 0.530]);      // edge on, at a tip
+        near(super::conifer(body, 1., [1.; 4], &route, 1., 1., 1.), [0.1077, 0.4362, 0.1300]);      // face on, where the light table says
+        near(super::conifer(body, 0., [1.; 4], &route, 0., 1., 1.), body);      // nothing is added without the mask
+        near(super::conifer(body, 0., [1.; 4], &route, 1., 0., 0.), [0.02 * 0.123, 0.07 * 0.264, 0.04 * 0.286]);      // and shade is Shadow_Color, not GreenColor
+    }
+
+    #[test]
+    fn a_conifers_colours_reach_its_program_and_its_shade_is_no_longer_green_color() {
+        let said = |shader: &str| serde_json::json!({"lg": {"shader": shader}, "lg_world": {"colors": {"GreenColor": [0.022, 0.113, 0.053], "DirlightColor": [0.3, 0.5, 0.], "rimColor02": [0., 0.1, 0.]}}});
+        assert_eq!(super::conifer_colours(&said("FieldTreeShader02")), Some([[0.022, 0.113, 0.053], [0.3, 0.5, 0.], [0., 0.1, 0.]]));
+        assert_eq!(super::conifer_colours(&said("FieldTreeShader05")), None, "a broadleaf tree is painted by its ramp");
+        assert_eq!(super::conifer_colours(&serde_json::json!({"lg": {"shader": "FieldTreeShader02"}})), None, "a file that says none");
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        let body = shader.split("fn foliage_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
-        assert!(body.contains("mix(lg.deep.rgb, col, high)"), "where the table says shade, the green: {body}");
+        assert!(!shader.contains("mix(lg.deep.rgb, col, high)"), "GreenColor is no shade");
+        let body = shader.split("fn conifer_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(body.contains("textureSampleBias(t1_tex, pbr_bindings::base_color_sampler"), "the mask of the tips, read as the first picture is: {body}");
+        assert!(body.contains("mask * (lg.rim_color.rgb * rim + lg.conifer_rim.rgb * rim_two + lg.conifer_light.rgb * table_light)"), "{body}");
+        assert!(body.contains("mix(lg.conifer_green.rgb, vertex.rgb * sum, vertex.a) * mix(lg.shadow.rgb, vec3<f32>(1.0), lit)"), "{body}");
+        assert!(shader.contains("&& !own_water && lg.conifer_green.w < 0.5"), "the general edge light adds nothing more");
     }
 
     /// A kit tree (file says 'picture'), a Pallet tree (file says nothing) and a map tree come out the same: no colours; a conifer keeps its own.

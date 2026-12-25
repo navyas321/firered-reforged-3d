@@ -74,6 +74,9 @@ struct LgParams {
     stripe_middle: vec4<f32>,
     gleam: vec4<f32>, // rgb: the highlight's colour (lightColor); w: its strength; 0 none (make_zone `gleam`)
     mip_bias: f32, // Let's Go's MipMapBias of the material; 0 none (make_zone `mip_bias`)
+    conifer_green: vec4<f32>, // FieldTreeShader02: rgb GreenColor; w 1 marks the material (letsgo_material.rs `conifer`)
+    conifer_light: vec4<f32>, // rgb DirlightColor
+    conifer_rim: vec4<f32>, // rgb rimColor02
 }
 
 // TD-7: a field of stars over the dome, by direction (so they stand still in the world while the camera turns): one possible star
@@ -435,10 +438,6 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
         let at = vec2<f32>(clamp(1.0 - l.turn, 0.002, 0.998), 0.5);
         let high = srgb_encode(textureSampleLevel(t3_tex, t3_smp, at, 0.0).rgb).r;
         seen = col * mix(lg.shadow.rgb, vec3<f32>(1.0), high) * level;
-        // A conifer says a green of its own (GreenColor, in lg.deep): its shade is that, not the picture's navy under Shadow_Color.
-        if (dot(lg.deep.rgb, vec3<f32>(1.0)) > 0.0) {
-            seen = mix(lg.deep.rgb, col, high) * level;
-        }
     }
     if ((lg.flags & F_HEDGE) != 0u) {
         // vp-hedge-cards: a hedge's picture has no baked ramp, so its cards are the dark atlas; the file's own rim colour (yellow-green) is
@@ -447,6 +446,43 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
         seen = seen + col * lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * clamp(lg.rim.z, 0.0, 1.0) * level;
     }
     return seen;
+}
+
+// Conifers and flower bushes by Let's Go's own program for FieldTreeShader02 (letsgo_material.rs `conifer` is this rule): the green of
+// a fir is added to its dark body through Texture02, the mask of the tufts' tips. Read with the first picture's sampler (slot 1's own is
+// clamped for ramps, and a fir's coordinates run past 1).
+fn conifer_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
+    var p = pbr_input;
+    p.N = normalize(in.world_normal);
+    let l = char_light(p);
+    var body = pbr_input.material.base_color.rgb;
+    var mask = vec3<f32>(0.0);
+#ifndef BINDLESS
+#ifdef VERTEX_UVS_A
+    let uv = (pbr_bindings::material.uv_transform * vec3<f32>(in.uv, 1.0)).xy;
+    body = textureSampleBias(pbr_bindings::base_color_texture, pbr_bindings::base_color_sampler, uv, view_bindings::view.mip_bias + lg.mip_bias).rgb * pbr_bindings::material.base_color.rgb;
+    mask = textureSampleBias(t1_tex, pbr_bindings::base_color_sampler, uv, view_bindings::view.mip_bias + lg.mip_bias).rgb;
+#endif
+#endif
+    var vertex = vec4<f32>(1.0);
+#ifdef VERTEX_COLORS
+    vertex = in.color;
+#endif
+    let at = vec2<f32>(clamp(1.0 - l.turn, 0.002, 0.998), 0.5);
+    var lit = 1.0 - smoothstep(0.3, 0.7, l.turn);
+    if ((lg.flags & F_T3) != 0u) {
+        lit = srgb_encode(textureSampleLevel(t3_tex, t3_smp, at, 0.0).rgb).r;
+    }
+    var table_light = 0.0;
+    if ((lg.flags & F_T4) != 0u) {
+        table_light = srgb_encode(textureSampleLevel(t4_tex, t4_smp, at, 0.0).rgb).r;
+    }
+    let ndv = saturate(abs(dot(p.N, pbr_input.V)));
+    let rim = saturate((1.0 - ndv - lg.rim.x) / max(max(lg.rim.x, lg.rim.y) - lg.rim.x, 1e-4)) * lg.rim.z;
+    let rim_two = 1.0 - saturate((1.0 - ndv) / 0.6);
+    let sum = body + mask * (lg.rim_color.rgb * rim + lg.conifer_rim.rgb * rim_two + lg.conifer_light.rgb * table_light);
+    let seen = mix(lg.conifer_green.rgb, vertex.rgb * sum, vertex.a) * mix(lg.shadow.rgb, vec3<f32>(1.0), lit);
+    return seen * (l.full / lg.light_ref * FOLIAGE_GAIN) * lg.tune.z;
 }
 
 // An eye (BL-3222) keeps its painted darks: the rim adds the same light to a near-black pupil as to a bright iris,
@@ -955,6 +991,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let a = pbr_input.material.base_color.a;
         pbr_input.material.base_color.a = smoothstep(SOIL_LO, SOIL_HI, a + (n - 0.5) * SOIL_AMP);
     }
+#ifndef BINDLESS
+#ifdef VERTEX_UVS_A
+    // FieldTreeShader02 cuts by its picture's alpha alone: its vertices' alpha chooses GreenColor, it cuts nothing.
+    if (lg.conifer_green.w > 0.5) {
+        let uv = (pbr_bindings::material.uv_transform * vec3<f32>(in.uv, 1.0)).xy;
+        pbr_input.material.base_color.a = textureSampleBias(pbr_bindings::base_color_texture, pbr_bindings::base_color_sampler, uv, view_bindings::view.mip_bias + lg.mip_bias).a * pbr_bindings::material.base_color.a;
+    }
+#endif
+#endif
     // The importer's threshold is tested on the original alpha: alpha_discard below makes masked
     // survivors opaque. swap() also sets the material's own Mask cutoff to it, so the shadow and
     // depth passes (which use the base material's shaders) cut the same pixels.
@@ -1108,6 +1153,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // (The same level as every other surface: divided by the scene's white and given the overall gain; without it the sea stood
         // 1.3 times brighter than its own colours, near its lighter blue.)
         out.color = vec4<f32>(water.rgb * (char_light(pbr_input).full / lg.light_ref) * lg.tune.z, water.a);
+    } else if (lg.conifer_green.w > 0.5) {
+        out.color = vec4<f32>(conifer_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else if (toon) {
         out.color = vec4<f32>(char_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else if (lg.kind == 0u && lg.rim.w > 1.5) {
@@ -1137,7 +1184,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             }
         }
     }
-    if (lg.kind != KIND_SKY && on && !toon && !own_water) {
+    if (lg.kind != KIND_SKY && on && !toon && !own_water && lg.conifer_green.w < 0.5) {
         // A leaf face turned from the eye is an edge, not a face with the whole rim.
         let facing_eye = dot(normalize(pbr_input.N), normalize(pbr_input.V));
         let ndv = saturate(select(facing_eye, abs(facing_eye), (lg.flags & F_FOLIAGE) != 0u));
