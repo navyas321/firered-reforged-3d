@@ -768,6 +768,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let mut did = Changes { speakers: std::mem::take(&mut speakers), battles: std::mem::take(&mut battles), moved, walked, ..changes((&before.0, &before.1), (&after.0, &after.1)) };
             for flag in not_compared(about) {
                 did.flags.remove(&flag);
+                did.vars.remove(&flag);
             }
             if battles_not_compared(about) {
                 did.battles.clear();
