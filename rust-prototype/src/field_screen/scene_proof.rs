@@ -769,6 +769,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             for flag in not_compared(about) {
                 did.flags.remove(&flag);
             }
+            if battles_not_compared(about) {
+                did.battles.clear();
+            }
             // A script the game cannot go on with leaves the story where it was, however the flags read.
             let cut = Some(&field.ended_because).filter(|e| !e.is_empty()).map(|e| format!("the script ended early at {}: {e}", field.script_label));
             let missed = (!expects.is_empty()).then(|| {
@@ -815,6 +818,11 @@ fn then_of(about: &str) -> Vec<&str> {
 fn not_compared(about: &str) -> Vec<u16> {
     let Some((_, rest)) = about.split_once("| NOT: ") else { return Vec::new() };
     rest.split('|').next().unwrap_or("").split(", ").filter_map(|f| u16::from_str_radix(f.trim().strip_prefix("0x")?, 16).ok()).collect()
+}
+
+/// Whether the line says the battles are not to be compared (`| NOT: 0x641, battles`): our own trainer, whom FireRed's run cannot meet.
+fn battles_not_compared(about: &str) -> bool {
+    about.split_once("| NOT: ").is_some_and(|(_, rest)| rest.split('|').next().unwrap_or("").split(", ").any(|w| w.trim() == "battles"))
 }
 
 /// What a scene's line says is so after it (`| EXPECT: flag 0x5a1, battle 1, item ITEM_POTION 1, gone <script>, ran <script>, said`):
@@ -1172,6 +1180,13 @@ fn a_list_takes_the_rows_the_line_names_in_turn() {
 fn a_flag_the_line_names_is_not_compared() {
     assert_eq!(not_compared("m: Door (press A) | NOT: 0x680, 0x684 | THEN: T"), [0x680, 0x684]);
     assert!(not_compared("m: Door (press A) | EXPECT: said").is_empty());
+}
+
+#[test]
+fn a_line_may_say_its_battles_are_not_compared() {
+    assert!(battles_not_compared("m: Door (press A) | NOT: 0x641, battles | THEN: T"));
+    assert!(!battles_not_compared("m: Door (press A) | NOT: 0x641"));
+    assert_eq!(not_compared("m: Door (press A) | NOT: 0x641, battles"), [0x641]);
 }
 
 #[test]
