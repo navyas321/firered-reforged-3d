@@ -135,7 +135,7 @@ impl Warp {
 
 /// No walking clip goes round more often than this a second, and no hop comes more often (BUG-5e1a7b55: a short-legged follower's legs went
 /// round 6 to 9 times a second beside RED; Let's Go's own go round 2 to 3 times).
-pub const CYCLES_MAX: f32 = 4.5;
+pub const CYCLES_MAX: f32 = 3.0;
 /// The least share of a clip with every limb off the ground for its flight to be lengthened.
 pub const AIR_MIN: f32 = 0.10;
 /// The part of a clip in the air is never played slower than this against the clip's own speed.
@@ -609,7 +609,7 @@ mod tests {
 
     fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.002 }
 
-    /// BUG-5e1a7b55: no walking clip goes round more than 4.5 times a second; the foot stands while it is down, the flight is longer.
+    /// BUG-5e1a7b55: no walking clip goes round more than 3 times a second; the foot stands while it is down, the flight is longer.
     /// (The clip numbers are made up in the shape of a short-legged, a middling and a long-legged kind.)
     #[test]
     fn a_short_stride_bounds_at_the_cap_and_a_long_one_plays_as_before() {

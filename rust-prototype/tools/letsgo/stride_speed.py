@@ -633,7 +633,7 @@ def start_phase(paths, dur):
 
 # follower-gait (BUG-5e1a7b55): src/gait.rs plays no walking clip more than CYCLES_MAX times a second; where a clip has a flight long
 # enough, the foot down stands and the flight is played slower (a bound).
-CYCLES_MAX = 4.5
+CYCLES_MAX = 3.0
 AIR_MIN = 0.10          # the least share of a clip off the ground for the game to bound it
 AIR_STRETCH_MIN = 0.05  # a shorter moment off the ground is not written
 HAND_NEAR_M = 0.03      # a Hand counts as a limb where its sole comes this near the lowest foot
