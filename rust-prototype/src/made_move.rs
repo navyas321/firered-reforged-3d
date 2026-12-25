@@ -334,6 +334,9 @@ pub struct Emitter {
     /// light, red mixes the second colour into the first and green is added.
     #[serde(default)]
     pub light: Option<Picture>,
+    /// Let's Go: a lit mesh's own highlight, added where the mesh's places say (PAY DAY's coin).
+    #[serde(default)]
+    pub shine: Option<Picture>,
     /// Let's Go: no depth test, so it is laid over whatever stands before it (moves/FORM.md, `through`).
     #[serde(default)]
     pub through: bool,

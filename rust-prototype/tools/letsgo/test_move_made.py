@@ -418,6 +418,24 @@ def test_a_meshes_light_tables_are_put_together_as_its_own_program_reads_them(tm
     assert 'light' in made.DRAWN
 
 
+def test_a_coins_own_highlight_is_laid_on_its_skin_not_read_as_a_ramp(tmp_path):
+    """PAY DAY's third picture is the coin's own highlight (red), laid by the coin's own places and added times 0.6."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    Image.new('RGBA', (8, 8), (230, 200, 28, 255)).save(tmp_path / 'pictures' / 'fxpt_coin_m.png')
+    Image.new('RGBA', (256, 8), (253, 253, 253, 255)).save(tmp_path / 'pictures' / 'fxpt_cmn_lt002_m.png')
+    Image.new('RGBA', (8, 8), (200, 0, 0, 255)).save(tmp_path / 'pictures' / 'fxpt_coin_hlm_m_lta.png')
+    words = {'_ColorTexture1BlendType': 0, '_AlphaTexture1BlendType': 0, '_ColorTexture2BlendType': 0, '_AlphaTexture2BlendType': 0}
+    further = {1: {'file': 'pictures/fxpt_cmn_lt002_m.png'}, 2: {'file': 'pictures/fxpt_coin_hlm_m_lta.png'}}
+    e = {'mesh': {}, 'lit': [0.9, 0.6], 'picture': {'file': 'pictures/fxpt_coin_m.png'}}
+    made.bake(e, words, further, {}, str(tmp_path))
+    with Image.open(tmp_path / e['light']['file']) as img:
+        assert img.convert('RGB').getpixel((255, 0))[1] == 0
+    with Image.open(tmp_path / e['shine']['file']) as img:
+        assert img.convert('RGB').getpixel((4, 4)) == (120, 120, 120)
+    assert e['shine']['linear'] and 'shine' in made.DRAWN
+
+
 def test_a_models_own_animation_settings_named_as_it_is_made_leave_nothing_out():
     model = {'do': 'model', 'at': 2, 'to': 9, 'handle': 3, 'file': 'x/made_hand.gfbmdl'}
     settings = lambda at, name: {'do': 'model_config', 'at': at, 'to': at, 'handle': 3, 'file': 'anm/%s.gfbanmcfg' % name}

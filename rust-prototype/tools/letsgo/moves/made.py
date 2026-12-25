@@ -409,6 +409,23 @@ def light_table(one):
     return stem.startswith('fxpt_cmn_lt') or stem.split('-')[0].split('.')[0].endswith('_lta')
 
 
+def is_ramp(one):
+    """A shared ramp the light is read across (`fxpt_cmn_lt...`); any other highlight table is the mesh's own, laid on its skin."""
+    return one['file'].rsplit('/', 1)[-1].startswith('fxpt_cmn_lt')
+
+
+def shine_picture(own, strength, out_dir):
+    """A mesh's own highlight picture as grey, its red times `strength`: added where the mesh's places say."""
+    from PIL import Image
+    with Image.open(os.path.join(out_dir, own['file'])) as img:
+        red = img.convert('RGBA').getchannel('R').point([min(round(v * strength), 255) for v in range(256)])
+    stem = own['file'].rsplit('/', 1)[-1][:-len('.png')]
+    rel = 'made/pictures/%s-shine%d.png' % (stem, round(strength * 100))
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    Image.merge('RGB', (red, red, red)).save(os.path.join(out_dir, rel))
+    return dict(file=rel, across=1, down=1, frames=1, linear=True)
+
+
 def light_picture(first, second, lit, out_dir):
     """One 256 x 1 picture of a mesh's light tables, read across by how the face stands to the light: red, how much of the first
     colour (the first table, read `lit[0]` further on); green, what is added (the second table times `lit[1]`)."""
@@ -421,7 +438,7 @@ def light_picture(first, second, lit, out_dir):
 
     shift, strength = lit
     mix = row(first)
-    added = row(second) if second and light_table(second) else [0] * 256
+    added = row(second) if second and is_ramp(second) else [0] * 256
     out = Image.new('RGB', (256, 1))
     out.putdata([(mix[min(round(x + shift * 255), 255)], min(round(added[x] * strength), 255), 0) for x in range(256)])
     told = '%s %s %g %g' % (first['file'], second and second['file'], shift, strength)
@@ -448,6 +465,9 @@ def bake(e, words, further, infos, out_dir):
     lit, ramp = e.pop('lit', None), further.get(1)
     if lit and 'mesh' in e and ramp and light_table(ramp):
         e['light'] = light_picture(ramp, further.get(2), lit, out_dir)
+        own = further.get(2)
+        if own and light_table(own) and not is_ramp(own):
+            e['shine'] = shine_picture(own, lit[1], out_dir)
     stem, ends, image = held(picture, 0)
     layers, told = [], []
     sliding = 'mesh' in e and 'second' in picture
@@ -602,7 +622,7 @@ STOOD_IN = frozenset(('damage',))
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
 DRAWN = frozenset(('slide', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
-                   'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'light'))
+                   'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'light', 'shine'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode')
 # Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).

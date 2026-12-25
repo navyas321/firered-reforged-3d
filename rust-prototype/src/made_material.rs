@@ -22,6 +22,9 @@ struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: v
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(3) var worn: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(4) var worn_sampler: sampler;
+// A lit mesh's own highlight (join.z), by the mesh's own places.
+@group(#{MATERIAL_BIND_GROUP}) @binding(6) var shine: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(7) var shine_sampler: sampler;
 // The scene's depth, copied after the see-through pass and read the frame after (scene_depth.rs).
 @group(#{MATERIAL_BIND_GROUP}) @binding(5) var depth: texture_depth_2d;
 
@@ -79,6 +82,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var colour = mix(p.second.rgb, p.first.rgb, t.rgb);
     if (p.added.y > 2.5) {
         colour = mix(p.second.rgb, p.first.rgb, table.x) * t.rgb + vec3<f32>(table.y);
+        if (p.join.z > 0.5) {
+            colour += vec3<f32>(textureSampleLevel(shine, shine_sampler, in.uv, 0.0).r);
+        }
     } else if (p.added.y > 1.5) {
         colour = p.first.rgb * t.rgb + p.second.rgb;
     } else if (p.added.y > 0.5) {
@@ -202,6 +208,10 @@ pub(super) struct TwoColour {
     #[texture(3)]
     #[sampler(4)]
     pub worn: Option<Handle<Image>>,
+    /// A lit mesh's own highlight.
+    #[texture(6)]
+    #[sampler(7)]
+    pub shine: Option<Handle<Image>>,
     /// No depth test.
     pub through: bool,
     /// The scene's depth (`scene_depth`), read by a soft particle alone.
