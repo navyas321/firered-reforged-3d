@@ -689,6 +689,11 @@ struct Piece {
     /// A piece a script makes appear: shown while all of these hold.
     #[serde(default)]
     shown_when: Vec<When>,
+    /// Said of what the maker stands itself (a dress block, a made wall, a gate's part), not of what Let's Go placed.
+    #[serde(default)]
+    dress: Option<serde_json::Value>,
+    #[serde(default)]
+    gate: Option<serde_json::Value>,
 }
 
 /// One condition of a piece that appears (FORM.md, the form of a gate's `opens`): a flag set or clear, or a variable against a value.
@@ -1274,6 +1279,26 @@ pub fn solid(folder: &Path, drawn: &[(String, Cell)], form: Option<&str>) -> std
 /// The solid triangles of what the drawn zones stand, in the drawn place's frame (tiles).
 pub fn solid_triangles(folder: &Path, drawn: &[(String, Cell)]) -> Vec<[[f32; 3]; 3]> {
     drawn.iter().flat_map(|(zone, by)| stood(folder, &drawing(folder, zone, *by).unwrap_or_default())).collect()
+}
+
+/// `solid_triangles` in two lots: Let's Go's (the zone's model and what it placed) and ours (RED hidden, D-1848: whose piece hides him).
+pub fn solid_lots(folder: &Path, drawn: &[(String, Cell)]) -> [Vec<[[f32; 3]; 3]>; 2] {
+    let mut lots: [Vec<[[f32; 3]; 3]>; 2] = Default::default();
+    for (zone, by) in drawn {
+        let placed = drawing(folder, zone, *by).unwrap_or_default();
+        let list = folder.join("models").join(format!("{zone}.json"));
+        let pieces = list.is_file().then(|| kept::<Pieces>(&list).ok()).flatten();
+        // (`drawing`'s order: the zone's model where it has one, then the pieces, then those that appear)
+        let model = usize::from(folder.join("models").join(format!("{zone}.glb")).is_file());
+        let ours: Vec<bool> = std::iter::repeat(false)
+            .take(model)
+            .chain(pieces.into_iter().flat_map(|p| p.pieces.into_iter().chain(p.shown)).map(|p| p.dress.is_some() || p.gate.is_some()))
+            .collect();
+        for (p, ours) in placed.into_iter().zip(ours) {
+            lots[usize::from(ours)].extend(stood(folder, std::slice::from_ref(&p)));
+        }
+    }
+    lots
 }
 
 /// What `placed` stands that is solid: water, its foam, the sky, fire and gas are not.
@@ -1992,6 +2017,20 @@ mod kept_glb_tests {
         }
         out.extend(&bin);
         std::fs::write(path, out).unwrap();
+    }
+
+    #[test]
+    fn a_zone_s_solid_comes_in_two_lots() {
+        let dir = crate::TestPath::new(format!("zone-lots-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        std::fs::create_dir_all(dir.join("pieces")).unwrap();
+        glb(&dir.join("models").join("t.glb"), "m", 2.);
+        glb(&dir.join("pieces").join("lamp.glb"), "m", 1.);
+        glb(&dir.join("pieces").join("block.glb"), "m", 3.);
+        std::fs::write(dir.join("models").join("t.json"), r#"{"pieces":[{"model":"pieces/lamp.glb","at":[1,0,1]},{"model":"pieces/block.glb","at":[2,0,1],"dress":true}]}"#).unwrap();
+        let [theirs, ours] = solid_lots(&dir, &[("t".into(), Cell(0, 0))]);
+        assert_eq!((theirs.len(), ours.len()), (2, 1));
+        assert_eq!(ours[0][0][1], 3.);
     }
 
     /// The crossing's pause: a piece's file is read once while it stays as it is (its time and length), and anew when it changes.
