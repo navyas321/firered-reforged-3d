@@ -4511,3 +4511,27 @@ def test_a_seated_person_s_spot_is_no_thing_of_the_zone_s_model(tmp_path, monkey
     monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
     assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == [], 'no thing is named, so there is nothing to make'
     assert not any('refused' in line for line in said), said
+
+
+@pytest.mark.parametrize('rock, read', [(dict(top=1.0), True), (dict(top=0, foot=0), False), (dict(), False)])
+def test_a_cave_s_made_ground_reads_the_rows_of_its_rock_s_course(tmp_path, monkeypatch, rock, read):
+    """reports/cave-walls-design-1225.md step 1: four rows from the foot to the crest; a room's wall holds none."""
+    import test_cliff_rule
+    model = test_cliff_rule.made_donor(skirt=0.0)      # (a course that dips under its foot holds no row in its one triangle pair)
+    monkeypatch.setattr(make_zone, 'edge_source', lambda romfs, world, work, asked: (model, {}, None, lambda bone, point, direction=False: point if direction else [c / 100 for c in point]) if asked.get('material') else None)
+    monkeypatch.setattr(make_zone, 'material_of', lambda model, name: 0)
+    monkeypatch.setattr(make_zone, 'worn_of', lambda world, model, settings, texdir, found: ('rock', 0, 0.5))
+    monkeypatch.setattr(make_zone, 'triangles', lambda model, origin: [])
+    monkeypatch.setattr(make_zone, 'top_of', lambda model, name: None)
+    monkeypatch.setattr(make_zone, 'let_go', lambda source: None)
+    monkeypatch.setattr(make_zone.made_land, 'sample', lambda model, wanted: None)
+    monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [])
+    monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: (None, {}, None))
+    monkeypatch.setattr(make_zone, 'Pictures', lambda world, folder: None)
+    entry = dict(rock=dict(material='cliff03_com', **rock), **{'from': 'a', 'floor': 'f'})
+    worn = {role: w for donor, wear in make_zone.ground_wear('r', str(tmp_path), 'w', entry, {}) for role, w in wear.items()}
+    assert ('course_cave' in worn) == read
+    if read:
+        rows = worn['course_cave'][1]['whole']['rows']
+        assert [r['up'] for r in rows] == [0.0, 0.37, 0.9, 1.0]
+        assert rows[0]['back'] == 0.0 and abs(rows[-1]['back'] - 0.5) < 0.02

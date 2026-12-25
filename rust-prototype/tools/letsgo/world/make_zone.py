@@ -2047,7 +2047,8 @@ def cliff_cuts(romfs, world, work, asked):
 
 
 # the heights of the rows of Let's Go's courses over their foot, cells: the whole course, the half course and the wall in water
-CLIFF_ROWS = {'whole': (0.0, 0.17, 0.39, 0.63, 0.88, 1.0), 'half': (0.0, 0.17, 0.35, 0.48), 'wall': (0.0, 0.15, 1.0)}
+CLIFF_ROWS = {'whole': (0.0, 0.17, 0.39, 0.63, 0.88, 1.0), 'half': (0.0, 0.17, 0.35, 0.48), 'wall': (0.0, 0.15, 1.0),
+              'cave': (0.0, 0.37, 0.90, 1.0)}      # a cave's course: its foot, the seam of its two bands, where the rim starts, the crest
 
 
 def cliff_profiles(romfs, world, work, asked):
@@ -3266,6 +3267,13 @@ def ground_wear(romfs, world, work, entry, table):
             said = made_land.sample(model, lambda m: m['name'] == name)
             over = (material, repeat) if top is None or top == found else (top, repeat_of(triangles(model, (0, 0)), top))
             roles['lid'] = over[0], said and said[1], over[1]
+            rock = entry.get('rock')
+            if rock and rock.get('top') and 'foot' not in rock:      # a cave's rock, never a room's wall: its course's own rows
+                got = made_edges.profile(model, source[3], asked['material'], 1.0, CLIFF_ROWS['cave'])
+                if got:
+                    roles['course_cave'] = None, {'whole': dict(got, material=found, donor=asked.get('from', entry['from']))}, 1.0
+                else:
+                    print('world: no whole cut of the course in %s: the walls of its kind stay as they are' % asked.get('from', entry['from']))
             out.append((donor, roles))
         let_go(source)
     water, settings, folder_ = made_ice.falls()
