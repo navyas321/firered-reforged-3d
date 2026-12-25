@@ -583,18 +583,22 @@ def _apart_one(name, e, told, infos, out_dir):
     first, second = slots[0], slots[1]
     if (second.get('across') or 1, second.get('down') or 1) != (1, 1):
         return None
+    wraps = []
     for s, one in zip((first, second), places):
         if not s.get('wrap') or None in s['wrap']:
             return None
-        # (a picture drawn twice is made twice as wide, which is right only while it lies where the file leaves it)
-        if list(s.get('repeat') or [1, 1]) != [1, 1] and any(key in one for key in ('slide', 'at', 'chance')):
+        # A picture drawn twice is exported doubled and squeezed to its size, so the file's numbers lie on it as they stand (a
+        # reading: the game's program multiplies the place by the times drawn); what mirrored then repeats. A sheet is not doubled.
+        repeat, whole = list(s.get('repeat') or [1, 1]), s.get('cells', 1) == 1
+        if repeat != [1, 1] and not whole and any(key in one for key in ('slide', 'at', 'chance')):
             return None
+        wraps.append(['repeat' if whole and n == 2 and w == 'mirror' else w for n, w in zip(repeat, s['wrap'])])
     r = copy.deepcopy(e)
     r.pop('said'), r.pop('pictures', None)
     picture = r['picture']
     for key in ('mask', 'shapes', 'tiles'):
         picture.pop(key, None)
-    picture['wrap'] = [first['wrap'], second['wrap']]
+    picture['wrap'] = wraps
     picture['second'] = {'file': 'pictures/%s.png' % second['file'], 'across': 1, 'down': 1, 'frames': 1}
     for key, word in (('colour_join', '_ColorTexture1BlendType'), ('join', '_AlphaTexture1BlendType')):
         blend = words.get(word, 0)
