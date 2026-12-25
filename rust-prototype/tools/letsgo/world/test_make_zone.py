@@ -5102,6 +5102,18 @@ def test_a_block_of_our_shape_is_tinted_as_the_faces_it_takes_its_wall_from():
     assert {tuple(cols[7][v]) for v in range(n) if cols[1][v][1] < 0.3} == {side}
 
 
+def test_a_made_wall_s_top_is_capped_with_the_top_edge_of_its_picture_not_its_whole_face():
+    """BUG-20759543 (seen wrong 17:07, Hideout B4F): the block's top wore the wall's whole picture, stripe and black skirting."""
+    block = make_zone.made_gates.built('dress_wall', [(0, (-2.0, 2.0, 0, 1.2, -0.5, 0.5), (0.0, 0.0, 2.0, 1.0))], [], [])
+    n, cols = make_zone.gf2glb.decode_vertices(block['meshes'][0])
+    top = [(cols[0][v], cols[3][v]) for v in range(n) if cols[1][v][1] > 0.8]
+    assert len(top) == 4 and all(0.9 <= round(uv[1], 4) <= 1.0 for _, uv in top), top
+    west, east = min(p[0] for p, _ in top), max(p[0] for p, _ in top)
+    assert {round(uv[0], 4) for p, uv in top if p[0] == west} == {0.0} and {round(uv[0], 4) for p, uv in top if p[0] == east} == {2.0}
+    front = [cols[3][v][1] for v in range(n) if cols[1][v][2] > 0.8]
+    assert min(front) == 0.0 and max(front) == 1.0, 'the sides keep the whole picture'
+
+
 def test_a_block_s_top_takes_the_floor_s_tint_not_the_black_under_the_cliff_s_mask():
     """Seafoam B4F (seen wrong 16:27): the block's material draws its own tops black, its sides (41,72,107); the floor is (126,151,167). The
     ceiling has more corners than either and is no floor."""
