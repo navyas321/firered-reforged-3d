@@ -138,6 +138,9 @@ pub(super) struct Shot {
     pub lit: Option<bool>,
     /// The S.S. ANNE is at her berth (FLAG_HIDE_SS_ANNE cleared before the shot, as with the ticket in hand).
     pub ship: bool,
+    /// The player is GREEN in this picture (pictures only, not committed).
+    pub girl: bool,
+    pub pan: f32,
     pub flags: Vec<u16>,
     /// The kind that follows the player in this picture (`SPECIES_` name without the prefix).
     pub follower: Option<String>,
@@ -177,6 +180,8 @@ pub(super) struct ViewOverride {
     /// A script turned the camera (ride_smoke's tour views): the camera goes there at once, with no easing, and clears this on that frame
     /// (presentation.rs). Once it is clear the camera is at rest where it was sent: a picture may be asked for.
     pub cut: bool,
+    /// Cells the camera slides to its right (negative: left), so the player stands off the middle (pictures only, not committed).
+    pub pan: f32,
     /// A picture of a room taken close (a hidden run's own, service_smoke.rs): the point the fixed camera looks at and how
     /// many cells high its view is, in place of the whole room.
     pub frame: Option<(Vec3, f32)>,
@@ -355,6 +360,8 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
                 window: s["window"].as_bool().unwrap_or(false),
                 lit: s["lit"].as_bool(),
                 ship: s["ship"].as_bool().unwrap_or(false),
+                girl: s["girl"].as_bool().unwrap_or(false),
+                pan: s["pan"].as_f64().unwrap_or(0.) as f32,
                 follower: s["follower"].as_str().map(|v| v.to_ascii_uppercase().replace(' ', "_")),
                 surf: s["surf"].as_str().map(|v| v.to_ascii_uppercase().replace(' ', "_")),
                 ride: s["ride"].as_str().map(|v| v.to_ascii_uppercase().replace(' ', "_")),
@@ -678,6 +685,8 @@ pub(super) fn drive(
         // The player faces the way the camera looks, as when walking away from it, or the shot's own `face`.
         s.free.yaw = camera_angle(shot.face.unwrap_or(shot.look)) + std::f32::consts::PI;
         view.boom = shot.boom;
+        session.state.girl = shot.girl;
+        view.pan = shot.pan;
         // A shot's follower or ride that cannot be made ends the run by name: its picture would show something else.
         if let Some(kind) = &shot.follower {
             if let Err(e) = with_follower(&mut session, kind, &mut follow.trail, &s.game.map, [x, z], shot.look) {

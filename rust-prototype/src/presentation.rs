@@ -6599,7 +6599,7 @@ pub(super) fn animate(
         *camera.0 = Transform::from_translation(eye + shake).looking_at(target + shake, Vec3::Y);
         let (pan_x, pan_y) = field.legend_pan();
         let right = camera.0.right();
-        camera.0.translation += right * pan_x - Vec3::Y * pan_y;
+        camera.0.translation += right * (pan_x + view.pan) - Vec3::Y * pan_y;
         *camera.1 = Projection::Perspective(PerspectiveProjection {
             fov,
             near: 0.05,

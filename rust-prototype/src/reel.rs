@@ -437,7 +437,19 @@ pub(super) fn join_frames(frames: u32, fps: u32, bar: f64) -> u32 {
 /// The release tour's two scripted takes (promo/next/tour-takes.md): not reel shots (no cut, no card), filmed by name with `--reel` like them.
 /// door-open-anim: from two cells south of the Viridian Center's door (26,26) in, to the cell inside two rows above its exit warps (6..8,8), and back out
 /// to the cell south of the door. battle-wild-freeze: Route 1's battle (as route1-battle) with the battle screen held up 240 frames before the first move.
-pub(super) const TAKES: [Shot; 19] = [
+pub(super) const TAKES: [Shot; 23] = [
+    // pictures agent, local filming tool: the title, RED on LAPRAS swims east off Route 19's beach.
+    Shot { name: "title-lapras", start: ("route19", Cell(31, 13)), waypoints: &[("route19", Cell(35, 13))], hour: 12., follower: None, roaming: false, turn: None, tail: 180, cut_seconds: 5,
+        sound: Sound::Effects, event: Event::None, party_extra: None, moves: &[], lead: None, end: End::Hit, camera: Some((0., 0.25)), event_frames: 0, battle: false, hold: 0, max_frames: 4000 },
+    // pictures agent, local filming tool: the title, RED on ARCANINE comes west along Route 4 and stops before Mt. Moon's mouth.
+    Shot { name: "title-arcanine", start: ("route4", Cell(26, 6)), waypoints: &[("route4", Cell(21, 6))], hour: 12., follower: None, roaming: false, turn: None, tail: 180, cut_seconds: 5,
+        sound: Sound::Effects, event: Event::None, party_extra: None, moves: &[], lead: None, end: End::Hit, camera: Some((0., 0.22)), event_frames: 0, battle: false, hold: 0, max_frames: 4000 },
+    // pictures agent, local filming tool: RED walks up Nugget Bridge until a trainer sees him and the battle opens (on the map, then the opening).
+    Shot { name: "nugget-people", start: ("route24", Cell(10, 39)), waypoints: &[("route24", Cell(10, 29))], hour: 12., follower: Some("SPECIES_PIKACHU"), roaming: false, turn: None, tail: 150, cut_seconds: 6,
+        sound: Sound::Effects, event: Event::None, party_extra: None, moves: &[], lead: None, end: End::Hit, camera: None, event_frames: 600, battle: false, hold: 0, max_frames: 4000 },
+    // pictures agent, local filming tool (not on the line): the README's title view, RED facing the camera at Cerulean's Center door.
+    Shot { name: "cerulean-hero", start: ("cerulean", Cell(24, 22)), waypoints: &[], hour: 12., follower: Some("SPECIES_PIKACHU"), roaming: false, turn: None, tail: 180, cut_seconds: 5,
+        sound: Sound::Effects, event: Event::None, party_extra: None, moves: &[], lead: None, end: End::Hit, camera: Some((0., 0.32)), event_frames: 0, battle: false, hold: 0, max_frames: 4000 },
     // The road to BILL (reports/reel-cut.md, bill-132 take 1): from twelve steps out east along Route 25 to the cell below the Sea Cottage's door.
     Shot {
         name: "bill-road",
@@ -1198,6 +1210,8 @@ pub(super) fn drive(
     loading: super::smoke_clock::Loading,
     sounds: Res<super::sound_device::SoundPlayer>,
     mut sound: ResMut<SoundCapture>,
+    mut view: ResMut<super::world_shots::ViewOverride>,
+    mut follow: ResMut<super::follow_field::Follow>,
 ) {
     let Some(path) = rs.result.clone() else { return };
     let rs = &mut *rs;
@@ -1212,6 +1226,35 @@ pub(super) fn drive(
     }
     rs.t += 1;
     rs.counted = true;
+    if shot.name == "title-arcanine" && rs.stage != Stage::Setup {
+        static RIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        view.boom = Some(6.);
+        view.pan = -1.3;
+        if !RIDDEN.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            let Simulation { game, world, .. } = &mut *s;
+            if let Err(e) = super::world_shots::on_land(&mut session, "ARCANINE", game, world) {
+                eprintln!("[reel] title-arcanine: {e}");
+            }
+        }
+    }
+    if shot.name == "title-lapras" && rs.stage != Stage::Setup {
+        static AFLOAT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        view.boom = Some(5.);
+        view.pan = -1.2;
+        if !AFLOAT.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            let Simulation { game, world, .. } = &mut *s;
+            if let Err(e) = super::world_shots::on_water(&mut session, "LAPRAS", game, world) {
+                eprintln!("[reel] title-lapras: {e}");
+            }
+        }
+    }
+    if shot.name == "cerulean-hero" && rs.stage != Stage::Setup {
+        view.boom = Some(5.);
+        s.free.yaw = super::world_shots::camera_angle(180.) + std::f32::consts::PI;
+        s.game.facing = Cell(0, 1);
+        let (map, at) = (s.game.map.clone(), s.free.position);
+        let _ = super::world_shots::with_follower(&mut session, "PIKACHU", &mut follow.trail, &map, at, 0.);
+    }
     // The door log (harness only: it reads the game's sound requests and its door sequences, and changes neither).
     {
         let requests = sounds.sounds.requests();
@@ -1228,7 +1271,7 @@ pub(super) fn drive(
     }
     let was = rs.held.take();
     rs.was = was;
-    if stray_battle(rs.stage, &shot.event, battle.active) {
+    if shot.name != "nugget-people" && stray_battle(rs.stage, &shot.event, battle.active) {
         let detail = format!("a wild Pokemon touched the player on {} at {:?}, waypoint {}, in a shot with no battle: frames {} asked, {} saved", s.game.map, s.game.position, rs.at_waypoint, rs.asked, rs.saved);
         rs.check("no battle starts in a shot with none", false, detail);
         finish(rs, &path, &session, &mut exit);
@@ -1328,6 +1371,19 @@ pub(super) fn drive(
             }
         }
         Stage::Walk => {
+            if shot.name == "nugget-people" {
+                if battle.active {
+                    rs.tail_left = shot.tail;
+                    rs.stage = Stage::Tail;
+                    return;
+                }
+                if s.game.dialogue.is_some() || s.game.script_locked {
+                    if field.waits_for_button() && rs.t % 45 == 0 {
+                        keys.press(KeyCode::Space);
+                    }
+                    return;
+                }
+            }
             let Some(&(map, cell)) = shot.waypoints.get(rs.at_waypoint) else {
                 (rs.turn_left, rs.tail_left) = (shot.turn.map_or(0, |t| t.1), rs.tail_frames.unwrap_or(shot.tail));
                 rs.stage = stage_after_walk(&shot.event, rs.turn_left);
