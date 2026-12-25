@@ -1118,3 +1118,49 @@ def test_a_picture_no_files_table_names_is_the_one_its_own_file_holds_unnamed():
     assert made.own_unnamed({7, 8}, ['ring'], held) == {}                  # which is which is not said
     assert made.own_unnamed({7}, [], held) == {}                           # nor where two are unnamed
     assert made.own_unnamed(set(), ['ring'], held) == {}
+
+
+def ringed(tmp_path, border, inside, alpha=255, size=4):
+    """A made-up picture of one colour on its border and another inside, with the alpha everywhere."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures', exist_ok=True)
+    name = 'ring%d_%d_%d.png' % (border, inside, alpha)
+    img = Image.new('RGBA', (size, size), (border, border, border, alpha))
+    img.paste((inside, inside, inside, alpha), (1, 1, size - 1, size - 1))
+    img.save(tmp_path / 'pictures' / name)
+    return {'file': 'pictures/' + name, 'across': 1, 'down': 1}
+
+
+def opened(tmp_path, **emitter):
+    made.open_cards({'a': [emitter]}, str(tmp_path))
+    return bool(emitter.get('open_card'))
+
+
+def test_added_light_with_a_black_second_colour_shows_nothing_at_a_black_border(tmp_path):
+    picture = ringed(tmp_path, 0, 255)
+    said = dict(picture=picture, blend='add', combine='mix')
+    assert not opened(tmp_path, colour_2=[[0, 0, 0, 0]], **said)
+    assert opened(tmp_path, colour_2=[[0, 0.2, 0, 0]], **said)
+
+
+def test_a_screened_card_whose_colour_is_added(tmp_path):
+    assert not opened(tmp_path, picture=ringed(tmp_path, 0, 255), blend='screen', combine='add', colour_2=[[0, 0, 0, 0]])
+
+
+def test_a_multiplying_card_white_at_its_border(tmp_path):
+    assert not opened(tmp_path, picture=ringed(tmp_path, 255, 0), blend='multiply')
+    assert opened(tmp_path, picture=ringed(tmp_path, 128, 0), blend='multiply')
+
+
+def test_a_bending_card_is_not_judged(tmp_path):
+    assert not opened(tmp_path, picture=ringed(tmp_path, 255, 255), distorts=True)
+
+
+def test_a_card_never_drawn_is_not_open(tmp_path):
+    from PIL import Image
+    picture = ringed(tmp_path, 255, 255)
+    assert not opened(tmp_path, picture=picture, alpha=[[0, 0], [1, 0]])
+    # under the cut word the particle's alpha less twice what the picture's lacks of one is what is drawn, as the player draws it
+    low = ringed(tmp_path, 255, 255, alpha=203)
+    assert not opened(tmp_path, picture=low, alpha_cut=True, alpha=[[0, 0.1349]])
+    assert opened(tmp_path, picture=picture, alpha_cut=True, alpha=[[0, 0.1349]])

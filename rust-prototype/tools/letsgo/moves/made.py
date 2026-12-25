@@ -527,9 +527,7 @@ def shows_at_border(name, e, out_dir, info=None):
     picture = e['picture']
     with Image.open(os.path.join(out_dir, picture['file'])) as img:
         red, green, blue, alpha = (mapped(img, info['map']) if info and info['map'] != SAME else img.convert('RGBA')).split()
-    # added or taken light: black shows nothing, where the picture's own colour is the one drawn
-    if e.get('blend') in ('add', 'screen', 'subtract') and not e.get('mix') and e.get('combine') not in ('mix', 'add'):
-        alpha = ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(red, green), blue))
+    alpha = _drawn(red, green, blue, alpha, e)
     across, down = picture.get('across', 1), picture.get('down', 1)
     # A camera file's solid card is a tint the game lays before the lens: it covers the view, so no edge of it is seen.
     if '_cam' in name and alpha.getextrema()[0] >= 250:
@@ -545,18 +543,44 @@ def borders(name, e, out_dir):
     from PIL import Image
     with Image.open(os.path.join(out_dir, e['picture']['file'])) as img:
         red, green, blue, alpha = img.convert('RGBA').split()
-    if e.get('blend') in ('add', 'screen', 'subtract') and not e.get('mix') and e.get('combine') not in ('mix', 'add'):
-        from PIL import ImageChops
-        alpha = ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(red, green), blue))
+    alpha = _drawn(red, green, blue, alpha, e)
     across, down = e['picture'].get('across', 1), e['picture'].get('down', 1)
     if e['picture'].get('quarter'):
         across, down = down, across
     return _shown(alpha, across, down, e)
 
 
+def _drawn(red, green, blue, alpha, e):
+    """How much each point of a card shows, as it is drawn: its alpha (under the cut word the particle's alpha less twice what the
+    picture's lacks of one), and where it is added, taken away or multiplied, the colour that is drawn there: the picture times the
+    first colour, or the two colours mixed by it, or that plus the second (the largest of each colour over its life)."""
+    from PIL import ImageChops
+    most = lambda keys, none: [min(max((k[c] for k in keys), default=none), 1.0) if keys else none for c in (1, 2, 3)]
+    if e.get('alpha_cut'):
+        first = max((k[1] for k in e.get('alpha') or ()), default=1.0)
+        alpha = alpha.point(lambda v: max(0, min(255, round(first * 255 - (255 - v) * 2))))
+    blend = e.get('blend')
+    if blend not in ('add', 'screen', 'subtract', 'multiply'):
+        return alpha
+    mixed = 'mix' if e.get('mix') or e.get('combine') == 'mix' else e.get('combine')
+    one, two = most(e.get('colour'), 1.0), most(e.get('colour_2'), 0.0)
+    drawn = []
+    for channel, c0, c2 in zip((red, green, blue), one, two):
+        if mixed == 'mix':
+            drawn.append(channel.point(lambda v: round(max(0.0, min(255.0, c2 * 255 + (c0 - c2) * v)))))
+        elif mixed == 'add':
+            drawn.append(channel.point(lambda v: round(min(255.0, c0 * v + c2 * 255))))
+        else:
+            drawn.append(channel.point(lambda v: round(c0 * v)))
+    r, g, b = drawn
+    if blend == 'multiply':             # white changes nothing behind it
+        return ImageChops.multiply(alpha, ImageChops.invert(ImageChops.darker(ImageChops.darker(r, g), b)))
+    return ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(r, g), b))
+
+
 def _shown(alpha, across, down, e):
     width, height = alpha.width // across, alpha.height // down
-    shows = 127 if e.get('alpha_cut') else 32   # the cut takes what is under half
+    shows = 32
     sides = ((0, 0, 1, height), (width - 1, 0, width, height), (0, 0, width, 1), (0, height - 1, width, height))
     return max(sum(cell.crop(side).getextrema()[1] > shows for side in sides)
                for cell in (alpha.crop((x * width, y * height, (x + 1) * width, (y + 1) * height)) for x in range(across) for y in range(down)))
@@ -584,7 +608,10 @@ def open_cards(files, out_dir, stretched=()):
                 e['picture']['across'], e['picture']['down'] = drawn
                 if shows_at_border(name, e, out_dir):
                     e['picture']['across'], e['picture']['down'] = told
-            if card(e) and shows_at_border(name, e, out_dir) and not (name in stretched and borders(name, e, out_dir) == 1):
+            # A bending card's picture is how far it bends, no colour (the player lets it fall to nothing at its rim); a card whose
+            # alpha is nothing its whole life is never drawn.
+            unseen = e.get('distorts') or (e.get('alpha') and not any(k[1] > 0 for k in e['alpha']))
+            if card(e) and not unseen and shows_at_border(name, e, out_dir) and not (name in stretched and borders(name, e, out_dir) == 1):
                 e['open_card'] = True
 
 
