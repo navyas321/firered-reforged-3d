@@ -8,7 +8,7 @@ use super::{field_screen::Field, SceneCamera, Simulation};
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
-use firered_native_prototype::cell_scene::{Cell as Scene, Clip};
+use firered_native_prototype::cell_scene::{Cell as Scene, Clip, Partner};
 use firered_native_prototype::made_move::Made;
 
 /// The map the scene plays on, when it is a made one.
@@ -58,7 +58,7 @@ fn starts(map: &str, made: bool, working: bool, there: bool, played: bool, ready
 }
 
 /// The clips whose models are made at `frame`: those playing and, unseen until their frame, all those to come.
-fn wanted(scene: &Scene, frame: u32, girl: bool, partner: bool) -> Vec<&Clip> {
+fn wanted(scene: &Scene, frame: u32, girl: bool, partner: Partner) -> Vec<&Clip> {
     let mut all = scene.clips_at(frame);
     all.extend(scene.clips.iter().filter(|w| w.start > frame));
     all.retain(|w| drawn(&w.name, girl, partner));
@@ -77,6 +77,16 @@ fn counted(map: &str, waited: u8) -> u8 {
 /// The model file a clip moves: `ev0330_pm0033.gfbanmcfg` is `cell/models/ev0330_pm0033.glb`.
 fn model_of(clip: &str) -> String {
     format!("letsgo_effects/cell/models/{}.glb", clip.trim_end_matches(".gfbanmcfg"))
+}
+
+/// The model's file as the partner's game moves it: Let's Go, Eevee's own where Setup made one (`has`).
+fn version(file: &str, partner: Partner, has: impl Fn(&str) -> bool) -> String {
+    let other = file.replace(".glb", "_e.glb");
+    if partner == Partner::Eevee && has(&other) {
+        other
+    } else {
+        file.to_string()
+    }
 }
 
 /// `on`: hide what is shown of these; off: show again what this hid.
@@ -101,6 +111,7 @@ fn cover<F: bevy::ecs::query::QueryFilter>(on: bool, covered: &mut Vec<Entity>, 
 
 /// PIKACHU's number.
 const PIKACHU: u16 = 25;
+const EEVEE: u16 = 133;
 
 /// Where a node the stage moved stood before.
 #[derive(Component)]
@@ -133,9 +144,13 @@ pub(super) fn shift_moved(mut c: Commands, play: Res<CellPlay>, mut nodes: Query
 }
 
 /// Whether this motion's model is drawn: of the two players' only the chosen one's, of the two partners' only PIKACHU when it follows.
-fn drawn(clip: &str, girl: bool, partner: bool) -> bool {
+fn drawn(clip: &str, girl: bool, partner: Partner) -> bool {
     if clip.starts_with("ev0330_bd") {
-        return partner && clip.starts_with("ev0330_bd0001");
+        return match partner {
+            Partner::None => false,
+            Partner::Pikachu => clip.starts_with("ev0330_bd0001"),
+            Partner::Eevee => clip.starts_with("ev0330_bd0002"),
+        };
     }
     !clip.starts_with(if girl { "ev0330_tr0001" } else { "ev0330_tr0002" })
 }
@@ -197,7 +212,12 @@ pub(super) fn update(
     let girl = session.as_ref().is_some_and(|x| x.state.girl);
     let follows = session.as_ref().and_then(|x| firered_native_prototype::field_move::follower_slot(&x.state).map(|i| x.state.party[i].species));
     if let Some((scene, _)) = play.scene.as_mut().filter(|_| play.at.is_none()) {
-        scene.partner = follows == Some(PIKACHU);
+        scene.partner = match follows {
+            Some(PIKACHU) => Partner::Pikachu,
+            // Where Setup made no Eevee version, the scene is as it is with nobody behind RED.
+            Some(EEVEE) if scene.camera_eevee.is_some() => Partner::Eevee,
+            _ => Partner::None,
+        };
     }
     let there = |w: &&Clip| super::models::asset_root().join(model_of(&w.name)).exists();
     let ready: Vec<bool> = play.scene.as_ref().map_or_else(Vec::new, |(scene, _)| {
@@ -261,7 +281,7 @@ pub(super) fn update(
         if models.iter().any(|(_, m, ..)| m.name == clip.name && m.began == clip.start) {
             continue;
         }
-        let file = model_of(&clip.name);
+        let file = version(&model_of(&clip.name), scene.partner, |f| super::models::asset_root().join(f).exists());
         let many = if scene.paths.contains_key(&clip.name) { 2 } else { 1 };
         let clips = (0..many).map(|n| server.load(GltfAssetLabel::Animation(n).from_asset(file.clone()))).collect();
         let body: Handle<bevy::scene::Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(file));
@@ -399,15 +419,26 @@ mod tests {
 
     #[test]
     fn of_the_two_players_the_chosen_one_is_drawn() {
-        assert!(drawn("ev0330_tr0001.gfbanmcfg", false, false) && !drawn("ev0330_tr0002.gfbanmcfg", false, false));
-        assert!(drawn("ev0330_tr0002.gfbanmcfg", true, false) && !drawn("ev0330_tr0001.gfbanmcfg", true, false));
-        assert!(drawn("ev0330_tr0006.gfbanmcfg", true, false) && drawn("ev0330_BG01.gfbanmcfg", false, false));
+        let none = Partner::None;
+        assert!(drawn("ev0330_tr0001.gfbanmcfg", false, none) && !drawn("ev0330_tr0002.gfbanmcfg", false, none));
+        assert!(drawn("ev0330_tr0002.gfbanmcfg", true, none) && !drawn("ev0330_tr0001.gfbanmcfg", true, none));
+        assert!(drawn("ev0330_tr0006.gfbanmcfg", true, none) && drawn("ev0330_BG01.gfbanmcfg", false, none));
     }
 
     #[test]
-    fn pikachu_is_drawn_when_it_is_the_one_following() {
-        assert!(drawn("ev0330_bd0001.gfbanmcfg", false, true));
-        assert!(!drawn("ev0330_bd0001.gfbanmcfg", false, false) && !drawn("ev0330_bd0002.gfbanmcfg", false, true));
+    fn the_partner_drawn_is_the_one_following() {
+        let drawn_with = |partner| (drawn("ev0330_bd0001.gfbanmcfg", false, partner), drawn("ev0330_bd0002.gfbanmcfg", false, partner));
+        assert_eq!([drawn_with(Partner::None), drawn_with(Partner::Pikachu), drawn_with(Partner::Eevee)], [(false, false), (true, false), (false, true)]);
+    }
+
+    /// Let's Go, Eevee moves the player its own way.
+    #[test]
+    fn with_eevee_the_player_moves_as_in_lets_go_eevee() {
+        let has = |f: &str| f.ends_with("tr0001_e.glb");
+        assert_eq!(version("a/ev0330_tr0001.glb", Partner::Eevee, has), "a/ev0330_tr0001_e.glb");
+        assert_eq!(version("a/ev0330_tr0001.glb", Partner::Pikachu, has), "a/ev0330_tr0001.glb");
+        // Where Setup made none, the one there is.
+        assert_eq!(version("a/ev0330_tr0006.glb", Partner::Eevee, has), "a/ev0330_tr0006.glb");
     }
 
     #[test]
@@ -472,7 +503,7 @@ mod tests {
     fn the_models_of_the_whole_scene_are_asked_for_ahead() {
         let c = Scene::parse(r#"{"frames":9,"camera":{"position":[[0,0,0]],"rotation":[[0,0,0,1]],"fov":1,"near":1,"far":9},"effects":[],"cues":[],
             "clips":[{"name":"ev0330_tr0001.gfbanmcfg","start":0,"track":23},{"name":"ev0330_tr0002.gfbanmcfg","start":0,"track":23},{"name":"ev0330_tr0006.gfbanmcfg","start":1054,"track":6}]}"#).expect("reads");
-        let names = |frame| wanted(&c, frame, false, false).iter().map(|w| w.start).collect::<Vec<_>>();
+        let names = |frame| wanted(&c, frame, false, Partner::None).iter().map(|w| w.start).collect::<Vec<_>>();
         assert_eq!((names(0), names(1054)), (vec![0, 1054], vec![0, 1054]));
     }
 
