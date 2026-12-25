@@ -4415,7 +4415,7 @@ def test_a_sea_rock_is_one_whole_rock_of_the_sea_s_in_each_block_and_single_cell
             return 'pieces/sea.glb', {'pictures/stone.ktx2'}, 2.0, -1.2
 
     zone = dict(zone='isle', cells=['~~~~~~~', '~##~~#~', '~##~~#~', '~~~~~~~'], searocks=[[1, 1], [2, 1], [1, 2], [2, 2], [5, 1], [5, 2]])
-    dress = dict(edges=dict(w={'from': 'road019', 'material': 'searock', 'top': 0}))
+    dress = dict(edges=dict(w=dict(model='pieces/side.glb', length=1, top=0)))      # as kind_dress() makes it: the donor's name is the table's
     rows, files = make_zone.sea_rocks(zone, dress, Pieces(), lambda line: None)
     assert [(r['at'], r['scale']) for r in rows] == [([2.0, 0.0, 2.0], [1.0] * 3), ([5.5, 0.0, 1.5], [0.5] * 3), ([5.5, 0.0, 2.5], [0.5] * 3)]
     assert all(r['model'] == 'pieces/sea.glb' and r['dress'] is True for r in rows) and files == {'pieces/sea.glb', 'pictures/stone.ktx2'}
@@ -4452,3 +4452,31 @@ def test_the_ferry_house_stands_at_the_water_s_height_and_not_at_the_pier_s():
             return None
     rows, _, _ = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Houses())
     assert rows[0]['at'][1] == 0.0
+
+
+def test_a_run_naming_two_of_four_places_with_rocks_in_the_sea_leaves_nothing_walked_over_nothing(tmp_path, monkeypatch):
+    """The first run of named places after the whole sea rocks: the made dress has no donor's name, so every place with a rock in the sea was
+    refused (KeyError: 'from'), its walked cells stood over nothing and the run changed nothing."""
+    from world import bare
+
+    model, settings, _ = made_up()
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    plain = make_zone.plain_dress
+
+    def dress(world):
+        made, files = plain(world)
+        return dict(made, edges=dict(w=dict(model=made['wall'], length=1, top=0, lift=0.0))), files
+
+    monkeypatch.setattr(make_zone, 'kind_dress', lambda *how: None)
+    monkeypatch.setattr(make_zone, 'plain_dress', dress)
+    monkeypatch.setattr(make_zone.Pieces, 'sea_rock', lambda self, zone, material: (plain(self.world)[0]['wall'], set(), 2.0, 0.0))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    for name in 'abcd':
+        zone = dict(zone=name, kind='town', tileset='t', origin=[0, 0], width=5, height=2, cells=['.....', '.##..'], searocks=[[1, 1], [2, 1]])
+        (world / 'zones' / (name + '.json')).write_text(json.dumps(zone))
+    said = []
+    make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append, only=['a', 'b'])
+    assert not [line for line in said if 'refused' in line], said
+    assert bare.report(str(world), said.append, only=['a', 'b']) == {}
+    assert sorted(f.name for f in (world / 'models').iterdir()) == ['a.json', 'b.json']

@@ -78,3 +78,27 @@ def test_layers_laid_for_some_places_are_taken_for_those_alone(tmp_path, monkeyp
     take = lambda places: read_cache.take(kept, str(tmp_path / 'again'), str(tmp_path / 'data'), 'romfs', say=said.append, what='laid', places=places)
     assert take(['a'])
     assert not take(['a', 'c']) and not take(None)
+
+
+def test_the_stage_s_own_file_is_in_neither_key(tmp_path, monkeypatch):
+    """The entry file is edited at nearly every push of a world tool: in a key, both keepings went each time (7 minutes where 2 would do)."""
+    import import_letsgo_world
+
+    roots = {}
+    monkeypatch.setattr(read_cache, 'take', lambda *a, **k: False)
+    monkeypatch.setattr(read_cache, 'watch', lambda: None)
+    monkeypatch.setattr(read_cache, 'keep', lambda *a, **k: roots.__setitem__(k['what'], k['roots']))
+    monkeypatch.setattr(import_letsgo_world.arenas, 'read', lambda romfs: {})
+    monkeypatch.setattr(import_letsgo_world.arenas, 'name_zones', lambda world, rows: None)
+    monkeypatch.setattr(import_letsgo_world, 'room', lambda: None)
+    monkeypatch.setenv('FR3D_WORLD_READ_CACHE', str(tmp_path / 'kept'))
+    (tmp_path / 'data').mkdir()
+    for name in ('world.json', 'field.json'):
+        (tmp_path / 'data' / name).write_text('{}')
+    nothing = lambda *a, **k: []
+    import_letsgo_world.make('romfs', str(tmp_path / 'assets' / 'letsgo'), say=lambda line: None, steps=(nothing,) * 5)
+    theirs = {what: {os.path.relpath(p, read_cache.HERE).replace(os.sep, '/') for p in read_cache._closure(files, read_cache.PLACERS if files == read_cache.READ else ())}
+              for what, files in roots.items()}
+    assert set(theirs) == {'the reading', 'the layers and the added places'}
+    assert not [what for what, files in theirs.items() if 'import_letsgo_world.py' in files or 'world/make_zone.py' in files]
+    assert {'added_places.py', 'layers/lay.py', 'layers/added/make.py', 'world/added_cells.py', 'arenas.py'} <= theirs['the layers and the added places']
