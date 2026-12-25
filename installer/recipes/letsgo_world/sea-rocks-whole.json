@@ -1,0 +1,22 @@
+{
+  "id": "sea-rocks-whole",
+  "areas": [
+    "bond_bridge",
+    "five_island",
+    "five_isle_meadow",
+    "green_path",
+    "kindle_road",
+    "memorial_pillar",
+    "one_island",
+    "outcast_island",
+    "resort_gorgeous",
+    "seven_island_trainer_tower",
+    "tanoby_ruins",
+    "treasure_beach",
+    "water_labyrinth",
+    "water_path"
+  ],
+  "changes": "The rocks in the sea of the Sevii Islands are whole rocks of the game's own, not flat torn grey pieces lying on the water",
+  "gains": "Sevii sea rocks look like rocks",
+  "at": "2.1.2"
+}

@@ -71,6 +71,7 @@ def closed(zone):
 
 
 COURSE_UP = 0.6      # the most a course's stored normal points up: flatter, the piece writer gives its triangle the ground's picture
+PIER_EDGE = 0.2      # a pier's deck shows this much edge over the wood under it (Vermilion's)
 BANK = 0.5      # cells above the water from which a shut shore cell's bank is face enough
 
 def laid(zone, under=(), taken=(), wells=()):
@@ -719,7 +720,9 @@ def faces(zone, tops, row=None):
             if stony:
                 foot = land_over(record['foot'], low[1])
             wet = low[1] == 'bed'
-            if wet and zone.get('kind') in ('town', 'route') and cliff_in_water(high[0], low[0]):      # one face, from the bed to the crest
+            if wet and high[1] == 'plank' and zone.get('kind') in ('town', 'route'):
+                foot = top_      # the pier's own faces stand below, after both ends are read
+            elif wet and zone.get('kind') in ('town', 'route') and cliff_in_water(high[0], low[0]):      # one face, from the bed to the crest
                 line = [wall_point(*v, min(h)), crest]
             elif wet:
                 bed_y = min(h)
@@ -742,6 +745,12 @@ def faces(zone, tops, row=None):
                     else:
                         under = (v[0] / 2, min(lower), v[1] / 2)
                     hips.append((len(lines) - 1, under))
+        if low[1] == 'bed' and high[1] == 'plank' and zone.get('kind') in ('town', 'route'):
+            top_ = max(both[0])
+            edge = round(top_ - PIER_EDGE, 4)      # the deck's edge face at the strip's outer line, the wood under it on the cell's own
+            for bottom, up, out_ in ((edge, top_, True), (min(both[0]), edge, False)):
+                left_, right_ = ([wall_point(*v, y) if out_ else (v[0] / 2, y, v[1] / 2) for y in (bottom, up)] for v in ends)
+                add('pier', left_[0], right_[0], right_[1], left_[1])
         if banks:
             left_bank, right_bank = banks
             if name:
