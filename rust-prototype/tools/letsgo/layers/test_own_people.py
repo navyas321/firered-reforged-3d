@@ -139,3 +139,12 @@ def test_one_of_ours_fire_red_has_on_the_sea_stands_on_made_water():
     assert own_people.lay_place([person("X", 200, (2, 4))], place, layer, room, {}) == {}
     assert layer["cells"]["npc:200"] == [3, 4]
 
+
+def test_a_person_of_a_place_that_is_part_of_a_zone_stands_in_its_own_part():
+    # two places in one zone, the north one's ground walled at its end: its man once stood on the south one's floor, outside his own map
+    zone = {"zone": "z", "cells": ["####", "#..#", "####", "....", "...."]}
+    place = {"npcs": []}
+    layer = {"zone": "z", "cells": {}, "part": [0, 0, 4, 3], "named": [[1, 0, 1, 0]]}
+    left = own_people.lay_place([person("X", 300, (1, 4))], place, layer, zone, {})
+    assert left == {}
+    assert layer["cells"]["npc:300"][1] == 1
