@@ -97,6 +97,15 @@ def maker(romfs, world, work, log, only=None):
 NO_PLACE = ('saffron_connection',)
 
 
+def under_sky(place, zone, sets):
+    """`zone` with the sky FireRed draws round the place blank (layers/wall_kinds.py `skied`), and then lit by it: the open air's lights at
+    the whole of daylight, not those of the cave its map type makes it."""
+    from world.read import light_keys
+    import wall_kinds
+    out = wall_kinds.skied(place, zone)
+    return zone if out is zone else dict(out, **light_keys('route', sets))
+
+
 def added(world, data, say):
     """The places FireRed has and Let's Go lacks (layers/added/make.py `write`), a room Let's Go has a twin of as a copy of that room."""
     import alias
@@ -147,7 +156,7 @@ def added(world, data, say):
             zone['border'] = block      # what FireRed draws past its edge (world/skirt.py past)
         if name not in rooms:      # its ground's kind, its heights and a cave's walls, by FireRed's own cells (world/added_cells.py)
             zone = added_cells.applied(maps[name], zone)
-            zone = wall_kinds.skied(maps[name], zone)      # no rock where FireRed draws the sky (after the cave's walls)
+            zone = under_sky(maps[name], zone, sets)      # no rock where FireRed draws the sky (after the cave's walls)
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(zone, f)
     level_seams(world, [n for n in lacking if n not in rooms])
