@@ -124,9 +124,14 @@ def unmet_ways(place, zone, layer, arrivals):
     return out
 
 
+# Where one stands to read a thing that FireRed reads facing one way.
+FRONT = {"north": (0, 1), "south": (0, -1), "west": (1, 0), "east": (-1, 0)}
+
+
 def unmet_read(place, zone, layer, arrivals):
     """[(sign or hidden item event, why)]: no walked cell beside it, where FireRed has one. The game reads a sign from any side
-    (lib.rs interact takes the cell ahead), so the side FireRed reads it from is not asked."""
+    (lib.rs interact takes the cell ahead). Where a script walks somebody up to the player (a gym's quiz machines), a thing FireRed
+    reads facing one way has that side walked and nobody on it: the walk counts on the player standing there."""
     walked, _ = _fire_red(place)
     floor, seen, people = _walked(layer, zone, arrivals, place)
     out = []
@@ -137,6 +142,13 @@ def unmet_read(place, zone, layer, arrivals):
                 continue
             if not _side(tuple(layer["cells"][ident]), seen):
                 out.append((ident, "no walked cell beside it to read it from"))
+                continue
+            way = FRONT.get(s.get("facing")) if any("Approach" in w.get("label", "") for w in layer.get("walks", [])) else None
+            if way and (s["at"][0] + way[0], s["at"][1] + way[1]) in walked:
+                x, y = layer["cells"][ident]
+                taken = {tuple(v) for k, v in layer["cells"].items() if k.startswith(("npc:", "sign:"))}
+                if (x + way[0], y + way[1]) not in seen - taken:
+                    out.append((ident, "the cell it is read from is not walked"))
     return out
 
 

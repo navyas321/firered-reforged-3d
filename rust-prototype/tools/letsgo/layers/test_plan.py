@@ -431,6 +431,23 @@ def test_a_gate_row_stands_a_barrier_until_its_flag(tmp_path):
     assert out["gates"] == [{"cells": [[1, 1]], "model": None, "make": "barrier", "opens": [{"flag": 128, "set": True}], "shut": True}]
 
 
+def test_the_walks_are_laid_where_each_person_ends_up(tmp_path, monkeypatch):
+    """Cinnabar Gym: Zac was moved after his walk was laid, and walked from the cell he had left."""
+    import anchors
+    import walks
+    from test_walks import FIELD
+
+    def moved(place, cells, *a):
+        if "npc:1" in cells:
+            cells["npc:1"] = (2, 1)
+        return []
+
+    monkeypatch.setattr(anchors, "workable", moved)
+    monkeypatch.setattr(walks, "lay", lambda found, place, zone, made, rows=(): walks.Laid([{"actor": 1, "seen": made.cells.get("npc:1")}], [], []))
+    got = world(tmp_path, field=FIELD)
+    assert got.places["made_house"].walks == [{"actor": 1, "seen": (2, 1)}]
+
+
 def test_a_plan_of_named_zones_lays_them_and_the_other_ends_of_their_ways_as_the_whole_plan_does_and_no_other_place(tmp_path):
     """Every run of a few places laid every place of the world again."""
     other = firered("made_far", "made_far")

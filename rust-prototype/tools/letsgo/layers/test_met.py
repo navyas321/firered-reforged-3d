@@ -108,3 +108,16 @@ def test_one_of_ours_with_nobody_able_to_reach_him_or_not_laid_at_all_is_named()
     # not named by the layer (a place made from FireRed's own cells): the game lays him from his nearest known neighbour (world_layer.rs plan_cell)
     near = {"zone": "z", "cells": {"warp:0,0": [0, 0]}}
     assert met.unmet_own([{"id": "C", "local_id": 303, "at": [2, 1]}], place(), ZONE, near, {}) == []
+
+
+def test_a_machine_read_from_one_side_is_laid_where_that_side_is_walked():
+    """Cinnabar's quiz machines face the player from the north: one whose cell below is shut made him read it from the side, where a trainer steps."""
+    place = {"npcs": [], "signs": [{"at": [1, 1], "facing": "north"}, {"at": [3, 1]}]}
+    zone = {"zone": "z", "cells": ["###", ".#.", ".#.", "..."], "spots": [], "doors": []}
+    place["signs"][0]["at"] = [1, 1]
+    layer = {"zone": "z", "cells": {"warp:0,3": [0, 3], "sign:1,1": [1, 1]}, "walks": [{"label": "Made_Movement_ZacApproachLeft"}]}
+    place = dict(place, tiles=["aaaaa"] * 4, cells=[0x3000] * 20, behaviors=[0] * 20, id="p")
+    assert dict(met.unmet_read(place, zone, layer, {})) == {"sign:1,1": "the cell it is read from is not walked"}
+    assert met.mend_read(place, zone, layer, {}) == 1
+    x, y = layer["cells"]["sign:1,1"]
+    assert zone["cells"][y + 1][x] == ".", "read from below"

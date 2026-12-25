@@ -6,7 +6,7 @@ from test_added import PLACE
 
 def test_a_place_of_a_family_is_given_its_set_and_the_others_none():
     assert dress2.of({"id": "lost_cave_room9"}) == {"set": "turnback", "grade": "B"}
-    assert dress2.of({"id": "tanoby_ruins_made_chamber"}) == {"set": "ruin_room", "grade": "A"}
+    assert dress2.of({"id": "tanoby_ruins_made_chamber"}) is None      # D-1760: the chambers are the Pokemon Tower's stone, floor and walls
     assert dress2.of({"id": "trainer_tower_8f"}) == {"set": "battle_tower", "grade": "B"}
     assert [dress2.of({"id": n}) for n in ("trainer_tower_roof", "trainer_tower_elevator", "navel_rock_1f", "made_house")] == [None] * 4
 
