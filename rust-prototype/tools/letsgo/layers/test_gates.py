@@ -215,6 +215,12 @@ def test_nothing_is_laid_on_a_gate_s_own_cell_but_what_firered_has_there():
     assert gates.off_gates(layer, place_, zone) == []
 
 
+def test_three_cells_along_one_diagonal_stay_one_slanted_barrier():
+    layer = {"gates": [{"model": None, "make": "barrier", "cells": [[29, 33], [30, 34], [31, 35], [32, 34], [33, 35], [34, 36], [10, 34], [11, 35], [10, 36]]}]}
+    gates.apart(layer)
+    assert [g["cells"] for g in layer["gates"]] == [[[29, 33], [30, 34], [31, 35]], [[10, 34]], [[32, 34], [33, 35], [34, 36]], [[11, 35]], [[10, 36]]]
+
+
 def test_a_gate_s_cells_that_touch_only_at_a_corner_are_two_gates():
     opens = [{"flag": 645, "set": True}]
     layer = {"gates": [{"model": None, "make": "barrier", "opens": opens, "shut": True, "cells": [[27, 16], [28, 15], [19, 11], [20, 11]]},

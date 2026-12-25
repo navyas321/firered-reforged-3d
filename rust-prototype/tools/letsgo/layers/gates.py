@@ -159,18 +159,21 @@ def off_gates_of(world, maps):
 
 def apart(layer):
     """A made gate's cells that do not touch by a side are gates of their own, each drawn straight: two that touch at a corner alone were one
-    piece leaning across the floor. A gate with the zone's own piece stays as it is. -> how many gates more; changes layer["gates"]."""
+    piece leaning across the floor. Three or more along one diagonal are a slanted line, and stay one gate. A gate with the zone's own piece stays as it is. -> how many gates more; changes layer["gates"]."""
     out = []
     for gate in layer.get("gates", []):
         if gate.get("model"):
             out.append(gate)
             continue
         left = {tuple(c) for c in gate["cells"]}
+        all_ = set(left)
+        slant = lambda x, y, dx, dy: (x + dx, y + dy) in all_ and ((x - dx, y - dy) in all_ or (x + 2 * dx, y + 2 * dy) in all_)
         while left:
             part = [min(left, key=lambda c: (c[1], c[0]))]
             left.discard(part[0])
             for x, y in part:
-                for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                along = [(x + dx, y + dy) for dx in (1, -1) for dy in (1, -1) if slant(x, y, dx, dy)]
+                for n in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] + along:
                     if n in left:
                         left.discard(n)
                         part.append(n)
