@@ -1602,12 +1602,13 @@ impl Player {
         self.tasks_not_ours = not_ours;
         // (A trainer's opening sounds the party balls ahead of its rings; a sound takes no time.)
         self.over_field = matches!(beats.iter().find(|b| !matches!(b, Beat::Sound(..))), Some(Beat::Fx(Fx::Rings)));
-        // A trainer's opening throws its Pokemon out (a wild foe is on the stage from the start): until then its card stays away, and both ball
-        // rows show.
+        // An opening throws its Pokemon out (a wild foe is on the stage from the start): until then their cards stay away, and a trainer battle's
+        // ball rows show.
         for beat in &beats {
             let out: Vec<usize> = match beat {
                 Beat::LineOut(_, side) if *side & 1 == 1 => vec![1, 3],
-                Beat::SendOut(m, _) if m.side & 1 == 1 => vec![m.side],
+                Beat::LineOut(..) => vec![0, 2],
+                Beat::SendOut(m, _) => vec![m.side],
                 _ => continue,
             };
             for side in out {
@@ -3043,6 +3044,19 @@ pub(super) fn setup(mut c: Commands) {
         bevy::ui::FocusPolicy::Pass,
         Black,
     ));
+}
+
+/// Whether battler `b`'s name card is out of sight this frame, its slide gone `share` of the way. The one place that says so (BUG-5e1a7b47: it was
+/// said twice, and this one's answer, written every frame, undid the other's): no card before its Pokemon is out, none while a world battle's
+/// opening has not begun (`integrated`: the frame the battle becomes active is one ahead of the director), none over a trainer's cut shots, and
+/// none of the player's in a scripted battle (`lesson`), which has no Pokemon of the player's.
+pub(super) fn card_away(director: &Director, integrated: bool, lesson: bool, b: usize, share: f32) -> bool {
+    share >= 1.
+        || (integrated && !director.directing())
+        || director.player.view.is_some_and(|v| v.is_cut())
+        || (lesson && b == 0)
+        || director.player.unsent[b]
+        || director.player.boxes_hidden[b]
 }
 
 /// Whether a world battle's directing (its opening over the field's picture) begins now: not while the field poison's pulse is asked for
@@ -4656,6 +4670,24 @@ fainted!".into(), id: None },
         }
         assert!(q.choosing() && !q.waiting_for_button());
         assert_eq!(q.shown, vec!["CHARMANDER used SCRATCH!".to_string(), "Wild PIDGEY used TACKLE!".to_string()]);
+    }
+
+    /// A trainer's opening showed both name cards over the field, the rings, the pose and the versus shot, neither Pokemon out yet
+    /// (BUG-5e1a7b47): FireRed shows a card only once its Pokemon is out.
+    #[test]
+    fn no_name_card_stands_over_the_opening_before_its_pokemon_is_out() {
+        let mut d = Director::default();
+        assert!(card_away(&d, true, false, 0, 0.) && card_away(&d, true, false, 1, 0.), "a world battle its director has not begun");
+        assert!(!card_away(&d, false, false, 0, 0.), "a flat battle has no opening");
+        d.directing = true;
+        d.player.begin(start_beats_from(&opening_lines(Some("BUG CATCHER RICK"), "Weedle"), "Charmander", &[]));
+        assert!(card_away(&d, true, false, 0, 0.), "the player's Pokemon is not out yet either");
+        assert!(card_away(&d, true, false, 1, 0.));
+        d.player.unsent = [false; 4];
+        assert!(!card_away(&d, true, false, 0, 0.), "out, its card shows");
+        assert!(card_away(&d, true, true, 0, 0.) && !card_away(&d, true, true, 1, 0.), "a scripted battle has no Pokemon of the player's");
+        d.player.view = Some(View::Versus);
+        assert!(card_away(&d, true, false, 1, 0.), "no card over a trainer's cut");
     }
 
     /// The card and the ball row of a trainer's Pokemon (owner finds 0.17.1): the foe's card is hidden every frame until its send-out begins; the ball

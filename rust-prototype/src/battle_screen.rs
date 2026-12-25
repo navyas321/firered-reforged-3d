@@ -1537,7 +1537,7 @@ pub(super) fn cards(
             moved.translation = away;
         }
         // (A trainer's Pokemon that has not been sent out yet has no card: the ball row comes first.)
-        let seen = if share >= 1. || director.player.unsent[b] || director.player.boxes_hidden[b] { Visibility::Hidden } else { Visibility::Inherited };
+        let seen = if super::battle_director::card_away(&director, screen.integrated, screen.demo.is_some(), b, share) { Visibility::Hidden } else { Visibility::Inherited };
         if *visibility != seen {
             *visibility = seen;
         }
