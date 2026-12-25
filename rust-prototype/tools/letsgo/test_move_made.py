@@ -260,6 +260,27 @@ def test_a_move_s_sheet_shows_its_cells_in_the_order_its_table_gives(tmp_path, m
     assert e['picture']['frames_at'][:2] == [[0.0, 0.0625], [0.299, 0.0625]]
 
 
+def test_a_moves_parts_go_round_as_their_spin_field_says(tmp_path, monkeypatch):
+    """GUST's, EMBER's and FIRE SPIN's parts hold a spin field: it was read for status effects alone, and theirs stood still."""
+    asked = []
+    monkeypatch.setattr(made.lg, 'read', lambda data, number: {'number': number, 'unread': [], 'steps': [
+        {'do': 'particle', 'at': 0, 'to': 9, 'handle': 1, 'file': 'f.ptcl'}]})
+    monkeypatch.setattr(made.lg_particles, 'read', lambda data, **how: asked.append(how) or [{'name': 'wind', 'life': 16, 'size': [1.0, 1.0, 1.0]}])
+    monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: {'pictures': {}, 'emitters': [{'name': 'wind', 'slots': []}]})
+    monkeypatch.setattr(made, 'give_borrowed', lambda *a, **k: {})
+    monkeypatch.setattr(made.points, 'bake', lambda move, waza: None)
+    for step in ('lay', 'square_ends', 'open_cards'):
+        monkeypatch.setattr(made, step, lambda *a: None)
+    waza = tmp_path / 'waza'
+    (waza / 'sequence').mkdir(parents=True)
+    (waza / 'particle' / 'a').mkdir(parents=True)
+    (waza / 'sequence' / 'ew016.bseq').write_bytes(b'')
+    (waza / 'particle' / 'a' / 'f.ptcl').write_bytes(b'')
+    manifest = {'particles': {'a/f.ptcl': {'emitters': [{'name': 'wind', 'slots': []}]}}, 'models': {}, 'moves': {'16': {}}}
+    made.make(str(waza), str(tmp_path / 'out'), manifest, moves=(16,))
+    assert [how.get('spins') for how in asked] == [True]
+
+
 def test_a_cards_picture_that_lies_in_another_file_reaches_the_card(tmp_path, monkeypatch):
     """THUNDER's cloud names its second picture, the one that shapes it, from another file: it was never given to the card, which
     then showed its straight edges and was left out."""

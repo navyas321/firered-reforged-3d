@@ -183,7 +183,7 @@ The pictures and their sheet of cells are read by `lg_particle.py` (Let's Go).
 | turning over a life | Brilliant Diamond: only its largest, no range | all turn alike |
 | a cylinder's height, a hollow ball's or disc's thickness | both | a little thicker or thinner a cloud |
 | the shader's second and third picture, and distortion | both | no moving grain in flames, no heat shimmer |
-| the extra blocks of an emitter (random forces, pulls, fields: FRND, FSPN, FMAG, ...) | Let's Go | less jitter and swirl |
+| the extra blocks of an emitter (random forces, pulls, fields: FRND, FMAG, FSPN's third number, ...) | Let's Go | less jitter and swirl |
 | child emitters and emitters that start on another's particles | both | trails of sparks behind sparks are missing |
 | spacing of an emitter that fires as it travels | Let's Go | a trail may be thinner or thicker than the game's |
 | particles drawn as meshes | both | a flat picture where the game throws a solid shape |
