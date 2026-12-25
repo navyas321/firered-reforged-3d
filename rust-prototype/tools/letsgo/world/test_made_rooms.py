@@ -89,3 +89,16 @@ def test_a_room_s_wall_tops_meet_black_and_black_lies_under_the_floor_to_the_sou
     assert {(0, 0), (1, 0), (2, 0), (0, 2), (2, 2), (-4, 0), (6, 2), (1, -4)} <= over and (1, 1) not in over and (1, -5) not in over and (-5, 0) not in over
     assert {cell[1] for cell, _, c, _ in quads if c[0][0][1] == -0.3} == {3, 4}
     assert all(c[0][0][1] in (3.0, -0.3) for _, _, c, _ in quads)
+
+
+def test_a_wall_two_rows_thick_between_two_passages_does_not_hide_the_one_behind_it():
+    """Route 16's gate house: the upper passage was all wall and black, the far row of a two-row wall and the lid over both at full height."""
+    cells = ['#####', '#...#', '#####', '#####', '#...#', '#####']
+    height, pitch = 3.0, 41.0
+    seen = lambda x, z: math.tan(math.radians(pitch)) * (z - (1 + 0.5))      # the camera's line to the feet on row 1, at row z's near edge
+    for cell, kind, corners, normal in made_rooms.walls(cells, height, pitch) + made_rooms.lid(cells, height, 1, 1, pitch):
+        x, z = cell
+        if 1 <= x <= 3 and z in (2, 3):
+            assert max(p[1] for p, _ in corners) <= seen(x, z) + 0.01, (cell, kind)
+    tall = [max(p[1] for p, _ in c) for cell, kind, c, _ in made_rooms.walls(cells, height, pitch) if cell == (2, 0)]
+    assert tall == [height], 'the wall behind a passage stays whole'
