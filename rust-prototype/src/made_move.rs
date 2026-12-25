@@ -2758,6 +2758,15 @@ mod tests {
         near(bend_shift([1., 0.5], [0.2, 0.1], 1., 1., 1., 0., 3.29), [0.025, 0.]);
     }
 
+    /// HYPER BEAM's mask is laid 16 to 9 across its card, about the card's middle: a round disc as wide as the card is high.
+    #[test]
+    fn a_bent_parts_clamped_mask_lies_about_its_cards_middle() {
+        let [x, y, across, down] = about_middle([1.7778, 1., 0., 0.], [true, true]);
+        assert!((x - 1.7778).abs() < 1e-4 && y == 1. && (across + 0.3889).abs() < 1e-4 && down == 0.);
+        assert!((0.5 * x + across - 0.5).abs() < 1e-4, "the card's middle reads the mask's middle");
+        assert_eq!(about_middle([2., 3., 0.5, 0.], [false, false]), [2., 3., 0.5, 0.], "a repeating one lies as it says");
+    }
+
     #[test]
     fn a_bent_parts_strength_goes_by_its_own_keys_over_its_life() {
         let rise = [[0., 0.05], [0.9, 1.]];
