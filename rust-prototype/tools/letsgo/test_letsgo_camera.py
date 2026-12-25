@@ -41,7 +41,7 @@ def test_a_scenes_effects_clips_and_cues_come_with_their_frames_and_places():
 
 
 def test_an_effect_has_already_run_the_frames_its_record_says():
-    """The slide's and the fade's smoke are old when the sequence starts them: the record holds how old, 260 bytes on from its head."""
+    """The fade's smoke is old when the sequence starts it: the record holds how old, 260 bytes on from its head. The slide's is started new."""
     def record(start, end, track, ahead, path):
         body = (path.encode() + bytes(260))[:260] + struct.pack('<HH', ahead, 0) + bytes(4)
         return struct.pack('<4I', start, end, track, 0x1d << 16) + body
@@ -51,7 +51,7 @@ def test_an_effect_has_already_run_the_frames_its_record_says():
             + record(1054, 1353, 49, 300, 'data:/bin/demo/res/effect/x/particle/ev0330_FadeSmoke.ptcl\0')
             + record(714, 834, 47, 0, 'data:/bin/demo/res/effect/x/particle/ev0330_ImpactSmoke.ptcl\0'))
     assert [(e['name'], e['ahead']) for e in trade.scene(data)['effects']] == [
-        ('ev0330_SlideSmoke.ptcl', 280), ('ev0330_FadeSmoke.ptcl', 300), ('ev0330_ImpactSmoke.ptcl', 0)]
+        ('ev0330_SlideSmoke.ptcl', 0), ('ev0330_FadeSmoke.ptcl', 300), ('ev0330_ImpactSmoke.ptcl', 0)]
 
 
 def test_the_cell_separators_file_holds_its_one_camera_and_its_scene():
