@@ -1,9 +1,12 @@
+import json
 import os
+import random
 
 import pytest
 
 import rooms
 import things
+import walks
 import zone_form
 
 WORLD = os.environ.get("FIRERED_MADE_WORLD")
@@ -149,3 +152,50 @@ def test_a_wall_across_a_gap_stands_in_a_straight_line():
     assert len(got) == 3 and (len({x for x, _ in got}) == 1 or len({y for _, y in got}) == 1)
     assert not any((0, 0) in p and (7, 3) in p for p in rooms.parts(floor - got))
     assert rooms.straight(floor, {(0, 0)}, {(7, 3)}, floor - {(x, y) for x in range(8) for y in range(5)} | corner, corner) == corner
+
+
+def test_a_straight_wall_closes_no_way_the_cornerwise_one_leaves_open():
+    """Pokemon Mansion 2F: the straight run parted the two rooms and shut a third room's way with it, B1F and the SECRET KEY behind it."""
+    floor = {(x, y) for y, row in enumerate([".....", ".....", "....#", "....."]) for x, c in enumerate(row) if c == "."}
+    one, two, third, corner = (0, 0), (4, 0), (2, 0), {(1, 0), (0, 1)}
+    free = floor - {one, two, third}
+    assert rooms.straight(floor, {one}, {two}, free, corner) != corner, "a straight run parts the two"
+    got = rooms.straight(floor, {one}, {two}, free, corner, {one, two, third})
+    assert rooms.joined(floor, got, {one, two, third}) == rooms.joined(floor, corner, {one, two, third}), got
+
+
+def test_no_straight_wall_on_any_floor_shuts_what_the_cornerwise_one_leaves_open():
+    """The rule, on three thousand floors written by chance: whatever the run, the same things and ways stay walked between."""
+    rng, judged = random.Random(7), 0
+    while judged < 3000:
+        width, height = rng.randint(4, 7), rng.randint(3, 6)
+        floor = {(x, y) for y in range(height) for x in range(width) if rng.random() < 0.75}
+        marks = set(rng.sample(sorted(floor), min(len(floor), rng.randint(3, 6))))
+        if len(marks) < 3:
+            continue
+        one, two = sorted(marks)[:2]
+        got = rooms.close.cut(floor, {one}, {two}, floor - marks)
+        if not got or len(got) > rooms.GAP:
+            continue
+        judged += 1
+        run = rooms.straight(floor, {one}, {two}, floor - marks, got, marks)
+        assert rooms.joined(floor, run, marks) == rooms.joined(floor, got, marks), (sorted(floor), sorted(marks), sorted(got), sorted(run))
+
+
+def test_a_wall_that_parts_two_ways_of_one_room_is_named():
+    fr = place(["...", "..."], [(0, 0), (2, 0)], [])
+    layer = {"firered": "a", "cells": {"warp:0,0": [0, 0], "warp:2,0": [2, 0]}, "blocked": [{"cell": [1, 0], "what": "wall"}]}
+    zone = {"cells": ["...", "..."]}
+    assert rooms.shut_ways(fr, zone, layer) == []
+    layer["blocked"].append({"cell": [1, 1], "what": "wall"})
+    assert rooms.shut_ways(fr, zone, layer) == [("warp:0,0", "warp:2,0")]
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_no_made_wall_of_any_place_parts_two_ways_firered_walks_between():
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    with open(os.path.join(WORLD, "..", "..", "..", "data", "field.json"), encoding="utf-8") as f:
+        field = json.load(f)
+    found = [(x["firered"], pair) for x in layers
+             for pair in rooms.shut_ways(maps[x["firered"]], zones[x["zone"]], x, walks.read(maps[x["firered"]], field).tiles)]
+    assert not found, found

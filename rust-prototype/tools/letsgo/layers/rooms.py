@@ -88,15 +88,24 @@ def own(place, cells, walked, triggers=(), held=()):
 GAP = 4  # the most cells a wall across a gap takes: more is no gap, and no cells are scattered to make one
 
 
-def straight(floor, sources, sinks, free, got):
+def joined(floor, cut, marks):
+    """Which of `marks` (cells of things, ways and gates) are walked between with `cut` walled: {(one, another)}."""
+    pieces = parts(floor - cut)
+    touched = [(m, of(m, pieces)) for m in sorted(marks)]
+    return {(a, b) for a, x in touched for b, y in touched if a <= b and x & y}
+
+
+def straight(floor, sources, sinks, free, got, marks=()):
     """A straight run of `free` cells, as few as `got`, that parts `sources` from `sinks` as `got` does: the nearest to it. `got` where
-    there is none: a wall of blocks set cornerwise stands like a flight of steps."""
+    there is none: a wall of blocks set cornerwise stands like a flight of steps. It leaves every two of `marks` joined or parted as `got`
+    does: a third room's way must not be shut with it (Pokemon Mansion 2F: the way to B1F)."""
     sources, sinks = sources & floor, sinks & floor
-    lines = []
+    lines, as_got = [], joined(floor, got, marks)
     for x, y in free:
         for dx, dy in ((1, 0), (0, 1)):
             run = {(x + k * dx, y + k * dy) for k in range(len(got))}
-            if run <= free and not run & (sources | sinks) and not any(p & sources and p & sinks for p in parts(floor - run)):
+            if run <= free and not run & (sources | sinks) and not any(p & sources and p & sinks for p in parts(floor - run)) \
+                    and joined(floor, run, marks) == as_got:
                 lines.append((sum(min(abs(a - c) + abs(b - d) for c, d in got) for a, b in run), sorted(run)))
     return set(min(lines)[1]) if lines else got
 
@@ -126,7 +135,7 @@ def walls(place, cells, walked, held=(), gap=GAP):
             got = close.cut(floor, sources, sinks, floor - taken)
             if not got or len(got) > gap:
                 continue
-            got = straight(floor, sources, sinks, floor - taken, got)
+            got = straight(floor, sources, sinks, floor - taken, got, taken)
             left = floor - got
             # everything of each room stays on the piece its own way opens onto
             whole = True
@@ -142,6 +151,30 @@ def walls(place, cells, walked, held=(), gap=GAP):
     return out
 
 
+def ground(zone, layer):
+    """The layout's floor as walls are reckoned on it: walked and water, what the layer cuts, less what it has shut."""
+    out = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"}
+    out |= {tuple(c) for key in ("open", "land") for c in layer.get(key, [])}
+    return out - {tuple(b["cell"]) for b in layer.get("blocked", [])}
+
+
+def shut_ways(place, zone, layer, opened=()):
+    """-> [(warp, warp)]: two ways of one FireRed room walked between without the made walls and parted by them. A wall parts rooms
+    FireRed parts and never closes a way of his."""
+    walls_ = {tuple(b["cell"]) for b in layer.get("blocked", []) if b.get("what") == "wall"}
+    if not walls_:
+        return []
+    floor = ground(zone, dict(layer, blocked=[b for b in layer["blocked"] if b.get("what") != "wall"]))
+    theirs = parts(their_floor(place) | {tuple(c) for c in opened})      # `opened`: what FireRed's scripts open (gates, switches)
+    ways = {}
+    for w in place.get("warps", []):
+        ident, room = "warp:%d,%d" % tuple(w["at"]), of(tuple(w["at"]), theirs)
+        if len(room) == 1 and ident in layer["cells"]:
+            ways[tuple(layer["cells"][ident])] = (ident, min(room))
+    open_, shut = joined(floor, set(), ways), joined(floor, walls_, ways)
+    return sorted((ways[a][0], ways[b][0]) for a, b in open_ - shut if a != b and ways[a][1] == ways[b][1])
+
+
 def part(maps, zones, layers):
     """Indoors on Let's Go's own floor, a gap between two rooms FireRed parts is walled (`blocked`, "wall": the maker stands a wall block),
     with the start's shut gates as walls; then whoever lies in the other room's piece goes to his own."""
@@ -149,12 +182,10 @@ def part(maps, zones, layers):
         place, zone = maps[layer["firered"]], zones[layer["zone"]]
         if not zone.get("source") or place.get("map_type") in OUTDOORS:
             continue
-        ground = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"}
-        ground |= {tuple(c) for key in ("open", "land") for c in layer.get(key, [])}
-        ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        floor = ground(zone, layer)
         gates = layer.get("gates", [])
         gated = {tuple(c) for g in gates for c in g["cells"]}
-        start = ground - {tuple(c) for g in gates if g.get("shut") for c in g["cells"]}
+        start = floor - {tuple(c) for g in gates if g.get("shut") for c in g["cells"]}
         cells = {i: tuple(c) for i, c in layer["cells"].items()}
         got = walls(place, cells, start, gated)
         if not got:

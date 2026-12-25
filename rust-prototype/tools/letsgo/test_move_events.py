@@ -110,7 +110,8 @@ def test_the_return_and_the_faint_are_made_with_the_far_point_and_their_camera(b
         assert one['marks'] == marks
         assert one['view']['fps'] == 60 and len(one['view']['position']) == len(one['view']['rotation']) == len(one['view']['fov']) == frames
         points = lowest(one['move'], 'particle_to_point')
-        assert points and all(s['point'] == [250.0, 0.0, -500.0] and s['waist'] is True for s in points)
+    # The game reads `waist` as a number: a true made it drop the whole file (ee610, ee620: the faint's and the recall's light).
+        assert points and all(s['point'] == [250.0, 0.0, -500.0] and type(s['waist']) is int and s['waist'] == 1 for s in points)
         assert {f: len(e) for f, e in one['files'].items()} == {'ee600_line.ptcl': 1, 'ee600_center.ptcl': 10, 'ee600_absorb.ptcl': 4}
 
 

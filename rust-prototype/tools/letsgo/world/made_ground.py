@@ -266,7 +266,7 @@ def surface(zone, tops):
             out[i, 2 * z] = out[i, 2 * z + 1] = here
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
-            if (x, z) in wells:
+            if (x, z) in wells or (c == ' ' and zone.get('kind') not in ('town', 'route')):      # blank: no floor, nothing there (FORM.md)
                 continue
             h = heights[z][x] / 100
             if c == '~':
@@ -295,7 +295,30 @@ def surface(zone, tops):
             for half, (high, role) in enumerate(here):
                 for i in (2 * x, 2 * x + 1):
                     out[i, 2 * z + half] = round(high, 4), role
-    return out
+    return seen_over(zone, out)
+
+
+SHOWN_LINE = 0.3      # over the floor of one who stands: what is seen over the rock south of him (a ball's top, the lowest of the lines)
+
+
+def seen_over(zone, half):
+    """surface()'s half cells with no shut one higher than the camera's line to somebody or a ball standing north of it in its column (`stood`:
+    their cells; `pitch`: the camera's, in degrees): Two Island's ball, a man in Dunsparce Tunnel and Navel Rock's HO-OH lay behind made rock."""
+    cells = zone['cells']
+    heights = zone.get('heights') or [[0] * len(row) for row in cells]
+    for x, z in zone.get('stood', ()):
+        if not (0 <= z < len(cells) and 0 <= x < len(cells[z])):
+            continue
+        floor = heights[z][x] / 100
+        for south in range(z, len(cells)):
+            if cells[south][x] != '#':
+                continue
+            cap = floor if south == z else floor + SHOWN_LINE + (south - z - 0.5) * math.tan(math.radians(zone['pitch']))
+            cap = math.floor(cap * 100) / 100
+            for q in ((i, j) for i in (2 * x, 2 * x + 1) for j in (2 * south, 2 * south + 1)):
+                if q in half and half[q][0] > cap:
+                    half[q] = cap, half[q][1]
+    return half
 
 
 def land_over(low, low_role):
@@ -604,6 +627,8 @@ def faces(zone, tops, row=None):
     slopes = {**flights(zone), **flights(zone, 'waterfall')}
     upright = doorways(zone)
     rock = rocks(zone)      # whose sides lean
+    blank = {(x, z): zone['heights'][z][x] / 100 if zone.get('heights') else 0.0
+             for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c == ' '} if cave else {}
 
     def level(q, vj):      # a quarter's own height along the lattice line z = vj / 2: flat, but on a cave's flight
         cell = q[0] // 2, q[1] // 2
@@ -618,7 +643,9 @@ def faces(zone, tops, row=None):
         if not cave or half[q][1] != 'lid':
             return here
         round_ = [(a, b) for a in (vi - 1, vi) for b in (vj - 1, vj) if (a, b) in half]
-        return min([here] + [level(o, vj) for o in round_ if half[o][1] != 'pit' and (o[0] // 2, o[1] // 2) not in upright])
+        # a blank cell is open sky: the mass comes down to its height too, else its side stood open to it
+        sky = [blank[a // 2, b // 2] for a in (vi - 1, vi) for b in (vj - 1, vj) if (a // 2, b // 2) in blank]
+        return min([here] + sky + [level(o, vj) for o in round_ if half[o][1] != 'pit' and (o[0] // 2, o[1] // 2) not in upright])
     ring = lambda i, j: ((i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j))      # a quarter's corners, round the face that looks up
     heights = {q: tuple(corner(q, *v) for v in ring(*q)) for q in half}
 

@@ -3,6 +3,7 @@ import os
 import math
 import struct
 import sys
+import pytest
 
 import import_letsgo_trade as trade
 
@@ -485,3 +486,60 @@ def test_every_light_card_of_the_scene_adds_a_small_share_whatever_its_name():
     got = trade.screen_lights([card('light_L', 'fxpt_0_blurmask601_u-w', 'over', 0.8), card('G_light', 'fxpt_0_blurmask601_u', 'add', 1.0),
                                card('back_gen', 'fxpt_0_blurmask601_u', 'subtract', 0.4), card('wind', 'fxpt_2_wind001_m-r', 'over', 1.0)])
     assert [(e['blend'], e['alpha'][0][1]) for e in got] == [('add', 0.176), ('add', 0.22), ('subtract', 0.4), ('over', 1.0)]
+
+
+def clip_file(eye, point, up=None):
+    """A made-up .gfbcama: `eye` and `point` one a frame (cm), the lens fixed, the start turn given by the test (`_rot_track`)."""
+    from test_material_anim import build
+    fixed = lambda v: ('tab', {0: ('f', v)})
+    lens = {0: ('B', 1), 1: fixed(1.0), 2: ('B', 1), 3: fixed(900.0), 4: ('B', 1), 5: fixed(0.5)}
+    move = {0: ('B', 1), 1: ('tab', {}), 2: ('B', 2), 3: ('tab', {0: ('vec3', eye)}), 6: ('B', 2), 7: ('tab', {0: ('vec3', point)})}
+    if up:
+        move.update({4: ('B', 1), 5: ('tab', {0: ('fff', up)})})
+    return build({0: ('tab', {1: ('I', len(eye)), 2: ('I', 60)}), 1: ('tab', {1: ('tab', lens), 2: ('tab', move)})})
+
+
+def turned(q, v):
+    x, y, z, w = q
+    t = (2 * (y * v[2] - z * v[1]), 2 * (z * v[0] - x * v[2]), 2 * (x * v[1] - y * v[0]))
+    return (v[0] + w * t[0] + y * t[2] - z * t[1], v[1] + w * t[1] + z * t[0] - x * t[2], v[2] + w * t[2] + x * t[1] - y * t[0])
+
+
+def test_a_camera_looks_at_its_point_at_every_frame(monkeypatch):
+    """Let's Go's file holds the point the camera looks at; its one rotation is only the start's. Left out, the camera slid past what it films."""
+    import gfbanm
+    monkeypatch.setattr(gfbanm, '_rot_track', lambda kind, tt: [(0, (0.0, 0.0, 0.0, 1.0))])
+    eye = [(0.0, 100.0, 400.0), (400.0, 100.0, 0.0), (0.0, 100.0, -400.0), (-400.0, 100.0, 0.0)]
+    got = trade.camera_of(clip_file(eye, [(0.0, 100.0, 0.0)] * 4), 'round')
+    for i, look in enumerate(((0, 0, -1), (-1, 0, 0), (0, 0, 1), (1, 0, 0))):
+        assert turned(got['rotation'][i], (0, 0, -1)) == pytest.approx(look, abs=1e-4), i
+        assert turned(got['rotation'][i], (0, 1, 0)) == pytest.approx((0, 1, 0), abs=1e-4), i
+
+
+def test_a_cameras_own_up_leans_it_and_a_start_turn_that_does_not_look_at_the_point_is_kept(monkeypatch):
+    import gfbanm
+    monkeypatch.setattr(gfbanm, '_rot_track', lambda kind, tt: [(0, (0.0, 0.0, 0.0, 1.0))])
+    eye, point = [(0.0, 0.0, 400.0)] * 2, [(0.0, 0.0, 0.0)] * 2
+    lean = trade.camera_of(clip_file(eye, point, up=(0.6, 0.8, 0.0)), 'lean')
+    assert turned(lean['rotation'][1], (0, 1, 0)) == pytest.approx((0.6, 0.8, 0.0), abs=1e-4)
+    # evolution_camera: it stands still and frames beside its point, 6.8 degrees off: its own turn is the file's framing.
+    kept = trade.camera_of(clip_file([(0.0, 145.9, 482.0)] * 2, point), 'beside')
+    assert kept['rotation'] == [[0.0, 0.0, 0.0, 1.0]] * 2
+
+def test_a_start_turns_own_lean_stays_while_the_camera_turns(monkeypatch):
+    import gfbanm
+    lean = math.radians(15.0)   # about the camera's own way: w_p1_112's start is leaned so, and the file's up track is zero there
+    monkeypatch.setattr(gfbanm, '_rot_track', lambda kind, tt: [(0, (0.0, 0.0, math.sin(lean / 2), math.cos(lean / 2)))])
+    got = trade.camera_of(clip_file([(0.0, 0.0, 400.0), (400.0, 0.0, 0.0)], [(0.0, 0.0, 0.0)] * 2), 'leaned')
+    assert turned(got['rotation'][1], (0, 0, -1)) == pytest.approx((-1, 0, 0), abs=1e-4)
+    assert turned(got['rotation'][1], (0, 1, 0)) == pytest.approx((0, math.cos(lean), math.sin(lean)), abs=1e-4)
+
+def test_where_the_aim_says_what_the_files_turn_says_the_files_turn_stands(monkeypatch):
+    # The shake camera: still, its up (0, 1, 0), and its point gives a turn a few thousandths of a degree from the file's own.
+    import gfbanm
+    half = math.radians(-5.0) / 2
+    start = (math.sin(half), 0.0, 0.0, math.cos(half))
+    monkeypatch.setattr(gfbanm, '_rot_track', lambda kind, tt: [(0, start)])
+    point = [(0.0, -400.0 * math.tan(math.radians(5.004)), 0.0)] * 2
+    got = trade.camera_of(clip_file([(0.0, 0.0, 400.0)] * 2, point, up=(0.0, 1.0, 0.0)), 'shake')
+    assert got['rotation'] == [[round(c, 6) for c in start]] * 2
