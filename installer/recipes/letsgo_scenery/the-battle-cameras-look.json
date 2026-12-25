@@ -1,0 +1,9 @@
+{
+  "id": "the-battle-cameras-look",
+  "areas": [
+    "battle"
+  ],
+  "changes": "Let's Go's battle cameras move and turn to keep what they film in the picture; ours moved and never turned",
+  "gains": "Battle cameras that stay on the Pokemon",
+  "at": "2.2.0"
+}
