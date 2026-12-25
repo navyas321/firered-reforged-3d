@@ -116,6 +116,8 @@ pub(super) fn draped(floor: &Transform, height: &dyn Fn(f32, f32) -> f32) -> (Ve
 /// flat one's length left a light strip short of it or lay twice as dark beyond it.
 pub(super) fn draped_to(floor: &Transform, height: &dyn Fn(f32, f32) -> f32, stands: Option<(Vec3, Vec3, f32)>) -> (Vec<[f32; 3]>, Vec<u32>) {
     let n = DRAPE + 1;
+    // The far line lies on the ground where a standing veil meets it: a finger over it, the two darkened that finger twice.
+    let lift = |row: usize| if row == DRAPE && stands.is_some() { 0.001 } else { 0.02 };
     // How long each line along the veil is, in the flat veil's own length.
     let reach: Vec<f32> = (0..n)
         .map(|i| {
@@ -130,7 +132,7 @@ pub(super) fn draped_to(floor: &Transform, height: &dyn Fn(f32, f32) -> f32, sta
             let mut share = 1.0_f32;
             for _ in 0..6 {
                 let p = near + step * share;
-                let p = Vec3::new(p.x, height(p.x, p.z) + 0.02, p.z);
+                let p = Vec3::new(p.x, height(p.x, p.z) + lift(DRAPE), p.z);
                 share = (share + (deep - (p - pos).dot(forward)) / along).clamp(0.1, 2.);
             }
             share
@@ -140,7 +142,7 @@ pub(super) fn draped_to(floor: &Transform, height: &dyn Fn(f32, f32) -> f32, sta
         .map(|i| {
             let down = (i / n) as f32 / DRAPE as f32 * reach[i % n] - 0.5;
             let p = floor.transform_point(Vec3::new((i % n) as f32 / DRAPE as f32 - 0.5, down, 0.));
-            [p.x, height(p.x, p.z) + 0.02, p.z]
+            [p.x, height(p.x, p.z) + lift(i / n), p.z]
         })
         .collect();
     let tris = (0..DRAPE * DRAPE)
