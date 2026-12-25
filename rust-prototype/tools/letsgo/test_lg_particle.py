@@ -23,3 +23,15 @@ def test_an_emitter_says_whether_it_fades_by_depth():
     assert lg_particle.read(one_emitter(2, 100.0))['emitters'][0]['soft'] == 1.0
     assert lg_particle.read(one_emitter(2, 50.0))['emitters'][0]['soft'] == 0.5
     assert 'soft' not in lg_particle.read(one_emitter(0, 100.0))['emitters'][0]
+
+
+def test_an_emitter_whose_first_picture_only_shifts_its_second_says_so(monkeypatch):
+    monkeypatch.setattr(lg_particle, 'slot_of', lambda block, k, names, sizes: {'slot': k, 'picture': 'p%d' % k} if k < block[0x700] else None)
+
+    def made(mark, pictures):
+        d = bytearray(one_emitter(0, 100.0))
+        at = len(d) - lg_particles.BLOCK
+        d[at + 0x908], d[at + 0x700] = mark, pictures
+        return lg_particle.read(bytes(d))['emitters'][0]
+    assert made(2, 2)['shifts'] is True
+    assert 'shifts' not in made(2, 1) and 'shifts' not in made(1, 2)

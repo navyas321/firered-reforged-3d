@@ -387,6 +387,16 @@ mod tests {
         r
     }
 
+    /// SURF's red-and-black map only shifts where its water is read: it is no picture for a card of ours.
+    #[test]
+    fn a_map_that_only_shifts_another_picture_is_worn_by_no_card() {
+        let fx = parse(r#"{"moves": {}, "particles": {"a/wave.ptcl": {"emitters": [{"shifts": true, "slots": [{"picture": "flow", "file": "p_flow"}, {"picture": "water", "file": "p_water"}]}]}},
+            "pictures": {"p_flow": {}, "p_water": {}}}"#).expect("the made-up manifest");
+        let part: PartFx = serde_json::from_str(r#"{"particles": [{"file": "a/wave.ptcl", "start": 0, "end": 1}]}"#).expect("its part");
+        let own = fx.own_pictures(&part);
+        assert!(own.len() == 1 && own[0].ends_with("p_water"), "{own:?}");
+    }
+
     /// reports/game-memory-140.md 4: a battle asks for the files of the moves of those who stand in it, not of every dressed move.
     #[test]
     fn a_battle_asks_only_for_the_files_of_its_moves() {
