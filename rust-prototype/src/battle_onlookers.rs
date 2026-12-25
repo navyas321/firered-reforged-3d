@@ -25,7 +25,7 @@ pub(super) struct Onlooker {
 }
 
 /// The ring of a battle. `people` and `red` are cells of the map (x east, y south), `toward` the cell step RED faces at the battle's
-/// start, which becomes the arena's forward (-Z); `middle`, `eye` and `battlers` (everyone already on the stage) are the arena's.
+/// start or the way to the foe (only its direction counts), which becomes the arena's forward (-Z); `middle`, `eye` and `battlers` (everyone already on the stage) are the arena's.
 pub(super) fn ring(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i32), middle: Vec3, eye: Vec3, battlers: &[Vec3]) -> Vec<Onlooker> {
     let off = |p: (i32, i32)| ((p.0 - red.0) as f32, (p.1 - red.1) as f32);
     let far = |p: (i32, i32)| off(p).0.hypot(off(p).1);

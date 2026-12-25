@@ -3182,7 +3182,9 @@ pub(super) fn update(
         let middle = layout.frame.world(Vec3::new(0., 0., -0.3));
         let battlers: Vec<Vec3> = (0..layout.count()).map(|b| layout.battler(b)).chain((0..if layout.double { 3 } else { 2 }).map(|i| layout.person(i))).collect();
         let red = (s.displayed.x.round() as i32, s.displayed.z.round() as i32);
-        battle_onlookers::ring(&cells, red, (s.game.facing.0 as i32, s.game.facing.1 as i32), middle, layout.eye(), &battlers)
+        // Turned so that the foe the map shows lies ahead, as in the arena; else the way RED faces.
+        let foe = talked.and_then(|id| field.actors.actors.iter().find(|a| a.object.local_id == id && a.present)).map(|a| (a.at.0 - red.0, a.at.1 - red.1)).filter(|w| *w != (0, 0));
+        battle_onlookers::ring(&cells, red, foe.unwrap_or((s.game.facing.0 as i32, s.game.facing.1 as i32)), middle, layout.eye(), &battlers)
             .into_iter()
             .map(|o| (people[o.who].0, people[o.who].1.to_string(), o.at, layout.frame.rot() * o.facing))
             .collect()
