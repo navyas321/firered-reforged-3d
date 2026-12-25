@@ -25,6 +25,7 @@ BALL_TOP = 0.3                  # cells: the top of an item ball over its floor
 LOW_THINGS = ("BOULDER", "CUT_TREE", "ROCK", "FOSSIL", "PAPER", "AMBER", "DEX", "MAP", "CLIPBOARD", "SS_ANNE")  # nobody to be seen
 COUNTER_REASON, NO_CELL, SIGHT_REASON, WALK_REASON = ("sits or is met across a counter", "no free cell of his spot shows him",
                                                       "a trainer's sight would leave FireRed's way", "a script walks him from his cell")
+TABLE_REASON = "stands on FireRed's furniture, or a walk of FireRed's ends beside him"
 
 
 STEP = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
@@ -163,6 +164,18 @@ def _shutting(npcs, cells):
     return {cells[k] for k, n in npcs.items() if k in cells and str(n.get("graphics", "")).endswith(SHUTTING)}
 
 
+def _held(place, field, theirs):
+    """The local ids who stay where the made place lays them whatever the camera sees: one on a cell FireRed shuts (a ball on a table, one
+    behind furniture) and one a walk of FireRed's ends beside (Oak's lab: BLUE and the player walk up to the three balls)."""
+    people = [n for n in place.get("npcs", []) if "at" in n]
+    held = {n["local_id"] for n in people if theirs and tuple(n["at"]) not in theirs}
+    if field and "bytes" in field:
+        ends = [(w["actor"], tuple(e)) for w in walks.read(place, field).walks if w["kind"] != "still" for _, e in w["ends"]]
+        held |= {n["local_id"] for n in people
+                 if any(who != n["local_id"] and abs(e[0] - n["at"][0]) + abs(e[1] - n["at"][1]) == 1 for who, e in ends)}
+    return held
+
+
 def found(layer, place, zone, seen_at, field=None):
     """Moves in `layer` whoever `seen_at(cell, ball)` does not show to the nearest free cell of his spot that does.
     -> (the ids moved, [(id, reason)] of those left)."""
@@ -194,6 +207,7 @@ def found(layer, place, zone, seen_at, field=None):
     theirs = ({(x, y) for y, row in enumerate(place["tiles"]) for x in range(width) if not (place["cells"][y * width + x] >> 10) & 3}
               if place.get("cells") else set())
     moved, left = [], []
+    held = _held(place, field, theirs)
     for ident in sorted((k for k in cells if k.startswith("npc:")), key=lambda k: int(k[4:])):
         n = npcs.get(ident, {})
         graphics = str(n.get("graphics", ""))
@@ -210,6 +224,9 @@ def found(layer, place, zone, seen_at, field=None):
                 0 <= at[0] + dx < width and 0 <= at[1] + dy < len(place["tiles"])
                 and place["behaviors"][(at[1] + dy) * width + at[0] + dx] == anchors.COUNTER for dx, dy in anchors.STEPS)):
             left.append((ident, COUNTER_REASON))
+            continue
+        if n.get("local_id") in held:
+            left.append((ident, TABLE_REASON))
             continue
         if n.get("local_id") in scene:
             left.append((ident, WALK_REASON))      # (Let's Go's own place may still take him: below)
@@ -356,6 +373,45 @@ def found(layer, place, zone, seen_at, field=None):
     return moved, left
 
 
+def shut_cut(layer, zone, seen_at):
+    """A cell the layers cut open that the camera cannot see is shut again as FireRed has it, unless something needs it (Cinnabar Gym: cuts
+    under Let's Go's black surround covered RED). Needed: what stands or is read there, a sign's cell below it, what a walk crosses, a
+    person's only seen side, and any cell without which another falls off the floor. -> the cells shut."""
+    cells = {k: tuple(v) for k, v in layer.get("cells", {}).items()}
+    walked = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"}
+    cut = {tuple(c) for c in layer.get("open", [])}
+    floor = (walked | cut) - {tuple(b["cell"]) for b in layer.get("blocked", [])}
+    needed = set(cells.values()) | {(x, y + 1) for k, (x, y) in cells.items() if k.startswith(("sign:", "hidden:"))}
+    needed |= {tuple(c) for t in layer.get("triggers", []) if isinstance(t, dict) for c in t.get("cells", [])}
+    needed |= {tuple(c) for g in layer.get("gates", []) for c in g.get("cells", [])}
+    for walk in layer.get("walks", []):
+        for end in walk.get("ends", []):
+            (x, y), to = end["from"], tuple(end["to"])
+            for step in walk.get("steps", []):
+                needed.add((x, y))
+                dx, dy = STEP.get(step, (0, 0))
+                x, y = x + dx, y + dy
+            needed |= {(x, y), to, tuple(end["from"])}
+            needed |= {(a, to[1]) for a in range(min(x, to[0]), max(x, to[0]) + 1)} | {(to[0], b) for b in range(min(y, to[1]), max(y, to[1]) + 1)}
+    people = [c for k, c in cells.items() if k.startswith("npc:")]
+    out = []
+    for c in sorted(cut - walked - needed):
+        if c not in floor or seen_at(c, False):
+            continue
+        rest = floor - {c}
+        lone = any(abs(c[0] - p[0]) + abs(c[1] - p[1]) == 1 and not any(
+            (p[0] + dx, p[1] + dy) in rest and seen_at((p[0] + dx, p[1] + dy), False) for dx, dy in anchors.STEPS) for p in people)
+        beside = [(c[0] + dx, c[1] + dy) for dx, dy in anchors.STEPS if (c[0] + dx, c[1] + dy) in rest]
+        if lone or (beside and set(beside) - set(anchors.distances(rest, beside[0]))):
+            continue
+        floor = rest
+        out.append(c)
+    if out:
+        layer["open"] = [o for o in layer["open"] if tuple(o) not in out]
+        layer.setdefault("blocked", []).extend({"cell": list(c), "what": "hidden"} for c in out)
+    return out
+
+
 def cover(world, zone_id, cache, form=None):
     """The drawn faces of a zone in its own cells: Let's Go's model and every placed piece but a gate's (a script opens it). A place made for
     this game has a model of its own only from the second dress (world/dressed says that ran): without it a models/<zone>.glb beside the
@@ -455,7 +511,10 @@ def _judge_file(unit):
             return shows(met, c, view[0](c), ball)
 
         moved, left = found(layer, place, zone, seen, field)
-        changed = changed or bool(moved)
+        shut = shut_cut(layer, zone, seen) if zone.get("source") and layer.get("open") else []
+        changed = changed or bool(moved) or bool(shut)
+        if shut:
+            out.append("%s: %d cut cells the camera cannot see are shut again (%s)" % (name[:-5], len(shut), ", ".join("%d,%d" % c for c in shut)))
         if moved:
             out.append("%s: %d moved to where the camera shows them (%s)" % (name[:-5], len(moved), ", ".join("%s %d,%d" % (i, *layer["cells"][i]) for i in moved)))
         out += ["%s: %s stays hidden at %s: %s" % (layer["firered"], ident, list(layer["cells"][ident]), why) for ident, why in left]
