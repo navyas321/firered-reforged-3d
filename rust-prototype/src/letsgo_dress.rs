@@ -79,6 +79,9 @@ pub struct ParticleFx {
 pub struct EmitterFx {
     #[serde(default)]
     pub slots: Vec<SlotFx>,
+    /// The first slot's picture only shifts where the second is read: no card wears it.
+    #[serde(default)]
+    pub shifts: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -211,7 +214,7 @@ impl Effects {
         let mut out: Vec<String> = Vec::new();
         for r in files {
             for e in self.particles.get(&r.file).map(|p| p.emitters.as_slice()).unwrap_or_default() {
-                for s in &e.slots {
+                for s in e.slots.iter().skip(usize::from(e.shifts)) {
                     if let Some(name) = s.worn(self) {
                         if !out.contains(&name) {
                             out.push(name);
@@ -231,7 +234,7 @@ impl Effects {
         let mut out = Vec::new();
         for name in &t.pictures {
             let found = files.iter().find_map(|f| {
-                self.particles[*f].emitters.iter().flat_map(|e| e.slots.iter()).find(|s| &s.picture == name).and_then(|s| s.worn(self))
+                self.particles[*f].emitters.iter().flat_map(|e| e.slots.iter().skip(usize::from(e.shifts))).find(|s| &s.picture == name).and_then(|s| s.worn(self))
             });
             if let Some(f) = found {
                 if !out.contains(&f) {
@@ -385,6 +388,16 @@ mod tests {
         let mut r = looks().row("MOVE_EMBER").unwrap().clone();
         r.num = 52;
         r
+    }
+
+    /// SURF's red-and-black map only shifts where its water is read: it is no picture for a card of ours.
+    #[test]
+    fn a_map_that_only_shifts_another_picture_is_worn_by_no_card() {
+        let fx = parse(r#"{"moves": {}, "particles": {"a/wave.ptcl": {"emitters": [{"shifts": true, "slots": [{"picture": "flow", "file": "p_flow"}, {"picture": "water", "file": "p_water"}]}]}},
+            "pictures": {"p_flow": {}, "p_water": {}}}"#).expect("the made-up manifest");
+        let part: PartFx = serde_json::from_str(r#"{"particles": [{"file": "a/wave.ptcl", "start": 0, "end": 1}]}"#).expect("its part");
+        let own = fx.own_pictures(&part);
+        assert!(own.len() == 1 && own[0].ends_with("p_water"), "{own:?}");
     }
 
     /// reports/game-memory-140.md 4: a battle asks for the files of the moves of those who stand in it, not of every dressed move.

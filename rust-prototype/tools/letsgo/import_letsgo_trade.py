@@ -577,11 +577,12 @@ def placed_emitters(data, read):
 
 def unseen_offsets(emitters, out_dir):
     """An emitter whose picture holds two offsets (red and green, no blue, no see-through: where the screen behind it is bent
-    from) is shown by nothing here: drawn as a colour it laid a yellow sheet over the whole picture."""
+    from) is shown by nothing here: drawn as a colour it laid a yellow sheet over the whole picture. One the maker reads as
+    bending the scene behind it (`bend`) is drawn so, and stays."""
     from PIL import Image
     for e in emitters:
         file = e.get('picture', {}).get('file')
-        if not file or not os.path.isfile(os.path.join(out_dir, file)):
+        if 'bend' in e or not file or not os.path.isfile(os.path.join(out_dir, file)):
             continue
         with Image.open(os.path.join(out_dir, file)) as img:
             red, green, blue, alpha = img.convert('RGBA').getextrema()

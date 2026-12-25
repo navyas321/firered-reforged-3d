@@ -1,0 +1,7 @@
+{
+  "id": "effects-borrowed-further",
+  "areas": "all",
+  "changes": "A move card whose shaping picture Let's Go keeps in another file was never given it: THUNDER's clouds are drawn, and other cards take their shape.",
+  "gains": "Move cards take the shape Let's Go gives them",
+  "at": "2.1.4"
+}

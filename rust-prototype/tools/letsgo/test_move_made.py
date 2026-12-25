@@ -242,7 +242,7 @@ def test_a_move_s_sheet_shows_its_cells_in_the_order_its_table_gives(tmp_path, m
     monkeypatch.setattr(made.lg_particles, 'read', lambda data: [{'name': 'punch', 'life': 16, 'size': [1.0, 1.0, 1.0]}])
     monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: {'pictures': {}, 'emitters': [
         {'name': 'punch', 'slots': [{**sheet, 'table': table}]}]})
-    monkeypatch.setattr(made, 'give_borrowed', lambda *a: {})
+    monkeypatch.setattr(made, 'give_borrowed', lambda *a, **k: {})
     monkeypatch.setattr(made.points, 'bake', lambda move, waza: None)
     for step in ('lay', 'square_ends', 'open_cards'):
         monkeypatch.setattr(made, step, lambda *a: None)
@@ -257,6 +257,37 @@ def test_a_move_s_sheet_shows_its_cells_in_the_order_its_table_gives(tmp_path, m
     e, = json.loads((out / 'made' / '4.json').read_text())['files']['f.ptcl']
     # the first cell (the middle of the first of eight) for the first three tenths of the life
     assert e['picture']['frames_at'][:2] == [[0.0, 0.0625], [0.299, 0.0625]]
+
+
+def test_a_cards_picture_that_lies_in_another_file_reaches_the_card(tmp_path, monkeypatch):
+    """THUNDER's cloud names its second picture, the one that shapes it, from another file: it was never given to the card, which
+    then showed its straight edges and was left out."""
+    sheet = {'slot': 0, 'file': 'cloud', 'across': 1, 'down': 1, 'frames': 1, 'wrap': ['mirror', 'mirror']}
+    away = {**sheet, 'slot': 1, 'file': 'smoke', 'wrap': ['clamp', 'clamp']}
+    monkeypatch.setattr(made.lg, 'read', lambda data, number: {'number': number, 'unread': [], 'steps': [
+        {'do': 'particle', 'at': 0, 'to': 9, 'handle': 1, 'file': 'f.ptcl'}]})
+    monkeypatch.setattr(made.lg_particles, 'read', lambda data: [{'name': 'cloud', 'life': 16, 'size': [1.0, 1.0, 1.0]}])
+    monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: {'pictures': {}, 'emitters': [{'name': 'cloud', 'slots': [sheet]}]})
+
+    def lend(waza, data, out_dir, infos, folder=None, further=None):
+        assert folder is None
+        further[(0, 'cloud')] = [away]
+        return {}
+
+    monkeypatch.setattr(made, 'give_borrowed', lend)
+    monkeypatch.setattr(made.points, 'bake', lambda move, waza: None)
+    for step in ('lay', 'square_ends', 'open_cards'):
+        monkeypatch.setattr(made, step, lambda *a: None)
+    waza = tmp_path / 'waza'
+    (waza / 'sequence').mkdir(parents=True)
+    (waza / 'particle' / 'a').mkdir(parents=True)
+    (waza / 'sequence' / 'ew004.bseq').write_bytes(b'')
+    (waza / 'particle' / 'a' / 'f.ptcl').write_bytes(b'')
+    manifest = {'particles': {'a/f.ptcl': {'emitters': [{'name': 'cloud', 'slots': [sheet]}]}}, 'models': {}, 'moves': {'4': {}}}
+    out = tmp_path / 'out'
+    assert made.make(str(waza), str(out), manifest, moves=(4,)) == [4]
+    e, = json.loads((out / 'made' / '4.json').read_text())['files']['f.ptcl']
+    assert e['picture']['shapes'] == ['smoke']
 
 
 def test_a_pokemons_cry_is_played_and_leaves_nothing_out():
@@ -390,6 +421,50 @@ def test_a_light_table_is_not_laid_on_a_meshes_picture(tmp_path):
     made.bake(e, words, further, {}, str(tmp_path))
     with Image.open(tmp_path / e['picture']['file']) as img:
         assert img.convert('RGBA').getpixel((4, 4)) == (230, 200, 28, 255)
+
+
+def test_a_meshes_light_tables_are_put_together_as_its_own_program_reads_them(tmp_path):
+    """The stone's program reads its first ramp the emitter's number further on (0.3) and adds the second times the other (0.3)."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    Image.new('RGBA', (8, 8), (200, 200, 200, 255)).save(tmp_path / 'pictures' / 'fxpt_cmn_white001_m.png')
+    step, rise = Image.new('RGBA', (256, 8)), Image.new('RGBA', (256, 8))
+    for x in range(256):
+        for y in range(8):
+            step.putpixel((x, y), (253 if x >= 179 else 0,) * 3 + (255,))
+            rise.putpixel((x, y), (x, x, x, 255))
+    step.save(tmp_path / 'pictures' / 'fxpt_cmn_lt002_m.png')
+    rise.save(tmp_path / 'pictures' / 'fxpt_cmn_lt001_m.png')
+    words = {'_ColorTexture1BlendType': 0, '_AlphaTexture1BlendType': 0, '_ColorTexture2BlendType': 0, '_AlphaTexture2BlendType': 0}
+    further = {1: {'file': 'pictures/fxpt_cmn_lt002_m.png'}, 2: {'file': 'pictures/fxpt_cmn_lt001_m.png'}}
+    e = {'mesh': {}, 'lit': [0.3, 0.3], 'picture': {'file': 'pictures/fxpt_cmn_white001_m.png'}}
+    made.bake(e, words, further, {}, str(tmp_path))
+    assert 'lit' not in e and e['light']['linear'] and e['light']['across'] == e['light']['down'] == e['light']['frames'] == 1
+    with Image.open(tmp_path / e['light']['file']) as img:
+        ramp = img.convert('RGB')
+        assert ramp.size[0] == 256
+        # turned away (u 0) the second colour; at u 0.43 the first ramp is already read past its step
+        assert ramp.getpixel((0, 0)) == (0, 0, 0) and ramp.getpixel((101, 0))[0] == 0 and ramp.getpixel((104, 0))[0] == 253
+        assert ramp.getpixel((255, 0))[:2] == (253, 76)
+    assert 'light' in made.DRAWN
+
+
+def test_a_coins_own_highlight_is_laid_on_its_skin_not_read_as_a_ramp(tmp_path):
+    """PAY DAY's third picture is the coin's own highlight (red), laid by the coin's own places and added times 0.6."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    Image.new('RGBA', (8, 8), (230, 200, 28, 255)).save(tmp_path / 'pictures' / 'fxpt_coin_m.png')
+    Image.new('RGBA', (256, 8), (253, 253, 253, 255)).save(tmp_path / 'pictures' / 'fxpt_cmn_lt002_m.png')
+    Image.new('RGBA', (8, 8), (200, 0, 0, 255)).save(tmp_path / 'pictures' / 'fxpt_coin_hlm_m_lta.png')
+    words = {'_ColorTexture1BlendType': 0, '_AlphaTexture1BlendType': 0, '_ColorTexture2BlendType': 0, '_AlphaTexture2BlendType': 0}
+    further = {1: {'file': 'pictures/fxpt_cmn_lt002_m.png'}, 2: {'file': 'pictures/fxpt_coin_hlm_m_lta.png'}}
+    e = {'mesh': {}, 'lit': [0.9, 0.6], 'picture': {'file': 'pictures/fxpt_coin_m.png'}}
+    made.bake(e, words, further, {}, str(tmp_path))
+    with Image.open(tmp_path / e['light']['file']) as img:
+        assert img.convert('RGB').getpixel((255, 0))[1] == 0
+    with Image.open(tmp_path / e['shine']['file']) as img:
+        assert img.convert('RGB').getpixel((4, 4)) == (120, 120, 120)
+    assert e['shine']['linear'] and 'shine' in made.DRAWN
 
 
 def test_a_models_own_animation_settings_named_as_it_is_made_leave_nothing_out():
@@ -756,8 +831,8 @@ def test_setup_makes_sharpen_without_its_black_part_and_holds_any_other_move_wit
 
 
 def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, monkeypatch):
-    # the whole of `make`: HYDRO PUMP (56) without its unread command, HYPER BEAM (63) without it and its cards with cut edges, THUNDER
-    # (87) without those cards; the same made-up move under another number is held
+    # the whole of `make`: HYDRO PUMP (56) and HYPER BEAM (63) without their unread command (its screen cards are no cards with cut
+    # edges any more: they bend), THUNDER (87) without its cards with cut edges; the same made-up move under another number is held
     number_of = {}
 
     def read(data, number):
@@ -783,11 +858,12 @@ def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, mon
     for number in (56, 63, 87):
         wrote = json.loads((out / 'made' / ('%d.json' % number)).read_text())
         shown = [(e['name'], e.get('draw')) for e in wrote['files']['a.ptcl']]
-        assert wrote['move']['unread'] == [] and shown == ([('spark', None)] if number == 56 else [('cloud', 'none'), ('spark', None)])
+        cards = [('cloud', 'none' if number == 87 else None), ('spark', None)]
+        assert wrote['move']['unread'] == [] and shown == ([('spark', None)] if number == 56 else cards)
 
 
 def test_a_stood_in_move_drops_only_what_is_named_for_it():
-    assert {n: made.STAND_INS[n] for n in (6, 56, 63, 87, 125)} == {6: ('glint',), 56: ('0x8c',), 63: ('0x8c', 'open'), 87: ('open',),
+    assert {n: made.STAND_INS[n] for n in (6, 56, 63, 87, 125)} == {6: ('glint',), 56: ('0x8c',), 63: ('0x8c',), 87: ('open',),
                                                                    125: ('glint',)}
     # reports/held-moves-causes-1225: the moves one cause alone holds back, drawn with the stand-in of that cause.
     assert {made.STAND_INS[n] for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)} == {('open',)}
