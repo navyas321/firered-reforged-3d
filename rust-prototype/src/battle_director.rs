@@ -742,10 +742,13 @@ const RECALL_ABSORB_SECS: f32 = 0.3;
 const FLIGHT_SECS: f32 = 0.45;
 /// How long the follower takes to walk into its place at a battle's start, and how far behind its place it begins, metres.
 const WALK_IN_SECS: f32 = 0.9;
-const WALK_IN_M: f32 = 2.2;
+const WALK_IN_M: f32 = 1.8;
+const WALK_IN_ASIDE: f32 = 0.7;
 /// Where a Pokemon walking in still is from its spot, `k` (0 to 1) of the way through.
-fn walk_in_off(_side: usize, k: f32) -> Vec3 {
-    Vec3::Z * (-(1. - k) * WALK_IN_M)
+fn walk_in_off(side: usize, k: f32) -> Vec3 {
+    // From behind its own side's spot and a step to the far side of its trainer, who stands left of the player's and right of the foe's.
+    let back = if side == 0 { 1. } else { -1. };
+    Vec3::new(WALK_IN_ASIDE, 0., WALK_IN_M) * (back * (1. - k))
 }
 
 /// Which clip of the ball the stage plays, and (in `Player::ball_clip`) how far into it.
