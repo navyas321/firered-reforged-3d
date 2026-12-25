@@ -703,6 +703,25 @@ mod tests {
         }
     }
 
+    /// THUNDERBOLT's camera pans from the user's shot to the target's, both written to one side. The two face each other: the camera
+    /// stays on that side of the row the whole way and does not fly across it through the bolt.
+    #[test]
+    fn a_camera_keeps_to_one_side_of_the_row_from_the_user_to_the_target() {
+        use super::{made_move::{Anchor, Shot}, shot_pose};
+        use bevy::prelude::Vec3;
+        // The user at the origin facing +z, the target 6 m off facing it.
+        let anchor = |who: usize, _: u32| if who == 0 { Anchor { pos: [0.; 3], yaw: 0. } } else { Anchor { pos: [0., 0., 6.], yaw: std::f32::consts::PI } };
+        let own = (Vec3::new(1., 2., 3.), Vec3::ZERO, 0.7);
+        let of = |who, eye, look| shot_pose(Some(Shot { who, node: 5, eye, look, fov: 30., own: false }), anchor, own);
+        let (user, target) = (of(0, [300., 30., 350.], [50., 10., 0.]), of(1, [250., 40., 350.], [0., 20., 0.]));
+        for (share, side) in [(0., -3.0), (0.5, -2.75), (1., -2.5)] {
+            let eye = user.0.lerp(target.0, share);
+            assert!((eye.x - side).abs() < 1e-3, "at {share} of the way: {eye}");
+        }
+        assert!((user.0.z - 3.5).abs() < 1e-3 && (user.0.y - 0.3).abs() < 1e-3, "forward and height stay the user's own: {}", user.0);
+        assert!((user.1.x + 0.5).abs() < 1e-3, "the point looked at is on that side too: {}", user.1);
+    }
+
     /// HYPER BEAM's and HYDRO PUMP's beam is a half shell: laid along its flight and no more, its hollow faced the ground and the
     /// camera saw a level plate edge on. Rolled about its way, its own z axis points at the eye.
     #[test]
