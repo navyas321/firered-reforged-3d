@@ -1,0 +1,7 @@
+{
+ "id": "gym-stands-youngster",
+ "areas": "all",
+ "changes": "The youngster Let's Go seats in a gym's stands is made with the people; a person whose model has no sitting motion takes it from a model of the same build",
+ "gains": "The stands of the gyms filled with Let's Go's people",
+ "at": "2.1.4"
+}
