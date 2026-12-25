@@ -9,7 +9,7 @@ use firered_native_prototype::camera_measure;
 use std::collections::HashMap;
 
 pub(super) use super::battle_strip::{world_battle, STAGE};
-use firered_native_prototype::battle_sight::{search, Sight, Stand, View as Sighted};
+use firered_native_prototype::battle_sight::{ball_points, held_cuts, may_hide, search_hiding, Sight, Stand, View as Sighted};
 use super::battle_strip::{self, Frame};
 /// The stage GLBs already carry the 0.01 (cm to tile) root scale.
 const LG_SCALE: f32 = 1.0;
@@ -169,6 +169,8 @@ pub(super) struct StageState {
     decided: bool,
     /// The frame of the strip of the world the battle stands on; None on the far stage.
     pub world: Option<Frame>,
+    /// Out of doors on a made place: the faces every view is asked against (`Outdoor::view`).
+    outdoor: Option<Outdoor>,
     /// FR3D_CAMERA_LOG: the battle's count so far (`camera_measure`).
     measure: camera_measure::Log,
     /// Let's Go's waiting clip that is playing (`battle_waiting`); a new battle starts with the first.
@@ -1935,6 +1937,8 @@ pub(super) fn camera(
     let frame = Layout::of(&screen).frame;
     let layout = Layout::of(&screen).local();
     let world = |p: Vec3| frame.from_stage(p);
+    // Where each really stands, lifted to its ground: what a view out of doors is asked about.
+    let real = Layout::of(&screen);
     // The stage's camera waits while the field's picture is still under the opening's rings, smear and white.
     let on = scene_up(&screen, &director) && enabled(&p, &stages) && state.spawned;
     // The backdrop reaches ~90 units and the sky ~100: push the field fog out while on the far stage (the world keeps its own).
@@ -1974,9 +1978,14 @@ pub(super) fn camera(
             let ball = frame.to_stage(b.translation);
             let (mut eye, mut aim) = catch_view(ball, STAGE + MAIN_EYE, safe_bottom());
             let mut fov = CATCH_FOV_DEGREES.to_radians();
+            // Out of doors the ball, and the foe until it is inside, are seen or the catch is shown from the home view.
+            if let Some(o) = state.outdoor.as_mut() {
+                let foe: Vec<(Vec3, f32)> = (!director.player.gone[1]).then(|| (real.battler(1), 0.7)).into_iter().collect();
+                (eye, aim) = o.view(frame, (eye, aim), CATCH_FOV_DEGREES, &foe, &ball_points(ball - Vec3::Y * BALL_RADIUS), &[]).unwrap_or((layout.eye(), layout.aim()));
+            }
             // The arena's catch has Let's Go's own camera for the ball's fall, shakes and click, where Setup made it; a break-out, the
             // world's floor and BATTLE CAMERA STATIC keep the close view above.
-            let own = director.player.ball_clip.filter(|_| !battle_strip::in_world() && director.player.battle_camera).and_then(|(clip, t)| {
+            let own = director.player.ball_clip.filter(|_| (!battle_strip::in_world() || state.outdoor.is_some()) && director.player.battle_camera).and_then(|(clip, t)| {
                 use super::battle_director::BallClip;
                 let name = match clip {
                     BallClip::Fall => "catch_fall",
@@ -1986,7 +1995,19 @@ pub(super) fn camera(
                 };
                 let track = stages.views.iter().find(|c| c.name == name)?;
                 let spot = ball - Vec3::Y * BALL_RADIUS;
-                Some(battle_waiting::at_ball(track, t * track.fps, spot.to_array(), (STAGE + MAIN_EYE - ball).to_array()))
+                let pose = |frame_no: f32| battle_waiting::at_ball(track, frame_no, spot.to_array(), (STAGE + MAIN_EYE - ball).to_array());
+                // Out of doors the whole slide sees the ball, or ours plays.
+                if let Some(o) = state.outdoor.as_ref() {
+                    let frames: Vec<Sighted> = (0..track.position.len()).map(|i| {
+                        let p = pose(i as f32);
+                        let eye = Vec3::from(p.eye);
+                        Sighted { eye: frame.from_stage(eye), look: frame.from_stage(eye + Vec3::from(p.forward)), lens: p.fov.to_degrees() }
+                    }).collect();
+                    if !o.sight.sweep(&frames, &[], &ball_points(spot).map(|p| frame.from_stage(p)), o.floor) {
+                        return None;
+                    }
+                }
+                Some(pose(t * track.fps))
             });
             if let Some(p) = own {
                 eye = Vec3::from(p.eye);
@@ -2010,7 +2031,17 @@ pub(super) fn camera(
                 latched.1[person] = heads.0[person];
             }
         }
-        let shot = trainer_shot(view, latched.1.map(trainer_height), layout);
+        let mut shot = trainer_shot(view, latched.1.map(trainer_height), layout);
+        // Out of doors each of the foe's person's shots sees him (and his Pokemon once it is out), else it is the home view's beat. The
+        // versus shot stands in a set of its own.
+        if let Some(o) = state.outdoor.as_mut().filter(|_| view != super::battle_director::View::Versus) {
+            let mut shown = vec![(real.person(1), trainer_height(latched.1[1]))];
+            if view == super::battle_director::View::Mid && !director.player.gone[1] {
+                shown.push((real.battler(1), 0.7));
+            }
+            let home = (layout.eye(), layout.aim());
+            (shot.eye, shot.look) = o.view(frame, (shot.eye, shot.look), shot.fov.to_degrees(), &shown, &[], &[]).unwrap_or(home);
+        }
         *camera.0 = Transform::from_translation(world(shot.eye)).looking_at(world(shot.look), Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: shot.fov, near: 0.05, far: 600., ..default() });
         return;
@@ -2050,7 +2081,10 @@ pub(super) fn camera(
         battlers.extend((0..people_n).filter(|i| *i == 0 || heads.0[*i].is_some())
             .map(|i| battle_waiting::Battler { at: (layout.person(i) - STAGE).to_array(), yaw: turned(i == 0), height: trainer_height(heads.0[i]), own: i == 0, trainer: true }));
         let safe = battle_waiting::Safe { aspect: win_w / win_h.max(1.), bottom: safe_bottom(), cards: card_columns_for(win_w, win_h).columns };
-        (state.wait_clips, state.wait_ok) = battle_waiting::fitted(&stages.waiting, &battlers, safe, &state.wait_walls);
+        (state.wait_clips, state.wait_ok) = match state.outdoor.as_ref() {
+            Some(o) => battle_waiting::fitted_by(&stages.waiting, &battlers, safe, &[], &|clip, keep| o.clip(frame, clip, keep, &[])),
+            None => battle_waiting::fitted(&stages.waiting, &battlers, safe, &state.wait_walls),
+        };
     }
     state.arc.mix = (state.arc.mix + dt / 0.5).min(1.);
     // The clock runs while the wide view is the camera's whole view; it eases in over two seconds after it stopped (BC-5).
@@ -2118,19 +2152,31 @@ pub(super) fn camera(
     // While the battle waits the clip wins over the arc's lean; at a faint or a catch the arc's closer view has the camera and the
     // clip starts again after it.
     let event = state.arc.answer.closer_on();
-    let clip = if battle_strip::in_world() || !director.player.battle_camera {
+    // (on the world's floor the clips play only where the faces are read to fit them: a made place out of doors)
+    let barred = battle_strip::in_world() && state.outdoor.is_none();
+    let clip = if barred || !director.player.battle_camera {
         None
     } else {
         let StageState { wait, wait_clips, wait_ok, .. } = &mut *state;
         wait.beside(event, wait_clips, wait_ok, if running { dt } else { 0. })
     };
     // A send-out, and a legendary's arrival, have Let's Go's own camera: it cuts there, told from the Pokemon it is about.
-    let own = (!battle_strip::in_world() && director.player.battle_camera).then(|| {
+    let (outdoor, row) = (state.outdoor.as_ref(), frame);
+    let own = (!barred && director.player.battle_camera).then(|| {
         let by = |b: usize, height: f32| battle_waiting::Battler { at: (layout.battler(b) - STAGE).to_array(), yaw: if b % 2 == 0 { std::f32::consts::PI } else { 0. }, height, own: b % 2 == 0, trainer: false };
         let shown = |name: &str, b: usize, frame: &dyn Fn(&battle_waiting::Clip) -> f32| {
             let track = stages.views.iter().find(|c| c.name == name)?;
             let n = frame(track);
-            (n < track.position.len() as f32).then(|| battle_waiting::at(&battle_waiting::carry(track, &by(b, heights.get(b).copied().unwrap_or(1.))), n))
+            let one = by(b, heights.get(b).copied().unwrap_or(1.));
+            let mut played = battle_waiting::carry(track, &one);
+            if let Some(o) = outdoor {
+                let (as_here, may) = o.clip(row, &played, &[one], &[]);
+                if !may {
+                    return None;
+                }
+                played = as_here;
+            }
+            (n < track.position.len() as f32).then(|| battle_waiting::at(&played, n))
         };
         if let Some((b, t, release, opens)) = director.player.coming_out() {
             return shown(battle_waiting::send_out_name(b, heights.get(b).copied().unwrap_or(1.)), b, &|c| battle_waiting::send_out_frame(c, t, release, opens));
@@ -2182,6 +2228,10 @@ pub(super) fn camera(
         } else {
             close_view(layout.battler(side), layout.battler(target), heights[side])
         };
+        let (side_eye, side_look) = match state.outdoor.as_mut() {
+            Some(o) => o.view(frame, (side_eye, side_look), FOV_Y_DEGREES, &[(real.battler(side), heights[side]), (real.battler(target), heights[target])], &[], &[]).unwrap_or(main),
+            None => (side_eye, side_look),
+        };
         eye = eye.lerp(side_eye, state.side_k);
         look = look.lerp(side_look, state.side_k);
     }
@@ -2208,6 +2258,10 @@ pub(super) fn camera(
                             side_view(Body::new(layout.battler(user), hu, None), layout.battler(tgt), &others, cards.as_ref())
                         } else {
                             close_view(layout.battler(user), layout.battler(tgt), hu)
+                        };
+                        let side_pose = match state.outdoor.as_mut() {
+                            Some(o) => o.view(frame, side_pose, FOV_Y_DEGREES, &[(real.battler(user), hu), (real.battler(tgt), heights[tgt])], &[], &[]).unwrap_or(main),
+                            None => side_pose,
                         };
                         let lung = {
                             let (mine, _) = super::move_look::body_offsets(&row, l.at_self, layout.battler(user), layout.battler(tgt), [heights[user], heights[tgt]], state.path.hit);
@@ -2254,8 +2308,12 @@ pub(super) fn camera(
                 let keep = [(user.feet, user.height), (target.feet, target.height), (red.feet, red.height)];
                 let others = (0..layout.count()).filter(|b| *b != l.side && *b != l.target && !director.player.gone[*b]).map(&body);
                 let others = others.chain((1..people_n).filter(|i| heads.0[*i].is_some()).map(|i| Body::new(layout.person(i), trainer_height(heads.0[i]), Some(PERSON_RADIUS))));
-                let blockers = move_blockers(user, red, others, spot_asked() && battle_strip::in_world());
+                let blockers = move_blockers(user, red, others, battle_strip::in_world());
                 let found = past_the_user(eye, look, &blockers, target, &keep, cards.as_ref());
+                let found = match state.outdoor.as_mut() {
+                    Some(o) => o.view(frame, found, FOV_Y_DEGREES, &[(real.battler(l.side), user.height), (real.battler(l.target), target.height)], &[], &[]).unwrap_or((layout.eye(), layout.aim())),
+                    None => found,
+                };
                 state.clear = (Some(l.serial), (found != (eye, look)).then_some(found));
             }
         }
@@ -2277,16 +2335,31 @@ pub(super) fn camera(
             use firered_native_prototype::big_moments::Pick;
             let (s, t) = (shot.side.min(layout.count() - 1), shot.target.min(layout.count() - 1));
             let (mut e_sum, mut l_sum) = (Vec3::ZERO, Vec3::ZERO);
-            for (m, w) in shot.mods.iter().zip(shot.weights) {
+            let cut = |pick: Pick| match pick {
+                Pick::Wide => main,
+                Pick::Side => close_view(layout.battler(s), layout.battler(t), heights[s]),
+                Pick::UserFront => front_view(layout.battler(s), layout.battler(t), heights[s]),
+                Pick::TargetFront => front_view(layout.battler(t), layout.battler(s), heights[t]),
+            };
+            // Out of doors: one cut with no clear place is shown from the home view; two or more, and the whole move is.
+            let cuts: Vec<(Vec3, Vec3)> = match state.outdoor.as_mut() {
+                Some(o) => {
+                    let found: Vec<Option<(Vec3, Vec3)>> = shot.mods.iter().map(|m| {
+                        let who = if matches!(m.pick, Pick::TargetFront) { t } else { s };
+                        match m.pick {
+                            Pick::Wide => Some(main),
+                            pick => o.view(frame, cut(pick), FOV_Y_DEGREES, &[(real.battler(who), heights[who])], &[], &[]),
+                        }
+                    }).collect();
+                    held_cuts(&found, main)
+                }
+                None => shot.mods.iter().map(|m| cut(m.pick)).collect(),
+            };
+            for ((m, w), at) in shot.mods.iter().zip(shot.weights).zip(cuts) {
                 if w < 1e-4 {
                     continue;
                 }
-                let (mut e, mut l) = match m.pick {
-                    Pick::Wide => main,
-                    Pick::Side => close_view(layout.battler(s), layout.battler(t), heights[s]),
-                    Pick::UserFront => front_view(layout.battler(s), layout.battler(t), heights[s]),
-                    Pick::TargetFront => front_view(layout.battler(t), layout.battler(s), heights[t]),
-                };
+                let (mut e, mut l) = at;
                 let (back, up, tilt) = (m.back * shot.amount, m.up * shot.amount, m.tilt * shot.amount);
                 e = l + (e - l) * (1. + back);
                 e.y += up * heights[s];
@@ -2316,6 +2389,9 @@ pub(super) fn camera(
     if let Some(super::battle_director::View::Front(b)) = director.player.view {
         let b = b.min(layout.count() - 1);
         (eye, look) = front_view(layout.battler(b), layout.battler(b ^ 1), heights[b]);
+        if let Some(o) = state.outdoor.as_mut() {
+            (eye, look) = o.view(frame, (eye, look), FOV_Y_DEGREES, &[(real.battler(b), heights[b])], &[], &[]).unwrap_or(main);
+        }
         // (The Pokemon is framed high, above the command bar.)
         look.y -= 0.4 * heights[b].max(0.2);
     }
@@ -2410,6 +2486,13 @@ pub(super) fn sync(
         state.decided = true;
         *MADE_GROUND.write().unwrap_or_else(std::sync::PoisonError::into_inner) = s.world.maps.iter().find(|m| m.id == s.game.map)
             .map(|m| zone_solid.as_ref().map_or_else(Default::default, |z| tall_cells(m, &z.beside)));
+        let mut sight = None;
+        state.world = world_frame(&p, &s, &scenery, &screen, &field, zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path()), &mut sight);
+        state.outdoor = sight.zip(state.world).map(|((sight, home_off), frame)| Outdoor { sight, floor: frame.origin.y, seen: HashMap::new(), taken: Vec::new(), home_off });
+        if let Some(o) = state.outdoor.as_mut() {
+            let eye = Layout::of(&screen).eye();
+            o.taken.push((eye, o.home_off.clone()));
+        }
         state.world = world_frame(&p, &s, &scenery, &screen, &field, zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path()));
         let surface = state.world.and(sea_level());
         if let Some(sea) = sea.as_mut() {
@@ -2425,7 +2508,11 @@ pub(super) fn sync(
         }
         battle_strip::set_lifts(state.world.map_or([0.; 8], |frame| place_lifts(&p, &s, &scenery, &screen, frame)));
         battle_strip::set_back_room(state.world.map_or(f32::MAX, |frame| back_room_for(&s, &p, &scenery, &screen, frame)));
-        battle_strip::set_arc_room(state.world.map_or(0., |frame| arc_room_for(&s, &p, &scenery, &screen, frame)));
+        battle_strip::set_arc_room(state.world.map_or(0., |frame| match state.outdoor.as_ref() {
+            // Out of doors on a made place the faces say how far the arc goes: every sample sees all who stand there.
+            Some(o) => outdoor_arc(o, &screen, frame),
+            None => arc_room_for(&s, &p, &scenery, &screen, frame),
+        }));
         if camera_measure::on() {
             if let Some(map) = s.world.maps.iter().find(|m| m.id == s.game.map) {
                 state.measure.place = format!("map {} cell ({:.0},{:.0}) {}", map.id, s.displayed.x, s.displayed.z, camera_measure::kind_of(map));
@@ -2477,6 +2564,20 @@ fn arc_room_for(s: &Simulation, p: &Preferences, scenery: &models::Scenery, scre
     strip_ground(map, p.letsgo_scenery, scenery, |g| battle_strip::arc_room_of(&eye_at, frame.from_stage(layout.aim()), range, g))
 }
 
+/// `arc_room_for` on the real faces (D-1815): the last sample of the idle arc, from home on, that sees the Pokemon and the people.
+fn outdoor_arc(o: &Outdoor, screen: &battle_screen::Screen, frame: Frame) -> f32 {
+    let local = Layout { double: screen.battle.double, pair: screen.second_person(), frame: Frame::STAGE };
+    let real = Layout { frame, ..local };
+    let shown: Vec<Stand> = (0..local.count())
+        .map(|b| (real.battler(b), 0.7))
+        .chain([(real.person(0), red_height())])
+        .chain(screen.trainer_graphics.is_some().then(|| (real.person(1), FOE_PERSON_HEIGHT)))
+        .map(|(feet, height)| Stand { feet, height, radius: half_width(height) })
+        .collect();
+    let range = arc_range(local);
+    battle_camera::far_end(range, |degrees| o.sight.sees(frame.from_stage(arc_eye(local, degrees, range)), &shown, &[], &[], o.floor, &[]))
+}
+
 /// The free ground behind the foe's battlers (the least of them).
 fn back_room_for(s: &Simulation, p: &Preferences, scenery: &models::Scenery, screen: &battle_screen::Screen, frame: Frame) -> f32 {
     let Some(map) = s.world.maps.iter().find(|m| m.id == s.game.map) else { return f32::MAX };
@@ -2512,7 +2613,7 @@ fn place_lifts(p: &Preferences, s: &Simulation, scenery: &models::Scenery, scree
 /// The strip of the world a battle at the player's place stands on (BS-2): the frame that lays the row on the ground RED stands on, turned
 /// to the nearest way (from the one the foe's person stands in, or the way RED faces) whose whole length is walkable, level and clear of
 /// solid scenery; None when the place is not outdoors or no turn fits (the far stage then, BS-3).
-pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Scenery, screen: &battle_screen::Screen, field: &field_screen::Field, zones: Option<&std::path::Path>) -> Option<Frame> {
+pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Scenery, screen: &battle_screen::Screen, field: &field_screen::Field, zones: Option<&std::path::Path>, faces: &mut Option<(Sight, Vec<Vec3>)>) -> Option<Frame> {
     use firered_native_prototype::Cell;
     battle_strip::set_home(None);
     battle_strip::set_aside([0.; 8]);
@@ -2522,11 +2623,11 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
     // Every map: a cave, a tower or a hideout stands the battle on its own floor between its own walls, as a route does (a place with no
     // room for the row gets the far set of its own kind, `far_set`, never the outdoor one).
     let map = s.world.maps.iter().find(|m| m.id == s.game.map)?;
-    // Step 7: a battle fished from the bank stands across the shore (the sea's switch alone decides it).
+    // Step 7: a battle fished from the bank stands across the shore (out of doors only, as every battle on the field).
     let surfing = s.game.surf.is_some();
-    let shore = !surfing && screen.battle.catch_context.on_water && sea_asked() && !map.heights.is_empty();
+    let shore = !surfing && screen.battle.catch_context.on_water && !map.heights.is_empty();
     *SEA_LEVEL.write().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-    if !on_the_field(map, surfing || shore) {
+    if !on_the_field(map) {
         return None;
     }
     let red = s.displayed;
@@ -2540,8 +2641,10 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
         let folder = zones?;
         let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.drawn(&map.id, Cell::default()));
         let beside = map.joined.iter().filter(|(id, _)| drawn.iter().all(|(z, _)| z != id)).cloned().collect::<Vec<_>>();
-        let faces = firered_native_prototype::world_zone::solid_triangles(folder, &[drawn, beside].concat());
-        let sight = Sight::new(faces, red);
+        // (water counts as walked here: a rock in the sea is never taken away, it would leave a hole in the sheet)
+        let kept = |x: i32, z: i32| map.terrain_walkable(Cell(x, z)) || map.water(Cell(x, z));
+        let doors: Vec<(i32, i32)> = map.warps.iter().map(|w| (w.at.0, w.at.1)).collect();
+        let sight = sight_of(folder, &[drawn, beside].concat(), red, &kept, &doors);
         // At sea the row's floor is the water's face, and its cells the open water on RED's level.
         // (the water's level: under RED on his ride, else of the cell he fishes)
         let fished = s.game.position.offset(s.game.facing);
@@ -2564,6 +2667,8 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
         let found = found.filter(|row| !shore || on_cell(*row, double, 1, &water));
         *SEA_LEVEL.write().unwrap_or_else(std::sync::PoisonError::into_inner) = surface.filter(|_| found.is_some());
         eprintln!("[battle-strip] {} ({}): outdoor row {:?}", map.id, map.map_type, found);
+        let off = found.as_ref().map_or_else(Vec::new, |row| row.off.iter().map(|id| sight.piece_at(*id)).collect());
+        *faces = Some((sight, off));
         return found.map(|row| {
             battle_strip::set_home(Some(row.eye));
             battle_strip::set_aside(row.aside);
@@ -2656,14 +2761,16 @@ pub(super) fn outdoor_row(red: Vec3, way: Vec2, double: bool, trainer: bool, mon
             let shown: Vec<Stand> = mons.into_iter().chain(people).collect();
             let subjects: Vec<(Vec3, f32)> = shown.iter().map(|s| (s.feet, s.height)).collect();
             let first = Sighted { eye: frame.world(wide.eye()), look: frame.world(wide.look), lens: wide.lens };
-            let found = search(first, |v| {
+            // (nothing taken away first; pieces at the lens only where no place will do, before the row turns)
+            let found = search_hiding(sight, first, |v, off| {
                 // (the main view backs away as far as they all need: what is asked is what will be shown)
                 let (eye, look) = main_view(v.eye, v.look, &subjects, cards.as_ref());
-                sight.clear(Sighted { eye, look, lens: v.lens }, &shown, &shown, ground(eye.x, eye.z)) && fits(eye, look, &subjects, cards.as_ref())
+                sight.clear_off(Sighted { eye, look, lens: v.lens }, &shown, &[], &shown, ground(eye.x, eye.z), off) && fits(eye, look, &subjects, cards.as_ref())
             });
-            if let Some(v) = found {
+            if let Some((v, off)) = found {
                 let back = Quat::from_rotation_y(-frame.yaw) * (v.eye - frame.origin);
-                return Some(Row { frame, eye: Vec3::new(back.x / scale, back.y, back.z / scale), aside, moved: step != 0 || scale != 1. || v.eye != first.eye || aside != [0.; 8] });
+                let moved = step != 0 || scale != 1. || v.eye != first.eye || aside != [0.; 8] || !off.is_empty();
+                return Some(Row { frame, eye: Vec3::new(back.x / scale, back.y, back.z / scale), aside, moved, off });
             }
         }
     }
@@ -2671,15 +2778,107 @@ pub(super) fn outdoor_row(red: Vec3, way: Vec2, double: bool, trainer: bool, mon
 }
 /// Where an outdoor battle stands: the frame, the home view's eye and each place's sideways step (both in the frame's own places),
 /// and whether anything of the first place was moved for it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Row {
     pub frame: Frame,
     pub eye: Vec3,
     pub aside: [f32; 8],
     pub moved: bool,
+    /// The pieces taken away for the home view (`Sight::piece_at`).
+    pub off: Vec<u32>,
 }
 /// How tall the foe's person is taken to be before his model says.
 const FOE_PERSON_HEIGHT: f32 = 1.6;
+
+/// What a battle out of doors on a made place asks each view against (D-1815, step 4), and the answers kept.
+struct Outdoor {
+    sight: Sight,
+    floor: f32,
+    seen: HashMap<[i32; 8], Option<(Vec3, Vec3)>>,
+    /// Each view found with pieces taken away: its eye in the world and where those stand.
+    taken: Vec<(Vec3, Vec<Vec3>)>,
+    home_off: Vec<Vec3>,
+}
+impl Outdoor {
+    /// `first` (eye and look, in the stage's own frame) if it sees each of `shown` (feet in the world, height) and every one of
+    /// `points` (stage's frame) past the faces and `bodies`, else searched; None: no clear place.
+    fn view(&mut self, frame: Frame, first: (Vec3, Vec3), lens: f32, shown: &[(Vec3, f32)], points: &[Vec3], bodies: &[(Vec3, f32)]) -> Option<(Vec3, Vec3)> {
+        let near = |v: f32| (v * 10.).round() as i32;
+        let key = [near(first.0.x), near(first.0.y), near(first.0.z), near(first.1.x), near(first.1.y), near(first.1.z), shown.len() as i32, points.first().map_or(0, |p| near(p.x + p.y + p.z))];
+        if let Some(found) = self.seen.get(&key) {
+            return *found;
+        }
+        let stand = |(feet, height): &(Vec3, f32)| Stand { feet: *feet, height: *height, radius: half_width(*height) };
+        let shown: Vec<Stand> = shown.iter().map(stand).collect();
+        let bodies: Vec<Stand> = shown.iter().copied().chain(bodies.iter().map(stand)).collect();
+        let points: Vec<Vec3> = points.iter().map(|p| frame.from_stage(*p)).collect();
+        let first = Sighted { eye: frame.from_stage(first.0), look: frame.from_stage(first.1), lens };
+        let found = search_hiding(&self.sight, first, |v, off| self.sight.clear_off(v, &shown, &points, &bodies, self.floor, off));
+        if let Some((v, off)) = found.as_ref() {
+            self.taken.push((v.eye, off.iter().map(|id| self.sight.piece_at(*id)).collect()));
+        }
+        let found = found.map(|(v, _)| (frame.to_stage(v.eye), frame.to_stage(v.look)));
+        self.seen.insert(key, found);
+        found
+    }
+
+    /// Let's Go's `clip` as this place plays it, and whether it may: its whole slide clear to each it must keep. A clip by one
+    /// Pokemon or person is carried to that one's place unscaled; an arena clip is drawn in with a squeezed row, as the places are.
+    fn clip(&self, frame: Frame, clip: &battle_waiting::Clip, keep: &[battle_waiting::Battler], points: &[Vec3]) -> (battle_waiting::Clip, bool) {
+        let mut played = clip.clone();
+        if let (false, [one]) = (clip.subject == 0, keep) {
+            for p in &mut played.position {
+                (p[0], p[2]) = (one.at[0] + (p[0] - one.at[0]) / frame.scale, one.at[2] + (p[2] - one.at[2]) / frame.scale);
+            }
+        }
+        let shown: Vec<Stand> = keep.iter().map(|b| Stand { feet: frame.from_stage(STAGE + Vec3::from(b.at)), height: b.height, radius: half_width(b.height) }).collect();
+        let frames: Vec<Sighted> = (0..played.position.len()).map(|i| {
+            let pose = battle_waiting::at(&played, i as f32);
+            let eye = STAGE + Vec3::from(pose.eye);
+            Sighted { eye: frame.from_stage(eye), look: frame.from_stage(eye + Vec3::from(pose.forward)), lens: pose.fov.to_degrees() }
+        }).collect();
+        let may = self.sight.sweep(&frames, &shown, points, self.floor);
+        (played, may)
+    }
+}
+
+/// The faces a battle out of doors is asked against: each zone's own model, never hidden, and each piece by itself, hideable where
+/// `may_hide` says so.
+fn sight_of(folder: &std::path::Path, drawn: &[(String, firered_native_prototype::Cell)], about: Vec3, walkable: &dyn Fn(i32, i32) -> bool, doors: &[(i32, i32)]) -> Sight {
+    let mut sight = Sight::default();
+    for (model, at, faces) in firered_native_prototype::world_zone::solid_pieces(folder, drawn) {
+        let at = Vec3::from(at);
+        let hideable = !model && may_hide(&faces, at, walkable, doors);
+        sight.add_piece(faces, at, about, hideable);
+    }
+    sight
+}
+
+/// Out of doors the pieces taken away for the view the lens is in (the nearest found view's, within 1.5 m) are hidden while it is,
+/// and shown again when it is not; a zone's own model never is.
+pub(super) fn lens_pieces(
+    state: Res<StageState>,
+    camera: Query<&Transform, With<SceneCamera>>,
+    mut pieces: Query<(Entity, &Transform, &mut Visibility), (With<super::zone_scene::ZonePiece>, Without<super::zone_scene::ZoneModel>, Without<SceneCamera>)>,
+    mut hidden: Local<Vec<Entity>>,
+) {
+    let off: &[Vec3] = match (&state.outdoor, camera.single()) {
+        (Some(o), Ok(eye)) => o.taken.iter().filter(|(at, _)| at.distance(eye.translation) < 1.5).min_by(|a, b| a.0.distance(eye.translation).total_cmp(&b.0.distance(eye.translation))).map_or(&[][..], |(_, off)| &off[..]),
+        _ => &[],
+    };
+    let want: Vec<Entity> = pieces.iter().filter(|(_, t, _)| off.iter().any(|p| p.distance(t.translation) < 0.01)).map(|(e, ..)| e).collect();
+    for e in hidden.iter().filter(|e| !want.contains(e)) {
+        if let Ok((.., mut v)) = pieces.get_mut(*e) {
+            *v = Visibility::Inherited;
+        }
+    }
+    for e in &want {
+        if let Ok((.., mut v)) = pieces.get_mut(*e) {
+            v.set_if_neq(Visibility::Hidden);
+        }
+    }
+    *hidden = want;
+}
 
 /// Arm A (D-1764): what stands this high over a made zone's floor, in cells, is solid to the battle, as a tree or a building is on an
 /// old map: the camera's arc looks under 1 cell below its eye (`arc_room_of`), so anything lower is looked over.
@@ -2932,32 +3131,15 @@ pub(super) fn strip_census_run(p: Res<Preferences>, s: Res<Simulation>, scenery:
     exit.write(AppExit::Success);
 }
 
-/// The A/B of D-1764, to be taken out with its verdict: `FR3D_BATTLE_STAGE=spot` lets a made place's battle stand on its own floor.
-/// Unset, or anything else (`arena`): as before. Read once.
-const STAGE_SWITCH: &str = "FR3D_BATTLE_STAGE";
-fn asks_spot(value: Option<&str>) -> bool {
-    value == Some("spot")
-}
-fn spot_asked() -> bool {
-    static SPOT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SPOT.get_or_init(|| asks_spot(std::env::var(STAGE_SWITCH).ok().as_deref()))
-}
-/// The mix (D-1812): an old map's battle stands on its field; a made place's on its own floor only out of doors (a town, a route, a
-/// wood: `far_set`), on water only by the sea's own switch. Gyms, caves, houses, gates and ships keep Let's Go's arena.
-fn stands_on_field(map: &firered_native_prototype::Map, spot: bool, sea: bool, surfing: bool) -> bool {
-    map.heights.is_empty() || (if surfing { sea } else { spot } && far_set(map) == FarSet::Outdoor)
-}
-
-/// Battles at sea (D-1813, way C): `FR3D_BATTLE_SEA=spot` lets a surfer's battle out of doors stand on the water. Its own switch.
-const SEA_SWITCH: &str = "FR3D_BATTLE_SEA";
-fn sea_asked() -> bool {
-    static SEA: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SEA.get_or_init(|| asks_spot(std::env::var(SEA_SWITCH).ok().as_deref()))
+/// The mix (D-1812, D-1823): an old map's battle stands on its field; a made place's on its own floor, or on the water where RED surfs,
+/// out of doors (a town, a route, a wood: `far_set`). Gyms, caves, houses, gates and ships keep Let's Go's arena.
+fn stands_on_field(map: &firered_native_prototype::Map) -> bool {
+    map.heights.is_empty() || far_set(map) == FarSet::Outdoor
 }
 
 /// Whether a battle may be fought on the field of `map`.
-pub(super) fn on_the_field(map: &firered_native_prototype::Map, surfing: bool) -> bool {
-    stands_on_field(map, spot_asked(), sea_asked(), surfing)
+pub(super) fn on_the_field(map: &firered_native_prototype::Map) -> bool {
+    stands_on_field(map)
 }
 
 /// Whether a battle may stand in a row that breaks something: on an old map yes (the turn that breaks least), on a made zone never:
@@ -3133,7 +3315,8 @@ pub(super) fn clear_strip(
     (drawn, people, parents, made): (Query<(), Or<(With<super::presentation::Geometry>, With<super::presentation::LetsGoScene>)>>, Query<(), With<super::models::Character>>, Query<&ChildOf>, Query<Has<super::zone_scene::ZoneModel>, With<super::zone_scene::ZonePiece>>),
     (mut hidden, mut done): (Local<Vec<Entity>>, Local<bool>),
 ) {
-    if !(screen.active && battle_strip::world_battle()) {
+    // (out of doors on a made place pieces go per view: `lens_pieces`)
+    if !(screen.active && battle_strip::world_battle()) || battle_strip::home_eye().is_some() {
         *done = false;
         for e in hidden.drain(..) {
             if let Ok(mut e) = c.get_entity(e) {
@@ -3511,15 +3694,11 @@ mod tests {
     }
 
     #[test]
-    fn the_switch_opens_a_made_zone_s_floor() {
+    fn a_fished_battle_crosses_the_shore_with_nothing_set() {
         let mut map = firered_native_prototype::Map::empty("route1", vec![".".into()], firered_native_prototype::Cell(0, 0));
-        assert!(stands_on_field(&map, false, false, false) && stands_on_field(&map, true, false, true), "an old map's either way");
+        assert!(stands_on_field(&map), "an old map's");
         map.heights = vec![0.];
-        assert!(!stands_on_field(&map, false, false, false), "unset: the arena");
-        assert!(stands_on_field(&map, true, false, false), "spot: on its floor");
-        assert!(!stands_on_field(&map, true, false, true), "surfing: the arena");
-        assert!(stands_on_field(&map, false, true, true), "the sea's switch: on the water");
-        assert!(!stands_on_field(&map, false, true, false), "and it says nothing of the land");
+        assert!(stands_on_field(&map), "a made route with nothing set: the battle is on it, surfing or not");
         // Step 7: fished facing north from a bank, the hooked Pokemon stands on a water cell.
         let water = |_: i32, z: i32| z < 0;
         let sight = Sight::new(Vec::new(), Vec3::ZERO);
@@ -3527,7 +3706,6 @@ mod tests {
         let row = outdoor_row(Vec3::ZERO, Vec2::new(0., -1.), false, false, &[0.7, 0.7], &sight, &|_, _| true, &ground).expect("an open shore has a row");
         assert!(on_cell(row, false, 1, &water), "the foe is in the water: {:?}", cell_under(row.frame, row.aside[1], false, 1));
         assert!(!on_cell(row, false, 0, &water), "and his own Pokemon on the bank");
-        assert!(asks_spot(Some("spot")) && !asks_spot(Some("arena")) && !asks_spot(None));
     }
 
     /// Step 1 of the outdoor camera (D-1815): every made zone by its own kind. A town, route or wood stands on the spot; every cave, room
@@ -3542,8 +3720,7 @@ mod tests {
         for zone in &made.zones {
             let map = zone.map(&made.zones).unwrap();
             let outdoors = matches!(zone.kind.as_str(), "town" | "route" | "wood");
-            assert_eq!(stands_on_field(&map, true, false, false), outdoors, "{} ({})", zone.zone, zone.kind);
-            assert!(!stands_on_field(&map, true, false, true), "{}: surfing takes the arena", zone.zone);
+            assert_eq!(stands_on_field(&map), outdoors, "{} ({})", zone.zone, zone.kind);
             *(if outdoors { &mut stands } else { &mut arena }) += 1;
         }
         println!("outdoor zones {stands}, arena zones {arena}");
@@ -3580,6 +3757,7 @@ mod tests {
             let walkable = |x: i32, z: i32| map.terrain_walkable(Cell(x, z));
             let found = super::outdoor_row(red, bevy::math::Vec2::new(way.0, way.1), false, trainer, &[0.4, foe], &sight, &walkable, &ground);
             println!("{zone} ({x},{z}): {found:?}");
+            // (step 5's pieces are tried in the pure tests; here the whole faces stand)
             if found.is_none() {
                 failed.push(zone);
             }
@@ -3643,13 +3821,16 @@ mod tests {
         assert_eq!(tall_cells(&map, &tops), std::collections::HashSet::from([(1, 0), (9, 0)]), "a wall and a neighbour's tree, not a counter");
     }
 
-    /// The design: battles are fought in Let's Go's own arenas, never on a made zone's floor (its camera looks where nothing was made).
+    /// The mix (D-1812, D-1823): an old map's battle stands on the field, a made place's too when it is out of doors, a surfer's on the
+    /// water; a cave's takes the arena. Nothing is set: it is what a player gets.
     #[test]
-    fn a_made_zone_s_battle_is_never_on_its_floor() {
+    fn a_made_zone_s_battle_is_on_its_floor_only_out_of_doors() {
         let mut map = firered_native_prototype::Map::empty("route1", vec![".".into()], firered_native_prototype::Cell(0, 0));
-        assert!(on_the_field(&map, false), "an old map's battle stands on the field as before");
+        assert!(on_the_field(&map), "an old map's");
         map.heights = vec![0.];
-        assert!(!on_the_field(&map, false));
+        assert!(on_the_field(&map), "out of doors, a surfer's battle too: on its floor or on the water");
+        map.map_type = "MAP_TYPE_UNDERGROUND".into();
+        assert!(!on_the_field(&map), "a cave: the arena");
     }
 
     // Changed: the choice was by the kind of place and by names; Let's Go chooses by the ground, and the zone's file says it.
