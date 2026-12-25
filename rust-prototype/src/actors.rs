@@ -960,6 +960,10 @@ impl Actors {
                 .is_none_or(|a| a.task.is_none())
         }
     }
+    /// Whether a script is walking or turning the player now (`moving` answers for the people only).
+    pub fn player_walking(&self) -> bool {
+        self.player.is_some()
+    }
     pub fn clear_tasks(&mut self) {
         self.player = None;
         for a in &mut self.actors {
