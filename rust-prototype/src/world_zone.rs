@@ -336,7 +336,7 @@ fn arrow(way: Side) -> u16 {
 
 impl Zone {
     /// The zone as a place. A door or a join to a zone that is not among `all` is left out: nothing is there to arrive on.
-    fn map(&self, all: &[Zone]) -> Result<Map, String> {
+    pub fn map(&self, all: &[Zone]) -> Result<Map, String> {
         self.map_noting(all, &mut Vec::new())
     }
 
