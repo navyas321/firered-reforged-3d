@@ -753,3 +753,20 @@ def test_past_an_edge_the_top_is_the_laid_ground_s_not_the_zone_s_as_written():
         make_zone.dressed = keep
     reach = make_zone.skirt.BORDER_REACH
     assert seen[0]['heights'][reach - 1][reach + 2] == 31
+
+
+def test_past_an_edge_a_rock_cell_wears_one_plate_and_a_face_where_the_heights_differ(monkeypatch):
+    """The ring stood two lawn plates a cell with no sides: the camera looked under the upper ones at the lower."""
+    import make_zone
+    zone = dict(rock_zone(['#####'], [[31, 31, 31, 31, 181]], ['TTTTT']), width=5, height=1, border='rrrr', zone='t')
+    seen = {}
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor: seen.update(shapes) or {})
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='made', at=[0, 0, 0]), set()))
+    dress = dict(floor=dict(grass='lawn'), ground=[((None,), dict(rock=1, wall=2))])
+    monkeypatch.setattr(make_zone, 'dressed', lambda ring, dress: [dict(model='lawn', at=[0.5 + x, 2.31, 0.5 + z]) for z in range(ring['height']) for x in range(ring['width']) if ring['walls'][z][x] == 'r'])
+    pieces, _ = make_zone.bordered(zone, 'tile', {}, dress, housed={(3, 0)}, world='w', files=set())
+    assert [p['model'] for p in pieces] == ['made'], 'no lawn plate over or under a rock cell'
+    steps = [q for q in seen['wall'] if {p[1] for p in q} == {1.31, 2.81}]
+    assert steps and all(len({p[0] for p in q}) == 1 or len({p[2] for p in q}) == 1 for q in steps)
+    cells = [(min(p[0] for p in q), min(p[2] for p in q)) for q in seen['rock']]
+    assert len(cells) == len(set(cells)), 'one plate a cell'
