@@ -1170,8 +1170,8 @@ STAND_INS = {6: ('glint',),             # PAY DAY
              231: ('glint',)}           # IRON TAIL
 
 
-# Held whatever the gate says, until what they lack is drawn. 143, SKY ATTACK: a tail card would wear one picture without its mask.
-HELD = (143,)
+# Held whatever the gate says, until what they lack is drawn. None now: SKY ATTACK's tail card wears its mask.
+HELD = ()
 
 
 def leave_out(move, models, names):
