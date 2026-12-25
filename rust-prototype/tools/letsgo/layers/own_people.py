@@ -100,6 +100,10 @@ def _fits(cells, seen, taken, stood, firm=frozenset(), water=frozenset()):
         return False
     ground = seen - firm      # who FireRed stands there for good holds his cell too: a pass is not ours to close beside him
     # nor the way on by SURF (Route 23's pass ends in water): neither the land nor land with water falls into more parts
+    for x, y in firm:      # and each of them stays talked to from where he was
+        by = {(x + dx, y + dy) for dx, dy in STEPS} & (seen - stood - firm)
+        if by and not by - mine:
+            return False
     return _open(mine | stood, seen) and all(_parts(g - mine - stood) <= _parts(g - stood) for g in (ground, ground | (water - firm)))
 
 
