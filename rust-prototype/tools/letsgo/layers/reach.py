@@ -13,7 +13,6 @@ import anchors
 import held
 import walks
 import things
-import walks
 import zone_form
 
 PEOPLE = re.compile(r"_EventScript_(Brock|Misty|LtSurge|Erika|Koga|Sabrina|Blaine|Giovanni|Lorelei|Bruno|Agatha|Lance|MrFuji|Bill|Chairman|Warden|Captain)$")
@@ -211,6 +210,27 @@ def posted_faults(maps, layers, field):
             ident, post = "npc:%d" % n["local_id"], tuple(posts.get(n["local_id"], ()))
             if post and post != tuple(n["at"]) and ident in layer["cells"] and made.get(post) == tuple(layer["cells"][ident]):
                 out.append((layer["firered"], ident))
+    return out
+
+
+def ways_closed(maps, zones, layers):
+    """-> [(place, events)] where a boulder, tree or rock of the written layer closes a way FireRed's own leaves open (anchors.open_ways
+    would move it): asked after every step that places a thing."""
+    out = []
+    for layer in layers:
+        place = maps.get(layer["firered"])
+        doors = [w for w in (place or {}).get("warps", []) if "warp:%d,%d" % tuple(w["at"]) in layer["cells"]]
+        if not doors or layer["zone"] not in zones:
+            continue
+        width = len(place["tiles"][0])
+        theirs = {(x, y) for y in range(len(place["tiles"])) for x in range(width) if not (place["cells"][y * width + x] >> 10) & 3}
+        zone = zone_form.zone(zones[layer["zone"]])
+        ground = zone["walked"] | zone["water"] | {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
+        ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        cells = {k: tuple(c) for k, c in layer["cells"].items()}
+        moved = anchors.open_ways(place, cells, ground, cells["warp:%d,%d" % tuple(doors[0]["at"])], theirs, tuple(doors[0]["at"]), (), layer.get("trees", []))
+        if moved:
+            out.append((layer["firered"], moved))
     return out
 
 

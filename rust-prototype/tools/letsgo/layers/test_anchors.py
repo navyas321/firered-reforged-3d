@@ -832,3 +832,18 @@ def test_one_whom_a_script_posts_keeps_his_own_cell_apart_from_his_post():
     assert anchors.aside(place, cells, {6: (2, 1)}, [[2, 1, 2, 1]], walked) == ["npc:6"]
     assert cells["npc:6"] == (3, 1)
     assert anchors.aside(place, cells, {6: (2, 1)}, [[2, 1, 2, 1]], walked) == []
+
+
+def test_an_obstacle_moved_opens_nothing_firered_keeps_shut():
+    """Both ways: the way FireRed leaves open is opened, and what its boulder shuts until STRENGTH stays shut."""
+    place = {"tiles": [[0] * 5] * 3, "cells": [0x400 if (x, y) in {(1, 0), (3, 0), (1, 1), (3, 1)} else 0 for y in range(3) for x in range(5)],
+             "warps": [{"at": [0, 0], "map": "town"}],
+             "npcs": [{"local_id": 1, "at": [4, 0], "graphics": "OBJ_EVENT_GFX_BOY"},
+                      {"local_id": 2, "at": [2, 1], "graphics": "OBJ_EVENT_GFX_PUSHABLE_BOULDER"},
+                      {"local_id": 3, "at": [2, 0], "graphics": "OBJ_EVENT_GFX_OLD_MAN_2"}]}
+    fr_walked = {(x, y) for x in range(5) for y in range(3)} - {(1, 0), (3, 0), (1, 1), (3, 1)}
+    walked = {(x, 0) for x in range(5)} | {(1, 1), (2, 1), (2, 2), (2, 3)}
+    cells = {"npc:1": (4, 0), "npc:2": (1, 0), "npc:3": (2, 3), "warp:0,0": (0, 0)}
+    assert anchors.open_ways(place, cells, walked, (0, 0), fr_walked, (0, 0)) == ["npc:2"]
+    far = set(anchors.distances(walked - {cells["npc:2"]}, (0, 0)))
+    assert (4, 0) in far and (2, 3) not in far, cells["npc:2"]

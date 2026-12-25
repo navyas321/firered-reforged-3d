@@ -424,7 +424,12 @@ def open_ways(place, cells, walked, entrance, fr_walked, fr_from, held=(), trees
     asked = [("npc:%d" % n["local_id"], tuple(n["at"])) for n in place.get("npcs", []) if "npc:%d" % n["local_id"] not in obstacles]
     asked += [("warp:%d,%d" % tuple(w["at"]), tuple(w["at"])) for w in place.get("warps", [])]
     near = [(0, 0)] + [(a * k, b * k) for a, b in STEPS for k in (1, 2)]  # beside, or across a counter
-    asked = [i for i, at in asked if i in cells and any((at[0] + dx, at[1] + dy) in theirs for dx, dy in near)]
+    with_none = set(distances(fr_walked, tuple(fr_from)))
+    beside = lambda at, where: any((at[0] + dx, at[1] + dy) in where for dx, dy in near)
+    by_it = lambda at, where: any((at[0] + dx, at[1] + dy) in where for dx, dy in ((0, 0), *STEPS))
+    # both ways: what FireRed shuts until the obstacle is gone stays shut here
+    closed = [i for i, at in asked if i in cells and by_it(at, with_none) and not by_it(at, theirs)]
+    asked = [i for i, at in asked if i in cells and beside(at, theirs)]
     fixed = {tuple(c) for c in trees}
 
     def lost():
@@ -434,7 +439,12 @@ def open_ways(place, cells, walked, entrance, fr_walked, fr_from, held=(), trees
         met = lambda i, where: any((cells[i][0] + dx, cells[i][1] + dy) in where for dx, dy in near)
         return [i for i in asked if met(i, free) and not met(i, far)]
 
+    def opened():
+        far = set(distances(walked - {tuple(cells[i]) for i in moving} - fixed, entrance))
+        return {i for i in closed if by_it(tuple(cells[i]), far)}
+
     out = []
+    was = opened()
     left = len(lost())
     while left:
         best = None
@@ -444,10 +454,11 @@ def open_ways(place, cells, walked, entrance, fr_walked, fr_from, held=(), trees
             for c in sorted(walked - taken - {here}, key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0])):
                 cells[ident] = c
                 n = len(lost())
+                wider = not opened() <= was
                 cells[ident] = here
-                if n < left and (best is None or n < best[0]):
+                if n < left and not wider and (best is None or n < best[0]):
                     best = (n, ident, c)
-                if n == 0:
+                if n == 0 and not wider:
                     break
             if best and best[0] == 0:
                 break

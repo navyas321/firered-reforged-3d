@@ -53,3 +53,10 @@ def test_every_giver_is_reached_as_early_as_firered_reaches_him_and_no_posted_pe
     assert not [p for p in reach.GIVERS if p not in maps]
     assert not reach.posted_faults(maps, layers, field)
     assert not reach.giver_faults(maps, zones, layers, field)
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_after_the_last_step_no_boulder_tree_or_guard_closes_a_way_firered_leaves_open():
+    """Asked of the written layers, so whatever placed a thing last is judged."""
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    assert not reach.ways_closed(maps, zones, layers)
