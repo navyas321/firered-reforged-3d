@@ -386,6 +386,22 @@ def report(romfs, out_dir):
         print(' ', t, v['moves'], v['pictures'])
 
 
+# The kinds FireRed's 388 cries have none for: (National number, the cry's number as the game asks it, src/sound.rs cry_id).
+ADDED_CRIES = ((808, 388), (809, 389))
+
+
+def added_cries(banks, decode, out_dir):
+    """Writes cries/cry-<number>.wav from Let's Go's own voice of each added kind; returns the numbers written."""
+    written = []
+    for dex, number in ADDED_CRIES:
+        wid = banks.voice('Play_PV%04d_00' % dex)
+        data = None if wid is None else banks.wave(wid)
+        os.makedirs(os.path.join(out_dir, 'cries'), exist_ok=True)
+        if data is not None and decode(data, os.path.join(out_dir, 'cries', 'cry-%d.wav' % number)):
+            written.append(number)
+    return written
+
+
 if __name__ == '__main__':
     args = [a for a in sys.argv[1:] if a != '--report']
     if len(args) != 2:
@@ -410,8 +426,9 @@ if __name__ == '__main__':
         else:
             print(f'letsgo_effects trade scene: {len(trade["models"])} models, {len(trade["cameras"])} cameras')
         from moves import made
-        done = made.make(os.path.join(romfs, WAZA), out, manifest,
-                         sounds=made.wwise.of_game(os.path.join(romfs, *made.LG_BANKS.split('/')), "Let's Go's"))
+        sounds = made.wwise.of_game(os.path.join(romfs, *made.LG_BANKS.split('/')), "Let's Go's")
+        done = made.make(os.path.join(romfs, WAZA), out, manifest, sounds=sounds)
+        print(f'letsgo_effects cries of the added kinds: {len(added_cries(*sounds, out)) if sounds else 0}')
         print(f'letsgo_effects moves played as the game made them: {len(done)}')
         print(f'letsgo_effects: {len(manifest["moves"])} moves, {len(manifest["pictures"])} pictures, {len(manifest["models"])} models; '
               f'{folder_size(out) / 1e6:.1f} MB; {seconds:.0f} s')
