@@ -1,12 +1,16 @@
 {
  "id": "sevii-sand-paths",
  "areas": [
+  "berry_forest",
   "bond_bridge",
+  "four_island",
   "green_path",
   "kindle_road",
   "memorial_pillar",
   "one_island",
   "resort_gorgeous",
+  "sevault_canyon_entrance",
+  "six_island",
   "three_island",
   "three_isle_port",
   "treasure_beach",
@@ -14,7 +18,7 @@
   "water_labyrinth",
   "water_path"
  ],
- "changes": "The sand paths of the Sevii Islands are sand, and Memorial Pillar's stones are grey",
+ "changes": "The sand paths of the Sevii Islands are sand with grassy edges, their red flowers are full-sized and Memorial Pillar's stones are grey",
  "gains": "The islands' paths look as FireRed draws them",
  "at": "2.1.2"
 }

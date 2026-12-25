@@ -2146,6 +2146,9 @@ def rock_on_sides(zone, dress, edge, letter, letters, under):
     return out
 
 
+FLOWER_SIZE = 2.4      # Let's Go's patch is 0.37 of a cell, FireRed's bush fills its cell
+
+
 def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     """(FORM.md, "Added zones") The pieces of a place Let's Go lacks: a floor piece in every cell that is not '#' or water, its floor kind's,
     and a wall piece in every '#' cell beside one by a side that is not `taken` (a building stands there). `dress`: {"floor": {floor kind: piece}, "wall": piece}.
@@ -2171,7 +2174,8 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
         out += litter(zone, dress['litter'], open_, kept, height)
     if dress.get('flower'):
         uri, lift = dress['flower']
-        out += [dict(model=uri, at=[x + 0.5, round(height(x, z) + lift, 4), z + 0.5], turn=(x * 3 + z) % 4 * 90, scale=[1, 1, 1], dress=True)
+        big = FLOWER_SIZE
+        out += [dict(model=uri, at=[x + 0.5, round(height(x, z) + 0.014 + (lift - 0.014) * big, 4), z + 0.5], turn=(x * 3 + z) % 4 * 90, scale=[big] * 3, dress=True)
                 for x, z in zone.get('flowers', ())]
     edges, walls = dress.get('edges', {}), zone.get('walls')
     if not walls and dress.get('rock') and edges:      # a cave: every shut cell is rock
@@ -2964,7 +2968,7 @@ def kind_dress(romfs, world, work, kind):
         files |= {uris[part], *worn(data)}
     road = index[entry['floor']]
     source = model['materials'][road]
-    if 'path' in uris and (source.get('shader') or '').startswith('FieldGroundShader') and any(m_[0] == 'BlendTex' for m_ in source['maps']) \
+    if entry.get('path') and (source.get('shader') or '').startswith('FieldGroundShader') and any(m_[0] == 'BlendTex' for m_ in source['maps']) \
             and source['values'].get('UV_tex02') == 2:      # the path's edges: the floor's own two layers, the soil opened along each grass side
         k = repeat_of(triangles(model, (0, 0)), road)
         sides = {}

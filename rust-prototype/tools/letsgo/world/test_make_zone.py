@@ -2125,6 +2125,10 @@ def test_the_route_s_dress_makes_a_path_tile_for_every_set_of_grass_sides(tmp_pa
     dress, files = make_zone.kind_dress('romfs', str(tmp_path), str(tmp_path), 'route')
     assert sorted(dress['path_sides']) == list(range(1, 16)) and len(set(dress['path_sides'].values())) == 15
     assert set(dress['path_sides'].values()) <= files and dress['wall_scale'] == 1
+    # road001 names `soil01_com` only as the floor's second layer: the strips are made all the same, and there is no path block
+    model['materials'] = [floor] + [dict(name=n) for n in ('trunk', 'crown')]
+    dress, files = make_zone.kind_dress('romfs', str(tmp_path), str(tmp_path), 'route')
+    assert sorted(dress['path_sides']) == list(range(1, 16)) and 'path' not in dress['floor']
 
 
 def test_a_way_through_with_no_building_gets_let_s_go_s_doorway_behind_its_cell():
@@ -4333,3 +4337,13 @@ def test_memorial_pillar_keeps_its_pillar_in_its_cells_with_sand_round_it(tmp_pa
     out, _, taken = make_zone.furnished(dict(zone='memorial_pillar', width=len(cells[0]), height=len(cells), cells=cells), pieces, said.append)
     assert not said and [r['at'] for r in out] == [[x + w / 2, 0.0, z + d / 2]]
     assert taken == {(cx, cz) for cx in range(x, x + w) for cz in range(z, z + d)}
+
+
+def test_a_red_flower_cell_holds_a_flower_patch_about_the_cells_size():
+    """Let's Go's patch is 0.37 of a cell and lay as a few specks where FireRed draws a bush that fills its cell; its foot stays on the ground."""
+    zone = dict(zone='path', kind='route', cells=['...', '...', '...'], flowers=[(1, 1)])
+    lift = -3.5535      # the piece's own lift: its vertices stand 3.5675 above its origin
+    out = make_zone.dressed(zone, dict(floor={'ground': 'pieces/g.glb'}, flower=('pieces/f.glb', lift)), ground=False)
+    row = next(r for r in out if r['model'] == 'pieces/f.glb')
+    assert row['scale'] == [2.4, 2.4, 2.4]
+    assert abs(row['at'][1] + 2.4 * (0.014 - lift) - 0.014) < 1e-3
