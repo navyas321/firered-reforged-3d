@@ -9,6 +9,7 @@ use firered_native_prototype::camera_measure;
 use std::collections::HashMap;
 
 pub(super) use super::battle_strip::{world_battle, STAGE};
+use firered_native_prototype::battle_sight::{search, Sight, Stand, View as Sighted};
 use super::battle_strip::{self, Frame};
 /// The stage GLBs already carry the 0.01 (cm to tile) root scale.
 const LG_SCALE: f32 = 1.0;
@@ -84,7 +85,7 @@ impl Layout {
     }
     /// The main view's eye (`WIDE_SINGLE`, `WIDE_DOUBLE`).
     pub(super) fn eye(self) -> Vec3 {
-        self.frame.world(self.wide().eye())
+        self.frame.world(battle_strip::home_eye().unwrap_or(self.wide().eye()))
     }
     /// What the main view looks at.
     pub(super) fn aim(self) -> Vec3 {
@@ -2382,6 +2383,7 @@ pub(super) fn sync(
     field: Res<field_screen::Field>,
     mut state: ResMut<StageState>,
     zone_solid: Option<Res<super::zone_scene::ZoneSolid>>,
+    zones: Option<Res<super::zone_scene::ZoneScenes>>,
 ) {
     if !screen.active || !enabled(&p, &stages) {
         if state.decided || state.world.is_some() {
@@ -2396,7 +2398,7 @@ pub(super) fn sync(
         state.decided = true;
         *MADE_GROUND.write().unwrap_or_else(std::sync::PoisonError::into_inner) = s.world.maps.iter().find(|m| m.id == s.game.map)
             .map(|m| zone_solid.as_ref().map_or_else(Default::default, |z| tall_cells(m, &z.beside)));
-        state.world = world_frame(&p, &s, &scenery, &screen, &field);
+        state.world = world_frame(&p, &s, &scenery, &screen, &field, zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path()));
         battle_strip::set_lifts(state.world.map_or([0.; 8], |frame| place_lifts(&p, &s, &scenery, &screen, frame)));
         battle_strip::set_back_room(state.world.map_or(f32::MAX, |frame| back_room_for(&s, &p, &scenery, &screen, frame)));
         battle_strip::set_arc_room(state.world.map_or(0., |frame| arc_room_for(&s, &p, &scenery, &screen, frame)));
@@ -2453,8 +2455,9 @@ fn place_lifts(p: &Preferences, s: &Simulation, scenery: &models::Scenery, scree
 /// The strip of the world a battle at the player's place stands on (BS-2): the frame that lays the row on the ground RED stands on, turned
 /// to the nearest way (from the one the foe's person stands in, or the way RED faces) whose whole length is walkable, level and clear of
 /// solid scenery; None when the place is not outdoors or no turn fits (the far stage then, BS-3).
-pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Scenery, screen: &battle_screen::Screen, field: &field_screen::Field) -> Option<Frame> {
+pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Scenery, screen: &battle_screen::Screen, field: &field_screen::Field, zones: Option<&std::path::Path>) -> Option<Frame> {
     use firered_native_prototype::Cell;
+    battle_strip::set_home(None);
     if screen.demo.is_some() || screen.film.is_some() {
         return None;
     }
@@ -2470,6 +2473,23 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
     let person = (screen.trainer_graphics.is_some() && field.selected_person() != 0).then(|| field.actors.displayed(field.selected_person())).flatten();
     let way = person.map(|(at, _)| Vec2::new(at[0] - red.x, at[1] - red.z)).filter(|w| w.length() > 0.5).unwrap_or(facing);
     let double = screen.battle.double;
+    // Out of doors on a made place (D-1815): the row stands where the home view sees it, on the real faces; nowhere: the arena.
+    if !map.heights.is_empty() {
+        let folder = zones?;
+        let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.drawn(&map.id, Cell::default()));
+        let beside = map.joined.iter().filter(|(id, _)| drawn.iter().all(|(z, _)| z != id)).cloned().collect::<Vec<_>>();
+        let faces = firered_native_prototype::world_zone::solid_triangles(folder, &[drawn, beside].concat());
+        let sight = Sight::new(faces, red);
+        let walkable = |x: i32, z: i32| map.terrain_walkable(Cell(x, z));
+        let ground = |x: f32, z: f32| scenery.ground(p.letsgo_scenery, &map.id, x, z);
+        let mons = vec![0.7; if double { 4 } else { 2 }];
+        let found = outdoor_row(red, way, double, person.is_some(), &mons, &sight, &walkable, &ground);
+        eprintln!("[battle-strip] {} ({}): outdoor row {:?}", map.id, map.map_type, found);
+        return found.map(|(frame, eye)| {
+            battle_strip::set_home(Some(eye));
+            frame
+        });
+    }
     // D-577: a room's battle stands where RED does, or centred in the room's largest free rectangle, or takes the indoor far set (never a squeezed or forced row).
     if map.indoor {
         let place = strip_ground(map, p.letsgo_scenery, scenery, |g| battle_strip::room_place(red, Layout::red_local(double), way, double, g, (map.width() as i32, map.height() as i32)));
@@ -2492,6 +2512,50 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
     });
     found
 }
+
+/// Step 3 of the outdoor camera (D-1815): the row about RED, who never moves: turned towards the foe (`way`), else 15 to 75 degrees
+/// either side, then the same drawn closer together (0.85, 0.7). A turn is taken when every place is on walked ground no more than
+/// 1 m off RED's level and the home view, searched from its own place (`battle_sight::search`), shows everyone whole and clear.
+/// `mons` are the Pokemon's heights. The frame, with that view's eye in the frame's own places; None: the arena.
+pub(super) fn outdoor_row(red: Vec3, way: Vec2, double: bool, trainer: bool, mons: &[f32], sight: &Sight, walkable: &dyn Fn(i32, i32) -> bool, ground: &dyn Fn(f32, f32) -> f32) -> Option<(Frame, Vec3)> {
+    let wanted = Frame::yaw_towards(if way.length_squared() > 1e-6 { way.normalize() } else { Vec2::new(0., -1.) });
+    let wide = if double { WIDE_DOUBLE } else { WIDE_SINGLE };
+    let cards = double.then(|| card_columns_for(window_size().0, window_size().1));
+    let spots: &[Vec3] = if double { &DOUBLE_SPOTS } else { &SINGLE_SPOTS };
+    let mut people = vec![(Layout::red_local(double), red_height(), true)];
+    if trainer {
+        people.push((if double { DOUBLE_LONE_PERSON } else { SINGLE_PEOPLE[1] }, FOE_PERSON_HEIGHT, false));
+    }
+    for scale in [1., 0.85, 0.7] {
+        for step in [0i32, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5] {
+            let frame = Frame::at_red_scaled(red, Layout::red_local(double), wanted + (step as f32 * 15.).to_radians(), scale);
+            // (RED stays on his own cell whatever it is; the others need ground he could walk on)
+            let stood = |local: Vec3, own: bool| {
+                let w = frame.world(local);
+                let y = ground(w.x, w.z);
+                (own || walkable(w.x.round() as i32, w.z.round() as i32) && (y - red.y).abs() <= 1.).then(|| Vec3::new(w.x, if own { red.y } else { y }, w.z))
+            };
+            let mons: Option<Vec<Stand>> = spots.iter().zip(mons).map(|(at, h)| stood(*at, false).map(|feet| Stand { feet, height: *h, radius: half_width(*h) })).collect();
+            let people: Option<Vec<Stand>> = people.iter().map(|(at, h, own)| stood(*at, *own).map(|feet| Stand { feet, height: *h, radius: PERSON_RADIUS })).collect();
+            let (Some(mons), Some(people)) = (mons, people) else { continue };
+            let shown: Vec<Stand> = mons.into_iter().chain(people).collect();
+            let subjects: Vec<(Vec3, f32)> = shown.iter().map(|s| (s.feet, s.height)).collect();
+            let first = Sighted { eye: frame.world(wide.eye()), look: frame.world(wide.look), lens: wide.lens };
+            let found = search(first, |v| {
+                // (the main view backs away as far as they all need: what is asked is what will be shown)
+                let (eye, look) = main_view(v.eye, v.look, &subjects, cards.as_ref());
+                sight.clear(Sighted { eye, look, lens: v.lens }, &shown, &shown, ground(eye.x, eye.z)) && fits(eye, look, &subjects, cards.as_ref())
+            });
+            if let Some(v) = found {
+                let back = Quat::from_rotation_y(-frame.yaw) * (v.eye - frame.origin);
+                return Some((frame, Vec3::new(back.x / scale, back.y, back.z / scale)));
+            }
+        }
+    }
+    None
+}
+/// How tall the foe's person is taken to be before his model says.
+const FOE_PERSON_HEIGHT: f32 = 1.6;
 
 /// Arm A (D-1764): what stands this high over a made zone's floor, in cells, is solid to the battle, as a tree or a building is on an
 /// old map: the camera's arc looks under 1 cell below its eye (`arc_room_of`), so anything lower is looked over.
@@ -3320,6 +3384,41 @@ mod tests {
         if named.is_none() {
             assert_eq!((stands, arena), (5, 7));
         }
+    }
+
+    /// Step 3 of the outdoor camera on the made world (skipped where FR3D_WORLD_ZONES names none): the designer's five places, in
+    /// zone cells. At each a row is found and its home view sees everyone past every face, with nothing close in the picture.
+    #[test]
+    fn the_five_places_of_the_films_have_a_clear_home_view() {
+        use firered_native_prototype::{Cell, world_zone};
+        let Some(folder) = world_zone::setting(std::env::var_os(world_zone::SETTING)) else { return };
+        let made = world_zone::read(&folder).unwrap();
+        // (zone, RED's cell, the way he faces, a trainer battle, the foe's Pokemon's height)
+        let places = [
+            ("road003", (17, 3), (-1., 0.), true, 0.3),
+            ("road001", (8, 33), (0., -1.), false, 0.3),
+            ("road024", (13, 28), (-1., 0.), true, 0.5),
+            ("town004", (24, 4), (0., -1.), true, 1.1),
+            ("road006", (11, 17), (1., 0.), true, 0.3),
+        ];
+        let mut failed = Vec::new();
+        for (zone, (x, z), way, trainer, foe) in places {
+            let map = made.zones.iter().find(|m| m.zone == zone).unwrap().map(&made.zones).unwrap();
+            let ground = |x: f32, z: f32| {
+                let (x, z) = ((x.round() as i32).clamp(0, map.width() as i32 - 1), (z.round() as i32).clamp(0, map.height() as i32 - 1));
+                map.heights[z as usize * map.width() + x as usize]
+            };
+            let red = bevy::math::Vec3::new(x as f32, ground(x as f32, z as f32), z as f32);
+            let drawn: Vec<(String, Cell)> = std::iter::once((zone.to_owned(), Cell::default())).chain(map.joined.iter().cloned()).collect();
+            let sight = super::Sight::new(world_zone::solid_triangles(&folder, &drawn), red);
+            let walkable = |x: i32, z: i32| map.terrain_walkable(Cell(x, z));
+            let found = super::outdoor_row(red, bevy::math::Vec2::new(way.0, way.1), false, trainer, &[0.4, foe], &sight, &walkable, &ground);
+            println!("{zone} ({x},{z}): {found:?}");
+            if found.is_none() {
+                failed.push(zone);
+            }
+        }
+        assert!(failed.is_empty(), "no clear home view: {failed:?}");
     }
 
     /// Arm A: the camera's ground on a made zone holds what stands over it.

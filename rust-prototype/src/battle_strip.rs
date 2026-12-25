@@ -76,6 +76,20 @@ pub(super) fn lift(i: usize) -> f32 {
     if WORLD.load(Ordering::Relaxed) { f32::from_bits(LIFTS[i.min(7)].load(Ordering::Relaxed)) } else { 0. }
 }
 
+/// Where the home view's eye stands in the frame's own places when the search moved it (`battle_stage::outdoor_row`); unset: the
+/// wide view's own place.
+static HOME: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+static HOME_SET: AtomicBool = AtomicBool::new(false);
+pub(super) fn set_home(eye: Option<Vec3>) {
+    for (b, v) in HOME.iter().zip(eye.unwrap_or(Vec3::ZERO).to_array()) {
+        b.store(v.to_bits(), Ordering::Relaxed);
+    }
+    HOME_SET.store(eye.is_some(), Ordering::Relaxed);
+}
+pub(super) fn home_eye() -> Option<Vec3> {
+    HOME_SET.load(Ordering::Relaxed).then(|| Vec3::from_array(std::array::from_fn(|i| f32::from_bits(HOME[i].load(Ordering::Relaxed)))))
+}
+
 /// How much free ground lies behind the foe, in metres, up to the wall or furniture behind it: the backdrop's veil stands no farther
 /// (a wall nearer than the veil stayed light). Set with the lifts.
 static BACK_ROOM: AtomicU32 = AtomicU32::new(0x7f7f_ffff);
