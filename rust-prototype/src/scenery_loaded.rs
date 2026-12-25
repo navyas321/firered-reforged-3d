@@ -708,6 +708,15 @@ pub(super) fn track(
 mod tests {
     use super::*;
 
+    /// The darkness asks whether the room is drawn: its own lines, the fade's and the field's entry, do not count against it.
+    #[test]
+    fn under_the_darkness_the_room_is_drawn_when_only_the_darkness_and_the_entry_still_wait() {
+        let lines = |w: &[&str]| w.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert!(bare(&lines(&[])) && bare(&lines(&[IN_THE_DARK, NOT_TAKEN_UP, STILL_ENTERING])));
+        assert!(!bare(&lines(&[IN_THE_DARK, "the render pipelines are still compiling"])));
+        assert!(!bare(&lines(&["3 meshes still loading"])));
+    }
+
     /// BUG-7a1f75ef: a made zone's model that has not arrived is not in the world, whatever its root carries: no picture is asked for yet.
     #[test]
     fn a_root_whose_scene_has_not_arrived_is_not_made() {

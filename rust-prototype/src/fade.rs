@@ -237,10 +237,19 @@ mod tests {
     /// A made zone without its model is black: the darkness holds for it past the people's two seconds, and says it is loading.
     #[test]
     fn the_darkness_holds_for_a_made_zone_s_model_and_says_loading() {
-        assert_eq!(zone_holds(1., 1), (true, false), "a short wait says nothing");
-        assert_eq!(zone_holds(MODELS_HOLD_MAX + 1., 1), (true, true));
-        assert_eq!(zone_holds(MODELS_HOLD_MAX + 1., 0), (false, false), "nothing on its way");
-        assert_eq!(zone_holds(ZONE_HOLD_MAX + 1., 1), (false, false), "and a player is never held for good");
+        assert_eq!(zone_holds(1., 1, true), (true, false), "a short wait says nothing");
+        assert_eq!(zone_holds(MODELS_HOLD_MAX + 1., 1, true), (true, true));
+        assert_eq!(zone_holds(MODELS_HOLD_MAX + 1., 0, true), (false, false), "nothing on its way");
+        assert_eq!(zone_holds(ZONE_HOLD_MAX + 1., 1, true), (false, false), "and a player is never held for good");
+    }
+
+    /// BILL's cottage: every piece was made, the darkness lifted at 2 s and the room was not on the GPU: black round the people.
+    #[test]
+    fn the_darkness_holds_until_a_made_zone_s_room_is_drawn_and_not_for_good() {
+        assert_eq!(zone_holds(1., 0, false), (true, false));
+        assert_eq!(zone_holds(MODELS_HOLD_MAX + 1., 0, false), (true, true), "made, not drawn: it holds and says so");
+        assert_eq!(zone_holds(ZONE_HOLD_MAX - 0.1, 0, false), (true, true));
+        assert_eq!(zone_holds(ZONE_HOLD_MAX + 0.1, 0, false), (false, false), "a room that never settles still opens");
     }
 
     /// held-map-set-door-lift: a scene counts as placed only once Bevy's own scene spawner has made it, not when its root is queued: on a
