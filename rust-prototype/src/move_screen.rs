@@ -678,7 +678,7 @@ mod tests {
     /// behind it fell by two shares and the wall and the near floor by one) or can take one (it is unlit).
     #[test]
     fn no_veil_of_a_look_casts_a_shadow_or_takes_one() {
-        let mut world = World::new();
+        let mut world = bevy::ecs::world::World::new();
         world.init_resource::<Assets<Mesh>>();
         world.init_resource::<Assets<StandardMaterial>>();
         world
