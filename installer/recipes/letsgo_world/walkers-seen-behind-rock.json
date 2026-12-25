@@ -1,0 +1,1 @@
+{"id": "walkers-seen-behind-rock", "areas": ["bond_bridge", "four_island", "mt_ember_exterior", "ruin_valley", "sevault_canyon", "sevault_canyon_entrance", "seven_island_trainer_tower", "two_island", "water_path"], "changes": "Rock south of a path is kept low enough to see over", "gains": "The player is no longer hidden behind rock on the islands", "at": "2.2.1"}
