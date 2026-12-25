@@ -377,6 +377,22 @@ mod tests {
         assert_eq!(ready(&dir), Ready::default());
     }
 
+    /// The last screen's "Repair the game" builds them: a note of the current version that names stopped places asks for Let's Go again.
+    #[test]
+    fn repair_adds_lets_go_again_over_places_left_unbuilt() {
+        let (_g, dir) = install("choices-stopped");
+        item_listing(&dir, "letsgo_items");
+        let world = notes::with_stopped(notes::note("letsgo_world", vec![], ""), &[], None, vec!["t004pc01".into()]);
+        notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_items", vec![], ""), world]).unwrap();
+        std::fs::create_dir_all(dir.join("assets/letsgo/world/zones")).unwrap();
+        let (game, keys) = (dir.join("g.nsp"), dir.join("prod.keys"));
+        for (p, b) in [(&game, 1u8), (&keys, 3)] {
+            std::fs::write(p, vec![b; 2048]).unwrap();
+        }
+        write(&dir, &Choices { letsgo_game: remembered(&game, true), keys: remembered(&keys, false), ..Default::default() }).unwrap();
+        assert_eq!(ready(&dir).letsgo, Some((game.clone(), None, keys.clone())));
+    }
+
     /// A new install whose Let's Go import failed has no note of it: the files are remembered all the same, and the next update adds them, until an
     /// import of theirs ends well. A player who pressed Stop, and a source never chosen, are left alone.
     #[test]
