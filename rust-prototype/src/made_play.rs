@@ -777,6 +777,59 @@ mod tests {
         assert!(a.angle_between(Quat::from_rotation_z(0.5)) < 1e-4, "{a:?}");
     }
 
+    /// A stretched card's long side is its way, rolled about it to the eye: HYPER BEAM's streaks, flown along nearly toward the
+    /// eye, were laid level across the picture as plates 5 metres wide.
+    #[test]
+    fn a_stretched_card_lies_along_its_flight() {
+        let mut s = made_move::Sprite {
+            file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 5.], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: made_move::Blend::Over,
+            second: None, combine: made_move::Combine::Product, screen: false, along: Some([0., 0., -1.]), turn3: None, cut: false, erode: None, through: false, view_fade: None,
+            lens: false, strip: Vec::new(), lie: None,
+        };
+        let back = Vec3::new(0.335, 0.084, 0.938).normalize();
+        let eye = Quat::from_rotation_arc(Vec3::Z, back);
+        let turn = drawn("stretched", [0.; 3], false, &s, eye).rotation;
+        assert!((turn * Vec3::Y).abs_diff_eq(-Vec3::Z, 0.01), "long side {:?}", turn * Vec3::Y);
+        assert!((turn * Vec3::Z).abs_diff_eq(Vec3::new(0.97, 0.24, 0.), 0.01), "face {:?}", turn * Vec3::Z);
+        // One that flies square to the sight faces the eye whole, as it did.
+        s.along = Some([0., 1., 0.]);
+        let turn = drawn("stretched", [0.; 3], false, &s, Quat::IDENTITY).rotation;
+        assert!(turn.angle_between(Quat::IDENTITY) < 1e-4, "{turn:?}");
+    }
+
+    /// An entity laid again with another shape still holds the bounds of the shape it first wore: HYPER BEAM's beam, laid on a
+    /// card's entity, was taken as out of view. Every reused one is free of that test, whatever its material.
+    #[test]
+    fn a_reused_entity_of_any_material_is_free_of_the_bounds_test() {
+        use bevy::camera::visibility::NoFrustumCulling;
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_asset::<Image>().init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<TwoColour>().init_asset::<Bend>();
+        let world = app.world_mut();
+        let kit = world.resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| world.resource_scope(|_, mut images: Mut<Assets<Image>>| Kit::new(&mut meshes, &mut images)));
+        world.insert_resource(kit);
+        let depth = world.resource_mut::<Assets<Image>>().add(Image::default());
+        let two = world.spawn((MadeSprite, MadeTwo, Mesh3d(Handle::default()), MeshMaterial3d(Handle::<TwoColour>::default()), Transform::default(), Visibility::default())).id();
+        let bent = world.spawn((MadeSprite, MadeBend, Mesh3d(Handle::default()), MeshMaterial3d(Handle::<Bend>::default()), Transform::default(), Visibility::default())).id();
+        world.run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+            mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>,
+            mut held_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), Without<MadeBend>>,
+            mut held_bend: Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), Without<MadeTwo>>| {
+            let picture = || serde_json::from_str::<made_move::Picture>(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
+            let files = std::collections::HashMap::from([("f".to_string(), vec![
+                made_move::Emitter { picture: Some(picture()), ..Default::default() },
+                made_move::Emitter { picture: Some(picture()), bend: Some([0.1, 0.1]), ..Default::default() }])]);
+            let sprite = |emitter| made_move::Sprite { file: "f".into(), emitter, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
+                second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: true, view_fade: None, lens: false, strip: Vec::new(), lie: None };
+            let mut made = Made::default();
+            lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite(0), &files), (sprite(1), &files)].into_iter(), &Transform::IDENTITY,
+                std::iter::empty(), held_two.iter_mut(), held_bend.iter_mut(), (), (&depth, false, false));
+        }).unwrap();
+        assert!(app.world().get::<NoFrustumCulling>(two).is_some(), "the two-colour material's");
+        assert!(app.world().get::<NoFrustumCulling>(bent).is_some(), "the bending one's");
+    }
+
     /// One mist sprite of an emitter that says `soft`, laid as the made world's effects are (`fades`) or as a move's.
     fn laid_soft(soft: Option<f32>, fades: bool, world_s: bool) -> (f32, f32, bool) {
         use bevy::ecs::system::RunSystemOnce;
