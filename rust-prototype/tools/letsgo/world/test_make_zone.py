@@ -2586,6 +2586,21 @@ def test_a_lone_mound_of_icefall_wears_a_seafoam_rock_on_the_floor(tmp_path):
     assert make_zone.mounds(zone, 'room', Pieces(), lambda line: None) == ([], set(), set())
 
 
+def test_a_single_boulder_on_an_island_s_lawn_is_one_rock_and_no_terrace(tmp_path):
+    """Green Path, Tanoby: FireRed's lone brown boulder was a small square terrace with lawn on top."""
+    class Pieces:
+        low = {}
+
+        def boulder(self, zone, which):
+            return 'pieces/rock.glb', set(), 1.0, False
+    cells = ['~......', '.##..#.', '.##....', '.......', '#####..']
+    walls = [' ' * 7, ' rr  r ', ' rr    ', ' ' * 7, 'rrrrr  ']
+    zone = dict(zone='path', kind='route', cells=cells, walls=walls)
+    rows, files, taken = make_zone.mounds(zone, 'route', Pieces(), lambda line: None)
+    assert taken == {(1, 1), (2, 1), (1, 2), (2, 2), (5, 1)}, 'a block of two and a single cell; a long wall of rock stays rock'
+    assert [(r['at'], r['scale'][0]) for r in rows] == [([2.0, 0.0, 2.0], 2.0), ([5.5, 0.0, 1.5], 1.0)] and files == {'pieces/rock.glb'}
+
+
 def test_the_two_rooms_door_and_escalator_have_their_let_s_go_piece_on_fire_red_s_cells():
     with open(make_zone.DRESS, encoding='utf-8') as f:
         rows = json.load(f)['furnished']
