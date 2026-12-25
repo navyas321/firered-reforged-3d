@@ -920,6 +920,12 @@ impl Made {
         self.steps.iter().find(|s| s.who == 1 && s.what == "knock_back" && s.at >= from && s.at <= to).map_or(from, |s| s.at)
     }
 
+    /// The frame the battle's blink starts at on the target of hit `turn`.
+    pub fn blink_from(&self, turn: u8) -> f32 {
+        let (from, to) = self.span(turn);
+        self.steps.iter().find(|s| s.who == 1 && s.what == "knock_back" && s.at >= from && s.at <= to).map_or(from, |s| s.at)
+    }
+
     /// Whether the move's file places the camera anywhere (a `camera_reset` alone places nothing). One that never does is seen
     /// from the battle's home view for its length (D-1725).
     pub fn places_camera(&self) -> bool {
