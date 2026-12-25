@@ -358,6 +358,13 @@ def test_an_unshaded_effect_models_material_keeps_its_rim_light(tmp_path):
         'models/made.glb': {'glowing': {'rim': [1.0, 2.0, 0.0], 'power': 3.0}}}
 
 
+def test_a_material_looked_up_by_facing_wears_the_first_constant_as_a_glint_down_its_middle():
+    whip = {'name': 'sh_base01', 'shader': 'FxDefault01', 'switches': {'Tex01Enable': True, 'SubColor_Tex1Enable': True},
+            'values': {'Tex01_UVW': 1}, 'colors': {'ConstantColor01': (1.0, 1.0, 1.0), 'ConstantColor02': (0.032, 0.032, 0.032),
+                                                  'Shadow_Color': (0.294, 0.294, 0.294)}}
+    assert made.look_of([whip]) == {'sh_base01': {'rim': [0.968, 0.968, 0.968], 'power': 4.0, 'inner': True}}
+
+
 def test_a_models_own_animation_settings_named_as_it_is_made_leave_nothing_out():
     model = {'do': 'model', 'at': 2, 'to': 9, 'handle': 3, 'file': 'x/made_hand.gfbmdl'}
     settings = lambda at, name: {'do': 'model_config', 'at': at, 'to': at, 'handle': 3, 'file': 'anm/%s.gfbanmcfg' % name}

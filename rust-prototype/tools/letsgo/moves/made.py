@@ -248,8 +248,14 @@ def look_of(materials):
     the game draws them unshaded, and lights their edge with `FresnelColor` times `FresnelStrengthCol`. That the edge is one minus
     the facing of the surface to the eye, to `FresnelPowerCol`, is read from the values' names; `inner` is the material that says
     `Def0_OneMin1_FreCol` 1, lit towards the middle instead."""
+    import char2glb
     out = {}
     for m in materials:
+        # A stripe down the middle: the picture is half white at 0.22 and 0.78 of its width, as 0.83 to the fourth is a half.
+        if char2glb.by_facing(m):
+            one, two = m['colors'].get('ConstantColor01', (1, 1, 1)), m['colors']['ConstantColor02']
+            out[m['name']] = {'rim': [round(a - b, 4) for a, b in zip(one[:3], two[:3])], 'power': 4.0, 'inner': True}
+            continue
         if not (m.get('shader') or '').startswith('Fx') or min(m['colors'].get('Shadow_Color', (1, 1, 1))[:3]) < 0.99:
             continue
         look = {'rim': [0.0, 0.0, 0.0], 'power': 1.0}
