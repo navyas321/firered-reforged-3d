@@ -5408,11 +5408,12 @@ fainted!".into(), id: None },
             p.step(1. / 60., p.waiting_for_button(), false);
             saw_white |= p.white > 0.99;
             secs += 1. / 60.;
-            assert!(secs < 6., "the start never reached the buttons");
+            assert!(secs < 8., "the start never reached the buttons");
         }
         assert!(saw_white);
         assert_eq!(p.shown, vec!["Wild PIDGEY appeared!".to_string(), "Go! CHARMANDER!".to_string()]);
-        assert!(secs < 4.2, "start took {secs:.2} s");
+        // Let's Go's cards come 2 s after the Pokemon stands and the buttons 0.5 s after them (BUG-5e1a7b47): 2.5 s of the whole.
+        assert!(secs > 5. && secs < 5.7, "start took {secs:.2} s");
         assert_eq!((p.black, p.white, p.fx), (0., 0., None));
     }
 
