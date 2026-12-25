@@ -4920,3 +4920,13 @@ def test_no_made_room_wears_the_plain_room_s_set_unless_let_s_go_s_own_wall_is_r
                  trainer_tower_lobby='trainer_tower', trainer_tower_1f='trainer_tower')
     for name, tileset in rooms.items():
         assert make_zone.dress_kind(dict(zone=name, kind='room', tileset=tileset)) != 'room', name
+
+
+def test_a_place_made_anew_drops_the_second_dress_s_old_model(tmp_path):
+    """The Tanoby chambers left the second dress, and an updated install drew its old ruin room over the new made ground."""
+    models = tmp_path / 'models'
+    models.mkdir()
+    for file in ('tanoby_key.glb', 'tanoby_key.letsgo.json', 'tanoby_key.json', 'tanoby_key_b.glb'):
+        (models / file).write_bytes(b'x')
+    make_zone.forget_kept(str(tmp_path), 'tanoby_key')
+    assert sorted(os.listdir(models)) == ['tanoby_key.json', 'tanoby_key_b.glb']
