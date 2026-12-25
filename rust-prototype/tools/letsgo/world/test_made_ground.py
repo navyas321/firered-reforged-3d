@@ -786,3 +786,11 @@ def sloped_wall():
 def test_a_made_slope_has_no_lip_layer():
     """The slope's third set ran like its picture, and the piece writer laid the ground's lip over the whole face: bright sheets and dark smears."""
     assert all(corner[8:10] == pytest.approx((-0.05, 0.0)) for corner in sloped_wall())
+
+
+def test_a_made_slope_is_stored_no_flatter_than_a_side():
+    """A step of 0.5 lay at 45 degrees, up-part 0.71, and the piece writer gave it the ground's picture."""
+    for corner in sloped_wall():
+        assert corner[4] <= 0.6 + 1e-6
+        assert math.hypot(*corner[3:6]) == pytest.approx(1.0)
+    assert gf2glb.choose('FieldCliffShader01', dict(maps=[('CliffTex01', 0)], values={}), None, sloped_wall()[0][4], 0.0)[0] == 'CliffTex01'

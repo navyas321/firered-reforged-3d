@@ -916,8 +916,12 @@ def model_of(shapes, wear, donor):
             along = 0 if abs(normal[2]) >= abs(normal[0]) else 2      # the picture runs along the side the face looks to
             high = max(p[1] for p in q)
             at = len(data) // (4 * (6 + 2 * len(kinds)))
+            stored = [n / length for n in normal]
+            if role in ('wall', 'pit') and not flat and stored[1] > COURSE_UP:      # flatter, the piece writer gives it the ground's picture
+                level = math.sqrt(1 - COURSE_UP * COURSE_UP) / (math.hypot(stored[0], stored[2]) or 1.0)
+                stored = [stored[0] * level, COURSE_UP, stored[2] * level]
             for p in q:
-                values = [p[0] * UNITS, p[1] * UNITS, p[2] * UNITS, *[n / length for n in normal]]
+                values = [p[0] * UNITS, p[1] * UNITS, p[2] * UNITS, *stored]
                 for kind in kinds:
                     if not flat and kind == 5:      # no lip layer on a slope: the lip is a band at a crest (zone_glb lays it where u is over it)
                         values += [-0.05, 0.0]
