@@ -630,6 +630,75 @@ fn reach(map: &firered_native_prototype::Map, to: Cell, stand: &std::collections
     reached
 }
 
+/// What a player walking in from a door meets on the way to a scene's start.
+#[derive(Debug, PartialEq)]
+enum WalkedIn {
+    Reached,
+    /// Every way there crosses a cell that acts (a trigger, a trainer's sight): the first of them on the shortest way.
+    Stopped(Cell),
+    /// No way but through a wall, a person or another door.
+    Shut,
+}
+
+/// The walk from the door `from` to the start `to`. Unlike `reach`, another door on the way is not walked through (it takes the
+/// player away), and `acts` are the cells whose step starts something before the scene does; the start itself may be one.
+fn walked_in(map: &firered_native_prototype::Map, from: Cell, to: Cell, stand: &std::collections::HashSet<(i32, i32)>, acts: &std::collections::HashSet<(i32, i32)>) -> WalkedIn {
+    let way = |shunned: &std::collections::HashSet<(i32, i32)>| {
+        let mut came = std::collections::HashMap::from([((from.0, from.1), from)]);
+        let mut open = std::collections::VecDeque::from([from]);
+        while let Some(at) = open.pop_front() {
+            if at == to {
+                let mut path = vec![at];
+                while *path.last().unwrap() != from {
+                    let back = *path.last().unwrap();
+                    path.push(came[&(back.0, back.1)]);
+                }
+                path.reverse();
+                return Some(path);
+            }
+            for d in [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)] {
+                let mut next = at.offset(d);
+                if map.in_bounds(next) && firered_native_prototype::ledge_jump(map.behavior(next), d) {
+                    next = next.offset(d);
+                } else if next != to && !(map.terrain_walkable(next) || firered_native_prototype::surfable_behavior(map.behavior(next))) {
+                    continue;
+                }
+                let held = next != to && (stand.contains(&(next.0, next.1)) || shunned.contains(&(next.0, next.1)) || map.warps.iter().any(|w| w.at == next));
+                if map.in_bounds(next) && !held && !came.contains_key(&(next.0, next.1)) {
+                    came.insert((next.0, next.1), at);
+                    open.push_back(next);
+                }
+            }
+        }
+        None
+    };
+    if way(acts).is_some() {
+        return WalkedIn::Reached;
+    }
+    match way(&Default::default()) {
+        Some(path) => path.into_iter().find(|c| *c != to && acts.contains(&(c.0, c.1))).map_or(WalkedIn::Reached, WalkedIn::Stopped),
+        None => WalkedIn::Shut,
+    }
+}
+
+#[test]
+fn a_walk_in_stops_at_what_acts_and_never_goes_through_another_door() {
+    // A wall with one gap between the door at the left and the start at the right.
+    let mut map = firered_native_prototype::Map::empty("room", ["..#..", ".....", "..#.."].iter().map(|s| s.to_string()).collect(), Cell(0, 0));
+    map.cells = map.tiles.concat().bytes().map(|b| if b == b'#' { 0x0400 } else { 0 }).collect();
+    let door = |x: i32, y: i32, to: &str| serde_json::from_value(serde_json::json!({"at": [x, y], "map": to, "to": [0, 0], "source_index": 0})).unwrap();
+    map.warps = vec![door(0, 1, "town")];
+    let (nobody, gap) = (std::collections::HashSet::new(), std::collections::HashSet::from([(2, 1)]));
+    let walk = |map: &firered_native_prototype::Map, acts: &std::collections::HashSet<(i32, i32)>| walked_in(map, Cell(0, 1), Cell(4, 1), &nobody, acts);
+    assert_eq!(walk(&map, &nobody), WalkedIn::Reached);
+    assert_eq!(walk(&map, &gap), WalkedIn::Stopped(Cell(2, 1)), "the trigger in the only way");
+    let mut wide = map.clone();
+    wide.cells[2] = 0;
+    assert_eq!(walk(&wide, &gap), WalkedIn::Reached, "a way round it");
+    map.warps.push(door(2, 1, "cellar"));
+    assert_eq!(walk(&map, &nobody), WalkedIn::Shut, "the second door takes the player away");
+}
+
 /// The ways FireRed's start is reached by that ours is not (ways our map has at all), where both starts are of one map.
 fn ways_lost(made: &Reached, firered: &Reached) -> Vec<String> {
     if made.map != firered.map {
