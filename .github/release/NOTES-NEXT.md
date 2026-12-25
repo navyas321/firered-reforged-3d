@@ -37,6 +37,8 @@ Silph Co.'s CARD KEY doors have their signs on the doors, SAFFRON GYM's warp pad
 - PAY DAY's coins are solid gold.
 - Moves from Brilliant Diamond draw their effect parts where that game puts them.
 - The TRAINER TOWER's elevator no longer ends its entry script with an error.
+- People who walk in a scene keep FireRed's pauses between their steps, so two no longer step onto one spot, and nobody walks onto you.
+- LOST CAVE's fog is as dim as the cave.
 
 **Maps**
 - Silph Co.: the signs of the CARD KEY doors on floors 2 to 11 lie on their doors.
