@@ -259,3 +259,25 @@ pub(super) fn update(
         .id();
     fx.running = Some((node, material));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::WGSL;
+
+    /// The body of the shader function `name`.
+    fn body(name: &str) -> &'static str {
+        let from = WGSL.split(&format!("fn {name}(")).nth(1).unwrap_or_else(|| panic!("the shader has no {name}"));
+        from.split("\n}").next().unwrap()
+    }
+
+    // The owner, 12-24: the opening showed two colour languages, sky blue with the balls and then red fire. One: what stands
+    // under the rings goes through the fire ramp of the streaks, from the first frame.
+    #[test]
+    fn the_rings_stand_over_the_picture_in_the_fire_ramp() {
+        assert!(body("field_with_rings").contains("fire_ramp(textureSampleLevel("), "the picture under the rings keeps its own colours");
+        let ramp = body("fire_ramp");
+        for colour in ["deep.rgb", "fire.rgb", "orange.rgb"] {
+            assert!(ramp.contains(colour), "{colour} is not on the ramp");
+        }
+    }
+}
