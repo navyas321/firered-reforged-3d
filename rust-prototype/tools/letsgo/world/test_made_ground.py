@@ -268,7 +268,7 @@ def test_the_ground_reaches_the_water_wall():
     assert {p[0] for q in faces['shore'] for p in q} == {0.8}
     assert max(p[0] for q in faces['bed'] for p in q) == 0.8
     assert max(p[0] for q in made_ground.faces(dict(zone, kind='cave'), {'r': 1.0})['bed'] for p in q) == 1.0
-    tall = made_ground.faces(dict(zone, heights=[[0, 131]]), {'r': 1.0})      # higher than its bank: a ledge on the wall's top
+    tall = made_ground.faces(dict(zone, heights=[[0, 71]]), {'r': 1.0})      # a ledge above its bank, no cliff: on the wall's top
     ledge = [q for role in tall for q in tall[role] if {p[1] for p in q} == {0.31} and min(p[0] for p in q) == 0.8]
     assert ledge and max(p[0] for q in ledge for p in q) == 1.0, tall
 
@@ -630,7 +630,7 @@ def test_no_level_ground_has_a_slanted_outline():
 
 
 def test_a_hip_runs_from_its_corner_to_the_lowest_foot():
-    hip = [(2.0, 0.31, 1.0), (2.5, 2.81, 0.5)]
+    hip = [(2.0, -0.4, 1.2), (2.5, 2.81, 0.5)]      # to the bed: the top over water is a cliff (no ledge under it)
     assert sum(hip == [line[0], line[-1]] for side in lines_of(a_lawn_beside_a_top_over_water()) for line in side) >= 2
 
 
@@ -659,9 +659,10 @@ def test_the_shore_moves_no_point_of_the_land():
 
 
 def test_the_strip_on_the_water_wall_wears_the_ground_above_it():
-    lawn = rock_zone(['.#', '~~'], [[131, 131], [0, 0]])
+    lawn = rock_zone(['.#', '~~'], [[71, 71], [0, 0]])
     top = rock_zone(['.#', '~~'], [[31, 31], [0, 0]], [' T', '  '])
-    for zone, x, role, high in ((lawn, 1.75, 'grass', 0.31), (top, 1.75, 'rock', 0.31)):
+    assert not [r for r, h in at(flats(made_ground.faces(top, {'r': 1.0}, lambda role: 'grass')), 1.75, 1.1) if h > 0], 'a top over water is a cliff: no strip'
+    for zone, x, role, high in ((lawn, 1.75, 'grass', 0.31),):
         faces = made_ground.faces(zone, {'r': 1.0}, lambda role: 'grass')
         assert at(flats(faces), x, 1.1) == [(role, high)], at(flats(faces), x, 1.1)
         assert 'shore' not in faces or all(max(p[1] for p in q) > min(p[1] for p in q) for q in faces['shore'])
@@ -861,3 +862,17 @@ def test_no_level_face_of_a_masss_top_is_wound_down():
                 if a[1] == b[1] == c[1] and (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]) < -1e-4:
                     down.append((role, q))
     assert down == []
+
+
+def test_a_cliff_over_water_is_one_face_from_its_crest_to_the_bed():
+    """One Island and Navel Rock: a low shore's ledge and lipped wall stood under the cliff, and two patches above them did not hold."""
+    zone = dict(rock_zone(['...', '###', '~~~'], [[81] * 3, [81] * 3, [0] * 3]), kind='town')
+    faces = made_ground.faces(zone, {'r': 1.0}, lambda role: 'grass')
+    assert 'bank_grass' not in faces
+    assert not [q for q in flats(faces).values() for q in q if all(abs(p[1] - 0.31) < 1e-6 for p in q)], 'no strip at the land\'s level'
+    pairs = faces['course_grass']
+    near = [(a, b) for left, right in pairs for a, b in [(left[0], left[-1]), (right[0], right[-1])] if a[2] > 2.0]
+    assert len(near) == 12 and all(abs(a[1] + 0.4) < 1e-6 and abs(a[2] - 2.2) < 1e-6 and abs(b[1] - 0.81) < 1e-6 and abs(b[2] - 1.75) < 1e-6 for a, b in near), near
+    low = dict(rock_zone(['...', '...', '~~~'], [[31] * 3, [31] * 3, [0] * 3]), kind='town')
+    faces = made_ground.faces(low, {'r': 1.0}, lambda role: 'grass')
+    assert len(faces['bank_grass']) == 6 and [1 for q in faces['grass'] if all(abs(p[1] - 0.31) < 1e-6 and p[2] >= 2.0 - 1e-6 for p in q)], 'a low shore stays'
