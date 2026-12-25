@@ -90,6 +90,18 @@ pub(super) fn home_eye() -> Option<Vec3> {
     HOME_SET.load(Ordering::Relaxed).then(|| Vec3::from_array(std::array::from_fn(|i| f32::from_bits(HOME[i].load(Ordering::Relaxed)))))
 }
 
+/// How far each place (battlers 0 to 3, then people 0 to 3) steps sideways in the frame off a lip, water or a face
+/// (`battle_stage::outdoor_row`); zero elsewhere.
+static ASIDE: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
+pub(super) fn set_aside(aside: [f32; 8]) {
+    for (b, v) in ASIDE.iter().zip(aside) {
+        b.store(v.to_bits(), Ordering::Relaxed);
+    }
+}
+pub(super) fn aside(i: usize) -> f32 {
+    f32::from_bits(ASIDE[i.min(7)].load(Ordering::Relaxed))
+}
+
 /// How much free ground lies behind the foe, in metres, up to the wall or furniture behind it: the backdrop's veil stands no farther
 /// (a wall nearer than the veil stayed light). Set with the lifts.
 static BACK_ROOM: AtomicU32 = AtomicU32::new(0x7f7f_ffff);

@@ -64,7 +64,7 @@ impl Layout {
     }
     /// A battler's spot, by FireRed's number (a single battle has 0 and 1).
     pub(super) fn battler(self, b: usize) -> Vec3 {
-        self.frame.world(if self.double { DOUBLE_SPOTS[b] } else { SINGLE_SPOTS[b] }) + Vec3::Y * self.lift(b)
+        self.frame.world((if self.double { DOUBLE_SPOTS[b] } else { SINGLE_SPOTS[b] }) + Vec3::X * battle_strip::aside(b)) + Vec3::Y * self.lift(b)
     }
     /// How far the ground under a place of the world's strip lies above the frame's origin (0 on the far stage).
     fn lift(self, place: usize) -> f32 {
@@ -77,7 +77,7 @@ impl Layout {
             (false, i) => SINGLE_PEOPLE[i.min(1)],
             (true, 1) if !self.pair => DOUBLE_LONE_PERSON,
             (true, i) => DOUBLE_PEOPLE[i],
-        }) + Vec3::Y * self.lift(4 + i.min(3))
+        } + Vec3::X * battle_strip::aside(4 + i.min(3))) + Vec3::Y * self.lift(4 + i.min(3))
     }
     /// The point the foe's people stand around: the middle of the two, or the one.
     pub(super) fn foe_people(self) -> Vec3 {
@@ -2437,13 +2437,16 @@ fn back_room_for(s: &Simulation, p: &Preferences, scenery: &models::Scenery, scr
 /// either way: every Pokemon and person stands on the ground under it, not on the origin's level.
 fn place_lifts(p: &Preferences, s: &Simulation, scenery: &models::Scenery, screen: &battle_screen::Screen, frame: Frame) -> [f32; 8] {
     let layout = Layout { double: screen.battle.double, pair: screen.second_person(), frame };
-    let on = |local: Vec3| (scenery.ground(p.letsgo_scenery, &s.game.map, frame.world(local).x, frame.world(local).z) - frame.origin.y).clamp(-1., 1.);
+    let on = |place: usize, local: Vec3| {
+        let w = frame.world(local + Vec3::X * battle_strip::aside(place));
+        (scenery.ground(p.letsgo_scenery, &s.game.map, w.x, w.z) - frame.origin.y).clamp(-1., 1.)
+    };
     let mut lifts = [0.; 8];
     for b in 0..layout.count() {
-        lifts[b] = on(if layout.double { DOUBLE_SPOTS[b] } else { SINGLE_SPOTS[b] });
+        lifts[b] = on(b, if layout.double { DOUBLE_SPOTS[b] } else { SINGLE_SPOTS[b] });
     }
     for i in 0..if layout.double { 3 } else { 2 } {
-        lifts[4 + i] = on(match (layout.double, i) {
+        lifts[4 + i] = on(4 + i, match (layout.double, i) {
             (false, i) => SINGLE_PEOPLE[i.min(1)],
             (true, 1) if !layout.pair => DOUBLE_LONE_PERSON,
             (true, i) => DOUBLE_PEOPLE[i],
@@ -2458,6 +2461,7 @@ fn place_lifts(p: &Preferences, s: &Simulation, scenery: &models::Scenery, scree
 pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Scenery, screen: &battle_screen::Screen, field: &field_screen::Field, zones: Option<&std::path::Path>) -> Option<Frame> {
     use firered_native_prototype::Cell;
     battle_strip::set_home(None);
+    battle_strip::set_aside([0.; 8]);
     if screen.demo.is_some() || screen.film.is_some() {
         return None;
     }
@@ -2485,9 +2489,10 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
         let mons = vec![0.7; if double { 4 } else { 2 }];
         let found = outdoor_row(red, way, double, person.is_some(), &mons, &sight, &walkable, &ground);
         eprintln!("[battle-strip] {} ({}): outdoor row {:?}", map.id, map.map_type, found);
-        return found.map(|(frame, eye)| {
-            battle_strip::set_home(Some(eye));
-            frame
+        return found.map(|row| {
+            battle_strip::set_home(Some(row.eye));
+            battle_strip::set_aside(row.aside);
+            row.frame
         });
     }
     // D-577: a room's battle stands where RED does, or centred in the room's largest free rectangle, or takes the indoor far set (never a squeezed or forced row).
@@ -2516,27 +2521,45 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
 /// Step 3 of the outdoor camera (D-1815): the row about RED, who never moves: turned towards the foe (`way`), else 15 to 75 degrees
 /// either side, then the same drawn closer together (0.85, 0.7). A turn is taken when every place is on walked ground no more than
 /// 1 m off RED's level and the home view, searched from its own place (`battle_sight::search`), shows everyone whole and clear.
-/// `mons` are the Pokemon's heights. The frame, with that view's eye in the frame's own places; None: the arena.
-pub(super) fn outdoor_row(red: Vec3, way: Vec2, double: bool, trainer: bool, mons: &[f32], sight: &Sight, walkable: &dyn Fn(i32, i32) -> bool, ground: &dyn Fn(f32, f32) -> f32) -> Option<(Frame, Vec3)> {
+/// A place on a ledge's lip, on water or against a face first steps sideways, 0.5 then 1 m, either side. `mons` are the Pokemon's
+/// heights. None: the arena.
+pub(super) fn outdoor_row(red: Vec3, way: Vec2, double: bool, trainer: bool, mons: &[f32], sight: &Sight, walkable: &dyn Fn(i32, i32) -> bool, ground: &dyn Fn(f32, f32) -> f32) -> Option<Row> {
     let wanted = Frame::yaw_towards(if way.length_squared() > 1e-6 { way.normalize() } else { Vec2::new(0., -1.) });
     let wide = if double { WIDE_DOUBLE } else { WIDE_SINGLE };
     let cards = double.then(|| card_columns_for(window_size().0, window_size().1));
     let spots: &[Vec3] = if double { &DOUBLE_SPOTS } else { &SINGLE_SPOTS };
-    let mut people = vec![(Layout::red_local(double), red_height(), true)];
+    // (each one's place number, as the lifts count them: battlers 0 to 3, then RED 4 and the foe's person 5)
+    let mut people = vec![(4, Layout::red_local(double), red_height())];
     if trainer {
-        people.push((if double { DOUBLE_LONE_PERSON } else { SINGLE_PEOPLE[1] }, FOE_PERSON_HEIGHT, false));
+        people.push((5, if double { DOUBLE_LONE_PERSON } else { SINGLE_PEOPLE[1] }, FOE_PERSON_HEIGHT));
     }
     for scale in [1., 0.85, 0.7] {
         for step in [0i32, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5] {
             let frame = Frame::at_red_scaled(red, Layout::red_local(double), wanted + (step as f32 * 15.).to_radians(), scale);
-            // (RED stays on his own cell whatever it is; the others need ground he could walk on)
-            let stood = |local: Vec3, own: bool| {
-                let w = frame.world(local);
-                let y = ground(w.x, w.z);
-                (own || walkable(w.x.round() as i32, w.z.round() as i32) && (y - red.y).abs() <= 1.).then(|| Vec3::new(w.x, if own { red.y } else { y }, w.z))
+            let mut aside = [0.; 8];
+            // (RED stays on his own cell whatever it is; the others need walked ground level with his, no lip and no face by them)
+            let mut stood = |place: usize, local: Vec3| {
+                if place == 4 {
+                    let w = frame.world(local);
+                    return Some(Vec3::new(w.x, red.y, w.z));
+                }
+                [0., 0.5, -0.5, 1., -1.].into_iter().find_map(|step: f32| {
+                    let moved = local + Vec3::X * step / scale;
+                    let w = frame.world(moved);
+                    let y = ground(w.x, w.z);
+                    let level = |dx: f32, dz: f32| (ground(w.x + dx, w.z + dz) - y).abs() <= 0.3;
+                    let good = walkable(w.x.round() as i32, w.z.round() as i32)
+                        && (y - red.y).abs() <= 1.
+                        && level(0.4, 0.) && level(-0.4, 0.) && level(0., 0.4) && level(0., -0.4)
+                        && !sight.near(Vec3::new(w.x, y + 0.6, w.z), 0.5);
+                    good.then(|| {
+                        aside[place] = step / scale;
+                        Vec3::new(w.x, y, w.z)
+                    })
+                })
             };
-            let mons: Option<Vec<Stand>> = spots.iter().zip(mons).map(|(at, h)| stood(*at, false).map(|feet| Stand { feet, height: *h, radius: half_width(*h) })).collect();
-            let people: Option<Vec<Stand>> = people.iter().map(|(at, h, own)| stood(*at, *own).map(|feet| Stand { feet, height: *h, radius: PERSON_RADIUS })).collect();
+            let mons: Option<Vec<Stand>> = spots.iter().zip(mons).enumerate().map(|(b, (at, h))| stood(b, *at).map(|feet| Stand { feet, height: *h, radius: half_width(*h) })).collect();
+            let people: Option<Vec<Stand>> = people.iter().map(|(place, at, h)| stood(*place, *at).map(|feet| Stand { feet, height: *h, radius: PERSON_RADIUS })).collect();
             let (Some(mons), Some(people)) = (mons, people) else { continue };
             let shown: Vec<Stand> = mons.into_iter().chain(people).collect();
             let subjects: Vec<(Vec3, f32)> = shown.iter().map(|s| (s.feet, s.height)).collect();
@@ -2548,11 +2571,20 @@ pub(super) fn outdoor_row(red: Vec3, way: Vec2, double: bool, trainer: bool, mon
             });
             if let Some(v) = found {
                 let back = Quat::from_rotation_y(-frame.yaw) * (v.eye - frame.origin);
-                return Some((frame, Vec3::new(back.x / scale, back.y, back.z / scale)));
+                return Some(Row { frame, eye: Vec3::new(back.x / scale, back.y, back.z / scale), aside, moved: step != 0 || scale != 1. || v.eye != first.eye || aside != [0.; 8] });
             }
         }
     }
     None
+}
+/// Where an outdoor battle stands: the frame, the home view's eye and each place's sideways step (both in the frame's own places),
+/// and whether anything of the first place was moved for it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Row {
+    pub frame: Frame,
+    pub eye: Vec3,
+    pub aside: [f32; 8],
+    pub moved: bool,
 }
 /// How tall the foe's person is taken to be before his model says.
 const FOE_PERSON_HEIGHT: f32 = 1.6;
@@ -3419,6 +3451,50 @@ mod tests {
             }
         }
         assert!(failed.is_empty(), "no clear home view: {failed:?}");
+    }
+
+    /// The design's count, printed and gating nothing: of the outdoor zones' walked cells, each way RED can face, how many host at
+    /// the first place, only turned, drawn closer or moved, or take the arena. FR3D_CAMERA_CENSUS=N counts every Nth cell of the
+    /// made world FR3D_WORLD_ZONES names (1: all of them; it is long).
+    #[test]
+    fn the_outdoor_cells_are_counted() {
+        use firered_native_prototype::{Cell, world_zone};
+        let every: usize = std::env::var("FR3D_CAMERA_CENSUS").ok().and_then(|n| n.parse().ok()).unwrap_or(0);
+        let Some(folder) = world_zone::setting(std::env::var_os(world_zone::SETTING)).filter(|_| every > 0) else { return };
+        let made = world_zone::read(&folder).unwrap();
+        let (mut first, mut moved, mut arena, mut walked) = (0, 0, 0, 0usize);
+        for zone in made.zones.iter().filter(|z| matches!(z.kind.as_str(), "town" | "route" | "wood")) {
+            let map = zone.map(&made.zones).unwrap();
+            let drawn: Vec<(String, Cell)> = std::iter::once((zone.zone.clone(), Cell::default())).chain(map.joined.iter().cloned()).collect();
+            let faces = world_zone::solid_triangles(&folder, &drawn);
+            let ground = |x: f32, z: f32| {
+                let (x, z) = ((x.round() as i32).clamp(0, map.width() as i32 - 1), (z.round() as i32).clamp(0, map.height() as i32 - 1));
+                map.heights[z as usize * map.width() + x as usize]
+            };
+            let walkable = |x: i32, z: i32| map.terrain_walkable(Cell(x, z));
+            for z in 0..map.height() as i32 {
+                for x in 0..map.width() as i32 {
+                    if !walkable(x, z) {
+                        continue;
+                    }
+                    walked += 1;
+                    if walked % every != 0 {
+                        continue;
+                    }
+                    let red = bevy::math::Vec3::new(x as f32, ground(x as f32, z as f32), z as f32);
+                    let sight = super::Sight::new(faces.iter().copied(), red);
+                    for way in [(0., 1.), (0., -1.), (1., 0.), (-1., 0.)] {
+                        match super::outdoor_row(red, bevy::math::Vec2::new(way.0, way.1), false, false, &[0.4, 0.3], &sight, &walkable, &ground) {
+                            Some(row) if !row.moved => first += 1,
+                            Some(_) => moved += 1,
+                            None => arena += 1,
+                        }
+                    }
+                }
+            }
+            println!("{}: so far first {first}, moved {moved}, arena {arena}", zone.zone);
+        }
+        println!("outdoor cells walked {walked}, every {every}th counted each way: first {first}, moved {moved}, arena {arena}");
     }
 
     /// Arm A: the camera's ground on a made zone holds what stands over it.
