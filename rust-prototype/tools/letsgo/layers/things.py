@@ -92,6 +92,8 @@ def our_ground(zones, layers):
         edges = {"east": lambda c: c[0] == wide - 1, "west": lambda c: c[0] == 0, "south": lambda c: c[1] == high - 1, "north": lambda c: c[1] == 0}
         for j in data.get("joins", []):
             seeds |= {c for c in walk if edges[j["side"]](c)}
+        # (a lift's made door is a way in: the ride sets him down on it, and the zone need have no door there)
+        seeds |= {tuple(d["cell"]) for layer in by_zone[name] for d in layer.get("doors_made", []) if str(d.get("to")).endswith("_elevator")}
         out[name] = flood(walk, seeds or walk, zone["ledges"])
     return out
 
