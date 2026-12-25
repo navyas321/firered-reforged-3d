@@ -58,7 +58,10 @@ def found():
     return out
 
 
+NEEDS_REF = unittest.skipUnless(REF.is_dir(), 'no FireRed reference folder (reference/pokefirered) in this tree')
+
 class Conditionals(unittest.TestCase):
+    @NEEDS_REF
     def test_every_conditional_file_is_sorted(self):
         have = found()
         self.assertEqual(sorted(have - set(FILES)), [], 'a file with a FIRERED / LEAFGREEN conditional that nobody has sorted: add it to FILES with the importer that honours it or the reason nothing reads it')

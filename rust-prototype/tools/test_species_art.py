@@ -62,12 +62,15 @@ def main():
     assert len(kinds) == 386 and kinds[0] == ('bulbasaur', 1) and kinds[250] == ('celebi', 251) and kinds[251] == ('treecko', 277) and kinds[-1] == ('chimecho', 411), (kinds[0], kinds[250], kinds[251], kinds[-1])
     assert not [k for k, n in kinds if 252 <= n <= 276], 'the old UNOWN stand-ins are not kinds'
     # The decompilation names an icon and a palette index for every kind and for the egg.
-    icons, indices = reference_icon_rows()
-    for key, n in kinds:
-        const = [k for k, v in ids.items() if v == n and k.startswith('SPECIES_')][0][8:]
-        assert const in icons, ('no icon row in pokemon_icon.c', const)
-        assert indices.get(const) in (0, 1, 2), ('no palette index in pokemon_icon.c', const)
-    assert 'EGG' in icons and indices.get('EGG') in (0, 1, 2)
+    if (ROOT / 'reference' / 'pokefirered').is_dir():
+        icons, indices = reference_icon_rows()
+        for key, n in kinds:
+            const = [k for k, v in ids.items() if v == n and k.startswith('SPECIES_')][0][8:]
+            assert const in icons, ('no icon row in pokemon_icon.c', const)
+            assert indices.get(const) in (0, 1, 2), ('no palette index in pokemon_icon.c', const)
+        assert 'EGG' in icons and indices.get('EGG') in (0, 1, 2)
+    else:
+        print('the icon rows are not checked: no FireRed reference folder (reference/pokefirered) in this tree')
     # A made-up file: every table at its own place, one entry for each number up to the egg's 412.
     rom = bytearray(0x400000)
     sym = {n: 0x1000 * i for i, n in enumerate(('gMonFrontPicTable', 'gMonBackPicTable', 'gMonPaletteTable', 'gMonShinyPaletteTable'), 1)}

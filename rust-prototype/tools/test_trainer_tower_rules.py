@@ -14,6 +14,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'letsgo'))
 import game_data  # noqa: E402
 REF = ROOT / 'reference' / 'pokefirered'
+if not (ROOT / 'reference' / 'pokefirered').is_dir():
+    WHY = 'no FireRed reference folder (reference/pokefirered) in this tree'
+    if __name__ == '__main__':
+        print('SKIP ' + WHY)
+        raise SystemExit(0)
+    import pytest
+    pytest.skip(WHY, allow_module_level=True)
 rust = (ROOT / 'src/trainer_tower.rs').read_text(encoding='utf-8')
 consts_h = (REF / 'include/constants/trainer_tower.h').read_text(encoding='utf-8')
 tower_c = (REF / 'src/trainer_tower.c').read_text(encoding='utf-8')
