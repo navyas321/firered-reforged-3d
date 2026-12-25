@@ -311,6 +311,12 @@ pub(super) fn enabled(p: &Preferences, stages: &Stages) -> bool {
     p.battle_3d && !stages.files.is_empty()
 }
 
+/// Whether the shot stands in a set of its own (the versus shot's `backdrop`, and the intro film's two once the sky behind them has
+/// turned white): the place's scenery is not drawn then, nor the people who stand round an arena battle.
+pub(super) fn in_its_own_set(battle: bool, view: Option<super::battle_director::View>, film: Option<u32>) -> bool {
+    battle && (view == Some(super::battle_director::View::Versus) || film.is_some_and(|f| firered_native_prototype::intro_film::behind_white(f) >= 1.))
+}
+
 /// The versus shot's backdrop: speed lines in FireRed's fire colours where the place's scenery would be (BL-3233).
 #[derive(Component)]
 pub(super) struct SpeedLines;
@@ -891,9 +897,7 @@ pub(super) fn update(
     mut part_vis: Query<&mut Visibility, (With<StagePart>, Without<TargetMarker>)>,
     server: Res<AssetServer>,
 ) {
-    // The versus shot stands in a set of its own (`backdrop`): the stage's scenery is not drawn while it is on.
-    // (nor behind the intro film's two once the sky there has turned white)
-    let versus = screen.active && (director.player.view == Some(super::battle_director::View::Versus) || screen.film.is_some_and(|f| firered_native_prototype::intro_film::behind_white(f) >= 1.));
+    let versus = in_its_own_set(screen.active, director.player.view, screen.film);
     for mut visibility in &mut part_vis {
         let want = if versus { Visibility::Hidden } else { Visibility::Inherited };
         if *visibility != want {
