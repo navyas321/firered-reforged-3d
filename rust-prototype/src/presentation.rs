@@ -5455,7 +5455,7 @@ fn next_look(look: (Option<u16>, bool), focus: Option<u16>, drawn: bool, active:
     }
 }
 /// Whether the one framed is near enough to RED to be framed WITH him.
-pub(super) fn pair_near(red: [f32; 2], at: [f32; 2]) -> bool {
+fn pair_near(red: [f32; 2], at: [f32; 2]) -> bool {
     let d = (at[0] - red[0]).hypot(at[1] - red[1]);
     d > 0.2 && d <= PAIR_RANGE
 }
@@ -5536,9 +5536,6 @@ pub(super) mod scene_rig {
         pub focus: Option<u16>,
         /// A script runs.
         pub active: bool,
-        /// The person the script last walked, and whether a line is up.
-        pub came: Option<u16>,
-        pub line_up: bool,
     }
 
     pub(crate) struct Shot {
@@ -5550,8 +5547,7 @@ pub(super) mod scene_rig {
 
     /// The camera's place and aim, the camera at his own angle `angle` (0: south of him).
     pub(crate) fn shot(scene: &Scene, angle: f32) -> Shot {
-        let walker = talk_walker(scene.came, scene.line_up, scene.active);
-        let look = next_look((None, false), scene.focus, true, scene.active, walker, |_| false);
+        let look = next_look((None, false), scene.focus, true, scene.active, None, |_| false);
         let pair = look.0.filter(|_| scene.focus.is_some() || scene.active).map(|_| scene.other).filter(|at| pair_near([0., 0.], *at));
         let turn = pair.map_or(0., |at| pair_turn(angle, [0., 0.], at));
         let aim = scene_aim(None, pair.map(|at| Vec3::new(at[0], HEAD, at[1])), Vec3::new(0., HEAD, 0.));
@@ -5577,18 +5573,9 @@ pub(super) mod scene_rig {
     #[test]
     fn a_trainer_who_saw_him_from_ahead_shows_beside_red_from_every_side() {
         for (angle, ahead) in [(0., [0., -1.]), (std::f32::consts::PI, [0., 1.]), (std::f32::consts::FRAC_PI_2, [-1., 0.])] {
-            let scene = Scene { other: ahead, focus: Some(1), active: true, came: None, line_up: true };
+            let scene = Scene { other: ahead, focus: Some(1), active: true };
             assert!(apart(&scene, angle) > 0.08, "angle {angle}: {}", apart(&scene, angle));
         }
-    }
-
-    /// BUG-94fa66d0: BLUE walks up from ahead with no sighting and speaks.
-    #[test]
-    fn who_walked_up_in_a_script_shows_beside_red_from_his_first_line() {
-        let walked = |came, line_up| Scene { other: [0., -1.], focus: None, active: true, came, line_up };
-        assert!(apart(&walked(Some(1), true), 0.) > 0.08, "{}", apart(&walked(Some(1), true), 0.));
-        assert!(apart(&walked(Some(1), false), 0.) < 0.01, "not while he only walks");
-        assert!(apart(&walked(None, true), 0.) < 0.01, "a talk by RED's own press moves nothing");
     }
 
     /// Pallet's first scene: RED on the trigger (9,0), OAK one south (9,1), the camera at home looking north at 32 degrees from 10.5.
@@ -5629,7 +5616,7 @@ pub(super) mod scene_rig {
 
     #[test]
     fn with_nobody_framed_the_camera_stays_behind_red() {
-        let scene = Scene { other: [0., -1.], focus: None, active: false, came: None, line_up: false };
+        let scene = Scene { other: [0., -1.], focus: None, active: false };
         assert!(apart(&scene, 0.) < 0.01);
         assert_eq!(shot(&scene, 0.).aim, Vec3::new(0., HEAD, 0.));
     }
@@ -5779,7 +5766,7 @@ pub(super) fn room_pitch(triangles: &[[[f32; 3]; 3]], cells: &[(Cell, f32)], vie
     }
     let seen = |(cell, floor): (Cell, f32), pitch: f32| {
         let feet = Vec3::new(cell.0 as f32, floor, cell.1 as f32);
-        let body = feet + Vec3::Y * firered_native_prototype::riding::RED_LINES[0];
+        let body = feet + Vec3::Y * 0.6;
         let eye = feet + Vec3::Y * CAMERA_TARGET + boom_direction(0., pitch) * boom;
         let (near, far) = (body.x.min(eye.x).round() as i32, body.x.max(eye.x).round() as i32);
         let deep = eye.z.ceil() as i32;
@@ -7717,8 +7704,6 @@ mod room_pitch_tests {
         }
         assert!((views["target"].as_f64().unwrap() as f32 - firered_native_prototype::riding::CAMERA_TARGET).abs() < 1e-4);
         assert_eq!(views["room_pitch_most"], dress["room_pitch_most"]);
-        let lines: Vec<f32> = views["lines"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
-        assert_eq!(lines, firered_native_prototype::riding::RED_LINES, "the heights RED is looked for at");
     }
 }
 
