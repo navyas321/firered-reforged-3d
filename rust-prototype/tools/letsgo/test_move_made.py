@@ -789,6 +789,9 @@ def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, mon
 def test_a_stood_in_move_drops_only_what_is_named_for_it():
     assert {n: made.STAND_INS[n] for n in (6, 56, 63, 87, 125)} == {6: ('glint',), 56: ('0x8c',), 63: ('0x8c', 'open'), 87: ('open',),
                                                                    125: ('glint',)}
+    # reports/held-moves-causes-1225: the moves one cause alone holds back, drawn with the stand-in of that cause.
+    assert {made.STAND_INS[n] for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)} == {('open',)}
+    assert not {14, 20, 35, 122, 128, 134} & set(made.STAND_INS), 'highlight tables get no stand-in until their rule is read (D-1730)'
     assert made.STAND_INS[231] == ('glint',)    # IRON TAIL: the shine of its tail model is all that is not read
     assert 152 not in made.STAND_INS    # CRABHAMMER's water names no picture we read: drawn, it is a flat blue slab over the screen
 

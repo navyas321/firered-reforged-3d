@@ -2,7 +2,7 @@
 either game."""
 import struct
 
-from moves import bd_particles, lg_particles
+from moves import bd_particles, lg_particles, lg_program
 
 
 def block(floats=(), ints=(), bytes_=()):
@@ -277,7 +277,7 @@ def test_a_materials_further_pictures_multiply_the_first_tiled_as_they_are_scale
     assert bd_particles.multiplied({}) == []
 
 
-def primitive_file(points, uvs, indices, uv=(0x0512, '2e')):
+def primitive_file(points, uvs, indices, uv=(0x0512, '2e'), alphas=None, second=None):
     """A made-up FRES of one model of one mesh, holding only what the reader asks: its vertex list, its mesh, its buffers."""
     base, rlt = 0x400, 0x300
     b = bytearray(base)
@@ -291,20 +291,28 @@ def primitive_file(points, uvs, indices, uv=(0x0512, '2e')):
     b[0x140:0x144] = b'FVTX'
     struct.pack_into('<Q', b, 0x140 + 0x10, 0x1a0)                              # attributes
     struct.pack_into('<QQ', b, 0x140 + 0x38, 0x1d0, 0x1e0)                      # buffer sizes, strides
-    struct.pack_into('<IBBHI', b, 0x140 + 0x50, 8, 2, 1, 0, len(points))        # the buffer's place, past the indices
-    for k, (name, form, at) in enumerate(((b'_p0', 0x0518, 0), (b'_u0', uv[0], 12))):
+    struct.pack_into('<IBBHI', b, 0x140 + 0x50, 8, 3 if alphas else 2, 1, 0, len(points))        # the buffer's place, past the indices
+    held = ((b'_p0', 0x0518, 0), (b'_u0', uv[0], 12)) + (((b'_c0', 0x010b, 20),) if alphas else ()) + (((b'_u1', uv[0], 16),) if second else ())
+    if second:
+        struct.pack_into('<IBBHI', b, 0x140 + 0x50, 8, 3, 1, 0, len(points))
+    for k, (name, form, at) in enumerate(held):
         text = 0x280 + 8 * k
         struct.pack_into('<H', b, text, len(name))
         b[text + 2:text + 2 + len(name)] = name
         struct.pack_into('<Q', b, 0x1a0 + 16 * k, text)
         struct.pack_into('>H', b, 0x1a0 + 16 * k + 8, form)
         struct.pack_into('<HH', b, 0x1a0 + 16 * k + 12, at, 0)
-    struct.pack_into('<I', b, 0x1d0, 16 * len(points))
-    struct.pack_into('<I', b, 0x1e0, 16)
+    struct.pack_into('<I', b, 0x1d0, (24 if alphas else 16) * len(points))
+    struct.pack_into('<I', b, 0x1e0, 24 if alphas else 16)
     struct.pack_into('<IIII', b, 0x200 + 0x20, 0, 3, 1, len(indices))           # face buffer, triangles, two bytes, how many
     struct.pack_into('<QIIII', b, rlt + 0x10 + 24, 0, base, 0, 0, 0)            # the second section: the buffers
     faces = struct.pack('<%dH' % len(indices), *indices).ljust(8, b'\0')
-    verts = b''.join(struct.pack('<3f' + uv[1], *p, *u).ljust(16, b'\0') for p, u in zip(points, uvs))
+    if second:
+        struct.pack_into('<I', b, 0x1d0, 24 * len(points))
+        struct.pack_into('<I', b, 0x1e0, 24)
+        return bytes(b) + faces + b''.join((struct.pack('<3f' + uv[1], *p, *u) + struct.pack('<' + uv[1], *w)).ljust(24, b'\0') for p, u, w in zip(points, uvs, second))
+    verts = b''.join(struct.pack('<3f' + uv[1], *p, *u).ljust(20, b'\0') + bytes((255, 0, 0, a)) if alphas
+                     else struct.pack('<3f' + uv[1], *p, *u).ljust(16, b'\0') for p, u, a in zip(points, uvs, alphas or uvs))
     return bytes(b) + faces + verts
 
 
@@ -316,6 +324,61 @@ def test_an_emitters_primitive_is_read_with_the_depth_its_file_gives():
     assert lg_particles.primitives(b'FRES    ' + bytes(20)) == []
 
 
+def test_a_meshs_second_picture_places_are_kept():
+    at = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 0.0)]
+    mesh, = lg_particles.primitives(primitive_file(at, [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)], [0, 1, 2], second=[(0.5, 0.5), (0.25, 1.0), (1.0, 0.25)]))
+    assert mesh['uv'] == [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]] and mesh['uv2'] == [[0.5, 0.5], [0.25, 1.0], [1.0, 0.25]]
+
+
+def test_a_program_says_which_pictures_are_read_at_the_second_places():
+    """The mesh's two places come in one input, the second in z and w. Here the picture of slot 1 is read at them, slot 0 at the
+    first (CONFUSION's ball)."""
+    vertex = '''!!NVvp5.0
+MOV.F R1.xy, vertex.attrib[1];
+MOV.F R4.xy, vertex.attrib[1].zwzw;
+MOV.F result.attrib[2].xy, R1;
+MOV.F result.attrib[2].zw, R4.xyxy;
+END
+'''
+    pixel = '''!!NVfp5.0
+LDC.U64 D1.x, buf14[8];
+LDC.U64 D0.x, buf14[0];
+TEX.F R1.xyz, fragment.attrib[2].zwzw, handle(D1.x), 2D;
+TEX.F R0.xyz, fragment.attrib[2], handle(D0.x), 2D;
+END
+'''
+    assert lg_program.second_slots(vertex, pixel) == [1]
+    assert lg_program.second_slots(vertex.replace('.zwzw', ''), pixel) == []
+
+
+def test_a_mesh_keeps_its_second_places_only_where_the_emitters_program_reads_them():
+    mesh = {'pos': [], 'uv': [], 'uv2': [[0.5, 0.5]], 'tris': []}
+    pair = ('MOV.F R4.xy, vertex.attrib[1].zwzw;\nMOV.F result.attrib[2].xy, R4;',
+            'LDC.U64 D1.x, buf14[8];\nTEX.F R1.xyz, fragment.attrib[2], handle(D1.x), 2D;')
+    block = bytearray(lg_particles.BLOCK)
+    one = {'mesh': mesh}
+    lg_particles.at_second_places(one, block, [pair])
+    assert one['second_places'] == [1] and one['mesh']['uv2'] == [[0.5, 0.5]]
+    other = {'mesh': mesh}
+    lg_particles.at_second_places(other, block, [(pair[0].replace('.zwzw', ''), pair[1])])
+    assert 'second_places' not in other and 'uv2' not in other['mesh'] and 'uv2' in mesh
+
+
+def test_a_meshs_own_colour_is_kept_where_the_emitters_program_multiplies_by_it():
+    """HYPER BEAM's beam and HYDRO PUMP's jet are coloured point by point, and their programs multiply the picture by it."""
+    at = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 0.0)]
+    mesh, = lg_particles.primitives(primitive_file(at, [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)], [0, 1, 2], alphas=[255, 255, 255]))
+    assert mesh['colour'] == [[1.0, 0.0, 0.0]] * 3 and 'alpha' not in mesh
+    pair = ('MOV.F result.attrib[4], vertex.attrib[3];', 'OUTPUT result_color0 = result.color;\nMUL.F32 result_color0.xyz, R1, fragment.attrib[4];')
+    block = bytearray(lg_particles.BLOCK)
+    one = {'mesh': mesh}
+    lg_particles.own_colour(one, block, [pair])
+    assert one['mesh']['colour'] == mesh['colour']
+    other = {'mesh': mesh}
+    lg_particles.own_colour(other, block, [(pair[0], 'MUL.F32 result_color0.xyz, R1, fragment.attrib[0];')])
+    assert 'colour' not in other['mesh'] and 'colour' in mesh
+
+
 def test_a_meshs_picture_places_held_as_whole_numbers_are_read():
     # Tail Whip's, Sand Attack's, String Shot's and Confusion's meshes hold them as shares of a whole number. Not read, every point
     # took the picture's corner: the whole mesh wore one dot of its picture.
@@ -324,6 +387,17 @@ def test_a_meshs_picture_places_held_as_whole_numbers_are_read():
         data = primitive_file(points, [(0, 0), (full, 0), (0, full)], [0, 1, 2], uv=(form, stored))
         mesh, = lg_particles.primitives(data)
         assert mesh['uv'] == [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], hex(form)
+
+
+def test_a_meshs_own_alpha_by_point_is_read():
+    # HYPER BEAM's beam fades to nothing at its end on the target: the rim past it holds no alpha. Not read, the rim was drawn
+    # whole and the beam ended in cut corners beside its burst.
+    points = [(1.0, 0.0, -13.0), (0.0, 1.0, -5.0), (0.0, 0.0, 5.0)]
+    uvs = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)]
+    mesh, = lg_particles.primitives(primitive_file(points, uvs, [0, 1, 2], alphas=(0, 51, 255)))
+    assert mesh['alpha'] == [0.0, 0.2, 1.0]
+    whole, = lg_particles.primitives(primitive_file(points, uvs, [0, 1, 2], alphas=(255, 255, 255)))
+    assert 'alpha' not in whole
 
 
 def one_colour(r, g, b, a=1.0):

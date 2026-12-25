@@ -1192,6 +1192,61 @@ def usual_lowest(groups, bones, bind, ibm, skin_list, clip):
     return float(np.median(lows))
 
 
+# The parts and faces of a model follow Let's Go's standing clip of where it stands (reports/model-parts-census). The default hidden set
+# is the Idle clip's; a part another place's standing clip shows otherwise is marked for that place (the field: FieldIdle, a battle:
+# BattleIdle) and the game takes the mark there.
+STANDING_WAITS = ('fi01_wait', 'ba10_waitA', 'ba10_wait')
+FACE_KEYS = ('ColorUVTranslateU', 'ColorUVTranslateV')
+
+
+def part_extras(name, hidden, worn_off, field, battle):
+    """A mesh node's extras. hidden: the parts not drawn by default; worn_off: parts never drawn; field / battle: the visibility
+    {part: shown} of the FieldIdle / BattleIdle clip, None where the model has none."""
+    out = dict(lg_hidden=True) if name in hidden else {}
+    if name not in worn_off:
+        for key, shown in (('lg_hidden_field', field), ('lg_hidden_battle', battle)):
+            if shown is not None and (shown.get(name, True) is False) != (name in hidden):
+                out[key] = name not in hidden
+    return out
+
+
+def standing_translates(files, hashes):
+    """{material: {FACE_KEY: value}} the pack's standing clip holds still; {} for a pack with no such clip or no material table."""
+    import anim_names
+    import material_anim
+    index = anim_names.file_indexes(files, hashes)
+    name = next((n for want in STANDING_WAITS for n in sorted(index) if n.startswith(want)), None)
+    if name is None:
+        return {}
+    data = files[index[name]][1]
+    root = gfbanm.T(data, struct.unpack_from('<I', data, 0)[0])
+    frames, table = root.table(0).scalar(1, 'I'), root.table(2)
+    out = {}
+    for entry in (table.tables(0) if table else []):
+        if not entry.off(2):
+            continue
+        for track in entry.tables(2):
+            if track.string(0) in FACE_KEYS:
+                values = {v for _, v in material_anim._keys(track.scalar(1, 'B'), track.table(2), 1, frames)}
+                if len(values) == 1:
+                    out.setdefault(entry.string(0), {})[track.string(0)] = values.pop()
+    return out
+
+
+def rest_as_standing(materials, standing):
+    """Sets each eye's and mouth's resting translate to the standing clip's where the material's own differs; returns what changed."""
+    changed = []
+    for mat in materials:
+        if not re.search('eye|mouth', mat['name'], re.I):
+            continue
+        for key, value in standing.get(mat['name'], {}).items():
+            own = mat['values'].get(key)
+            if own is not None and abs(own - value) > 1e-4:
+                changed.append((mat['name'], key, own, value))
+                mat['values'][key] = value
+    return changed
+
+
 def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, flip_v=True, size_rule=None, walk_floor_pct=None,
             stand=False, battle_clips=None, shiny=False, max_raise_m=0.10, files=None, shiny_out=None, measured=None, travels=False, hide=()):
     """stand: a person or a thing (the people's import, PM-2): the model is raised or lowered so its usual lowest point in
@@ -1222,6 +1277,9 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     # Pokemon packs hold the normal and the shiny (_rare) model: take the normal one (shiny=True: the shiny one).
     cands = [gfbmdl.load(d) for _, d in files if d[:4] == b'\x20\x00\x00\x00']
     m = min(cands, key=lambda c: ((-1 if shiny else 1) * sum('_rare' in n for n in c['textures']), -len(c['meshes'])))
+    if os.path.basename(pack).startswith('pm') and is_pokemon_model(m):
+        for change in rest_as_standing(m['materials'], standing_translates(files, gfpak.name_hashes(pack))):
+            print('  %s: %s %s %g -> %g, as its standing clip holds it' % ((CURRENT_PACK,) + change))
     anims = []
     for i, (_, d) in enumerate(files):
         if d[:4] == b'\x04\x00\x00\x00' and gfbanm.is_gfbanm(d):
@@ -1278,6 +1336,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     # 0.6 m under the floor (D-36).
     idle_anim = (clips.get('Idle') or (None,))[0]
     hidden = {k for k, shown in (idle_anim or {}).get('visible', {}).items() if not shown} | set(hide)
+    field, battle = (None if key not in clips else clips[key][0].get('visible', {}) for key in ('FieldIdle', 'BattleIdle'))
     def kept(grp):
         return bones[grp['bone']]['name'] not in hidden
     mesh_nodes = []
@@ -1388,8 +1447,9 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             prims.append(dict(attributes=pa, indices=g.acc(poly['faces'], 'SCALAR', comp=5125, target=34963), material=mid))
         g.j['meshes'].append(dict(name=bones[grp['bone']]['name'], primitives=prims))
         node = dict(name='mesh_' + bones[grp['bone']]['name'], mesh=len(g.j['meshes']) - 1)
-        if not kept(grp):
-            node['extras'] = dict(lg_hidden=True)
+        extras = part_extras(bones[grp['bone']]['name'], hidden, set(hide), field, battle)
+        if extras:
+            node['extras'] = extras
         if 'JOINTS_0' in attrs: node['skin'] = 0
         g.j['nodes'].append(node)
         mesh_nodes.append(len(g.j['nodes']) - 1)
