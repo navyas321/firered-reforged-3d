@@ -1,0 +1,7 @@
+{
+  "id": "effects-ball-light",
+  "areas": "all",
+  "changes": "The send-outs, the recall and the faint are made from Let's Go's five sequences",
+  "gains": "The ball's light when a Pokemon comes out, is called back or faints, as Let's Go shows it",
+  "at": "2.1.5"
+}

@@ -350,3 +350,25 @@ def test_a_script_s_cell_is_not_laid_by_a_hidden_item_s_spot():
     events = [{"id": "hidden:5,5", "kind": "item", "at": (5, 5)}, {"id": "npc:1", "kind": "person", "at": (2, 5)}]
     plan = SimpleNamespace(cells={"hidden:5,5": (40, 0), "npc:1": (2, 5)})
     assert walks._laid((6, 5), events, plan, {(x, y) for x in range(50) for y in range(10)}) == (6, 5)
+
+
+def test_a_second_walk_of_one_person_starts_where_her_first_ended():
+    """BILL's cottage, FireRed's and the made room's cells alike: Clefairy walks from (10,6) to (10,4), then a step up into the machine.
+    The step was laid from her first cell, so she turned back to (10,5) and vanished there. Into the machine there is no made end: the
+    game plays the list's step from where she is."""
+    fr = place(tiles=["a" * 12] * 8, behaviors=[0] * 96, npcs=[{"local_id": 2, "at": [10, 6], "script": "0x0"}],
+               cells=[0x0400 if (i % 12, i // 12) == (10, 3) else 0x3000 for i in range(96)])      # the machine is solid
+    plan = anchors.Anchored({"npc:2": (10, 6)}, {}, [])
+    walk = lambda movement, steps, ends, **more: {"actor": 2, "movement": movement, "label": "M%d" % movement, "kind": "short", "steps": steps, "ends": ends, **more}
+    found = walks.Found([walk(9, ["up"], [((10, 6), (10, 5)), ((10, 4), (10, 3))], after=[((10, 4), 5, (10, 6))]), walk(5, ["up", "up"], [((10, 6), (10, 4))])], [])
+    floor = {(x, z) for x in range(12) for z in range(8)}
+    ends = lambda walked: walks.lay(found, fr, {"walked": walked, "spots": []}, plan).walks[0]["ends"]
+    assert ends(floor - {(10, 3)}) == []
+    assert ends(floor) == [{"from": [10, 6], "to": [10, 5]}]                 # floor there on the made room: the step is laid as any
+
+
+def test_the_walk_that_brought_one_where_the_next_starts_is_read_off_the_script():
+    field = build({"Made_EventScript_Trigger": [move(1, "Made_Movement_Step"), move(1, "Made_Movement_On"), ("end",)],
+                   "Made_Movement_Step": [RIGHT, 0xFE], "Made_Movement_On": [UP, 0xFE]})
+    got = {w["steps"][0]: w.get("after") for w in walks.read(made_place(), field).walks}
+    assert got == {"right": None, "up": [((2, 1), field["labels"]["Made_Movement_Step"], (1, 1))]}

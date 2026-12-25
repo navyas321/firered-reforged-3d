@@ -1,0 +1,7 @@
+{
+  "id": "moves-follow",
+  "areas": "all",
+  "changes": "A move's part that sticks to a Pokemon now stays where its file says",
+  "gains": "DRAGON PULSE and PSYBEAM are made from Let's Go, the last burst on the target",
+  "at": "2.1.6"
+}

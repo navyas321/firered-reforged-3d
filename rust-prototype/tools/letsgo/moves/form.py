@@ -88,6 +88,15 @@ KINDS = [
     K('particle_scale', 0x3e, 'ParticleScale', scaled()),
     K('particle_turn', 0x3f, 'ParticleRotate', turned()),
     K('particle_turn_to', 0x40, 'ParticleRotatePoke', [('toward', 'i', 0, 'dirPoke')]),
+    # The ball's light (ee610, ee620): the beam stretched to reach a node (Brilliant Diamond's `ParticleLengthScale`, LIKELY by
+    # that twin), a particle put at or sent to a trainer's joint (Let's Go's own, a reading) and that trainer, unseen, placed
+    # from the Pokemon. `particle_to_point` is what the event maker makes of the last two (moves/events.py).
+    K('particle_length', 0x43, 'ParticleLengthScale', [who(0, 'trg'), ('node', 'i', 1, 'node'), ('base', 'f', 2, 'baseLen')], True),
+    K('particle_to_joint', 0x3d, 'ParticleMoveToTrainerJoint', [('trainer', 'i', 0, 'trainer'), ('frames', 'i', 14, 'frames')], True),
+    K('trainer_place', 0xa2, 'TrainerMoveRelativePoke', [('trainer', 'i', 0, 'trainer'), who(1, 'trg'), ('node', 'i', 2, 'node'),
+                                                       ('pos', '3', 3, 'pos'), ('rate', 'i', 6, 'rate')], True),
+    K('particle_to_point', None, 'MadeParticleToPoint', [('point', '3', None, 'point'), ('waist', 'i', None, 'waist'),
+                                                         ('frames', 'i', None, 'frames')]),
     # A reading for Let's Go: its 0x47 stands where Brilliant Diamond's same move has this (ABSORB, FLASH: the same moment).
     K('particle_auto_turn', 0x47, 'ParticleSetAutoRotate', [('on', 'i', 0, 'isEnable')], True),
     K('particle_follow', 0x45, 'ParticleFollowPoke', [('on', 'i', 0, 'isEnable'), ('node', 'i', 2, 'node'), ('offset', '3', 3, 'posOfs')], True),
@@ -103,6 +112,15 @@ KINDS = [
     K('model_move', 0x50, 'ModelMovePosition', moved('pos')),
     K('model_scale', 0x54, 'ModelScale', scaled()),
     K('model_turn', 0x55, 'ModelRotate', turned()),
+    # The twin of 0x40 by place and length, with the very values of Brilliant Diamond's command in the same moves: the model turns to
+    # face that Pokemon's point; `degrees` added to the turn (a reading), `vertical`: it tips up or down to it too.
+    K('model_turn_to', 0x56, 'ModelRotatePoke', [('toward', 'i', 0, 'dirPoke'), ('node', 'i', 1, 'node'), ('degrees', 'f', 2, 'ofs'),
+                                                 ('vertical', 'i', 3, 'vertical'), ease(4)]),
+    # The twin of 0x45 by place, length and words (no command of Brilliant Diamond's): an effect model goes with that Pokemon's point
+    # while `on`; let go, it stays.
+    K('model_follow', 0x5c, None, [('on', 'i', 0, None), ('who', 'i', 1, None), ('node', 'i', 2, None), ('offset', '3', 3, None)], True),
+    # A Pokemon unseen from here on, also after the file ends, or seen again: what keeps FLY's and DIG's user out between their turns.
+    K('away', 0xb9, 'SpecialTameVisible', [who(), ('visible', 'i', 1, 'visible')]),
     K('model_visible', 0x5a, 'ModelVisible', [('visible', 'i', 0, 'visible')], True),
     K('model_state', 0x6a, 'ModelCahngeAnimationState', [('state', 's', None, 'state')], True),
     K('model_clip', 0x67, 'DprModelAnimationPlayIndex', [('index', 'i', None, 'index')]),

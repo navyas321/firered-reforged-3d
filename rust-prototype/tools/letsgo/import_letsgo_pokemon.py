@@ -183,7 +183,14 @@ def clips_from_named(named):
     # (SNORLAX has none: the sleep it lies in on the road is its event's own loop, ev9999_sleep01_loop.)
     if p('kw21_sleepA', 'ev9999_sleep01_loop') is not None:
         clips['Sleep'] = p('kw21_sleepA', 'ev9999_sleep01_loop')
+    # The moods (happy, puzzled, lonely, cross), under their own short names after all of that.
+    for mood in MOOD_CLIPS:
+        if p(mood) is not None:
+            clips[mood] = p(mood)
     return clips
+
+
+MOOD_CLIPS = ('kw32_happyA', 'kw32_happyB', 'kw31_question', 'kw34_lonely', 'kw30_hate')
 
 
 ATTACK_NAME = re.compile(r'^ba2[01]_(buturi|tokusyu)\d+$')

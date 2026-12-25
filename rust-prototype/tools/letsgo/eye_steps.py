@@ -46,19 +46,19 @@ def _track_at(x, frame):
 PEOPLE_STEP = {'eye': (0.0, 0.5)}
 
 
-def shut_step(step, closed, scale, rest):
-    """(dU, dV) from where an eye was written to its shut cell. Along an axis its material lays the sheet more than once
-    (`scale`), the game adds the clip's translate before that scale (a reading: only so are the clip's cells one eye's open,
-    half shut and shut), so the shut place is (raw + closed) x scale and the model, written at raw x scale + `rest`, is
-    closed x scale - rest from it. Along an axis laid once, the clip's own difference `step`."""
-    return tuple(round(c * s - r, 4) if s >= 1.5 else d for d, c, s, r in zip(step, closed, scale, rest))
+def face_shift(value, rest, scale):
+    """(dU, dV) from where a face material is written to the cell a clip's translate `value` names, in the sheet's own units (before the
+    importer's V flip). `rest` is the material's resting translate. Along an axis the sheet is laid more than once (`scale`), Let's Go adds
+    the translate before that scale (char2glb.laid_translate), so the shift is the difference times the scale; along an axis laid once,
+    the difference."""
+    return tuple(round((v - r) * (s if s >= 1.5 else 1.0), 4) for v, r, s in zip(value, rest, scale))
 
 
 def closed_steps(files, hashes, people=False, absolute=False):
     """{material name: (dU, dV)}: how far each eye material's colour translate moves from its resting step to the closed
     one, in the sheet's own units (before the importer's V flip). Only a material the clip steps (translate keyed) is
     listed; a pack with no eye clip, or eyes painted into the body, gives {}. `absolute`: the closed step itself, the
-    translate the clip sets, not how far it is from the resting one (`shut_step`)."""
+    translate the clip sets, not how far it is from the resting one (`face_shift`)."""
     indexes = anim_names.file_indexes(files, hashes)
     index, track, closed_frame, keyed = indexes.get(CLIP), 'ColorUVTranslate', CLOSED_FRAME, ('U', 'V')
     if index is None:

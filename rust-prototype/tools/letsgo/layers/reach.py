@@ -2,7 +2,12 @@
 lifts), with every gate its puzzle opens open and everything cut or pushed gone; those whom the story takes away (a flag) block nobody.
 Asked of FireRed's own maps (the check of this file) and of the made world.
 
-Run: python reach.py <world folder> <data folder> [report.md]"""
+Run: python reach.py <world folder> <data folder> [report.md]
+NOT SEEN by this reading (read them by another tool before "reached" is taken for playable): a script's walk and where it ends; a trainer's
+sight stopping the player; which floor a lift is told to go to (any floor is taken); which way a STRENGTH boulder can be pushed (boulders are
+simply gone: boulders.py solves them); a switch that shuts one gate as it opens another (all gates stand open at once); what the player holds
+when he comes to a gate (held.py walks the story's order); ledges are walked one way, as modelled.
+"""
 import collections
 import json
 import os
@@ -36,11 +41,10 @@ def wanted(maps):
     return out
 
 
-SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "reference", "pokefirered", "data", "event_scripts.s")
 
-
-def new_game_flags(path=SCRIPTS):
-    """The hide flags a new game sets (EventScript_ResetAllMapFlags): those people are not there until a script clears it."""
+def new_game_flags(path):
+    """The hide flags a new game sets (EventScript_ResetAllMapFlags in `path`, FireRed's data/event_scripts.s): those people are not there
+    until a script clears it. The caller names the file: Setup stages this module and a player has no such source."""
     with open(path, encoding="utf-8") as f:
         text = f.read().split("EventScript_ResetAllMapFlags::", 1)[1].split("return", 1)[0]
     return frozenset(re.findall(r"setflag (FLAG_HIDE_\w+)", text))
@@ -175,11 +179,11 @@ def reach(maps, zones, layers, field, gone=frozenset()):
     return out
 
 
-def all_of(world, data):
+def all_of(world, data, gone=frozenset()):
     _, maps, zones, layers = things.read(world, data)
     with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
         field = json.load(f)
-    return reach(maps, zones, layers, field, new_game_flags())
+    return reach(maps, zones, layers, field, gone)
 
 
 def with_ours(maps, layers):
@@ -265,7 +269,7 @@ def report(rows):
 
 
 if __name__ == "__main__":
-    found = report(all_of(sys.argv[1], sys.argv[2]))
+    found = report(all_of(sys.argv[1], sys.argv[2], new_game_flags(sys.argv[4]) if len(sys.argv) > 4 else frozenset()))
     print("\n".join(found))
     if len(sys.argv) > 3:
         with open(sys.argv[3], "w", encoding="utf-8", newline="\n") as f:

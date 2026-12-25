@@ -3943,9 +3943,9 @@ pub(super) struct TreeSpec {
 /// How close to a border (tiles) the player has to come before the terrain of the maps beyond it is built ahead, and how far he has
 /// to be from it again before what was built is dropped.
 /// Logs the time of a system that took over 3 ms (`[SLOW]`), when it ends.
-struct Slow(&'static str, std::time::Instant);
+pub(super) struct Slow(&'static str, std::time::Instant);
 impl Slow {
-    fn new(name: &'static str) -> Self {
+    pub(super) fn new(name: &'static str) -> Self {
         Slow(name, std::time::Instant::now())
     }
 }

@@ -73,6 +73,9 @@ pub(super) fn sea_out(m: &firered_native_prototype::Map, sides: &[Side]) -> Opti
 /// (scenery_loaded.rs). Its `MapPiece` stays the one of no map, so that every rebuild makes the zones anew.
 #[derive(Component)]
 pub(super) struct ZonePiece(pub u64);
+/// A made zone's own model: its ground, banks and walls, one mesh over wide ground, that no rule for things in a lens may hide.
+#[derive(Component)]
+pub(super) struct ZoneModel;
 
 /// Which of the made world's drawn things a root is (its zone, file and place in the zone, not where the zone lies from the player's):
 /// a redraw keeps the root that is already standing.
@@ -201,6 +204,12 @@ pub(super) fn open_sky(seen: &mut (String, bool), zones: Option<&ZoneScenes>, wo
     seen.1
 }
 
+/// Whether the player stands on a ship's deck (world_zone.rs `on_deck`).
+pub(super) fn on_deck(zones: Option<&ZoneScenes>, world: &firered_native_prototype::World, map: &str, at: Cell) -> bool {
+    let Some((folder, _)) = zones.and_then(|z| z.0.as_ref()) else { return false };
+    shown(world.map(map), world.laid.as_deref(), at).first().is_some_and(|(zone, _)| firered_native_prototype::world_zone::on_deck(folder, zone))
+}
+
 /// The zones that are drawn where the player stands in `m`, each with where it lies from it.
 pub(super) fn shown(m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>, at: Cell) -> Vec<(String, Cell)> {
     // A laid place goes by FireRed's id in the game, its files by its zones' names; one Let's Go cuts in two has both, each where it lies.
@@ -216,6 +225,7 @@ pub(super) fn shown(m: &firered_native_prototype::Map, laid: Option<&firered_nat
 pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>,
     standing: &mut std::collections::HashMap<String, Vec<Entity>>, at: Cell) {
     let Some((folder, name)) = &zones.0 else { return };
+    let _slow = super::presentation::Slow::new("zone_spawn");
     // A gate with a model is the zone's own object, which stands there as a piece.
     let gates: Vec<_> = laid.into_iter().flat_map(|l| l.gates(&m.id)).filter(|g| g.model.is_some())
         .map(|g| (Vec3::from(firered_native_prototype::world_zone::placed(g.at)), g.cells.clone())).collect();
@@ -314,6 +324,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     }
                     if beside {
                         root.insert(Neighbour);
+                    }
+                    if p.file == model {
+                        root.insert(ZoneModel);
                     }
                     if let Some(thing) = thing {
                         root.insert(thing);
@@ -495,6 +508,8 @@ pub(super) struct LeafNode(AnimationNodeIndex);
 #[derive(Resource, Default)]
 pub(super) struct ZoneSolid {
     pub tops: std::collections::HashMap<Cell, f32>,
+    /// `tops` with the joined neighbours' too: a battle's camera looks past the map's own edge.
+    pub beside: std::collections::HashMap<Cell, f32>,
     /// A made room's one angle (presentation::room_pitch), worked out when the room is come into.
     pub room: Option<f32>,
     read: Option<(String, Option<String>, Option<String>)>,
@@ -513,7 +528,15 @@ pub(super) fn room_view(folder: &std::path::Path, world: &firered_native_prototy
     (pitch, hidden, cells.len())
 }
 
+/// The crossing log's count of the pieces' instances: how many are made in a frame, and their nodes.
+pub(super) fn count_piece(event: On<bevy::scene::SceneInstanceReady>, pieces: Query<(), With<ZonePiece>>, children: Query<&Children>) {
+    if pieces.contains(event.entity) {
+        super::crossing_log::note_scene_ready(children.iter_descendants(event.entity).count() + 1);
+    }
+}
+
 pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut solid: ResMut<ZoneSolid>) {
+    let _slow = super::presentation::Slow::new("zone_solid");
     let map = s.world.map(&s.game.map);
     let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path()).filter(|_| !map.heights.is_empty());
     let part = s.world.laid.as_deref().and_then(|laid| laid.part_on(&map.id, s.game.position)).map(|(zone, _)| zone);
@@ -523,6 +546,11 @@ pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut
     }
     solid.tops = folder.map_or_else(Default::default, |folder| {
         let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.about(&map.id, s.game.position, &[], (0, 0)));
+        firered_native_prototype::world_zone::solid(folder, &drawn, map.layout_showing())
+    });
+    solid.beside = folder.map_or_else(Default::default, |folder| {
+        let own = (map.width() as i32, map.height() as i32);
+        let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.about(&map.id, s.game.position, &map.joined, own));
         firered_native_prototype::world_zone::solid(folder, &drawn, map.layout_showing())
     });
     solid.room = folder.filter(|_| map.indoor).map(|folder| room_view(folder, &s.world, map).0);
