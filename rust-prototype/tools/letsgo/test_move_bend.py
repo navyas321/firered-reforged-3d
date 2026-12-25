@@ -32,7 +32,7 @@ def test_a_distortion_that_is_not_read_as_one_keeps_the_move_from_being_made(mon
     monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'bend'})
     e = lg_particles.emitter('blur', bending())
     assert 'bend' not in e and e['unread'] == ['distortion 1']
-    assert made.not_drawn(e) == ["an emitter's distortion 1 is not read"]
+    assert made.not_drawn(e) == {"an emitter's distortion 1 is not read"}
 
 
 def record(slots, **more):
@@ -51,7 +51,7 @@ def test_its_second_picture_is_its_mask_and_no_other_picture_rule_touches_it():
     assert [k[:2] for k in e['slide']] == [[1.0, 1.0], [2.0, 1.0]]
     assert not any(k in e['picture'] for k in ('mask', 'shapes', 'tiles', 'drawn')) and 'pictures' not in e
     lost = record([MAP, {'slot': 1}])
-    assert made.not_drawn(lost) == ["an emitter's distortion mask is not read"]
+    assert made.not_drawn(lost) == {"an emitter's distortion mask is not read"}
 
 
 def test_its_pictures_are_kept_as_stored_and_it_is_no_open_card(tmp_path):
@@ -65,7 +65,7 @@ def test_its_pictures_are_kept_as_stored_and_it_is_no_open_card(tmp_path):
     made.open_cards(files, str(tmp_path))
     assert e['picture']['file'] == 'pictures/map.png' and e['picture']['linear'] and e['picture']['second']['linear']
     assert 'combine' not in e and 'open_card' not in e and 'said' not in e
-    assert made.not_drawn(e) == []
+    assert not made.not_drawn(e)
 
 
 def lg_particle_same():

@@ -128,7 +128,8 @@ not give, or the reader does not know in that game, is left out.
 | `turn_random` | Let's Go: each particle starts turned by up to this many radians |
 | `radius`, `position_random` | how far about the emitter a particle is born, per axis; and a further scatter |
 | `follows` | the particles move with the emitter |
-| `distorts`, `bend` | Brilliant Diamond: the material bends what is behind it (`_Distortion` 1): its picture is an offset map, `bend` its strength across and down |
+| `distorts`, `bend` | Brilliant Diamond: the material bends what is behind it (`_Distortion` 1): its picture is an offset map, `bend` its strength across and down. Let's Go (byte 0x908 = 1) says `bend` too, the emitter's own strength, with the three keys below; its `picture` is the map and `picture.second` the mask, both as stored |
+| `bend_over`, `bend_reach`, `bend_masked` | Let's Go: the strength over a life as keys [share, value]; how far the shift reaches (units of the game's world, divided by the part's distance); whether the mask scales the shift as well as being the alpha |
 | `mesh` | Brilliant Diamond: each particle is drawn as this mesh (`pos`, `uv`, `tris`), `size` times, lying as the game made it, turned about the upright |
 | `path` | Let's Go: the emitter moves of itself, `[frame, x, y, z]` keys from its start (its `EAET` part). A move's or a placed effect's emitter that says a place of its own (0x770) has it added to every key |
 | `mix` | Brilliant Diamond: the material mixes `colour` and `colour_2` by the picture (`_ColorTextureExpression` 2: the first times the picture plus the second times one less it) |

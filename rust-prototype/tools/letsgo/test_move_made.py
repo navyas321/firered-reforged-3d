@@ -756,8 +756,8 @@ def test_setup_makes_sharpen_without_its_black_part_and_holds_any_other_move_wit
 
 
 def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, monkeypatch):
-    # the whole of `make`: HYDRO PUMP (56) without its unread command, HYPER BEAM (63) without it and its cards with cut edges, THUNDER
-    # (87) without those cards; the same made-up move under another number is held
+    # the whole of `make`: HYDRO PUMP (56) and HYPER BEAM (63) without their unread command (its screen cards are no cards with cut
+    # edges any more: they bend), THUNDER (87) without its cards with cut edges; the same made-up move under another number is held
     number_of = {}
 
     def read(data, number):
@@ -783,11 +783,12 @@ def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, mon
     for number in (56, 63, 87):
         wrote = json.loads((out / 'made' / ('%d.json' % number)).read_text())
         shown = [(e['name'], e.get('draw')) for e in wrote['files']['a.ptcl']]
-        assert wrote['move']['unread'] == [] and shown == ([('spark', None)] if number == 56 else [('cloud', 'none'), ('spark', None)])
+        cards = [('cloud', 'none' if number == 87 else None), ('spark', None)]
+        assert wrote['move']['unread'] == [] and shown == ([('spark', None)] if number == 56 else cards)
 
 
 def test_a_stood_in_move_drops_only_what_is_named_for_it():
-    assert {n: made.STAND_INS[n] for n in (6, 56, 63, 87, 125)} == {6: ('glint',), 56: ('0x8c',), 63: ('0x8c', 'open'), 87: ('open',),
+    assert {n: made.STAND_INS[n] for n in (6, 56, 63, 87, 125)} == {6: ('glint',), 56: ('0x8c',), 63: ('0x8c',), 87: ('open',),
                                                                    125: ('glint',)}
     assert made.STAND_INS[231] == ('glint',)    # IRON TAIL: the shine of its tail model is all that is not read
     assert 152 not in made.STAND_INS    # CRABHAMMER's water names no picture we read: drawn, it is a flat blue slab over the screen

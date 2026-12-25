@@ -93,7 +93,9 @@ def merge(move, records, manifest):
                 e['soft'] = told[i]['soft']
             slots = told[i]['slots'] if named else []
             first = next((s for s in slots if s.get('file')), None)
-            if first:
+            if first and 'bend' in e:
+                bent(e, first, slots)
+            elif first:
                 # the manifest holds a picture's stem
                 e['picture'] = {'file': 'pictures/%s.png' % first['file'], 'across': first.get('across') or 1, 'down': first.get('down') or 1,
                                 'frames': first.get('frames') or 1}
@@ -119,6 +121,27 @@ def merge(move, records, manifest):
             out.append(e)
         files[name] = out
     return {'format': FORMAT, 'move': move, 'files': files}
+
+
+def bent(e, first, slots):
+    """The pictures of an emitter that bends what is behind it: the first is its map, the second its mask (worn as `second`), each
+    laid as its slot says; no rule that makes a picture to paint touches them."""
+    named = lambda s: {'file': 'pictures/%s.png' % s['file'], 'across': s.get('across') or 1, 'down': s.get('down') or 1, 'frames': s.get('frames') or 1}
+    e['picture'] = named(first)
+    mask = next((s for s in slots if s.get('slot') == 1), None)
+    if mask and not mask.get('file'):
+        e['unread'] = sorted({*e.get('unread', ()), 'distortion mask'})
+    two = [first] + ([mask] if mask and mask.get('file') else [])
+    if len(two) == 2:
+        e['picture']['second'] = named(mask)
+    if all(s.get('wrap') and None not in s['wrap'] for s in two):
+        e['picture']['wrap'] = [s['wrap'] for s in two]
+    slide = [list(k) for k in e.get('slide') or [[1.0, 1.0, 0.0, 0.0]] * 2]
+    for k, s in zip(slide, two):
+        k[0] *= s.get('repeat', [1, 1])[0]
+        k[1] *= s.get('repeat', [1, 1])[1]
+    if slide != [[1.0, 1.0, 0.0, 0.0]] * 2:
+        e['slide'] = slide
 
 
 def models_of(move, held):
@@ -180,8 +203,15 @@ def with_further(particles, further):
     return out
 
 
-def holders(folder, ids):
-    """{picture id: the particle file under `folder` (the first by its path) whose table names it}."""
+def holders(folder, ids, elsewhere=None):
+    """{picture id: the particle file under `folder` (the first by its path) whose table names it}; what none of them names is
+    looked for under `elsewhere` in the same way."""
+    if elsewhere:
+        found = holders(folder, ids)
+        missing = set(ids) - set(found)
+        if missing:
+            found.update(holders(elsewhere, missing))
+        return found
     found = {}
     for root, folders, files in os.walk(folder):
         folders.sort()
@@ -210,7 +240,9 @@ def give_borrowed(waza, data, out_dir, infos, folder=None, further=None):
     if not ids:
         return {}
     held, rows = {}, {}
-    for i, (path, picture) in holders(folder or os.path.join(waza, 'particle'), ids).items():
+    # A move's picture that lies with a scene's effects (HYPER BEAM's mask: with Bill's scene).
+    scenes = None if folder else os.path.normpath(os.path.join(waza, '..', '..', 'demo', 'res', 'effect'))
+    for i, (path, picture) in holders(folder or os.path.join(waza, 'particle'), ids, scenes).items():
         with open(path, 'rb') as f:
             other = f.read()
         reading = lg_particle.read(other)
@@ -363,6 +395,14 @@ def lay(files, infos, out_dir):
             if not e.get('picture'):
                 continue
             words, further = e.pop('said', None), e.pop('pictures', {})
+            if 'bend' in e:
+                # A map and a mask, as stored: nothing of theirs is joined, shaped or painted.
+                e.pop('combine', None)
+                for one in (e['picture'], e['picture'].get('second')):
+                    if one:
+                        sampled(one, infos.get(name, {}), out_dir)
+                        one['linear'] = True
+                continue
             apart = {k: v for k, v in (words or {}).items() if 'BlendType' not in k}
             if apart == (words or {}):
                 draw_picture(name, e, words, further, infos.get(name, {}), out_dir)
@@ -537,7 +577,7 @@ def shows_at_border(name, e, out_dir, info=None):
 def card(e):
     """Whether the emitter `e` is drawn as a flat card with a picture: a mesh has its own shape, a trail its own rule (`square_ends`), and
     a streak's ends are its own shape."""
-    return bool(e.get('picture')) and 'mesh' not in e and 'trail' not in e and e.get('draw') != 'stretched'
+    return bool(e.get('picture')) and 'mesh' not in e and 'trail' not in e and e.get('draw') != 'stretched' and 'bend' not in e
 
 
 def open_cards(files, out_dir):
@@ -576,7 +616,7 @@ STOOD_IN = frozenset(('damage',))
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
 DRAWN = frozenset(('slide', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
-                   'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail'))
+                   'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'bend', 'bend_over', 'bend_reach', 'bend_masked'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode')
 # Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).
@@ -694,7 +734,7 @@ def glint_part(models, held, materials):
 STAND_INS = {6: ('glint',),             # PAY DAY
              86: ('0x1b',),             # THUNDER WAVE
              56: ('0x8c',),             # HYDRO PUMP
-             63: ('0x8c', 'open'),      # HYPER BEAM: its three screen-blur cards
+             63: ('0x8c',),             # HYPER BEAM
              87: ('open',),             # THUNDER: its background clouds
              125: ('glint',),           # BONE CLUB
              159: ('black', 'glint'),   # SHARPEN
