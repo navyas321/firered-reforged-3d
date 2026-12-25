@@ -36,6 +36,7 @@ mod desk_egg;
 mod battle_director;
 mod battle_flow_smoke;
 mod battle_strip;
+mod battle_onlookers;
 mod sound_proof;
 mod battle_screen;
 use fr3d_app_base::hand_back;
@@ -53,6 +54,7 @@ mod scene_depth;
 mod move_screen;
 use fr3d_app_base::move_kit;
 mod looks_smoke;
+mod trainer_look;
 mod display;
 mod letsgo_material;
 mod world_material;
@@ -134,6 +136,8 @@ mod palette;
 mod dex_model;
 mod fade;
 mod mosaic;
+#[cfg(test)]
+mod first_frame_tests;
 mod feedback;
 mod darkness;
 mod battle_start;
@@ -699,6 +703,15 @@ fn main() {
     // 0.11.0 L1: every move's look, played in a hidden battle, see looks_smoke.
     // The picture runs (`--battle-looks-pictures`, `--battle-looks-sheet`) are this smoke playing for stills: they start it too.
     let battle_looks = args.iter().any(|a| matches!(a.as_str(), "--battle-looks-smoke" | "--battle-looks-pictures" | "--battle-looks-sheet"));
+    // `--trainer-look`: stills of one trainer battle on a made map, see trainer_look; a wrong argument stops the run here, named.
+    let trainer_ask = match trainer_look::asked(&args) {
+        Ok(ask) => ask,
+        Err(e) => {
+            eprintln!("{e}");
+            firered_native_prototype::log_out::exit(1)
+        }
+    };
+    let trainer_looking = trainer_ask.is_some();
     // The Team screen end to end, see team_smoke (T7).
     let team_smoke = args.iter().any(|a| a == "--team-smoke");
     // The nurse, Mom and shop clerks with story scripts off, see service_smoke (T6).
@@ -990,7 +1003,7 @@ fn main() {
     }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !battle_looks && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !slot_smoke && !own_smoke && !exhibit_smoke && !bill_smoke && reel_film.is_none() && !pc_smoke && !launcher_smoke && look_sheet.is_none() && dense_smoke.is_none() && style_sheet.is_none();
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !battle_looks && !trainer_looking && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !slot_smoke && !own_smoke && !exhibit_smoke && !bill_smoke && reel_film.is_none() && !pc_smoke && !launcher_smoke && look_sheet.is_none() && dense_smoke.is_none() && style_sheet.is_none();
     // A picture of the wild Pokémon walking in the grass (README): a capture run with --roaming keeps
     // them on, as a player has them by default. A touch would start a battle, so the picture is taken
     // standing still.
@@ -1101,7 +1114,7 @@ fn main() {
         prefs.wild_encounters = false;
         prefs.roaming = true;
     }
-    if battle_flow || battle_looks {
+    if battle_flow || battle_looks || trainer_looking {
         prefs.path = base.join("battle-flow-config.ini");
         prefs.quick_start = true;
         prefs.third_person = false;
@@ -1301,6 +1314,7 @@ fn main() {
         && !roam_smoke
         && !battle_flow
         && !battle_looks
+        && !trainer_looking
         && !team_smoke
         && !service_smoke
         && !shop_smoke
@@ -1773,7 +1787,9 @@ fn main() {
         .add_systems(PostUpdate, battle_flow_smoke::watch_growth)
         .insert_resource(looks_smoke::LooksSmoke::new(battle_looks, base.join("battle-looks-smoke-result.json")))
         .add_systems(PreUpdate, looks_smoke::drive.after(gamepad::translate))
-        .add_systems(Last, smoke_clock::hold_for_stills.after(flat_check::release_shots).run_if(move || battle_flow || battle_looks))
+        .add_systems(Last, smoke_clock::hold_for_stills.after(flat_check::release_shots).run_if(move || battle_flow || battle_looks || trainer_looking))
+        .insert_resource(trainer_look::TrainerLook::new(trainer_ask, base.clone()))
+        .add_systems(PreUpdate, trainer_look::drive.after(gamepad::translate))
         .insert_resource(team_smoke::TeamSmoke::new(team_smoke, base.join("team-smoke-result.json")))
         .add_systems(PreUpdate, (team_smoke::drive, team_smoke::hold_scene).chain().after(gamepad::translate))
         .insert_resource(service_smoke::ServiceSmoke::new(service_smoke, base.join("service-smoke-result.json")))
@@ -1814,6 +1830,7 @@ fn main() {
         .init_resource::<teleporter_screen::TeleporterDraw>()
         .init_resource::<cell_screen::CellPlay>()
         .add_systems(Update, cell_screen::seen_where_they_go.after(cell_screen::update))
+        .add_systems(Update, cell_screen::find_players.before(cell_screen::update))
         .add_systems(Update, teleporter_screen::update.after(models::update))
         .init_resource::<ss_anne_screen::ShipDraw>()
         .add_systems(Update, ss_anne_screen::update.after(models::update))
@@ -1922,6 +1939,7 @@ fn main() {
         .add_systems(Update, scenery_loaded::tour_counts.after(scenery_loaded::track))
         .add_systems(PostUpdate, display::pointer)
         .add_systems(Update, scene_anim::play.after(letsgo_material::swap))
+        .add_systems(Update, letsgo_material::water_ready.after(letsgo_material::swap))
         .add_systems(Update, letsgo_material::side_uv_cliffs.after(letsgo_material::swap))
         .add_systems(Update, letsgo_material::fade_made_rock.after(letsgo_material::swap))
         .add_systems(Update, letsgo_material::plain_broadleaf_trees.after(letsgo_material::swap))

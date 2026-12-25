@@ -2047,7 +2047,8 @@ def cliff_cuts(romfs, world, work, asked):
 
 
 # the heights of the rows of Let's Go's courses over their foot, cells: the whole course, the half course and the wall in water
-CLIFF_ROWS = {'whole': (0.0, 0.17, 0.39, 0.63, 0.88, 1.0), 'half': (0.0, 0.17, 0.35, 0.48), 'wall': (0.0, 0.15, 1.0)}
+CLIFF_ROWS = {'whole': (0.0, 0.17, 0.39, 0.63, 0.88, 1.0), 'half': (0.0, 0.17, 0.35, 0.48), 'wall': (0.0, 0.15, 1.0),
+              'cave': (0.0, 0.37, 0.90, 1.0)}      # a cave's course: its foot, the seam of its two bands, where the rim starts, the crest
 
 
 def cliff_profiles(romfs, world, work, asked):
@@ -3266,6 +3267,13 @@ def ground_wear(romfs, world, work, entry, table):
             said = made_land.sample(model, lambda m: m['name'] == name)
             over = (material, repeat) if top is None or top == found else (top, repeat_of(triangles(model, (0, 0)), top))
             roles['lid'] = over[0], said and said[1], over[1]
+            rock = entry.get('rock')
+            if rock and rock.get('top') and 'foot' not in rock:      # a cave's rock, never a room's wall: its course's own rows
+                got = made_edges.profile(model, source[3], asked['material'], 1.0, CLIFF_ROWS['cave'])
+                if got:
+                    roles['course_cave'] = None, {'whole': dict(got, material=found, donor=asked.get('from', entry['from']))}, 1.0
+                else:
+                    print('world: no whole cut of the course in %s: the walls of its kind stay as they are' % asked.get('from', entry['from']))
             out.append((donor, roles))
         let_go(source)
     water, settings, folder_ = made_ice.falls()
@@ -3395,7 +3403,7 @@ def room_walls(world, zone, dress, cells):
     if not (worn_ and found):
         return [], set(), set()
     donor, material, repeat = worn_
-    rows = [''.join('#' if (x, z) in found else '.' for x in range(len(row))) for z, row in enumerate(cells)]
+    rows = [''.join('#' if (x, z) in found else '~' if c == '~' else '.' for x, c in enumerate(row)) for z, row in enumerate(cells)]
     with open(DRESS, encoding='utf-8') as f:
         pitch = json.load(f)['room_pitch']
     model, settings = made_rooms.model_of(made_rooms.walls(rows, height, pitch, repeat), material, (donor[0], donor[1]))
@@ -3942,8 +3950,6 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
             made = pieces.by_rule(made_furniture.MADE_BY_RULE[behavior])
         else:
             source = made_furniture.source(behavior, (x, z), zone, furnished)
-            if span == 1:
-                source = made_furniture.NARROW.get(behavior, source)
             if source is None and behavior == made_furniture.acts.COMPUTER:
                 continue
             if source == 'pc':
@@ -3971,7 +3977,11 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
             hung_at.add(x)
             floor = round(floor + raised - foot, 4)
         south = behavior in made_furniture.SIGNS and model and dz > 0 and before_wall(triangles(model, zone['origin']), model, x, row, floor)
-        out.append(dict(model=uri, at=[x + span / 2 + dx * edge, floor, south or row + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
+        middle = x + span / 2 + dx * edge
+        if behavior in made_furniture.OWN_SIZE and wide > 1:      # wider than its cell: clear of the other hung things on its wall
+            others = {a['cell'][0] for a in stands if a['behavior'] in made_furniture.acts.HUNG and a['cell'][1] == z and not x <= a['cell'][0] < x + span}
+            middle = made_furniture.cleared(middle, wide, others)
+        out.append(dict(model=uri, at=[middle, floor, south or row + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
         files.update([uri], used)
     made_ledges = [row for what, row in asked if what == 'ledge']      # a made ledge wears the lip a hop wears
     barred, shut_rows = ruled_trees([row for what, row in asked if what == 'blocked'], zone)

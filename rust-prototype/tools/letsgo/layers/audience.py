@@ -9,8 +9,8 @@ LEFT_OUT = ("tr0016_00_musashi",)
 
 def seats(zone, layer):
     taken = set(layer.get("spots", {}).values())
-    return [{"spot": s["id"], "cell": s["cell"], "at": s["at"], "facing": s.get("facing"), "model": s["model"]} for s in zone.get("spots", [])
-            if s.get("pose", "").startswith("chairwait") and s.get("model") and s["model"] not in LEFT_OUT and s["id"] not in taken]
+    return [{"spot": s["id"], "cell": s["cell"], "at": s["at"], "facing": s.get("facing"), "model": s["sits"]} for s in zone.get("spots", [])
+            if s.get("pose", "").startswith("chairwait") and s.get("sits") and s["sits"] not in LEFT_OUT and s["id"] not in taken]
 
 
 def lay(world):

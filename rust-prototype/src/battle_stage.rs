@@ -90,6 +90,10 @@ impl Layout {
     pub(super) fn aim(self) -> Vec3 {
         self.frame.world(self.wide().look)
     }
+    /// The main view's vertical lens, degrees.
+    pub(super) fn lens(self) -> f32 {
+        self.wide().lens
+    }
     fn wide(self) -> Wide {
         if self.double { WIDE_DOUBLE } else { WIDE_SINGLE }
     }
@@ -213,6 +217,10 @@ struct PathState {
 }
 
 impl StageState {
+    /// This battle stands in an arena (the far stage), not on the world.
+    pub(super) fn in_arena(&self) -> bool {
+        self.decided && self.world.is_none()
+    }
     /// The reference pose of the look playing (BC-20): the eye and the point looked at, in the world.
     pub(super) fn reference(&self) -> (Vec3, Vec3) {
         (self.ref_eye, self.ref_look)
@@ -942,7 +950,7 @@ pub(super) fn update(
         let set = if screen.film.is_some() { FarSet::Outdoor } else { map.map_or(FarSet::Outdoor, far_set) };
         // A made zone's arena is chosen by the place, an old map's by battle.json; None: the far set.
         let arena = match map {
-            Some(map) if !on_the_field(map) => made_arena(map, s.game.position.1 as usize * map.width() + s.game.position.0 as usize, s.game.surf.is_some(), |n| stages.files.contains_key(n)),
+            Some(map) if !map.heights.is_empty() => made_arena(map, s.game.position.1 as usize * map.width() + s.game.position.0 as usize, s.game.surf.is_some(), |n| stages.files.contains_key(n)),
             _ if set != FarSet::Outdoor => None,
             _ => Some(stages.by_map.get(&s.game.map).cloned().unwrap_or_else(|| "btl_N_grass".into())),
         };
@@ -2424,7 +2432,7 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
     // Every map: a cave, a tower or a hideout stands the battle on its own floor between its own walls, as a route does (a place with no
     // room for the row gets the far set of its own kind, `far_set`, never the outdoor one).
     let map = s.world.maps.iter().find(|m| m.id == s.game.map)?;
-    if !on_the_field(map) {
+    if !on_the_field(map, s.game.surf.is_some()) {
         return None;
     }
     let red = s.displayed;
@@ -2681,9 +2689,24 @@ pub(super) fn strip_census_run(p: Res<Preferences>, s: Res<Simulation>, scenery:
     exit.write(AppExit::Success);
 }
 
+/// The A/B of D-1764, to be taken out with its verdict: `FR3D_BATTLE_STAGE=spot` lets a made place's battle stand on its own floor.
+/// Unset, or anything else (`arena`): as before. Read once.
+const STAGE_SWITCH: &str = "FR3D_BATTLE_STAGE";
+fn asks_spot(value: Option<&str>) -> bool {
+    value == Some("spot")
+}
+fn spot_asked() -> bool {
+    static SPOT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SPOT.get_or_init(|| asks_spot(std::env::var(STAGE_SWITCH).ok().as_deref()))
+}
+/// (A surfer's battle on a made place keeps the arena: the floor under it is water.)
+fn stands_on_field(map: &firered_native_prototype::Map, spot: bool, surfing: bool) -> bool {
+    map.heights.is_empty() || (spot && !surfing)
+}
+
 /// Whether a battle may be fought on the field of `map`.
-pub(super) fn on_the_field(map: &firered_native_prototype::Map) -> bool {
-    map.heights.is_empty()
+pub(super) fn on_the_field(map: &firered_native_prototype::Map, surfing: bool) -> bool {
+    stands_on_field(map, spot_asked(), surfing)
 }
 
 /// The arena a made zone's battle is fought in, None for the far set drawn in the game's own shapes.
@@ -2794,9 +2817,14 @@ pub(super) fn backdrop(
     };
     let (fov, aspect) = (projection.fov, window.width() / window.height());
     for (material, mut visibility, mut at) in &mut lines {
-        let want = if versus { Visibility::Inherited } else { Visibility::Hidden };
+        // In a battle the panel is drawn all along, covering nothing until its shot: a hidden mesh has no render pipeline, so a panel first
+        // shown on the frame that hides the scenery left that frame with neither, one black frame (BUG-5e1a7b46).
+        let want = if screen.active { Visibility::Inherited } else { Visibility::Hidden };
         if *visibility != want {
             *visibility = want;
+        }
+        if screen.active && !versus {
+            *at = Transform { translation: Vec3::new(0., 0., -BACKDROP_DISTANCE), rotation: Quat::IDENTITY, scale: Vec3::ZERO };
         }
         if versus {
             // 30 m in front of the camera (its own child: square to it), exactly as big as its view there.
@@ -2825,7 +2853,7 @@ pub(super) fn clear_strip(
     pieces: Query<(Entity, &Transform, &Visibility), With<super::presentation::Sway>>,
     meshes: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &Visibility, Option<&MeshMaterial3d<StandardMaterial>>), With<Mesh3d>>,
     art: Res<super::presentation::Art>,
-    (drawn, people, parents): (Query<(), Or<(With<super::presentation::Geometry>, With<super::presentation::LetsGoScene>)>>, Query<(), With<super::models::Character>>, Query<&ChildOf>),
+    (drawn, people, parents, made): (Query<(), Or<(With<super::presentation::Geometry>, With<super::presentation::LetsGoScene>)>>, Query<(), With<super::models::Character>>, Query<&ChildOf>, Query<(), With<super::zone_scene::ZonePiece>>),
     (mut hidden, mut done): (Local<Vec<Entity>>, Local<bool>),
 ) {
     if !(screen.active && battle_strip::world_battle()) {
@@ -2910,6 +2938,9 @@ pub(super) fn clear_strip(
             hidden.push(e);
         }
     }
+    // What the rule took away: the meshes of a made zone's own parts are the sheet's measure (D-1768).
+    let zone = hidden.iter().filter(|e| std::iter::successors(Some(**e), |e| parents.get(*e).ok().map(ChildOf::parent)).any(|e| made.get(e).is_ok())).count();
+    eprintln!("[battle-strip] cleared {} ({zone} of a made zone's)", hidden.len());
 }
 /// Whether a mesh is a part of the game's own scenery (itself or a parent carries the drawing's marker) and no part of a person or a Pokemon (a
 /// `Character` above it). A person is hidden or shown whole, by his root, never part by part: a part-by-part rule that hid his body and left his
@@ -2959,27 +2990,15 @@ pub(super) fn hud_style(
     mut hud_hidden: Local<bool>,
     mut last: Local<Option<(bool, bool)>>,
     director: Res<super::battle_director::Director>,
-    mut cards_hidden: Local<(bool, bool)>,
     mut log_vis: Query<&mut Visibility, With<battle_screen::LogBox>>,
-    (cards, parts): (Query<(&battle_screen::MonImage, &ChildOf)>, Query<(Entity, &battle_screen::CardPart)>),
+    parts: Query<(Entity, &battle_screen::CardPart)>,
 ) {
     // No line up in the opening: no box (an empty one showed as a grey bar in the wipe).
-    let empty = screen.active && ((director.opening() && !director.player.showing_line()) || director.player.line_cleared);
+    let empty = screen.active && ((screen.integrated && !director.directing()) || (director.opening() && !director.player.showing_line()) || director.player.line_cleared);
     for mut v in &mut log_vis {
         let want = if empty { Visibility::Hidden } else { Visibility::Inherited };
         if *v != want {
             *v = want;
-        }
-    }
-    // The battle's name cards are not drawn over a trainer's opening shots (the pose, the versus, the close and the mid shot).
-    let cut = screen.active && director.player.view.is_some_and(|v| v.is_cut());
-    // A scripted battle (scripted_battle.rs) has no Pokemon of the player's: its card is not drawn at all.
-    let lesson = screen.active && screen.demo.is_some();
-    if (cut, lesson) != *cards_hidden {
-        *cards_hidden = (cut, lesson);
-        for (image, parent) in &cards {
-            let hide = cut || (lesson && image.0 == 0);
-            c.entity(parent.parent()).try_insert(if hide { Visibility::Hidden } else { Visibility::Inherited });
         }
     }
     let on = enabled(&p, &stages);
@@ -3142,13 +3161,24 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn the_switch_opens_a_made_zone_s_floor() {
+        let mut map = firered_native_prototype::Map::empty("route1", vec![".".into()], firered_native_prototype::Cell(0, 0));
+        assert!(stands_on_field(&map, false, false) && stands_on_field(&map, true, true), "an old map's either way");
+        map.heights = vec![0.];
+        assert!(!stands_on_field(&map, false, false), "unset: the arena");
+        assert!(stands_on_field(&map, true, false), "spot: on its floor");
+        assert!(!stands_on_field(&map, true, true), "surfing: the arena");
+        assert!(asks_spot(Some("spot")) && !asks_spot(Some("arena")) && !asks_spot(None));
+    }
+
     /// The design: battles are fought in Let's Go's own arenas, never on a made zone's floor (its camera looks where nothing was made).
     #[test]
     fn a_made_zone_s_battle_is_never_on_its_floor() {
         let mut map = firered_native_prototype::Map::empty("route1", vec![".".into()], firered_native_prototype::Cell(0, 0));
-        assert!(on_the_field(&map), "an old map's battle stands on the field as before");
+        assert!(on_the_field(&map, false), "an old map's battle stands on the field as before");
         map.heights = vec![0.];
-        assert!(!on_the_field(&map));
+        assert!(!on_the_field(&map, false));
     }
 
     // Changed: the choice was by the kind of place and by names; Let's Go chooses by the ground, and the zone's file says it.
@@ -3326,6 +3356,37 @@ mod tests {
         }
         let shown: Vec<Visibility> = world.query_filtered::<&Visibility, With<SpeedLines>>().iter(&world).copied().collect();
         assert_eq!(shown, [Visibility::Hidden], "one panel, hidden outside a battle");
+    }
+
+    /// BUG-5e1a7b46: the versus shot opened on one black frame. The scenery is hidden on the shot's first frame and the panel was first drawn on
+    /// that frame too, so its pipeline was not there yet: the panel is drawn, covering nothing, for the whole battle before the shot.
+    #[test]
+    fn the_versus_panel_is_drawn_before_the_frame_that_hides_the_scenery() {
+        let mut world = bevy::ecs::world::World::new();
+        let mut screen = battle_screen::Screen::new(false);
+        screen.active = true;
+        world.insert_resource(screen);
+        world.init_resource::<super::super::battle_director::Director>();
+        world.init_resource::<Time<Real>>();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<super::super::versus_backdrop::VersusMaterial>>();
+        world.spawn((Window::default(), bevy::window::PrimaryWindow));
+        world.spawn((SceneCamera, Projection::Perspective(PerspectiveProjection::default())));
+        let panel = |world: &mut bevy::ecs::world::World| {
+            world.run_system_once(backdrop).expect("the system runs");
+            world.run_system_once(backdrop).expect("the system runs");
+            let mut q = world.query_filtered::<(&Visibility, &Transform), With<SpeedLines>>();
+            let (v, t) = q.iter(world).next().expect("a panel");
+            (*v, t.scale.x)
+        };
+        for view in [None, Some(super::super::battle_director::View::Pose)] {
+            world.resource_mut::<super::super::battle_director::Director>().player.view = view;
+            let (seen, wide) = panel(&mut world);
+            assert!(seen == Visibility::Inherited && wide < 0.001, "{view:?}: {seen:?} {wide}");
+        }
+        world.resource_mut::<super::super::battle_director::Director>().player.view = Some(super::super::battle_director::View::Versus);
+        let (seen, wide) = panel(&mut world);
+        assert!(seen == Visibility::Inherited && wide > 1., "{seen:?} {wide}");
     }
 
     /// A ball clip begins and ends with the director's beat for it, whatever its own length: a Brilliant Diamond clip of 0.6667 s over

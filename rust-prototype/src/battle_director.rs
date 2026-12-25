@@ -1455,13 +1455,9 @@ pub(super) struct Player {
     /// The health boxes a made move has put out of sight, set by move_screen.rs like `mon_pose`.
     pub boxes_hidden: [bool; 4],
     /// The clip a made move last asked of each battler (a count that goes up with each asking; hurt, else wait), and whose hurt the
-    /// move itself shows, so the battle's own hurt clip and blink stand down.
+    /// move itself shows, so the battle's own hurt clip stands down.
     pub made_clip: [(u32, bool); 4],
     pub made_hurt: [bool; 4],
-    /// The battlers whose made move's knock back blinks them as the battle's own hit does (`Made::blinks_target`).
-    pub made_blink: [bool; 4],
-    /// Such a blink's frames gone by, by the look's own clock (`Made::blink_frames`); None before it starts and after it.
-    pub made_blink_frames: [Option<u32>; 4],
     /// The run a made move last asked of each battler (a count that goes up with each asking, and its seconds).
     pub made_run: [(u32, f32); 4],
     pub screen_fx: ScreenFx,
@@ -1600,13 +1596,15 @@ impl Player {
         self.text_speed = text_speed;
         self.tasks_inexact = inexact;
         self.tasks_not_ours = not_ours;
-        self.over_field = matches!(beats.first(), Some(Beat::Fx(Fx::Rings)));
-        // A trainer's opening throws its Pokemon out (a wild foe is on the stage from the start): until then its card stays away, and both ball
-        // rows show.
+        // (A trainer's opening sounds the party balls ahead of its rings; a sound takes no time.)
+        self.over_field = matches!(beats.iter().find(|b| !matches!(b, Beat::Sound(..))), Some(Beat::Fx(Fx::Rings)));
+        // An opening throws its Pokemon out (a wild foe is on the stage from the start): until then their cards stay away, and a trainer battle's
+        // ball rows show.
         for beat in &beats {
             let out: Vec<usize> = match beat {
                 Beat::LineOut(_, side) if *side & 1 == 1 => vec![1, 3],
-                Beat::SendOut(m, _) if m.side & 1 == 1 => vec![m.side],
+                Beat::LineOut(..) => vec![0, 2],
+                Beat::SendOut(m, _) => vec![m.side],
                 _ => continue,
             };
             for side in out {
@@ -2416,7 +2414,10 @@ impl Player {
                 }
                 k >= 1.
             }
-            Beat::UntilHit => self.look.as_ref().is_none_or(|l| l.t >= l.hit_secs),
+            Beat::UntilHit => self.look.as_ref().is_none_or(|l| {
+                let made = firered_native_prototype::made_move::plays(&l.move_id, l.charging);
+                l.t >= made.map_or(l.hit_secs, |m| m.blink_secs(l.turn))
+            }),
             Beat::UntilLookEnd => self.look.is_none(),
             // MG-10: the Mega Evolution scene is a look on the Pokemon (move_look.rs draws it from `move_looks::mega_scene`'s row, in
             // the kit's own parts); the model changes at the row's `hit`, inside the closed sphere of light, with the sphere's sounds
@@ -3006,7 +3007,7 @@ impl Director {
     /// where he stands, and nothing of the battle is laid on the world. Always true for a battle whose opening is not over the field.
     pub fn covered(&self) -> bool {
         let is_early = |b: &Beat| matches!(b, Beat::Fx(Fx::Rings | Fx::Smear));
-        !self.directing || !self.player.over_field || !self.player.current.as_ref().or(self.player.queue.front()).is_some_and(is_early)
+        !self.directing || !self.player.over_field || !self.player.current.iter().chain(self.player.queue.iter()).find(|b| !matches!(b, Beat::Sound(..))).is_some_and(is_early)
     }
     /// Directing a world battle (start, turns, ending).
     pub fn directing(&self) -> bool {
@@ -3042,6 +3043,19 @@ pub(super) fn setup(mut c: Commands) {
         bevy::ui::FocusPolicy::Pass,
         Black,
     ));
+}
+
+/// Whether battler `b`'s name card is out of sight this frame, its slide gone `share` of the way. The one place that says so (BUG-5e1a7b47: it was
+/// said twice, and this one's answer, written every frame, undid the other's): no card before its Pokemon is out, none while a world battle's
+/// opening has not begun (`integrated`: the frame the battle becomes active is one ahead of the director), none over a trainer's cut shots, and
+/// none of the player's in a scripted battle (`lesson`), which has no Pokemon of the player's.
+pub(super) fn card_away(director: &Director, integrated: bool, lesson: bool, b: usize, share: f32) -> bool {
+    share >= 1.
+        || (integrated && !director.directing())
+        || director.player.view.is_some_and(|v| v.is_cut())
+        || (lesson && b == 0)
+        || director.player.unsent[b]
+        || director.player.boxes_hidden[b]
 }
 
 /// Whether a world battle's directing (its opening over the field's picture) begins now: not while the field poison's pulse is asked for
@@ -4657,6 +4671,24 @@ fainted!".into(), id: None },
         assert_eq!(q.shown, vec!["CHARMANDER used SCRATCH!".to_string(), "Wild PIDGEY used TACKLE!".to_string()]);
     }
 
+    /// A trainer's opening showed both name cards over the field, the rings, the pose and the versus shot, neither Pokemon out yet
+    /// (BUG-5e1a7b47): FireRed shows a card only once its Pokemon is out.
+    #[test]
+    fn no_name_card_stands_over_the_opening_before_its_pokemon_is_out() {
+        let mut d = Director::default();
+        assert!(card_away(&d, true, false, 0, 0.) && card_away(&d, true, false, 1, 0.), "a world battle its director has not begun");
+        assert!(!card_away(&d, false, false, 0, 0.), "a flat battle has no opening");
+        d.directing = true;
+        d.player.begin(start_beats_from(&opening_lines(Some("BUG CATCHER RICK"), "Weedle"), "Charmander", &[]));
+        assert!(card_away(&d, true, false, 0, 0.), "the player's Pokemon is not out yet either");
+        assert!(card_away(&d, true, false, 1, 0.));
+        d.player.unsent = [false; 4];
+        assert!(!card_away(&d, true, false, 0, 0.), "out, its card shows");
+        assert!(card_away(&d, true, true, 0, 0.) && !card_away(&d, true, true, 1, 0.), "a scripted battle has no Pokemon of the player's");
+        d.player.view = Some(View::Versus);
+        assert!(card_away(&d, true, false, 1, 0.), "no card over a trainer's cut");
+    }
+
     /// The card and the ball row of a trainer's Pokemon (owner finds 0.17.1): the foe's card is hidden every frame until its send-out begins; the ball
     /// rows are up only from the opening until the send-outs are over, and again around a later send-out, never in between; a ball is grey only
     /// at or after the faint beat, not while the finishing move's look and the bar's run are still playing.
@@ -4989,6 +5021,18 @@ fainted!".into(), id: None },
             p.step(dt, p.waiting_for_button(), false);
             assert_eq!(p.view, Some(View::Main));
         }
+    }
+
+    // A trainer's opening has the party balls' sounds ahead of its rings (with_party_tray): the rings are still the field's,
+    // or the stage is drawn under them before its ground is there (the pale sky the owner saw, 12-24).
+    #[test]
+    fn a_trainers_rings_stand_over_the_field_though_the_party_balls_sound_first() {
+        let lines = opening_lines(Some("BROCK"), "PIDGEY");
+        let mut d = Director::default();
+        d.player.begin(with_party_tray(start_beats_staged(&lines, "BULBASAUR", &[], true), 1, 2));
+        d.directing = true;
+        assert!(d.player.over_field, "the rings are drawn over the battle's stage");
+        assert!(!d.covered(), "the battle is laid on the world before the opening has covered the screen");
     }
 
     /// BL-3233, through the director's real path: a trainer's battle plays the rings, the smear and the white over the field

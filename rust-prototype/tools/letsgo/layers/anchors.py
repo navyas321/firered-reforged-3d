@@ -211,7 +211,9 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
                 held.add(spot["cell"])
                 used.add(spot["id"])
                 cells[e["id"]], spot_of[e["id"]] = spot["cell"], spot["id"]
-    landmarks = [e for e in all_events if e["id"] in cells]
+    # A hidden item is no landmark: its spots are taken in the order met, whatever place each stood for, so one far off carries all beside it
+    # (Route 12's last Cut tree went 40 cells up the route, and from there onto the pier).
+    landmarks = [e for e in all_events if e["id"] in cells and not e["id"].startswith("hidden:")] or [e for e in all_events if e["id"] in cells]
     taken = set(cells.values())
     unplaced = []
     side = sides(all_events, cells, fr_walked, fr_ledges, ground, zone.get("ledges"))
@@ -467,6 +469,68 @@ def off_lines(place, cells, walked, grid, triggers, entrance, held=(), trees=())
 
 
 # words of Let's Go's part names that are furniture one cannot stand in; a room's floor, carpet, walls and hung things are not
+SIGHT_WAY = 8  # steps: how far one is moved to see as he does in FireRed, never to another part of the room
+LOOKS = {"UP": (0, -1), "DOWN": (0, 1), "LEFT": (-1, 0), "RIGHT": (1, 0)}
+
+
+def ways(movement):
+    """The ways a trainer of `movement` looks along: the sides its name says (FACE_DOWN_AND_LEFT, WALK_UP_AND_DOWN), all four where he
+    looks or walks round."""
+    name = str(movement)
+    if "AROUND" in name or "ROTATE" in name:
+        return list(LOOKS.values())
+    words = name.split("_")
+    return [side for word, side in LOOKS.items() if word in words] if any(w in words for w in ("FACE", "WALK", "WANDER")) else []
+
+
+def seeing(place, cells, walked, grid, entrance, held=(), lines=()):
+    """A trainer who sees no floor on any way he looks, where FireRed has floor on one, goes to the nearest free cell of his part of the
+    room that sees as far as FireRed's on one of those ways (else the nearest that sees any floor). A swimmer stays on water. Where
+    FireRed's ways are all shut too he stays. Moves `cells`; -> the ids moved."""
+    rows = place.get("tiles") or []
+    if not rows or not place.get("cells"):
+        return []
+    width = len(rows[0])
+    theirs = {(x, y) for y in range(len(rows)) for x in range(width) if not (place["cells"][y * width + x] >> 10) & 3}
+    land = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "." and (x, y) in walked}
+    water = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "~"}
+    shut = {tuple(c) for c in held}
+    stepped = {tuple(c) for t in lines for c in t["cells"]}
+    moved = []
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        sight, here = int(n.get("trainer_sight") or 0), cells.get(ident)
+        if here is None or sight <= 0:
+            continue
+
+        def run(c, way, far, over):
+            out = 0
+            while out < far and (c[0] + way[0] * (out + 1), c[1] + way[1] * (out + 1)) in over:
+                out += 1
+            return out
+
+        want = {way: run(tuple(n["at"]), way, sight, theirs) for way in ways(n.get("movement"))}
+        want = {way: far for way, far in want.items() if far}
+        if not want:
+            continue
+        ground = water if tuple(here) in water else land      # a swimmer looks over water and stays in it
+        taken = {tuple(c) for i, c in cells.items() if i != ident and not i.startswith("trigger:")} | {tuple(entrance)}
+        floor = ground - shut - taken
+        if any(run(tuple(here), way, 1, floor) for way in want):
+            continue
+        near = distances(ground, tuple(here))
+        start = tuple(entrance) if ground is land else tuple(here)
+        reached = set(distances(ground - shut - taken, start)) if ground is land else set(near)
+        sees = lambda c: max(min(run(c, way, far, floor), far) for way, far in want.items())
+        full = lambda c: any(run(c, way, far, floor) >= far for way, far in want.items())
+        free = [c for c in floor - stepped if c in reached and near.get(c, FAR) <= SIGHT_WAY and sees(c)
+                and (ground is water or len(set(distances(ground - shut - taken - {c}, start))) >= len(reached) - 1)]  # never in a way's one cell
+        if free:
+            cells[ident] = min(free, key=lambda c: (not full(c), near[c], -sees(c), c[1], c[0]))
+            moved.append(ident)
+    return moved
+
+
 FURNITURE = frozenset("counter showcase acecase table desk bed chair sofa stool bench shelf bookshelf woodshelf kitchen kitchenset cupboard icebox machine planter plant dustbox".split())
 
 

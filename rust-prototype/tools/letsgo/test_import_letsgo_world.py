@@ -354,7 +354,8 @@ def test_beside_other_importers_the_world_claims_what_its_largest_place_takes(tm
 
 
 def test_a_run_of_named_places_takes_what_was_read_last_time_while_nothing_it_was_read_from_changed(tmp_path, monkeypatch):
-    """The reading, the layers and the added places cost every run of the standing world about seven minutes, whatever places it named."""
+    """The reading cost every run of the standing world minutes, whatever places it named. The layers and the added places are made every time:
+    a kept copy of theirs did not see every file they read."""
     ran = []
     out = game(tmp_path)
     data = tmp_path / 'data'
@@ -392,17 +393,13 @@ def test_a_run_of_named_places_takes_what_was_read_last_time_while_nothing_it_wa
     first = ran[3]      # the zone as the reading, the added places and the arenas leave it
     ran.clear()
     run(dict(only=['a']))
-    assert ran == [first], 'the zones are as the steps left them, not as the maker did'
+    assert ran == ['lay', 'added', first], 'the zones are as the reading left them, not as the maker did'
     with open(os.path.join(out, 'world', 'layers', 'a.json')) as f:
         assert f.read() == 'laid'
     (data / 'world.json').write_text('{"new": 1}')
     ran.clear()
     run(dict(only=['a']))
     assert ran[:3] == ['read', 'lay', 'added'] and '"new": 1' in ran[3]
-    (data / 'field.json').write_text('{"a layer rule": 1}')
-    ran.clear()
-    run(dict(only=['a']))
-    assert ran[:2] == ['lay', 'added'] and '"new": 1' in ran[2], 'the layers are laid again over the reading as it was kept'
     ran.clear()
     run({})
     assert ran[0] == 'read', 'a run of the whole world reads it'
@@ -473,4 +470,4 @@ def test_a_keeping_stands_whole_until_the_next_one_is_whole_and_takes_its_name(t
     read_cache.keep(kept, str(world), str(data), 'romfs')
     assert read_cache.take(kept, str(tmp_path / 'third'), str(data), 'romfs', say=lambda line: None)
     assert (tmp_path / 'third' / 'zones' / 'a.json').read_text() == 'two'
-    assert sorted(os.listdir(tmp_path / 'kept')) == ['read']
+    assert [n[:5] for n in os.listdir(kept)] == ['read-'], 'one keeping for one key, and no half of one'

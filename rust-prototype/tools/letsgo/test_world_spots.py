@@ -201,8 +201,8 @@ def test_a_seated_person_s_row_names_the_model_let_s_go_s_table_gives_their_hash
     row = {'at': (100.0, 0.0, 100.0), 'yaw': 90.0, 'scale': (1, 1, 1), 'strings': ['chairwait01'], 'mark': None, 'who': (1, 77)}
     standing = dict(row, strings=['speak01'])
     got = spots.spots('z', {1: [row, standing]}, (0, 0), 10, 10, models={77: 'tr0028_02_miniskirt'})
-    assert [s.get('model') for s in got] == ['tr0028_02_miniskirt', None]
-    assert spots.spots('z', {1: [row]}, (0, 0), 10, 10)[0].get('model') is None
+    assert [s.get('sits') for s in got] == ['tr0028_02_miniskirt', None] and not any('model' in s for s in got)
+    assert spots.spots('z', {1: [row]}, (0, 0), 10, 10)[0].get('sits') is None
 
 
 def test_the_table_of_people_gives_each_hash_the_model_named_before_it(tmp_path):

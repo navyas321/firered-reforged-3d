@@ -126,6 +126,37 @@ pub fn tray_node(side: usize) -> Node {
     }
 }
 
+/// The two sides' rows as they are now, from the live battle: what `draw` paints (and what the story proof reads of it).
+pub(super) fn live(screen: &battle_screen::Screen, field: &Field, session: &Session, director: Option<&super::battle_director::Director>) -> [Option<[Ball; SLOTS]>; 2] {
+    let trainer = screen.active && screen.integrated && !screen.battle.is_wild && field.foe_party_len() > 0;
+    if trainer {
+        let own = {
+            let mut party: Vec<(u16, u32)> = session.state.party.iter().map(|m| (m.hp, m.status)).collect();
+            // The one in battle: its live HP (the party's is written back when the battle ends).
+            if let (Some(slot), Some(mon)) = (party.get_mut(screen.party_slot), screen.battle.mons.first()) {
+                *slot = (mon.hp, mon.status);
+            }
+            let mut balls = player_balls(&party);
+            // The one in battle greys with the faint the director plays, not with the battle's own HP (which is 0 while the move still plays).
+            if let (Some(ball), Some((shown, gone))) = (balls.get_mut(screen.party_slot), director.and_then(|d| d.player.box_of(0).filter(|_| d.directing()).map(|b| (b, d.player.gone[0])))) {
+                *ball = active_ball(shown.hp, shown.status, gone);
+            }
+            balls
+        };
+        let foe = screen.battle.mons.get(1).map(|m| {
+            let mut balls = field.foe_balls(m.hp, m.status);
+            if let (Some(ball), Some((shown, gone))) = (balls.get_mut(field.foe_active_index()), director.and_then(|d| d.player.box_of(1).filter(|_| d.directing()).map(|b| (b, d.player.gone[1])))) {
+                *ball = active_ball(shown.hp, shown.status, gone);
+            }
+            balls
+        });
+        // D-575: in a trainer battle both rows stay up for the whole battle (the owner's find of 2026-12-07: they vanished after the opening).
+        rows(true, Some(own), foe)
+    } else {
+        [None, None]
+    }
+}
+
 /// Spawns each side's tray once, and each frame shows the trays in a trainer battle only and colours every dot from the live battle.
 pub fn draw(
     mut c: Commands,
@@ -196,33 +227,7 @@ pub fn draw(
         }
         return;
     }
-    let trainer = screen.active && screen.integrated && !screen.battle.is_wild && field.foe_party_len() > 0;
-    let want = if trainer {
-        let own = {
-            let mut party: Vec<(u16, u32)> = session.state.party.iter().map(|m| (m.hp, m.status)).collect();
-            // The one in battle: its live HP (the party's is written back when the battle ends).
-            if let (Some(slot), Some(mon)) = (party.get_mut(screen.party_slot), screen.battle.mons.first()) {
-                *slot = (mon.hp, mon.status);
-            }
-            let mut balls = player_balls(&party);
-            // The one in battle greys with the faint the director plays, not with the battle's own HP (which is 0 while the move still plays).
-            if let (Some(ball), Some(shown)) = (balls.get_mut(screen.party_slot), director.player.box_of(0).filter(|_| director.directing())) {
-                *ball = active_ball(shown.hp, shown.status, director.player.gone[0]);
-            }
-            balls
-        };
-        let foe = screen.battle.mons.get(1).map(|m| {
-            let mut balls = field.foe_balls(m.hp, m.status);
-            if let (Some(ball), Some(shown)) = (balls.get_mut(field.foe_active_index()), director.player.box_of(1).filter(|_| director.directing())) {
-                *ball = active_ball(shown.hp, shown.status, director.player.gone[1]);
-            }
-            balls
-        });
-        // D-575: in a trainer battle both rows stay up for the whole battle (the owner's find of 2026-12-07: they vanished after the opening).
-        rows(true, Some(own), foe)
-    } else {
-        [None, None]
-    };
+    let want = live(&screen, &field, &session, Some(&director));
     for (tray, mut node) in &mut trays {
         let display = if want[tray.0].is_some() { Display::Flex } else { Display::None };
         if node.display != display {

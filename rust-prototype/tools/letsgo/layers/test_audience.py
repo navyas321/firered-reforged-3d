@@ -5,7 +5,7 @@ import audience
 
 
 def test_every_seated_person_nobody_of_fire_red_s_was_laid_on_sits_in_the_stands_and_jessie_s_seat_stays_empty(tmp_path):
-    seat = lambda n, model, pose="chairwait01": {"id": "z:person:%d" % n, "kind": "person", "cell": [n, 0], "at": [n, 1.6, 0], "facing": "east", "pose": pose, "model": model}
+    seat = lambda n, model, pose="chairwait01": {"id": "z:person:%d" % n, "kind": "person", "cell": [n, 0], "at": [n, 1.6, 0], "facing": "east", "pose": pose, "sits": model}
     zone = {"zone": "z", "spots": [seat(0, "tr0027_02_shortpants"), seat(1, "tr0028_02_miniskirt"), seat(2, "tr0016_00_musashi"),
                                    seat(3, "tr0065_00_oldf", pose="speak01"), {"id": "z:person:4", "kind": "person", "cell": [4, 0], "pose": "chairwait01"}]}
     for folder, data in (("zones", zone), ("layers", {"zone": "z", "spots": {"npc:1": "z:person:1"}})):

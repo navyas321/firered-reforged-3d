@@ -1,0 +1,33 @@
+{
+ "id": "trainers-see-their-floor",
+ "areas": [
+  "r010d0102",
+  "r023d0102",
+  "road003",
+  "road008",
+  "road010_2",
+  "road014",
+  "road024",
+  "road025",
+  "t002gym01",
+  "t005r0304",
+  "t005r0305",
+  "t006r0315",
+  "t006r0317",
+  "t006r0322",
+  "t007gym01",
+  "t007r0801",
+  "t007r0803",
+  "t007r0804",
+  "t011r0402",
+  "t011r0405",
+  "t011r0407",
+  "t011r0408",
+  "t011r0409",
+  "t011r0411",
+  "t011r0501"
+ ],
+ "changes": "A trainer stood against a wall or behind a shut gate is moved to floor he can see, and a gate keeps out of his sight",
+ "gains": "Trainers who never noticed you now spot you as they should",
+ "at": "2.1.4"
+}

@@ -85,7 +85,7 @@ def spots(zone, lists, origin, width, height, grass_of=None, dex=None, models=No
                 if pose:
                     s['pose'] = pose
                     if pose.startswith('chairwait') and who and models and who[1] in models:      # who sits in a gym's stands
-                        s['model'] = models[who[1]]
+                        s['sits'] = models[who[1]]      # not `model`: make_zone builds a piece of every spot that has one
             if kind == 'step':
                 size = row['size'] or (CELL, CELL)
                 s['cells'] = [c for c in covered((x, z), (size[0] / CELL, size[1] / CELL), row['yaw'] + row['turn'])

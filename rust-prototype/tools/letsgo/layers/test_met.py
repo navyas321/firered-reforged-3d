@@ -121,3 +121,12 @@ def test_a_machine_read_from_one_side_is_laid_where_that_side_is_walked():
     assert met.mend_read(place, zone, layer, {}) == 1
     x, y = layer["cells"]["sign:1,1"]
     assert zone["cells"][y + 1][x] == ".", "read from below"
+
+
+def test_a_person_who_walls_every_way_of_a_scripted_walk_of_the_player_is_named():
+    zone = {"cells": ["....", "#.##", "#..."]}
+    walk = {"actor": 255, "movement": 7, "kind": "turn", "ends": [{"from": [0, 0], "to": [3, 2]}]}
+    layer = {"cells": {"npc:1": [1, 1], "npc:2": [2, 0]}, "walks": [walk]}
+    assert met.walled(zone, layer) == [(7, (0, 0), (3, 2))], "one stands in the only way"
+    assert met.walled(zone, dict(layer, walks=[walk, {"actor": 1, "movement": 8, "kind": "turn", "ends": []}])) == [], "one who walks in the scene is no wall"
+    assert met.walled(zone, dict(layer, cells={"npc:2": [2, 0]})) == []

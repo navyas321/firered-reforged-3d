@@ -1,0 +1,7 @@
+{
+ "id": "cut-tree-off-the-pier",
+ "areas": ["r023d0101", "road004_2", "road008", "road010_2", "road012", "road023", "t007r0601", "t011r0409", "town007"],
+ "changes": "A hidden item's spot no longer says where other things of a place stand",
+ "gains": "Cut trees and other things next to a hidden item stand where they belong, the tree by the sleeping Snorlax off its pier among them",
+ "at": "2.1.4"
+}
