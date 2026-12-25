@@ -145,6 +145,23 @@ def _run(walked, cell, side, sight):
     return out
 
 
+def watched(place, cells):
+    """The zone's cells the standing trainers of `place` see as far as FireRed's own trainers do, from where they stand on the zone: no
+    gate of ours is laid in them (FireRed has no door or barrier there, and one would stand between a trainer and the player)."""
+    out, rows = set(), place.get("tiles") or []
+    if not rows or not place.get("cells"):
+        return out
+    width = len(rows[0])
+    free = {(x, y) for y in range(len(rows)) for x in range(width) if not (place["cells"][y * width + x] >> 10) & 3}
+    for n in place.get("npcs", []):
+        ident, own = "npc:%d" % n["local_id"], FACES.get(n.get("movement"))
+        sight_ = int(n.get("trainer_sight") or 0)
+        if sight_ > 0 and own and ident in cells:
+            (x, y), far = cells[ident], len(_run(free, tuple(n["at"]), own, sight_))
+            out.update((x + own[0] * i, y + own[1] * i) for i in range(1, far + 1))
+    return out
+
+
 def _crossed(zone, walked):
     """The cells a shortest way from one of the zone's doors to the others goes over: where a player must pass."""
     doors = [tuple(s["cell"]) for s in zone["spots"] if s.get("kind") == "warp" and tuple(s["cell"]) in walked]

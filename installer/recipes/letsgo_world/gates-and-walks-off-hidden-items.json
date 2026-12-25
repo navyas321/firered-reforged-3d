@@ -1,0 +1,7 @@
+{
+ "id": "gates-and-walks-off-hidden-items",
+ "areas": ["r020d0105_1", "r023d0101", "t007r0601", "t007r0801", "t007r0804", "town003"],
+ "changes": "A scene's walk is no longer planned from a hidden item's spot, and a gate is laid out of a trainer's sight where it can be",
+ "gains": "People in scenes walk to where the scene happens, and fewer gates stand between a trainer and you",
+ "at": "2.1.4"
+}

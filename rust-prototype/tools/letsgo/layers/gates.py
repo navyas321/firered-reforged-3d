@@ -16,7 +16,7 @@ def made(tilesets):
     return next((MAKES[t.split("/")[-1]] for t in tilesets or () if t.split("/")[-1] in MAKES), "barrier")
 
 
-def together(piece, to, ground, pieces, taken):
+def together(piece, to, ground, pieces, taken, watched=()):
     """A gate is one thing: FireRed's own shape, set where most of its cells lie on the zone's ground, by the zone's own piece if it has
     one there, else nearest where its cells were matched one by one. -> {FireRed cell: zone cell}"""
     off = [(to[c][0] - c[0], to[c][1] - c[1]) for c in piece]
@@ -32,7 +32,7 @@ def together(piece, to, ground, pieces, taken):
         by = min((abs(px - x) + abs(pz - z) for px, pz in pieces for x, z in cells), default=NEAR + 1)
         had = set(cells)
         walls = sum(n not in ground for a, b in along for x, y in cells for n in ((x + a, y + b), (x - a, y - b)) if n not in had)
-        return (sum(c in taken for c in cells), -sum(c in ground for c in cells), by > NEAR, -walls, far, o[1], o[0])  # it shuts a way: its ends on the way's walls
+        return (sum(c in taken for c in cells), -sum(c in ground for c in cells), by > NEAR, -walls, sum(c in watched for c in cells), far, o[1], o[0])  # it shuts a way: its ends on the way's walls, and not in a trainer's sight
 
     best = min(tries, key=score)
     return {c: (c[0] + best[0], c[1] + best[1]) for c in piece}
@@ -105,7 +105,7 @@ def started(laid, named, walked):
     return [dict(g, shut=starts_shut(g.get("opens"), any(back[tuple(c)] not in walked for c in g["cells"] if tuple(c) in back))) for g in laid]
 
 
-def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False):
+def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watched=()):
     """`tiles`: {FireRed cell: the shut bits scripts set there}; `named`: [[FireRed x, y, zone x, z]]; `walked`: FireRed's walked cells.
     A gate of more than one cell is laid as one, and `named` follows it: the script sets the cells the gate stands on."""
     to = {(n[0], n[1]): (n[2], n[3]) for n in named}
@@ -122,7 +122,7 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False):
                     changed.discard(n)
                     piece.append(n)
         if len(piece) > 1 and not exact:
-            moved = together(piece, to, ground, doors, {z for c, z in to.items() if c not in piece})
+            moved = together(piece, to, ground, doors, {z for c, z in to.items() if c not in piece}, watched)
             for n in named:
                 if (n[0], n[1]) in moved:
                     n[2], n[3] = moved[(n[0], n[1])]

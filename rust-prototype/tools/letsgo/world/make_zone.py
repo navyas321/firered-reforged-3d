@@ -3395,7 +3395,7 @@ def room_walls(world, zone, dress, cells):
     if not (worn_ and found):
         return [], set(), set()
     donor, material, repeat = worn_
-    rows = [''.join('#' if (x, z) in found else '.' for x in range(len(row))) for z, row in enumerate(cells)]
+    rows = [''.join('#' if (x, z) in found else '~' if c == '~' else '.' for x, c in enumerate(row)) for z, row in enumerate(cells)]
     with open(DRESS, encoding='utf-8') as f:
         pitch = json.load(f)['room_pitch']
     model, settings = made_rooms.model_of(made_rooms.walls(rows, height, pitch, repeat), material, (donor[0], donor[1]))
@@ -3942,8 +3942,6 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
             made = pieces.by_rule(made_furniture.MADE_BY_RULE[behavior])
         else:
             source = made_furniture.source(behavior, (x, z), zone, furnished)
-            if span == 1:
-                source = made_furniture.NARROW.get(behavior, source)
             if source is None and behavior == made_furniture.acts.COMPUTER:
                 continue
             if source == 'pc':
@@ -3971,7 +3969,11 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
             hung_at.add(x)
             floor = round(floor + raised - foot, 4)
         south = behavior in made_furniture.SIGNS and model and dz > 0 and before_wall(triangles(model, zone['origin']), model, x, row, floor)
-        out.append(dict(model=uri, at=[x + span / 2 + dx * edge, floor, south or row + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
+        middle = x + span / 2 + dx * edge
+        if behavior in made_furniture.OWN_SIZE and wide > 1:      # wider than its cell: clear of the other hung things on its wall
+            others = {a['cell'][0] for a in stands if a['behavior'] in made_furniture.acts.HUNG and a['cell'][1] == z and not x <= a['cell'][0] < x + span}
+            middle = made_furniture.cleared(middle, wide, others)
+        out.append(dict(model=uri, at=[middle, floor, south or row + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
         files.update([uri], used)
     made_ledges = [row for what, row in asked if what == 'ledge']      # a made ledge wears the lip a hop wears
     barred, shut_rows = ruled_trees([row for what, row in asked if what == 'blocked'], zone)

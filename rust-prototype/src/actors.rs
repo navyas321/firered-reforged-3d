@@ -1199,6 +1199,10 @@ impl Actors {
                 _ => (display(a.at, a.task.as_ref()), a.facing),
             })
     }
+    /// Everyone the field shows now: present (their hide flag is not set) and not invisible.
+    pub fn shown(&self) -> impl Iterator<Item = &Actor> {
+        self.actors.iter().filter(|a| a.present && a.visible)
+    }
     /// Whether the person stands: present, no step under way and no movement left to play (a waiting wanderer stands).
     pub fn standing(&self, id: u16) -> bool {
         self.actors.iter().any(|a| a.object.local_id == id && a.present && a.task.as_ref().map_or(true, |t| t.remaining == 0) && a.walk.step.is_none())
@@ -1729,6 +1733,22 @@ mod tests {
         actors.remove(7, &mut state);
         assert_eq!(on(Some(&actors), Cell(0, 0), Cell(4, 2), &state).map(|t| t.1), Some(false), "taken: gone");
         assert_eq!(on(None, Cell(0, 0), Cell(4, 2), &state).map(|t| t.1), Some(false), "and gone when seen from the next map: its flag is set");
+    }
+
+    #[test]
+    fn one_whose_hide_flag_is_set_is_not_shown() {
+        let person = |id: u16, x: i32, flag: u16| serde_json::json!({"local_id": id, "at": [x, 2], "elevation": 3, "flag": flag, "movement": 0, "graphics": "OBJ_EVENT_GFX_MAN", "script": "s", "trainer_type": 0, "trainer_sight": 0});
+        let data: super::Data = serde_json::from_value(serde_json::json!({"revision": "r", "inanimate": [], "maps": {"m": {"number": [0, 0], "script": "s", "coords": [],
+            "objects": [person(1, 1, 0), person(2, 2, 48)]}}})).unwrap();
+        let mut state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let shown = |state: &crate::core::State| {
+            let mut actors = super::Actors::default();
+            actors.load(&data, "m", state, &[]).unwrap();
+            actors.shown().map(|a| a.object.local_id).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&state), [1, 2]);
+        state.events.flag_set(48);
+        assert_eq!(shown(&state), [1], "hidden by the story");
     }
 
     #[test]

@@ -8,11 +8,14 @@ import os
 from collections import deque
 
 import anchors
+import checks
 import ledges
 import walks
 
 STEPS = ((0, 1), (0, -1), (1, 0), (-1, 0))
 
+
+WATCHED = 10 ** 6  # the weight of a cell a standing trainer watches: more than any cut of cells outside every sight
 
 def cut(floor, sources, sinks, allowed, pads=()):
     """The smallest set of `allowed` cells of `floor` without which no walk leads from a source to a sink: set() where none does already,
@@ -310,6 +313,8 @@ def widen_one(case):
         weight = {c: 1 if shut_for_good(c) else 1000 for c in near - stay}
     else:
         weight = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in near - stay}  # fewest cells, then nearest the gate
+    seen_by = case.get("watched", set())  # a trainer's sight: a cell in it is taken only where nothing else parts the ways
+    weight = {c: w + (WATCHED if c in seen_by else 0) for c, w in weight.items()}
     if take and case.get("gate") == case["kind"]:  # doors: where the plan has walls beside them
         weight = {c: w + (0 if in_a_gap(c, case["floor"]) else LOOSE) for c, w in weight.items()}
     pads = case.get("pads", ())
@@ -944,6 +949,7 @@ def lay(world, maps, field=None, hand=None):
         stand = stands_for(maps[case["place"]], case["layer"])
         case["own"] = {c: {way for way, ground in case.get("fr_ground", {}).items() if stand(c) in ground} for c in case["floor"]}
         case["fr_shut"] = stands_on(maps[case["place"]], case["layer"])
+        case["watched"] = checks.watched(maps[case["place"]], case["layer"]["cells"])
         case["under"] = underfoot(maps[case["place"]], case["layer"], case["people"])
         case["until"] = next((n["until"] for n in maps[case["place"]].get("npcs", []) if n.get("until") and "npc:%d" % n["local_id"] in case["people"]), None)
         # where Let's Go's water has no current FireRed's keeps apart, a gate stands until the flag that stops the current
