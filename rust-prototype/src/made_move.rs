@@ -1587,6 +1587,12 @@ impl Made {
                 self.emit(frame, s, n, emitters, &origin, last, &mut out);
             }
             out[first..].iter_mut().for_each(|one| one.lens = lens);
+            // A tube aimed at a target has its own place far up the beam, behind the lens in a shot at the target: the parts of its
+            // file are ordered in the draw from where the file stands.
+            if !lens && emitters.iter().any(|e| e.mesh.is_some() && e.draw == "stretched") {
+                let place = self.placed("particle", s.handle, frame, &anchor).0;
+                out[first..].iter_mut().for_each(|one| one.file_place = Some(place));
+            }
             self.reach(s.handle, frame, &anchor, &mut out[first..]);
         }
         out
