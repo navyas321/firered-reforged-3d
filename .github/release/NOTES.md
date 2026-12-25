@@ -1,4 +1,4 @@
-## FireRed Reforged 3D 2.1.2 for Windows
+## FireRed Reforged 3D 2.1.3 for Windows
 
 Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own rules and story, Let's Go's look, battles right where you stand. 2.0.0 rebuilds Kanto on Let's Go's own towns, routes, caves and rooms. The whole story is in it, from Pallet Town to the Hall of Fame, then the Sevii Islands and MEWTWO.
 
@@ -28,17 +28,23 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in 2.1.2: Bill comes back out of his machine, so the story goes on past Cerulean
+### What's new in 2.1.3: Silph Co.'s locked doors, Saffron Gym's warp pads and nine people you could not reach
 
-In 2.1.0 and 2.1.1 using the PC in BILL's Sea Cottage did nothing: BILL stayed in his machine and never gave the S.S. TICKET, so the story stopped there. That is mended; a save made in those versions is not harmed, use the PC again. The list below is everything that changed since 2.1.1.
+Silph Co.'s CARD KEY doors have their signs on the doors, SAFFRON GYM's warp pads keep FireRed's rooms, and seven Trainers and a SUPER POTION that stood where nobody could get to them can be met. The list below is everything that changed since 2.1.2.
 
 **Game**
-
-- BILL's PC works again: he comes out of the machine and gives the S.S. TICKET.
+- A trainer battle's opening is in one set of fire colours from its first moment, and no longer flashes a pale sky.
+- A move's darkening covers the ground too, and the target of a hit blinks after the hit mark has died, not under it.
+- PAY DAY's coins are solid gold.
+- Moves from Brilliant Diamond draw their effect parts where that game puts them.
+- The TRAINER TOWER's elevator no longer ends its entry script with an error.
+- People who walk in a scene keep FireRed's pauses between their steps, so two no longer step onto one spot, and nobody walks onto you.
+- LOST CAVE's fog is as dim as the cave.
 
 **Maps**
-
-- Route 16's gate house: RED and the people in the upper passage are no longer hidden behind a wall.
-- On the Sevii Islands' shores the sea rocks stand in the water, not on squares of lawn.
-- Green Path's lone boulders are rocks on the sand again.
-- Ember Spa: the bathers stand in the water.
+- Silph Co.: the signs of the CARD KEY doors on floors 2 to 11 lie on their doors.
+- SAFFRON GYM: each warp pad leads to the room FireRed sends it to.
+- Seven Trainers on Routes 9, 10, 12, 17 and 21 and in Silph Co., and the SUPER POTION on the S.S. ANNE, stand where you can reach them.
+- The TANOBY chambers are built of cut stone.
+- Sevii Islands: cliffs at the coast run straight down into the sea.
+- Icefall Cave's ice no longer shows short dark streaks.
