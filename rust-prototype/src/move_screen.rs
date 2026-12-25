@@ -336,10 +336,15 @@ fn sheet() -> StandardMaterial {
     StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, double_sided: true, fog_enabled: false, ..default() }
 }
 
+/// The darkening's veils are drawn ahead of every blended part of a move: blended things are drawn by the distance of their
+/// middles, and the ground's veil, its middle nearer than a beam's, was drawn over the beam (BUG-5e1a7b4c). As a raster bias it
+/// is about a hundred thousandth of the distance, far less than the ground's veil is lifted.
+const VEIL_FIRST: f32 = -100.;
+
 /// The two veils of a darkening, one colour: the standing one and the ground's.
 fn spawn_tint(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
     let quad = meshes.add(Rectangle::new(1., 1.));
-    let material = materials.add(sheet());
+    let material = materials.add(StandardMaterial { depth_bias: VEIL_FIRST, ..sheet() });
     c.spawn((veil(TintQuad), Mesh3d(quad), MeshMaterial3d(material.clone()), Transform::default(), Visibility::Hidden));
     // The ground's veil has a mesh of its own: it is laid over the ground corner by corner (`draped`).
     let lying = meshes.add(veil_mesh(draped(&Transform::default(), &|_, _| 0.)));
