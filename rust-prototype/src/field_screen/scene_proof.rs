@@ -838,6 +838,8 @@ fn go_to_the_person(app: &mut App, about: &str) {
     let free = |c: Cell| map.terrain_walkable(c) && !people.iter().any(|p| p.1 == c);
     let (found, broken) = talk_spot(there, facing, |c| map.behavior(c) == firered_native_prototype::MB_COUNTER, |c| map.terrain_walkable(c), free, &breakable, &watched);
     let wet = found.is_some_and(|(at, _)| firered_native_prototype::surfable_behavior(map.behavior(at)));
+    // (the floor's height is read here: the map is borrowed from the app, which the lines below change)
+    let found = found.map(|(near, d)| (near, d, map.elevation(near)));
     // (the rock is smashed, the tree cut, the boulder pushed away, as the player does on his way there)
     if let Some(cell) = broken {
         for actor in app.world_mut().resource_mut::<Field>().actors.actors.iter_mut().filter(|a| a.at == cell) {
@@ -849,8 +851,7 @@ fn go_to_the_person(app: &mut App, about: &str) {
     if let (true, Some((species, pid))) = (wet, lead) {
         sim.game.surf = Some(firered_native_prototype::surf::Surfer { species, slot: 0, pid });
     }
-    if let Some((near, d)) = found {
-        let elevation = map.elevation(near);
+    if let Some((near, d, elevation)) = found {
         (sim.game.position, sim.game.facing, sim.game.elevation) = (near, d, elevation);
         let free = firered_native_prototype::free::Controller::new(&sim.game);
         sim.free = free;
