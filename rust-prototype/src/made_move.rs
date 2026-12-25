@@ -65,7 +65,7 @@ pub struct Step {
     pub point: Vec<[f32; 3]>,
     /// Per cent of the way a travel goes (0: not said, all of it).
     pub rate: f32,
-    /// How a change runs from `at` to `to`: 0 even, any other number eased (which curve each is, is not known).
+    /// How a change runs from `at` to `to`: 0 even, any other number eased (a camera's: `eased`).
     pub ease: u32,
     /// A Pokemon's clips run this many times as fast.
     pub speed: f32,
@@ -576,7 +576,18 @@ pub struct Camera {
     pub from: Option<Shot>,
     pub to: Option<Shot>,
     pub k: f32,
-    pub smooth: bool,
+    pub ease: u32,
+}
+
+/// How far a camera is along its way at share `k` of its step's time, by the step's ease number. 8 runs fast first and 7 slow
+/// first (read from Let's Go's own HYPER BEAM; the third power is our pick); any other but 0 a smooth step (not read).
+pub fn eased(ease: u32, k: f32) -> f32 {
+    match ease {
+        0 => k,
+        7 => k * k * k,
+        8 => 1. - (1. - k) * (1. - k) * (1. - k),
+        _ => k * k * (3. - 2. * k),
+    }
 }
 
 /// How the first two pictures of `slide` lie at `age` frames: `[times across, times down, slid across, slid down]`, the slide kept
@@ -962,7 +973,7 @@ impl Made {
 
     /// The camera at a frame: a step that takes no time is a cut.
     pub fn camera(&self, frame: f32) -> Camera {
-        let mut now = Camera { from: None, to: None, k: 1., smooth: false };
+        let mut now = Camera { from: None, to: None, k: 1., ease: 0 };
         for s in self.steps.iter().filter(|s| s.at <= frame) {
             let to = match s.what.as_str() {
                 "camera_to" => Some(Shot { who: s.who, node: s.node, eye: s.pos, look: s.look, fov: s.fov, own: false }),
@@ -980,7 +991,7 @@ impl Made {
                 _ => continue,
             };
             let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
-            now = Camera { from: now.to, to, k, smooth: s.ease != 0 };
+            now = Camera { from: now.to, to, k, ease: s.ease };
         }
         now
     }
@@ -3089,9 +3100,42 @@ mod tests {
                 {"at":0,"to":40,"do":"camera_shake","srate":10,"erate":10,"dec":5,"axis":2}]},"files":{}}"#,
         )
         .expect("the made-up move reads");
-        assert_eq!((m.camera(5.).smooth, m.camera(25.).smooth), (false, true));
+        assert_eq!((m.camera(5.).ease, m.camera(25.).ease), (0, 7));
         assert!(m.shake(1.) > 0. && m.shake(3.) > 0. && m.shake(5.) < 0. && m.shake(9.) > 0.);
         assert_eq!((m.shake_axis(5.), m.shake_axis(50.)), (2, 0));
+    }
+
+    #[test]
+    fn a_cameras_ease_8_runs_fast_first_and_ease_7_slow_first() {
+        let at = |ease, k| super::eased(ease, k);
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-5, "{a} is not {b}");
+        near(at(8, 0.25), 0.578125);
+        near(at(8, 0.5), 0.875);
+        near(at(7, 0.5), 0.125);
+        for other in [3, 5, 9] {
+            near(at(other, 0.5), 0.5);
+            near(at(other, 0.25), 0.15625);
+        }
+        near(at(0, 0.25), 0.25);
+    }
+
+    #[test]
+    fn hyper_beams_lens_has_left_the_smoke_by_the_time_it_fills_the_target() {
+        // Its two camera steps round the hit (Let's Go's waza 63), in Let's Go's own units about the target's point.
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":440,"steps":[
+                {"at":260,"to":338,"do":"camera_to","pos":[120,20,340],"look":[0,10,40]},
+                {"at":339,"to":440,"do":"camera_to","pos":[240,30,600],"look":[0,15,0],"ease":8}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let lens = |frame: f32| {
+            let c = m.camera(frame);
+            let (from, to, k) = (c.from.expect("a shot before").eye, c.to.expect("a shot").eye, super::eased(c.ease, c.k));
+            (0..3).map(|i| (from[i] + (to[i] - from[i]) * k).powi(2)).sum::<f32>().sqrt() / 100.
+        };
+        assert!((lens(355.) - 4.76).abs() < 0.01, "{}", lens(355.));
+        assert!((lens(376.) - 5.74).abs() < 0.01, "{}", lens(376.));
+        assert!((lens(440.) - 6.47).abs() < 0.01, "{}", lens(440.));
     }
 
     /// A particle that flies along +x at a tenth of a metre a frame, and its child emitter.
