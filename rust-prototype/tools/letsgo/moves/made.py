@@ -172,9 +172,10 @@ def shifted(e, seen, map_, slots=(), unnamed=()):
     words, place = e.get('said') or {}, dict((e.get('places') or [{}, {}, {}])[2])
     joins = [words.get(word, 0) for word in ('_AlphaTexture2BlendType', '_ColorTexture2BlendType')]
     moves = any(key in place for key in ('slide', 'at', 'chance'))
+    whole = (third or {}).get('cells', 1) == 1
     repeat = (third or {}).get('repeat') or [1, 1]
     if (not third or not third.get('file') or 'wrap' not in e['picture'] or not third.get('wrap') or None in third['wrap']
-            or (third.get('across') or 1, third.get('down') or 1) != (1, 1) or max(joins) > 2 or (list(repeat) != [1, 1] and moves)):
+            or (third.get('across') or 1, third.get('down') or 1) != (1, 1) or max(joins) > 2 or (list(repeat) != [1, 1] and not whole and moves)):
         e['unmasked'] = True
         return
     worn = named(third)
@@ -182,9 +183,8 @@ def shifted(e, seen, map_, slots=(), unnamed=()):
         if blend:
             worn[key] = ('add', 'subtract')[blend - 1]
     e['picture']['third'] = worn
-    e['picture']['wrap'].append(third['wrap'])
-    if list(repeat) != [1, 1]:
-        place['times'] = [t * r for t, r in zip(place.get('times', [1.0, 1.0]), repeat)]
+    # (a picture drawn twice is exported doubled, as `_apart_one` takes it)
+    e['picture']['wrap'].append(['repeat' if whole and n == 2 and w == 'mirror' else w for n, w in zip(repeat, third['wrap'])])
     if place:
         e['mask'] = place
 
