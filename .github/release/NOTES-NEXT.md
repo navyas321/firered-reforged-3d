@@ -45,6 +45,7 @@ A battle now opens as Let's Go's does, the water and the outdoor light take its 
 - A follower you talk to shows that it is happy, puzzled, lonely or cross, by how close you are.
 - Howl, Lock-On, Baton Pass, Mind Reader, Arm Thrust, Poison Fang, Overheat and Synthesis now play Brilliant Diamond's own effects.
 - Sky Attack plays as Let's Go made it.
+- Swords Dance, Bind, Horn Attack, Wrap, Seismic Toss, Withdraw, Lick, Clamp, Kinesis and Crabhammer play with Let's Go's own effects; Bone Club, Sharpen and Iron Tail gain their shine, and Pay Day's coins glint.
 - 22 moves that neither Let's Go nor Brilliant Diamond animates now borrow a like move's effect: Return plays Body Slam's, and Spider Web plays String Shot's.
 - In caves a rock wall stands behind the battle instead of black.
 - Hyper Beam's burst, Confusion and Teleport bend the air behind them; Poison Powder, Stun Spore and Sleep Powder show a wavering grain.
