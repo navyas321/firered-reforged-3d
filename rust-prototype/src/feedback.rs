@@ -199,6 +199,23 @@ fn end(c: &mut Commands, run: &Run) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    /// The pass is a render pipeline of its own, built on the first move that uses it, and until then it draws nothing: a camera that cleared its
+    /// picture to the window's colour showed that colour over the whole battle for those frames.
+    #[test]
+    fn the_trail_pass_clears_to_nothing_until_it_draws() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>().init_resource::<Assets<FeedbackMaterial>>();
+        let camera = app
+            .world_mut()
+            .run_system_once(|mut c: Commands, mut images: ResMut<Assets<Image>>, mut materials: ResMut<Assets<FeedbackMaterial>>| {
+                super::start(&mut c, &mut images, &mut materials, Handle::default(), UVec2::new(16, 9), 0., (Vec4::ZERO, Vec4::ZERO), Vec4::ZERO).camera
+            })
+            .unwrap();
+        let clear = &app.world().get::<Camera>(camera).unwrap().clear_color;
+        assert!(matches!(clear, bevy::camera::ClearColorConfig::Custom(colour) if colour.alpha() == 0.), "{clear:?}");
+    }
 
     /// The first pictures of a run take nothing of the last one; after them the game's weight, the turn in radians.
     #[test]
