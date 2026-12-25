@@ -62,6 +62,7 @@ pub struct Step {
     pub motion: u32,
     pub offset: [f32; 3],
     /// A follow step: where the model's named point stands, a frame a place from the step's start (the last one stays).
+    #[serde(deserialize_with = "points")]
     pub point: Vec<[f32; 3]>,
     /// Per cent of the way a travel goes (0: not said, all of it).
     pub rate: f32,
@@ -97,6 +98,26 @@ pub struct Step {
     /// way (bits: 1 up and down, 2 sideways, 4 along; guessed).
     pub dec: f32,
     pub axis: u32,
+    /// `particle_length`: the length its card has as made, in the game's units (the file's 50 is 0.5 m).
+    pub base: f32,
+    /// `particle_to_point`: 1: the height is a trainer's waist's, whatever its point says.
+    pub waist: u32,
+    /// `particle_to_point`: how many frames it takes to get there (0: at once).
+    pub frames: f32,
+}
+
+/// A step's `point`: a follow step's places, one a frame, or the one place a particle is sent to.
+fn points<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<[f32; 3]>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Said {
+        One([f32; 3]),
+        Each(Vec<[f32; 3]>),
+    }
+    Ok(match Said::deserialize(from)? {
+        Said::One(place) => vec![place],
+        Said::Each(places) => places,
+    })
 }
 
 /// The screen's feedback at a frame: `weight` of the last picture over the new one, that picture at `zoom` of its size, turned
@@ -415,6 +436,12 @@ struct File {
     format: u32,
     #[serde(rename = "move")]
     made: Move,
+    /// The moments an event's file names (the ball light: `unseen`, `appear`, ...), in its own frames.
+    #[serde(default)]
+    marks: HashMap<String, f32>,
+    /// The camera baked for it, in the form of the battle's views.
+    #[serde(default)]
+    view: Option<crate::battle_waiting::Clip>,
     files: HashMap<String, Vec<Emitter>>,
     /// The effect model Setup made whole for each name a `model` step gives.
     #[serde(default)]
@@ -468,6 +495,8 @@ pub struct Made {
     steps: Vec<Step>,
     /// A chain attack's own frames of each hit (empty: the move is one piece).
     hits: Vec<[f32; 2]>,
+    pub marks: HashMap<String, f32>,
+    pub view: Option<crate::battle_waiting::Clip>,
     pub files: HashMap<String, Vec<Emitter>>,
     pub models: HashMap<String, String>,
     animated: Vec<String>,
@@ -515,6 +544,8 @@ impl Anchor {
 pub const AHEAD: u32 = 0x100;
 /// The game's number for the mouth.
 const MOUTH: u32 = 2;
+/// A trainer's waist, in the game's units (Brilliant Diamond places the far point of the ball's light at 120).
+const WAIST: f32 = 120.;
 
 /// The camera of a move at one step: whom it is placed by, its own place and the place it looks at, and its lens (0: the battle's).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -871,7 +902,7 @@ impl Made {
                 second.screen = screen;
             }
         }
-        Ok(Made { screen, rate, end, steps, hits, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None })
+        Ok(Made { screen, rate, end, steps, hits, marks: file.marks, view: file.view, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None })
     }
 
     /// The frames the look of the engine's hit number `turn` plays: the whole move, or a chain attack's window for that hit (the last
@@ -1355,6 +1386,13 @@ impl Made {
                 }
                 Some("_move") if s.relative != 0 => Anchor { pos: now.unwrap_or(user.pos), yaw }.place(s.pos),
                 Some("_move") => field.place(s.pos),
+                // To a point told from a Pokemon (the ball light's far point, beside and behind it).
+                Some("_to_point") => {
+                    let beside = anchor(s.who.min(1), 0);
+                    yaw = beside.yaw;
+                    let Some(&[x, y, z]) = s.point.first() else { continue };
+                    beside.place([x, if s.waist != 0 { WAIST } else { y }, z])
+                }
                 // To a model: where that one stands at this frame (its node is not read).
                 Some("_to_model") => self.placed("model", s.model as u32, s.at, anchor).0,
                 // Let go by its model: it stays where it was with that one then.
@@ -1367,7 +1405,9 @@ impl Made {
                 _ => continue,
             };
             let from = now.unwrap_or(to);
-            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            // A particle sent to a point says its own time on the way; any other change runs over its step.
+            let over = if s.what.ends_with("_to_point") { s.frames } else { s.to - s.at };
+            let k = if over > 0. { ((frame - s.at) / over).clamp(0., 1.) } else { 1. };
             now = Some(std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k));
         }
         // A particle that goes with a model stands where that one does at every frame, `offset` beside it, from its step on.
@@ -1447,8 +1487,28 @@ impl Made {
                 self.emit(frame, s, n, emitters, &origin, last, &mut out);
             }
             out[first..].iter_mut().for_each(|one| one.lens = lens);
+            self.reach(s.handle, frame, &anchor, &mut out[first..]);
         }
         out
+    }
+
+    /// A particle whose length is stretched to a Pokemon's point (`particle_length`): its card starts where its place is, lies
+    /// toward that point and is at the step's end as long as the way there. Before the step it keeps its own length.
+    fn reach(&self, handle: u32, frame: f32, anchor: &dyn Fn(usize, u32) -> Anchor, sprites: &mut [Sprite]) {
+        let Some(p) = self.steps.iter().rev().find(|p| p.what == "particle_length" && p.handle == handle && p.base > 0.) else { return };
+        let to = anchor(p.who.min(1), p.node).pos;
+        let k = if p.to > p.at { ((frame - p.at) / (p.to - p.at)).clamp(0., 1.) } else if frame >= p.at { 1. } else { 0. };
+        for one in sprites {
+            let way: [f32; 3] = std::array::from_fn(|i| to[i] - one.pos[i]);
+            let far = way.iter().map(|v| v * v).sum::<f32>().sqrt();
+            if far < 1e-4 {
+                continue;
+            }
+            let long = one.size[1] * (1. + (far / (p.base * UNIT) - 1.) * k);
+            let way = way.map(|v| v / far);
+            (one.size[1], one.along, one.turn) = (long, Some(way), 0.);
+            one.pos = std::array::from_fn(|i| one.pos[i] + way[i] * long * 0.5);
+        }
     }
 
     /// The emitters of a particle file that hangs on a mouth, their push turned with it: what a file pushes up leaves the
@@ -1779,6 +1839,10 @@ const STATUS_FILES: [(&str, &str); 7] = [
     ("es007", "B_ANIM_STATUS_INFATUATION"),
 ];
 
+/// Let's Go's own sequences of the ball's light: the two send-outs at a battle's start, the one in mid battle, the recall at a
+/// switch and the return at a faint. Each is played under its own name.
+const EVENT_FILES: [&str; 5] = ["ee410", "ee420", "ee630", "ee610", "ee620"];
+
 /// The files Setup made under `made`, each as (the name it is played by, its file's stem): a status's sequence (`STATUS_FILES`)
 /// and `<number>.json` under the game's name for that number. Which are made is Setup's to say; a file under a number no shipped
 /// move has is left alone.
@@ -1786,6 +1850,7 @@ fn made_files(made: &std::path::Path) -> Vec<(&'static str, String)> {
     let Ok(entries) = std::fs::read_dir(made) else { return Vec::new() };
     let stems: Vec<String> = entries.filter_map(|e| Some(e.ok()?.file_name().to_str()?.strip_suffix(".json")?.to_string())).collect();
     let mut out: Vec<(&'static str, String)> = STATUS_FILES.iter().filter(|(stem, _)| stems.iter().any(|s| s == stem)).map(|&(stem, name)| (name, stem.to_string())).collect();
+    out.extend(EVENT_FILES.iter().filter(|name| stems.iter().any(|s| s == *name)).map(|&name| (name, name.to_string())));
     let numbers: Vec<u32> = stems.iter().filter_map(|s| s.parse().ok()).collect();
     if !numbers.is_empty() {
         // FireRed's numbers and, above them, the added moves' (core::Data::source).
@@ -1968,6 +2033,81 @@ mod tests {
         let mut names: Vec<_> = found.keys().copied().collect();
         names.sort_unstable();
         assert_eq!(names, ["MOVE_DUAL_WINGBEAT", "MOVE_GROWL", "MOVE_JUMP_KICK"]);
+    }
+
+    /// The ball light's five files are played under their own sequence names, and a folder without them gives none.
+    #[test]
+    fn the_ball_lights_files_are_taken_under_their_own_names() {
+        let dir = std::env::temp_dir().join(format!("made-events-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        assert!(read(&dir).is_empty(), "no file, no look");
+        let one = r#"{"format":1,"move":{"rate":60,"end":1,"steps":[]},"files":{}}"#;
+        for name in ["ee410", "ee420", "ee430", "ee610", "ee620", "ee630"] {
+            std::fs::write(dir.join(format!("letsgo_effects/made/{name}.json")), one).expect("file");
+        }
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        let mut names: Vec<_> = found.keys().copied().collect();
+        names.sort_unstable();
+        assert_eq!(names, ["ee410", "ee420", "ee610", "ee620", "ee630"]);
+    }
+
+    /// The recall's light in the numbers of its design: the beam's root stands beside and behind the Pokemon at a trainer's waist,
+    /// the beam reaches its middle (node 15), and the swirl goes from there to the root.
+    fn ball_light() -> Made {
+        Made::parse(
+            r#"{"format":1,"marks":{"unseen":36},"view":{"name":"ee610","fps":60,"avoid":[],"fov":[0.5],"position":[[0,1,5]],"rotation":[[0,0,0,1]]},
+              "move":{"rate":60,"end":87,"steps":[
+                {"at":11,"to":55,"do":"particle","handle":1,"file":"line"},
+                {"at":11,"to":55,"do":"particle_to_point","handle":1,"point":[250,0,-500],"waist":1,"frames":0},
+                {"at":12,"to":22,"do":"particle_length","handle":1,"who":0,"node":15,"base":50},
+                {"at":37,"to":84,"do":"particle","handle":2,"file":"swirl"},
+                {"at":37,"to":37,"do":"particle_place","handle":2,"who":0,"node":15,"pos":[0,0,0]},
+                {"at":39,"to":84,"do":"particle_to_point","handle":2,"point":[250,0,-500],"waist":1,"frames":12},
+                {"at":21,"to":35,"do":"scale","who":0,"scale":[0.01,0.01,0.01]},
+                {"at":36,"to":36,"do":"visible","who":0,"visible":0}]},
+              "files":{"line":[{"count":1,"every":100,"duration":1,"life":100,"size":[40,50,70],"draw":"flat","follows":true}],
+                       "swirl":[{"count":1,"every":100,"duration":1,"life":100,"size":[40,50,70],"follows":true}]}}"#,
+        )
+        .expect("the made-up light reads")
+    }
+
+    fn subject(who: usize, node: u32) -> Anchor {
+        let height = if node == 15 { 0.6 } else { 0. };
+        Anchor { pos: [0., height, if who == 0 { 0. } else { 6. }], yaw: 0. }
+    }
+
+    fn near(a: [f32; 3], b: [f32; 3]) -> bool {
+        (0..3).all(|i| (a[i] - b[i]).abs() < 0.01)
+    }
+
+    #[test]
+    fn the_beam_starts_beside_the_trainer_and_reaches_the_pokemons_middle() {
+        let m = ball_light();
+        let root = |s: &Sprite| -> [f32; 3] { let way = s.along.expect("it points at the Pokemon"); std::array::from_fn(|i| s.pos[i] - way[i] * s.size[1] * 0.5) };
+        let first = m.sprites(11., subject)[0].clone();
+        assert!(near(root(&first), [2.5, 1.2, -5.0]) && (first.size[1] - 0.5).abs() < 0.001, "{first:?}");
+        let full = m.sprites(22., subject)[0].clone();
+        assert!(near(root(&full), [2.5, 1.2, -5.0]) && (full.size[1] - 5.62).abs() < 0.05 && (full.size[0] - 0.4).abs() < 0.001, "{full:?}");
+        assert!(near(std::array::from_fn(|i| full.pos[i] + full.along.expect("way")[i] * full.size[1] * 0.5), [0., 0.6, 0.]), "its end is on the middle: {full:?}");
+    }
+
+    #[test]
+    fn the_swirl_goes_from_the_pokemons_middle_to_the_beams_root() {
+        let m = ball_light();
+        let swirl = |frame: f32| m.sprites(frame, subject).into_iter().find(|s| s.file == "swirl").expect("the swirl lives").pos;
+        assert!(near(swirl(39.), [0., 0.6, 0.]), "{:?}", swirl(39.));
+        assert!(near(swirl(84.), [2.5, 1.2, -5.0]) && near(swirl(51.), [2.5, 1.2, -5.0]), "there after its 12 frames: {:?}", swirl(51.));
+    }
+
+    #[test]
+    fn the_pokemon_shrinks_and_is_gone_and_the_file_says_its_marks_and_view() {
+        let m = ball_light();
+        let scale = m.stage(28., subject).scale[0][0];
+        assert!(scale > 0.01 && scale < 1., "{scale}");
+        assert!(!m.stage(36., subject).visible[0] && m.stage(20., subject).visible[0]);
+        assert_eq!(m.marks.get("unseen"), Some(&36.));
+        assert_eq!(m.view.as_ref().map(|v| (v.name.as_str(), v.position.len())), Some(("ee610", 1)));
     }
 
     /// A status condition's own made file, named by its sequence, is played under the name the battle asks by; a sequence
