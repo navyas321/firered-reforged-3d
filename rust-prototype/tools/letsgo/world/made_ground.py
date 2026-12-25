@@ -932,8 +932,8 @@ def course_mesh(courses, wear):
             out.append(b)
         return out
     whole = shared_whole([side for sides_ in courses.values() for side in sides_]) - set(uneven)
-    # a whole number that keeps a cave's rim coordinate above zero (its u goes by x - z of a line's foot)
-    past = 1 + math.ceil(max([line[0][2] - line[0][0] for side in courses.get('course_cave', ()) for line in side], default=0))
+    # a whole number that keeps a cave's rim coordinate above zero (its u goes by x - z of a line's middle)
+    past = 1 + math.ceil(max([(line[0][2] + line[-1][2] - line[0][0] - line[-1][0]) / 2 for side in courses.get('course_cave', ()) for line in side], default=0))
     for role, sides_ in sorted(courses.items()):
         profiles = wear[role][1]
         faces_, normals = [], {}
@@ -959,8 +959,9 @@ def course_mesh(courses, wear):
                         have[i] += n[i] / length
                 rows = band['rows']
                 worn = all(r['fringe'] for r in rows)
-                # a cave's picture runs by (x - z) of each upright line's foot: no shear up the slope, one value where two faces meet
-                feet = [side[i][0] for i in (0, 1, 1, 0)] if role == 'course_cave' else None
+                # a cave's picture runs by (x - z) of each upright line's middle, from foot and crest: no shear up the slope, one value on a
+                # line two faces share, and lines that start at one point of an inside corner still differ (no level stripes)
+                feet = [[(side[i][0][k] + side[i][-1][k]) / 2 for k in range(3)] for i in (0, 1, 1, 0)] if role == 'course_cave' else None
                 faces_.append((q, rows, worn, along, made[band['course']], feet))
         for q, rows, worn, along, profile, feet in faces_:
             for i, (p, row) in enumerate(zip(q, (rows[0], rows[0], rows[1], rows[1]))):
