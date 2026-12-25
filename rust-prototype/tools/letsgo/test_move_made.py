@@ -392,6 +392,32 @@ def test_a_light_table_is_not_laid_on_a_meshes_picture(tmp_path):
         assert img.convert('RGBA').getpixel((4, 4)) == (230, 200, 28, 255)
 
 
+def test_a_meshes_light_tables_are_put_together_as_its_own_program_reads_them(tmp_path):
+    """The stone's program reads its first ramp the emitter's number further on (0.3) and adds the second times the other (0.3)."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    Image.new('RGBA', (8, 8), (200, 200, 200, 255)).save(tmp_path / 'pictures' / 'fxpt_cmn_white001_m.png')
+    step, rise = Image.new('RGBA', (256, 8)), Image.new('RGBA', (256, 8))
+    for x in range(256):
+        for y in range(8):
+            step.putpixel((x, y), (253 if x >= 179 else 0,) * 3 + (255,))
+            rise.putpixel((x, y), (x, x, x, 255))
+    step.save(tmp_path / 'pictures' / 'fxpt_cmn_lt002_m.png')
+    rise.save(tmp_path / 'pictures' / 'fxpt_cmn_lt001_m.png')
+    words = {'_ColorTexture1BlendType': 0, '_AlphaTexture1BlendType': 0, '_ColorTexture2BlendType': 0, '_AlphaTexture2BlendType': 0}
+    further = {1: {'file': 'pictures/fxpt_cmn_lt002_m.png'}, 2: {'file': 'pictures/fxpt_cmn_lt001_m.png'}}
+    e = {'mesh': {}, 'lit': [0.3, 0.3], 'picture': {'file': 'pictures/fxpt_cmn_white001_m.png'}}
+    made.bake(e, words, further, {}, str(tmp_path))
+    assert 'lit' not in e and e['light']['linear'] and e['light']['across'] == e['light']['down'] == e['light']['frames'] == 1
+    with Image.open(tmp_path / e['light']['file']) as img:
+        ramp = img.convert('RGB')
+        assert ramp.size[0] == 256
+        # turned away (u 0) the second colour; at u 0.43 the first ramp is already read past its step
+        assert ramp.getpixel((0, 0)) == (0, 0, 0) and ramp.getpixel((101, 0))[0] == 0 and ramp.getpixel((104, 0))[0] == 253
+        assert ramp.getpixel((255, 0))[:2] == (253, 76)
+    assert 'light' in made.DRAWN
+
+
 def test_a_models_own_animation_settings_named_as_it_is_made_leave_nothing_out():
     model = {'do': 'model', 'at': 2, 'to': 9, 'handle': 3, 'file': 'x/made_hand.gfbmdl'}
     settings = lambda at, name: {'do': 'model_config', 'at': at, 'to': at, 'handle': 3, 'file': 'anm/%s.gfbanmcfg' % name}

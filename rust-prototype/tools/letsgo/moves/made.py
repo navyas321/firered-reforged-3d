@@ -361,6 +361,7 @@ def lay(files, infos, out_dir):
     for name, emitters in files.items():
         for e in emitters:
             if not e.get('picture'):
+                e.pop('lit', None)
                 continue
             words, further = e.pop('said', None), e.pop('pictures', {})
             apart = {k: v for k, v in (words or {}).items() if 'BlendType' not in k}
@@ -408,6 +409,28 @@ def light_table(one):
     return stem.startswith('fxpt_cmn_lt') or stem.split('-')[0].split('.')[0].endswith('_lta')
 
 
+def light_picture(first, second, lit, out_dir):
+    """One 256 x 1 picture of a mesh's light tables, read across by how the face stands to the light: red, how much of the first
+    colour (the first table, read `lit[0]` further on); green, what is added (the second table times `lit[1]`)."""
+    from PIL import Image
+
+    def row(one):
+        with Image.open(os.path.join(out_dir, one['file'])) as img:
+            red = img.convert('RGBA').getchannel('R').resize((256, img.size[1]))
+        return [red.getpixel((x, 0)) for x in range(256)]
+
+    shift, strength = lit
+    mix = row(first)
+    added = row(second) if second and light_table(second) else [0] * 256
+    out = Image.new('RGB', (256, 1))
+    out.putdata([(mix[min(round(x + shift * 255), 255)], min(round(added[x] * strength), 255), 0) for x in range(256)])
+    told = '%s %s %g %g' % (first['file'], second and second['file'], shift, strength)
+    rel = 'made/pictures/light-%s.png' % hashlib.md5(told.encode()).hexdigest()[:8]
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    out.save(os.path.join(out_dir, rel))
+    return dict(file=rel, across=1, down=1, frames=1, linear=True)
+
+
 def bake(e, words, further, infos, out_dir):
     """The emitter's picture by its block's words, as Brilliant Diamond's: each picture's channels (`bd_particles.picture_of`), the further
     ones joined to the first (`combined`). A mesh whose pictures slide apart cannot be joined: it is marked (`lacks`)."""
@@ -422,6 +445,9 @@ def bake(e, words, further, infos, out_dir):
         return (stem, *bd_particles.picture_of(image, words, k))
 
     picture = e['picture']
+    lit, ramp = e.pop('lit', None), further.get(1)
+    if lit and 'mesh' in e and ramp and light_table(ramp):
+        e['light'] = light_picture(ramp, further.get(2), lit, out_dir)
     stem, ends, image = held(picture, 0)
     layers, told = [], []
     sliding = 'mesh' in e and 'second' in picture
@@ -576,7 +602,7 @@ STOOD_IN = frozenset(('damage',))
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
 DRAWN = frozenset(('slide', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
-                   'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade'))
+                   'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'light'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode')
 # Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).

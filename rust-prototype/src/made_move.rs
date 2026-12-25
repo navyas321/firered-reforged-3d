@@ -330,6 +330,10 @@ pub struct Emitter {
     /// Let's Go: the part fades by how squarely its face is to the eye, between these two numbers (`view_fade_at`).
     #[serde(default)]
     pub view_fade: Option<[f32; 2]>,
+    /// Let's Go: a mesh's light tables put together (moves/made.py, `light_picture`): read across by how its face stands to the
+    /// light, red mixes the second colour into the first and green is added.
+    #[serde(default)]
+    pub light: Option<Picture>,
     /// Let's Go: no depth test, so it is laid over whatever stands before it (moves/FORM.md, `through`).
     #[serde(default)]
     pub through: bool,
@@ -1657,6 +1661,8 @@ impl Made {
             let turn = if e.draw != "stretched" { turn } else if e.rotation.cos() < -0.999 { std::f32::consts::PI } else { 0. };
             // The material's word says whether the second colour is used; without it, a mask picture's or a mixing material's.
             let (combine, used) = match e.combine.as_str() {
+                // A lit mesh: its light tables mix its two colours, whatever its picture's word says.
+                _ if e.light.is_some() && e.mesh.is_some() => (Combine::Mix, true),
                 "add" => (Combine::Add, true),
                 "mix" => (Combine::Mix, true),
                 "colour" | "picture" => (Combine::Product, false),
@@ -3148,6 +3154,9 @@ mod tests {
         let two = r#"{"count":1,"life":100,"size":[1,1,1],"colour":[[0,1,0,0]],"colour_2":[[0,0,0,1]],"combine":"WORD"}"#;
         assert_eq!(at(&lets_go(&two.replace("WORD", "picture")), 1.).second, None);
         assert_eq!(at(&lets_go(&two.replace("WORD", "add")), 1.).combine, Combine::Add);
+        // a lit mesh: its light tables mix the two colours, whatever its picture's word says
+        let rock = two.replace("\"WORD\"", r#""picture","mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]},"light":{"file":"l","across":1,"down":1,"frames":1,"linear":true}"#);
+        assert_eq!(at(&lets_go(&rock), 1.).second, Some([0., 0., 1.]));
         let gain = r#"{"count":1,"life":100,"size":[1,1,1],"alpha_2":[[0.22,1],[1,0]],"alpha_gain":GAIN}"#;
         let [with, without] = ["true", "false"].map(|g| at(&lets_go(&gain.replace("GAIN", g)), 61.).rgba[3]);
         assert!((with / without - 0.5).abs() < 0.05, "{with} {without}");

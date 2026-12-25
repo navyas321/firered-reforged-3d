@@ -14,7 +14,7 @@ const SHADER: Handle<Shader> = uuid_handle!("2f8a6d51-7c34-4b0e-9d18-5a63c2e91b4
 pub(super) const WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
 #import bevy_pbr::view_transformations::depth_ndc_to_view_z
-#import bevy_pbr::mesh_view_bindings::view
+#import bevy_pbr::mesh_view_bindings::{view, lights}
 
 struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
@@ -49,7 +49,19 @@ fn laid(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>) -> vec2<f32> {
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let one = textureSample(picture, picture_sampler, laid(in.uv, p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
     // With no second picture the texture is plain white and changes nothing.
-    let two = textureSample(worn, worn_sampler, laid(in.uv, p.over, p.wrap.zw));
+    var two = textureSample(worn, worn_sampler, laid(in.uv, p.over, p.wrap.zw));
+    // y 3: a lit mesh. What it wears is its light tables, read by how its face stands to the sun (1 facing it, 0 turned away),
+    // not a picture laid on it.
+    var table = vec2<f32>(0.0);
+    if (p.added.y > 2.5) {
+        var sun = vec3<f32>(0.0, 1.0, 0.0);
+        if (lights.n_directional_lights > 0u) {
+            sun = lights.directional_lights[0].direction_to_light;
+        }
+        let across = 0.5 + 0.5 * dot(normalize(in.world_normal), sun);
+        table = textureSampleLevel(worn, worn_sampler, vec2<f32>(across, 0.5), 0.0).rg;
+        two = vec4<f32>(1.0);
+    }
     var t = one * two;
     // x: the second picture's alpha is added to the first's (1) or taken from it (2), not multiplied.
     if (p.join.x > 1.5) {
@@ -65,7 +77,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     // y: how the two colours meet the picture: 0 mixed by it, 1 the first times it, 2 that plus the second.
     var colour = mix(p.second.rgb, p.first.rgb, t.rgb);
-    if (p.added.y > 1.5) {
+    if (p.added.y > 2.5) {
+        colour = mix(p.second.rgb, p.first.rgb, table.x) * t.rgb + vec3<f32>(table.y);
+    } else if (p.added.y > 1.5) {
         colour = p.first.rgb * t.rgb + p.second.rgb;
     } else if (p.added.y > 0.5) {
         colour = p.first.rgb * t.rgb;
