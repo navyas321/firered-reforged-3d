@@ -362,3 +362,23 @@ def test_a_mesh_whose_file_names_no_picture_wears_a_plain_white_one(tmp_path, mo
     assert 'picture' not in borrowed and 'picture' not in speck
     # and it stands: one born as the last one ends, where the file fires it once
     assert (jet['loop'], jet['every'], jet['duration']) == (True, jet['life'], jet['life'])
+
+
+def test_a_picture_the_file_takes_for_its_see_through_alone_is_white(tmp_path):
+    """`combine` colour: the particle's colour, the picture's own taken as white. A grey mask drawn as a colour too made the
+    fountain's plume a faint grey where Let's Go's is white."""
+    from PIL import Image
+    out = tmp_path / 'effects'
+    (out / 'made' / 'pictures').mkdir(parents=True)
+    Image.new('RGBA', (4, 4), (60, 60, 60, 60)).save(out / 'made' / 'pictures' / 'mask.png')
+    Image.new('RGBA', (4, 4), (60, 60, 60, 255)).save(out / 'made' / 'pictures' / 'solid.png')
+    def made(name, combine):
+        e = {'combine': combine, 'picture': {'file': 'made/pictures/%s.png' % name, 'across': 1, 'down': 1, 'frames': 1}}
+        made_effects.white(e, str(out))
+        with Image.open(out / e['picture']['file']) as img:
+            return img.convert('RGBA').getpixel((1, 1))
+    assert made('mask', 'colour') == (255, 255, 255, 60)
+    assert made('mask', 'add') == (60, 60, 60, 60)
+    assert made('solid', 'colour') == (60, 60, 60, 255), 'a picture with no see-through of its own would be a white square'
+    with Image.open(out / 'made' / 'pictures' / 'mask.png') as img:
+        assert img.convert('RGBA').getpixel((1, 1)) == (60, 60, 60, 60), 'others wear it as it is'

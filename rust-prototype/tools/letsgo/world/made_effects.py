@@ -176,6 +176,27 @@ def plain(out_dir):
     return {'file': rel, 'across': 1, 'down': 1, 'frames': 1}
 
 
+def white(e, out_dir):
+    """`combine` colour: the particle's colour alone, the picture's own taken as white and its see-through kept. The game
+    multiplies the two, so the picture is made white. Only a grey mask of the file's own is (the same number in all four): not one
+    this maker laid together (`-over-`), nor one with no see-through of its own."""
+    from PIL import Image
+    picture = e.get('picture')
+    if e.get('combine') != 'colour' or not picture or '-over-' in picture['file']:
+        return
+    with Image.open(os.path.join(out_dir, picture['file'])) as img:
+        r, g, b, alpha = img.convert('RGBA').split()
+    low, high = alpha.getextrema()
+    if low == 255 or not high or any(c.tobytes() != alpha.tobytes() for c in (r, g, b)):
+        return
+    out = Image.new('RGBA', alpha.size, (255, 255, 255, 255))
+    out.putalpha(alpha)
+    rel = 'made/pictures/%s-white.png' % picture['file'].rsplit('/', 1)[-1][:-len('.png')]
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    out.save(os.path.join(out_dir, rel))
+    picture['file'] = rel
+
+
 def make(romfs, world, log=print):
     """world/effects.json: {"effects": {name: {"emitters": the made moves' form of a particle file (moves/FORM.md, "Particle files"),
     each with its set's name}}, "not_made": [names]}, for every effect a zone places; their pictures under world/effects, which an
@@ -224,6 +245,7 @@ def make(romfs, world, log=print):
             steps = made.tables(data, r)
             for i, e in enumerate(laid[key]):
                 unpack(e, out_dir)
+                white(e, out_dir)
                 if i in steps:
                     made.in_step(e, steps[i])
             made.square_ends(laid, out_dir)
