@@ -1677,6 +1677,16 @@ impl Made {
             });
             [x, -y, -turn]
         });
+        // A part in its emitter's own plane stands as that emitter does in the world: the row's heading is turned about the upright
+        // ahead of everything else (a card with no turn of the emitter's keeps its own in that plane, a mesh about the upright).
+        let turn3 = if e.draw == "own" {
+            let yaw = origin(if follows { frame } else { born }).1;
+            let still = if e.mesh.is_some() { [0., turn, 0.] } else { [0., 0., turn] };
+            let [x, y, z] = turn3.unwrap_or(still);
+            Some([x, y + yaw, z])
+        } else {
+            turn3
+        };
         let sprite = Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
