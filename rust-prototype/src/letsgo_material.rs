@@ -4653,6 +4653,23 @@ mod picture_turn_tests {
         }
     }
 
+    /// A Pokemon or person in a tree's or house's shade reads as Let's Go draws one (its Viridian Forest: a white shirt at 0.44 of the
+    /// same shirt in the sun, linear), darker than the shadow colour alone; a model's own shadow on itself does not take it.
+    #[test]
+    fn a_model_in_a_trees_shade_is_as_dark_as_lets_go_draws_it() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let number = |name: &str| -> f32 {
+            let line = shader.lines().find(|l| l.starts_with(&format!("const {name}: f32 = "))).unwrap_or_else(|| panic!("no {name}"));
+            line.split("= ").nth(1).unwrap().split(';').next().unwrap().parse().unwrap()
+        };
+        let shaded = number("DERIVED_DARK") * number("CAST_DIM");
+        assert!((shaded - 0.44).abs() < 0.01, "shade / sun = {shaded}");
+        let body = shader.split("fn char_shading(").nth(1).expect("char_shading").split("\n}\n").next().unwrap();
+        assert!(body.contains("* mix(CAST_DIM, 1.0, far_open(pbr_input));"), "{body}");
+        let far = shader.split("fn far_open(").nth(1).expect("far_open").split("\n}\n").next().unwrap();
+        assert!(far.contains("direction_to_light.xyz * SELF_CLEAR") && number("SELF_CLEAR") >= 1.0, "looked up beyond the model itself: {far}");
+    }
+
     /// material-parts (b): a made material that carries Let's Go's shade tint says so (make_zone: `tint`), and the shader lays it on the
     /// shaded side of what the standard lighting draws (cliffs, rocks, ground), its hue only.
     #[test]
