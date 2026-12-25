@@ -64,7 +64,7 @@ def said(block):
 # made), 'channel' (which channel of each picture), 'join' (how the further pictures join the first), 'trail' (the strip's alpha at its ends)
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`). A kind that is not here is read and changes nothing.
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'channel', 'own', 'join', 'stand'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'channel', 'own', 'join', 'stand', 'fade'))
 
 
 def switched(words):
@@ -136,6 +136,10 @@ def emitter(name, block):
     if block[0x838] == 2:               # the circle in equal parts, their number at 0x880: a burst is one to each (a reading)
         e['count'] *= max(1, _i(block, 0x880))
     e.update(_motion(block))
+    if block[0x995] in (1, 2) and 'fade' in ON:
+        # A part fades by how squarely its face is to the eye: a smooth step from the first number to the second (the file's
+        # own program). Kinds 1 and 2 do the same sum.
+        e['view_fade'] = [_f(block, 0x5c8), _f(block, 0x5cc)]
     slide = _slide(block)
     if slide:
         e['slide'] = slide
@@ -276,7 +280,16 @@ def _model_mesh(d, model, base):
         stored, full = _PICTURE[form]
         uv = [[round(v / full, 4) + 0.0 for v in struct.unpack_from(stored, d, first + stride * i)] for i in range(count)]
     tris = list(struct.unpack_from('<%d%s' % (indices, 'H' if wide == 1 else 'I'), d, base + face))
-    return {'pos': pos, 'uv': uv, 'tris': tris} if max(tris, default=count) < count else None
+    if max(tris, default=count) >= count:
+        return None
+    mesh = {'pos': pos, 'uv': uv, 'tris': tris}
+    # The points' own alpha (four bytes, the last): a mesh fades where its file says, the beam to nothing at its end on the target.
+    if b'_c0' in found and found[b'_c0'][0] == 0x010b:
+        _, first, stride = found[b'_c0']
+        alpha = [round(d[first + stride * i + 3] / 255, 4) + 0.0 for i in range(count)]
+        if min(alpha) < 1.0:
+            mesh['alpha'] = alpha
+    return mesh
 
 
 def primitives(d):
