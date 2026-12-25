@@ -1175,6 +1175,10 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                     let moved = place(&app) != from;
                     let taken = !idle(&app) || battle_on(&app);
                     settled(&mut app);
+                    if std::env::var_os("FR3D_PROOF_TRACE").is_some() {
+                        let at = place(&app);
+                        println!("PROOF PRESS {spec} line {} from {},{} | {} {},{}", number + 1, from.1 .0, from.1 .1, at.0, at.1 .0, at.1 .1);
+                    }
                     if taken {
                         break;
                     }
