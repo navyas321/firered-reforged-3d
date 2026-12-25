@@ -273,7 +273,7 @@ pub(super) struct Made {
     /// The meshes of mesh particles, by particle file and emitter.
     meshes: HashMap<(String, usize), Handle<Mesh>>,
     materials: HashMap<(String, u32, [u8; 4], Blend), Handle<StandardMaterial>>,
-    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8, [u8; 2], [i16; 8], u8, (u16, Option<[u32; 2]>)), Handle<TwoColour>>,
+    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8, [u8; 2], [i16; 8], u8, (u16, Option<[u32; 2]>, [i16; 2])), Handle<TwoColour>>,
     bends: HashMap<BendState, Handle<Bend>>,
 }
 
@@ -938,7 +938,7 @@ mod tests {
     fn a_stretched_card_lies_along_its_flight() {
         let mut s = made_move::Sprite {
             file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 5.], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: made_move::Blend::Over,
-            second: None, combine: made_move::Combine::Product, screen: false, along: Some([0., 0., -1.]), turn3: None, cut: false, erode: None, through: false, view_fade: None,
+            second: None, combine: made_move::Combine::Product, screen: false, along: Some([0., 0., -1.]), turn3: None, cut: false, erode: None, through: false, view_fade: None, bend: 1.,
             lens: false, strip: Vec::new(), lie: None,
         };
         let back = Vec3::new(0.335, 0.084, 0.938).normalize();
@@ -976,7 +976,7 @@ mod tests {
                 made_move::Emitter { picture: Some(picture()), ..Default::default() },
                 made_move::Emitter { picture: Some(picture()), bend: Some([0.1, 0.1]), ..Default::default() }])]);
             let sprite = |emitter| made_move::Sprite { file: "f".into(), emitter, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
-                second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: true, view_fade: None, lens: false, strip: Vec::new(), lie: None };
+                second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: true, view_fade: None, bend: 1., lens: false, strip: Vec::new(), lie: None };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite(0), &files), (sprite(1), &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), held_two.iter_mut(), held_bend.iter_mut(), (), (&depth, false, false));
@@ -1028,7 +1028,7 @@ mod tests {
             let files = std::collections::HashMap::from([("f".to_string(), vec![made_move::Emitter { picture: Some(picture), bend: Some([2., 2.]), bend_reach: 25., mesh: shape, ..Default::default() }])]);
             let line = if strip { vec![([0.; 3], [1.; 4]), ([0., 1., 0.], [1.; 4])] } else { Vec::new() };
             let sprite = made_move::Sprite { file: "f".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
-                second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, lens: false, strip: line, lie: None, bend: 1. };
+                second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, lens: false, strip: line, lie: None, view_fade: None, bend: 1. };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
