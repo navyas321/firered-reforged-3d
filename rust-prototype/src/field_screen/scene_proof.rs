@@ -577,6 +577,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             }
         }
         if battle_on(&app) {
+            println!("PROOF BATTLE {spec} | {}", battle_fact(&app));
             // The battle is not what is proven here (only which Pokemon it is against): the player wins it.
             battles.push(foe(&app));
             fought += 1;
@@ -1408,6 +1409,56 @@ fn asked(app: &App) -> Option<Request> {
         Some(Host::Choice(request)) if field.choice.as_ref().is_some_and(ChoiceList::is_open) => Some(request.clone()),
         _ => None,
     }
+}
+
+/// Whether a battle camera at `eye`, looking at `aim` with this vertical lens on a 16:9 screen, has `point` in its picture.
+fn in_view(eye: Vec3, aim: Vec3, lens: f32, point: Vec3) -> bool {
+    let forward = (aim - eye).normalize_or_zero();
+    let right = forward.cross(Vec3::Y).normalize_or_zero();
+    let up = right.cross(forward);
+    let to = point - eye;
+    let (depth, half) = (to.dot(forward), (lens.to_radians() / 2.).tan());
+    depth > 0. && (to.dot(up) / depth).abs() <= half && (to.dot(right) / depth).abs() <= half * 16. / 9.
+}
+
+/// A fact about the battle that has begun, never a fault (the design of battle onlookers): the stage the game's rule picks here, and
+/// how many of the map's shown people, the foe's apart, the wide camera would have in view were the row laid on the player's place,
+/// turned to the foe (no strip search: the rig has no scenery). The ground is taken as level.
+fn battle_fact(app: &App) -> String {
+    use super::super::{battle_stage, battle_strip};
+    let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
+    let screen = app.world().resource::<super::super::battle_screen::Screen>();
+    let Some(map) = sim.world.maps.iter().find(|m| m.id == sim.game.map) else { return "no map".into() };
+    let at = sim.game.position;
+    let stage = if battle_stage::on_the_field(map) {
+        "the spot".to_owned()
+    } else {
+        let cell = at.1 as usize * map.width() + at.0 as usize;
+        format!("arena {}", battle_stage::made_arena(map, cell, sim.game.surf.is_some(), |_| true).unwrap_or_else(|| "none (the far set)".into()))
+    };
+    let red = Vec3::new(at.0 as f32, 0., at.1 as f32);
+    let foe = field.selected_person();
+    let toward = (screen.trainer_graphics.is_some() && foe != 0).then(|| field.actors.displayed(foe)).flatten().map(|(p, _)| Vec2::new(p[0] - red.x, p[1] - red.z));
+    let way = toward.filter(|w| w.length() > 0.5).unwrap_or(Vec2::new(sim.game.facing.0 as f32, sim.game.facing.1 as f32));
+    let double = screen.battle.double;
+    let frame = battle_strip::Frame::at_red(red, battle_stage::Layout::red_local(double), battle_strip::Frame::yaw_towards(way));
+    let layout = battle_stage::Layout { double, pair: screen.second_person(), frame };
+    let lens = if double { battle_stage::WIDE_DOUBLE.lens } else { battle_stage::WIDE_SINGLE.lens };
+    let (mut seen, mut all) = (0, 0);
+    for a in field.actors.actors.iter().filter(|a| a.present && a.visible && !firered_native_prototype::actors::Data::is_inanimate(&a.object.graphics) && !(screen.trainer_graphics.is_some() && a.object.local_id == foe)) {
+        all += 1;
+        seen += u32::from(in_view(layout.eye(), layout.aim(), lens, Vec3::new(a.at.0 as f32, 0.8, a.at.1 as f32)));
+    }
+    format!("map {} {},{} | stage: {stage} | people in view: {seen} of {all}", map.id, at.0, at.1)
+}
+
+#[test]
+fn a_battle_camera_s_picture_holds_what_is_ahead_of_it() {
+    let (eye, aim) = (Vec3::new(0., 1.5, 6.), Vec3::new(0., 0.5, -1.));
+    assert!(in_view(eye, aim, 42., Vec3::new(0., 0.8, -4.)), "ahead");
+    assert!(in_view(eye, aim, 42., Vec3::new(3., 0.8, -4.)), "ahead and to one side");
+    assert!(!in_view(eye, aim, 42., Vec3::new(9., 0.8, 0.)), "far to the side");
+    assert!(!in_view(eye, aim, 42., Vec3::new(0., 0.8, 9.)), "behind the camera");
 }
 
 /// Who of the map's boulders stands on `cell`.
