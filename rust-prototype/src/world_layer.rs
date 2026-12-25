@@ -690,6 +690,16 @@ impl Laid {
         }).or_else(short_of_him)
     }
 
+    /// The way out of play's view for one a script takes away in sight of RED, on a made place (`way_out`).
+    pub fn leaving(&self, world: &World, place: &str, from: Cell, him: Cell, others: &[Cell]) -> Option<Vec<Cell>> {
+        if !self.holds(place) {
+            return None;
+        }
+        let map = world.map(place);
+        let doors: Vec<Cell> = map.warps.iter().map(|w| w.at).collect();
+        way_out(|c| map.terrain_walkable(c), &doors, from, him, others)
+    }
+
     /// `walk`, for one who comes to the player at `him`, among `others` standing on their cells.
     #[allow(clippy::too_many_arguments)]
     pub fn walk_to(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8, him: Cell, others: &[Cell]) -> Option<Vec<Cell>> {
@@ -716,6 +726,51 @@ impl Laid {
             }
         }
     }
+}
+
+/// FireRed takes a person away only off its screen. This many cells from RED, either way, is out of play's view.
+const OUT_OF_VIEW: i32 = 10;
+
+/// The steps one who is about to be taken away walks from `from`: to the nearest walked cell out of play's view of RED at `him`, and
+/// where the place has none, onto the nearest door. None: already out of view, or no way to either.
+fn way_out(walkable: impl Fn(Cell) -> bool, doors: &[Cell], from: Cell, him: Cell, others: &[Cell]) -> Option<Vec<Cell>> {
+    let out = |c: Cell| (c.0 - him.0).abs().max((c.1 - him.1).abs()) >= OUT_OF_VIEW;
+    if out(from) || doors.contains(&from) {
+        return None;
+    }
+    let mut came: Vec<(Cell, usize, Cell)> = vec![(from, 0, Cell(0, 0))];
+    let (mut next, mut door) = (0, None);
+    while next < came.len() {
+        let at = came[next].0;
+        if out(at) {
+            door = Some(next);
+            break;
+        }
+        for d in [NORTH, SOUTH, WEST, EAST] {
+            let to = at.offset(d);
+            let is_door = doors.contains(&to);
+            if (!walkable(to) && !is_door) || to == him || others.contains(&to) || came.iter().any(|c| c.0 == to) {
+                continue;
+            }
+            came.push((to, next, d));
+            // A door is where a walk ends: none goes on through it.
+            if is_door {
+                door.get_or_insert(came.len() - 1);
+            }
+        }
+        next += 1;
+        while next < came.len() && doors.contains(&came[next].0) && !out(came[next].0) {
+            next += 1;
+        }
+    }
+    let mut end = door?;
+    let mut way = Vec::new();
+    while end != 0 {
+        way.push(came[end].2);
+        end = came[end].1;
+    }
+    way.reverse();
+    Some(way)
 }
 
 /// A person FireRed keeps on a warp's own cell (`at`) is one a script brings out of that door (BLUE on the S.S. ANNE, BLUE and OAK at
@@ -2405,6 +2460,24 @@ mod tests {
         let door = town.warps.last().unwrap();
         assert_eq!((door.at, door.map.as_str(), door.to, town.behavior(door.at)), (Cell(0, 2), "house", Cell(1, 2), 0x64), "the house's own warp cell on its zone");
         assert_eq!(town.door_faces.len(), town.warps.len());
+    }
+
+    /// S.S. ANNE 12-25: BLUE vanished in full view three cells past RED. A made-up corridor of the same shape: it turns, and runs west.
+    #[test]
+    fn one_a_script_takes_away_walks_out_of_view_first() {
+        let corridor = |c: Cell| (c.1 >= 11 && c.1 <= 14 && c.0 >= 3 && c.0 <= 36) || (c.0 >= 34 && c.0 <= 36 && c.1 >= 3 && c.1 < 11);
+        let ends = |from: Cell, way: &[Cell]| way.iter().fold(from, |at, d| at.offset(*d));
+        let (red, blue) = (Cell(28, 11), Cell(28, 14));
+        let way = way_out(corridor, &[Cell(35, 3)], blue, red, &[]).unwrap();
+        let mut at = blue;
+        assert!(way.iter().all(|d| { at = at.offset(*d); corridor(at) && at != red }), "walked cells, never through RED");
+        assert_eq!((ends(blue, &way).0 - red.0).abs().max((ends(blue, &way).1 - red.1).abs()), OUT_OF_VIEW);
+        assert_eq!(way_out(corridor, &[], Cell(10, 12), red, &[]), None, "out of view already");
+        // A room too small to get out of view in: through its door.
+        let room = |c: Cell| c.0 >= 0 && c.0 < 6 && c.1 >= 0 && c.1 < 6;
+        let way = way_out(room, &[Cell(2, 6)], Cell(2, 2), Cell(4, 2), &[]).unwrap();
+        assert_eq!(ends(Cell(2, 2), &way), Cell(2, 6));
+        assert_eq!(way_out(room, &[], Cell(2, 2), Cell(4, 2), &[]), None, "nowhere to go: taken away where it stands");
     }
 
     /// Story proof 12-25: BLUE came out of nowhere in the middle of the S.S. ANNE's corridor, four cells from his cabin's door.

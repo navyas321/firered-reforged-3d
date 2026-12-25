@@ -204,6 +204,9 @@ pub(super) struct Field {
     moved: u16,
     /// The person the running script last WALKED (an `applymovement` of a person; a turn is not one): who came to RED, for the camera.
     came: u16,
+    /// Who a script's movement has walked, and the one walking out of view before the script takes them away.
+    walked: Vec<u16>,
+    leaving: Option<u16>,
     /// A field move chosen in the party card (the object it works on, the party slot of its Pokemon), until the script it starts
     /// has begun.
     pub(super) field_move: Option<(u16, usize)>,
@@ -561,6 +564,8 @@ impl Field {
             selected: 0,
             moved: 0,
             came: 0,
+            walked: Vec::new(),
+            leaving: None,
             hold: Default::default(),
             before_game: None,
             before_actors: None,
@@ -870,6 +875,8 @@ impl Field {
         self.selected = 0;
         self.moved = 0;
         self.came = 0;
+        self.walked.clear();
+        self.leaving = None;
         self.hold = Default::default();
         self.transition = false;
         self.vm = None;
@@ -5471,6 +5478,10 @@ pub(super) fn update(
             }
             field.waiting = None;
         }
+        if let Some(id) = field.leaving.take() {
+            field.actors.command(&mut session.state, "removeobject", id, &[])?;
+            simulation.dirty = true;
+        }
         for _ in 0..128 {
             // A person whose hide flag the script just cleared is made again at its template.
             if field.actors.spawn_cleared(&session.state) {
@@ -5538,6 +5549,7 @@ pub(super) fn update(
                         field.count_bows(id, address);
                         field.moves(id);
                         field.came = id;
+                        field.walked.push(u16::from(id as u8));
                         if !field.actors.scripted() {
                             // With the story scripts off only service scripts run (a nurse, Mom:
                             // BL-2861 T6, D-41) and the original actors are not loaded: their turns
@@ -5591,6 +5603,21 @@ pub(super) fn update(
                         }
                         if command == "turnobject" {
                             field.moves(id);
+                        }
+                        // FireRed takes a person away only off its screen: one its script walked and who is still in view walks on first.
+                        let gone = u16::from(id as u8);
+                        if command == "removeobject" && field.walked.contains(&gone) && !field.fade.is_held() {
+                            let from = field.actors.object(gone).filter(|a| a.present && a.visible).map(|a| a.at);
+                            let way = simulation.world.laid.as_ref().zip(from).and_then(|(laid, from)| {
+                                laid.leaving(&simulation.world, &simulation.game.map, from, simulation.game.position, &field.actors.others_standing(gone))
+                            });
+                            if let Some(way) = way {
+                                field.walked.retain(|&w| w != gone);
+                                field.actors.apply_way(gone, way, &simulation.game);
+                                field.leaving = Some(gone);
+                                field.waiting = Some(Host::WaitMovement { id: gone, map });
+                                return Ok(());
+                            }
                         }
                         if id == 0xff && command == "turnobject" {
                             simulation.game.facing =
