@@ -637,9 +637,10 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             continue;
         }
         // Two colours are laid on by the own material, as is every particle whose colours are screen values (the picture and
-        // the colours meet there before they are made linear); subtracting and multiplying ones keep their one colour.
+        // the colours meet there before they are made linear); subtracting and multiplying ones keep their one colour. A
+        // subtracting part is always the own material's: the plain one cannot take light away.
         let second = s.second.filter(|_| matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
-        // (a soft particle's thinning is the own material's work too)
+        // (a soft particle's thinning is the own material's work too, whatever its blend: a plain one is cut hard by the floor)
         let soft = emitter.soft.filter(|d| fades && *d > 0.).unwrap_or(0.);
         // (a part whose program reads a picture at its second places is the own material's work)
         let places: &[u32] = emitter.mesh.as_ref().map_or(&[][..], |_| &emitter.second_places[..]);
@@ -647,7 +648,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let light = emitter.light.as_ref().filter(|_| emitter.mesh.is_some());
         // The shift now, in shares of the picture, where the worn picture only shifts it.
         let push: [f32; 2] = emitter.shift.map_or([0., 0.], |own| own.map(|v| v * s.bend));
-        let own = !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || soft > 0. || s.view_fade.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        let own = !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || soft > 0. || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -675,8 +676,6 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let image = image_of(kit, server, root, picture);
                     let (size, corner) = cell_of(picture, s.cell);
                     let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
-                    // The material cannot take light away: a subtracting picture darkens by its shape instead.
-                    let [r, g, b] = if s.blend == Blend::Subtract { [0.; 3] } else { [r, g, b] };
                     let [x, y, z] = dark.map(|v| f32::from(v) / 16.);
                     // A lit mesh wears its light tables (it has no second sliding picture).
                     let worn = light.or(picture.second.as_deref().filter(|_| s.lie.is_some())).map(|second| image_of(kit, server, root, second));
@@ -807,13 +806,15 @@ fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat, to_eye: Vec3) -> Quat
     if s.lens { eye * rotation } else { rotation }
 }
 
-/// How the own material lays a particle on (`made_material`): 0 over, 1 added, 2 solid, 3 premultiplied, 4 multiplied.
+/// How the own material lays a particle on (`made_material`): 0 over, 1 added, 2 solid, 3 premultiplied, 4 multiplied,
+/// 5 taken away.
 fn laid_with(blend: Blend, premultiplied: bool, solid: bool) -> u8 {
     match blend {
         Blend::Over if premultiplied => 3,
         Blend::Over if solid => 2,
-        // (a subtracting one lies over with black: see where its colour is made)
-        Blend::Over | Blend::Subtract => 0,
+        Blend::Over => 0,
+        // What is behind, less its colour (`made_material::takes_away`).
+        Blend::Subtract => 5,
         Blend::Add | Blend::Screen => 1,
         Blend::Multiply => 4,
     }
@@ -1074,6 +1075,10 @@ mod tests {
 
     /// One mist sprite of an emitter that says `soft`, laid as the made world's effects are (`fades`) or as a move's.
     fn laid_soft(soft: Option<f32>, fades: bool, world_s: bool) -> (f32, f32, bool) {
+        laid_soft_as(Blend::Over, soft, fades, world_s)
+    }
+
+    fn laid_soft_as(blend: Blend, soft: Option<f32>, fades: bool, world_s: bool) -> (f32, f32, bool) {
         use bevy::ecs::system::RunSystemOnce;
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()));
@@ -1087,7 +1092,7 @@ mod tests {
             mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
             let files = std::collections::HashMap::from([("mist".to_string(), vec![made_move::Emitter { picture: Some(picture), soft, ..Default::default() }])]);
-            let sprite = made_move::Sprite { file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
+            let sprite = made_move::Sprite { file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend,
                 second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, strip: Vec::new(), lie: None, apart: None, bend: 1. };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
@@ -1096,6 +1101,26 @@ mod tests {
         let twos = app.world().resource::<Assets<TwoColour>>();
         let (_, material) = twos.iter().next().expect("the sprite wears the own material");
         (material.particle.soft.x, material.particle.soft.y, material.depth == depth)
+    }
+
+    /// JUMP KICK's ring takes light away and says it is soft: the floor thins it as it thins any soft part, and draws no line.
+    #[test]
+    fn a_soft_part_that_takes_light_away_wears_the_own_material() {
+        for blend in [Blend::Subtract, Blend::Multiply] {
+            assert_eq!(laid_soft_as(blend, Some(1.), MOVES_FADE, false), (1., 0., true));
+        }
+    }
+
+    /// JUMP KICK's tint: a subtracting part takes its own colour away from what is behind it, so blue and green go first.
+    #[test]
+    fn a_subtracting_part_is_laid_as_its_own_kind() {
+        assert_eq!(super::laid_with(Blend::Subtract, false, false), 5);
+        let left = crate::made_material::taken_away([0.5; 3], [0.373, 0.8095, 1.0], 0.8);
+        assert!(left.iter().zip([0.2016, 0., 0.]).all(|(a, b)| (a - b).abs() < 0.001), "{left:?}");
+        let takes = crate::made_material::takes_away();
+        assert_eq!(takes.color.operation, bevy::render::render_resource::BlendOperation::ReverseSubtract);
+        assert_eq!((takes.color.src_factor, takes.color.dst_factor), (bevy::render::render_resource::BlendFactor::SrcAlpha, bevy::render::render_resource::BlendFactor::One));
+        assert!(crate::made_material::WGSL.contains("if (p.added.x > 4.5)"));
     }
 
     /// One sprite of an emitter that bends, laid: (bending entities, two-colour ones, plain ones).
@@ -1224,7 +1249,7 @@ mod view_fade_tests {
     fn each_blend_of_a_sliding_mesh_is_laid_on_its_own_way() {
         use super::made_move::Blend;
         let all = [Blend::Over, Blend::Add, Blend::Screen, Blend::Subtract, Blend::Multiply];
-        assert_eq!(all.map(|b| super::laid_with(b, false, false)), [0, 1, 1, 0, 4]);
+        assert_eq!(all.map(|b| super::laid_with(b, false, false)), [0, 1, 1, 5, 4]);
     }
 
     fn colours_of(mesh: &bevy::prelude::Mesh) -> Vec<[f32; 4]> {
