@@ -1407,13 +1407,6 @@ def test_a_picture_the_game_turns_has_its_up_on_the_other_side():
         assert t == pytest.approx((1.0, 0.0, 0.0, -1.0))
 
 
-def test_a_picture_the_game_turns_has_its_up_on_the_other_side():
-    pos = [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (0.0, 2.0, 0.0)]
-    upright = [(0.0, 1.0), (1.0, 1.0), (0.0, 0.0)]
-    for t in make_zone.tangents(pos, [(0.0, 0.0, 1.0)] * 3, upright, [0, 1, 2], turned=True):
-        assert t == pytest.approx((1.0, 0.0, 0.0, -1.0))
-
-
 def test_a_tangent_runs_along_the_picture_s_width_and_says_which_way_is_up():
     pos = [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (0.0, 2.0, 0.0)]
     normals = [(0.0, 0.0, 1.0)] * 3
