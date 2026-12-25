@@ -208,7 +208,7 @@ pub(super) fn update(
 
     let files = &particles.files;
     let sprites = particles.sprites(at, Scene::anchor).into_iter().map(move |sprite| (sprite, files));
-    made_play::lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects/cell", sprites, camera.0.rotation, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (InWorld, InCell), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), true, false));
+    made_play::lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects/cell", sprites, &camera.0, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (InWorld, InCell), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), true, false));
 }
 
 /// The scene's people are never culled: their models stand at the room's corner and their bones carry them metres away, so the box Bevy

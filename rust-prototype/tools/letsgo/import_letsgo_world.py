@@ -301,34 +301,27 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
         world = os.path.join(stands, '.named')
         shutil.rmtree(world, ignore_errors=True)
         os.makedirs(world)
-    # (a tool's speed-up, tools/world_run.py: a run of named places takes what the reading and the layers made last time, read_cache.py)
+    # (a tool's speed-up, tools/world_run.py: a run of named places takes a kept reading made of what is here now, read_cache.py)
     kept = os.environ.get('FR3D_WORLD_READ_CACHE')
-    reading, laid = (os.path.join(kept, 'read'), os.path.join(kept, 'laid')) if kept else (None, None)
     # a run of named places over a whole world writes theirs alone (named_write.py), so it lays theirs alone
     few = sorted(only) if only is not None and world != stands else None
-    if not (kept and only is not None and read_cache.take(laid, world, data, romfs, say, after=reading, what='the layers and the added places', places=few)):
-        if not (kept and only is not None and read_cache.take(reading, world, data, romfs, say)):
-            if kept:
-                read_cache.watch()
-            say(SCREEN[0])
-            room()
-            read_zones(romfs, world, say)
-            if kept:
-                read_cache.keep(reading, world, data, romfs, roots=read_cache.READ, say=say, what='the reading')
+    if not (kept and only is not None and read_cache.take(kept, world, data, romfs, say)):
         if kept:
             read_cache.watch()
-        say(SCREEN[1])
+        say(SCREEN[0])
         room()
-        # (an update keeps the world folder: the two layer steps write every layer, so one an earlier build left is taken out first)
-        shutil.rmtree(os.path.join(world, 'layers'), ignore_errors=True)
-        say(lay_layers(world, data, only=few) if few and lay_layers is layers else lay_layers(world, data))
-        say(SCREEN[2])
-        room()
-        add_places(world, data, say)
-        arenas.name_zones(world, arenas.read(romfs))      # where each place's battles are fought, for every zone read and added
+        read_zones(romfs, world, say)
         if kept:
-            read_cache.keep(laid, world, data, romfs, after=reading, roots=read_cache.LAID + ('import_letsgo_world.py',), say=say,
-                            what='the layers and the added places', places=few if lay_layers is layers else None)
+            read_cache.keep(kept, world, data, romfs, say=say)
+    say(SCREEN[1])
+    room()
+    # (an update keeps the world folder: the two layer steps write every layer, so one an earlier build left is taken out first)
+    shutil.rmtree(os.path.join(world, 'layers'), ignore_errors=True)
+    say(lay_layers(world, data, only=few) if few and lay_layers is layers else lay_layers(world, data))
+    say(SCREEN[2])
+    room()
+    add_places(world, data, say)
+    arenas.name_zones(world, arenas.read(romfs))      # where each place's battles are fought, for every zone read and added
     if world != stands:
         named_write.lay(world, stands, only)
         shutil.rmtree(world, ignore_errors=True)
