@@ -5,7 +5,7 @@ import pytest
 
 import reach
 import things
-from test_things import place
+from test_things import place, zone
 
 WORLD = os.environ.get("FIRERED_MADE_WORLD")
 SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "reference", "pokefirered", "data", "event_scripts.s")
@@ -27,6 +27,21 @@ def test_a_leader_past_an_arrow_and_one_past_a_person_who_stays():
     assert ("gym", (2, 0)) in reach.flood(*reach.their_world(maps, None, {("gym", 1)}, {"FLAG_HIDE_HIM"}))
 
 
+def test_a_stair_a_made_wall_cuts_off_is_named():
+    stair = [{"at": [0, 0], "map": "town", "to": [0, 0]}, {"at": [3, 0], "map": "up", "to": [0, 0]}]
+    gym = place("gym", ["...."], warps=stair, map_type="MAP_TYPE_INDOOR")
+    town = place("town", ["."], warps=[{"at": [0, 0], "map": "gym", "to": [0, 0]}], map_type="MAP_TYPE_TOWN")
+    maps = {"gym": gym, "town": town}
+    layers = [{"firered": "gym", "zone": "g", "cells": {"warp:0,0": [0, 0], "warp:3,0": [3, 0]}},
+              {"firered": "town", "zone": "t", "cells": {"warp:0,0": [0, 0]}}]
+    zones = {"g": dict(zone(["...."]), zone="g"), "t": dict(zone(["."]), zone="t")}
+    assert reach.doors_shut(maps, zones, layers, None) == []
+    zones["g"]["cells"] = ["..#."]
+    assert reach.doors_shut(maps, zones, layers, None) == [("gym", (3, 0), "not reached")]
+    del layers[0]["cells"]["warp:3,0"]
+    assert reach.doors_shut(maps, zones, layers, None) == [("gym", (3, 0), "not laid")]
+
+
 def test_the_new_game_s_hidden_people_are_read_from_its_script():
     assert "FLAG_HIDE_OAK_IN_PALLET_TOWN" in reach.new_game_flags(SCRIPTS)
 
@@ -37,10 +52,44 @@ def test_every_leader_and_story_person_is_walked_to():
     assert not [r for r in rows if r[2] and r[3] is False], rows
 
 
+def test_no_person_is_behind_a_wall_firered_has_not_and_a_joined_road_is_walked_across():
+    way = [{"at": [0, 0], "map": "town", "to": [0, 0]}]
+    man = {"local_id": 1, "at": [3, 0], "script": "s", "flag": "0", "graphics": "OBJ_EVENT_GFX_MAN"}
+    town = place("town", ["."], warps=[{"at": [0, 0], "map": "road", "to": [0, 0]}], map_type="MAP_TYPE_TOWN")
+    maps = {"road": place("road", ["....."], npcs=[man], warps=way, map_type="MAP_TYPE_INDOOR"), "town": town}
+    layers = [{"firered": "road", "zone": "one", "cells": {"warp:0,0": [0, 0]}}, {"firered": "road", "zone": "two", "cells": {"npc:1": [1, 0]}},
+              {"firered": "town", "zone": "t", "cells": {"warp:0,0": [0, 0]}}]
+    zones = {"one": {"zone": "one", "width": 2, "cells": [".."], "doors": [], "spots": [], "joins": [{"to": "two", "offset": [2, 0]}]},
+             "two": {"zone": "two", "width": 3, "cells": ["..."], "doors": [], "spots": [], "joins": [{"to": "one", "offset": [-2, 0]}]},
+             "t": {"zone": "t", "width": 1, "cells": ["."], "doors": [], "spots": [], "joins": []}}
+    assert reach.unreached(maps, zones, layers, None) == [], "he is across the join"
+    zones["two"]["cells"] = [".#."]
+    layers[1]["cells"]["npc:1"] = [2, 0]
+    assert reach.unreached(maps, zones, layers, None) == [("road", 1, (3, 0), (2, 0))]
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_no_person_or_ball_stands_where_only_firered_s_walk_comes():
+    data = os.path.join(WORLD, "..", "..", "..", "data")
+    _, maps, zones, layers = things.read(WORLD, data)
+    with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
+        field = json.load(f)
+    assert not reach.unreached(maps, zones, layers, field)
+
+
 def test_our_people_stand_as_walls_in_their_own_state():
     maps = {"a": {"npcs": [{"local_id": 1}]}}
     layer = {"firered": "a", "cells": {"npc:1": [1, 0], "npc:303": [2, 0]}, "blocked": [{"cell": [9, 9]}]}
     assert [b["cell"] for b in reach.with_ours(maps, [layer])[0]["blocked"]] == [[9, 9], [2, 0]] and layer["blocked"] == [{"cell": [9, 9]}]
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_no_door_stair_or_pad_firered_reaches_is_shut_in_the_made_world():
+    data = os.path.join(WORLD, "..", "..", "..", "data")
+    _, maps, zones, layers = things.read(WORLD, data)
+    with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
+        field = json.load(f)
+    assert not reach.doors_shut(maps, zones, layers, field)
 
 
 @pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")

@@ -317,7 +317,7 @@ pub(super) struct StutterSmoke {
 }
 
 /// A walk of its own (FR3D_STUTTER_ROUTE): for each row `{label, map, x, z, key, to}` the player is placed at the cell of `map`
-/// and holds the arrow (`up`, `down`, `left`, `right`) until he is on `to`.
+/// and holds the arrow (`up`, `down`, `left`, `right`) until he is on `to`. A row with `"bike": true` is ridden on the bicycle.
 fn route_script(text: &str) -> Vec<Step> {
     let rows: Vec<serde_json::Value> = serde_json::from_str(text).expect("the route file is a list of rows");
     let mut s = vec![Step::Wait(4000), Step::Setup];
@@ -331,7 +331,13 @@ fn route_script(text: &str) -> Vec<Step> {
             "right" => (KeyCode::ArrowRight, Cell(1, 0)),
             other => panic!("a route row's key is {other}"),
         };
+        // (mounted ahead of the placing, which lets the field settle; a ride it drops is said by the check, not walked on foot)
+        let bike = row["bike"].as_bool().unwrap_or(false);
+        s.push(Step::Bicycle(bike));
         s.push(Step::Place(word("map"), cell("x"), cell("z"), facing));
+        if bike {
+            s.push(Step::OnBicycle(word("label")));
+        }
         s.push(Step::Cross { label: word("label"), key, to: word("to"), then_ms: 2000 });
     }
     s
@@ -345,7 +351,9 @@ mod route_tests {
     fn a_route_file_s_rows_are_walked_in_order() {
         let s = route_script(include_str!("../crossing-walk.json"));
         let walks: Vec<&str> = s.iter().filter_map(|s| match s { Step::Cross { label, .. } => Some(*label), _ => None }).collect();
-        assert_eq!(walks, ["route to town", "route to route", "into a cave"]);
+        assert_eq!(walks, ["route to town", "route to route", "into a cave", "route to town on the bicycle", "route to route on the bicycle"]);
+        let ridden: Vec<&str> = s.iter().filter_map(|s| match s { Step::OnBicycle(label) => Some(*label), _ => None }).collect();
+        assert_eq!(ridden, ["route to town on the bicycle", "route to route on the bicycle"]);
     }
 }
 

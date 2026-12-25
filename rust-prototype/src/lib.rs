@@ -52,6 +52,7 @@ pub mod actors;
 pub mod added_ids;
 pub mod warp_fx;
 pub mod swim;
+pub mod battle_sea;
 pub mod escape;
 pub mod photo;
 pub mod town_map;
@@ -504,6 +505,10 @@ impl Map {
     /// Whether a counter tile is next to `at` (the person stands behind a counter).
     fn behind_counter(&self, at: Cell) -> bool {
         [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().any(|d| self.behavior(at.offset(*d)) == MB_COUNTER)
+    }
+    /// Whether a counter stands between the person on `at` and a cell a player can talk to them from.
+    pub(crate) fn served_across_a_counter(&self, at: Cell) -> bool {
+        [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().any(|&d| self.behavior(at.offset(d)) == MB_COUNTER && self.terrain_walkable(at.offset(d).offset(d)))
     }
     /// The service a person gives, decided by what they are (their sprite, a counter in front of them),
     /// not by a list of towns, so every nurse and every shop clerk counts (D-41).

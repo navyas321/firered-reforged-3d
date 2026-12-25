@@ -1,0 +1,4 @@
+{"id":"off-gate-cells","areas":["t009r0204","t011r0405"],
+ "changes":"no item or person is laid on the cell a shut door or shutter stands on",
+ "gains":"Silph Co. 5F: the CARD KEY lies clear of the shutter; Pokemon Mansion B1F: the trainer stands clear of the door",
+ "at":"2.2.0"}

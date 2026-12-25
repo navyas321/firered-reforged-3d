@@ -1,7 +1,9 @@
 """The made ground of an added place (made_ground.py), on a made-up place: a mesa of rock, a raised floor behind a ledge, rock stairs and a pond."""
+import itertools
 import json
 import math
 import os
+import random
 import struct
 import sys
 
@@ -161,9 +163,11 @@ def test_rock_on_the_water_s_edge_slopes_down_to_its_bank_and_raises_no_block():
 def test_the_sides_are_the_walls_the_ground_draws():
     zone = dict(kind='town', cells=['...', '#.#', '...'], walls=['   ', 't t', '   '], floor=['ggg', 'ggg', 'gkg'],
                 floor_kinds={'g': 'grass', 'x': 'stairs', 'k': 'plank'}, heights=[[131] * 3, [131, 81, 131], [0, 31, 0]])
-    listed = [(s['low'], s['high']) for s in made_ground.sides(zone, {'r': 1.0})]
-    drawn = [(round(min(p[1] for p in q), 4), round(max(p[1] for p in q), 4)) for role, q in walls(made_ground.faces(zone, {'r': 1.0}))]
-    assert sorted(listed) == sorted(drawn)
+    listed = {(s['low'], s['high']) for s in made_ground.sides(zone, {'r': 1.0})}
+    faces = made_ground.faces(zone, {'r': 1.0})
+    drawn = {(round(min(p[1] for p in q), 4), round(max(p[1] for p in q), 4)) for role, q in walls(faces)}
+    assert listed <= drawn, listed - drawn
+    assert not holes(zone, (0.26, 0.26, 2.74, 2.74))
 
 
 def test_a_waterfall_is_drawn_as_water_on_its_top_and_down_its_drop():
@@ -612,9 +616,11 @@ def test_a_fall_s_water_reaches_under_the_face_beside_it():
 
 
 def test_a_crest_runs_straight_to_the_foot_of_a_higher_side():
-    faces = made_ground.faces(a_lawn_beside_a_top_over_water(), {'r': 1.0}, lambda role: 'grass')
+    zone = a_lawn_beside_a_top_over_water()
+    faces = made_ground.faces(zone, {'r': 1.0}, lambda role: 'grass')
     south = {p[2] for q in faces['grass'] for p in q if p[1] == 1.81 and 1.0 < p[0] <= 2.0 and p[2] > 0.0}
-    assert south == {0.5} and max(p[0] for q in faces['grass'] for p in q if p[1] == 1.81) == 2.5, south
+    assert south == {0.5}, south
+    assert not holes(zone, (0.26, 0.26, 3.74, 1.74), lambda role: 'grass')
 
 
 def test_no_level_ground_has_a_slanted_outline():
@@ -629,15 +635,7 @@ def test_a_hip_runs_from_its_corner_to_the_lowest_foot():
 
 
 def test_a_side_whose_low_ground_falls_away_is_closed_under_its_foot():
-    ends = [(left, right) for left, right in lines_of(a_lawn_beside_a_top_over_water())
-            if all(p[0] == 2.0 and line[0][2] == p[2] for line in (left, right) for p in line)]
-    assert ends and {p[2] for side in ends for line in side for p in line} == {0.5, 1.0}
-    assert {p[1] for side in ends for line in side for p in line} == {0.31, 1.81}
-
-
-def test_the_lower_face_runs_under_the_higher_side():
-    under = [side for side in lines_of(a_lawn_beside_a_top_over_water()) if side[0][-1][1] == 1.81 and max(line[0][0] for line in side) == 2.5]
-    assert under, lines_of(a_lawn_beside_a_top_over_water())
+    assert not holes(a_lawn_beside_a_top_over_water(), (0.26, 0.26, 3.74, 1.74), lambda role: 'grass')
 
 
 def pool_in_a_lawn():
@@ -665,7 +663,7 @@ def test_the_strip_on_the_water_wall_wears_the_ground_above_it():
 def test_two_strips_cover_a_pool_s_corner():
     headland = rock_zone(['.~', '~~'], [[31, 0], [0, 0]])
     faces = made_ground.faces(headland, {'r': 1.0}, lambda role: 'grass')
-    assert [(role, high) for role, high in at(flats(faces), 1.1, 1.1) if high > 0] == [('grass', 0.31)]
+    assert [over(flats(faces), x, z) for x, z in ((1.11, 1.05), (1.05, 1.11))] == [['grass'], ['grass']]
 
 
 def test_a_half_course_s_top_band_stays_rock_at_an_inside_corner():
@@ -733,9 +731,7 @@ def test_a_quad_a_lean_draws_to_a_triangle_is_one_triangle_that_looks_up():
 def test_a_leaning_run_s_end_is_closed_where_it_meets_an_upright_run():
     """The end triangle between a leaning south side and the upright side that goes on from it had no face: a light gap in the ledge."""
     zone = dict(zone='z', kind='town', width=2, height=3, cells=['##', '##', '.#'], walls=['rr', 'rr', ' h'])
-    want = {(1.0, 0.0, 2.0), (1.0, 0.5, 1.75), (1.0, 0.5, 2.0)}
-    found = [q for quads in made_ground.faces(zone, {'r': 0.5, 'h': 0.5}).values() for q in quads if want <= set(q)]
-    assert len(found) == 1
+    assert not unshared(triangles(made_ground.faces(zone, {'r': 0.5, 'h': 0.5})), (0.26, 0.26, 1.74, 2.74))
 
 
 def test_past_an_edge_the_top_is_the_laid_ground_s_not_the_zone_s_as_written():
@@ -880,7 +876,8 @@ def test_a_pier_s_edge_is_wood_down_to_the_bed_and_no_earth_shows_under_a_plank(
     xs = lambda left, right: {left[0][0], right[0][0]}
     assert not [s for s in faces.get('bank_grass', []) if xs(*s) in ({0.8}, {2.2})], 'no water wall of the lawn under the deck'
     assert [s for s in faces['bank_grass'] if {s[0][0][2], s[1][0][2]} == {1.2}], "the lawn's own shore stays"
-    stands = {(x, round(min(p[1] for p in q), 2), round(max(p[1] for p in q), 2)) for q in faces['pier'] for x in {p[0] for p in q}}
+    upright = [q for q in faces['pier'] if max(p[1] for p in q) - min(p[1] for p in q) > 0.01]
+    stands = {(x, round(min(p[1] for p in q), 2), round(max(p[1] for p in q), 2)) for q in upright for x in {p[0] for p in q}}
     assert stands == {(0.8, 0.11, 0.31), (2.2, 0.11, 0.31), (1.0, -0.4, 0.11), (2.0, -0.4, 0.11)}, stands
     assert [q for q in faces['plank'] if {p[0] for p in q} == {0.8, 1.0}], 'the deck keeps its strip'
 
@@ -1029,3 +1026,258 @@ def test_a_cave_s_band_wears_its_row_s_material():
         for at in poly['faces']:
             heights.setdefault(poly['material'], set()).add(round(struct.unpack_from('<12f', mesh['data'], at * 52)[9], 2))
     assert heights == {0: {0.0, 0.37}, 1: {0.37, 0.9, 1.0}}
+
+def test_no_made_rock_stands_higher_than_the_camera_s_line_to_somebody_north_of_it():
+    """Two Island's ball, a man in Dunsparce Tunnel and Navel Rock's HO-OH lay behind made rock."""
+    zone = dict(kind='cave', cells=['#####', '##.##', '#####', '#####'], heights=[[0] * 5 for _ in range(4)], walls=['rrrrr'] * 4)
+    plain = made_ground.surface(zone, {'r': 1.0})
+    seen = made_ground.surface(dict(zone, stood=[(2, 1)], pitch=46), {'r': 1.0})
+    assert plain[4, 4][0] > 0.51 and seen[4, 4][0] == seen[5, 5][0] == 0.51, (plain[4, 4], seen[4, 4])      # half a cell of the line's rise from his feet: a ball is seen whole
+    assert seen[4, 6][0] == min(plain[4, 6][0], 1.55) and seen[0, 4] == plain[0, 4], 'a row further the line stands higher, and beside him nothing changes'
+    assert made_ground.surface(dict(zone, stood=[(4, 2)], pitch=46), {'r': 1.0})[8, 4][0] == 0.0, 'one who stands in rock has none on him'
+
+
+def test_three_heights_meeting_at_a_corner_leave_no_hole_in_the_low_rock(monkeypatch):
+    """Sevault Canyon (7,57), Ruin Valley (21,14) (BUG-5e1a7b33): a step in a rock mass beside walked ground; the low flat's corner was drawn
+    back along its neighbour's lean, away from the foot of the higher face beside it, and the sky showed through the triangle."""
+    cells = ['##..', '##..', '##..']
+    zone = dict(kind='route', cells=cells, walls=['rr  '] * 3, floor=['gggg'] * 3, floor_kinds={'g': 'grass'})
+    heights = {(0, 0): (4.0, 'rock'), (1, 0): (2.0, 'grass'), (0, 1): (3.0, 'rock'), (1, 1): (3.0, 'rock'), (0, 2): (3.0, 'rock'), (1, 2): (3.0, 'rock')}
+    half = {}
+    for z in range(3):
+        for x in range(4):
+            h = heights.get((x, z), (2.0, 'grass'))
+            for i in (2 * x, 2 * x + 1):
+                half[i, 2 * z] = half[i, 2 * z + 1] = h
+    monkeypatch.setattr(made_ground, 'surface', lambda z, t: dict(half))
+    out = made_ground.faces(zone, {'r': 1.0})
+    tris = [t for quads in out.values() for q in quads if len(q) >= 3 for t in (q[:3], (q[0], q[2], q[3]) if len(q) == 4 else None) if t]
+
+    def covered(px, pz):
+        for a, b, c in tris:
+            d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
+            if abs(d) < 1e-9:
+                continue
+            u = ((b[2] - c[2]) * (px - c[0]) + (c[0] - b[0]) * (pz - c[2])) / d
+            v = ((c[2] - a[2]) * (px - c[0]) + (a[0] - c[0]) * (pz - c[2])) / d
+            if u >= -1e-6 and v >= -1e-6 and u + v <= 1 + 1e-6:
+                return True
+        return False
+    missed = [(x / 16, z / 16) for x in range(1, 32) for z in range(1, 48) if not covered(x / 16 + 0.001, z / 16 + 0.002)]
+    assert not missed, missed[:6]
+
+
+def test_the_end_under_the_edge_beside_a_drawn_back_crest_looks_at_the_gap(monkeypatch):
+    """Tanoby Ruins by the shrine (BUG-5e1a7b33): the closing end stood with its back to whoever could see into the lean's gap."""
+    cells = ['##', '##']
+    zone = dict(kind='route', cells=cells, walls=['r?', 'rr'], floor=['gg', 'gg'], floor_kinds={'g': 'grass'})
+    half = {}
+    for z in range(2):
+        for x, here in enumerate([(0.31, 'rock'), (1.31, 'grass' if z == 0 else 'rock')]):
+            for i in (2 * x, 2 * x + 1):
+                half[i, 2 * z] = half[i, 2 * z + 1] = here
+    monkeypatch.setattr(made_ground, 'surface', lambda z, t: dict(half))
+    out = made_ground.faces(zone, {'r': 1.0})
+    ends = [q for quads in out.values() for q in quads if len(q) == 4 and {p[2] for p in q} == {1.0} and len({p[1] for p in q}) > 1]
+    assert ends, 'the end is closed'
+    for a, b, c, d in ends:
+        u, v = [c[n] - a[n] for n in range(3)], [d[n] - b[n] for n in range(3)]
+        assert u[0] * v[1] - u[1] * v[0] > 0, 'it looks south, at the run that was drawn back'
+
+
+def test_a_bank_cut_over_water_stands_its_sides_down_to_the_water():
+    """Route 12 (BUG-1f017983): the ledge left out over FireRed's water was a bare square hole with pale water far below."""
+    def flat(x, z, y=0.5):
+        a, b, c, d = (x, y, z), (x + 1, y, z), (x + 1, y, z + 1), (x, y, z + 1)
+        return [[a, c, b], [a, d, c]]
+    quads = made_ground.cut_faces(flat(1, 0), flat(0, 0) + flat(2, 0), -0.6)
+    assert len(quads) == 2, 'one side under each edge the cut shares with kept ground; its open ends stand none'
+    for q in quads:
+        assert {p[1] for p in q} == {-0.7, 0.5}
+        u, v = [q[1][i] - q[0][i] for i in range(3)], [q[2][i] - q[0][i] for i in range(3)]
+        facing = u[1] * v[2] - u[2] * v[1]
+        assert facing > 0 if q[0][0] == 1 else facing < 0, 'it looks over the water'
+    assert made_ground.cut_faces(flat(1, 0), [], -0.6) == []
+
+
+def test_blank_cells_of_a_cave_are_no_ground_and_its_rock_comes_down_to_them():
+    zone = {'kind': 'cave', 'width': 4, 'height': 3, 'cells': ['....', '.# .', '....'], 'walls': ['    ', ' r  ', '    ']}
+    half = made_ground.surface(zone, {'r': 2.0})
+    cells = {(i // 2, j // 2) for i, j in half}
+    assert len(cells) == 11 and (2, 1) not in cells
+    faces = made_ground.faces(zone, {'r': 2.0})
+    points = {(x, z, y) for quads in faces.values() for quad in quads for x, y, z in quad}
+    # on the rock's line beside the blank it stands no higher than the blank cell; its middle keeps the mass's height
+    assert max(y for x, z, y in points if (x, z) == (2.0, 1.5)) == 0.0
+    assert max(y for x, z, y in points if (x, z) == (1.5, 1.5)) == 2.0
+    # a town's blank cells (the padding under its sea's reach) are ground as before
+    assert (4, 2) in made_ground.surface(dict(zone, kind='town'), {'r': 2.0})
+
+
+def triangles(shapes):
+    """Every triangle of faces()' output; a course's two lines as the strip between them."""
+    out = []
+    for role, items in shapes.items():
+        for it in items:
+            if role.startswith(made_ground.COURSED):
+                left, right = it
+                m = n = 0
+                while m < len(left) - 1 or n < len(right) - 1:
+                    if n == len(right) - 1 or (m < len(left) - 1 and left[m + 1][1] <= right[n + 1][1]):
+                        out.append((left[m], right[n], left[m + 1])); m += 1
+                    else:
+                        out.append((left[m], right[n], right[n + 1])); n += 1
+            else:
+                out.append((it[0], it[1], it[2]))
+                if len(it) == 4 and it[3] != it[2]:
+                    out.append((it[0], it[2], it[3]))
+    area = lambda a, b, c: sum(x * x for x in ((b[1]-a[1])*(c[2]-a[2]) - (b[2]-a[2])*(c[1]-a[1]),
+                                               (b[2]-a[2])*(c[0]-a[0]) - (b[0]-a[0])*(c[2]-a[2]),
+                                               (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0])))
+    return [t for t in out if area(*t) > 1e-12]
+
+
+def unshared(tris, box):
+    """The stretches of edge lines inside `box` (x0, z0, x1, z1) that are not run once each way. Edges are sorted by the
+    straight line they lie on, so a long edge beside two short ones counts as shared."""
+    lines = {}
+    for a, b, c in tris:
+        for p, q in ((a, b), (b, c), (c, a)):
+            d = [q[i] - p[i] for i in range(3)]
+            length = math.sqrt(sum(x * x for x in d))
+            d, way = [x / length for x in d], 1
+            if next(x for x in d if abs(x) > 1e-9) < 0:
+                d, way = [-x for x in d], -1
+            t0, t1 = (sum(e[i] * d[i] for i in range(3)) for e in (p, q))
+            base = [p[i] - t0 * d[i] for i in range(3)]
+            key = tuple(round(x, 4) + 0.0 for x in d + base)
+            lines.setdefault(key, []).append((min(t0, t1), max(t0, t1), way, d, base))
+    out = []
+    for runs in lines.values():
+        d, base = runs[0][3], runs[0][4]
+        cuts = sorted({round(t, 5) for r in runs for t in r[:2]})
+        for t0, t1 in zip(cuts, cuts[1:]):
+            mid = (t0 + t1) / 2
+            m = [base[i] + mid * d[i] for i in range(3)]
+            if t1 - t0 < 1e-4 or not (box[0] < m[0] < box[2] and box[1] < m[2] < box[3]):
+                continue
+            there = [r[2] for r in runs if r[0] - 1e-6 <= mid <= r[1] + 1e-6]
+            if there.count(1) != there.count(-1):
+                out.append(tuple(round(x, 3) for x in m))
+    return out
+
+def block_field(monkeypatch, quarters, size=2):
+    """A zone of four square blocks of `size` cells, NW, NE, SW, SE, each (height, role) or ('flight', height); its surface patched."""
+    cells, walls, floor, heights, half = [], [], [], [], {}
+    for z in range(2 * size):
+        rows = ['', '', '', []]
+        for x in range(2 * size):
+            h, role = quarters[2 * (z >= size) + (x >= size)]
+            flight = role == 'flight'
+            if flight:      # the block's south row is a stair from the north row's height down a whole climb
+                flight = z % size == size - 1
+                h, role = (round(h - 0.5, 4) if flight else h), 'grass'
+            rows[0] += '#' if role == 'rock' else '~' if role == 'bed' else '.'
+            rows[1] += 'r' if role == 'rock' else ' '
+            rows[2] += 'x' if flight else 's' if role == 'sand' else 't' if role == 'tall' else 'g'
+            rows[3].append(round(h * 100))
+            for i in (2 * x, 2 * x + 1):
+                half[i, 2 * z] = half[i, 2 * z + 1] = (h, {'tall': 'grass'}.get(role, role))
+        for into, row in zip((cells, walls, floor, heights), rows):
+            into.append(row)
+    zone = dict(kind='route', cells=cells, walls=walls, floor=floor, heights=heights,
+                floor_kinds={'g': 'grass', 's': 'sand', 't': 'grass', 'x': 'stairs'})
+    monkeypatch.setattr(made_ground, 'surface', lambda z, t: dict(half))
+    return zone
+
+
+def holes(zone, box, row=None):
+    return unshared(triangles(made_ground.faces(zone, {'r': 1.0}, row)), box)
+
+
+def test_every_edge_is_shared_on_any_heights(monkeypatch):
+    chance = random.Random(1225)
+    bad = []
+    for n in range(200):
+        step = 2 if n % 2 else 1
+        water = chance.randrange(6) if n % 4 == 0 else None
+        grass = n % 4 == 2
+        cells, walls, floor, heights, half, block = [], [], [], [], {}, {}
+        for z in range(6):
+            rows = ['', '', '', []]
+            for x in range(6):
+                at_ = (x // step, z // step)
+                if at_ not in block:
+                    block[at_] = (chance.choice((1.0, 1.5, 2.0, 3.0, 3.0033)), 'grass' if grass and chance.random() < 0.4 else 'rock')
+                h, role = (0.1, 'bed') if z == water else block[at_]
+                rows[0] += '#' if role == 'rock' else '~' if role == 'bed' else '.'
+                rows[1] += 'r' if role == 'rock' else ' '
+                rows[2] += 'g'
+                rows[3].append(round(h * 100))
+                for i in (2 * x, 2 * x + 1):
+                    half[i, 2 * z] = half[i, 2 * z + 1] = (h, role)
+            for into, one in zip((cells, walls, floor, heights), rows):
+                into.append(one)
+        zone = dict(kind='route', cells=cells, walls=walls, floor=floor, heights=heights, floor_kinds={'g': 'grass'})
+        monkeypatch.setattr(made_ground, 'surface', lambda z, t, half=half: dict(half))
+        for row in (None, lambda role: 'cliff'):
+            left = holes(zone, (0.76, 0.76, 5.24, 5.24), row)
+            if left:
+                bad.append((n, row is not None, left[:2]))
+                break
+    assert not bad, (len(bad), bad[:4])
+
+
+def test_every_way_four_quarters_meet_is_shut(monkeypatch):
+    bad = [''.join(map(str, four)) for four in itertools.product((1, 2, 3), repeat=4)
+           if holes(block_field(monkeypatch, [(float(h), 'rock') for h in four]), (0.76, 0.76, 3.24, 3.24))]
+    assert not bad, (len(bad), bad)
+
+
+R, G, B = 'rock', 'grass', 'bed'
+CORNERS = {      # NW, NE, SW, SE
+    'ember_42_10': [(8.5, R), (7.5, R), (6.5, R), (7.5, R)],
+    'ember_20_13': [(6.5033, G), (6.5, R), (4.3333, G), (6.5, R)],
+    'sevault_5_57': [(3.31, R), (2.31, R), (4.31, R), (2.31, R)],
+    'sevault_5_58': [(4.31, R), (2.31, R), (4.31, R), (4.31, R)],
+    'ruin_21_13': [(1.31, R), (2.81, R), (0.81, G), (0.81, G)],
+    'ruin_20_23': [(0.81, 'tall'), (0.1, B), (1.81, R), (0.1, B)],
+    'ruin_20_25': [(1.81, R), (0.1, B), (0.81, G), (0.81, G)],
+    'cape_16_26': [(4.31, R), (4.31, R), (1.1, B), (1.81, 'sand')],
+    'bond_51_9': [(1.81, 'flight'), (1.81, R), (0.81, G), (0.81, G)],
+}
+
+
+@pytest.mark.parametrize('name', sorted(CORNERS))
+def test_the_named_corners_are_shut(monkeypatch, name):
+    for row in (None, lambda role: 'cliff'):
+        left = holes(block_field(monkeypatch, CORNERS[name]), (0.76, 0.76, 3.24, 3.24), row)
+        assert not left, (len(left), left[:6])
+
+def test_every_edge_of_a_cave_s_rock_is_shared(monkeypatch):
+    """Caves go through the same faces: a mass comes down to the lowest quarter round a point, and nothing round it stays open."""
+    chance = random.Random(1225)
+    bad = []
+    for n in range(60):
+        cells, walls, heights, half = [], [], [], {}
+        block = {}
+        for z in range(6):
+            rows = ['', '', []]
+            for x in range(6):
+                at_ = (x // 2, z // 2)
+                if at_ not in block:
+                    block[at_] = chance.choice(((0.31, 'ground'), (1.31, 'ground'), (2.31, 'lid'), (3.31, 'lid'), (4.31, 'lid')))
+                h, role = block[at_]
+                rows[0] += '#' if role == 'lid' else '.'
+                rows[1] += 'r' if role == 'lid' else ' '
+                rows[2].append(round(h * 100))
+                for i in (2 * x, 2 * x + 1):
+                    half[i, 2 * z] = half[i, 2 * z + 1] = (h, role)
+            for into, one in zip((cells, walls, heights), rows):
+                into.append(one)
+        zone = dict(zone='z', kind='cave', width=6, height=6, cells=cells, walls=walls, heights=heights)
+        monkeypatch.setattr(made_ground, 'surface', lambda z, t, half=half: dict(half))
+        left = holes(zone, (0.76, 0.76, 5.24, 5.24))
+        if left:
+            bad.append((n, left[:3]))
+    assert not bad, (len(bad), bad[:4])

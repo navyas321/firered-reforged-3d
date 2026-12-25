@@ -1,0 +1,7 @@
+{
+  "id": "moves-cards-judged-as-drawn",
+  "areas": ["moves"],
+  "changes": "A move's flat card is judged by the colour and alpha that are drawn of it",
+  "gains": "Howl and Lock-On with Brilliant Diamond's own effects",
+  "at": "2.2.0"
+}

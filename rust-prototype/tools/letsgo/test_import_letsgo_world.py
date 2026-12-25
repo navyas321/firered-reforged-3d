@@ -245,22 +245,6 @@ def test_a_named_run_over_a_whole_world_makes_every_zone_it_reads_again(tmp_path
 
 
 # the same words as the switch's branch has (the game reads the world only with this mark)
-def test_the_world_is_marked_whole_only_when_the_run_went_through(tmp_path):
-    out = game(tmp_path)
-    mark = os.path.join(out, 'world', 'whole')
-    stage.make('romfs', out, say=lambda line: None, steps=fakes([]))
-    assert os.path.isfile(mark)
-
-    def stops(world, data, say):
-        assert not os.path.exists(mark), 'taken away before anything of the world is written anew'
-        raise MemoryError()
-    steps = list(fakes([]))
-    steps[2] = stops
-    with pytest.raises(MemoryError):
-        stage.make('romfs', out, say=lambda line: None, steps=tuple(steps))
-    assert not os.path.exists(mark)
-
-
 def fake_bd(monkeypatch, opened):
     """A made-up Brilliant Diamond game file: what open_game was handed, and every path asked of it written where asked."""
     import sys

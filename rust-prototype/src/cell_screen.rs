@@ -288,7 +288,7 @@ pub(super) fn update(
         let stand = Transform::from_translation(Vec3::from(scene.stand([0., UNDER, 0.])));
         c.spawn((CellModel { name: clip.name.clone(), track: clip.track, began: clip.start, node: None, clips, lost: 0, age: 0 }, SceneRoot(body), stand, Visibility::Inherited, InCell));
     }
-    for (_, mut model, mut place, mut seen) in &mut models {
+    for (entity, mut model, mut place, mut seen) in &mut models {
         let visible = if play.at.is_none() || shows(frame, model.began, posed(&model)) { Visibility::Inherited } else { Visibility::Hidden };
         seen.set_if_neq(visible);
         if model.node.is_some() {
@@ -322,6 +322,9 @@ pub(super) fn update(
                 if let Some(a) = p.animation_mut(node) {
                     a.seek_to(if model.clips.len() > 1 { seconds % long.max(0.001) } else { seconds });
                 }
+                // Its face goes with that clip (`import_letsgo_trade`: the scene's motion is "Play", a walked model's own are Idle and Walk).
+                let name = if model.clips.len() > 1 { ["Idle", "Walk"][walking.min(1)] } else { "Play" };
+                c.entity(entity).try_insert(super::models::FaceClip { player: *player, node, name });
             }
         }
     }

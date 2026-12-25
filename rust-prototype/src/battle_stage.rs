@@ -300,11 +300,14 @@ fn read_stages(manifest: &serde_json::Value) -> Stages {
     stages
 }
 
-/// The scenes of an arena's battle: the arena and, under an open sky only, its far ring and the sky (neither in a room or under the ground).
+/// The scenes of an arena's battle: the arena and, under an open sky, its far ring and the sky. Under the ground a cave arena keeps
+/// its own ring (the rock wall behind it) and no sky; a room has neither.
 fn stage_scenes<'a>(stages: &'a Stages, name: &str, set: FarSet) -> impl Iterator<Item = &'a String> {
     let outdoor = set == FarSet::Outdoor;
+    let walled = outdoor || (set == FarSet::Cave && name.starts_with("btl_N_cave"));
     stages.files.get(name).or_else(|| stages.files.values().next()).into_iter()
-        .chain(stages.far.get(name).into_iter().chain(stages.sky.iter()).filter(move |_| outdoor))
+        .chain(stages.far.get(name).filter(move |_| walled))
+        .chain(stages.sky.iter().filter(move |_| outdoor))
 }
 
 pub(super) fn enabled(p: &Preferences, stages: &Stages) -> bool {
@@ -2106,7 +2109,7 @@ pub(super) fn camera(
     // A made move whose file places no camera is seen from the home view for its length (D-1725): a close waiting clip, or the
     // side view, would leave its pieces out of sight or across the lens.
     let held = director.player.look.as_ref().filter(|l| l.delay <= 0.).and_then(|l| firered_native_prototype::made_move::plays(&l.move_id, l.charging).map(|m| m.seen_by(l.side)));
-    if held.is_some_and(|m| !m.places_camera()) {
+    if held.is_some_and(|m| !m.places_camera() && m.view.is_none()) {
         let (eye, look) = arc_view(&state.arc.table, layout, 0., 0., &subjects);
         *camera.0 = Transform::from_translation(world(eye)).looking_at(world(look), Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: 0.05, far: 600., ..default() });
@@ -2131,6 +2134,9 @@ pub(super) fn camera(
             let n = frame(track);
             (n < track.position.len() as f32).then(|| battle_waiting::at(&battle_waiting::carry(track, &by(b, heights.get(b).copied().unwrap_or(1.))), n))
         };
+        if let Some((b, track, n)) = director.player.light_view() {
+            return Some(battle_waiting::at(&battle_waiting::carry(track, &by(b, heights.get(b).copied().unwrap_or(1.))), n));
+        }
         if let Some((b, t, release, opens)) = director.player.coming_out() {
             return shown(battle_waiting::send_out_name(b, heights.get(b).copied().unwrap_or(1.)), b, &|c| battle_waiting::send_out_frame(c, t, release, opens));
         }
@@ -3408,6 +3414,19 @@ mod tests {
         assert_eq!(arena("MAP_TYPE_UNDERGROUND", &["btl_N_grass", "btl_N_indoorB", "btl_N_cave"]).as_deref(), Some("btl_N_cave"));
         assert_eq!(arena("MAP_TYPE_UNDERGROUND", &["btl_N_grass", "btl_N_mountain"]).as_deref(), Some("btl_N_mountain"), "rock, not grass");
         assert_eq!(arena("MAP_TYPE_ROUTE", &["btl_N_cave", "btl_N_road"]).as_deref(), Some("btl_N_road"), "grass not made: the road");
+    }
+
+    /// Under the ground Let's Go stands the cave's own far ring behind its arena, a rock wall to the picture's top; the arena's own
+    /// pieces reach no higher than 7 m, so without it black stands behind them. No sky; a room has neither.
+    #[test]
+    fn a_cave_arena_has_its_rock_wall_and_no_sky() {
+        let stages = read_stages(&serde_json::json!({ "btl_sky": { "path": "sky.glb" }, "btl_N_cave": { "path": "cave.glb", "far": "wall.glb" },
+            "btl_N_caveH": { "path": "caveh.glb", "far": "wallh.glb" }, "btl_N_mountain": { "path": "rock.glb", "far": "peaks.glb" } }));
+        let of = |name, set| stage_scenes(&stages, name, set).map(String::as_str).collect::<Vec<_>>();
+        assert_eq!(of("btl_N_cave", FarSet::Cave), ["cave.glb", "wall.glb"]);
+        assert_eq!(of("btl_N_caveH", FarSet::Cave), ["caveh.glb", "wallh.glb"]);
+        assert_eq!(of("btl_N_cave", FarSet::Room), ["cave.glb"]);
+        assert_eq!(of("btl_N_mountain", FarSet::Cave), ["rock.glb"], "a mountain's ring stands under the sky only");
     }
 
     /// A made gym or cave is fought in its arena with no sky over it.

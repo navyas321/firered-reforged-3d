@@ -680,6 +680,15 @@ fn own_class_graphics(map: &str, object: &Object, graphics: String) -> String {
     }
 }
 
+/// A WORKER_M who serves across a counter (a prize, a ticket or a gate clerk) is drawn as the Mart's clerk, not as an engineer: decided by
+/// where he stands, never by the map.
+fn counter_dress(map: &crate::Map, at: Cell, graphics: String) -> String {
+    if graphics == "OBJ_EVENT_GFX_WORKER_M" && map.served_across_a_counter(at) {
+        return format!("{graphics}{}{}", crate::people_models::CLASS_MARK, crate::people_models::BEHIND_COUNTER);
+    }
+    graphics
+}
+
 impl Actors {
     pub fn load(
         &mut self,
@@ -960,6 +969,10 @@ impl Actors {
                 .is_none_or(|a| a.task.is_none())
         }
     }
+    /// Whether a script is walking or turning the player now (`moving` answers for the people only).
+    pub fn player_walking(&self) -> bool {
+        self.player.is_some()
+    }
     pub fn clear_tasks(&mut self) {
         self.player = None;
         for a in &mut self.actors {
@@ -998,10 +1011,10 @@ impl Actors {
                 // The elevation the person has on its cell now (BUG-77067ad1), not its template's.
                 elevation: a.current_elevation(here),
                 movement: format!("{}", a.object.movement),
-                graphics: own_class_graphics(&self.map, &a.object, {
+                graphics: counter_dress(here, a.at, own_class_graphics(&self.map, &a.object, {
                     let table = crate::people_models::table();
                     table.on_map(&self.map, &table.resolve(&a.object.graphics, |v| state.events.var_get(v).ok()))
-                }),
+                })),
                 local_id: a.object.local_id,
                 leaving: a.also(),
                 invisible: !a.visible,
@@ -1156,13 +1169,17 @@ impl Actors {
         scripts
     }
     /// A frame of the boulders sinking into their holes (the game's own: FireRed's boulder only vanishes, HandleBoulderFallThroughHole);
-    /// one that has sunk for `BOULDER_FALL_FRAMES` is gone from the room.
-    pub fn advance_falls(&mut self) {
+    /// one that has sunk for `BOULDER_FALL_FRAMES` is gone from the room, and from `world`'s people, which are the player's collision:
+    /// with no script running nothing else makes them again, so the hole stayed shut to him (BUG-5e1a7b6d).
+    pub fn advance_falls(&mut self, world: &mut World) {
         for a in &mut self.actors {
             if let Some(f) = a.fall {
                 if f + 1 >= BOULDER_FALL_FRAMES {
                     a.present = false;
                     a.fall = None;
+                    if let Some(map) = world.maps.iter_mut().find(|m| m.id == self.map) {
+                        map.npcs.retain(|n| n.local_id == 0 || n.local_id != a.object.local_id);
+                    }
                 } else {
                     a.fall = Some(f + 1);
                 }
@@ -1675,6 +1692,51 @@ pub fn hop_lift(frame: u16) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    /// Of FireRed's WORKER_M, the ones who serve across a counter are drawn as the Mart's clerk and every other one stays the engineer.
+    #[test]
+    fn a_worker_behind_a_counter_wears_the_clerk_s_model() {
+        let data = super::Data::source();
+        let mut world = crate::World::load(&crate::game_data("world.json")).unwrap();
+        let state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let table = crate::people_models::table();
+        let key = |g: &str| table.row(g).and_then(|r| r.key());
+        let (clerk, engineer) = (key("OBJ_EVENT_GFX_CLERK"), key("OBJ_EVENT_GFX_WORKER_M"));
+        assert!(clerk.is_some() && engineer.is_some() && clerk != engineer);
+        let worker = |o: &&super::Object| o.graphics == "OBJ_EVENT_GFX_WORKER_M";
+        let mut ids: Vec<&String> = data.maps.iter().filter(|(_, m)| m.objects.iter().any(|o| worker(&o))).map(|(id, _)| id).collect();
+        ids.sort();
+        let (mut clerks, mut engineers) = (Vec::new(), 0);
+        for id in ids {
+            if !world.maps.iter().any(|m| &m.id == id) {
+                continue;
+            }
+            let mut actors = super::Actors::default();
+            actors.load(&data, id, &state, &[]).unwrap();
+            actors.actors.iter_mut().for_each(|a| a.present = true);
+            actors.sync(&mut world, &state);
+            for o in data.maps[id].objects.iter().filter(worker) {
+                let n = world.map(id).npcs.iter().find(|n| n.local_id == o.local_id).unwrap();
+                match key(&n.graphics) {
+                    k if k == clerk => clerks.push(format!("{id} {},{}", n.at.0, n.at.1)),
+                    k if k == engineer => engineers += 1,
+                    k => panic!("{id}: {} is drawn by {k:?}", n.graphics),
+                }
+            }
+        }
+        clerks.sort();
+        let behind = [
+            "celadon_game_corner 6,2",
+            "celadon_prize_room 2,2",
+            "celadon_prize_room 4,2",
+            "celadon_prize_room 6,2",
+            "pewter_museum 16,5",
+            "safari_zone_entrance 1,6",
+            "safari_zone_entrance 7,3",
+        ];
+        assert_eq!(clerks, behind, "engineers {engineers}");
+        assert_eq!(engineers, 20, "{clerks:?}");
+    }
+
     #[test]
     fn a_list_that_ends_in_a_hiding_is_told_from_one_that_shows_again() {
         assert!(super::ends_hidden(&[0x0a, 0x18, 0x60, 0xfe, 0x61], 0));
@@ -2070,7 +2132,7 @@ mod tests {
     #[test]
     fn a_boulder_at_rest_on_a_hole_falls_through_and_names_its_reveal_flag() {
         let data = Data::source();
-        let world = World::load(&crate::game_data("world.json")).unwrap();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
         let object = data.maps["seafoam_islands_1f"].objects.iter().find(|o| o.script == "EventScript_StrengthBoulder").cloned().expect("the 1F has boulders");
         assert_ne!(object.trainer_type, 0, "a boulder's template names the flag of the one below");
         let core = crate::core::Data::source();
@@ -2080,16 +2142,20 @@ mod tests {
         actors.push_actor(object.clone(), true, true);
         assert!(actors.boulders_through_holes(&world, &mut state).is_empty(), "on its own cell it is not on a hole");
         actors.actors[0].at = Cell(21, 8);
+        actors.sync(&mut world, &state);
+        let on_the_hole = |w: &World| w.map("seafoam_islands_1f").npcs.iter().any(|n| n.claims(Cell(21, 8)));
+        assert!(on_the_hole(&world), "the player is stopped by it while it is there");
         assert_eq!(actors.boulders_through_holes(&world, &mut state), vec![u16::from(object.trainer_type)]);
         let id = object.local_id;
         assert_eq!(actors.fall_progress(id), Some(0.), "it sinks first");
         assert!(actors.boulders_through_holes(&world, &mut state).is_empty(), "and falls once");
         for _ in 0..BOULDER_FALL_FRAMES - 1 {
-            actors.advance_falls();
+            actors.advance_falls(&mut world);
         }
         assert!(actors.fall_progress(id).is_some_and(|p| p > 0.9), "nearly down");
-        actors.advance_falls();
-        assert!(!actors.actors[0].present, "it is gone from the room"); 
+        actors.advance_falls(&mut world);
+        assert!(!actors.actors[0].present, "it is gone from the room");
+        assert!(!on_the_hole(&world), "and the hole is open to the player, with no script run since");
     }
 
     /// BUG-08d25b3b (the play test at Seafoam Islands 1F): HandleBoulderFallThroughHole removes the boulder as `removeobject` removes an object
@@ -2122,7 +2188,7 @@ mod tests {
         assert!(state.events.flag_get(flag), "removed: its own flag is set");
         assert!(!state.events.flag_get(reveal), "the boulder below is shown");
         for _ in 0..BOULDER_FALL_FRAMES {
-            actors.advance_falls();
+            actors.advance_falls(&mut world.clone());
         }
         assert!(!actors.actors[i].present, "it has gone down");
         assert!(!actors.spawn_cleared(&state) && !actors.actors[i].present, "it is not made again on its own cell {home:?}");
