@@ -2637,6 +2637,18 @@ mod tests {
         assert_eq!(born, later);
     }
 
+    /// CRUNCH's upper teeth: one picture twice across, its place half a picture on, mirrored: ten teeth, not five.
+    #[test]
+    fn a_one_picture_card_lies_as_its_set_says() {
+        let m = lone(r#"{"count":1,"life":50,"size":[5,5,5],"places":[{"at":[0.5,0],"times":[2,1]}],"picture":{"file":"p","across":1,"down":1,"frames":1,"wrap":[["mirror","mirror"]]}}"#);
+        let lie = m.sprites(1., anchor)[0].lie.expect("laid")[0];
+        assert_eq!(lie[0], 2.);
+        // The picture read across the card, mirrored: the same value the same distance either side of the middle.
+        let read = |u: f32| 1. - ((u * lie[0] + lie[2]).rem_euclid(2.) - 1.).abs();
+        assert_eq!((read(0.), read(0.5), read(1.)), (1., 0., 1.));
+        assert!((read(0.15) - 0.7).abs() < 0.001 && (read(0.85) - 0.7).abs() < 0.001);
+    }
+
     fn lone(emitter: &str) -> Made {
         Made::parse(&format!(
             r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[{{"at":0,"to":50,"do":"particle","handle":1,"file":"f"}},
