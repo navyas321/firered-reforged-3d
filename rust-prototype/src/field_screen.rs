@@ -320,7 +320,7 @@ pub(super) struct Field {
     encounters: firered_native_prototype::encounter::EncounterState,
     cries: firered_native_prototype::encounter::AmbientCry,
     /// The map and cell he stood on last frame: the step from it to this one may splash (`sound_hooks::splashes`).
-    stood: Option<(String, firered_native_prototype::Cell)>,
+    splash_from: Option<(String, firered_native_prototype::Cell)>,
     wild_mon: Option<firered_native_prototype::core::Pokemon>,
     wild_party_slot: usize,
     /// Team slots that fought the current wild foe, as a bit set (D-42 shared experience).
@@ -612,7 +612,7 @@ impl Field {
             seeker_waved: Vec::new(),
             encounters: firered_native_prototype::encounter::EncounterState::seeded(seed),
             cries: Default::default(),
-            stood: None,
+            splash_from: None,
             wild_mon: None,
             wild_party_slot: 0,
             participants: 0,
@@ -4876,8 +4876,8 @@ pub(super) fn update(
     }
     // SE_PUDDLE: one step over water underfoot, however he walks (grid or free movement).
     let now = (&simulation.game.map, simulation.game.position);
-    if field.stood.as_ref().is_none_or(|(map, at)| (map, *at) != now) {
-        if let Some((map, at)) = field.stood.replace((now.0.clone(), now.1)) {
+    if field.splash_from.as_ref().is_none_or(|(map, at)| (map, *at) != now) {
+        if let Some((map, at)) = field.splash_from.replace((now.0.clone(), now.1)) {
             let step = (at.0 - now.1.0).abs().max((at.1 - now.1.1).abs()) == 1 && &map == now.0 && simulation.game.sky.is_none();
             let under = |cell| simulation.world.map(&map).behavior(cell);
             if step && firered_native_prototype::sound_hooks::splashes(under(at), under(now.1)) {
