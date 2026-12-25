@@ -15,9 +15,10 @@ const EYE_HEIGHT: f32 = 0.5;
 const PARTS: [f32; 3] = [0.1, 0.5, 0.9];
 /// (c) Each line through the picture runs this far free.
 const PICTURE_FREE: f32 = 3.;
-/// (c) Where those lines go through the picture, from its middle (-1 to 1 across and up): the part above the text box.
+/// (c) Where those lines go through the picture, from its middle (-1 to 1 across and up): 0.1, 0.3, 0.5, 0.7 and 0.9 of the way
+/// across and 0.15, 0.40 and 0.65 of the way down, above the text box (which begins at 0.74).
 const ACROSS: [f32; 5] = [-0.8, -0.4, 0., 0.4, 0.8];
-const DOWN: [f32; 3] = [0.75, 0.3, -0.15];
+const DOWN: [f32; 3] = [0.7, 0.2, -0.3];
 const ASPECT: f32 = 16. / 9.;
 
 /// One that stands on the battle's ground: a fighter or a person.
@@ -187,18 +188,22 @@ mod tests {
     fn mon(z: f32, height: f32) -> Stand {
         Stand { feet: Vec3::new(0., 0., z), height, radius: 0.4 }
     }
+    /// Whether the home view over these faces is clear.
     fn sees(faces: Vec<[[f32; 3]; 3]>, shown: &[Stand]) -> bool {
         Sight::new(faces, Vec3::ZERO).clear(VIEW, shown, shown, 0.)
     }
 
+    /// The design's numbers: the eye looking straight along its line to the foe, a block 1 by 1 by 3 m centred 2 m ahead.
     #[test]
     fn a_block_before_the_lens_hides_and_one_beside_does_not() {
-        let foe = [mon(-2.2, 0.7)];
-        assert!(sees(Vec::new(), &foe), "an open field");
-        assert!(!sees(block(Vec3::new(-0.5, 0., 3.5), Vec3::new(0.5, 3., 4.5)), &foe), "2 m before the lens, on the line");
-        assert!(sees(block(Vec3::new(2., 0., 3.5), Vec3::new(3., 3., 4.5)), &foe), "well beside the picture's lines");
-        let beside = Sight::new(block(Vec3::new(1., 0., 3.5), Vec3::new(2., 3., 4.5)), Vec3::ZERO);
-        assert!(PARTS.iter().all(|k| !beside.crosses(EYE, foe[0].feet + Vec3::Y * foe[0].height * *k)), "1 m beside the line: the foe is seen");
+        let foe = mon(-2.2, 0.7);
+        let view = View { eye: EYE, look: foe.feet + Vec3::Y * 0.35, lens: 42. };
+        let seen = |sight: &Sight| PARTS.iter().all(|k| !sight.crosses(EYE, foe.feet + Vec3::Y * foe.height * *k));
+        let by = |aside: f32| Sight::new(block(Vec3::new(aside - 0.5, 0., 3.5), Vec3::new(aside + 0.5, 3., 4.5)), Vec3::ZERO);
+        assert!(Sight::new(Vec::new(), Vec3::ZERO).clear(view, &[foe], &[foe], 0.), "an open field");
+        assert!(!seen(&by(0.)) && !by(0.).clear(view, &[foe], &[foe], 0.), "on the line");
+        assert!(seen(&by(1.)) && !by(1.).clear(view, &[foe], &[foe], 0.), "1 m beside: the foe is seen, the picture is not free");
+        assert!(by(2.).clear(view, &[foe], &[foe], 0.), "2 m beside: 15 of 15 lines free");
     }
 
     #[test]
