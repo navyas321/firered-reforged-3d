@@ -10,6 +10,7 @@ import re
 import sys
 
 import anchors
+import held
 import things
 import walks
 import zone_form
@@ -168,6 +169,30 @@ def all_of(world, data):
     with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
         field = json.load(f)
     return reach(maps, zones, layers, field)
+
+
+def with_ours(maps, layers):
+    """The layers with the game's own people standing (MASTER TRAINERS on): each cell of theirs is a wall."""
+    out = []
+    for layer in layers:
+        theirs = {"npc:%d" % n["local_id"] for n in maps[layer["firered"]].get("npcs", [])}
+        ours = [list(c) for k, c in layer["cells"].items() if k.startswith("npc:") and k not in theirs]
+        out.append(dict(layer, stands=list(layer.get("stands", [])) + ours))
+    return out
+
+
+def states(maps, zones, layers):
+    """Every story step walked, without our own people and with them: -> [(state, who, FireRed's step, the made one's or None)] of each
+    story person and each Center FireRed reaches later or never there."""
+    named = {(p, "npc:%d" % i): n for p, i, n in wanted(maps)}
+    named.update({(p, "warp:%d,%d" % tuple(w["at"])): "Center of " + p for p, place in maps.items() for w in place.get("warps", []) if str(w.get("map", "")).endswith("_center")})
+    steps = [s[0] for s in held.STAGES]
+    out = []
+    for state, mine in (("story", layers), ("with our people", with_ours(maps, layers))):
+        for key, (theirs, ours) in sorted(held.late(maps, zones, mine).items()):
+            if key in named:
+                out.append((state, named[key], steps[theirs], None if ours is None else steps[ours]))
+    return out
 
 
 def report(rows):
