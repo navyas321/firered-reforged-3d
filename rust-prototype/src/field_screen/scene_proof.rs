@@ -547,6 +547,8 @@ struct Reached {
     map: String,
     ways: std::collections::BTreeSet<String>,
     all: std::collections::BTreeSet<String>,
+    /// The ways that reach the start with every cut tree and rock still standing.
+    bare: std::collections::BTreeSet<String>,
 }
 
 thread_local! {
@@ -555,9 +557,42 @@ thread_local! {
 }
 
 /// The ways into `map` from which a player walks to `to`, each named by where it leads (a door's or a pad's place, a joined edge's
-/// neighbour). The ground, and the people who `stand` on it: cut trees, rocks and story gates are not asked (they give way in play),
+/// neighbour). The ground, and the people who `stand` on it: story gates are not asked (they give way in play); cut trees and rocks
+/// are not asked for `ways` and are for `bare`,
 /// water is surfed, a ledge goes one way.
 fn ways_in(map: &firered_native_prototype::Map, to: Cell, stand: &std::collections::HashSet<(i32, i32)>) -> Reached {
+    let tools: std::collections::HashSet<(i32, i32)> = map.npcs.iter().filter(|n| GIVES_WAY.iter().any(|g| n.graphics.ends_with(g))).map(|n| (n.at.0, n.at.1)).collect();
+    let mut reached = reach(map, to, stand);
+    reached.bare = reach(map, to, &stand.union(&tools).copied().collect()).ways;
+    reached
+}
+
+/// What a move of the party takes out of the way.
+const GIVES_WAY: [&str; 3] = ["CUT_TREE", "ROCK_SMASH_ROCK", "PUSHABLE_BOULDER"];
+
+/// The ways FireRed's start is reached by without a cut tree or a rock, where ours is reached that way only past one.
+fn ways_behind(made: &Reached, firered: &Reached) -> Vec<String> {
+    if made.map != firered.map {
+        return Vec::new();
+    }
+    firered.bare.iter().filter(|w| made.ways.contains(*w) && !made.bare.contains(*w)).cloned().collect()
+}
+
+#[test]
+fn a_way_that_needs_a_tree_cut_only_on_ours_is_named() {
+    // A wall with one gap: FireRed's gap is open, ours has the tree in it.
+    let mut map = firered_native_prototype::Map::empty("room", ["..#..", ".....", "..#.."].iter().map(|s| s.to_string()).collect(), Cell(0, 0));
+    map.warps = vec![serde_json::from_value(serde_json::json!({"at": [0, 2], "map": "town", "to": [0, 0], "source_index": 0})).unwrap()];
+    map.cells = map.tiles.concat().bytes().map(|b| if b == b'#' { 0x0400 } else { 0 }).collect();
+    let (nobody, tree) = (std::collections::HashSet::new(), std::collections::HashSet::from([(2, 1)]));
+    let open = reach(&map, Cell(4, 0), &nobody);
+    let made = Reached { bare: reach(&map, Cell(4, 0), &tree).ways, ..reach(&map, Cell(4, 0), &nobody) };
+    let firered = Reached { bare: open.ways.clone(), ..open };
+    assert_eq!(ways_behind(&made, &firered), ["town"]);
+    assert!(ways_behind(&firered, &firered).is_empty(), "open on both");
+}
+
+fn reach(map: &firered_native_prototype::Map, to: Cell, stand: &std::collections::HashSet<(i32, i32)>) -> Reached {
     let walked = |c: Cell| map.in_bounds(c) && !stand.contains(&(c.0, c.1)) && (map.terrain_walkable(c) || firered_native_prototype::surfable_behavior(map.behavior(c)));
     let mut seeds = std::collections::BTreeMap::<&str, Vec<Cell>>::new();
     for warp in &map.warps {
@@ -1526,6 +1561,9 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
                     println!("PROOF LINE CELL {}", line(&cell, v, &end, Some(theirs)));
                 }
             }
+        }
+        for to in ways_behind(&stood_made, &stood_firered) {
+            println!("PROOF WALK OFF {name} | to be read: the start on {} is reached from the way to {to} only past a cut tree or a rock, and on FireRed's maps without", stood_made.map);
         }
         for to in ways_lost(&stood_made, &stood_firered) {
             println!("PROOF WALK OFF {name} | to be read: the start on {} is not reached from the way to {to}, which reaches it on FireRed's maps", stood_made.map);
