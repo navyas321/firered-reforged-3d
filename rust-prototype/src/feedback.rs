@@ -181,7 +181,7 @@ fn start(c: &mut Commands, images: &mut Assets<Image>, materials: &mut Assets<Fe
     let pictures = [picture(), picture()];
     let material = materials.add(FeedbackMaterial { place, colour, blur, scene, last: pictures[1].clone() });
     // After the scene's camera (order -1), before the window's (order 1).
-    let camera = c.spawn((Camera2d, Camera { target: RenderTarget::Image(pictures[0].clone().into()), order: 0, ..default() }, Msaa::Off)).id();
+    let camera = c.spawn((Camera2d, Camera { target: RenderTarget::Image(pictures[0].clone().into()), order: 0, clear_color: bevy::camera::ClearColorConfig::Custom(Color::NONE), ..default() }, Msaa::Off)).id();
     let full = Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() };
     let pass = c.spawn((FeedbackPass, MaterialNode(material.clone()), full.clone(), UiTargetCamera(camera))).id();
     // Over the scene (-100), under the HUD and every menu.
@@ -199,6 +199,23 @@ fn end(c: &mut Commands, run: &Run) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    /// The pass is a render pipeline of its own, built on the first move that uses it, and until then it draws nothing: a camera that cleared its
+    /// picture to the window's colour showed that colour over the whole battle for those frames.
+    #[test]
+    fn the_trail_pass_clears_to_nothing_until_it_draws() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>().init_resource::<Assets<FeedbackMaterial>>();
+        let camera = app
+            .world_mut()
+            .run_system_once(|mut c: Commands, mut images: ResMut<Assets<Image>>, mut materials: ResMut<Assets<FeedbackMaterial>>| {
+                super::start(&mut c, &mut images, &mut materials, Handle::default(), UVec2::new(16, 9), 0., (Vec4::ZERO, Vec4::ZERO), Vec4::ZERO).camera
+            })
+            .unwrap();
+        let clear = &app.world().get::<Camera>(camera).unwrap().clear_color;
+        assert!(matches!(clear, bevy::camera::ClearColorConfig::Custom(colour) if colour.alpha() == 0.), "{clear:?}");
+    }
 
     /// The first pictures of a run take nothing of the last one; after them the game's weight, the turn in radians.
     #[test]

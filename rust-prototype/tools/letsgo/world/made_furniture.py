@@ -22,10 +22,9 @@ FROM = {0x81: ('t008r0101', 'shelf06'), 0x82: ('t008r0201', 'showcase_01'), 0x83
         0xA3: ('t003r0101', 'display_screen'), 0x8E: ('t001r0301', 'whiteboard'), 0x8F: ('t007r0401', 'poster02'), 0xA0: ('r005r0101', 'machine05_01'),
         # signs (Center, Mart, Indigo Plateau's two): the notice board of Mt. Moon's mouth
         **{behavior: ('r004d0101', 'signboard_keiziban') for behavior in (0x87, 0x88, 0x91, 0x92)}}
-# FireRed's region map and boards are laid at their own size, on the middle of the cells they span, never shrunk to one: a board over one cell
-# is the notice board in the whiteboard's place.
+# FireRed's region map and boards are laid at their own size, on the middle of the cells they span, never shrunk to one (D-1786): what is
+# wider than its cell hangs over the wall beside it, and moves along the wall where another hung thing is there.
 OWN_SIZE = frozenset((0x85, 0x8E, 0x93))
-NARROW = {0x8E: FROM[0x87], 0x93: FROM[0x87]}
 MADE_BY_RULE = {0x96: 'wall_phone',      # no Let's Go part is named a telephone
                 0x20: 'floor_switch', 0x66: 'floor_hole'}      # Victory Road's switches and a boulder's holes: walked floor, no furniture
 IN_THE_FLOOR = (0x20, 0x66)      # these lie in their own cell, facing no way
@@ -108,6 +107,16 @@ def face(behavior, cell, zone):
         if top < z and (not top or rows[top - 1][x] != '.'):      # a block with floor behind it is no wall to move back to
             return (0, -1), 0, top + 1
     return (*open_side(rows, x, z), z)
+
+
+def cleared(middle, wide, taken):
+    """Where a thing `wide` cells wide hangs: its `middle` along the wall, moved by the fewest whole cells that leave it over none of the
+    columns `taken` by other hung things (to the west where both sides are as near); where no near place is free it stays."""
+    for step in sorted(range(-4, 5), key=lambda k: (abs(k), k)):
+        left, right = middle + step - wide / 2, middle + step + wide / 2
+        if left >= 0 and not any(column < right and column + 1 > left for column in taken):
+            return middle + step
+    return middle
 
 
 def part_of(model, word):

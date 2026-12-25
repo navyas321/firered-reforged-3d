@@ -1174,6 +1174,16 @@ pub(super) fn put_field_material(c: &mut Commands, entity: Entity, handle: Handl
     c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().try_insert((MeshMaterial3d(handle), LgSeen));
 }
 
+/// The water is drawn by a render pipeline of its own, and the engine compiles one only when a mesh of it is first in view, drawing nothing until it is
+/// ready: a pond first seen after the start stood as an empty pit (BUG-5e1a7b41). A place's few water meshes are never culled, so they are queued from
+/// the load.
+pub(super) fn water_ready(mut c: Commands, materials: Res<Assets<FieldMaterial>>, meshes: Query<(Entity, &MeshMaterial3d<FieldMaterial>), Added<MeshMaterial3d<FieldMaterial>>>) {
+    for (entity, material) in &meshes {
+        if materials.get(&material.0).is_some_and(|m| matches!(m.extension.p.kind, KIND_WATER | KIND_WAVE)) {
+            c.entity(entity).try_insert(bevy::camera::visibility::NoFrustumCulling);
+        }
+    }
+}
 pub(super) fn swap(
     mut c: Commands,
     meshes: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &GltfMaterialExtras, Option<&bevy::gltf::GltfMaterialName>), (Without<LgSeen>, Without<LgUnswappable>)>,
@@ -1355,7 +1365,7 @@ pub(super) fn swap(
                     rim_color,
                     rim,
                     base: v4(&lg["base_color"], flat_says(lg)),
-                    deep: v4(&lg["deep_color"], edge_says(lg)),
+                    deep: conifer_green(&json).map_or_else(|| v4(&lg["deep_color"], edge_says(lg)), |[r, g, b]| Vec4::new(r, g, b, edge_says(lg))),
                     scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
                     scroll_b,
                     tune: if flags & F_LETSGO_CHAR != 0 { CHAR_TUNE } else { TUNE },
@@ -1882,6 +1892,15 @@ fn uses_ramp(shader: &str) -> bool {
 
 /// A material's flag bits with the ramp bit (bit 1) cleared when the material is a tree that does not use a ramp: a conifer's
 /// second picture is another colour picture (S-6), read as a ramp it drew the conifers grey-white.
+/// A conifer's (FieldTreeShader02) own GreenColor, the colour of its shaded side (`foliage_shading`; a reading from Let's Go's Route 1).
+fn conifer_green(said: &serde_json::Value) -> Option<[f32; 3]> {
+    if said["lg"]["shader"].as_str() != Some("FieldTreeShader02") {
+        return None;
+    }
+    let c = said["lg_world"]["colors"]["GreenColor"].as_array()?;
+    Some(std::array::from_fn(|i| c.get(i).and_then(serde_json::Value::as_f64).unwrap_or(0.) as f32))
+}
+
 fn tree_bits(kind: u32, shader: &str, flags: u32) -> u32 {
     if kind == KIND_TREE && !uses_ramp(shader) { flags & !(1 << 1) } else { flags }
 }
@@ -3744,6 +3763,29 @@ mod far_shadow_tests {
 }
 
 #[cfg(test)]
+mod water_ready_tests {
+    use super::*;
+
+    /// BUG-5e1a7b41: a pond first seen after the start stood empty for a second: the engine compiles a pipeline when a mesh of it is first in view and
+    /// draws nothing until then. The water is queued from the load: no view culls it.
+    #[test]
+    fn water_is_queued_from_the_load_and_other_ground_is_not() {
+        let mut app = App::new();
+        app.init_resource::<Assets<FieldMaterial>>().add_systems(Update, super::water_ready);
+        let of = |app: &mut App, kind: u32| {
+            let mut m = FieldMaterial::default();
+            m.extension.p.kind = kind;
+            let handle = app.world_mut().resource_mut::<Assets<FieldMaterial>>().add(m);
+            app.world_mut().spawn(MeshMaterial3d(handle)).id()
+        };
+        let (water, wave, ground) = (of(&mut app, KIND_WATER), of(&mut app, KIND_WAVE), of(&mut app, 0));
+        app.update();
+        let kept = |e| app.world().get::<bevy::camera::visibility::NoFrustumCulling>(e).is_some();
+        assert_eq!((kept(water), kept(wave), kept(ground)), (true, true, false));
+    }
+}
+
+#[cfg(test)]
 mod near_eye_tests {
     use super::*;
 
@@ -4387,6 +4429,18 @@ mod plain_tree_tests {
         GltfMaterialExtras { value: j.to_string() }
     }
 
+    /// Let's Go's Route 1 shows its fir deep green: drawn with Shadow_Color over the leaf picture's navy foot it was near black.
+    #[test]
+    fn a_conifers_shade_is_its_own_green() {
+        let said = |shader: &str| serde_json::json!({"lg": {"shader": shader}, "lg_world": {"colors": {"GreenColor": [0.022, 0.113, 0.053]}}});
+        assert_eq!(super::conifer_green(&said("FieldTreeShader02")), Some([0.022, 0.113, 0.053]));
+        assert_eq!(super::conifer_green(&said("FieldTreeShader05")), None, "a broadleaf tree is painted by its ramp");
+        assert_eq!(super::conifer_green(&serde_json::json!({"lg": {"shader": "FieldTreeShader02"}})), None, "a file that says none");
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn foliage_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(body.contains("mix(lg.deep.rgb, col, high)"), "where the table says shade, the green: {body}");
+    }
+
     /// A kit tree (file says 'picture'), a Pallet tree (file says nothing) and a map tree come out the same: no colours; a conifer keeps its own.
     #[test]
     fn a_kit_tree_a_pallet_tree_and_a_map_tree_come_out_the_same() {
@@ -4651,6 +4705,23 @@ mod picture_turn_tests {
         for (drawn, wanted) in shaded {
             assert!((drawn - wanted).abs() < 1e-6, "{drawn} for {wanted}: {said}");
         }
+    }
+
+    /// A Pokemon or person in a tree's or house's shade reads as Let's Go draws one (its Viridian Forest: a white shirt at 0.44 of the
+    /// same shirt in the sun, linear), darker than the shadow colour alone; a model's own shadow on itself does not take it.
+    #[test]
+    fn a_model_in_a_trees_shade_is_as_dark_as_lets_go_draws_it() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let number = |name: &str| -> f32 {
+            let line = shader.lines().find(|l| l.starts_with(&format!("const {name}: f32 = "))).unwrap_or_else(|| panic!("no {name}"));
+            line.split("= ").nth(1).unwrap().split(';').next().unwrap().parse().unwrap()
+        };
+        let shaded = number("DERIVED_DARK") * number("CAST_DIM");
+        assert!((shaded - 0.44).abs() < 0.01, "shade / sun = {shaded}");
+        let body = shader.split("fn char_shading(").nth(1).expect("char_shading").split("\n}\n").next().unwrap();
+        assert!(body.contains("* mix(CAST_DIM, 1.0, far_open(pbr_input));"), "{body}");
+        let far = shader.split("fn far_open(").nth(1).expect("far_open").split("\n}\n").next().unwrap();
+        assert!(far.contains("direction_to_light.xyz * SELF_CLEAR") && number("SELF_CLEAR") >= 1.0, "looked up beyond the model itself: {far}");
     }
 
     /// material-parts (b): a made material that carries Let's Go's shade tint says so (make_zone: `tint`), and the shader lays it on the

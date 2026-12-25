@@ -1,0 +1,7 @@
+{
+ "id": "route14-lane-without-a-ledge",
+ "areas": ["road014"],
+ "changes": "The lane by Route 14's cut tree is closed with trees where FireRed drops out of it over a ledge",
+ "gains": "No step on Route 14 stops you going back the way you came unless the ground itself shows a drop",
+ "at": "2.1.4"
+}

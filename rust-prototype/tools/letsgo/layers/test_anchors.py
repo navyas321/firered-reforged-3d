@@ -1,5 +1,14 @@
 """The anchors on made-up places: a FireRed place in world.json's shape and a zone of spots. No game data."""
+import json
+import os
+import sys
+
+import pytest
+
 import anchors
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import game_data  # noqa: E402
 
 
 def npc(local_id, at, trainer=False, graphics="OBJ_EVENT_GFX_BOY"):
@@ -623,3 +632,94 @@ def test_one_past_another_step_line_still_stands_by_his_own():
     run = [{"events": ["trigger:3,1"], "cells": [(3, 1), (3, 2)]}, {"events": ["trigger:6,2"], "cells": [(6, 2)]}]
     anchors.by_boxes(fr, cells, walked, grid, [], (1, 1), (), scenes={(6, 2): {7}}, lines=run)
     assert cells["npc:7"] == (6, 1), "one north of his step, past the other line"
+
+
+def _looking(ahead_shut_in_firered=False, **more):
+    """A 7 by 6 room; a trainer at (3, 1) looking down, sight 3; our grid has a wall right ahead of him."""
+    cells = [(1 << 10) if (ahead_shut_in_firered and (x, y) == (3, 2)) else 0 for y in range(6) for x in range(7)]
+    fr = dict(place(), tiles=[[0] * 7] * 6, cells=cells,
+              npcs=[dict({"local_id": 1, "at": [3, 1], "graphics": "OBJ_EVENT_GFX_BOY", "movement": "MOVEMENT_TYPE_FACE_DOWN", "trainer_sight": "3"}, **more)])
+    grid = ["......." for _ in range(6)]
+    grid[2] = "...#..."
+    walked = {(x, y) for y in range(6) for x in range(7) if grid[y][x] == "."}
+    return fr, {"npc:1": (3, 1)}, walked, grid
+
+
+def test_a_trainer_who_looks_into_a_wall_of_ours_goes_to_the_nearest_cell_that_sees_as_far():
+    fr, cells, walked, grid = _looking()
+    assert anchors.seeing(fr, cells, walked, grid, (0, 5)) == ["npc:1"]
+    x, y = cells["npc:1"]
+    assert abs(x - 3) + abs(y - 1) == 1 and all((x, y + i) in walked for i in (1, 2, 3))
+
+
+def test_a_shut_gate_ahead_of_him_is_a_wall_too():
+    fr, cells, walked, grid = _looking()
+    grid[2] = "......."
+    walked.add((3, 2))
+    assert anchors.seeing(fr, cells, walked, grid, (0, 5), held=[(3, 2)]) == ["npc:1"]
+
+
+def test_where_firered_looks_into_a_wall_or_he_sees_floor_he_stays():
+    fr, cells, walked, grid = _looking(True)
+    assert anchors.seeing(fr, cells, walked, grid, (0, 5)) == [] and cells["npc:1"] == (3, 1)
+    fr, cells, walked, grid = _looking()
+    cells["npc:1"] = (1, 1)
+    assert anchors.seeing(fr, cells, walked, grid, (0, 5)) == []
+
+
+def test_a_swimmer_who_sees_water_stays_in_it_and_one_who_looks_at_a_rock_moves_over_the_water():
+    fr, cells, walked, grid = _looking()
+    sea = ["~~~~~~~" for _ in range(6)]
+    assert anchors.seeing(fr, cells, set(), sea, (0, 5)) == [] and cells["npc:1"] == (3, 1)
+    sea[2] = "~~~#~~~"
+    assert anchors.seeing(fr, cells, set(), sea, (0, 5)) == ["npc:1"]
+    x, y = cells["npc:1"]
+    assert sea[y][x] == "~" and sea[y + 1][x] == "~"
+
+
+def test_the_ways_a_trainer_looks_are_read_from_his_movement():
+    assert anchors.ways("MOVEMENT_TYPE_FACE_DOWN_AND_LEFT") == [(0, 1), (-1, 0)]
+    assert anchors.ways("MOVEMENT_TYPE_WALK_SEQUENCE_DOWN_RIGHT_LEFT_UP") == [(0, -1), (0, 1), (-1, 0), (1, 0)]
+    assert len(anchors.ways("MOVEMENT_TYPE_LOOK_AROUND")) == 4 and anchors.ways("MOVEMENT_TYPE_NONE") == []
+
+
+def test_one_who_looks_two_ways_stays_where_either_way_has_floor():
+    fr, cells, walked, grid = _looking(movement="MOVEMENT_TYPE_FACE_DOWN_AND_LEFT")
+    assert anchors.seeing(fr, cells, walked, grid, (0, 5)) == []      # the wall is below him, the floor to his left
+    grid[1] = "..#...."
+    walked.discard((2, 1))
+    assert anchors.seeing(fr, cells, walked, grid, (0, 5)) == ["npc:1"]
+
+
+def test_every_person_of_the_world_who_is_on_water_in_firered_stays_on_water():
+    """Over world.json's own maps: a rock is put before each water trainer's every way, and nobody on water may end on land."""
+    here = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+    path = game_data.data_file("world.json", here)
+    if not os.path.exists(path):
+        pytest.skip("no game data")
+    with open(path, encoding="utf-8") as f:
+        maps = json.load(f)["maps"]
+    seen = 0
+    for m in maps:
+        terrains, rows = m.get("terrains") or [], m.get("tiles") or []
+        if not terrains or not rows:
+            continue
+        width = len(rows[0])
+        wet = {"npc:%d" % n["local_id"]: tuple(n["at"]) for n in m.get("npcs", []) if 0 <= n["at"][1] * width + n["at"][0] < len(terrains) and terrains[n["at"][1] * width + n["at"][0]] == 2}
+        if not wet:
+            continue
+        grid = [["~" if terrains[y * width + x] == 2 else "." if not (m["cells"][y * width + x] >> 10) & 3 else "#" for x in range(width)] for y in range(len(rows))]
+        rocks = set()
+        for n in m["npcs"]:
+            if "npc:%d" % n["local_id"] in wet:
+                rocks |= {(n["at"][0] + dx, n["at"][1] + dy) for dx, dy in anchors.ways(n.get("movement"))}
+        for x, y in rocks - set(wet.values()):
+            if 0 <= y < len(grid) and 0 <= x < width:
+                grid[y][x] = "#"
+        water = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "~"}
+        land = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+        cells = {"npc:%d" % n["local_id"]: tuple(n["at"]) for n in m["npcs"]}
+        anchors.seeing(m, cells, land, ["".join(r) for r in grid], (0, 0))
+        assert all(cells[i] in water for i in wet), m["id"]
+        seen += len(wet)
+    assert seen > 40

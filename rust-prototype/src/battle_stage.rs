@@ -90,6 +90,10 @@ impl Layout {
     pub(super) fn aim(self) -> Vec3 {
         self.frame.world(self.wide().look)
     }
+    /// The main view's vertical lens, degrees.
+    pub(super) fn lens(self) -> f32 {
+        self.wide().lens
+    }
     fn wide(self) -> Wide {
         if self.double { WIDE_DOUBLE } else { WIDE_SINGLE }
     }
@@ -213,6 +217,10 @@ struct PathState {
 }
 
 impl StageState {
+    /// This battle stands in an arena (the far stage), not on the world.
+    pub(super) fn in_arena(&self) -> bool {
+        self.decided && self.world.is_none()
+    }
     /// The reference pose of the look playing (BC-20): the eye and the point looked at, in the world.
     pub(super) fn reference(&self) -> (Vec3, Vec3) {
         (self.ref_eye, self.ref_look)
@@ -2809,9 +2817,14 @@ pub(super) fn backdrop(
     };
     let (fov, aspect) = (projection.fov, window.width() / window.height());
     for (material, mut visibility, mut at) in &mut lines {
-        let want = if versus { Visibility::Inherited } else { Visibility::Hidden };
+        // In a battle the panel is drawn all along, covering nothing until its shot: a hidden mesh has no render pipeline, so a panel first
+        // shown on the frame that hides the scenery left that frame with neither, one black frame (BUG-5e1a7b46).
+        let want = if screen.active { Visibility::Inherited } else { Visibility::Hidden };
         if *visibility != want {
             *visibility = want;
+        }
+        if screen.active && !versus {
+            *at = Transform { translation: Vec3::new(0., 0., -BACKDROP_DISTANCE), rotation: Quat::IDENTITY, scale: Vec3::ZERO };
         }
         if versus {
             // 30 m in front of the camera (its own child: square to it), exactly as big as its view there.
@@ -2977,27 +2990,15 @@ pub(super) fn hud_style(
     mut hud_hidden: Local<bool>,
     mut last: Local<Option<(bool, bool)>>,
     director: Res<super::battle_director::Director>,
-    mut cards_hidden: Local<(bool, bool)>,
     mut log_vis: Query<&mut Visibility, With<battle_screen::LogBox>>,
-    (cards, parts): (Query<(&battle_screen::MonImage, &ChildOf)>, Query<(Entity, &battle_screen::CardPart)>),
+    parts: Query<(Entity, &battle_screen::CardPart)>,
 ) {
     // No line up in the opening: no box (an empty one showed as a grey bar in the wipe).
-    let empty = screen.active && ((director.opening() && !director.player.showing_line()) || director.player.line_cleared);
+    let empty = screen.active && ((screen.integrated && !director.directing()) || (director.opening() && !director.player.showing_line()) || director.player.line_cleared);
     for mut v in &mut log_vis {
         let want = if empty { Visibility::Hidden } else { Visibility::Inherited };
         if *v != want {
             *v = want;
-        }
-    }
-    // The battle's name cards are not drawn over a trainer's opening shots (the pose, the versus, the close and the mid shot).
-    let cut = screen.active && director.player.view.is_some_and(|v| v.is_cut());
-    // A scripted battle (scripted_battle.rs) has no Pokemon of the player's: its card is not drawn at all.
-    let lesson = screen.active && screen.demo.is_some();
-    if (cut, lesson) != *cards_hidden {
-        *cards_hidden = (cut, lesson);
-        for (image, parent) in &cards {
-            let hide = cut || (lesson && image.0 == 0);
-            c.entity(parent.parent()).try_insert(if hide { Visibility::Hidden } else { Visibility::Inherited });
         }
     }
     let on = enabled(&p, &stages);
@@ -3355,6 +3356,37 @@ mod tests {
         }
         let shown: Vec<Visibility> = world.query_filtered::<&Visibility, With<SpeedLines>>().iter(&world).copied().collect();
         assert_eq!(shown, [Visibility::Hidden], "one panel, hidden outside a battle");
+    }
+
+    /// BUG-5e1a7b46: the versus shot opened on one black frame. The scenery is hidden on the shot's first frame and the panel was first drawn on
+    /// that frame too, so its pipeline was not there yet: the panel is drawn, covering nothing, for the whole battle before the shot.
+    #[test]
+    fn the_versus_panel_is_drawn_before_the_frame_that_hides_the_scenery() {
+        let mut world = bevy::ecs::world::World::new();
+        let mut screen = battle_screen::Screen::new(false);
+        screen.active = true;
+        world.insert_resource(screen);
+        world.init_resource::<super::super::battle_director::Director>();
+        world.init_resource::<Time<Real>>();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<super::super::versus_backdrop::VersusMaterial>>();
+        world.spawn((Window::default(), bevy::window::PrimaryWindow));
+        world.spawn((SceneCamera, Projection::Perspective(PerspectiveProjection::default())));
+        let panel = |world: &mut bevy::ecs::world::World| {
+            world.run_system_once(backdrop).expect("the system runs");
+            world.run_system_once(backdrop).expect("the system runs");
+            let mut q = world.query_filtered::<(&Visibility, &Transform), With<SpeedLines>>();
+            let (v, t) = q.iter(world).next().expect("a panel");
+            (*v, t.scale.x)
+        };
+        for view in [None, Some(super::super::battle_director::View::Pose)] {
+            world.resource_mut::<super::super::battle_director::Director>().player.view = view;
+            let (seen, wide) = panel(&mut world);
+            assert!(seen == Visibility::Inherited && wide < 0.001, "{view:?}: {seen:?} {wide}");
+        }
+        world.resource_mut::<super::super::battle_director::Director>().player.view = Some(super::super::battle_director::View::Versus);
+        let (seen, wide) = panel(&mut world);
+        assert!(seen == Visibility::Inherited && wide > 1., "{seen:?} {wide}");
     }
 
     /// A ball clip begins and ends with the director's beat for it, whatever its own length: a Brilliant Diamond clip of 0.6667 s over

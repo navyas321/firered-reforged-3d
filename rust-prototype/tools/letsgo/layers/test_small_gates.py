@@ -46,8 +46,11 @@ def test_route_14_the_field_comes_back_into_the_west_lane_only_by_cut():
     assert lane in walked(ROUTE14, 0, 46, "road014", field, held=True)
 
 
-def test_route_14_the_ledges_still_take_one_from_the_west_lane_into_the_field():
-    assert (0, 51) in walked(ROUTE14, 0, 46, "road014", (0, 47), held=False)
+def test_route_14_no_ledge_leads_out_of_the_west_lane_the_cut_tree_does_both_ways():
+    """D-1580: FireRed drops out of the lane over a ledge; Let's Go's ground is flat there, so the lane's way out is the tree's."""
+    field, lane = (0, 51), (0, 47)
+    assert field not in walked(ROUTE14, 0, 46, "road014", lane, held=False)
+    assert field in walked(ROUTE14, 0, 46, "road014", lane, held=True)
 
 
 # Route 12 round the hidden Rare Candy, made rows 96 to 102 from column 6: the candy lies at (10, 98) and is taken from (10, 99) below it
