@@ -294,6 +294,10 @@ def _model_mesh(d, model, base):
         alpha = [round(d[first + stride * i + 3] / 255, 4) + 0.0 for i in range(count)]
         if min(alpha) < 1.0:
             mesh['alpha'] = alpha
+        # The first three bytes: the point's own colour, kept for the emitters whose program multiplies by it (`own_colour`).
+        colour = [[round(d[first + stride * i + k] / 255, 4) + 0.0 for k in range(3)] for i in range(count)]
+        if min(map(min, colour)) < 0.98:
+            mesh['colour'] = colour
     return mesh
 
 
@@ -451,6 +455,17 @@ def at_second_places(made, block, programs):
         made['mesh'] = {k: v for k, v in mesh.items() if k != 'uv2'}
 
 
+def own_colour(made, block, programs):
+    """A mesh's colour by point goes on only where the emitter's program multiplies by it."""
+    mesh = made.get('mesh')
+    if not mesh or 'colour' not in mesh:
+        return
+    number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
+    vertex, fragment = programs[number] if number < len(programs) else (None, None)
+    if not (vertex and fragment and lg_program.reads_colour(vertex, fragment)):
+        made['mesh'] = {k: v for k, v in mesh.items() if k != 'colour'}
+
+
 def read(data, world=False):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
     world, whose emitters go on (`kept_going`)."""
@@ -479,6 +494,7 @@ def read(data, world=False):
             if mesh:
                 made['mesh'] = mesh
                 at_second_places(made, block, programs)
+                own_colour(made, block, programs)
             if parents.get(e['at']) in placed:
                 child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'])
             placed[e['at']] = len(out)

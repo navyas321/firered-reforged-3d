@@ -42,7 +42,7 @@ def _followed(text, seed):
     components so held at the end and the picture slots read at such a place. A write inside an IF leaves what was held."""
     held, inside, read, slots = set(seed), 0, [], {}
     for line in text.split('\n'):
-        line = line.strip().rstrip(';')
+        line = line.strip().rstrip(';').replace('result_color0', 'result.color')
         if line.startswith('IF '):
             inside += 1
             continue
@@ -93,6 +93,13 @@ def _followed(text, seed):
                 elif not inside:
                     held.discard((name, c))
     return held, sorted(set(read))
+
+
+def reads_colour(vertex, fragment):
+    """Whether a program pair works the colour it gives out from the mesh's own colour (vertex.attrib[3])."""
+    held, _ = _followed(vertex, {('vertex.attrib[3]', c) for c in 'xyz'})
+    passed = {(name.replace('result.', 'fragment.'), c) for name, c in held if name.startswith('result.attrib')}
+    return any(name.startswith('result.color') for name, _c in _followed(fragment, passed)[0])
 
 
 def second_slots(vertex, fragment):
