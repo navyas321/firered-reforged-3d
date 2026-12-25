@@ -42,6 +42,9 @@ WAZA = os.path.join('bin', 'battle', 'waza')
 MANIFEST_VERSION = 2   # 2: each part also lists the cameras its timeline names (O4)
 TYPE_PICTURES = 4          # how many pictures a type's material names at most
 TYPE_MIN_MOVES = 2         # a picture counts for a type only when at least this many of the type's moves use it
+# Let's Go's own effects of the status conditions, each a sequence with a particle file, both named es00N: asleep, poisoned, burned,
+# frozen, paralysed, confused, infatuated. No file of a curse or a nightmare was found.
+STATUS_SEQUENCES = tuple('es%03d' % n for n in range(1, 8))
 
 
 def shipped_moves():
@@ -72,6 +75,23 @@ def read_timelines(romfs):
         except (lg_timeline.TimelineError, struct.error, IndexError) as e:
             not_read.append(dict(file=name, move=number, reason=f'{type(e).__name__}: {e}'))
     return dict(out), not_read
+
+
+def read_status_timelines(romfs, not_read):
+    """{sequence's name: {'main': summary}} of the statuses' own timelines that are there and read; one that does not read is added
+    to `not_read` as a move's is."""
+    out = {}
+    for stem in STATUS_SEQUENCES:
+        path = os.path.join(romfs, WAZA, 'sequence', stem + '.bseq')
+        if not os.path.isfile(path):
+            continue
+        with open(path, 'rb') as f:
+            data = f.read()
+        try:
+            out[stem] = {'main': lg_timeline.summarize(data)}
+        except (lg_timeline.TimelineError, struct.error, IndexError) as e:
+            not_read.append(dict(file=stem + '.bseq', move=None, reason=f'{type(e).__name__}: {e}'))
+    return out
 
 
 def read_particle(romfs, rel):
@@ -249,14 +269,13 @@ def build(romfs, out_dir):
     timelines, not_read = read_timelines(romfs)
     os.makedirs(os.path.join(out_dir, 'pictures'), exist_ok=True)
     os.makedirs(os.path.join(out_dir, 'models'), exist_ok=True)
-    moves, particles, pictures, models = {}, {}, {}, {}
+    moves, statuses, particles, pictures, models = {}, {}, {}, {}, {}
     seen, saved, move_pictures, failed_models = {}, {}, {}, []
     skipped_total = collections.Counter()
-    for number in sorted(shipped):
-        parts = timelines.get(number)
-        if not parts:
-            continue
-        entry = dict(type=shipped[number], parts={})
+    wanted_moves = [(number, shipped[number], timelines[number]) for number in sorted(shipped) if timelines.get(number)]
+    wanted_statuses = [(stem, None, parts) for stem, parts in read_status_timelines(romfs, not_read).items()]
+    for number, kind, parts in wanted_moves + wanted_statuses:
+        entry = dict(type=kind, parts={}) if kind else dict(parts={})
         pics = set()
         for part, s in sorted(parts.items()):
             for p in s['particles']:
@@ -295,14 +314,17 @@ def build(romfs, out_dir):
             for k, v in s['skipped'].items():
                 skipped_total[k] += v
             entry['parts'][part] = {k: s[k] for k in ('first', 'last', 'hit', 'particles', 'models', 'cameras', 'skipped')}
-        move_pictures[number] = pics
-        moves[str(number)] = entry
+        if kind:
+            move_pictures[number] = pics
+            moves[str(number)] = entry
+        else:
+            statuses[number] = entry
     for stem, info in saved.items():
         if info:
             pictures[stem] = dict(file=f'pictures/{stem}.png', **info)
     material = type_materials(move_pictures, {n: shipped[n] for n in move_pictures})
     manifest = dict(version=MANIFEST_VERSION, source='Let\'s Go bin/battle/waza (sequence, particle, model)', moves=moves,
-                    particles=particles, pictures=pictures, pictures_not_made=sorted(s for s, i in saved.items() if i is None),
+                    statuses=statuses, particles=particles, pictures=pictures, pictures_not_made=sorted(s for s, i in saved.items() if i is None),
                     models=models, models_not_made=sorted(failed_models),
                     timelines_not_read=not_read,
                     type_materials=material, skipped_records=dict(sorted(skipped_total.items())))

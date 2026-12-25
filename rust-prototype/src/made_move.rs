@@ -264,6 +264,8 @@ pub struct Emitter {
     /// Where particles are born (moves/FORM.md, `shape`; empty: a filled ball), and radians of the round ones (0: all the way).
     pub shape: String,
     pub arc: f32,
+    /// The radian the arc starts at, from straight ahead (0: straight ahead).
+    pub arc_from: f32,
     /// A donut: units from its ring to the skin of its tube.
     pub tube: f32,
     /// A cone: radians its sides lean from its axis (+z), units it is filled along the axis, the share of the radius in from
@@ -650,12 +652,12 @@ fn travel(keep: f32, age: f32) -> (f32, f32) {
 
 /// Where on an emitter's shape a particle is born, in shares of the radius per axis, and the way it flies from there. `r` are its
 /// own numbers from 0 to 1.
-fn birth(shape: &str, arc: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) {
+fn birth(shape: &str, arc: f32, from: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) {
     let (up, turn) = (r[0] * 2. - 1., r[1]);
     let round = turn * std::f32::consts::TAU;
     let flat = (1. - up * up).max(0.).sqrt();
     let any = [flat * round.cos(), up, flat * round.sin()];
-    let angle = turn * if arc > 0. { arc } else { std::f32::consts::TAU };
+    let angle = from + turn * if arc > 0. { arc } else { std::f32::consts::TAU };
     let level = [angle.sin(), 0., angle.cos()];
     let side = |v: f32| v * 2. - 1.;
     let times = |v: [f32; 3], k: f32| v.map(|c| c * k);
@@ -1485,7 +1487,7 @@ impl Made {
         let age = when - born;
         // Where it is born and the way out of the emitter, the same all its life.
         let own = [r(1), r(2), r(3), r(10)];
-        let (from, way) = if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, own) };
+        let (from, way) = if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, e.arc_from, own) };
         // Where on the shape, and its speed out of it, turn with the shape.
         let mut start: [f32; 3] = std::array::from_fn(|a| from[a] * e.radius[a] + way[a] * e.length * r(11));
         let mut out_of: [f32; 3] = way.map(|w| w * e.speed);
@@ -1741,18 +1743,33 @@ impl Made {
     }
 }
 
-/// The moves Setup made under `made` (`<number>.json`), each under the game's name for that number. Which moves are made is
-/// Setup's to say; a file under a number no shipped move has is left alone.
-fn made_files(made: &std::path::Path) -> Vec<(&'static str, u32)> {
+/// Let's Go's own sequences of the status conditions (es001 to es007, made under those names), each with the name the battle asks
+/// its look by. No file of a curse or a nightmare was found: those keep our look.
+const STATUS_FILES: [(&str, &str); 7] = [
+    ("es001", "B_ANIM_STATUS_SLP"),
+    ("es002", "B_ANIM_STATUS_PSN"),
+    ("es003", "B_ANIM_STATUS_BRN"),
+    ("es004", "B_ANIM_STATUS_FRZ"),
+    ("es005", "B_ANIM_STATUS_PRZ"),
+    ("es006", "B_ANIM_STATUS_CONFUSION"),
+    ("es007", "B_ANIM_STATUS_INFATUATION"),
+];
+
+/// The files Setup made under `made`, each as (the name it is played by, its file's stem): a status's sequence (`STATUS_FILES`)
+/// and `<number>.json` under the game's name for that number. Which are made is Setup's to say; a file under a number no shipped
+/// move has is left alone.
+fn made_files(made: &std::path::Path) -> Vec<(&'static str, String)> {
     let Ok(entries) = std::fs::read_dir(made) else { return Vec::new() };
-    let numbers: Vec<u32> = entries.filter_map(|e| e.ok()?.file_name().to_str()?.strip_suffix(".json")?.parse().ok()).collect();
-    if numbers.is_empty() {
-        return Vec::new();
+    let stems: Vec<String> = entries.filter_map(|e| Some(e.ok()?.file_name().to_str()?.strip_suffix(".json")?.to_string())).collect();
+    let mut out: Vec<(&'static str, String)> = STATUS_FILES.iter().filter(|(stem, _)| stems.iter().any(|s| s == stem)).map(|&(stem, name)| (name, stem.to_string())).collect();
+    let numbers: Vec<u32> = stems.iter().filter_map(|s| s.parse().ok()).collect();
+    if !numbers.is_empty() {
+        // FireRed's numbers and, above them, the added moves' (core::Data::source).
+        let ids = crate::core::Data::source().ids;
+        let names: HashMap<u32, &'static str> = crate::move_looks::looks().moves.keys().filter_map(|name| Some((u32::from(*ids.get(name)?), name.as_str()))).collect();
+        out.extend(numbers.into_iter().filter_map(|n| Some((*names.get(&n)?, n.to_string()))));
     }
-    // FireRed's numbers and, above them, the added moves' (core::Data::source).
-    let ids = crate::core::Data::source().ids;
-    let names: HashMap<u32, &'static str> = crate::move_looks::looks().moves.keys().filter_map(|name| Some((u32::from(*ids.get(name)?), name.as_str()))).collect();
-    numbers.into_iter().filter_map(|n| Some((*names.get(&n)?, n))).collect()
+    out
 }
 
 static MADE: std::sync::OnceLock<HashMap<&'static str, Made>> = std::sync::OnceLock::new();
@@ -1760,8 +1777,8 @@ static MADE: std::sync::OnceLock<HashMap<&'static str, Made>> = std::sync::OnceL
 /// The made moves of an asset folder; a file that is not there or does not read leaves its move with our look, the latter said.
 pub fn read(assets: &std::path::Path) -> HashMap<&'static str, Made> {
     let mut out = HashMap::new();
-    for (name, number) in made_files(&assets.join("letsgo_effects/made")) {
-        let path = assets.join(format!("letsgo_effects/made/{number}.json"));
+    for (name, stem) in made_files(&assets.join("letsgo_effects/made")) {
+        let path = assets.join(format!("letsgo_effects/made/{stem}.json"));
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         match Made::parse(&text) {
             Ok(mut made) => {
@@ -1927,6 +1944,25 @@ mod tests {
         let mut names: Vec<_> = found.keys().copied().collect();
         names.sort_unstable();
         assert_eq!(names, ["MOVE_DUAL_WINGBEAT", "MOVE_GROWL", "MOVE_JUMP_KICK"]);
+    }
+
+    /// A status condition's own made file, named by its sequence, is played under the name the battle asks by; a sequence
+    /// number with no status is left alone.
+    #[test]
+    fn a_statuss_made_file_is_taken_under_the_statuss_name() {
+        let dir = std::env::temp_dir().join(format!("made-statuses-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        let one = r#"{"format":1,"move":{"rate":60,"end":1,"steps":[]},"files":{}}"#;
+        for n in 1..=8 {
+            std::fs::write(dir.join(format!("letsgo_effects/made/es{n:03}.json")), one).expect("file");
+        }
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        let mut names: Vec<_> = found.keys().copied().collect();
+        names.sort_unstable();
+        let mut want = ["SLP", "PSN", "BRN", "FRZ", "PRZ", "CONFUSION", "INFATUATION"].map(|s| format!("B_ANIM_STATUS_{s}"));
+        want.sort();
+        assert_eq!(names, want);
     }
 
     /// A move that brings its own sounds gives each at its step's time, by the folder they lie in; one that lacks a wave
@@ -2145,6 +2181,18 @@ mod tests {
               {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}}]}},"files":{{"f":[{emitter}]}}}}"#
         ))
         .expect("the made-up move reads")
+    }
+
+    #[test]
+    fn an_arc_starts_where_its_file_says_on_both_sides_of_ahead() {
+        // BILL's smoke (sita): a quarter circle about straight ahead, 45 degrees to each side.
+        let m = lone(r#"{"count":200,"life":50,"size":[5,5,5],"shape":"circle","radius":[100,100,100],"arc":1.5708,"arc_from":-0.7854,"follows":true}"#);
+        let at: Vec<[f32; 3]> = m.sprites(1., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().map(|s| s.pos).collect();
+        let share: Vec<f32> = at.iter().map(|p| p[0] / p[0].hypot(p[2])).collect();
+        let (low, high) = share.iter().fold((1f32, -1f32), |(l, h), &x| (l.min(x), h.max(x)));
+        assert_eq!(at.len(), 200);
+        // (200 cards by chance do not reach the two edges themselves: within 45 degrees, and well out to both)
+        assert!((-0.7072..-0.64).contains(&low) && (0.64..0.7072).contains(&high), "{low} {high}");
     }
 
     #[test]

@@ -112,6 +112,7 @@ def test_each_cell_s_highest_solid_point_leaves_out_walked_ground_water_and_gras
         quad(2, 0, 1.7, 'FieldTreeShader04'),                    # a crown over a walked cell counts for it
         quad(2, 1, 3.0, 'FieldWaterShader01'), quad(2, 1, 3.0, 'FieldGrassShader02'),
         quad(0, 1, 0.55, 'FieldObjectShader'),                   # within a tenth of its raised floor
+        quad(1, 1, 8.0, 'FieldForestShadowShader'),              # BUG-e16e9cc9: the forest's sheet of shade is light, no thing
         ('FieldCliffShader01', [(1.3, 0.0, 1.5), (1.7, 0.0, 1.5), (1.5, 1.4, 1.5)]),      # a face standing on edge
     ]
     assert stand.solids(cells, heights, triangles) == [[1, 0, 250], [2, 0, 170], [1, 1, 140]]

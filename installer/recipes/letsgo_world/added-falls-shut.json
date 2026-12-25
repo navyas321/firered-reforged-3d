@@ -1,0 +1,10 @@
+{
+  "id": "added-falls-shut",
+  "areas": [
+    "cape_brink",
+    "icefall_cave_entrance"
+  ],
+  "changes": "A waterfall in an added place is falling water",
+  "gains": "Nobody walks up Cape Brink's or Icefall Cave's falls",
+  "at": "2.1.4"
+}

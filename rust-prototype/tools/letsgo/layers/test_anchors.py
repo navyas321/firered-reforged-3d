@@ -742,3 +742,53 @@ def test_two_swimmers_moved_into_the_water_take_two_cells():
     walked = {(x, 0) for x in range(4)}
     got = anchors.swimmers(place, {"npc:1": (1, 0), "npc:2": (1, 0)}, walked, grid, {})
     assert len(got) == 2 and got[0][1] != got[1][1]
+
+
+def test_a_swimmer_of_a_place_that_is_part_of_a_zone_stays_in_its_part():
+    """Route 21 (12-25): two swimmers of the north half were put into the south half's water."""
+    place = {"tiles": [[0] * 4] * 2, "terrains": [2] * 8, "npcs": [{"local_id": 1, "at": [0, 0], "trainer_sight": 2, "movement": "MOVEMENT_TYPE_FACE_DOWN"}]}
+    grid = ["....", "~~~~", "~~~~", "....", "~~~~", "~~~~"]
+    walked = {(x, z) for z in (0, 3) for x in range(4)}
+    (_, cell, _), = anchors.swimmers(place, {"npc:1": (1, 3)}, walked, grid, {}, part=[0, 0, 4, 3])
+    assert cell[1] < 3
+
+
+def test_what_is_hidden_underfoot_lies_on_floor():
+    """Viridian Gym (12-25): the MACHO BRACE lay inside a wall, where nobody stands to find it."""
+    place = {"hidden_items": [{"at": [1, 1], "underfoot": True}, {"at": [2, 1]}]}
+    cells = {"hidden:1,1": (0, 0), "hidden:2,1": (0, 0), "npc:1": (1, 0)}
+    assert anchors.underfoot_found(place, cells, {(1, 0), (2, 0), (3, 0)}) == ["hidden:1,1"]
+    assert cells["hidden:1,1"] == (2, 0) and cells["hidden:2,1"] == (0, 0), "the one beside it is faced, not stood on"
+
+
+def test_a_sign_beside_one_door_takes_no_spot_at_another():
+    """Cinnabar (12-25): the lab's sign stood on the Gym's door."""
+    fr = place(warps=[{"at": [1, 0], "map": "made_lab"}, {"at": [6, 6], "map": "made_gym"}], signs=[{"at": [2, 0]}])
+    z = zone([spot("lab", "warp", (1, 0), to="m1"), spot("gym", "warp", (6, 6), to="m2"), spot("read", "sign", (6, 5))])
+    made = anchors.anchor(fr, z, fr_entrance=(3, 7), zone_entrance=(5, 7), fr_walked=room(), alias={"made_lab": "m1", "made_gym": "m2"})
+    assert made.cells["sign:2,0"] == (2, 0) and "sign:2,0" not in made.spot_of, "it stands by its own door"
+
+
+def test_one_who_stands_in_an_arrow_s_lane_leaves_it():
+    """Viridian Gym (12-25): trainers on the spin lanes and the Leader could not be reached."""
+    walked = {(x, 0) for x in range(8)} | {(2, 1), (3, 1), (4, 1)}
+    movers = {(1, 0): ((1, 0), "arrow"), (6, 0): (None, "arrow")}
+    place = {"npcs": [{"local_id": 1}]}
+    cells = {"npc:1": (4, 0)}      # stops the ride at (3, 0); the way on is through him
+    assert anchors.off_lanes(place, cells, walked, movers, [(0, 0)]) == ["npc:1"]
+    assert cells["npc:1"] not in movers and (7, 0) in anchors.distances(walked - {cells["npc:1"]}, (0, 0), _with(movers))
+    assert anchors.off_lanes(place, {"npc:1": (4, 1)}, walked, movers, [(0, 0)]) == []
+
+
+def _with(movers):
+    ledges = anchors.Ledges()
+    ledges.movers = movers
+    return ledges
+
+
+def test_nobody_stands_on_an_arrow_s_own_cell():
+    movers = {(1, 1): ((1, 0), "arrow")}
+    cells = {"npc:1": (1, 1)}
+    walked = {(x, y) for x in range(4) for y in range(3)}
+    assert anchors.off_lanes({"npcs": [{"local_id": 1}]}, cells, walked, movers, [(0, 0)]) == ["npc:1"]
+    assert cells["npc:1"] != (1, 1)

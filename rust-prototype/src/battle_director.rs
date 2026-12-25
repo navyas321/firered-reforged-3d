@@ -742,7 +742,14 @@ const RECALL_ABSORB_SECS: f32 = 0.3;
 const FLIGHT_SECS: f32 = 0.45;
 /// How long the follower takes to walk into its place at a battle's start, and how far behind its place it begins, metres.
 const WALK_IN_SECS: f32 = 0.9;
-const WALK_IN_M: f32 = 2.2;
+const WALK_IN_M: f32 = 1.8;
+const WALK_IN_ASIDE: f32 = 0.7;
+/// Where a Pokemon walking in still is from its spot, `k` (0 to 1) of the way through.
+fn walk_in_off(side: usize, k: f32) -> Vec3 {
+    // From behind its own side's spot and a step to the far side of its trainer, who stands left of the player's and right of the foe's.
+    let back = if side == 0 { 1. } else { -1. };
+    Vec3::new(WALK_IN_ASIDE, 0., WALK_IN_M) * (back * (1. - k))
+}
 
 /// Which clip of the ball the stage plays, and (in `Player::ball_clip`) how far into it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1368,6 +1375,8 @@ pub(super) struct Player {
     /// How far each side's Pokemon has stepped (negative: back) toward the other side, in metres: a GHOST dodging a ball.
     /// Apart from `body`, which a move's look owns.
     pub lunge: [f32; 4],
+    /// Where each side's Pokemon still is away from its spot while the follower walks in (stage metres, from `walk_in_off`).
+    pub enter: [Vec3; 4],
     /// Where each side's Pokemon is away from its spot while ALLY SWITCH slides the two allies (world metres, added by the models).
     pub slide: [Vec3; 4],
     /// Each side's Pokemon is walking in (its walking clip plays): the player's own follower coming up to its place.
@@ -1598,12 +1607,12 @@ impl Player {
         self.tasks_not_ours = not_ours;
         // (A trainer's opening sounds the party balls ahead of its rings; a sound takes no time.)
         self.over_field = matches!(beats.iter().find(|b| !matches!(b, Beat::Sound(..))), Some(Beat::Fx(Fx::Rings)));
-        // An opening throws its Pokemon out (a wild foe is on the stage from the start): until then their cards stay away, and a trainer battle's
-        // ball rows show.
+        // An opening sends its Pokemon out, thrown or walking in (a wild foe is on the stage from the start): until then their cards stay away,
+        // and a trainer battle's ball rows show.
         for beat in &beats {
             let out: Vec<usize> = match beat {
-                Beat::LineOut(_, side) if *side & 1 == 1 => vec![1, 3],
-                Beat::LineOut(..) => vec![0, 2],
+                Beat::LineOut(_, side) | Beat::WalkIn(side) if *side & 1 == 1 => vec![1, 3],
+                Beat::LineOut(..) | Beat::WalkIn(_) => vec![0, 2],
                 Beat::SendOut(m, _) => vec![m.side],
                 _ => continue,
             };
@@ -2321,6 +2330,11 @@ impl Player {
                     self.line_cleared = true;
                     self.flow_done = false;
                 }
+                Some(Beat::WalkIn(side)) => {
+                    for b in self.out_with(side) {
+                        self.unsent[*b] = false;
+                    }
+                }
                 // A trainer's send-out is a throw: its trainer's Throw clip plays once, from here.
                 Some(Beat::LineOut(_, side)) => {
                     for b in self.out_with(side) {
@@ -2552,7 +2566,7 @@ impl Player {
                 let k = (self.t / WALK_IN_SECS).min(1.);
                 for b in self.out_with(*side).to_vec() {
                     self.inside[b] = 0.;
-                    self.lunge[b] = -(1. - k) * WALK_IN_M;
+                    self.enter[b] = walk_in_off(*side, k);
                     self.walking[b] = k < 1.;
                 }
                 if *side == 0 && self.staged {
@@ -4689,6 +4703,26 @@ fainted!".into(), id: None },
         assert!(card_away(&d, true, false, 1, 0.), "no card over a trainer's cut");
     }
 
+    /// MISTY's opening with PIKACHU following: it walks in with no ball and no "Go!" line, so nothing marked it as not yet out, and its HP
+    /// card stood over the rings and the fire from the wipe's first frame (BUG-5e1a7b47).
+    #[test]
+    fn a_walking_lead_s_card_stays_away_until_it_walks_in() {
+        let mut d = Director { directing: true, ..Default::default() };
+        d.player.begin(start_beats_entering(&opening_lines(Some("LEADER MISTY"), "Staryu"), "PIKACHU", &[], true, true));
+        assert!(card_away(&d, true, false, 0, 0.), "hidden from the opening's first frame");
+        let mut walked = false;
+        for _ in 0..20_000 {
+            let confirm = d.player.waiting_for_button();
+            d.player.step(1. / 60., confirm, false);
+            walked |= d.player.walking[0];
+            assert!(walked || d.player.unsent[0], "no card ahead of the walk in");
+            if d.player.choosing() {
+                break;
+            }
+        }
+        assert!(walked && d.player.choosing() && !d.player.unsent[0], "out, its card shows");
+    }
+
     /// The card and the ball row of a trainer's Pokemon (owner finds 0.17.1): the foe's card is hidden every frame until its send-out begins; the ball
     /// rows are up only from the opening until the send-outs are over, and again around a later send-out, never in between; a ball is grey only
     /// at or after the faint beat, not while the finishing move's look and the bar's run are still playing.
@@ -5141,6 +5175,32 @@ fainted!".into(), id: None },
         assert!(secs > 2.0, "a button already down at the start hurries nothing: {secs:.2} s");
     }
 
+    /// The follower walks in from the player's own side (BUG-5e1a7b52: it started 2.2 m toward the foe and slid back, its face to the foe):
+    /// all the way it only comes nearer the foe, and it never passes into RED.
+    #[test]
+    fn a_follower_walks_in_from_reds_side_toward_the_foe_and_clear_of_red() {
+        use super::super::battle_stage::Layout;
+        for double in [false, true] {
+            let layout = Layout { double, ..Layout::default() };
+            let red = layout.person(0);
+            for &(b, side) in if double { &[(0, 0), (2, 0), (1, 1), (3, 1)][..] } else { &[(0, 0), (1, 1)][..] } {
+                let (spot, foe) = (layout.battler(b), layout.battler(1 - side));
+                let mut last = f32::MAX;
+                for step in 0..=60 {
+                    let at = spot + walk_in_off(side, step as f32 / 60.);
+                    let far = (at - foe).xz().length();
+                    assert!(far < last, "double {double}, battler {b}, step {step}: it walks away from the foe ({far:.2} after {last:.2})");
+                    last = far;
+                    assert!((at - red).xz().length() >= 0.6, "double {double}, battler {b}, step {step}: inside RED");
+                }
+                let start = walk_in_off(side, 0.);
+                let own = if side == 0 { Vec3::new(0.7, 0., 1.8) } else { Vec3::new(-0.7, 0., -1.8) };
+                assert!(start.distance(own) < 1e-4, "side {side} starts {start}, behind its own spot: the player's side is +z, the foe's -z");
+                assert_eq!(walk_in_off(side, 1.), Vec3::ZERO, "it ends on its spot");
+            }
+        }
+    }
+
     /// The follower beside the player that fights first walks into its place: no ball is ever drawn for it, no "Go!" line is said, its
     /// walking clip plays and it ends standing in its place (lunge 0) before the buttons; the others' openings keep their ball.
     #[test]
@@ -5159,7 +5219,7 @@ fainted!".into(), id: None },
             }
         }
         assert!(p.choosing() && !ball && walked && !said_go, "ball {ball} walked {walked} go {said_go}");
-        assert!(p.lunge[0] == 0. && !p.walking[0] && p.inside[0] == 0., "it stands in its place");
+        assert!(p.enter[0] == Vec3::ZERO && p.lunge[0] == 0. && !p.walking[0] && p.inside[0] == 0., "it stands in its place");
         // Not following: the usual throw.
         let mut q = Player::default();
         q.begin(start_beats_entering(&opening, "BULBASAUR", &[], false, false));

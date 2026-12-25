@@ -454,6 +454,89 @@ def under_a_bank(zone, faces, model, surfaces=None):
     return under
 
 
+SEA_REACH = 10      # cells past a town's box its drawn sea is looked for
+SHORE = 6           # at most this much beach between the last walked cell and the water
+
+
+def drawn_water(zone, faces, model):
+    """A town whose floor data names no sea has no water cell, yet its model draws a water sheet (Fuchsia's ponds, the sea south of Cinnabar):
+    nothing to surf or fish in. -> `zone` with water where the sheet lies on top: a run of shut cells beside a walked one, and past a side with no
+    way out the beach down from the walked cells (walked) and the sea beyond it (the box grown south). `faces`: triangles() of its model."""
+    if zone.get('kind') != 'town' or any('~' in row for row in zone.get('cells', ())):
+        return zone
+    width, height = zone['width'], zone['height']
+    reach = 0 if any(j['side'] == 'south' for j in zone.get('joins', [])) else SEA_REACH
+    every = {(x, z) for x in range(width) for z in range(height + reach)}
+    water, land = {}, {}
+    for material, corners, _ in faces:
+        shader = model['materials'][material]['shader'] or ''
+        into = water if shader.startswith(WATER_SHADERS) else land if shader.startswith(GROUND_SHADERS) else None
+        if into is None:
+            continue
+        for cell, high in heights_at(*corners, every):
+            into[cell] = max(into.get(cell, -1e9), high)
+    wet = {c for c, high in water.items() if land.get(c, -1e9) <= high}
+    rows = [list(row) for row in zone['cells']] + [[' '] * width for _ in range(reach)]
+    for run in joined_cells({(x, z) for x, z in wet if z < height and rows[z][x] == '#'}):
+        if any(0 <= u < width and 0 <= v < height and zone['cells'][v][u] == '.' for x, z in run for u, v in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))):
+            for x, z in run:
+                rows[z][x] = '~'
+    sea = set()
+    for x in range(width):
+        if not reach or rows[height - 1][x] != '.':
+            continue
+        first = next((z for z in range(height, height + SHORE) if (x, z) in wet), None)
+        if first is None or any((x, z) not in land for z in range(height, first)):
+            continue
+        for z in range(height, first):
+            rows[z][x] = '.'
+        sea.add((x, first))
+    # the sea itself: every wet cell past the box that joins where a beach reaches it
+    for run in joined_cells({(x, z) for x, z in wet if z >= height and rows[z][x] == ' '}):
+        if run & sea:
+            for x, z in run:
+                rows[z][x] = '~'
+    rows = [''.join(row) for row in rows]
+    while len(rows) > height and not rows[-1].strip():
+        rows.pop()
+    if rows == zone['cells']:
+        return zone
+    kinds = dict(zone.get('floor_kinds') or {})
+    letter = next((k for k, v in kinds.items() if v == 'sea'), None)
+    if letter is None:
+        letter = next(k for k in 'abcdefghijklmnopqrstuvwxyz' if k not in kinds)
+        kinds[letter] = 'sea'
+    floor = [list(row) for row in zone['floor']] + [[' '] * width for _ in rows[height:]]
+    heights = [list(row) for row in zone['heights']] + [[0] * width for _ in rows[height:]]
+    for z, row in enumerate(rows):
+        for x, c in enumerate(row):
+            if c == '~':
+                floor[z][x], heights[z][x] = letter, round(water[(x, z)] * 100)
+            elif z >= height and c == '.':
+                floor[z][x], heights[z][x] = floor[z - 1][x], round(land[(x, z)] * 100)
+    return dict(zone, cells=rows, floor=[''.join(row) for row in floor], heights=heights, floor_kinds=kinds, height=len(rows))
+
+
+# what `drawn_water` lays on a town
+DRAWN = ('cells', 'width', 'height', 'floor_kinds', 'heights', 'floor')
+
+
+def recorded(record):
+    """-> (the zone file's hash it was made of, the rows the maker shut, what it drew on a town) of a record of `.made`; None where it holds none."""
+    got = record[0] if record else None
+    return tuple((got + [None, None])[:3]) if isinstance(got, list) else (got, None, None)
+
+
+def lay_again(world, name, zone, rows, drawn):
+    """The reader writes every zone file anew: what only the maker's step lays on a zone (a town's drawn water, black cells and banks shut) is
+    written again from its record when the zone is not made in this run."""
+    new = dict(zone, **(drawn or {}))
+    if rows:
+        new['cells'] = rows
+    if new != zone:
+        write(os.path.join(world, 'zones', name + '.json'), json.dumps(new).encode())
+
+
 def joined_cells(cells):
     """The runs of cells next to one another in `cells` (a set)."""
     left, out = set(cells), []
@@ -4509,12 +4592,11 @@ class Maker:
             record = goes_on.read_model(world, name) if goes_on.on() else None
             # (a room whose black cells were shut: its record holds the rows beside the hash, and they are written again; the reader
             # writes every zone file anew)
-            made_of, rows = record[0] if record and isinstance(record[0], list) else (record[0] if record else None, None)
+            made_of, rows, drawn = recorded(record)
             if made_of != held[name]:
                 left.append(name)
             else:
-                if rows and rows != zones[name].get('cells'):
-                    write(os.path.join(world, 'zones', name + '.json'), json.dumps(dict(zones[name], cells=rows)).encode())
+                lay_again(world, name, zones[name], rows, drawn)
                 count()
         if not left:
             return made
@@ -4531,7 +4613,7 @@ class Maker:
                 count()
             return made
         for name in left:
-            shut_rows, ice_rows = None, []
+            shut_rows, ice_rows, on_town = None, [], None
             try:
                 forget_kept(world, name)
                 files = set()
@@ -4547,6 +4629,13 @@ class Maker:
                             waters[area] = water_of(romfs, area, work)
                         cut = water_boxes(zones, name) if zones[name].get('kind') in skirt.OUTDOOR else [boxes[name]]
                         whole, wears = with_water(own, materials, texdir, waters[area], cut[0], cut[1:])
+                    if zones[name].get('kind') == 'town' and not any('~' in row for row in zones[name].get('cells', ())):
+                        watered = drawn_water(zones[name], list(triangles(whole, zones[name]['origin'])), whole)
+                        if watered is not zones[name]:
+                            log('world: %s: %d water cells from the sheet its model draws' % (name, sum(row.count('~') for row in watered['cells'])))
+                            zones[name] = watered
+                            on_town = {k: watered[k] for k in DRAWN if k in watered}
+                            write(os.path.join(world, 'zones', name + '.json'), json.dumps(watered).encode())
                     zone, banks = zones[name], {}
                     if any('~' in row for row in zone.get('cells', ())):      # no way by water runs into a bank Let's Go draws over it
                         layer = {}
@@ -4709,7 +4798,7 @@ class Maker:
                 # what gf2glb has read of this zone's models is let go: it holds every decoded mesh, and the whole world is one process
                 gf2glb.clear_caches()
                 if goes_on.on():
-                    goes_on.record_model(world, name, [held[name], shut_rows] if shut_rows else held[name], files)
+                    goes_on.record_model(world, name, [held[name], shut_rows, on_town] if on_town else [held[name], shut_rows] if shut_rows else held[name], files)
                 if files:
                     made.append(name)
                     log('world: %s made (%d files, %d objects placed)' % (name, len(files), len(placed_)))
@@ -4753,6 +4842,11 @@ def make_world(romfs, world, work, log=print, only=None, tick=None, workers=1, s
     zones = zones_of(world)
     asked = {name: asked_of(world, name) for name in zones}
     held = {name: record_of(zone, asked[name]) for name, zone in zones.items()}
+    if only is not None and goes_on.on():      # a zone not asked for was read anew too: what only its making lays is written again
+        for name, zone in zones.items():
+            made_of, rows, drawn = recorded(goes_on.read_model(world, name))
+            if name not in only and made_of == held[name]:
+                lay_again(world, name, zone, rows, drawn)
     sources = {}
     for name, zone in zones.items():
         source = json.dumps(zone['source'], sort_keys=True) if zone.get('source') else None

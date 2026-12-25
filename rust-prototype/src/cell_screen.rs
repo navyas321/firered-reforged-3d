@@ -43,7 +43,7 @@ pub(super) struct CellPlay {
     heard: Option<u32>,
     /// The scene has played since the machines last stood idle: one run of them plays it once.
     played: bool,
-    /// Frames the scene's start has waited for its first models.
+    /// Frames in the cottage with the scene not yet played: how long its first models have had.
     waited: u8,
 }
 
@@ -53,8 +53,25 @@ fn room_of(folder: &std::path::Path, zone: &str) -> [f32; 2] {
 }
 
 /// Whether the scene starts now: on the made cottage, the machines at work, with its file there, and not played yet.
-fn starts(map: &str, made: bool, working: bool, there: bool, played: bool) -> bool {
-    map == COTTAGE && made && working && there && !played
+fn starts(map: &str, made: bool, working: bool, there: bool, played: bool, ready: &[bool], waited: u8) -> bool {
+    map == COTTAGE && made && working && there && !played && (waited >= WAIT || ready.iter().all(|r| *r))
+}
+
+/// The clips whose models are made at `frame`: those playing and, unseen until their frame, all those to come.
+fn wanted(scene: &Scene, frame: u32, girl: bool, partner: Partner) -> Vec<&Clip> {
+    let mut all = scene.clips_at(frame);
+    all.extend(scene.clips.iter().filter(|w| w.start > frame));
+    all.retain(|w| drawn(&w.name, girl, partner));
+    all
+}
+
+/// How far under the floor the models stand while the scene has not started: out of sight, yet drawn once, so that all they are
+/// drawn with is ready when it does.
+const UNDER: f32 = -100.;
+
+/// The count of `Play::waited` one frame on.
+fn counted(map: &str, waited: u8) -> u8 {
+    if map == COTTAGE { waited.saturating_add(1) } else { 0 }
 }
 
 /// The model file a clip moves: `ev0330_pm0033.gfbanmcfg` is `cell/models/ev0330_pm0033.glb`.
@@ -138,8 +155,6 @@ fn drawn(clip: &str, girl: bool, partner: Partner) -> bool {
     !clip.starts_with(if girl { "ev0330_tr0001" } else { "ev0330_tr0002" })
 }
 
-/// Frames ahead of its clip a model is made, unseen, so that it is loaded and posed when its clip starts.
-const LEAD: u32 = 60;
 /// The longest the scene's start waits for its first models.
 const WAIT: u8 = 90;
 
@@ -151,15 +166,6 @@ fn shows(frame: u32, began: u32, ready: bool) -> bool {
 /// A model stands in its motion's pose: its player is found and has played a frame.
 fn posed(model: &CellModel) -> bool {
     model.node.is_some() && model.age >= 2
-}
-
-/// The scene's frame after `step` frames. It starts only when its first models are posed, or `WAIT` frames on.
-fn clock(at: f32, step: f32, ready: bool, waited: &mut u8) -> f32 {
-    if at > 0. || ready || *waited >= WAIT {
-        return at + step;
-    }
-    *waited += 1;
-    at
 }
 
 /// The scene's file and its particle files, as a made move for the drawer.
@@ -202,18 +208,25 @@ pub(super) fn update(
     if !working {
         play.played &= play.at.is_some();
     }
-    if starts(&s.game.map, !map.heights.is_empty(), working, play.scene.is_some(), play.played) {
+    // Who walks behind RED and which player: told before the start, for the models that are made as the room is entered.
+    let girl = session.as_ref().is_some_and(|x| x.state.girl);
+    let follows = session.as_ref().and_then(|x| firered_native_prototype::field_move::follower_slot(&x.state).map(|i| x.state.party[i].species));
+    if let Some((scene, _)) = play.scene.as_mut().filter(|_| play.at.is_none()) {
+        scene.partner = match follows {
+            Some(PIKACHU) => Partner::Pikachu,
+            // Where Setup made no Eevee version, the scene is as it is with nobody behind RED.
+            Some(EEVEE) if scene.camera_eevee.is_some() => Partner::Eevee,
+            _ => Partner::None,
+        };
+    }
+    let there = |w: &&Clip| super::models::asset_root().join(model_of(&w.name)).exists();
+    let ready: Vec<bool> = play.scene.as_ref().map_or_else(Vec::new, |(scene, _)| {
+        wanted(scene, 0, girl, scene.partner).into_iter().filter(|w| w.start == 0).filter(there)
+            .map(|w| models.iter().any(|(_, m, ..)| m.name == w.name && m.began == w.start && posed(m))).collect()
+    });
+    play.waited = counted(&s.game.map, play.waited);
+    if starts(&s.game.map, !map.heights.is_empty(), working, play.scene.is_some(), play.played, &ready, play.waited) {
         (play.at, play.played, play.heard) = (Some(0.), true, None);
-        play.waited = 0;
-        if let Some((scene, _)) = &mut play.scene {
-            let follows = session.as_ref().and_then(|x| firered_native_prototype::field_move::follower_slot(&x.state).map(|i| x.state.party[i].species));
-            scene.partner = match follows {
-                Some(PIKACHU) => Partner::Pikachu,
-                // Where Setup made no Eevee version, the scene is as it is with nobody behind RED.
-                Some(EEVEE) if scene.camera_eevee.is_some() => Partner::Eevee,
-                _ => Partner::None,
-            };
-        }
         if let (Some((folder, _)), Some((scene, _))) = (zones.as_deref().and_then(|z| z.0.as_ref()), &mut play.scene) {
             if let Some((zone, _)) = super::zone_scene::shown(map, s.world.laid.as_deref(), s.game.position).first() {
                 scene.room = room_of(folder, zone);
@@ -234,30 +247,31 @@ pub(super) fn update(
     // The script holds its exit door for what is left of the scene, and the field's own people are out of it meanwhile.
     field.teleporter.replica_left = play.scene.as_ref().zip(play.at).map_or(0, |((scene, _), at)| (scene.frames as f32 - at).ceil() as u32);
     cover(play.at.is_some(), &mut covered, &mut people);
-    let (Some((scene, particles)), Some(at)) = (&play.scene, play.at) else {
+    let Some((scene, particles)) = play.scene.as_ref().filter(|_| s.game.map == COTTAGE) else {
         for e in models.iter().map(|m| m.0).chain(live.iter().map(|q| q.0)).chain(live_two.iter().map(|q| q.0)).chain(live_bend.iter().map(|q| q.0)) {
             c.entity(e).despawn();
         }
         return;
     };
+    let at = play.at.unwrap_or(0.);
     let frame = at as u32;
-    for wave in scene.waves_in(play.heard, frame) {
-        sound.sounds.wave_at(&super::models::asset_root().join("letsgo_effects/cell").join(wave).to_string_lossy(), firered_native_prototype::sound::SCENE_WAVE_LEVEL);
+    if play.at.is_some() {
+        for wave in scene.waves_in(play.heard, frame) {
+            sound.sounds.wave_at(&super::models::asset_root().join("letsgo_effects/cell").join(wave).to_string_lossy(), firered_native_prototype::sound::SCENE_WAVE_LEVEL);
+        }
+        play.heard = Some(frame);
+        let shot = scene.shot(at);
+        *camera.0 = Transform { translation: Vec3::from(shot.pos), rotation: Quat::from_array(shot.turn), scale: Vec3::ONE };
+        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: shot.fov, near: shot.near, far: shot.far, ..default() });
+        play.at = Some(at + time.delta_secs() * 60.);
+    } else {
+        for e in live.iter().map(|q| q.0).chain(live_two.iter().map(|q| q.0)).chain(live_bend.iter().map(|q| q.0)) {
+            c.entity(e).despawn();
+        }
     }
-    play.heard = Some(frame);
-    let shot = scene.shot(at);
-    *camera.0 = Transform { translation: Vec3::from(shot.pos), rotation: Quat::from_array(shot.turn), scale: Vec3::ONE };
-    *camera.1 = Projection::Perspective(PerspectiveProjection { fov: shot.fov, near: shot.near, far: shot.far, ..default() });
 
     // One model a track, the one its latest motion moves; its motion held at the scene's frame.
-    let girl = session.is_some_and(|x| x.state.girl);
-    let shown = |w: &&Clip| drawn(&w.name, girl, scene.partner) && super::models::asset_root().join(model_of(&w.name)).exists();
-    let now: Vec<&Clip> = scene.clips_at(frame).into_iter().filter(shown).collect();
-    // The models of the clips to come are made ahead, unseen.
-    let mut wanted = now.clone();
-    wanted.extend(scene.clips_at(frame + LEAD).into_iter().filter(shown).filter(|w| w.start > frame));
-    let ready = now.iter().all(|w| models.iter().any(|(_, m, ..)| m.name == w.name && m.began == w.start && posed(m)));
-    play.at = Some(clock(at, time.delta_secs() * 60., ready, &mut play.waited));
+    let wanted: Vec<&Clip> = wanted(scene, frame, girl, scene.partner).into_iter().filter(there).collect();
     for (e, model, ..) in &models {
         if !wanted.iter().any(|w| w.name == model.name && w.start == model.began) {
             c.entity(e).despawn();
@@ -271,11 +285,11 @@ pub(super) fn update(
         let many = if scene.paths.contains_key(&clip.name) { 2 } else { 1 };
         let clips = (0..many).map(|n| server.load(GltfAssetLabel::Animation(n).from_asset(file.clone()))).collect();
         let body: Handle<bevy::scene::Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(file));
-        let stand = Transform::from_translation(Vec3::from(scene.stand([0.; 3])));
-        c.spawn((CellModel { name: clip.name.clone(), track: clip.track, began: clip.start, node: None, clips, lost: 0, age: 0 }, SceneRoot(body), stand, Visibility::Hidden, InCell));
+        let stand = Transform::from_translation(Vec3::from(scene.stand([0., UNDER, 0.])));
+        c.spawn((CellModel { name: clip.name.clone(), track: clip.track, began: clip.start, node: None, clips, lost: 0, age: 0 }, SceneRoot(body), stand, Visibility::Inherited, InCell));
     }
     for (_, mut model, mut place, mut seen) in &mut models {
-        let visible = if shows(frame, model.began, posed(&model)) { Visibility::Inherited } else { Visibility::Hidden };
+        let visible = if play.at.is_none() || shows(frame, model.began, posed(&model)) { Visibility::Inherited } else { Visibility::Hidden };
         seen.set_if_neq(visible);
         if model.node.is_some() {
             model.age = model.age.saturating_add(1);
@@ -283,13 +297,18 @@ pub(super) fn update(
         // A model on a path is put there each frame, walking or standing; past the path's end it is gone.
         let frames_in = (at - model.began as f32).max(0.);
         let mut walking = 0;
+        let mut spot = Transform::from_translation(Vec3::from(scene.stand([0.; 3])));
         if scene.paths.contains_key(&model.name) {
             let Some((pos, yaw, goes)) = scene.stands(&model.name, frames_in as u32) else {
-                *seen = Visibility::Hidden;
+                seen.set_if_neq(Visibility::Hidden);
                 continue;
             };
-            (*place, walking) = (Transform { translation: Vec3::from(pos), rotation: Quat::from_rotation_y(yaw), scale: Vec3::ONE }, usize::from(goes));
+            (spot, walking) = (Transform { translation: Vec3::from(pos), rotation: Quat::from_rotation_y(yaw), scale: Vec3::ONE }, usize::from(goes));
         }
+        if play.at.is_none() {
+            spot.translation.y += UNDER;
+        }
+        place.set_if_neq(spot);
         if let Some((player, nodes)) = &model.node {
             if let Ok(mut p) = players.get_mut(*player) {
                 let node = nodes[walking.min(nodes.len() - 1)];
@@ -307,6 +326,9 @@ pub(super) fn update(
         }
     }
 
+    if play.at.is_none() {
+        return;
+    }
     let files = &particles.files;
     let sprites = particles.sprites(at, scene.anchor()).into_iter().map(move |sprite| (sprite, files));
     made_play::lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects/cell", sprites, &camera.0, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (InWorld, InCell), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), true, false));
@@ -388,10 +410,10 @@ mod tests {
 
     #[test]
     fn the_scene_starts_once_with_the_machines_on_the_made_cottage_only() {
-        assert!(starts(COTTAGE, true, true, true, false));
+        assert!(starts(COTTAGE, true, true, true, false, &[true], 0));
         for (map, made, working, there, played) in [("pallet", true, true, true, false), (COTTAGE, false, true, true, false),
             (COTTAGE, true, false, true, false), (COTTAGE, true, true, false, false), (COTTAGE, true, true, true, true)] {
-            assert!(!starts(map, made, working, there, played), "{map} {made} {working} {there} {played}");
+            assert!(!starts(map, made, working, there, played, &[true], 0), "{map} {made} {working} {there} {played}");
         }
     }
 
@@ -461,15 +483,28 @@ mod tests {
         assert_eq!([shows(10, 0, true), shows(10, 0, false), shows(1053, 1054, true), shows(1054, 1054, true)], [true, false, false, true]);
     }
 
+    /// The wait is for a model that never loads: it is counted from the cottage's door, so the machine's start is not held again.
     #[test]
-    fn the_scene_waits_for_its_first_models_and_never_for_ever() {
-        let mut waited = 0;
-        assert_eq!(clock(0., 1., false, &mut waited), 0.);
-        assert_eq!(clock(0., 1., true, &mut waited), 1.);
-        // Under way it never stops for a model.
-        assert_eq!(clock(500., 1., false, &mut waited), 501.);
-        let mut waited = WAIT;
-        assert_eq!(clock(0., 1., false, &mut waited), 1.);
+    fn the_ninety_frames_are_counted_from_entering_the_cottage() {
+        let in_room = (0..WAIT).fold(0, |waited, _| counted(COTTAGE, waited));
+        assert!(starts(COTTAGE, true, true, true, false, &[false], in_room));
+        assert!(!starts(COTTAGE, true, true, true, false, &[false], counted(COTTAGE, 0)));
+        assert_eq!(counted("route25", in_room), 0);
+    }
+
+    /// RED was missing from the first frames: his model was first asked for when the scene started.
+    #[test]
+    fn the_scene_starts_only_with_every_model_of_its_first_frame_ready_and_never_waits_for_ever() {
+        let of = |ready: &[bool], waited| starts(COTTAGE, true, true, true, false, ready, waited);
+        assert_eq!([of(&[true; 5], 0), of(&[true, true, true, true, false], 0), of(&[true, false], WAIT)], [true, false, true]);
+    }
+
+    #[test]
+    fn the_models_of_the_whole_scene_are_asked_for_ahead() {
+        let c = Scene::parse(r#"{"frames":9,"camera":{"position":[[0,0,0]],"rotation":[[0,0,0,1]],"fov":1,"near":1,"far":9},"effects":[],"cues":[],
+            "clips":[{"name":"ev0330_tr0001.gfbanmcfg","start":0,"track":23},{"name":"ev0330_tr0002.gfbanmcfg","start":0,"track":23},{"name":"ev0330_tr0006.gfbanmcfg","start":1054,"track":6}]}"#).expect("reads");
+        let names = |frame| wanted(&c, frame, false, Partner::None).iter().map(|w| w.start).collect::<Vec<_>>();
+        assert_eq!((names(0), names(1054)), (vec![0, 1054], vec![0, 1054]));
     }
 
     /// PIKACHU wore a woolly wig: a part the converter marked as not worn was drawn.
