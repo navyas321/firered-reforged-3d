@@ -133,6 +133,28 @@ def _slide(block):
     return out if out != [[1.0, 1.0, 0.0, 0.0]] * 2 else []
 
 
+def places_of(block):
+    """[the first picture's, the second's] place, each read whole from its own set at 0x2c0 + 0x50 k as the programs take it
+    (only what is not once and still): `times` across and down, `slide` a frame, `at` the start, `chance` (that much either way, each
+    particle its own), and what the player does not draw yet: `turn` (a frame, at start, by chance), `times_step`, `times_chance`.
+    None where both lie once and stand."""
+    out = []
+    for k in range(2):
+        o = 0x2c0 + 0x50 * k
+        v = [round(x, 5) + 0.0 for x in struct.unpack_from('<15f', block, o)]
+        one = {}
+        for key, part in (('slide', v[0:2]), ('at', v[2:4]), ('chance', v[4:6]), ('times_step', v[6:8]), ('times_chance', v[10:12]), ('turn', v[12:15])):
+            if any(part):
+                one[key] = part
+        times = v[8:10]
+        if not any(v[6:8]) and not any(v[10:12]):
+            times = [t or 1.0 for t in times]       # a picture that says no times lies once
+        if times != [1.0, 1.0]:
+            one['times'] = times
+        out.append(one)
+    return out if any(out) else None
+
+
 def emitter(name, block):
     e = {'name': name, 'delay': _i(block, 0x7f4), 'duration': _i(block, 0x7fc), 'count': _f(block, 0x800), 'every': _i(block, 0x808) + 1,
          'life': _i(block, 0x8b8), 'life_random': round(_i(block, 0x8bc) / 100, 4),
@@ -480,9 +502,10 @@ def own_colour(made, block, programs):
         made['mesh'] = {k: v for k, v in mesh.items() if k != 'colour'}
 
 
-def read(data, world=False, spins=False):
+def read(data, world=False, spins=False, places=False):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
-    world, whose emitters go on (`kept_going`). `spins`: a spin field (`FSPN`) is read (`spun`)."""
+    world, whose emitters go on (`kept_going`). `spins`: a spin field (`FSPN`) is read (`spun`). `places`: each picture's own place
+    (`places_of`) and whether the first only shifts the second (`shifted`), for `made.apart`."""
     if data[:4] != b'VFXB':
         raise lg_particle.ParticleError('not VFXB')
     flat = lg_particle.flatten(lg_particle.walk(data, 0x40))
@@ -513,6 +536,12 @@ def read(data, world=False, spins=False):
                 own_colour(made, block, programs)
             if parents.get(e['at']) in placed:
                 child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'])
+            if places:
+                where = places_of(block)
+                if where:
+                    made['places'] = where
+                if block[0x908] == 2:
+                    made['shifted'] = True
             placed[e['at']] = len(out)
             if world:
                 stand(made, block)

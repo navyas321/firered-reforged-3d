@@ -562,6 +562,84 @@ def _shown(alpha, across, down, e):
                for cell in (alpha.crop((x * width, y * height, (x + 1) * width, (y + 1) * height)) for x in range(across) for y in range(down)))
 
 
+def _apart_one(name, e, told, infos, out_dir):
+    """The record of the card `e` (as it was before `lay`) with its two pictures kept apart, as the game draws it, or None where
+    anything of it is not read or not drawn: a third picture, a shift, a turn, times that change or go by chance, a second sheet of
+    cells, a blend the player's material cannot lay, a slot or a wrap not found."""
+    from PIL import Image
+    from . import bd_particles
+    slots = {s['slot']: s for s in told.get('slots', ())}
+    words, places = e.get('said'), e.get('places') or [{}, {}]
+    if not e.get('picture') or 'mesh' in e or 'trail' in e or not words or e.get('shifted') or any(bd_particles.holds(n) for n in e.get('unread', ())):
+        return None
+    if not slots.get(0, {}).get('file') or not slots.get(1, {}).get('file') or slots.get(2, {}).get('file'):
+        return None
+    if any(k not in slots for k, _picture in told.get('unnamed', ())):
+        return None
+    if e.get('blend', 'over') not in ('over', 'add', 'screen') or e['picture'].get('drawn'):
+        return None
+    if any(key in one for one in places for key in ('turn', 'times_step', 'times_chance')):
+        return None
+    first, second = slots[0], slots[1]
+    if (second.get('across') or 1, second.get('down') or 1) != (1, 1):
+        return None
+    for s, one in zip((first, second), places):
+        if not s.get('wrap') or None in s['wrap']:
+            return None
+        # (a picture drawn twice is made twice as wide, which is right only while it lies where the file leaves it)
+        if list(s.get('repeat') or [1, 1]) != [1, 1] and any(key in one for key in ('slide', 'at', 'chance')):
+            return None
+    r = copy.deepcopy(e)
+    r.pop('said'), r.pop('pictures', None)
+    picture = r['picture']
+    for key in ('mask', 'shapes', 'tiles'):
+        picture.pop(key, None)
+    picture['wrap'] = [first['wrap'], second['wrap']]
+    picture['second'] = {'file': 'pictures/%s.png' % second['file'], 'across': 1, 'down': 1, 'frames': 1}
+    for key, word in (('colour_join', '_ColorTexture1BlendType'), ('join', '_AlphaTexture1BlendType')):
+        blend = words.get(word, 0)
+        if blend > 2:
+            return None
+        if blend:
+            picture['second'][key] = ('add', 'subtract')[blend - 1]
+    draw_picture(name, r, {k: v for k, v in words.items() if 'BlendType' not in k}, {}, infos, out_dir)
+    worn = picture['second']
+    stem = worn['file'].rsplit('/', 1)[-1][:-len('.png')]
+    info = infos.get(stem.split('-')[0])
+    with Image.open(os.path.join(out_dir, worn['file'])) as img:
+        image = mapped(img, info['map']) if info and info['map'] != SAME and worn['file'].startswith('pictures/') else img.convert('RGBA')
+    ends, image = bd_particles.picture_of(image, words, 1)
+    if ends:
+        worn['file'] = 'made/pictures/%s%s.png' % (stem, ends)
+        os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+        image.save(os.path.join(out_dir, worn['file']))
+    return r
+
+
+# A move the two pictures laid apart would free, held until a frame of the real game stands for what it then shows.
+AWAITS_A_FRAME = (143,)        # SKY ATTACK: its tails' side streaks
+
+
+def apart(files, before, manifest, infos, out_dir, stood=()):
+    """A held move's cards of two pictures, laid again with each picture by its own numbers (moves/FORM.md, `places`). Only where a
+    card of the move is marked open and no `open` stand-in draws it as nothing: a move that passes keeps its records as they are.
+    `files` are the move's as made, `before` the same before `lay`, `manifest` Setup's list of particle files with their slots."""
+    by_name = {rel.replace('\\', '/').rsplit('/', 1)[-1]: entry['emitters'] for rel, entry in manifest.items()}
+    held = 'open' not in stood and any(e.get('open_card') for emitters in files.values() for e in emitters)
+    for name, emitters in files.items():
+        told = by_name.get(name, [])
+        for i, e in enumerate(emitters):
+            r = None
+            if held and i < len(told) and told[i]['name'] == e.get('name'):
+                r = _apart_one(name, before[name][i], told[i], infos.get(name, {}), out_dir)
+            if r is not None:
+                emitters[i] = e = r
+                print('  card laid apart: %s %s' % (name, e['name']))
+            else:
+                e.pop('places', None)
+            e.pop('shifted', None)
+
+
 def card(e):
     """Whether the emitter `e` is drawn as a flat card with a picture: a mesh has its own shape, a trail its own rule (`square_ends`), and
     a streak's ends are its own shape."""
@@ -607,7 +685,7 @@ STOOD_IN = frozenset(('damage',))
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
 DRAWN = frozenset(('slide', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
-                   'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade'))
+                   'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'places'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode')
 # Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).
@@ -1078,7 +1156,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                     with open(os.path.join(waza, 'particle', rel), 'rb') as f:
                         data = f.read()
                     # A status's own spin fields are read; a move's are not yet.
-                    records[step['file']] = lg_particles.read(data, spins=True) if stem else lg_particles.read(data)
+                    records[step['file']] = lg_particles.read(data, spins=True, places=True) if stem else lg_particles.read(data, places=True)
                     reading = lg_particle.read(data)
                     infos[step['file']] = dict(reading['pictures'])
                     steps[step['file']] = tables(data, reading)
@@ -1100,10 +1178,12 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             made['looks'] = looks_of(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source),
                                      lambda animation: animation_of(waza, animation))
             made['states'] = states_of(made['models'], manifest.get('models', {}))
+            before, told = copy.deepcopy(made['files']), with_further(manifest['particles'], further)
             lay(made['files'], infos, out_dir)
             square_ends(made['files'], out_dir)
             stretched = {s['handle'] for s in move['steps'] if s['do'] == 'particle_length'}
             open_cards(made['files'], out_dir, {s['file'] for s in move['steps'] if s['do'] == 'particle' and s['handle'] in stretched})
+            apart(made['files'], before, told, infos, out_dir, events.STAND_INS.get(number, ()) if stem else STAND_INS.get(number, ()) + (('open',) if number in AWAITS_A_FRAME else ()))
             if event:
                 made['marks'] = marks
                 if event in events.RETURNS:

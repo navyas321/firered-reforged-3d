@@ -290,6 +290,8 @@ pub struct Emitter {
     pub rotation_random: f32,
     /// Let's Go: `[times across, times down, across a frame, down a frame]` of the first two pictures (`laid`); empty: once, still.
     pub slide: Vec<[f32; 4]>,
+    /// Let's Go, a card of two pictures kept apart: where each lies (`placed`); empty: the pictures of `slide`.
+    pub places: Vec<Place>,
     /// Brilliant Diamond: particles a frame where it fires steadily, bursts after the first (`[frame, count]`), and whether it
     /// starts over.
     pub rate: f32,
@@ -593,6 +595,37 @@ pub fn eased(ease: u32, k: f32) -> f32 {
         8 => 1. - (1. - k) * (1. - k) * (1. - k),
         _ => k * k * (3. - 2. * k),
     }
+}
+
+/// One picture's own place on its card, as Let's Go's programs take it: how often it lies across and down, its slide a frame,
+/// where it starts and how far either way of that chance puts it (one number a particle).
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(default)]
+pub struct Place {
+    pub times: [f32; 2],
+    pub slide: [f32; 2],
+    pub at: [f32; 2],
+    pub chance: [f32; 2],
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Place { times: [1.; 2], slide: [0.; 2], at: [0.; 2], chance: [0.; 2] }
+    }
+}
+
+/// How the two pictures of `places` lie at `age` frames on a card whose particle drew `chance` (0 to 1), as `laid` tells it:
+/// each about the card's middle, its place taken away. `wraps` (`Picture::wraps`): a mirrored or repeated picture's place is kept
+/// within two pictures, a clamped one's runs out.
+pub fn placed(places: &[Place], age: f32, chance: f32, wraps: [f32; 4]) -> [[f32; 4]; 2] {
+    std::array::from_fn(|k| {
+        let p = places.get(k).copied().unwrap_or_default();
+        let at: [f32; 2] = std::array::from_fn(|a| {
+            let from = 0.5 - 0.5 * p.times[a] - (p.at[a] + p.chance[a] * (1. - 2. * chance) + p.slide[a] * age);
+            if wraps[2 * k + a] == 1. || wraps[2 * k + a] == 2. { from.rem_euclid(2.) } else { from }
+        });
+        [p.times[0], p.times[1], at[0], at[1]]
+    })
 }
 
 /// How the first two pictures of `slide` lie at `age` frames: `[times across, times down, slid across, slid down]`, the slide kept
@@ -1765,7 +1798,10 @@ impl Made {
             rgba[3] *= view_fade_at(fade, 1.);
         }
         let view_fade = e.view_fade.filter(|_| e.mesh.is_some());
-        let sprite = Sprite { view_fade, file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
+        let sprite = Sprite { view_fade, file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| match e.places.is_empty() {
+            true => laid(&e.slide, age),
+            false => placed(&e.places, age, r(30), e.picture.as_ref().map_or([0.; 4], |p| p.wraps())),
+        }) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
@@ -2259,6 +2295,35 @@ mod tests {
     }
 
     /// A move whose one particle file holds `emitter`, started on the user at frame 0.
+    #[test]
+    fn an_emitter_says_where_each_of_its_two_pictures_lies() {
+        let m = lone(r#"{"count":1,"life":50,"size":[5,5,5],"places":[{"slide":[0,-0.036],"chance":[1,1]},{"times":[2,1]}]}"#);
+        let of = &m.files["f"][0].places;
+        assert_eq!((of[0].times, of[0].slide, of[0].chance, of[1].times, of[1].at), ([1., 1.], [0., -0.036], [1., 1.], [2., 1.], [0., 0.]));
+    }
+
+    #[test]
+    fn a_picture_is_laid_about_the_cards_middle_and_its_place_and_slide_are_taken_away() {
+        let one = Place { times: [2., 2.], slide: [0.1, 0.1], at: [0.25, 0.25], chance: [0.; 2] };
+        let [first, second] = placed(&[one], 3., 0.5, [3.; 4]);
+        let at = -0.5 - 0.55;
+        assert!(first.iter().zip([2., 2., at, at]).all(|(a, b)| (a - b).abs() < 1e-5), "{first:?}");
+        assert_eq!(second, [1., 1., 0., 0.], "a picture with no place lies once");
+        // Mirrored and repeated ones come round; a clamped one runs out.
+        assert!((placed(&[one], 3., 0.5, [1.; 4])[0][2] - (at + 2.)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn each_particle_has_its_own_chance_place_and_keeps_it() {
+        let m = lone(r#"{"count":2,"life":50,"size":[5,5,5],"places":[{"chance":[1,1]},{}],"picture":{"file":"p","across":1,"down":1,"frames":1,"wrap":[["clamp","clamp"],["clamp","clamp"]]}}"#);
+        let at = |frame: f32| m.sprites(frame, anchor).iter().map(|s| s.lie.expect("laid")[0][2]).collect::<Vec<_>>();
+        let (born, later) = (at(1.), at(20.));
+        assert_eq!(born.len(), 2);
+        assert_ne!(born[0], born[1]);
+        assert!(born.iter().all(|a| a.abs() <= 1.), "{born:?}");
+        assert_eq!(born, later);
+    }
+
     fn lone(emitter: &str) -> Made {
         Made::parse(&format!(
             r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[{{"at":0,"to":50,"do":"particle","handle":1,"file":"f"}},
