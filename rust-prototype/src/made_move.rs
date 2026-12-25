@@ -304,6 +304,8 @@ pub struct Emitter {
     pub arc: f32,
     /// The radian the arc starts at, from straight ahead (0: straight ahead).
     pub arc_from: f32,
+    /// Let's Go: a circle in this many equal parts, one particle to each in turn (0: each by chance).
+    pub parts: u32,
     /// A donut: units from its ring to the skin of its tube.
     pub tube: f32,
     /// A cone: radians its sides lean from its axis (+z), units it is filled along the axis, the share of the radius in from
@@ -1831,7 +1833,8 @@ impl Made {
         let living = fired.iter().filter(|(index, born)| frame - born < e.life * (1. - e.life_random * roll(s.handle, n as u32, *index, 0)) * e.stays()).count();
         let share = MOST as f32 / living.max(MOST) as f32;
         for (index, born) in fired {
-            let r = |d: u32| roll(s.handle, n as u32, index, d);
+            // (the second chance is the turn about the shape: in equal parts, each particle takes the next)
+            let r = |d: u32| if d == 2 && e.parts > 0 { (index % e.parts) as f32 / e.parts as f32 } else { roll(s.handle, n as u32, index, d) };
             let life = e.life * (1. - e.life_random * r(0));
             let age = frame - born;
             // A trail that does not go with its particle is seen until its tail reaches the particle's end.
@@ -2550,7 +2553,7 @@ mod tests {
     /// CRUNCH's burst: five spikes born in equal parts on a circle that stands upright, facing the target's front.
     #[test]
     fn a_lets_go_particle_flies_out_from_its_emitters_axis() {
-        let m = lone(r#"{"count":5,"life":50,"size":[5,5,5],"shape":"equal_circle","radius":[60,10,10],"speed":0.005,"push":0.05,"direction":[0,1,0],"outward":0.15,"draw":"stretched","tilt":[1.5708,0,0]}"#);
+        let m = lone(r#"{"count":5,"life":50,"size":[5,5,5],"shape":"circle","parts":5,"radius":[60,10,10],"speed":0.005,"push":0.05,"direction":[0,1,0],"outward":0.15,"draw":"stretched","tilt":[1.5708,0,0]}"#);
         let ways: Vec<[f32; 3]> = m.sprites(2., anchor).iter().map(|s| s.along.expect("flies")).collect();
         assert_eq!(ways.len(), 5);
         // The emitter's axis, up before the tilt, lies along z after it.

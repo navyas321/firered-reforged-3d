@@ -1142,6 +1142,8 @@ def test_a_scenes_emitter_says_its_speed_outward_and_how_much_of_it_is_chance():
 def test_the_speed_out_from_the_axis_is_read():
     assert lg_particles.emitter('made', block(floats=[(0x97c, 0.15)]))['outward'] == 0.15
     assert 'outward' not in lg_particles.emitter('made', block())
+    circle = lg_particles.emitter('made', block(floats=[(0x97c, 0.15)], ints=[(0x880, 5)], bytes_=[(0x838, 2)]))
+    assert circle['parts'] == 5
 
 
 def test_each_picture_of_a_lets_go_emitter_slides_by_its_own_sets_numbers():

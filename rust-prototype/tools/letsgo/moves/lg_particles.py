@@ -177,6 +177,8 @@ def emitter(name, block):
         e['slide'] = slide
     if _f(block, 0x97c):        # a speed out from the emitter's upright axis (its meaning a reading from the files' numbers)
         e['outward'] = _f(block, 0x97c)
+        if block[0x838] == 2 and _i(block, 0x880) > 1:      # in equal parts about the circle, so a burst's spikes fan evenly
+            e['parts'] = _i(block, 0x880)
     if block[0x899] == 0:       # no depth test (the render state from 0x898: blend on, depth test, its way, depth write): a reading
         e['through'] = True
     # The turn a particle is born with, three angles from 0x700. Only the half turn about the line of sight is read (the lower jaw
