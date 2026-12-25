@@ -1,0 +1,7 @@
+{
+  "id": "effects-cameras-look-and-the-lights-read",
+  "areas": "all",
+  "changes": "The cameras of the faint, the recall and the scenes turn to what they film, and the faint's and recall's light is read by the game",
+  "gains": "The ball's light when a Pokemon faints or is called back, with a camera that stays on it",
+  "at": "2.2.0"
+}
