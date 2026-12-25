@@ -1106,9 +1106,11 @@ fn walked_into(about: &str, session: &Session, game: &mut Game, world: &World) {
     // (before the line on a cell no trainer watches, where there is one; a start that stands there already stays)
     let seen = watched(people, &session.state, game.position);
     let unseen = |c: Cell| free(c) && !seen.contains(&c);
+    // (where no side of that cell is off every line, one steps in from another line's cell, as from FireRed's own road, vermilion-2)
+    let from_line = |c: Cell| map.terrain_walkable(c) && !event.contains(&c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
     if let Some((at, facing)) = before_trigger(&cells, game.position, game.facing, unseen).or_else(|| {
         let stays = cells.contains(&game.position.offset(game.facing)) && unseen(game.position);
-        (!stays).then(|| before_trigger(&cells, game.position, game.facing, free)).flatten()
+        (!stays).then(|| before_trigger(&cells, game.position, game.facing, free).or_else(|| before_trigger(&cells, game.position, game.facing, from_line))).flatten()
     }) {
         (game.position, game.facing, game.elevation) = (at, facing, map.elevation(at));
     }
