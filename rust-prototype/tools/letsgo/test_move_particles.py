@@ -865,8 +865,8 @@ def test_a_material_that_fades_by_how_it_faces_the_eye_holds_its_move():
 
 def test_a_pictures_repeat_and_slide_are_read_for_its_first_two_pictures():
     # Tail Whip, Sand Attack, String Shot, Confusion: a mesh wears a picture laid several times over it, sliding, and the second
-    # picture moves on its own. Per picture: times across and down, then how far across and down it slides a frame (a reading).
-    e = lg_particles.emitter('made', block(floats=[(0x2e0, 1.0), (0x2e4, 3.0), (0x330, 2.0), (0x334, 1.0), (0x360, -0.005), (0x364, -0.025)]))
+    # picture moves on its own. Per picture: times across and down, then how far across and down it slides a frame.
+    e = lg_particles.emitter('made', block(floats=[(0x2e0, 1.0), (0x2e4, 3.0), (0x330, 2.0), (0x334, 1.0), (0x310, -0.005), (0x314, -0.025)]))
     assert e['slide'] == [[1.0, 3.0, 0.0, 0.0], [2.0, 1.0, -0.005, -0.025]]
     plain = [(0x2e0, 1.0), (0x2e4, 1.0), (0x330, 1.0), (0x334, 1.0)]
     assert 'slide' not in lg_particles.emitter('made', block(floats=plain))
@@ -1125,3 +1125,11 @@ def test_a_part_that_fades_with_the_view_angle_says_its_two_numbers():
     assert of(1, 1.0, 0.0) == [1.0, 0.0]
     assert of(2, 1.0, 0.3) == [1.0, 0.3]
     assert of(0, 1.0, 0.0) is None
+
+
+def test_each_picture_of_a_lets_go_emitter_slides_by_its_own_sets_numbers():
+    """The block holds a set for each picture, 0x50 long from 0x2c0: its slide a frame at its start, its times 0x20 on. The next
+    picture's slide is not this one's."""
+    e = lg_particles.emitter('made', block(floats=[(0x2c0, 0.0), (0x2c4, 0.5), (0x2e0, 5.0), (0x2e4, 1.0), (0x310, 0.25), (0x330, 3.0),
+                                                   (0x334, 2.0), (0x360, 0.75)]))
+    assert e['slide'] == [[5.0, 1.0, 0.0, 0.5], [3.0, 2.0, 0.25, 0.0]]

@@ -123,13 +123,14 @@ def _motion(block):
 
 
 def _slide(block):
-    """[[times across, times down, across a frame, down a frame]] of the first two pictures, from 0x2e0 and 0x50 on: how often a
-    picture lies over what wears it and how it slides (a reading: whole numbers and small steps in the game's files); none where
-    both lie once and stand. A picture that says no times lies once."""
+    """[[times across, times down, across a frame, down a frame]] of the first two pictures: how often a picture lies over what
+    wears it and how it slides. The block holds a set 0x50 long for each picture from 0x2c0: the slide a frame at its start, the
+    times 0x20 on (read in the emitters' vertex programs). None where both lie once and stand; a picture that says no times lies
+    once."""
     out = []
     for at in (0x2e0, 0x330):
         times = [_f(block, at + 4 * i) or 1.0 for i in range(2)]
-        out.append(times + [_f(block, at + 0x30 + 4 * i) + 0.0 for i in range(2)])
+        out.append(times + [_f(block, at - 0x20 + 4 * i) + 0.0 for i in range(2)])
     return out if out != [[1.0, 1.0, 0.0, 0.0]] * 2 else []
 
 
