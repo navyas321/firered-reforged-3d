@@ -1,5 +1,5 @@
 //! A battle's start over the field's picture (BL-3233), as Let's Go starts one (the owner's reference video, 1:18 to 1:22):
-//! three POKe BALL rings stand over the picture, the picture is pulled sideways into streaks, the screen goes to white, and the
+//! three POKe BALL rings stand over the picture in fire colours, the picture is pulled sideways into streaks, the screen goes to white, and the
 //! white is drawn off to the right (or fades). The director (`battle_director::Fx`) says which piece is playing and how far
 //! into it; this is one full-window node over the whole screen, drawn by a small shader that reads the scene's picture the way
 //! the field poison's mosaic does (mosaic.rs), spawned only while a piece plays. It is the game's own drawing, no picture
@@ -59,8 +59,17 @@ fn rings(uv: vec2<f32>) -> f32 {
     return a * smoothstep(0.0, 0.1, p.x);
 }
 
+// The fire ramp of the opening, by how bright the picture is there: deep red, fire red, orange (the versus shot's colours).
+fn fire_ramp(c: vec3<f32>) -> vec3<f32> {
+    let lum = dot(c, vec3<f32>(0.30, 0.59, 0.11));
+    var heat = mix(deep.rgb, fire.rgb, smoothstep(0.0, 0.45, lum));
+    heat = mix(heat, orange.rgb, smoothstep(0.35, 0.8, lum));
+    return heat * (0.55 + 0.75 * lum);
+}
+
+// The picture in the fire ramp from the first frame (one colour language through the whole opening), the rings over it.
 fn field_with_rings(uv: vec2<f32>) -> vec3<f32> {
-    let base = textureSampleLevel(scene, scene_sampler, clamp(uv, vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).rgb;
+    let base = fire_ramp(textureSampleLevel(scene, scene_sampler, clamp(uv, vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).rgb);
     // Pale warm white with an orange cast, about 55 per cent opaque.
     let ring = mix(warm.rgb, orange.rgb, 0.25);
     return mix(base, ring, rings(uv) * 0.55);
@@ -88,15 +97,10 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
         sum = sum + field_with_rings(vec2<f32>(uv.x + k * 2.0 * span, uv.y));
     }
     let avg = sum / f32(taps);
-    // Pulled toward fire red and orange as it streaks, brightening to the warm light before the white.
-    let lum = dot(avg, vec3<f32>(0.30, 0.59, 0.11));
-    var heat = mix(deep.rgb, fire.rgb, smoothstep(0.0, 0.45, lum));
-    heat = mix(heat, orange.rgb, smoothstep(0.35, 0.8, lum));
-    heat = heat * (0.55 + 0.75 * lum);
+    // Fire red and orange already (field_with_rings), brightening to the warm light before the white.
     // (Each row has its own brightness, steady: it never re-rolls, so nothing flickers.)
     let streak = hash(row);
-    let hot = mix(heat, warm.rgb * (0.7 + 0.5 * streak), pow(p.y, 2.5) * (0.35 + 0.65 * streak));
-    var fired = mix(avg, hot, clamp(p.y * 2.5, 0.0, 1.0));
+    var fired = mix(avg, warm.rgb * (0.7 + 0.5 * streak), pow(p.y, 2.5) * (0.35 + 0.65 * streak));
     // A band of cream light grows at 0.56 of the height (the versus shot's band at the challenger's knees), then swells to fill the screen.
     let band = exp(-pow((uv.y - 0.56) / (0.03 + 0.10 * p.y), 2.0) / 2.0);
     fired = mix(fired, cream.rgb, band * smoothstep(0.0, 0.6, p.y) * 0.9);
