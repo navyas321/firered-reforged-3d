@@ -696,6 +696,30 @@ mod tests {
         }
     }
 
+    /// BUG-5e1a7b4c: HYPER BEAM's lower half was dull brown under a straight line. Blended sheets are drawn by the distance of
+    /// their middles, and the ground's veil, whose middle was nearer than the beam's, was drawn over the beam. A darkening's two
+    /// veils are drawn ahead of every blended part of a move, wherever the camera stands; the move's own parts keep their places.
+    #[test]
+    fn both_veils_are_drawn_ahead_of_every_blended_part_of_a_move() {
+        let mut world = bevy::ecs::world::World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world
+            .run_system_once(|mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>| {
+                spawn_tint(&mut c, &mut meshes, &mut materials);
+                spawn_backdrop(&mut c, &mut meshes, &mut materials);
+            })
+            .expect("the system runs");
+        let mut q = world.query::<(&MeshMaterial3d<StandardMaterial>, Has<TintQuad>)>();
+        let sheets: Vec<_> = q.iter(&world).map(|(m, tint)| (m.0.clone(), tint)).collect();
+        for (material, tint) in sheets {
+            let bias = world.resource::<Assets<StandardMaterial>>().get(&material).expect("its material").depth_bias;
+            // (the sort adds it to the distance along the lens, which is negative ahead: a metre of the arena is 1)
+            assert!(if tint { bias <= -100. } else { bias == 0. }, "veil {tint}: {bias}");
+        }
+        assert_eq!(StandardMaterial::default().depth_bias, 0., "a move's own parts are sorted by where they are");
+    }
+
     /// Harden tints its user black at full power: the Pokemon stays a Pokemon, its own colours under the wash.
     #[test]
     fn a_made_move_s_black_wash_leaves_the_pokemon_its_shading() {
