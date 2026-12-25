@@ -18155,6 +18155,24 @@ pub(crate) mod tests {
         }
     }
 
+    /// The user of a two-turn move faints of poison while it is away: whoever is sent in for it is there to be seen.
+    #[test]
+    fn a_user_fainting_while_away_leaves_its_replacement_seen() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        let (mut b, d2) = engine_battle(&d, &all, 1, &["MOVE_FLY", "MOVE_GROWL"], &["MOVE_GROWL"]);
+        b.mons[0].status = 1 << 3;
+        b.mons[0].hp = 1;
+        b.play(&d2, 0).unwrap();
+        assert_eq!(b.mons[0].hp, 0, "{:?}", b.log);
+        let next = mon(&d2, "Ivysaur", 30, &["MOVE_GROWL"], &all);
+        b.send_in(&d2, 0, next).unwrap();
+        b.sync_away();
+        assert_eq!(b.mons[0].status3 & battle::SEMI_INVULNERABLE, 0);
+        let last = b.events.iter().rev().find_map(|e| match e { crate::show::ShowEvent::AwayChanged { side: 0, away } => Some(*away), _ => None });
+        assert_ne!(last, Some(true), "{:?}", b.events);
+    }
+
     /// M3: FLY, DIG, DIVE and BOUNCE. The first turn says only where the user went and puts it out of reach: the foe's
     /// move misses without a draw, unless it is one that reaches it (GUST in the air, SURF underwater), which
     /// hits for double. The second turn comes back and hits, with no PP spent. A cancel (a stop on the second
