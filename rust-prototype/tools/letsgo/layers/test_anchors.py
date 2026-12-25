@@ -864,3 +864,17 @@ def test_a_statue_one_presses_is_read_before_the_statue_the_zone_draws():
     assert anchors.statues(place(signs=signs), cells, spot_of, spots) == ["sign:2,16"]
     assert cells == {"sign:2,16": (5, 18), "sign:6,31": (29, 3)} and spot_of == {}, "what held the cell takes the old one"
     assert anchors.statues(place(signs=signs), cells, spot_of, []) == []
+
+
+def test_a_gym_s_statue_sign_is_read_at_the_statue_the_zone_draws_as_a_piece_of_the_room():
+    """Cerulean's gym: the statues are furniture, one two parts in the same cells; one sign stood a row off its statue. Saffron's are two
+    cells wide, both signs two rows off."""
+    signs = [{"at": [x, 17], "script": "Gym_EventScript_GymStatue"} for x in (6, 10)]
+    furniture = [{"name": "alp/statue_A", "cells": [[12, 19]]}, {"name": "alp/statue_B", "cells": [[12, 19]]}, {"name": "alp/statue_C", "cells": [[16, 19]]}]
+    cells = {"sign:6,17": (12, 20), "sign:10,17": (15, 21)}
+    assert anchors.statues(place(signs=signs), cells, {}, [], furniture) == ["sign:10,17"]
+    assert cells == {"sign:6,17": (12, 20), "sign:10,17": (16, 20)}
+    wide = [{"name": "statue_set", "cells": [[29, 57], [30, 57], [33, 57], [34, 57]]}]
+    cells = {"sign:6,17": (31, 55), "sign:10,17": (34, 55)}
+    anchors.statues(place(signs=signs), cells, {}, [], wide)
+    assert cells == {"sign:6,17": (30, 58), "sign:10,17": (34, 58)}

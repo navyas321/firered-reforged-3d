@@ -1,0 +1,12 @@
+{
+ "id": "gym-statues",
+ "areas": [
+  "t003gym01",
+  "t004gym01",
+  "t006gym01",
+  "t011gym01"
+ ],
+ "changes": "A gym statue is read at the statue",
+ "gains": "In Pewter, Cerulean, Vermilion and Saffron the statues answer where they stand",
+ "at": "2.1.5"
+}
