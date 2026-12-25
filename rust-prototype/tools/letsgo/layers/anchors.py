@@ -164,7 +164,9 @@ def door_of(place, zone, at, to, alias):
 
 
 def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=None, fr_ledges=None):
-    """`zone`: {"walked": set of cells, "spots": [{id, kind, cell, to}]}. `alias`: FireRed place -> its zone or zones. `rows`: {"event", "spot"} or {"event", "cell"}."""
+    """`zone`: {"walked": set of cells, "spots": [{id, kind, cell, to}]}. `alias`: FireRed place -> its zone or zones. `rows`: {"event", "spot"} or
+    {"event", "cell"}, or {"event", "from": FireRed cell}: one a script walks to that cell (a door) waits as far from where the cell is laid
+    (its {"named", "to"} row) as FireRed has him from it, so the script's own steps end on it."""
     all_events = events(place)
     spots = {s["id"]: dict(s, cell=tuple(s["cell"])) for s in zone["spots"]}
     cells, spot_of, beside = {}, {}, []
@@ -177,6 +179,10 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
         elif "spot" in row:
             spot_of[ident] = row["spot"]
             cells[ident] = spots[row["spot"]]["cell"]
+        elif "from" in row:
+            target = next(r["to"] for r in rows if r.get("named") == row["from"])
+            at = next(e["at"] for e in all_events if e["id"] == ident)
+            cells[ident] = tuple(to + a - b for to, a, b in zip(target, at, row["from"]))
         else:
             cells[ident] = tuple(row["cell"])
     used = set(spot_of.values())
