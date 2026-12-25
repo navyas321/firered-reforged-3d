@@ -366,3 +366,13 @@ def test_a_counter_of_firered_s_is_said_in_the_made_room():
     place = dict(PLACE, behaviors=behaviors)
     layer = make.layer(place, make.zone(place, {"floor": "f", "light": "l"}))
     assert layer["acts"] == [{"cell": [3, 0], "behavior": 128}]
+
+
+def test_a_wall_on_a_cell_s_edge_is_said_in_the_made_room():
+    # both cells stay open floor: only the mark says the step between them is refused
+    behaviors = list(BEHAVIORS)
+    behaviors[2 * W + 2] = 0x32      # MB_IMPASSABLE_NORTH
+    place = dict(PLACE, behaviors=behaviors)
+    made = make.zone(place, {"floor": "f", "light": "l"})
+    assert made["cells"][2][2] == "." and made["cells"][1][2] == "."
+    assert make.layer(place, made)["acts"] == [{"cell": [2, 2], "behavior": 50}]
