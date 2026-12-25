@@ -156,10 +156,11 @@ const LIFT_MOST_S: f32 = 2.3;
 const RISE_MOST: f32 = 0.062;
 /// The most any bound rises: what gravity asks of a flight as long as a whole cycle.
 const RISE_EVER: f32 = GRAVITY / 8. / (CYCLES_MAX * CYCLES_MAX);
-/// The bound's rise at a pace: the film's at a walk. Faster, the rise is the one the flight's own time takes: held at the walk's, a run's
-/// flight (0.30 s for PIKACHU, whose 6.5 cm arc falls in 0.23 s) hung in the air.
-fn rise_most(pace: f32) -> f32 {
-    if pace <= TICKS_HZ / 16. * 1.5 { RISE_MOST } else { RISE_EVER }
+/// The bound's rise at a pace: the film's at a walk, and at every pace for a kind seen right in that film (`Legs::held`). Another kind
+/// going faster rises as its flight's own time takes: held at the walk's figure its run hung in the air (PICHU: 0.32 s in the air for a
+/// 6.6 cm arc).
+fn rise_most(pace: f32, held: bool) -> f32 {
+    if held || pace <= TICKS_HZ / 16. * 1.5 { RISE_MOST } else { RISE_EVER }
 }
 
 /// What one model's walking clips are, for the plan: [Idle, Walk, Run] of each.
@@ -180,6 +181,8 @@ pub struct Legs {
     /// The stretches of each clip with every limb off the ground (`clip_air`), in the walk's phase (start, end; end past 1 goes round).
     /// None: an import from before it.
     pub air: Option<[Vec<(f32, f32)>; 3]>,
+    /// The owner has seen this kind go and called it right: its leap stays the film's at every pace (PIKACHU).
+    pub held: bool,
 }
 
 /// How a model goes at a pace.
@@ -384,7 +387,7 @@ impl Mover {
         self.rate = match plan(legs, seen, playing) {
             Plan::Clip { rate, .. } => rate,
             Plan::Bound { clip, ground_rate, air_rate, .. } => {
-                self.bound = legs.air.as_ref().map(|air| Bound::new(&air[clip], legs.dur[clip], ground_rate, air_rate, rise_most(seen)));
+                self.bound = legs.air.as_ref().map(|air| Bound::new(&air[clip], legs.dur[clip], ground_rate, air_rate, rise_most(seen, legs.held)));
                 ground_rate
             }
             // (a hop is the caller's: it stands the model on its idle clip; one that does not plays the clip as before)
@@ -675,7 +678,7 @@ mod tests {
         let (dt, dur) = (1. / 144., 0.3333);
         for (pace, high) in [(walk_pace(), 0.0196), (run_pace(), 0.0440)] {
             let (ground, air, _) = bound(plan(&legs(dur, 1.8881, 0.725, true), pace, None));
-            let b = Bound::new(&[(0.1, 0.825)], dur, ground, air, rise_most(pace));
+            let b = Bound::new(&[(0.1, 0.825)], dur, ground, air, rise_most(pace, false));
             assert!(near(b.lift(0.4625), high), "{} for {high}", b.lift(0.4625));
             for p in [0., 0.05, 0.1, 0.825, 0.9] {
                 assert!(b.lift(p).abs() < 1e-4, "on the ground at {p}: {}", b.lift(p));
@@ -764,9 +767,10 @@ mod tests {
             dur: [0., 1., 0.3333],
             measured: [false, true, true],
             air: Some([vec![], vec![], vec![(0.1167, 0.7083)]]),
+            held: true,
             ..Legs::default()
         };
-        for (pace, ground, up, leap) in [(walk_pace(), 1.977, 0.746, 0.062), (run_pace(), 3.954, 0.660, 0.1065)] {
+        for (pace, ground, up, leap) in [(walk_pace(), 1.977, 0.746, 0.062), (run_pace(), 3.954, 0.660, 0.062)] {
             let Plan::Bound { clip, ground_rate, air_rate, period } = plan(&legs, pace, None) else { panic!("no bound at {pace}") };
             assert_eq!(clip, 2, "the run clip");
             assert!((ground_rate - ground).abs() < 0.01 && (air_rate - up).abs() < 0.01, "{ground_rate} {air_rate}");
@@ -782,13 +786,13 @@ mod tests {
             assert!((top - leap).abs() < 0.003, "a leap of {top} for {leap}");
         }
     }
-    /// At a run the flight takes the time its rise and fall take (PIKACHU, and two of the tallest leapers, by their made clips).
+    /// At a run a kind the owner has not seen takes the time its rise and fall take (two of the tallest leapers, by their made clips).
     #[test]
     fn a_run_s_flight_takes_the_time_its_rise_and_fall_take() {
-        for (dur, stride, from, to, leap) in [(0.3333, 1.8881, 0.1167, 0.7083, 0.1065), (0.3, 1.3648, 0.0417, 0.8, 0.124), (0.3333, 1.1069, 0.1333, 0.7333, 0.119)] {
+        for (dur, stride, from, to, leap) in [(0.3, 1.3648, 0.0417, 0.8, 0.124), (0.3333, 1.1069, 0.1333, 0.7333, 0.119)] {
             let legs = Legs { stride: [0., 0., stride], dur: [0., 0., dur], measured: [false, false, true], air: Some([vec![], vec![], vec![(from, to)]]), ..Legs::default() };
             let Plan::Bound { ground_rate, air_rate, .. } = plan(&legs, run_pace(), None) else { panic!("{stride}: no bound") };
-            let top = Bound::new(&[(from, to)], dur, ground_rate, air_rate, rise_most(run_pace())).lift((from + to) / 2.);
+            let top = Bound::new(&[(from, to)], dur, ground_rate, air_rate, rise_most(run_pace(), false)).lift((from + to) / 2.);
             assert!((top - leap).abs() < 0.002, "{stride}: a leap of {top}");
             // the clip's own rise in that time, and the bound's: the whole fall takes the flight's time
             let (long, own) = ((to - from) * dur / air_rate, (to - from) * dur / ground_rate);
@@ -894,6 +898,7 @@ mod tests {
                 dur,
                 measured: measured.map(|v| v > 0.),
                 air: row["clip_air"].is_array().then(|| [vec![], stretches(1), stretches(2)]),
+                held: row["key"].as_str() == Some("pikachu"),
                 ..Legs::default()
             };
             let key = row["key"].as_str().unwrap_or("?");
@@ -906,8 +911,8 @@ mod tests {
                         assert!(1. / period <= CYCLES_MAX + 0.01, "{key}");
                         assert!(near(ground_rate, pace / legs.stride[clip]), "{key}: the planted foot stands");
                         assert!(air_rate >= AIR_RATE_MIN && ground_rate <= GROUND_RATE_MAX + 1e-3, "{key}: {air_rate} {ground_rate}");
-                        let b = Bound::new(&legs.air.as_ref().unwrap()[clip], dur[clip], ground_rate, air_rate, rise_most(pace));
-                        assert!((0..100).all(|k| b.lift(k as f32 / 100.) <= rise_most(pace)), "{key} leaps too high");
+                        let b = Bound::new(&legs.air.as_ref().unwrap()[clip], dur[clip], ground_rate, air_rate, rise_most(pace, legs.held));
+                        assert!((0..100).all(|k| b.lift(k as f32 / 100.) <= rise_most(pace, legs.held)), "{key} leaps too high");
                     }
                     Plan::Hop { tiles } => assert!(pace / tiles as f32 <= CYCLES_MAX + 0.01, "{key} hops too often"),
                 }

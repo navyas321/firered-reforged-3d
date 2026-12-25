@@ -2896,6 +2896,8 @@ fn legs_of(entry: &serde_json::Value, recorded: [f32; 3]) -> firered_native_prot
         dur,
         measured: triple(&entry["stride_speed"]).map(|v| v > 0.),
         air,
+        // (PIKACHU and its costumes: the owner saw this walk and run and called them right, D-1800)
+        held: entry["key"].as_str().is_some_and(|k| k == "pikachu" || k.starts_with("pikachu_")),
     }
 }
 /// The manifest's `clip_warp`: [null, {dur, knots}, {dur, knots}] for Idle, Walk and Run; a clip without a usable curve plays as it is.
@@ -5239,6 +5241,8 @@ mod tests {
         assert!((air[2][0].0 - 0.5).abs() < 1e-5 && (air[2][0].1 - 2. / 3.).abs() < 1e-4, "{air:?}");
         assert!(air[2][1].1 > 1., "a stretch over the end goes on past one: {air:?}");
         assert_eq!(super::model_from_entry(&j(r#"{"file": "models/x/x.glb"}"#)).legs.air, None, "an import from before it");
+        let held = |key: &str| super::model_from_entry(&j(&format!(r#"{{"file": "models/x/x.glb", "key": "{key}"}}"#))).legs.held;
+        assert_eq!((held("pikachu"), held("pikachu_rock_star"), held("pichu")), (true, true, false), "PIKACHU's leap is the film's");
     }
     use std::collections::HashMap;
     /// BL-3183: a model's stride speeds are the importer's measured ones, the recorded speeds where a clip has none, and
