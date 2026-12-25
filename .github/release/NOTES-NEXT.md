@@ -67,6 +67,7 @@ This release is about what you see indoors and in battle: characters and Pokemon
 - A Pokemon that is asleep, poisoned, burned, frozen, paralysed, confused or infatuated shows Let's Go's own effect.
 - Your character is there from the first frame of Bill's scene.
 - In Bill's scene the Pokemon beside you can be seen again as the machine slides.
+- MELTAN and MELMETAL have their cries, Alolan forms cry in battle, and puddles and shallow water splash underfoot.
 
 **Maps**
 
