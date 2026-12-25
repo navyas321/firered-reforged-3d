@@ -1507,7 +1507,9 @@ class Pieces:
                 if index is not None:
                     k = repeat_of(triangles(model, (0, 0)), index)
                     blocks = [(index, b, (0.0, 0.0, k, k)) for _, b in made_gates.parts(kind, 1)]
-                    data, _ = zone_glb(made_gates.built(kind, blocks, model['textures'], model['materials']), settings,
+                    # BUG-5e1a7b72: and its corners' tint, which shades Let's Go's cliffs; without it our block stood pale beside them
+                    shaped = made_gates.built(kind, blocks, model['textures'], model['materials'], colours=face_colours(model, index) if (model['materials'][index]['shader'] or '').startswith('FieldCliffShader') else None)
+                    data, _ = zone_glb(shaped, settings,
                                        Pictures(self.world, texdir), 'piece', {'piece': (0, 0, 1, 1)})
                     uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
                     write(os.path.join(self.world, uri), data)
@@ -3946,6 +3948,24 @@ def shown_pieces(zone, world, pieces):
 # The layers' word for what shuts a cell -> the edge of dress.json that stands on it in a town or on a route ('wall' there is a hedge)
 LAND_BOULDER = 'r023d0101'      # whose boulder stands on a cell the layers shut with rock on land (Route 23's own mountain)
 SHUT_EDGES = {'fence': 'f', 'rock': 'w', 'made_rock': 'w', 'bush': 'b', 'wall': 'b'}
+
+
+def face_colours(model, index):
+    """(the vertex colour of the tops, of the upright faces) that material `index` of the Let's Go model `model` is drawn with: the middle of its
+    corners' own; where it draws only one of the two, that for both; None where its corners carry none."""
+    got = {'top': [], 'side': []}
+    for group in model['groups']:
+        mesh = model['meshes'][group['mesh']]
+        corners = [v for p in mesh['polys'] if p['material'] == index for v in p['faces']]
+        if not corners:
+            continue
+        _, cols = gf2glb.decode_vertices(mesh)
+        for v in corners if 7 in cols and 1 in cols else ():
+            up = cols[1][v][1]
+            if up > 0.8 or abs(up) < 0.3:
+                got['top' if up > 0.8 else 'side'].append(cols[7][v][:4])
+    mid = {k: tuple(sorted(c[i] for c in v)[len(v) // 2] for i in range(4)) for k, v in got.items() if v}
+    return (mid.get('top', mid.get('side')), mid.get('side', mid.get('top'))) if mid else None
 
 
 def upright_faces(world, name):

@@ -5048,3 +5048,17 @@ def test_a_place_made_anew_drops_the_second_dress_s_old_model(tmp_path):
         (models / file).write_bytes(b'x')
     make_zone.forget_kept(str(tmp_path), 'tanoby_key')
     assert sorted(os.listdir(models)) == ['tanoby_key.json', 'tanoby_key_b.glb']
+
+def test_a_block_of_our_shape_is_tinted_as_the_faces_it_takes_its_wall_from():
+    """BUG-5e1a7b72: Let's Go's cliff is dark by its vertex colours; our cave block had none and stood pale, a flat cube on the ice."""
+    def vertex(normal, colour):
+        return struct.pack('<6f4B', 0, 0, 0, *normal, *colour)
+    data = b''.join([vertex((0, 1, 0), (100, 120, 140, 255))] * 3 + [vertex((1, 0, 0), (40, 70, 110, 255))] * 3)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=7, fmt=8, count=4)]
+    source = dict(groups=[dict(mesh=0)], meshes=[dict(attrs=attrs, data=data, polys=[dict(material=0, faces=[0, 1, 2, 3, 4, 5])])])
+    top, side = make_zone.face_colours(source, 0)
+    assert (top, side) == ((100, 120, 140, 255), (40, 70, 110, 255))
+    block = make_zone.made_gates.built('dress_wall', [(0, (-0.5, 0.5, 0, 1.2, -0.5, 0.5), (0, 0, 1, 1))], [], [], colours=(top, side))
+    n, cols = make_zone.gf2glb.decode_vertices(block['meshes'][0])
+    assert {tuple(cols[7][v]) for v in range(n) if cols[1][v][1] > 0.8} == {top}
+    assert {tuple(cols[7][v]) for v in range(n) if cols[1][v][1] < 0.3} == {side}
