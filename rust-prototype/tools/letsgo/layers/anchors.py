@@ -1128,6 +1128,30 @@ def on_points(place, cells, furniture, faults=None):
     return out
 
 
+def statues(place, cells, spot_of, spots):
+    """A statue one presses (FireRed's `EventScript_Statue`: the Mansion's switch) is read where the zone draws its statue: the cell before
+    the object, whatever Let's Go's sign spot the order gave it (2F's switch was read 24 cells from its statue). What held that cell takes the
+    old one. Nearest pairing; nothing where the zone draws fewer statues than FireRed has. Moves `cells`; -> the events moved."""
+    ids = {"sign:%d,%d" % tuple(s["at"]): tuple(s["at"]) for s in place.get("signs", []) if str(s.get("script", "")).endswith("EventScript_Statue")}
+    ids = sorted(i for i in ids.items() if i[0] in cells)
+    drawn = [tuple(s["cell"]) for s in spots if s.get("kind") == "object" and "statue" in str(s.get("model"))]
+    if not ids or len(drawn) < len(ids):
+        return []
+    far = lambda pick: sum(abs(at[0] - c[0]) + abs(at[1] - c[1]) for (_, at), c in zip(ids, pick))
+    out = []
+    for (ident, _), (x, z) in zip(ids, min(itertools.permutations(drawn, len(ids)), key=far)):
+        to, was = (x, z + 1), tuple(cells[ident])
+        if to == was:
+            continue
+        for other in [k for k, c in cells.items() if tuple(c) == to and k != ident]:
+            cells[other] = was
+            spot_of.pop(other, None)
+        cells[ident] = to
+        spot_of.pop(ident, None)
+        out.append(ident)
+    return out
+
+
 def off_rocks(place, cells, water, rocks, held=()):
     """Nobody who stands in water stands on a sea rock of the model or beside one (a swimmer's stroke is longer than his cell): he takes
     the nearest water cell clear of them, nobody's and nothing's. Moves `cells`; -> the events moved."""
