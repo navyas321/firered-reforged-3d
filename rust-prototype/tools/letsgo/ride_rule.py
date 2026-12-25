@@ -187,6 +187,49 @@ def rider(rider_pack, player_pack):
     return clips, sea_kinds(files)
 
 
+# The floating motion of the player's pack (treading water): the swimmers' packs hold none of their own, and theirs is the same
+# skeleton by name (reports/swimmers-design-1225.md step 4).
+FLOAT = 'fi0160_float01_loop'
+
+
+def _same_skeleton(source, own, source_pack, own_pack):
+    """Raises ValueError, in plain words, where the two skeletons share too few body bones for a motion to be carried."""
+    body = {b['name'] for b in own['bones'] if not b['name'].endswith('Skin') and not b['name'].startswith(('loc_', 'CamTgt'))}
+    shared = len(body & {b['name'] for b in source['bones']}) / max(1, len(body))
+    if shared < SAME_SKELETON:
+        raise ValueError('%s shares only %.0f%% of the bones of %s: its motions are not for this skeleton' % (
+            os.path.basename(source_pack), 100 * shared, os.path.basename(own_pack)))
+
+
+def float_clips(source_pack, own_pack, lines):
+    """{'Float': clip} for a swimmer's pack, nothing for any other: the floating motion of `source_pack` (the player's) carried
+    onto the swimmer's skeleton (retarget), its pelvis moved by the difference of the two standing pelvises. A swimmer it
+    cannot be made for is said in `lines` and is made without it."""
+    if 'swimmer' not in os.path.basename(own_pack):
+        return {}
+    try:
+        files, hero = player_model(source_pack)
+        clip = anim_names.resolve(files, gfpak.name_hashes(source_pack)).get(FLOAT)
+        if clip is None:
+            raise ValueError('%s holds no floating motion' % os.path.basename(source_pack))
+        _, own = player_model(own_pack)
+        _same_skeleton(hero, own, source_pack, own_pack)
+        at = lambda m: next(b['trans'][1] for b in m['bones'] if b['name'] == SEAT_BONE)
+        return {'Float': retarget(clip, hero['bones'], own['bones'], at(own) - at(hero))}
+    except MemoryError:
+        raise
+    except Exception as e:
+        lines.append('people: no floating motion for %s (%s)' % (os.path.basename(own_pack), str(e) or type(e).__name__))
+        return {}
+
+
+def float_waist(clip, lift_m, scale=0.01):
+    """The mean height (metres) of the waist over the model's own floor through `clip`: the game sets a floating body by it."""
+    keys = clip['bones'][SEAT_BONE]['trans']
+    heights = [char2glb.sample(keys, f)[1] for f in range(clip['frames'])]
+    return round(sum(heights) / len(heights) * scale + (lift_m or 0.0), 3)
+
+
 def mark_rideable(manifest, player_key):
     """Sets `rideable` on every Pokemon entry of the manifest (a list of dicts): true when its made model carries RideIdle
     and RideWalk and the player's made model carries that kind's rider motions (Ride<dex>Idle and Ride<dex>Walk); and for a
