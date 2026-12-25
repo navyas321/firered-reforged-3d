@@ -78,6 +78,10 @@ def step(record):
         if name is None:
             return None
         base['file'] = name
+        # A particle's record holds five words after its path; the fifth is the frames the file has already run (a reading).
+        words = timeline.words(record.params)
+        if record.op == 0x36 and len(words) > 68 and words[68]:
+            base['ahead'] = _int(words[68])
     else:
         base.update(_values(kind, timeline.words(record.params)))
     if kind.do == 'particle_follow_model' and base.get('model', -1) >= 0:     # words 1 to 8: the point of the model, by name
