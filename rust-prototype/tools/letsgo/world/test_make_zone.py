@@ -5279,3 +5279,23 @@ def test_grass_on_bare_stone_lies_in_the_brown_ground_and_stands_its_tufts(monke
     zone = dict(zone='isle', kind='route', cells=['.....'], floor=['rgggr'], floor_kinds={'g': 'grass', 'r': 'rock'})
     out = make_zone.dressed(zone, dict(floor={'ground': 'g'}, wall='w', tuft=('t', 0.01)), ground=False)
     assert sorted(int(r['at'][0]) for r in out if r['model'] == 't') == [1, 1, 2, 2, 3, 3]
+
+
+def test_a_ferry_house_finds_the_water_past_the_pier_s_end_cells_and_hides_no_more_than_shins():
+    """One Island's hall has walked cells beside it, not water: it stood a pier's step high, and its red roof covered RED on the pier."""
+    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~.###.~~~~'] + ['~~~~~~~~~~~~~'] * 6
+    heights = [[31 if c in '.#' else 0 for c in row] for row in cells]
+    zone = dict(zone='isle', kind='town', width=13, height=11, cells=cells, heights=heights, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
+
+    class Houses:
+        def building(self, source, to, *cut):
+            return 'pieces/house.glb', set(), (-2.0, -3.0, 3.0, 1.0), 0.0, None
+
+        def piece(self, *a, **k):
+            return None
+    rows, _, _ = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Houses())
+    assert rows[0]['at'][1] == round(-make_zone.FERRY_SINK * rows[0]['scale'][1], 4), 'from the sea (0)'
+    # Let's Go's house is 4.2 high and its north side at the door: from a pier cell 0.31 up, looking 32 degrees down, its ridge a cell
+    # and more south stays under the knee
+    ridge = rows[0]['at'][1] + 4.2 * rows[0]['scale'][1]
+    assert ridge <= 0.31 + 0.5 + 0.625 * 1.3
