@@ -18,6 +18,7 @@ import re
 import struct
 
 import bdsp_clips as bc
+import bdsp_faces
 import bdsp_shading as bs
 
 SKELETON_ROOT = 'Origin'     # every prefab root has a child of this name; the skeleton hangs under it (493 of 493)
@@ -297,6 +298,9 @@ def write_model(skeleton, meshes, materials, clips, scale=1.0, tracks_of=None):
             node['extras'] = dict(lg_hidden=True)
         g.j['nodes'].append(node)
         mesh_nodes.append(len(g.j['nodes']) - 1)
+    faces = bdsp_faces.block({m['name']: m['face'] for m in materials if m.get('face')})
+    if faces:
+        g.j['scenes'][0].setdefault('extras', {})['lg_faces'] = faces
     report = {}
     for role, (code, clip) in clips.items():
         got = tracks_of.get(id(clip)) if tracks_of is not None else None
