@@ -2308,7 +2308,7 @@ pub(super) fn camera(
                 let keep = [(user.feet, user.height), (target.feet, target.height), (red.feet, red.height)];
                 let others = (0..layout.count()).filter(|b| *b != l.side && *b != l.target && !director.player.gone[*b]).map(&body);
                 let others = others.chain((1..people_n).filter(|i| heads.0[*i].is_some()).map(|i| Body::new(layout.person(i), trainer_height(heads.0[i]), Some(PERSON_RADIUS))));
-                let blockers = move_blockers(user, red, others, spot_asked() && battle_strip::in_world());
+                let blockers = move_blockers(user, red, others, battle_strip::in_world());
                 let found = past_the_user(eye, look, &blockers, target, &keep, cards.as_ref());
                 let found = match state.outdoor.as_mut() {
                     Some(o) => o.view(frame, found, FOV_Y_DEGREES, &[(real.battler(l.side), user.height), (real.battler(l.target), target.height)], &[], &[]).unwrap_or((layout.eye(), layout.aim())),
