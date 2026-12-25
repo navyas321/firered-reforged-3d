@@ -3879,7 +3879,9 @@ impl Battle {
             caught: false,
             log_starts: 0,
             events: Vec::new(),
-            events_synced: 0,
+            // The announce line is the opening's to say (battle_director::opening_lines): it stays in the log for the plain battle box and
+            // is no show event, or it is typed a second time after the HP cards.
+            events_synced: 1,
             away: [false; 4],
             show_trace: None,
             split: false,
