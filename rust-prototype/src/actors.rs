@@ -1276,39 +1276,21 @@ impl Actors {
                 self.player_emote = EMOTE_FRAMES;
                 self.player_emote_kind = EMOTE_EXCLAMATION;
             }
-        }
-        // Two walkers of a scene never share a cell: a made way's next step waits for the other, or is not taken (`gait`).
-        let doors: Vec<Cell> = around.world.maps.iter().find(|m| m.id == game.map).map_or_else(Vec::new, |m| m.warps.iter().map(|w| w.at).collect());
-        let gait_of_player = self.player.as_ref().and_then(|t| next_step(t, game.position).map(|to| {
-            let others: Vec<(Cell, bool)> = self.actors.iter().filter(|a| a.present && a.visible).map(|a| keeps(a.at, a.task.as_ref())).collect();
-            gait(to, last_step(t) && !doors.contains(&to), &others)
-        }));
-        match gait_of_player {
-            Some(Gait::Wait) => {}
-            Some(Gait::Stop) => self.player = None,
-            _ => {
-                if let Some(task) = &mut self.player {
-                    let facing = game.facing;
-                    let position = game.position;
-                    if step(task, data, &mut game.position, &mut game.facing, facing, position)? {
-                        self.player = None;
-                    }
-                }
+            let facing = game.facing;
+            let position = game.position;
+            if step(
+                task,
+                data,
+                &mut game.position,
+                &mut game.facing,
+                facing,
+                position,
+            )? {
+                self.player = None;
             }
         }
-        for i in 0..self.actors.len() {
-            let gait_of_person = self.actors[i].task.as_ref().and_then(|t| next_step(t, self.actors[i].at).map(|to| {
-                let others: Vec<(Cell, bool)> = self.actors.iter().enumerate().filter(|(n, a)| *n != i && a.present && a.visible).map(|(_, a)| keeps(a.at, a.task.as_ref()))
-                    .chain(std::iter::once(keeps(game.position, self.player.as_ref()))).collect();
-                gait(to, last_step(t) && !doors.contains(&to), &others)
-            }));
-            let a = &mut self.actors[i];
+        for a in &mut self.actors {
             a.emote = a.emote.saturating_sub(1);
-            match gait_of_person {
-                Some(Gait::Wait) => continue,
-                Some(Gait::Stop) => a.task = None,
-                _ => {}
-            }
             if let Some(t) = &mut a.task {
                 if emote_starts(t, data)? {
                     a.emote = EMOTE_FRAMES;
@@ -1435,45 +1417,6 @@ fn display(at: Cell, task: Option<&Task>) -> [f32; 2] {
         [at.0 as f32, at.1 as f32]
     }
 }
-/// The cell a made way's next step goes to; None for one mid-step, in a delay, or whose walk is not a made way.
-fn next_step(t: &Task, at: Cell) -> Option<Cell> {
-    let way = t.way.front().filter(|d| **d != Cell(0, 0))?;
-    (t.remaining == 0 && t.native.is_some()).then(|| at.offset(*way))
-}
-
-/// Whether the next step is the walk's last.
-fn last_step(t: &Task) -> bool {
-    t.way.len() == 1 && t.native == Some(0)
-}
-
-/// The cell one keeps a made way out of, and whether he is at a walk of his own: one who leaves his cell keeps only where he goes.
-fn keeps(at: Cell, t: Option<&Task>) -> (Cell, bool) {
-    match t {
-        Some(t) if t.remaining > 0 => (t.to, true),
-        Some(t) => (next_step(t, at).unwrap_or(at), true),
-        None => (at, false),
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Gait {
-    Go,
-    Wait,
-    Stop,
-}
-
-/// Two walkers of one scene are routed apart (world_layer.rs), so their ways are walked in turn here: a step onto a walker's cell
-/// waits for him; a last step onto one who has come to rest is not taken.
-fn gait(to: Cell, last: bool, others: &[(Cell, bool)]) -> Gait {
-    if others.iter().any(|o| o.1 && o.0 == to) {
-        Gait::Wait
-    } else if last && others.iter().any(|o| !o.1 && o.0 == to) {
-        Gait::Stop
-    } else {
-        Gait::Go
-    }
-}
-
 fn step(
     t: &mut Task,
     data: &Scripts,
@@ -1806,41 +1749,6 @@ mod tests {
         assert!(!has(&shots, "pallet", "OBJ_EVENT_GFX_PROF_OAK"), "the new game hides OAK");
     }
     use super::*;
-
-    /// pewter-2, cinnabar_center-1: the player's way and the guide's are routed apart. Neither is ever on the other's cell: a step onto
-    /// one still walking waits for him, and a last step onto one who has come to rest is not taken.
-    #[test]
-    fn two_made_ways_never_share_a_cell() {
-        let data = Data::source();
-        let mut world = World::load(&crate::game_data("world.json")).unwrap();
-        let scripts = Scripts::source();
-        // (the guide holds still a while before he goes on; then he ends where the player's way would end)
-        for (hold, guide, player, ends) in [
-            (40, vec![NORTH, NORTH], vec![NORTH], (Cell(10, 11), Cell(10, 9))),
-            (0, vec![NORTH], vec![NORTH, NORTH], (Cell(10, 11), Cell(10, 10))),
-            (0, vec![NORTH, NORTH, NORTH], vec![NORTH, NORTH, NORTH], (Cell(10, 9), Cell(10, 8))),
-        ] {
-            let mut actors = Actors::default();
-            actors.load_fixture(&data, "pallet", &mut world);
-            let mut game = Game::new(&world, "pallet");
-            actors.actors.iter_mut().skip(1).for_each(|a| a.present = false);
-            (actors.actors[0].at, actors.actors[0].present, actors.actors[0].visible) = (Cell(10, 11), true, true);
-            let id = actors.actors[0].object.local_id;
-            game.position = Cell(10, 12);
-            actors.apply_way(id, std::iter::repeat_n(Cell(0, 0), hold).chain(guide).collect(), &game);
-            actors.apply_way(0xff, player, &game);
-            let mut frames = 0;
-            while actors.player.is_some() || actors.actors[0].task.is_some() {
-                actors.tick(&scripts, &mut game, &Around { world: &world, frozen: true, selected: 0 }).unwrap();
-                assert_ne!(game.position, actors.actors[0].at, "two on a cell, frame {frames}");
-                frames += 1;
-                assert!(frames < 500, "a walk that never ends");
-            }
-            assert_eq!((game.position, actors.actors[0].at), ends);
-            // (in step they lose no time: three steps are three steps' frames)
-            assert!(hold > 0 || frames <= 3 * 16 + 2, "{frames} frames");
-        }
-    }
 
     /// Every frame of the people's own movement on `map` (MAP SCENES off, the fixture), the player standing
     /// still at `player`: calls `look` after each frame with the people as they stand, until it says stop.
