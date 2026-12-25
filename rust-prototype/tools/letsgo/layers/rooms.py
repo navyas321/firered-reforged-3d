@@ -148,3 +148,36 @@ def part(maps, zones, layers):
         layer.setdefault("blocked", []).extend({"cell": list(c), "what": "wall"} for c in sorted(got))
         for ident in own(place, cells, start - got, layer.get("triggers", []), gated):
             layer["cells"][ident] = list(cells[ident])
+
+
+SHUTTERS = ("CUT_TREE", "ROCK_SMASH_ROCK", "SNORLAX")  # a thing that shuts a way until the player earns its way through
+SHUTS = {"SNORLAX": 2}
+
+
+def walked_round(place, cells, floor, kind, trees=()):
+    """What FireRed parts while things of `kind` stand and joins without them is one floor on the made map with those things standing.
+    -> [(one side's event, the other side's)], one per pair of FireRed's sides. Water is no floor: SURF is not held."""
+    things = [n for n in place.get("npcs", []) if n.get("graphics", "").endswith(kind)]
+    if not things:
+        return []
+    width = len(place["tiles"][0])
+    wet = {(i % width, i // width) for i, t in enumerate(place.get("terrains", [])) if t & 2}
+    dry = their_floor(place) - wet
+    shut = dry - {tuple(n["at"]) for n in things}
+    loose, held = parts(dry), parts(shut)
+    made = floor - {tuple(cells["npc:%d" % n["local_id"]]) for n in things if "npc:%d" % n["local_id"] in cells} - {tuple(c) for c in trees}
+    pieces = parts(made)
+    seen = {}
+    for e in anchors.events(place):
+        ident = e["id"]
+        if ident not in cells or not ident.startswith(("warp:", "npc:")) or any(ident == "npc:%d" % n["local_id"] for n in things):
+            continue
+        a, b, c = of(tuple(e["at"]), held), of(tuple(e["at"]), loose), of(tuple(cells[ident]), pieces)
+        if len(a) == len(b) == len(c) == 1:
+            seen[ident] = (min(a), min(b), min(c))
+    out = {}
+    for one, (a, b, c) in sorted(seen.items()):
+        for two, (x, y, z) in sorted(seen.items()):
+            if a < x and b == y and c == z:
+                out.setdefault((a, x), (one, two))
+    return sorted(out.values())

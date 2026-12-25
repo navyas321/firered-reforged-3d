@@ -65,3 +65,29 @@ def test_the_written_layer_gets_the_wall_where_two_rooms_ran_together():
     layer = {"firered": "a", "zone": "z", "cells": {"warp:0,0": [0, 0], "warp:4,0": [7, 0], "npc:3": [1, 2], "npc:4": [6, 2]}}
     rooms.part({"a": fr}, {"z": {"source": "w18", "cells": rows}}, [layer])
     assert [b["what"] for b in layer["blocked"]] == ["wall"]
+
+
+def test_a_tree_that_shuts_firered_s_way_shuts_the_made_one():
+    fr = place(["..#..", ".....", "..#.."], [(0, 0), (4, 0)], [])
+    fr["npcs"] = [{"local_id": 1, "at": [2, 1], "graphics": "OBJ_EVENT_GFX_CUT_TREE"}]
+    cells = {"warp:0,0": (0, 0), "warp:4,0": (4, 0), "npc:1": (2, 1)}
+    wide = {(x, y) for x in range(5) for y in range(3)}
+    assert rooms.walked_round(fr, cells, wide, "CUT_TREE") == [("warp:0,0", "warp:4,0")]
+    assert rooms.walked_round(fr, cells, wide - {(2, 0), (2, 2)}, "CUT_TREE") == []
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_no_made_way_leads_round_a_tree_a_rock_or_a_sleeper():
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    out = []
+    for layer in layers:
+        place, z = maps[layer["firered"]], zones[layer["zone"]]
+        ground = {(x, y) for y, row in enumerate(z["cells"]) for x, c in enumerate(row) if c == "."}
+        ground |= {tuple(c) for key in ("open", "land") for c in layer.get(key, [])}
+        ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        ground -= {tuple(c) for g in layer.get("gates", []) if g.get("shut") for c in g["cells"]}
+        for kind in rooms.SHUTTERS:
+            got = rooms.walked_round(place, {k: tuple(c) for k, c in layer["cells"].items()}, ground, kind, layer.get("trees", []))
+            if got:
+                out.append((layer["firered"], kind, got[:3]))
+    assert not out, out
