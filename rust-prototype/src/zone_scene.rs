@@ -79,6 +79,10 @@ pub(super) struct ZonePiece(pub u64);
 #[derive(Component)]
 pub(super) struct Stood(pub String);
 
+/// The piece that is the room's own model (its walls, beams and ceiling), not one of the things that stand in it.
+#[derive(Component)]
+pub(super) struct ZoneShell;
+
 /// A zone's model or piece whose file would not load after every try: nothing waits for it any longer.
 #[derive(Component)]
 pub(super) struct GivenUp;
@@ -305,6 +309,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
                     let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                     let mut root = c.spawn((super::presentation::geo(), ZonePiece(super::presentation::map_tag(&m.id)), Stood(key), SceneRoot(scene), at));
+                    if p.file == model {
+                        root.insert(ZoneShell);
+                    }
                     if beside {
                         root.insert(Neighbour);
                     }
