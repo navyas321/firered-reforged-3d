@@ -40,12 +40,22 @@ def lay(place, zone, plan, arrivals, ats, side=None):
 WALKED_ONTO = frozenset((0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F, 0x71))
 
 
-def marked(place, made):
-    """No door leaf is made where FireRed has stairs, a ladder, a pad or a mat: those are walked onto."""
+def own_doors(room):
+    """The cells of the doors Let's Go's room holds as pieces of its own: a door it places, a lift's doors."""
+    placed = [s["cell"] for s in room.get("spots", []) if s.get("kind") == "object" and "door" in str(s.get("model", ""))]
+    lifts = [c for f in room.get("furniture", []) if f["name"].split("/")[-1].startswith("elevator0") for c in f["cells"]]
+    return [tuple(c) for c in placed + lifts]
+
+
+def marked(place, made, room=None):
+    """No door leaf is made where FireRed has stairs, a ladder, a pad or a mat (those are walked onto), nor within a cell of a door
+    that `room` (Let's Go's zone) holds of its own."""
     width = len(place["tiles"][0])
+    own = own_doors(room or {})
     for door in made:
         x, y = map(int, door["event"].split(":")[1].split(","))
-        if place["behaviors"][y * width + x] in WALKED_ONTO:
+        cx, cy = door["cell"]
+        if place["behaviors"][y * width + x] in WALKED_ONTO or any(max(abs(cx - a), abs(cy - b)) <= 1 for a, b in own):
             door["mark"] = False
 
 
