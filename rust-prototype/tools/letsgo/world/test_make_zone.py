@@ -4623,3 +4623,13 @@ def test_a_cave_course_s_crest_wears_the_top_s_own_rim(tmp_path):
     j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (-9, -9, 30, 30)})[0])
     drawn = {j['materials'][p['material']]['name'] for mesh in j['meshes'] for p in mesh['primitives']}
     assert any(n.startswith('edge_cliff_grd004') for n in drawn) and not any(n.startswith('edge_cliff_grd002') for n in drawn), drawn
+
+
+def test_a_thing_made_by_rule_is_held_by_the_cells_it_takes(tmp_path):
+    # A part cut from Let's Go says its own size; a thing made by rule says none, and asking it stopped the whole place.
+    class Rows(make_zone.Pieces):
+        def worn_rule(self, kind, zone, material):
+            return 'spike', set(), 0, True
+    solid = {}
+    rows, _, _ = make_zone.furnished(dict(zone='icefall_cave_1f', width=30, height=30, cells=['#' * 30] * 30), Rows('', str(tmp_path), str(tmp_path)), print, solid)
+    assert rows and solid == {i: (1, 1) for i in range(len(rows))}

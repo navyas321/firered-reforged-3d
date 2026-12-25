@@ -2447,8 +2447,11 @@ def furnished(zone, pieces, log, solid=None):
         out.append(dict(model=uri, at=at, turn=turn, scale=[sx, 1, sz]))
         files |= {uri, *used}
         if solid is not None and not (row.get('wall') or row.get('sunk') or row.get('rule') in FLAT):      # what a walker would pass through
-            long_, deep = pieces.size[uri][0] * sx, pieces.size[uri][1] * sz
-            solid[len(out) - 1] = (deep, long_) if turn in (90, 270) else (long_, deep)
+            if 'rule' in row:      # made by rule in its own cells; only a part cut from Let's Go says a size of its own
+                solid[len(out) - 1] = (w, d)
+            else:
+                long_, deep = pieces.size[uri][0] * sx, pieces.size[uri][1] * sz
+                solid[len(out) - 1] = (deep, long_) if turn in (90, 270) else (long_, deep)
         if row.get('wall') or row.get('sunk'):      # a stair down takes no floor (stairwells())
             continue
         x, z, w, d = row.get('takes', row['cells'])
