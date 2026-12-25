@@ -101,6 +101,8 @@ pub const HOOKS: &[(&str, Sound)] = &[
     ("exit", Sound::Effect("SE_EXIT")),
     ("bump", Sound::Effect("SE_WALL_HIT")),
     ("ledge", Sound::Effect("SE_LEDGE")),
+    // field_effect_helpers.c FldEff_Splash and the feet in flowing water: PlaySE(SE_PUDDLE) (`splashes`).
+    ("puddle", Sound::Effect("SE_PUDDLE")),
     // fldeff_poison.c FldEffPoison_Start: PlaySE(SE_FIELD_POISON) each time a step's poison acts.
     ("field.poison", Sound::Effect("SE_FIELD_POISON")),
     // The ESCAPE ROPE's and DIG's effect (field_effect.c Task_EscapeRopeWarpOut 2113: PlaySE(SE_WARP_IN) at the 20th frame of the
@@ -188,10 +190,25 @@ impl Sounds {
     }
 }
 
+/// FireRed splashes on a step whose two cells are both a puddle or both shallow flowing water (event_object_movement.c
+/// GetGroundEffectFlags_Puddle, _ShallowFlowingWater); `from` and `to` are the cells' metatile behaviors.
+pub fn splashes(from: u16, to: u16) -> bool {
+    const MB_PUDDLE: u16 = 0x16;
+    const MB_SHALLOW_WATER: u16 = 0x17;
+    from == to && matches!(to, MB_PUDDLE | MB_SHALLOW_WATER)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::sound::{FANFARES, song_name};
+
+    #[test]
+    fn a_step_splashes_only_from_water_underfoot_into_the_same() {
+        assert!(splashes(0x16, 0x16) && splashes(0x17, 0x17), "a puddle and shallow flowing water");
+        assert!(!splashes(0, 0x16) && !splashes(0x16, 0) && !splashes(0x16, 0x17) && !splashes(2, 2), "stepping in, out, or on grass");
+        assert_eq!(lookup("puddle"), Some(Sound::Effect("SE_PUDDLE")));
+    }
 
     /// Every hook names a sound FireRed has, in the song table's effects and fanfares (never a song), and a fanfare hook
     /// names one of the 14 FireRed waits for.

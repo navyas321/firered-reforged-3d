@@ -429,6 +429,12 @@ fn set_at_the_switch(app: &mut App, about: &str) -> Option<Cell> {
     let free = firered_native_prototype::free::Controller::new(&sim.game);
     sim.free = free;
     app.world_mut().resource_mut::<Session>().state.events.flag_set(firered_native_prototype::field_move::FLAG_SYS_USE_STRENGTH);
+    // The world learns where the boulder stands: a boulder moved in the actors alone is walked through, never pushed.
+    app.world_mut().resource_scope::<Field, _>(|world, field| {
+        world.resource_scope::<Session, _>(|world, session| {
+            field.actors.sync(&mut world.resource_mut::<Simulation>().world, &session.state);
+        });
+    });
     Some(way)
 }
 
@@ -741,7 +747,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 let standing: Vec<String> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| a.object.script.clone()).collect();
                 ran.insert(field.script_label.clone());
                 let session = app.world().resource::<Session>();
-                let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing };
+                let on = app.world().resource::<Simulation>().game.map.clone();
+                let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing, map: &on };
                 unmet(&expects, &seen, |f| session.state.events.flag_get(f), |item, n| session.data.ids.get(item).is_some_and(|&id| session.state.bag.has(&session.data, id, n)))
             }).flatten();
             if let Some(why) = tagged.or_else(|| stepped.take()).or(cut).or(missed) {
@@ -789,6 +796,8 @@ struct Seen<'a> {
     ran: &'a std::collections::BTreeSet<String>,
     /// The scripts of the people who stand in view at its end.
     standing: &'a [String],
+    /// The place the player stands in at its end.
+    map: &'a str,
 }
 
 /// The first expectation that does not hold, said.
@@ -803,6 +812,7 @@ fn unmet(expects: &[&str], seen: &Seen, flag: impl Fn(u16) -> bool, has: impl Fn
             "gone" => !seen.standing.iter().any(|s| s.ends_with(a)),
             "ran" => seen.ran.iter().any(|s| s.ends_with(a)),
             "said" => seen.said,
+            "map" => seen.map == a,
             _ => false,
         }
     }).map(|e| format!("not so after it: {e}"))
@@ -1101,10 +1111,13 @@ fn a_scene_s_expectations_are_read_and_judged() {
     assert_eq!(expects.len(), 6);
     let ran = ["X_EventScript_Sign".to_string()].into();
     let standing = ["X_EventScript_Other".to_string()];
-    let seen = Seen { battles: 1, said: true, ran: &ran, standing: &standing };
+    let seen = Seen { battles: 1, said: true, ran: &ran, standing: &standing, map: "silph_co_1f" };
     assert_eq!(unmet(&expects, &seen, |f| f == 0x5a1, |i, _| i == "ITEM_POTION"), None);
     assert_eq!(unmet(&expects, &seen, |_| false, |_, _| true).as_deref(), Some("not so after it: flag 0x5a1"));
     assert_eq!(unmet(&["battle 1"], &Seen { battles: 2, ..seen }, |_| true, |_, _| true).as_deref(), Some("not so after it: battle 1"));
+    // A door walked into: the player stands in the place behind it.
+    assert_eq!(unmet(&["map silph_co_1f"], &seen, |_| true, |_, _| true), None);
+    assert_eq!(unmet(&["map saffron"], &seen, |_| true, |_, _| true).as_deref(), Some("not so after it: map saffron"));
 }
 
 #[test]
@@ -1867,6 +1880,28 @@ fn a_walk_into_a_boulder_pushes_it_and_goes_on() {
         End::Ran(_) => {}
         End::Failed(why) | End::NotJudged(why) | End::Unlisted { why, .. } => panic!("{why}"),
     }
+}
+
+/// The story proof of 12-25 (17 scenes of Tanoby Key and Victory Road): the boulder brought to its switch was not in the player's way.
+#[test]
+fn a_boulder_set_at_its_switch_stands_in_the_way() {
+    let on = ground(None);
+    let spawn = on.world.map("victory_road_1f").spawn;
+    let list = std::env::temp_dir().join(format!("fr3d-proof-switch-{}.json", std::process::id()));
+    std::fs::write(&list, format!(
+        r#"{{"scenes": {{"switch": {{"about": "a test", "steps": [], "place": {{"map": "victory_road_1f", "cell": [{}, {}], "facing": [0, 1]}}}}}}}}"#, spawn.0, spawn.1)).unwrap();
+    let (mut app, _dir) = match stand(&format!("{}#switch", list.display()), &on) {
+        Ok(stood) => stood,
+        Err(_) => panic!("the scene does not stand"),
+    };
+    std::fs::remove_file(&list).unwrap();
+    for _ in 0..10 {
+        run_frame(&mut app, false);
+    }
+    let way = set_at_the_switch(&mut app, "victory_road_1f: FloorSwitch (walk into the line)").expect("a push at the switch");
+    let sim = app.world().resource::<Simulation>();
+    let ahead = sim.game.position.offset(way);
+    assert!(sim.world.map("victory_road_1f").npcs.iter().any(|n| n.at == ahead), "nobody stands at {ahead:?}");
 }
 
 /// Every bot script of `folder` (FR3D_PROOF_WALKS) from its start in the folder's scenes.json, on both grids.

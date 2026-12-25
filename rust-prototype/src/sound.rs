@@ -147,6 +147,8 @@ pub fn cry_semitones(pitch: i32, chorus: Option<u32>) -> f64 {
     };
     f64::from((key - 60) * 256 + tune * 4) / 256.0
 }
+/// How many cry samples FireRed has; numbers from here are Let's Go's, in the folder Setup makes beside its effects.
+const FIRERED_CRIES: u16 = 388;
 /// The cry sample of an internal species number (1 to 411, the numbers scripts and the engine use), as
 /// `SpeciesToCryId` (pokemon.c 5234) finds it.
 pub fn cry_id(species: u16) -> Option<u16> {
@@ -155,6 +157,9 @@ pub fn cry_id(species: u16) -> Option<u16> {
         0..=250 => Some(s),
         251..=275 => Some(200),
         276..=410 => HOENN_CRY_IDS.get(usize::from(s - 276)).copied(),
+        // MELTAN and MELMETAL (added_species.rs): Let's Go's own voice, made by Setup past FireRed's 388.
+        439 => Some(FIRERED_CRIES),
+        440 => Some(FIRERED_CRIES + 1),
         _ => None,
     }
 }
@@ -527,6 +532,8 @@ impl Bank {
             .entry((cry, number))
             .or_insert_with(|| {
                 let name = if cry { format!("cry-{number}.wav") } else { format!("se-{number}.wav") };
+                let made = (cry && number >= FIRERED_CRIES).then(|| dir.join("../../letsgo_effects/cries"));
+                let dir = made.as_deref().unwrap_or(dir);
                 let mut clip = std::fs::read(dir.join(&name)).ok().and_then(|b| Clip::from_wav(&b))?;
                 // WS-8: Setup marks an effect whose own song loops (`se-N.loop.json`, as a theme's repeat is marked).
                 if !cry {
@@ -1108,6 +1115,22 @@ mod tests {
         assert_eq!(cry_id(251), Some(250));
         assert_eq!(cry_id(260), Some(200), "an old Unown letter has Unown's cry");
         assert_eq!(cry_id(412), None);
+    }
+
+    /// reports/sound-census-1225: MELTAN (440) and MELMETAL (441) were silent; their cries are Let's Go's, in the folder
+    /// Setup makes beside its effects.
+    #[test]
+    fn meltan_and_melmetal_cry_from_lets_goes_folder() {
+        assert_eq!((cry_id(crate::added_species::MELTAN), cry_id(crate::added_species::MELMETAL)), (Some(388), Some(389)));
+        let (_, dir) = sounds_with(&[("cry-388.wav", vec![900; 64], 8000)]);
+        let (sounds, cries) = (dir.join("music").join("sound"), dir.join("letsgo_effects").join("cries"));
+        std::fs::create_dir_all(&sounds).unwrap();
+        std::fs::create_dir_all(&cries).unwrap();
+        std::fs::rename(dir.join("cry-388.wav"), cries.join("cry-388.wav")).unwrap();
+        let mut s = Sounds::new(Some(sounds));
+        assert_eq!(s.bank.cry(388).expect("read from the effects' folder").samples.len(), 64);
+        assert!(s.bank.cry(389).is_none(), "not made: silent");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Z-8: eight at once, the ninth replaces the oldest, the same sound twice in one frame plays once.
