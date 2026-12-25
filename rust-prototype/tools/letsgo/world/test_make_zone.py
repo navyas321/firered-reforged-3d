@@ -4675,3 +4675,13 @@ def test_a_room_holding_one_of_every_kind_of_thing_is_made_to_its_end(tmp_path, 
     make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append, only=['a_room'])
     assert not [line for line in said if 'refused' in line], said
     assert (world / 'models' / 'a_room.json').is_file(), said
+
+
+def test_every_thing_made_by_rule_has_a_colour():
+    """Every form `made_gates.parts` can shape comes out of made_gates.own in colours of ours, whether or not a row gives it a donor's."""
+    import inspect
+    said = inspect.getsource(made_gates.parts)
+    kinds = {kind for line in re.findall(r'kind (?:==|in) \(?([^)\n:]+)', said) for kind in re.findall(r"'(\w+)'", line)}
+    assert {'ice_spike', 'pillar', 'rug', 'statue', 'dress_wall', 'kerb'} <= kinds
+    bare = {kind: sorted({name for name, _ in made_gates.parts(kind, 1)} - set(made_gates.OWN) - {'hole_soft'}) for kind in kinds | set(made_gates.KINDS)}
+    assert not {kind: names for kind, names in bare.items() if names}
