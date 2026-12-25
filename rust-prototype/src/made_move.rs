@@ -688,6 +688,8 @@ pub struct Sprite {
     pub erode: Option<[f32; 2]>,
     /// Drawn with no depth test (`through`).
     pub through: bool,
+    /// Where its particle file stands, where that file holds a stretched mesh: the place its parts are ordered at in the draw.
+    pub file_place: Option<[f32; 3]>,
     /// A mesh's fade by the view angle (`view_fade_at`), done by its program.
     pub view_fade: Option<[f32; 2]>,
     /// A bent part's strength now (`bend_share` of its life).
@@ -1905,7 +1907,7 @@ impl Made {
             rgba[3] *= view_fade_at(fade, 1.);
         }
         let view_fade = e.view_fade.filter(|_| e.mesh.is_some());
-        let sprite = Sprite { view_fade, file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, bend: bend_share(&e.bend_over, t), lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
+        let sprite = Sprite { view_fade, file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, bend: bend_share(&e.bend_over, t), lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
@@ -3699,6 +3701,19 @@ mod tests {
             assert!(along[2] > 0.999, "{frame}: {along:?}");
             assert!((s.deep / s.size[0] - 2.).abs() < 1e-3 && s.size[1] / s.size[0] > 3.5, "{frame}: {:?} {}", s.size, s.deep);
         }
+    }
+
+    /// HYPER BEAM's hit tubes stand 9.75 m up their beam from where their file stands: the order of the draw is taken at the file's.
+    #[test]
+    fn the_parts_of_a_file_with_a_stretched_mesh_carry_the_files_place() {
+        let tube = r#"{"count":1,"life":20,"size":[1,1,1],"draw":"stretched","shape":"point","push":975,"direction":[0,0,1],"mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}"#;
+        let card = r#"{"count":1,"life":20,"size":[1,1,1],"shape":"point"}"#;
+        let at = |_: usize, _: u32| Anchor { pos: [1., 2., 3.], yaw: 0. };
+        let sprites = brilliant(&format!("{tube},{card}")).sprites(1., at);
+        assert!(sprites.len() == 2 && sprites.iter().all(|s| s.file_place == Some([1., 2., 3.])), "{:?}", sprites.iter().map(|s| s.file_place).collect::<Vec<_>>());
+        assert!(sprites[0].pos[2] - 3. > 9., "{:?}", sprites[0].pos);
+        // A file with no stretched mesh keeps each part's own place.
+        assert!(brilliant(card).sprites(1., at).iter().all(|s| s.file_place.is_none()));
     }
 
     #[test]
