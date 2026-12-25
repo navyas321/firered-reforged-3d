@@ -704,7 +704,7 @@ mod tests {
         use bevy::prelude::{Quat, Vec3};
         let faces = |turn3: &str| {
             let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
-                {"count":1,"every":6,"life":60,"size":[1,1,1],"draw":"stretched","speed":0.005,"direction":[0,0,1],"turn3":TURN,
+                {"count":1,"every":6,"duration":30,"life":60,"size":[1,1,1],"draw":"stretched","speed":0.005,"direction":[0,0,1],"turn3":TURN,
                 "mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}]}}"#;
             let made = made_move::Made::parse(&text.replace("TURN", turn3)).expect("the made-up move reads");
             made.sprites(20., |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. }).into_iter().map(|mut s| {
