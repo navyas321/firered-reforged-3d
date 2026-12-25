@@ -106,6 +106,7 @@ mod battle_blur;
 mod battle_wipes;
 mod teachy_tv_screen;
 mod story_smoke;
+mod sun_log;
 mod story_order;
 mod state_maker;
 mod story_buy;
@@ -1508,6 +1509,7 @@ fn main() {
         .add_systems(Update, models::dress_player.before(models::update))
         .insert_resource(zone_scene::ZoneScenes::new(zones.as_deref(), &asset_root))
         .add_systems(Startup, zone_scene::heights.after(models::setup))
+        .add_systems(PostUpdate, sun_log::log.run_if(sun_log::wanted).after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         .add_systems(PostUpdate, zone_scene::hold_plain_neighbours.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         .add_systems(PostUpdate, zone_scene::show_things.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         .add_systems(PostUpdate, zone_scene::show_gates.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))

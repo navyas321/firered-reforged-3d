@@ -4559,3 +4559,26 @@ def test_a_cave_with_a_course_stands_no_cut_of_its_rock():
     stood = lambda ground: [p for p in make_zone.dressed(zone, dict(dress, ground=ground), ground=False) if p['model'].startswith('cliff')]
     assert stood([]), 'no course read: the cuts stand as before'
     assert stood([(None, {'course_cave': (None, {}, 1.0)})]) == []
+
+
+def test_rock_stands_on_a_cave_s_tops_far_from_a_walk(tmp_path):
+    """Design 12-25 step 6: the kind's own boulder on one shut cell in five three steps and more from any walk, sunk 0.1 in its top."""
+    class Pieces:
+        low = {}
+
+        def boulder(self, zone, which):
+            return 'pieces/b%d.glb' % (which % 2), set(), 2.0, False
+
+        def part(self, zone, word):
+            return 'pieces/%s.glb' % word[-10:], set(), 2.0, False
+    zone = dict(zone='z', kind='cave', cells=['.' + '#' * 11] + ['#' * 12] * 11)
+    tops = {'r': 1.0}
+    rows, files = make_zone.top_rocks(zone, 'cave', Pieces(), tops, {(5, 5)})
+    far = [(x, z) for z in range(12) for x in range(12) if x + z >= 3 and (7 * x + 13 * z) % 5 == 0 and (x, z) != (5, 5)]
+    assert sorted((int(r['at'][0]), int(r['at'][2])) for r in rows) == sorted(far)
+    half = make_zone.made_ground.surface(zone, tops)
+    assert all(r['at'][1] == round(half[2 * int(r['at'][0]), 2 * int(r['at'][2])][0] - 0.1, 4) and r['scale'] == [0.5] * 3 for r in rows)
+    assert {r['turn'] for r in rows} <= {0, 90, 180, 270} and {r['model'] for r in rows} == files == {'pieces/b0.glb', 'pieces/b1.glb'}
+    assert make_zone.top_rocks(dict(zone, kind='route'), 'cave', Pieces(), tops, set()) == ([], set())
+    rows, _ = make_zone.top_rocks(zone, 'cave_seafoam', Pieces(), tops, set())
+    assert rows and all('iwa' in r['model'] for r in rows)
