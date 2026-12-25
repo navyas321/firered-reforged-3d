@@ -1,0 +1,29 @@
+{
+  "id": "added-shore-tops-and-ledges",
+  "areas": [
+    "birth_island_exterior",
+    "bond_bridge",
+    "cape_brink",
+    "four_island",
+    "kindle_road",
+    "memorial_pillar",
+    "mt_ember_exterior",
+    "navel_rock_exterior",
+    "one_island",
+    "outcast_island",
+    "ruin_valley",
+    "sevault_canyon",
+    "sevault_canyon_entrance",
+    "seven_island",
+    "seven_island_trainer_tower",
+    "six_island",
+    "tanoby_ruins",
+    "three_isle_port",
+    "treasure_beach",
+    "two_island",
+    "water_path"
+  ],
+  "changes": "A rock top a slope draws to a point is one face, a ledge's open end is closed, and the ground past an edge takes its height from the ground as laid",
+  "gains": "Dark holes and light gaps at the rock ledges of the Sevii Islands are closed",
+  "at": "2.1.1"
+}

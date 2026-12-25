@@ -61,7 +61,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 56
 ROOMS = 1      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 27      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 28      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -2123,7 +2123,10 @@ def rock_on_sides(zone, dress, edge, letter, letters, under):
     lengths = lambda foot, high, wet: [n for n, cuts in every.items() if fits(cuts, foot, high, wet)]
     out = []
     inside = edge.get('inside') or {}
-    for (x, z), turn, scale, which, foot, high, wet, ends in made_edges.on_sides(sides, lengths, bool(edge.get('corner')), bool(inside)):
+    turned, whole = bool(edge.get('corner')), bool(edge.get('boxed'))      # a cave's rock: no corner that does not fit, nothing squeezed
+    if turned and whole:
+        turned = lambda foot, high, wet: bool(fits([edge['corner']], foot, high, wet))
+    for (x, z), turn, scale, which, foot, high, wet, ends in made_edges.on_sides(sides, lengths, turned, bool(inside), whole=whole):
         cuts = fits([edge['corner']] if which == 'corner' else every[which], foot, high, wet)
         west, east = ends if turn in (0, 270) else ends[::-1]      # the piece's own ends
         if (west or east) and which == 1:
@@ -2447,7 +2450,21 @@ def goods(zone, pieces, log):
     return out, files, taken
 
 
-def bordered(zone, tile, zones, dress):
+def ring_rock(rises, beside):
+    """{'rock': plates, 'wall': faces} of the rock past an edge: a plate on every cell of `rises` {(x, z): its height} and an upright face on every
+    side whose neighbour (`beside(x, z)`: its height, None over water) lies lower, looking at it."""
+    shapes = {'rock': [], 'wall': []}
+    for (x, z), high in sorted(rises.items(), key=lambda i: (i[0][1], i[0][0])):
+        shapes['rock'].append(((x, high, z), (x, high, z + 1), (x + 1, high, z + 1), (x + 1, high, z)))
+        for n, left, right in (((x, z + 1), (x, z + 1), (x + 1, z + 1)), ((x, z - 1), (x + 1, z), (x, z)),
+                               ((x + 1, z), (x + 1, z + 1), (x + 1, z)), ((x - 1, z), (x, z), (x, z + 1))):
+            low = beside(*n)
+            if low is not None and low < high - made_ground.EDGE:
+                shapes['wall'].append(((left[0], low, left[1]), (right[0], low, right[1]), (right[0], high, right[1]), (left[0], high, left[1])))
+    return {role: quads for role, quads in shapes.items() if quads}
+
+
+def bordered(zone, tile, zones, dress, housed=(), world=None, files=None):
     """(pieces, the sides that are water) past an added place's open edges: FireRed's border block (skirt.past), each cell of it dressed as a shut
     cell of its letter inside the place (dressed), over its own ground."""
     cells = skirt.past(zone, zones)
@@ -2455,7 +2472,7 @@ def bordered(zone, tile, zones, dress):
     wide, deep = zone['width'] + 2 * reach, zone['height'] + reach + skirt.BORDER_REACH_SOUTH
     grid, walls, heights = [['~'] * wide for _ in range(deep)], [[' '] * wide for _ in range(deep)], [[0] * wide for _ in range(deep)]
     sea = set()
-    tops_, faced = made_ground.rock_field(zone) if zone.get('kind') in OPEN else ({}, {})
+    tops_, faced = made_ground.rock_field(made_ground.laid(zone, housed)) if zone.get('kind') in OPEN else ({}, {})
     w, h = zone['width'], zone['height']
     for x, z, letter, height in cells:
         i, k = x + reach, z + reach
@@ -2471,18 +2488,48 @@ def bordered(zone, tile, zones, dress):
             grid[k][i], walls[k][i] = ('.', ' ') if letter == '.' else ('#', letter)
     ring = dict(kind=zone.get('kind'), width=wide, height=deep, cells=[''.join(r) for r in grid], walls=[''.join(r) for r in walls], heights=heights)
     stood = dressed(ring, dict(dress, wall_scale=dress.get('wall_scale', 1)))      # `wall_scale`: a tree on every cell of a wood, not its edge alone
-    under = [dict(model=tile, at=[x + 0.5, y, z + 0.5], turn=0, scale=[1, 1, 1], dress=True) for x, z, letter, y in cells if letter not in '.~']
     moved = [dict(p, at=[round(p['at'][0] - reach, 4), p['at'][1], round(p['at'][2] - reach, 4)]) for p in stood]
-    return under + moved, [side for side in skirt.SIDES if side in sea]
+    made, rock = [], set()      # the rock past an edge is a ground of its own: one plate a cell and its sides
+    worn = {role: (donor, how) for donor, wear in dress.get('ground') or () for role, how in wear.items() if role in ('rock', 'wall')}
+    if world and {'rock', 'wall'} <= set(worn) and zone.get('kind') in OPEN:
+        lift = lambda letter: dress.get('edges', {}).get(letter, {}).get('top', 0)
+        ring_of = {(x, z): (letter, heights[z + reach][x + reach] / 100) for x, z, letter, _ in cells}
+        rises = {c: round(high + 1.0, 4) for c, (letter, high) in ring_of.items() if letter == 'r'}
+        laid = made_ground.laid(zone, housed)
+
+        def beside(x, z):
+            if (x, z) in ring_of:
+                letter, high = ring_of[x, z]
+                return None if letter == '~' else rises.get((x, z), high + lift(letter))
+            if not (0 <= x < w and 0 <= z < h) or laid['cells'][z][x] == '~':
+                return None
+            if (x, z) in tops_ or (x, z) in faced:
+                return tops_[x, z] if (x, z) in tops_ else faced[x, z][0]
+            return laid['heights'][z][x] / 100 if 'heights' in laid else 0.0
+        shapes = ring_rock(rises, beside)
+        by_donor = {}
+        for role in shapes:
+            by_donor.setdefault(id(worn[role][0]), (worn[role][0], {}))[1][role] = worn[role][1]
+        for donor, wear in by_donor.values():
+            model = made_ground.model_of({role: shapes[role] for role in wear}, wear, donor[0])
+            piece, theirs = made_piece(world, model, donor, zone)
+            made.append(dict(piece, dress=True))
+            if files is not None:
+                files |= theirs
+        rock = set(rises)
+    floors = set(dress.get('floor', {}).values())
+    moved = [p for p in moved if not (p['model'] in floors and (math.floor(p['at'][0]), math.floor(p['at'][2])) in rock)]
+    under = [dict(model=tile, at=[x + 0.5, y, z + 0.5], turn=0, scale=[1, 1, 1], dress=True) for x, z, letter, y in cells if letter not in '.~' and (x, z) not in rock]
+    return under + made + moved, [side for side in skirt.SIDES if side in sea]
 
 
-def carried(zone, under, tile, zones=None, dress=None):
+def carried(zone, under, tile, zones=None, dress=None, housed=(), world=None, files=None):
     """(pieces, the sides that are water) of an outdoor zone's ground carried past its open edges (skirt.py); `under`: the cells its own model's
-    ground covers, `tile`: the piece of one cell of ground."""
+    ground covers, `tile`: the piece of one cell of ground, `housed`: the cells a building stands on, floor where the ground was laid."""
     if 'width' not in zone or 'height' not in zone:
         return [], []
     if zone.get('border') and dress:
-        return bordered(zone, tile, zones, dress)
+        return bordered(zone, tile, zones, dress, housed, world, files)
     cells, sea = skirt.skirt(zone, skirt.open_sides(zone, under, zones), zones=zones)
     return [dict(model=tile, at=[x + 0.5, y, z + 0.5], turn=0, scale=[1, 1, 1]) for x, z, y in cells], sea
 
@@ -3215,7 +3262,7 @@ def edge_shapes(romfs, world, work, asked, boxed=False):
     if not lengths:
         let_go(source)
         return None, set()
-    found = asked.get('corner') and made_edges.corner(source[0], source[3], asked['material'])
+    found = asked.get('corner') and made_edges.corner(source[0], source[3], asked['material'], boxed=boxed)
     if found:
         uri, theirs, lift = edge_model(world, source, found)
         corner = (uri, lift)
@@ -3224,7 +3271,7 @@ def edge_shapes(romfs, world, work, asked, boxed=False):
         files |= theirs
     let_go(source)
     model, lift = lengths[max(lengths)][0]      # what a wall the layers shut wears (made_blocked)
-    return dict(model=model, lift=lift, length=max(lengths), lengths=lengths, corner=corner, **({'inside': inside} if inside else {}), **({'heights': heights} if heights else {}), **({'raised': longer} if longer else {}), **({'tall': tall} if tall else {})), files
+    return dict(model=model, lift=lift, length=max(lengths), lengths=lengths, corner=corner, **({'inside': inside} if inside else {}), **({'heights': heights} if heights else {}), **({'raised': longer} if longer else {}), **({'tall': tall} if tall else {}), **({'boxed': True} if boxed else {})), files
 
 
 def footprint(model):
@@ -4196,7 +4243,9 @@ class Maker:
                     else:
                         tile, theirs = next(iter(dress['floor'].values())), worn_dress
                     if tile:
-                        out_there, sea = carried(zone, under, tile, zones, None if key else dress)
+                        ringed = set()      # the files the ring's own made rock wrote
+                        out_there, sea = carried(zone, under, tile, zones, None if key else dress, () if key else housed, world, ringed)
+                        used |= ringed
                         placed_, used = placed_ + out_there, used | (theirs if out_there else set())
                 solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)      # D-1561
                 shown, theirs = shown_pieces(zone, world, pieces)

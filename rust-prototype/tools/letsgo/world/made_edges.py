@@ -362,7 +362,10 @@ def walled(model, faces, x0, length, level, z_at, ends):
         elif flat(f):
             pieces.append((f, boxed_to(f[6], sides + [(2, foot, False)])))
     pieces = [(f, s) for f, s in pieces if fanned(s)]
-    crests = [p[0] for _, s in pieces for tri in fanned(s) for _, p in tri if p[1] >= top - 0.05]
+    shapes = [tri for _, s in pieces for tri in fanned(s)]
+    if not complete(shapes, 0, x0, length, max(level, low), top):      # a tongue with gaps: the next place
+        return None
+    crests = [p[0] for tri in shapes for _, p in tri if p[1] >= top - 0.05]
     if not crests or (ends[0] and min(crests) > west + 0.05) or (ends[1] and max(crests) < east - 0.05):
         return None
     cut = built(model, [(f, [w for w, _ in s]) for f, s in pieces])
@@ -466,9 +469,10 @@ def clump(model, placed, prefix):
     return cut, ((x0 + x1) / 2, low, (z0 + z1) / 2)
 
 
-def corner(model, placed, prefix, tall=1.2):
+def corner(model, placed, prefix, tall=1.2, boxed=False):
     """(the model with only one outer corner kept, the middle (x, lowest y, z) of its cell): where a south face near a cell's south edge and an
-    east face near its east edge stand in one cell, with neither going on past it; the one with the most faces. None where the source has none."""
+    east face near its east edge stand in one cell, with neither going on past it; the one with the most faces. None where the source has none. `boxed`: a cave's rock, only what looks out south or
+    east, to DEPTH past its own foot, so that its height is its own and no wall across the passage comes with it."""
     faces = faced(model, placed, prefix)
     south, east = {}, {}
     for f in faces:
@@ -489,7 +493,16 @@ def corner(model, placed, prefix, tall=1.2):
         return None
     cx, cz, level = best
     mine = [f for f in faces if cx <= f[3][0] < cx + 1.5 and cz <= f[3][2] < cz + 1.5 and level - 0.25 <= f[3][1] < level + tall]
-    return clipped(model, mine, (0, 2), ((0, cx, True), (0, cx + 1.5, False), (1, cz, True), (1, cz + 1.5, False))), (cx + 0.5, level, cz + 0.5)
+    far = [cx + 1.5, cz + 1.5]
+    if boxed:
+        mine = [f for f in mine if looks(f, 'south', TILT) or looks(f, 'east', TILT)]
+        for axis, own, n in ((2, south[best], 1), (0, east[best], 0)):
+            points = [p for f in own for p in f[6]]
+            low = min(p[1] for p in points)
+            far[n] = min(far[n], max(p[axis] for p in points if p[1] <= low + 0.02) + DEPTH)
+        if not mine:
+            return None
+    return clipped(model, mine, (0, 2), ((0, cx, True), (0, far[0], False), (1, cz, True), (1, far[1], False))), (cx + 0.5, level, cz + 0.5)
 
 
 CORNERS = ((((0, 1), (1, 0)), 0), (((1, 0), (0, -1)), 90), (((0, -1), (-1, 0)), 180), (((-1, 0), (0, 1)), 270))
@@ -533,11 +546,12 @@ def inside(sides, turn, line, at, end, foot, high):
                and abs((s['start'] if part == 'start' else s['start'] + s['length']) - line) < 1e-6 for s in sides)
 
 
-def on_sides(sides, lengths, corner, mitre=False, around=None):
+def on_sides(sides, lengths, corner, mitre=False, around=None, whole=False):
     """[(middle, turn, scale, which, foot, high, wet, (its first end, its last: whether an inside corner is there))]; with `mitre`, the piece at such an end is at most a cell long (the inside
     cuts are); `around`: the sides an inside corner is told from, where they are more than `sides`. of the pieces standing on the upright sides `sides` (made_ground.sides): sides that touch
     and share turn, foot and height are one run, covered by the longest of `lengths(foot, high, wet)` that fit; with `corner`, a cell whose two
-    whole sides meet at one foot and height takes the corner piece (which: 'corner')."""
+    whole sides meet at one foot and height takes the corner piece (which: 'corner'): a function `corner(foot, high, wet)` says whether it fits
+    there, else the two sides run on. `whole`: no piece is squeezed, a run under three quarters of the shortest that fits takes none."""
     held = {}      # (cell, turn, foot, high, wet) -> [sides]
     for s in sides:
         held.setdefault((s['cell'], s['turn'], s['foot'], s['high'], s['low_role'] == 'bed'), []).append(s)
@@ -551,6 +565,8 @@ def on_sides(sides, lengths, corner, mitre=False, around=None):
                 if turn != first or len(mine) != 2 or len(held.get(other, ())) != 2:
                     continue
                 if (cell, turn, foot, high, wet) in done or other in done:
+                    continue
+                if callable(corner) and not corner(foot, high, wet):
                     continue
                 out.append(((cell[0] + 0.5, cell[1] + 0.5), stood, 1.0, 'corner', foot, high, wet, (False, False)))
                 done |= {(cell, turn, foot, high, wet), other}
@@ -578,6 +594,9 @@ def on_sides(sides, lengths, corner, mitre=False, around=None):
                     cap = n - 1 if n > 1 + 1e-6 else n
                 each = max((v for v in fitting if v <= cap + 1e-6), default=min(fitting))
                 take = min(each, n)
+                if whole and take < 0.75 * each - 1e-6:
+                    start, n = start + take, n - take
+                    continue
                 mid = start + take / 2
                 ends = mitred[0] and abs(start - first) < 1e-6, mitred[1] and abs(start + take - last) < 1e-6
                 out.append(((mid, line) if turn in (0, 180) else (line, mid), turn, round(take / each, 4), each, foot, high, wet, ends))
