@@ -200,6 +200,12 @@ pub(super) fn open_sky(seen: &mut (String, bool), zones: Option<&ZoneScenes>, wo
     seen.1
 }
 
+/// Whether the player stands on a ship's deck (world_zone.rs `on_deck`).
+pub(super) fn on_deck(zones: Option<&ZoneScenes>, world: &firered_native_prototype::World, map: &str, at: Cell) -> bool {
+    let Some((folder, _)) = zones.and_then(|z| z.0.as_ref()) else { return false };
+    shown(world.map(map), world.laid.as_deref(), at).first().is_some_and(|(zone, _)| firered_native_prototype::world_zone::on_deck(folder, zone))
+}
+
 /// The zones that are drawn where the player stands in `m`, each with where it lies from it.
 pub(super) fn shown(m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>, at: Cell) -> Vec<(String, Cell)> {
     // A laid place goes by FireRed's id in the game, its files by its zones' names; one Let's Go cuts in two has both, each where it lies.
