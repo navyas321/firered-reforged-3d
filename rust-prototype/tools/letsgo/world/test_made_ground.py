@@ -1,7 +1,9 @@
 """The made ground of an added place (made_ground.py), on a made-up place: a mesa of rock, a raised floor behind a ledge, rock stairs and a pond."""
+import itertools
 import json
 import math
 import os
+import random
 import struct
 import sys
 
@@ -1115,3 +1117,144 @@ def test_blank_cells_of_a_cave_are_no_ground_and_its_rock_comes_down_to_them():
     assert max(y for x, z, y in points if (x, z) == (1.5, 1.5)) == 2.0
     # a town's blank cells (the padding under its sea's reach) are ground as before
     assert (4, 2) in made_ground.surface(dict(zone, kind='town'), {'r': 2.0})
+
+
+def triangles(shapes):
+    """Every triangle of faces()' output; a course's two lines as the strip between them."""
+    out = []
+    for role, items in shapes.items():
+        for it in items:
+            if role.startswith(made_ground.COURSED):
+                left, right = it
+                m = n = 0
+                while m < len(left) - 1 or n < len(right) - 1:
+                    if n == len(right) - 1 or (m < len(left) - 1 and left[m + 1][1] <= right[n + 1][1]):
+                        out.append((left[m], right[n], left[m + 1])); m += 1
+                    else:
+                        out.append((left[m], right[n], right[n + 1])); n += 1
+            else:
+                out.append((it[0], it[1], it[2]))
+                if len(it) == 4 and it[3] != it[2]:
+                    out.append((it[0], it[2], it[3]))
+    area = lambda a, b, c: sum(x * x for x in ((b[1]-a[1])*(c[2]-a[2]) - (b[2]-a[2])*(c[1]-a[1]),
+                                               (b[2]-a[2])*(c[0]-a[0]) - (b[0]-a[0])*(c[2]-a[2]),
+                                               (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0])))
+    return [t for t in out if area(*t) > 1e-12]
+
+
+def unshared(tris, box):
+    """The stretches of edge lines inside `box` (x0, z0, x1, z1) that are not run once each way. Edges are sorted by the
+    straight line they lie on, so a long edge beside two short ones counts as shared."""
+    lines = {}
+    for a, b, c in tris:
+        for p, q in ((a, b), (b, c), (c, a)):
+            d = [q[i] - p[i] for i in range(3)]
+            length = math.sqrt(sum(x * x for x in d))
+            d, way = [x / length for x in d], 1
+            if next(x for x in d if abs(x) > 1e-9) < 0:
+                d, way = [-x for x in d], -1
+            t0, t1 = (sum(e[i] * d[i] for i in range(3)) for e in (p, q))
+            base = [p[i] - t0 * d[i] for i in range(3)]
+            key = tuple(round(x, 4) + 0.0 for x in d + base)
+            lines.setdefault(key, []).append((min(t0, t1), max(t0, t1), way, d, base))
+    out = []
+    for runs in lines.values():
+        d, base = runs[0][3], runs[0][4]
+        cuts = sorted({round(t, 5) for r in runs for t in r[:2]})
+        for t0, t1 in zip(cuts, cuts[1:]):
+            mid = (t0 + t1) / 2
+            m = [base[i] + mid * d[i] for i in range(3)]
+            if t1 - t0 < 1e-4 or not (box[0] < m[0] < box[2] and box[1] < m[2] < box[3]):
+                continue
+            there = [r[2] for r in runs if r[0] - 1e-6 <= mid <= r[1] + 1e-6]
+            if there.count(1) != there.count(-1):
+                out.append(tuple(round(x, 3) for x in m))
+    return out
+
+def block_field(monkeypatch, quarters, size=2):
+    """A zone of four square blocks of `size` cells, NW, NE, SW, SE, each (height, role) or ('flight', height); its surface patched."""
+    cells, walls, floor, heights, half = [], [], [], [], {}
+    for z in range(2 * size):
+        rows = ['', '', '', []]
+        for x in range(2 * size):
+            h, role = quarters[2 * (z >= size) + (x >= size)]
+            flight = role == 'flight'
+            if flight:      # the block's south row is a stair from the north row's height down a whole climb
+                flight = z % size == size - 1
+                h, role = (round(h - 0.5, 4) if flight else h), 'grass'
+            rows[0] += '#' if role == 'rock' else '~' if role == 'bed' else '.'
+            rows[1] += 'r' if role == 'rock' else ' '
+            rows[2] += 'x' if flight else 's' if role == 'sand' else 't' if role == 'tall' else 'g'
+            rows[3].append(round(h * 100))
+            for i in (2 * x, 2 * x + 1):
+                half[i, 2 * z] = half[i, 2 * z + 1] = (h, {'tall': 'grass'}.get(role, role))
+        for into, row in zip((cells, walls, floor, heights), rows):
+            into.append(row)
+    zone = dict(kind='route', cells=cells, walls=walls, floor=floor, heights=heights,
+                floor_kinds={'g': 'grass', 's': 'sand', 't': 'grass', 'x': 'stairs'})
+    monkeypatch.setattr(made_ground, 'surface', lambda z, t: dict(half))
+    return zone
+
+
+def holes(zone, box, row=None):
+    return unshared(triangles(made_ground.faces(zone, {'r': 1.0}, row)), box)
+
+
+def test_every_edge_is_shared_on_any_heights(monkeypatch):
+    chance = random.Random(1225)
+    bad = []
+    for n in range(200):
+        step = 2 if n % 2 else 1
+        water = chance.randrange(6) if n % 4 == 0 else None
+        grass = n % 4 == 2
+        cells, walls, floor, heights, half, block = [], [], [], [], {}, {}
+        for z in range(6):
+            rows = ['', '', '', []]
+            for x in range(6):
+                at_ = (x // step, z // step)
+                if at_ not in block:
+                    block[at_] = (chance.choice((1.0, 1.5, 2.0, 3.0, 3.0033)), 'grass' if grass and chance.random() < 0.4 else 'rock')
+                h, role = (0.1, 'bed') if z == water else block[at_]
+                rows[0] += '#' if role == 'rock' else '~' if role == 'bed' else '.'
+                rows[1] += 'r' if role == 'rock' else ' '
+                rows[2] += 'g'
+                rows[3].append(round(h * 100))
+                for i in (2 * x, 2 * x + 1):
+                    half[i, 2 * z] = half[i, 2 * z + 1] = (h, role)
+            for into, one in zip((cells, walls, floor, heights), rows):
+                into.append(one)
+        zone = dict(kind='route', cells=cells, walls=walls, floor=floor, heights=heights, floor_kinds={'g': 'grass'})
+        monkeypatch.setattr(made_ground, 'surface', lambda z, t, half=half: dict(half))
+        for row in (None, lambda role: 'cliff'):
+            left = holes(zone, (0.76, 0.76, 5.24, 5.24), row)
+            if left:
+                bad.append((n, row is not None, left[:2]))
+                break
+    assert not bad, (len(bad), bad[:4])
+
+
+def test_every_way_four_quarters_meet_is_shut(monkeypatch):
+    bad = [''.join(map(str, four)) for four in itertools.product((1, 2, 3), repeat=4)
+           if holes(block_field(monkeypatch, [(float(h), 'rock') for h in four]), (0.76, 0.76, 3.24, 3.24))]
+    assert not bad, (len(bad), bad)
+
+
+R, G, B = 'rock', 'grass', 'bed'
+CORNERS = {      # NW, NE, SW, SE
+    'ember_42_10': [(8.5, R), (7.5, R), (6.5, R), (7.5, R)],
+    'ember_20_13': [(6.5033, G), (6.5, R), (4.3333, G), (6.5, R)],
+    'sevault_5_57': [(3.31, R), (2.31, R), (4.31, R), (2.31, R)],
+    'sevault_5_58': [(4.31, R), (2.31, R), (4.31, R), (4.31, R)],
+    'ruin_21_13': [(1.31, R), (2.81, R), (0.81, G), (0.81, G)],
+    'ruin_20_23': [(0.81, 'tall'), (0.1, B), (1.81, R), (0.1, B)],
+    'ruin_20_25': [(1.81, R), (0.1, B), (0.81, G), (0.81, G)],
+    'cape_16_26': [(4.31, R), (4.31, R), (1.1, B), (1.81, 'sand')],
+    'bond_51_9': [(1.81, 'flight'), (1.81, R), (0.81, G), (0.81, G)],
+}
+
+
+@pytest.mark.parametrize('name', sorted(CORNERS))
+def test_the_named_corners_are_shut(monkeypatch, name):
+    for row in (None, lambda role: 'cliff'):
+        left = holes(block_field(monkeypatch, CORNERS[name]), (0.76, 0.76, 3.24, 3.24), row)
+        assert not left, (len(left), left[:6])
