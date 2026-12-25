@@ -1,0 +1,7 @@
+{
+  "id": "lift-doors-no-leaf",
+  "areas": ["t007r0502", "t007r0504", "t007r0802", "t011r0401", "t011r0403", "t011r0404", "t011r0405"],
+  "changes": "No second door stands before a lift's own doors",
+  "gains": "lifts show only their own doors",
+  "at": "2.1.4"
+}
