@@ -1349,6 +1349,12 @@ impl Body {
         })
     }
 }
+/// Who a move's view looks past (`past_the_user`): its user and RED, as in every battle; in a battle on the spot (the made
+/// place's own floor, arm A) everyone else who stands there too. An arena's views stay as they are (the checker, 12-25).
+fn move_blockers(user: Body, red: Body, others: impl Iterator<Item = Body>, on_spot: bool) -> Vec<Body> {
+    [user, red].into_iter().chain(others.filter(|_| on_spot)).collect()
+}
+
 /// The view of a move that does not hide its target: `(eye, look)` when no blocker stands before the target's middle or head,
 /// else the nearest view turned about the point looked at (and raised if need be) that shows both and keeps `keep` whole.
 /// `blockers` are the move's user, RED, and then everyone else who stands on the stage (the people and the other Pokemon): the user is
@@ -2302,7 +2308,7 @@ pub(super) fn camera(
                 let keep = [(user.feet, user.height), (target.feet, target.height), (red.feet, red.height)];
                 let others = (0..layout.count()).filter(|b| *b != l.side && *b != l.target && !director.player.gone[*b]).map(&body);
                 let others = others.chain((1..people_n).filter(|i| heads.0[*i].is_some()).map(|i| Body::new(layout.person(i), trainer_height(heads.0[i]), Some(PERSON_RADIUS))));
-                let blockers: Vec<Body> = [user, red].into_iter().chain(others).collect();
+                let blockers = move_blockers(user, red, others, spot_asked() && battle_strip::in_world());
                 let found = past_the_user(eye, look, &blockers, target, &keep, cards.as_ref());
                 let found = match state.outdoor.as_mut() {
                     Some(o) => o.view(frame, found, FOV_Y_DEGREES, &[(real.battler(l.side), user.height), (real.battler(l.target), target.height)], &[], &[]).unwrap_or((layout.eye(), layout.aim())),
@@ -3542,6 +3548,32 @@ mod tests {
         assert!(hidden(eye), "the person stands before the user in the view at rest");
         let (turned, _) = super::past_the_user(eye, look, &[user, red, person], target, &keep, None);
         assert!(!hidden(turned), "the user is still behind him from {turned:?}");
+    }
+
+    /// In an arena a move's view is the one it was: for three users' heights on both sides, with the foe's person and a partner
+    /// standing by, the lens's place and distance equal those of the user and RED alone. On the spot the same people move it.
+    #[test]
+    fn an_arena_s_move_views_are_unchanged_by_who_else_stands_there() {
+        let layout = super::Layout::SINGLE;
+        let mut moved_on_spot = 0;
+        for side in [0, 1] {
+            for height in [0.4, 1.0, 2.0] {
+                let user = super::Body::new(layout.battler(side), height, None);
+                let target = super::Body::new(layout.battler(side ^ 1), 0.7, None);
+                let red = super::Body::new(layout.person(0), super::red_height(), Some(super::PERSON_RADIUS));
+                let keep = [(user.feet, user.height), (target.feet, target.height), (red.feet, red.height)];
+                let main = super::main_view(layout.eye(), layout.aim(), &keep, None);
+                // a person halfway between the home eye and the user: what the longer list moves the camera for
+                let between = super::Body::new(main.0.lerp(user.feet, 0.5) * bevy::math::Vec3::new(1., 0., 1.), 1.8, Some(super::PERSON_RADIUS));
+                let line = super::past_the_user(main.0, main.1, &[user, red], target, &keep, None);
+                let arena = super::past_the_user(main.0, main.1, &super::move_blockers(user, red, [between].into_iter(), false), target, &keep, None);
+                assert_eq!(arena, line, "side {side}, user {height}");
+                assert_eq!(arena.0.distance(layout.aim()), line.0.distance(layout.aim()), "side {side}, user {height}");
+                let spot = super::past_the_user(main.0, main.1, &super::move_blockers(user, red, [between].into_iter(), true), target, &keep, None);
+                moved_on_spot += usize::from(spot != line);
+            }
+        }
+        assert!(moved_on_spot > 0, "the person in the way moves no view on the spot either: the case shows nothing");
     }
 
     /// WOOD HAMMER by a VENUSAUR at a MANKEY: the user's body stood between the main view and the target for the whole move.
