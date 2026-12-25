@@ -2618,6 +2618,14 @@ def test_the_ground_under_a_lone_boulder_is_the_ground_round_it():
     assert make_zone.under_boulders(dict(zone, walls=['   '] * 3)) == ['sss', 'sgs', 'sss']
 
 
+def test_a_boulder_at_the_water_s_edge_is_one_rock_too_and_a_sea_rock_stays():
+    """Green Path's west edge: two cells of rock over two of rocky shore stood as a brown block with a lawn top."""
+    cells = ['~....', '~##..', '~##..', '~....', '~~~~~', '~##~~', '~~~~~']
+    walls = [' ' * 5, ' ww  ', ' rr  ', ' ' * 5, ' ' * 5, ' rr  ', ' ' * 5]
+    zone = dict(zone='path', kind='route', cells=cells, walls=walls)
+    assert [(sorted(group), side) for group, _, _, side in make_zone.boulder_blocks(zone)] == [([(1, 1), (1, 2), (2, 1), (2, 2)], 2)]
+
+
 def test_the_two_rooms_door_and_escalator_have_their_let_s_go_piece_on_fire_red_s_cells():
     with open(make_zone.DRESS, encoding='utf-8') as f:
         rows = json.load(f)['furnished']

@@ -2416,7 +2416,8 @@ def flooded(cells, wet):
 
 
 def boulder_blocks(zone):
-    """[(cells, x, z, side)] of the rock ('r') of a town or a route that stands free as one cell or a block of two by two, floor on every side."""
+    """[(cells, x, z, side)] of the rock ('r', with 'w' of the rocky shore) of a town or a route that stands free as one cell or a block of two by
+    two, floor or water on every side and floor on one."""
     cells, walls = zone.get('cells', []), zone.get('walls')
     if not walls or zone.get('kind') not in ('town', 'route'):
         return []
@@ -2435,9 +2436,12 @@ def boulder_blocks(zone):
         seen |= group
         x0, z0 = start
         side = 1 if len(group) == 1 else 2
-        if group != {(x0 + i, z0 + k) for i in range(side) for k in range(side)} or any(walls[z][x] != 'r' for x, z in group):
+        letters = {walls[z][x] for x, z in group}
+        if group != {(x0 + i, z0 + k) for i in range(side) for k in range(side)} or 'r' not in letters or letters - {'r', 'w'}:
             continue
-        if all(n in group or walked(*n) for x, z in group for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))):
+        beside = [n for x, z in group for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if n not in group]
+        water = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '~'
+        if any(walked(*n) for n in beside) and all(walked(*n) or water(*n) for n in beside):
             found.append((group, x0, z0, side))
     return found
 
@@ -2447,7 +2451,7 @@ def under_boulders(zone):
     cells, floor = zone.get('cells', []), [list(row) for row in zone.get('floor', [])]
     for group, _, _, _ in boulder_blocks(zone):
         beside = sorted(n for x, z in group for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if n not in group)
-        worn = [floor[z][x] for x, z in beside if 0 <= z < len(cells) and 0 <= x < len(cells[z])]
+        worn = [floor[z][x] for x, z in beside if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~']
         for x, z in group:
             floor[z][x] = max(sorted(set(worn)), key=worn.count)
     return [''.join(row) for row in floor]
