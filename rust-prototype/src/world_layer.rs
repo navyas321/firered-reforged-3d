@@ -194,6 +194,17 @@ pub struct Layer {
     /// own does, on the line between two cells behind a counter. Talked to by the cell.
     #[serde(default)]
     pub off: HashMap<String, [f32; 2]>,
+    /// How the cut tree on a cell stands (FORM.md `poses`, D-1743): Let's Go's own turn and place, or turned from a fence beside it.
+    #[serde(default)]
+    pub poses: Vec<Pose>,
+}
+
+/// A cut tree's turn (degrees about the upright) and how far from its cell's middle it is drawn (`[x, z]` in cells).
+#[derive(Clone, Debug, Deserialize)]
+pub struct Pose {
+    pub cell: Cell,
+    pub turn: f32,
+    pub off: [f32; 2],
 }
 
 /// What a laid world keeps of its layers (`World::laid`).
@@ -483,6 +494,12 @@ impl Laid {
     /// How far from its cell's middle the person `id` of `place` is drawn: `[x, z]`, none where its layer names nothing.
     pub fn off(&self, place: &str, id: u16) -> [f32; 2] {
         self.layers.iter().filter(|l| l.firered == place).find_map(|l| l.off.get(&format!("npc:{id}")).copied()).unwrap_or_default()
+    }
+
+    /// How the cut tree on `cell` of `place` is drawn: (`[x, z]` off the cell's middle, its turn in radians); nothing where no layer says.
+    pub fn pose(&self, place: &str, cell: Cell) -> ([f32; 2], f32) {
+        let row = self.layers.iter().filter(|l| l.firered == place).find_map(|l| l.poses.iter().find(|p| p.cell == cell));
+        row.map_or(([0., 0.], 0.), |p| (p.off, p.turn.to_radians()))
     }
 
     /// The place a zone is in this world.
@@ -954,6 +971,7 @@ fn shift(layer: &mut Layer, by: Cell) {
     layer.triggers.iter_mut().flat_map(|t| t.cells.iter_mut()).chain(&mut layer.stands).chain(&mut layer.trees).chain(&mut layer.grass).chain(&mut layer.land).chain(&mut layer.open).for_each(|c| moved(c, by));
     layer.currents.iter_mut().chain(&mut layer.currents_stopped).for_each(|c| (c.0, c.1) = (c.0 + by.0, c.1 + by.1));
     layer.blocked.iter_mut().for_each(|b| moved(&mut b.cell, by));
+    layer.poses.iter_mut().for_each(|p| moved(&mut p.cell, by));
     layer.acts.iter_mut().for_each(|a| moved(&mut a.cell, by));
     layer.doors_made.iter_mut().for_each(|d| moved(&mut d.cell, by));
     if let Some(pc) = &mut layer.pc {
@@ -987,6 +1005,7 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
     }
     layer.spots.extend(other.spots);
     layer.off.extend(other.off);
+    layer.poses.extend(other.poses);
     layer.faces.extend(other.faces);
     layer.named.extend(other.named);
     layer.triggers.extend(other.triggers);
@@ -2737,6 +2756,17 @@ mod tests {
         absorb(&mut first, second, Cell(0, 5));
         let laid = Laid { layers: vec![first], ..Default::default() };
         assert_eq!((laid.off("town", 1), laid.off("town", 2), laid.off("mr", 1)), ([-0.5, 0.], [0., 0.], [0., 0.]));
+    }
+
+    /// D-1743: a cut tree stands as Let's Go's does, turned and off its cell's middle, also from a place's second grid.
+    #[test]
+    fn a_cut_tree_s_turn_and_place_are_read_and_move_with_its_grid() {
+        let mut first: Layer = serde_json::from_str(r#"{"zone": "mt", "firered": "town"}"#).unwrap();
+        let second: Layer = serde_json::from_str(r#"{"zone": "mr", "firered": "town", "poses": [{"cell": [20, 15], "turn": 90, "off": [-0.25, -0.5]}]}"#).unwrap();
+        absorb(&mut first, second, Cell(0, 5));
+        let laid = Laid { layers: vec![first], ..Default::default() };
+        assert_eq!(laid.pose("town", Cell(20, 20)), ([-0.25, -0.5], std::f32::consts::FRAC_PI_2));
+        assert_eq!((laid.pose("town", Cell(20, 15)), laid.pose("mr", Cell(20, 20))), (([0., 0.], 0.), ([0., 0.], 0.)), "a tree with no row stands as it did");
     }
 
     #[test]
