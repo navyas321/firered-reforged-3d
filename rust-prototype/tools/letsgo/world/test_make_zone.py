@@ -5299,3 +5299,24 @@ def test_the_secret_house_s_computers_stand_on_desks():
         rows = json.load(f)['furnished']['safari_secret_house']
     cells = lambda part: [r['cells'] for r in rows if r.get('part') == part]
     assert cells('pc01_') and cells('bm_desk02_1') == cells('pc01_')
+
+
+
+def test_a_room_s_light_on_the_floor_ends_where_its_floor_ends(monkeypatch):
+    """The Mansion's window light reached past the front wall and lay over the dark outside; a wall's own light stays."""
+    monkeypatch.setattr(make_zone, 'is_light_patch', lambda path: path.endswith('beam.png'))
+    u = make_zone.UNITS
+    corners = [(0, 0, 2), (2, 0, 2), (2, 0, 5), (0, 0, 5), (0, 0, 5), (2, 0, 5), (2, 2, 5), (0, 2, 5)]
+    data = b''.join(struct.pack('<3f', x * u, y * u, z * u) for x, y, z in corners)
+    mesh = dict(attrs=[dict(type=0, fmt=0, count=3)], data=data,
+                polys=[dict(material=0, faces=[0, 1, 2, 0, 2, 3]), dict(material=0, faces=[4, 5, 6, 4, 6, 7])])
+    model = dict(bones=[made_gates.BONE], meshes=[mesh], groups=[dict(bone=0, mesh=0)],
+                 materials=[dict(name='light01', shader='FieldObjectShader')])
+    settings = [dict(values={'BlendMode': 5}, maps=[dict(slot='Texture01', picture='beam')])]
+    out = make_zone.lights_ended(model, settings, 'pictures', {0: 4, 1: 5})      # a door's carpet: that column's floor goes on
+    reach = lambda poly, m: max(make_zone.gf2glb.decoded(m)[1][0][v][2] / u for v in poly['faces'])
+    drawn = [(p, out['meshes'][g['mesh']]) for g in out['groups'] for p in out['meshes'][g['mesh']]['polys']]
+    west = lambda p, m: min(make_zone.gf2glb.decoded(m)[1][0][v][0] / u for v in p['faces'])
+    assert {(west(p, m), reach(p, m)) for p, m in drawn if max(make_zone.gf2glb.decoded(m)[1][0][v][1] for v in p['faces']) == 0} == {(0.0, 4.0), (1.0, 5.0)}
+    assert max(reach(p, m) for p, m in drawn) == 5.0
+    assert make_zone.lights_ended(model, settings, 'pictures', {0: 6, 1: 6}) is model
