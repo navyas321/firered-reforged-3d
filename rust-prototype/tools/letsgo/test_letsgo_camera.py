@@ -279,6 +279,16 @@ def test_a_part_of_the_scene_stands_at_its_own_place_and_a_part_that_moves_keeps
     assert got == [{'path': [[0, 7.0, 0.0, 0.0]]}, {'path': [[9, 7.0, 0.0, 0.0]]}, {}]
 
 
+def test_a_part_of_the_scene_that_is_not_marked_to_fire_once_goes_on():
+    """The machine's windows were lit for 20 frames and then dark; Let's Go's stay lit all shot long. A mesh that fires once, which
+    the placed world's reading keeps going on its own (its count of frames becomes its life), is left to fire once here."""
+    plain = [{'name': 'window_2', 'every': 20, 'duration': 1}, {'name': 'tips', 'every': 4, 'duration': 1}, {'name': 'obj_light_L', 'every': 100, 'duration': 1}]
+    world = [{'name': 'window_2', 'every': 20, 'duration': 20, 'loop': True}, {'name': 'tips', 'every': 4, 'duration': 1},
+             {'name': 'obj_light_L', 'every': 200, 'duration': 200, 'loop': True}]
+    got = trade.placed_emitters(b'', lambda data, world_=False, **k: [dict(e) for e in (world if k.get('world', world_) else plain)])
+    assert got == [{'name': 'window_2', 'every': 20, 'duration': 20, 'loop': True}, plain[1], plain[2]]
+
+
 def test_the_computers_light_adds_to_what_is_there_and_covers_nothing():
     """Let's Go's frame at BILL's computer shows the wall's seams through the screen's light; drawn over, it was a cyan disc 4 m across."""
     emitters = [{'name': 'light', 'blend': 'over', 'alpha': [[0.0, 1.0]]}, {'name': 'light', 'blend': 'add', 'alpha': [[0.0, 0.35]]},
