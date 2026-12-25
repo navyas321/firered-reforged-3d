@@ -2794,6 +2794,14 @@ mod tests {
         }
     }
 
+    /// SLEEP POWDER's puff: what is seen is read where the first picture's red and green, about their middles, push it.
+    #[test]
+    fn a_shifting_picture_moves_the_place_the_second_is_read_at() {
+        let [x, y] = shifted([0.5, 0.5], [0.75, 1.], [0.1, 0.05], 0.5);
+        assert!((x - 0.525).abs() < 1e-6 && (y - 0.525).abs() < 1e-6, "{x} {y}");
+        assert_eq!(shifted([0.2, 0.3], [0.5, 0.5], [2., 2.], 1.), [0.2, 0.3], "the middle of the map shifts nothing");
+    }
+
     #[test]
     fn a_bent_parts_strength_goes_by_its_own_keys_over_its_life() {
         let rise = [[0., 0.05], [0.9, 1.]];
