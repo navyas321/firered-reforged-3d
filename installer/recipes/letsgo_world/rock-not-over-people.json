@@ -1,0 +1,4 @@
+{"id":"rock-not-over-people","areas":["navel_rock_summit","three_island_dunsparce_tunnel","two_island"],
+"changes":"Made rock stands no higher than the camera can see over to whoever stands north of it",
+"gains":"The ball on Two Island and the man in Dunsparce Tunnel are no longer behind a rock face",
+"at":"2.2.0"}

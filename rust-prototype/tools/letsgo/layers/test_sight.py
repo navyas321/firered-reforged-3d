@@ -85,6 +85,45 @@ def test_a_ball_moves_from_behind_a_plant():
     assert (moved, left) == (["npc:1"], [])
 
 
+def test_nobody_is_moved_past_a_thing_that_shuts_the_way():
+    """Cerulean Cave 2F: three balls hidden behind a wall were set down past a smashable rock, taken without smashing it."""
+    shut = {(x, z) for x in range(20) for z in range(20) if z != 5}
+    for thing in ("ROCK_SMASH_ROCK", "CUT_TREE", "PUSHABLE_BOULDER", "SNORLAX"):
+        layer = {"cells": {"npc:1": [5, 5], "npc:2": [4, 5], "npc:3": [6, 5]}}
+        people = [npc(1, (5, 5), "ITEM_BALL"), npc(2, (4, 5), thing), npc(3, (6, 5), thing)]
+        _, (moved, left) = judged(zone_of(20, 20, shut), place_of(20, 20, people), layer, box(4.8, 6.2, 5.6, 6.2, 1.2))
+        assert "npc:1" not in moved and ("npc:1", sight.NO_CELL) in left, (thing, moved, left)
+
+
+def test_a_ball_is_not_moved_into_a_way_s_one_cell():
+    """Three Island: a ball moved into a one-cell way shut it until picked up, and the tree beside it was read as closing the way."""
+    rows = {(x, 5) for x in range(2, 10)}
+    shut = {(x, z) for x in range(20) for z in range(20)} - rows
+    layer = {"cells": {"npc:1": [5, 5], "warp:2,5": [2, 5], "warp:9,5": [9, 5]}}
+    _, (moved, _) = judged(zone_of(20, 20, shut), place_of(20, 20, [npc(1, (5, 5), "ITEM_BALL")]), layer, box(4.8, 6.2, 5.6, 6.2, 1.2))
+    assert moved == [] and layer["cells"]["npc:1"] == [5, 5]
+
+
+def test_the_lab_s_three_starter_balls_stay_on_their_table(monkeypatch):
+    """Oak's lab, the first room: balls 5, 6 and 7 moved off the table and BLUE stopped beside none."""
+    zone, place = zone_of(20, 20), place_of(20, 20, [npc(5, (8, 4), "ITEM_BALL"), npc(6, (9, 4), "ITEM_BALL"), npc(7, (10, 4), "ITEM_BALL")])
+    for x in (8, 9, 10):
+        place["cells"][4 * 20 + x] = 0x400      # FireRed's table
+    layer = {"cells": {"npc:5": [8, 4], "npc:6": [9, 4], "npc:7": [10, 4]}}
+    _, (moved, left) = judged(zone, place, layer, box(7.8, 11.2, 4.6, 5.2, 1.2))
+    assert moved == [] and left == [("npc:%d" % i, sight.TABLE_REASON) for i in (5, 6, 7)]
+
+
+def test_whom_a_walk_of_firered_s_ends_beside_stays(monkeypatch):
+    place = place_of(20, 20, [npc(1, (5, 5), "ITEM_BALL")])
+    ends = [{"actor": 9, "kind": "short", "ends": [((2, 6), (5, 6))]}]
+    monkeypatch.setattr(sight.walks, "read", lambda p, f: sight.walks.Found(ends, []))
+    layer = {"cells": {"npc:1": [5, 5]}}
+    room = sight.hidden_feet.Room(zone_of(20, 20), np.array(box(4.8, 6.2, 5.6, 6.2, 1.2), float), 1.15)
+    moved, left = sight.found(layer, place, zone_of(20, 20), lambda c, ball: sight.shows(room, c, OPEN, ball), {"bytes": [], "labels": {}})
+    assert moved == [] and left == [("npc:1", sight.TABLE_REASON)]
+
+
 def test_no_free_cell_leaves_him_named():
     shut = {(x, z) for x in range(10) for z in range(10)} - {(4, 4), (5, 4)}
     zone = zone_of(10, 10, shut)
@@ -111,7 +150,7 @@ def test_nobody_is_moved_into_a_way_s_one_cell():
 def test_the_list_of_those_left_gives_each_one_of_the_four_reasons():
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "stays_hidden.json"), encoding="utf-8") as f:
         rows = json.load(f)
-    reasons = {sight.COUNTER_REASON, sight.NO_CELL, sight.SIGHT_REASON, sight.WALK_REASON}
+    reasons = {sight.COUNTER_REASON, sight.NO_CELL, sight.SIGHT_REASON, sight.WALK_REASON, sight.TABLE_REASON}
     assert rows and all(set(r) == {"place", "event", "cell", "reason"} and r["reason"] in reasons for r in rows)
     assert len({(r["place"], r["event"]) for r in rows}) == len(rows)
 

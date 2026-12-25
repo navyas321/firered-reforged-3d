@@ -5443,6 +5443,11 @@ pub(super) fn head_of(scenery: &models::Scenery, letsgo: bool, map: &str, at: [f
 pub(super) fn sighting_goal(red: Vec3, trainer: Vec3) -> Vec3 {
     red.lerp(trainer, 0.5)
 }
+/// Whom a talk's camera frames where no sighting began it (BUG-94fa66d0): the one who walked in the running script, once a line is up.
+/// A talk started by RED's own press walks nobody and leaves the camera where it is.
+fn talk_walker(came: Option<u16>, line_up: bool, active: bool) -> Option<u16> {
+    came.filter(|_| line_up && active)
+}
 /// How near a trainer is to RED for the two to be framed as a pair (its walk-up and its talk).
 pub(super) const PAIR_RANGE: f32 = 3.5;
 /// The turn (radians, added to the camera's `angle`) that takes RED and a trainer near him out of one line of sight: when the line between them lies within 50 degrees of the
@@ -6455,7 +6460,10 @@ pub(super) fn animate(
             // A mark stands on the same ground its person's model does (models.rs Role::Npc adds scenery.ground): on a Let's Go
             // scenery map with raised ground (Route 3) it would otherwise be drawn under the hill.
             if part.emote {
-                transform.translation.y += scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]);
+                let ground = scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]);
+                // Over one who treads water the mark is over his head where it now is (swim::feet).
+                let key = field.actors.actors.iter().find(|a| a.object.local_id == part.id).and_then(|a| models::npc_key(&a.object.graphics));
+                transform.translation.y += key.map_or(ground, |key| models::ahead_swim_y(&s.world, &scenery, p.letsgo_scenery, &s.game.map, at[0], at[1], key, &catalog, ground));
             }
             transform.rotation = rotation * Quat::from_rotation_z(part.tilt);
             // A person who wants a rematch waves (vs_seeker.rs wave_pose): the block stand-in lifts with him.
@@ -6516,7 +6524,8 @@ pub(super) fn animate(
             }
             // The talk after the walk-up (the trainer's script runs) is part of the same picture: the trainer stays the one framed until it ends.
             None if look.0.is_some() && field.active() => {}
-            None => *look = (None, false),
+            // Someone who walked in the script (BLUE on Nugget Bridge) is framed from his first line on, as a sighting's trainer is.
+            None => *look = (talk_walker(field.came(), s.game.dialogue.is_some(), field.active()), false),
             _ => {}
         }
         // The pair: the trainer walking up to RED or talking to him, near him. When the two stand along the camera's line of sight the one nearer hides the other (a trainer who
@@ -6966,6 +6975,14 @@ mod tests {
 
     /// The four ways the map tour turns the camera (ride_smoke's VIEWS n, e, s, w: the camera south, east, north and west of RED).
     const TOUR_ANGLES: [(&str, f32); 4] = [("n", 0.), ("e", std::f32::consts::FRAC_PI_2), ("s", std::f32::consts::PI), ("w", 3. * std::f32::consts::FRAC_PI_2)];
+
+    #[test]
+    fn who_walked_up_in_a_script_is_framed_once_he_speaks() {
+        assert_eq!(talk_walker(Some(3), true, true), Some(3), "he walked up and speaks");
+        assert_eq!(talk_walker(None, true, true), None, "a talk by RED's own press");
+        assert_eq!(talk_walker(Some(3), false, true), None, "no line yet");
+        assert_eq!(talk_walker(Some(3), true, false), None, "the script is over");
+    }
 
     /// A trainer who walks up to RED from straight ahead (or comes from behind him) stands in the camera's line of sight and is hidden behind him, through the walk-up and the talk:
     /// the camera is turned about the pair until the line between them is 65 degrees or more off its view; a trainer who already shows beside him changes nothing.
