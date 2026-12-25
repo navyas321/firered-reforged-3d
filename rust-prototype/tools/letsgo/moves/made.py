@@ -592,13 +592,34 @@ def card(e):
     return bool(e.get('picture')) and 'mesh' not in e and 'trail' not in e and e.get('draw') != 'stretched'
 
 
-def open_cards(files, out_dir, stretched=()):
+def sides_shown(name, e, out_dir):
+    """Which borders (0 left, 1 right, 2 upper, 3 lower) the emitter's picture shows at, in any cell."""
+    from PIL import Image
+    with Image.open(os.path.join(out_dir, e['picture']['file'])) as img:
+        alpha = _drawn(*img.convert('RGBA').split(), e)
+    across, down = e['picture'].get('across', 1), e['picture'].get('down', 1)
+    width, height = alpha.width // across, alpha.height // down
+    sides = ((0, 0, 1, height), (width - 1, 0, width, height), (0, 0, width, 1), (0, height - 1, width, height))
+    return {i for x in range(across) for y in range(down) for i, side in enumerate(sides)
+            if alpha.crop((x * width, y * height, (x + 1) * width, (y + 1) * height)).crop(side).getextrema()[1] > 32}
+
+
+def rooted(name, e, out_dir):
+    """Whether the card is rooted at a border (its pivot lies on it) and its picture shows at that one border alone: a half shape
+    that stands there (a reading of what a root is)."""
+    up = (e.get('pivot') or (0, 0, 0))[1]
+    return abs(up) >= 0.45 and not e['picture'].get('quarter') and sides_shown(name, e, out_dir) == {3 if up > 0 else 2}
+
+
+def open_cards(files, out_dir, stretched=(), grids=None):
     """Marks each flat particle of `files` whose picture still shows at the border of a cell: its card's straight edges are seen
     (the shape is another picture's, not read). A mesh has its own shape and a trail its own rule (`square_ends`).
     A sheet drawn twice along an axis is taken to hold half as many cells there where that closes the card (a reading from the
     pictures: four told and drawn twice is a sheet of two whole puffs). So for a streak too (two told and drawn twice is one
     whole burst, not its two halves), which is otherwise not marked: its ends are its own shape.
-    A file of `stretched` is a card drawn out from its root by a length step: it is meant to touch that one border."""
+    A file of `stretched` is a card drawn out from its root by a length step: it is meant to touch that one border; so is a card
+    whose pivot is on the border it shows at. A card still open whose sheet other emitters of the game say another way (`grids`
+    {(picture, cells): {(across, down)}}, its `sheet_of`), and closed that way, takes it."""
     for name, emitters in files.items():
         for e in emitters:
             drawn = e.get('picture', {}).pop('drawn', None)
@@ -611,8 +632,18 @@ def open_cards(files, out_dir, stretched=()):
             # A bending card's picture is how far it bends, no colour (the player lets it fall to nothing at its rim); a card whose
             # alpha is nothing its whole life is never drawn.
             unseen = e.get('distorts') or (e.get('alpha') and not any(k[1] > 0 for k in e['alpha']))
-            if card(e) and not unseen and shows_at_border(name, e, out_dir) and not (name in stretched and borders(name, e, out_dir) == 1):
-                e['open_card'] = True
+            sheet = e.pop('sheet_of', None)
+            if not (card(e) and not unseen and shows_at_border(name, e, out_dir)):
+                continue
+            told = e['picture'].get('across', 1), e['picture'].get('down', 1)
+            for way in sorted((grids or {}).get((sheet, told[0] * told[1]), set()) - {told}):
+                e['picture']['across'], e['picture']['down'] = way
+                if not shows_at_border(name, e, out_dir):
+                    break
+                e['picture']['across'], e['picture']['down'] = told
+            else:
+                if not (name in stretched and borders(name, e, out_dir) == 1) and not rooted(name, e, out_dir):
+                    e['open_card'] = True
 
 
 def split(numbers, lets_go_has, diamond_has):
@@ -950,7 +981,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
             from . import bd_particles
             bd_particles.settle(files, grids)
         square_ends(files, out_dir)
-        open_cards(files, out_dir)
+        open_cards(files, out_dir, grids=grids)
         if gated and lacks(move, files, models):
             continue
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:

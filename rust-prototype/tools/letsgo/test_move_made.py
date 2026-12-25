@@ -1164,3 +1164,41 @@ def test_a_card_never_drawn_is_not_open(tmp_path):
     low = ringed(tmp_path, 255, 255, alpha=203)
     assert not opened(tmp_path, picture=low, alpha_cut=True, alpha=[[0, 0.1349]])
     assert opened(tmp_path, picture=picture, alpha_cut=True, alpha=[[0, 0.1349]])
+
+
+def marks(tmp_path, name, size, boxes):
+    """A clear picture with solid boxes."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures', exist_ok=True)
+    img = Image.new('RGBA', size, (255, 255, 255, 0))
+    for box in boxes:
+        img.paste((255, 255, 255, 255), box)
+    img.save(tmp_path / 'pictures' / name)
+    return 'pictures/' + name
+
+
+def test_a_sheet_takes_the_way_the_others_say(tmp_path):
+    # four marks side by side, in a sheet of 1024 by 256: cut two by two their edges show, four across they do not
+    file = marks(tmp_path, 'four.png', (1024, 256), [(x * 256 + 100, 10, x * 256 + 156, 246) for x in range(4)])
+    def made_card(ways):
+        e = {'picture': {'file': file, 'across': 2, 'down': 2, 'frames': 4}, 'sheet_of': 'four'}
+        made.open_cards({'a': [e]}, str(tmp_path), grids={('four', 4): ways})
+        return e
+    e = made_card({(4, 1), (2, 2)})
+    assert (e['picture']['across'], e['picture']['down'], e['picture']['frames'], 'open_card' in e, 'sheet_of' in e) == (4, 1, 4, False, False)
+    e = made_card({(2, 2)})
+    assert (e['picture']['across'], e['picture']['down'], e.get('open_card')) == (2, 2, True)
+    whole = marks(tmp_path, 'eight.png', (512, 64), [(x * 64 + 20, 10, x * 64 + 44, 54) for x in range(8)])
+    e = {'picture': {'file': whole, 'across': 8, 'down': 1, 'frames': 8}, 'sheet_of': 'eight'}
+    made.open_cards({'a': [e]}, str(tmp_path), grids={('eight', 8): {(8, 1), (4, 2)}})
+    assert (e['picture']['across'], e['picture']['down']) == (8, 1)
+
+
+def test_a_rooted_card_stands_on_its_open_side(tmp_path):
+    lower = marks(tmp_path, 'lower.png', (8, 8), [(2, 3, 6, 8)])
+    two = marks(tmp_path, 'two.png', (8, 8), [(0, 3, 6, 8)])
+    said = lambda file, y: opened(tmp_path, picture={'file': file, 'across': 1, 'down': 1}, pivot=[0, y, 0])
+    assert not said(lower, 0.5)
+    assert said(two, 0.5)
+    assert said(lower, 0.25)
+    assert said(lower, -0.5)
