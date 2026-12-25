@@ -317,6 +317,8 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     room()
     # (an update keeps the world folder: the two layer steps write every layer, so one an earlier build left is taken out first)
     shutil.rmtree(os.path.join(world, 'layers'), ignore_errors=True)
+    # (the places joined to a named one have their layers copied too, so they are laid with it)
+    few = sorted(named_write.touching(world, stands, few)) if few else few
     say(lay_layers(world, data, only=few) if few and lay_layers is layers else lay_layers(world, data))
     say(SCREEN[2])
     room()

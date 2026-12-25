@@ -492,3 +492,30 @@ def test_a_keeping_stands_whole_until_the_next_one_is_whole_and_takes_its_name(t
     assert read_cache.take(kept, str(tmp_path / 'third'), str(data), 'romfs', say=lambda line: None)
     assert (tmp_path / 'third' / 'zones' / 'a.json').read_text() == 'two'
     assert [n[:5] for n in os.listdir(kept)] == ['read-'], 'one keeping for one key, and no half of one'
+
+
+def test_a_named_run_lays_every_place_whose_layers_it_will_copy(tmp_path, monkeypatch):
+    out = game(tmp_path)
+    stands = os.path.join(out, 'world')
+    os.makedirs(os.path.join(stands, 'zones'))
+    for name in ('a', 'b'):
+        with open(os.path.join(stands, 'zones', name + '.json'), 'w') as f:
+            json.dump({'zone': name, 'joins': [{'to': 'b' if name == 'a' else 'a'}], 'doors': []}, f)
+    with open(os.path.join(stands, 'index.json'), 'w') as f:
+        f.write('{"zones": ["a", "b"]}')
+    monkeypatch.delenv('FR3D_WORLD_READ_CACHE', raising=False)
+    laid = []
+
+    def read(romfs, world, say):
+        os.makedirs(os.path.join(world, 'zones'), exist_ok=True)
+        for name, to in (('a', 'b'), ('b', 'a')):
+            with open(os.path.join(world, 'zones', name + '.json'), 'w') as f:
+                json.dump({'zone': name, 'joins': [{'to': to}], 'doors': []}, f)
+
+    def lay(world, data, only=None):
+        laid.append(only)
+        return 'laid'
+    monkeypatch.setattr(stage, 'layers', lay)
+    steps = (read, lay, lambda world, data, say: None, lambda romfs, world, work, log, only=None: None, lambda second, world, say, only=None: [])
+    stage.make('romfs', out, say=lambda line: None, steps=steps, only=['a'])
+    assert laid == [['a', 'b']]
