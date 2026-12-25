@@ -70,6 +70,9 @@ def levels(zone):
                         left.append(n)
                 elif n not in wet and 0 <= n[1] < len(rows) and 0 <= n[0] < len(rows[n[1]]):
                     shore.append(height(n) - SINK)
+        # water that runs off the zone at the ground is one sheet with the next zone's: as far under as water with a shore
+        if height(first) == 0 and any(x in (0, len(rows[z]) - 1) or z in (0, len(rows) - 1) for x, z in body):
+            shore.append(-SINK)
         level = round(min([height(first)] + shore), 4)
         out.update({c: level for c in body})
     return out
