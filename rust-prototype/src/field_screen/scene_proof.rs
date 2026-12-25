@@ -801,6 +801,10 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 let session = app.world().resource::<Session>();
                 let on = app.world().resource::<Simulation>().game.map.clone();
                 let turned: Vec<u16> = path.iter().filter(|(_, cells)| turned_back(cells)).map(|(&id, _)| id).collect();
+                // (an 'onward' that fails is read from the cells he walked)
+                for (id, cells) in path.iter().filter(|(id, _)| turned.contains(id) && expects.iter().any(|e| e.starts_with("onward"))) {
+                    println!("PROOF TURNED person {id}: {}", cells.iter().map(|c| format!("{},{}", c.0, c.1)).collect::<Vec<_>>().join(" "));
+                }
                 let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing, map: &on, turned: &turned };
                 unmet(&expects, &seen, |f| session.state.events.flag_get(f), |item, n| session.data.ids.get(item).is_some_and(|&id| session.state.bag.has(&session.data, id, n)))
             }).flatten();
