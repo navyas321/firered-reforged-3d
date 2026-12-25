@@ -3014,6 +3014,16 @@ mod tests {
     }
 
     #[test]
+    fn an_emitter_over_the_guards_count_is_thinned_over_all_its_ages() {
+        // The ice grains of a mist ask about a thousand alive; a particle's size here says how old it is.
+        let made = brilliant(r#"{"count":50,"every":1,"duration":60,"life":20,"size":[1,1,1],"grow":[[0,0,0,0],[1,1,1,1]]}"#);
+        let sizes: Vec<f32> = made.sprites(40., anchor).iter().map(|s| s.size[1]).collect();
+        let most = sizes.iter().cloned().fold(0., f32::max);
+        assert!(sizes.len() <= MOST && sizes.len() >= MOST * 3 / 4, "{}", sizes.len());
+        assert!(sizes.iter().any(|s| *s < most * 0.2) && sizes.iter().any(|s| *s > most * 0.8), "young and old are both seen");
+    }
+
+    #[test]
     fn a_coin_tumbles_about_x_and_y_as_it_flies() {
         // PAY DAY's coin file spins it on all three axes; only z was played, so every coin lay flat.
         let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
