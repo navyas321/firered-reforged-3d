@@ -454,6 +454,69 @@ def under_a_bank(zone, faces, model, surfaces=None):
     return under
 
 
+SEA_REACH = 10      # cells past a town's box its drawn sea is looked for
+SHORE = 6           # at most this much beach between the last walked cell and the water
+
+
+def drawn_water(zone, faces, model):
+    """A town whose floor data names no sea has no water cell, yet its model draws a water sheet (Fuchsia's ponds, the sea south of Cinnabar):
+    nothing to surf or fish in. -> `zone` with water where the sheet lies on top: a run of shut cells beside a walked one, and past a side with no
+    way out the beach down from the walked cells (walked) and the sea beyond it (the box grown south). `faces`: triangles() of its model."""
+    if zone.get('kind') != 'town' or any('~' in row for row in zone.get('cells', ())):
+        return zone
+    width, height = zone['width'], zone['height']
+    reach = 0 if any(j['side'] == 'south' for j in zone.get('joins', [])) else SEA_REACH
+    every = {(x, z) for x in range(width) for z in range(height + reach)}
+    water, land = {}, {}
+    for material, corners, _ in faces:
+        shader = model['materials'][material]['shader'] or ''
+        into = water if shader.startswith(WATER_SHADERS) else land if shader.startswith(GROUND_SHADERS) else None
+        if into is None:
+            continue
+        for cell, high in heights_at(*corners, every):
+            into[cell] = max(into.get(cell, -1e9), high)
+    wet = {c for c, high in water.items() if land.get(c, -1e9) <= high}
+    rows = [list(row) for row in zone['cells']] + [[' '] * width for _ in range(reach)]
+    for run in joined_cells({(x, z) for x, z in wet if z < height and rows[z][x] == '#'}):
+        if any(0 <= u < width and 0 <= v < height and zone['cells'][v][u] == '.' for x, z in run for u, v in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))):
+            for x, z in run:
+                rows[z][x] = '~'
+    sea = set()
+    for x in range(width):
+        if not reach or rows[height - 1][x] != '.':
+            continue
+        first = next((z for z in range(height, height + SHORE) if (x, z) in wet), None)
+        if first is None or any((x, z) not in land for z in range(height, first)):
+            continue
+        for z in range(height, first):
+            rows[z][x] = '.'
+        sea.add((x, first))
+    # the sea itself: every wet cell past the box that joins where a beach reaches it
+    for run in joined_cells({(x, z) for x, z in wet if z >= height and rows[z][x] == ' '}):
+        if run & sea:
+            for x, z in run:
+                rows[z][x] = '~'
+    rows = [''.join(row) for row in rows]
+    while len(rows) > height and not rows[-1].strip():
+        rows.pop()
+    if rows == zone['cells']:
+        return zone
+    kinds = dict(zone.get('floor_kinds') or {})
+    letter = next((k for k, v in kinds.items() if v == 'sea'), None)
+    if letter is None:
+        letter = next(k for k in 'abcdefghijklmnopqrstuvwxyz' if k not in kinds)
+        kinds[letter] = 'sea'
+    floor = [list(row) for row in zone['floor']] + [[' '] * width for _ in rows[height:]]
+    heights = [list(row) for row in zone['heights']] + [[0] * width for _ in rows[height:]]
+    for z, row in enumerate(rows):
+        for x, c in enumerate(row):
+            if c == '~':
+                floor[z][x], heights[z][x] = letter, round(water[(x, z)] * 100)
+            elif z >= height and c == '.':
+                floor[z][x], heights[z][x] = floor[z - 1][x], round(land[(x, z)] * 100)
+    return dict(zone, cells=rows, floor=[''.join(row) for row in floor], heights=heights, floor_kinds=kinds, height=len(rows))
+
+
 def joined_cells(cells):
     """The runs of cells next to one another in `cells` (a set)."""
     left, out = set(cells), []
@@ -4547,6 +4610,12 @@ class Maker:
                             waters[area] = water_of(romfs, area, work)
                         cut = water_boxes(zones, name) if zones[name].get('kind') in skirt.OUTDOOR else [boxes[name]]
                         whole, wears = with_water(own, materials, texdir, waters[area], cut[0], cut[1:])
+                    if zones[name].get('kind') == 'town' and not any('~' in row for row in zones[name].get('cells', ())):
+                        watered = drawn_water(zones[name], list(triangles(whole, zones[name]['origin'])), whole)
+                        if watered is not zones[name]:
+                            log('world: %s: %d water cells from the sheet its model draws' % (name, sum(row.count('~') for row in watered['cells'])))
+                            zones[name] = watered
+                            write(os.path.join(world, 'zones', name + '.json'), json.dumps(watered).encode())
                     zone, banks = zones[name], {}
                     if any('~' in row for row in zone.get('cells', ())):      # no way by water runs into a bank Let's Go draws over it
                         layer = {}
