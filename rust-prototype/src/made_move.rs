@@ -153,6 +153,9 @@ pub struct Picture {
     /// Let's Go, a mesh: the picture worn over this one, and both their wraps (`mirror`, `repeat`, `clamp`; across, down).
     #[serde(default)]
     pub second: Option<Box<Picture>>,
+    /// Let's Go, a part that bends: what scales its shift, where that is not the second picture's alpha.
+    #[serde(default)]
+    pub scale: Option<Box<Picture>>,
     #[serde(default)]
     pub wrap: Vec<[String; 2]>,
     /// The second picture's: `add` or `subtract` where its alpha is not multiplied into the first's.
@@ -718,6 +721,12 @@ pub fn about_middle([x, y, across, down]: [f32; 4], clamped: [bool; 2]) -> [f32;
     [x, y, across + if clamped[0] { (1. - x) * 0.5 } else { 0. }, down + if clamped[1] { (1. - y) * 0.5 } else { 0. }]
 }
 
+/// The colour of a bent part with two colours: the scene `seen` through it and its picture's colour, taken from `second` to
+/// `first` (`BEND_WGSL` does the same).
+pub fn bend_colour(seen: [f32; 3], picture: [f32; 3], first: [f32; 3], second: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| second[i] + (seen[i] + picture[i]) * (first[i] - second[i]))
+}
+
 /// A bent part's strength at share `t` of its life (its keys; none: whole).
 pub fn bend_share(keys: &[[f32; 2]], t: f32) -> f32 {
     at_keys(keys, t, 1, 1.)
@@ -861,6 +870,9 @@ impl Made {
             picture.screen = screen;
             if let Some(second) = picture.second.as_mut() {
                 second.screen = screen;
+            }
+            if let Some(scale) = picture.scale.as_mut() {
+                scale.screen = screen;
             }
         }
         Ok(Made { screen, rate, end, steps, hits, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None })

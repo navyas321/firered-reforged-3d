@@ -82,7 +82,7 @@ pub(super) struct MadeTwo;
 
 /// What one bending material holds: the map and its cell, the particle's colour and alpha in 16ths, the strength now in 64ths,
 /// where map and mask lie, the mask, and how it is laid on.
-type BendState = (String, u32, [u8; 4], u16, [i16; 8], Option<String>, bool, bool);
+type BendState = (String, u32, [u8; 4], u16, [i16; 8], Option<String>, bool, bool, Option<[u8; 3]>, Option<String>);
 
 /// A sprite that bends what is behind it (the same way).
 #[derive(Component)]
@@ -515,13 +515,18 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             let stands: [i16; 8] = std::array::from_fn(|i| (lie[i / 4][i % 4] * 64.).round() as i16);
             let mask = picture.second.as_deref().filter(|_| game);
             let added = game && s.blend == Blend::Add;
-            let state: BendState = (picture.file.clone(), s.cell, step, now, stands, mask.map(|m| m.file.clone()), added, s.through);
+            // Two colours: the second in 16ths, as the own material's; what scales the shift is the maker's `scale`, else the mask.
+            let dark = s.second.filter(|_| game && s.combine == Combine::Mix).map(|v| v.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8));
+            let scale = picture.scale.as_deref().filter(|_| game);
+            let state: BendState = (picture.file.clone(), s.cell, step, now, stands, mask.map(|m| m.file.clone()), added, s.through, dark, scale.map(|m| m.file.clone()));
             let material = made
                 .bends
                 .entry(state)
                 .or_insert_with(|| {
                     let map = image_of(kit, server, root, picture);
                     let mask_image = mask.map(|m| image_of(kit, server, root, m));
+                    let scale_image = scale.map(|m| image_of(kit, server, root, m)).or_else(|| mask_image.clone());
+                    let [dr, dg, db] = dark.unwrap_or_default().map(|v| f32::from(v) / 16.);
                     let (size, corner) = cell_of(picture, s.cell);
                     let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
                     let [one, over] = std::array::from_fn(|k| Vec4::from_array(std::array::from_fn(|i| f32::from(stands[4 * k + i]) / 64.)));
@@ -535,9 +540,10 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                         lie: one,
                         over: Vec4::from_array(made_move::about_middle(over.to_array(), [mask.is_some() && mask_across == 3., mask.is_some() && mask_down == 3.])),
                         wrap: Vec4::new(across, down, if mask.is_some() { mask_across } else { 0. }, if mask.is_some() { mask_down } else { 0. }),
-                        mode: Vec4::new(f32::from(u8::from(emitter.bend_masked)), f32::from(u8::from(added)), 0., 0.),
+                        mode: Vec4::new(f32::from(u8::from(emitter.bend_masked)), f32::from(u8::from(added)), f32::from(u8::from(dark.is_some())), 0.),
+                        dark: Vec4::new(dr, dg, db, 0.),
                     };
-                    bends.add(Bend { bending, map, mask: mask_image, through: s.through })
+                    bends.add(Bend { bending, map, mask: mask_image, scale: scale_image, through: s.through })
                 })
                 .clone();
             match entities_bend.next() {

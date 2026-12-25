@@ -302,13 +302,16 @@ pub(super) const BEND_WGSL: &str = r#"
 #import bevy_pbr::mesh_view_bindings::{view, view_transmission_texture, view_transmission_sampler}
 #import bevy_pbr::view_transformations::depth_ndc_to_view_z
 
-struct Bend { strength: vec4<f32>, cell: vec4<f32>, colour: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, mode: vec4<f32> };
+struct Bend { strength: vec4<f32>, cell: vec4<f32>, colour: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, mode: vec4<f32>, dark: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Bend;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
 // With no mask the texture is plain white.
 @group(#{MATERIAL_BIND_GROUP}) @binding(3) var mask: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(4) var mask_sampler: sampler;
+// What scales the shift where it is masked: the mask itself, or the further pictures' own product.
+@group(#{MATERIAL_BIND_GROUP}) @binding(5) var shifting: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(6) var shifting_sampler: sampler;
 
 // A place in a picture by its wrap: 0 as it is (the sampler's), 1 mirrored, 2 repeated, 3 the edge drawn out.
 fn wrapped(x: f32, mode: f32) -> f32 {
@@ -334,17 +337,25 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let screen = (in.position.xy - view.viewport.xy) / view.viewport.zw;
     if (p.strength.w > 0.0) {
         let t = textureSample(picture, picture_sampler, laid(in.uv, p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
-        let m = textureSample(mask, mask_sampler, laid(in.uv, p.over, p.wrap.zw)).a;
+        let worn = textureSample(mask, mask_sampler, laid(in.uv, p.over, p.wrap.zw));
+        let scale = textureSample(shifting, shifting_sampler, laid(in.uv, p.over, p.wrap.zw)).a;
+        let m = worn.a;
         var push = (t.rg * 2.0 - 1.0) * p.strength.xy * (p.strength.w * p.strength.z * t.a);
         if (p.mode.x > 0.5) {
-            push *= m;
+            push *= scale;
         }
         let metres = max(-depth_ndc_to_view_z(in.position.z), 0.01);
         let alpha = clamp(m * p.colour.a, 0.0, 1.0);
         if (alpha <= 0.0) {
             discard;
         }
-        let seen = textureSampleLevel(view_transmission_texture, view_transmission_sampler, screen + push / (metres * 100.0), 0.0).rgb * p.colour.rgb;
+        var seen = textureSampleLevel(view_transmission_texture, view_transmission_sampler, screen + push / (metres * 100.0), 0.0).rgb;
+        // Two colours (mode.z): the scene and the picture's colour, from the second colour to the first (`made_move::bend_colour`).
+        if (p.mode.z > 0.5) {
+            seen = p.dark.rgb + (seen + worn.rgb) * (p.colour.rgb - p.dark.rgb);
+        } else {
+            seen *= p.colour.rgb;
+        }
         // An added one is given multiplied by its own alpha, with none to cover what is behind.
         if (p.mode.y > 0.5) {
             return vec4<f32>(seen * alpha, 0.0);
@@ -371,8 +382,10 @@ pub(super) struct Bending {
     pub lie: Vec4,
     pub over: Vec4,
     pub wrap: Vec4,
-    /// x above a half: the mask scales the shift too; y: added, not laid over.
+    /// x above a half: the mask scales the shift too; y: added, not laid over; z: two colours.
     pub mode: Vec4,
+    /// The second colour.
+    pub dark: Vec4,
 }
 
 /// What a bending material's pipeline depends on: whether it is laid over everything.
@@ -399,6 +412,10 @@ pub(super) struct Bend {
     #[texture(3)]
     #[sampler(4)]
     pub mask: Option<Handle<Image>>,
+    /// What scales the shift where it is masked (with no picture of its own for it, the mask).
+    #[texture(5)]
+    #[sampler(6)]
+    pub scale: Option<Handle<Image>>,
     /// No depth test.
     pub through: bool,
 }
