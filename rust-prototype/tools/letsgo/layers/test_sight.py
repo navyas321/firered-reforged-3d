@@ -144,6 +144,34 @@ def test_the_cell_under_an_item_firered_blocks_is_shut_unless_the_floor_parts():
     assert sight.shut_under({"cells": {"npc:1": [4, 4]}}, place, narrow) == []
 
 
+def test_two_signs_side_by_side_in_firered_lie_side_by_side():
+    """Cinnabar's quiz machine: its two halves lay two cells apart on the made wall."""
+    zone = {"kind": "town", "cells": ["#" * 10, "#" * 10] + ["." * 10] * 3}
+    place = {"signs": [{"at": [2, 1]}, {"at": [3, 1]}]}
+    layer = {"cells": {"sign:2,1": [4, 1], "sign:3,1": [7, 1]}, "spots": {"sign:3,1": "s"}}
+    assert sight.pair_signs(layer, place, zone) == ["sign:3,1"] and layer["cells"]["sign:3,1"] == [5, 1] and layer["spots"] == {}
+    assert sight.pair_signs(layer, place, zone) == []
+
+
+def test_who_walks_up_to_a_sign_s_reader_stands_by_the_made_sign_as_by_firered_s():
+    """Cinnabar's Ramon stood across the gym from his quiz machine."""
+    zone = {"kind": "town", "cells": ["#" * 10, "#" * 10] + ["." * 10] * 3}
+    place = {"npcs": [{"local_id": 4, "at": [5, 2]}]}
+    layer = {"cells": {"sign:2,1": [4, 1], "npc:4": [9, 4]}, "spots": {"npc:4": "s"}}
+    assert sight.at_their_machines(layer, place, zone, [(4, (3, 2))]) == ["npc:4"] and layer["cells"]["npc:4"] == [7, 2] and layer["spots"] == {}
+    assert sight.at_their_machines(layer, place, zone, [(4, (3, 2))]) == []
+
+
+def test_a_machine_s_trainer_never_stands_behind_the_wall_in_a_cell_we_opened():
+    """Cinnabar Gym: the sign at (21,15), FireRed has Ramon three east of it, (24,16), a cut cell the studio's wall covers."""
+    zone = {"cells": ["#" * 30 if y != 16 else "#" * 30 for y in range(20)]}
+    place = {"npcs": [{"local_id": 4, "at": [16, 11]}]}
+    cells = {"sign:13,10": [21, 15], "npc:4": [8, 9]}
+    layer = {"cells": dict(cells), "open": [[x, 16] for x in range(21, 26)] + [[8, 9]]}
+    seen = lambda c, ball: c not in {(23, 16), (24, 16), (25, 16)}
+    assert sight.at_their_machines(layer, place, zone, [(4, (14, 11))], seen) == ["npc:4"] and layer["cells"]["npc:4"] == [22, 16]
+
+
 def test_no_free_cell_leaves_him_named():
     shut = {(x, z) for x in range(10) for z in range(10)} - {(4, 4), (5, 4)}
     zone = zone_of(10, 10, shut)
@@ -324,3 +352,10 @@ def test_a_place_with_nobody_to_judge_loads_no_model(tmp_path, monkeypatch):
     (tmp_path / "data" / "field.json").write_text("{}")
     monkeypatch.setattr(sight, "cover", lambda *a, **k: pytest.fail("a model was loaded for a place with nobody in it"))
     assert sight.judge(str(tmp_path), str(tmp_path / "data")) == []
+
+
+def test_a_cave_under_the_open_sky_is_seen_at_the_open_airs_pitch():
+    views = {'open': [32, 10.5], 'cave': [46, 11]}
+    zone = {'kind': 'cave', 'sky': True, 'cells': ['.']}
+    assert sight.viewer(zone, 'navel_rock_summit', None, views)((0, 0)) == (np.radians(32), 10.5)
+    assert sight.viewer(dict(zone, sky=False), 'navel_rock_1f', None, views)((0, 0)) == (np.radians(46), 11)

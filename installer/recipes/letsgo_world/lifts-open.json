@@ -1,0 +1,1 @@
+{"id": "lifts-open", "areas": ["celadon_dept_store_elevator", "rocket_hideout_elevator", "silph_co_elevator", "trainer_tower_elevator"], "changes": "The elevators can be walked into again", "gains": "The elevators of Silph Co., the Rocket Hideout, Celadon's store and Trainer Tower work", "at": "2.2.0"}

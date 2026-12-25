@@ -1,0 +1,14 @@
+{
+ "id": "forest-shafts-haze",
+ "areas": [
+  "forest001",
+  "t005r0302",
+  "t005r0303",
+  "t005r0304",
+  "t005r0305",
+  "t005r0306"
+ ],
+ "changes": "A placed shaft of light takes its cover from its shape alone and adds its third picture, as Let's Go's program does",
+ "gains": "The haze of Viridian Forest's light shafts can be seen",
+ "at": "2.2.0"
+}

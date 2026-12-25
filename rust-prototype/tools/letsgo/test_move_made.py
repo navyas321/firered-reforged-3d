@@ -1,4 +1,5 @@
 """The file Setup makes for a move that is played as its game made it (moves/made.py), from a made-up move: nothing is from a game."""
+import copy
 import json
 import os
 import struct
@@ -239,7 +240,7 @@ def test_a_move_s_sheet_shows_its_cells_in_the_order_its_table_gives(tmp_path, m
     sheet = {'slot': 0, 'file': 'fist', 'across': 4, 'down': 2, 'frames': 10, 'wrap': ['clamp', 'clamp']}
     monkeypatch.setattr(made.lg, 'read', lambda data, number: {'number': number, 'unread': [], 'steps': [
         {'do': 'particle', 'at': 0, 'to': 9, 'handle': 1, 'file': 'f.ptcl'}]})
-    monkeypatch.setattr(made.lg_particles, 'read', lambda data: [{'name': 'punch', 'life': 16, 'size': [1.0, 1.0, 1.0]}])
+    monkeypatch.setattr(made.lg_particles, 'read', lambda data, **_: [{'name': 'punch', 'life': 16, 'size': [1.0, 1.0, 1.0]}])
     monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: {'pictures': {}, 'emitters': [
         {'name': 'punch', 'slots': [{**sheet, 'table': table}]}]})
     monkeypatch.setattr(made, 'give_borrowed', lambda *a, **k: {})
@@ -266,7 +267,8 @@ def test_a_cards_picture_that_lies_in_another_file_reaches_the_card(tmp_path, mo
     away = {**sheet, 'slot': 1, 'file': 'smoke', 'wrap': ['clamp', 'clamp']}
     monkeypatch.setattr(made.lg, 'read', lambda data, number: {'number': number, 'unread': [], 'steps': [
         {'do': 'particle', 'at': 0, 'to': 9, 'handle': 1, 'file': 'f.ptcl'}]})
-    monkeypatch.setattr(made.lg_particles, 'read', lambda data: [{'name': 'cloud', 'life': 16, 'size': [1.0, 1.0, 1.0]}])
+    # (the reader is asked for the pictures' places too)
+    monkeypatch.setattr(made.lg_particles, 'read', lambda data, **_: [{'name': 'cloud', 'life': 16, 'size': [1.0, 1.0, 1.0]}])
     monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: {'pictures': {}, 'emitters': [{'name': 'cloud', 'slots': [sheet]}]})
 
     def lend(waza, data, out_dir, infos, folder=None, further=None):
@@ -572,9 +574,9 @@ def test_as_shipped_a_passing_move_is_made_and_a_held_one_keeps_our_look(tmp_pat
 
 
 def test_a_move_held_by_name_keeps_our_look_though_the_gate_passes_it(tmp_path, monkeypatch):
-    """SKY ATTACK's tail card reads as closed, but its second picture (the mask) is not worn yet: held until it is."""
+    """The hold by name, which SKY ATTACK stood under until its tail card wore its mask."""
     from test_move_lg import record, timeline
-    assert made.HELD == (143,)
+    assert made.HELD == () and made.AWAITS_A_FRAME == ()
     waza = tmp_path / 'waza'
     (waza / 'sequence').mkdir(parents=True)
     (waza / 'sequence' / 'ew045.bseq').write_bytes(timeline(record(30, 30, 10, 0x14, (0, 41))))
@@ -584,6 +586,35 @@ def test_a_move_held_by_name_keeps_our_look_though_the_gate_passes_it(tmp_path, 
     assert not list(out.glob('made/*.json'))
 
 
+def test_a_move_neither_game_plays_is_written_as_the_like_moves_file(tmp_path):
+    """RETURN (216) has no effect in either game: Setup writes it as BODY SLAM (34), look and sounds, and keeps it from the pruning."""
+    from test_move_lg import record, timeline
+    waza = tmp_path / 'waza'
+    (waza / 'sequence').mkdir(parents=True)
+    (waza / 'sequence' / 'ew034.bseq').write_bytes(timeline(record(30, 30, 10, 0x14, (0, 41))))
+    out = tmp_path / 'out'
+    assert made.make(str(waza), str(out), {'particles': {}, 'models': {}, 'moves': {'34': {}}}) == [34, 216]
+    assert (out / 'made' / '216.json').read_bytes() == (out / 'made' / '34.json').read_bytes()
+
+
+def test_a_move_whose_like_move_is_not_made_keeps_our_look(tmp_path):
+    (tmp_path / 'made').mkdir()
+    assert made.lend_moves(str(tmp_path), [1, 2]) == [] and not list((tmp_path / 'made').iterdir())
+
+
+def test_brilliant_diamond_does_not_make_a_borrowed_move(tmp_path, monkeypatch):
+    (tmp_path / 'effects.json').write_text(json.dumps({'moves': {}}), encoding='utf-8')
+    folder = tmp_path.joinpath('romfs', *made.SEQUENCES.split('/'))
+    folder.mkdir(parents=True)
+    for name in ('ew172', 'ew216'):
+        (folder / name).write_bytes(b'')
+    asked = []
+    monkeypatch.setattr(made, 'make_bd', lambda sequence, system, out, moves, **kw: asked.extend(moves) or [])
+    monkeypatch.setattr(made, 'SETUP_MOVES', 'gated')
+    made.make_bd_from(str(tmp_path / 'romfs'), str(tmp_path))
+    assert asked == [172]
+
+
 def test_setup_has_a_row_for_each_games_moves():
     """Setup makes a finished install's moves again only where a row says the stage changed."""
     recipes = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'installer', 'recipes')
@@ -591,6 +622,9 @@ def test_setup_has_a_row_for_each_games_moves():
         with open(os.path.join(recipes, group, row + '.json'), encoding='utf-8') as f:
             r = json.load(f)
         assert (r['id'], r['areas'], r['at']) == (row, areas, '2.0.0')
+    with open(os.path.join(recipes, 'letsgo_effects', 'moves-neither-game-plays.json'), encoding='utf-8') as f:
+        r = json.load(f)
+    assert (r['id'], r['areas'], r['at']) == ('moves-neither-game-plays', 'all', '2.2.0')
 
 
 def test_a_picture_that_tiles_is_shaped_by_the_clamped_one_laid_over_it(tmp_path):
@@ -1207,6 +1241,207 @@ def test_a_picture_no_files_table_names_is_the_one_its_own_file_holds_unnamed():
     assert made.own_unnamed({7, 8}, ['ring'], held) == {}                  # which is which is not said
     assert made.own_unnamed({7}, [], held) == {}                           # nor where two are unnamed
     assert made.own_unnamed(set(), ['ring'], held) == {}
+
+
+def _sky(tmp_path, **more):
+    """A made-up move of one card drawn from two pictures: the first is solid to its sides, the second shuts them."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures', exist_ok=True)
+    Image.new('RGBA', (8, 8), (255, 255, 255, 255)).save(tmp_path / 'pictures' / 'flow.png')
+    shut = Image.new('RGBA', (8, 8), (255, 255, 255, 0))
+    shut.paste((255, 255, 255, 255), (2, 2, 6, 6))
+    shut.save(tmp_path / 'pictures' / 'shut.png')
+    words = {'_ColorTexture1BlendType': 0, '_AlphaTexture1BlendType': 0, '_ColorTexture0Channel': 0, '_AlphaTexture0Channel': 0,
+             '_ColorTexture1Channel': 0, '_AlphaTexture1Channel': 0}
+    emitter = {'name': 'a', 'blend': 'over', 'said': words, 'pictures': {1: {'file': 'pictures/shut.png', 'across': 1, 'down': 1}},
+               'picture': {'file': 'pictures/flow.png', 'across': 1, 'down': 1, 'frames': 1},
+               'places': [{'slide': [0.0, -0.036], 'chance': [1.0, 1.0]}, {}], **more}
+    slots = [{'slot': k, 'picture': n, 'file': n, 'across': 1, 'down': 1, 'cells': 1, 'frames': 1, 'wrap': ['mirror', 'mirror'], 'repeat': [1, 1]}
+             for k, n in enumerate(('flow', 'shut'))]
+    manifest = {'f/f.ptcl': {'emitters': [{'name': 'a', 'slots': slots}]}}
+    before = {'f.ptcl': [emitter]}
+    files = copy.deepcopy(before)
+    for e in files['f.ptcl']:
+        e.pop('said', None), e.pop('pictures', None)
+    files['f.ptcl'][0]['open_card'] = True
+    infos = {'f.ptcl': {}}
+    return files, before, manifest, infos
+
+
+def test_a_held_moves_open_card_of_two_pictures_is_laid_apart(tmp_path):
+    files, before, manifest, infos = _sky(tmp_path)
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    e = files['f.ptcl'][0]
+    assert e['picture']['file'] == 'pictures/flow.png'                    # nothing is baked into the first
+    assert e['picture']['second']['file'] == 'pictures/shut.png'
+    assert e['picture']['wrap'] == [['mirror', 'mirror'], ['mirror', 'mirror']]
+    assert e['places'] == [{'slide': [0.0, -0.036], 'chance': [1.0, 1.0]}, {}]
+    assert 'open_card' not in e and 'said' not in e and 'pictures' not in e
+
+
+def test_a_second_picture_from_another_file_is_laid_apart_too(tmp_path):
+    files, before, manifest, infos = _sky(tmp_path)
+    emitters = manifest['f/f.ptcl']['emitters']
+    emitters[0]['unnamed'] = [(1, 7)]                                      # its slot is in the list: found
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    assert files['f.ptcl'][0]['picture']['second']['file'] == 'pictures/shut.png'
+
+
+def test_a_move_with_no_open_card_and_one_with_a_stand_in_keep_their_records(tmp_path):
+    for stood, marked in (((), False), (('open',), True)):
+        files, before, manifest, infos = _sky(tmp_path)
+        if not marked:
+            del files['f.ptcl'][0]['open_card']
+        was = copy.deepcopy(files)
+        for e in was['f.ptcl']:
+            e.pop('places')
+        made.apart(files, before, manifest, infos, str(tmp_path), stood)
+        assert files == was, (stood, marked)
+
+
+def test_a_card_with_something_not_drawn_stays_as_it_was_and_open(tmp_path):
+    for more in ({'shifted': True}, {'blend': 'subtract'}):
+        files, before, manifest, infos = _sky(tmp_path, **more)
+        made.apart(files, before, manifest, infos, str(tmp_path))
+        e = files['f.ptcl'][0]
+        assert e['open_card'] and 'second' not in e['picture'] and 'places' not in e and 'shifted' not in e, more
+    files, before, manifest, infos = _sky(tmp_path)
+    emitters = manifest['f/f.ptcl']['emitters']
+    emitters[0]['unnamed'] = [(2, 7)]                                      # a third picture that was not found
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    assert files['f.ptcl'][0]['open_card']
+
+
+def _third(tmp_path, words):
+    """`_sky` with a third picture that lies clamped, its join and channel words `words`."""
+    from PIL import Image
+    files, before, manifest, infos = _sky(tmp_path)
+    Image.new('RGBA', (8, 8), (255, 0, 0, 128)).save(tmp_path / 'pictures' / 'mask.png')
+    before['f.ptcl'][0]['said'].update(words)
+    before['f.ptcl'][0]['pictures'][2] = {'file': 'pictures/mask.png', 'across': 1, 'down': 1}
+    manifest['f/f.ptcl']['emitters'][0]['slots'].append(
+        {'slot': 2, 'picture': 'mask', 'file': 'mask', 'across': 1, 'down': 1, 'cells': 1, 'frames': 1, 'wrap': ['clamp', 'clamp'], 'repeat': [1, 1]})
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    return files['f.ptcl'][0]
+
+
+def test_a_three_picture_card_is_laid_apart_and_not_open(tmp_path):
+    e = _third(tmp_path, {'_AlphaTexture2BlendType': 0, '_ColorTexture2BlendType': 0})
+    assert e['picture']['third']['file'] == 'pictures/mask.png' and len(e['picture']['wrap']) == 3
+    assert e['picture']['wrap'][2] == ['clamp', 'clamp'] and 'open_card' not in e
+
+
+def test_the_alpha_words_2_2_0_leave_the_third_pictures_alpha_alone(tmp_path):
+    from PIL import Image
+    e = _third(tmp_path, {'_AlphaTexture0Channel': 2, '_AlphaTexture1Channel': 2, '_AlphaTexture2Channel': 0})
+    for one, alpha in ((e['picture'], 255), (e['picture']['second'], 255), (e['picture']['third'], 128)):
+        with Image.open(tmp_path / one['file']) as img:
+            assert img.convert('RGBA').getextrema()[3] == (alpha, alpha), one['file']
+
+
+def test_three_pictures_keep_each_its_own_join(tmp_path):
+    e = _third(tmp_path, {'_AlphaTexture1BlendType': 1, '_AlphaTexture2BlendType': 0})    # (p0 + p1) x p2
+    assert e['picture']['second']['join'] == 'add' and 'join' not in e['picture']['third']
+
+
+def test_a_move_of_two_picture_tails_passes_once_laid_apart(tmp_path):
+    files, before, manifest, infos = _sky(tmp_path, draw='own')
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'f.ptcl', 'handle': 1}]}
+    assert made.lacks(move, files, {}) == ['a card open at its edge']
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    assert made.lacks(move, files, {}) == []
+
+
+def test_a_streak_of_a_held_move_is_laid_apart_with_its_card_twin(tmp_path):
+    files, before, manifest, infos = _sky(tmp_path, draw='stretched')
+    del files['f.ptcl'][0]['open_card']                                    # a streak is never marked: another card of the move is
+    files['g.ptcl'] = [{'name': 'held', 'open_card': True}]
+    before['g.ptcl'] = [{'name': 'held'}]
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    e = files['f.ptcl'][0]
+    assert e['draw'] == 'stretched' and e['picture']['second']['file'] == 'pictures/shut.png' and e['places']
+
+
+def test_a_streak_of_a_move_with_nothing_open_stays_as_it_was(tmp_path):
+    files, before, manifest, infos = _sky(tmp_path, draw='stretched')
+    del files['f.ptcl'][0]['open_card']
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    assert 'second' not in files['f.ptcl'][0]['picture'] and 'places' not in files['f.ptcl'][0]
+
+
+def _shifting(third=None, unnamed=(), **said):
+    """A shifting card of slot 0 (the map) and slot 1 (what is seen), with `third` as slot 2."""
+    slot = lambda k, stem: {'slot': k, 'file': stem, 'across': 1, 'down': 1, 'frames': 1, 'wrap': ['clamp', 'clamp'], 'repeat': [1, 1]}
+    slots = [slot(0, 'map'), slot(1, 'flame')] + ([third] if third else [])
+    e = {'name': 'a', 'said': dict(said), 'shift': [0.1, 0.1], 'bend_over': [[1, 1, 1, 0]], 'places': [{}, {}, {'at': [0.25, 0.0]}]}
+    made.shifted(e, slots[1], slots[0], slots, unnamed)
+    return e, slot
+
+
+def test_a_shifting_card_wears_its_third_picture_by_its_own_words_and_place():
+    third = _shifting()[1](2, 'round')
+    e = _shifting(third, _AlphaTexture2BlendType=1)[0]
+    worn = e['picture']['third']
+    assert (worn['file'], worn['join'], 'colour_join' in worn) == ('pictures/round.png', 'add', False)
+    assert e['mask'] == {'at': [0.25, 0.0]} and e['picture']['wrap'][2] == ['clamp', 'clamp'] and 'unmasked' not in e
+    assert 'third' not in _shifting()[0]['picture']
+
+
+def test_a_shifting_card_whose_third_picture_is_not_read_is_open_checked():
+    for e in (_shifting(unnamed=[(2, 7)])[0], _shifting(_shifting()[1](2, None))[0]):
+        assert e['unmasked'] and 'third' not in e['picture'] and made.card(e)
+    assert not made.card(_shifting()[0])
+
+
+def test_the_mask_of_a_shifting_card_is_shaped_by_its_channel_word(tmp_path):
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for stem in ('map', 'flame', 'round'):
+        Image.new('RGBA', (4, 4), (255, 255, 255, 128)).save(tmp_path / 'pictures' / (stem + '.png'))
+    third = _shifting()[1](2, 'round')
+    e = _shifting(third, _AlphaTexture2Channel=2)[0]
+    made.lay({'f.ptcl': [e]}, {}, str(tmp_path))
+    with Image.open(tmp_path / e['picture']['third']['file']) as img:
+        assert img.convert('RGBA').getextrema()[3] == (255, 255)
+
+
+def test_setups_log_gives_a_card_laid_apart_its_alpha_at_each_border(tmp_path, capsys):
+    from PIL import Image
+    files, before, manifest, infos = _sky(tmp_path)
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    said = 'card laid apart: f.ptcl a; largest alpha at its left 0.00, right 0.00, top 0.00, bottom 0.00'
+    assert said in capsys.readouterr().out
+    # The second picture open to the left alone: the card shows there and nowhere else.
+    files, before, manifest, infos = _sky(tmp_path)
+    shut = Image.new('RGBA', (8, 8), (255, 255, 255, 0))
+    shut.paste((255, 255, 255, 255), (0, 2, 6, 6))
+    shut.save(tmp_path / 'pictures' / 'shut.png')
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    assert made.edges(files['f.ptcl'][0], str(tmp_path)) == [1.0, 0.0, 0.0, 0.0]
+
+
+def test_a_picture_the_export_draws_twice_keeps_its_numbers_and_a_mirrored_one_then_repeats(tmp_path):
+    files, before, manifest, infos = _sky(tmp_path)
+    manifest['f/f.ptcl']['emitters'][0]['slots'][0]['repeat'] = [2, 1]
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    e = files['f.ptcl'][0]
+    assert e['picture']['wrap'][0] == ['repeat', 'mirror'] and e['places'][0]['slide'] == [0.0, -0.036] and 'open_card' not in e
+
+
+def test_a_card_whose_second_picture_is_in_the_third_slot_is_laid_apart_by_that_slots_words(tmp_path):
+    from PIL import Image
+    files, before, manifest, infos = _sky(tmp_path)
+    Image.new('RGBA', (8, 8), (255, 255, 255, 255)).save(tmp_path / 'pictures' / 'mask.png')
+    e = before['f.ptcl'][0]
+    e['said']['_ColorTexture2BlendType'] = 1
+    e['pictures'] = {2: {'file': 'pictures/mask.png', 'across': 1, 'down': 1}}
+    e['places'] = [{'slide': [0.0, -0.036]}, {}, {'at': [0.25, 0.0]}]
+    slots = manifest['f/f.ptcl']['emitters'][0]['slots']
+    slots[1] = {**slots[1], 'slot': 2, 'picture': 'mask', 'file': 'mask'}
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    e = files['f.ptcl'][0]
+    assert e['picture']['second']['file'] == 'pictures/mask.png' and e['picture']['second']['colour_join'] == 'add'
+    assert e['places'] == [{'slide': [0.0, -0.036]}, {'at': [0.25, 0.0]}] and 'third' not in e['picture'] and 'open_card' not in e
 
 
 def ringed(tmp_path, border, inside, alpha=255, size=4):

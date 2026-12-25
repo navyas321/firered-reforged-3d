@@ -10,6 +10,7 @@ so a made zone is drawn with all the game draws already; `lg_world` holds every 
 An area's model holds several zones: each of its triangles goes to the one of them whose box its middle is in or nearest to, so none is lost
 past a wall and none is drawn twice.
 """
+import collections
 import hashlib
 import json
 import math
@@ -66,7 +67,7 @@ PICTURES = 'pictures'
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 56
-ROOMS = 2      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
+ROOMS = 3      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
 ADDED = 33      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
@@ -1490,10 +1491,10 @@ class Pieces:
             self.made[key] = uri, worn(data), 0, True
         return self.made[key]
 
-    def worn_rule(self, kind, zone, material):
+    def worn_rule(self, kind, zone, material, length=1):
         """A thing of our own shape (made_gates.parts) in the material `material` of the Let's Go zone `zone`, as part() gives one; None where
         the world or the model holds none."""
-        key = ('worn by rule', kind, zone, material)
+        key = ('worn by rule', kind, zone, material) + ((length,) if length != 1 else ())
         if key not in self.made:
             self.made[key] = None
             path = os.path.join(self.world, 'zones', zone + '.json')
@@ -1506,7 +1507,7 @@ class Pieces:
                 index = {m['name']: i for i, m in enumerate(model['materials'])}.get(material, material_of(model, material))      # the whole name, else its beginning
                 if index is not None:
                     k = repeat_of(triangles(model, (0, 0)), index)
-                    blocks = [(index, b, (0.0, 0.0, k, k)) for _, b in made_gates.parts(kind, 1)]
+                    blocks = [(index, b, (0.0, 0.0, k, k)) for _, b in made_gates.parts(kind, length)]
                     # BUG-5e1a7b72: and its corners' tint, which shades Let's Go's cliffs; without it our block stood pale beside them
                     shaped = made_gates.built(kind, blocks, model['textures'], model['materials'], colours=face_colours(model, index) if (model['materials'][index]['shader'] or '').startswith('FieldCliffShader') else None)
                     data, _ = zone_glb(shaped, settings,
@@ -3554,7 +3555,7 @@ def ground_of_place(world, zone, dress, under=()):
     if stood:      # no made rock between the camera and somebody
         with open(DRESS, encoding='utf-8') as f:
             views = json.load(f)['views']
-        zone = dict(zone, stood=sorted(stood), pitch=views['cave' if zone.get('kind') == 'cave' else 'open'][0])
+        zone = dict(zone, stood=sorted(stood), pitch=views['cave' if zone.get('kind') == 'cave' and not zone.get('sky') else 'open'][0])
     cliffs = dress.get('cliffs') or {}
 
     def cliff(role):      # the side's row, where its courses and the wall under them were read
@@ -3950,9 +3951,24 @@ LAND_BOULDER = 'r023d0101'      # whose boulder stands on a cell the layers shut
 SHUT_EDGES = {'fence': 'f', 'rock': 'w', 'made_rock': 'w', 'bush': 'b', 'wall': 'b'}
 
 
+def floor_colour(model):
+    """The vertex colour `model`'s floor is drawn with: the commonest at its upward corners, its ceiling, water, lights, far view and the black
+    under its masks left out; None where it has none."""
+    seen, names = collections.Counter(), [m.get('name', '') for m in model.get('materials', ())]
+    for group in model['groups']:
+        mesh = model['meshes'][group['mesh']]
+        up = [v for p in mesh['polys'] if not (names[p['material']:] or [''])[0].startswith(('tenjo', 'sea', 'wave', 'light', 'bm_combg', 'background'))
+              for v in p['faces']]
+        _, cols = gf2glb.decode_vertices(mesh)
+        if 7 in cols and 1 in cols:
+            seen.update(tuple(cols[7][v][:4]) for v in up if cols[1][v][1] > 0.8 and max(cols[7][v][:3]) >= 32)
+    return seen.most_common(1)[0][0] if seen else None
+
+
 def face_colours(model, index):
-    """(the vertex colour of the tops, of the upright faces) that material `index` of the Let's Go model `model` is drawn with: the middle of its
-    corners' own; where it draws only one of the two, that for both; None where its corners carry none."""
+    """(the vertex colour of a block's top, of its upright faces) in material `index` of the Let's Go model `model`. The sides: the middle of the
+    material's upright corners' own, else of its upward ones. The top: the floor's (floor_colour), as it stands level with the floor: a cliff
+    material's own tops are black where Let's Go hides them (Seafoam). None where the material's corners carry none."""
     got = {'top': [], 'side': []}
     for group in model['groups']:
         mesh = model['meshes'][group['mesh']]
@@ -3965,7 +3981,7 @@ def face_colours(model, index):
             if up > 0.8 or abs(up) < 0.3:
                 got['top' if up > 0.8 else 'side'].append(cols[7][v][:4])
     mid = {k: tuple(sorted(c[i] for c in v)[len(v) // 2] for i in range(4)) for k, v in got.items() if v}
-    return (mid.get('top', mid.get('side')), mid.get('side', mid.get('top'))) if mid else None
+    return (floor_colour(model) or mid.get('top', mid.get('side')), mid.get('side', mid.get('top'))) if mid else None
 
 
 def upright_faces(world, name):
@@ -4055,7 +4071,7 @@ def made_blocked(rows, zone, pieces, log, hops=None):
             files.update(theirs)
         return dresses[kind]
 
-    out, files, lines, at_sea = [], set(), {}, []
+    out, files, lines, at_sea, walls = [], set(), {}, [], {}
     outdoor = zone.get('kind') in ('town', 'route')
     cells = zone.get('cells') or ()
     wet = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '~'
@@ -4113,6 +4129,9 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         if what != 'tree' and zone.get('source'):
             worn_material = own_material(pieces.world, zone['zone'])
             made = worn_material and pieces.worn_rule('dress_wall', zone['zone'], worn_material)
+            if made and what == 'wall' and not outdoor:      # a wall of ours is one piece a straight run, not a block a cell (BUG-20759543)
+                walls.setdefault(round(height(x, z), 2), []).append((x, z))
+                continue
             if made:
                 out.append(dict(model=made[0], at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1]))
                 files.update([made[0], *made[1]])
@@ -4132,6 +4151,12 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         for (x, z), turn, scale in made_edges.through(cells, edge['length']):
             h = height(min(int(x), len(zone['cells'][0]) - 1) if 'heights' in zone else 0, min(int(z), len(zone['cells']) - 1) if 'heights' in zone else 0)
             out.append(dict(model=edge['model'], at=[x, round(h + edge.get('lift', 0), 4), z], turn=turn, scale=[scale, 1, 1]))
+    for level, cells_ in sorted(walls.items()):      # a run breaks where the floor's height changes
+        for run, turn in runs(cells_):
+            made = pieces.worn_rule('dress_wall', zone['zone'], own_material(pieces.world, zone['zone']), len(run))
+            out.append(dict(model=made[0], at=[sum(c[0] for c in run) / len(run) + 0.5, level, sum(c[1] for c in run) / len(run) + 0.5],
+                            turn=turn, scale=[1, 1, 1]))
+            files.update([made[0], *made[1]])
     return out, files
 
 
@@ -4289,10 +4314,13 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
         scale = min(1, round(1 / wide, 4)) if wide and behavior not in made_furniture.OWN_SIZE else 1
         floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
         floor = round(floor + made_furniture.lift(behavior, (x, z), zone, pieces.low.get(uri, 0) * scale), 4)
-        if dz < 0 and behavior in made_furniture.acts.HUNG and model:      # hung on the wall behind furniture: above it, not inside it
+        back = row if dz < 0 else None      # the floor row whose north edge is the thing's wall
+        if dz > 0 and not dx and zone['cells'][row][x] == '#' and any([x, row] in f['cells'] for f in zone.get('furniture', ())):
+            back = row + 1      # its own cell is the wall's row, under the furniture: the wall is that cell's south face (the Saffron house)
+        if back is not None and behavior in made_furniture.acts.HUNG and model:      # hung on the wall behind furniture: above it, not inside it
             foot = floor + pieces.low.get(uri, 0) * scale
             across = max(span, math.ceil(wide - 0.05)) if behavior in made_furniture.OWN_SIZE and wide else span
-            x, raised = hung_place(list(furniture_faces(model, zone['origin'])), zone['cells'], x, row, foot, hung_at, across)
+            x, raised = hung_place(list(furniture_faces(model, zone['origin'])), zone['cells'], x, back, foot, hung_at, across)
             hung_at.update(range(x, x + across))
             floor = round(floor + raised - foot, 4)
         south = behavior in made_furniture.SIGNS and model and dz > 0 and before_wall(triangles(model, zone['origin']), model, x, row, floor)

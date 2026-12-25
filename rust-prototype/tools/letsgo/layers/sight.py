@@ -53,7 +53,7 @@ def viewer(zone, place, room, views):
         row = hidden_feet.view_of(views, place)
         row = (hidden_feet.pitch_of(room, walked, row, views), row[1])
     else:
-        pitch, boom = views["cave" if zone["kind"] == "cave" else "open"]
+        pitch, boom = views["cave" if zone["kind"] == "cave" and not zone.get("sky") else "open"]
         row = (np.radians(pitch), boom)
     return lambda c: hidden_feet.boxed(zone.get("cameras", []), c[0] + .5, c[1] + .5) or row
 
@@ -440,6 +440,70 @@ def shut_under(layer, place, zone):
     return out
 
 
+def pair_signs(layer, place, zone):
+    """Two signs side by side in FireRed lie side by side on the made wall (Cinnabar's quiz machines lay two cells apart, their trainer at
+    one end): one keeps its cell, the other goes beside it, on wall with floor to read it from. -> the signs moved."""
+    walked = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "."} | {tuple(c) for c in layer.get("open", [])}
+    walked -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+    cells, at = layer.get("cells", {}), {tuple(s["at"]) for s in place.get("signs", [])}
+    moved = []
+    for x, y in sorted(at):
+        left, right = "sign:%d,%d" % (x, y), "sign:%d,%d" % (x + 1, y)
+        if (x + 1, y) not in at or left not in cells or right not in cells:
+            continue
+        a, b = tuple(cells[left]), tuple(cells[right])
+        if a[1] == b[1] and b[0] - a[0] == 1 or a not in walked and (a[0], a[1] + 1) not in walked:
+            continue
+        used = {tuple(c) for k, c in cells.items() if k not in (left, right)}
+        for ident, want, kept in ((right, (a[0] + 1, a[1]), a), (left, (b[0] - 1, b[1]), b)):
+            if want not in walked and (want[0], want[1] + 1) in walked and (kept[0], kept[1] + 1) in walked and want not in used:
+                cells[ident] = list(want)
+                layer.get("spots", {}).pop(ident, None)
+                moved.append(ident)
+                break
+    return moved
+
+
+def at_their_machines(layer, place, zone, walked_ends, seen=lambda c, ball: True):
+    """Who walks up to the reader of a sign (Cinnabar's quiz trainers) stands by the made sign as he stands by FireRed's, whatever the
+    camera sees of him there: his walk is the script's. But never on a cell of our cut (`open`) that the place's own wall covers (`seen`):
+    Cinnabar's Ramon stood behind the studio's wall; there he stands the nearest seen cell back toward the reader (BUG-5e1a7b80's family).
+    `walked_ends`: [(local id, FireRed's end of one of his walks)]. -> ids moved."""
+    cells, moved = layer.get("cells", {}), []
+    walked = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "."} | {tuple(c) for c in layer.get("open", [])}
+    walked -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+    people = {n["local_id"]: n for n in place.get("npcs", []) if "at" in n}
+    for who, end in walked_ends:
+        sign, n, ident = (end[0] - 1, end[1] - 1), people.get(who), "npc:%d" % who
+        made = cells.get("sign:%d,%d" % sign)
+        if n is None or made is None or ident not in cells or ident in moved:
+            continue
+        want = (made[0] + n["at"][0] - sign[0], made[1] + n["at"][1] - sign[1])
+        here, taken = tuple(cells[ident]), {tuple(c) for k, c in cells.items() if k.startswith("npc:") and k != ident}
+        covered = lambda c: c in {tuple(o) for o in layer.get("open", [])} and not seen(c, False)
+        if covered(want) and want[1] == made[1] + 1:
+            near = next(((x, want[1]) for x in range(want[0] - 1, made[0], -1) if (x, want[1]) in walked - taken and not covered((x, want[1]))), None)
+            if near is None:
+                continue
+            for walk in layer.get("walks", []):      # he stands where his walk would end: beside the reader, no step to take
+                if walk.get("actor") == who and any(tuple(e["from"]) in (here, near) for e in walk.get("ends", [])):
+                    walk["steps"], walk["ends"] = [], [{"from": list(near), "to": list(near)}]
+            cells[ident] = list(near)
+            layer.get("spots", {}).pop(ident, None)
+            moved.append(ident)
+            continue
+        if covered(want):
+            continue
+        way = [(x, made[1] + 1) for x in range(made[0], want[0] + 1)]      # from the reader to him
+        if want == here or want in taken or want not in walked or not way or any(c not in walked for c in way):
+            continue
+        if _walks_on(layer, who, here, want, walked):
+            cells[ident] = list(want)
+            layer.get("spots", {}).pop(ident, None)
+            moved.append(ident)
+    return moved
+
+
 def cover(world, zone_id, cache, form=None):
     """The drawn faces of a zone in its own cells: Let's Go's model and every placed piece but a gate's (a script opens it). A place made for
     this game has a model of its own only from the second dress (world/dressed says that ran): without it a models/<zone>.glb beside the
@@ -541,6 +605,10 @@ def _judge_file(unit):
         moved, left = found(layer, place, zone, seen, field)
         shut = shut_cut(layer, zone, seen) if zone.get("source") and layer.get("open") else []
         under = shut_under(layer, place, zone) if zone.get("source") else []
+        paired = pair_signs(layer, place, zone) if zone.get("source") else []
+        if zone.get("source") and field and "bytes" in field and place.get("signs"):
+            paired += at_their_machines(layer, place, zone, [(w["actor"], tuple(e)) for w in walks.read(place, field).walks if w["kind"] != "still" for _, e in w["ends"]], seen)
+        changed = changed or bool(paired)
         changed = changed or bool(moved) or bool(shut) or bool(under)
         if under:
             out.append("%s: %d cells under an item are shut as FireRed has them (%s)" % (name[:-5], len(under), ", ".join("%d,%d" % c for c in under)))

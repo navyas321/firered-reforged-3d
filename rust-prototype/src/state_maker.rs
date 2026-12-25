@@ -1394,7 +1394,7 @@ mod tests {
         let row = [Cell(3, 5), Cell(4, 5), Cell(5, 5), Cell(4, 5)];
         assert_eq!(enterable(&row, |_| true), vec![Cell(3, 5), Cell(4, 5), Cell(5, 5)], "each once");
         assert_eq!(enterable(&row, |c| c != Cell(5, 5)), vec![Cell(3, 5), Cell(4, 5)], "not a wall's cell");
-        assert_eq!(enterable(&row, |c| c.1 == 5), vec![], "nothing to step from along its own row");
+        assert_eq!(enterable(&row, |c| row.contains(&c)), vec![], "only the line's own cells are free: nothing to step from");
         let block: Vec<Cell> = (0..3).flat_map(|x| (0..3).map(move |y| Cell(x, y))).collect();
         assert_eq!(enterable(&block, |_| true).len(), 8, "the middle is reached only across the line");
         assert_eq!(line_name("vermilion: CheckTicketRight (walk into the line), at the start of leg K03"), Some("CheckTicketRight"));
