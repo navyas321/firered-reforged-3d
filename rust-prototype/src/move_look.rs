@@ -24,6 +24,7 @@
 use super::move_kit::{self, Kit, Materials};
 use super::*;
 use super::letsgo_material::FieldMaterial;
+use bevy::image::ImageLoaderSettings;
 use super::{battle_director, battle_screen, battle_stage, made_play, models};
 use firered_native_prototype::move_looks::{self, Aim, Emitter, Part, Piece, Place, Plane, Shape, Side};
 use std::collections::HashMap;
@@ -175,6 +176,12 @@ pub(super) fn hold_look_files(screen: Res<battle_screen::Screen>, director: Res<
         }
         for file in models {
             scenes.0.entry(format!("letsgo_effects/{file}")).or_insert_with_key(|path| server.load(GltfAssetLabel::Scene(0).from_asset(path.clone())));
+        }
+        for table in made.tables_drawn() {
+            let path = format!("letsgo_effects/{table}");
+            // (the tables are read as stored; a gloss is a picture of colours)
+            let linear = !made.glosses().contains(&table);
+            kit.external.entry(format!("made:{path}")).or_insert_with(|| server.load_with_settings(path, move |s: &mut ImageLoaderSettings| made_play::picture_settings(linear, s)));
         }
     }
     let Some(rows) = move_looks::dress() else { return };
