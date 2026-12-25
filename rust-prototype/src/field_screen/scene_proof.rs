@@ -607,17 +607,14 @@ fn go_to_the_person(app: &mut App, about: &str) {
     };
     let mut sim = app.world_mut().resource_mut::<Simulation>();
     let (from, facing) = (sim.game.position, sim.game.facing);
-    // (in front of him, or across a counter)
-    if from.offset(facing) == there || (from.offset(facing).offset(facing) == there && !sim.world.map(&sim.game.map).terrain_walkable(from.offset(facing))) {
+    // (in front of him, or across a counter, and nobody looks on)
+    let faces = from.offset(facing) == there || (from.offset(facing).offset(facing) == there && !sim.world.map(&sim.game.map).terrain_walkable(from.offset(facing)));
+    if faces && !watched.contains(&from) {
         return;
     }
     let map = sim.world.map(&sim.game.map);
     let free = |c: Cell| map.terrain_walkable(c) && !people.iter().any(|p| p.1 == c);
-    let beside = || [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| (Cell(there.0 - d.0, there.1 - d.1), d)).filter(|(c, _)| free(*c));
-    // (a person with no floor beside them stands behind a counter: two cells off, the counter between)
-    let across = || [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| (Cell(there.0 - 2 * d.0, there.1 - 2 * d.1), d))
-        .filter(|(c, d)| free(*c) && !map.terrain_walkable(Cell(there.0 - d.0, there.1 - d.1)));
-    let found = beside().find(|(c, _)| !watched.contains(c)).or_else(|| beside().next()).or_else(|| across().next());
+    let found = crate::state_maker::clear_start(there, facing, |c| map.behavior(c) == firered_native_prototype::MB_COUNTER, |c| map.terrain_walkable(c), free, &watched);
     if let Some((near, d)) = found {
         let elevation = map.elevation(near);
         (sim.game.position, sim.game.facing, sim.game.elevation) = (near, d, elevation);
@@ -633,28 +630,43 @@ fn steps_are_judged(world: &World) -> bool {
 
 /// The player is set before the sign (or thing of the map's header) a talk's recipe names, facing it from the side FireRed asks.
 fn go_to_the_sign(app: &mut App, name: &str) {
+    let actors = &app.world().resource::<Field>().actors.actors;
+    let people: Vec<Cell> = actors.iter().filter(|a| a.present && a.visible).map(|a| a.at).collect();
+    let watched: Vec<Cell> = actors.iter().filter(|a| a.present && a.visible && a.object.trainer_type != 0)
+        .flat_map(|a| (1..=i32::from(a.object.trainer_sight)).map(|k| Cell(a.at.0 + a.facing.0 * k, a.at.1 + a.facing.1 * k))).collect();
     let mut sim = app.world_mut().resource_mut::<Simulation>();
     let map = sim.world.map(&sim.game.map);
-    // (a machine two cells wide has a sign for each half: CinnabarIsland_Gym_EventScript_Quiz2Left)
-    // (a recipe numbers the second of two signs with one script: "Statue2")
-    let name = name.trim_end_matches(|c: char| c.is_ascii_digit() && !name.contains("Quiz"));
-    let Some(sign) = map.signs.iter().find(|s| s.script.ends_with(name)).or_else(|| map.signs.iter().find(|s| s.script.ends_with(&format!("{name}Left")))) else { return };
-    let asked = match sign.facing.as_deref() {
-        Some("north") => vec![Cell(0, -1)],
-        Some("south") => vec![Cell(0, 1)],
-        Some("west") => vec![Cell(-1, 0)],
-        Some("east") => vec![Cell(1, 0)],
-        _ => vec![Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)],
-    };
+    let signs = signs_of(map.signs.iter().map(|s| (s.script.as_str(), (s.at, s.facing.as_deref()))), name);
     // (where a made room has no floor on the side FireRed asks, the player stands on another: the game presses a sign from any side)
     let any = [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)];
-    let found = asked.into_iter().chain(any).map(|d| (Cell(sign.at.0 - d.0, sign.at.1 - d.1), d)).find(|(c, _)| map.terrain_walkable(*c));
+    let mut sides: Vec<(Cell, Cell)> = Vec::new();
+    for asked_only in [true, false] {
+        for &(at, asked) in &signs {
+            let ways: &[Cell] = match asked {
+                Some("north") if asked_only => &[Cell(0, -1)],
+                Some("south") if asked_only => &[Cell(0, 1)],
+                Some("west") if asked_only => &[Cell(-1, 0)],
+                Some("east") if asked_only => &[Cell(1, 0)],
+                _ => &any,
+            };
+            sides.extend(ways.iter().map(|&d| (Cell(at.0 - d.0, at.1 - d.1), d)).filter(|(c, _)| map.terrain_walkable(*c) && !people.contains(c)));
+        }
+    }
+    let found = sides.iter().find(|s| !watched.contains(&s.0)).or_else(|| sides.first()).copied();
     if let Some((near, d)) = found {
         let elevation = map.elevation(near);
         (sim.game.position, sim.game.facing, sim.game.elevation) = (near, d, elevation);
         let free = firered_native_prototype::free::Controller::new(&sim.game);
         sim.free = free;
     }
+}
+
+/// The signs a recipe's `name` names: those of that very script; else (a recipe numbers the second of two signs with one script:
+/// "Statue2"; a machine two cells wide has a sign for each half) those of the name without its number, or of its left half.
+fn signs_of<'a, T: Copy>(signs: impl Iterator<Item = (&'a str, T)> + Clone, name: &str) -> Vec<T> {
+    let of = |wanted: &str| signs.clone().filter(|s| s.0.ends_with(wanted)).map(|s| s.1).collect::<Vec<T>>();
+    let bare = if name.contains("Quiz") { name } else { name.trim_end_matches(|c: char| c.is_ascii_digit()) };
+    [name.to_string(), bare.to_string(), format!("{bare}Left")].iter().map(|w| of(w)).find(|f| !f.is_empty()).unwrap_or_default()
 }
 
 /// What a box that asks is answered with, `before` boxes having been answered in this scene.
@@ -798,6 +810,16 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         (v, said)
     }).collect()
 }
+
+/// A door's number is its script's own: Door2 is not looked for as "Door".
+    #[test]
+    fn a_sign_is_found_by_its_script_s_whole_name_first() {
+        let signs = || [("X_Door1", 1), ("X_Door2", 2), ("X_Statue", 3), ("X_QuizLeft", 4)].into_iter();
+        assert_eq!(signs_of(signs(), "X_Door2"), [2]);
+        assert_eq!(signs_of(signs(), "X_Statue2"), [3], "a second sign of one script");
+        assert_eq!(signs_of(signs(), "X_Quiz"), [4], "the left half");
+        assert!(signs_of(signs(), "X_Lever").is_empty());
+    }
 
 #[test]
 fn a_recipe_names_what_is_used_after_its_first_script() {

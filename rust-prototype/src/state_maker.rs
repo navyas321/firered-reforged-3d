@@ -1024,19 +1024,39 @@ fn beside(about: &str, session: &mut Session, game: &mut Game, world: &World) {
     let map = world.map(&game.map);
     // (on land: a start in the water beside him is no talk a player without a surfer can make: Articuno's was set two cells off, in the sea)
     let free = |c: Cell| map.terrain_walkable(c) && !firered_native_prototype::surfable_behavior(map.behavior(c)) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
-    let found = talk_side(person.at, game.facing, |c| map.behavior(c) == firered_native_prototype::MB_COUNTER, free);
+    let found = clear_start(person.at, game.facing, |c| map.behavior(c) == firered_native_prototype::MB_COUNTER, |c| map.terrain_walkable(c), free, &watched(people, &session.state, person.at));
     if let Some((at, facing)) = found {
         (game.position, game.facing, game.elevation) = (at, facing, map.elevation(at));
     }
 }
 
-/// Where one stands to talk to the person at `person`, and the way he faces: the recipe's own way first, over a counter where one is.
-fn talk_side(person: Cell, facing: Cell, counter: impl Fn(Cell) -> bool, free: impl Fn(Cell) -> bool) -> Option<(Cell, Cell)> {
-    [facing, Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().find_map(|d| {
-        let near = Cell(person.0 - d.0, person.1 - d.1);
+/// The cells a scene does not start on where it can help it: those a trainer looks along, from where he stands as far as he sees
+/// (not the script's own person at `spot`), and the step boxes, whose script would run in the scene's place.
+fn watched(people: &actors::Map, state: &firered_native_prototype::core::State, spot: Cell) -> Vec<Cell> {
+    let looks = people.objects.iter().filter(|o| o.trainer_type != 0 && o.at != spot && o.here(state));
+    let sight = looks.flat_map(|o| {
+        let way = actors::facing(o.movement);
+        (1..=i32::from(o.trainer_sight)).map(move |k| Cell(o.at.0 + way.0 * k, o.at.1 + way.1 * k))
+    });
+    sight.chain(people.coords.iter().map(|c| c.at)).collect()
+}
+
+/// Where a scene starts, by one rule: beside the script's own spot and facing it (across a counter where one is; two cells off, a
+/// wall between, where no side of it is free), on a cell free to stand on and out of every trainer's sight, the recipe's own way
+/// first. Only where every such cell is watched, a watched one.
+pub(super) fn clear_start(spot: Cell, facing: Cell, counter: impl Fn(Cell) -> bool, walkable: impl Fn(Cell) -> bool, free: impl Fn(Cell) -> bool, watched: &[Cell]) -> Option<(Cell, Cell)> {
+    let ways = [facing, Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)];
+    let beside = ways.iter().filter_map(|&d| {
+        let near = Cell(spot.0 - d.0, spot.1 - d.1);
         let at = if counter(near) { Cell(near.0 - d.0, near.1 - d.1) } else { near };
         free(at).then_some((at, d))
-    })
+    });
+    let across = ways.iter().filter_map(|&d| {
+        let at = Cell(spot.0 - 2 * d.0, spot.1 - 2 * d.1);
+        (free(at) && !walkable(Cell(spot.0 - d.0, spot.1 - d.1))).then_some((at, d))
+    });
+    let all: Vec<(Cell, Cell)> = beside.chain(across).collect();
+    all.iter().find(|s| !watched.contains(&s.0)).or_else(|| all.first()).copied()
 }
 
 /// Where a scene that walks into a trigger line starts when `at`, facing `facing`, is not before it: a free cell beside one of the
@@ -1068,8 +1088,39 @@ fn walked_into(about: &str, session: &Session, game: &mut Game, world: &World) {
     let cells: Vec<Cell> = event.iter().copied().min_by_key(|c| (map.elevation(*c) == 1, event.first() != Some(c), near(c))).into_iter().collect();
     // (nor on a trigger of another name: a step along its own line fires nothing, ssanne_2f_corridor-3)
     let free = |c: Cell| map.terrain_walkable(c) && !people.coords.iter().any(|t| t.at == c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
-    if let Some((at, facing)) = before_trigger(&cells, game.position, game.facing, free) {
+    // (before the line on a cell no trainer watches, where there is one; a start that stands there already stays)
+    let seen = watched(people, &session.state, game.position);
+    let unseen = |c: Cell| free(c) && !seen.contains(&c);
+    if let Some((at, facing)) = before_trigger(&cells, game.position, game.facing, unseen).or_else(|| {
+        let stays = cells.contains(&game.position.offset(game.facing)) && unseen(game.position);
+        (!stays).then(|| before_trigger(&cells, game.position, game.facing, free)).flatten()
+    }) {
         (game.position, game.facing, game.elevation) = (at, facing, map.elevation(at));
+    }
+}
+
+/// A scene that plays on arrival stands at the recipe's place; where that is a trainer's sight, a step box or somebody's cell, on the
+/// nearest free cell that is none of them.
+fn clear_arrival(about: &str, session: &Session, game: &mut Game, world: &World) {
+    if !about.contains("(plays on arrival)") {
+        return;
+    }
+    let mut data = actors::Data::source();
+    if let Some(laid) = &world.laid {
+        laid.lay_actors(&mut data);
+    }
+    let Some(people) = data.maps.get(&game.map) else { return };
+    let map = world.map(&game.map);
+    let seen = watched(people, &session.state, Cell(i32::MIN, i32::MIN));
+    let clear = |c: Cell| !seen.contains(&c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
+    if clear(game.position) {
+        return;
+    }
+    let from = game.position;
+    let near = (1..=6).flat_map(|r: i32| (-r..=r).flat_map(move |x| [Cell(from.0 + x, from.1 + r - x.abs()), Cell(from.0 + x, from.1 - r + x.abs())]))
+        .find(|&c| map.terrain_walkable(c) && !firered_native_prototype::surfable_behavior(map.behavior(c)) && clear(c));
+    if let Some(at) = near {
+        (game.position, game.elevation) = (at, map.elevation(at));
     }
 }
 
@@ -1097,6 +1148,7 @@ pub fn scene(spec: &str, game: &mut Game, world: &World, intro: &Intro) -> Resul
     apply(recipe, None, &mut session, &mut made, world)?;
     beside(&recipe.about, &mut session, &mut made, world);
     walked_into(&recipe.about, &session, &mut made, world);
+    clear_arrival(&recipe.about, &session, &mut made, world);
     // A Trainer Tower floor is stood on by a run that has cleared the floors under it, of the box's own kind.
     if let Some(floor) = made.map.strip_prefix("trainer_tower_").and_then(|f| f.strip_suffix('f')).and_then(|n| n.parse::<u8>().ok()) {
         session.state.tower.stand_on(floor, recipe.about.contains("DoubleBattleTrigger"));
@@ -1196,9 +1248,23 @@ mod tests {
     fn one_talks_from_the_first_free_side_over_a_counter_where_one_is() {
         let person = Cell(15, 15);
         let nobody = |_: Cell| false;
-        assert_eq!(talk_side(person, Cell(0, -1), nobody, |c| c == Cell(16, 15)), Some((Cell(16, 15), Cell(-1, 0))));
-        assert_eq!(talk_side(person, Cell(0, -1), |c| c == Cell(15, 16), |c| c == Cell(15, 17)), Some((Cell(15, 17), Cell(0, -1))), "over the counter");
-        assert_eq!(talk_side(person, Cell(0, -1), nobody, |_| false), None);
+        let floor = |_: Cell| true;
+        assert_eq!(clear_start(person, Cell(0, -1), nobody, floor, |c| c == Cell(16, 15), &[]), Some((Cell(16, 15), Cell(-1, 0))));
+        assert_eq!(clear_start(person, Cell(0, -1), |c| c == Cell(15, 16), floor, |c| c == Cell(15, 17), &[]), Some((Cell(15, 17), Cell(0, -1))), "over the counter");
+        assert_eq!(clear_start(person, Cell(0, -1), nobody, floor, |_| false, &[]), None);
+    }
+
+    /// One rule for every scene's start: a cell in a trainer's sight gives way to another side of the same spot; watched is taken
+    /// only where every side is.
+    #[test]
+    fn a_scene_starts_out_of_every_trainer_s_sight() {
+        let (spot, none, floor) = (Cell(5, 5), |_: Cell| false, |_: Cell| true);
+        assert_eq!(clear_start(spot, Cell(0, -1), none, floor, floor, &[]), Some((Cell(5, 6), Cell(0, -1))), "the recipe's own way");
+        assert_eq!(clear_start(spot, Cell(0, -1), none, floor, floor, &[Cell(5, 6)]), Some((Cell(5, 4), Cell(0, 1))), "not where a trainer looks");
+        let every = [Cell(5, 6), Cell(5, 4), Cell(6, 5), Cell(4, 5)];
+        assert_eq!(clear_start(spot, Cell(0, -1), none, floor, floor, &every), Some((Cell(5, 6), Cell(0, -1))), "watched all round: still beside it");
+        let wall = |c: Cell| c != Cell(5, 6);
+        assert_eq!(clear_start(spot, Cell(0, -1), none, wall, |c| c == Cell(5, 7), &[]), Some((Cell(5, 7), Cell(0, -1))), "two cells off, the wall between");
     }
 
     #[test]
