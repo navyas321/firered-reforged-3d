@@ -7,7 +7,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 
 /// The file's lengths are the game's units, 100 to a metre.
-const UNIT: f32 = 0.01;
+pub const UNIT: f32 = 0.01;
 /// The games' numbers for a Pokemon's attack clips (those their attack steps name).
 const ATTACK_MOTIONS: std::ops::RangeInclusive<u32> = 30..=42;
 /// The games' number for a Pokemon's hurt clip.
@@ -406,6 +406,8 @@ pub struct Emitter {
     /// Let's Go: no depth test, so it is laid over whatever stands before it (moves/FORM.md, `through`).
     #[serde(default)]
     pub through: bool,
+    /// Let's Go: how many units nearer the eye than it stands the particle is drawn (moves/FORM.md, `toward_eye`).
+    pub toward_eye: f32,
     /// Brilliant Diamond: what the finished colour and alpha are multiplied by over a life (nothing: white).
     pub tint: Vec<[f32; 4]>,
     pub tint_low: Vec<[f32; 4]>,
