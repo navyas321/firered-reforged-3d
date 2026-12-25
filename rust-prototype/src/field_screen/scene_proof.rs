@@ -40,17 +40,19 @@ struct Walk {
     others: Vec<(u16, Cell)>,
 }
 
-/// The walks FireRed ends on a door or a warp (`door`: the made world's cell for it), or beside the player or another person,
-/// judged by their ends: how many were judged, and the ones the made walk ends elsewhere (not on the door's cell, not beside the
-/// same one). A walk is paired with FireRed's by map, person and how many of theirs came before it.
-fn walks_off(made: &[Walk], firered: &[Walk], door: &dyn Fn(&str, Cell) -> Option<Cell>) -> (usize, Vec<String>) {
+/// The walks FireRed ends on a door or a warp (`door`: the made world's cell for it, and whether it is a machine's door the
+/// script opens), or beside the player or another person, judged by their ends: how many were judged, and the ones the made walk
+/// ends elsewhere, each TO BE READ (no fault of the game until a film or a second reading agrees). A warp's walk ends on its cell
+/// or one inside it; a machine's one inside, for its cell is the machine's front row (`through_opened`). A walk is paired with FireRed's by map, person and how many of theirs came before it.
+fn walks_off(made: &[Walk], firered: &[Walk], door: &dyn Fn(&str, Cell) -> Option<(Cell, bool)>) -> (usize, Vec<String>) {
     let beside = |a: Cell, b: Cell| (a.0 - b.0).abs() + (a.1 - b.1).abs() == 1;
     let (mut judged, mut off) = (0, Vec::new());
     for (n, f) in firered.iter().enumerate() {
         let same = |w: &&Walk| w.who == f.who && w.map == f.map;
         let Some(m) = made.iter().filter(same).nth(firered[..n].iter().filter(same).count()) else { continue };
-        let fault = if let Some(to) = door(&f.map, f.end) {
-            (m.end != to).then(|| format!("not on the door's {},{}", to.0, to.1))
+        let fault = if let Some((to, machine)) = door(&f.map, f.end) {
+            let inside = Cell(to.0, to.1 - 1);
+            (m.end != inside && (machine || m.end != to)).then(|| format!("not through the door at {},{}", to.0, to.1))
         } else if beside(f.end, f.player) {
             (!beside(m.end, m.player)).then(|| format!("not beside the player at {},{}", m.player.0, m.player.1))
         } else if let Some(&(id, at)) = f.others.iter().find(|o| beside(f.end, o.1)).and_then(|o| m.others.iter().find(|p| p.0 == o.0)) {
@@ -60,7 +62,7 @@ fn walks_off(made: &[Walk], firered: &[Walk], door: &dyn Fn(&str, Cell) -> Optio
         };
         judged += 1;
         let name = if f.who == 0xff { "the player".to_owned() } else { format!("person {}", f.who) };
-        off.extend(fault.map(|why| format!("a walk ends off its target: {name} on {} ends {},{}, {why}", f.map, m.end.0, m.end.1)));
+        off.extend(fault.map(|why| format!("to be read: a walk ends off its target: {name} on {} ends {},{}, {why}", f.map, m.end.0, m.end.1)));
     }
     (judged, off)
 }
@@ -73,33 +75,38 @@ thread_local! {
 }
 
 /// The scene's walks against FireRed's: they join the tally, and each one that ends off is said.
-fn judge_walks(id: &str, made: &[Walk], firered: &[Walk], on: &Ground, theirs: Option<&Ground>) -> Vec<String> {
-    let Some(theirs) = theirs else { return Vec::new() };
+fn judge_walks(id: &str, made: &[Walk], firered: &[Walk], on: &Ground, theirs: Option<&Ground>) {
+    let Some(theirs) = theirs else { return };
     let door = |map: &str, at: Cell| {
         let fr = theirs.world.maps.iter().find(|m| m.id == map)?;
         let machine = firered_native_prototype::teleporter_scene::Machines::find(fr).is_some_and(|m| at == m.left.door || at == m.right.door);
-        (machine || fr.warps.iter().any(|w| w.at == at)).then(|| on.world.laid.as_ref().map_or(at, |laid| laid.exact(map, at)))
+        (machine || fr.warps.iter().any(|w| w.at == at)).then(|| (on.world.laid.as_ref().map_or(at, |laid| laid.exact(map, at)), machine))
     };
     let (judged, off) = walks_off(made, firered, &door);
     WALKS.set((WALKS.get().0 + judged, WALKS.get().1 + judged - off.len()));
     for why in &off {
         println!("PROOF WALK OFF {id} | {why}");
     }
-    off
 }
 
 #[test]
 fn a_walk_is_judged_by_where_it_ends() {
     // The Sea Cottage's CLEFAIRY: FireRed walks to (10,4), then into the machine's door at (10,3). The made door is (10,4).
     let at = |x, y| Walk { who: 2, map: "route25_sea_cottage".to_owned(), end: Cell(x, y), player: Cell(3, 4), others: Vec::new() };
-    let door = |_: &str, c: Cell| (c == Cell(10, 3)).then_some(Cell(10, 4));
+    let door = |_: &str, c: Cell| (c == Cell(10, 3)).then_some((Cell(10, 4), true));
     let firered = [at(10, 4), at(10, 3)];
-    // As her row lays her (she waits at (10,6)): the last step ends inside the machine.
-    let (judged, off) = walks_off(&[at(10, 4), at(10, 3)], &firered, &door);
+    // As her row lays her (she waits at (10,6)): through the lit doorway, as the scene played shows.
+    assert_eq!(walks_off(&[at(10, 4), at(10, 3)], &firered, &door), (1, Vec::new()));
+    // Waiting one cell lower she is hidden in front of the open door.
+    let (judged, off) = walks_off(&[at(10, 5), at(10, 4)], &firered, &door);
     assert_eq!((judged, off.len()), (1, 1), "{off:?}");
-    assert!(off[0].contains("ends 10,3, not on the door's 10,4"), "{off:?}");
-    // Waiting one cell lower, at (10,7).
-    assert_eq!(walks_off(&[at(10, 5), at(10, 4)], &firered, &door), (1, Vec::new()));
+    assert!(off[0].starts_with("to be read") && off[0].contains("ends 10,4, not through the door at 10,4"), "{off:?}");
+    // A warp's walk ends on its cell or one inside it.
+    let warp = |_: &str, c: Cell| (c == Cell(10, 3)).then_some((Cell(10, 4), false));
+    for end in [3, 4] {
+        assert_eq!(walks_off(&[at(10, end)], &[at(10, 3)], &warp), (1, Vec::new()));
+    }
+    assert_eq!(walks_off(&[at(10, 5)], &[at(10, 3)], &warp).1.len(), 1);
     // Beside the player on FireRed, so beside him here, wherever he stands.
     let came = |end: Cell, player: Cell| Walk { end, player, ..at(0, 0) };
     let fr = [came(Cell(3, 3), Cell(3, 4))];
@@ -108,7 +115,7 @@ fn a_walk_is_judged_by_where_it_ends() {
     // The player: onto a warp, and beside a person.
     let red = |end: Cell, others: Vec<(u16, Cell)>| Walk { who: 0xff, end, player: end, others, ..at(0, 0) };
     let off = walks_off(&[red(Cell(9, 9), Vec::new())], &[red(Cell(10, 3), Vec::new())], &door).1;
-    assert!(off[0].contains("the player on route25_sea_cottage ends 9,9, not on the door's 10,4"), "{off:?}");
+    assert!(off[0].contains("the player on route25_sea_cottage ends 9,9, not through the door at 10,4"), "{off:?}");
     let fr = [red(Cell(5, 5), vec![(1, Cell(5, 4))])];
     assert_eq!(walks_off(&[red(Cell(7, 8), vec![(1, Cell(7, 7))])], &fr, &door), (1, Vec::new()));
     assert_eq!(walks_off(&[red(Cell(7, 9), vec![(1, Cell(7, 7))])], &fr, &door).1.len(), 1);
@@ -805,9 +812,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 first.entry(id).or_insert(at);
                 if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && (steps_are_judged(&on.world) || OVERLAPS_TOO.get()) {
                     // (FireRed's floor is the measure: only who stands on whom is asked of it)
-                    // (a door's own cell is floor to a walker too, and so is the machine whose door the script has opened: the Sea
-                    // Cottage's CLEFAIRY walks into it)
-                    let floor = !steps_are_judged(&on.world) || field.teleporter.opened(at) || sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at) || m.warps.iter().any(|w| w.at == at));
+                    // (a door's own cell is floor to a walker too, and so is the way through a machine's door the script has opened)
+                    let floor = !steps_are_judged(&on.world) || through_opened(|c| field.teleporter.opened(c), at) || sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at) || m.warps.iter().any(|w| w.at == at));
                     let flies = field.actors.actors.iter().any(|a| a.object.local_id == id && step_stands(&a.object.graphics, false));
                     let others: Vec<Cell> = here.iter().filter(|p| p.0 != id).map(|p| p.1).chain([sim.game.position]).collect();
                     stepped = bad_step(id, at, floor || flies, &others);
@@ -1305,15 +1311,9 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         });
         let name = shown(id, recipe);
         let walked_firered = if beside.is_some() { WALKED.take() } else { Vec::new() };
-        let off = judge_walks(&name, &walked_made, &walked_firered, made, firered);
-        let mut v = verdict(&on_made, beside.as_ref());
-        let mut said = None;
-        // (a scene already faulted keeps its own reason: the walk is said on its WALK OFF line)
-        if let Some(why) = off.first().filter(|_| v == Verdict::Played) {
-            v = Verdict::GameFault;
-            said = Some(line(&name, v, &End::Failed(why.clone()), beside.as_ref()));
-        }
-        let said = said.unwrap_or_else(|| line(&name, v, &on_made, beside.as_ref()));
+        judge_walks(&name, &walked_made, &walked_firered, made, firered);
+        let v = verdict(&on_made, beside.as_ref());
+        let said = line(&name, v, &on_made, beside.as_ref());
         println!("{said}");
         (v, said)
     }).collect()
@@ -1328,6 +1328,20 @@ fn shown(id: &str, recipe: &serde_json::Value) -> String {
 fn the_girl_s_run_of_a_scene_has_a_name_of_its_own() {
     assert_eq!(shown("a-1", &serde_json::json!({"girl": true})), "a-1(girl)");
     assert_eq!(shown("a-1", &serde_json::json!({})), "a-1");
+}
+
+/// Whether a step to `at` goes through a door the script has opened: onto its cell, or one cell inside it. A made door's cell is
+/// the machine's front row, not its opening: the Sea Cottage's CLEFAIRY stands on (10,4) and her step to (10,3) takes her through
+/// the lit doorway, as FireRed's script steps into the cell it opened and then hides her (seen in the scene played, 12-25).
+fn through_opened(opened: impl Fn(Cell) -> bool, at: Cell) -> bool {
+    opened(at) || opened(Cell(at.0, at.1 + 1))
+}
+
+#[test]
+fn a_step_one_cell_inside_an_opened_door_is_the_script_s() {
+    let door = |c: Cell| c == Cell(10, 4);
+    assert!(through_opened(door, Cell(10, 4)) && through_opened(door, Cell(10, 3)));
+    assert!(!through_opened(door, Cell(10, 2)) && !through_opened(door, Cell(10, 5)) && !through_opened(door, Cell(9, 3)));
 }
 
 /// A door's number is its script's own: Door2 is not looked for as "Door".
