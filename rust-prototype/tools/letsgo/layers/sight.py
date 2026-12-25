@@ -155,6 +155,14 @@ def met_in(zone, cell):
     return next((name for name, form in zone.get("forms", {}).items() if form["cells"][y][x] == "."), None)
 
 
+SHUTTING = ("CUT_TREE", "ROCK_SMASH_ROCK", "PUSHABLE_BOULDER", "SNORLAX")
+
+
+def _shutting(npcs, cells):
+    """The cells of what shuts a way until the player earns it: nobody is moved past one (Cerulean Cave 2F: balls behind a smashable rock)."""
+    return {cells[k] for k, n in npcs.items() if k in cells and str(n.get("graphics", "")).endswith(SHUTTING)}
+
+
 def found(layer, place, zone, seen_at, field=None):
     """Moves in `layer` whoever `seen_at(cell, ball)` does not show to the nearest free cell of his spot that does.
     -> (the ids moved, [(id, reason)] of those left)."""
@@ -207,7 +215,7 @@ def found(layer, place, zone, seen_at, field=None):
             left.append((ident, WALK_REASON))      # (Let's Go's own place may still take him: below)
             continue
         ground = water if here in water else walked
-        stop = blocked | trees | stands | gates | lines | doors | set(warps.values())
+        stop = blocked | trees | stands | gates | lines | doors | set(warps.values()) | _shutting(npcs, cells)
         far = {here: 0}
         queue = deque([here])
         while queue:
@@ -241,7 +249,7 @@ def found(layer, place, zone, seen_at, field=None):
         for c in sorted(far, key=lambda c: (not all(beside(c, o) for o in company), far[c], c[1] != here[1], c[1], c[0])):
             if c == here or c in nobody or c in scripted or (c[0], c[1] + 1) in trees | (others - set(warps.values())):
                 continue
-            if not ball and parts(open_ - others, c, goals):
+            if parts(open_ - (others - set(warps.values())), c, goals):      # a ball too: until it is picked up it stands in the way
                 continue
             if not seen_at(c, ball):
                 continue
@@ -274,7 +282,8 @@ def found(layer, place, zone, seen_at, field=None):
             c = queue.popleft()
             for dx, dy in anchors.STEPS:
                 to = (c[0] + dx, c[1] + dy)
-                if pocket[c] < anchors.SIGHT_WAY and to not in pocket and to in walked and to not in gates | blocked | trees | stands:
+                if pocket[c] < anchors.SIGHT_WAY and to not in pocket and to in walked \
+                        and to not in gates | blocked | trees | stands | _shutting(npcs, cells):
                     pocket[to] = pocket[c] + 1
                     queue.append(to)
         taken = {v for k, v in cells.items() if k != ident} | doors | gates | lines

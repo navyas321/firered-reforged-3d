@@ -85,6 +85,25 @@ def test_a_ball_moves_from_behind_a_plant():
     assert (moved, left) == (["npc:1"], [])
 
 
+def test_nobody_is_moved_past_a_thing_that_shuts_the_way():
+    """Cerulean Cave 2F: three balls hidden behind a wall were set down past a smashable rock, taken without smashing it."""
+    shut = {(x, z) for x in range(20) for z in range(20) if z != 5}
+    for thing in ("ROCK_SMASH_ROCK", "CUT_TREE", "PUSHABLE_BOULDER", "SNORLAX"):
+        layer = {"cells": {"npc:1": [5, 5], "npc:2": [4, 5], "npc:3": [6, 5]}}
+        people = [npc(1, (5, 5), "ITEM_BALL"), npc(2, (4, 5), thing), npc(3, (6, 5), thing)]
+        _, (moved, left) = judged(zone_of(20, 20, shut), place_of(20, 20, people), layer, box(4.8, 6.2, 5.6, 6.2, 1.2))
+        assert "npc:1" not in moved and ("npc:1", sight.NO_CELL) in left, (thing, moved, left)
+
+
+def test_a_ball_is_not_moved_into_a_way_s_one_cell():
+    """Three Island: a ball moved into a one-cell way shut it until picked up, and the tree beside it was read as closing the way."""
+    rows = {(x, 5) for x in range(2, 10)}
+    shut = {(x, z) for x in range(20) for z in range(20)} - rows
+    layer = {"cells": {"npc:1": [5, 5], "warp:2,5": [2, 5], "warp:9,5": [9, 5]}}
+    _, (moved, _) = judged(zone_of(20, 20, shut), place_of(20, 20, [npc(1, (5, 5), "ITEM_BALL")]), layer, box(4.8, 6.2, 5.6, 6.2, 1.2))
+    assert moved == [] and layer["cells"]["npc:1"] == [5, 5]
+
+
 def test_no_free_cell_leaves_him_named():
     shut = {(x, z) for x in range(10) for z in range(10)} - {(4, 4), (5, 4)}
     zone = zone_of(10, 10, shut)
