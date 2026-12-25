@@ -1095,6 +1095,9 @@ def lay(world, maps, field=None, hand=None):
     import parted      # (it cuts with this file's cut)
 
     parted.keep(maps, zones, layers, world)      # a cave FireRed makes the only way stays it
+    import rooms
+
+    rooms.part(maps, zones, layers)      # rooms FireRed parts are not one floor
     left += walked_round(maps, zones, layers, gates)
     for name, data in files.items():
         with open(os.path.join(world, "layers", name), "w", encoding="utf-8", newline="\n") as f:

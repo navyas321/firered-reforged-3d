@@ -47,3 +47,21 @@ def test_on_every_pad_and_arrow_floor_each_one_lies_in_the_room_firered_s_way_le
         if moved:
             out.append((layer["firered"], moved))
     assert not out, out
+
+
+def test_a_gap_where_firered_has_a_wall_is_walled_and_a_broad_way_is_left():
+    fr = place(["..#..", "..#..", "..#.."], [(0, 0), (4, 0)], [(3, (1, 2)), (4, (3, 2))])
+    walked = {(x, y) for x in (0, 1, 2, 5, 6, 7) for y in range(3)} | {(3, 1), (4, 1)}
+    cells = {"warp:0,0": (0, 0), "warp:4,0": (7, 0), "npc:3": (1, 2), "npc:4": (6, 2)}
+    got = rooms.walls(fr, cells, walked)
+    assert len(got) == 1 and rooms.run_together(fr, cells, walked - got) == []
+    wide = {(x, y) for x in range(8) for y in range(6)}
+    assert rooms.walls(fr, cells, wide) == set()
+
+
+def test_the_written_layer_gets_the_wall_where_two_rooms_ran_together():
+    fr = dict(place(["..#..", "..#..", "..#.."], [(0, 0), (4, 0)], [(3, (1, 2)), (4, (3, 2))]), map_type="MAP_TYPE_INDOOR")
+    rows = ["...##...", "........", "...##..."]
+    layer = {"firered": "a", "zone": "z", "cells": {"warp:0,0": [0, 0], "warp:4,0": [7, 0], "npc:3": [1, 2], "npc:4": [6, 2]}}
+    rooms.part({"a": fr}, {"z": {"source": "w18", "cells": rows}}, [layer])
+    assert [b["what"] for b in layer["blocked"]] == ["wall"]

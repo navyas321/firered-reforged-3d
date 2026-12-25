@@ -1,6 +1,7 @@
 """A floor FireRed parts into rooms joined only by warps is parted so on the made one: each thing lies in the room its own way leads to
 (Silph 11F: GIOVANNI stood in the room the stairs reach, the pad's room empty, and 7F's rival was passed by)."""
 import anchors
+import close
 
 STEPS = anchors.STEPS
 NEAR = ((0, 0),) + tuple(STEPS)
@@ -82,3 +83,68 @@ def own(place, cells, walked, triggers=(), held=()):
             mine = [tuple(cells[i]) for i in line["events"] if i in cells and pair[room] in of(tuple(cells[i]), ours)]
             line["cells"] = [list(c) for c in sorted(set(mine))]
     return out
+
+
+GAP = 4  # the most cells a wall across a gap takes: more is no gap, and no cells are scattered to make one
+
+
+def walls(place, cells, walked, held=(), gap=GAP):
+    """Where two rooms FireRed parts are one piece of the made floor and a gap of at most `gap` cells joins them: the cells of the wall
+    across it. Everything of each room stays walked to from its own way, and no thing or way is walled over. -> {cell}."""
+    if place.get("map_type") in OUTDOORS:
+        return set()
+    theirs, _, _ = paired(place, cells, walked)
+    taken = {tuple(c) for c in cells.values()} | {tuple(c) for c in held}
+    found = {e["id"]: (tuple(e["at"]), tuple(cells[e["id"]])) for e in anchors.events(place) if e["id"] in cells}
+    by = {}
+    for ident, (at, made) in found.items():
+        room = of(at, theirs)
+        if len(room) == 1:
+            by.setdefault(min(room), []).append(made)
+    floor, out = set(walked), set()
+    beside = lambda some: {(x + dx, y + dy) for x, y in some for dx, dy in NEAR} & floor
+    for group in run_together(place, cells, walked):
+        asked = [min(of(ws[0], theirs)) for ws in group]
+        for i, room in enumerate(asked[:-1]):
+            sources = beside(by.get(room, []))
+            sinks = beside([c for other in asked[i + 1:] for c in by.get(other, [])])
+            if not sources or not sinks or sources & sinks:
+                continue
+            got = close.cut(floor, sources, sinks, floor - taken)
+            if not got or len(got) > gap:
+                continue
+            left = floor - got
+            # everything of each room stays on the piece its own way opens onto
+            whole = True
+            for r in asked:
+                ways = [m for i2, (at, m) in found.items() if i2.startswith("warp:") and of(at, theirs) == {r}]
+                reach = [p for p in parts(left) if any((w[0] + dx, w[1] + dy) in p for w in ways for dx, dy in NEAR)]
+                opened = set().union(set(), *reach)
+                for c in by.get(r, []):
+                    near = {(c[0] + dx, c[1] + dy) for dx, dy in NEAR}
+                    whole &= bool(near & opened) or not near & floor
+            if whole:
+                floor, out = left, out | got
+    return out
+
+
+def part(maps, zones, layers):
+    """Indoors on Let's Go's own floor, a gap between two rooms FireRed parts is walled (`blocked`, "wall": the maker stands a wall block),
+    with the start's shut gates as walls; then whoever lies in the other room's piece goes to his own."""
+    for layer in layers:
+        place, zone = maps[layer["firered"]], zones[layer["zone"]]
+        if not zone.get("source") or place.get("map_type") in OUTDOORS:
+            continue
+        ground = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"}
+        ground |= {tuple(c) for key in ("open", "land") for c in layer.get(key, [])}
+        ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        gates = layer.get("gates", [])
+        gated = {tuple(c) for g in gates for c in g["cells"]}
+        start = ground - {tuple(c) for g in gates if g.get("shut") for c in g["cells"]}
+        cells = {i: tuple(c) for i, c in layer["cells"].items()}
+        got = walls(place, cells, start, gated)
+        if not got:
+            continue
+        layer.setdefault("blocked", []).extend({"cell": list(c), "what": "wall"} for c in sorted(got))
+        for ident in own(place, cells, start - got, layer.get("triggers", []), gated):
+            layer["cells"][ident] = list(cells[ident])
