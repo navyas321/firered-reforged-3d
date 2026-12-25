@@ -933,3 +933,43 @@ def test_a_moves_emitter_stands_at_its_own_place_and_turned_as_it_says():
     # a placed effect is as it was
     torch = one((0.0, 1.0, 0.0), (1.571, 0.0, 0.0), world=True)
     assert 'tilt' not in torch and torch['direction'] == [0.0, 1.0, 0.0]
+
+
+def test_a_brilliant_diamond_emitter_stands_where_its_transforms_put_it_and_turned_as_they_say(monkeypatch):
+    import math
+    from types import SimpleNamespace
+    import bdsp_unity
+    from moves import bd_particles
+
+    def transform(game_object, father, p=(0, 0, 0), q=(0, 0, 0, 1), s=(1, 1, 1)):
+        return {'m_GameObject': {'m_PathID': game_object}, 'm_Father': {'m_PathID': father}, 'm_LocalPosition': dict(zip('xyz', p)),
+                'm_LocalRotation': dict(zip('xyzw', q)), 'm_LocalScale': dict(zip('xyz', s))}
+
+    half = math.sqrt(0.5)
+    trees = {
+        # the root (placed by the move itself), a holder turned a quarter about y, the emitter a metre ahead of the holder
+        'GameObject': {1: {'m_Name': 'root'}, 2: {'m_Name': 'holder'}, 3: {'m_Name': 'spray'}},
+        'Transform': {11: transform(1, 0, p=(9, 9, 9)), 12: transform(2, 11, p=(0, 2, 0), q=(0, half, 0, half)),
+                      13: transform(3, 12, p=(0, 0, 1), s=(2, 2, 2))},
+        'ParticleSystem': {23: {'m_GameObject': {'m_PathID': 3}}},
+    }
+
+    class Bundles:
+        def __init__(self, data):
+            pass
+
+        def of_type(self, kind):
+            return [SimpleNamespace(path_id=i, tree=t) for i, t in trees.get(kind, {}).items()]
+
+        def typetree(self, o):
+            return o.tree
+
+    monkeypatch.setattr(bdsp_unity, 'Bundles', Bundles)
+    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *held: {'name': name, 'size': [10, 10, 10], 'velocity': [0.0, 0.0, 5.0]})
+    monkeypatch.setattr(bd_particles, 'fires', lambda made: True)
+    monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
+    one, = bd_particles.read(b'')
+    # Unity's x is mirrored in the game: the place and the shape's turn are given mirrored; the velocity stays Unity's (the player mirrors it).
+    assert one['path'] == [[0, -100.0, 200.0, 0.0]], 'the metre ahead is a metre to the side of the turned holder, 2 m up, in units'
+    assert one['velocity'] == [5.0, 0.0, 0.0] and one['tilt'] == [0.0, round(-math.pi / 2, 4), 0.0]
+    assert one['size'] == [20, 20, 20]

@@ -376,6 +376,22 @@ def test_an_effect_models_fading_sheet_keeps_its_alpha_keys_and_draws_over():
     assert out['models/fol.glb']['sh_base03'] == {'rim': [0.0, 0.0, 0.0], 'power': 1.0}
 
 
+def test_a_light_table_is_not_laid_on_a_meshes_picture(tmp_path):
+    """PAY DAY's coin names its gold, a light table and a highlight table: multiplied in as pictures, the highlight's black left a coin
+    of yellow outlines one saw through."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    Image.new('RGBA', (8, 8), (230, 200, 28, 255)).save(tmp_path / 'pictures' / 'fxpt_coin_m.png')
+    for name in ('fxpt_cmn_lt002_m', 'fxpt_coin_hlm_m_lta'):
+        Image.new('RGBA', (8, 8), (0, 0, 0, 0)).save(tmp_path / 'pictures' / (name + '.png'))
+    words = {'_ColorTexture1BlendType': 0, '_AlphaTexture1BlendType': 0, '_ColorTexture2BlendType': 0, '_AlphaTexture2BlendType': 0}
+    further = {1: {'file': 'pictures/fxpt_cmn_lt002_m.png'}, 2: {'file': 'pictures/fxpt_coin_hlm_m_lta.png'}}
+    e = {'mesh': {}, 'picture': {'file': 'pictures/fxpt_coin_m.png'}}
+    made.bake(e, words, further, {}, str(tmp_path))
+    with Image.open(tmp_path / e['picture']['file']) as img:
+        assert img.convert('RGBA').getpixel((4, 4)) == (230, 200, 28, 255)
+
+
 def test_a_models_own_animation_settings_named_as_it_is_made_leave_nothing_out():
     model = {'do': 'model', 'at': 2, 'to': 9, 'handle': 3, 'file': 'x/made_hand.gfbmdl'}
     settings = lambda at, name: {'do': 'model_config', 'at': at, 'to': at, 'handle': 3, 'file': 'anm/%s.gfbanmcfg' % name}
