@@ -78,8 +78,44 @@ fn cover<F: bevy::ecs::query::QueryFilter>(on: bool, covered: &mut Vec<Entity>, 
     }
 }
 
-/// Whether this motion's model is drawn: of the two players' only the chosen one's.
-fn drawn(clip: &str, girl: bool) -> bool {
+/// PIKACHU's number.
+const PIKACHU: u16 = 25;
+
+/// Where a node the stage moved stood before.
+#[derive(Component)]
+pub(super) struct Shifted(Vec3);
+
+/// Moves what the stage's motion carries off (the made room's cup, lamp, shelf and sofa set, the added parts) by the frame's
+/// offset, and puts it back after the scene.
+#[allow(clippy::type_complexity)]
+pub(super) fn shift_moved(mut c: Commands, play: Res<CellPlay>, mut nodes: Query<(Entity, &Name, &mut Transform, Option<&Shifted>, Option<&ChildOf>)>, above: Query<&GlobalTransform>) {
+    let now = play.scene.as_ref().zip(play.at).map(|((scene, _), at)| scene.moved_at(at as u32).collect::<Vec<_>>());
+    for (e, name, mut place, shifted, parent) in &mut nodes {
+        let off = now.as_ref().and_then(|moved| moved.iter().find(|(names, _)| names.iter().any(|n| n == name.as_str())));
+        let Some((_, off)) = off else {
+            if let Some(was) = shifted {
+                place.translation = was.0;
+                c.entity(e).remove::<Shifted>();
+            }
+            continue;
+        };
+        let rest = shifted.map_or(place.translation, |s| s.0);
+        if shifted.is_none() {
+            c.entity(e).try_insert(Shifted(rest));
+        }
+        let mut by = Vec3::from(*off);
+        if let Some(over) = parent.and_then(|p| above.get(p.parent()).ok()) {
+            by = over.affine().inverse().transform_vector3(by);
+        }
+        place.translation = rest + by;
+    }
+}
+
+/// Whether this motion's model is drawn: of the two players' only the chosen one's, of the two partners' only PIKACHU when it follows.
+fn drawn(clip: &str, girl: bool, partner: bool) -> bool {
+    if clip.starts_with("ev0330_bd") {
+        return partner && clip.starts_with("ev0330_bd0001");
+    }
     !clip.starts_with(if girl { "ev0330_tr0001" } else { "ev0330_tr0002" })
 }
 
@@ -125,6 +161,9 @@ pub(super) fn update(
     }
     if starts(&s.game.map, !map.heights.is_empty(), working, play.scene.is_some(), play.played) {
         (play.at, play.played, play.heard) = (Some(0.), true, None);
+        if let Some((scene, _)) = &mut play.scene {
+            scene.partner = session.as_ref().is_some_and(|x| firered_native_prototype::field_move::follower_slot(&x.state).is_some_and(|i| x.state.party[i].species == PIKACHU));
+        }
         if let (Some((folder, _)), Some((scene, _))) = (zones.as_deref().and_then(|z| z.0.as_ref()), &mut play.scene) {
             if let Some((zone, _)) = super::zone_scene::shown(map, s.world.laid.as_deref(), s.game.position).first() {
                 scene.room = room_of(folder, zone);
@@ -163,7 +202,7 @@ pub(super) fn update(
 
     // One model a track, the one its latest motion moves; its motion held at the scene's frame.
     let girl = session.is_some_and(|x| x.state.girl);
-    let wanted: Vec<&Clip> = scene.clips_at(frame).into_iter().filter(|w| drawn(&w.name, girl)).collect();
+    let wanted: Vec<&Clip> = scene.clips_at(frame).into_iter().filter(|w| drawn(&w.name, girl, scene.partner)).collect();
     for (e, model, ..) in &models {
         if !wanted.iter().any(|w| w.name == model.name && w.start == model.began) {
             c.entity(e).despawn();
@@ -297,9 +336,30 @@ mod tests {
 
     #[test]
     fn of_the_two_players_the_chosen_one_is_drawn() {
-        assert!(drawn("ev0330_tr0001.gfbanmcfg", false) && !drawn("ev0330_tr0002.gfbanmcfg", false));
-        assert!(drawn("ev0330_tr0002.gfbanmcfg", true) && !drawn("ev0330_tr0001.gfbanmcfg", true));
-        assert!(drawn("ev0330_tr0006.gfbanmcfg", true) && drawn("ev0330_BG01.gfbanmcfg", false));
+        assert!(drawn("ev0330_tr0001.gfbanmcfg", false, false) && !drawn("ev0330_tr0002.gfbanmcfg", false, false));
+        assert!(drawn("ev0330_tr0002.gfbanmcfg", true, false) && !drawn("ev0330_tr0001.gfbanmcfg", true, false));
+        assert!(drawn("ev0330_tr0006.gfbanmcfg", true, false) && drawn("ev0330_BG01.gfbanmcfg", false, false));
+    }
+
+    #[test]
+    fn pikachu_is_drawn_when_it_is_the_one_following() {
+        assert!(drawn("ev0330_bd0001.gfbanmcfg", false, true));
+        assert!(!drawn("ev0330_bd0001.gfbanmcfg", false, false) && !drawn("ev0330_bd0002.gfbanmcfg", false, true));
+    }
+
+    #[test]
+    fn a_thing_the_stage_moves_goes_off_and_comes_back() {
+        let mut app = App::new();
+        let mut scene = Scene::parse(r#"{"frames":200,"camera":{"position":[[0,0,0]],"rotation":[[0,0,0,1]],"fov":1,"near":1,"far":9},"effects":[],"clips":[],"cues":[]}"#).expect("scene");
+        scene.moved = serde_json::from_str(r#"[{"nodes":["cup01_01"],"keys":[[0,8,0,0],[136,0,0,0]]}]"#).expect("moved");
+        app.insert_resource(CellPlay { scene: Some((scene, Made::parse(r#"{"format":1,"move":{"rate":60,"end":1,"steps":[]},"files":{}}"#).expect("made"))), at: Some(60.), ..default() });
+        app.add_systems(Update, shift_moved);
+        let cup = app.world_mut().spawn((Name::new("cup01_01"), Transform::from_xyz(1., 2., 3.), GlobalTransform::default())).id();
+        app.update();
+        assert_eq!(app.world().get::<Transform>(cup).map(|t| t.translation), Some(Vec3::new(9., 2., 3.)));
+        app.world_mut().resource_mut::<CellPlay>().at = None;
+        app.update();
+        assert_eq!(app.world().get::<Transform>(cup).map(|t| t.translation), Some(Vec3::new(1., 2., 3.)));
     }
 
     #[derive(Component)]

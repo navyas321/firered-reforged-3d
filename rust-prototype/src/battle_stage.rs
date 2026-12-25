@@ -311,6 +311,12 @@ pub(super) fn enabled(p: &Preferences, stages: &Stages) -> bool {
     p.battle_3d && !stages.files.is_empty()
 }
 
+/// Whether the shot stands in a set of its own (the versus shot's `backdrop`, and the intro film's two once the sky behind them has
+/// turned white): the place's scenery is not drawn then, nor the people who stand round an arena battle.
+pub(super) fn in_its_own_set(battle: bool, view: Option<super::battle_director::View>, film: Option<u32>) -> bool {
+    battle && (view == Some(super::battle_director::View::Versus) || film.is_some_and(|f| firered_native_prototype::intro_film::behind_white(f) >= 1.))
+}
+
 /// The versus shot's backdrop: speed lines in FireRed's fire colours where the place's scenery would be (BL-3233).
 #[derive(Component)]
 pub(super) struct SpeedLines;
@@ -891,9 +897,7 @@ pub(super) fn update(
     mut part_vis: Query<&mut Visibility, (With<StagePart>, Without<TargetMarker>)>,
     server: Res<AssetServer>,
 ) {
-    // The versus shot stands in a set of its own (`backdrop`): the stage's scenery is not drawn while it is on.
-    // (nor behind the intro film's two once the sky there has turned white)
-    let versus = screen.active && (director.player.view == Some(super::battle_director::View::Versus) || screen.film.is_some_and(|f| firered_native_prototype::intro_film::behind_white(f) >= 1.));
+    let versus = in_its_own_set(screen.active, director.player.view, screen.film);
     for mut visibility in &mut part_vis {
         let want = if versus { Visibility::Hidden } else { Visibility::Inherited };
         if *visibility != want {
@@ -1288,6 +1292,11 @@ pub(super) fn close_view(feet: Vec3, toward: Vec3, height: f32) -> (Vec3, Vec3) 
         d *= 1.1;
     }
     best
+}
+
+/// How tall the battle's views take a Pokemon to be: from the ground to its head where it floats in its idle.
+fn subject_height(rest: f32, float: f32) -> f32 {
+    rest + float
 }
 
 /// A close view of one Pokemon from in front of it, on the side `toward` (the foe it faces), low: the user's wind-up shot or the target's
@@ -1988,7 +1997,7 @@ pub(super) fn camera(
     // Each Pokemon's own height (the drawn size the import gave it), so every view keeps the subject whole.
     let height = |i: usize| {
         let key = director.player.kind_on(i, director.directing(), &screen.battle);
-        if catalog.has(&key) { catalog.height(&key) } else { 0.7 }
+        if catalog.has(&key) { subject_height(catalog.height(&key), catalog.float_height(&key)) } else { 0.7 }
     };
     let heights: Vec<f32> = (0..layout.count()).map(height).collect();
     let subjects: Vec<(Vec3, f32)> = heights.iter().enumerate().map(|(b, h)| (layout.battler(b), *h)).collect();
@@ -3079,6 +3088,16 @@ pub(super) fn hud_style(
 
 #[cfg(test)]
 mod tests {
+    /// DRAGONITE hovers in its idle: the battle's views took it to be as tall as it rests and its head left the frame.
+    #[test]
+    fn a_hovering_models_head_is_in_the_battles_view() {
+        use bevy::prelude::Vec3;
+        let tall = super::subject_height(2.2, 0.6);
+        assert!((tall - 2.8).abs() < 1e-5, "{tall}");
+        let (eye, look) = super::close_view(Vec3::ZERO, Vec3::new(0., 0., 5.), tall);
+        assert!(super::fits(eye, look, &[(Vec3::ZERO, 2.8)], None));
+    }
+
     /// The wide view stands where its case's numbers put it: today's, until measured ones go in.
     #[test]
     fn the_wide_view_stands_by_its_case_s_numbers() {
