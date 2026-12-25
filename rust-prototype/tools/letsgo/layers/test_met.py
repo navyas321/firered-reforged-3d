@@ -43,3 +43,15 @@ def test_a_trainer_looks_the_way_the_game_turns_him():
 def test_an_item_ball_needs_no_floor_under_it_only_beside_it():
     layer = {"zone": "z", "cells": {"warp:0,0": [0, 0], "npc:1": [4, 1]}}
     assert met.unmet(place(BALL), ZONE, layer, {}) == []
+
+
+def test_one_who_cannot_be_met_goes_to_the_nearest_cell_where_he_can():
+    """A trainer laid in a wall, and an item ball closed in: each takes the nearest free floor where it is met, and nobody else moves."""
+    zone = {"zone": "z", "cells": ["......##", "...##.##", "......##"], "spots": [], "doors": []}
+    layer = {"zone": "z", "cells": {"warp:0,0": [0, 0], "npc:1": [3, 1], "npc:2": [7, 2], "npc:3": [2, 2]}}
+    who = place(TRAINER, BALL, BALL)
+    assert [i for i, _ in met.unmet(who, zone, layer, {})] == ["npc:1", "npc:2"]
+    assert met.mend(who, zone, layer, {}) == 2
+    assert met.unmet(who, zone, layer, {}) == [] and layer["cells"]["npc:3"] == [2, 2]
+    cells = [tuple(v) for k, v in layer["cells"].items()]
+    assert len(set(cells)) == len(cells), "nobody on another"

@@ -82,6 +82,62 @@ def unmet(place, zone, layer, arrivals):
     return out
 
 
+def mend(place, zone, layer, arrivals):
+    """Each trainer and item ball of the layer that cannot be met takes the nearest free floor on which it can, where standing there
+    takes no walked cell from anything else. -> how many moved; changes layer["cells"]."""
+    moved = 0
+    for ident, _ in unmet(place, zone, layer, arrivals):
+        floor, seen, _ = _walked(layer, zone, arrivals, place)
+        x, y = layer["cells"][ident]
+        held = {tuple(v) for v in layer["cells"].values()} | {tuple(c) for t in layer.get("triggers", []) for c in t["cells"]}
+        held |= {tuple(c) for d in zone.get("doors", []) for c in d["cells"]}
+        failing = {i for i, _ in unmet(place, zone, layer, arrivals)}
+        for c in sorted(floor & seen - held, key=lambda c: (abs(c[0] - x) + abs(c[1] - y), c[1], c[0])):
+            layer["cells"][ident] = list(c)
+            after = _walked(layer, zone, arrivals, place)[1]
+            if seen - after <= {c} and {i for i, _ in unmet(place, zone, layer, arrivals)} < failing:
+                moved += 1
+                break
+            layer["cells"][ident] = [x, y]
+    return moved
+
+
+def mend_world(folder, data):
+    """`mend` over every written layer of the world. -> [report line]."""
+    return ["%s: %d trainers or item balls moved to where they can be met" % (name, n) for name, n in _each(folder, data, mend) if n]
+
+
+def _each(folder, data, step):
+    with open(os.path.join(data, "world.json"), encoding="utf-8") as f:
+        maps = {m["id"]: m for m in json.load(f)["maps"]}
+    zones, arrivals = _zones(folder)
+    for name in sorted(os.listdir(os.path.join(folder, "layers"))):
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(folder, "layers", name)
+        with open(path, encoding="utf-8") as f:
+            got = json.load(f)
+        n = sum(step(maps[x["firered"]], zones[x["zone"]], x, arrivals) for x in [got] + got.get("also", []) if x["firered"] in maps and x["zone"] in zones)
+        if n:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                json.dump(got, f, separators=(",", ":"))
+        yield name[:-5], n
+
+
+def _zones(folder):
+    """(the zones by id, the cells a door arrives on by zone)."""
+    zones, arrivals = {}, {}
+    for name in sorted(os.listdir(os.path.join(folder, "zones"))):
+        if name.endswith(".json"):
+            with open(os.path.join(folder, "zones", name), encoding="utf-8") as f:
+                zones[name[:-5]] = json.load(f)
+    for z in zones.values():
+        for d in z.get("doors", []):
+            if d.get("arrive") and d.get("to"):
+                arrivals.setdefault(d["to"], set()).add(tuple(d["arrive"]))
+    return zones, arrivals
+
+
 def world(folder, data):
     """[(place, event, FireRed cell, made cell, why)] over every written layer, and how many trainers and balls were asked."""
     with open(os.path.join(data, "world.json"), encoding="utf-8") as f:
