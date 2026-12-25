@@ -4355,3 +4355,12 @@ def test_a_red_flower_cell_holds_a_flower_patch_about_the_cells_size():
     row = next(r for r in out if r['model'] == 'pieces/f.glb')
     assert row['scale'] == [2.4, 2.4, 2.4]
     assert abs(row['at'][1] + 2.4 * (0.014 - lift) - 0.014) < 1e-3
+
+
+def test_a_gate_a_sleeper_shuts_has_no_piece():
+    """The cells a sleeping Snorlax lies on till the flute are a gate of `make: none`: nothing is stood on them, and no door's model."""
+    class Pieces:
+        def piece(self, *a, **k):
+            raise AssertionError('no model is asked for')
+
+    assert make_zone.gate_pieces(dict(cells=[[14, 70]], make='none'), dict(zone='road012'), Pieces(), print) == ([], set())
