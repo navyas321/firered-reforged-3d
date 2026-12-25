@@ -16,6 +16,11 @@ STEPS = anchors.STEPS
 LOOK = {"FACE_UP": [(0, -1)], "FACE_DOWN": [(0, 1)], "FACE_LEFT": [(-1, 0)], "FACE_RIGHT": [(1, 0)]}
 
 
+def _ledges(zone):
+    """The zone's one-way cells, each with the way it is jumped."""
+    return {(x, y): zone_form.SIDES[zone_form.LEDGES[c]] for y, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in zone_form.LEDGES}
+
+
 def _walked(layer, zone, arrivals, place):
     """What is walked from the ways into the place with every gate open, every tree and rock of FireRed's gone and everyone else standing."""
     rows = zone["cells"]
@@ -36,7 +41,7 @@ def _walked(layer, zone, arrivals, place):
     seen = set()
     for seed in seeds:
         if seed not in seen:
-            seen |= set(anchors.distances(walk, seed))
+            seen |= set(anchors.distances(walk, seed, _ledges(zone)))
     return floor, seen & walk, people
 
 
@@ -113,7 +118,7 @@ def unmet_ways(place, zone, layer, arrivals):
             continue
         ours = set()
         for c in near:
-            ours |= set(anchors.distances(floor - people, c))
+            ours |= set(anchors.distances(floor - people, c, _ledges(zone)))
         if not any(tuple(n) in ours for o in joined for n in [laid[o]] + [(laid[o][0] + dx, laid[o][1] + dy) for dx, dy in STEPS]):
             out.append((ident, "cut off from a way FireRed joins it to"))
     return out
