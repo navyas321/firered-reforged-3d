@@ -73,6 +73,25 @@ def test_a_brilliant_diamond_system_gives_the_same_record_in_its_own_frames():
     assert e['size'] == [120.0, 100.0, 80.0] and e['speed'] == 2.0 and e['follows'] is True and 'loop' not in e
 
 
+def test_a_mesh_stood_up_about_z_alone_says_its_whole_turn():
+    # FLAME WHEEL's glow: a flat disc stood up about z, which was laid flat on its side.
+    t = system()
+    t['InitialModule'].update(rotation3D=True, startRotationX=constant(0.0), startRotationY=constant(0.0), startRotation=constant(-1.5708))
+    e = bd_particles.emitter('made', t, renderer={'m_RenderMode': 4})
+    assert e['draw'] == 'mesh' and e['turn3'] == [[0.0, 0.0], [0.0, 0.0], [-1.5708, 0.0]]
+    t['InitialModule']['startRotation'] = constant(0.0)
+    assert 'turn3' not in bd_particles.emitter('made', t, renderer={'m_RenderMode': 4})
+
+
+def test_a_turn_over_life_about_x_is_read():
+    # FLAME WHEEL's band rolls about its axle: each particle its own speed between the two.
+    fast = {'minMaxState': 3, 'scalar': 3.491, 'minScalar': 2.618}
+    t = system(RotationModule={'enabled': True, 'separateAxes': True, 'curve': constant(0.0), 'x': fast, 'y': constant(0.0)})
+    assert bd_particles.emitter('made', t)['spin_across'] == [[0.1018, 0.0291], [0.0, 0.0]]
+    t['RotationModule']['separateAxes'] = False
+    assert 'spin_across' not in bd_particles.emitter('made', t)
+
+
 def test_gravity_and_a_gradient_are_read_where_the_system_has_them():
     gradient = {'m_NumColorKeys': 2, 'm_NumAlphaKeys': 2, 'key0': {'r': 1.0, 'g': 0.0, 'b': 0.0, 'a': 0.0},
                 'key1': {'r': 0.0, 'g': 0.0, 'b': 1.0, 'a': 1.0}, 'ctime0': 0, 'ctime1': 65535, 'atime0': 0, 'atime1': 65535}
