@@ -216,9 +216,17 @@ pub(super) fn update(
     made_play::lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects/cell", sprites, &camera.0, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (InWorld, InCell), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), true, false));
 }
 
+/// How often a model's player is looked for again.
+const FINDS: u8 = 8;
+
 /// Each model's motion player, found under its scene and given the model's motions.
 pub(super) fn find_players(mut c: Commands, mut graphs: ResMut<Assets<AnimationGraph>>, mut models: Query<(Entity, &mut CellModel)>, children: Query<&Children>, players: Query<(), With<AnimationPlayer>>) {
     for (e, mut model) in &mut models {
+        // A scene built again takes its player with it (its file is read a second time when the scene begins): look for the new one.
+        if model.node.as_ref().is_some_and(|(player, _)| !players.contains(*player)) && model.lost < FINDS {
+            eprintln!("[cell] {} (from frame {}): the player its motion was given to is gone, and is looked for again", model.name, model.began);
+            (model.node, model.lost) = (None, model.lost + 1);
+        }
         if model.node.is_none() {
             if let Some(player) = children.iter_descendants(e).find(|d| players.get(*d).is_ok()) {
                 let (graph, nodes) = AnimationGraph::from_clips(model.clips.clone());

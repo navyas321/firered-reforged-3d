@@ -51,6 +51,9 @@ pub const CABLE_FRAMES: u32 = CABLE_STEP * CABLE_CELLS as u32;
 /// A door's four pictures last 4 frames and a counter tick each (AnimateDoorFrame: 5 ticks), 20 frames in all.
 pub const DOOR_PICTURE: u32 = 5;
 pub const DOOR_FRAMES: u32 = 4 * DOOR_PICTURE;
+/// What BILL's way out takes from the exit door's opening to his step out of the machine (Route25_SeaCottage_EventScript_RunCellSeparator:
+/// `waitdooranim`, `delay 50`, one `walk_down`).
+const EXIT_FRAMES: u32 = DOOR_FRAMES + 66;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lamp {
@@ -274,7 +277,8 @@ impl Scene {
         self.machines = Machines::find(map);
         self.doors.retain(|d| d.cell != cell);
         self.doors.push(DoorTask { cell, opening: open, frame: 0 });
-        Some(DOOR_FRAMES + if open { self.replica_left } else { 0 })
+        // The way out plays under the replayed scene's last frames, so that BILL stands in the room when it ends and comes out once.
+        Some(DOOR_FRAMES + if open { self.replica_left.saturating_sub(EXIT_FRAMES) } else { 0 })
     }
     /// One frame of every task (60 a second).
     pub fn tick(&mut self) {
@@ -828,7 +832,7 @@ mod tests {
     }
 
     #[test]
-    fn the_exit_door_opens_the_script_only_after_the_replayed_scenes_last_frame() {
+    fn the_exit_door_opens_so_that_bill_is_out_when_the_replayed_scene_ends() {
         let world = world();
         let (map, door) = (world.map(MAP), Cell(3, 3));
         let mut scene = Scene { replica_left: 100, ..Scene::default() };
