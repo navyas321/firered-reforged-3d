@@ -1130,13 +1130,3 @@ def test_a_bridge_s_line_and_a_diagonal_barrier_lose_no_cell_to_a_later_step():
     layer = {"zone": "z", "firered": "a", "cells": {"warp:1,2": [1, 2], "trigger:1,1": [1, 1]}, "triggers": [{"events": ["trigger:1,1"], "cells": [list(c) for c in bridge]}]}
     close.trim_lines(maps, zones, layer)
     assert layer["triggers"][0]["cells"] == bridge
-
-
-def test_one_who_stands_in_a_cell_a_tree_was_laid_on_stays_on_floor():
-    """Route 12's camper: stood where a cut tree was later laid, he was moved like a sign, onto the wall beside it."""
-    room = floor(".......",
-                 "..#....")
-    one = case("cut", room, {"trees": [[2, 1], [1, 1]], "cells": {"npc:2": [2, 1]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {"npc:2": ["warp:0,0"]})
-    one["walls"] = {(x, 2) for x in range(7)}
-    close.widen([one])
-    assert tuple(one["layer"]["cells"]["npc:2"]) in room - {(2, 1), (1, 1)}, one["layer"]["cells"]["npc:2"]

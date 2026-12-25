@@ -491,13 +491,11 @@ def widen_one(case):
                 taken.add(tuple(layer["cells"][ident]))
                 continue
         elsewhere = set().union(*(r for i, r in enumerate(passed) if i not in own)) - region if regions else set()  # unparted ways are one side
-        treed = ident.startswith("npc:") and list(at) in layer.get("trees", [])      # in a tree laid since: still one who stands, and not there
-        if _touches(at, region) and not _touches(at, elsewhere) and at not in more and not treed:
+        if _touches(at, region) and not _touches(at, elsewhere) and at not in more:
             continue
-        standing = at in case["floor"] or treed
+        standing = at in case["floor"]
         ledges = case.get("ledges", set())  # one who stands is not put where only ledges lie around
-        planted = {tuple(c) for c in layer.get("trees", [])} if ident.startswith("npc:") else set()
-        fits = [c for c in (region if standing else case["walls"]) if c not in taken and c not in planted and _touches(c, region) and not _touches(c, elsewhere)
+        fits = [c for c in (region if standing else case["walls"]) if c not in taken and _touches(c, region) and not _touches(c, elsewhere)
                 and not (standing and ledges and (c in ledges or not any((c[0] + dx, c[1] + dy) in region - ledges - _shut(case, layer) for dx, dy in STEPS)))]
         if not fits and standing and ident.startswith(("sign:", "hidden:")):  # what is read hangs on a wall of its side where no floor is free
             fits = [c for c in case["walls"] if c not in taken and c not in more and _touches(c, region) and not _touches(c, elsewhere)]
