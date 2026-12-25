@@ -4550,3 +4550,12 @@ def test_a_cave_s_made_ground_reads_the_rows_of_its_rock_s_course(tmp_path, monk
         rows = worn['course_cave'][1]['whole']['rows']
         assert [r['up'] for r in rows] == [0.0, 0.37, 0.9, 1.0]
         assert rows[0]['back'] == 0.0 and abs(rows[-1]['back'] - 0.5) < 0.02
+
+
+def test_a_cave_with_a_course_stands_no_cut_of_its_rock():
+    zone = dict(zone='z', kind='cave', width=9, height=4, cells=['#' * 9] * 3 + ['.' * 9], heights=[[0] * 9] * 4)
+    edge = dict(model='cliff', length=1, top=1.0, lengths={n: [('cliff%d' % n, 0)] for n in (4, 2, 1)}, heights={})
+    dress = dict(floor={'ground': 'floor'}, wall='wall', edges={'r': edge})
+    stood = lambda ground: [p for p in make_zone.dressed(zone, dict(dress, ground=ground), ground=False) if p['model'].startswith('cliff')]
+    assert stood([]), 'no course read: the cuts stand as before'
+    assert stood([(None, {'course_cave': (None, {}, 1.0)})]) == []

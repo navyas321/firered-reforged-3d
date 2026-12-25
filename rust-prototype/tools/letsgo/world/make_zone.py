@@ -2183,6 +2183,11 @@ def tree_feet(timber, blocks):
 FLOWER_SIZE = 2.4      # Let's Go's patch is 0.37 of a cell, FireRed's bush fills its cell
 
 
+def coursed_cave(zone, dress):
+    """Whether this is a cave whose made slope wears its own rock's course (design 12-25, step 2): it stands no cuts of that rock."""
+    return zone.get('kind') == 'cave' and any('course_cave' in wear for _, wear in dress.get('ground') or ())
+
+
 def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     """(FORM.md, "Added zones") The pieces of a place Let's Go lacks: a floor piece in every cell that is not '#' or water, its floor kind's,
     and a wall piece in every '#' cell beside one by a side that is not `taken` (a building stands there). `dress`: {"floor": {floor kind: piece}, "wall": piece}.
@@ -2244,6 +2249,8 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
         if not edge['model'] or edge.get('lengths') == {}:      # no cut of this cliff fits the side: the made wall shows
             continue
         if not ground and edge['top'] and 'foot' not in edge and not edge.get('line'):      # rock only where the made ground has a side
+            if coursed_cave(zone, dress):
+                continue
             out += rock_on_sides(zone, dress, edge, letter, worn_as, under)
             continue
         heights, lengths, corner_ = edge.get('heights', {}), edge.get('lengths'), edge.get('corner')
@@ -3319,7 +3326,8 @@ def ground_of_place(world, zone, dress, under=()):
         name = cliff_row(role, zone, dress.get('cliff_sets', {}))
         course, bank = ('bare', name) if name == 'sand' else (name, name)
         return name if {'whole', 'half'} & set(cliffs.get(course, ())) and 'wall' in cliffs.get(bank, ()) else None
-    shapes = made_ground.faces(zone, tops, cliff if cliffs else None) if dress.get('ground') else {}
+    row = (lambda role: 'cave') if coursed_cave(zone, dress) else cliff if cliffs else None
+    shapes = made_ground.faces(zone, tops, row) if dress.get('ground') else {}
     chosen = {}      # role -> (donor, how it is worn): a later row of the dress says more than an earlier one
     for donor, wear in dress.get('ground') or ():
         chosen.update({role: (donor, worn_) for role, worn_ in wear.items()})
