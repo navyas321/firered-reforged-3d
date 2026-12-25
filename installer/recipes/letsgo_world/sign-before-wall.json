@@ -1,0 +1,11 @@
+{
+  "id": "sign-before-wall",
+  "areas": [
+    "town002",
+    "town006",
+    "town009"
+  ],
+  "changes": "A sign board whose cell a building reaches into stands before the wall",
+  "gains": "Signs by Pokemon Centers and Marts stand in front of the wall, not inside it",
+  "at": "2.1.1"
+}
