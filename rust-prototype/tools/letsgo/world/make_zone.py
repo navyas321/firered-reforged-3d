@@ -2971,11 +2971,15 @@ def whole_rock(faces, runs):
 def sea_rocks(zone, dress, pieces, log):
     """(pieces, their files): FireRed's rocks in the sea (`searocks`), each block of two by two and each single cell one whole rock of the
     donor's. A rock is not a side: the two corners of a side that stood there had no back and no top."""
-    edge, left = dress.get('edges', {}).get('w'), {(x, z) for x, z in zone.get('searocks', ())}
+    left = {(x, z) for x, z in zone.get('searocks', ())}
     out, files = [], set()
-    made = pieces.sea_rock(edge['from'], edge['material']) if edge and left else None
-    if left and not made:
-        log('world: %s: no whole sea rock in %s' % (zone['zone'], edge and edge['from']))
+    if not left or 'w' not in dress.get('edges', {}):
+        return out, files
+    with open(DRESS, encoding='utf-8') as f:
+        row = json.load(f)['edges']['w']      # the donor is the table's row: the made dress (kind_dress) holds the cut pieces alone
+    made = pieces.sea_rock(row['from'], row['material'])
+    if not made:
+        log('world: %s: no whole sea rock in %s' % (zone['zone'], row['from']))
     for x, z in sorted(left, key=lambda c: (c[1], c[0])) if made else ():
         if (x, z) not in left:
             continue

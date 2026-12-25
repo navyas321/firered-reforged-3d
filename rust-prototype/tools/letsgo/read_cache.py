@@ -43,8 +43,7 @@ def _passing(name):
 
 # The entry points of the two steps: what they import, however deep, is what each is made of (nothing else under this folder is).
 READ = ('read_cache.py', 'world/read.py')
-LAID = ('read_cache.py', 'layers/lay.py', 'layers/alias.py', 'layers/wall_kinds.py', 'layers/added/copy.py', 'layers/added/make.py',
-        'world/added_cells.py', 'world/skirt.py', 'arenas.py')
+LAID = ('read_cache.py', 'added_places.py', 'layers/lay.py', 'arenas.py')      # never import_letsgo_world.py: the plumbing is edited at every push
 # the reader asks these only where a thing of theirs stands (`placed`): what their makers import inside a function is not the reading's
 PLACERS = ('world/made_cameras.py', 'world/made_effects.py', 'world/made_fog.py', 'world/made_sounds.py')
 _why = {}      # the keeping's folder -> why it was not taken
