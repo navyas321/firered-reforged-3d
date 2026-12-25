@@ -1,9 +1,9 @@
 //! Where the player's game files were, and the update that adds from them by itself (BL-2928 step A2,
 //! design SETUP-what-to-add-again.md 3.3, decision D-58).
 //!
-//! - After an import works, Setup remembers the location of each file it used in `setup-choices.json` in the
+//! - After an import works or fails (not on a player's Stop), Setup remembers the location of each file it used in `setup-choices.json` in the
 //!   game folder: the path and the file's fingerprint (size and SHA-1 of its first and last MiB, never its
-//!   contents). For the keys file only its location (S-5).
+//!   contents). For the keys file only its location (S-5). The files of a failed import are added again by the next update.
 //! - During an update, a group made by an older recipe is added again as a step of the update, with no
 //!   question, when every remembered file it needs is still there and unchanged. A group that is current or
 //!   was made by a newer version is left alone (S-4).
@@ -32,6 +32,8 @@ pub struct Choices {
     pub bdsp_game: Option<Remembered>,
     pub bdsp_update: Option<Remembered>,
     pub keys: Option<Remembered>,
+    /// The sources ("FireRed", "Let's Go", "Brilliant Diamond") whose last import failed: an update adds them though no note says they were added.
+    pub unfinished: Vec<String>,
 }
 
 fn to_json(r: &Option<Remembered>) -> serde_json::Value {
@@ -66,6 +68,7 @@ pub fn read(dir: &Path) -> Choices {
         bdsp_game: from_json(&v["bdsp_game"]),
         bdsp_update: from_json(&v["bdsp_update"]),
         keys: from_json(&v["keys"]),
+        unfinished: v["unfinished"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect(),
     }
 }
 
@@ -77,6 +80,7 @@ fn write(dir: &Path, c: &Choices) -> std::io::Result<()> {
         "bdsp_game": to_json(&c.bdsp_game),
         "bdsp_update": to_json(&c.bdsp_update),
         "keys": to_json(&c.keys),
+        "unfinished": c.unfinished,
     });
     let tmp = dir.join(format!("{FILE}.tmp"));
     std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default())?;
@@ -88,14 +92,29 @@ fn remembered(path: &Path, fingerprinted: bool) -> Option<Remembered> {
     Some(Remembered { path: path.to_path_buf(), source })
 }
 
-/// After the FireRed import worked: remember the file.
+/// What a part's import does to the memory of its files: `remember` them when it ended well, and when it failed too (they were read as that game's, so
+/// the failure may be ours: the next update tries them again). A player's Stop remembers nothing.
+pub fn after_import(dir: &Path, source: &str, ended: Result<(), &str>, remember: impl FnOnce(&Path) -> std::io::Result<()>) -> std::io::Result<()> {
+    if ended == Err(crate::install::CANCELLED) {
+        return Ok(());
+    }
+    remember(dir)?;
+    let mut c = read(dir);
+    c.unfinished.retain(|s| s != source);
+    if ended.is_err() {
+        c.unfinished.push(source.into());
+    }
+    write(dir, &c)
+}
+
+/// Remember the FireRed file.
 pub fn remember_firered(dir: &Path, rom: &Path) -> std::io::Result<()> {
     let mut c = read(dir);
     c.firered = remembered(rom, true);
     write(dir, &c)
 }
 
-/// After the Let's Go import worked: remember the game, its update (or that there was none) and the keys file.
+/// Remember Let's Go's files: the game, its update (or that there was none) and the keys file.
 pub fn remember_letsgo(dir: &Path, lg: &LetsGo) -> std::io::Result<()> {
     let mut c = read(dir);
     c.letsgo_game = remembered(&lg.game.path, true);
@@ -104,7 +123,7 @@ pub fn remember_letsgo(dir: &Path, lg: &LetsGo) -> std::io::Result<()> {
     write(dir, &c)
 }
 
-/// After the Brilliant Diamond import worked: remember the game, its update (or that there was none) and the keys file.
+/// Remember Brilliant Diamond's files: the game, its update (or that there was none) and the keys file.
 pub fn remember_bdsp(dir: &Path, bd: &Bdsp) -> std::io::Result<()> {
     let mut c = read(dir);
     c.bdsp_game = remembered(&bd.game.path, true);
@@ -169,13 +188,14 @@ fn ready_by(dir: &Path, reader: &mut impl Reader) -> Ready {
     let states = notes::status(dir);
     let older = |from: &str| states.iter().any(|(r, s, _)| r.from == from && matches!(s, State::CanBeImproved(_) | State::Damaged));
     let c = read(dir);
-    if older("FireRed") {
+    let due = |from: &str| older(from) || c.unfinished.iter().any(|s| s == from);
+    if due("FireRed") {
         match &c.firered {
             Some(r) if still_there(r, reader) => out.firered = Some(r.path.clone()),
             _ => out.missing.extend(notes::stale_line(&states, "FireRed")),
         }
     }
-    if older("Let's Go") {
+    if due("Let's Go") {
         let game = c.letsgo_game.as_ref().filter(|r| still_there(r, reader));
         let update_ok = c.letsgo_update.as_ref().is_none_or(|r| still_there(r, reader));
         let keys = c.keys.as_ref().filter(|r| still_there(r, reader));
@@ -186,7 +206,7 @@ fn ready_by(dir: &Path, reader: &mut impl Reader) -> Ready {
             _ => out.missing.extend(notes::stale_line(&states, "Let's Go")),
         }
     }
-    if older("Brilliant Diamond") {
+    if due("Brilliant Diamond") {
         let game = c.bdsp_game.as_ref().filter(|r| still_there(r, reader));
         let update_ok = c.bdsp_update.as_ref().is_none_or(|r| still_there(r, reader));
         let keys = c.keys.as_ref().filter(|r| still_there(r, reader));
@@ -355,6 +375,29 @@ mod tests {
         std::fs::remove_file(dir.join(crate::system::GAME_EXE)).unwrap();
         firered_import(&dir, 1);
         assert_eq!(ready(&dir), Ready::default());
+    }
+
+    /// A new install whose Let's Go import failed has no note of it: the files are remembered all the same, and the next update adds them, until an
+    /// import of theirs ends well. A player who pressed Stop, and a source never chosen, are left alone.
+    #[test]
+    fn files_whose_import_failed_are_added_by_the_next_update() {
+        let (_g, dir) = install("choices-unfinished");
+        let (game, keys) = (dir.join("g.nsp"), dir.join("prod.keys"));
+        for (p, b) in [(&game, 1u8), (&keys, 3)] {
+            std::fs::write(p, vec![b; 2048]).unwrap();
+        }
+        let remember = |dir: &Path| {
+            let c = Choices { letsgo_game: remembered(&game, true), keys: remembered(&keys, false), ..read(dir) };
+            write(dir, &c)
+        };
+        after_import(&dir, "Let's Go", Err(crate::install::CANCELLED), remember).unwrap();
+        assert_eq!((ready(&dir), any(&dir)), (Ready::default(), false), "Stop: nothing is remembered");
+        after_import(&dir, "Let's Go", Err("Let's Go's trees could not be built"), remember).unwrap();
+        assert_eq!(ready(&dir).letsgo, Some((game.clone(), None, keys.clone())));
+        assert_eq!((ready(&dir).firered, ready(&dir).bdsp), (None, None));
+        after_import(&dir, "Let's Go", Ok(()), remember).unwrap();
+        assert_eq!(ready(&dir), Ready::default(), "it ended well: only an older note asks again");
+        assert!(any(&dir));
     }
 
     /// Let's Go needs the game, its update (when one was used) and the keys file, all still there.
