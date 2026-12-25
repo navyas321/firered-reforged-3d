@@ -971,8 +971,8 @@ mod tests {
         let bent = world.spawn((MadeSprite, MadeBend, Mesh3d(Handle::default()), MeshMaterial3d(Handle::<Bend>::default()), Transform::default(), Visibility::default())).id();
         world.run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
             mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>,
-            mut held_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), Without<MadeBend>>,
-            mut held_bend: Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), Without<MadeTwo>>| {
+            mut held_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>)>,
+            mut held_bend: Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, Without<MadeTwo>)>| {
             let picture = || serde_json::from_str::<made_move::Picture>(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
             let files = std::collections::HashMap::from([("f".to_string(), vec![
                 made_move::Emitter { picture: Some(picture()), ..Default::default() },
