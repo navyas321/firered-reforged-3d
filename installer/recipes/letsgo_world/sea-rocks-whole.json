@@ -1,22 +1,4 @@
-{
-  "id": "sea-rocks-whole",
-  "areas": [
-    "bond_bridge",
-    "five_island",
-    "five_isle_meadow",
-    "green_path",
-    "kindle_road",
-    "memorial_pillar",
-    "one_island",
-    "outcast_island",
-    "resort_gorgeous",
-    "seven_island_trainer_tower",
-    "tanoby_ruins",
-    "treasure_beach",
-    "water_labyrinth",
-    "water_path"
-  ],
-  "changes": "The rocks in the sea of the Sevii Islands are whole rocks of the game's own, not flat torn grey pieces lying on the water",
-  "gains": "Sevii sea rocks look like rocks",
-  "at": "2.1.3"
-}
+{"id":"sea-rocks-whole","areas":["birth_island_exterior","bond_bridge","cape_brink","five_island","five_isle_meadow","four_island","green_path","kindle_road","memorial_pillar","navel_rock_exterior","one_island","outcast_island","resort_gorgeous","road020","road020_2","ruin_valley","sevault_canyon","sevault_canyon_entrance","seven_island","seven_island_trainer_tower","six_island","tanoby_ruins","three_isle_port","town004","treasure_beach","two_island","water_labyrinth","water_path"],
+ "changes":"Rocks in the sea are whole rocks, and the harbours have water all round the boat",
+ "gains":"No torn grey shells on the water and no green strips beside the boat",
+ "at":"2.1.6"}

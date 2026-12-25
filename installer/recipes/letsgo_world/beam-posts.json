@@ -1,0 +1,9 @@
+{
+  "id": "beam-posts",
+  "areas": [
+    "t006gym01"
+  ],
+  "changes": "The posts of Vermilion Gym's barrier stand in the wall beside it",
+  "gains": "No unseen block where the barrier opens",
+  "at": "2.1.5"
+}

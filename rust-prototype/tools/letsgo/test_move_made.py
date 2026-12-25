@@ -756,13 +756,13 @@ def test_setup_makes_sharpen_without_its_black_part_and_holds_any_other_move_wit
 
 
 def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, monkeypatch):
-    # the whole of `make`: HYDRO PUMP (56) without its unread command, HYPER BEAM (63) without it and its cards with cut edges, THUNDER
-    # (87) without those cards; the same made-up move under another number is held
+    # the whole of `make`: HYPER BEAM (63) and THUNDER (87) without their cards with cut edges, HYDRO PUMP (56) whole now that its glow is
+    # read; the same made-up move under another number is held
     number_of = {}
 
     def read(data, number):
         number_of['now'] = number
-        return {'move': number, 'game': 'letsgo', 'unread': [{'code': '0x8c', 'at': 1}] if number != 87 else [], 'steps': []}
+        return {'move': number, 'game': 'letsgo', 'unread': [{'code': '0xa6', 'at': 1}] if number == 57 else [], 'steps': []}
 
     def merge(move, records, manifest):
         cards = [{'name': 'cloud', 'open_card': True}, {'name': 'spark'}] if number_of['now'] != 56 else [{'name': 'spark'}]
@@ -787,8 +787,8 @@ def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, mon
 
 
 def test_a_stood_in_move_drops_only_what_is_named_for_it():
-    assert {n: made.STAND_INS[n] for n in (6, 56, 63, 87, 125)} == {6: ('glint',), 56: ('0x8c',), 63: ('0x8c', 'open'), 87: ('open',),
-                                                                   125: ('glint',)}
+    assert {n: made.STAND_INS.get(n) for n in (6, 56, 63, 87, 125)} == {6: ('glint',), 56: None, 63: ('open',), 87: ('open',),
+                                                                       125: ('glint',)}      # 0x8c is read: the glow needs no stand-in
     # reports/held-moves-causes-1225: the moves one cause alone holds back, drawn with the stand-in of that cause.
     assert {made.STAND_INS[n] for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)} == {('open',)}
     assert not {14, 20, 35, 122, 128, 134} & set(made.STAND_INS), 'highlight tables get no stand-in until their rule is read (D-1730)'
@@ -1009,6 +1009,40 @@ def test_a_trail_that_fades_out_at_its_tail_is_not_held_for_that_end(tmp_path):
         return 'solid_edge' in files['a.ptcl'][0]['trail']
 
     assert marked([[0.0, 1.0]]) and not marked([[0.0, 1.0], [1.0, 0.0]])
+
+
+def test_the_game_is_said_to_play_a_models_turn_to_a_pokemon_and_no_longer_a_drawing_mode():
+    assert 'model_turn_to' in made.PLAYED and 'model_mode' not in made.PLAYED
+
+
+def test_the_game_is_said_to_play_a_model_that_goes_with_a_point():
+    assert 'model_follow' in made.PLAYED
+
+
+def test_a_two_turn_move_is_made_from_both_its_files_or_not_at_all(tmp_path, monkeypatch):
+    # FLY's strike file is its `_attack` part; the other file is the first turn's. SKY ATTACK here has a strike that does not pass.
+    def read(data, number):
+        at, held = {b'first': (1, False), b'strike': (2, False), b'bad': (2, True)}[data]
+        return {'move': number, 'game': 'letsgo', 'steps': [{'do': 'cry', 'at': at, 'to': at}], 'unread': [{'code': '0xa6', 'at': 1}] if held else []}
+
+    monkeypatch.setattr(made.lg, 'read', read)
+    monkeypatch.setattr(made, 'of_the_game', lambda numbers: numbers)
+    monkeypatch.setattr(made, 'merge', lambda move, records, manifest: {'format': made.FORMAT, 'move': move, 'files': {}})
+    for step in ('lay', 'square_ends', 'open_cards'):
+        monkeypatch.setattr(made, step, lambda *a: None)
+    monkeypatch.setattr(made.points, 'bake', lambda *a: None)
+    (tmp_path / 'waza' / 'sequence').mkdir(parents=True)
+    for name, data in (('ew019', b'first'), ('ew019_attack', b'strike'), ('ew143', b'first'), ('ew143_attack', b'bad')):
+        (tmp_path / 'waza' / 'sequence' / (name + '.bseq')).write_bytes(data)
+    out = tmp_path / 'out'
+    manifest = {'particles': {}, 'models': {}, 'moves': {'19': {}, '143': {}}}
+    assert made.make(str(tmp_path / 'waza'), str(out), manifest) == [19]
+    assert sorted(p.name for p in (out / 'made').iterdir()) == ['19.json', '19_charge.json']
+    cries = {name: json.loads((out / 'made' / name).read_text())['move']['steps'][0]['at'] for name in ('19.json', '19_charge.json')}
+    assert cries == {'19.json': 2, '19_charge.json': 1}
+    made.prune(str(out), 'letsgo', set())                  # a move no longer made leaves neither file
+    assert list((out / 'made').glob('*.json')) == []
+    assert 'away' in made.PLAYED
 
 
 def test_thunder_wave_is_made_without_its_unnamed_command():

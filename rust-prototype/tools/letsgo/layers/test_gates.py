@@ -1,6 +1,11 @@
 """Gates on made-up scripts and a made-up zone: FireRed's set-tile commands give the cells, the zone's object spots the piece."""
 import json
+import os
+import pytest
+import anchors
+import boulders
 import gates
+import things
 import walks
 from test_walks import build, place
 
@@ -126,3 +131,72 @@ def test_a_beam_shuts_the_whole_way_it_stands_in():
     rows = ["#######", "#.....#", "#######"]
     got = gates.lay({(3, 1): {1}}, [[3, 1, 3, 1]], {"spots": [], "cells": rows}, {(3, 1)}, ["secondary/vermilion_gym"])
     assert got[0]["cells"] == [[1, 1], [2, 1], [3, 1], [4, 1], [5, 1]]
+
+
+WORLD = os.environ.get("FIRERED_MADE_WORLD")
+# each boulder switch and the landings FireRed presses it from (Victory Road)
+SWITCHES = {"r023d0101": ((23, 21), [(14, 24)]), "r023d0102": ((5, 31), [(4, 20)]), "r023d0103": ((10, 15), None)}
+
+
+def floor_of(layers, zones, layer, open_vars=()):
+    zone = zones[layer["zone"]]
+    ground = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"} | {tuple(c) for c in layer.get("open", [])}
+    shut = {tuple(c) for g in layer["gates"] if g.get("shut") and not {o.get("var") for o in g.get("opens", [])} & set(open_vars) for c in g["cells"]}
+    return ground - shut - {tuple(b["cell"]) for b in layer.get("blocked", [])} - {tuple(c) for d in zone["doors"] for c in d["cells"]}
+
+
+def rocks_of(layer, place):
+    return {tuple(layer["cells"]["npc:%d" % n["local_id"]]) for n in place["npcs"] if n["graphics"].endswith("PUSHABLE_BOULDER")}
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_on_every_floor_with_a_boulder_switch_a_boulder_is_pushed_onto_it_with_every_gate_shut():
+    """Victory Road 2F (D-1825): the ladder from 1F came down beside a barrier cell whose switch lay beyond it."""
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    for layer in layers:
+        if layer["zone"] not in SWITCHES:
+            continue
+        goal, landings = SWITCHES[layer["zone"]]
+        landings = landings or [tuple(d["arrive"]) for z in zones.values() for d in z.get("doors", []) if d["to"] == layer["zone"]]
+        rocks, ground = rocks_of(layer, maps[layer["firered"]]), floor_of(layers, zones, layer)
+        for at in landings:
+            assert any(goal in boulders.pushes((ground - rocks) | {box}, box, [at]) for box in rocks), (layer["firered"], at)
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_victory_road_2f_is_walked_from_the_1f_ladder_to_the_3f_ladder():
+    """From the ladder from 1F, the first barrier shut: a boulder is pushed onto its switch and no ladder to 3F is reached. That barrier
+    open: four are. FireRed's own two barriers stand where FireRed has them."""
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    layer = next((x for x in layers if x["firered"] == "victory_road_2f"), None)
+    if layer is None:
+        pytest.skip("this world holds no Victory Road 2F")
+    place = maps["victory_road_2f"]
+    shut = {tuple(c) for g in layer["gates"] for c in g["cells"]}
+    own = {(19, 16), (19, 17), (24, 23), (24, 24)}
+    assert own <= shut and shut - own == {(11, 18), (16, 24), (17, 23)}
+    assert {o.get("var") for g in layer["gates"] if (11, 18) in [tuple(c) for c in g["cells"]] for o in g["opens"]} == {16485}
+    up = [tuple(layer["cells"]["warp:%d,%d" % tuple(w["at"])]) for w in place["warps"] if w["map"] == "victory_road_3f"]
+
+    def walked(open_vars):
+        ground = floor_of(layers, zones, layer, open_vars)
+        got = set(anchors.distances(ground, (4, 20)))
+        return got | {(x + dx, z + dz) for x, z in got for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+
+    assert not [c for c in up if c in walked(())], "the boulder is still needed: no ladder to 3F round the barrier"
+    assert {c for c in up if c in walked({16485})} == {(6, 15), (37, 21), (39, 30), (37, 31)}
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_from_every_landing_of_a_floor_with_a_boulder_switch_some_door_is_reached():
+    """The landing's own door counts: a room with one door and a gate beside it (Victory Road 2F's upper left) is left by it."""
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    for layer in layers:
+        if layer["zone"] not in SWITCHES:
+            continue
+        ground = floor_of(layers, zones, layer)
+        doors = {tuple(c) for d in zones[layer["zone"]]["doors"] for c in d["cells"]}
+        for at in (tuple(d["arrive"]) for z in zones.values() for d in z.get("doors", []) if d["to"] == layer["zone"]):
+            got = set(anchors.distances(ground, at)) if at in ground else set()
+            assert any((x + dx, z + dz) in doors for x, z in got for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1), (0, 0))), (layer["firered"], at)
+
