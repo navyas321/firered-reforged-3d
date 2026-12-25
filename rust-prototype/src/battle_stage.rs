@@ -942,7 +942,7 @@ pub(super) fn update(
         let set = if screen.film.is_some() { FarSet::Outdoor } else { map.map_or(FarSet::Outdoor, far_set) };
         // A made zone's arena is chosen by the place, an old map's by battle.json; None: the far set.
         let arena = match map {
-            Some(map) if !on_the_field(map) => made_arena(map, s.game.position.1 as usize * map.width() + s.game.position.0 as usize, s.game.surf.is_some(), |n| stages.files.contains_key(n)),
+            Some(map) if !map.heights.is_empty() => made_arena(map, s.game.position.1 as usize * map.width() + s.game.position.0 as usize, s.game.surf.is_some(), |n| stages.files.contains_key(n)),
             _ if set != FarSet::Outdoor => None,
             _ => Some(stages.by_map.get(&s.game.map).cloned().unwrap_or_else(|| "btl_N_grass".into())),
         };
@@ -2691,8 +2691,8 @@ fn spot_asked() -> bool {
     static SPOT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *SPOT.get_or_init(|| asks_spot(std::env::var(STAGE_SWITCH).ok().as_deref()))
 }
-fn stands_on_field(map: &firered_native_prototype::Map, _spot: bool) -> bool {
-    map.heights.is_empty()
+fn stands_on_field(map: &firered_native_prototype::Map, spot: bool) -> bool {
+    spot || map.heights.is_empty()
 }
 
 /// Whether a battle may be fought on the field of `map`.
