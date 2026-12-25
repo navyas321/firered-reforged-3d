@@ -1287,6 +1287,35 @@ def off_rocks_world(world):
     return out
 
 
+def at_the_players_side(place, cells, walked, found, held=()):
+    """Where a scene walks the player up to somebody (his last step faces him) and another stands at the player's side there, the other stands
+    by the first as FireRed has him: the game's first scene had BLUE behind a shelf, out of the picture (BUG-5e1a7b80). `found`: walks.read's.
+    -> the events moved."""
+    ahead = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
+    people = {tuple(n["at"]): "npc:%d" % n["local_id"] for n in place.get("npcs", []) if "at" in n}
+    out = []
+    for walk in found.walks:
+        steps = walk.get("steps") or []
+        if walk["actor"] != 255 or len(steps) < 3 or steps[-1] not in ahead:
+            continue
+        for _, end in walk["ends"]:
+            first = (end[0] + ahead[steps[-1]][0], end[1] + ahead[steps[-1]][1])
+            if people.get(first) not in cells:
+                continue
+            for dx, dy in STEPS:
+                at = (end[0] + dx, end[1] + dy)
+                ident = people.get(at)
+                if at == first or ident not in cells or ident in out:
+                    continue
+                anchor = cells[people[first]]
+                want = (anchor[0] + at[0] - first[0], anchor[1] + at[1] - first[1])
+                taken = {tuple(c) for i, c in cells.items() if i != ident} | {tuple(c) for c in held}
+                if want != tuple(cells[ident]) and want in walked and want not in taken:
+                    cells[ident] = want
+                    out.append(ident)
+    return out
+
+
 # FireRed's Pokemon that only stand about (no script), by their graphics' names, with their numbers.
 PENNED = {"SLOWPOKE": 79, "VOLTORB": 100, "CHANSEY": 113, "KANGASKHAN": 115, "LAPRAS": 131}
 
