@@ -5091,6 +5091,39 @@ fainted!".into(), id: None },
         }
     }
 
+    /// A double's two send-outs each play their own light on their own Pokemon, and each ball is gone 8 frames after its own
+    /// opening.
+    #[test]
+    fn a_doubles_two_send_outs_each_play_their_own_light() {
+        let made = firered_native_prototype::made_move::Made::parse(
+            r#"{"format":1,"marks":{"land":140,"appear":151,"shown":155,"grown":185,"ball_gone":158},"move":{"rate":60,"end":250,"steps":[]},"files":{}}"#,
+        )
+        .expect("the made-up send-out reads");
+        let files: &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> = Box::leak(Box::new([("ee420", made)].into_iter().collect()));
+        let dt = 1. / 60.;
+        let mut p = Player { light_files: Some(files), ..Default::default() };
+        let opening = vec!["TWINS ELI & ANNE\nwould like to battle!".to_string(), "TWINS ELI & ANNE sent\nout CLEFAIRY and JIGGLYPUFF!".to_string()];
+        p.begin(start_beats_from(&opening, "Charmander", &[]));
+        p.doubles = true;
+        let mut both = false;
+        for _ in 0..4000 {
+            p.step(dt, p.waiting_for_button(), false);
+            if let (Some(a), Some(b)) = (p.look.as_ref(), p.second_look.as_ref()) {
+                both = true;
+                assert_eq!((a.move_id.as_str(), b.move_id.as_str()), ("ee420", "ee420"));
+                assert_eq!((a.side & 1, b.side & 1), (1, 1));
+                assert_ne!(a.side, b.side, "each at its own Pokemon");
+                if a.t * 60. > 160. && b.t * 60. > 160. {
+                    assert_eq!((p.ball.filter(|_| p.ball_side & 1 == 1), p.second.ball), (None, None), "both balls are gone");
+                }
+            }
+            if p.choosing() {
+                break;
+            }
+        }
+        assert!(both, "two lights at once");
+    }
+
     /// R-2 D-9: a double's opening sends both Pokemon of a side out together (FireRed's Task_StartSendOutAnim sends both flanks, battle_controller_opponent.c
     /// 1653-1671), through the real path (the opening's beats, the director's steps): the foe's pair, then the player's. Two balls fly at
     /// once from the person's hands (the second foe person throws the right one, else the first), the two Pokemon stand at the same
