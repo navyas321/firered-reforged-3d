@@ -1,0 +1,33 @@
+{
+  "id": "world-soft-distance",
+  "areas": [
+    "forest001",
+    "r004d0102",
+    "r004d0103",
+    "r010d0101",
+    "r010d0102",
+    "r023d0101",
+    "r023d0102",
+    "r023d0103",
+    "t005r0302",
+    "t005r0303",
+    "t005r0304",
+    "t005r0305",
+    "t005r0306",
+    "t008gym01",
+    "t009r0201",
+    "t009r0202",
+    "t009r0203",
+    "t009r0204",
+    "t010champ02",
+    "t010champ03",
+    "t010champ04",
+    "t010champ06",
+    "t011r0401",
+    "town004",
+    "town007"
+  ],
+  "changes": "Mists, torch fires, drips and the fountain of the world thin where they meet walls and people over the distance their own files give",
+  "gains": "Effects in caves, towers and towns meet the things behind them as their files say: mostly over a shorter distance than before",
+  "at": "2.1.5"
+}

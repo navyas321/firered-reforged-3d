@@ -204,6 +204,18 @@ def test_an_emitter_wears_a_picture_that_lies_in_another_effects_file(tmp_path, 
     assert asked == ['shared'] and trade.with_pictures([{'name': 'light'}], slots)[0]['picture'] == {'file': 'pictures/glow.png', 'across': 2, 'down': 1, 'frames': 2}
 
 
+def test_a_scenes_emitter_keeps_how_it_thins_by_the_scene(tmp_path, monkeypatch):
+    """The scene's import took each emitter's name and pictures alone, so every smoke card was drawn hard."""
+    import lg_particle
+    from moves import made
+    monkeypatch.setattr(lg_particle, 'read', lambda data: {'emitters': [{'name': 'smoke', 'slots': [], 'soft': 1.5, 'near_fade': [0.2, 0.5]},
+                                                                        {'name': 'light', 'slots': []}], 'pictures': {}, 'bntx': None})
+    slots = trade.slots_of(b'', str(tmp_path / 'out' / 'pictures'))
+    got = trade.worn('s.ptcl', [{'name': 'smoke'}, {'name': 'light'}], slots, {}, str(tmp_path / 'out'))
+    assert (got[0]['soft'], got[0]['near_fade']) == (1.5, [0.2, 0.5])
+    assert 'soft' not in got[1] and 'near_fade' not in got[1]
+
+
 def test_the_path_one_pokemon_is_moved_on_is_read_frame_by_frame_for_another_to_walk():
     # standing 1 m up, coming down while it walks along -z (turned about), then still; the last key sends it off: not walked
     keys = [(0, [100.0, 46.0, 200.0]), (1, [100.0, 10.0, 190.0]), (2, [100.0, 10.0, 190.0]), (3, [0.0, 10.0, 0.0])]
