@@ -1059,3 +1059,21 @@ def test_three_heights_meeting_at_a_corner_leave_no_hole_in_the_low_rock(monkeyp
         return False
     missed = [(x / 16, z / 16) for x in range(1, 32) for z in range(1, 48) if not covered(x / 16 + 0.001, z / 16 + 0.002)]
     assert not missed, missed[:6]
+
+
+def test_the_end_under_the_edge_beside_a_drawn_back_crest_looks_at_the_gap(monkeypatch):
+    """Tanoby Ruins by the shrine (BUG-5e1a7b33): the closing end stood with its back to whoever could see into the lean's gap."""
+    cells = ['##', '##']
+    zone = dict(kind='route', cells=cells, walls=['r?', 'rr'], floor=['gg', 'gg'], floor_kinds={'g': 'grass'})
+    half = {}
+    for z in range(2):
+        for x, here in enumerate([(0.31, 'rock'), (1.31, 'grass' if z == 0 else 'rock')]):
+            for i in (2 * x, 2 * x + 1):
+                half[i, 2 * z] = half[i, 2 * z + 1] = here
+    monkeypatch.setattr(made_ground, 'surface', lambda z, t: dict(half))
+    out = made_ground.faces(zone, {'r': 1.0})
+    ends = [q for quads in out.values() for q in quads if len(q) == 4 and {p[2] for p in q} == {1.0} and len({p[1] for p in q}) > 1]
+    assert ends, 'the end is closed'
+    for a, b, c, d in ends:
+        u, v = [c[n] - a[n] for n in range(3)], [d[n] - b[n] for n in range(3)]
+        assert u[0] * v[1] - u[1] * v[0] > 0, 'it looks south, at the run that was drawn back'

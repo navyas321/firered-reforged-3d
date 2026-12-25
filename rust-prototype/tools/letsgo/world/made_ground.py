@@ -848,7 +848,7 @@ def faces(zone, tops, row=None):
                 pair = [point, edge], [point, lines[n][-1]]
                 if point != (v[0] / 2, point[1], v[1] / 2):
                     continue
-                look = (step_ if along_x else 0, 0 if along_x else step_)      # toward where the crest has gone
+                look = (-step_ if along_x else 0, 0 if along_x else -step_)      # back at the run, where the crest was drawn from
                 way = (look[1], -look[0])
                 face(*sorted(pair, key=lambda line: line[-1][0] * way[0] + line[-1][2] * way[1]))
         # where an upright run goes on from this end, its face looks at the gap the lean leaves: the end triangle closes it

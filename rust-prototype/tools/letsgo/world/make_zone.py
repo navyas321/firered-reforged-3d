@@ -3906,17 +3906,15 @@ LAND_BOULDER = 'r023d0101'      # whose boulder stands on a cell the layers shut
 SHUT_EDGES = {'fence': 'f', 'rock': 'w', 'made_rock': 'w', 'bush': 'b', 'wall': 'b'}
 
 
-def wall_material(world, name):
-    """The name of the wall material (`wall...`) with the most faces in the zone `name`'s written model, else None."""
-    faces = material_faces(world, name)
-    faces = {m: n for m, n in faces.items() if m.startswith('wall')}
-    return max(sorted(faces), key=faces.get) if faces else None
-
-
-def cliff_material(world, name):
-    """The name of the cliff material (`cliff...`) with the most faces in the zone `name`'s written model, else None."""
-    faces = {m: n for m, n in material_faces(world, name).items() if m.startswith('cliff')}
-    return max(sorted(faces), key=faces.get) if faces else None
+def own_material(world, name):
+    """The material of the zone `name`'s written model that a block of its own wears: its wall's, else its cliff's or rock's, else its
+    commonest (never the black plane or a cave's ceiling); None where it has no model."""
+    faces = {m: n for m, n in material_faces(world, name).items() if not m.startswith(('bm_combg', 'tenjo'))}
+    for word in ('wall', 'cliff', 'rock', ''):
+        named = {m: n for m, n in faces.items() if m.startswith(word)}
+        if named:
+            return max(sorted(named), key=named.get)
+    return None
 
 
 def garden(world, name):
@@ -4034,24 +4032,17 @@ def made_blocked(rows, zone, pieces, log, hops=None):
             out.append(dict(model=made[0], at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1]))
             files.update([made[0], *made[1]])
             continue
-        # a Let's Go room's shut cell wears that room's own wall (its model's commonest wall material)
-        if not outdoor and what != 'tree' and zone.get('source', {}).get('room') and zone.get('kind') == 'room':
-            own_material = wall_material(pieces.world, zone['zone'])
-            made = own_material and pieces.worn_rule('dress_wall', zone['zone'], own_material)
-            if made:
-                out.append(dict(model=made[0], at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1]))
-                files.update([made[0], *made[1]])
-                continue
-        # a Let's Go cave's shut cell wears that cave's own cliff: the plain cave kind's wall is another cave's ground (BUG-5e1a7b72)
-        if not outdoor and zone.get('source') and zone.get('kind') == 'cave':
-            own_material = cliff_material(pieces.world, zone['zone'])
-            made = own_material and pieces.worn_rule('dress_wall', zone['zone'], own_material)
+        # a place of Let's Go's wears its own model's wall, a room, a cave or a pier alike: never another place's set (BUG-147b0868,
+        # BUG-3a6e2412, BUG-5e1a7b72: Oak's lab's mint wall and Mt. Moon's tan stood where a place had none named)
+        if what != 'tree' and zone.get('source'):
+            worn_material = own_material(pieces.world, zone['zone'])
+            made = worn_material and pieces.worn_rule('dress_wall', zone['zone'], worn_material)
             if made:
                 out.append(dict(model=made[0], at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1]))
                 files.update([made[0], *made[1]])
                 continue
         # indoors the room's wall (a gate house is a room too); a cave's own; outdoors a tree is the town's
-        worn_dress = dress('town' if outdoor and what == 'tree' else own_dress(zone) or ('cave' if outdoor or zone.get('kind') == 'cave' else dress_kind(zone) or 'room'))
+        worn_dress = dress('town' if outdoor and what == 'tree' else own_dress(zone) or ('town' if outdoor else dress_kind(zone) or 'room'))
         size = worn_dress.get('wall_scale', 1)
         out.append(dict(model=worn_dress['wall'], at=[x + 0.5, round(height(x, z) + worn_dress.get('wall_lift', 0), 4), z + 0.5], turn=0, scale=[size, size, size]))
     if at_sea:      # a rock in the water is a whole rock of the sea's: a side piece has no back and no top (One Island's harbour)

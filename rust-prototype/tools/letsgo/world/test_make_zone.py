@@ -4911,23 +4911,53 @@ def test_the_sea_under_a_harbour_hall_reaches_into_the_next_place_south():
     assert make_zone.made_blocked([dict(cell=[4, 1], what='rock')], zones['beach'], Pieces(), print) == ([], set())
 
 
-def test_a_shut_cell_of_a_let_s_go_cave_wears_that_cave_s_own_cliff(monkeypatch):
-    """Seafoam B4F (BUG-5e1a7b72): the blocks stood in its blind walls wore the plain cave's wall, Mt. Moon's tan ground."""
+def test_a_shut_cell_of_a_place_of_let_s_go_s_wears_that_place_s_own_wall(monkeypatch):
+    """Seafoam's cubes wore Mt. Moon's wall and the S.S. Anne's pier Oak's lab's (BUG-5e1a7b72, BUG-3a6e2412): a set of a place the block
+    does not stand in."""
     class Pieces:
         world = work = romfs = None
-        made = {('dress', 'cave'): (dict(wall='pieces/moon.glb'), set())}
+        made = {('dress', k): (dict(wall='pieces/%s.glb' % k), set()) for k in ('cave', 'room', 'town')}
 
         def worn_rule(self, kind, zone, material):
-            return 'pieces/%s-%s-%s.glb' % (kind, zone, material), {'a.png'}, 1.0, False
+            return 'pieces/%s-%s.glb' % (zone, material), {'a.png'}, 1.0, False
 
         def piece(self, what):
             return None
-    monkeypatch.setattr(make_zone, 'material_faces', lambda world, name: {'tenjo_01': 900, 'cliff001_01_own': 500, 'cliff002_01_own': 200})
-    zone = dict(zone='seafoam', kind='cave', cells=['.....', '..#..', '.....'], source=dict(pack='p'))
-    rows, files = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], zone, Pieces(), print)
-    assert [r['model'] for r in rows] == ['pieces/dress_wall-seafoam-cliff001_01_own.glb'] and 'a.png' in files
-    rows, _ = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], dict(zone, source=None), Pieces(), print)
-    assert [r['model'] for r in rows] == ['pieces/moon.glb']
+    models = dict(seafoam={'tenjo_01': 900, 'cliff001_own': 500, 'cliff002_own': 200}, pier={'bm_combg': 900, 'tile_own': 30, 'sea_own': 10},
+                  house={'floor_own': 900, 'wall01_own': 100})
+    monkeypatch.setattr(make_zone, 'material_faces', lambda world, name: models[name])
+    wanted = dict(seafoam=('cave', 'cliff001_own'), pier=('room', 'tile_own'), house=('room', 'wall01_own'))
+    for name, (kind, material) in wanted.items():
+        for source in (dict(pack='p'), dict(room='r/r_00')):
+            zone = dict(zone=name, kind=kind, cells=['.....', '..#..', '.....'], source=source)
+            rows, files = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], zone, Pieces(), print)
+            assert [r['model'] for r in rows] == ['pieces/%s-%s.glb' % (name, material)] and 'a.png' in files, name
+    made = dict(zone='path', kind='route', cells=['.....', '..#..', '.....'])
+    rows, _ = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], made, Pieces(), print)
+    assert [r['model'] for r in rows] == ['pieces/town.glb'], 'in the open the town is hedged: no cave wall'
+    Pieces.made[('dress', 'cave_seafoam')] = (dict(wall='pieces/ice.glb'), set())
+    made = dict(zone='icefall_cave_b1f', kind='cave', tileset='seafoam_islands', cells=['.....', '..#..', '.....'])
+    rows, _ = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], made, Pieces(), print)
+    assert [r['model'] for r in rows] == ['pieces/ice.glb'], "a made cave wears the nearest kind by FireRed's tileset"
+
+
+@pytest.mark.skipif(not os.environ.get('FIRERED_MADE_WORLD'), reason='FIRERED_MADE_WORLD names no made world')
+def test_no_made_place_falls_to_a_set_nobody_named():
+    """Over every place of a made world: a place of Let's Go's has a material of its own; a room made for FireRed's is never given the
+    plain room's (Oak's lab's) for want of a row."""
+    world = os.environ['FIRERED_MADE_WORLD']
+    with open(os.path.join(world, 'index.json'), encoding='utf-8') as f:
+        names = json.load(f)['zones']
+    wrong = []
+    for name in names:
+        with open(os.path.join(world, 'zones', name + '.json'), encoding='utf-8') as f:
+            zone = json.load(f)
+        if zone.get('source'):
+            if not make_zone.own_material(world, name):
+                wrong.append((name, 'no material of its own'))
+        elif zone.get('kind') == 'room' and make_zone.dress_kind(zone) == 'room':
+            wrong.append((name, 'the plain room'))
+    assert not wrong, wrong
 
 
 def test_a_current_s_sheet_tells_its_own_rate():
