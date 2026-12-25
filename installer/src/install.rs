@@ -555,10 +555,10 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             if let Err(e) = crate::notes::write(&plan.dir, &made) {
                 cx.log(&format!("import note not written: {e}"));
             }
-            // D-58: where the file was, so an update can add from it again by itself.
-            if let Err(e) = crate::choices::remember_firered(&plan.dir, &rom.path) {
-                cx.log(&format!("file location not remembered: {e}"));
-            }
+        }
+        // D-58: where the file was, so an update can add from it again by itself.
+        if let Err(e) = crate::choices::after_import(&plan.dir, "FireRed", result.as_ref().map(|_| ()).map_err(String::as_str), |dir| crate::choices::remember_firered(dir, &rom.path)) {
+            cx.log(&format!("file location not remembered: {e}"));
         }
         cx.mark("FireRed: ended");
         finish_part(&mut cx, index, result, if nothing { ALREADY_ADDED } else { "Battle sprites, music and sounds are ready." });
@@ -596,9 +596,9 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             if let Err(e) = crate::notes::write(&plan.dir, &made) {
                 cx.log(&format!("import note not written: {e}"));
             }
-            if let Err(e) = crate::choices::remember_letsgo(&plan.dir, lg) {
-                cx.log(&format!("file locations not remembered: {e}"));
-            }
+        }
+        if let Err(e) = crate::choices::after_import(&plan.dir, "Let's Go", result.as_ref().map(|_| ()).map_err(String::as_str), |dir| crate::choices::remember_letsgo(dir, lg)) {
+            cx.log(&format!("file locations not remembered: {e}"));
         }
         cx.mark("Let's Go: ended");
         let ok = match &result {
@@ -666,10 +666,8 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             }
         }
         // BUG-6d8abaac: an update can add these models again by itself only from files Setup remembers.
-        if result.is_ok() {
-            if let Err(e) = crate::choices::remember_bdsp(&plan.dir, bd) {
-                cx.log(&format!("file locations not remembered: {e}"));
-            }
+        if let Err(e) = crate::choices::after_import(&plan.dir, "Brilliant Diamond", result.as_ref().map(|_| ()).map_err(String::as_str), |dir| crate::choices::remember_bdsp(dir, bd)) {
+            cx.log(&format!("file locations not remembered: {e}"));
         }
         cx.mark(&format!("Brilliant Diamond: ended, {:.1} min", bd_began.elapsed().as_secs_f64() / 60.0));
         finish_part(&mut cx, index, result, if nothing { ALREADY_ADDED } else { "The Pokémon beyond the first 151 are ready." });

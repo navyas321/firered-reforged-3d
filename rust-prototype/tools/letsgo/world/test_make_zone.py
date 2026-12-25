@@ -3635,6 +3635,40 @@ def test_two_workers_may_write_the_same_file_of_the_world(tmp_path):
     assert into.read_bytes() == b'piece' and [p.name for p in into.parent.glob('a.glb*') if p.name != 'a.glb.part'] == ['a.glb']
 
 
+def test_a_piece_another_worker_is_just_replacing_stops_no_place(tmp_path, monkeypatch):
+    """Two places make one piece at once: Windows refuses the second worker's replace AND its read while the first's file is coming in (12-25:
+    two places left unmade on a player's Setup). The writer asks again; a file already there with these bytes is not written a second time."""
+    import builtins
+    into = tmp_path / 'pieces' / 'a.glb'
+    into.parent.mkdir()
+    refused = {'replace': 1, 'read': 2}
+    real_open, real_replace, replaced = builtins.open, os.replace, []
+
+    def busy_open(file, mode='r', *a, **k):
+        if str(file) == str(into) and mode == 'rb' and refused['read']:
+            refused['read'] -= 1
+            raise PermissionError(13, 'Permission denied', str(file))
+        return real_open(file, mode, *a, **k)
+
+    def busy_replace(a, b):
+        if refused['replace']:      # the other worker's lands as this one is refused
+            refused['replace'] -= 1
+            with real_open(b, 'wb') as f:
+                f.write(b'piece')
+            raise PermissionError(13, 'Permission denied', str(a), None, str(b))
+        replaced.append(b)
+        real_replace(a, b)
+
+    monkeypatch.setattr(builtins, 'open', busy_open)
+    monkeypatch.setattr(os, 'replace', busy_replace)
+    make_zone.write(str(into), b'piece')
+    make_zone.write(str(into), b'piece')
+    monkeypatch.undo()
+    assert into.read_bytes() == b'piece' and replaced == [] and [p.name for p in into.parent.iterdir()] == ['a.glb'] and refused == {'replace': 0, 'read': 0}
+    make_zone.write(str(into), b'other bytes')
+    assert into.read_bytes() == b'other bytes'
+
+
 def made_up_reads():
     """A worker's setup for the test below: the made-up source in place of Let's Go's files (a worker process sees no monkeypatch)."""
     model, settings, _ = made_up()
