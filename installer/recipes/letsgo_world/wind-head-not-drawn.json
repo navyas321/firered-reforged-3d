@@ -1,0 +1,5 @@
+{"id":"wind-head-not-drawn",
+ "areas":["road017"],
+ "changes":"the wind of the Cycling Road is drawn as its lines alone",
+ "gains":"No white ovals in the air and on the ground round the Cycling Road",
+ "at":"2.2.0"}
