@@ -2200,6 +2200,24 @@ mod tests {
     }
 
     #[test]
+    fn a_card_moves_out_from_its_emitters_upright_axis_at_its_outward_speed_under_its_drag() {
+        // BILL's scene: the burst's ground smoke, 7 a frame out, a drag of 0.97: 10.2 frames' way by the twelfth.
+        let of = |more: &str, frame: f32| {
+            let m = Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":60,"end":200,"steps":[{{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}}]}},"files":{{"f":[{{"count":1,"life":100,"size":[5,5,5],"shape":"circle","radius":[10,10,10],"drag":0.97{more}}}]}}}}"#
+            ))
+            .expect("the made-up move reads");
+            m.sprites(frame, anchor)[0].pos
+        };
+        let out = |p: [f32; 3]| (p[0] * p[0] + (p[2] - 1.) * (p[2] - 1.)).sqrt();
+        let run = (1. - 0.97f32.powf(12.)) / 0.03;
+        let (born, later) = (of(r#","outward":7"#, 0.), of(r#","outward":7"#, 12.));
+        assert!((out(later) - out(born) - 0.07 * run).abs() < 0.02, "{born:?} {later:?}");
+        assert!((later[1] - born[1]).abs() < 1e-4, "outward is level: {born:?} {later:?}");
+        assert!((out(of("", 12.)) - out(of("", 0.))).abs() < 1e-4, "no number, no way out");
+    }
+
+    #[test]
     fn a_particle_keeps_a_share_of_its_speed_and_falls_as_its_emitter_says() {
         let m = Made::parse(
             r#"{"format":1,"move":{"rate":60,"end":200,"steps":[{"at":0,"to":100,"do":"particle","handle":1,"file":"made.ptcl"}]},
