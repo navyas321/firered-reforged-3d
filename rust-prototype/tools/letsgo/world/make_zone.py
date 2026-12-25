@@ -2626,8 +2626,9 @@ def mounds(zone, kind, pieces, log):
 
 
 def top_rocks(zone, kind, pieces, tops, taken):
-    """(pieces, files) of the boulders on a made cave's tops (design 12-25, step 6): of the shut cells three steps and more from every
-    cell that is not shut, one in five takes one of the kind's own (dress.json `lone`), sunk a tenth into its top; none where `taken`."""
+    """(pieces, files) of the boulders on a made cave's tops: a shut cell three steps from the nearest cell that is not shut takes one of
+    the kind's own (dress.json `lone`) where x + z is even, one farther in where x and z both are, sunk a tenth into its top; none where
+    `taken`."""
     with open(DRESS, encoding='utf-8') as f:
         lone = json.load(f)['kinds'].get(kind, {}).get('lone')
     if not lone or zone.get('kind') != 'cave':
@@ -2638,7 +2639,10 @@ def top_rocks(zone, kind, pieces, tops, taken):
     out, files = [], set()
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
-            if c != '#' or (7 * x + 13 * z) % 5 or (x, z) in taken or any(abs(x - a) + abs(z - b) < 3 for a, b in walked):
+            if c != '#' or (x, z) in taken:
+                continue
+            steps = min((abs(x - a) + abs(z - b) for a, b in walked), default=0)
+            if steps < 3 or (x + z) % 2 or (steps > 3 and x % 2):
                 continue
             made = pieces.boulder(lone['from'], len(out)) if lone.get('boulder') else pieces.part(lone['from'], lone['parts'][len(out) % len(lone['parts'])])
             if not made:

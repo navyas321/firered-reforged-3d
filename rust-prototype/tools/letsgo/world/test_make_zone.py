@@ -4574,7 +4574,8 @@ def test_rock_stands_on_a_cave_s_tops_far_from_a_walk(tmp_path):
     zone = dict(zone='z', kind='cave', cells=['.' + '#' * 11] + ['#' * 12] * 11)
     tops = {'r': 1.0}
     rows, files = make_zone.top_rocks(zone, 'cave', Pieces(), tops, {(5, 5)})
-    far = [(x, z) for z in range(12) for x in range(12) if x + z >= 3 and (7 * x + 13 * z) % 5 == 0 and (x, z) != (5, 5)]
+    # the one open cell is the corner: x + z steps from it; three steps (an odd sum) take none, farther in x and z are both even
+    far = [(x, z) for z in range(12) for x in range(12) if x + z > 3 and not x % 2 and not z % 2 and (x, z) != (5, 5)]
     assert sorted((int(r['at'][0]), int(r['at'][2])) for r in rows) == sorted(far)
     half = make_zone.made_ground.surface(zone, tops)
     assert all(r['at'][1] == round(half[2 * int(r['at'][0]), 2 * int(r['at'][2])][0] - 0.1, 4) and r['scale'] == [0.5] * 3 for r in rows)
@@ -4582,3 +4583,20 @@ def test_rock_stands_on_a_cave_s_tops_far_from_a_walk(tmp_path):
     assert make_zone.top_rocks(dict(zone, kind='route'), 'cave', Pieces(), tops, set()) == ([], set())
     rows, _ = make_zone.top_rocks(zone, 'cave_seafoam', Pieces(), tops, set())
     assert rows and all('iwa' in r['model'] for r in rows)
+
+
+def test_a_thick_cave_wall_carries_boulders_along_its_middle():
+    class Pieces:
+        low = {}
+
+        def boulder(self, source, n):
+            return 'pieces/b.glb', set(), 2.0, False
+
+        def part(self, source, name):
+            return 'pieces/b.glb', set(), 2.0, False
+    zone = dict(zone='z', kind='cave', cells=['.' * 9] + ['#' * 9] * 5 + ['.' * 9])
+    rows, _ = make_zone.top_rocks(zone, 'cave', Pieces(), {'r': 1.0}, set())
+    assert 4 <= sum(int(r['at'][2]) == 3 for r in rows) <= 5 and all(int(r['at'][2]) == 3 for r in rows)
+    zone = dict(zone='z', kind='cave', cells=['.' * 14] + ['.' + '#' * 12 + '.'] * 12 + ['.' * 14])
+    rows, _ = make_zone.top_rocks(zone, 'cave', Pieces(), {'r': 1.0}, set())
+    assert rows and all(3 <= r['at'][0] - 0.5 <= 10 and 3 <= r['at'][2] - 0.5 <= 10 for r in rows)
