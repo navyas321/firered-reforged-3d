@@ -515,7 +515,10 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     };
     for n in 0..6000u32 {
         let press = waits_for_a_message(&app) && n % 4 == 0;
+        // (a start on a trigger's own cell plays its whole scene here: what is said is the scene's, on this grid as on the other)
+        hear(&app, &mut heard, &mut speakers);
         run_frame(&mut app, press);
+        hear(&app, &mut heard, &mut speakers);
         // (a start on a trigger's own cell fights its battle here, before the scene's own step: it is that scene's battle too)
         if battle_on(&app) {
             battles.push(foe(&app));
@@ -740,7 +743,10 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let tagged = speakers.iter().find(|t| bad_tag(t)).map(|t| format!("{TAGGED}{t}"));
             let gone = |at: Cell, was: Cell| (at.0 - was.0, at.1 - was.1);
             let moved = people.iter().filter_map(|&(id, at)| first.get(&id).map(|&was| (id, gone(at, was)))).chain([(0, players_move(sim.game.map == stood_at.0, sim.game.position, stood_at.1))]).collect();
-            let did = Changes { speakers: std::mem::take(&mut speakers), battles: std::mem::take(&mut battles), moved, walked, ..changes((&before.0, &before.1), (&after.0, &after.1)) };
+            let mut did = Changes { speakers: std::mem::take(&mut speakers), battles: std::mem::take(&mut battles), moved, walked, ..changes((&before.0, &before.1), (&after.0, &after.1)) };
+            for flag in not_compared(about) {
+                did.flags.remove(&flag);
+            }
             // A script the game cannot go on with leaves the story where it was, however the flags read.
             let cut = Some(&field.ended_because).filter(|e| !e.is_empty()).map(|e| format!("the script ended early at {}: {e}", field.script_label));
             let missed = (!expects.is_empty()).then(|| {
@@ -755,7 +761,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 return End::Failed(why);
             }
             let left = left_to_ask(facts, sim.game.position, &trail, stood_at.1);
-            let off = unheld(&still_the_player_s(left.iter(), stood_last.unwrap_or(sim.game.position), walked), of_start_map(&people, &sim.game.map, &stood_at.0), players_cell(&sim.game.map, &stood_at.0, sim.game.position, stood_last));
+            // (where the scene walked him out by a door, that door's cell is the made place's own, not the list's)
+            let out_by_a_door = sim.game.map != stood_at.0 && stood_last.is_some_and(|c| sim.world.maps.iter().find(|m| m.id == stood_at.0).is_some_and(|m| m.warps.iter().any(|w| w.at == c)));
+            let off = unheld(&still_the_player_s(left.iter(), stood_last.unwrap_or(sim.game.position), walked && !out_by_a_door), of_start_map(&people, &sim.game.map, &stood_at.0), players_cell(&sim.game.map, &stood_at.0, sim.game.position, stood_last));
             return match off.first() {
                 Some((_, why)) => End::Unlisted { why: format!("{why} (the walk began at {},{})", stood_at.1 .0, stood_at.1 .1), who: off.iter().map(|o| o.0).collect(), did },
                 None => End::Ran(did),
@@ -779,6 +787,12 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
 /// The scripts a recipe's line asks for after its first one (`| THEN: a, b`), in order.
 fn then_of(about: &str) -> Vec<&str> {
     about.split(" | ").find_map(|part| part.strip_prefix("THEN: ")).map(|names| names.split(", ").map(str::trim).collect()).unwrap_or_default()
+}
+
+/// The flags a scene's line says are not the scene's (`| NOT: 0x680`): a trainer who saw him on one grid's own way there.
+fn not_compared(about: &str) -> Vec<u16> {
+    let Some((_, rest)) = about.split_once("| NOT: ") else { return Vec::new() };
+    rest.split('|').next().unwrap_or("").split(", ").filter_map(|f| u16::from_str_radix(f.trim().strip_prefix("0x")?, 16).ok()).collect()
 }
 
 /// What a scene's line says is so after it (`| EXPECT: flag 0x5a1, battle 1, item ITEM_POTION 1, gone <script>, ran <script>, said`):
@@ -879,13 +893,18 @@ type Spot = (Option<(Cell, Cell)>, Option<Cell>);
 fn talk_spot(there: Cell, facing: Cell, counter: impl Fn(Cell) -> bool, walkable: impl Fn(Cell) -> bool, free: impl Fn(Cell) -> bool, breakable: &[Cell], watched: &[Cell]) -> Spot {
     // (walkable to clear_start's eye: nothing is reached across a cell that is not a counter)
     let beside = |free: &dyn Fn(Cell) -> bool| crate::state_maker::clear_start(there, facing, &counter, |_| true, free, watched);
-    if let Some(found) = beside(&free) {
-        return (Some(found), None);
+    // (a cell watched or on a step box is taken only where nothing opens a better one)
+    let first = beside(&free);
+    if first.is_some_and(|f| !watched.contains(&f.0)) {
+        return (first, None);
     }
     for &cell in breakable.iter().filter(|c| (c.0 - there.0).abs() + (c.1 - there.1).abs() == 1) {
-        if let Some(found) = beside(&|c| c == cell || free(c)) {
+        if let Some(found) = beside(&|c| c == cell || free(c)).filter(|f| first.is_none() || !watched.contains(&f.0)) {
             return (Some(found), Some(cell));
         }
+    }
+    if first.is_some() {
+        return (first, None);
     }
     (crate::state_maker::clear_start(there, facing, &counter, walkable, &free, watched), None)
 }
@@ -1118,6 +1137,22 @@ fn a_scene_s_expectations_are_read_and_judged() {
     // A door walked into: the player stands in the place behind it.
     assert_eq!(unmet(&["map silph_co_1f"], &seen, |_| true, |_, _| true), None);
     assert_eq!(unmet(&["map saffron"], &seen, |_| true, |_, _| true).as_deref(), Some("not so after it: map saffron"));
+}
+
+#[test]
+fn a_flag_the_line_names_is_not_compared() {
+    assert_eq!(not_compared("m: Door (press A) | NOT: 0x680, 0x684 | THEN: T"), [0x680, 0x684]);
+    assert!(not_compared("m: Door (press A) | EXPECT: said").is_empty());
+}
+
+#[test]
+fn a_tree_is_cut_before_a_talk_is_started_on_a_step_box() {
+    // Cerulean's thief: the free cells beside him are trigger cells, the third side is a cut tree.
+    let free = |c: Cell| c == Cell(0, -1);
+    let (found, cut) = talk_spot(Cell(0, 0), Cell(0, 1), |_| false, |_| true, free, &[Cell(0, 1)], &[Cell(0, -1)]);
+    assert_eq!((found.map(|f| f.0), cut), (Some(Cell(0, 1)), Some(Cell(0, 1))));
+    let (found, cut) = talk_spot(Cell(0, 0), Cell(0, 1), |_| false, |_| true, free, &[], &[Cell(0, -1)]);
+    assert_eq!((found.map(|f| f.0), cut), (Some(Cell(0, -1)), None));
 }
 
 #[test]
