@@ -5160,7 +5160,7 @@ def test_a_made_wall_s_top_is_capped_with_the_top_edge_of_its_picture_not_its_wh
     block = make_zone.made_gates.built('dress_wall', [(0, (-2.0, 2.0, 0, 1.2, -0.5, 0.5), (0.0, 0.0, 2.0, 1.0))], [], [])
     n, cols = make_zone.gf2glb.decode_vertices(block['meshes'][0])
     top = [(cols[0][v], cols[3][v]) for v in range(n) if cols[1][v][1] > 0.8]
-    assert len(top) == 4 and all(0.9 <= round(uv[1], 4) <= 1.0 for _, uv in top), top
+    assert len(top) == 4 and all(0.0 <= round(uv[1], 4) <= 0.1 for _, uv in top), top      # (its crown: Mansion 2F, 18:04)
     west, east = min(p[0] for p, _ in top), max(p[0] for p, _ in top)
     assert {round(uv[0], 4) for p, uv in top if p[0] == west} == {0.0} and {round(uv[0], 4) for p, uv in top if p[0] == east} == {2.0}
     front = [cols[3][v][1] for v in range(n) if cols[1][v][2] > 0.8]
@@ -5279,3 +5279,18 @@ def test_grass_on_bare_stone_lies_in_the_brown_ground_and_stands_its_tufts(monke
     zone = dict(zone='isle', kind='route', cells=['.....'], floor=['rgggr'], floor_kinds={'g': 'grass', 'r': 'rock'})
     out = make_zone.dressed(zone, dict(floor={'ground': 'g'}, wall='w', tuft=('t', 0.01)), ground=False)
     assert sorted(int(r['at'][0]) for r in out if r['model'] == 't') == [1, 1, 2, 2, 3, 3]
+
+
+def test_a_wall_of_ours_wears_what_stands_upright_beside_it_at_wall_height(monkeypatch, tmp_path):
+    """BUG-20759543, seen wrong 18:04: Mansion 2F took the room's commonest wall picture, Seafoam B1F the cliff's flat ground by its name,
+    the condo's roof the grass cliff far below."""
+    import numpy as np
+    (tmp_path / 'models').mkdir()
+    (tmp_path / 'models' / 'z.glb').write_bytes(b'')
+    def upright(x, y0, y1, n=1):
+        return np.array([[(x, y0, 2.0), (x + 1, y0, 2.0), (x + 1, y1, 2.0)]] * n, float)
+    flat = np.array([[(0, 1.0, 0), (9, 1.0, 0), (9, 1.0, 9)]], float)
+    parts = [('cliff_ground', flat), ('cliff_far', upright(40, 0, 1, 9)), ('cliff_low', upright(3, -3, -1, 9)), ('rooftop01', upright(3, 0, 1, 2)), ('lamp', upright(3, 0, 1))]
+    monkeypatch.setattr(make_zone.unseen, 'parts', lambda path: parts)
+    assert make_zone.beside_material(str(tmp_path), 'z', [(3, 1), (4, 1)], 0.0) == 'rooftop01'
+    assert make_zone.beside_material(str(tmp_path), 'z', [(20, 1)], 0.0) is None, 'nothing beside it: the old choice'
