@@ -47,7 +47,7 @@ import made_rooms  # noqa: E402
 import par  # noqa: E402
 import skirt  # noqa: E402
 import make_materials  # noqa: E402
-from world import made_furniture  # noqa: E402
+from world import made_furniture, through  # noqa: E402
 from world import stood  # noqa: E402
 from world import source as source_  # noqa: E402
 import material_anim  # noqa: E402
@@ -2397,7 +2397,7 @@ def flower_piece(romfs, world, work, asked):
 GOODS = {'m': ('t005r0101', 'box01_1'), 'o': ('t004r0101', 'pot_01'), 'n': ('r005r0101', 'plant01_bowl01'), 'i': ('by rule', 'stall_pole')}
 
 
-def furnished(zone, pieces, log):
+def furnished(zone, pieces, log, solid=None):
     """(pieces, files, shut cells they stand in) for an added room FireRed furnishes and Let's Go has no copy of (dress.json `furnished`): Let's Go's own things
     of the nearest rooms on FireRed's plan (R15). A row: `cells` [x, z, w, d], the FireRed cells the thing stands on (made no wider or deeper
     than they are); `takes`, the shut cells that are floored under it in place of a wall block (else `cells`); `wall`: a flat thing on the
@@ -2437,12 +2437,46 @@ def furnished(zone, pieces, log):
         at = [x + w / 2, height(x, z), z + (0.06 if row.get('wall') else d / 2)]
         out.append(dict(model=uri, at=at, turn=turn, scale=[sx, 1, sz]))
         files |= {uri, *used}
+        if solid is not None and not (row.get('wall') or row.get('sunk') or row.get('rule') in FLAT):      # what a walker would pass through
+            long_, deep = pieces.size[uri][0] * sx, pieces.size[uri][1] * sz
+            solid[len(out) - 1] = (deep, long_) if turn in (90, 270) else (long_, deep)
         if row.get('wall') or row.get('sunk'):      # a stair down takes no floor (stairwells())
             continue
         x, z, w, d = row.get('takes', row['cells'])
         for cz in range(z, z + d):
             taken |= {(cx, cz) for cx in range(x, x + w) if cells[cz][cx] == '#'}
     return out, files, taken
+
+
+FLAT = ('rug', 'floor_arrow', 'floor_switch')      # made by rule, and walked over
+
+
+def seated(zone, room, solid, world, name, log):
+    """(the room's rows, the zone's cells, the cells floored under a moved thing) with no thing of `room` in a walked cell (through.py). `solid`:
+    {row: (wide, deep)} of the rows that stand (furnished())."""
+    cells = list(zone.get('cells', ()))
+    path = os.path.join(world, 'layers', name + '.json')
+    layer = {}
+    if os.path.isfile(path):
+        with open(path, encoding='utf-8') as f:
+            layer = json.load(f)
+    doors = {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', [])}
+    needed = busy_of(world, name) | doors | {tuple(t['cell']) for t in zone.get('spots', [])}
+    needed |= {(x, z) for x0, z0, x1, z1 in layer.get('named', []) for x in range(x0, x1 + 1) for z in range(z0, z1 + 1)}
+    order = sorted(solid)
+    boxes = [(room[i]['at'][0], room[i]['at'][2], *solid[i]) for i in order]
+    moves, shut, left = through.clear(cells, boxes, needed, outline(cells), doors)
+    room, floored_ = list(room), set()
+    for k, (dx, dz) in moves.items():
+        i = order[k]
+        x, y, z = room[i]['at']
+        room[i] = dict(room[i], at=[x + dx, y, z + dz])
+        floored_ |= {c for c in through.stands_in(x + dx, z + dz, *solid[i]) if cells[c[1]][c[0]] == '#'}
+    for x, z in shut:
+        cells[z] = cells[z][:x] + '#' + cells[z][x + 1:]
+    for k, on in left:
+        log('world: %s: a thing stands where FireRed walks and needs to: %s' % (name, sorted(on)))
+    return room, cells, floored_ | shut
 
 
 def harbour_feet(zone):
@@ -4482,7 +4516,15 @@ class Maker:
                     houses, their_files, taken = buildings(zone, zones, pieces, log, warps=warps_of(world, name))
                     housed = set(taken)
                     stall, stall_files, stocked = goods(zone, pieces, log)
-                    room, room_files, filled = furnished(zone, pieces, log)
+                    solid_rows = {}
+                    room, room_files, filled = furnished(zone, pieces, log, solid_rows)
+                    if solid_rows and zone.get('kind') == 'room':
+                        room, rows, moved_to = seated(zone, room, solid_rows, world, name, log)
+                        filled = filled | moved_to
+                        if rows != list(zone['cells']):
+                            zones[name] = zone = dict(zone, cells=rows)
+                            write(os.path.join(world, 'zones', name + '.json'), json.dumps(zone).encode())
+                            shut_rows = rows
                     rocks, rock_files, mounded = mounds(zone, kind, pieces, log)
                     placed_, worn_dress, taken = placed_ + houses + stall + room, worn_dress | their_files | stall_files | room_files, set(taken) | stocked
                     rocks = [r for r in rocks if (int(r['at'][0]), int(r['at'][2])) not in filled]      # where a row's thing stands, no mound
