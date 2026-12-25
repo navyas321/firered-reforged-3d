@@ -1,0 +1,9 @@
+{
+ "id": "swimmers-of-ours-on-the-sea",
+ "areas": [
+  "road019"
+ ],
+ "changes": "Route 19's three Master Trainers swim where FireRed's sea is, instead of standing on the beach",
+ "gains": "They stand where FireRed's swimmers do",
+ "at": "2.1.2"
+}

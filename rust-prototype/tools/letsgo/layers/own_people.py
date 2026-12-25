@@ -100,6 +100,12 @@ def _at_desk(cells, on, desk, seen, used):
     return any((c[0] + dx, c[1] + dy) in free - mine for c, d in zip(cells, on) if d for dx, dy in STEPS) and _parts(free - mine) <= _parts(free)
 
 
+def _on_the_sea(place, at):
+    """FireRed has this cell of its map on water (terrain 2, as layers/acts.py `afloat` reads it)."""
+    terrains = place.get("terrains") or []
+    return bool(terrains) and 0 <= at[0] < len(place["tiles"][0]) and 0 <= at[1] < len(place["tiles"]) and terrains[at[1] * len(place["tiles"][0]) + at[0]] == 2
+
+
 def lay_place(people, place, layer, zone, arrivals):
     """Writes `layer`'s cells for `people` (rows of own-scenes.json on this place). -> {local id: cell} of those it could not stand."""
     known = known_of(place, layer)
@@ -127,7 +133,12 @@ def lay_place(people, place, layer, zone, arrivals):
             everywhere = seen | desk | {(x - dx, z - dz) for x, z in desk for dx, dz in off}
             return next((b for b in sorted(everywhere, key=lambda c: (abs(c[0] - start[0]) + abs(c[1] - start[1]), c[1], c[0])) if fits(b)), None)
 
-        base = nearest()
+        base = None
+        if len(group) == 1 and not any(on) and _on_the_sea(place, first["at"]):      # a swimmer of ours stands on made water, as FireRed's do
+            used = taken | stood | {tuple(v) for v in layer.get("cells", {}).values()}
+            water = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "~"} - used
+            base = min(water, key=lambda c: (abs(c[0] - start[0]) + abs(c[1] - start[1]), c[1], c[0]), default=None)
+        base = base or nearest()
         if base is None and any(on):  # no two cells of a desk free side by side: ours runs back from the one who sits at it
             off = [(0, -sum(on[:n + 1]) if d else 0) for n, d in enumerate(on)]
             base = nearest()

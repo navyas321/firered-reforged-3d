@@ -129,3 +129,13 @@ def test_every_person_and_thing_of_the_games_own_table_stands_on_a_reachable_cel
             shut = {tuple(b["cell"]) for b in layer.get("blocked", [])}  # the truck's own ground
             assert c in (desks if p["kind"] == own_people.DESK else seen | shut if p["id"].startswith("MEW_") else seen), (place, p["id"], c)
             assert any((c[0] + dx, c[1] + dy) in seen - set(at) for dx, dy in own_people.STEPS) or p["id"].startswith(("MEW_", "GF_")), (place, p["id"], c)
+
+
+def test_one_of_ours_fire_red_has_on_the_sea_stands_on_made_water():
+    """Route 19's Master Trainers are swimmers on FireRed's sea: laid on floor, they stood on the beach twenty cells from their places."""
+    place = {"npcs": [{"local_id": 1, "at": [0, 0]}], "tiles": ["......"] * 6, "terrains": [0] * 6 * 3 + [2] * 6 * 3}
+    layer = {"zone": "z", "cells": {"npc:1": [1, 1]}}
+    room = zone(["######", "#....#", "#....#", "#~~~~#", "#~~~~#", "######"])
+    assert own_people.lay_place([person("X", 200, (2, 4))], place, layer, room, {}) == {}
+    assert layer["cells"]["npc:200"] == [3, 4]
+
