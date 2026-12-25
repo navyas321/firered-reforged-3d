@@ -26,8 +26,9 @@ struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: v
 // A lit mesh's own highlight (join.z), by the mesh's own places.
 @group(#{MATERIAL_BIND_GROUP}) @binding(6) var shine: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(7) var shine_sampler: sampler;
-// The scene's depth, copied after the see-through pass and read the frame after (scene_depth.rs).
-@group(#{MATERIAL_BIND_GROUP}) @binding(5) var depth: texture_depth_2d;
+// The scene's depth in three layers: this frame's solid things, the last frame's, and the last frame's after the see-through
+// pass (scene_depth.rs).
+@group(#{MATERIAL_BIND_GROUP}) @binding(5) var depth: texture_depth_2d_array;
 
 // The third picture of a card laid apart.
 @group(#{MATERIAL_BIND_GROUP}) @binding(8) var last: texture_2d<f32>;
@@ -164,7 +165,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // A soft particle thins as the solid scene comes up behind it.
     var fade = 1.0;
     if (p.soft.x > 0.0) {
-        let behind = depth_ndc_to_view_z(in.position.z) - depth_ndc_to_view_z(textureLoad(depth, vec2<i32>(in.position.xy), 0));
+        let at = vec2<i32>(in.position.xy);
+        var solid = textureLoad(depth, at, 0, 0);
+        let after = textureLoad(depth, at, 2, 0);
+        // (the sea: the see-through pass of the frame before drew depth nearer than that frame's solid things)
+        if (after > textureLoad(depth, at, 1, 0)) {
+            solid = max(solid, after);
+        }
+        let behind = depth_ndc_to_view_z(in.position.z) - depth_ndc_to_view_z(solid);
         fade = clamp(behind / p.soft.x, 0.0, 1.0);
         alpha = alpha * clamp(behind / p.soft.x, 0.0, 1.0);
     }
@@ -314,7 +322,7 @@ pub(super) struct TwoColour {
     /// No depth test.
     pub through: bool,
     /// The scene's depth (`scene_depth`), read by a soft particle alone.
-    #[texture(5, sample_type = "depth")]
+    #[texture(5, sample_type = "depth", dimension = "2d_array")]
     pub depth: Handle<Image>,
     /// Added to the part's view depth where its draw order is taken (`made_play::order_bias`).
     pub order: f32,
@@ -879,5 +887,10 @@ mod tests {
         assert_eq!((soft_fade(0., 2.), soft_fade(1., 2.), soft_fade(2., 2.), soft_fade(5., 2.)), (0., 0.5, 1., 1.));
         assert_eq!((soft_fade(-1., 2.), soft_fade(0., 0.)), (0., 1.), "behind the scene it is gone; with no distance it is whole");
         assert!(WGSL.contains("if (p.soft.x > 0.0)") && WGSL.contains("alpha = alpha * clamp(behind / p.soft.x, 0.0, 1.0);"));
+        // the layers it reads are scene_depth's, joined by its rule
+        use crate::scene_depth::{AFTER, BEFORE, NOW};
+        assert!(WGSL.contains(&format!("var solid = textureLoad(depth, at, {NOW}, 0);")));
+        assert!(WGSL.contains(&format!("let after = textureLoad(depth, at, {AFTER}, 0);")));
+        assert!(WGSL.contains(&format!("if (after > textureLoad(depth, at, {BEFORE}, 0)) {{")) && WGSL.contains("solid = max(solid, after);"));
     }
 }
