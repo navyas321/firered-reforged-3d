@@ -11,7 +11,7 @@ def pad(b, n=4):
     return b + bytes((-len(b)) % n)
 
 
-def make_glb(path, keys, with_foot=True, clip='Walk'):
+def make_glb(path, keys, with_foot=True, clip='Walk', other_skin_first=False, bone=None):
     """A skinned triangle on the node LFoot (child of Origin); the clip 'Walk' moves LFoot through `keys`, a list of
     (time, y, z)."""
     chunks, views, accessors = bytearray(), [], []
@@ -31,7 +31,8 @@ def make_glb(path, keys, with_foot=True, clip='Walk'):
     ibm = add(struct.pack('<16f', *np.eye(4).T.flatten()), 5126, 1, 'MAT4')
     times = add(struct.pack('<%df' % len(keys), *[k[0] for k in keys]), 5126, len(keys), 'SCALAR')
     trans = add(struct.pack('<%df' % (3 * len(keys)), *[v for k in keys for v in (0.0, k[1], k[2])]), 5126, len(keys), 'VEC3')
-    name = 'LFoot' if with_foot else 'Knee'
+    add_pos = add(struct.pack('<9f', 0, 1, 0, 0.1, 1, 0, 0, 1, 0.1), 5126, 3, 'VEC3', min=[0, 1, 0], max=[0.1, 1, 0.1])
+    name = bone or ('LFoot' if with_foot else 'Knee')
     j = {
         'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0]}],
         'nodes': [{'name': 'root', 'children': [1, 3]}, {'name': 'Origin', 'children': [2]}, {'name': name}, {'name': 'mesh', 'mesh': 0, 'skin': 0}],
@@ -41,6 +42,15 @@ def make_glb(path, keys, with_foot=True, clip='Walk'):
                         'samplers': [{'input': times, 'output': trans, 'interpolation': 'LINEAR'}]}],
         'accessors': accessors, 'bufferViews': views, 'buffers': [{'byteLength': len(chunks)}],
     }
+    if other_skin_first:
+        # Brilliant Diamond's shape: a mesh with its own skin (other joints) ahead of the body's, and the body's vertices
+        # listed once per material (the same accessors in each primitive).
+        j['skins'].insert(0, {'joints': [1], 'inverseBindMatrices': ibm})
+        j['nodes'][3]['skin'] = 1
+        j['meshes'][0]['primitives'] *= 2
+        j['meshes'].append({'primitives': [{'attributes': {'POSITION': add_pos, 'JOINTS_0': jts, 'WEIGHTS_0': wts}}]})
+        j['nodes'].insert(3, {'name': 'hair', 'mesh': 1, 'skin': 0})
+        j['nodes'][0]['children'] = [1, 3, 4]
     js = pad(json.dumps(j).encode(), 4).replace(b'\x00', b' ')
     body = pad(bytes(chunks))
     out = struct.pack('<4sII', b'glTF', 2, 12 + 8 + len(js) + 8 + len(body)) + struct.pack('<I4s', len(js), b'JSON') + js + struct.pack('<I4s', len(body), b'BIN\x00') + body
@@ -104,6 +114,34 @@ def test_a_clip_that_slides_is_written_with_a_warp_that_stops_the_slide_and_one_
         assert S.slide_cm_warped(paths, dur, 1.7 * stride, 1.7, S.gains_of_knots(warp['knots'])) < S.SLIDE_BOUND_CM
         # a clip that stands as it is is not touched (the people and the other 86 stay as they were)
         assert 'clip_warp' not in S.measure_glb(steady)
+
+
+def test_the_feet_are_read_whatever_skin_the_mesh_of_them_is_on():
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'two.glb')
+        make_glb(p, CYCLE, other_skin_first=True)
+        rig = S.Rig(p)
+        assert len(rig.skin_data()[2]) == 9, len(rig.skin_data()[2])   # both meshes
+        got = S.measure_glb(p)
+        assert abs(got['stride_speed'][1] - 1.0) < 0.05, got
+
+
+def test_a_step_far_under_the_recorded_figure_is_left_out():
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'foot.glb')
+        make_glb(p, CYCLE)
+        assert S.measure_glb(p, recorded=[0, 2.5, 0], least=0.5)['stride_speed'][1] == 0.0
+        assert abs(S.measure_glb(p, recorded=[0, 1.5, 0], least=0.5)['stride_speed'][1] - 1.0) < 0.05
+        assert abs(S.measure_glb(p, recorded=[0, 2.5, 0])['stride_speed'][1] - 1.0) < 0.05
+
+
+def test_a_step_at_the_toe_is_taken_beside_the_games_figure():
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'toe.glb')
+        make_glb(p, CYCLE, bone='LToe')
+        assert abs(S.measure_glb(p, recorded=[0, 1.1, 0], least=0.5)['stride_speed'][1] - 1.0) < 0.05
+        assert S.measure_glb(p, recorded=[0, 1.8, 0], least=0.5)['stride_speed'][1] == 0.0
+        assert S.measure_glb(p, recorded=[0, 1.1, 0])['stride_speed'][1] == 0.0
 
 
 def test_a_model_with_no_foot_has_no_stride():
@@ -279,3 +317,23 @@ def test_a_foot_whose_lowest_point_stays_high_has_no_stance_and_a_low_one_keeps_
         assert 'clip_warp' not in S.measure_glb(flier)
         assert abs(S.measure_glb(floater)['stride_speed'][1] - 1.0) < 0.05
         assert abs(S.measure_glb(walker)['stride_speed'][1] - 1.0) < 0.05
+
+
+def test_a_hind_foot_on_the_ground_keeps_a_fore_paw_step_from_being_a_flight(monkeypatch):
+    # A four-legged kind whose Foot bones take no step: the fore paw walks (down half the cycle, lifted the other half), the hind
+    # foot stays on the ground all through.
+    t = np.arange(S.SAMPLES) / S.SAMPLES
+    z = np.where(t < 0.5, 0.25 - t, -0.25 + (t - 0.5))
+    paw = np.stack([0 * t, np.where(t < 0.5, 0.0, 0.1), z], axis=1)
+    hind = np.zeros((S.SAMPLES, 3))
+
+    class Fake:
+        clips = {'Walk': (1.0, {})}
+        feet = lambda self: ['Foot']
+        named = lambda self, word: []
+        hands = lambda self: ['Hand']
+        foot_paths = lambda self, clip, bones=None: (1.0, t, {'Hand#0': paw} if bones == ['Hand'] else {'Foot#0': hind})
+
+    monkeypatch.setattr(S, 'Rig', lambda path: Fake())
+    out = S.measure_glb('quadruped', recorded=[0, 1.0, 0], least=0.5)
+    assert abs(out['stride_speed'][1] - 1.0) < 0.1 and out['clip_air'][1] == []

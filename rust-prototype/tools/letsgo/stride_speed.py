@@ -113,6 +113,11 @@ class Rig:
         return [i for i, n in enumerate(self.names)
                 if 'Hand' in n and not n.startswith(('Eff', 'loc_', 'Cam')) and not n.endswith(HELPER_SUFFIX) and i in self.parent]
 
+    def named(self, word):
+        """The joints whose name holds `word` (toes and legs: where a kind's Foot bone takes no step)."""
+        return [i for i, n in enumerate(self.names)
+                if word in n and not n.startswith(('Eff', 'loc_', 'Cam')) and not n.endswith(HELPER_SUFFIX) and i in self.parent]
+
     def subtree(self, node):
         out, todo = {node}, [node]
         while todo:
@@ -122,31 +127,32 @@ class Rig:
         return out
 
     def skin_data(self):
-        """(joint node list, inverse bind [J,4,4], positions [V,3], joints [V,4], weights [V,4]) of the first skinned mesh
-        primitives, concatenated."""
+        """(joint node list, inverse bind [J,4,4], positions [V,3], joints [V,4], weights [V,4]) of every skinned mesh,
+        concatenated: each skin's joints are listed after the ones before it. Brilliant Diamond's models have a skin for each mesh (hair, feelers, body): reading the first
+        alone left their feet out."""
         if hasattr(self, '_skin'):
             return self._skin
-        pos, jts, wts, joints, ibm = [], [], [], None, None
+        pos, jts, wts, joints, ibm, base = [], [], [], [], [], {}
         for n in self.nodes:
             if 'skin' not in n or 'mesh' not in n:
                 continue
-            skin = self.j['skins'][n['skin']]
-            if joints is None:
-                joints = skin['joints']
-                ibm = accessor(self.j, self.b, skin['inverseBindMatrices']).reshape(-1, 4, 4).transpose(0, 2, 1)
-            elif skin['joints'] != joints:
-                continue
+            k = n['skin']
+            if k not in base:
+                skin = self.j['skins'][k]
+                base[k] = len(joints)
+                joints.extend(skin['joints'])
+                ibm.append(accessor(self.j, self.b, skin['inverseBindMatrices']).reshape(-1, 4, 4).transpose(0, 2, 1))
             for prim in self.j['meshes'][n['mesh']]['primitives']:
                 at = prim['attributes']
                 if 'JOINTS_0' not in at or 'WEIGHTS_0' not in at:
                     continue
                 pos.append(accessor(self.j, self.b, at['POSITION']))
-                jts.append(accessor(self.j, self.b, at['JOINTS_0']).astype(int))
+                jts.append(accessor(self.j, self.b, at['JOINTS_0']).astype(int) + base[k])
                 wts.append(accessor(self.j, self.b, at['WEIGHTS_0']))
-        if joints is None or not pos:
+        if not pos:
             self._skin = None
         else:
-            self._skin = (joints, ibm, np.vstack(pos), np.vstack(jts), np.vstack(wts))
+            self._skin = (joints, np.vstack(ibm), np.vstack(pos), np.vstack(jts), np.vstack(wts))
         return self._skin
 
     def sole_points(self, foot, per_foot=6):
@@ -680,7 +686,11 @@ def bounds_at(pace, dur, stride, air):
     return flight > 0 and air * dur / flight >= RATE_LO
 
 
-def measure_glb(path, recorded=None):
+# A step found by a toe, a leg or a paw is taken only this near the game's own figure.
+OTHER_BAND = 0.25
+
+
+def measure_glb(path, recorded=None, least=0.0):
     """What the importers write into a made model's data: {'stride_speed': [0, walk, run] m/s, 'plant_start_s': [0, walk,
     run], and 'clip_warp' [null, {dur, knots}, {dur, knots}] only for a clip that slides over the bound as it is}. A clip with no planted foot (a flier, a crawler, no clip) has 0: the game then keeps the recorded clip_speed."""
     rig = Rig(path)
@@ -690,9 +700,24 @@ def measure_glb(path, recorded=None):
     for i, clip in ((1, 'Walk'), (2, 'Run')):
         if clip in rig.clips:
             length[i] = round(float(rig.clips[clip][0]), 4)
-        if clip in rig.clips and rig.feet():
-            dur, _, paths = rig.foot_paths(clip)
-            stride, _ = analyse(paths, dur)
+        if clip in rig.clips:
+            stride = None
+            # The feet first. Where they take no step, Brilliant Diamond's kinds (`least`) are asked at their toes, legs and
+            # fore paws, whose figure is taken only beside the game's own (within OTHER_BAND).
+            for n, bones in enumerate((rig.feet(), rig.named('Toe'), rig.named('Leg'), rig.hands())):
+                if n and not (least and recorded and recorded[i]):
+                    break
+                if not bones:
+                    continue
+                dur, _, paths = rig.foot_paths(clip, bones)
+                stride, _ = analyse(paths, dur)
+                # `least`: a figure under this share of the one the game records is no foot's step (a fin's tip, a tail's): left out.
+                if stride and recorded and stride < least * recorded[i]:
+                    stride = None
+                if stride and n and abs(stride / recorded[i] - 1.0) > OTHER_BAND:
+                    stride = None
+                if stride:
+                    break
             if stride:
                 speed[i] = round(stride, 4)
                 start[i] = start_phase(paths, dur)
@@ -701,7 +726,9 @@ def measure_glb(path, recorded=None):
                     warp[i] = dict(dur=w['dur'], knots=w['knots'])
                 measured[clip] = (dur, paths, stride, gains_of_knots(w['knots']) if w else None)
                 hands = rig.foot_paths(clip, rig.hands())[2] if rig.hands() else {}
-                air[i] = air_stretches(paths, hands)
+                # (where the step was found at the toes, legs or fore paws, the Foot bones still stand on the ground: a body with a
+                # planted hind foot is not in the air)
+                air[i] = air_stretches({**rig.foot_paths(clip)[2], **paths}, hands)
                 shares[clip] = air_share(air[i], w['knots'] if w else None)
                 if i == 2:   # Run only: its pace is FireRed's own run; a wild Pokemon's Walk pace is its roam speed, which is not known here
                     edge[i] = choose_rate_edge(paths, dur, RUN_CELLS_S, stride) or 0.0
@@ -720,11 +747,11 @@ def measure_glb(path, recorded=None):
     return out
 
 
-def import_fields(path, label='', recorded=None):
+def import_fields(path, label='', recorded=None, least=0.0):
     """measure_glb for an importer: a model whose clips cannot be read is imported without the two fields (the game then
     plays its recorded clip speeds), and says so. `recorded` = the entry's clip_speed [Idle, Walk, Run] (see choose_hop_over)."""
     try:
-        return measure_glb(path, recorded=recorded)
+        return measure_glb(path, recorded=recorded, least=least)
     except MemoryError:
         raise
     except Exception as e:  # one model must not stop the import of the others
