@@ -442,8 +442,8 @@ pub(super) const TAKES: [Shot; 24] = [
     Shot { name: "pallet-orbit", start: ("pallet", Cell(3, 15)), waypoints: &[("pallet", Cell(20, 15))], hour: 18.5, follower: Some("SPECIES_PIKACHU"), roaming: false, turn: None, tail: 0, cut_seconds: 4,
         sound: Sound::Effects, event: Event::None, party_extra: None, moves: &[], lead: None, end: End::Hit, camera: Some((0., 0.35)), event_frames: 0, battle: false, hold: 0, max_frames: 4000 },
     // pictures agent, local filming tool: the title, RED on LAPRAS swims east off Route 19's beach.
-    Shot { name: "title-lapras", start: ("route19", Cell(2, 17)), waypoints: &[("route19", Cell(22, 17))], hour: 12., follower: None, roaming: false, turn: None, tail: 30, cut_seconds: 5,
-        sound: Sound::Effects, event: Event::None, party_extra: None, moves: &[], lead: None, end: End::Hit, camera: Some((0., 0.25)), event_frames: 0, battle: false, hold: 0, max_frames: 4000 },
+    Shot { name: "title-lapras", start: ("route19", Cell(21, 36)), waypoints: &[("route19", Cell(31, 36))], hour: 12., follower: None, roaming: false, turn: None, tail: 0, cut_seconds: 5,
+        sound: Sound::Effects, event: Event::None, party_extra: None, moves: &[], lead: None, end: End::Hit, camera: Some((0., 0.14)), event_frames: 0, battle: false, hold: 0, max_frames: 4000 },
     // pictures agent, local filming tool: the title, RED on ARCANINE comes west along Route 4 and stops before Mt. Moon's mouth.
     Shot { name: "title-arcanine", start: ("route4", Cell(26, 6)), waypoints: &[("route4", Cell(21, 6))], hour: 12., follower: None, roaming: false, turn: None, tail: 180, cut_seconds: 5,
         sound: Sound::Effects, event: Event::None, party_extra: None, moves: &[], lead: None, end: End::Hit, camera: Some((0., 0.22)), event_frames: 0, battle: false, hold: 0, max_frames: 4000 },
@@ -1215,6 +1215,7 @@ pub(super) fn drive(
     mut sound: ResMut<SoundCapture>,
     mut view: ResMut<super::world_shots::ViewOverride>,
     mut follow: ResMut<super::follow_field::Follow>,
+    mut clock: ResMut<Time<Virtual>>,
 ) {
     let Some(path) = rs.result.clone() else { return };
     let rs = &mut *rs;
@@ -1242,8 +1243,11 @@ pub(super) fn drive(
     }
     if shot.name == "title-lapras" && rs.stage != Stage::Setup {
         static AFLOAT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        view.boom = Some(5.);
-        view.pan = -1.2;
+        // The place and view of the README picture the title was picked from. FR3D_FILM_SPEED slows the game's clock for the take.
+        view.boom = Some(7.);
+        if let Some(speed) = std::env::var("FR3D_FILM_SPEED").ok().and_then(|v| v.parse::<f32>().ok()) {
+            clock.set_relative_speed(speed);
+        }
         if !AFLOAT.swap(true, std::sync::atomic::Ordering::Relaxed) {
             let Simulation { game, world, .. } = &mut *s;
             if let Err(e) = super::world_shots::on_water(&mut session, "LAPRAS", game, world) {
