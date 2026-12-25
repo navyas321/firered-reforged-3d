@@ -3175,6 +3175,15 @@ mod tests {
         assert!((eroded.rgba[3] - 0.25).abs() < 1e-6, "{:?}", eroded.rgba);
     }
 
+    /// `view_fade`: a part fades by how squarely its face is to the eye; a card faces it, so it takes the value there.
+    #[test]
+    fn a_card_that_fades_with_the_view_angle_is_as_thin_as_facing_the_eye_makes_it() {
+        let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"alpha":[[0,0.8]]{more}}}"#)).sprites(0., anchor)[0].rgba[3];
+        assert!((of("") - 0.8).abs() < 1e-6);
+        assert!((of(r#","view_fade":[0,2]"#) - 0.4).abs() < 1e-6, "half way between 0 and 2: {}", of(r#","view_fade":[0,2]"#));
+        assert!(of(r#","view_fade":[1,0]"#).abs() < 1e-6, "a rim part is gone where it faces the eye");
+    }
+
     /// A card stretched along its flight takes no turn of its own but the half turn at birth, which lays its picture end for end.
     #[test]
     fn a_stretched_card_takes_the_half_turn_and_no_other_turn() {

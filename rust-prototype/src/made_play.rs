@@ -854,3 +854,16 @@ mod lens_tests {
         assert_eq!(shot_pose(None, anchor, own), own, "the battle's own view keeps its own");
     }
 }
+
+#[cfg(test)]
+mod view_fade_tests {
+    #[test]
+    fn a_particles_mesh_has_a_normal_for_every_point_and_its_program_fades_by_the_view_angle() {
+        let data = super::made_move::MeshData { pos: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], uv: vec![[0., 0.]; 3], tris: vec![0, 1, 2] };
+        let mesh = super::particle_mesh(&data);
+        let normals = mesh.attribute(bevy::prelude::Mesh::ATTRIBUTE_NORMAL).map_or(0, |a| a.len());
+        assert_eq!(normals, 3);
+        let shader = crate::made_material::WGSL;
+        assert!(shader.contains("smoothstep(0.0, 1.0, (facing - p.soft.z) / (p.soft.w - p.soft.z))"));
+    }
+}

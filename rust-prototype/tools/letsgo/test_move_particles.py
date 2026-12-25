@@ -974,3 +974,12 @@ def test_a_brilliant_diamond_emitter_stands_where_its_transforms_put_it_and_turn
     assert one['path'] == [[0, -100.0, 200.0, 0.0]], 'the metre ahead is a metre to the side of the turned holder, 2 m up, in units'
     assert one['velocity'] == [5.0, 0.0, 0.0] and one['tilt'] == [0.0, round(-math.pi / 2, 4), 0.0]
     assert one['size'] == [20, 20, 20]
+
+
+def test_a_part_that_fades_with_the_view_angle_says_its_two_numbers():
+    def of(kind, first, second):
+        return lg_particles.emitter('made', block(floats=[(0x5c8, first), (0x5cc, second)], bytes_=[(0x995, kind)])).get('view_fade')
+
+    assert of(2, 0.0, 2.0) == [0.0, 2.0]
+    assert of(1, 1.0, 0.0) == [1.0, 0.0]
+    assert of(0, 1.0, 0.0) is None
