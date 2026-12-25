@@ -762,9 +762,11 @@ def _apart_one(name, e, told, infos, out_dir):
     return r
 
 
+<<<<<<< HEAD
 def _shaped(one, words, k, infos, out_dir):
     """The further picture `one`, the `k`th, by its own channel words: its own copy under made/pictures where they change it."""
     from PIL import Image
+    from . import bd_particles
     stem = one['file'].rsplit('/', 1)[-1][:-len('.png')]
     info = infos.get(stem.split('-')[0])
     with Image.open(os.path.join(out_dir, one['file'])) as img:
@@ -774,6 +776,75 @@ def _shaped(one, words, k, infos, out_dir):
         one['file'] = 'made/pictures/%s%s.png' % (stem, ends)
         os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
         image.save(os.path.join(out_dir, one['file']))
+=======
+def edges(e, out_dir):
+    """The largest alpha a card laid apart shows at its [left, right, top, bottom] border, drawn as the player lays it (FORM.md,
+    `places`): over the card's life and its particles' chance, in the first picture's cell that shows most. What is added to the
+    scene counts by its brightness too, as the open check counts it. A line for Setup's log: it gates nothing."""
+    import math
+    from PIL import Image
+    picture = e['picture']
+    worn = [picture] + [picture[key] for key in ('second', 'third') if key in picture]
+    images = []
+    for one in worn:
+        with Image.open(os.path.join(out_dir, one['file'])) as img:
+            images.append(img.convert('RGBA'))
+    pixels = [img.load() for img in images]
+    across, down = picture.get('across', 1), picture.get('down', 1)
+    places, wraps = e.get('places') or [], picture.get('wrap') or []
+    lit = e.get('blend') in ('add', 'screen') and not e.get('mix') and e.get('combine') not in ('mix', 'add')
+
+    def wrapped(x, mode):
+        if mode == 'repeat':
+            x %= 1.0
+        elif mode == 'mirror':
+            x = 1.0 - abs((x * 0.5 % 1.0) * 2.0 - 1.0)
+        return min(max(x, 0.0), 1.0)
+
+    def lie(k, age, r):
+        p = places[k] if k < len(places) else {}
+        times = [p.get('times', [1, 1])[a] + p.get('times_chance', [0, 0])[a] * (1 + r) + p.get('times_step', [0, 0])[a] * age
+                 for a in (0, 1)]
+        at = [0.5 - 0.5 * times[a] - (p.get('at', [0, 0])[a] + p.get('chance', [0, 0])[a] * (1 - 2 * r) + p.get('slide', [0, 0])[a] * age)
+              for a in (0, 1)]
+        frame, start, chance = p.get('turn', [0, 0, 0])
+        return times, at, frame * age + start + chance * (1 + r)
+
+    def read(k, uv, lay, cell):
+        times, at, turn = lay
+        c, s = math.cos(turn), math.sin(turn)
+        x, y = uv[0] - 0.5, 0.5 - uv[1]
+        u, v = 0.5 + c * x + s * y, 0.5 - (c * y - s * x)
+        mode = wraps[k] if k < len(wraps) else ('clamp', 'clamp')
+        u, v = wrapped(u * times[0] + at[0], mode[0]), wrapped(v * times[1] + at[1], mode[1])
+        width, height = images[k].size
+        if k == 0:
+            width, height = width // across, height // down
+        px, py = min(int(u * width), width - 1), min(int(v * height), height - 1)
+        if k == 0:
+            px, py = px + cell[0] * width, py + cell[1] * height
+        return [n / 255.0 for n in pixels[k][px, py]]
+
+    steps = [n / 63.0 for n in range(64)]
+    sides = ([(0.0, t) for t in steps], [(1.0, t) for t in steps], [(t, 0.0) for t in steps], [(t, 1.0) for t in steps])
+    out = [0.0] * 4
+    life = e.get('life') or 0
+    for age in sorted({0, life // 4, life // 2, life * 3 // 4}):
+        for r in (0.0, 0.25, 0.5, 0.75, 1.0):
+            lays = [lie(k, age, r) for k in range(len(worn))]
+            for cell in ((x, y) for x in range(across) for y in range(down)):
+                for n, side in enumerate(sides):
+                    for uv in side:
+                        t = read(0, uv, lays[0], cell)
+                        for k in range(1, len(worn)):
+                            with_, joins = read(k, uv, lays[k], cell), (worn[k].get('colour_join'), worn[k].get('join'))
+                            colour = [min(a + b, 1.0) if joins[0] == 'add' else max(a - b, 0.0) if joins[0] == 'subtract' else a * b
+                                      for a, b in zip(t[:3], with_[:3])]
+                            a, b = t[3], with_[3]
+                            t = colour + [min(a + b, 1.0) if joins[1] == 'add' else max(a - b, 0.0) if joins[1] == 'subtract' else a * b]
+                        out[n] = max(out[n], t[3] * max(t[:3]) if lit else t[3])
+    return out
+>>>>>>> work/second-mask-2
 
 
 # A move the two pictures laid apart would free, held until a frame of the real game stands for what it then shows.
@@ -794,7 +865,8 @@ def apart(files, before, manifest, infos, out_dir, stood=()):
                 r = _apart_one(name, before[name][i], told[i], infos.get(name, {}), out_dir)
             if r is not None:
                 emitters[i] = e = r
-                print('  card laid apart: %s %s' % (name, e['name']))
+                print('  card laid apart: %s %s; largest alpha at its left %.2f, right %.2f, top %.2f, bottom %.2f'
+                      % (name, e['name'], *edges(e, out_dir)))
             else:
                 e.pop('places', None)
             e.pop('shifted', None)
