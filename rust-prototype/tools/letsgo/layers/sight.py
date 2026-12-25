@@ -25,6 +25,7 @@ BALL_TOP = 0.3                  # cells: the top of an item ball over its floor
 LOW_THINGS = ("BOULDER", "CUT_TREE", "ROCK", "FOSSIL", "PAPER", "AMBER", "DEX", "MAP", "CLIPBOARD", "SS_ANNE")  # nobody to be seen
 COUNTER_REASON, NO_CELL, SIGHT_REASON, WALK_REASON = ("sits or is met across a counter", "no free cell of his spot shows him",
                                                       "a trainer's sight would leave FireRed's way", "a script walks him from his cell")
+TABLE_REASON = "stands on FireRed's furniture, or a walk of FireRed's ends beside him"
 
 
 STEP = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
@@ -163,6 +164,18 @@ def _shutting(npcs, cells):
     return {cells[k] for k, n in npcs.items() if k in cells and str(n.get("graphics", "")).endswith(SHUTTING)}
 
 
+def _held(place, field, theirs):
+    """The local ids who stay where the made place lays them whatever the camera sees: one on a cell FireRed shuts (a ball on a table, one
+    behind furniture) and one a walk of FireRed's ends beside (Oak's lab: BLUE and the player walk up to the three balls)."""
+    people = [n for n in place.get("npcs", []) if "at" in n]
+    held = {n["local_id"] for n in people if theirs and tuple(n["at"]) not in theirs}
+    if field and "bytes" in field:
+        ends = [(w["actor"], tuple(e)) for w in walks.read(place, field).walks if w["kind"] != "still" for _, e in w["ends"]]
+        held |= {n["local_id"] for n in people
+                 if any(who != n["local_id"] and abs(e[0] - n["at"][0]) + abs(e[1] - n["at"][1]) == 1 for who, e in ends)}
+    return held
+
+
 def found(layer, place, zone, seen_at, field=None):
     """Moves in `layer` whoever `seen_at(cell, ball)` does not show to the nearest free cell of his spot that does.
     -> (the ids moved, [(id, reason)] of those left)."""
@@ -194,6 +207,7 @@ def found(layer, place, zone, seen_at, field=None):
     theirs = ({(x, y) for y, row in enumerate(place["tiles"]) for x in range(width) if not (place["cells"][y * width + x] >> 10) & 3}
               if place.get("cells") else set())
     moved, left = [], []
+    held = _held(place, field, theirs)
     for ident in sorted((k for k in cells if k.startswith("npc:")), key=lambda k: int(k[4:])):
         n = npcs.get(ident, {})
         graphics = str(n.get("graphics", ""))
@@ -210,6 +224,9 @@ def found(layer, place, zone, seen_at, field=None):
                 0 <= at[0] + dx < width and 0 <= at[1] + dy < len(place["tiles"])
                 and place["behaviors"][(at[1] + dy) * width + at[0] + dx] == anchors.COUNTER for dx, dy in anchors.STEPS)):
             left.append((ident, COUNTER_REASON))
+            continue
+        if n.get("local_id") in held:
+            left.append((ident, TABLE_REASON))
             continue
         if n.get("local_id") in scene:
             left.append((ident, WALK_REASON))      # (Let's Go's own place may still take him: below)

@@ -114,6 +114,26 @@ def test_a_hidden_cut_cell_is_shut_again_unless_something_needs_it():
     assert sight.shut_cut({"cells": {}, "open": [[5, 4]]}, zone, lambda c, ball: True) == []
 
 
+def test_the_lab_s_three_starter_balls_stay_on_their_table(monkeypatch):
+    """Oak's lab, the first room: balls 5, 6 and 7 moved off the table and BLUE stopped beside none."""
+    zone, place = zone_of(20, 20), place_of(20, 20, [npc(5, (8, 4), "ITEM_BALL"), npc(6, (9, 4), "ITEM_BALL"), npc(7, (10, 4), "ITEM_BALL")])
+    for x in (8, 9, 10):
+        place["cells"][4 * 20 + x] = 0x400      # FireRed's table
+    layer = {"cells": {"npc:5": [8, 4], "npc:6": [9, 4], "npc:7": [10, 4]}}
+    _, (moved, left) = judged(zone, place, layer, box(7.8, 11.2, 4.6, 5.2, 1.2))
+    assert moved == [] and left == [("npc:%d" % i, sight.TABLE_REASON) for i in (5, 6, 7)]
+
+
+def test_whom_a_walk_of_firered_s_ends_beside_stays(monkeypatch):
+    place = place_of(20, 20, [npc(1, (5, 5), "ITEM_BALL")])
+    ends = [{"actor": 9, "kind": "short", "ends": [((2, 6), (5, 6))]}]
+    monkeypatch.setattr(sight.walks, "read", lambda p, f: sight.walks.Found(ends, []))
+    layer = {"cells": {"npc:1": [5, 5]}}
+    room = sight.hidden_feet.Room(zone_of(20, 20), np.array(box(4.8, 6.2, 5.6, 6.2, 1.2), float), 1.15)
+    moved, left = sight.found(layer, place, zone_of(20, 20), lambda c, ball: sight.shows(room, c, OPEN, ball), {"bytes": [], "labels": {}})
+    assert moved == [] and left == [("npc:1", sight.TABLE_REASON)]
+
+
 def test_no_free_cell_leaves_him_named():
     shut = {(x, z) for x in range(10) for z in range(10)} - {(4, 4), (5, 4)}
     zone = zone_of(10, 10, shut)
@@ -140,7 +160,7 @@ def test_nobody_is_moved_into_a_way_s_one_cell():
 def test_the_list_of_those_left_gives_each_one_of_the_four_reasons():
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "stays_hidden.json"), encoding="utf-8") as f:
         rows = json.load(f)
-    reasons = {sight.COUNTER_REASON, sight.NO_CELL, sight.SIGHT_REASON, sight.WALK_REASON}
+    reasons = {sight.COUNTER_REASON, sight.NO_CELL, sight.SIGHT_REASON, sight.WALK_REASON, sight.TABLE_REASON}
     assert rows and all(set(r) == {"place", "event", "cell", "reason"} and r["reason"] in reasons for r in rows)
     assert len({(r["place"], r["event"]) for r in rows}) == len(rows)
 
