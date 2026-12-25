@@ -366,7 +366,7 @@ impl Mover {
         self.quiet = if going { 0. } else { self.quiet + dt.max(0.) };
         let before = self.clip;
         if self.quiet >= GRACE_S {
-            let lift = (self.lift - RISE_EVER / RISE_FALL_S * dt).max(0.);
+            let lift = (self.lift - RISE_MOST / RISE_FALL_S * dt).max(0.);
             *self = Self { quiet: self.quiet, lift, ..Self::default() };
             return before != 0;
         }
@@ -404,7 +404,7 @@ impl Mover {
                 if self.clip != 0 && legs.dur[self.clip] > 0. {
                     self.phase = (self.phase + self.rate * dt / legs.dur[self.clip]).rem_euclid(1.);
                 }
-                self.lift = (self.lift - RISE_EVER / RISE_FALL_S * dt).max(0.);
+                self.lift = (self.lift - RISE_MOST / RISE_FALL_S * dt).max(0.);
             }
         }
         before != self.clip
@@ -784,6 +784,11 @@ mod tests {
             }
             assert!((5..=6).contains(&rounds), "{rounds} rounds in two seconds");
             assert!((top - leap).abs() < 0.003, "a leap of {top} for {leap}");
+            // and the film's stop: the rise left over goes at 6.2 cm in 0.15 s, no faster
+            m.lift = 0.062;
+            m.quiet = 1.;
+            m.advance_legs(1. / 144., false, None, &legs, 1.);
+            assert!((0.062 - m.lift - 0.062 / 0.15 / 144.).abs() < 1e-5, "fell to {}", m.lift);
         }
     }
     /// At a run a kind the owner has not seen takes the time its rise and fall take (two of the tallest leapers, by their made clips).
