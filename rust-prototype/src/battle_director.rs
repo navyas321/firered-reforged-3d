@@ -129,6 +129,8 @@ pub(super) enum Beat {
     Icons(Vec<(u8, u32, u32)>),
     /// The Pokemon went back into its ball (the ball's item number).
     Recall(usize, u16),
+    /// The fainted Pokemon on a side is taken back into its ball, as Let's Go shows it; a wild one has none.
+    FaintRecall(usize),
     /// What the battle box shows for the Pokemon that is about to come out (switchinanim), then it comes out of its
     /// ball (the ball's item number).
     SendOut(BoxMon, u16),
@@ -2875,6 +2877,7 @@ impl Player {
                 self.come_out(&[b.side], self.t);
                 self.t >= self.send_out_secs(b.side)
             }
+            Beat::FaintRecall(_) => true,
             Beat::Act(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. } => true,
             Beat::Return => {
                 // A battle that is over shows nobody away (a flee or a catch while a Pokemon was held gone).
@@ -5751,6 +5754,43 @@ RATTATA") } else { name.to_string() };
     /// The camera is the row's (ML-5) and what ends a look gives back the view the battle had: a look on the user alone keeps the attack's
     /// side view while it plays and, cut by another beat (a switch, here) or ended, the view returns; a look that lands on the target
     /// holds both Pokemon and the view returns the same way.
+    #[test]
+    fn a_fainted_pokemon_goes_back_into_its_trainer_s_ball_after_its_fall() {
+        let beats = turn_beats(&[ShowEvent::FaintAnimation { side: 1 }], false, "", true);
+        let at = |f: &dyn Fn(&Beat) -> bool| beats.iter().position(|b| f(b)).unwrap_or_else(|| panic!("{beats:?}"));
+        let fall = at(&|b| matches!(b, Beat::Act(Act::Faint { side: 1 })));
+        let over = at(&|b| matches!(b, Beat::WaitAct));
+        let back = at(&|b| matches!(b, Beat::FaintRecall(1)));
+        let gone = at(&|b| matches!(b, Beat::Gone(1)));
+        assert!(fall < over && over < back && back < gone, "{beats:?}");
+    }
+
+    #[test]
+    fn both_trainers_recall_a_fainted_pokemon_and_a_wild_one_has_no_ball() {
+        // (wild, side, recalled)
+        for (wild, side, recalled) in [(false, 0, true), (false, 1, true), (true, 0, true), (true, 1, false), (true, 3, false)] {
+            let mut p = Player::default();
+            p.wild = wild;
+            p.balls = [4; 4];
+            p.chosen(vec![Beat::FaintRecall(side), Beat::Choose]);
+            p.step(0.01, false, false);
+            assert_eq!(p.ball.is_some(), recalled, "wild {wild} side {side}");
+            if !recalled {
+                assert_eq!((p.inside[side], matches!(p.current, Some(Beat::Choose))), (0., true), "wild {wild} side {side}");
+                continue;
+            }
+            // Nothing follows until the recall is over (0.45 s), and then the Pokemon is inside.
+            let mut t = 0.01;
+            while matches!(p.current, Some(Beat::FaintRecall(_))) {
+                p.step(0.01, false, false);
+                t += 0.01;
+                assert!(t < 1., "the recall ends");
+            }
+            assert!(t >= RECALL_SECS - 0.015, "{t}");
+            assert_eq!((p.inside[side], p.ball.is_some()), (1., false), "wild {wild} side {side}");
+        }
+    }
+
     #[test]
     fn the_command_menu_is_waiting_for_the_player() {
         let mut p = Player::default();
