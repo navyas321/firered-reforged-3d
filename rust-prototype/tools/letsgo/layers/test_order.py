@@ -6,6 +6,7 @@ import pytest
 
 import anchors
 import checks
+import zone_form
 
 MADE = os.environ.get("FIRERED_MADE_WORLD")
 
@@ -62,3 +63,28 @@ def test_a_sight_fire_red_stops_at_a_wall_reaches_the_made_wall_one_cell_farther
     assert checks.reach(place, zone, {"npc:2": (4, 0)}, {}, {}, theirs) == {"npc:2": 3}
     assert checks.reach(place, zone, {"npc:2": (4, 0)}, {}, {}, theirs | {(0, 0)}) == {}, "FireRed's own way goes on past his sight"
     assert checks.reach(place, dict(zone, walked=zone["walked"] | {(0, 0)}), {"npc:2": (4, 0)}, {}, {}, theirs) == {}, "a wide place, no rail"
+
+
+def test_on_a_way_that_bends_with_one_spot_the_order_is_counted_along_the_walk():
+    events = [{"id": i, "kind": "trainer", "at": at} for i, at in (("a", (1, 4)), ("b", (3, 4)), ("c", (5, 3)))]
+    here = anchors.distances({(x, 4) for x in range(1, 6)} | {(5, 3)}, (1, 4))      # met a, b, c
+    ground = {(x, 0) for x in range(6)} | {(5, 1), (5, 2)}
+    there = anchors.distances(ground, (5, 2))      # entered at the other end
+    cells = {"a": (3, 0), "b": (5, 1), "c": (0, 0)}
+    spot_of = {"b": "s"}
+    anchors.along(events, cells, spot_of, here, there)
+    assert cells == {"a": (5, 1), "b": (3, 0), "c": (0, 0)}, "met in FireRed's order from where he enters"
+    assert spot_of == {"a": "s"}, "the spot goes with its cell"
+    assert sorted(cells.values()) == [(0, 0), (3, 0), (5, 1)]
+
+
+def test_an_edge_of_three_stretches_is_entered_where_the_way_crosses():
+    def place(rows, way=None):
+        h, w = len(rows), len(rows[0])
+        out = {"tiles": [[0] * w for _ in rows], "cells": [0 if c == "." else 1 << 10 for r in rows for c in r], "behaviors": [0] * (w * h)}
+        return dict(out, connections=[way]) if way else out
+    # the lower edge: a wide pocket, the way (one cell, open to the whole place), a small pocket
+    here = place(["..........", "######.###", ".....#.#..", ".....#.#.."], {"direction": "down", "offset": 0, "map": "n"})
+    walked, _ = zone_form.fr_grid(here)
+    assert zone_form.fr_entrance(here, "n", walked)[0] < 5, "the middle of all its cells falls in a pocket"
+    assert zone_form.fr_entrance(here, "n", walked, place([".........."] * 2)) == (6, 3)

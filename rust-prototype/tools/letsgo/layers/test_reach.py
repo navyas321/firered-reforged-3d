@@ -22,7 +22,12 @@ def test_a_leader_past_an_arrow_and_one_past_a_person_who_stays():
     gym["npcs"].append(guard)
     assert ("gym", (2, 0)) not in reach.flood(*reach.their_world(maps, None, {("gym", 1)}))
     guard["flag"] = "FLAG_HIDE_HIM"
-    assert ("gym", (2, 0)) in reach.flood(*reach.their_world(maps, None, {("gym", 1)}))
+    assert ("gym", (2, 0)) not in reach.flood(*reach.their_world(maps, None, {("gym", 1)})), "his flag is not set yet"
+    assert ("gym", (2, 0)) in reach.flood(*reach.their_world(maps, None, {("gym", 1)}, {"FLAG_HIDE_HIM"}))
+
+
+def test_the_new_game_s_hidden_people_are_read_from_its_script():
+    assert "FLAG_HIDE_OAK_IN_PALLET_TOWN" in reach.new_game_flags()
 
 
 @pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")

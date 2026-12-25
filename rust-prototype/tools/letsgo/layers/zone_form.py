@@ -85,13 +85,39 @@ def entrance(z, come_from):
     return None
 
 
-def fr_entrance(place, come_from, walked):
+def _crossing(place, neighbour, way, walked):
+    """The middle of the stretch of the edge the walked way crosses: of its stretches walked on both sides, the one whose two sides open onto
+    the most floor (never a side one, a pocket walled off on either side: Route 24's beside Nugget Bridge)."""
+    wide, tall = len(place["tiles"][0]), len(place["tiles"])
+    over, far = len(neighbour["tiles"][0]), len(neighbour["tiles"])
+    off, theirs = int(way["offset"]), fr_grid(neighbour)[0]
+    if way["direction"] in ("up", "down"):
+        y, ny = (0, far - 1) if way["direction"] == "up" else (tall - 1, 0)
+        line = [((x, y), (x - off, ny)) for x in range(wide)]
+    else:
+        x, nx = (0, over - 1) if way["direction"] == "left" else (wide - 1, 0)
+        line = [((x, y), (nx, y - off)) for y in range(tall)]
+    stretches, run = [], []
+    for here, there in line + [(None, None)]:
+        if here in walked and there in theirs:
+            run.append((here, there))
+        elif run:
+            stretches.append(run)
+            run = []
+    opens = lambda s: (min(len(anchors.distances(walked, s[len(s) // 2][0])), len(anchors.distances(theirs, s[len(s) // 2][1]))), len(s))
+    best = max(stretches, key=opens, default=None)
+    return best and best[len(best) // 2][0]
+
+
+def fr_entrance(place, come_from, walked, neighbour=None):
+    """`neighbour`: FireRed's place `come_from`, where it is at hand: the edge to it is then entered on the stretch its way crosses."""
     for w in place.get("warps", []):
         if w["map"] == come_from:
             return tuple(w["at"])
     for c in place.get("connections", []):
         if c["map"] == come_from:
-            return _edge(walked, FR_SIDES[c["direction"]])
+            found = neighbour and c.get("offset") is not None and "tiles" in neighbour and "tiles" in place and _crossing(place, neighbour, c, walked)
+            return found or _edge(walked, FR_SIDES[c["direction"]])
     return None
 
 
