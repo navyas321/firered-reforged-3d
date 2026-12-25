@@ -10,7 +10,9 @@ import sys
 import alias
 import close
 import gates
+import met
 import own_people
+import pads
 import poses
 import plan
 
@@ -27,6 +29,7 @@ def lay(world, data, read, rows=alias.ROWS):
     left = close.lay(world, maps, field, rows)
     gates.signs_on_doors_of(world)
     mine = own_people.lay(world, maps)
+    mine += pads.keep_rooms_world(world, maps) + met.mend_world(world, data)
     return "\n".join([plan.report(got)] + left + mine + poses.lay(world, maps))
 
 

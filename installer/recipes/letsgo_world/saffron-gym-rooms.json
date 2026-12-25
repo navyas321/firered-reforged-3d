@@ -1,0 +1,9 @@
+{
+ "id": "saffron-gym-rooms",
+ "areas": [
+  "t011gym01"
+ ],
+ "changes": "Saffron Gym's warp panels lead through the same rooms as in FireRed",
+ "gains": "Sabrina's maze is FireRed's own",
+ "at": "2.1.2"
+}

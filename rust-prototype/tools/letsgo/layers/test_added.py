@@ -333,3 +333,17 @@ def test_firereds_small_pond_is_a_shallow_sheet_of_water():
     y, x = next((y, x) for y, row in enumerate(ground) for x, c in enumerate(row) if c == ".")
     behaviors[y * len(ground[0]) + x] = 0x16
     assert make.zone(dict(PLACE, behaviors=behaviors), {"floor": "f", "light": "l"})["hot"] == [[x, y]]
+
+
+def test_a_made_wall_or_cliff_never_shuts_a_cell_pair_fire_red_joins():
+    """A way through a cave: every cell FireRed walks, and every ledge it hops, is walked or hopped in the zone made of it."""
+    cells = [0x3400 if (x + 2 * y) % 5 == 0 else 0x3000 for y in range(H) for x in range(W)]
+    behaviors = list(BEHAVIORS)
+    for at, ledge in ((7, 0x38), (13, 0x39), (19, 0x3A), (22, 0x3B)):
+        behaviors[at] = ledge
+    for kind in ("MAP_TYPE_UNDERGROUND", "MAP_TYPE_ROUTE"):
+        place = dict(PLACE, id="made_way", map_type=kind, cells=cells, behaviors=behaviors, npcs=[], signs=[], coords=[], warps=[])
+        walked, ledges = zone_form.fr_grid(place)
+        rows = make.zone(place, {"floor": "ground", "light": "room"})["cells"]
+        shut = [(x, y) for x, y in walked if rows[y][x] not in ".~"] + [(x, y) for x, y in ledges if rows[y][x] != make.LEDGES[ledges[(x, y)]]]
+        assert len(ledges) == 5 and shut == [], kind
