@@ -2601,6 +2601,23 @@ def test_a_single_boulder_on_an_island_s_lawn_is_one_rock_and_no_terrace(tmp_pat
     assert [(r['at'], r['scale'][0]) for r in rows] == [([2.0, 0.0, 2.0], 2.0), ([5.5, 0.0, 1.5], 1.0)] and files == {'pieces/rock.glb'}
 
 
+def test_a_harbour_hall_stands_over_water_and_not_on_squares_of_lawn():
+    """FireRed's harbour roof is over the sea: the ground under Let's Go's hall was laid as floor, squares of lawn in the water."""
+    cells = ['~~~~...~~~~', '~~~~.#.~~~~', '~~~~###~~~~', '~~~~~~~~~~~']
+    zone = dict(zone='isle', kind='town', cells=cells, doors=[dict(cells=[[5, 0]], to='isle_harbor', dir='south')])
+    feet = make_zone.harbour_feet(zone)
+    assert feet == {(5, 1), (4, 2), (5, 2), (6, 2)}
+    assert make_zone.flooded(cells, feet) == ['~~~~...~~~~', '~~~~.~.~~~~', '~~~~~~~~~~~', '~~~~~~~~~~~']
+    assert make_zone.harbour_feet(dict(zone, doors=[dict(cells=[[5, 0]], to='isle_house', dir='south')])) == set()
+
+
+def test_the_ground_under_a_lone_boulder_is_the_ground_round_it():
+    """Green Path: the boulder stood on a square of lawn in the sand."""
+    zone = dict(zone='path', kind='route', cells=['...', '.#.', '...'], walls=['   ', ' r ', '   '], floor=['sss', 'sgs', 'sss'])
+    assert make_zone.under_boulders(zone) == ['sss', 'sss', 'sss']
+    assert make_zone.under_boulders(dict(zone, walls=['   '] * 3)) == ['sss', 'sgs', 'sss']
+
+
 def test_the_two_rooms_door_and_escalator_have_their_let_s_go_piece_on_fire_red_s_cells():
     with open(make_zone.DRESS, encoding='utf-8') as f:
         rows = json.load(f)['furnished']
