@@ -261,7 +261,8 @@ def _zones(folder):
     listed = None
     if os.path.isfile(index):
         with open(index, encoding="utf-8") as f:
-            listed = set(json.load(f)["zones"])
+            named = json.load(f).get("zones")
+            listed = None if named is None else set(named)
     for name in sorted(os.listdir(os.path.join(folder, "zones"))):
         if name.endswith(".json") and (listed is None or name[:-5] in listed):
             with open(os.path.join(folder, "zones", name), encoding="utf-8") as f:
