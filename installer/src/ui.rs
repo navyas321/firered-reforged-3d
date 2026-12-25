@@ -132,6 +132,8 @@ pub struct App {
     rom: Pick<Rom>,
     /// The verified game file FireRed's lettering was last read from (frfont).
     lettered: Option<std::path::PathBuf>,
+    /// The lettering on its way from the thread that reads the file (frfont::read_aside).
+    lettering: Option<std::sync::mpsc::Receiver<Option<Vec<u8>>>>,
     /// The display scale FireRed's text sizes were last set for; None while the text is Poppins.
     sized_at: Option<f32>,
     game: Pick<Nsp>,
@@ -211,6 +213,7 @@ impl App {
             desktop,
             rom: Pick::default(),
             lettered: None,
+            lettering: None,
             sized_at: None,
             game: Pick::default(),
             update: Pick::default(),
@@ -702,11 +705,16 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         // FireRed's own lettering as soon as his game file is verified (D-1791).
         if let Some(path) = self.rom.ok().map(|r| r.path.clone()).filter(|p| self.lettered.as_ref() != Some(p)) {
-            if let Some(ttf) = std::fs::read(&path).ok().and_then(|bytes| crate::frfont::from_game(&bytes)) {
+            let again = ctx.clone();
+            self.lettering = Some(crate::frfont::read_aside(path.clone(), move || again.request_repaint()));
+            self.lettered = Some(path);
+        }
+        if let Some(read) = self.lettering.as_ref().and_then(|from| from.try_recv().ok()) {
+            self.lettering = None;
+            if let Some(ttf) = read {
                 ctx.set_fonts(fonts(Some(ttf)));
                 self.sized_at = Some(0.0);
             }
-            self.lettered = Some(path);
         }
         // FireRed's sizes follow the display scale, also when the window moves to another screen.
         if self.sized_at.is_some_and(|at| at != ctx.pixels_per_point()) {

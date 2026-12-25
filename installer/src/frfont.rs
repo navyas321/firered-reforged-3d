@@ -78,6 +78,17 @@ const DESCENT: i32 = 141;
 /// The 2-bit value of a glyph's ink; 2 is its shadow, 3 its ground.
 const INK: u16 = 1;
 
+/// The font of the player's game file, read and made on a thread of its own (the window opens no player's file itself: a file on a dead
+/// drive holds whoever opens it). `wake` is called once the answer is there.
+pub fn read_aside(path: std::path::PathBuf, wake: impl FnOnce() + Send + 'static) -> std::sync::mpsc::Receiver<Option<Vec<u8>>> {
+    let (say, hear) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = say.send(std::fs::read(path).ok().and_then(|bytes| from_game(&bytes)));
+        wake();
+    });
+    hear
+}
+
 /// The font made from a game file's bytes; None where the file holds no such font.
 pub fn from_game(rom: &[u8]) -> Option<Vec<u8>> {
     let widths = (GLYPHS..rom.len().saturating_sub(512)).find(|&at| rom[at..at + WIDTHS_START.len()] == WIDTHS_START)?;
@@ -246,6 +257,20 @@ pub(crate) mod tests {
         rom.extend_from_slice(&WIDTHS_START);
         rom.extend(vec![wide; 512 - WIDTHS_START.len() + 600]);
         rom
+    }
+
+    #[test]
+    fn a_game_file_s_lettering_is_read_aside_and_announced() {
+        let file = std::env::temp_dir().join(format!("fr3d-frfont-{}.gba", std::process::id()));
+        std::fs::write(&file, made_up(64, 7)).unwrap();
+        let (woke, waking) = std::sync::mpsc::channel();
+        let hear = super::read_aside(file.clone(), move || woke.send(()).unwrap());
+        waking.recv_timeout(std::time::Duration::from_secs(20)).expect("woken");
+        assert_eq!(hear.try_recv().expect("the answer is there when woken"), super::from_game(&made_up(64, 7)));
+        assert!(super::from_game(&made_up(64, 7)).is_some());
+        let gone = super::read_aside(file.with_extension("none"), || {});
+        assert_eq!(gone.recv_timeout(std::time::Duration::from_secs(20)), Ok(None));
+        let _ = std::fs::remove_file(file);
     }
 
     #[test]
