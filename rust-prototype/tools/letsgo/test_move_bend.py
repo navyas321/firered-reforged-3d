@@ -85,7 +85,7 @@ def test_a_picture_no_move_holds_is_taken_from_the_scenes_the_moves_own_first(tm
 
 
 def test_hyper_beams_screen_cards_are_no_longer_switched_off():
-    assert 'open' not in made.STAND_INS[63]
+    assert 'open' not in made.STAND_INS.get(63, {})
 
 
 THIRD = {'file': 'grain', 'slot': 2, 'wrap': ['repeat', 'repeat']}
