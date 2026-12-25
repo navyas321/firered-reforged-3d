@@ -1407,13 +1407,6 @@ def test_a_picture_the_game_turns_has_its_up_on_the_other_side():
         assert t == pytest.approx((1.0, 0.0, 0.0, -1.0))
 
 
-def test_a_picture_the_game_turns_has_its_up_on_the_other_side():
-    pos = [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (0.0, 2.0, 0.0)]
-    upright = [(0.0, 1.0), (1.0, 1.0), (0.0, 0.0)]
-    for t in make_zone.tangents(pos, [(0.0, 0.0, 1.0)] * 3, upright, [0, 1, 2], turned=True):
-        assert t == pytest.approx((1.0, 0.0, 0.0, -1.0))
-
-
 def test_a_tangent_runs_along_the_picture_s_width_and_says_which_way_is_up():
     pos = [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (0.0, 2.0, 0.0)]
     normals = [(0.0, 0.0, 1.0)] * 3
@@ -1930,6 +1923,21 @@ def test_the_maker_counts_every_place_it_passes_kept_ones_too(tmp_path, monkeypa
     del counted[:]
     run()
     assert counted == [(1, 2), (2, 2)], 'the kept ones are counted'
+
+
+def test_a_kept_zone_s_people_leave_the_crowns_again(tmp_path, monkeypatch):
+    """An update lays the layers anew and keeps the zones it need not make: their people stood in the leaves, on an updated install alone."""
+    asked = []
+    monkeypatch.setattr(make_zone.under_crowns, 'clear_layers', lambda world, name, zone, rows, own=True: asked.append((name, rows, own)))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'models').mkdir()
+    zone = dict(zone='r', kind='route', cells=['.'], source=dict(pack='made/up'))
+    (tmp_path / 'models' / 'r.json').write_text(json.dumps(dict(pieces=['as kept'])))
+    make_zone.lay_again(str(tmp_path), 'r', zone, None, None)
+    (tmp_path / 'models' / 'r.letsgo.json').write_text(json.dumps(dict(pieces=['the maker s own'])))      # dressed since
+    make_zone.lay_again(str(tmp_path), 'r', zone, None, None)
+    make_zone.lay_again(str(tmp_path), 'h', dict(zone='h', kind='room', cells=['.']), None, None)
+    assert asked == [('r', ['as kept'], True), ('r', ['the maker s own'], True)]
 
 
 def test_the_route_s_and_the_town_s_dress_has_a_path_floor_of_let_s_go_s_soil(tmp_path, monkeypatch):
@@ -4911,6 +4919,68 @@ def test_the_sea_under_a_harbour_hall_reaches_into_the_next_place_south():
     assert make_zone.made_blocked([dict(cell=[4, 1], what='rock')], zones['beach'], Pieces(), print) == ([], set())
 
 
+def test_a_shut_cell_of_a_place_of_let_s_go_s_wears_that_place_s_own_wall(monkeypatch):
+    """Seafoam's cubes wore Mt. Moon's wall and the S.S. Anne's pier Oak's lab's (BUG-5e1a7b72, BUG-3a6e2412): a set of a place the block
+    does not stand in."""
+    class Pieces:
+        world = work = romfs = None
+        made = {('dress', k): (dict(wall='pieces/%s.glb' % k), set()) for k in ('cave', 'room', 'town')}
+
+        def worn_rule(self, kind, zone, material):
+            return 'pieces/%s-%s.glb' % (zone, material), {'a.png'}, 1.0, False
+
+        def piece(self, what):
+            return None
+    models = dict(seafoam={'tenjo_01': 900, 'cliff001_own': 500, 'cliff002_own': 200}, pier={'bm_combg': 900, 'tile_own': 30, 'sea_own': 10},
+                  house={'floor_own': 900, 'wall01_own': 100})
+    models['gym'] = {'seat_own': 900, 'parts_own': 100}
+    monkeypatch.setattr(make_zone, 'material_faces', lambda world, name: models.get(name, {}))
+    monkeypatch.setattr(make_zone, 'upright_faces', lambda world, name: {'gym': {'seat_own': 80.0, 'parts_own': 160.0}}.get(name, {}))
+    wanted = dict(seafoam=('cave', 'cliff001_own'), pier=('room', 'tile_own'), house=('room', 'wall01_own'), gym=('room', 'parts_own'))
+    for name, (kind, material) in wanted.items():
+        for source in (dict(pack='p'), dict(room='r/r_00')):
+            zone = dict(zone=name, kind=kind, cells=['.....', '..#..', '.....'], source=source)
+            rows, files = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], zone, Pieces(), print)
+            assert [r['model'] for r in rows] == ['pieces/%s-%s.glb' % (name, material)] and 'a.png' in files, name
+    made = dict(zone='path', kind='route', cells=['.....', '..#..', '.....'])
+    rows, _ = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], made, Pieces(), print)
+    assert [r['model'] for r in rows] == ['pieces/town.glb'], 'in the open the town is hedged: no cave wall'
+    Pieces.made[('dress', 'cave_seafoam')] = (dict(wall='pieces/ice.glb'), set())
+    made = dict(zone='icefall_cave_b1f', kind='cave', tileset='seafoam_islands', cells=['.....', '..#..', '.....'])
+    rows, _ = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], made, Pieces(), print)
+    assert [r['model'] for r in rows] == ['pieces/ice.glb'], "a made cave wears the nearest kind by FireRed's tileset"
+
+
+@pytest.mark.skipif(not os.environ.get('FIRERED_MADE_WORLD'), reason='FIRERED_MADE_WORLD names no made world')
+def test_no_made_place_falls_to_a_set_nobody_named():
+    """Over every place of a made world: a place of Let's Go's has a material of its own; a room made for FireRed's is never given the
+    plain room's (Oak's lab's) for want of a row."""
+    world = os.environ['FIRERED_MADE_WORLD']
+    with open(os.path.join(world, 'index.json'), encoding='utf-8') as f:
+        names = json.load(f)['zones']
+    wrong = []
+    for name in names:
+        with open(os.path.join(world, 'zones', name + '.json'), encoding='utf-8') as f:
+            zone = json.load(f)
+        if zone.get('source'):
+            if not make_zone.own_material(world, name):
+                wrong.append((name, 'no material of its own'))
+        elif zone.get('kind') == 'room' and make_zone.dress_kind(zone) == 'room':
+            wrong.append((name, 'the plain room'))
+    assert not wrong, wrong
+
+
+def test_a_current_s_sheet_tells_its_own_rate():
+    """Seafoam's lowest floor: a sheet whose numbers are not the sea family's carries its rate, by the moment its model's family sheet gives."""
+    still = dict(name='sea_com1', values=dict(tex01_U=-1.50875, tex01_V=-1.50875, tex02_U=-1.0058334, tex02_V=-1.0058334, tex03_U=1.0058334, tex03_V=1.0058334))
+    stream = dict(name='sea_com2', values=dict(tex01_V=-10.058333, tex02_V=-5.0291667, tex03_V=-9.0525))
+    got = make_zone.current_rates([still, stream])
+    assert list(got) == ['sea_com2'] and max(abs(a - b) for a, b in zip(got['sea_com2'], (0, -0.25, 0, -0.125, 0, -0.225))) < 0.001
+    assert make_zone.current_rates([dict(name='sea_com1', values={})]) == {} and make_zone.current_rates([still]) == {}
+    assert make_zone.sister_of(dict(pack='r020d01/r020d0105_1_00')) == dict(pack='r020d01/r020d0105_2_00')
+    assert make_zone.sister_of(dict(pack='area09/t006r0301_00')) is None
+
+
 def test_no_made_room_wears_the_plain_room_s_set_unless_let_s_go_s_own_wall_is_read_for_it():
     """The plain set is Oak's lab's bare mint wall (BUG-147b0868, BUG-29bbbc05). (A lift wears its building's: made_rooms.donor.)"""
     rooms = dict(celadon_prize_room='game_corner', two_island_game_corner='game_corner', route16_gate_1f='generic_building_2',
@@ -4920,6 +4990,30 @@ def test_no_made_room_wears_the_plain_room_s_set_unless_let_s_go_s_own_wall_is_r
                  trainer_tower_lobby='trainer_tower', trainer_tower_1f='trainer_tower')
     for name, tileset in rooms.items():
         assert make_zone.dress_kind(dict(zone=name, kind='room', tileset=tileset)) != 'room', name
+
+
+def test_a_piece_a_layer_stands_by_our_rule_says_it_is_ours():
+    rows = [dict(model='pieces/fir.glb'), dict(model='pieces/wall.glb', dress='wall'), dict(model='pieces/tile.glb', dress=True)]
+    assert make_zone.by_our_rule(rows) == [dict(model='pieces/fir.glb', ours=True), rows[1], rows[2]]
+
+
+def test_a_rock_of_the_sea_s_letter_on_a_lawn_is_a_boulder():
+    """Memorial Pillar (BUG-4fde4428): FireRed rocks on the lawn carried the shore's letter and stood as the sea rock's half shells, alone or
+    against the lawn's edge."""
+    lawn = dict(kind='town', cells=['.....', '##...', '.....', '..#..', '.....'], walls=['     ', 'rw   ', '     ', '  w  ', '     '])
+    assert sorted((x, z) for _, x, z, _ in make_zone.boulder_blocks(lawn)) == [(1, 1), (2, 3)]
+    shore = dict(kind='town', cells=['.....', '..#~.', '.....'], walls=['     ', '  w  ', '     '])
+    assert [(x, z) for _, x, z, _ in make_zone.boulder_blocks(shore)] == [], 'beside water it stays the shore\'s'
+
+
+def test_a_place_made_anew_drops_the_old_second_dress_s_model(tmp_path):
+    """Mt. Ember's two item balls lay under Brilliant Diamond's floor of an earlier make: the model stayed, drawn over the new ground."""
+    models = tmp_path / 'models'
+    models.mkdir()
+    for file in ('mt_ember.glb', 'mt_ember.letsgo.json', 'mt_ember.json', 'mt_ember_summit.glb'):
+        (models / file).write_bytes(b'x')
+    make_zone.forget_kept(str(tmp_path), 'mt_ember')
+    assert sorted(os.listdir(models)) == ['mt_ember.json', 'mt_ember_summit.glb']
 
 
 def test_a_place_made_anew_drops_the_second_dress_s_old_model(tmp_path):

@@ -1,4 +1,7 @@
 """Every trainer and item ball of FireRed's can be met in the made world (met.py)."""
+import json
+import os
+
 import met
 import zone_form
 
@@ -130,3 +133,16 @@ def test_a_person_who_walls_every_way_of_a_scripted_walk_of_the_player_is_named(
     assert met.walled(zone, layer) == [(7, (0, 0), (3, 2))], "one stands in the only way"
     assert met.walled(zone, dict(layer, walks=[walk, {"actor": 1, "movement": 8, "kind": "turn", "ends": []}])) == [], "one who walks in the scene is no wall"
     assert met.walled(zone, dict(layer, cells={"npc:2": [2, 0]})) == []
+
+
+def test_the_layers_step_reads_no_zone_an_earlier_run_added(tmp_path):
+    """A made place's zone of the last run stands in zones/ while this run's layers are laid; its doors are not this run's. index.json, which
+    the reader has just written, names what is."""
+    def world(name, *left):
+        os.makedirs(tmp_path / name / "zones")
+        (tmp_path / name / "index.json").write_text(json.dumps({"zones": ["a"]}))
+        for zone, doors in (("a", []),) + left:
+            (tmp_path / name / "zones" / (zone + ".json")).write_text(json.dumps({"zone": zone, "doors": doors}))
+        return met._zones(str(tmp_path / name))
+
+    assert world("new") == world("updated", ("left_house", [{"to": "a", "arrive": [1, 1]}]))

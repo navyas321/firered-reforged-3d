@@ -2164,9 +2164,8 @@ pub(super) fn camera(
     let (outdoor, row) = (state.outdoor.as_ref(), frame);
     let own = (!barred && director.player.battle_camera).then(|| {
         let by = |b: usize, height: f32| battle_waiting::Battler { at: (layout.battler(b) - STAGE).to_array(), yaw: if b % 2 == 0 { std::f32::consts::PI } else { 0. }, height, own: b % 2 == 0, trainer: false };
-        let shown = |name: &str, b: usize, frame: &dyn Fn(&battle_waiting::Clip) -> f32| {
-            let track = stages.views.iter().find(|c| c.name == name)?;
-            let n = frame(track);
+        // One of Let's Go's clips about Pokemon `b`, at its frame `n`: out of doors only where the whole of it sees him.
+        let held = |track: &battle_waiting::Clip, b: usize, n: f32| {
             let one = by(b, heights.get(b).copied().unwrap_or(1.));
             let mut played = battle_waiting::carry(track, &one);
             if let Some(o) = outdoor {
@@ -2176,10 +2175,15 @@ pub(super) fn camera(
                 }
                 played = as_here;
             }
-            (n < track.position.len() as f32).then(|| battle_waiting::at(&played, n))
+            Some(battle_waiting::at(&played, n))
+        };
+        let shown = |name: &str, b: usize, frame: &dyn Fn(&battle_waiting::Clip) -> f32| {
+            let track = stages.views.iter().find(|c| c.name == name)?;
+            let n = frame(track);
+            (n < track.position.len() as f32).then(|| held(track, b, n)).flatten()
         };
         if let Some((b, track, n)) = director.player.light_view() {
-            return Some(battle_waiting::at(&battle_waiting::carry(track, &by(b, heights.get(b).copied().unwrap_or(1.))), n));
+            return held(track, b, n);
         }
         if let Some((b, t, release, opens)) = director.player.coming_out() {
             return shown(battle_waiting::send_out_name(b, heights.get(b).copied().unwrap_or(1.)), b, &|c| battle_waiting::send_out_frame(c, t, release, opens));

@@ -5068,11 +5068,10 @@ mod tests {
         assert!(fade::lifts(2, fade::MODELS_HOLD_MAX, n), "but never past its own longest hold");
         assert!(fade::lifts(2, 0.1, 0), "a room with nobody loading is not slowed");
         // Failed: the file is not there, so the load fails and the block stands in.
-        for _ in 0..400 {
+        // (waits for the event, not a count of tries: the asset server's threads report it when the machine lets them)
+        let asked = std::time::Instant::now();
+        while state(&app) != Load::Failed && asked.elapsed() < std::time::Duration::from_secs(180) {
             app.update();
-            if state(&app) == Load::Failed {
-                break;
-            }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert_eq!(state(&app), Load::Failed, "the asset server reports the missing model");

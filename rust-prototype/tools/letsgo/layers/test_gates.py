@@ -200,3 +200,44 @@ def test_from_every_landing_of_a_floor_with_a_boulder_switch_some_door_is_reache
             got = set(anchors.distances(ground, at)) if at in ground else set()
             assert any((x + dx, z + dz) in doors for x, z in got for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1), (0, 0))), (layer["firered"], at)
 
+
+def test_nothing_is_laid_on_a_gate_s_own_cell_but_what_firered_has_there():
+    zone = {"cells": ["......", "......"]}
+    layer = {"cells": {"npc:1": [3, 0], "npc:2": [2, 0], "hidden:9,9": [3, 1], "warp:0,0": [0, 0]},
+             "named": [[5, 5, 2, 0]], "gates": [{"cells": [[2, 0], [3, 0], [2, 1], [3, 1]]}]}
+    place_ = {"npcs": [{"local_id": 1, "at": [20, 20]}, {"local_id": 2, "at": [5, 5]}], "hidden_items": [{"at": [9, 9]}]}
+    moved = gates.off_gates(layer, place_, zone)
+    assert [i for i, _, _ in moved] == ["hidden:9,9", "npc:1"] and layer["cells"]["npc:2"] == [2, 0]      # FireRed's own stays
+    assert all(layer["cells"][i][0] < 2 for i in ("hidden:9,9", "npc:1"))      # the side the ways are on
+    layer["gates"][0]["make"] = "counter"
+    layer["cells"]["npc:1"] = [3, 0]
+    assert gates.off_gates(layer, place_, zone) == []
+
+
+def test_three_cells_along_one_diagonal_stay_one_slanted_barrier():
+    layer = {"gates": [{"model": None, "make": "barrier", "cells": [[29, 33], [30, 34], [31, 35], [32, 34], [33, 35], [34, 36], [10, 34], [11, 35], [10, 36]]}]}
+    gates.apart(layer)
+    assert [g["cells"] for g in layer["gates"]] == [[[29, 33], [30, 34], [31, 35]], [[10, 34]], [[32, 34], [33, 35], [34, 36]], [[11, 35]], [[10, 36]]]
+
+
+def test_a_gate_s_cells_that_touch_only_at_a_corner_are_two_gates():
+    opens = [{"flag": 645, "set": True}]
+    layer = {"gates": [{"model": None, "make": "barrier", "opens": opens, "shut": True, "cells": [[27, 16], [28, 15], [19, 11], [20, 11]]},
+                       {"model": "door.gfbmdl", "cells": [[1, 1], [3, 3]]}], "also": []}
+    assert gates.apart(layer) == 2
+    assert [g["cells"] for g in layer["gates"]] == [[[19, 11], [20, 11]], [[28, 15]], [[27, 16]], [[1, 1], [3, 3]]]
+    assert all(g["opens"] == opens and g["make"] == "barrier" and g["shut"] for g in layer["gates"][:3])
+
+
+def test_every_piece_the_layers_place_says_it_is_ours(tmp_path):
+    (tmp_path / "layers").mkdir()
+    made = {"cells": [[1, 1]], "model": None, "make": "barrier", "shut": True}
+    theirs = {"cells": [[2, 2]], "model": "kairiki_wall.gfbmdl", "spot": "z:object:1", "shut": True}
+    layer = {"gates": [made, theirs], "blocked": [{"cell": [0, 0], "what": "tree"}], "pc": None,
+             "also": [{"doors_made": [{"cell": [3, 3], "to": "there", "event": "warp:1,1"}], "pc": {"cell": [4, 4], "from": [4, 5]}}]}
+    path = tmp_path / "layers" / "z.json"
+    path.write_text(json.dumps(layer), encoding="utf-8")
+    gates.mark_ours(str(tmp_path))
+    got = json.loads(path.read_text(encoding="utf-8"))
+    assert [g.get("ours") for g in got["gates"]] == [True, None]
+    assert got["blocked"][0]["ours"] and got["also"][0]["doors_made"][0]["ours"] and got["also"][0]["pc"]["ours"]

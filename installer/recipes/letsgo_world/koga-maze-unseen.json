@@ -1,0 +1,4 @@
+{"id":"koga-maze-unseen","areas":["t008gym01"],
+"changes":"The walls of KOGA's maze are not drawn, as in FireRed",
+"gains":"No more white blocks all over Fuchsia Gym: find the gaps in the walls",
+"at":"2.2.0"}

@@ -70,6 +70,8 @@ def round_ways(place, maps, held=None):
         house = maps[name]
         width = len(house["tiles"][0])
         floor = {(i % width, i // width) for i, c in enumerate(house["cells"]) if not (c >> 10) & 3} | {at for _, at in doors}
+        if held is not None:      # who stands there stands in the way, as on the place itself: a floor's boulders part its ladders
+            floor -= {stands(n, held) for n in house.get("npcs", []) if needs(n) and needs(n) not in held}
         for door, at in doors:
             seen, todo = {at}, [at]
             for x, y in todo:
