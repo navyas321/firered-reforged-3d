@@ -4849,6 +4849,54 @@ fainted!".into(), id: None },
         assert!(own_held && !foe_ball);
     }
 
+    /// The send-out with Let's Go's ball light made (ee420's marks: the ball lands at 140, the burst at 151, the Pokemon at
+    /// 155, the ball gone at 158, grown at 185): the burst starts as the ball opens, no ball is drawn from 8 frames on, and the
+    /// beat ends as the Pokemon is whole.
+    #[test]
+    fn a_send_out_with_the_balls_light_opens_in_it_and_loses_its_ball() {
+        use firered_native_prototype::made_move::{Anchor, Made};
+        let made = Made::parse(
+            r#"{"format":1,"marks":{"land":140,"appear":151,"shown":155,"grown":185,"ball_gone":158},"move":{"rate":60,"end":250,"steps":[
+                {"at":0,"to":0,"do":"visible","who":0,"visible":0},
+                {"at":155,"to":155,"do":"visible","who":0,"visible":1},
+                {"at":155,"to":155,"do":"scale","who":0,"scale":[0.01,0.01,0.01]},
+                {"at":155,"to":185,"do":"scale","who":0,"scale":[1,1,1]}]},"files":{}}"#,
+        )
+        .expect("the made-up send-out reads");
+        let files: &'static std::collections::HashMap<&'static str, Made> = Box::leak(Box::new([("ee420", made)].into_iter().collect()));
+        let dt = 1. / 60.;
+        let mut p = Player { light_files: Some(files), ..Default::default() };
+        p.begin(start_beats_from(&opening_lines(Some("YOUNGSTER BEN"), "Pidgey"), "Charmander", &[]));
+        let foe = p.release[p.person_of(1)];
+        assert!((p.send_out_secs(1) - (foe + FLIGHT_SECS + 34. / 60.)).abs() < 1e-4, "{}", p.send_out_secs(1));
+        let opens = foe + FLIGHT_SECS;
+        let (mut frames_seen, mut cries, mut opened) = (0, 0, 0);
+        let at = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
+        for _ in 0..4000 {
+            p.step(dt, p.waiting_for_button(), false);
+            cries += p.sounds.iter().filter(|s| matches!(s, Ask::Cry { .. })).count();
+            opened += p.sounds.iter().filter(|s| matches!(s, Ask::Hook("ball.open"))).count();
+            p.sounds.clear();
+            if let Some((1, t, _, at_opens)) = p.coming_out() {
+                assert!((at_opens - opens).abs() < 1e-4);
+                let since = (t - opens) * 60.;
+                if since >= 0. && since < 34. {
+                    let look = p.look.as_ref().expect("the light is playing");
+                    assert_eq!(look.move_id, "ee420");
+                    let stage = files["ee420"].stage(files["ee420"].frame(0, look.t), at);
+                    assert!((files["ee420"].frame(0, look.t) - (151. + since)).abs() < 1.5, "the burst starts as the ball opens: {since}");
+                    if since < 2.5 { assert!(!stage.visible[0] && p.ball.is_some(), "unseen, the ball lies: {since}"); }
+                    if (5. ..6.).contains(&since) { assert!(stage.visible[0] && stage.scale[0][0] < 0.05, "tiny: {since} {:?}", stage.scale[0]); }
+                    if since >= 8.5 { assert_eq!(p.ball, None, "no ball: {since}"); }
+                    frames_seen += 1;
+                }
+            }
+            if p.choosing() { break; }
+        }
+        assert!(frames_seen > 30, "{frames_seen}");
+        assert!(opened >= 1 && cries >= 1);
+    }
+
     /// R-2 D-9: a double's opening sends both Pokemon of a side out together (FireRed's Task_StartSendOutAnim sends both flanks, battle_controller_opponent.c
     /// 1653-1671), through the real path (the opening's beats, the director's steps): the foe's pair, then the player's. Two balls fly at
     /// once from the person's hands (the second foe person throws the right one, else the first), the two Pokemon stand at the same
