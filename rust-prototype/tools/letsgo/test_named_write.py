@@ -24,3 +24,16 @@ def test_another_place_s_door_into_a_named_one_takes_the_new_arrival(tmp_path):
     town = json.loads((world / "zones" / "town.json").read_text(encoding="utf-8"))
     assert [d["arrive"] for d in town["doors"]] == [[5, 2], [1, 1]]      # the way into the named room only
     assert town["grass"] == [[0, 0]]                                     # and nothing else of the other place
+
+
+def test_a_town_beside_a_named_place_keeps_the_water_its_model_draws(tmp_path):
+    """A town's sea drawn by its model is laid only where the town is made: re-read for a place next to it, it came back dry."""
+    made, world = tmp_path / "made", tmp_path / "world"
+    wet = {"zone": "town", "kind": "town", "cells": ["..", "~~"], "width": 2, "height": 2, "floor_kinds": {"a": "sea"}, "heights": ["aa", "aa"], "floor": ["  ", "aa"]}
+    put(made / "zones" / "route.json", {"zone": "route", "joins": [{"to": "town"}], "doors": []})
+    put(made / "zones" / "town.json", {"zone": "town", "kind": "town", "cells": ["..", "##"], "width": 2, "height": 2, "doors": [], "spots": [1]})
+    put(world / "zones" / "town.json", wet)
+    named_write.lay(str(made), str(world), {"route"})
+    town = json.loads((world / "zones" / "town.json").read_text(encoding="utf-8"))
+    assert {k: town[k] for k in ("cells", "width", "height", "floor_kinds", "heights", "floor")} == {k: wet[k] for k in ("cells", "width", "height", "floor_kinds", "heights", "floor")}
+    assert town["spots"] == [1]      # the rest is as just read

@@ -85,11 +85,11 @@
  {
   "slot": 6,
   "title": "Day and night",
-  "caption": "Night falls on Route 4",
-  "how": "shots",
+  "caption": "Playing as GREEN, the girl, as night falls on Pallet Town",
+  "how": "reel frame",
   "image": "docs/screenshots/readme-6.jpg",
   "reused_from": null,
-  "retake": true
+  "retake": false
  },
  {
   "slot": 7,
