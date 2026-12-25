@@ -178,6 +178,23 @@ def convert(model_dir, name, out_path, folder=None, motion=None):
         gfpak.read = original
 
 
+def keep_nodes(path, prefix):
+    """Takes the mesh from every node of the .glb whose name does not start with `prefix`."""
+    with open(path, 'rb') as f:
+        data = f.read()
+    size = struct.unpack_from('<I', data, 12)[0]
+    doc = json.loads(data[20:20 + size])
+    for node in doc.get('nodes', []):
+        if not node.get('name', '').startswith(prefix):
+            node.pop('mesh', None)
+            node.pop('skin', None)
+    body = json.dumps(doc, separators=(',', ':')).encode()
+    body += b' ' * (-len(body) % 4)
+    rest = data[20 + size:]
+    with open(path, 'wb') as f:
+        f.write(struct.pack('<4sII', b'glTF', 2, 20 + len(body) + len(rest)) + struct.pack('<I4s', len(body), b'JSON') + body + rest)
+
+
 CELL = 'sequence/ev0330_masaki.bseq'     # BILL's cell separator
 
 
@@ -216,7 +233,9 @@ def worn(name, emitters, slots, infos, out_dir):
 
 
 # The cottage's own room: the made cottage is already it (with its furniture), so its model is not written over it.
+# BILL's room is the made world's own; of the scene's copy only what it adds for its cameras is drawn (the front walls).
 ROOM = 'r025r0101'
+ADDED = 'mesh_demo_'
 
 
 def with_pictures(emitters, slots):
@@ -378,7 +397,7 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
             infos.update(read_infos(data))
             slots = read_slots(data, os.path.join(out_dir, 'pictures'))
             manifest['files'][os.path.basename(p)] = worn(os.path.basename(p), read_particles(data), slots, infos, out_dir)
-        elif model and model.group(2) != ROOM:
+        elif model:
             root, home, name = model.groups()
             # written under the name of the motion that moves it (`cell_screen` asks by the clip's), its own where none does
             clip = next((os.path.basename(q)[:-len('.gfbanmcfg')] for q in paths if q.startswith('%s/%s/' % (root, home)) and q.endswith('.gfbanmcfg')), name)
@@ -386,6 +405,8 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
                 os.makedirs(os.path.join(out_dir, 'models'), exist_ok=True)
                 convert_model(os.path.join(demo, 'res', root), name, os.path.join(out_dir, 'models', clip + '.glb'), home,
                               os.path.join(demo, 'res', root, home, 'anime', clip + '.gfbanm'))
+                if home == ROOM:
+                    keep_nodes(os.path.join(out_dir, 'models', clip + '.glb'), ADDED)
                 manifest['models'].append(clip)
     for p in paths:
         moved = re.fullmatch(r'(.+)/([^/]+)/anime/([^/]+)\.gfbanmcfg', p)
