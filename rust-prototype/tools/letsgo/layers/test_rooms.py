@@ -280,3 +280,12 @@ def test_the_hideout_s_lift_hall_wall_is_the_rule_s_not_a_hand_row_s():
     """Hideout B4F: a hand row wrote three cells set corner to corner, so no mend of the rule changed them (BUG-20759543)."""
     with open(os.path.join(os.path.dirname(rooms.__file__), "rows", "t007r0804.json"), encoding="utf-8") as f:
         assert not any("block" in row for row in json.load(f)["rows"])
+
+
+def test_an_item_ball_laid_in_the_other_room_does_not_cost_the_wall():
+    """Hideout B4F: one ball of the lift's side lay by the stairs, the cut went round it, six cells, and no wall stood at all."""
+    fr = place(["..#..", "..#..", "..#.."], [(0, 0), (4, 0)], [])
+    fr["npcs"] = [{"local_id": 9, "at": [3, 2], "graphics": "OBJ_EVENT_GFX_ITEM_BALL"}]
+    floor = {(x, y) for x in range(7) for y in range(3)} - {(3, 0)}
+    cells = {"warp:0,0": (0, 0), "warp:4,0": (6, 0), "npc:9": (0, 2)}
+    assert rooms.walls(fr, cells, floor) and len(rooms.walls(fr, cells, floor)) <= 3

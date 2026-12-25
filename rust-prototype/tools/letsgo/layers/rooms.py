@@ -170,11 +170,14 @@ def walls(place, cells, walked, held=(), gap=GAP, opened=None, heights=None):
     theirs, _, _ = paired(place, cells, walked)
     taken = {tuple(c) for c in cells.values()} | {tuple(c) for c in held}
     found = {e["id"]: (tuple(e["at"]), tuple(cells[e["id"]])) for e in anchors.events(place) if e["id"] in cells}
-    by = {}
+    balls = {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if n.get("graphics", "").endswith("ITEM_BALL")}
+    by, firm = {}, {}      # `firm`: without the balls and hidden items, which own() carries to their room once a wall stands
     for ident, (at, made) in found.items():
         room = of(at, theirs)
         if len(room) == 1:
             by.setdefault(min(room), []).append(made)
+            if ident not in balls and not ident.startswith("hidden:"):
+                firm.setdefault(min(room), []).append(made)
     floor, out = set(walked), set()
     every = set(walked) if opened is None else set(opened)
     by_way = {(m[0] + dx, m[1] + dy) for ident, (_, m) in found.items() if ident.startswith("warp:") for dx, dy in NEAR}
@@ -182,12 +185,15 @@ def walls(place, cells, walked, held=(), gap=GAP, opened=None, heights=None):
     for group in run_together(place, cells, walked):
         asked = [min(of(ws[0], theirs)) for ws in group]
         for i, room in enumerate(asked[:-1]):
-            sources = beside(by.get(room, []))
-            sinks = beside([c for other in asked[i + 1:] for c in by.get(other, [])])
-            if not sources or not sinks or sources & sinks:
-                continue
             free = floor - taken
-            got = close.cut(floor, sources, sinks, {c: BY_A_WAY if c in by_way else 1 for c in free})
+            for marks in (by, firm):      # an item laid in the other room's piece must not spread the cut (Hideout B4F drew no wall)
+                sources = beside(marks.get(room, []))
+                sinks = beside([c for other in asked[i + 1:] for c in marks.get(other, [])])
+                got = None
+                if sources and sinks and not sources & sinks:
+                    got = close.cut(floor, sources, sinks, {c: BY_A_WAY if c in by_way else 1 for c in free})
+                    if got and len(got) <= gap:
+                        break
             if not got or len(got) > gap:
                 continue
 
@@ -197,7 +203,7 @@ def walls(place, cells, walked, held=(), gap=GAP, opened=None, heights=None):
                 for r in asked:
                     ways = [m for i2, (at, m) in found.items() if i2.startswith("warp:") and of(at, theirs) == {r}]
                     open_ = set().union(set(), *[p for p in pieces if any((w[0] + dx, w[1] + dy) in p for w in ways for dx, dy in NEAR)])
-                    for c in by.get(r, []):
+                    for c in marks.get(r, []):
                         near = {(c[0] + dx, c[1] + dy) for dx, dy in NEAR}
                         if not near & open_ and near & floor:
                             return False
