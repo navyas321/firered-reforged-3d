@@ -3,10 +3,11 @@ a shut cell is, for the zone file's own keys (`floor`, `floor_kinds`, `heights`,
 The rules are those the 1.x importer used to read the same cells, copied here as data and small functions; nothing of it is called."""
 import re
 
+MB_PUDDLE = 0x16
 MB_TALL_GRASS, MB_MOUNTAIN_TOP, MB_SHALLOW_WATER, MB_SAND, MB_ICE, MB_THIN_ICE, MB_ROCK_STAIRS = 0x02, 0x0C, 0x17, 0x21, 0x23, 0x26, 0x2A
 MB_LADDER, MB_FALL_WARP = 0x61, 0x66
 MB_WATERFALL = 0x13
-BY_BEHAVIOUR = {MB_TALL_GRASS: 'tallgrass', MB_SHALLOW_WATER: 'sand', MB_SAND: 'sand', MB_MOUNTAIN_TOP: 'rock', MB_ROCK_STAIRS: 'stairs',
+BY_BEHAVIOUR = {MB_TALL_GRASS: 'tallgrass', MB_SHALLOW_WATER: 'sand', MB_PUDDLE: 'sand', MB_SAND: 'sand', MB_MOUNTAIN_TOP: 'rock', MB_ROCK_STAIRS: 'stairs',
                 MB_ICE: 'ice', MB_THIN_ICE: 'thin_ice', MB_LADDER: 'ladder', MB_FALL_WARP: 'pit',
                 MB_WATERFALL: 'waterfall'}
 BLOCKED_SIDE = {0x30: (1, 0), 0x31: (-1, 0), 0x32: (0, -1), 0x33: (0, 1)}      # a behaviour that lets nobody cross that side of its cell
@@ -212,6 +213,9 @@ def table(place, zone):
            'heights': [[heights.get((x, z), 0) for x in range(width)] for z in range(height)]}
     if zone.get('kind') == 'cave' and not zone.get('walls'):
         out['walls'] = [''.join('r' if c == '#' else ' ' for c in row) for row in rows]
+    tiles = place.get('tiles') or ()
+    if flowers := [[x, z] for z, row in enumerate(tiles[:height]) for x, c in enumerate(row[:width]) if c == 'f' and (x, z) in walked]:
+        out['flowers'] = flowers      # FireRed's flower beds (R15): Let's Go's own flowers stand on them
     return out
 
 

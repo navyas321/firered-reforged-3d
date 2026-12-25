@@ -102,3 +102,16 @@ def test_a_pool_above_a_fall_keeps_its_own_shore_s_level():
 def test_a_fall_runs_from_the_upper_water_to_the_lower():
     got = _fall()
     assert got['heights'][2][2] == (got['heights'][1][2] + got['heights'][3][2]) // 2
+
+
+def test_firereds_flower_beds_are_named_for_the_maker():
+    """Sevii had no flower at all: FireRed's `f` tiles came out as plain lawn (R15)."""
+    fm = dict(place(['.f.f', 'XfXX'], {}), tiles=['.f.f', 'XfXX'])
+    got = added_cells.table(fm, zone(['....', '#.##']))
+    assert got['flowers'] == [[1, 0], [3, 0], [1, 1]]
+    assert 'flowers' not in added_cells.table(place(['....'], {}), zone(['....']))
+
+
+def test_a_puddle_lies_on_sand():
+    got = added_cells.table(place(['...'], {(1, 0): 0x16}), zone(['...']))
+    assert kind_of(got, 1, 0) == 'sand'
