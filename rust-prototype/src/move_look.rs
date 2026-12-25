@@ -119,14 +119,20 @@ pub(super) fn stage_unit(eye: Vec3, user: Vec3, target: Vec3) -> f32 {
     let unit = (UNIT_PER_SEPARATION * apart).max(UNIT_PER_FRAME * FRAME_PER_DISTANCE * away);
     if unit.is_finite() { unit.max(MIN_HEIGHT_M) } else { MIN_HEIGHT_M }
 }
-/// The height a look's parts are measured on: the Pokemon's own, never under the stage unit.
-fn size_for(_id: &str, own: f32, unit: f32) -> f32 {
-    own.max(unit)
+/// A status condition's look is the small signs about one Pokemon (ducks, a Z, bubbles): the floor and the stage unit, made so
+/// that a move is seen across the stage, would make them as large as the Pokemon or larger.
+fn own_signs(id: &str) -> bool {
+    id.starts_with("B_ANIM_STATUS_")
+}
+
+/// The height a look's parts are measured on: the Pokemon's own, for a move never under the stage unit.
+fn size_for(id: &str, own: f32, unit: f32) -> f32 {
+    if own_signs(id) { own } else { own.max(unit) }
 }
 
 /// THE FLOOR RULE's least size for a part of the look `id` at a place whose reach is `reach` metres.
-fn floor_for(_id: &str, reach: f32, min_screen: f32) -> f32 {
-    FLOOR_K * reach * min_screen
+fn floor_for(id: &str, reach: f32, min_screen: f32) -> f32 {
+    if own_signs(id) { 0. } else { FLOOR_K * reach * min_screen }
 }
 
 /// A mesh part's radius: as large as its row says, never under the floor nor what it has to cover, and 1.8 m at most beyond those.

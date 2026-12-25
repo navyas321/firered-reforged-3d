@@ -303,7 +303,9 @@ fn picture(name: &str, frames: u32) -> Image {
             px.extend_from_slice(&[255, 255, 255, (a.clamp(0., 1.) * 255.) as u8]);
         }
     }
-    Image::new(Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 }, TextureDimension::D2, px, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default())
+    let mut image = Image::new(Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 }, TextureDimension::D2, px, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
+    image.sampler = bevy::image::ImageSampler::linear();
+    image
 }
 
 /// A picture's opacity at (u, v), both -1 to 1 across it; `frame` varies a sheet's frames.
