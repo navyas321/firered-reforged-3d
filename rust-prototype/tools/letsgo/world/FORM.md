@@ -156,6 +156,8 @@ What FireRed's layer lays on a zone. All cells are the zone's `[x, z]`.
 | `sounds` | `[{"event": "3fff38d4", "at": [x, y, z], "half": [x, y, z]}]`: Let's Go's sound points (its placement list 21: three towns' fountains, one gym): the event of its sound bank, where it is, and half the sides of the box it is heard whole in (none: a point). `world/sounds.json` says each event's wave (`file`, under `world/`), its own `volume` (a gain) and its `curve` [[cells from it, gain]] |
 | `pc` | in a Center, `{"cell": [x, z], "from": [x, z]}`: the maker stands Let's Go's `pc_machine` on `cell` (blocked), the game opens storage for one standing on `from` and facing north; `null` elsewhere |
 
+A piece the layers themselves place says `"ours": true`: a gate with `make`, a `blocked` thing, a `doors_made` door and the `pc`. What carries none is Let's Go's own.
+
 For a gate with `make` the maker adds to `models/<zone>.json` one piece for each straight run of its cells: a Let's Go gate piece as wide as the run, turned 90 for a run down a column, with `gate`: the cells it shuts. The game shows it while one of those cells is shut. A spot's piece a `gates` row names carries `gate` too, and
 A piece that is a thing FireRed takes away (a cut tree, a boulder, a fossil, the Old Amber, a paper) says `"removable": [x, z]`, the cell of the FireRed object it stands for (`make_zone.removable`): the game draws it, or the object's own actor, never both, and draws neither once FireRed has taken the object away.
 
