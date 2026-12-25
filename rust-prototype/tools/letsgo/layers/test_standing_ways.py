@@ -179,7 +179,7 @@ def read(world, data):
         flags = sorted({hides(n) for n in people if hides(n)})
         empty_made, empty_red = joined(made.ways(place, m['warps'], made.shut(place, []))), joined(red.ways(place, []))
         found = {}
-        for k in range(len(flags) + 1) if len(flags) <= 8 else (0, 1, 2, len(flags)):
+        for k in range(len(flags) + 1) if len(flags) <= 8 else (0, 1, 2, 3, len(flags) - 2, len(flags) - 1, len(flags)):
             for on in itertools.combinations(flags, k):
                 who = [n['local_id'] for n in people if not hides(n) or hides(n) in on]
                 lost = (joined(red.ways(place, who)) & empty_red & empty_made) - joined(made.ways(place, m['warps'], made.shut(place, who)))
