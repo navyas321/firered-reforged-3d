@@ -1,0 +1,7 @@
+{
+  "id": "moves-neither-game-plays",
+  "areas": "all",
+  "changes": "Setup gives the 22 moves that neither Let's Go nor Brilliant Diamond plays the effect and sounds of a like Let's Go move",
+  "gains": "RETURN, MAGNITUDE, PURSUIT and the others are shown and heard with an effect of Let's Go's",
+  "at": "2.2.0"
+}
