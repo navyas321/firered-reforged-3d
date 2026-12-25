@@ -582,8 +582,20 @@ def _shown(alpha, across, down, e):
     width, height = alpha.width // across, alpha.height // down
     shows = 32
     sides = ((0, 0, 1, height), (width - 1, 0, width, height), (0, 0, width, 1), (0, height - 1, width, height))
-    return max(sum(cell.crop(side).getextrema()[1] > shows for side in sides)
-               for cell in (alpha.crop((x * width, y * height, (x + 1) * width, (y + 1) * height)) for x in range(across) for y in range(down)))
+    cells = (alpha.crop((x * width, y * height, (x + 1) * width, (y + 1) * height)) for x in range(across) for y in range(down))
+    return max(sum(cell.crop(side).getextrema()[1] > shows for side in sides) if _edge(cell) >= WISP else 0 for cell in cells)
+
+
+# The share of a cell's border (its points over 32, their alpha summed, against every point full) under which it shows a wisp and
+# no edge: between the largest wisp read (0.0123) and the smallest real edge (0.08); the figure is ours.
+WISP = 0.03
+
+
+def _edge(cell):
+    width, height = cell.size
+    strips = [(0, 0, width, 1), (0, height - 1, width, height), (0, 1, 1, height - 1), (width - 1, 1, width, height - 1)]
+    points = [v for box in strips if box[2] > box[0] and box[3] > box[1] for v in cell.crop(box).tobytes()]
+    return sum(v for v in points if v > 32) / (255 * len(points)) if points else 0.0
 
 
 def card(e):

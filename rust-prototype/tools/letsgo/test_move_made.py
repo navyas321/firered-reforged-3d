@@ -1202,3 +1202,16 @@ def test_a_rooted_card_stands_on_its_open_side(tmp_path):
     assert said(two, 0.5)
     assert said(lower, 0.25)
     assert said(lower, -0.5)
+
+
+def test_a_wisp_is_not_an_edge(tmp_path):
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures', exist_ok=True)
+    def said(name, points, alpha):
+        img = Image.new('RGBA', (128, 128), (255, 255, 255, 0))
+        for x in points:
+            img.putpixel((x, 127), (255, 255, 255, alpha))
+        img.save(tmp_path / 'pictures' / name)
+        return opened(tmp_path, picture={'file': 'pictures/' + name, 'across': 1, 'down': 1})
+    assert not said('wisp.png', range(20, 33), 45)       # 0.0045 of the border
+    assert said('edge.png', range(128), 255)             # the whole lower border
