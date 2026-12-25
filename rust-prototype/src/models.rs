@@ -121,8 +121,9 @@ pub(super) struct Character {
     ride: Option<(String, Option<f32>)>,
     /// How fast the ride motion plays (1 at the pace it was made for), set with `ride` by the field while riding.
     ride_rate: f32,
-    /// A swimmer or tuber treading on a water cell this frame (swim::treads): he wears the swimmers' ring.
+    /// A swimmer or tuber treading on a water cell this frame (swim::treads): rings spread from him, on the water at `water_y`.
     swimming: bool,
+    water_y: f32,
     /// The treading sway his rotation carries this frame (radians), taken off before the next turn is blended.
     sway: f32,
     /// How high the rider's origin stands above the player's cell (the mount's raise), metres: 0 when not riding.
@@ -3090,72 +3091,91 @@ fn attach_clips(
     true
 }
 
-/// The soft ring round a swimmer on the water (owner 12-17, "swimmers swim"): a flat translucent ring at the waterline round his hip, widening and fading
-/// with the swell. One per lying swimmer; it follows him and goes when he leaves the water.
+/// The thin rings a treading swimmer sends out (reports/swimmers-design-1225.md step 2, Let's Go's numbers): one born at his waist every
+/// RING_EVERY seconds, growing from RING_FROM to RING_TO metres in RING_LIFE seconds and fading as it grows. It stays where it was born.
 #[derive(Component)]
-pub(super) struct SwimRing(Entity);
+pub(super) struct SwimRing {
+    owner: Entity,
+    born: f32,
+}
+const RING_EVERY: f32 = 2. / 3.;
+const RING_LIFE: f32 = 2.;
+const RING_FROM: f32 = 0.25;
+const RING_TO: f32 = 0.5;
+const RING_WIDTH: f32 = 0.03;
+/// The steps of a ring's growth and fading that have their own mesh and paint.
+const RING_STAGES: usize = 16;
 
-fn ring_mesh() -> Mesh {
+fn ring_stage(age: f32) -> usize {
+    ((age / RING_LIFE * RING_STAGES as f32) as usize).min(RING_STAGES - 1)
+}
+
+/// A flat ring `RING_WIDTH` wide round the radius of growth step `stage`.
+fn ring_mesh(stage: usize) -> Mesh {
     use bevy::mesh::{Indices, PrimitiveTopology};
-    // Three radii (inner and outer edges clear, the middle faint) in 24 steps: a ring with no hard edge.
-    const STEPS: usize = 24;
-    let radii = [(0.55_f32, 0.0_f32), (0.85, 0.42), (1.2, 0.0)];
+    const STEPS: usize = 32;
+    let radius = RING_FROM + (RING_TO - RING_FROM) * stage as f32 / (RING_STAGES - 1) as f32;
     let mut pos = Vec::new();
-    let mut col = Vec::new();
-    for (r, a) in radii {
+    for r in [radius - RING_WIDTH * 0.5, radius + RING_WIDTH * 0.5] {
         for i in 0..STEPS {
             let t = i as f32 / STEPS as f32 * std::f32::consts::TAU;
             pos.push([r * t.cos(), 0., r * t.sin()]);
-            col.push([1., 1., 1., a]);
         }
     }
     let mut idx = Vec::new();
-    for band in 0..2 {
-        for i in 0..STEPS {
-            let (a, b) = ((band * STEPS + i) as u32, (band * STEPS + (i + 1) % STEPS) as u32);
-            let (c2, d) = (a + STEPS as u32, b + STEPS as u32);
-            idx.extend([a, c2, b, b, c2, d]);
-        }
+    for i in 0..STEPS {
+        let (a, b) = (i as u32, ((i + 1) % STEPS) as u32);
+        let (c2, d) = (a + STEPS as u32, b + STEPS as u32);
+        idx.extend([a, c2, b, b, c2, d]);
     }
     let normals = vec![[0., 1., 0.]; pos.len()];
     Mesh::new(PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
         .with_inserted_indices(Indices::U32(idx))
 }
 
 pub(super) fn swim_rings(
     mut c: Commands,
     time: Res<Time>,
-    catalog: Res<Catalog>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut shared: Local<Option<(Handle<Mesh>, Handle<StandardMaterial>)>>,
+    mut stages: Local<Vec<(Handle<Mesh>, Handle<StandardMaterial>)>>,
+    mut last: Local<HashMap<Entity, f32>>,
     swimmers: Query<(Entity, &Character, &GlobalTransform, &Visibility), Without<SwimRing>>,
-    mut rings: Query<(Entity, &SwimRing, &mut Transform), With<SwimRing>>,
+    mut rings: Query<(Entity, &SwimRing, &mut Mesh3d, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
-    let (mesh, material) = shared.get_or_insert_with(|| {
-        (
-            meshes.add(ring_mesh()),
-            materials.add(StandardMaterial { base_color: Color::srgba(0.9, 0.97, 1., 0.55), unlit: true, alpha_mode: AlphaMode::Blend, double_sided: true, cull_mode: None, ..default() }),
-        )
-    }).clone();
-    let t = time.elapsed_secs();
-    let mut has = HashSet::new();
-    for (ring, owner, mut at) in &mut rings {
-        let Ok((_, root, global, shown)) = swimmers.get(owner.0) else { c.entity(ring).despawn(); continue };
-        if !root.swimming || *shown == Visibility::Hidden { c.entity(ring).despawn(); continue };
-        let hip = global.transform_point(Vec3::new(0., catalog.height(&root.key) * firered_native_prototype::swim::SINK, 0.));
-        let swell = 1. + 0.08 * (t * 1.6 + (owner.0.to_bits() % 97) as f32).sin();
-        *at = Transform::from_translation(Vec3::new(hip.x, hip.y + 0.02, hip.z)).with_scale(Vec3::splat(swell));
-        has.insert(owner.0);
+    if stages.is_empty() {
+        *stages = (0..RING_STAGES).map(|k| {
+            let alpha = 0.7 * (1. - (k as f32 + 0.5) / RING_STAGES as f32);
+            (meshes.add(ring_mesh(k)), materials.add(StandardMaterial { base_color: Color::srgba(0.95, 0.99, 1., alpha), unlit: true, alpha_mode: AlphaMode::Blend, double_sided: true, cull_mode: None, ..default() }))
+        }).collect();
     }
-    for (e, root, global, shown) in &swimmers {
-        if root.swimming && *shown != Visibility::Hidden && !has.contains(&e) {
-            let hip = global.transform_point(Vec3::new(0., catalog.height(&root.key) * firered_native_prototype::swim::SINK, 0.));
-            c.spawn((SwimRing(e), Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), Transform::from_translation(Vec3::new(hip.x, hip.y + 0.02, hip.z)), bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+    let now = time.elapsed_secs();
+    let wet = |e: Entity| swimmers.get(e).is_ok_and(|(_, root, _, shown)| root.swimming && *shown != Visibility::Hidden);
+    for (ring, of, mut mesh, mut paint) in &mut rings {
+        let age = now - of.born;
+        if age >= RING_LIFE - 1e-3 || !wet(of.owner) {
+            c.entity(ring).despawn();
+            continue;
         }
+        let (m, p) = &stages[ring_stage(age)];
+        (mesh.0, paint.0) = (m.clone(), p.clone());
+    }
+    last.retain(|&e, _| wet(e));
+    for (e, root, at, _) in &swimmers {
+        if !wet(e) {
+            continue;
+        }
+        let due = last.get(&e).map_or(now, |&t| t + RING_EVERY);
+        if now + 1e-3 < due {
+            continue;
+        }
+        // (the beat is kept from the ring before, unless frames were missed)
+        last.insert(e, if now - due < RING_EVERY { due } else { now });
+        let p = at.translation();
+        let (mesh, paint) = &stages[0];
+        c.spawn((SwimRing { owner: e, born: now }, Mesh3d(mesh.clone()), MeshMaterial3d(paint.clone()), Transform::from_xyz(p.x, root.water_y + 0.02, p.z), bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
     }
 }
 
@@ -3353,6 +3373,7 @@ pub(super) fn update(
                                 if firered_native_prototype::swim::pose(&root.key, true) == firered_native_prototype::swim::Pose::Tread {
                                     let stance = firered_native_prototype::swim::stance(surface, catalog.height(&root.key), now, f32::from(id));
                                     transform.translation.y = stance.y;
+                                    root.water_y = surface;
                                     treading = Some(stance.roll);
                                 } else {
                                     transform.translation.y = surface - depth + firered_native_prototype::swim::bob(now, f32::from(id));
@@ -4300,7 +4321,7 @@ impl Character {
         }
     }
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, sway: 0., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
+        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, water_y: 0., sway: 0., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -5621,7 +5642,7 @@ mod foe_hiding_tests {
 }
 
 /// The shadow of a surfer and his mount (BUG-18d92d0a part 9, the owner's water record): a hard dark shadow of the mount and the rider lay on the
-/// bed seen through the sea, as a swimmer's did before (`SwimRing`, "it would lie on the sea bed seen through the water"). What floats on the water
+/// bed seen through the sea, as a swimmer's did before ("it would lie on the sea bed seen through the water"). What floats on the water
 /// casts none: the player and the Pokemon he surfs on while he surfs (`surfing`), and every swimmer or tuber (`swim::treads`). Anything else keeps its shadow.
 pub(super) fn casts_shadow(role: &Role, key: &str, surfing: bool) -> bool {
     if firered_native_prototype::swim::treads(key) && !matches!(role, Role::Battle(_)) {
@@ -5816,5 +5837,64 @@ mod tread_tests {
         }
         let (yaw, pitch, roll) = (turned * unlean(0., sway)).to_euler(EulerRot::YXZ);
         assert!((yaw - 1.9).abs() < 1e-3 && pitch.abs() < 1e-4 && roll.abs() < 1e-4, "{yaw} {pitch} {roll}");
+    }
+}
+
+#[cfg(test)]
+mod ring_tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn app() -> App {
+        let mut app = App::new();
+        app.init_resource::<Time>().init_resource::<Assets<Mesh>>().init_resource::<Assets<StandardMaterial>>().add_systems(Update, swim_rings);
+        app
+    }
+    fn swimmer(app: &mut App, swimming: bool, shown: Visibility) -> Entity {
+        let mut who = Character::new("tr0036_00_swimmerm", Role::Npc(1));
+        (who.swimming, who.water_y) = (swimming, -0.5);
+        app.world_mut().spawn((who, GlobalTransform::from_xyz(3., -1.457, 4.), shown)).id()
+    }
+    fn run(app: &mut App, frames: usize) {
+        for _ in 0..frames {
+            app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(50));
+            app.update();
+        }
+    }
+    /// (entity, mean radius, width) of every ring.
+    fn rings(app: &mut App) -> Vec<(Entity, f32, f32)> {
+        let found: Vec<(Entity, Handle<Mesh>, Vec3)> = app.world_mut().query_filtered::<(Entity, &Mesh3d, &Transform), With<SwimRing>>().iter(app.world()).map(|(e, m, t)| (e, m.0.clone(), t.translation)).collect();
+        found.into_iter().map(|(e, mesh, at)| {
+            assert!((at - Vec3::new(3., -0.48, 4.)).length() < 1e-4, "on the water at his waist: {at}");
+            let meshes = app.world().resource::<Assets<Mesh>>();
+            let points = meshes.get(&mesh).unwrap().attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+            let r: Vec<f32> = points.iter().map(|p| p[0].hypot(p[2])).collect();
+            let (low, high) = r.iter().fold((f32::MAX, 0f32), |(l, h), &v| (l.min(v), h.max(v)));
+            (e, (low + high) * 0.5, high - low)
+        }).collect()
+    }
+
+    #[test]
+    fn a_treading_swimmer_sends_out_three_thin_rings_from_the_waist() {
+        let mut app = app();
+        swimmer(&mut app, true, Visibility::Inherited);
+        run(&mut app, 40);
+        let first = rings(&mut app);
+        assert_eq!(first.len(), 3);
+        for &(_, radius, width) in &first {
+            assert!((0.25 - 1e-4..=0.5 + 1e-4).contains(&radius) && (width - 0.03).abs() < 1e-4, "{radius} {width}");
+        }
+        run(&mut app, 40);
+        let later = rings(&mut app);
+        assert!(later.len() == 3 && later.iter().all(|r| first.iter().all(|f| f.0 != r.0)), "a ring 2.0 s old is gone: {later:?}");
+    }
+
+    #[test]
+    fn no_ring_on_land_and_none_from_a_hidden_swimmer() {
+        let mut app = app();
+        swimmer(&mut app, false, Visibility::Inherited);
+        swimmer(&mut app, true, Visibility::Hidden);
+        run(&mut app, 40);
+        assert!(rings(&mut app).is_empty());
     }
 }
