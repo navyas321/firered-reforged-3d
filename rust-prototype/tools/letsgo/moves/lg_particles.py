@@ -418,9 +418,17 @@ def cards_stand(e):
     return e
 
 
-def read(data, world=False):
+def spun(e, raw):
+    """`e` with its spin field: radians a frame about one axis (0 x, 1 y, 2 z), by which its particles are taken round (`orbit`).
+    That axis 1 is the upright is a reading; the field's third number, a speed outward, is not read."""
+    turn, axis = struct.unpack_from('<fI', raw, 0)
+    if turn and axis < 3:
+        e['orbit'] = [round(turn, 5) if k == axis else 0.0 for k in range(3)]
+
+
+def read(data, world=False, spins=False):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
-    world, whose emitters go on (`kept_going`)."""
+    world, whose emitters go on (`kept_going`). `spins`: a spin field (`FSPN`) is read (`spun`)."""
     if data[:4] != b'VFXB':
         raise lg_particle.ParticleError('not VFXB')
     flat = lg_particle.flatten(lg_particle.walk(data, 0x40))
@@ -440,6 +448,8 @@ def read(data, world=False):
                 if path:
                     made['path'] = path
                 trail(made, part['tag'], data[part['data']:part['at'] + part['size']])
+                if spins and part['tag'] == 'FSPN':
+                    spun(made, data[part['data']:part['at'] + part['size']])
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
             if mesh:
                 made['mesh'] = mesh

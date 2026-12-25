@@ -514,6 +514,20 @@ def with_part(data, tag, body):
     return bytes(held) + bytes(part)
 
 
+def test_a_statuss_spin_field_takes_its_particles_round_the_upright_axis():
+    import math
+    plain = vfxb(block(ints=[(0x8b8, 40)]), block(ints=[(0x7f8, 100)]))
+    body = bytearray(308)
+    struct.pack_into('<fIf', body, 0, 0.0262, 1, 0.0)      # the confused Pokemon's chicks: radians a frame, the axis (y)
+    held = with_part(plain, b'FSPN', body)
+    turn = lg_particles.read(held, spins=True)[0]['orbit']
+    assert turn[0] == 0 and turn[2] == 0
+    # A chick at frame 60 stands a quarter of the way round the ring from where it stood at frame 0.
+    assert abs(math.degrees(turn[1] * 60) - 90) < 0.5, turn
+    # A move's own spin field is not read yet: its made file stays as it was.
+    assert 'orbit' not in lg_particles.read(held)[0]
+
+
 def test_a_lets_go_trail_part_is_a_trail_as_long_as_it_says():
     plain = vfxb(block(ints=[(0x8b8, 40)]), block(ints=[(0x7f8, 100)]))
     assert 'trail' not in lg_particles.read(plain)[0]

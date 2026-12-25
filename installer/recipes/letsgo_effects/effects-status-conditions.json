@@ -1,0 +1,7 @@
+{
+  "id": "effects-status-conditions",
+  "areas": "all",
+  "changes": "A Pokemon asleep, poisoned, burned, frozen, paralysed, confused or infatuated shows Let's Go's own effect",
+  "gains": "Let's Go's own effects for seven status conditions",
+  "at": "2.1.4"
+}
