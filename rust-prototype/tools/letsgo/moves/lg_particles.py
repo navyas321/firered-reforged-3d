@@ -7,7 +7,7 @@ import struct
 
 import lg_particle
 
-from . import bd_particles
+from . import bd_particles, lg_program
 
 BLOCK = 0xac0
 # (count word, table): keys of four floats, the last the time within a life (0 to 1)
@@ -286,7 +286,25 @@ def _model_mesh(d, model, base):
         stored, full = _PICTURE[form]
         uv = [[round(v / full, 4) + 0.0 for v in struct.unpack_from(stored, d, first + stride * i)] for i in range(count)]
     tris = list(struct.unpack_from('<%d%s' % (indices, 'H' if wide == 1 else 'I'), d, base + face))
-    return {'pos': pos, 'uv': uv, 'tris': tris} if max(tris, default=count) < count else None
+    if max(tris, default=count) >= count:
+        return None
+    mesh = {'pos': pos, 'uv': uv, 'tris': tris}
+    # A second set of places: kept for the emitters whose own program reads a picture at them (`second_places`).
+    if b'_u1' in found and found[b'_u1'][0] in _PICTURE:
+        form, first, stride = found[b'_u1']
+        stored, full = _PICTURE[form]
+        mesh['uv2'] = [[round(v / full, 4) + 0.0 for v in struct.unpack_from(stored, d, first + stride * i)] for i in range(count)]
+    # The points' own alpha (four bytes, the last): a mesh fades where its file says, the beam to nothing at its end on the target.
+    if b'_c0' in found and found[b'_c0'][0] == 0x010b:
+        _, first, stride = found[b'_c0']
+        alpha = [round(d[first + stride * i + 3] / 255, 4) + 0.0 for i in range(count)]
+        if min(alpha) < 1.0:
+            mesh['alpha'] = alpha
+        # The first three bytes: the point's own colour, kept for the emitters whose program multiplies by it (`own_colour`).
+        colour = [[round(d[first + stride * i + k] / 255, 4) + 0.0 for k in range(3)] for i in range(count)]
+        if min(map(min, colour)) < 0.98:
+            mesh['colour'] = colour
+    return mesh
 
 
 def primitives(d):
@@ -436,6 +454,32 @@ def spun(e, raw):
         e['orbit'] = [round(turn, 5) if k == axis else 0.0 for k in range(3)]
 
 
+def at_second_places(made, block, programs):
+    """Which of the emitter's two pictures its program reads at the mesh's second places, as `second_places`; a mesh no picture
+    is read so on goes without them."""
+    mesh = made.get('mesh')
+    if not mesh or 'uv2' not in mesh:
+        return
+    number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
+    vertex, fragment = programs[number] if number < len(programs) else (None, None)
+    slots = [s for s in lg_program.second_slots(vertex, fragment) if s < 2] if vertex and fragment else []
+    if slots:
+        made['second_places'] = slots
+    else:
+        made['mesh'] = {k: v for k, v in mesh.items() if k != 'uv2'}
+
+
+def own_colour(made, block, programs):
+    """A mesh's colour by point goes on only where the emitter's program multiplies by it."""
+    mesh = made.get('mesh')
+    if not mesh or 'colour' not in mesh:
+        return
+    number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
+    vertex, fragment = programs[number] if number < len(programs) else (None, None)
+    if not (vertex and fragment and lg_program.reads_colour(vertex, fragment)):
+        made['mesh'] = {k: v for k, v in mesh.items() if k != 'colour'}
+
+
 def read(data, world=False, spins=False):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
     world, whose emitters go on (`kept_going`). `spins`: a spin field (`FSPN`) is read (`spun`)."""
@@ -444,6 +488,8 @@ def read(data, world=False, spins=False):
     flat = lg_particle.flatten(lg_particle.walk(data, 0x40))
     out = []
     meshes = _meshes(data, flat)
+    archive = next((s for s in flat if s['tag'] == 'GRSN'), None)
+    programs = lg_program.programs(data[archive['data']:archive['at'] + archive['size']]) if archive else []
     parents = {k['at']: e['at'] for e in flat if e['tag'] == 'EMTR' for k in e['kids'] if k['tag'] == 'EMTR'}
     placed = {}                                             # an emitter's place in `out`, by its section's
     for es in (s for s in flat if s['tag'] == 'ESET'):
@@ -463,6 +509,8 @@ def read(data, world=False, spins=False):
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
             if mesh:
                 made['mesh'] = mesh
+                at_second_places(made, block, programs)
+                own_colour(made, block, programs)
             if parents.get(e['at']) in placed:
                 child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'])
             placed[e['at']] = len(out)

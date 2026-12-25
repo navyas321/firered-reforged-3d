@@ -47,9 +47,15 @@ fn laid(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>) -> vec2<f32> {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let one = textureSample(picture, picture_sampler, laid(in.uv, p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
+    // A shaped part's second places (join.z: the first picture is read at them; join.w: the second).
+#ifdef VERTEX_UVS_B
+    let second = in.uv_b;
+#else
+    let second = in.uv;
+#endif
+    let one = textureSample(picture, picture_sampler, laid(select(in.uv, second, p.join.z > 0.5), p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
     // With no second picture the texture is plain white and changes nothing.
-    let two = textureSample(worn, worn_sampler, laid(in.uv, p.over, p.wrap.zw));
+    let two = textureSample(worn, worn_sampler, laid(select(in.uv, second, p.join.w > 0.5), p.over, p.wrap.zw));
     var t = one * two;
     // x: the second picture's alpha is added to the first's (1) or taken from it (2), not multiplied.
     if (p.join.x > 1.5) {
@@ -70,6 +76,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if (p.added.y > 0.5) {
         colour = p.first.rgb * t.rgb;
     }
+    // A mesh whose points hold their own colour is multiplied by it (white where they hold none).
+#ifdef VERTEX_COLORS
+    colour *= in.color.rgb;
+#endif
     let stood = max(colour.r, max(colour.g, colour.b));
     // z: the numbers are screen values: made linear light once put together.
     if (p.added.z > 0.5) {
@@ -88,6 +98,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (p.added.w > 1.5) {
         alpha = clamp((t.a - p.first.a) * select(1.0, 4.0, p.added.w > 2.5), 0.0, 1.0) * p.second.a;
     }
+    // A mesh whose points hold their own alpha thins with it.
+#ifdef VERTEX_COLORS
+    alpha *= in.color.a;
+#endif
     // A soft particle thins as the solid scene comes up behind it.
     var fade = 1.0;
     if (p.soft.x > 0.0) {

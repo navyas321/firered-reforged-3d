@@ -33,6 +33,8 @@ pub struct Step {
     pub fov: f32,
     pub handle: u32,
     pub file: String,
+    /// `particle`: the frames its file has already run when it starts.
+    pub ahead: f32,
     pub scale: Option<[f32; 3]>,
     pub variant: u32,
     /// The one side of the user this step plays for (0 the player's, 1 the foe's); none: both.
@@ -307,6 +309,8 @@ pub struct Emitter {
     pub picture: Option<Picture>,
     /// Brilliant Diamond: each particle is drawn as this mesh, `size` times, lying as the game made it.
     pub mesh: Option<MeshData>,
+    /// Let's Go, a mesh: which of its pictures (0 the first, 1 the second) its own program reads at the mesh's second places.
+    pub second_places: Vec<u32>,
     /// Brilliant Diamond: the picture is no colour but an offset map, and the particle bends what is behind it, this strongly
     /// across and down.
     pub bend: Option<[f32; 2]>,
@@ -382,7 +386,16 @@ pub enum Combine {
 pub struct MeshData {
     pub pos: Vec<[f32; 3]>,
     pub uv: Vec<[f32; 2]>,
+    /// The points' second places in the pictures, where the file holds them and a picture is read there.
+    #[serde(default)]
+    pub uv2: Vec<[f32; 2]>,
+    /// The points' own colour, where the file's program multiplies the picture by it.
+    #[serde(default)]
+    pub colour: Vec<[f32; 3]>,
     pub tris: Vec<u32>,
+    /// The points' own alpha, where the file gives less than one anywhere.
+    #[serde(default)]
+    pub alpha: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1520,15 +1533,15 @@ impl Made {
         // A child of an emitter that is no child itself is born from that one's particles; any other fires of itself.
         let born_of = e.born_of.as_ref().and_then(|of| Some((of, emitters.get(of.emitter)?))).filter(|(of, parent)| of.emitter != n && parent.born_of.is_none());
         let Some((of, parent)) = born_of else {
-            let mut fired = births(e, s.at + e.delay, frame, last, e.life * e.stays());
-            fired.extend(trail(e, s.at + e.delay, frame, last, &|f| origin(f).0, e.life * e.stays()));
+            let mut fired = births(e, s.at - s.ahead + e.delay, frame, last, e.life * e.stays());
+            fired.extend(trail(e, s.at - s.ahead + e.delay, frame, last, &|f| origin(f).0, e.life * e.stays()));
             self.particles(frame, s, n, e, fired, origin, &|_| ([1.; 4], 0., 1.), &mut alive, out);
             return;
         };
         // The parent's particles, those gone too for as long as a child of theirs may still be seen.
         let keep = parent.life + e.life + e.duration;
-        let mut held = births(parent, s.at + parent.delay, frame, last, keep);
-        held.extend(trail(parent, s.at + parent.delay, frame, last, &|f| origin(f).0, keep));
+        let mut held = births(parent, s.at - s.ahead + parent.delay, frame, last, keep);
+        held.extend(trail(parent, s.at - s.ahead + parent.delay, frame, last, &|f| origin(f).0, keep));
         for (index, born) in held {
             let pr = |d: u32| roll(s.handle, of.emitter as u32, index, d);
             let life = parent.life * (1. - parent.life_random * pr(0));
@@ -2129,6 +2142,17 @@ mod tests {
         assert_eq!(born[0].rgba, [1., 0.5, 2., 0.5]);
         assert_eq!(born[2].rgba, [1.; 4]);
         assert!(m.files["made.ptcl"][0].picture.as_ref().expect("its picture").linear);
+    }
+
+    #[test]
+    fn a_particle_step_that_has_already_run_has_its_older_particles_from_its_first_frame() {
+        // AURORA BEAM's beam starts 80 frames into its file; here 8, over waves every 5 frames.
+        let made = |ahead: &str| Made::parse(&format!(
+            r#"{{"format":1,"move":{{"rate":60,"end":120,"steps":[{{"at":10,"to":90,"do":"particle","handle":1,"file":"made.ptcl"{ahead}}}]}},
+              "files":{{"made.ptcl":[{{"duration":10,"count":3,"every":5,"life":20,"size":[50,50,50]}}]}}}}"#)).expect("the made-up move reads");
+        assert_eq!(made("").sprites(10., anchor).len(), 3);
+        assert_eq!(made(r#","ahead":8"#).sprites(10., anchor).len(), 6);
+        assert!(made(r#","ahead":8"#).sprites(9., anchor).is_empty(), "nothing before the step's own start");
     }
 
     #[test]

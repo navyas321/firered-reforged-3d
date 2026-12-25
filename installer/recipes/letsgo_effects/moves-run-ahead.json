@@ -1,0 +1,7 @@
+{
+  "id": "moves-run-ahead",
+  "areas": "all",
+  "changes": "A move's effect that Let's Go starts part way through is started so",
+  "gains": "AURORA BEAM's beam is full from its first moment on the target",
+  "at": "2.1.5"
+}
