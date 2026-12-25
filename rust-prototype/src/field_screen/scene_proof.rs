@@ -1053,7 +1053,7 @@ fn holds(app: &App) -> String {
 fn settled(app: &mut App) -> bool {
     let mut boxes = 0;
     for n in 0..CAP {
-        if n > 1 && quiet(app) && !battle_on(app) && app.world().resource::<Simulation>().game.motion.is_none() {
+        if n > 1 && quiet(app) && !battle_on(app) && { let game = &app.world().resource::<Simulation>().game; game.motion.is_none() && !game.spinning() && !game.slipping() } {
             return true;
         }
         // (a box that asks and a screen a script waits on, a field move's show: answered as a scene's are)
