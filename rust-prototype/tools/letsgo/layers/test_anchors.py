@@ -286,14 +286,9 @@ def test_things_firered_sets_in_a_row_go_onto_one_piece_s_own_points():
     part = lambda name, x, c: {"name": "made/" + name, "cells": c, "at": [x, 0.49, 11.5]}
     furniture = [part("ball7_DUP1", 15.84, [[15, 11], [16, 11]]), part("ball7_DUP", 15.2, [[15, 11]]), part("ball7_DUP2", 16.52, [[16, 11]]),
                  {"name": "made/table", "cells": [[14, 11], [15, 11], [16, 11], [17, 11]], "at": [15.8, 0.5, 11.5]}]
-    assert anchors.on_points(fr, dict(cells), furniture[:2]) == {"npc:1": [15.2, 0.49, 11.5], "npc:2": [15.84, 0.49, 11.5]}, "as many as it has"
+    assert anchors.on_points(fr, cells, furniture) == {"npc:1": [15.2, 0.49, 11.5], "npc:2": [15.84, 0.49, 11.5], "npc:3": [16.52, 0.49, 11.5]}
+    assert anchors.on_points(fr, cells, furniture[:2]) == {"npc:1": [15.2, 0.49, 11.5], "npc:2": [15.84, 0.49, 11.5]}, "as many as it has"
     assert anchors.on_points(fr, cells, furniture[3:]) == {}
-    out = anchors.on_points(fr, cells, furniture)
-    # each is chosen from a cell of its own: RED before BULBASAUR's ball stood between it and the next one
-    assert [cells["npc:%d" % n] for n in (1, 2, 3)] == [(14, 11), (15, 11), (16, 11)]
-    for n in (1, 2, 3):
-        middle = cells["npc:%d" % n][0] + 0.5
-        assert min(out, key=lambda i: abs(out[i][0] - middle)) == "npc:%d" % n
 
 
 def test_a_piece_s_points_are_apart_and_low_enough_to_lie_on():
@@ -327,15 +322,31 @@ def lab(cells_of):
     return fr, {"npc:%d" % i: c for i, c in enumerate(cells_of, 1)}, [table], points
 
 
-def test_a_row_on_points_closer_than_a_cell_is_chosen_from_a_cell_each():
-    """Oak's table: its pedestals stand two thirds of a cell apart, so RED before BULBASAUR's ball stood between it and the next."""
-    fr, cells, furniture, _ = lab([(15, 11), (16, 11), (17, 11)])
+def test_a_row_takes_its_holder_s_points_unchanged():
+    fr, cells, furniture, points = lab([(15, 11), (16, 11), (17, 11)])
     faults = []
-    out = anchors.on_points(fr, cells, furniture, faults)
-    assert faults == [] and [cells["npc:%d" % n] for n in (1, 2, 3)] == [(14, 11), (15, 11), (16, 11)]
+    assert anchors.on_points(fr, cells, furniture, faults) == {"npc:1": points[0], "npc:2": points[1], "npc:3": points[2]} and faults == []
+
+
+def test_a_row_on_points_closer_than_a_cell_is_chosen_from_the_cells_nearest_each():
+    """Oak's table: its stands are two thirds of a cell apart. Set so that a row of cells can each be nearest its own, the choosing
+    cells go there and the balls stay on their stands."""
+    fr, cells, furniture, _ = lab([(15, 11), (16, 11), (17, 11)])
+    stands = [[14.85, 0.52, 11.51], [15.5, 0.52, 11.51], [16.18, 0.52, 11.51]]
+    furniture[0]["points"] = stands
+    out = anchors.on_points(fr, cells, furniture, [])
+    assert out == {"npc:1": stands[0], "npc:2": stands[1], "npc:3": stands[2]}
+    assert [cells["npc:%d" % n] for n in (1, 2, 3)] == [(14, 11), (15, 11), (16, 11)]
     for n in (1, 2, 3):
         middle = cells["npc:%d" % n][0] + 0.5
         assert min(out, key=lambda i: abs(out[i][0] - middle)) == "npc:%d" % n
+
+
+def test_a_row_no_neighbour_cells_put_right_stays():
+    """The table where Let's Go sets it: the middle ball's span holds no cell's middle."""
+    fr, cells, furniture, _ = lab([(15, 11), (16, 11), (17, 11)])
+    anchors.on_points(fr, cells, furniture, [])
+    assert [cells["npc:%d" % n] for n in (1, 2, 3)] == [(15, 11), (16, 11), (17, 11)]
 
 
 def test_fewer_things_take_the_nearest_points_and_more_things_are_named():
@@ -354,9 +365,7 @@ def test_a_floor_s_own_stands_are_not_where_things_lie():
     floor = {"name": "made/floor01", "cells": [[x, y] for x in range(10, 20) for y in range(9, 14)], "at": [15.0, 0.1, 11.0],
              "points": [[15.5, 0.12, 11.5], [16.5, 0.12, 11.5], [17.5, 0.12, 11.5]]}
     faults = []
-    out = anchors.on_points(fr, cells, [floor] + furniture, faults)
-    assert sorted(out) == ["npc:1", "npc:2", "npc:3"] and {p[1] for p in out.values()} == {points[0][1]} and faults == [], "the table's stands, not the floor's"
-    fr, cells, furniture, points = lab([(15, 11), (16, 11), (17, 11)])
+    assert anchors.on_points(fr, cells, [floor] + furniture, faults) == {"npc:1": points[0], "npc:2": points[1], "npc:3": points[2]} and faults == []
     assert anchors.on_points(fr, cells, [floor], faults) == {} and faults == []
 
 
