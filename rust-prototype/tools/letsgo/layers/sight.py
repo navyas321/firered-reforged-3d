@@ -53,7 +53,7 @@ def viewer(zone, place, room, views):
         row = hidden_feet.view_of(views, place)
         row = (hidden_feet.pitch_of(room, walked, row, views), row[1])
     else:
-        pitch, boom = views["cave" if zone["kind"] == "cave" else "open"]
+        pitch, boom = views["cave" if zone["kind"] == "cave" and not zone.get("sky") else "open"]
         row = (np.radians(pitch), boom)
     return lambda c: hidden_feet.boxed(zone.get("cameras", []), c[0] + .5, c[1] + .5) or row
 

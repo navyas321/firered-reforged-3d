@@ -97,22 +97,22 @@ def maker(romfs, world, work, log, only=None):
 NO_PLACE = ('saffron_connection',)
 
 
-def under_sky(place, zone, sets):
-    """`zone` with the sky FireRed draws round the place blank (layers/wall_kinds.py `skied`), and then lit by it: the open air's lights at
-    the whole of daylight, not those of the cave its map type makes it."""
+def under(place, zone, sets):
+    """`zone` saying whether its place is under the open sky (open_sky.py), and lit so: the open air's lights at the whole of daylight where it
+    is, else those of its kind. A harbour or a deck stands on the sea under its sky and keeps the light it has."""
+    import open_sky
     from world.read import light_keys
-    import wall_kinds
-    out = wall_kinds.skied(place, zone)
-    return zone if out is zone else dict(out, **light_keys('route', sets))
+    sky = open_sky.of(place)
+    return dict(zone, sky=sky, **light_keys('route' if sky and not open_sky.on_the_sea(place) else zone['kind'], sets))
 
 
 def added(world, data, say):
     """The places FireRed has and Let's Go lacks (layers/added/make.py `write`), a room Let's Go has a twin of as a copy of that room."""
     import alias
+    import open_sky
     import wall_kinds
     from added import copy, make as maker_of_added
     from world import added_cells, skirt
-    from world.read import light_keys
     with open(os.path.join(data, 'world.json'), encoding='utf-8') as f:
         game = json.load(f)
     with open(os.path.join(data, 'field.json'), encoding='utf-8') as f:
@@ -148,7 +148,7 @@ def added(world, data, say):
             continue
         with open(path, encoding='utf-8') as f:
             zone = json.load(f)
-        zone.update(light_keys(zone['kind'], sets))
+        zone = under(maps[name], zone, sets)
         if name not in rooms and zone['kind'] in ('town', 'route'):
             zone['walls'] = wall_kinds.of(maps[name], zone['cells'])
             zone['tops'] = wall_kinds.top_rows(maps[name], zone['cells'], topped)
@@ -156,9 +156,14 @@ def added(world, data, say):
             zone['border'] = block      # what FireRed draws past its edge (world/skirt.py past)
         if name not in rooms:      # its ground's kind, its heights and a cave's walls, by FireRed's own cells (world/added_cells.py)
             zone = added_cells.applied(maps[name], zone)
-            zone = under_sky(maps[name], zone, sets)      # no rock where FireRed draws the sky (after the cave's walls)
+            zone = wall_kinds.skied(maps[name], zone)      # no rock where FireRed draws the sky (after the cave's walls)
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(zone, f)
+    for name, zone_name in table.zone_of.items():      # a place of Let's Go's own with the sky past its edge (Celadon's two roofs)
+        zone, place = zones.get(zone_name), maps.get(name)
+        if zone and place and open_sky.border(place):
+            with open(os.path.join(world, 'zones', zone_name + '.json'), 'w', encoding='utf-8') as f:
+                json.dump(under(place, zone, sets), f)
     level_seams(world, [n for n in lacking if n not in rooms])
     say('world: %d places Let\'s Go lacks made (%d of them copies of its rooms), %d with a fault' % (len(lacking), len(rooms), len(faults)))
     for name, found in faults.items():
