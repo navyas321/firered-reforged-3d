@@ -943,7 +943,7 @@ mod tests {
     #[test]
     fn a_row_on_a_step_on_door_is_refused_by_name() {
         let world = a_door_to_step_on();
-        let refused = stand(&world, &parse(r#"[{"name": "gate", "map": "home", "x": 3, "z": 5}]"#).unwrap()[0]).unwrap_err();
+        let refused = stand(&world, &parse(r#"[{"name": "gate", "map": "home", "x": 3, "z": 5, "look": 0}]"#).unwrap()[0]).unwrap_err();
         assert!(refused.contains("(3,5)") && refused.contains("gate"), "{refused}");
     }
 
