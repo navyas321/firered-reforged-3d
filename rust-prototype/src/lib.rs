@@ -215,6 +215,7 @@ pub mod ma0;
 pub mod answers;
 pub mod letsgo_dress;
 pub mod battle_camera;
+pub mod battle_sight;
 pub mod camera_measure;
 pub mod battle_waiting;
 pub mod made_move;

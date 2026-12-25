@@ -1,0 +1,230 @@
+//! The one sight test of a battle outdoors (D-1815, step 2): whether a lens sees what a view must show, on the real faces of the zone's
+//! model, its pieces and the drawn neighbours (`world_zone::solid_triangles`), in the drawn place's frame (tiles, y up). Cells cannot
+//! say it: a treetop or an arch over a cell is not in a low line.
+
+use bevy::math::Vec3;
+use std::collections::{HashMap, HashSet};
+
+/// Faces further than this from the battle are not kept.
+pub const AROUND: f32 = 24.;
+/// (a) No face lies this close to the eye.
+const EYE_ROOM: f32 = 0.6;
+/// (a) The ground is at least this far under the eye.
+const EYE_HEIGHT: f32 = 0.5;
+/// (b) The heights of one to be shown that the lens must see.
+const PARTS: [f32; 3] = [0.1, 0.5, 0.9];
+/// (c) Each line through the picture runs this far free.
+const PICTURE_FREE: f32 = 3.;
+/// (c) Where those lines go through the picture, from its middle (-1 to 1 across and up): the part above the text box.
+const ACROSS: [f32; 5] = [-0.8, -0.4, 0., 0.4, 0.8];
+const DOWN: [f32; 3] = [0.75, 0.3, -0.15];
+const ASPECT: f32 = 16. / 9.;
+
+/// One that stands on the battle's ground: a fighter or a person.
+#[derive(Clone, Copy, Debug)]
+pub struct Stand {
+    pub feet: Vec3,
+    pub height: f32,
+    pub radius: f32,
+}
+
+impl Stand {
+    /// Whether the line from `a` to `b` passes through this one's upright body.
+    fn crosses(&self, a: Vec3, b: Vec3) -> bool {
+        let (d, from) = (b - a, a - self.feet);
+        let (flat, out) = (d.x * d.x + d.z * d.z, from.x * d.x + from.z * d.z);
+        let beyond = from.x * from.x + from.z * from.z - self.radius * self.radius;
+        let (mut low, mut high) = if flat < 1e-9 {
+            if beyond > 0. { return false }
+            (0., 1.)
+        } else {
+            let under = out * out - flat * beyond;
+            if under < 0. { return false }
+            ((-out - under.sqrt()) / flat, (-out + under.sqrt()) / flat)
+        };
+        (low, high) = (low.max(0.), high.min(1.));
+        if low > high { return false }
+        let (y0, y1) = (from.y + d.y * low, from.y + d.y * high);
+        y0.max(y1) >= 0. && y0.min(y1) <= self.height
+    }
+}
+
+/// A view: where the lens is, what it looks at, its angle top to bottom in degrees.
+#[derive(Clone, Copy, Debug)]
+pub struct View {
+    pub eye: Vec3,
+    pub look: Vec3,
+    pub lens: f32,
+}
+
+/// The faces about a battle, kept by the cells their spread covers.
+pub struct Sight {
+    faces: Vec<[Vec3; 3]>,
+    cells: HashMap<(i32, i32), Vec<u32>>,
+}
+
+impl Sight {
+    pub fn new(faces: impl IntoIterator<Item = [[f32; 3]; 3]>, about: Vec3) -> Self {
+        let mut sight = Sight { faces: Vec::new(), cells: HashMap::new() };
+        for face in faces {
+            let t = face.map(Vec3::from_array);
+            let (low, high) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+            let out = Vec3::new(about.x.clamp(low.x, high.x) - about.x, 0., about.z.clamp(low.z, high.z) - about.z);
+            if out.length() > AROUND { continue }
+            let id = sight.faces.len() as u32;
+            sight.faces.push(t);
+            // (a ground quad wider than the kept ring is filed only within it)
+            let cell = |v: f32, mid: f32| (v.clamp(mid - AROUND - 1., mid + AROUND + 1.)).floor() as i32;
+            for z in cell(low.z, about.z)..=cell(high.z, about.z) {
+                for x in cell(low.x, about.x)..=cell(high.x, about.x) {
+                    sight.cells.entry((x, z)).or_default().push(id);
+                }
+            }
+        }
+        sight
+    }
+
+    /// The faces filed in any cell of the box round `a` and `b`, `by` wider, each once.
+    fn by(&self, a: Vec3, b: Vec3, by: f32) -> impl Iterator<Item = &[Vec3; 3]> {
+        let (low, high) = (a.min(b) - Vec3::splat(by), a.max(b) + Vec3::splat(by));
+        let mut seen = HashSet::new();
+        (low.z.floor() as i32..=high.z.floor() as i32)
+            .flat_map(move |z| (low.x.floor() as i32..=high.x.floor() as i32).map(move |x| (x, z)))
+            .flat_map(|c| self.cells.get(&c).into_iter().flatten())
+            .filter(move |id| seen.insert(**id))
+            .map(|id| &self.faces[*id as usize])
+    }
+
+    /// Whether any face crosses the line from `a` to `b`.
+    pub fn crosses(&self, a: Vec3, b: Vec3) -> bool {
+        self.by(a, b, 0.).any(|t| through(a, b, t))
+    }
+
+    /// Whether any face lies within `room` of `p`.
+    pub fn near(&self, p: Vec3, room: f32) -> bool {
+        self.by(p, p, room).any(|t| nearest(p, t).distance(p) <= room)
+    }
+
+    /// Whether `view` is clear: (a) the eye has room and stands over `floor`, the ground's height under it; (b) it sees the foot,
+    /// middle and head of each of `shown` past every face and every other of `bodies`; (c) nothing stands close in the picture.
+    pub fn clear(&self, view: View, shown: &[Stand], bodies: &[Stand], floor: f32) -> bool {
+        if view.eye.y - floor < EYE_HEIGHT || self.near(view.eye, EYE_ROOM) {
+            return false;
+        }
+        let seen = shown.iter().all(|one| {
+            PARTS.iter().all(|k| {
+                let to = one.feet + Vec3::Y * one.height * *k;
+                !self.crosses(view.eye, to) && bodies.iter().all(|b| b.feet.distance(one.feet) < 0.01 || !b.crosses(view.eye, to))
+            })
+        });
+        seen && picture(view).all(|to| !self.crosses(view.eye, to))
+    }
+}
+
+/// The ends of the 15 lines through the picture, each `PICTURE_FREE` from the eye.
+fn picture(view: View) -> impl Iterator<Item = Vec3> {
+    let ahead = (view.look - view.eye).normalize();
+    let right = ahead.cross(Vec3::Y).normalize();
+    let up = right.cross(ahead);
+    let half = (view.lens.to_radians() / 2.).tan();
+    DOWN.iter().flat_map(move |v| ACROSS.iter().map(move |u| view.eye + (ahead + right * *u * half * ASPECT + up * *v * half).normalize() * PICTURE_FREE))
+}
+
+/// Whether the line from `a` to `b` goes through the triangle.
+fn through(a: Vec3, b: Vec3, t: &[Vec3; 3]) -> bool {
+    let (d, e1, e2) = (b - a, t[1] - t[0], t[2] - t[0]);
+    let p = d.cross(e2);
+    let det = e1.dot(p);
+    if det.abs() < 1e-9 { return false }
+    let s = a - t[0];
+    let u = s.dot(p) / det;
+    let q = s.cross(e1);
+    let v = d.dot(q) / det;
+    let w = e2.dot(q) / det;
+    u >= 0. && v >= 0. && u + v <= 1. && (0. ..=1.).contains(&w)
+}
+
+/// The triangle's point nearest to `p`.
+fn nearest(p: Vec3, t: &[Vec3; 3]) -> Vec3 {
+    let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
+    let n = e1.cross(e2);
+    if n.length_squared() > 1e-12 {
+        let on = p - n * ((p - t[0]).dot(n) / n.length_squared());
+        let inside = (0..3).all(|i| (t[(i + 1) % 3] - t[i]).cross(on - t[i]).dot(n) >= 0.);
+        if inside { return on }
+    }
+    (0..3)
+        .map(|i| {
+            let (from, edge) = (t[i], t[(i + 1) % 3] - t[i]);
+            from + edge * ((p - from).dot(edge) / edge.length_squared().max(1e-12)).clamp(0., 1.)
+        })
+        .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
+        .unwrap_or(t[0])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quad(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> [[[f32; 3]; 3]; 2] {
+        [[a.to_array(), b.to_array(), c.to_array()], [a.to_array(), c.to_array(), d.to_array()]]
+    }
+    /// The faces of an upright box from `low` to `high`.
+    fn block(low: Vec3, high: Vec3) -> Vec<[[f32; 3]; 3]> {
+        let at = |x: bool, y: bool, z: bool| Vec3::new(if x { high.x } else { low.x }, if y { high.y } else { low.y }, if z { high.z } else { low.z });
+        let (f, t) = (false, true);
+        [
+            quad(at(f, f, f), at(t, f, f), at(t, t, f), at(f, t, f)),
+            quad(at(f, f, t), at(t, f, t), at(t, t, t), at(f, t, t)),
+            quad(at(f, f, f), at(f, f, t), at(f, t, t), at(f, t, f)),
+            quad(at(t, f, f), at(t, f, t), at(t, t, t), at(t, t, f)),
+            quad(at(f, t, f), at(t, t, f), at(t, t, t), at(f, t, t)),
+        ]
+        .concat()
+    }
+    const EYE: Vec3 = Vec3::new(0., 1.5, 6.);
+    const VIEW: View = View { eye: EYE, look: Vec3::new(0., 0.45, -1.), lens: 42. };
+    fn mon(z: f32, height: f32) -> Stand {
+        Stand { feet: Vec3::new(0., 0., z), height, radius: 0.4 }
+    }
+    fn sees(faces: Vec<[[f32; 3]; 3]>, shown: &[Stand]) -> bool {
+        Sight::new(faces, Vec3::ZERO).clear(VIEW, shown, shown, 0.)
+    }
+
+    #[test]
+    fn a_block_before_the_lens_hides_and_one_beside_does_not() {
+        let foe = [mon(-2.2, 0.7)];
+        assert!(sees(Vec::new(), &foe), "an open field");
+        assert!(!sees(block(Vec3::new(-0.5, 0., 3.5), Vec3::new(0.5, 3., 4.5)), &foe), "2 m before the lens, on the line");
+        assert!(sees(block(Vec3::new(2., 0., 3.5), Vec3::new(3., 3., 4.5)), &foe), "well beside the picture's lines");
+        let beside = Sight::new(block(Vec3::new(1., 0., 3.5), Vec3::new(2., 3., 4.5)), Vec3::ZERO);
+        assert!(PARTS.iter().all(|k| !beside.crosses(EYE, foe[0].feet + Vec3::Y * foe[0].height * *k)), "1 m beside the line: the foe is seen");
+    }
+
+    #[test]
+    fn a_bank_that_hides_only_the_foe_s_feet_is_not_clear() {
+        let foe = mon(-2.2, 1.8);
+        let bank = Sight::new(block(Vec3::new(-3., 0., -1.2), Vec3::new(3., 1., -1.)), Vec3::ZERO);
+        let part = |k: f32| foe.feet + Vec3::Y * foe.height * k;
+        assert!(bank.crosses(EYE, part(0.1)) && !bank.crosses(EYE, part(0.9)));
+        assert!(!bank.clear(VIEW, &[foe], &[foe], 0.));
+    }
+
+    #[test]
+    fn a_leaf_roof_over_the_row_hides_nothing() {
+        let roof = quad(Vec3::new(-8., 3., -8.), Vec3::new(8., 3., -8.), Vec3::new(8., 3., 8.), Vec3::new(-8., 3., 8.)).concat();
+        assert!(sees(roof, &[mon(3.9, 1.6), mon(1.6, 0.6), mon(-2.2, 0.7)].map(|mut s| { s.feet.x = if s.feet.z == 3.9 { -0.9 } else { s.feet.z * 0.2 }; s })));
+    }
+
+    #[test]
+    fn the_eye_keeps_clear_of_faces_and_ground_and_of_other_bodies() {
+        let foe = mon(-2.2, 0.7);
+        let near = Sight::new(block(Vec3::new(0.4, 0., 5.8), Vec3::new(1., 3., 6.2)), Vec3::ZERO);
+        assert!(near.near(EYE, EYE_ROOM) && !near.clear(VIEW, &[foe], &[foe], 0.), "a post at the lens");
+        let open = Sight::new(Vec::new(), Vec3::ZERO);
+        assert!(!open.clear(VIEW, &[foe], &[foe], 1.2), "the ground 0.3 m under the eye");
+        let person = Stand { feet: Vec3::new(0., 0., 1.), height: 1.6, radius: 0.35 };
+        assert!(!open.clear(VIEW, &[foe], &[foe, person], 0.), "a person between the lens and the foe");
+        assert!(open.clear(VIEW, &[person], &[foe, person], 0.));
+    }
+}
