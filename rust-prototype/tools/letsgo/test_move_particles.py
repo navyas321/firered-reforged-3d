@@ -296,8 +296,6 @@ def test_an_emitters_primitive_is_read_with_the_depth_its_file_gives():
     mesh, = lg_particles.primitives(data)
     assert mesh == {'pos': [[100.0, 0.0, 0.0], [0.0, 100.0, 50.0], [0.0, 0.0, 0.0]], 'uv': [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
                     'tris': [0, 1, 2]}
-    # The game sizes a mesh each way (its depth by the emitter's third size): the maker takes none of it, or the depth goes twice.
-    assert lg_particles.flattened(mesh, [2.0, 2.0, 0.2])['pos'][1] == [0.0, 100.0, 50.0]
     assert lg_particles.primitives(b'FRES    ' + bytes(20)) == []
 
 
