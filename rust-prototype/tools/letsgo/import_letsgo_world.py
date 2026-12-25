@@ -295,7 +295,7 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
             room()
             read_zones(romfs, world, say)
             if kept:
-                read_cache.keep(reading, world, data, romfs)
+                read_cache.keep(reading, world, data, romfs, roots=read_cache.READ, say=say, what='the reading')
         if kept:
             read_cache.watch()
         say(SCREEN[1])
@@ -308,7 +308,8 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
         add_places(world, data, say)
         arenas.name_zones(world, arenas.read(romfs))      # where each place's battles are fought, for every zone read and added
         if kept:
-            read_cache.keep(laid, world, data, romfs, after=reading)
+            read_cache.keep(laid, world, data, romfs, after=reading, roots=read_cache.LAID + ('import_letsgo_world.py',), say=say,
+                            what='the layers and the added places')
     if world != stands:
         named_write.lay(world, stands, only)
         shutil.rmtree(world, ignore_errors=True)
