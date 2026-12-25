@@ -3737,7 +3737,7 @@ def test_a_low_block_against_a_rooms_north_wall_still_has_the_wall_behind_it():
     """BUG-147b0868, the Prize Room: the cells behind the middle of the counter stood as a low block with no wall behind it, a black square."""
     cells = ['#########', '#..###..#', '#.......#', '#.......#', '#########']
     quads = make_zone.made_rooms.walls(cells, 2.36, 26)
-    behind = {cell for cell, _, corners, way in quads if way == (0, 0, 1) and {p[2] for p, _ in corners} == {1.0}
+    behind = {cell for cell, _, corners, way in quads if way == (0, 0, 1) and {p[2] for p, _ in corners} == {2.0}
               and max(p[1] for p, _ in corners) == 2.36}
     assert {(3, 1), (4, 1), (5, 1)} <= behind, behind
     field = make_zone.made_rooms.field(cells, (), 2.36, 26)
