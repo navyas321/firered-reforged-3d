@@ -215,7 +215,16 @@ pub fn at(clip: &Clip, frame: f32) -> Pose {
         Lens::One(f) => *f,
         Lens::Each(f) => mix(f[i.min(f.len() - 1)], f[j.min(f.len() - 1)]),
     };
-    Pose { eye: std::array::from_fn(|a| mix(clip.position[i][a], clip.position[j][a])), forward: turned(clip.rotation[i], [0., 0., -1.]), fov }
+    Pose { eye: std::array::from_fn(|a| mix(clip.position[i][a], clip.position[j][a])), forward: turned(between(clip.rotation[i], clip.rotation[j], k), [0., 0., -1.]), fov }
+}
+
+/// The turn `k` of the way from `a` to `b`, by the shorter arc (between two neighbouring frames a straight mix made a unit again
+/// is the arc to well under a hundredth of a degree).
+fn between(a: [f32; 4], b: [f32; 4], k: f32) -> [f32; 4] {
+    let near = if (0..4).map(|n| a[n] * b[n]).sum::<f32>() < 0. { -1. } else { 1. };
+    let q: [f32; 4] = std::array::from_fn(|n| a[n] + (near * b[n] - a[n]) * k);
+    let long = q.iter().map(|v| v * v).sum::<f32>().sqrt();
+    q.map(|v| v / long)
 }
 
 /// A catch's view at `frame` of its clip: the clip stands on the spot the ball lands on (`ground`), turned about so its camera
