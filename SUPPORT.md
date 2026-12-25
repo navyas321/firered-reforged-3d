@@ -19,10 +19,9 @@ Please do not attach any game file: no ROM, no keys, nothing made from one. Requ
 Setup 2.0.1 to 2.1.3 could not finish a new install with Let's Go added: it stopped while building the trees, fences and props. That is mended in 2.1.4.
 
 1. Download the newest setup from the [latest release](https://github.com/navyas321/firered-reforged-3d/releases/latest) and open it.
-2. Click **Update**. If Setup did not get as far as installing the game, go through its pages as for a new install and choose the same folder.
-3. If it does not go on to your Let's Go files by itself, click **Add or change game files**, choose your Let's Go files and keys, and click **Add files**.
+2. Click **Add or change game files**, choose your Let's Go game, its update and your keys file again, and click **Add files**. **Update** alone does not add them: Setup only remembers files it finished adding. If Setup does not show that button, go through its pages as for a new install and choose the same folder.
 
-Setup goes on from what the stopped run had made. If it stops again, report it as above and say what the last line on its screen was.
+There is nothing to delete first: Setup goes on from what the stopped run had made. If it stops again, report it as above and say what the last line on its screen was.
 
 ## Which versions get fixes
 
