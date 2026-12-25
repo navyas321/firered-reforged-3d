@@ -3067,6 +3067,19 @@ def test_let_s_go_s_black_backdrop_is_no_ground_to_walk_on():
     assert make_zone.undrawn(zone, drawn, [{}])[0][10] == ' '
 
 
+def test_the_top_of_a_room_s_own_wall_frame_is_no_floor():
+    """BUG-5d77d7e4: the Cinnabar lab's walked ring lay under its wall frame's top, 3 cells up, with no floor: the player walked into the wall.
+    The frame's strip lying on the floor still counts."""
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
+    at = lambda x, y: b''.join(struct.pack('<5f', x + dx, y, dz, 0, 0) for dx, dz in ((0, 0), (100, 0), (0, 100)))
+    poly = lambda material: [dict(material=material, faces=[0, 1, 2])]
+    model = dict(materials=[dict(name='floor01_t009r01'), dict(name='base_frame01_t009r01')], bones=[part()],
+                 groups=[dict(bone=0, mesh=0), dict(bone=0, mesh=1), dict(bone=0, mesh=2)],
+                 meshes=[dict(attrs=attrs, data=at(0, 0), polys=poly(0)), dict(attrs=attrs, data=at(500, 300), polys=poly(1)), dict(attrs=attrs, data=at(1000, 2), polys=poly(1))])
+    drawn = make_zone.ground_drawn(model, (0, 0))
+    assert (0, 0) in drawn and (10, 0) in drawn and (5, 0) not in drawn
+
+
 def test_a_long_zone_s_model_is_all_its_packs_not_the_first(tmp_path, monkeypatch):
     """Route 12 is three packs (`more`): only the first was drawn, so the route's middle and south were open sea under a walked boardwalk."""
     attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
