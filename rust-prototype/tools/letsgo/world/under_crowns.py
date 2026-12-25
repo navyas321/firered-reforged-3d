@@ -1,6 +1,12 @@
 """The cells a tree's crown covers at a person's height (layers/crowns.py keeps a person off them): a drawn part of a `tree` material that
 crosses the cell's middle between knee and head above the ground there. Let's Go's cut tree (`iaigiri`) is the game's own thing and none."""
+import json
+import os
+
 import numpy as np
+
+from layers import crowns
+from world import unseen
 
 LOW, HIGH = 0.5, 1.5      # cells above the ground
 MIDDLE = (0.47, 0.53)
@@ -30,3 +36,29 @@ def cells(drawn, walked, heights=None):
         if ((y >= ground + LOW) & (y <= ground + HIGH)).any():
             out.append((x, z))
     return sorted(out)
+
+
+def clear_layers(world, name, zone, rows, own=True):
+    """Moves the people of `name`'s written layers off the cells under a crown, `rows` its placed pieces; -> [(event, from, to)]."""
+    path = os.path.join(world, 'layers', name + '.json')
+    if not os.path.isfile(path):
+        return []
+    with open(path, encoding='utf-8') as f:
+        top = json.load(f)
+    layers = [top] + top.get('also', [])
+    walked = unseen.rows_of(zone, layers)[0]
+    people = {tuple(c) for layer in layers for k, c in layer.get('cells', {}).items() if k.startswith('npc:')}
+    if not people:
+        return []
+    glb = os.path.join(world, 'models', name + '.glb')
+    drawn = unseen.parts(glb) if own and os.path.isfile(glb) else []
+    read = {}
+    for row in rows:
+        if row['model'] not in read:
+            read[row['model']] = unseen.parts(os.path.join(world, row['model']))
+        drawn += [(material, unseen.stood(t, row)) for material, t in read[row['model']]]
+    moved = crowns.clear(layers, walked, cells(drawn, people | walked, zone.get('heights')), [c for d in zone.get('doors', []) for c in d['cells']])
+    if moved:
+        with open(path, 'w', encoding='utf-8', newline='\n') as f:
+            json.dump(top, f, separators=(',', ':'))
+    return moved
