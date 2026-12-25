@@ -1356,6 +1356,12 @@ pub const EMOTE_SMILEY: u8 = 3;
 /// How long an emote shows: trainer_see.c's 4 + 4 + 52-frame animation.
 const EMOTE_FRAMES: u16 = 60;
 
+/// Whether FireRed's movement list at `pc` leaves its walker unseen: the last of its set_invisible (0x60) and set_visible
+/// (0x61) is the first.
+pub fn ends_hidden(bytes: &[u8], pc: u32) -> bool {
+    bytes.get(pc as usize..).unwrap_or(&[]).iter().take_while(|&&a| a != 0xfe).rfind(|&&a| a == 0x60 || a == 0x61) == Some(&0x60)
+}
+
 /// The task's next action is an emote (MOVEMENT_ACTION_EMOTE_EXCLAMATION_MARK 0x62, _QUESTION_MARK 0x63): the source
 /// starts the effect and completes the held action at once, whoever the task moves (a person or the player). True
 /// when it did; the task has moved past it.
@@ -1638,6 +1644,13 @@ pub fn hop_lift(frame: u16) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_list_that_ends_in_a_hiding_is_told_from_one_that_shows_again() {
+        assert!(super::ends_hidden(&[0x0a, 0x18, 0x60, 0xfe, 0x61], 0));
+        assert!(!super::ends_hidden(&[0x60, 0x18, 0x61, 0xfe], 0));
+        assert!(!super::ends_hidden(&[0x0a, 0xfe, 0x60], 0));
+    }
+
     /// FireRed's Rocket2Exit at Icefall Cave: a delay of 16 frames, then left and down. The zone's way keeps the wait before its
     /// first step, and a delay between two steps stays between them.
     #[test]
