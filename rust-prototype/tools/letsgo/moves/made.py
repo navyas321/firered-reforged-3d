@@ -805,6 +805,10 @@ STAND_INS = {6: ('glint',),             # PAY DAY
              231: ('glint',)}           # IRON TAIL
 
 
+# Held whatever the gate says, until what they lack is drawn. 143, SKY ATTACK: a tail card would wear one picture without its mask.
+HELD = (143,)
+
+
 def leave_out(move, models, names):
     """Takes the models `names` out of `models` and out of the move: their `model` steps and every step on their handles."""
     handles = {s.get('handle') for s in move['steps'] if s['do'] == 'model' and s['file'] in names}
@@ -1195,10 +1199,10 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
         if 'black' in stood:
             leave_out(made['move'], made['models'], [n for n in made['models']
                                                      if black_part({n: made['models'][n]}, manifest.get('models', {}), lambda source: materials_of(waza, source))])
-        if gated and lacks(made['move'], made['files'], made['models'], made['states'],
+        if gated and (number in HELD or lacks(made['move'], made['files'], made['models'], made['states'],
                            black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
                            unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
-                           'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
+                           'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)))):
             held.add(number)
             continue
         # The rest of the move plays without them.

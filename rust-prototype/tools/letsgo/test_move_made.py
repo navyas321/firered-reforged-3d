@@ -496,6 +496,19 @@ def test_as_shipped_a_passing_move_is_made_and_a_held_one_keeps_our_look(tmp_pat
     assert sorted(p.name for p in (out / 'made').glob('*.json')) == ['45.json']
 
 
+def test_a_move_held_by_name_keeps_our_look_though_the_gate_passes_it(tmp_path, monkeypatch):
+    """SKY ATTACK's tail card reads as closed, but its second picture (the mask) is not worn yet: held until it is."""
+    from test_move_lg import record, timeline
+    assert made.HELD == (143,)
+    waza = tmp_path / 'waza'
+    (waza / 'sequence').mkdir(parents=True)
+    (waza / 'sequence' / 'ew045.bseq').write_bytes(timeline(record(30, 30, 10, 0x14, (0, 41))))
+    monkeypatch.setattr(made, 'HELD', (45,))
+    out = tmp_path / 'out'
+    assert made.make(str(waza), str(out), {'particles': {}, 'models': {}, 'moves': {'45': {}}}) == []
+    assert not list(out.glob('made/*.json'))
+
+
 def test_setup_has_a_row_for_each_games_moves():
     """Setup makes a finished install's moves again only where a row says the stage changed."""
     recipes = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'installer', 'recipes')
