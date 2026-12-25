@@ -1,6 +1,6 @@
 """follower-gait (BUG-5e1a7b55): the stretches of a clip with every limb off the ground, and no hop_over where the game bounds.
 Made-up numbers only. Run: python -I -m pytest -q tools/letsgo/test_clip_air.py"""
-import os, sys, tempfile
+import contextlib, os, sys, tempfile
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stride_speed as S
@@ -8,6 +8,16 @@ import test_stride_speed as ts
 
 N = 120
 RUN = S.RUN_CELLS_S
+
+
+@contextlib.contextmanager
+def cap(value):
+    """The numbers below are a cap of 4.5's, whatever CYCLES_MAX is."""
+    was, S.CYCLES_MAX = S.CYCLES_MAX, value
+    try:
+        yield
+    finally:
+        S.CYCLES_MAX = was
 
 
 def limb(name, up, height=0.1, low=0.0):
@@ -36,19 +46,21 @@ def test_a_stretch_over_the_end_of_the_clip_goes_past_one_and_a_stray_frame_is_n
 
 
 def test_the_game_s_bound_is_told_from_its_numbers():
-    assert S.bounds_at(RUN, 0.3667, 1.2608, 0.4583) and S.bounds_at(S.WALK_CELLS_S, 0.3667, 1.2608, 0.4583)
-    assert not S.bounds_at(RUN, 1.3333, 0.6001, 0.0), 'a foot always down'
-    assert not S.bounds_at(RUN, 0.3, 1.0, 0.2), 'the air part would crawl'
-    assert not S.bounds_at(RUN, 1.0, 0.4343, 0.63), 'the ground part would race'
-    assert not S.bounds_at(S.WALK_CELLS_S, 0.4, 2.7763, 0.39), 'under the cap already'
+    with cap(4.5):
+        assert S.bounds_at(RUN, 0.3667, 1.2608, 0.4583) and S.bounds_at(S.WALK_CELLS_S, 0.3667, 1.2608, 0.4583)
+        assert not S.bounds_at(RUN, 1.3333, 0.6001, 0.0), 'a foot always down'
+        assert not S.bounds_at(RUN, 0.3, 1.0, 0.2), 'the air part would crawl'
+        assert not S.bounds_at(RUN, 1.0, 0.4343, 0.63), 'the ground part would race'
+        assert not S.bounds_at(S.WALK_CELLS_S, 0.4, 2.7763, 0.39), 'under the cap already'
 
 
 def test_a_kind_that_bounds_is_given_no_hop_over_and_one_that_cannot_keeps_it():
-    slide = lambda paths, dur, ground, rate: 20.0
-    clips = {'Run': (0.3667, None, 1.2608)}
-    assert S.choose_hop_over(clips, slide=slide, airs={'Run': 0.4583}) is None
-    assert S.choose_hop_over({'Run': (1.3333, None, 0.6001)}, slide=slide, airs={'Run': 0.0}) is not None
-    assert S.choose_hop_over(clips, slide=slide) == RUN, 'no air told: held at the cap, it hops at a run as before'
+    with cap(4.5):
+        slide = lambda paths, dur, ground, rate: 20.0
+        clips = {'Run': (0.3667, None, 1.2608)}
+        assert S.choose_hop_over(clips, slide=slide, airs={'Run': 0.4583}) is None
+        assert S.choose_hop_over({'Run': (1.3333, None, 0.6001)}, slide=slide, airs={'Run': 0.0}) is not None
+        assert S.choose_hop_over(clips, slide=slide) == RUN, 'no air told: held at the cap, it hops at a run as before'
 
 
 def test_a_made_clip_is_given_its_length_and_its_air():

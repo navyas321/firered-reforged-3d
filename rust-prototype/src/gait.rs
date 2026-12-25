@@ -185,37 +185,44 @@ pub enum Plan {
 
 /// How many tiles one hop covers at `pace`, so that hops come no more than CYCLES_MAX times a second.
 pub fn hop_tiles(pace: f32) -> u32 {
-    ((pace - 0.001) / CYCLES_MAX).ceil().max(1.) as u32
+    hop_tiles_at(CYCLES_MAX, pace)
+}
+fn hop_tiles_at(cap: f32, pace: f32) -> u32 {
+    ((pace - 0.001) / cap).ceil().max(1.) as u32
 }
 
 /// The plan for a movement at `pace`; `playing`: the clip being played now (`keep_or_choose`).
 pub fn plan(legs: &Legs, pace: f32, playing: Option<usize>) -> Plan {
+    plan_at(CYCLES_MAX, legs, pace, playing)
+}
+/// `plan` under a cap of `cap` cycles a second (the tests hold their numbers at one cap, whatever CYCLES_MAX is).
+fn plan_at(cap: f32, legs: &Legs, pace: f32, playing: Option<usize>) -> Plan {
     let pace = if pace.is_finite() && pace > 0. { pace } else { TICKS_HZ / 16. };
     let chosen = keep_or_choose_edged(legs.stride, legs.edge, pace, playing);
     let clip = chosen.clip;
     let (stride, dur) = (legs.stride[clip], legs.dur[clip]);
-    let today = if hops(legs.hop_over, Some(pace)) { Plan::Hop { tiles: hop_tiles(pace) } } else { Plan::Clip { clip, rate: chosen.rate } };
+    let today = if hops(legs.hop_over, Some(pace)) { Plan::Hop { tiles: hop_tiles_at(cap, pace) } } else { Plan::Clip { clip, rate: chosen.rate } };
     // the rate at which a planted foot stands, and the cycles a second it makes
     let ground_rate = if stride > 0. { pace / stride } else { 0. };
-    if dur <= 0. || ground_rate / dur <= CYCLES_MAX + 1e-3 {
+    if dur <= 0. || ground_rate / dur <= cap + 1e-3 {
         return today;
     }
     if !legs.measured[clip] {
         // no planted foot, nothing to slide: the clip is only held back
         return match today {
-            Plan::Clip { .. } => Plan::Clip { clip, rate: chosen.rate.min(CYCLES_MAX * dur) },
+            Plan::Clip { .. } => Plan::Clip { clip, rate: chosen.rate.min(cap * dur) },
             other => other,
         };
     }
     let Some(air) = &legs.air else { return today };
     let share: f32 = air[clip].iter().map(|(a, b)| b - a).sum();
-    let period = 1. / CYCLES_MAX;
+    let period = 1. / cap;
     let flight = period - (1. - share) * dur / ground_rate;
     let air_rate = if flight > 0. { share * dur / flight } else { 0. };
     if share >= AIR_MIN && ground_rate <= GROUND_RATE_MAX + 1e-3 && air_rate >= AIR_RATE_MIN {
         Plan::Bound { clip, ground_rate, air_rate, period }
     } else {
-        Plan::Hop { tiles: hop_tiles(pace) }
+        Plan::Hop { tiles: hop_tiles_at(cap, pace) }
     }
 }
 
@@ -606,6 +613,9 @@ mod tests {
     /// (The clip numbers are made up in the shape of a short-legged, a middling and a long-legged kind.)
     #[test]
     fn a_short_stride_bounds_at_the_cap_and_a_long_one_plays_as_before() {
+        // (these numbers are a cap of 4.5's)
+        let plan = |legs: &Legs, pace: f32, playing: Option<usize>| plan_at(4.5, legs, pace, playing);
+        let hop_tiles = |pace: f32| hop_tiles_at(4.5, pace);
         let short = legs(0.3333, 1.8881, 0.725, true);
         let (ground, air, period) = bound(plan(&short, walk_pace(), None));
         assert!(near(ground, 1.9771) && near(air, 1.374) && near(period, 0.2222), "{ground} {air} {period}");
@@ -641,6 +651,8 @@ mod tests {
 
     #[test]
     fn one_bound_takes_the_cap_s_time_and_rises_by_gravity_s_height() {
+        // (these numbers are a cap of 4.5's)
+        let plan = |legs: &Legs, pace: f32, playing: Option<usize>| plan_at(4.5, legs, pace, playing);
         let (dt, dur) = (1. / 144., 0.3333);
         for (pace, high) in [(walk_pace(), 0.0196), (run_pace(), 0.0440)] {
             let (ground, air, _) = bound(plan(&legs(dur, 1.8881, 0.725, true), pace, None));
@@ -743,8 +755,10 @@ mod tests {
             last = m.phase;
             top = top.max(m.lift);
         }
-        assert!((4..=5).contains(&rounds), "{rounds} rounds in a second");
-        assert!(near(top, 0.0196), "{top}");
+        assert!((rounds as f32 - CYCLES_MAX).abs() <= 1. && rounds as f32 <= CYCLES_MAX + 0.5, "{rounds} rounds in a second");
+        // the height gravity asks for the flight the cap leaves over the clip's own
+        let (up, own) = (1. / CYCLES_MAX - 0.275 * 0.3333 / 1.9771, 0.725 * 0.3333 / 1.9771);
+        assert!(near(top, 9.81 / 8. * (up * up - own * own)), "{top}");
         m.phase = 0.4625;
         for _ in 0..30 {
             m.advance_legs(dt, false, None, &short, 1.);
