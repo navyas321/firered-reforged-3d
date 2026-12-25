@@ -1,6 +1,5 @@
 """Let's Go's own files, read into plain records: the zones' names, boxes, places in the files and warps. `romfs` is the folder the
 player's Let's Go files lie in."""
-import bisect
 import glob
 import math
 import os
@@ -83,28 +82,6 @@ def species(romfs):
         t = flat.table(b, row)
         if 0 in t and 1 in t:
             out[struct.unpack_from('<Q', b, t[0])[0]] = flat.u32(b, t[1]) & 0xffff
-    return out
-
-
-# The sort's hash a placement row and Let's Go's table of people both hold for a person.
-PERSON_SORT = 776502767943543312
-
-
-def person_models(romfs):
-    """{a person's hash, as a placement row holds it (`who`): their model's folder name}: each record of chara_model_data.bin holds
-    the model's path and, after it, the sort's hash and the person's."""
-    path = os.path.join(romfs, 'bin', 'chara', 'table', 'chara_model_data.bin')
-    if not os.path.isfile(path):
-        return {}                                           # a made-up folder of a test seats nobody
-    with open(path, 'rb') as f:
-        b = f.read()
-    paths = [(m.start(), m.group().decode()) for m in re.finditer(rb'bin/[\w/]+\.gfbmdl', b)]
-    starts = [at for at, _ in paths]
-    out = {}
-    for m in re.finditer(re.escape(struct.pack('<Q', PERSON_SORT)), b):
-        i = bisect.bisect(starts, m.start()) - 1
-        if i >= 0:
-            out[struct.unpack_from('<Q', b, m.start() + 8)[0]] = paths[i][1].rsplit('/', 3)[-3]
     return out
 
 
