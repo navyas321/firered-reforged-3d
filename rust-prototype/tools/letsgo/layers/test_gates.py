@@ -200,3 +200,16 @@ def test_from_every_landing_of_a_floor_with_a_boulder_switch_some_door_is_reache
             got = set(anchors.distances(ground, at)) if at in ground else set()
             assert any((x + dx, z + dz) in doors for x, z in got for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1), (0, 0))), (layer["firered"], at)
 
+
+
+def test_nothing_is_laid_on_a_gate_s_own_cell_but_what_firered_has_there():
+    zone = {"cells": ["......", "......"]}
+    layer = {"cells": {"npc:1": [3, 0], "npc:2": [2, 0], "hidden:9,9": [3, 1], "warp:0,0": [0, 0]},
+             "named": [[5, 5, 2, 0]], "gates": [{"cells": [[2, 0], [3, 0], [2, 1], [3, 1]]}]}
+    place_ = {"npcs": [{"local_id": 1, "at": [20, 20]}, {"local_id": 2, "at": [5, 5]}], "hidden_items": [{"at": [9, 9]}]}
+    moved = gates.off_gates(layer, place_, zone)
+    assert [i for i, _, _ in moved] == ["hidden:9,9", "npc:1"] and layer["cells"]["npc:2"] == [2, 0]      # FireRed's own stays
+    assert all(layer["cells"][i][0] < 2 for i in ("hidden:9,9", "npc:1"))      # the side the ways are on
+    layer["gates"][0]["make"] = "counter"
+    layer["cells"]["npc:1"] = [3, 0]
+    assert gates.off_gates(layer, place_, zone) == []
