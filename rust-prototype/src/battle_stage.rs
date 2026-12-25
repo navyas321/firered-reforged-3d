@@ -1283,8 +1283,8 @@ pub(super) fn close_view(feet: Vec3, toward: Vec3, height: f32) -> (Vec3, Vec3) 
 }
 
 /// How tall the battle's views take a Pokemon to be: from the ground to its head where it floats in its idle.
-fn subject_height(rest: f32, _float: f32) -> f32 {
-    rest
+fn subject_height(rest: f32, float: f32) -> f32 {
+    rest + float
 }
 
 /// A close view of one Pokemon from in front of it, on the side `toward` (the foe it faces), low: the user's wind-up shot or the target's
@@ -1985,7 +1985,7 @@ pub(super) fn camera(
     // Each Pokemon's own height (the drawn size the import gave it), so every view keeps the subject whole.
     let height = |i: usize| {
         let key = director.player.kind_on(i, director.directing(), &screen.battle);
-        if catalog.has(&key) { catalog.height(&key) } else { 0.7 }
+        if catalog.has(&key) { subject_height(catalog.height(&key), catalog.float_height(&key)) } else { 0.7 }
     };
     let heights: Vec<f32> = (0..layout.count()).map(height).collect();
     let subjects: Vec<(Vec3, f32)> = heights.iter().enumerate().map(|(b, h)| (layout.battler(b), *h)).collect();

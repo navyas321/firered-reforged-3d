@@ -36,8 +36,9 @@ pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32, own: Op
 use std::collections::HashMap;
 
 /// Where a Pokemon's points are counted from when the model names none.
-fn hovering(spot: Vec3, _float: f32, _node: u32) -> Vec3 {
-    spot
+fn hovering(spot: Vec3, float: f32, node: u32) -> Vec3 {
+    // (point 0 is the ground under it)
+    if node == 0 { spot } else { spot + Vec3::Y * float }
 }
 
 /// How far a push (in shares of the target's own size) has thrown the target's body, away from the user.
@@ -355,6 +356,10 @@ pub(super) fn draw(
         let key = director.player.kind_on(b, director.directing(), &screen.battle);
         if catalog.has(&key) { catalog.height(&key) } else { HEIGHT_M }
     });
+    let floats = sides.map(|b| {
+        let key = director.player.kind_on(b, director.directing(), &screen.battle);
+        if catalog.has(&key) { catalog.float_height(&key) } else { 0. }
+    });
     // Beside each point the way its node faces (its own forward in the model's file).
     let mut ways = [[None; 8]; 2];
     let mut who = 0;
@@ -379,7 +384,7 @@ pub(super) fn draw(
         let (ahead, node) = (node & made_move::AHEAD != 0, node & !made_move::AHEAD);
         let own = points[who].get(node as usize).copied().flatten();
         let own = if who == 1 { unpushed(own, by) } else { own };
-        let mut at = anchor_at(layout.battler(sides[who]), sides[who], heights[who], node, own);
+        let mut at = anchor_at(hovering(layout.battler(sides[who]), floats[who], node), sides[who], heights[who], node, own);
         if let Some(way) = ways[who].get(node as usize).copied().flatten().filter(|_| ahead) {
             at.pos = (Vec3::from(at.pos) + way).to_array();
         }
@@ -388,7 +393,8 @@ pub(super) fn draw(
     // A camera is placed by the points that hold still: one that rode a head's idle motion would sway.
     let still = |who: usize, node: u32| {
         let who = who.min(1);
-        anchor_at(layout.battler(sides[who]), sides[who], heights[who], node, None)
+        let node = node & !made_move::AHEAD;
+        anchor_at(hovering(layout.battler(sides[who]), floats[who], node), sides[who], heights[who], node, None)
     };
     // The pace and lean of the two Pokemon (the others keep their own), and the trainers out of sight.
     let stage = m.stage(frame, anchor);
