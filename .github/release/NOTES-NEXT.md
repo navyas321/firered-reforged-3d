@@ -28,17 +28,4 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: Bill comes back out of his machine, so the story goes on past Cerulean
-
-In 2.1.0 and 2.1.1 using the PC in BILL's Sea Cottage did nothing: BILL stayed in his machine and never gave the S.S. TICKET, so the story stopped there. That is mended; a save made in those versions is not harmed, use the PC again. The list below is everything that changed since 2.1.1.
-
-**Game**
-
-- BILL's PC works again: he comes out of the machine and gives the S.S. TICKET.
-
-**Maps**
-
-- Route 16's gate house: RED and the people in the upper passage are no longer hidden behind a wall.
-- On the Sevii Islands' shores the sea rocks stand in the water, not on squares of lawn.
-- Green Path's lone boulders are rocks on the sand again.
-- Ember Spa: the bathers stand in the water.
+### What's new in <version>
