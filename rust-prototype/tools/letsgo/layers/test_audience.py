@@ -10,7 +10,8 @@ def test_every_seated_person_nobody_of_fire_red_s_was_laid_on_sits_in_the_stands
                                    seat(3, "tr0065_00_oldf", pose="speak01"), {"id": "z:person:4", "kind": "person", "cell": [4, 0], "pose": "chairwait01"}]}
     for folder, data in (("zones", zone), ("layers", {"zone": "z", "spots": {"npc:1": "z:person:1"}})):
         (tmp_path / folder).mkdir()
-        (tmp_path / folder / "z.json").write_text(json.dumps(data))
-    assert audience.lay(str(tmp_path)) == ["z: 1 in the stands"]
-    got = json.loads((tmp_path / "layers" / "z.json").read_text())["audience"]
+        (tmp_path / folder / "zpc01.json").write_text(json.dumps(data))      # a Center's benches are no stands
+        (tmp_path / folder / "zgym01.json").write_text(json.dumps(data))
+    assert audience.lay(str(tmp_path)) == ["zgym01: 1 in the stands"]
+    got = json.loads((tmp_path / "layers" / "zgym01.json").read_text())["audience"]
     assert got == [{"spot": "z:person:0", "cell": [0, 0], "at": [0, 1.6, 0], "facing": "east", "model": "tr0027_02_shortpants"}]

@@ -1904,7 +1904,11 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             size = max(FERRY_LEAST, min(1, round((max(row) + 1 - min(row)) / (covers[2] - covers[0]), 4)))
             at_x = (min(row) + max(row) + 1) / 2 + size * ((covers[0] + covers[2]) / 2 - 0.5)
             at_z = z + 1 + size * (covers[3] - 0.5)
+            # on the water, not at the pier's height: the cells under it are water (sunk)
             height = heights[max(c[1] for c in foot)][x] / UNITS if heights else 0.0
+            sea = [heights[v][u] for a, b in foot for u, v in ((a + 1, b), (a - 1, b), (a, b + 1))
+                   if 0 <= v < len(zone.get('cells', [])) and 0 <= u < len(zone['cells'][v]) and zone['cells'][v][u] == '~'] if heights else []
+            height = min(sea) / UNITS if sea else height
             rows.append(dict(model=uri, at=[round(at_x, 4), round(height + lift * size, 4), round(at_z, 4)], turn=180, scale=[size, size, size], house=door['id']))
             files |= {uri, *pictures}
             cells |= foot      # (FireRed's roof there is this house: no second one for it)
@@ -2456,6 +2460,28 @@ def harbour_feet(zone):
                    and all(at(x + dx, z + dz) in '#~' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
 
 
+def sunk(laid, wet):
+    """`laid` with the flooded cells `wet` as low as the water beside them and wearing its floor: they were walked or walled ground, and kept
+    that height, a square of lawn standing in the sea."""
+    if not wet or not laid.get('heights'):
+        return laid
+    cells = laid['cells']
+    heights = [list(row) for row in laid['heights']]
+    floor = [list(row) for row in laid.get('floor', [])]
+    sea = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~' and (x, z) not in wet]
+    for x, z in wet:
+        if not sea or not (0 <= z < len(cells) and 0 <= x < len(cells[z])):
+            continue
+        u, v = min(sea, key=lambda c: (abs(c[0] - x) + abs(c[1] - z), c[1], c[0]))
+        heights[z][x] = laid['heights'][v][u]
+        if floor:
+            floor[z][x] = laid['floor'][v][u]
+    out = dict(laid, heights=heights)
+    if floor:
+        out['floor'] = [''.join(row) for row in floor]
+    return out
+
+
 def flooded(cells, wet):
     """`cells` with the cells `wet` as water, for the ground that is laid."""
     return [''.join('~' if (x, z) in wet else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
@@ -2971,11 +2997,15 @@ def whole_rock(faces, runs):
 def sea_rocks(zone, dress, pieces, log):
     """(pieces, their files): FireRed's rocks in the sea (`searocks`), each block of two by two and each single cell one whole rock of the
     donor's. A rock is not a side: the two corners of a side that stood there had no back and no top."""
-    edge, left = dress.get('edges', {}).get('w'), {(x, z) for x, z in zone.get('searocks', ())}
+    left = {(x, z) for x, z in zone.get('searocks', ())}
     out, files = [], set()
-    made = pieces.sea_rock(edge['from'], edge['material']) if edge and left else None
-    if left and not made:
-        log('world: %s: no whole sea rock in %s' % (zone['zone'], edge and edge['from']))
+    if not left or 'w' not in dress.get('edges', {}):
+        return out, files
+    with open(DRESS, encoding='utf-8') as f:
+        row = json.load(f)['edges']['w']      # the donor is the table's row: the made dress (kind_dress) holds the cut pieces alone
+    made = pieces.sea_rock(row['from'], row['material'])
+    if not made:
+        log('world: %s: no whole sea rock in %s' % (zone['zone'], row['from']))
     for x, z in sorted(left, key=lambda c: (c[1], c[0])) if made else ():
         if (x, z) not in left:
             continue
@@ -4470,6 +4500,7 @@ class Maker:
                             laid['floor'] = under_boulders(zone)
                         if 'heights' in zone:
                             laid['heights'] = boulder_heights(zone)
+                        laid = sunk(laid, wet)
                         base, theirs = ground_of_place(world, laid, dress, under=housed - wet)
                         walls_, their_walls, walled = room_walls(world, laid, walled_in, laid['cells'])
                         return base + walls_ + dressed(laid, dress, set(taken) | walled, busy, ground=not base, under=housed), theirs | their_walls
