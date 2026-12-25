@@ -1276,6 +1276,18 @@ pub fn solid_triangles(folder: &Path, drawn: &[(String, Cell)]) -> Vec<[[f32; 3]
     drawn.iter().flat_map(|(zone, by)| stood(folder, &drawing(folder, zone, *by).unwrap_or_default())).collect()
 }
 
+/// Each thing the drawn zones stand, with its solid faces: whether it is a zone's own model, where it stands, its triangles.
+pub fn solid_pieces(folder: &Path, drawn: &[(String, Cell)]) -> Vec<(bool, [f32; 3], Vec<[[f32; 3]; 3]>)> {
+    drawn
+        .iter()
+        .flat_map(|(zone, by)| {
+            let model = format!("models/{zone}.glb");
+            drawing(folder, zone, *by).unwrap_or_default().into_iter().map(move |p| (p.file == model, p))
+        })
+        .map(|(model, p)| (model, p.at, stood(folder, std::slice::from_ref(&p))))
+        .collect()
+}
+
 /// What `placed` stands that is solid: water, its foam, the sky, fire and gas are not.
 fn stood(folder: &Path, placed: &[Placed]) -> Vec<[[f32; 3]; 3]> {
     let mut read: std::collections::HashMap<&str, std::sync::Arc<Vec<(u64, [[f32; 3]; 3])>>> = Default::default();
