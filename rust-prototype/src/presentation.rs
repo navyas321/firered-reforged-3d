@@ -1327,7 +1327,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
             });
         }
         // MT-6: the Master Trainers (local ids from 300) carry a speech bubble.
-        if npc >= MASTER_LOCAL_ID {
+        if firered_native_prototype::added_ids::is_master(npc) {
             for (material, grow) in [(&a.mat_mark, 0.), (&a.mat_mark_edge, 0.07)] {
                 let part = c
                     .spawn((
@@ -1367,7 +1367,7 @@ fn emote_marks(c: &mut Commands, a: &Art, pos: Vec3, marks: &[(Vec3, Vec3, f32)]
         }
     }
 }
-/// MT-6: the first local id of the Master Trainers (own-scenes.json: 300 and the kind), the bubble over their heads and how far it is seen.
+/// MT-6: the first local id of the Master Trainers (added_ids.rs: 300 and the kind), the bubble over their heads and how far it is seen.
 const MASTER_LOCAL_ID: u16 = 300;
 const MARKER_AT: Vec3 = Vec3::new(0., 1.95, 0.);
 /// ICON HOOK (MT-6): the kind-icon picture goes on the bubble's front face when the icon import lands. The kind is the local id minus

@@ -746,15 +746,13 @@ fn turn(map: &mut actors::Map, turned: Option<&HashMap<u16, (Side, bool)>>) {
 
 /// A cut tree's graphics: what `trees` stands more of.
 const CUT_TREE: &str = "OBJ_EVENT_GFX_CUT_TREE";
-/// The first local id of a tree the layer adds: the next ids nobody of the map has (the game's own people start here too).
-const ADDED_TREE: u16 = 200;
 
 /// More cut trees than FireRed has: each a copy of the nearest one (its script and hide flag, so CUT takes them all).
 fn more_trees(map: &mut actors::Map, trees: &[Cell]) {
     for &at in trees {
-        let near = map.objects.iter().filter(|o| o.graphics == CUT_TREE && o.local_id < ADDED_TREE).min_by_key(|o| (o.at.0 - at.0).abs() + (o.at.1 - at.1).abs());
+        let near = map.objects.iter().filter(|o| o.graphics == CUT_TREE && crate::added_ids::FIRERED.contains(&o.local_id)).min_by_key(|o| (o.at.0 - at.0).abs() + (o.at.1 - at.1).abs());
         if let Some(tree) = near.cloned() {
-            let local_id = (ADDED_TREE..).find(|id| map.objects.iter().all(|o| o.local_id != *id)).expect("a free local id");
+            let local_id = crate::added_ids::TREES.into_iter().find(|id| map.objects.iter().all(|o| o.local_id != *id)).expect("a free number for a tree");
             map.objects.push(actors::Object { at, local_id, ..tree });
         }
     }
@@ -2313,15 +2311,15 @@ mod tests {
     fn a_trainer_takes_his_spot_s_facing_and_more_trees_are_cut_together() {
         let object = |id: u16, x: i32, movement: u8, trainer: u8, graphics: &str, flag: u16| json!({"local_id": id, "at": [x, 0], "elevation": 3, "flag": flag, "movement": movement, "graphics": graphics, "script": "S", "trainer_type": trainer, "trainer_sight": 3});
         let mut data: actors::Data = serde_json::from_value(json!({"revision": "", "inanimate": [], "maps": {"town": {"number": [0, 0], "script": "", "coords": [], "hidden": [],
-            "objects": [object(1, 0, 8, 1, "", 0), object(2, 1, 1, 1, "", 0), object(3, 2, 8, 0, "", 0), object(4, 3, 8, 1, "", 0), object(5, 4, 1, 0, "OBJ_EVENT_GFX_CUT_TREE", 17), object(ADDED_TREE, 5, 8, 0, "OBJ_EVENT_GFX_LASS", 0)]}}})).unwrap();
+            "objects": [object(1, 0, 8, 1, "", 0), object(2, 1, 1, 1, "", 0), object(3, 2, 8, 0, "", 0), object(4, 3, 8, 1, "", 0), object(5, 4, 1, 0, "OBJ_EVENT_GFX_CUT_TREE", 17), object(200, 5, 8, 0, "OBJ_EVENT_GFX_LASS", 0)]}}})).unwrap();
         let mut laid = Laid::default();
         laid.layers = serde_json::from_value(json!([{"zone": "mt", "firered": "town", "trees": [[2, 2]]}])).unwrap();
         laid.turned.insert("town".into(), HashMap::from([(1, (Side::West, false)), (2, (Side::West, false)), (3, (Side::West, false)), (4, (Side::North, true))]));
         laid.lay_actors(&mut data);
         let town = &data.maps["town"];
         assert_eq!(town.objects.iter().take(4).map(|o| o.movement).collect::<Vec<_>>(), [0x09, 1, 8, 0x07], "standing trainer turned; one who looks about and one who is none keep theirs; faces holds");
-        // Cerulean's lass of the game's own holds the first added id: the tree took hers and stood where she stands (BUG-5e1a7b4b).
-        let added = town.objects.iter().find(|o| o.graphics == CUT_TREE && o.local_id >= ADDED_TREE).unwrap();
+        // The lass of the game's own holds 200, the number the trees took before they had a row of their own (BUG-5e1a7b4b).
+        let added = town.objects.iter().find(|o| o.graphics == CUT_TREE && crate::added_ids::TREES.contains(&o.local_id)).unwrap();
         assert_eq!(town.objects.iter().filter(|o| o.local_id == added.local_id).count(), 1, "one id, one object");
         assert_eq!((added.at, added.flag, added.graphics.as_str()), (Cell(2, 2), 17, CUT_TREE));
         let core = crate::core::Data::source();
