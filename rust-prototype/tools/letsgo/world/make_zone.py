@@ -3884,6 +3884,12 @@ def wall_material(world, name):
     return max(sorted(faces), key=faces.get) if faces else None
 
 
+def cliff_material(world, name):
+    """The name of the cliff material (`cliff...`) with the most faces in the zone `name`'s written model, else None."""
+    faces = {m: n for m, n in material_faces(world, name).items() if m.startswith('cliff')}
+    return max(sorted(faces), key=faces.get) if faces else None
+
+
 def garden(world, name):
     """Whether the zone `name`'s room is walled by growing things: its model's commonest material is a tree's (Celadon Gym's hedges)."""
     faces = material_faces(world, name)
@@ -4002,6 +4008,14 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         # a Let's Go room's shut cell wears that room's own wall (its model's commonest wall material)
         if not outdoor and what != 'tree' and zone.get('source', {}).get('room') and zone.get('kind') == 'room':
             own_material = wall_material(pieces.world, zone['zone'])
+            made = own_material and pieces.worn_rule('dress_wall', zone['zone'], own_material)
+            if made:
+                out.append(dict(model=made[0], at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1]))
+                files.update([made[0], *made[1]])
+                continue
+        # a Let's Go cave's shut cell wears that cave's own cliff: the plain cave kind's wall is another cave's ground (BUG-5e1a7b72)
+        if not outdoor and zone.get('source') and zone.get('kind') == 'cave':
+            own_material = cliff_material(pieces.world, zone['zone'])
             made = own_material and pieces.worn_rule('dress_wall', zone['zone'], own_material)
             if made:
                 out.append(dict(model=made[0], at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1]))

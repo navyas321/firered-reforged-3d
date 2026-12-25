@@ -4909,3 +4909,22 @@ def test_the_sea_under_a_harbour_hall_reaches_into_the_next_place_south():
     rows, _ = make_zone.sea_rocks(zones['beach'], dict(edges=dict(w={})), Pieces(), print)
     assert [(int(r['at'][0]), int(r['at'][2])) for r in rows] == [(8, 0)]
     assert make_zone.made_blocked([dict(cell=[4, 1], what='rock')], zones['beach'], Pieces(), print) == ([], set())
+
+
+def test_a_shut_cell_of_a_let_s_go_cave_wears_that_cave_s_own_cliff(monkeypatch):
+    """Seafoam B4F (BUG-5e1a7b72): the blocks stood in its blind walls wore the plain cave's wall, Mt. Moon's tan ground."""
+    class Pieces:
+        world = work = romfs = None
+        made = {('dress', 'cave'): (dict(wall='pieces/moon.glb'), set())}
+
+        def worn_rule(self, kind, zone, material):
+            return 'pieces/%s-%s-%s.glb' % (kind, zone, material), {'a.png'}, 1.0, False
+
+        def piece(self, what):
+            return None
+    monkeypatch.setattr(make_zone, 'material_faces', lambda world, name: {'tenjo_01': 900, 'cliff001_01_own': 500, 'cliff002_01_own': 200})
+    zone = dict(zone='seafoam', kind='cave', cells=['.....', '..#..', '.....'], source=dict(pack='p'))
+    rows, files = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], zone, Pieces(), print)
+    assert [r['model'] for r in rows] == ['pieces/dress_wall-seafoam-cliff001_01_own.glb'] and 'a.png' in files
+    rows, _ = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], dict(zone, source=None), Pieces(), print)
+    assert [r['model'] for r in rows] == ['pieces/moon.glb']

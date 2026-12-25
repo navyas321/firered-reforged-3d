@@ -702,6 +702,25 @@ def faces(zone, tops, row=None):
                 continue
             odd = next((n for n in range(4) if len(set(ys[:n] + ys[n + 1:])) == 1 and ys[n] != ys[n - 1]), 0)
             add('wall' if sloped else half[q][1], *(corners[odd:] + corners[:odd]))      # the fold goes through the odd corner
+    # a low flat's corner drawn back along one of its lines leaves a triangle open at the foot of a higher rock face on its other line (BUG-5e1a7b33)
+    for q in sorted(half):
+        if half[q][1] == 'bed':
+            continue
+        for v in ring(*q):
+            for axis, n in enumerate(((2 * v[0] - 1 - q[0], q[1]), (q[0], 2 * v[1] - 1 - q[1]))):
+                face_ = side_at.get((n, q))
+                if not (face_ and face_['rock']) or high_of(n, v) - high_of(q, v) < EDGE:
+                    continue
+                p = flat_point(q, *v)
+                if (p[2 * axis] - v[axis] / 2) * (1 if q[axis] >= v[axis] else -1) < EDGE:      # not drawn back from this face's line
+                    continue
+                other = list(v)
+                other[1 - axis] += 1 if q[1 - axis] >= v[1 - axis] else -1
+                on_line = (v[0] / 2, p[1], v[1] / 2)
+                a, b, c = on_line, p, flat_point(q, *other)
+                if (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0]) < 0:      # wound to look up, as a flat's ring is
+                    b, c = c, b
+                add(half[q][1], a, b, c, c)
     for role, quad in shore_strips(listed, half):
         add(role, *quad)
 
