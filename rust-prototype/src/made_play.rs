@@ -221,7 +221,7 @@ pub(super) struct Made {
     /// The meshes of mesh particles, by particle file and emitter.
     meshes: HashMap<(String, usize), Handle<Mesh>>,
     materials: HashMap<(String, u32, [u8; 4], Blend), Handle<StandardMaterial>>,
-    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8, [u8; 2], [i16; 8], u8, (u16, Option<[u32; 2]>)), Handle<TwoColour>>,
+    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8, [u8; 2], [i16; 8], u8, (u16, Option<[u32; 2]>, Option<(String, Option<String>)>)), Handle<TwoColour>>,
     bends: HashMap<(String, u32, u8), Handle<Bend>>,
 }
 
