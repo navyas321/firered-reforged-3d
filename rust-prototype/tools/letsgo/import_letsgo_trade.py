@@ -397,7 +397,9 @@ def slots_of(data, out_dir, shared=None, infos=None):
     wanted = {(s['picture'], fx.form_of(s)) for e in read['emitters'] for s in e['slots']}
     os.makedirs(out_dir, exist_ok=True)
     files = fx.export_pictures(data, read, wanted, out_dir, {}, {}) if wanted and read['bntx'] else {}
-    out = [dict(name=e['name'], slots=[dict(s, file=files.get((s['picture'], fx.form_of(s)))) for s in e['slots']]) for e in read['emitters']]
+    # (how a card thins by what stands behind it, and near the lens, goes with its pictures: left out, every card was drawn hard)
+    out = [dict(name=e['name'], **{k: e[k] for k in ('soft', 'near_fade') if k in e},
+                slots=[dict(s, file=files.get((s['picture'], fx.form_of(s)))) for s in e['slots']]) for e in read['emitters']]
     if shared:
         from moves import made
         for (i, _name), worn in made.give_borrowed(None, data, os.path.dirname(out_dir), {} if infos is None else infos, folder=shared).items():
@@ -410,6 +412,9 @@ def worn(name, emitters, slots, infos, out_dir):
     `made.lay`: a picture of one channel is its colour and cover, not a grey square); `infos` {picture: {map, fmt}}."""
     from moves import made
     files = made.merge({'steps': []}, {name: emitters}, {name: {'emitters': slots}})['files']
+    for e, told in zip(files[name], slots):
+        if told['name'] == e['name'] and 'near_fade' in told:     # nothing draws it yet
+            e['near_fade'] = told['near_fade']
     made.lay(files, {name: infos}, out_dir)
     made.square_ends(files, out_dir)
     return files[name]
