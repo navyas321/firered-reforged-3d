@@ -448,3 +448,29 @@ def test_a_run_of_named_places_writes_those_and_the_places_their_borders_touch_a
     with open(os.path.join(world, 'index.json')) as f:
         assert json.load(f)['zones'] == ['a', 'b', 'c']
     assert not os.path.exists(os.path.join(world, '.named'))
+
+
+def test_a_keeping_stands_whole_until_the_next_one_is_whole_and_takes_its_name(tmp_path, monkeypatch):
+    """Two runs side by side keep the reading in one place: the second removed the first's before it had written its own."""
+    import read_cache
+    world, data, kept = tmp_path / 'world', tmp_path / 'data', str(tmp_path / 'kept' / 'read')
+    (world / 'zones').mkdir(parents=True)
+    data.mkdir()
+    (world / 'zones' / 'a.json').write_text('one')
+    read_cache.watch()
+    read_cache.keep(kept, str(world), str(data), 'romfs')
+
+    def broke(*args, **more):
+        raise OSError('the disk is full')
+    (world / 'zones' / 'a.json').write_text('two')
+    with monkeypatch.context() as m:
+        m.setattr(read_cache.shutil, 'copytree', broke)
+        read_cache.watch()
+        read_cache.keep(kept, str(world), str(data), 'romfs')      # nothing kept is no fault: the run goes on
+    assert read_cache.take(kept, str(tmp_path / 'other'), str(data), 'romfs', say=lambda line: None)
+    assert (tmp_path / 'other' / 'zones' / 'a.json').read_text() == 'one'
+    read_cache.watch()
+    read_cache.keep(kept, str(world), str(data), 'romfs')
+    assert read_cache.take(kept, str(tmp_path / 'third'), str(data), 'romfs', say=lambda line: None)
+    assert (tmp_path / 'third' / 'zones' / 'a.json').read_text() == 'two'
+    assert sorted(os.listdir(tmp_path / 'kept')) == ['read']
