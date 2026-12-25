@@ -298,7 +298,7 @@ def surface(zone, tops):
     return seen_over(zone, out)
 
 
-SHOWN_LINE = 0.3      # over the floor of one who stands: what is seen over the rock south of him (a ball's top, the lowest of the lines)
+SHOWN_LINE = 0.0      # over the floor of one who stands: what is seen over the rock south of him is all of him, a ball to its foot
 
 
 def seen_over(zone, half):
