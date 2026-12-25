@@ -534,6 +534,10 @@ def faces(zone, tops, row=None):
             a, b, c = corners[:3]
             down = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]) < -EDGE
             corners = (a, c, b, b) if down else (a, b, c, c)
+        elif len(corners) == 4 and len({p[1] for p in corners}) == 1:      # a level quad with a corner on its own side: split
+            turn = lambda a, b, c: (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2])      # so no half looks down
+            if min(turn(*corners[:3]), turn(corners[0], *corners[2:])) < -EDGE:
+                corners = corners[1:] + corners[:1]
         for n in (1, 2):      # a face a lean has drawn to nothing is no face
             a, b, c = corners[0], corners[n], corners[n + 1]
             u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]

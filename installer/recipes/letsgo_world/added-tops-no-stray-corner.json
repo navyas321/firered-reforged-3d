@@ -1,0 +1,27 @@
+{
+  "id": "added-tops-no-stray-corner",
+  "areas": [
+    "bond_bridge",
+    "cape_brink",
+    "four_island",
+    "kindle_road",
+    "memorial_pillar",
+    "mt_ember_exterior",
+    "one_island",
+    "outcast_island",
+    "resort_gorgeous",
+    "ruin_valley",
+    "sevault_canyon",
+    "sevault_canyon_entrance",
+    "seven_island",
+    "seven_island_trainer_tower",
+    "tanoby_ruins",
+    "three_isle_port",
+    "treasure_beach",
+    "two_island",
+    "water_path"
+  ],
+  "changes": "A rock top beside an inner corner is split so that no half of it faces down",
+  "gains": "No more stray flat triangles beside inner corners of the added cliffs, or a dark notch where they were",
+  "at": "2.1.2"
+}
