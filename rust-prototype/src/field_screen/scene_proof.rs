@@ -253,7 +253,6 @@ fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> 
     Some(format!("{class}: {name} stepped to {},{}", to.0, to.1))
 }
 
-/// A line of the QA bot's script (story_bot.rs) that the rig feeds as keys.
 #[derive(Debug, PartialEq)]
 enum Goal {
     /// `goal flag 0x849`.
@@ -266,6 +265,8 @@ enum Goal {
     Off(String),
 }
 
+/// A line of the QA bot's script (story_bot.rs) that the rig feeds as keys.
+#[derive(Debug, PartialEq)]
 enum Line {
     Walk(Cell, u32),
     /// A walk the recipe means to end against something (`bump up 8`: up to eight steps, as far as the way goes).
