@@ -1277,7 +1277,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     # Pokemon packs hold the normal and the shiny (_rare) model: take the normal one (shiny=True: the shiny one).
     cands = [gfbmdl.load(d) for _, d in files if d[:4] == b'\x20\x00\x00\x00']
     m = min(cands, key=lambda c: ((-1 if shiny else 1) * sum('_rare' in n for n in c['textures']), -len(c['meshes'])))
-    if is_pokemon_model(m):
+    if os.path.basename(pack).startswith('pm') and is_pokemon_model(m):
         for change in rest_as_standing(m['materials'], standing_translates(files, gfpak.name_hashes(pack))):
             print('  %s: %s %s %g -> %g, as its standing clip holds it' % ((CURRENT_PACK,) + change))
     anims = []
