@@ -1413,7 +1413,8 @@ impl Made {
             let twice = cross(axis, once);
             std::array::from_fn(|i| v[i] + once[i] + twice[i] / (1. + way[1]))
         };
-        Some(emitters.iter().map(|e| Emitter { direction: turn(e.direction), ..e.clone() }).collect())
+        // Only what its file pushes up or down is turned: a file that pushes forward (a gas cloud) faces its way already.
+        Some(emitters.iter().map(|e| if e.direction[2].abs() > e.direction[1].abs() { e.clone() } else { Emitter { direction: turn(e.direction), ..e.clone() } }).collect())
     }
 
     /// How large an emitter is made at a frame (`now`: the frame being drawn).
@@ -2087,6 +2088,16 @@ mod tests {
         let back = |_: usize, node: u32| Anchor { pos: if node & AHEAD != 0 { [0., 1., -1.] } else { [0., 1., 0.] }, yaw: std::f32::consts::PI };
         let at = m.sprites(10., back).remove(0).pos;
         assert!((at[1] - 1.).abs() < 0.01 && at[2] < -0.9, "{at:?}");
+    }
+
+    #[test]
+    fn a_forward_push_on_the_mouth_still_goes_forward() {
+        // SMOG, POISON GAS, SMOKESCREEN: their files push the cloud forward already. Turned with the upward ones it was pushed
+        // down into the ground at the user's feet.
+        let m = lone(r#"{"count":1,"life":50,"size":[5,5,5],"direction":[0,0,1],"push":10,"follows":true}"#);
+        let mouth = |_: usize, node: u32| Anchor { pos: if node & AHEAD != 0 { [0., 1., 1.] } else { [0., 1., 0.] }, yaw: 0. };
+        let at = m.sprites(10., mouth).remove(0).pos;
+        assert!((at[1] - 1.).abs() < 0.01 && at[2] > 0.9, "{at:?}");
     }
 
     #[test]
