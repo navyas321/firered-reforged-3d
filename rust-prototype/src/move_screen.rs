@@ -151,6 +151,11 @@ fn flat_under(floor: &Transform, x: f32, z: f32) -> f32 {
     floor.translation.y - (normal.x * (x - floor.translation.x) + normal.z * (z - floor.translation.z)) / normal.y - 0.02
 }
 
+/// The ground's veil as its entity carries it: where it stands, and its corners from there.
+fn from_middle(_middle: Vec3, at: Vec<[f32; 3]>) -> (Transform, Vec<[f32; 3]>) {
+    (Transform::IDENTITY, at)
+}
+
 /// `draped`'s corners and triangles as a mesh for the renderer; it is unlit, its normals are up.
 fn veil_mesh((at, tris): (Vec<[f32; 3]>, Vec<u32>)) -> Mesh {
     let n = at.len();
@@ -738,6 +743,20 @@ mod tests {
                 let deep = (Vec3::from(*p) - pos).dot(forward);
                 assert!((deep - reach).abs() < 0.05, "rise {rise}: the far edge lies {deep} deep, not {reach}");
             }
+        }
+    }
+
+    /// The renderer draws see-through things farthest first, by where their entity stands. The ground's veil stood at the world's
+    /// origin with its corners far off: the farthest thing there was, painted over by the ground's blended layer, so a move's
+    /// darkening ended in a straight line across the ground.
+    #[test]
+    fn the_grounds_veil_stands_where_it_lies() {
+        let world = vec![[4000., 0.02, 3999.], [4002., 0.02, 4001.]];
+        let middle = Vec3::new(4001., 0.02, 4000.);
+        let (place, at) = from_middle(middle, world.clone());
+        assert_eq!(place.translation, middle);
+        for (own, was) in at.iter().zip(&world) {
+            assert!((place.translation + Vec3::from(*own)).abs_diff_eq(Vec3::from(*was), 1e-3), "the same corner: {own:?}");
         }
     }
 
