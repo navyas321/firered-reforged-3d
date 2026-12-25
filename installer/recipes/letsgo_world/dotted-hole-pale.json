@@ -1,0 +1,14 @@
+{
+ "id": "dotted-hole-pale",
+ "areas": [
+  "dotted_hole_1f",
+  "dotted_hole_b1f",
+  "dotted_hole_b2f",
+  "dotted_hole_b3f",
+  "dotted_hole_b4f",
+  "dotted_hole_sapphire_room"
+ ],
+ "changes": "Dotted Hole stands in pale stone",
+ "gains": "Its floor is no longer dark blue-green",
+ "at": "2.1.2"
+}

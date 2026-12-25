@@ -4374,3 +4374,12 @@ def test_a_town_s_wood_stands_one_tree_to_each_of_fire_red_s_two_by_two():
     one = dict(zone='isle', kind='town', cells=['...', '###', '...'], walls=['   ', 'ttt', '   '])
     out = make_zone.dressed(one, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
     assert sorted(r['at'][0] for r in out if r['model'] == 'w') == [0.5, 1.5, 2.5], 'a line one deep keeps a tree a cell'
+
+
+def test_dotted_hole_stands_pale_as_fire_red_s_does():
+    """FireRed draws it in Navel Rock's tiles but in pale grey stone: by the tiles' cave set its floor was Cerulean Cave's dark blue-green."""
+    for floor in ('1f', 'b1f', 'b4f', 'sapphire_room'):
+        zone = dict(kind='cave', zone='dotted_hole_' + floor, tileset='navel_rock')
+        assert make_zone.dress_kind(zone) == 'cave_seafoam', floor
+    assert make_zone.dress_kind(dict(kind='cave', zone='navel_rock_1f', tileset='navel_rock')) == 'cave_cerulean'
+
