@@ -1,0 +1,7 @@
+{
+  "id": "a-pokemon-part-follows-its-standing-clip",
+  "areas": "all",
+  "changes": "Setup now marks, for each Pokémon, which parts Let's Go shows where it stands, in the field and in a battle",
+  "gains": "Pidgey and Spearow behind you show one pair of wings, and Cloyster, Electrode, Koffing and Mr. Mime wear their own grins",
+  "at": "2.1.4"
+}

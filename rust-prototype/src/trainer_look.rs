@@ -147,6 +147,10 @@ pub(super) fn drive(
     }
     if !run.placed {
         s.place(&ask.map, Cell(ask.cell.0, ask.cell.1), None);
+        // (a cell of water: he surfs there, as the battle's ground asks)
+        if firered_native_prototype::surfable_behavior(s.world.map(&ask.map).behavior(Cell(ask.cell.0, ask.cell.1))) {
+            s.game.surf = Some(firered_native_prototype::surf::Surfer { species: 9, slot: 0, pid: 0 });
+        }
         run.placed = true;
         run.phase_frames = 0;
         return;

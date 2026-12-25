@@ -42,6 +42,10 @@ def zone_stood(zone, layers):
     for s in zone['spots']:
         if 'pokemon' not in s:
             _named([s['cell'], s.get('cells')], taken)
+    faced = set()      # what A is pressed on: a shelf, a sign, a thing
+    for layer in layers:
+        faced.update(tuple(a['cell']) for a in layer.get('acts', []))
+        faced.update(tuple(c) for k, c in (layer.get('cells') or {}).items() if not k.startswith(('warp:', 'trigger:')))
     rows = [list(r) for r in zone['cells']]
     open_ = {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == '.'}
     spots, changed = [], False
@@ -49,6 +53,10 @@ def zone_stood(zone, layers):
         cell = tuple(s['cell'])
         if 'pokemon' not in s or s['id'] in used or cell in taken or rows[cell[1]][cell[0]] not in '.# ':
             spots.append(s)
+            continue
+        x, z = cell
+        if any(abs(a - x) + abs(b - z) == 1 and not open_ & {(a + 1, b), (a - 1, b), (a, b + 1), (a, b - 1)} - {cell} for a, b in faced):
+            spots.append(s)      # the one cell it is faced from
             continue
         if cell in open_:
             beside = open_ - {cell}

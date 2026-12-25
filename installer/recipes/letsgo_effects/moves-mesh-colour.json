@@ -1,0 +1,7 @@
+{
+  "id": "moves-mesh-colour",
+  "areas": "all",
+  "changes": "A shaped part of a move takes the colour its file gives each of its points",
+  "gains": "HYPER BEAM, HYDRO PUMP and others shade their beams as Let's Go does",
+  "at": "2.1.4"
+}

@@ -60,6 +60,15 @@ def test_a_sound_is_kept_as_a_time_mark_and_a_negative_word_stays_negative():
                              {'at': 2, 'to': 2, 'do': 'model_turn', 'handle': 11, 'rot': [-60.0, 180.0, 0.0], 'relative': 1, 'ease': 0}]
 
 
+def test_a_particle_records_fifth_word_after_its_path_is_the_frames_it_has_already_run():
+    """AURORA BEAM's beam on the target holds 80 there, nearly every other move's record 0 (a reading: the place of a move's
+    pre-run, as a scene's record holds it in its own)."""
+    def of(words):
+        return lg.read(timeline(record(43, 89, 4, 0x36, words, text='data:/bin/battle/waza/particle/ew062/ew062_df_bullet.ptcl')), 62)['steps'][0]
+    assert of((0, 0, 0, 6, 80))['ahead'] == 80
+    assert 'ahead' not in of((0, 0, 2, 6, 0))
+
+
 def test_a_particle_bound_to_a_model_and_a_models_light_are_read():
     name = struct.unpack('<III', b'made_node'.ljust(12, b'\0'))
     follow = (50,) + name + (0, 0, 0, 0, 0, 1, 0, 1, f(1), f(2), f(3), 0, 0, 0)

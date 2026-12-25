@@ -157,6 +157,7 @@ pub(super) fn start(screen: &mut Screen, session: &super::persistence::Session, 
     screen.opening = Vec::new();
     screen.trainer_graphics = None;
     screen.trainer_pic = None;
+    screen.foe_people.clear();
     screen.active = true;
     screen.integrated = true;
     screen.team = None;

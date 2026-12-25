@@ -1,0 +1,7 @@
+{
+  "id": "moves-mesh-alpha",
+  "areas": "all",
+  "changes": "Beams and shaped parts of effects fade out at their ends, as their files say",
+  "gains": "HYPER BEAM no longer ends in cut corners at the hit",
+  "at": "2.1.4"
+}

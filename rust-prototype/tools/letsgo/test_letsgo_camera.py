@@ -35,9 +35,23 @@ def test_a_scenes_effects_clips_and_cues_come_with_their_frames_and_places():
             + head(834, 834, 5, 7) + text('data:/bin/demo/res/x/ev0330_pm0033.gfbanmcfg')
             + head(162, 162, 30, 2) + text('Play_EV_cue03'))
     assert trade.scene(data) == {
-        'effects': [{'name': 'ev0330_Machine_L.ptcl', 'start': 136, 'end': 599, 'at': [4.9781, 0.0, 2.1603], 'scale': [1.0, 1.0, 1.0]}],
+        'effects': [{'name': 'ev0330_Machine_L.ptcl', 'start': 136, 'end': 599, 'at': [4.9781, 0.0, 2.1603], 'scale': [1.0, 1.0, 1.0], 'ahead': 0}],
         'clips': [{'name': 'ev0330_pm0033.gfbanmcfg', 'start': 834, 'track': 5}],
         'cues': [(162, 'Play_EV_cue03')]}
+
+
+def test_an_effect_has_already_run_the_frames_its_record_says():
+    """The fade's smoke is old when the sequence starts it: the record holds how old, 260 bytes on from its head. The slide's is started new."""
+    def record(start, end, track, ahead, path):
+        body = (path.encode() + bytes(260))[:260] + struct.pack('<HH', ahead, 0) + bytes(4)
+        return struct.pack('<4I', start, end, track, 0x1d << 16) + body
+
+    data = (struct.pack('<4I', 0, 0, 0, 1353)
+            + record(834, 1054, 48, 280, 'data:/bin/demo/res/effect/x/particle/ev0330_SlideSmoke.ptcl\0')
+            + record(1054, 1353, 49, 300, 'data:/bin/demo/res/effect/x/particle/ev0330_FadeSmoke.ptcl\0')
+            + record(714, 834, 47, 0, 'data:/bin/demo/res/effect/x/particle/ev0330_ImpactSmoke.ptcl\0'))
+    assert [(e['name'], e['ahead']) for e in trade.scene(data)['effects']] == [
+        ('ev0330_SlideSmoke.ptcl', 0), ('ev0330_FadeSmoke.ptcl', 300), ('ev0330_ImpactSmoke.ptcl', 0)]
 
 
 def test_the_cell_separators_file_holds_its_one_camera_and_its_scene():
@@ -105,14 +119,45 @@ def test_the_scenes_people_and_pokemon_are_made_from_their_own_packs_and_the_sce
     got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, convert_actor=lambda *a: seen.append(a),
                            read_path=lambda motion, pack: read.append((motion, pack)) or [[1.0, 0.0, 2.0, 0.0, 1]])
     archive = tmp_path / 'romfs' / 'bin' / 'archive'
-    assert got['models'] == ['ev0330_tr0001', 'ev0330_pm0033']     # the partner is left out: FireRed's player has none
+    assert got['models'] == ['ev0330_tr0001', 'ev0330_bd0001', 'ev0330_pm0033']     # PIKACHU too: drawn when it follows RED
     assert [(a[0], a[1], a[2]) for a in seen] == [
         (str(archive / 'chara' / 'data' / 'tr' / 'tr0022_00_red.gfpak'), str(demo / 'res' / 'ev' / 'tr0001' / 'anime' / 'ev0330_tr0001_motion01_p.gfbanm'),
          str(tmp_path / 'out' / 'models' / 'ev0330_tr0001.glb')),
+        (str(archive / 'chara' / 'data' / 'bd' / 'bd0001_00_pikachu.gfpak'), str(demo / 'res' / 'ev' / 'bd0001' / 'anime' / 'ev0330_bd0001_motion01.gfbanm'),
+         str(tmp_path / 'out' / 'models' / 'ev0330_bd0001.glb')),
         # FireRed's CLEFAIRY stands where Let's Go moves NIDORINO, with its own motions
         (str(archive / 'pokemon' / 'pm0035_00.gfpak'), None, str(tmp_path / 'out' / 'models' / 'ev0330_pm0033.glb'))]
     assert read == [(str(demo / 'res' / 'ev' / 'pm0033' / 'anime' / 'ev0330_pm0033_motion01.gfbanm'), str(archive / 'pokemon' / 'pm0033_00.gfpak'))]
     assert got['paths'] == {'ev0330_pm0033.gfbanmcfg': [[1.0, 0.0, 2.0, 0.0, 1]]}
+
+
+def test_eevee_has_lets_gos_own_version_of_the_scene_camera_player_and_partner(tmp_path):
+    def head(start, end, track, op):
+        return struct.pack('<4I', start, end, track, op << 16)
+
+    def text(value):
+        return value.encode() + b'\0' * (4 - len(value) % 4)
+
+    seq = (struct.pack('<4I', 0, 0, 0, 1353)
+           + head(0, 0, 0, 0x35) + text('data:/bin/demo/res/ev/camera/cam_p.gfbcama')
+           + head(0, 0, 0, 0x35) + text('data:/bin/demo/res/ev/camera/cam_e.gfbcama')
+           + b''.join(head(0, 0, 23, 7) + text('data:/bin/demo/res/ev/%s/anime/ev0330_%s.gfbanmcfg' % (a, a)) for a in ('tr0001', 'bd0002')))
+    demo = tmp_path / 'romfs' / 'bin' / 'demo'
+    (demo / 'sequence').mkdir(parents=True)
+    (demo / 'sequence' / 'ev0330_masaki.bseq').write_bytes(seq)
+
+    def lens(folder, stem):
+        return dict(position=[[2 if stem == 'cam_e' else 1, 0, 0]], rotation=[[0, 0, 0, 1]], fov=0.5, near=0.1, far=100.0, fps=60, frames=1)
+
+    seen = []
+    got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lens, convert_actor=lambda *a: seen.append(a))
+    assert (got['camera']['position'], got['camera_eevee']['position']) == ([[1, 0, 0]], [[2, 0, 0]])
+    assert got['models'] == ['ev0330_tr0001', 'ev0330_tr0001_e', 'ev0330_bd0002']
+    archive = tmp_path / 'romfs' / 'bin' / 'archive'
+    made = [(os.path.basename(a[1]), os.path.basename(a[2])) for a in seen]
+    assert made == [('ev0330_tr0001_motion01_p.gfbanm', 'ev0330_tr0001.glb'), ('ev0330_tr0001_motion01_e.gfbanm', 'ev0330_tr0001_e.glb'),
+                    ('ev0330_bd0002_motion01.gfbanm', 'ev0330_bd0002.glb')]
+    assert seen[2][0] == str(archive / 'chara' / 'data' / 'bd' / 'bd0002_00_eievui.gfpak')
 
 
 def test_the_scenes_cues_come_with_lets_gos_own_waves_made_from_its_banks(tmp_path):
@@ -185,7 +230,15 @@ def test_one_of_the_scenes_waves_is_decoded_by_the_moves_own_decoder(tmp_path):
     assert (tmp_path / 'out' / 'made' / 'sounds' / 'lg-7.wav').read_bytes() == b'RIFFone wave'
 
 
-def test_the_cottages_own_room_is_not_written_over_the_made_one_and_a_one_channel_card_is_drawn_as_the_file_says(tmp_path):
+def added_under_demo_model(monkeypatch, *names):
+    """A stage whose added parts are `names` (each hung on `demo_model`), with no picture of its own."""
+    bones = [dict(name='demo_model', parent=-1)] + [dict(name=n, parent=0) for n in names]
+    model = dict(bones=bones, groups=[dict(bone=i + 1) for i in range(len(names))], materials=[], textures=[])
+    monkeypatch.setattr(trade, 'stage_model', lambda path: model)
+
+
+def test_the_cottages_own_room_is_not_written_over_the_made_one_and_a_one_channel_card_is_drawn_as_the_file_says(tmp_path, monkeypatch):
+    added_under_demo_model(monkeypatch)
     from PIL import Image
 
     def head(start, end, track, op):
@@ -227,7 +280,8 @@ def test_the_cottages_own_room_is_not_written_over_the_made_one_and_a_one_channe
     assert drawn.getpixel((0, 0))[3] == 0 and drawn.getpixel((1, 1))[3] == 200
 
 
-def test_the_cells_room_is_made_with_the_walls_and_things_the_scene_adds_and_nothing_else(tmp_path):
+def test_the_cells_room_is_made_with_the_walls_and_things_the_scene_adds_and_nothing_else(tmp_path, monkeypatch):
+    added_under_demo_model(monkeypatch, 'demo_wall_09')
     def head(start, end, track, op):
         return struct.pack('<4I', start, end, track, op << 16)
 
@@ -279,9 +333,140 @@ def test_a_part_of_the_scene_stands_at_its_own_place_and_a_part_that_moves_keeps
     assert got == [{'path': [[0, 7.0, 0.0, 0.0]]}, {'path': [[9, 7.0, 0.0, 0.0]]}, {}]
 
 
+def test_a_part_of_the_scene_that_is_not_marked_to_fire_once_goes_on():
+    """The machine's windows were lit for 20 frames and then dark; Let's Go's stay lit all shot long. A mesh that fires once, which
+    the placed world's reading keeps going on its own (its count of frames becomes its life), is left to fire once here."""
+    plain = [{'name': 'window_2', 'every': 20, 'duration': 1}, {'name': 'tips', 'every': 4, 'duration': 1}, {'name': 'obj_light_L', 'every': 100, 'duration': 1}]
+    world = [{'name': 'window_2', 'every': 20, 'duration': 20, 'loop': True}, {'name': 'tips', 'every': 4, 'duration': 1},
+             {'name': 'obj_light_L', 'every': 200, 'duration': 200, 'loop': True}]
+    got = trade.placed_emitters(b'', lambda data, world_=False, **k: [dict(e) for e in (world if k.get('world', world_) else plain)])
+    assert got == [{'name': 'window_2', 'every': 20, 'duration': 20, 'loop': True}, plain[1], plain[2]]
+
+
 def test_the_computers_light_adds_to_what_is_there_and_covers_nothing():
     """Let's Go's frame at BILL's computer shows the wall's seams through the screen's light; drawn over, it was a cyan disc 4 m across."""
     emitters = [{'name': 'light', 'blend': 'over', 'alpha': [[0.0, 1.0]]}, {'name': 'light', 'blend': 'add', 'alpha': [[0.0, 0.35]]},
                 {'name': 'smoke_C', 'blend': 'over', 'alpha': [[0.0, 1.0]]}]
     got = trade.screen_lights(emitters)
     assert [(e['blend'], e['alpha']) for e in got] == [('add', [[0.0, 0.22]]), ('add', [[0.0, 0.35]]), ('over', [[0.0, 1.0]])]
+
+
+def made_glb(path, nodes, keys=None, meshes=None, materials=None):
+    """A made-up .glb: `nodes`; `keys` {node: [(seconds, [x, y, z])]} its motion; `meshes` [(material, [corner of each triangle])]."""
+    doc, body = {'asset': {'version': '2.0'}, 'nodes': nodes, 'accessors': [], 'bufferViews': [], 'buffers': [{'byteLength': 0}]}, bytearray()
+
+    def add(rows, kind, form, code):
+        data = struct.pack('<%d%s' % (len(rows) * len(rows[0]), form), *[v for r in rows for v in r])
+        doc['bufferViews'].append({'buffer': 0, 'byteOffset': len(body), 'byteLength': len(data)})
+        a = {'bufferView': len(doc['bufferViews']) - 1, 'componentType': code, 'count': len(rows), 'type': kind}
+        if kind == 'VEC3':
+            a['min'], a['max'] = [min(c) for c in zip(*rows)], [max(c) for c in zip(*rows)]
+        doc['accessors'].append(a)
+        body.extend(data)
+        return len(doc['accessors']) - 1
+
+    if materials:
+        doc['materials'] = [{'name': m} for m in materials]
+        doc['meshes'] = [{'primitives': [{'attributes': {'POSITION': add(corners, 'VEC3', 'f', 5126)},
+                                          'indices': add([[i] for i in range(len(corners))], 'SCALAR', 'I', 5125), 'material': i}]}
+                         for i, (_material, corners) in enumerate(meshes)]
+    if keys:
+        doc['animations'] = [{'samplers': [], 'channels': []}]
+        for node, frames in keys.items():
+            motion = doc['animations'][0]
+            motion['samplers'].append({'input': add([[t] for t, _v in frames], 'SCALAR', 'f', 5126), 'output': add([v for _t, v in frames], 'VEC3', 'f', 5126)})
+            motion['channels'].append({'sampler': len(motion['samplers']) - 1, 'target': {'node': node, 'path': 'translation'}})
+    doc['buffers'][0]['byteLength'] = len(body)
+    text = json.dumps(doc).encode()
+    text += b' ' * (-len(text) % 4)
+    body += b'\0' * (-len(body) % 4)
+    with open(path, 'wb') as f:
+        f.write(struct.pack('<4sII', b'glTF', 2, 28 + len(text) + len(body)) + struct.pack('<I4s', len(text), b'JSON') + text + struct.pack('<I4s', len(body), b'BIN\0') + body)
+
+
+def read_glb(path):
+    data = open(path, 'rb').read()
+    size = struct.unpack_from('<I', data, 12)[0]
+    return json.loads(data[20:20 + size]), data[28 + size:]
+
+
+def made_scene(tmp_path, commands):
+    """A made-up cell separator of `commands` [(start, end, track, op, text)] and the camera's."""
+    seq = struct.pack('<4I', 0, 0, 0, 1353)
+    for start, end, track, op, value in [(0, 0, 0, 0x35, 'data:/bin/demo/res/ev/camera/cam_p.gfbcama')] + commands:
+        seq += struct.pack('<4I', start, end, track, op << 16) + value.encode() + b'\0' * (4 - len(value) % 4)
+    demo = tmp_path / 'romfs' / 'bin' / 'demo'
+    (demo / 'sequence').mkdir(parents=True)
+    (demo / 'sequence' / 'ev0330_masaki.bseq').write_bytes(seq)
+    return demo
+
+
+def forward(q, way=(0.0, 0.0, -1.0)):
+    x, y, z, w = q
+    t = [2 * (y * way[2] - z * way[1]), 2 * (z * way[0] - x * way[2]), 2 * (x * way[1] - y * way[0])]
+    return [way[0] + w * t[0] + y * t[2] - z * t[1], way[1] + w * t[1] + z * t[0] - x * t[2], way[2] + w * t[2] + x * t[1] - y * t[0]]
+
+
+def test_the_face_shot_is_turned_onto_reds_head_from_the_cameras_own_place(tmp_path):
+    """Let's Go's camera for BILL's face shot looks past RED's stand-in: at frame 650 the cosine to RED's head was 0.94."""
+    made_scene(tmp_path, [(0, 0, 23, 7, 'data:/bin/demo/res/ev/tr0001/anime/ev0330_tr0001.gfbanmcfg')])
+    head = lambda t: [-127.0 + 2 * t, 97.0, 347.0]      # cm, under the model's scale of a hundredth
+    lens = dict(position=[[7.36, 0.02, 3.0]] * 1354, rotation=[[0.0, 0.990, 0.0, 0.0]] * 1354, fov=0.5, near=0.1, far=100.0)
+
+    def red(pack, motion, out):
+        made_glb(out, [{'name': 'letsgo_char', 'scale': [0.01] * 3, 'translation': [7.36, 0.0, 3.0], 'children': [1]}, {'name': 'Head'}],
+                 keys={1: [(0.0, head(0.0)), (20.0, head(20.0)), (20.0, head(20.0))]})
+
+    got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, convert_actor=red)
+    camera = got['camera']
+    for frame in (600, 650, 713):
+        there = [7.36 + head(frame / 60)[0] / 100, 0.97, 3.0 + 3.47]
+        way = [a - b for a, b in zip(there, camera['position'][frame])]
+        cosine = sum(a * b for a, b in zip(forward(camera['rotation'][frame]), way)) / math.hypot(*way)
+        assert cosine >= 0.999, (frame, cosine)
+        assert abs(forward(camera['rotation'][frame], (1.0, 0.0, 0.0))[1]) < 1e-4, 'no roll'
+    assert camera['rotation'][599] == camera['rotation'][714] == [0.0, 0.990, 0.0, 0.0]
+    assert camera['position'] == lens['position'] and camera['fov'] == 0.5
+    assert json.load(open(tmp_path / 'out' / 'cell.json'))['camera']['rotation'] == camera['rotation']
+
+
+def test_the_rooms_walls_are_added_from_the_made_walls_top_up(tmp_path, monkeypatch):
+    added_under_demo_model(monkeypatch, 'demo_wall_09', 'demo_wall_08', 'demo_box')
+    """The made room's walls end at 3.2 m and Let's Go's at 5.2 m: black stood above them in the scene."""
+    made_scene(tmp_path, [(0, 1353, 10, 1, 'data:/bin/demo/res/ev/r025r0101/model/ev_BG.gfbmdl'),
+                          (0, 0, 10, 7, 'data:/bin/demo/res/ev/r025r0101/anime/ev0330_BG01.gfbanmcfg')])
+    lens = dict(position=[[1, 2, 3]], rotation=[[0, 0, 0, 1]], fov=0.5, near=0.1, far=100.0)
+
+    def quad(low, high):
+        a, b, c, d = [0.0, low, 0.0], [400.0, low, 0.0], [400.0, high, 0.0], [0.0, high, 0.0]
+        return [a, b, c, a, c, d]
+
+    meshes = [('paper01', quad(0, 560)), ('wall01_r025r01', quad(16, 521)), ('flame_r025r01', quad(0, 560)), ('flame_r025r01', quad(521, 560)),
+              ('wall01_r025r01', quad(16, 521)), ('flame_r025r01', quad(0, 16)), ('box01', quad(0, 42))]
+    names = ['mesh_floor_00', 'mesh_wall', 'mesh_frame', 'mesh_top', 'mesh_demo_wall_09', 'mesh_demo_wall_08', 'mesh_demo_box']
+
+    def room(root, name, out, *a):
+        made_glb(out, [{'name': n, 'mesh': i} for i, n in enumerate(names)], meshes=meshes, materials=[m for m, _c in meshes])
+
+    got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, convert_model=room)
+    assert got['models'] == ['ev0330_BG01']
+    doc, body = read_glb(tmp_path / 'out' / 'models' / 'ev0330_BG01.glb')
+    drawn = {n['name']: doc['meshes'][n['mesh']]['primitives'][0] for n in doc['nodes'] if 'mesh' in n}
+    assert sorted(drawn) == ['mesh_demo_box', 'mesh_demo_wall_08', 'mesh_demo_wall_09', 'mesh_frame', 'mesh_wall']
+    for name, top in (('mesh_wall', 521.0), ('mesh_frame', 560.0)):
+        a = doc['accessors'][drawn[name]['attributes']['POSITION']]
+        assert (a['min'][1], a['max'][1]) == (320.0, top)
+        view = doc['bufferViews'][a['bufferView']]
+        heights = struct.unpack_from('<%df' % (3 * a['count']), body, view['byteOffset'])[1::3]
+        assert min(heights) == 320.0 and doc['accessors'][drawn[name]['indices']]['count'] >= 6
+    assert doc['buffers'][0]['byteLength'] <= len(body)
+
+
+def test_every_light_card_of_the_scene_adds_a_small_share_whatever_its_name():
+    """Let's Go's soft light picture laid over at 0.8 was a yellow sheet across the picture; on five more it was added whole."""
+    def card(name, picture, blend, alpha):
+        return {'name': name, 'blend': blend, 'alpha': [[0.0, alpha]], 'picture': {'file': 'made/pictures/%s.png' % picture}}
+
+    got = trade.screen_lights([card('light_L', 'fxpt_0_blurmask601_u-w', 'over', 0.8), card('G_light', 'fxpt_0_blurmask601_u', 'add', 1.0),
+                               card('back_gen', 'fxpt_0_blurmask601_u', 'subtract', 0.4), card('wind', 'fxpt_2_wind001_m-r', 'over', 1.0)])
+    assert [(e['blend'], e['alpha'][0][1]) for e in got] == [('add', 0.176), ('add', 0.22), ('subtract', 0.4), ('over', 1.0)]

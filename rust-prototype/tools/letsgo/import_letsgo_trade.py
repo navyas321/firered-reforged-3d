@@ -15,6 +15,7 @@ part naming the same frames. The camera files' tracks are the animation tracks o
 """
 import bisect
 import hashlib
+import io
 import json
 import math
 import os
@@ -57,15 +58,34 @@ def places(d):
     return out
 
 
+# The file says the slide's smoke has run 280 frames at its start. With that it stands before the near Pokemon and hides it, which Let's Go's
+# own stills do not show: where this smoke stands is still with its designer, so until that is read it starts new.
+NEW_AT_ITS_START = 'ev0330_SlideSmoke.ptcl'
+
+
+def ahead(d):
+    """The frames each effect has already run when the sequence starts it, {(frame, track): frames}: 260 bytes on from the head of its
+    record 0x1d (280 for the slide's smoke, 300 for the fade's, else 0)."""
+    heads = heads_of(d)
+    out = {}
+    for n, (offset, start, _end, track, op) in enumerate(heads):
+        end = heads[n + 1][0] if n + 1 < len(heads) else len(d)
+        if op == 0x1d and offset + 16 + 262 <= end:
+            out[start, track] = struct.unpack_from('<H', d, offset + 16 + 260)[0]
+    return out
+
+
 def scene(d):
     """A demo sequence as a player of it needs it: each effect with its frames, place and size, each motion with the frame it
     begins, and each sound cue with its frame."""
-    named, at = sequence(d), places(d)
+    named, at, run = sequence(d), places(d), ahead(d)
     def first(track, kind, none):
         return next((values for _frame, k, values in at.get(track, []) if k == kind), none)
     base = lambda p: p['path'].split('/')[-1]
     return {'effects': [{'name': base(p), 'start': p['start'], 'end': p['end'], 'at': first(p['track'], 'at', [0.0, 0.0, 0.0]),
-                         'scale': first(p['track'], 'scale', [1.0, 1.0, 1.0])} for p in named['paths'] if p['path'].endswith('.ptcl')],
+                         'scale': first(p['track'], 'scale', [1.0, 1.0, 1.0]),
+                         'ahead': 0 if base(p) == NEW_AT_ITS_START else run.get((p['start'], p['track']), 0)}
+                        for p in named['paths'] if p['path'].endswith('.ptcl')],
             'clips': [{'name': base(p), 'start': p['start'], 'track': p['track']} for p in named['paths'] if p['path'].endswith('.gfbanmcfg')],
             'cues': [(c['start'], c['name']) for c in named['cues'] if c['name'].startswith('Play_')]}
 
@@ -178,21 +198,184 @@ def convert(model_dir, name, out_path, folder=None, motion=None):
         gfpak.read = original
 
 
-def keep_nodes(path, prefix):
-    """Takes the mesh from every node of the .glb whose name does not start with `prefix`."""
+def glb_read(path):
+    """A .glb's document and its binary chunk."""
     with open(path, 'rb') as f:
         data = f.read()
     size = struct.unpack_from('<I', data, 12)[0]
-    doc = json.loads(data[20:20 + size])
-    for node in doc.get('nodes', []):
-        if not node.get('name', '').startswith(prefix):
-            node.pop('mesh', None)
-            node.pop('skin', None)
-    body = json.dumps(doc, separators=(',', ':')).encode()
-    body += b' ' * (-len(body) % 4)
-    rest = data[20 + size:]
+    return json.loads(data[20:20 + size]), bytearray(data[28 + size:])
+
+
+def glb_write(path, doc, body):
+    text = json.dumps(doc, separators=(',', ':')).encode()
+    text += b' ' * (-len(text) % 4)
+    body = bytes(body) + b'\0' * (-len(body) % 4)
+    chunk = struct.pack('<I4s', len(body), b'BIN\0') + body if body else b''
     with open(path, 'wb') as f:
-        f.write(struct.pack('<4sII', b'glTF', 2, 20 + len(body) + len(rest)) + struct.pack('<I4s', len(body), b'JSON') + body + rest)
+        f.write(struct.pack('<4sII', b'glTF', 2, 20 + len(text) + len(chunk)) + struct.pack('<I4s', len(text), b'JSON') + text + chunk)
+
+
+def rows_of(doc, body, index):
+    """The values of the accessor `index`, one tuple a row."""
+    a = doc['accessors'][index]
+    view = doc['bufferViews'][a['bufferView']]
+    form = {5126: 'f', 5125: 'I', 5123: 'H', 5121: 'B'}[a['componentType']]
+    wide = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[a['type']]
+    at = view.get('byteOffset', 0) + a.get('byteOffset', 0)
+    step = view.get('byteStride') or wide * struct.calcsize(form)
+    return [struct.unpack_from('<%d%s' % (wide, form), body, at + i * step) for i in range(a['count'])]
+
+
+def cut_below(doc, body, primitive, cut):
+    """Takes from a mesh what lies under `cut`: each triangle cut at that height, the corners' other values between."""
+    names = [n for n in primitive['attributes'] if doc['accessors'][primitive['attributes'][n]]['componentType'] == 5126]
+    values = {n: rows_of(doc, body, primitive['attributes'][n]) for n in names}
+    index = [r[0] for r in rows_of(doc, body, primitive['indices'])] if 'indices' in primitive else list(range(len(values['POSITION'])))
+    out, triangles = {n: [] for n in names}, []
+    for t in range(0, len(index) - 2, 3):
+        corners = [{n: values[n][i] for n in names} for i in index[t:t + 3]]
+        kept = []
+        for a, b in zip(corners, corners[1:] + corners[:1]):
+            high_a, high_b = a['POSITION'][1] - cut, b['POSITION'][1] - cut
+            if high_a >= 0:
+                kept.append(a)
+            if high_a * high_b < 0:
+                u = high_a / (high_a - high_b)
+                kept.append({n: tuple(x + (y - x) * u for x, y in zip(a[n], b[n])) for n in names})
+        first = len(out['POSITION'])
+        for corner in kept:
+            for n in names:
+                out[n].append(corner[n])
+        for i in range(1, len(kept) - 1):
+            triangles += [first, first + i, first + i + 1]
+
+    def add(data, accessor):
+        body.extend(b'\0' * (-len(body) % 4))
+        doc['bufferViews'].append({'buffer': 0, 'byteOffset': len(body), 'byteLength': len(data)})
+        body.extend(data)
+        doc['accessors'].append(dict(accessor, bufferView=len(doc['bufferViews']) - 1))
+        return len(doc['accessors']) - 1
+
+    attributes = {}
+    for n in names:
+        rows = out[n]
+        accessor = {'componentType': 5126, 'count': len(rows), 'type': doc['accessors'][primitive['attributes'][n]]['type']}
+        if n == 'POSITION':
+            accessor['min'], accessor['max'] = [min(c) for c in zip(*rows)], [max(c) for c in zip(*rows)]
+        attributes[n] = add(struct.pack('<%df' % (len(rows) * len(rows[0])), *[v for r in rows for v in r]), accessor)
+    primitive['attributes'] = attributes
+    primitive['indices'] = add(struct.pack('<%dI' % len(triangles), *triangles), {'componentType': 5125, 'count': len(triangles), 'type': 'SCALAR'})
+    doc['buffers'][0]['byteLength'] = len(body)
+
+
+# The made room's walls end at 3.2 m (the room's centimetres): Let's Go's wall and its frame go on above that.
+WALL_TOP = 320.0
+WALL_MATERIALS = ('wall', 'flame')
+
+
+def wall_parts(doc, node):
+    """The primitives of a node that is a wall or its frame standing from the made room's floor to above the made wall."""
+    if 'mesh' not in node or 'meshes' not in doc:
+        return []
+    found = []
+    for p in doc['meshes'][node['mesh']].get('primitives', []):
+        if 'material' not in p or not doc['materials'][p['material']].get('name', '').startswith(WALL_MATERIALS):
+            return []
+        a = doc['accessors'][p['attributes']['POSITION']]
+        if not a['min'][1] < WALL_TOP < a['max'][1]:
+            return []
+        found.append(p)
+    return found
+
+
+def keep_nodes(path, names):
+    """Takes the mesh from every node of the .glb not named in `names`, but for the room's walls above the made wall's top."""
+    doc, body = glb_read(path)
+    for node in doc.get('nodes', []):
+        if node.get('name', '') not in names:
+            walls = wall_parts(doc, node)
+            for primitive in walls:
+                cut_below(doc, body, primitive, WALL_TOP)
+            if not walls:
+                node.pop('mesh', None)
+                node.pop('skin', None)
+    glb_write(path, doc, body)
+
+
+def turned(q, v):
+    """`v` turned by the quaternion `q` [x, y, z, w]."""
+    n = math.sqrt(sum(c * c for c in q)) or 1.0
+    x, y, z, w = (c / n for c in q)
+    t = [2 * (y * v[2] - z * v[1]), 2 * (z * v[0] - x * v[2]), 2 * (x * v[1] - y * v[0])]
+    return [v[0] + w * t[0] + y * t[2] - z * t[1], v[1] + w * t[1] + z * t[0] - x * t[2], v[2] + w * t[2] + x * t[1] - y * t[0]]
+
+
+def joint_at(path, name, seconds):
+    """Where the joint `name` of a made model stands `seconds` into its motion, in the room's metres; None where there is none."""
+    doc, body = glb_read(path)
+    nodes = doc.get('nodes', [])
+    at = next((i for i, n in enumerate(nodes) if n.get('name') == name), None)
+    if at is None:
+        return None
+    moved = {}
+    for motion in doc.get('animations', [])[:1]:
+        for channel in motion['channels']:
+            sampler = motion['samplers'][channel['sampler']]
+            times = [r[0] for r in rows_of(doc, body, sampler['input'])]
+            values = rows_of(doc, body, sampler['output'])
+            j = max(0, max((i for i, t in enumerate(times) if t <= seconds), default=0))
+            k = min(j + 1, len(times) - 1)
+            u = 0.0 if times[k] <= times[j] else max(0.0, min(1.0, (seconds - times[j]) / (times[k] - times[j])))
+            b = values[k]
+            if channel['target']['path'] == 'rotation' and sum(x * y for x, y in zip(values[j], b)) < 0:
+                b = [-v for v in b]
+            moved[(channel['target']['node'], channel['target']['path'])] = [x + (y - x) * u for x, y in zip(values[j], b)]
+    parent = {c: i for i, n in enumerate(nodes) for c in n.get('children', [])}
+    point = [0.0, 0.0, 0.0]
+    while at is not None:
+        scale, rotation, shift = (moved.get((at, key), nodes[at].get(key, none))
+                                  for key, none in (('scale', [1, 1, 1]), ('rotation', [0, 0, 0, 1]), ('translation', [0, 0, 0])))
+        point = [a + b for a, b in zip(turned(rotation, [p * s for p, s in zip(point, scale)]), shift)]
+        at = parent.get(at)
+    return point
+
+
+def looking(way):
+    """The turn of a camera (it looks along its -Z) that looks along `way`, with no roll."""
+    yaw = math.atan2(-way[0], -way[2])
+    pitch = math.asin(way[1] / math.hypot(*way))
+    s, c, t, u = math.sin(yaw / 2), math.cos(yaw / 2), math.sin(pitch / 2), math.cos(pitch / 2)
+    return [round(v, 6) for v in (c * t, s * u, -s * t, c * u)]
+
+
+def motion_of(manifest, out_dir, who):
+    """(the made model, the scene frame its motion starts at) of the actor `who`; None where it is not made."""
+    for clip in manifest['clips']:
+        stem = clip['name'].rsplit('.', 1)[0]
+        path = os.path.join(out_dir, 'models', stem + '.glb')
+        if stem.endswith(who) and os.path.isfile(path):
+            return path, clip['start']
+    return None
+
+
+# The scene's frames of the face shot: Let's Go's camera frames the partner beside its player there, and FireRed has none.
+FACE_SHOT = range(600, 714)
+
+
+def face_shot(manifest, out_dir):
+    """The camera, from its own place and with its own lens, turned onto RED's head for the face shot's frames."""
+    red = motion_of(manifest, out_dir, 'tr0001')
+    camera = manifest['camera']
+    frames = [f for f in FACE_SHOT if f < min(len(camera['position']), len(camera['rotation']))]
+    if not red or not frames:
+        return
+    turns = list(camera['rotation'])
+    for frame in frames:
+        head = joint_at(red[0], 'Head', (frame - red[1]) / 60.0)
+        if head is None:
+            return
+        turns[frame] = looking([h - p for h, p in zip(head, camera['position'][frame])])
+    camera['rotation'] = turns
 
 
 CELL = 'sequence/ev0330_masaki.bseq'     # BILL's cell separator
@@ -233,9 +416,8 @@ def worn(name, emitters, slots, infos, out_dir):
 
 
 # The cottage's own room: the made cottage is already it (with its furniture), so its model is not written over it.
-# BILL's room is the made world's own; of the scene's copy only what it adds for its cameras is drawn (the front walls).
+# BILL's room is the made world's own; of the scene's copy only what it adds for its cameras is drawn.
 ROOM = 'r025r0101'
-ADDED = 'mesh_demo_'
 
 
 def with_pictures(emitters, slots):
@@ -249,10 +431,10 @@ def with_pictures(emitters, slots):
     return emitters
 
 
-# Who the sequence's motions move, and the pack the game keeps each in (bin/archive/). The partner's two (bd0001, bd0002) have no
-# entry: FireRed's player has no partner beside him here. The two players are FireRed's own, RED and GREEN, as the field draws them.
+# Who the sequence's motions move, and the pack the game keeps each in (bin/archive/). Of the partner's two, PIKACHU (bd0001) is made,
+# drawn when it follows RED; FireRed has no partner EEVEE. The two players are FireRed's own, RED and GREEN, as the field draws them.
 ACTORS = {'tr0001': 'chara/data/tr/tr0022_00_red', 'tr0002': 'chara/data/tr/tr0023_00_green',
-          'tr0006': 'chara/data/tr/tr0006_00_masaki', 'pm0033': 'pokemon/pm0033_00'}
+          'tr0006': 'chara/data/tr/tr0006_00_masaki', 'pm0033': 'pokemon/pm0033_00', 'bd0001': 'chara/data/bd/bd0001_00_pikachu', 'bd0002': 'chara/data/bd/bd0002_00_eievui'}
 # FireRed's Pokemon is CLEFAIRY: it takes the path Let's Go's NIDORINO is moved on, with its own motions (their bones differ).
 STANDS = {'pm0033': 'pokemon/pm0035_00'}
 
@@ -337,6 +519,24 @@ def waist_of(pack):
     return next(b for b in model['bones'] if b['name'] == 'Waist')['trans'][1]
 
 
+def not_worn(names, standing):
+    """The parts of a model that are not drawn: what its standing motion hides (PIKACHU's eyelids) and, of the partner's model, the parts
+    Let's Go puts on only when the player dresses him: the hairstyles, and the second tail (the female's: a reading)."""
+    hidden = {name for name in names if standing.get(name) is False}
+    return hidden | {name for name in names if re.match(r'bd\d+_\d+_hair\d+Skin_vis$', name) or re.match(r'bd\d+_01_tailSkin_vis$', name)}
+
+
+def parts_not_worn(pack):
+    import anim_names
+    import gfbmdl
+    import gfpak
+    files = gfpak.read(pack)
+    model = next(gfbmdl.load(d) for _, d in files if d[:4] == b'\x20\x00\x00\x00')
+    idle = stand_clips(anim_names.resolve(files, gfpak.name_hashes(pack))).get('Idle')
+    idle = idle[0] if isinstance(idle, tuple) else idle
+    return not_worn([bone['name'] for bone in model['bones']], (idle or {}).get('visible', {}))
+
+
 def actor(pack, motion, out_path):
     """One of the scene's people or Pokemon: the game's own pack (model and pictures) with the scene's motion for it, to .glb; with
     no motion, its own standing and walking ones."""
@@ -352,7 +552,7 @@ def actor(pack, motion, out_path):
         if any(player in motion for player in ('tr0001', 'tr0002')):
             clips = {'Play': worn_by(clips['Play'], waist_of(pack), PLAYER_WAIST)}
     # Its Origin goes where the scene takes it: BILL comes out of the smoke, the player runs from the computer.
-    return char2glb.convert(pack, out_path, clips=clips, travels=motion is not None)
+    return char2glb.convert(pack, out_path, clips=clips, travels=motion is not None, hide=parts_not_worn(pack))
 
 
 def cell_waves(romfs, out_dir, cues, sounds=None):
@@ -369,11 +569,15 @@ def cell_waves(romfs, out_dir, cues, sounds=None):
 
 def placed_emitters(data, read):
     """The scene's emitters, each that does not move standing at its own place in the room (`read` with `world`): read from no
-    place, the slide's smoke lay 7 m from where it rises. A part with a path keeps its own."""
+    place, the slide's smoke lay 7 m from where it rises. A part with a path keeps its own. A part its file does not mark to
+    fire once goes on as long as its effect is shown (the machine's windows, lit for 20 frames, were then dark)."""
     emitters = read(data)
     for e, there in zip(emitters, read(data, world=True)):
         if 'path' not in e and 'path' in there:
             e['path'] = there['path']
+        # Where the world's reading keeps a mesh that fires once going too, it gives it its life for its count of frames: not here.
+        if there.get('loop') and there.get('every') == e.get('every'):
+            e.update({k: there[k] for k in ('loop', 'every', 'duration') if k in there})
     return emitters
 
 
@@ -397,12 +601,135 @@ SCREEN_LIGHT = 0.22
 
 
 def screen_lights(emitters):
-    """A `light` of the scene lights what is there: added, never laid over it."""
+    """A light of the scene lights what is there: added, never laid over it, at the computer's light's share. A light card is told
+    by its picture (the soft blur mask) under whatever name; the computer's own is a round one named `light`."""
     for e in emitters:
-        if e.get('name') == 'light' and e.get('blend') == 'over':
+        card = 'blurmask' in e.get('picture', {}).get('file', '') and e.get('blend') in ('over', 'add')
+        if card or (e.get('name') == 'light' and e.get('blend') == 'over'):
             e['blend'] = 'add'
             e['alpha'] = [[k[0], round(k[1] * SCREEN_LIGHT, 4)] for k in e['alpha']]
     return emitters
+
+
+# The stage's own motion carries things off for its cameras: the made room's cup, lamp, east shelf and sofa set, and the parts it adds.
+MOVERS = ('cup01_01', 'lamp01_01', 'r025r0101_shelf_01', 'r025r0101_sofa_set')
+ADDED_UNDER = 'demo_model'      # the joint every added part hangs on
+LAMP_IN_THE_ROOM = 'ddb4428f622967b767e4798de'      # the made room's name for the lamp, matched by its box (a reading)
+
+
+def hung_on(model, joint):
+    """The names of the parts of a model (gfbmdl.load) that hang on the joint `joint` or below it."""
+    bones = model['bones']
+
+    def under(i):
+        while i is not None and i >= 0:
+            if bones[i]['name'] == joint:
+                return True
+            i = bones[i].get('parent', -1)
+        return False
+    return [bones[g['bone']]['name'] for g in model['groups'] if under(g['bone'])]
+
+
+def added_parts(model):
+    """The nodes of the stage's .glb that Let's Go adds to the room for its cameras."""
+    return {'mesh_' + name for name in hung_on(model, ADDED_UNDER)}
+
+
+def stage_moves(model, motion):
+    """[{nodes, keys: [[frame, x, y, z]]}]: what the stage's motion (gfbanm.load) moves off its place, the offsets in metres from each
+    frame on; the made room's nodes, and the stage's own added parts."""
+    rest = {b['name']: b.get('trans', (0.0, 0.0, 0.0)) for b in model['bones']}
+    out = []
+    for joint in MOVERS + (ADDED_UNDER,):
+        track = motion['bones'].get(joint, {}).get('trans')
+        if not track or joint not in rest:
+            continue
+        keys = []
+        for frame, value in track:
+            off = [round((v - r) * CM, 4) + 0.0 for v, r in zip(value, rest[joint])]
+            if not keys or keys[-1][1:] != off:
+                keys.append([int(frame)] + off)
+        if not any(any(k[1:]) for k in keys):
+            continue
+        nodes = sorted(added_parts(model)) if joint == ADDED_UNDER else hung_on(model, joint)
+        out.append(dict(nodes=nodes + ([LAMP_IN_THE_ROOM] if joint == 'lamp01_01' else []), keys=keys))
+    return out
+
+
+def dress_parts(path, pictures):
+    """Gives the materials of the .glb their picture (`pictures`: {material name: image}), inside the file."""
+    doc, body = glb_read(path)
+    for material in doc.get('materials', []):
+        image = pictures.get(material.get('name'))
+        if image is None:
+            continue
+        held = io.BytesIO()
+        image.save(held, format='PNG')
+        body += b'\0' * (-len(body) % 4)
+        doc.setdefault('bufferViews', []).append(dict(buffer=0, byteOffset=len(body), byteLength=len(held.getvalue())))
+        body += held.getvalue()
+        doc.setdefault('images', []).append(dict(bufferView=len(doc['bufferViews']) - 1, mimeType='image/png'))
+        doc.setdefault('textures', []).append(dict(source=len(doc['images']) - 1))
+        material['pbrMetallicRoughness'] = dict(baseColorTexture=dict(index=len(doc['textures']) - 1), metallicFactor=0.0, roughnessFactor=1.0)
+        if image.mode == 'RGBA' and image.getextrema()[3][0] < 255:
+            material['alphaMode'] = 'MASK'
+    doc.setdefault('buffers', [{}])[0]['byteLength'] = len(body) + (-len(body) % 4)
+    glb_write(path, doc, body)
+
+
+def stage_pictures(model, folder):
+    """{material name: its first picture} of the stage's materials, from the .bntx files beside the model."""
+    import bntx
+    found, read = {}, {}
+    for material in model['materials']:
+        maps = material.get('maps') or []
+        if not maps:
+            continue
+        name = model['textures'][maps[0][1]]
+        path = os.path.join(folder, name + '.bntx')
+        if name not in read:
+            read[name] = None
+            if os.path.isfile(path):
+                with open(path, 'rb') as f:
+                    one = next((t for t in bntx.textures(f.read()) if t['name'] == name), None)
+                if one and one['fmt'] >> 8 in bntx.FMTS:
+                    read[name] = bntx.to_image(one)
+        if read[name] is not None:
+            found[material['name']] = read[name]
+    return found
+
+
+def stage_model(path):
+    import gfbmdl
+    with open(path, 'rb') as f:
+        return gfbmdl.load(f.read())
+
+
+def stage(folder, anime, name, out_path):
+    """The stage's .glb with only what it adds (and the walls above the made wall), each part with its picture; returns what its motion
+    moves (stage_moves)."""
+    import gfbanm
+    model = stage_model(os.path.join(folder, name + '.gfbmdl'))
+    keep_nodes(out_path, added_parts(model))
+    dress_parts(out_path, stage_pictures(model, folder))
+    if not os.path.isfile(anime):
+        return []
+    with open(anime, 'rb') as f:
+        return stage_moves(model, gfbanm.load(f.read()))
+
+
+PLAYERS = ('tr0001', 'tr0002')
+
+
+def motion_name(who, clip):
+    """The motion file of an actor: the two players have one for each partner, and Pikachu's (_p) is taken, as its camera is."""
+    return clip + ('_motion01_p.gfbanm' if who in PLAYERS else '_motion01.gfbanm')
+
+
+def own_camera(manifest):
+    """Keeps Let's Go's own turns of the face shot (`camera_own`), for when the partner is drawn there."""
+    turns = manifest['camera']['rotation']
+    manifest['camera_own'] = dict(first=FACE_SHOT[0], rotation=[turns[f] for f in FACE_SHOT if f < len(turns)])
 
 
 def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slots=None, convert_model=None, convert_actor=None, sounds=None, read_path=None, read_infos=None):
@@ -426,6 +753,11 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
     paths = [p['path'] for p in sequence(seq)['paths']]
     lens = next(p for p in paths if p.endswith('_p.gfbcama'))
     manifest = cell_manifest(seq, read_camera(os.path.join(demo, 'res', os.path.dirname(lens)), os.path.basename(lens)[:-len('.gfbcama')]))
+    # A following EEVEE has Let's Go, Eevee's version of the scene: its own camera and its own motions of the player.
+    eevee = next((p for p in paths if p.endswith('_e.gfbcama')), None)
+    if eevee:
+        shot = cell_manifest(seq, read_camera(os.path.join(demo, 'res', os.path.dirname(eevee)), os.path.basename(eevee)[:-len('.gfbcama')]))
+        manifest['camera_eevee'] = shot['camera']
     manifest['files'], manifest['models'], manifest['paths'] = {}, [], {}
     for p in paths:
         model = re.fullmatch(r'(.+)/([^/]+)/model/([^/]+)\.gfbmdl', p)
@@ -444,15 +776,15 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
                 convert_model(os.path.join(demo, 'res', root), name, os.path.join(out_dir, 'models', clip + '.glb'), home,
                               os.path.join(demo, 'res', root, home, 'anime', clip + '.gfbanm'))
                 if home == ROOM:
-                    keep_nodes(os.path.join(out_dir, 'models', clip + '.glb'), ADDED)
+                    manifest['moved'] = stage(os.path.join(demo, 'res', root, home, 'model'), os.path.join(demo, 'res', root, home, 'anime', clip + '.gfbanm'),
+                                              name, os.path.join(out_dir, 'models', clip + '.glb'))
                 manifest['models'].append(clip)
     for p in paths:
         moved = re.fullmatch(r'(.+)/([^/]+)/anime/([^/]+)\.gfbanmcfg', p)
         if moved and moved.group(2) in ACTORS:
             root, who, clip = moved.groups()
             anime = os.path.join(demo, 'res', root, who, 'anime')
-            # the two players have one motion for each partner; Pikachu's (_p) is taken, as its camera is
-            motion = os.path.join(anime, clip + ('_motion01_p.gfbanm' if who in ('tr0001', 'tr0002') else '_motion01.gfbanm'))
+            motion = os.path.join(anime, motion_name(who, clip))
             os.makedirs(os.path.join(out_dir, 'models'), exist_ok=True)
             pack = os.path.join(romfs, 'bin', 'archive', *ACTORS[who].split('/')) + '.gfpak'
             if who in STANDS:
@@ -460,6 +792,11 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
                 pack, motion = os.path.join(romfs, 'bin', 'archive', *STANDS[who].split('/')) + '.gfpak', None
             convert_actor(pack, motion, os.path.join(out_dir, 'models', clip + '.glb'))
             manifest['models'].append(clip)
+            if eevee and who in PLAYERS:
+                convert_actor(pack, os.path.join(anime, clip + '_motion01_e.gfbanm'), os.path.join(out_dir, 'models', clip + '_e.glb'))
+                manifest['models'].append(clip + '_e')
+    own_camera(manifest)
+    face_shot(manifest, out_dir)
     manifest['waves'] = cell_waves(romfs, out_dir, manifest['cues'], sounds)
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, 'cell.json'), 'w', encoding='utf-8') as f:

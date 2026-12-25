@@ -42,6 +42,9 @@ WAZA = os.path.join('bin', 'battle', 'waza')
 MANIFEST_VERSION = 2   # 2: each part also lists the cameras its timeline names (O4)
 TYPE_PICTURES = 4          # how many pictures a type's material names at most
 TYPE_MIN_MOVES = 2         # a picture counts for a type only when at least this many of the type's moves use it
+# Let's Go's own effects of the status conditions, each a sequence with a particle file, both named es00N: asleep, poisoned, burned,
+# frozen, paralysed, confused, infatuated. No file of a curse or a nightmare was found.
+STATUS_SEQUENCES = tuple('es%03d' % n for n in range(1, 8))
 
 
 def shipped_moves():
@@ -72,6 +75,29 @@ def read_timelines(romfs):
         except (lg_timeline.TimelineError, struct.error, IndexError) as e:
             not_read.append(dict(file=name, move=number, reason=f'{type(e).__name__}: {e}'))
     return dict(out), not_read
+
+
+def read_status_timelines(romfs, not_read):
+    """{sequence's name: {'main': summary}} of the statuses' own timelines that are there and read; one that does not read is added
+    to `not_read` as a move's is."""
+    out = {}
+    for stem in STATUS_SEQUENCES:
+        path = os.path.join(romfs, WAZA, 'sequence', stem + '.bseq')
+        if not os.path.isfile(path):
+            continue
+        with open(path, 'rb') as f:
+            data = f.read()
+        try:
+            out[stem] = {'main': lg_timeline.summarize(data)}
+        except (lg_timeline.TimelineError, struct.error, IndexError) as e:
+            not_read.append(dict(file=stem + '.bseq', move=None, reason=f'{type(e).__name__}: {e}'))
+    return out
+
+
+def manifest_emitter(e, files):
+    """An emitter of a particle file as the manifest holds it: its set and name, each picture slot with the made picture, and its
+    fade by depth (`soft`, metres) where the file asks one."""
+    return dict(set=e['set'], name=e['name'], **({'soft': e['soft']} if e.get('soft') else {}), slots=[dict(sl, file=files.get((sl['picture'], form_of(sl)))) for sl in e['slots']])
 
 
 def read_particle(romfs, rel):
@@ -249,14 +275,13 @@ def build(romfs, out_dir):
     timelines, not_read = read_timelines(romfs)
     os.makedirs(os.path.join(out_dir, 'pictures'), exist_ok=True)
     os.makedirs(os.path.join(out_dir, 'models'), exist_ok=True)
-    moves, particles, pictures, models = {}, {}, {}, {}
+    moves, statuses, particles, pictures, models = {}, {}, {}, {}, {}
     seen, saved, move_pictures, failed_models = {}, {}, {}, []
     skipped_total = collections.Counter()
-    for number in sorted(shipped):
-        parts = timelines.get(number)
-        if not parts:
-            continue
-        entry = dict(type=shipped[number], parts={})
+    wanted_moves = [(number, shipped[number], timelines[number]) for number in sorted(shipped) if timelines.get(number)]
+    wanted_statuses = [(stem, None, parts) for stem, parts in read_status_timelines(romfs, not_read).items()]
+    for number, kind, parts in wanted_moves + wanted_statuses:
+        entry = dict(type=kind, parts={}) if kind else dict(parts={})
         pics = set()
         for part, s in sorted(parts.items()):
             for p in s['particles']:
@@ -267,7 +292,7 @@ def build(romfs, out_dir):
                         files = export_pictures(m, r, wanted, os.path.join(out_dir, 'pictures'), seen, saved) if wanted and r['bntx'] else {}
                     finally:
                         m.close()
-                    particles[p['file']] = dict(emitters=[dict(set=e['set'], name=e['name'], slots=[dict(sl, file=files.get((sl['picture'], form_of(sl)))) for sl in e['slots']]) for e in r['emitters']])
+                    particles[p['file']] = dict(emitters=[manifest_emitter(e, files) for e in r['emitters']])
                 for e in particles[p['file']]['emitters']:
                     pics.update(sl['picture'] for sl in e['slots'])
             for md in s['models']:
@@ -295,14 +320,17 @@ def build(romfs, out_dir):
             for k, v in s['skipped'].items():
                 skipped_total[k] += v
             entry['parts'][part] = {k: s[k] for k in ('first', 'last', 'hit', 'particles', 'models', 'cameras', 'skipped')}
-        move_pictures[number] = pics
-        moves[str(number)] = entry
+        if kind:
+            move_pictures[number] = pics
+            moves[str(number)] = entry
+        else:
+            statuses[number] = entry
     for stem, info in saved.items():
         if info:
             pictures[stem] = dict(file=f'pictures/{stem}.png', **info)
     material = type_materials(move_pictures, {n: shipped[n] for n in move_pictures})
     manifest = dict(version=MANIFEST_VERSION, source='Let\'s Go bin/battle/waza (sequence, particle, model)', moves=moves,
-                    particles=particles, pictures=pictures, pictures_not_made=sorted(s for s, i in saved.items() if i is None),
+                    statuses=statuses, particles=particles, pictures=pictures, pictures_not_made=sorted(s for s, i in saved.items() if i is None),
                     models=models, models_not_made=sorted(failed_models),
                     timelines_not_read=not_read,
                     type_materials=material, skipped_records=dict(sorted(skipped_total.items())))
@@ -386,6 +414,22 @@ def report(romfs, out_dir):
         print(' ', t, v['moves'], v['pictures'])
 
 
+# The kinds FireRed's 388 cries have none for: (National number, the cry's number as the game asks it, src/sound.rs cry_id).
+ADDED_CRIES = ((808, 388), (809, 389))
+
+
+def added_cries(banks, decode, out_dir):
+    """Writes cries/cry-<number>.wav from Let's Go's own voice of each added kind; returns the numbers written."""
+    written = []
+    for dex, number in ADDED_CRIES:
+        wid = banks.voice('Play_PV%04d_00' % dex)
+        data = None if wid is None else banks.wave(wid)
+        os.makedirs(os.path.join(out_dir, 'cries'), exist_ok=True)
+        if data is not None and decode(data, os.path.join(out_dir, 'cries', 'cry-%d.wav' % number)):
+            written.append(number)
+    return written
+
+
 if __name__ == '__main__':
     args = [a for a in sys.argv[1:] if a != '--report']
     if len(args) != 2:
@@ -410,8 +454,9 @@ if __name__ == '__main__':
         else:
             print(f'letsgo_effects trade scene: {len(trade["models"])} models, {len(trade["cameras"])} cameras')
         from moves import made
-        done = made.make(os.path.join(romfs, WAZA), out, manifest,
-                         sounds=made.wwise.of_game(os.path.join(romfs, *made.LG_BANKS.split('/')), "Let's Go's"))
+        sounds = made.wwise.of_game(os.path.join(romfs, *made.LG_BANKS.split('/')), "Let's Go's")
+        done = made.make(os.path.join(romfs, WAZA), out, manifest, sounds=sounds)
+        print(f'letsgo_effects cries of the added kinds: {len(added_cries(*sounds, out)) if sounds else 0}')
         print(f'letsgo_effects moves played as the game made them: {len(done)}')
         print(f'letsgo_effects: {len(manifest["moves"])} moves, {len(manifest["pictures"])} pictures, {len(manifest["models"])} models; '
               f'{folder_size(out) / 1e6:.1f} MB; {seconds:.0f} s')

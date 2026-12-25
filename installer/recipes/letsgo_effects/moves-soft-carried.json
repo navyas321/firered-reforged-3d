@@ -1,0 +1,7 @@
+{
+  "id": "moves-soft-carried",
+  "areas": "all",
+  "changes": "Smoke and flashes in a move thin where they meet the ground, as their files say",
+  "gains": "HYPER BEAM's smoke no longer ends in a straight line at the ground",
+  "at": "2.1.4"
+}

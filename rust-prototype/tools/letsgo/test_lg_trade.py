@@ -56,6 +56,58 @@ class Actors(unittest.TestCase):
         self.assertGreater(last[2] - first[2], 60)
 
 
+class AfterTheFirstFilm(unittest.TestCase):
+    """What the stage moves, what it adds and who beside RED is drawn."""
+
+    BONES = [dict(name='root', parent=-1), dict(name='cup01_01', parent=0, trans=(0.0, 0.0, 0.0)), dict(name='demo_model', parent=0, trans=(0.0, 0.0, 0.0)),
+             dict(name='wall_edge', parent=2), dict(name='floor_00', parent=0), dict(name='lamp01_01', parent=0, trans=(0.0, 0.0, 0.0))]
+
+    def test_every_part_under_demo_model_is_added_and_nothing_else(self):
+        model = dict(bones=self.BONES, groups=[dict(bone=1), dict(bone=3), dict(bone=4)])
+        self.assertEqual(T.added_parts(model), {'mesh_wall_edge'})
+
+    def test_what_the_stage_moves_is_named_with_its_keys_in_metres(self):
+        model = dict(bones=self.BONES, groups=[dict(bone=1), dict(bone=3), dict(bone=5)])
+        still = lambda v: dict(trans=[(f, v) for f in (0, 1)])
+        motion = dict(bones={'cup01_01': dict(trans=[(0, (800.0, 0.0, 0.0)), (135, (800.0, 0.0, 0.0)), (136, (0.0, 0.0, 0.0))]),
+                             'demo_model': still((0.0, 0.0, 0.0)), 'lamp01_01': dict(trans=[(0, (0.0, 0.0, 0.0)), (538, (0.0, 0.0, 500.0))])})
+        moved = T.stage_moves(model, motion)
+        self.assertEqual(moved, [dict(nodes=['cup01_01'], keys=[[0, 8.0, 0.0, 0.0], [136, 0.0, 0.0, 0.0]]),
+                                 dict(nodes=['lamp01_01', T.LAMP_IN_THE_ROOM], keys=[[0, 0.0, 0.0, 0.0], [538, 0.0, 0.0, 5.0]])])
+
+    def test_an_added_part_wears_the_picture_of_its_material(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'a.glb')
+            T.glb_write(path, dict(asset=dict(version='2.0'), buffers=[dict(byteLength=4)], bufferViews=[], materials=[dict(name='paper'), dict(name='glass')],
+                                   meshes=[dict(primitives=[dict(material=0, attributes={})])], nodes=[dict(name='mesh_paper', mesh=0)]), bytearray(4))
+            T.dress_parts(path, {'paper': Image.new('RGBA', (2, 2), (9, 9, 9, 255))})
+            doc, body = T.glb_read(path)
+        texture = doc['materials'][0]['pbrMetallicRoughness']['baseColorTexture']['index']
+        view = doc['bufferViews'][doc['images'][doc['textures'][texture]['source']]['bufferView']]
+        self.assertEqual(bytes(body[view['byteOffset']:view['byteOffset'] + 4]), b'\x89PNG')
+        self.assertNotIn('pbrMetallicRoughness', doc['materials'][1])
+
+    def test_pikachu_is_one_of_the_scenes_actors_with_its_own_motion(self):
+        self.assertEqual(T.ACTORS.get('bd0001'), 'chara/data/bd/bd0001_00_pikachu')
+        self.assertEqual(T.motion_name('bd0001', 'ev0330_bd0001'), 'ev0330_bd0001_motion01.gfbanm')
+        self.assertEqual(T.motion_name('tr0001', 'ev0330_tr0001'), 'ev0330_tr0001_motion01_p.gfbanm')
+
+    def test_a_plain_partner_wears_no_hairstyle_and_its_eyelids_are_up(self):
+        names = ['bd0001_00_bodySkin', 'bd0001_00_eyelid00Skin', 'bd0001_00_tailSkin_vis', 'bd0001_01_tailSkin_vis',
+                 'bd0001_00_hair00Skin_vis', 'bd0001_00_hair07Skin_vis']
+        standing = {'bd0001_00_eyelid00Skin': False, 'bd0001_00_bodySkin': True}
+        self.assertEqual(sorted(T.not_worn(names, standing)),
+                         ['bd0001_00_eyelid00Skin', 'bd0001_00_hair00Skin_vis', 'bd0001_00_hair07Skin_vis', 'bd0001_01_tailSkin_vis'])
+        self.assertEqual(T.not_worn(['tr0006_00_hairSkin', 'pm0033_00_bodySkin'], {}), set())
+
+    def test_lets_gos_own_camera_is_kept_beside_the_turned_one(self):
+        manifest = dict(camera=dict(position=[[0.0, 0.0, 0.0]] * 700, rotation=[[0.0, 0.0, 0.0, 1.0]] * 700), clips=[])
+        T.own_camera(manifest)
+        self.assertEqual(sorted(manifest['camera_own']), ['first', 'rotation'])
+        self.assertEqual((manifest['camera_own']['first'], len(manifest['camera_own']['rotation'])), (600, 100))
+
+
 class Sequence(unittest.TestCase):
     def test_a_path_belongs_to_the_record_before_it(self):
         d = b'SESD' + struct.pack('<III', 3, 0, 1095)

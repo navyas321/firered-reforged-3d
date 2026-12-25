@@ -37,6 +37,8 @@ pub(super) struct Screen {
     /// The picture (FireRed's OBJ_EVENT_GFX_ name) of the person a trainer's battle is with, the one the field draws; None when
     /// no person on the map is (a wild battle too).
     pub trainer_graphics: Option<String>,
+    /// The map's objects that are the foe of a trainer's battle (those whose script names his trainer): never among its onlookers.
+    pub foe_people: Vec<u16>,
     /// A double battle's second foe person (R-2 D-9): the other person on the map whose script names the same trainer, drawn behind the
     /// foe's right battler. None when there is no such person (the trainer's picture is then drawn once).
     pub trainer_graphics2: Option<String>,
@@ -401,6 +403,7 @@ impl Screen {
             about: None,
             trainer_graphics: None,
             trainer_graphics2: None,
+            foe_people: Vec::new(),
             after: None,
             caught_nick: None,
             demo: None,
@@ -1537,7 +1540,7 @@ pub(super) fn cards(
             moved.translation = away;
         }
         // (A trainer's Pokemon that has not been sent out yet has no card: the ball row comes first.)
-        let seen = if share >= 1. || director.player.unsent[b] || director.player.boxes_hidden[b] { Visibility::Hidden } else { Visibility::Inherited };
+        let seen = if super::battle_director::card_away(&director, screen.integrated, screen.demo.is_some(), b, share) { Visibility::Hidden } else { Visibility::Inherited };
         if *visibility != seen {
             *visibility = seen;
         }

@@ -82,10 +82,11 @@ def keep_rooms(place, zone, layer):
     rows = zone["cells"]
     floor = {(x, y) for y, row in enumerate(rows) for x, c in enumerate(row) if c in ".~"}
     events = {}
+    doors = {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}      # a card key door's sign stays on its door (gates.signs_on_doors)
     for kind, key in KINDS:
         for n in place.get(key, []):
             ident = "npc:%d" % n["local_id"] if kind == "npc" else "%s:%d,%d" % ((kind,) + tuple(n["at"]))
-            if ident in layer["cells"]:
+            if ident in layer["cells"] and not (kind == "sign" and tuple(layer["cells"][ident]) in doors):
                 events[ident] = tuple(n["at"])
     held = []  # (FireRed room, its events)
     for room in _rooms(walked):
@@ -104,6 +105,7 @@ def keep_rooms(place, zone, layer):
         return (ax - bx) ** 2 + (ay - by) ** 2 - there  # the room holding most of it already, then the nearer one
 
     moved, taken = 0, set()
+    beds = anchors.furnished(zone.get("furniture", []))      # nobody is put into furniture while the room has other floor
     for i, j in enumerate(_match(held, ours, cost)):
         theirs, mine = held[i]
         room = ours[j]
@@ -113,6 +115,8 @@ def keep_rooms(place, zone, layer):
             free = room - taken - {tuple(v) for k, v in layer["cells"].items() if k not in events}
             if not free:
                 continue
+            if ident.startswith("npc:"):
+                free = free - beds or free
             cell = min(free, key=lambda c: (sum((a - b) ** 2 for a, b in zip(_within(c, room), want)), c[1], c[0]))
             moved += tuple(layer["cells"][ident]) not in room
             layer["cells"][ident] = list(cell)

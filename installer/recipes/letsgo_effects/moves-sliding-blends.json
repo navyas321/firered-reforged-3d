@@ -1,0 +1,7 @@
+{
+  "id": "moves-sliding-blends",
+  "areas": "all",
+  "changes": "Setup now makes BUBBLE BEAM, PSYCHIC and MOONBLAST from Let's Go, their moving parts darkening what is behind them",
+  "gains": "Three more moves play as in Let's Go",
+  "at": "2.1.4"
+}

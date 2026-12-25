@@ -36,6 +36,7 @@ mod desk_egg;
 mod battle_director;
 mod battle_flow_smoke;
 mod battle_strip;
+mod battle_onlookers;
 mod sound_proof;
 mod battle_screen;
 use fr3d_app_base::hand_back;
@@ -105,6 +106,7 @@ mod battle_blur;
 mod battle_wipes;
 mod teachy_tv_screen;
 mod story_smoke;
+mod sun_log;
 mod story_order;
 mod state_maker;
 mod story_buy;
@@ -135,6 +137,8 @@ mod palette;
 mod dex_model;
 mod fade;
 mod mosaic;
+#[cfg(test)]
+mod first_frame_tests;
 mod feedback;
 mod darkness;
 mod battle_start;
@@ -1505,6 +1509,7 @@ fn main() {
         .add_systems(Update, models::dress_player.before(models::update))
         .insert_resource(zone_scene::ZoneScenes::new(zones.as_deref(), &asset_root))
         .add_systems(Startup, zone_scene::heights.after(models::setup))
+        .add_systems(PostUpdate, sun_log::log.run_if(sun_log::wanted).after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         .add_systems(PostUpdate, zone_scene::hold_plain_neighbours.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         .add_systems(PostUpdate, zone_scene::show_things.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         .add_systems(PostUpdate, zone_scene::show_gates.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
@@ -1827,6 +1832,8 @@ fn main() {
         .init_resource::<teleporter_screen::TeleporterDraw>()
         .init_resource::<cell_screen::CellPlay>()
         .add_systems(Update, cell_screen::seen_where_they_go.after(cell_screen::update))
+        .add_systems(Update, cell_screen::shift_moved.after(cell_screen::update))
+        .add_systems(Update, cell_screen::find_players.before(cell_screen::update))
         .add_systems(Update, teleporter_screen::update.after(models::update))
         .init_resource::<ss_anne_screen::ShipDraw>()
         .add_systems(Update, ss_anne_screen::update.after(models::update))
@@ -1927,6 +1934,7 @@ fn main() {
         .add_plugins(cpu_copies::GpuWatch { on: qa })
         .add_plugins(picture_share::PictureShare)
         .insert_resource(sky_band::SkyBand::new(qa && !stutter_smoke))
+        .add_systems(PostUpdate, world_material::roof_shadows.after(bevy::transform::TransformSystems::Propagate).after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).before(bevy::camera::visibility::VisibilitySystems::CheckVisibility))
         .add_systems(PostUpdate, sky_band::note.after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).before(cpu_copies::release))
         .add_systems(PostUpdate, (cpu_copies::release, cpu_copies::restore).chain().after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).after(bevy::asset::AssetEventSystems))
         .init_resource::<letsgo_material::MipWork>()
@@ -1935,6 +1943,7 @@ fn main() {
         .add_systems(Update, scenery_loaded::tour_counts.after(scenery_loaded::track))
         .add_systems(PostUpdate, display::pointer)
         .add_systems(Update, scene_anim::play.after(letsgo_material::swap))
+        .add_systems(Update, letsgo_material::water_ready.after(letsgo_material::swap))
         .add_systems(Update, letsgo_material::side_uv_cliffs.after(letsgo_material::swap))
         .add_systems(Update, letsgo_material::fade_made_rock.after(letsgo_material::swap))
         .add_systems(Update, letsgo_material::plain_broadleaf_trees.after(letsgo_material::swap))
