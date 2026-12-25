@@ -306,6 +306,8 @@ fn through_lens(pos: &mut [f32; 3], along: &mut Option<[f32; 3]>, strip: &mut [(
 fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye: Quat) -> Transform {
     let [wide, long] = s.size;
     let back = eye * Vec3::Z;
+    // A card told which way it reaches (`particle_length`) lies along that way.
+    let draw = if draw == "flat" && s.along.is_some() { "stretched" } else { draw };
     let rotation = match draw {
         "flat" => Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2) * Quat::from_rotation_z(s.turn),
         "upright" => Quat::from_rotation_y(back.x.atan2(back.z)) * Quat::from_rotation_z(s.turn),

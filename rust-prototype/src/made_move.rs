@@ -97,6 +97,10 @@ pub struct Step {
     /// way (bits: 1 up and down, 2 sideways, 4 along; guessed).
     pub dec: f32,
     pub axis: u32,
+    /// `particle_length`: the length its card has as made, in the game's units (the file's 50 is 0.5 m).
+    pub base: f32,
+    /// `particle_to_point`: the height is a trainer's waist's, whatever `pos` says.
+    pub waist: bool,
 }
 
 /// The screen's feedback at a frame: `weight` of the last picture over the new one, that picture at `zoom` of its size, turned
@@ -415,6 +419,12 @@ struct File {
     format: u32,
     #[serde(rename = "move")]
     made: Move,
+    /// The moments an event's file names (the ball light: `unseen`, `appear`, ...), in its own frames.
+    #[serde(default)]
+    marks: HashMap<String, f32>,
+    /// The camera baked for it, in the form of the battle's views.
+    #[serde(default)]
+    view: Option<crate::battle_waiting::Clip>,
     files: HashMap<String, Vec<Emitter>>,
     /// The effect model Setup made whole for each name a `model` step gives.
     #[serde(default)]
@@ -468,6 +478,8 @@ pub struct Made {
     steps: Vec<Step>,
     /// A chain attack's own frames of each hit (empty: the move is one piece).
     hits: Vec<[f32; 2]>,
+    pub marks: HashMap<String, f32>,
+    pub view: Option<crate::battle_waiting::Clip>,
     pub files: HashMap<String, Vec<Emitter>>,
     pub models: HashMap<String, String>,
     animated: Vec<String>,
@@ -515,6 +527,8 @@ impl Anchor {
 pub const AHEAD: u32 = 0x100;
 /// The game's number for the mouth.
 const MOUTH: u32 = 2;
+/// A trainer's waist, in the game's units (Brilliant Diamond places the far point of the ball's light at 120).
+const WAIST: f32 = 120.;
 
 /// The camera of a move at one step: whom it is placed by, its own place and the place it looks at, and its lens (0: the battle's).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -871,7 +885,7 @@ impl Made {
                 second.screen = screen;
             }
         }
-        Ok(Made { screen, rate, end, steps, hits, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None })
+        Ok(Made { screen, rate, end, steps, hits, marks: file.marks, view: file.view, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None })
     }
 
     /// The frames the look of the engine's hit number `turn` plays: the whole move, or a chain attack's window for that hit (the last
@@ -1355,6 +1369,12 @@ impl Made {
                 }
                 Some("_move") if s.relative != 0 => Anchor { pos: now.unwrap_or(user.pos), yaw }.place(s.pos),
                 Some("_move") => field.place(s.pos),
+                // To a point told from a Pokemon (the ball light's far point, beside and behind it).
+                Some("_to_point") => {
+                    let beside = anchor(s.who.min(1), 0);
+                    yaw = beside.yaw;
+                    beside.place([s.pos[0], if s.waist { WAIST } else { s.pos[1] }, s.pos[2]])
+                }
                 // To a model: where that one stands at this frame (its node is not read).
                 Some("_to_model") => self.placed("model", s.model as u32, s.at, anchor).0,
                 // Let go by its model: it stays where it was with that one then.
@@ -1447,8 +1467,28 @@ impl Made {
                 self.emit(frame, s, n, emitters, &origin, last, &mut out);
             }
             out[first..].iter_mut().for_each(|one| one.lens = lens);
+            self.reach(s.handle, frame, &anchor, &mut out[first..]);
         }
         out
+    }
+
+    /// A particle whose length is stretched to a Pokemon's point (`particle_length`): its card starts where its place is, lies
+    /// toward that point and is at the step's end as long as the way there. Before the step it keeps its own length.
+    fn reach(&self, handle: u32, frame: f32, anchor: &dyn Fn(usize, u32) -> Anchor, sprites: &mut [Sprite]) {
+        let Some(p) = self.steps.iter().rev().find(|p| p.what == "particle_length" && p.handle == handle && p.base > 0.) else { return };
+        let to = anchor(p.who.min(1), p.node).pos;
+        let k = if p.to > p.at { ((frame - p.at) / (p.to - p.at)).clamp(0., 1.) } else if frame >= p.at { 1. } else { 0. };
+        for one in sprites {
+            let way: [f32; 3] = std::array::from_fn(|i| to[i] - one.pos[i]);
+            let far = way.iter().map(|v| v * v).sum::<f32>().sqrt();
+            if far < 1e-4 {
+                continue;
+            }
+            let long = one.size[1] * (1. + (far / (p.base * UNIT) - 1.) * k);
+            let way = way.map(|v| v / far);
+            (one.size[1], one.along, one.turn) = (long, Some(way), 0.);
+            one.pos = std::array::from_fn(|i| one.pos[i] + way[i] * long * 0.5);
+        }
     }
 
     /// The emitters of a particle file that hangs on a mouth, their push turned with it: what a file pushes up leaves the
@@ -1779,6 +1819,10 @@ const STATUS_FILES: [(&str, &str); 7] = [
     ("es007", "B_ANIM_STATUS_INFATUATION"),
 ];
 
+/// Let's Go's own sequences of the ball's light: the two send-outs at a battle's start, the one in mid battle, the recall at a
+/// switch and the return at a faint. Each is played under its own name.
+const EVENT_FILES: [&str; 5] = ["ee410", "ee420", "ee630", "ee610", "ee620"];
+
 /// The files Setup made under `made`, each as (the name it is played by, its file's stem): a status's sequence (`STATUS_FILES`)
 /// and `<number>.json` under the game's name for that number. Which are made is Setup's to say; a file under a number no shipped
 /// move has is left alone.
@@ -1786,6 +1830,7 @@ fn made_files(made: &std::path::Path) -> Vec<(&'static str, String)> {
     let Ok(entries) = std::fs::read_dir(made) else { return Vec::new() };
     let stems: Vec<String> = entries.filter_map(|e| Some(e.ok()?.file_name().to_str()?.strip_suffix(".json")?.to_string())).collect();
     let mut out: Vec<(&'static str, String)> = STATUS_FILES.iter().filter(|(stem, _)| stems.iter().any(|s| s == stem)).map(|&(stem, name)| (name, stem.to_string())).collect();
+    out.extend(EVENT_FILES.iter().filter(|name| stems.iter().any(|s| s == *name)).map(|&name| (name, name.to_string())));
     let numbers: Vec<u32> = stems.iter().filter_map(|s| s.parse().ok()).collect();
     if !numbers.is_empty() {
         // FireRed's numbers and, above them, the added moves' (core::Data::source).
