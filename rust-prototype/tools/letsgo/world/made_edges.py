@@ -171,6 +171,9 @@ def boxed(points, planes):
     return shape
 
 
+boxed_to = boxed      # straights() names its own switch `boxed`
+
+
 def fanned(shape):
     """The triangles of the convex cut `shape` (as boxed() gives it) that have any area."""
     out = []
@@ -253,12 +256,13 @@ def box_cut(model, faces, line, x0, length, z_at, high, upright, ends=(False, Fa
     return cut, (x0 + length / 2, level, round(stands, 3))
 
 
-def straights(model, placed, prefix, length, count, tall=1.2, foot=None, high=None, upright=False, ends=(False, False)):
+def straights(model, placed, prefix, length, count, tall=1.2, foot=None, high=None, upright=False, ends=(False, False), boxed=False):
     """Up to `count` straight south-facing lengths of `length` cells of the materials whose names begin `prefix`, from different places, the
     fullest first: [(the model with only that length, cut at its ends, its `height` above its lowest y; (middle x, lowest y, line z) in cells)].
     A cliff is taken over its whole height; a room's wall (`foot` given) over `tall`. Fullest: a face in the most of its half cells,
     then the most faces; a length with fewer than half of its half cells holding anything is no run. `prefix`: a name's beginning or a tuple of
-    them. `foot`: the highest level a length may start at (a room's wall stands on its floor, its top trim is not a length of its own)."""
+    them. `foot`: the highest level a length may start at (a room's wall stands on its floor, its top trim is not a length of its own).
+    `boxed`: a cave's rock, each length a box (walled)."""
     faces = faced(model, placed, prefix)
     lines = {}      # (line z, level): the half cells along x with a face, and their z
     for _, _, _, (x, _, z), low, way, points, _ in faces:
@@ -288,6 +292,12 @@ def straights(model, placed, prefix, length, count, tall=1.2, foot=None, high=No
                 taken.append((line, level, x0))
                 out.append(found_)
             continue
+        if boxed:
+            found_ = walled(model, faces, x0, length, level, z_at, ends)
+            if found_:
+                taken.append((line, level, x0))
+                out.append(found_)
+            continue
         taken.append((line, level, x0))
         top = level + tall if foot is not None else math.inf
         mine = [f for f in faces if max(p[0] for p in f[6]) > x0 + 1e-6 and min(p[0] for p in f[6]) < x0 + length - 1e-6
@@ -308,7 +318,7 @@ def straights(model, placed, prefix, length, count, tall=1.2, foot=None, high=No
                 wide.append(((1.0, 0.0, 1.0), x0 + length + foot_z, False))
             mine = [f for f in faces if max(p[0] for p in f[6]) > west + 1e-6 and min(p[0] for p in f[6]) < east - 1e-6
                     and level - 0.25 <= f[3][1] and abs(f[3][2] - z_at) <= REACH]
-            pieces = [(f, boxed(f[6], wide)) for f in mine]
+            pieces = [(f, boxed_to(f[6], wide)) for f in mine]
             crests = [p[0] for _, s in pieces for tri in fanned(s) for _, p in tri if p[1] >= top_ - 0.05]
             if not crests or (ends[0] and min(crests) > west + 0.05) or (ends[1] and max(crests) < east - 0.05):
                 continue      # the source does not go on that far
@@ -318,6 +328,46 @@ def straights(model, placed, prefix, length, count, tall=1.2, foot=None, high=No
         cut['height'] = round(cut['height'] - level, 3)
         out.append((cut, (x0 + length / 2, level, round(z_at, 3))))
     return out
+
+
+def walled(model, faces, x0, length, level, z_at, ends):
+    """(the cut, (middle x, its level, the z of its crest line)) of a cave's wall of `length` cells from x0, as a box: the faces that look out
+    and a flat ledge between them, cut from the crest's line to DEPTH in front of the foot's line, between its two ends (at an inside corner a
+    lean longer, on the diagonal). None where nothing looks out, or the source does not go on into the corner."""
+    def near(west, east):
+        return [f for f in faces if max(p[0] for p in f[6]) > west + 1e-6 and min(p[0] for p in f[6]) < east - 1e-6
+                and level - 0.25 <= f[3][1] and abs(f[3][2] - z_at) <= REACH]
+
+    def flat(f):
+        return f[7][1] > 0 and f[7][1] >= math.hypot(*f[7]) * math.cos(math.radians(TILT))
+
+    run = [(0, x0, True), (0, x0 + length, False), (1, level - SKIRT_UNDER, True)]
+    points = [p for f in near(x0, x0 + length) if looks(f, 'south', TILT) for s in fanned(boxed_to(f[6], run)) for _, p in s]
+    if not points:
+        return None
+    top, low = max(p[1] for p in points), min(p[1] for p in points)
+    crest = [p[2] for p in points if p[1] >= top - 0.05]
+    crest, foot = sum(crest) / len(crest), max(p[2] for p in points if p[1] <= low + 0.02)
+    lean = foot - crest
+    west, east = x0 - (lean if ends[0] else 0), x0 + length + (lean if ends[1] else 0)
+    sides = [(0, west, True), (0, east, False)] + run[2:] + [(1, top, False), (2, crest, True)]
+    if ends[0]:
+        sides.append(((1.0, 0.0, -1.0), x0 - foot, True))
+    if ends[1]:
+        sides.append(((1.0, 0.0, 1.0), x0 + length + foot, False))
+    pieces = []
+    for f in near(west, east):
+        if looks(f, 'south', TILT):
+            pieces.append((f, boxed_to(f[6], sides + [(2, foot + DEPTH, False)])))
+        elif flat(f):
+            pieces.append((f, boxed_to(f[6], sides + [(2, foot, False)])))
+    pieces = [(f, s) for f, s in pieces if fanned(s)]
+    crests = [p[0] for _, s in pieces for tri in fanned(s) for _, p in tri if p[1] >= top - 0.05]
+    if not crests or (ends[0] and min(crests) > west + 0.05) or (ends[1] and max(crests) < east - 0.05):
+        return None
+    cut = built(model, [(f, [w for w, _ in s]) for f, s in pieces])
+    cut['height'] = round(cut['height'] - level, 3)
+    return cut, (x0 + length / 2, level, round(crest, 3))
 
 
 def course(model, placed, name, length, count, high, ends=(False, False)):

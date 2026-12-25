@@ -1,0 +1,12 @@
+{
+  "id": "added-caves-rock-box",
+  "areas": [
+    "icefall_cave_1f",
+    "icefall_cave_b1f",
+    "icefall_cave_back",
+    "icefall_cave_entrance"
+  ],
+  "changes": "A cave's wall length holds only the rock that faces out of the wall, cut from its top line to its foot",
+  "gains": "Plates of floor no longer lie over the walked ground in Icefall Cave",
+  "at": "2.1.1"
+}

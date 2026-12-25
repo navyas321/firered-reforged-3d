@@ -342,3 +342,30 @@ def test_a_course_s_profile_is_its_rows_by_height():
     assert [r['fringe'] and r['fringe'][0] for r in got['rows']] == [0.5, 0.5, None, 0.5, 0.5, 0.5]      # bare rock between foot and lip
     assert got['rows'][0]['fringe'][1] == 0.95 and got['rows'][0]['colour'] == (46, 123, 110, 255) and got['rows'][2]['colour'] == (255,) * 4
     assert abs(got['rows'][3]['up_value'] - 0.63) < 0.01
+
+
+def test_a_cave_s_length_holds_only_what_looks_out_of_the_wall_from_its_crest_to_its_foot():
+    """A cave donor's wall kept every face by its middle: its flat top behind, its side walls and the facing bank across the passage came with the
+    length and lay as plates over the walked floor."""
+    faces = []
+    def tri(normal, *corners):
+        faces.extend((p, normal) for p in corners)
+    for x in range(4):      # the wall: foot at (y 0, z 5.5), crest at (y 1, z 5.0)
+        tri((0, 0.447, 0.894), (x, 0, 5.5), (x + 1, 0, 5.5), (x + 1, 1, 5.0))
+        tri((0, 0.447, 0.894), (x, 0, 5.5), (x + 1, 1, 5.0), (x, 1, 5.0))
+        tri((0, 1, 0), (x, 1, 5.0), (x + 0.5, 1, 3.5), (x + 1, 1, 5.0))      # its flat top behind
+    tri((0, 1, 0), (0, 0.5, 5.7), (1, 0.5, 6.6), (2, 0.5, 5.7))      # the facing bank's top
+    tri((1, 0, 0), (1, 0, 4.6), (1, 0, 5.4), (1, 1, 4.6))      # a side wall
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3)]
+    mesh = dict(polys=[dict(material=0, faces=list(range(len(faces))))], attrs=attrs,
+                data=b''.join(struct.pack('<6f', *[v * 100 for v in p], *n) for p, n in faces))
+    model = dict(materials=[dict(name='cliff01_com', shader='FieldObjectShader')], bones=[part()], meshes=[mesh], groups=[dict(bone=0, mesh=0)])
+    cut, (mid, level, _) = made_edges.straights(model, at_cells(model), 'cliff0', 2, 1, boxed=True)[0]
+    out = cut['meshes'][0]
+    used = {v for p in out['polys'] for v in p['faces']}
+    points = [at_cells(model)(0, struct.unpack_from('<3f', out['data'], v * 24)) for v in used]
+    assert cut['height'] == 1.0 and level == 0
+    assert all(5.0 - 1e-4 <= z <= 5.6 + 1e-4 for _, _, z in points), 'from the crest s line to 0.1 in front of the foot s'
+    assert abs(max(x for x, _, _ in points) - min(x for x, _, _ in points) - 2) < 1e-4, 'the whole length'
+    normals = [struct.unpack_from('<3f', out['data'], v * 24 + 12) for v in used]
+    assert all(abs(n[0]) < 0.5 for n in normals), 'no side wall'
