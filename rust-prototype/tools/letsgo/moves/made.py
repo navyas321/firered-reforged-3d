@@ -790,8 +790,6 @@ def lacks(move, files, models, states=None, black=False, unshaded=False, glintin
                 out.add('a card open at its edge')
             if 'mesh' in e and e.get('picture', {}).get('tiles') and 'second' not in e['picture']:
                 out.add('a mesh whose picture tiles')
-            if 'mesh' in e and ('slide' in e or 'second' in e.get('picture', {})) and e.get('blend') not in (None, 'over', 'add', 'screen'):
-                out.add('a sliding mesh of that blend')
             out |= not_drawn(e)
             if 'born_of' in e and not PLAYS_CHILDREN:
                 out.add('a child emitter is not played')
