@@ -4300,3 +4300,28 @@ def test_a_flight_that_climbs_a_whole_cell_in_one_wears_a_stair_as_high():
     piece = make_zone.stair_pieces(zone, cuts)[0]
     assert piece['scale'][1] == 2.0
     assert abs(piece['at'][1] - (0.31 + make_zone.STAIR_PROUD)) < 1e-6 and piece['at'][1] + 0.5 * piece['scale'][1] >= 1.31
+
+
+def test_memorial_pillar_keeps_its_pillar_in_its_cells_with_sand_round_it(tmp_path, monkeypatch):
+    """The pillar asked its stone by the material name's beginning (`searock`) where this rule took whole names only: no piece, and its cells
+    stood empty on the sand. A made-up Memorial Pillar: path cells all round the pillar's own, and a source whose stone is `searock02_com`."""
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'road019.json').write_text(json.dumps(dict(source={'pack': 'x'})))
+    tex = folder(tmp_path / 'tex', ice=(150, 190, 230, 255))
+    colours = {}
+    model = dict(textures=['ice'], materials=[dict(name='searock02_com', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors=colours)],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((0, 0), (100, 0), (0, 100)))])
+    settings = [dict(name='searock02_com', shader='FieldObjectShader', switches={}, values={}, colors=colours, render={},
+                     maps=[dict(slot='Texture01', picture='ice', sampler={})])]
+    monkeypatch.setattr(make_zone, 'read_source', lambda *a: (model, settings, tex))
+    pieces = make_zone.Pieces('', str(tmp_path), str(tmp_path))
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        row = json.load(f)['furnished']['memorial_pillar'][0]
+    x, z, w, d = row['cells']
+    cells = [''.join('#' if x <= cx < x + w and z <= cz < z + d else '.' for cx in range(x + w + 3)) for cz in range(z + d + 3)]
+    said = []
+    for of in (row['of'], ['road019', 'searock']):      # the table's own ask, and a name by its beginning
+        assert pieces.worn_rule(row['rule'], *of), of
+    out, _, taken = make_zone.furnished(dict(zone='memorial_pillar', width=len(cells[0]), height=len(cells), cells=cells), pieces, said.append)
+    assert not said and [r['at'] for r in out] == [[x + w / 2, 0.0, z + d / 2]]
+    assert taken == {(cx, cz) for cx in range(x, x + w) for cz in range(z, z + d)}

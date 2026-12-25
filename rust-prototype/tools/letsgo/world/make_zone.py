@@ -1396,7 +1396,7 @@ class Pieces:
                     source = json.load(f).get('source')
             if source:
                 model, settings, texdir = read_source(self.romfs, source, self.work)
-                index = {m['name']: i for i, m in enumerate(model['materials'])}.get(material)
+                index = {m['name']: i for i, m in enumerate(model['materials'])}.get(material, material_of(model, material))      # the whole name, else its beginning
                 if index is not None:
                     k = repeat_of(triangles(model, (0, 0)), index)
                     blocks = [(index, b, (0.0, 0.0, k, k)) for _, b in made_gates.parts(kind, 1)]
