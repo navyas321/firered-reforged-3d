@@ -530,7 +530,7 @@ mod tests {
         };
         for (wall, most) in [(20., 18.), (4., 0.)] {
             let sight = at(wall);
-            let far = crate::battle_camera::far_end(40., |d| sight.sees(eye(d), &foe, &[], &[], 0., &[]));
+            let far = firered_native_prototype::battle_camera::far_end(40., |d| sight.sees(eye(d), &foe, &[], &[], 0., &[]));
             assert!(far <= most, "a wall at {wall}: the arc ran to {far}");
         }
     }
