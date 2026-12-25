@@ -242,3 +242,62 @@ def applied(place, zone):
     got = dict(zone, **table(place, zone))
     got['spots'] = [dict(s, at=[s['at'][0], got['heights'][s['cell'][1]][s['cell'][0]] / 100, s['at'][2]]) for s in zone.get('spots', [])]
     return got
+
+
+SEAM = {'north': (0, -1), 'south': (0, 1), 'west': (-1, 0), 'east': (1, 0)}
+
+
+def _lifted(zone, seeds, by):
+    """`zone` with the land joined to `seeds` (side by side, shut cells too, not across water) `by` hundredths higher, its closed pools and
+    the spots on it with it; water that reaches the zone's edge stays."""
+    rows = zone['cells']
+    inside = lambda x, z: 0 <= z < len(rows) and 0 <= x < len(rows[z])
+
+    def joined(start, take):
+        got, todo = set(start), list(start)
+        while todo:
+            for x, z in _around(todo.pop()):
+                if inside(x, z) and (x, z) not in got and take(rows[z][x]):
+                    got.add((x, z))
+                    todo.append((x, z))
+        return got
+    land = joined(seeds, lambda c: c not in ' ~')
+    up, seen = set(land), set()
+    for cell in (n for c in land for n in _around(c) if inside(*n) and rows[n[1]][n[0]] == '~'):
+        if cell not in seen:
+            pool = joined([cell], lambda c: c == '~')
+            seen |= pool
+            if not any(x in (0, len(rows[z]) - 1) or z in (0, len(rows) - 1) for x, z in pool):
+                up |= pool
+    heights = [[h + by if (x, z) in up else h for x, h in enumerate(row)] for z, row in enumerate(zone['heights'])]
+    spots = [dict(s, at=[s['at'][0], heights[s['cell'][1]][s['cell'][0]] / 100, s['at'][2]]) if tuple(s['cell']) in up else s for s in zone.get('spots', [])]
+    return dict(zone, heights=heights, spots=spots)
+
+
+def levelled(zones):
+    """Where walked cells of two of `zones` ({name: zone file}) face each other across a join at different heights, the lower place's land at
+    that seam is lifted by the difference most of those cells have, so a walk crosses level. Changes `zones`; -> the names lifted."""
+    walked = lambda z, x, y: 0 <= y < len(z['cells']) and 0 <= x < len(z['cells'][y]) and z['cells'][y][x] in '.^v<>'
+    out = set()
+    for _ in range(len(zones)):      # a chain settles: a place lifted is read again by the ones joined to it
+        moved = False
+        for name in sorted(zones):
+            for join in zones[name].get('joins', []):
+                other = zones.get(join.get('to'))
+                if not other or join.get('side') not in SEAM:
+                    continue
+                zone, (dx, dy), (ox, oy) = zones[name], SEAM[join['side']], join['offset']
+                seam = {(x, y): other['heights'][y + dy - oy][x + dx - ox] - zone['heights'][y][x]
+                        for y, row in enumerate(zone['cells']) for x in range(len(row))
+                        if walked(zone, x, y) and not (0 <= y + dy < len(zone['cells']) and 0 <= x + dx < len(row)) and walked(other, x + dx - ox, y + dy - oy)}
+                if not seam:
+                    continue
+                differ = list(seam.values())
+                by = max(sorted(set(differ)), key=differ.count)
+                if by > 0:
+                    zones[name] = _lifted(zone, [c for c, d in seam.items() if d == by], by)
+                    out.add(name)
+                    moved = True
+        if not moved:
+            break
+    return out
