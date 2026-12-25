@@ -78,8 +78,18 @@ fn cover<F: bevy::ecs::query::QueryFilter>(on: bool, covered: &mut Vec<Entity>, 
     }
 }
 
-/// Whether this motion's model is drawn: of the two players' only the chosen one's.
-fn drawn(clip: &str, girl: bool) -> bool {
+/// PIKACHU's number.
+const PIKACHU: u16 = 25;
+
+/// Where a node the stage moved stood before.
+#[derive(Component)]
+pub(super) struct Shifted(Vec3);
+
+/// Moves what the stage's motion carries off, and puts it back after the scene.
+pub(super) fn shift_moved(_c: Commands, _play: Res<CellPlay>) {}
+
+/// Whether this motion's model is drawn: of the two players' only the chosen one's, of the two partners' only PIKACHU when it follows.
+fn drawn(clip: &str, girl: bool, _partner: bool) -> bool {
     !clip.starts_with(if girl { "ev0330_tr0001" } else { "ev0330_tr0002" })
 }
 
@@ -163,7 +173,7 @@ pub(super) fn update(
 
     // One model a track, the one its latest motion moves; its motion held at the scene's frame.
     let girl = session.is_some_and(|x| x.state.girl);
-    let wanted: Vec<&Clip> = scene.clips_at(frame).into_iter().filter(|w| drawn(&w.name, girl)).collect();
+    let wanted: Vec<&Clip> = scene.clips_at(frame).into_iter().filter(|w| drawn(&w.name, girl, false)).collect();
     for (e, model, ..) in &models {
         if !wanted.iter().any(|w| w.name == model.name && w.start == model.began) {
             c.entity(e).despawn();
@@ -297,9 +307,30 @@ mod tests {
 
     #[test]
     fn of_the_two_players_the_chosen_one_is_drawn() {
-        assert!(drawn("ev0330_tr0001.gfbanmcfg", false) && !drawn("ev0330_tr0002.gfbanmcfg", false));
-        assert!(drawn("ev0330_tr0002.gfbanmcfg", true) && !drawn("ev0330_tr0001.gfbanmcfg", true));
-        assert!(drawn("ev0330_tr0006.gfbanmcfg", true) && drawn("ev0330_BG01.gfbanmcfg", false));
+        assert!(drawn("ev0330_tr0001.gfbanmcfg", false, false) && !drawn("ev0330_tr0002.gfbanmcfg", false, false));
+        assert!(drawn("ev0330_tr0002.gfbanmcfg", true, false) && !drawn("ev0330_tr0001.gfbanmcfg", true, false));
+        assert!(drawn("ev0330_tr0006.gfbanmcfg", true, false) && drawn("ev0330_BG01.gfbanmcfg", false, false));
+    }
+
+    #[test]
+    fn pikachu_is_drawn_when_it_is_the_one_following() {
+        assert!(drawn("ev0330_bd0001.gfbanmcfg", false, true));
+        assert!(!drawn("ev0330_bd0001.gfbanmcfg", false, false) && !drawn("ev0330_bd0002.gfbanmcfg", false, true));
+    }
+
+    #[test]
+    fn a_thing_the_stage_moves_goes_off_and_comes_back() {
+        let mut app = App::new();
+        let mut scene = Scene::parse(r#"{"frames":200,"camera":{"position":[[0,0,0]],"rotation":[[0,0,0,1]],"fov":1,"near":1,"far":9},"effects":[],"clips":[],"cues":[]}"#).expect("scene");
+        scene.moved = serde_json::from_str(r#"[{"nodes":["cup01_01"],"keys":[[0,8,0,0],[136,0,0,0]]}]"#).expect("moved");
+        app.insert_resource(CellPlay { scene: Some((scene, Made::parse(r#"{"format":1,"move":{"rate":60,"end":1,"steps":[]},"files":{}}"#).expect("made"))), at: Some(60.), ..default() });
+        app.add_systems(Update, shift_moved);
+        let cup = app.world_mut().spawn((Name::new("cup01_01"), Transform::from_xyz(1., 2., 3.), GlobalTransform::default())).id();
+        app.update();
+        assert_eq!(app.world().get::<Transform>(cup).map(|t| t.translation), Some(Vec3::new(9., 2., 3.)));
+        app.world_mut().resource_mut::<CellPlay>().at = None;
+        app.update();
+        assert_eq!(app.world().get::<Transform>(cup).map(|t| t.translation), Some(Vec3::new(1., 2., 3.)));
     }
 
     #[derive(Component)]

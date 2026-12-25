@@ -597,6 +597,29 @@ def screen_lights(emitters):
     return emitters
 
 
+LAMP_IN_THE_ROOM = 'ddb4428f622967b767e4798de'
+
+
+def added_parts(model):
+    return set()
+
+
+def stage_moves(model, motion):
+    return []
+
+
+def dress_parts(path, pictures):
+    pass
+
+
+def motion_name(who, clip):
+    return ''
+
+
+def own_camera(manifest):
+    manifest['camera_own'] = {}
+
+
 def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slots=None, convert_model=None, convert_actor=None, sounds=None, read_path=None, read_infos=None):
     """assets/letsgo_effects/cell/: BILL's cell separator (`cell_scene`), from the player's own file: cell.json with the particle
     files' emitters, their pictures, the effect models the sequence names, and its people and Pokemon each with the sequence's own

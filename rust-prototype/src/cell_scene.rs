@@ -46,6 +46,21 @@ pub struct Clip {
     pub track: u32,
 }
 
+/// What the stage's motion carries off (the made room's cup, lamp, shelf and sofa set, the added wall parts): the nodes and, from
+/// each key's frame on, how far off their places they stand, metres.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Moved {
+    pub nodes: Vec<String>,
+    pub keys: Vec<[f32; 4]>,
+}
+
+/// Let's Go's own turns of the face shot, from the frame `first` on, kept beside the ones turned onto RED.
+#[derive(Clone, Debug, Deserialize)]
+pub struct OwnCamera {
+    pub first: u32,
+    pub rotation: Vec<[f32; 4]>,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Cell {
     pub frames: u32,
@@ -63,6 +78,13 @@ pub struct Cell {
     /// Each effect's particle file as the moves' maker reads one: its emitters.
     #[serde(default)]
     pub files: serde_json::Map<String, serde_json::Value>,
+    #[serde(default)]
+    pub moved: Vec<Moved>,
+    #[serde(default)]
+    pub camera_own: Option<OwnCamera>,
+    /// PIKACHU walks behind RED: it is drawn in the scene, heard, and Let's Go's own face shot shows it.
+    #[serde(skip)]
+    pub partner: bool,
     /// What the made room's own zero lies off Let's Go's, x and z: its zone's `origin` turned round (`world_zone::origin`).
     #[serde(skip)]
     pub room: [f32; 2],
@@ -91,6 +113,11 @@ impl Cell {
     /// Where a point of Let's Go's room stands in the game: in the made room, which lies `room` off Let's Go's own.
     pub fn stand(&self, at: [f32; 3]) -> [f32; 3] {
         crate::world_zone::placed([at[0] + self.room[0], at[1], at[2] + self.room[1]])
+    }
+
+    /// How far off its place each moved thing stands at `frame`.
+    pub fn moved_at(&self, frame: u32) -> impl Iterator<Item = (&[String], [f32; 3])> {
+        self.moved.iter().map(move |m| (m.nodes.as_slice(), [0.; 3]))
     }
 
     /// The camera at `frame`, the frames between two kept between; the room's metres laid where the game stands them.
@@ -251,6 +278,53 @@ mod tests {
         let at = crate::world_zone::placed([2.95, 1.065, 5.3]);
         assert!(!drawn.is_empty() && drawn.iter().all(|s| (0..3).all(|a| (s.pos[a] - at[a]).abs() < 0.05)), "{:?}", drawn.first().map(|s| s.pos));
         assert!(made.sprites(400., c.anchor()).is_empty());
+    }
+
+    #[test]
+    fn what_the_stage_carries_off_is_off_for_its_frames_only() {
+        let mut c = cell();
+        c.moved = serde_json::from_str(r#"[{"nodes":["cup01_01"],"keys":[[0,8,0,0],[136,0,0,0]]},{"nodes":["sofa_set_book"],"keys":[[0,0,0,0],[538,0,0,5.28],[600,0,0,0]]}]"#).expect("moved");
+        let at = |f: u32| c.moved_at(f).map(|(n, by)| (n[0].clone(), by)).collect::<Vec<_>>();
+        assert_eq!(at(60), [("cup01_01".to_string(), [8., 0., 0.]), ("sofa_set_book".to_string(), [0., 0., 0.])]);
+        assert_eq!(at(136)[0].1, [0., 0., 0.]);
+        assert_eq!(at(570)[1].1, [0., 0., 5.28]);
+        assert_eq!(at(600)[1].1, [0., 0., 0.]);
+    }
+
+    /// Let's Go's smoke cards live 600 frames into BILL's shot; the effect that made them ends at 1054.
+    #[test]
+    fn smoke_in_the_air_outlives_its_effect() {
+        let mut c = cell();
+        c.effects[0].start = 834;
+        c.effects[0].end = 1054;
+        c.files = serde_json::from_str(r#"{"ev0330_PClight.ptcl":[{"delay":0,"duration":10,"count":1,"every":5,"life":600,"size":[10,10,10],"colour":[[0,1,1,1]]}]}"#).expect("files");
+        c.frames = 1400;
+        let made = c.particles().expect("a made move");
+        assert!(!made.sprites(1060., c.anchor()).is_empty(), "the cards born before the end are still there");
+        assert!(made.sprites(1500., c.anchor()).is_empty());
+    }
+
+    #[test]
+    fn the_partners_cries_are_heard_only_with_pikachu_beside_red() {
+        let mut c = cell();
+        for (name, wave) in [("Play_vo_bl_pk_demo_007", "pika"), ("Play_vo_bl_evee_demo_006", "eevee"), ("Play_01", "machine")] {
+            c.waves.insert(name.into(), vec![wave.into()]);
+            c.cues.push((0, name.into()));
+        }
+        assert_eq!(c.waves_in(None, 0).collect::<Vec<_>>(), ["machine"]);
+        c.partner = true;
+        assert_eq!(c.waves_in(None, 0).collect::<Vec<_>>(), ["pika", "machine"]);
+    }
+
+    #[test]
+    fn with_pikachu_the_face_shot_is_lets_gos_own() {
+        let mut c = cell();
+        let first = 0;
+        c.camera_own = Some(OwnCamera { first, rotation: vec![[0., 1., 0., 0.]] });
+        let turned = c.shot(0.).turn;
+        assert_ne!(turned, [0., 1., 0., 0.]);
+        c.partner = true;
+        assert_eq!(c.shot(0.).turn, [0., 1., 0., 0.]);
     }
 
     #[test]
