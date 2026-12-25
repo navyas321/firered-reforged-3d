@@ -110,7 +110,7 @@ def test_a_model_with_no_foot_has_no_stride():
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, 'blob.glb')
         make_glb(p, CYCLE, with_foot=False)
-        assert S.measure_glb(p) == dict(stride_speed=[0.0, 0.0, 0.0], plant_start_s=[0.0, 0.0, 0.0])
+        assert S.measure_glb(p) == dict(stride_speed=[0.0, 0.0, 0.0], plant_start_s=[0.0, 0.0, 0.0], clip_s=[0.0, 1.0, 0.0])   # (the length is said, feet or none)
 
 
 def test_a_foot_that_never_leaves_the_ground_is_no_stride():

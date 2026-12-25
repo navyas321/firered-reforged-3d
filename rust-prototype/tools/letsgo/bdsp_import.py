@@ -137,7 +137,7 @@ def make_variant(unit):
 
 
 # The fields stride_speed.measure_glb writes into an entry (a refresh drops the old ones before it writes the new).
-STRIDE_KEYS = ('stride_speed', 'plant_start_s', 'hop_over', 'clip_rate', 'clip_warp', 'field_idle')
+STRIDE_KEYS = ('stride_speed', 'plant_start_s', 'hop_over', 'clip_rate', 'clip_warp', 'clip_s', 'clip_air', 'field_idle')
 
 
 def numbers_of(unit):
