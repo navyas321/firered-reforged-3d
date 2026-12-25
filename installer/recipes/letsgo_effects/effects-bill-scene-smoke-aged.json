@@ -1,0 +1,7 @@
+{
+  "id": "effects-bill-scene-smoke-aged",
+  "areas": "all",
+  "changes": "Bill's cell separator scene starts its smoke as old as Let's Go's scene has it",
+  "gains": "The smoke of Bill's scene stands round you and in front of you, and Bill steps out of thick smoke",
+  "at": "2.1.4"
+}
