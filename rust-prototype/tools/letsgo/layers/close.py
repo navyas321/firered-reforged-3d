@@ -360,6 +360,8 @@ def widen_one(case):
                 continue
             # where only people hold it the gap stays one gap, as few cells as part the ways: things are moved to it, it is not drawn round them
             moved = case["things"].items() if take or held_by_nothing else ()
+            if case.get("lines", set()) & set(layer["cells"]):      # a story line rings no hidden item or sign: that thing is moved to its side
+                moved = [(i, r) for i, r in moved if not i.startswith(("hidden:", "sign:"))]
             for ident, reaching in sorted(moved):  # what FireRed reaches from this side stays on it
                 if not set(members[i]) & reaching or ident in case["people"] or ident in case["lines"] or ident.startswith("warp"):
                     continue
@@ -498,7 +500,8 @@ def widen_one(case):
             left.append("%s has no cell on its own side" % ident)
         else:
             water = case.get("water", set())  # one on land stays on land where its side has any
-            fits.sort(key=lambda c: ((c in water) != (at in water), abs(c[0] - at[0]) + abs(c[1] - at[1]), c[1], c[0]))
+            beds = case.get("furnished", set()) if ident.startswith("npc:") else set()      # nobody is put into furniture while any other cell will do
+            fits.sort(key=lambda c: (c in beds, (c in water) != (at in water), abs(c[0] - at[0]) + abs(c[1] - at[1]), c[1], c[0]))
             if ident.startswith("npc:"):  # one who stands never plugs a road that is walked once every gate is open
                 others = {tuple(v) for k, v in layer["cells"].items() if k.startswith("npc:") and k != ident and k not in case["people"]}
                 full = (case["floor"] | set(now)) - others - {tuple(b["cell"]) for b in layer.get("blocked", [])}
@@ -697,13 +700,22 @@ def _drop_gate(case):
         layer.setdefault("gates", []).append({"cells": [list(c) for c in sorted(cells)], "model": None, "make": "barrier", "opens": [{"flag": flag, "set": True}], "shut": True})
 
 
+def _trees_stand(case):
+    """A story line's ways are parted with every cut tree standing, as FireRed judged them: the line takes no cell to part what a tree
+    already does (Vermilion's (40,29): a second ticket check far from the pier, for the Gym's yard behind its tree)."""
+    if case["kind"] == "cut" or not case.get("lines"):
+        return case
+    trees = {tuple(c) for c in case["layer"].get("trees", [])} | case.get("cut_trees", set())
+    return dict(case, floor=case["floor"] - trees)
+
+
 def widen(cases):
     """held.leaks' cases, each widened in its layer. -> [(place, kind, why)] left open."""
     out = []
     for case in cases:
         if case.get("hops"):  # a named hop is a pad of the zone like any other
             case = dict(case, pads=[*case.get("pads", ()), *case["hops"]])
-        case = _one_way(_house_walls(case))
+        case = _trees_stand(_one_way(_house_walls(case)))
         before = copy.deepcopy(case["layer"])
         was = {tuple(before["cells"][i]) for i in case["people"]}
         had = _lost(case, before, was)
@@ -851,16 +863,20 @@ def own_walls(layer, zone):
             row["what"] = "rock" if zone["cells"][z][x] == "~" else "tree"
 
 
-def seal(leak):
+SEAL_NEAR = 4      # cells from a line's own within which land is sealed as readily as water
+
+
+def seal(leak, water=()):
     """A story line walked round takes the fewest cells that part its two ways: -> them, laid onto its trigger line ([] where none do).
-    Never onto a way's own cell or another event's."""
+    Never onto a way's own cell or another event's. Land far from the line is taken only where no water will do: one surfs there late,
+    and walks there at once, so a player met the guard's words with no guard in sight (Vermilion's (40,29))."""
     layer, floor = leak["layer"], leak["floor"] - leak["shut"]
     named = {tuple(c) for k, c in layer["cells"].items() if not k.startswith("trigger")}
     named |= {tuple(c) for t in layer.get("triggers", []) if leak["line"] not in t["events"] for c in t["cells"]}  # nor another line's: a cell carries one scene
     on = lambda ends: {x for c in ends for x in ([c] if c in floor else [(c[0] + dx, c[1] + dy) for dx, dy in STEPS]) if x in floor}  # a door's cell: from beside it
     sources, sinks = on(leak["sources"]), on(leak["sinks"])
     near = lambda c: min(abs(c[0] - x) + abs(c[1] - y) for x, y in leak["shut"])
-    allowed = {c: 100 + near(c) for c in floor - named - sources - sinks}  # beside the line's own cells
+    allowed = {c: 100 + near(c) + (10 ** 5 if c not in water and near(c) > SEAL_NEAR else 0) for c in floor - named - sources - sinks}  # beside the line's own cells
     more = cut(floor, sources, sinks, allowed, leak.get("jumps", ()))  # a ledge hopped is a way round too
     if not more:
         return []
@@ -870,6 +886,31 @@ def seal(leak):
         layer.setdefault("triggers", []).append(mine)
     mine["cells"].extend(list(c) for c in sorted(more))
     return sorted(more)
+
+
+def trim_lines(maps, zones, layer):
+    """A story line's cell the ways are parted without comes off, the farthest from the line's own first: the scene starts where FireRed's
+    line lies, not far down the made ground beside it. A line FireRed parts nothing with cannot be judged and keeps its cells."""
+    import held
+
+    for line in layer.get("triggers", []):
+        own = {tuple(layer["cells"][e]) for e in line["events"] if e in layer["cells"]}
+        leaks = lambda: any(g["line"] in line["events"] for g in held.story_leaks(maps, zones, [layer]))
+        laid = line["cells"]
+        if not own or leaks():
+            continue
+        line["cells"] = [list(c) for c in sorted(own)]
+        judged, line["cells"] = leaks(), laid
+        if not judged:
+            continue
+        rows = zones[layer["zone"]]["cells"]      # a cell on the zone's edge stays: what lies past it is the next zone's, not judged here
+        for cell in sorted((tuple(c) for c in laid if 0 < c[0] < len(rows[0]) - 1 and 0 < c[1] < len(rows) - 1), key=lambda c: (-min(abs(c[0] - x) + abs(c[1] - y) for x, y in own), c)):
+            if cell in own:
+                continue
+            kept = line["cells"]
+            line["cells"] = [c for c in kept if tuple(c) != cell]
+            if leaks():
+                line["cells"] = kept
 
 
 def walked_round(maps, zones, layers, gates):
@@ -981,6 +1022,9 @@ def lay(world, maps, field=None, hand=None):
         case["fr_shut"] = stands_on(maps[case["place"]], case["layer"])
         case["watched"] = checks.watched(maps[case["place"]], case["layer"]["cells"])
         case["under"] = underfoot(maps[case["place"]], case["layer"], case["people"])
+        case["furnished"] = anchors.furnished(zones[case["layer"]["zone"]].get("furniture", []))
+        case["cut_trees"] = {tuple(case["layer"]["cells"]["npc:%d" % n["local_id"]]) for n in maps[case["place"]].get("npcs", [])
+                             if str(n.get("graphics", "")).endswith("CUT_TREE") and "npc:%d" % n["local_id"] in case["layer"]["cells"]}
         case["until"] = next((n["until"] for n in maps[case["place"]].get("npcs", []) if n.get("until") and "npc:%d" % n["local_id"] in case["people"]), None)
         # where Let's Go's water has no current FireRed's keeps apart, a gate stands until the flag that stops the current
         stops = field and case["kind"] == "strength" and case["layer"].get("currents") and walks.stops(field, "%s_OnTransition" % maps[case["place"]].get("source"))
@@ -988,7 +1032,7 @@ def lay(world, maps, field=None, hand=None):
             case["stops"], case["gate"] = stops, case["kind"]
     left = widen(cases)
     for leak in held.story_leaks(maps, zones, layers):
-        if not seal(leak):
+        if not seal(leak, {(x, z) for z, row in enumerate(zones[leak["layer"]["zone"]]["cells"]) for x, c in enumerate(row) if c == "~"}):
             left.append((leak["place"], "story", "%s is walked round and no cells part its ways" % leak["line"]))
     for layer in layers:
         own_walls(layer, zones[layer["zone"]])
@@ -1023,6 +1067,11 @@ def lay(world, maps, field=None, hand=None):
         if layer != kept and set(walked_round(maps, zones, [layer], gates)) - set(walked_round(maps, zones, [kept], gates)):
             layer.clear()
             layer.update(kept)      # he holds something after all
+        kept = copy.deepcopy(layer)
+        trim_lines(maps, zones, layer)
+        if layer != kept and set(walked_round(maps, zones, [layer], gates)) - set(walked_round(maps, zones, [kept], gates)):
+            layer.clear()
+            layer.update(kept)      # a gate's own line holds by those cells
     left += walked_round(maps, zones, layers, gates)
     for name, data in files.items():
         with open(os.path.join(world, "layers", name), "w", encoding="utf-8", newline="\n") as f:

@@ -1711,6 +1711,8 @@ def test_a_harbour_s_ferry_house_is_a_low_house_as_wide_as_fire_red_s_cells_with
     # turned half round about its own place: its front edge is at the door's south edge, its middle over the three cells
     assert row['at'][2] - size * (1.0 - 0.5) == 4 and row['at'][0] - size * ((-2.0 + 3.0) / 2 - 0.5) == 6.5
     assert {(5, 4), (6, 4), (7, 4)} <= taken
+    # its roof alone stands over the sea: a house at its full height south of the door stood between the camera and RED
+    assert row['at'][1] == round(-make_zone.FERRY_SINK * size, 4)
 
 
 @pytest.mark.parametrize('below', [['~~~~~###~~~~~'] + ['~~~~#####~~~~'] * 2, ['~~~~~###~~~~~']])
@@ -3063,6 +3065,19 @@ def test_let_s_go_s_black_backdrop_is_no_ground_to_walk_on():
     assert (0, 0) in drawn and (10, 0) not in drawn
     zone = dict(cells=['.' * 12], doors=[], spots=[])
     assert make_zone.undrawn(zone, drawn, [{}])[0][10] == ' '
+
+
+def test_the_top_of_a_room_s_own_wall_frame_is_no_floor():
+    """BUG-5d77d7e4: the Cinnabar lab's walked ring lay under its wall frame's top, 3 cells up, with no floor: the player walked into the wall.
+    The frame's strip lying on the floor still counts."""
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
+    at = lambda x, y: b''.join(struct.pack('<5f', x + dx, y, dz, 0, 0) for dx, dz in ((0, 0), (100, 0), (0, 100)))
+    poly = lambda material: [dict(material=material, faces=[0, 1, 2])]
+    model = dict(materials=[dict(name='floor01_t009r01'), dict(name='base_frame01_t009r01')], bones=[part()],
+                 groups=[dict(bone=0, mesh=0), dict(bone=0, mesh=1), dict(bone=0, mesh=2)],
+                 meshes=[dict(attrs=attrs, data=at(0, 0), polys=poly(0)), dict(attrs=attrs, data=at(500, 300), polys=poly(1)), dict(attrs=attrs, data=at(1000, 2), polys=poly(1))])
+    drawn = make_zone.ground_drawn(model, (0, 0))
+    assert (0, 0) in drawn and (10, 0) in drawn and (5, 0) not in drawn
 
 
 def test_a_long_zone_s_model_is_all_its_packs_not_the_first(tmp_path, monkeypatch):
@@ -4481,7 +4496,7 @@ def test_the_ferry_house_stands_at_the_water_s_height_and_not_at_the_pier_s():
         def piece(self, *a, **k):
             return None
     rows, _, _ = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Houses())
-    assert rows[0]['at'][1] == 0.0
+    assert rows[0]['at'][1] == round(-make_zone.FERRY_SINK * rows[0]['scale'][1], 4), 'from the sea (0), not from the pier (0.31)'
 
 
 def test_a_run_naming_two_of_four_places_with_rocks_in_the_sea_leaves_nothing_walked_over_nothing(tmp_path, monkeypatch):
@@ -4621,3 +4636,108 @@ def test_a_cave_course_s_crest_wears_the_top_s_own_rim(tmp_path):
     j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (-9, -9, 30, 30)})[0])
     drawn = {j['materials'][p['material']]['name'] for mesh in j['meshes'] for p in mesh['primitives']}
     assert any(n.startswith('edge_cliff_grd004') for n in drawn) and not any(n.startswith('edge_cliff_grd002') for n in drawn), drawn
+
+
+def test_a_thing_made_by_rule_is_held_by_the_cells_it_takes(tmp_path):
+    # A part cut from Let's Go says its own size; a thing made by rule says none, and asking it stopped the whole place.
+    class Rows(make_zone.Pieces):
+        def worn_rule(self, kind, zone, material):
+            return 'spike', set(), 0, True
+    solid = {}
+    rows, _, _ = make_zone.furnished(dict(zone='icefall_cave_1f', width=30, height=30, cells=['#' * 30] * 30), Rows('', str(tmp_path), str(tmp_path)), print, solid)
+    assert rows and solid == {i: (1, 1) for i in range(len(rows))}
+
+
+def test_a_room_holding_one_of_every_kind_of_thing_is_made_to_its_end(tmp_path, monkeypatch):
+    """A made-up added room with a part cut from Let's Go, every thing we make by rule, a thing in a donor's material, a wall thing, a
+    sunk one, and what a layer asks to stand: the whole maker runs over it with no place refused."""
+    model, settings, _ = made_up()
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    plain = make_zone.plain_dress
+    monkeypatch.setattr(make_zone, 'kind_dress', lambda *how: None)
+
+    class Parts(make_zone.Pieces):
+        def part(self, zone, word, one=False):
+            uri = plain(self.world)[0]['wall']
+            self.low[uri], self.size[uri] = 0.0, (1.0, 1.0)
+            return uri, set(), 0, False
+
+        def worn_rule(self, kind, zone, material):
+            return plain(self.world)[0]['wall'], set(), 0, True
+
+    monkeypatch.setattr(make_zone, 'Pieces', Parts)
+    kinds = sorted({row['rule'] for rows in json.load(open(make_zone.DRESS, encoding='utf-8'))['furnished'].values() if isinstance(rows, list) for row in rows if 'rule' in row and 'of' not in row})      # ('of': in a donor's material, below)
+    rows = [dict(cells=[1 + 2 * i, 1, 1, 1], rule=kind) for i, kind in enumerate(kinds)]
+    rows += [dict(cells=[1, 3, 1, 1], rule='pillar', of=['donor', 'stone']), dict(cells=[3, 3, 2, 1], **{'from': 'donor', 'part': 'desk'}),
+             dict(cells=[6, 3, 1, 1], wall=True, **{'from': 'donor', 'part': 'map'}), dict(cells=[8, 3, 1, 1], sunk=True, **{'from': 'donor', 'part': 'stair'})]
+    width = max(30, 2 * len(kinds) + 4)
+    cells = ['#' * width if z in (0, 1, 3) else '.' * width for z in range(8)]
+    (tmp_path / 'dress.json').write_text(json.dumps(dict(json.load(open(make_zone.DRESS, encoding='utf-8')), furnished=dict(a_room=rows))))
+    monkeypatch.setattr(make_zone, 'DRESS', str(tmp_path / 'dress.json'))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    (world / 'layers').mkdir()
+    zone = dict(zone='a_room', kind='room', tileset='t', origin=[0, 0], width=width, height=8, cells=cells, heights=[[0] * width for _ in range(8)],
+                doors=[dict(id='d', cells=[[2, 7]])])
+    (world / 'zones' / 'a_room.json').write_text(json.dumps(zone))
+    layer = dict(cells={'npc:1': [4, 5], 'item:2': [6, 5], 'sign:7,2': [7, 1]}, stands=[[9, 5]], pc=dict(cell=[11, 1]), healer=[13, 1],
+                 blocked=[dict(cell=[7, 1], what='sign'), dict(cell=[14, 5], what='tree')], grass=[[16, 5]], doors_made=[dict(cell=[2, 7], to='out')],
+                 acts=[dict(cell=[18, 1], behavior=sorted(make_zone.made_furniture.SIGNS)[0])])
+    (world / 'layers' / 'a_room.json').write_text(json.dumps(layer))
+    said = []
+    make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append, only=['a_room'])
+    assert not [line for line in said if 'refused' in line], said
+    assert (world / 'models' / 'a_room.json').is_file(), said
+
+
+def test_every_thing_made_by_rule_has_a_colour():
+    """Every form `made_gates.parts` can shape comes out of made_gates.own in colours of ours, whether or not a row gives it a donor's."""
+    import inspect
+    said = inspect.getsource(made_gates.parts)
+    kinds = {kind for line in re.findall(r'kind (?:==|in) \(?([^)\n:]+)', said) for kind in re.findall(r"'(\w+)'", line)}
+    assert {'ice_spike', 'pillar', 'rug', 'statue', 'dress_wall', 'kerb'} <= kinds
+    bare = {kind: sorted({name for name, _ in made_gates.parts(kind, 1)} - set(made_gates.OWN) - {'hole_soft'}) for kind in kinds | set(made_gates.KINDS)}
+    assert not {kind: names for kind, names in bare.items() if names}
+
+
+def test_a_rows_condition_is_said_on_a_placed_things_spot():
+    from world import spots
+    row = lambda mark: dict(at=(150.0, 0.0, 150.0), yaw=0.0, scale=(1, 1, 1), strings=['a/cover.gfbmdl'], size=None, mark=mark)
+    made = spots.spots('A', {2: [row(0x79bd8028d246642b), row(spots.NONE), row(None)]}, (0, 0), 4, 4)
+    assert [s.get('conditioned') for s in made] == [True, None, None]
+
+
+def test_a_model_fades_away_when_its_own_clip_ends_with_no_alpha(tmp_path, monkeypatch):
+    anm = tmp_path / 'bin' / 'field' / 'model' / 'anm'
+    anm.mkdir(parents=True)
+    for name in ('cover', 'glow', 'ball_s'):
+        (anm / (name + '.gfbanm')).write_bytes(name.encode())
+    keys = {'cover': [[0, 1.0], [5, 0.0]], 'glow': [[0, 0.0], [5, 1.0]], 'ball_s': [[0, 1.0], [5, 0.0]]}
+    monkeypatch.setattr(make_zone.material_anim, 'decode', lambda data: dict(materials=dict(m=dict(OnGameAlpha=dict(keys=keys[data.decode()])))))
+    assert [make_zone.fades_away(str(tmp_path), n + '.gfbmdl') for n in ('cover', 'glow', 'ball', 'gone')] == [True, False, False, False]
+
+
+def test_a_cover_over_walked_cells_stands_lifted_and_one_over_walls_stays(tmp_path, monkeypatch):
+    # Viridian Gym's darkness covers: Let's Go fades them away once its own condition holds; FireRed lets the player walk under them.
+    monkeypatch.setattr(make_zone, 'fades_away', lambda romfs, name: name == 'cover.gfbmdl')
+    monkeypatch.setattr(make_zone, 'made_triangles', lambda data, at=(0, 0, 0), turn=0, scale=(1, 1, 1): [
+        ('s', [(at[0], 0, at[2]), (at[0] + 2.8, 0, at[2]), (at[0], 3.2, at[2] - 4.5)])])
+
+    class Pieces:
+        romfs, world = 'r', str(tmp_path)
+
+        def piece(self, name, parts=None, opens=False):
+            return 'pieces/p.glb', set(), 0
+
+    (tmp_path / 'pieces').mkdir()
+    (tmp_path / 'pieces' / 'p.glb').write_bytes(b'')
+    cells = ['..##....'] * 6 + ['########'] * 6
+    spot = lambda n, x, z, model='cover.gfbmdl', conditioned=True: dict(id='A:object:%d' % n, kind='object', cell=[x, z], at=[x + 0.1, 0.12, z], model=model,
+                                                                        **({'conditioned': True} if conditioned else {}))
+    zone = dict(zone='A', cells=cells, spots=[spot(0, 0, 5), spot(1, 4, 11), spot(2, 0, 5, conditioned=False), spot(3, 0, 5, model='desk.gfbmdl'),
+                                              spot(4, 0, 5)])
+    said = []
+    rows, _ = make_zone.place(zone, Pieces(), said.append, shut={'A:object:4': [[0, 4]]})
+    assert [r['at'] for r in rows] == [[4.1, 0.12, 11], [0.1, 0.12, 5], [0.1, 0.12, 5], [0.1, 0.12, 5]]
+    assert rows[-1]['gate'] == [[0, 4]]        # a shut way FireRed's own script holds keeps its cover
+    assert [line for line in said if 'lifted' in line] == ['world: A: cover.gfbmdl stands lifted (A:object:0)']

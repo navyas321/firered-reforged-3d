@@ -732,3 +732,13 @@ def test_a_trainer_moved_to_see_is_never_put_into_furniture():
     anchors.seeing(fr, free, walked, grid, (0, 5))
     bed = free["npc:1"]
     assert anchors.seeing(fr, cells, walked, grid, (0, 5), under={bed}) == ["npc:1"] and cells["npc:1"] != bed
+
+
+def test_two_swimmers_moved_into_the_water_take_two_cells():
+    """Route 21 (12-25): both swimmers were put on the one cell."""
+    place = {"tiles": [[0] * 5] * 3, "terrains": [2] * 15,
+             "npcs": [{"local_id": i, "at": [i, 0], "trainer_sight": 2, "movement": "MOVEMENT_TYPE_FACE_DOWN"} for i in (1, 2)]}
+    grid = ["....", "~~~~", "~~~~", "~~~~"]
+    walked = {(x, 0) for x in range(4)}
+    got = anchors.swimmers(place, {"npc:1": (1, 0), "npc:2": (1, 0)}, walked, grid, {})
+    assert len(got) == 2 and got[0][1] != got[1][1]

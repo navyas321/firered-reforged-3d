@@ -955,3 +955,68 @@ def test_one_moved_out_of_a_way_is_never_put_into_furniture():
     close.clear_used(layer, place, ground, under={shelf})
     moved = tuple(layer["cells"]["npc:1"])
     assert moved != shelf and moved != (3, 1) and moved in ground
+
+
+def test_a_line_walked_round_by_water_is_sealed_on_the_water_not_on_land_far_off():
+    """Vermilion (12-25): the one land cell far west where one starts to surf took the ticket check, with no sailor in sight."""
+    # one way round the line: a land cell far from it, one wide, then water three wide
+    water = {(x, 3) for x in range(3)}
+    floor = {(1, 0), (1, 1), (1, 4)} | {(x, 2) for x in range(3)} | water
+    leak = {"floor": floor | {(20, 0)}, "shut": {(20, 0)}, "line": "trigger:9,9", "sources": {(1, 0)}, "sinks": {(1, 4)}}
+    layer = lambda: {"cells": {"trigger:9,9": [20, 0]}, "triggers": []}
+    assert set(close.seal(dict(leak, layer=layer()), water)) <= water
+    assert close.seal(dict(leak, layer=layer())) == [(1, 1)], "with no water known, the first narrow place"
+
+
+def test_one_the_gate_puts_across_is_never_put_into_furniture():
+    """Silph Co. 5F and 7F (12-25): the worker was carried onto a shelf, the Rocket onto a chair."""
+    cells = lambda **more: case("cut", floor("......."), {"trees": [[3, 0]], "cells": {"npc:2": [5, 0]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)},
+                                {"npc:2": ["warp:0,0"]}, **more)
+    one = cells()
+    close.widen([one])
+    shelf = tuple(one["layer"]["cells"]["npc:2"])
+    two = cells(furnished={shelf})
+    close.widen([two])
+    assert tuple(two["layer"]["cells"]["npc:2"]) not in (shelf, (5, 0)) and two["layer"]["cells"]["npc:2"][0] < 3
+
+
+def test_a_story_line_takes_no_cell_where_a_cut_tree_already_parts_the_ways():
+    """Vermilion (12-25): the yard behind the Gym's tree got a second ticket check of its own."""
+    room = floor(".......",
+                 "###.###",
+                 ".......")
+    ticket = lambda **more: case("ticket", room, {"cells": {"trigger:1,0": [6, 0]}, "triggers": []}, {"warp:0,0": (0, 0), "warp:0,2": (0, 2)}, {},
+                                 lines={"trigger:1,0"}, **more)
+    assert (3, 1) not in close._trees_stand(ticket(cut_trees={(3, 1)}))["floor"]
+    one = ticket(cut_trees={(3, 1)})
+    close.widen([one])
+    assert one["layer"]["triggers"] == []
+    two = ticket()
+    close.widen([two])
+    assert two["layer"]["triggers"], "with no tree the line has to part them"
+
+
+def test_a_story_line_rings_no_hidden_item_with_cells_of_its_own():
+    """Route 23 (12-25): three of the Soul Badge guard's cells shut a hidden item into a pocket with no guard by it."""
+    room = floor(".........",
+                 ".........",
+                 ".........")
+    one = case("badge5", room, {"cells": {"trigger:4,0": [4, 0], "hidden:1,2": [7, 2]}, "triggers": []}, {"warp:0,0": (0, 0), "warp:8,0": (8, 0)},
+               {"hidden:1,2": ["warp:0,0"]}, lines={"trigger:4,0"})
+    close.widen([one])
+    cells = {tuple(c) for t in one["layer"]["triggers"] for c in t["cells"]}
+    at = tuple(one["layer"]["cells"]["hidden:1,2"])
+    assert at[0] < min(x for x, _ in cells) and not all((at[0] + dx, at[1] + dy) in cells or (at[0] + dx, at[1] + dy) not in room for dx, dy in close.STEPS)
+
+
+def test_a_story_line_takes_the_made_way_s_whole_width_and_nothing_more():
+    """FireRed's way is one cell, the made way two: the line covers both, each needed, and no cell beside them."""
+    room = floor("...###...",
+                 ".........",
+                 ".........",
+                 "...###...")
+    room = {c for c in room if not (3 <= c[0] <= 5 and c[1] in (0, 3))}
+    one = case("badge5", room, {"cells": {"trigger:4,1": [4, 1]}, "triggers": []}, {"warp:0,1": (0, 1), "warp:8,1": (8, 1)}, {}, lines={"trigger:4,1"})
+    close.widen([one])
+    cells = {tuple(c) for t in one["layer"]["triggers"] for c in t["cells"]} | {(4, 1)}
+    assert len(cells) == 2 and len({x for x, _ in cells}) == 1 and {z for _, z in cells} == {1, 2}
