@@ -1,0 +1,4 @@
+{"id":"old-second-floor-gone","areas":["tanoby_ruins_dilford_chamber","tanoby_ruins_liptoo_chamber","tanoby_ruins_monean_chamber","tanoby_ruins_rixy_chamber","tanoby_ruins_scufib_chamber","tanoby_ruins_viapois_chamber","tanoby_ruins_weepth_chamber"],
+"changes":"The Tanoby chambers no longer keep an old second floor and walls under the new ones",
+"gains":"With Brilliant Diamond, an updated game no longer draws two rooms through each other in the Tanoby chambers",
+"at":"2.1.7"}
