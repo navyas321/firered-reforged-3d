@@ -1430,7 +1430,7 @@ fn battle_fact(app: &App) -> String {
     let screen = app.world().resource::<super::super::battle_screen::Screen>();
     let Some(map) = sim.world.maps.iter().find(|m| m.id == sim.game.map) else { return "no map".into() };
     let at = sim.game.position;
-    let stage = if battle_stage::on_the_field(map) {
+    let stage = if battle_stage::on_the_field(map, sim.game.surf.is_some()) {
         "the spot".to_owned()
     } else {
         let cell = at.1 as usize * map.width() + at.0 as usize;
