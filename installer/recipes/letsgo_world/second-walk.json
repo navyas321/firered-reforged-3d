@@ -1,0 +1,15 @@
+{
+ "id": "second-walk",
+ "areas": [
+  "r025r0101",
+  "road024",
+  "t001r0301",
+  "town003",
+  "town009",
+  "resort_gorgeous_house",
+  "dotted_hole_sapphire_room"
+ ],
+ "changes": "A second walk in a scene starts where the first one ended",
+ "gains": "Clefairy walks into BILL's machine instead of turning back and vanishing",
+ "at": "2.1.5"
+}
