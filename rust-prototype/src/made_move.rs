@@ -2146,6 +2146,17 @@ mod tests {
     }
 
     #[test]
+    fn an_arc_starts_where_its_file_says_on_both_sides_of_ahead() {
+        // BILL's smoke (sita): a quarter circle about straight ahead, 45 degrees to each side.
+        let m = lone(r#"{"count":400,"life":50,"size":[5,5,5],"shape":"circle","radius":[100,100,100],"arc":1.5708,"arc_from":-0.7854,"follows":true}"#);
+        let at: Vec<[f32; 3]> = m.sprites(1., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().map(|s| s.pos).collect();
+        let share: Vec<f32> = at.iter().map(|p| p[0] / p[0].hypot(p[2])).collect();
+        let (low, high) = share.iter().fold((1f32, -1f32), |(l, h), &x| (l.min(x), h.max(x)));
+        assert_eq!(at.len(), 400);
+        assert!((-0.7072..-0.68).contains(&low) && (0.68..0.7072).contains(&high), "{low} {high}");
+    }
+
+    #[test]
     fn a_push_on_the_mouth_leaves_it_the_way_it_faces() {
         // FLAMETHROWER's fire: pushed up in its file, it leaves the mouth along the mouth's facing, not up into the air.
         let m = lone(r#"{"count":1,"life":50,"size":[5,5,5],"direction":[0,1,0],"push":10,"follows":true}"#);

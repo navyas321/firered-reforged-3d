@@ -143,6 +143,19 @@ def test_the_shape_particles_are_born_in():
     assert lg_particles.emitter('made', block(bytes_=[(0x838, 11)]))['shape'] == 'block'
 
 
+def test_lets_gos_arc_stands_by_its_middle_from_the_start_the_block_names():
+    def of(arc, start, random=0, shape=1):
+        return lg_particles.emitter('made', block(bytes_=[(0x838, shape), (0x839, random)], floats=[(0x840, arc), (0x848, start)]))
+    # Start 0: the middle is straight ahead, so the arc begins half of it to the other side.
+    assert of(1.5708, 0.0)['arc_from'] == -0.7854
+    # NASTY PLOT's two laughing marks: 40 and 320 degrees with 70 each, one the other's mirror.
+    one, other = of(1.2217, 0.6981), of(1.2217, 5.5851)
+    assert (round(one['arc_from'] + 1.2217 / 2, 3), round(other['arc_from'] + 1.2217 / 2, 3)) == (0.698, 5.585)
+    assert 'arc_from' not in of(3.1416, 1.5708)
+    assert 'arc_from' not in of(6.2832, 0.0)
+    assert 'arc_from' not in of(4.7124, 0.0, random=1)
+
+
 def test_brilliant_diamonds_falling_shape_and_blend():
     t = system(ForceModule={'enabled': True, 'x': constant(0.0), 'y': constant(9.0), 'z': constant(0.0)},
                ShapeModule={'enabled': True, 'type': 10, 'arc': {'value': 90.0}, 'radius': {'value': 1.0}, 'm_Scale': {'x': 1, 'y': 1, 'z': 1}})
