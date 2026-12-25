@@ -904,10 +904,12 @@ def model_of(shapes, wear, donor):
     {'wall'}) in place of the picture rows."""
     courses = {role: shapes[role] for role in shapes if role.startswith(COURSED)}
     shapes = {role: quads for role, quads in shapes.items() if role not in courses}
-    kinds = sorted({kind for role in shapes for kind in (wear[role][1] or {})} | {3})
-    data, polys = bytearray(), {}
+    kinds = sorted({kind for role in shapes for kind in (wear[role][1] or {}) if kind != 7} | {3})
+    buffers = {}      # whether its corners say a soil weight (a road of the floor's own soil layer) -> (data, {material: faces})
     for role, quads in sorted(shapes.items()):
         material, rows, repeat = wear[role]
+        soiled = 7 in (rows or {})
+        data, polys = buffers.setdefault(soiled, (bytearray(), {}))
         for q in quads:
             u, v = [q[1][i] - q[0][i] for i in range(3)], [q[2][i] - q[0][i] for i in range(3)]
             normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
@@ -915,7 +917,7 @@ def model_of(shapes, wear, donor):
             flat = max(p[1] for p in q) - min(p[1] for p in q) < EDGE
             along = 0 if abs(normal[2]) >= abs(normal[0]) else 2      # the picture runs along the side the face looks to
             high = max(p[1] for p in q)
-            at = len(data) // (4 * (6 + 2 * len(kinds)))
+            at = len(data) // (4 * (6 + 2 * len(kinds) + soiled))
             stored = [n / length for n in normal]
             if role in ('wall', 'pit') and not flat and stored[1] > COURSE_UP:      # flatter, the piece writer gives it the ground's picture
                 level = math.sqrt(1 - COURSE_UP * COURSE_UP) / (math.hypot(stored[0], stored[2]) or 1.0)
@@ -933,9 +935,13 @@ def model_of(shapes, wear, donor):
                     else:
                         values += [p[0] * repeat, p[2] * repeat]
                 data += struct.pack('<%df' % len(values), *values)
+                if soiled:
+                    data += struct.pack('<4B', 255, 255, 255, 255)
             polys.setdefault(material, []).extend([at, at + 1, at + 2, at, at + 2, at + 3])
     attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3)] + [dict(type=k, fmt=0, count=2) for k in kinds]
-    meshes = [dict(polys=[dict(material=m, faces=f) for m, f in sorted(polys.items())], attrs=attrs, data=bytes(data))] if polys else []
+    meshes = [dict(polys=[dict(material=m, faces=f) for m, f in sorted(polys.items())],
+                   attrs=attrs + ([dict(type=7, fmt=3, count=4)] if soiled else []), data=bytes(data))
+              for soiled, (data, polys) in sorted(buffers.items()) if polys]
     if courses:
         meshes.append(course_mesh(courses, wear))
     return dict(textures=donor['textures'], materials=donor['materials'], bones=[dict(name='ground', parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=(0, 0, 0))],

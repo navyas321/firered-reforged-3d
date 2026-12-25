@@ -68,7 +68,7 @@ MASK_ALONG = 0.24      # the picture's width a cell takes, as Let's Go lays it
 
 def soil_rows(rows):
     """A floor's picture rows (sample) with its blend read where it is clear: the soil whole, the road of a made ground."""
-    return {**rows, 5: [(0.0, 0.0, MASK_ALONG / 2), (0.0, 0.0, 1.0 - MASK_SOIL)]}
+    return {**rows, 5: [(0.0, 0.0, MASK_ALONG / 2), (0.0, 0.0, 1.0 - MASK_SOIL)], 7: ()}      # 7: a soil weight of 1 at every corner (model_of)
 
 
 def path_tile(material, textures, materials, sides, repeat):

@@ -1,0 +1,20 @@
+{
+ "id": "sevii-sand-paths",
+ "areas": [
+  "bond_bridge",
+  "green_path",
+  "kindle_road",
+  "memorial_pillar",
+  "one_island",
+  "resort_gorgeous",
+  "three_island",
+  "three_isle_port",
+  "treasure_beach",
+  "two_island",
+  "water_labyrinth",
+  "water_path"
+ ],
+ "changes": "The sand paths of the Sevii Islands are sand, and Memorial Pillar's stones are grey",
+ "gains": "The islands' paths look as FireRed draws them",
+ "at": "2.1.2"
+}
