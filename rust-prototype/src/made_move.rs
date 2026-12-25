@@ -2608,7 +2608,7 @@ mod tests {
 
     #[test]
     fn a_picture_is_laid_about_the_cards_middle_and_its_place_and_slide_are_taken_away() {
-        let one = Place { times: [2., 2.], slide: [0.1, 0.1], at: [0.25, 0.25], chance: [0.; 2] };
+        let one = Place { times: [2., 2.], slide: [0.1, 0.1], at: [0.25, 0.25], chance: [0.; 2], ..Default::default() };
         let [first, second, _] = placed(&[one], 3., 0.5, [3.; 6]).0;
         let at = -0.5 - 0.55;
         assert!(first.iter().zip([2., 2., at, at]).all(|(a, b)| (a - b).abs() < 1e-5), "{first:?}");
