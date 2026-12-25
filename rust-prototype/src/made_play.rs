@@ -43,9 +43,18 @@ pub(super) struct HeldHead {
 }
 
 impl HeldHead {
-    fn hold(&mut self, _serial: u32, _named: [Option<Vec3>; 8]) {}
-    fn point(&self, _node: u32) -> Option<Vec3> {
-        None
+    /// `named`: the model's points as they stand now; taken at a look's first frame only.
+    fn hold(&mut self, serial: u32, named: [Option<Vec3>; 8]) {
+        if self.look != Some(serial) {
+            (self.look, self.at) = (Some(serial), [named[2], named[6]]);
+        }
+    }
+    fn point(&self, node: u32) -> Option<Vec3> {
+        match node {
+            2 => self.at[0],
+            6 => self.at[1],
+            _ => None,
+        }
     }
 }
 
@@ -331,7 +340,7 @@ pub(super) fn draw(
     server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    (mut made, scene_depth): (Local<Made>, Option<Res<super::scene_depth::SceneDepth>>),
+    (mut made, scene_depth, mut held): (Local<Made>, Option<Res<super::scene_depth::SceneDepth>>, Local<HeldHead>),
     mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<MadeModel>)>,
     mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<InWorld>)>,
     // In pairs: a system takes sixteen at most.
@@ -404,11 +413,14 @@ pub(super) fn draw(
         }
         at
     };
-    // A camera is placed by the points that hold still: one that rode a head's idle motion would sway.
+    // A camera is placed by the points that hold still: one that rode a head's idle motion would sway. The user's mouth and
+    // head are the model's own, as they stood at the look's first frame.
+    held.hold(look.serial, points[0]);
     let still = |who: usize, node: u32| {
         let who = who.min(1);
         let node = node & !made_move::AHEAD;
-        anchor_at(hovering(layout.battler(sides[who]), floats[who], node), sides[who], heights[who], node, None)
+        let own = held.point(node).filter(|_| who == 0);
+        anchor_at(hovering(layout.battler(sides[who]), floats[who], node), sides[who], heights[who], node, own)
     };
     // The pace and lean of the two Pokemon (the others keep their own), and the trainers out of sight.
     let stage = m.stage(frame, anchor);
