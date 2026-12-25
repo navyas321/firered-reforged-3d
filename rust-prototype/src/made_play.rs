@@ -94,7 +94,10 @@ fn shot_pose(shot: Option<Shot>, anchor: impl Fn(usize, u32) -> Anchor, own: (Ve
             let by = |offset| Vec3::from(a.place(offset)) - Vec3::from(a.place([0.; 3]));
             return (own.0 + by(s.eye), own.1 + by(s.look), if s.fov > 0. { s.fov.to_radians() } else { own.2 });
         }
-        (Vec3::from(a.place(s.eye)), Vec3::from(a.place(s.look)), if s.fov > 0. { s.fov.to_radians() } else { GAME_LENS_DEGREES.to_radians() })
+        // A shot's x is one side of the row for both Pokemon, the target's own +x (a reading of Let's Go's files and one picture of
+        // it): the two face each other, so the user's is turned over.
+        let side = |[x, y, z]: [f32; 3]| [if s.who == 0 { -x } else { x }, y, z];
+        (Vec3::from(a.place(side(s.eye))), Vec3::from(a.place(side(s.look))), if s.fov > 0. { s.fov.to_radians() } else { GAME_LENS_DEGREES.to_radians() })
     })
 }
 
@@ -726,6 +729,41 @@ fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat, to_eye: Vec3) -> Quat
 
 #[cfg(test)]
 mod tests {
+
+    /// THUNDERBOLT's bolt is a mesh in its emitter's own plane, running from the root 6 m along the effect's +z. PIKACHU on the
+    /// player's side faces half a turn from the foe: the bolt runs the way PIKACHU faces, not away behind it.
+    #[test]
+    fn an_own_plane_mesh_turns_with_the_pokemon_it_hangs_on() {
+        use super::{made_move, mesh_scale, mesh_turn};
+        use bevy::prelude::{Quat, Vec3};
+        let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+            {"count":1,"life":60,"size":[0.6,0.6,0.6],"draw":"own","mesh":{"pos":[[0,0,0],[100,0,0],[0,0,1000]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}]}}"#;
+        let made = made_move::Made::parse(text).expect("the made-up move reads");
+        for (yaw, end) in [(std::f32::consts::PI, Vec3::new(0., 0., -6.)), (std::f32::consts::FRAC_PI_2, Vec3::new(6., 0., 0.))] {
+            let s = made.sprites(10., |_, _| made_move::Anchor { pos: [0.; 3], yaw }).remove(0);
+            let far = Vec3::from(s.pos) + mesh_turn("own", &s, Quat::IDENTITY, Vec3::Z) * (mesh_scale(&s) * Vec3::new(0., 0., 1000.));
+            assert!(far.abs_diff_eq(end, 1e-3), "turned {yaw}: {far}");
+        }
+    }
+
+    /// THUNDERBOLT's camera pans from the user's shot to the target's, both written to one side. The two face each other: the camera
+    /// stays on that side of the row the whole way and does not fly across it through the bolt.
+    #[test]
+    fn a_camera_keeps_to_one_side_of_the_row_from_the_user_to_the_target() {
+        use super::{made_move::{Anchor, Shot}, shot_pose};
+        use bevy::prelude::Vec3;
+        // The user at the origin facing +z, the target 6 m off facing it.
+        let anchor = |who: usize, _: u32| if who == 0 { Anchor { pos: [0.; 3], yaw: 0. } } else { Anchor { pos: [0., 0., 6.], yaw: std::f32::consts::PI } };
+        let own = (Vec3::new(1., 2., 3.), Vec3::ZERO, 0.7);
+        let of = |who, eye, look| shot_pose(Some(Shot { who, node: 5, eye, look, fov: 30., own: false }), anchor, own);
+        let (user, target) = (of(0, [300., 30., 350.], [50., 10., 0.]), of(1, [250., 40., 350.], [0., 20., 0.]));
+        for (share, side) in [(0., -3.0), (0.5, -2.75), (1., -2.5)] {
+            let eye = user.0.lerp(target.0, share);
+            assert!((eye.x - side).abs() < 1e-3, "at {share} of the way: {eye}");
+        }
+        assert!((user.0.z - 3.5).abs() < 1e-3 && (user.0.y - 0.3).abs() < 1e-3, "forward and height stay the user's own: {}", user.0);
+        assert!((user.1.x + 0.5).abs() < 1e-3, "the point looked at is on that side too: {}", user.1);
+    }
 
     /// HYPER BEAM's and HYDRO PUMP's beam is a half shell: laid along its flight and no more, its hollow faced the ground and the
     /// camera saw a level plate edge on. Rolled about its way, its own z axis points at the eye.
