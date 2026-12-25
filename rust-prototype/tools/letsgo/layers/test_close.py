@@ -955,3 +955,14 @@ def test_one_moved_out_of_a_way_is_never_put_into_furniture():
     close.clear_used(layer, place, ground, under={shelf})
     moved = tuple(layer["cells"]["npc:1"])
     assert moved != shelf and moved != (3, 1) and moved in ground
+
+
+def test_a_line_walked_round_by_water_is_sealed_on_the_water_not_on_land_far_off():
+    """Vermilion (12-25): the one land cell far west where one starts to surf took the ticket check, with no sailor in sight."""
+    # one way round the line: a land cell far from it, one wide, then water three wide
+    water = {(x, 3) for x in range(3)}
+    floor = {(1, 0), (1, 1), (1, 4)} | {(x, 2) for x in range(3)} | water
+    leak = {"floor": floor | {(20, 0)}, "shut": {(20, 0)}, "line": "trigger:9,9", "sources": {(1, 0)}, "sinks": {(1, 4)}}
+    layer = lambda: {"cells": {"trigger:9,9": [20, 0]}, "triggers": []}
+    assert set(close.seal(dict(leak, layer=layer()), water)) <= water
+    assert close.seal(dict(leak, layer=layer())) == [(1, 1)], "with no water known, the first narrow place"

@@ -851,16 +851,20 @@ def own_walls(layer, zone):
             row["what"] = "rock" if zone["cells"][z][x] == "~" else "tree"
 
 
-def seal(leak):
+SEAL_NEAR = 4      # cells from a line's own within which land is sealed as readily as water
+
+
+def seal(leak, water=()):
     """A story line walked round takes the fewest cells that part its two ways: -> them, laid onto its trigger line ([] where none do).
-    Never onto a way's own cell or another event's."""
+    Never onto a way's own cell or another event's. Land far from the line is taken only where no water will do: one surfs there late,
+    and walks there at once, so a player met the guard's words with no guard in sight (Vermilion's (40,29))."""
     layer, floor = leak["layer"], leak["floor"] - leak["shut"]
     named = {tuple(c) for k, c in layer["cells"].items() if not k.startswith("trigger")}
     named |= {tuple(c) for t in layer.get("triggers", []) if leak["line"] not in t["events"] for c in t["cells"]}  # nor another line's: a cell carries one scene
     on = lambda ends: {x for c in ends for x in ([c] if c in floor else [(c[0] + dx, c[1] + dy) for dx, dy in STEPS]) if x in floor}  # a door's cell: from beside it
     sources, sinks = on(leak["sources"]), on(leak["sinks"])
     near = lambda c: min(abs(c[0] - x) + abs(c[1] - y) for x, y in leak["shut"])
-    allowed = {c: 100 + near(c) for c in floor - named - sources - sinks}  # beside the line's own cells
+    allowed = {c: 100 + near(c) + (10 ** 5 if c not in water and near(c) > SEAL_NEAR else 0) for c in floor - named - sources - sinks}  # beside the line's own cells
     more = cut(floor, sources, sinks, allowed, leak.get("jumps", ()))  # a ledge hopped is a way round too
     if not more:
         return []
@@ -988,7 +992,7 @@ def lay(world, maps, field=None, hand=None):
             case["stops"], case["gate"] = stops, case["kind"]
     left = widen(cases)
     for leak in held.story_leaks(maps, zones, layers):
-        if not seal(leak):
+        if not seal(leak, {(x, z) for z, row in enumerate(zones[leak["layer"]["zone"]]["cells"]) for x, c in enumerate(row) if c == "~"}):
             left.append((leak["place"], "story", "%s is walked round and no cells part its ways" % leak["line"]))
     for layer in layers:
         own_walls(layer, zones[layer["zone"]])
