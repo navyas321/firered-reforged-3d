@@ -1539,3 +1539,11 @@ def test_a_wisp_is_not_an_edge(tmp_path):
         return opened(tmp_path, picture={'file': 'pictures/' + name, 'across': 1, 'down': 1})
     assert not said('wisp.png', range(20, 33), 45)       # 0.0045 of the border
     assert said('edge.png', range(128), 255)             # the whole lower border
+
+
+def test_a_solid_card_the_lens_carries_is_a_tint_over_the_view(tmp_path):
+    e = {'picture': ringed(tmp_path, 255, 255)}
+    made.open_cards({'a': [dict(e, picture=dict(e['picture']))]}, str(tmp_path), lens={'a'})
+    solid = {'picture': ringed(tmp_path, 255, 255)}
+    made.open_cards({'a': [solid]}, str(tmp_path), lens={'a'})
+    assert 'open_card' not in solid and opened(tmp_path, picture=ringed(tmp_path, 255, 255))

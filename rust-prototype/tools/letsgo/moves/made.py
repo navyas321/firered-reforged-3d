@@ -722,7 +722,7 @@ def square_ends(files, out_dir):
                 e['trail'] = {**e['trail'], 'solid_edge': True}
 
 
-def shows_at_border(name, e, out_dir, info=None):
+def shows_at_border(name, e, out_dir, info=None, lens=False):
     """Whether the picture of the emitter `e` of the particle file `name` still shows at the border of a cell (as the game samples
     it, where `info` says how it is stored)."""
     from PIL import Image, ImageChops
@@ -732,7 +732,7 @@ def shows_at_border(name, e, out_dir, info=None):
     alpha = _drawn(red, green, blue, alpha, e)
     across, down = picture.get('across', 1), picture.get('down', 1)
     # A camera file's solid card is a tint the game lays before the lens: it covers the view, so no edge of it is seen.
-    if '_cam' in name and alpha.getextrema()[0] >= 250:
+    if ('_cam' in name or lens) and alpha.getextrema()[0] >= 250:
         return False
     if picture.get('quarter'):                  # its cells are the picture's own, turned
         across, down = down, across
@@ -994,7 +994,7 @@ def rooted(name, e, out_dir):
     return abs(up) >= 0.45 and not e['picture'].get('quarter') and sides_shown(name, e, out_dir) == {3 if up > 0 else 2}
 
 
-def open_cards(files, out_dir, stretched=(), grids=None):
+def open_cards(files, out_dir, stretched=(), grids=None, lens=()):
     """Marks each flat particle of `files` whose picture still shows at the border of a cell: its card's straight edges are seen
     (the shape is another picture's, not read). A mesh has its own shape and a trail its own rule (`square_ends`).
     A sheet drawn twice along an axis is taken to hold half as many cells there where that closes the card (a reading from the
@@ -1002,7 +1002,8 @@ def open_cards(files, out_dir, stretched=(), grids=None):
     whole burst, not its two halves), which is otherwise not marked: its ends are its own shape.
     A file of `stretched` is a card drawn out from its root by a length step: it is meant to touch that one border; so is a card
     whose pivot is on the border it shows at. A card still open whose sheet other emitters of the game say another way (`grids`
-    {(picture, cells): {(across, down)}}, its `sheet_of`), and closed that way, takes it."""
+    {(picture, cells): {(across, down)}}, its `sheet_of`), and closed that way, takes it. A solid card of a file of `lens` is carried
+    before the camera: a tint over the view, whose edges are not seen."""
     for name, emitters in files.items():
         for e in emitters:
             drawn = e.get('picture', {}).pop('drawn', None)
@@ -1016,12 +1017,12 @@ def open_cards(files, out_dir, stretched=(), grids=None):
             # alpha is nothing its whole life is never drawn.
             unseen = e.get('distorts') or (e.get('alpha') and not any(k[1] > 0 for k in e['alpha']))
             sheet = e.pop('sheet_of', None)
-            if not (card(e) and not unseen and shows_at_border(name, e, out_dir)):
+            if not (card(e) and not unseen and shows_at_border(name, e, out_dir, lens=name in lens)):
                 continue
             told = e['picture'].get('across', 1), e['picture'].get('down', 1)
             for way in sorted((grids or {}).get((sheet, told[0] * told[1]), set()) - {told}):
                 e['picture']['across'], e['picture']['down'] = way
-                if not shows_at_border(name, e, out_dir):
+                if not shows_at_border(name, e, out_dir, lens=name in lens):
                     break
                 e['picture']['across'], e['picture']['down'] = told
             else:
@@ -1039,7 +1040,7 @@ def split(numbers, lets_go_has, diamond_has):
 
 
 # What the game's player does with a step (src/made_move.rs, src/made_play.rs), and what the battle's own stands in for.
-PLAYED = frozenset('particle_length particle_to_point away model_turn_to model_follow model_speed camera_to camera_reset camera_pos camera_shake particle particle_place particle_move particle_scale particle_turn '
+PLAYED = frozenset('camera_look_at camera_spot camera_pan camera_orbit particle_lens particle_length particle_to_point away model_turn_to model_follow model_speed camera_to camera_reset camera_pos camera_shake particle particle_place particle_move particle_scale particle_turn '
                    'particle_turn_to particle_follow particle_shake particle_stop particle_auto_turn particle_to_model particle_follow_model model model_place model_move model_scale model_turn '
                    'model_visible screen_colour screen_colour_on fade_in fade_out visible visible_others visible_all turn scale tint move_to move_pos feedback feedback_on '
                    'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to cry float blur blur_on background model_light tint_particles shadow_visible glare'.split())
@@ -1378,7 +1379,8 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
             from . import bd_particles
             bd_particles.settle(files, grids)
         square_ends(files, out_dir)
-        open_cards(files, out_dir, grids=grids)
+        carried = {s.get('handle') for s in move['steps'] if s['do'] == 'particle_lens'}
+        open_cards(files, out_dir, grids=grids, lens={s['file'] for s in move['steps'] if s['do'] == 'particle' and s.get('handle') in carried})
         if gated and lacks(move, files, models):
             continue
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
