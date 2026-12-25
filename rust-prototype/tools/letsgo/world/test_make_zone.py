@@ -1713,6 +1713,21 @@ def test_a_harbour_s_ferry_house_is_a_low_house_as_wide_as_fire_red_s_cells_with
     assert {(5, 4), (6, 4), (7, 4)} <= taken
 
 
+@pytest.mark.parametrize('below', [['~~~~~###~~~~~'] + ['~~~~#####~~~~'] * 2, ['~~~~~###~~~~~']])
+def test_a_ferry_house_keeps_its_full_width_where_the_first_row_s_end_cells_are_walked(below):
+    """Two Island and One Island: FireRed marks the hall's two end cells of the first row walked, water and wall all round them. The width was
+    read from that row's blocked cells alone and the house stood at 0.6 of its size. (One Island's map ends after that row.)"""
+    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~' + below[0][4:9].replace('~', '.') + '~~~~'] + below[1:]
+    zone = dict(zone='isle', kind='town', width=13, height=len(cells), cells=cells, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
+
+    class Houses:
+        def building(self, source, to, *cut):
+            return 'pieces/house.glb', set(), (-2.0, -3.0, 3.0, 1.0), 0.0, None
+    rows, _, _ = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Houses())
+    assert rows[0]['scale'] == [1, 1, 1], 'five cells, a house five wide'
+    assert rows[0]['at'][0] - ((-2.0 + 3.0) / 2 - 0.5) == 6.5, 'its middle over the five'
+
+
 def test_what_is_read_of_one_model_is_let_go_before_the_next_zone_is_made(tmp_path, monkeypatch):
     """gf2glb keeps every mesh it has decoded until it is told to let go. The maker makes every zone of the world in one process: held over
     them all, the stage's memory passed 11 GB."""
