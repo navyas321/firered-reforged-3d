@@ -73,7 +73,7 @@ def shut_in(open_, landings, doors, gates, switches, rocks=()):
     """The landings a gate shuts in: one comes down on the cell, meets a gate, walks to no other door and not to all it needs to open it. `open_`: the
     plan's floor, shut gates and door cells not in it; `doors`: each door's cells; `switches`: the cells the switches and signs
     lie on, one walked to or beside. `rocks`: where a boulder presses the switch, the boulders: one stands on the walked floor, no gate cell."""
-    out = []
+    out, open_ = [], open_ | (set(rocks) - gates)
     for at in sorted(landings):
         if at in gates:
             out.append(at)

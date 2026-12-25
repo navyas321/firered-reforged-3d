@@ -320,10 +320,7 @@ def widen_one(case):
     weight = {c: w + (WATCHED if c in seen_by else 0) for c, w in weight.items()}
     if take and case.get("gate") == case["kind"]:  # doors: where the plan has walls beside them
         weight = {c: w + (0 if in_a_gap(c, case["floor"]) else LOOSE) for c, w in weight.items()}
-    if take and case.get("gate") == case["kind"]:  # no cell that alone would shut a landing in away from its switch
-        had = set(_shut_in(case, set(now)))
-        stay |= {c for c in near - stay if set(_shut_in(case, set(now) | {c})) - had}
-        weight = {c: w for c, w in weight.items() if c not in stay}
+    weight = {c: w for c, w in weight.items() if c not in case.get("keep", ())}  # the walk a shut landing keeps (`widen`)
     pads = case.get("pads", ())
     through = set()  # walks between ways FireRed joins that the fewest cells would part: no cut takes them
     own = case.get("own", {})
@@ -527,6 +524,27 @@ def _shut_in(case, gates):
     """gates.shut_in over the case's floor with `gates` shut."""
     doors = case.get("doors", [])
     return gates_of.shut_in(case["floor"] - gates - set().union(set(), *doors), case.get("landings", ()), doors, gates, case.get("switches", set()), case.get("rocks", set()))
+
+
+def _walks_of(case, landing, gates):
+    """The shortest walk, the gate as it stood, from a landing to (or beside) a switch, and one to a boulder: what a grown gate leaves it."""
+    open_ = (case["floor"] | set(case.get("rocks", ()))) - gates - set().union(set(), *case.get("doors", ()))
+    out = set()
+    for want, beside in ((case.get("switches", set()), STEPS), (case.get("rocks", set()), ())):  # a boulder's own cell stays floor
+        came, todo = {landing: None}, deque([landing] if landing in open_ else [])
+        while todo:
+            at = todo.popleft()
+            if at in want or any((at[0] + dx, at[1] + dy) in want - gates for dx, dy in beside):
+                while at is not None:
+                    out.add(at)
+                    at = came[at]
+                break
+            for dx, dy in STEPS:
+                n = (at[0] + dx, at[1] + dy)
+                if n in open_ and n not in came:
+                    came[n] = at
+                    todo.append(n)
+    return out
 
 
 def _shut(case, layer):
@@ -734,7 +752,8 @@ def widen(cases):
         had = _lost(case, before, was)
         # walls first; where one would shut something for good, the gate takes every cell (it opens with its flag); else the leak stays
         first = set()
-        for attempt in (case, dict(case, never=(), fr_shut=lambda cell: None)):
+        attempts = [case, dict(case, never=(), fr_shut=lambda cell: None)]
+        for attempt in attempts:  # (a shut landing adds tries of its own, each leaving it more of its walks)
             why = widen_one(attempt)
             for ident, who in case.get("under", {}).items():
                 case["layer"]["cells"][ident] = list(case["layer"]["cells"][who])
@@ -752,7 +771,11 @@ def widen(cases):
                     prune(case, {tuple(c) for g in case["layer"].get("gates", []) for c in g["cells"]} - old)
                 out += [(case["place"], case["kind"], one) for one in why]
                 break
-            first = first or set(orphaned or {i for _, i in lost})
+            keep = attempt.get("keep", set())
+            more = keep | set().union(set(), *(_walks_of(case, i, {tuple(c) for g in before.get("gates", []) for c in g["cells"]}) for w, i in lost if w == "landing"))
+            if more != keep:
+                attempts.append(dict(attempt, keep=more))
+            first = first or set(orphaned or {"the landing at %d,%d" % i if w == "landing" else i for w, i in lost})
             case["layer"].clear()
             case["layer"].update(copy.deepcopy(before))
         else:

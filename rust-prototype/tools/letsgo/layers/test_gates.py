@@ -2,6 +2,7 @@
 import json
 import os
 import pytest
+import anchors
 import gates
 import things
 import walks
@@ -135,6 +136,11 @@ def test_a_gate_on_the_cell_one_comes_down_on_shuts_him_in():
     floor = {(0, 0), (1, 0), (2, 0)}
     assert gates.shut_in(floor - {(0, 0)}, {(0, 0)}, [], {(0, 0)}, {(2, 0)}) == [(0, 0)]
 
+def test_a_boulder_s_own_cell_is_floor_to_the_one_who_walks_up_to_it():
+    """The plan's floor leaves out the cells people stand on: the boulder is read as walked to all the same (Victory Road: read otherwise, every
+    landing stood shut in before the gate grew, and no growth was told apart)."""
+    assert gates.shut_in({(0, 0), (1, 0)}, {(0, 0)}, [], {(0, 1)}, {(1, 0)}, {(2, 0)}) == []
+
 WORLD = os.environ.get("FIRERED_MADE_WORLD")
 
 
@@ -153,3 +159,34 @@ def test_on_every_made_floor_with_a_switch_no_gate_shuts_a_landing_in():
         ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])} | shut | set().union(set(), *doors)
         stuck += [(layer["firered"], at) for at in gates.shut_in(ground, landings, doors, shut, switches, rocks)]
     assert not stuck, stuck
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_victory_road_2f_is_walked_from_the_1f_ladder_to_the_3f_ladder():
+    """From the ladder from 1F, the first barrier shut: a boulder and its switch are walked to. That barrier open: a ladder to 3F is. And
+    FireRed's own barrier for that switch stands where FireRed has it (its two cells are the layer's first gate)."""
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    layer = next((x for x in layers if x["firered"] == "victory_road_2f"), None)
+    if layer is None:
+        pytest.skip("this world holds no Victory Road 2F")
+    place, zone = maps["victory_road_2f"], zones[layer["zone"]]
+    named = {(n[0], n[1]): (n[2], n[3]) for n in layer["named"]}
+    first = [g for g in layer["gates"] if {named[(13, 10)], named[(13, 11)]} <= {tuple(c) for c in g["cells"]}]
+    assert len(first) == 1, "FireRed's barrier at (13, 10-11)"
+    var = first[0]["opens"][0]["var"]
+    ground = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"} | {tuple(c) for c in layer.get("open", [])}
+    ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])} | {tuple(c) for d in zone["doors"] for c in d["cells"]}
+    landing = next(tuple(d["arrive"]) for z in zones.values() for d in z.get("doors", []) if z["zone"] == "r023d0101" and d["to"] == layer["zone"])
+
+    def walked(open_vars):
+        shut = {tuple(c) for g in layer["gates"] if g.get("shut") and not {o.get("var") for o in g.get("opens", [])} & open_vars for c in g["cells"]}
+        got = set(anchors.distances(ground - shut, landing)) if landing in ground - shut else set()
+        return got | {(x + dx, z + dz) for x, z in got for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))} - shut
+
+    shut_first = walked(set())
+    rocks = [tuple(layer["cells"]["npc:%d" % n["local_id"]]) for n in place["npcs"] if n["graphics"].endswith("PUSHABLE_BOULDER")]
+    assert any(r in shut_first for r in rocks), "a boulder"
+    assert tuple(layer["cells"]["trigger:2,19"]) in shut_first, "its switch"
+    up = [tuple(layer["cells"]["warp:%d,%d" % tuple(w["at"])]) for w in place["warps"] if w["map"] == "victory_road_3f"]
+    assert not any(c in shut_first for c in up), "the boulder is still needed: no ladder to 3F round the barrier"
+    assert any(c in walked({var}) for c in up), "a ladder to 3F"
