@@ -3,7 +3,7 @@
 //! people, signs, hidden items, scripts, music and weather, each moved to the zone's cell the layer names. FireRed's warps are dropped:
 //! the zone's doors are the warps. The world alone is what stands with no layer.
 use crate::world_zone::Side;
-use crate::{Cell, EAST, Map, NORTH, SOUTH, WEST, World, actors, route};
+use crate::{Cell, EAST, LANE, Map, NORTH, SOUTH, WEST, World, actors, route};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -826,6 +826,23 @@ fn stand_things(map: &mut Map, layer: &Layer) -> Result<(), String> {
     Ok(())
 }
 
+/// A made cell holds one warp. A door of the zone's can be two cells wide with one of them the made door's cell (Silph Co.'s 10th
+/// floor: the stairs' and the lift's), and the first warp of a cell is the one taken: the zone's door gives that cell up and keeps
+/// its others. A way that stands on this cell alone is left.
+fn yield_cell(map: &mut Map, at: Cell, to: &str) {
+    let given: Vec<usize> = map.warps.iter().enumerate()
+        .filter(|(_, w)| w.at == at && w.map != to && map.warps.iter().any(|o| o.map == w.map && o.at != at))
+        .map(|(i, _)| i)
+        .collect();
+    for i in given.iter().rev() {
+        map.warps.remove(*i);
+        map.door_faces.remove(*i);
+    }
+    if !given.is_empty() {
+        map.warps.iter_mut().enumerate().filter(|(_, w)| w.source_index != LANE).for_each(|(i, w)| w.source_index = i);
+    }
+}
+
 /// A place of the game's own lies on a way of FireRed's: each of its doors names one of FireRed's warps (`to`'s `event`). That warp now
 /// leads to this door, and this door back to the cell the warp stands on. The door on the place's near edge is left southward, any other
 /// northward.
@@ -1498,6 +1515,7 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
             return Err(format!("{place}: a made door on a cell that is not walked, {at:?}"));
         }
         map.behaviors[at.1 as usize * width + at.0 as usize] = 0x64; // MB_NORTH_ARROW_WARP: the door is in the wall north of the cell
+        yield_cell(map, at, &to);
         map.warps.push(crate::Warp { at, map: to, to: cell, source_index: map.warps.len(), to_indoor: None });
         map.door_faces.push(crate::SOUTH);
         if is_door {
@@ -1646,6 +1664,26 @@ mod tests {
         assert!(world.maps.iter().all(|m| m.id != "house"), "no old map stands");
         assert!(world.maps.iter().all(|m| m.warps.iter().all(|w| w.map != "house")), "no way leads to it");
         assert_eq!(fallbacks(&world), ["house: no zone of the made world holds it, it is left out", "town: its way to house at Cell(8, 0) is left out"]);
+    }
+
+    /// BUG (Silph Co. 10F, 12-25): one press up from before the lift took the player down the stairs to 11F: the zone's two-cell stair
+    /// door held the lift door's cell, and the first warp of a cell is taken.
+    #[test]
+    fn a_made_door_takes_its_cell_from_the_zone_s_wider_door() {
+        let mut town = zone("mt", &["....#", ".....", ".....", "....."]);
+        town.doors = vec![Door { cells: vec![Cell(2, 0), Cell(3, 0)], dir: None, to: "mh".into(), arrive: Cell(1, 2), face: Side::North }];
+        let zones = ZonePlaces(vec![town, zone("mh", &["....", "....", "...."]), zone("mr", &[".."])]).world(&|_, _| true).unwrap();
+        let (_, _, mut present) = made();
+        present.maps[0].warps = vec![crate::Warp { at: Cell(7, 7), map: "mr".into(), to: Cell(0, 0), source_index: 0, to_indoor: None }];
+        let layers: Vec<Layer> = serde_json::from_value(json!([
+            {"zone": "mt", "firered": "town", "doors_made": [{"cell": [3, 0], "event": "warp:7,7"}]},
+            {"zone": "mh", "firered": "house"}
+        ])).unwrap();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let town = world.map("town");
+        let at = |c: Cell| town.warps.iter().filter(|w| w.at == c).map(|w| w.map.as_str()).collect::<Vec<_>>();
+        assert_eq!((at(Cell(2, 0)), at(Cell(3, 0))), (vec!["house"], vec!["mr"]), "one warp a cell, the made door's on its own");
+        assert_eq!(town.door_faces.len(), town.warps.len());
     }
 
     #[test]
