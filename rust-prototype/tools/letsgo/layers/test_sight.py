@@ -1,5 +1,7 @@
 """Everyone shows from play's camera: the judge's shapes, written here."""
+import json
 import math
+import os
 
 import numpy as np
 
@@ -102,3 +104,11 @@ def test_nobody_is_moved_into_a_way_s_one_cell():
     floor = {(x, 0) for x in range(5)} | {(x, 2) for x in range(5)} | {(2, 1)}
     ways = [{(0, 0)}, {(0, 2)}]
     assert sight.parts(floor, (2, 1), ways) and not sight.parts(floor, (0, 1), ways) and not sight.parts(floor, (3, 0), ways)
+
+
+def test_the_list_of_those_left_gives_each_one_of_the_four_reasons():
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "stays_hidden.json"), encoding="utf-8") as f:
+        rows = json.load(f)
+    reasons = {sight.COUNTER_REASON, sight.NO_CELL, sight.SIGHT_REASON, sight.WALK_REASON}
+    assert rows and all(set(r) == {"place", "event", "cell", "reason"} and r["reason"] in reasons for r in rows)
+    assert len({(r["place"], r["event"]) for r in rows}) == len(rows)
