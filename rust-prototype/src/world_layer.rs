@@ -1686,6 +1686,23 @@ mod tests {
         assert_eq!(town.door_faces.len(), town.warps.len());
     }
 
+    /// BUG (Silph Co. 8F, 12-25): the lift put the player out where the nearest anchor moved FireRed's door cell, a stair door's cell,
+    /// while the made lift door stood elsewhere on the floor.
+    #[test]
+    fn a_ride_to_a_made_door_s_warp_ends_on_that_door() {
+        let mut town = zone("mt", &["....#", ".....", ".....", "....."]);
+        town.doors = vec![Door { cells: vec![Cell(2, 0)], dir: None, to: "mh".into(), arrive: Cell(1, 2), face: Side::North }];
+        let zones = ZonePlaces(vec![town, zone("mh", &["....", "....", "...."]), zone("mr", &[".."])]).world(&|_, _| true).unwrap();
+        let (_, _, mut present) = made();
+        present.maps[0].warps = vec![crate::Warp { at: Cell(7, 7), map: "mr".into(), to: Cell(0, 0), source_index: 0, to_indoor: None }];
+        let layers: Vec<Layer> = serde_json::from_value(json!([
+            {"zone": "mt", "firered": "town", "doors_made": [{"cell": [3, 2], "event": "warp:7,7"}]},
+            {"zone": "mh", "firered": "house"}
+        ])).unwrap();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        assert_eq!(world.zone_cell("town", Cell(7, 7)), Cell(3, 2));
+    }
+
     #[test]
     fn a_laid_zone_is_firered_s_place_on_the_zone_s_ground() {
         let world = laid_world();
