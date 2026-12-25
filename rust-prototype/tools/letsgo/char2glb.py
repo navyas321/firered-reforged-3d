@@ -184,6 +184,14 @@ def char_extras(g, m, mat, texdir, base_tex):
                 rim_color=list(c.get('RimColor', (1, 1, 1))), base_color=[1, 1, 1],
                 deep_color=list(c.get('DeepShadowColor', (0.49, 0.52, 0.7))), scroll=[0] * 8)
 
+def by_facing(mat):
+    """An Fx material whose first picture is looked up by how the surface faces the eye (`Tex01_UVW` 1) and picks between two
+    constants (`SubColor_Tex1Enable`): ConstantColor01 where it is white, ConstantColor02 where it is black."""
+    switches = mat['switches']
+    return bool((mat.get('shader') or '').startswith('Fx') and switches.get('Tex01Enable') and switches.get('SubColor_Tex1Enable')
+                and (mat.get('values') or {}).get('Tex01_UVW') == 1 and mat['colors'].get('ConstantColor02'))
+
+
 def fx_colour(m, mat, texdir):
     """Let's Go's effect shaders (FxDefault01, FxMulti01 ...) keep a piece's colour where the character reader does not look, so the effect
     models came out white. In this order: the colour constant ConstantColor01 where it is not white (the whips, the hands, the tail, the
@@ -196,6 +204,8 @@ def fx_colour(m, mat, texdir):
     def constant(key):
         c = mat['colors'].get(key)
         return tuple(c[:3]) if c and min(c[:3]) < 0.99 else None
+    if by_facing(mat):      # the second constant is the body; the first is the glint the game lays on (`made.look_of`)
+        return None, tuple(mat['colors']['ConstantColor02'][:3])
     choice = (mat.get('values') or {}).get('Tex01_Color_Choice') if mat['switches'].get('Tex01Enable') else None
     first = constant('ConstantColor01')
     if choice == 1:      # the file names the constant, white too

@@ -248,8 +248,14 @@ def look_of(materials):
     the game draws them unshaded, and lights their edge with `FresnelColor` times `FresnelStrengthCol`. That the edge is one minus
     the facing of the surface to the eye, to `FresnelPowerCol`, is read from the values' names; `inner` is the material that says
     `Def0_OneMin1_FreCol` 1, lit towards the middle instead."""
+    import char2glb
     out = {}
     for m in materials:
+        # A stripe down the middle: the picture is half white at 0.22 and 0.78 of its width, as 0.83 to the fourth is a half.
+        if char2glb.by_facing(m):
+            one, two = m['colors'].get('ConstantColor01', (1, 1, 1)), m['colors']['ConstantColor02']
+            out[m['name']] = {'rim': [round(a - b, 4) for a, b in zip(one[:3], two[:3])], 'power': 4.0, 'inner': True}
+            continue
         if not (m.get('shader') or '').startswith('Fx') or min(m['colors'].get('Shadow_Color', (1, 1, 1))[:3]) < 0.99:
             continue
         look = {'rim': [0.0, 0.0, 0.0], 'power': 1.0}
@@ -263,12 +269,39 @@ def look_of(materials):
     return out
 
 
-def looks_of(models, held, materials):
+def animation_of(waza, animation):
+    """The material tracks of an effect model's own animation (`material_anim.decode`), named by its `.gfbanmcfg`; None where the
+    model has none or its animation moves no material."""
+    import material_anim
+    if not animation:
+        return None
+    path = os.path.join(waza, 'model', animation[:-len('cfg')] if animation.endswith('cfg') else animation)
+    if not os.path.exists(path):
+        return None
+    with open(path, 'rb') as f:
+        try:
+            return material_anim.decode(f.read())
+        except material_anim.MaterialAnimError:
+            return None
+
+
+def looks_of(models, held, materials, animation=lambda name: None):
     """{a model's .glb: look_of its materials} for the models of `models` (models_of's) that have any; `materials(source)` reads
     the materials of the game's model `held` (effects.json's `models`) names as that one's source."""
     out = {}
     for name, file in models.items():
-        look = look_of(materials(held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']))
+        model = held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]
+        read = materials(model['source'])
+        look = look_of(read)
+        moving = animation(model.get('animation')) if look else None
+        for m in read:
+            if m['name'] not in look:
+                continue
+            if m.get('switches', {}).get('DepthTest') is False:
+                look[m['name']]['through'] = True
+            track = ((moving or {}).get('materials', {}).get(m['name'], {})).get('Alpha_Multiply')
+            if track:
+                look[m['name']]['alpha'] = [[round(f / moving['fps'], 3), round(v, 4)] for f, v in track['keys']]
         if look:
             out[file] = look
     return out
@@ -1006,7 +1039,8 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                         in_step(made['files'][file][i], table)
             made['models'] = models_of(move, manifest.get('models', {}))
             made['animated'] = animated_of(made['models'], manifest.get('models', {}))
-            made['looks'] = looks_of(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))
+            made['looks'] = looks_of(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source),
+                                     lambda animation: animation_of(waza, animation))
             made['states'] = states_of(made['models'], manifest.get('models', {}))
             lay(made['files'], infos, out_dir)
             square_ends(made['files'], out_dir)

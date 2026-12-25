@@ -35,6 +35,18 @@ pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32, own: Op
 }
 use std::collections::HashMap;
 
+/// How far a push (in shares of the target's own size) has thrown the target's body, away from the user.
+pub(super) fn pushed_by(user: Vec3, target: Vec3, push: f32, height: f32) -> Vec3 {
+    let mut away = target - user;
+    away.y = 0.;
+    away.normalize_or_zero() * push * height
+}
+
+/// A model's own point with the push taken out: a piece put on the target stays where it was put.
+pub(super) fn unpushed(own: Option<Vec3>, by: Vec3) -> Option<Vec3> {
+    own.map(|p| p - by)
+}
+
 /// A Pokemon whose model says no height counts as this tall (metres).
 const HEIGHT_M: f32 = 0.7;
 /// Where a camera of the game's looks from the battle's own place, the point looked at is this far ahead.
@@ -88,6 +100,10 @@ pub(super) struct MadeModel {
 
 /// Gives an effect model's unshaded materials their own drawing, ahead of the swap that would light them as a Pokemon's
 /// (the model's parts come with its scene, a few frames after it).
+/// A part whose alpha follows its look's keys, from the alpha its own material had.
+#[derive(Component)]
+pub(super) struct Faded(Look, f32);
+
 pub(super) fn glow(
     mut c: Commands,
     models_up: Query<(Entity, &MadeModel)>,
@@ -107,12 +123,23 @@ pub(super) fn glow(
                 AlphaMode::Mask(cut) => cut,
                 _ => 0.,
             };
+            let mut colour = LinearRgba::from(base.base_color).to_vec4();
+            let own = colour.w;
+            colour.w *= look.alpha_at(model.secs);
+            // A part that fades or lies over everything is drawn after what is solid.
+            let alpha = match base.alpha_mode {
+                AlphaMode::Opaque | AlphaMode::Mask(_) if look.through || !look.alpha.is_empty() => AlphaMode::Blend,
+                mode => mode,
+            };
             let glowing = Glowing {
-                colour: LinearRgba::from(base.base_color).to_vec4(),
+                colour,
                 rim: Vec3::from(look.rim).extend(look.power),
                 mode: Vec4::new(cut, if look.inner { 1. } else { 0. }, 0., 0.),
             };
-            let glow = glows.add(Glow { glowing, picture: base.base_color_texture.clone(), alpha: base.alpha_mode });
+            let glow = glows.add(Glow { through: look.through, glowing, picture: base.base_color_texture.clone(), alpha });
+            if !look.alpha.is_empty() {
+                c.entity(part).try_insert(Faded(look, own));
+            }
             c.entity(part).try_remove::<MeshMaterial3d<StandardMaterial>>().try_insert((MeshMaterial3d(glow), LgSeen, bevy::light::NotShadowCaster));
         }
     }
@@ -160,8 +187,16 @@ pub(super) fn pose(
     models_up: Query<(Entity, &MadeModel)>,
     children: Query<&Children>,
     mut players: Query<(&mut AnimationPlayer, Option<&AnimationGraphHandle>)>,
+    faded: Query<(&MeshMaterial3d<Glow>, &Faded)>,
+    mut glows: ResMut<Assets<Glow>>,
 ) {
     for (root, model) in &models_up {
+        for part in children.iter_descendants(root) {
+            let Ok((worn, fade)) = faded.get(part) else { continue };
+            if let Some(mut glow) = glows.get_mut(&worn.0) {
+                glow.glowing.colour.w = fade.1 * fade.0.alpha_at(model.secs);
+            }
+        }
         let Some((graph, node)) = &model.clip else { continue };
         for part in children.iter_descendants(root) {
             let Ok((mut player, worn)) = players.get_mut(part) else { continue };
@@ -331,10 +366,15 @@ pub(super) fn draw(
         who += 1;
         at
     });
+    let frame = m.frame(look.turn, look.t);
+    // A pushed target's body is thrown back from what was put on it (`move_screen` moves it by the same).
+    let by = if look.at_self { Vec3::ZERO } else { pushed_by(layout.battler(sides[0]), layout.battler(sides[1]), m.push(&look.move_id, look.turn, frame), heights[1]) };
     let anchor = |who: usize, node: u32| {
         let who = who.min(1);
         let (ahead, node) = (node & made_move::AHEAD != 0, node & !made_move::AHEAD);
-        let mut at = anchor_at(layout.battler(sides[who]), sides[who], heights[who], node, points[who].get(node as usize).copied().flatten());
+        let own = points[who].get(node as usize).copied().flatten();
+        let own = if who == 1 { unpushed(own, by) } else { own };
+        let mut at = anchor_at(layout.battler(sides[who]), sides[who], heights[who], node, own);
         if let Some(way) = ways[who].get(node as usize).copied().flatten().filter(|_| ahead) {
             at.pos = (Vec3::from(at.pos) + way).to_array();
         }
@@ -345,7 +385,6 @@ pub(super) fn draw(
         let who = who.min(1);
         anchor_at(layout.battler(sides[who]), sides[who], heights[who], node, None)
     };
-    let frame = m.frame(look.turn, look.t);
     // The pace and lean of the two Pokemon (the others keep their own), and the trainers out of sight.
     let stage = m.stage(frame, anchor);
     for (_, mut ch) in &mut pokemon {
@@ -738,6 +777,16 @@ mod tests {
         assert!(near(pos, [1.5, 2.2, 3.1]), "{pos:?}");
         assert!(near(along.expect("it flies"), [1., 0., 0.]), "{along:?}");
         assert!(near(strip[0].0, [2., 2., 3.]), "{strip:?}");
+    }
+
+    #[test]
+    fn a_piece_s_place_on_a_pushed_body_is_where_it_stood_unpushed() {
+        let (user, target) = (Vec3::ZERO, Vec3::new(0., 0., -2.));
+        let by = pushed_by(user, target, 0.4, 0.5);
+        assert!(by.distance(Vec3::new(0., 0., -0.2)) < 1e-6, "{by}");
+        let own = Vec3::new(0., 0.25, -2.);
+        let at = Vec3::from(anchor_at(target, 1, 0.5, 5, unpushed(Some(own + by), by)).pos);
+        assert!(at.distance(own) < 1e-6, "{at}");
     }
 
     #[test]
