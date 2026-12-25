@@ -3255,6 +3255,24 @@ def test_a_let_s_go_room_s_shut_cell_wears_that_room_s_own_wall(tmp_path):
     assert [row['model'] for row in out] == ['pieces/dress_wall-silph-wall03.glb'] and files == {out[0]['model']}, 'the wall with the most faces'
 
 
+def test_two_quiz_desk_cells_side_by_side_are_one_low_desk_of_let_s_go_s_and_their_own_thing_is_not_drawn_over():
+    """D-1876: Cinnabar's quiz machines stand as Let's Go's own quiz desk, its seat and mount alone, foot on the floor."""
+    class Pieces:
+        world, made, low = '.', {}, {'pieces/desk.glb': 0.37}
+
+        def part(self, zone, word, one=False):
+            assert (zone, word) == ('t009gym01', make_zone.QUIZ_DESK)
+            return 'pieces/desk.glb', {'maps/desk.png'}, 1.72, False
+
+        def piece(self, *a):
+            raise AssertionError(a)
+    room = dict(zone='t009gym01', kind='room', source=dict(room='t009gym/t009gym01_00'))
+    rows = [dict(cell=c, what='quiz desk') for c in ([16, 17], [17, 17], [11, 9], [12, 9])] + [dict(cell=[14, 18], what=make_zone.THEIRS)]
+    out, files = make_zone.made_blocked(rows, room, Pieces(), print)
+    assert [(r['model'], r['at']) for r in out] == [('pieces/desk.glb', [12.0, -0.37, 9.5]), ('pieces/desk.glb', [17.0, -0.37, 17.5])]
+    assert files == {'pieces/desk.glb', 'maps/desk.png'} and make_zone.made_gates.DESK_TOP <= 0.65
+
+
 def test_wall_cells_side_by_side_are_one_length(tmp_path):
     """A wall of ours stood one block a cell read as steps (BUG-20759543): four in a row are one piece four long, a turned arm its own."""
     (tmp_path / 'models').mkdir()
