@@ -30,6 +30,15 @@ mod tests {
         }
     }
 
+    /// MT-6: the speech bubble is the Master Trainers' alone; it went by "300 and up", so an added tree carried one (BUG-5e1a7b4b).
+    #[test]
+    fn only_a_master_trainer_s_number_carries_the_bubble() {
+        let bubbles = |ids: &[u16]| ids.iter().filter(|&&id| is_master(id)).count();
+        assert_eq!(bubbles(&[300, 301, 451, 740, 741]), 5);
+        assert_eq!(bubbles(&[1, 127, 199, 200, 255, 299, 452, 739, 742, 799, 800, 899]), 0);
+        assert_eq!((1..=899).filter(|&id| is_master(id)).count(), 154);
+    }
+
     #[test]
     fn no_two_objects_of_a_map_share_a_number_and_each_is_in_its_row() {
         let theirs = crate::actors::Data::file_source();
