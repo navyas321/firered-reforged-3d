@@ -109,6 +109,17 @@ pub fn rows(trainer: bool, own: Option<[Ball; SLOTS]>, foe: Option<[Ball; SLOTS]
     if trainer { [own, foe] } else { [None, None] }
 }
 
+/// A side's row as far as the opening has got (Let's Go's order, seen in its frames): None: no row yet; Some(n): the first n slots show
+/// their balls, the rest are hollow rings. Both rows are whole for the rest of the battle (D-575).
+pub(super) fn row_state(side: usize, player: &super::battle_director::Player) -> Option<usize> {
+    player.row(side)
+}
+
+/// `balls` with the first `n` slots put in.
+pub fn filled(balls: [Ball; SLOTS], n: usize) -> [Ball; SLOTS] {
+    std::array::from_fn(|i| if i < n { balls[i] } else { Ball::Empty })
+}
+
 /// A side's ball row as a node: it hangs under its card (absolute, `top: 100%`), the player's under the left end, the trainer's under the right
 /// end, so it takes no room in the card and both sides' cards stand on one line with or without it (the owner's find, 0.17.3).
 pub fn tray_node(side: usize) -> Node {
@@ -151,7 +162,12 @@ pub(super) fn live(screen: &battle_screen::Screen, field: &Field, session: &Sess
             balls
         });
         // D-575: in a trainer battle both rows stay up for the whole battle (the owner's find of 2026-12-07: they vanished after the opening).
-        rows(true, Some(own), foe)
+        let put = |side: usize, balls: [Ball; SLOTS]| match director.filter(|d| d.directing()) {
+            Some(d) => row_state(side, &d.player).map(|n| filled(balls, n)),
+            None => Some(balls),
+        };
+        let [own, foe] = rows(true, Some(own), foe);
+        [own.and_then(|b| put(0, b)), foe.and_then(|b| put(1, b))]
     } else {
         [None, None]
     }
