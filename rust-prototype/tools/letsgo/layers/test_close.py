@@ -857,3 +857,19 @@ def test_two_who_hold_a_way_one_cell_wide_never_stand_on_one_cell():
     assert close.widen([one]) == []
     cells = one["layer"]["cells"]
     assert cells["npc:1"] != cells["npc:2"] and [4, 1] in cells.values()
+
+
+def test_a_door_is_not_parted_on_a_cell_a_trainer_watches():
+    """Silph 5F, 6F and 9F: a cell that stopped the way lay right before a standing trainer, who then saw nobody until the door opened."""
+    one = case("cardkey", ROOM, {"gates": [{"cells": [[3, 0]], "model": None, "make": "barrier"}], "cells": {}},
+               {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, gate="cardkey", watched={(3, 1), (3, 2)})
+    assert close.widen([one]) == []
+    shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
+    assert not close._flood(ROOM - shut, {(0, 0)}) & {(6, 0)} and not shut & {(3, 1), (3, 2)}, shut
+
+
+def test_the_cells_a_trainer_watches_run_as_far_as_firered_s_floor_lets_him_see():
+    import checks
+    place = {"tiles": [[0] * 5], "cells": [0, 0, 0, 1 << 10, 0],
+             "npcs": [{"local_id": 1, "at": [0, 0], "movement": "MOVEMENT_TYPE_FACE_RIGHT", "trainer_sight": 4}]}
+    assert checks.watched(place, {"npc:1": [7, 5]}) == {(8, 5), (9, 5)}
