@@ -62,6 +62,7 @@ pub struct Step {
     pub motion: u32,
     pub offset: [f32; 3],
     /// A follow step: where the model's named point stands, a frame a place from the step's start (the last one stays).
+    #[serde(deserialize_with = "points")]
     pub point: Vec<[f32; 3]>,
     /// Per cent of the way a travel goes (0: not said, all of it).
     pub rate: f32,
@@ -99,8 +100,24 @@ pub struct Step {
     pub axis: u32,
     /// `particle_length`: the length its card has as made, in the game's units (the file's 50 is 0.5 m).
     pub base: f32,
-    /// `particle_to_point`: the height is a trainer's waist's, whatever `pos` says.
-    pub waist: bool,
+    /// `particle_to_point`: 1: the height is a trainer's waist's, whatever its point says.
+    pub waist: u32,
+    /// `particle_to_point`: how many frames it takes to get there (0: at once).
+    pub frames: f32,
+}
+
+/// A step's `point`: a follow step's places, one a frame, or the one place a particle is sent to.
+fn points<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<[f32; 3]>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Said {
+        One([f32; 3]),
+        Each(Vec<[f32; 3]>),
+    }
+    Ok(match Said::deserialize(from)? {
+        Said::One(place) => vec![place],
+        Said::Each(places) => places,
+    })
 }
 
 /// The screen's feedback at a frame: `weight` of the last picture over the new one, that picture at `zoom` of its size, turned
@@ -1373,7 +1390,8 @@ impl Made {
                 Some("_to_point") => {
                     let beside = anchor(s.who.min(1), 0);
                     yaw = beside.yaw;
-                    beside.place([s.pos[0], if s.waist { WAIST } else { s.pos[1] }, s.pos[2]])
+                    let Some(&[x, y, z]) = s.point.first() else { continue };
+                    beside.place([x, if s.waist != 0 { WAIST } else { y }, z])
                 }
                 // To a model: where that one stands at this frame (its node is not read).
                 Some("_to_model") => self.placed("model", s.model as u32, s.at, anchor).0,
@@ -1387,7 +1405,9 @@ impl Made {
                 _ => continue,
             };
             let from = now.unwrap_or(to);
-            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            // A particle sent to a point says its own time on the way; any other change runs over its step.
+            let over = if s.what.ends_with("_to_point") { s.frames } else { s.to - s.at };
+            let k = if over > 0. { ((frame - s.at) / over).clamp(0., 1.) } else { 1. };
             now = Some(std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k));
         }
         // A particle that goes with a model stands where that one does at every frame, `offset` beside it, from its step on.
@@ -2039,11 +2059,11 @@ mod tests {
             r#"{"format":1,"marks":{"unseen":36},"view":{"name":"ee610","fps":60,"avoid":[],"fov":[0.5],"position":[[0,1,5]],"rotation":[[0,0,0,1]]},
               "move":{"rate":60,"end":87,"steps":[
                 {"at":11,"to":55,"do":"particle","handle":1,"file":"line"},
-                {"at":11,"to":11,"do":"particle_to_point","handle":1,"who":0,"pos":[250,0,-500],"waist":true},
+                {"at":11,"to":55,"do":"particle_to_point","handle":1,"point":[250,0,-500],"waist":1,"frames":0},
                 {"at":12,"to":22,"do":"particle_length","handle":1,"who":0,"node":15,"base":50},
                 {"at":37,"to":84,"do":"particle","handle":2,"file":"swirl"},
                 {"at":37,"to":37,"do":"particle_place","handle":2,"who":0,"node":15,"pos":[0,0,0]},
-                {"at":39,"to":84,"do":"particle_to_point","handle":2,"who":0,"pos":[250,0,-500],"waist":true},
+                {"at":39,"to":84,"do":"particle_to_point","handle":2,"point":[250,0,-500],"waist":1,"frames":12},
                 {"at":21,"to":35,"do":"scale","who":0,"scale":[0.01,0.01,0.01]},
                 {"at":36,"to":36,"do":"visible","who":0,"visible":0}]},
               "files":{"line":[{"count":1,"every":100,"duration":1,"life":100,"size":[40,50,70],"draw":"flat","follows":true}],
@@ -2077,7 +2097,7 @@ mod tests {
         let m = ball_light();
         let swirl = |frame: f32| m.sprites(frame, subject).into_iter().find(|s| s.file == "swirl").expect("the swirl lives").pos;
         assert!(near(swirl(39.), [0., 0.6, 0.]), "{:?}", swirl(39.));
-        assert!(near(swirl(84.), [2.5, 1.2, -5.0]), "{:?}", swirl(84.));
+        assert!(near(swirl(84.), [2.5, 1.2, -5.0]) && near(swirl(51.), [2.5, 1.2, -5.0]), "there after its 12 frames: {:?}", swirl(51.));
     }
 
     #[test]
