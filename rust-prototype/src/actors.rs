@@ -1368,7 +1368,7 @@ const EMOTE_FRAMES: u16 = 60;
 /// Whether FireRed's movement list at `pc` leaves its walker unseen: the last of its set_invisible (0x60) and set_visible
 /// (0x61) is the first.
 pub fn ends_hidden(bytes: &[u8], pc: u32) -> bool {
-    bytes.get(pc as usize..).unwrap_or(&[]).iter().take_while(|&&a| a != 0xfe).rfind(|&&a| a == 0x60 || a == 0x61) == Some(&0x60)
+    bytes.get(pc as usize..).unwrap_or(&[]).iter().take_while(|&&a| a != 0xfe).filter(|&&a| a == 0x60 || a == 0x61).last() == Some(&0x60)
 }
 
 /// The task's next action is an emote (MOVEMENT_ACTION_EMOTE_EXCLAMATION_MARK 0x62, _QUESTION_MARK 0x63): the source
