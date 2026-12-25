@@ -3357,6 +3357,37 @@ mod tests {
         assert_eq!(shown, [Visibility::Hidden], "one panel, hidden outside a battle");
     }
 
+    /// BUG-5e1a7b46: the versus shot opened on one black frame. The scenery is hidden on the shot's first frame and the panel was first drawn on
+    /// that frame too, so its pipeline was not there yet: the panel is drawn, covering nothing, for the whole battle before the shot.
+    #[test]
+    fn the_versus_panel_is_drawn_before_the_frame_that_hides_the_scenery() {
+        let mut world = bevy::ecs::world::World::new();
+        let mut screen = battle_screen::Screen::new(false);
+        screen.active = true;
+        world.insert_resource(screen);
+        world.init_resource::<super::super::battle_director::Director>();
+        world.init_resource::<Time<Real>>();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<super::super::versus_backdrop::VersusMaterial>>();
+        world.spawn((Window::default(), bevy::window::PrimaryWindow));
+        world.spawn((SceneCamera, Projection::Perspective(PerspectiveProjection::default())));
+        let panel = |world: &mut bevy::ecs::world::World| {
+            world.run_system_once(backdrop).expect("the system runs");
+            world.run_system_once(backdrop).expect("the system runs");
+            let mut q = world.query_filtered::<(&Visibility, &Transform), With<SpeedLines>>();
+            let (v, t) = q.iter(world).next().expect("a panel");
+            (*v, t.scale.x)
+        };
+        for view in [None, Some(super::super::battle_director::View::Pose)] {
+            world.resource_mut::<super::super::battle_director::Director>().player.view = view;
+            let (seen, wide) = panel(&mut world);
+            assert!(seen == Visibility::Inherited && wide < 0.001, "{view:?}: {seen:?} {wide}");
+        }
+        world.resource_mut::<super::super::battle_director::Director>().player.view = Some(super::super::battle_director::View::Versus);
+        let (seen, wide) = panel(&mut world);
+        assert!(seen == Visibility::Inherited && wide > 1., "{seen:?} {wide}");
+    }
+
     /// A ball clip begins and ends with the director's beat for it, whatever its own length: a Brilliant Diamond clip of 0.6667 s over
     /// the 20/60 s absorb, and a Let's Go clip of the beat's own length, each at its first and last moment.
     #[test]
