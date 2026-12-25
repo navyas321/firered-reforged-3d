@@ -2039,11 +2039,11 @@ mod tests {
             r#"{"format":1,"marks":{"unseen":36},"view":{"name":"ee610","fps":60,"avoid":[],"fov":[0.5],"position":[[0,1,5]],"rotation":[[0,0,0,1]]},
               "move":{"rate":60,"end":87,"steps":[
                 {"at":11,"to":55,"do":"particle","handle":1,"file":"line"},
-                {"at":11,"to":11,"do":"particle_to_point","handle":1,"who":0,"pos":[250,0,-500],"waist":true},
+                {"at":11,"to":55,"do":"particle_to_point","handle":1,"point":[250,0,-500],"waist":1,"frames":0},
                 {"at":12,"to":22,"do":"particle_length","handle":1,"who":0,"node":15,"base":50},
                 {"at":37,"to":84,"do":"particle","handle":2,"file":"swirl"},
                 {"at":37,"to":37,"do":"particle_place","handle":2,"who":0,"node":15,"pos":[0,0,0]},
-                {"at":39,"to":84,"do":"particle_to_point","handle":2,"who":0,"pos":[250,0,-500],"waist":true},
+                {"at":39,"to":84,"do":"particle_to_point","handle":2,"point":[250,0,-500],"waist":1,"frames":12},
                 {"at":21,"to":35,"do":"scale","who":0,"scale":[0.01,0.01,0.01]},
                 {"at":36,"to":36,"do":"visible","who":0,"visible":0}]},
               "files":{"line":[{"count":1,"every":100,"duration":1,"life":100,"size":[40,50,70],"draw":"flat","follows":true}],
@@ -2077,7 +2077,7 @@ mod tests {
         let m = ball_light();
         let swirl = |frame: f32| m.sprites(frame, subject).into_iter().find(|s| s.file == "swirl").expect("the swirl lives").pos;
         assert!(near(swirl(39.), [0., 0.6, 0.]), "{:?}", swirl(39.));
-        assert!(near(swirl(84.), [2.5, 1.2, -5.0]), "{:?}", swirl(84.));
+        assert!(near(swirl(84.), [2.5, 1.2, -5.0]) && near(swirl(51.), [2.5, 1.2, -5.0]), "there after its 12 frames: {:?}", swirl(51.));
     }
 
     #[test]
