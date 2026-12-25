@@ -3501,7 +3501,7 @@ pub(super) fn update(
                 if stage {
                     // On the stage: real clips only, facing the other side.
                     let pose = if directed { director.player.mon_pose[i] } else { firered_native_prototype::move_tasks::Pose::REST };
-                    transform.translation = layout.battler(i) + if directed { director.player.body[i] + director.player.slide[i] + layout.frame.dir(Vec3::Z * director.player.lunge[i]) } else { Vec3::ZERO } + Vec3::from(pose.offset);
+                    transform.translation = layout.battler(i) + if directed { director.player.body[i] + director.player.slide[i] + layout.frame.dir(Vec3::Z * director.player.lunge[i] + director.player.enter[i]) } else { Vec3::ZERO } + Vec3::from(pose.offset);
                     // The target's answer to a hit (MO-8): its turn and lean on top of the screen tasks' own.
                     let answer = if directed { director.player.answer[i] } else { firered_native_prototype::move_tasks::Pose::REST };
                     transform.rotation = battle_stage::facing(i) * Quat::from_rotation_y(pose.yaw + answer.yaw) * Quat::from_rotation_z(pose.roll + answer.roll) * Quat::from_rotation_x(root.lean);
