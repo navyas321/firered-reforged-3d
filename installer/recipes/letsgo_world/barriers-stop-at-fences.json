@@ -1,0 +1,12 @@
+{
+ "id": "barriers-stop-at-fences",
+ "areas": [
+  "road002_1",
+  "road014",
+  "road016_1",
+  "town004"
+ ],
+ "changes": "The orange barriers on Routes 2, 14 and 16 and in Cerulean stop at Let's Go's white fences and run slantwise in one line",
+ "gains": "No barrier runs through a fence",
+ "at": "2.1.2"
+}

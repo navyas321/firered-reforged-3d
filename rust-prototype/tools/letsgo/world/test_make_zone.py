@@ -4299,6 +4299,20 @@ def test_a_slanted_barrier_reads_as_one_line():
     assert len(make_zone.lengths([[43, 23], [44, 24]])) == 2, "a shutter stays cell by cell"
 
 
+def test_a_barrier_of_ours_stops_at_lets_go_s_fence():
+    """Cerulean row 39 ran straight through Let's Go's white fence, and Route 16's last piece into it."""
+    fence = lambda x0, x1, z0, z1: [(x0, -0.5, z0), (x1, 0.2, z0), (x1, 0.2, z1)]
+    across = [fence(30.6, 30.7, 38.0, 41.0)]      # north to south, through the run's last cell
+    assert make_zone.clear_of_fences((28.5, 39.5), 0, 5, -0.5, across) == ((28.25, 39.5), 4.5)
+    assert make_zone.clear_of_fences((28.5, 39.5), 0, 5, -0.5, []) == ((28.5, 39.5), 5)
+    along = [fence(26.0, 31.0, 39.45, 39.55)]
+    assert make_zone.clear_of_fences((28.5, 39.5), 0, 5, -0.5, along) is None, "Let's Go's fence shuts the line already"
+    beside = [fence(26.0, 31.0, 40.4, 40.5)]
+    assert make_zone.clear_of_fences((28.5, 39.5), 0, 5, -0.5, beside) == ((28.5, 39.5), 5)
+    slant = make_zone.clear_of_fences((11.0, 8.0), 315, 1.4142, 0.0, [[(11.3, 0.0, 7.0), (11.4, 0.9, 9.0), (11.4, 0.9, 7.0)]])
+    assert slant and slant[1] < 1.2 and slant[0][0] < 11.0, slant
+
+
 def test_a_flight_that_climbs_a_whole_cell_in_one_wears_a_stair_as_high():
     """Bond Bridge: the stair is half a cell high, and on a climb of one the slope's lawn stood open above it."""
     zone = dict(kind='route', cells=['.', '.', '.'], heights=[[131], [81], [31]], floor=['g', 's', 'g'], floor_kinds={'g': 'grass', 's': 'stairs'})

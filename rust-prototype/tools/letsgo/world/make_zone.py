@@ -3470,10 +3470,46 @@ def lengths(cells, slanted=False):
     return out + [(((a[0] + b[0]) / 2 + 0.5, (a[1] + b[1]) / 2 + 0.5), 315 if b[0] > a[0] else 45, round(math.sqrt(2), 4), [a, b]) for a, b in links]
 
 
-def made_gate(gate, zone, model, materials, pictures, world):
+# The way a piece's length runs for each turn of lengths().
+ALONG = {0: (1.0, 0.0), 90: (0.0, 1.0), 315: (0.7071, 0.7071), 45: (-0.7071, 0.7071)}
+
+
+def clear_of_fences(at, turn, length, floor, fences):
+    """(middle, length) of the longest stretch of a piece's line that no fence of Let's Go stands on; None where less than half a cell is free:
+    the fence shuts the line already. `fences`: the corners of its triangles in the zone's cells."""
+    (x, z), (dx, dz) = at, ALONG[turn]
+    boxes = [(min(c[0] for c in f) - 0.1, max(c[0] for c in f) + 0.1, min(c[2] for c in f) - 0.1, max(c[2] for c in f) + 0.1)
+             for f in fences if max(c[1] for c in f) > floor + 0.05 and min(c[1] for c in f) < floor + 1]
+    step, count = 0.05, int(round(length / 0.05))
+    free = []
+    for i in range(count):
+        s = -length / 2 + (i + 0.5) * step
+        px, pz = x + dx * s, z + dz * s
+        free.append(not any(a <= px <= b and c <= pz <= d for a, b, c, d in boxes))
+    if all(free):
+        return at, length
+    best, start = (0, 0), None
+    for i, f in enumerate(free + [False]):
+        if f and start is None:
+            start = i
+        elif not f and start is not None:
+            best, start = max(best, (i - start, start)), None
+    size = round(best[0] * step, 4)
+    if size < 0.5:
+        return None
+    middle = -length / 2 + (best[1] + best[0] / 2) * step
+    return (round(x + dx * middle, 4), round(z + dz * middle, 4)), size
+
+
+def made_gate(gate, zone, model, materials, pictures, world, fences=()):
     """(the pieces, their files) of a gate made by rule (made_gates), each straight run of its cells its own length."""
     out, files = [], set()
     for (x, z), turn, length, run in lengths(gate.get('cells', []), slanted=gate['make'] == 'barrier'):
+        if fences:
+            clear = clear_of_fences((x, z), turn, length, zone['heights'][run[0][1]][run[0][0]] / 100 if 'heights' in zone else 0.0, fences)
+            if not clear:
+                continue
+            (x, z), length = clear
         worn_ = made_gates.worn_of(model, gate['make'], triangles)
         if worn_:
             index, uv = worn_
@@ -3858,7 +3894,8 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
     made_ledges = [row for what, row in asked if what == 'ledge']      # a made ledge wears the lip a hop wears
     barred, shut_rows = ruled_trees([row for what, row in asked if what == 'blocked'], zone)
     if barred:
-        made_, used_ = made_gate(dict(make='barrier', cells=barred), zone, model, materials, pictures, world)
+        fences = [corners for material, corners, _ in triangles(model, zone['origin']) if 'fence' in model['materials'][material]['name']] if model else ()
+        made_, used_ = made_gate(dict(make='barrier', cells=barred), zone, model, materials, pictures, world, fences)
         out += [{k: v for k, v in piece.items() if k != 'gate'} for piece in made_]      # nothing opens it: a wall's piece, no gate's
         files.update(used_)
     blocked, theirs = made_blocked(shut_rows + [dict(cell=r['cell'], what='fence') for r in made_ledges], zone, pieces, log,
