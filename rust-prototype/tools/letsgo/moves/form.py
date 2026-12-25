@@ -110,6 +110,8 @@ KINDS = [
     # The twin of 0x45 by place, length and words (no command of Brilliant Diamond's): an effect model goes with that Pokemon's point
     # while `on`; let go, it stays.
     K('model_follow', 0x5c, None, [('on', 'i', 0, None), ('who', 'i', 1, None), ('node', 'i', 2, None), ('offset', '3', 3, None)], True),
+    # A Pokemon unseen from here on, also after the file ends, or seen again: what keeps FLY's and DIG's user out between their turns.
+    K('away', 0xb9, 'SpecialTameVisible', [who(), ('visible', 'i', 1, 'visible')]),
     K('model_visible', 0x5a, 'ModelVisible', [('visible', 'i', 0, 'visible')], True),
     K('model_state', 0x6a, 'ModelCahngeAnimationState', [('state', 's', None, 'state')], True),
     K('model_clip', 0x67, 'DprModelAnimationPlayIndex', [('index', 'i', None, 'index')]),

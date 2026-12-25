@@ -478,6 +478,8 @@ pub struct Made {
     looks: HashMap<String, HashMap<String, Look>>,
     /// The move as a foe plays it, where a step of it is for one side.
     foe: Option<Box<Made>>,
+    /// A two-turn move's first turn, made from its own file; the rest of this is its strike.
+    charge: Option<Box<Made>>,
 }
 
 /// An effect model as it is drawn: whose step holds it, its file, and where, which way and how large it stands.
@@ -843,6 +845,11 @@ impl Made {
         Ok(made)
     }
 
+    /// The file that plays a turn of the move: the charging turn of a two-turn move has its own, and keeps our look without one.
+    pub fn turn(&self, charging: bool) -> Option<&Made> {
+        if charging { self.charge.as_deref() } else { Some(self) }
+    }
+
     /// The move as the battler who uses it plays it (FireRed's numbers: odd ones are the foe's).
     pub fn seen_by(&self, user: usize) -> &Made {
         self.foe.as_deref().filter(|_| user & 1 == 1).unwrap_or(self)
@@ -874,7 +881,7 @@ impl Made {
                 second.screen = screen;
             }
         }
-        Ok(Made { screen, rate, end, steps, hits, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None })
+        Ok(Made { screen, rate, end, steps, hits, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None, charge: None })
     }
 
     /// The frames the look of the engine's hit number `turn` plays: the whole move, or a chain attack's window for that hit (the last
@@ -1159,7 +1166,7 @@ impl Made {
                     fade = [r, g, b, share(s.alpha) * k];
                 }
                 "fade_in" => fade[3] *= 1. - k,
-                "visible" => out.visible[who] = s.visible != 0,
+                "visible" | "away" => out.visible[who] = s.visible != 0,
                 "visible_others" => out.others = s.visible != 0,
                 "visible_all" => (out.visible, out.others) = ([s.visible != 0; 2], s.visible != 0),
                 "motion_speed" => out.speed[who] = s.speed.max(0.),
@@ -1823,28 +1830,32 @@ static MADE: std::sync::OnceLock<HashMap<&'static str, Made>> = std::sync::OnceL
 pub fn read(assets: &std::path::Path) -> HashMap<&'static str, Made> {
     let mut out = HashMap::new();
     for (name, stem) in made_files(&assets.join("letsgo_effects/made")) {
-        let path = assets.join(format!("letsgo_effects/made/{stem}.json"));
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
-        match Made::parse(&text) {
-            Ok(mut made) => {
-                for step in &mut made.steps {
-                    for wave in &mut step.waves {
-                        *wave = assets.join("letsgo_effects").join(wave.as_str()).to_string_lossy().into_owned();
-                    }
-                    // A file that is not there would leave its step silent: the step counts as not made, and ours play.
-                    if !step.waves.iter().all(|w| std::path::Path::new(w).is_file()) {
-                        step.waves.clear();
-                    }
-                }
-                if made.sounds_unmade() {
-                    eprintln!("{name}: its own sounds are not made; this game's play (Setup's next effects import makes them)");
-                }
-                out.insert(name, made);
-            }
-            Err(e) => eprintln!("{}: not read: {e}", path.display()),
+        if let Some(mut made) = read_one(assets, name, &stem) {
+            made.charge = read_one(assets, name, &format!("{stem}_charge")).map(Box::new);
+            out.insert(name, made);
         }
     }
     out
+}
+
+/// One made file of the folder, its sounds' paths made whole; none: not there, or it does not read (said).
+fn read_one(assets: &std::path::Path, name: &str, stem: &str) -> Option<Made> {
+    let path = assets.join(format!("letsgo_effects/made/{stem}.json"));
+    let text = std::fs::read_to_string(&path).ok()?;
+    let mut made = Made::parse(&text).map_err(|e| eprintln!("{}: not read: {e}", path.display())).ok()?;
+    for step in &mut made.steps {
+        for wave in &mut step.waves {
+            *wave = assets.join("letsgo_effects").join(wave.as_str()).to_string_lossy().into_owned();
+        }
+        // A file that is not there would leave its step silent: the step counts as not made, and ours play.
+        if !step.waves.iter().all(|w| std::path::Path::new(w).is_file()) {
+            step.waves.clear();
+        }
+    }
+    if made.sounds_unmade() {
+        eprintln!("{name}: its own sounds are not made; this game's play (Setup's next effects import makes them)");
+    }
+    Some(made)
 }
 
 /// Takes the folder's made moves for the run (main, before anything draws).
@@ -1852,9 +1863,9 @@ pub fn install(assets: &std::path::Path) {
     let _ = MADE.set(read(assets));
 }
 
-/// The made move a look plays, if Setup made it. The charging turn of a two-turn move keeps our look.
+/// The made move a look plays, if Setup made it.
 pub fn plays(move_id: &str, charging: bool) -> Option<&'static Made> {
-    MADE.get().filter(|_| !charging).and_then(|m| m.get(move_id))
+    MADE.get().and_then(|m| m.get(move_id)).and_then(|m| m.turn(charging))
 }
 
 /// The moves whose target is pushed back and returns, each with how far as a share of its size (D-1682, "Copy it"): seen in footage of the
@@ -1989,6 +2000,23 @@ mod tests {
         let mut names: Vec<_> = found.keys().copied().collect();
         names.sort_unstable();
         assert_eq!(names, ["MOVE_DUAL_WINGBEAT", "MOVE_GROWL", "MOVE_JUMP_KICK"]);
+    }
+
+    #[test]
+    fn a_two_turn_move_plays_its_own_file_on_each_turn_and_stays_away_between() {
+        let dir = std::env::temp_dir().join(format!("made-turns-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        let file = |end: u32, steps: &str| format!(r#"{{"format":1,"move":{{"rate":60,"end":{end},"steps":[{steps}]}},"files":{{}}}}"#);
+        let away = r#"{"at":0,"to":0,"do":"away","who":0,"visible":0},{"at":22,"to":22,"do":"away","who":0,"visible":1}"#;
+        std::fs::write(dir.join("letsgo_effects/made/19.json"), file(230, away)).expect("file");
+        std::fs::write(dir.join("letsgo_effects/made/19_charge.json"), file(61, "")).expect("file");
+        std::fs::write(dir.join("letsgo_effects/made/26.json"), file(30, "")).expect("file");
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        let fly = &found["MOVE_FLY"];
+        assert_eq!((fly.turn(true).map(|m| m.end), fly.turn(false).map(|m| m.end)), (Some(61.), Some(230.)));
+        assert!(found["MOVE_JUMP_KICK"].turn(true).is_none());
+        assert_eq!((fly.stage(10., anchor).visible, fly.stage(22., anchor).visible), ([false, true], [true, true]));
     }
 
     /// A status condition's own made file, named by its sequence, is played under the name the battle asks by; a sequence
@@ -3049,7 +3077,7 @@ mod tests {
             .flatten()
             .map(|e| e.path())
             .filter(|p| p.extension().is_some_and(|x| x == "json"))
-            .filter_map(|p| Some((p.file_stem()?.to_str()?.parse().ok()?, p)))
+            .filter_map(|p| Some((p.file_stem()?.to_str()?.trim_end_matches("_charge").parse().ok()?, p)))
             .collect();
         made.sort();
         let (mut used, mut by_cause, mut failed) = (std::collections::BTreeSet::new(), std::collections::BTreeMap::new(), 0);

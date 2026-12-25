@@ -1019,6 +1019,32 @@ def test_the_game_is_said_to_play_a_model_that_goes_with_a_point():
     assert 'model_follow' in made.PLAYED
 
 
+def test_a_two_turn_move_is_made_from_both_its_files_or_not_at_all(tmp_path, monkeypatch):
+    # FLY's strike file is its `_attack` part; the other file is the first turn's. SKY ATTACK here has a strike that does not pass.
+    def read(data, number):
+        at, held = {b'first': (1, False), b'strike': (2, False), b'bad': (2, True)}[data]
+        return {'move': number, 'game': 'letsgo', 'steps': [{'do': 'cry', 'at': at, 'to': at}], 'unread': [{'code': '0xa6', 'at': 1}] if held else []}
+
+    monkeypatch.setattr(made.lg, 'read', read)
+    monkeypatch.setattr(made, 'of_the_game', lambda numbers: numbers)
+    monkeypatch.setattr(made, 'merge', lambda move, records, manifest: {'format': made.FORMAT, 'move': move, 'files': {}})
+    for step in ('lay', 'square_ends', 'open_cards'):
+        monkeypatch.setattr(made, step, lambda *a: None)
+    monkeypatch.setattr(made.points, 'bake', lambda *a: None)
+    (tmp_path / 'waza' / 'sequence').mkdir(parents=True)
+    for name, data in (('ew019', b'first'), ('ew019_attack', b'strike'), ('ew143', b'first'), ('ew143_attack', b'bad')):
+        (tmp_path / 'waza' / 'sequence' / (name + '.bseq')).write_bytes(data)
+    out = tmp_path / 'out'
+    manifest = {'particles': {}, 'models': {}, 'moves': {'19': {}, '143': {}}}
+    assert made.make(str(tmp_path / 'waza'), str(out), manifest) == [19]
+    assert sorted(p.name for p in (out / 'made').iterdir()) == ['19.json', '19_charge.json']
+    cries = {name: json.loads((out / 'made' / name).read_text())['move']['steps'][0]['at'] for name in ('19.json', '19_charge.json')}
+    assert cries == {'19.json': 2, '19_charge.json': 1}
+    made.prune(str(out), 'letsgo', set())                  # a move no longer made leaves neither file
+    assert list((out / 'made').glob('*.json')) == []
+    assert 'away' in made.PLAYED
+
+
 def test_thunder_wave_is_made_without_its_unnamed_command():
     assert made.STAND_INS.get(86) == ('0x1b',)
 
