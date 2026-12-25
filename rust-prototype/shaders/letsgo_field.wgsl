@@ -1205,13 +1205,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let water = own_water_colour(in, pbr_input);
         // (The same level as every other surface: divided by the scene's white and given the overall gain; without it the sea stood
         // 1.3 times brighter than its own colours, near its lighter blue.)
-<<<<<<< HEAD
-        out.color = vec4<f32>(water.rgb * (char_light(pbr_input).full / lg.light_ref) * lg.tune.z, water.a);
-    } else if (lg.conifer_green.w > 0.5) {
-        out.color = vec4<f32>(conifer_shading(in, pbr_input), pbr_input.material.base_color.a);
-    } else if (lg.glass_top.w > 0.5) {
-        out.color = vec4<f32>(window_shading(in, pbr_input), pbr_input.material.base_color.a);
-=======
         // Let's Go's water program has no light term: in a place with no sky, drawn dim, water keeps its own colours and only the
         // light's tint (letsgo_material.rs `water_light`).
         var light = char_light(pbr_input).full / lg.light_ref;
@@ -1219,7 +1212,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             light = light / max(max(light.r, max(light.g, light.b)), 1e-4);
         }
         out.color = vec4<f32>(water.rgb * light * lg.tune.z, water.a);
->>>>>>> work/water-eye
+    } else if (lg.conifer_green.w > 0.5) {
+        out.color = vec4<f32>(conifer_shading(in, pbr_input), pbr_input.material.base_color.a);
+    } else if (lg.glass_top.w > 0.5) {
+        out.color = vec4<f32>(window_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else if (toon) {
         out.color = vec4<f32>(char_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else if (lg.kind == 0u && lg.rim.w > 1.5) {
