@@ -1,0 +1,7 @@
+{
+ "id": "nobody-shuts-a-machine",
+ "areas": ["t009gym01", "t007r0601", "t011r0102", "t011r0301", "town004"],
+ "changes": "Nobody stands in the only way to a quiz machine, a slot machine or a thing to read: the Cinnabar Gym scientists, a few people in Celadon's Game Corner and two houses in Saffron are moved",
+ "gains": "All six quiz machines of Cinnabar Gym can be used and every scientist there fought",
+ "at": "2.1.1"
+}

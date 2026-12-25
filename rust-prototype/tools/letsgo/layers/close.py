@@ -739,6 +739,82 @@ def approach(layer, place, walked):
                 have.add((x, y))
 
 
+CLEARED = ("CUT_TREE", "ROCK", "BOULDER", "ITEM_BALL")  # what a player takes away, or is the thing used itself
+FAR = 6  # how far a standing person may be moved off the only way to a thing
+
+
+def _passes(floor, starts, people, pads):
+    """Cell -> the fewest people a walk from `starts` must pass through to stand on it."""
+    cost = {c: int(c in people) for c in starts & floor}
+    todo = deque(sorted(cost, key=cost.get))
+    while todo:
+        x, y = todo.popleft()
+        for to in [(x + dx, y + dy) for dx, dy in STEPS] + [b for a, b in pads if a == (x, y)]:
+            if to in floor and cost[(x, y)] + (to in people) < cost.get(to, len(people) + 1):
+                cost[to] = cost[(x, y)] + (to in people)
+                (todo.append if to in people else todo.appendleft)(to)
+    return cost
+
+
+def clear_used(layer, place, floor, joins=(), holders=(), walls=()):
+    """R15: what a player uses (a sign, a machine, a hidden item) with a free cell beside it in FireRed keeps one that is walked to while
+    everybody stands. A room's only way to it is as much a way as a road: whoever stands in it is moved, the nearest cell that shuts nothing.
+    `holders`: those who hold a gate stay where they hold it. Where no floor cell will do (a corridor one wide), he stands in a niche opened in the
+    wall beside him or beside where his walk takes him (from there his walk still ends where it did) (`walls`: the zone's cells that may be opened).
+    `floor`: with every gate open; `joins`: the zone's open edge cells. -> nothing; the layer's cells and walks are written."""
+    cells = layer.get("cells", {})
+    npcs = {"npc:%d" % n["local_id"]: n for n in place.get("npcs", [])}
+    who = [k for k, n in npcs.items() if k in cells and k not in holders and not any(w in n.get("graphics", "") for w in CLEARED) and n.get("flag") in (None, 0, "0")]
+    width, height = len(place["tiles"][0]), len(place["tiles"])
+    taken = {tuple(n["at"]) for n in npcs.values()}
+    free = lambda x, y: 0 <= x < width and 0 <= y < height and not (place["cells"][y * width + x] >> 10) & 3 and (x, y) not in taken
+    things = [tuple(c) for k, c in cells.items() if k.startswith(("sign:", "hidden:"))
+              and any(free(x + dx, y + dy) for x, y in [tuple(map(int, k.split(":")[1].split(",")))] for dx, dy in STEPS)]
+    doors = {k: tuple(c) for k, c in cells.items() if k.startswith("warp:")}
+    starts = set(joins) | {(x + dx, y + dy) for x, y in doors.values() for dx, dy in ((0, 0), *STEPS)}
+    pads = [(tuple(a), tuple(b)) for a, b in layer.get("pads", ())]
+    walkers = {"npc:%d" % w["actor"] for w in layer.get("walks", []) if w.get("kind") != "still"}
+
+    def shut(people):
+        cost = _passes(floor, starts, people, pads)
+        return [min((cost[n] for n in [t] + [(t[0] + dx, t[1] + dy) for dx, dy in STEPS] if n in cost), default=None) for t in things]
+
+    shutters = {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
+    nobody = shut(set())
+    while True:
+        at = {k: tuple(cells[k]) for k in who}
+        now = shut(set(at.values()))
+        need = lambda got: sum(g for g, n in zip(got, nobody) if n is not None and g is not None)
+        if not need(now):
+            return
+        used = {tuple(v) for v in cells.values()} | set(things) | shutters | starts
+        moves = sorted((abs(c[0] - x) + abs(c[1] - y), k, c) for k, (x, y) in at.items() for c in floor
+                       if abs(c[0] - x) + abs(c[1] - y) <= FAR and c not in used)
+        ends = lambda k: [tuple(e["to"]) for w in layer.get("walks", []) if "npc:%d" % w.get("actor", -1) == k and w.get("kind") != "still" for e in w.get("ends", [])]
+        moves += [(1, k, c) for k in sorted(at) for x, y in ends(k) + [at[k]] for c in ((x + dx, y + dy) for dx, dy in STEPS) if c in walls and c not in floor | used]
+        for _, k, c in moves:
+            ground, floor = floor, floor | {c}
+            got = shut(set(at.values()) - {at[k]} | {c})
+            floor = ground
+            if need(got) >= need(now) or any(g is not None and w is not None and g > w for g, w in zip(got, now)):
+                continue
+            if c in floor and shuts_a_way(floor - (set(at.values()) - {at[k]}), {w: {d} for w, d in doors.items()}, c):
+                continue
+            if c not in floor:
+                floor = floor | {c}
+                layer.setdefault("open", []).append(list(c))
+                for w in layer.get("walks", []):
+                    for end in w.get("ends", []) if "npc:%d" % w.get("actor", -1) == k else []:
+                        if tuple(end["from"]) == at[k]:
+                            end["from"] = list(c)
+            elif k in walkers and not _rewalk(layer, int(k[4:]), at[k], c, floor):
+                continue
+            cells[k] = list(c)
+            break
+        else:
+            return
+
+
 def underfoot(place, layer, people):
     """What FireRed hides under one who holds: {its event: his}. It lies where he is laid."""
     at = {tuple(n["at"]): "npc:%d" % n["local_id"] for n in place.get("npcs", [])}
@@ -844,7 +920,24 @@ def lay(world, maps, field=None, hand=None):
         rows = zones[layer["zone"]]["cells"]
         shut = {tuple(c) for g in layer.get("gates", []) for c in g["cells"]} | {tuple(b["cell"]) for b in layer.get("blocked", [])}
         approach(layer, maps[layer["firered"]], {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "."} - shut)
+        ground = {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "."} | {tuple(c) for c in layer.get("open", [])}
+        edge = {"east": lambda x, z: x == len(rows[0]) - 1, "west": lambda x, z: x == 0, "south": lambda x, z: z == len(rows) - 1, "north": lambda x, z: z == 0}
+        joins = {c for c in ground for j in zones[layer["zone"]].get("joins", []) if edge[j["side"]](*c)}
     keep_rowed(layers, alias.read(hand or alias.ROWS))
+    for layer in layers:
+        rows = zones[layer["zone"]]["cells"]
+        ground = {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "."} | {tuple(c) for c in layer.get("open", [])}
+        ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        edge = {"east": lambda x, z: x == len(rows[0]) - 1, "west": lambda x, z: x == 0, "south": lambda x, z: z == len(rows) - 1, "north": lambda x, z: z == 0}
+        joins = {c for c in ground for j in zones[layer["zone"]].get("joins", []) if edge[j["side"]](*c)}
+        indoor = zones[layer["zone"]].get("kind") not in ("town", "route")
+        walls = {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "#" and 0 < x < len(row) - 1 and 0 < z < len(rows) - 1} if indoor else set()
+        holders = {p for case in cases if case["layer"] is layer for p in case["people"]}
+        kept = copy.deepcopy(layer)
+        clear_used(layer, maps[layer["firered"]], ground, joins, holders, walls)
+        if layer != kept and set(walked_round(maps, zones, [layer], gates)) - set(walked_round(maps, zones, [kept], gates)):
+            layer.clear()
+            layer.update(kept)      # he holds something after all
     left += walked_round(maps, zones, layers, gates)
     for name, data in files.items():
         with open(os.path.join(world, "layers", name), "w", encoding="utf-8", newline="\n") as f:

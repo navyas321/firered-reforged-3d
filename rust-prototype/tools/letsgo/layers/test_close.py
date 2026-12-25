@@ -675,6 +675,26 @@ def test_a_door_no_join_lists_shuts_no_landing_of_the_zones_own_ledge():
     assert close._one_way(doors)["floor"] == room
 
 
+def test_nobody_stands_in_a_rooms_only_way_to_a_thing_the_player_uses():
+    """Cinnabar Gym: a scientist was laid in the one-wide way to his own quiz machine: three machines could never be used."""
+    ground = {(x, 1) for x in range(7)} | {(2, 0), (2, 2)}
+    place = {"tiles": [[0] * 7 for _ in range(3)], "cells": [0] * 21, "npcs": [{"local_id": 1, "at": [3, 2], "graphics": "OBJ_EVENT_GFX_SCIENTIST"}]}
+    layer = {"cells": {"warp:0,1": [0, 1], "sign:6,1": [6, 1], "npc:1": [3, 1]}}
+    close.clear_used(layer, place, ground)
+    moved = tuple(layer["cells"]["npc:1"])
+    assert moved in ground and moved != (3, 1)
+    assert (5, 1) in close._flood(ground - {moved}, {(0, 1)}), "the player walks to it"
+
+
+def test_in_a_corridor_one_wide_the_one_who_shuts_the_machine_stands_in_a_niche():
+    """Cinnabar Gym's fourth machine: no floor cell beside the corridor, so the scientist stands in the wall beside it."""
+    ground = {(x, 1) for x in range(7)}
+    place = {"tiles": [[0] * 7 for _ in range(3)], "cells": [0] * 21, "npcs": [{"local_id": 1, "at": [3, 2], "graphics": "OBJ_EVENT_GFX_SCIENTIST"}]}
+    layer = {"cells": {"warp:0,1": [0, 1], "sign:6,1": [6, 1], "npc:1": [3, 1]}}
+    close.clear_used(layer, place, ground, walls={(3, 0), (3, 2)})
+    assert tuple(layer["cells"]["npc:1"]) in {(3, 0), (3, 2)} and layer["open"] == [layer["cells"]["npc:1"]]
+
+
 def test_a_side_is_only_what_firered_joins_both_ways():
     room = floor(".......", ".......", ".......") - {(3, 0)}
     one = case("cut", room, {"trees": [], "cells": {}}, {"the west join": (0, 0), "the east join": (6, 0)}, {},
