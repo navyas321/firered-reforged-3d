@@ -69,46 +69,6 @@ def starts_shut(opens, shut_cells):
     return not all(now(o) for o in opens)
 
 
-def shut_in(open_, landings, doors, gates, switches, rocks=()):
-    """The landings a gate shuts in: one comes down on the cell, meets a gate, walks to no other door and not to all it needs to open it. `open_`: the
-    plan's floor, shut gates and door cells not in it; `doors`: each door's cells; `switches`: the cells the switches and signs
-    lie on, one walked to or beside. `rocks`: where a boulder presses the switch, the boulders: one stands on the walked floor, no gate cell."""
-    out, open_ = [], open_ | (set(rocks) - gates)
-    for at in sorted(landings):
-        if at in gates:
-            out.append(at)
-            continue
-        seen, todo = {at} & open_, list({at} & open_)
-        while todo:
-            x, z = todo.pop()
-            for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
-                if n in open_ and n not in seen:
-                    seen.add(n)
-                    todo.append(n)
-        near = seen | {(x + dx, z + dz) for x, z in seen for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))}
-        if near & gates and sum(bool(cells & near) for cells in doors) < 2 and not (near & switches and (not rocks or seen & rocks)):
-            out.append(at)
-    return out
-
-
-SWITCHES = "Switch|Statue|_Door"  # the scripts that open a set-tile gate: a boulder's switch, a statue, a card key door
-
-
-def rooms_of(zones, layer, place):
-    """(landing cells, each door's cells, switch cells, boulder cells) of the layer's zone, for shut_in: all empty where the place has no switch."""
-    scripts = [s for k in ("coords", "signs") for s in place.get(k, []) if re.search(SWITCHES, str(s.get("script")))]
-    idents = {"%s:%d,%d" % (kind, *s["at"]) for s in scripts for kind in ("trigger", "sign")}
-    switches = {tuple(c) for i, c in layer.get("cells", {}).items() if i in idents}
-    if not switches:
-        return set(), [], set(), set()
-    landings = {tuple(d["arrive"]) for z in zones.values() for d in z.get("doors", []) if d["to"] == layer["zone"]}
-    rocks = set()
-    if any("FloorSwitch" in str(s.get("script")) for s in scripts):  # pressed by a boulder
-        ids = {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith("PUSHABLE_BOULDER")}
-        rocks = {tuple(c) for i, c in layer["cells"].items() if i in ids}
-    return landings, [{tuple(c) for c in d["cells"]} for d in zones[layer["zone"]].get("doors", [])], switches, rocks
-
-
 def signs_on_doors(layer):
     """A sign FireRed lays on a door's cell (Silph Co.'s card key doors are read by one on each cell) lies on that cell of the laid door, where
     `named` says the cell went: pressing A at the shut door finds it. -> how many moved; changes layer["cells"]."""

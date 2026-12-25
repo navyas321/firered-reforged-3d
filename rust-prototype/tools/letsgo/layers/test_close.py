@@ -1,6 +1,7 @@
 """A gate Let's Go's ground is walked round is widened to the gap, and things stand on their own side (close.py); made up."""
 from types import SimpleNamespace
 
+import boulders
 import close
 import held
 
@@ -618,33 +619,72 @@ def test_the_gate_leaves_the_walk_to_the_switch_that_opens_it():
     assert (3, 2) in far and (0, 0) not in far
 
 
+def boulder_case(room, gate_at, ways, box, goal, landing, cells=None, connected=None):
+    """A case as `close.keep_push` leaves it: one boulder on `box`, its switch on `goal`, pressed by one who comes down on `landing`."""
+    gate = {"cells": [list(c) for c in gate_at], "model": None, "make": "rock_barrier", "opens": [{"var": 1, "op": "==", "value": 100}], "shut": True}
+    walked, lain = boulders.trail(room - {tuple(c) for c in gate_at}, box, goal, landing)
+    return case("strength", room, {"gates": [gate], "cells": dict(cells or {})}, ways, {}, connected, gate="strength",
+                rocks={box}, doors=set(), switch=(goal, [landing]), keep=walked | lain | {landing, goal})
+
+
+def pushed(one, room, box, goal, landing):
+    shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
+    assert goal in boulders.pushes(room - shut, box, [landing]), "the boulder is pushed onto its switch"
+    return shut, close._flood(room - shut, {landing})
+
+
+def test_a_push_is_kept_with_every_cell_walked_and_lain_on():
+    room = floor(".......",
+                 ".......",
+                 ".......")
+    walked, lain = boulders.trail(room, (2, 1), (5, 1), (0, 1))
+    assert lain == {(2, 1), (3, 1), (4, 1), (5, 1)} and (1, 1) in walked
+    assert boulders.trail(floor("#.#####"), (1, 0), (5, 0), (0, 0)) is None
+
+
 def test_a_widened_gate_never_shuts_a_landing_in_away_from_its_switch():
     """Victory Road 2F: one comes down off the ladder onto a cell with one way on. The cell nearest the gate parts the two ways and leaves
-    him there, the switch that opens it beyond it: the gate is set where he still walks to the switch."""
+    him there, the switch that opens it beyond it: the gate is set where the boulder is still pushed onto the switch."""
     room = floor(".......",
                  "#.#####")
-    gate = {"cells": [[1, 1]], "model": None, "make": "rock_barrier", "opens": [{"var": 1, "op": "==", "value": 100}], "shut": True}
-    one = case("strength", room, {"gates": [gate], "cells": {"trigger:2,9": [2, 0]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {},
-               gate="strength", landings={(0, 0)}, doors=[{(-1, 0)}, {(7, 0)}], switches={(2, 0)}, rocks={(3, 0)})
+    one = boulder_case(room, [(1, 1)], {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, (1, 0), (2, 0), (0, 0))
     assert close.widen([one]) == []
-    shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
-    far = close._flood(room - shut, {(0, 0)})
-    assert (2, 0) in far and (3, 0) in far and (6, 0) not in far, "the switch and the boulder that presses it"
+    _, far = pushed(one, room, (1, 0), (2, 0), (0, 0))
+    assert (6, 0) not in far
 
 
-def test_a_widened_gate_leaves_one_walk_from_the_landing_to_the_switch_and_the_boulder():
+def test_a_widened_gate_leaves_the_whole_push_in_a_passage_two_wide():
     """Victory Road 2F: the passage is two cells wide where the gate would grow, and neither cell alone shuts anything: the two together
     sealed the boulder and its switch away from the ladder one comes down."""
     room = floor(".......",
                  ".......",
                  "#.#####")
-    gate = {"cells": [[1, 2]], "model": None, "make": "rock_barrier", "opens": [{"var": 1, "op": "==", "value": 100}], "shut": True}
-    one = case("strength", room, {"gates": [gate], "cells": {"trigger:9,9": [2, 0]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {},
-               gate="strength", landings={(0, 0)}, doors=[{(-1, 0)}, {(7, 0)}], switches={(2, 0)}, rocks={(2, 1)})
+    one = boulder_case(room, [(1, 2)], {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, (1, 0), (2, 0), (0, 0))
     assert close.widen([one]) == []
-    shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
-    far = close._flood(room - shut, {(0, 0)})
-    assert (2, 0) in far and (2, 1) in far and (6, 0) not in far
+    _, far = pushed(one, room, (1, 0), (2, 0), (0, 0))
+    assert (6, 0) not in far
+
+
+JOINED = {"near": {"near"}, "a": {"a", "b"}, "b": {"a", "b"}}
+
+
+def test_the_near_side_between_two_far_parts_is_shut_from_both():
+    """The only walk between the two far doors crosses the push's ground: it waits until the gate opens, and no walk is kept through."""
+    room = floor("...........")
+    one = boulder_case(room, [(2, 1), (8, 1)], {"near": (4, 0), "a": (0, 0), "b": (10, 0)}, (5, 0), (6, 0), (4, 0), connected=JOINED)
+    assert close.widen_one(one) == []  # (`widen` tries today's parting first; this is the one with the push kept)
+    shut, _ = pushed(one, room, (5, 0), (6, 0), (4, 0))
+    assert shut - {(2, 1), (8, 1)} == {(2, 0), (8, 0)}
+
+
+def test_a_cut_that_falls_back_takes_none_of_the_push_s_ground():
+    room = floor("...........")
+    one = boulder_case(room, [(2, 1), (8, 1)], {"near": (4, 0), "a": (0, 0), "b": (10, 0)}, (5, 0), (6, 0), (4, 0), cells={"sign:9,9": [2, 0]},
+                       connected=JOINED)
+    keep = set(one["keep"])
+    close.widen_one(one)
+    shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]} - {(2, 1), (8, 1)}
+    assert shut and not shut & keep
 
 
 def test_what_a_current_keeps_apart_is_shut_until_the_current_stops():
