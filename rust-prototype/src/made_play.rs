@@ -669,9 +669,10 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                 };
                 (v * 64.).round() as i16
             });
+            let key = (picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through) + 16 * u8::from(world), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8) + 16 * (at_second(places).x as u8 + 2 * at_second(places).y as u8), ((soft * 100.).round() as u16, s.view_fade.map(|f| f.map(f32::to_bits)), light.map(|l| (l.file.clone(), emitter.shine.as_ref().map(|s| s.file.clone()))), push.map(|v| (v * 256.).round() as i16)));
             let material = made
                 .two
-                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through) + 16 * u8::from(world), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8) + 16 * (at_second(places).x as u8 + 2 * at_second(places).y as u8), ((soft * 100.).round() as u16, s.view_fade.map(|f| f.map(f32::to_bits)), light.map(|l| (l.file.clone(), emitter.shine.as_ref().map(|s| s.file.clone()))), push.map(|v| (v * 256.).round() as i16))))
+                .entry(key.clone())
                 .or_insert_with(|| {
                     let image = image_of(kit, server, root, picture);
                     let (size, corner) = cell_of(picture, s.cell);
@@ -692,16 +693,26 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     twos.add(TwoColour { particle, picture: image, worn, shine, last, through: s.through, depth: depth.clone() })
                 })
                 .clone();
-            match entities_two.next() {
-                Some((entity, mut transform, mut worn, mut seen, mut drawn)) => {
-                    *transform = place;
-                    worn.0 = material;
-                    drawn.0 = shape;
-                    *seen = Visibility::Visible;
-                    c.entity(entity).try_insert_if_new(bevy::camera::visibility::NoFrustumCulling);
-                }
-                None => {
-                    c.spawn((mark.clone(), MadeSprite, MadeTwo, Mesh3d(shape), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+            // What a part takes away may not go below zero: its shape is drawn once more, holding the picture there.
+            let floor = (s.blend == Blend::Subtract).then(|| {
+                let mut at = key;
+                at.7 |= 128;
+                let mut own = twos.get(&material).cloned().expect("the material just made");
+                own.particle.added.x = 6.;
+                made.two.entry(at).or_insert_with(|| twos.add(own)).clone()
+            });
+            for own in [Some(material), floor].into_iter().flatten() {
+                match entities_two.next() {
+                    Some((entity, mut transform, mut worn, mut seen, mut drawn)) => {
+                        *transform = place;
+                        worn.0 = own;
+                        drawn.0 = shape.clone();
+                        *seen = Visibility::Visible;
+                        c.entity(entity).try_insert_if_new(bevy::camera::visibility::NoFrustumCulling);
+                    }
+                    None => {
+                        c.spawn((mark.clone(), MadeSprite, MadeTwo, Mesh3d(shape.clone()), MeshMaterial3d(own), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+                    }
                 }
             }
             continue;

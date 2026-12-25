@@ -181,6 +181,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         alpha = min(alpha * max(stood, 1.0), 1.0);
         more = alpha / max(was, 0.000001);
     }
+    // 6: nothing, drawn with `floors`: what is behind is left as it is, and nothing of it below zero (a part takes it away first).
+    if (p.added.x > 5.5) {
+        return vec4<f32>(0.0);
+    }
     // 5: what is behind, less the colour as far as the alpha goes (the pipeline's own blend: `takes_away`).
     if (p.added.x > 4.5) {
         return vec4<f32>(colour, alpha);
@@ -280,11 +284,12 @@ pub(super) fn soft_fade(behind: f32, distance: f32) -> f32 {
 pub(super) struct TwoKey {
     through: bool,
     takes: bool,
+    floors: bool,
 }
 
 impl From<&TwoColour> for TwoKey {
     fn from(m: &TwoColour) -> Self {
-        TwoKey { through: m.through, takes: m.particle.added.x > 4.5 }
+        TwoKey { through: m.through, takes: m.particle.added.x > 4.5 && m.particle.added.x < 5.5, floors: m.particle.added.x > 5.5 }
     }
 }
 
@@ -329,6 +334,11 @@ impl Material for TwoColour {
         }
     }
 
+    fn depth_bias(&self) -> f32 {
+        // (the one that holds the picture at zero is drawn just after the part that took from it, which lies where it does)
+        if self.particle.added.x > 5.5 { 0.01 } else { 0. }
+    }
+
     fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         // A mesh particle is seen from both sides.
         descriptor.primitive.cull_mode = None;
@@ -340,6 +350,11 @@ impl Material for TwoColour {
                 target.blend = Some(takes_away());
             }
         }
+        if key.bind_group_data.floors && let Some(fragment) = descriptor.fragment.as_mut() {
+            for target in fragment.targets.iter_mut().flatten() {
+                target.blend = Some(floors());
+            }
+        }
         Ok(())
     }
 }
@@ -349,6 +364,16 @@ pub(super) fn takes_away() -> bevy::render::render_resource::BlendState {
     use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState};
     BlendState {
         color: BlendComponent { src_factor: BlendFactor::SrcAlpha, dst_factor: BlendFactor::One, operation: BlendOperation::ReverseSubtract },
+        alpha: BlendComponent { src_factor: BlendFactor::Zero, dst_factor: BlendFactor::One, operation: BlendOperation::Add },
+    }
+}
+
+/// The blend that holds the picture at zero: the larger of what is there and nothing. The picture is a float one (HDR), in which
+/// `takes_away` leaves numbers below zero, and what is added over such a place afterwards would be dimmed by them.
+pub(super) fn floors() -> bevy::render::render_resource::BlendState {
+    use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState};
+    BlendState {
+        color: BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::One, operation: BlendOperation::Max },
         alpha: BlendComponent { src_factor: BlendFactor::Zero, dst_factor: BlendFactor::One, operation: BlendOperation::Add },
     }
 }
