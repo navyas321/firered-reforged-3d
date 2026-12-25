@@ -524,9 +524,14 @@ impl Laid {
         back.and_then(|k| plan_cell(&k, at)).unwrap_or(at)
     }
 
-    /// Where a script's warp to FireRed's cell `at` of `place` lands when a place of the game's own lies on that way.
-    pub fn way_through(&self, _place: &str, _at: Cell) -> Option<(&str, Cell)> {
-        None
+    /// Where a script's warp to FireRed's cell `at` of `place` lands when a place of the game's own lies on that way (D-1507: the Safari's
+    /// meadow stands before Center): that place, at its door for the other end, as the walked door leads.
+    pub fn way_through(&self, place: &str, at: Cell) -> Option<(&str, Cell)> {
+        self.layers.iter().filter(|l| OWN_PLACES.iter().any(|p| p.0 == l.firered)).find_map(|own| {
+            own.doors_made.iter().any(|d| d.to.as_deref() == Some(place) && cell_of(&d.event) == Some(at)).then_some(())?;
+            let door = own.doors_made.iter().find(|d| d.to.as_deref() != Some(place))?;
+            Some((own.firered.as_str(), door.cell))
+        })
     }
 
     /// The cell `at` of a laid `place` as FireRed's own cell, inside FireRed's map, with that map's size; None for a place not laid.
@@ -646,7 +651,7 @@ impl Laid {
                 Some(way)
             })
         };
-        by_the_run().or_else(|| go(to)).or_else(|| {
+        let way = by_the_run().or_else(|| go(to)).or_else(|| {
             let door = map.warps.iter().any(|w| w.at == to);
             let mut sides = [NORTH, SOUTH, WEST, EAST].map(|d| (to.offset(d), d));
             sides.sort_by_key(|(c, _)| (c.0 - from.0).abs() + (c.1 - from.1).abs());
@@ -657,7 +662,18 @@ impl Laid {
                 }
                 Some(way)
             })
-        }).or_else(short_of_him)
+        }).or_else(short_of_him)?;
+        // Where the only way found leads through him, it ends on the cell before him.
+        let Some(him) = him else { return Some(way) };
+        let mut at = from;
+        let before = way.iter().position(|d| {
+            at = at.offset(*d);
+            at == him
+        });
+        Some(match before {
+            Some(n) => way[..n].to_vec(),
+            None => way,
+        })
     }
 
     /// `walk`, for one who comes to the player at `him`, among `others` standing on their cells.

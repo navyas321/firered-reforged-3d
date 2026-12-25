@@ -168,7 +168,8 @@ impl Data {
     pub fn map_id(&self, number: [u8; 2]) -> Result<&str, String> {
         self.maps
             .iter()
-            .find(|(_, m)| m.number == number)
+            // (a place of the game's own is a copy under its FireRed place's number: a script means FireRed's)
+            .find(|(id, m)| m.number == number && !crate::world_layer::OWN_PLACES.iter().any(|own| own.0 == id.as_str()))
             .map(|(id, _)| id.as_str())
             .ok_or("Script targets a map outside the native slice".into())
     }
