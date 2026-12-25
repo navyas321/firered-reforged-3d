@@ -121,8 +121,8 @@ def kind_of(place, event):
 
 
 def off_door(place, at, stood):
-    """A sign FireRed has beside a door is not read at another door's: -> whether the made sign stands within two cells of a door that is not
-    FireRed's own for it, and farther from its own."""
+    """A sign FireRed has beside a door is not read away from it (anchors' own rule): -> whether the made sign stands more than three cells
+    from its door and, indoors, within two cells of another."""
     dist = lambda a, b: abs(a[0] - b[0]) + abs(a[1] - b[1])
     doors = [tuple(w["at"]) for w in place.get("warps", [])]
     least = min((dist(d, at) for d in doors), default=99)
@@ -134,7 +134,7 @@ def off_door(place, at, stood):
         made = {d: tuple(layer["cells"]["warp:%d,%d" % d]) for d in doors if "warp:%d,%d" % d in layer["cells"]}
         own = min((dist(cell, made[d]) for d in mine if d in made), default=None)
         if own is not None:
-            out.append(own > 3 and any(dist(cell, c) <= 2 and c not in [made[m] for m in mine if m in made] for c in made.values()))
+            out.append(own > 3 and (not place.get("indoor") or any(dist(cell, c) <= 2 and c not in [made[m] for m in mine if m in made] for c in made.values())))
     return bool(out) and all(out)
 
 
