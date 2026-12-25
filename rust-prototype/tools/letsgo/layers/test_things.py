@@ -1,0 +1,44 @@
+import os
+
+import pytest
+
+import things
+
+WORLD = os.environ.get("FIRERED_MADE_WORLD")
+
+
+def place(name, rows, **more):
+    width = len(rows[0])
+    flat = "".join(rows)
+    base = {"id": name, "tiles": [[0] * width for _ in rows], "cells": [0x400 if c == "#" else 0 for c in flat], "behaviors": [0] * len(flat),
+            "terrains": [0] * len(flat), "npcs": [], "warps": [], "coords": [], "signs": [], "hidden_items": [], "connections": []}
+    return dict(base, **more)
+
+
+def zone(rows):
+    return {"zone": "z", "width": len(rows[0]), "cells": rows, "spots": [], "doors": [{"id": "z:door:0", "cells": [[0, 0]], "to": "y"}], "joins": []}
+
+
+def test_a_thing_is_counted_where_one_walks_to_it_and_named_where_one_does_not():
+    ball = {"local_id": 1, "at": [3, 0], "graphics": "OBJ_EVENT_GFX_ITEM_BALL"}
+    brace = {"at": [2, 0], "underfoot": True}
+    maps = {"a": place("a", ["....."], npcs=[ball], hidden_items=[brace], warps=[{"at": [0, 0], "map": "b"}], signs=[{"at": [4, 0]}])}
+    layer = {"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [4, 1], "hidden:2,0": [2, 1]}}
+    rows = {r[2]: (r[0], r[3]) for r in things.census(maps, {"z": zone([".....", "..#.#", "....."])}, [layer])}
+    assert rows == {"warp:0,0": ("warp", "carried"), "npc:1": ("item ball", "carried"), "hidden:2,0": ("hidden item", "not reached"),
+                    "sign:4,0": ("sign", "missing")}
+
+
+def test_a_way_is_a_warp_one_steps_on_and_a_made_door_carries_it():
+    a = place("a", ["..."], warps=[{"at": [0, 0], "map": "b"}, {"at": [1, 0], "map": "c"}, {"at": [2, 0], "map": "d"}], behaviors=[0x61, 0x69, 0])
+    maps = {"a": a, "b": place("b", ["."]), "c": place("c", ["."]), "d": place("d", ["."])}
+    zones = {"z": zone(["..."]), "y": zone(["."])}
+    layers = [{"zone": "z", "firered": "a", "doors_made": [{"cell": [1, 0], "to": "c", "event": "warp:1,0"}]}, {"zone": "y", "firered": "b"}]
+    got = {r[2]: r[3] for r in things.ways(maps, zones, layers)}
+    assert got == {"a>b": "carried", "a>c": "carried"}, "the third is only landed on"
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_nothing_of_firered_s_is_dropped_from_the_made_world():
+    lost = [r for r in things.all_of(WORLD, os.path.join(WORLD, "..", "..", "..", "data")) if r[3] != things.CARRIED]
+    assert not lost, "%d of FireRed's things: %s" % (len(lost), lost[:20])
