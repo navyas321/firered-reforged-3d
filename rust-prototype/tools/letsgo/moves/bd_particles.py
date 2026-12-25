@@ -280,15 +280,23 @@ SHAPES = {0: 'sphere', 2: 'hemisphere', 4: 'cone', 8: 'cone', 5: 'block', 15: 'b
 def primitive(e, floats, unread):
     """The particle's own colour in the shader's sum (`_ColorPrimitiveChannel`, `_ColorPrimitiveExpression`; reading it as the
     colour handed in with each point is ours, until a frame of the game agrees). RGB times the finished colour is what is drawn
-    already. ONE: white stands in its place, its alpha kept. Read only where the two colours come from the custom data: without
+    already. ONE: white stands in its place, its alpha kept. PLUS: it is added to the finished colour. Read only where the two colours come from the custom data: without
     it the particle's colour is the colour itself. `own_colours`, set by `colours` and taken away here, says so."""
     own = e.pop('own_colours', False)
     one, plus = floats.get('_ColorPrimitiveChannel', 0) == 1, floats.get('_ColorPrimitiveExpression', 0) == 1
     if not one and not plus and floats.get('_ColorPrimitiveChannel', 0) == 0 and floats.get('_ColorPrimitiveExpression', 0) == 0:
         return
+    added = plus and not one and own and 'tint' not in e and 'tint_low' not in e and (
+        e.get('combine') in ('mix', 'colour') or e.get('combine') == 'picture' and e.get('bright', 1.0) >= 1.0)
     if one and not plus and own:
         e.pop('tint', None)
         e.pop('tint_low', None)
+    elif added:                         # the particle's colour is white: one more on each colour, before the colour's gain
+        for key in ('colour', 'colour_low', 'colour_2', 'colour_2_low'):
+            if key in e:
+                e[key] = [[k[0]] + [_n(v + 1.0) for v in k[1:]] for k in e[key]]
+        if e['combine'] == 'picture':   # white or more everywhere: the picture's colour shows nowhere
+            e['combine'] = 'colour'
     else:
         unread.add('primitive colour')
 

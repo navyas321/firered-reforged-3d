@@ -1151,3 +1151,21 @@ def test_the_reader_reads_a_primitive_colour_of_one():
     both = custom(color0={'minMaxState': 0, 'maxColor': one_colour(0.8, 0.6, 0.4), 'maxGradient': white_gradient()})
     e = bd_particles.emitter('made', system(CustomDataModule=both), {'_ColorTextureExpression': 2.0, '_ColorPrimitiveChannel': 1.0})
     assert 'primitive colour' not in e.get('unread', ()) and 'own_colours' not in e
+
+
+def test_a_primitive_colour_that_is_added_is_added_to_both_colours():
+    """`_ColorPrimitiveExpression` 1 (`_COLORPRIMITIVEEXPRESSION_PLUS`): where the particle's colour is white, one is added to each."""
+    e, unread = {'colour': [[0.0, 1.0, 0.5, 0.0]], 'colour_2': [[0.0, 0.25, 0.5, 0.0]], 'combine': 'mix', 'own_colours': True}, set()
+    bd_particles.primitive(e, {'_ColorPrimitiveExpression': 1.0}, unread)
+    assert unread == set()
+    assert (e['colour'], e['colour_2']) == ([[0.0, 2.0, 1.5, 1.0]], [[0.0, 1.25, 1.5, 1.0]])
+
+
+def test_an_added_primitive_colour_takes_the_pictures_colour_away_and_holds_where_it_cannot_be_said():
+    e, unread = {'colour': [[0.0, 1.0, 1.0, 1.0]], 'combine': 'picture', 'own_colours': True}, set()
+    bd_particles.primitive(e, {'_ColorPrimitiveExpression': 1.0}, unread)
+    assert unread == set() and (e['colour'], e['combine']) == ([[0.0, 2.0, 2.0, 2.0]], 'colour')
+    for other in ({'combine': 'picture', 'bright': 0.5}, {'combine': 'add'}, {'combine': 'mix', 'tint': [[0.0, 1.0, 0.0, 0.0]]}):
+        e, unread = dict({'colour': [[0.0, 1.0, 1.0, 1.0]], 'own_colours': True}, **other), set()
+        bd_particles.primitive(e, {'_ColorPrimitiveExpression': 1.0}, unread)
+        assert unread == {'primitive colour'} and e['colour'] == [[0.0, 1.0, 1.0, 1.0]], other
