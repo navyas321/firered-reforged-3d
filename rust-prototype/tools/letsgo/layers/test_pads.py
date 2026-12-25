@@ -36,3 +36,14 @@ def test_a_door_s_sign_stays_on_its_door():
              "gates": [{"cells": [[12, 0]]}]}
     pads.keep_rooms(place, ZONE, layer)
     assert layer["cells"]["sign:1,0"] == [12, 0]
+
+
+def test_a_person_put_back_in_his_room_is_not_put_into_furniture():
+    """Silph Co. 8F (12-25): the pads' rooms put the wandering worker on a chair."""
+    layer = lambda: {"zone": "z", "cells": {"warp:0,0": [0, 0], "warp:2,2": [12, 2], "warp:4,0": [5, 0], "warp:6,2": [8, 2], "npc:1": [1, 1]}}
+    one = layer()
+    pads.keep_rooms(PLACE, ZONE, one)
+    cell = one["cells"]["npc:1"]
+    two = layer()
+    pads.keep_rooms(PLACE, dict(ZONE, furniture=[{"name": "room/chair/c01", "cells": [cell]}]), two)
+    assert two["cells"]["npc:1"] != cell and two["cells"]["npc:1"][0] // 5 == cell[0] // 5
