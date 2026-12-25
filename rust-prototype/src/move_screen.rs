@@ -152,8 +152,8 @@ fn flat_under(floor: &Transform, x: f32, z: f32) -> f32 {
 }
 
 /// The ground's veil as its entity carries it: where it stands, and its corners from there.
-fn from_middle(_middle: Vec3, at: Vec<[f32; 3]>) -> (Transform, Vec<[f32; 3]>) {
-    (Transform::IDENTITY, at)
+fn from_middle(middle: Vec3, at: Vec<[f32; 3]>) -> (Transform, Vec<[f32; 3]>) {
+    (Transform::from_translation(middle), at.into_iter().map(|p| (Vec3::from(p) - middle).to_array()).collect())
 }
 
 /// `draped`'s corners and triangles as a mesh for the renderer; it is unlit, its normals are up.
@@ -393,8 +393,10 @@ pub(super) fn update(
                         Some(lying) => {
                             // On the world the ground is not flat; the far stage's is the veil's own plane.
                             let height = |x: f32, z: f32| if battle_strip::world_battle() { scenery.ground(prefs.letsgo_scenery, &sim.game.map, x, z) } else { flat_under(&lying, x, z) };
-                            let _ = meshes.insert(&mesh.0, veil_mesh(draped_to(&lying, &height, Some((pos, rot * Vec3::NEG_Z, tint_at)))));
-                            Transform::IDENTITY
+                            let (corners, tris) = draped_to(&lying, &height, Some((pos, rot * Vec3::NEG_Z, tint_at)));
+                            let (place, corners) = from_middle(lying.translation, corners);
+                            let _ = meshes.insert(&mesh.0, veil_mesh((corners, tris)));
+                            place
                         }
                         None => Transform::from_translation(pos + rot * (Vec3::NEG_Z * tint_at)).with_rotation(rot).with_scale(Vec3::new(size, size, 1.)),
                     };
