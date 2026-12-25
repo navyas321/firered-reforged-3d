@@ -178,13 +178,18 @@ pub(super) fn glow(
 /// Every made part's mesh holds the same things by point (place, normal, picture point and colour), so all of them are drawn by
 /// the pipelines a move's first cards have built: Bevy draws nothing of a part until its pipeline stands.
 fn card_mesh() -> Mesh {
-    Mesh::from(Rectangle::new(1., 1.)).with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0_f32; 4]; 4])
+    let mut card = Mesh::from(Rectangle::new(1., 1.)).with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0_f32; 4]; 4]);
+    if let Some(at) = card.attribute(Mesh::ATTRIBUTE_UV_0).cloned() {
+        card.insert_attribute(Mesh::ATTRIBUTE_UV_1, at);
+    }
+    card
 }
 
 fn particle_mesh(data: &made_move::MeshData) -> Mesh {
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, data.pos.clone())
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, data.uv.clone())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, if data.uv2.len() == data.pos.len() { data.uv2.clone() } else { data.uv.clone() })
         .with_inserted_indices(Indices::U32(data.tris.clone()));
     mesh.compute_smooth_normals();
     // (a file that gives no alpha by point, or not one for every point: whole)
@@ -327,8 +332,9 @@ fn joins(second: Option<&made_move::Picture>) -> Vec4 {
 }
 
 /// Which pictures are read at a mesh's second places, as the shader reads it (`Particle::join`): z the first, w the second.
-fn at_second(_places: &[u32]) -> Vec4 {
-    Vec4::ZERO
+fn at_second(places: &[u32]) -> Vec4 {
+    let read = |slot| f32::from(u8::from(places.contains(&slot)));
+    Vec4::new(0., 0., read(0), read(1))
 }
 
 /// The size and corner of a cell of a picture's sheet, in shares of the picture.
@@ -589,7 +595,9 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let second = s.second.filter(|_| matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         // (a soft particle's thinning is the own material's work too)
         let soft = emitter.soft.filter(|d| fades && *d > 0.).unwrap_or(0.);
-        let own = !strip && (second.is_some() || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || soft > 0. || s.view_fade.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        // (a part whose program reads a picture at its second places is the own material's work)
+        let places: &[u32] = emitter.mesh.as_ref().map_or(&[][..], |_| &emitter.second_places[..]);
+        let own = !strip && (second.is_some() || !places.is_empty() && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || soft > 0. || s.view_fade.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -609,7 +617,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             let stands: [i16; 8] = std::array::from_fn(|i| (lie[i / 4][i % 4] * 64.).round() as i16);
             let material = made
                 .two
-                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through) + 16 * u8::from(world), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8), ((soft * 100.).round() as u16, s.view_fade.map(|f| f.map(f32::to_bits)))))
+                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through) + 16 * u8::from(world), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8) + 16 * (at_second(places).z as u8 + 2 * at_second(places).w as u8), ((soft * 100.).round() as u16, s.view_fade.map(|f| f.map(f32::to_bits)))))
                 .or_insert_with(|| {
                     let image = image_of(kit, server, root, picture);
                     let (size, corner) = cell_of(picture, s.cell);
@@ -618,7 +626,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let worn = picture.second.as_deref().filter(|_| s.lie.is_some()).map(|second| image_of(kit, server, root, second));
                     let [one, over] = std::array::from_fn(|k| Vec4::from_array(std::array::from_fn(|i| f32::from(stands[4 * k + i]) / 64.)));
                     let wrap = if s.lie.is_some() { Vec4::from_array(picture.wraps()) } else { Vec4::ZERO };
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| s.lie.is_some())), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])) };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| s.lie.is_some())) + at_second(places), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])) };
                     twos.add(TwoColour { particle, picture: image, worn, through: s.through, depth: depth.clone() })
                 })
                 .clone();

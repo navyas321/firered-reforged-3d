@@ -47,9 +47,15 @@ fn laid(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>) -> vec2<f32> {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let one = textureSample(picture, picture_sampler, laid(in.uv, p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
+    // A shaped part's second places (join.z: the first picture is read at them; join.w: the second).
+#ifdef VERTEX_UVS_B
+    let second = in.uv_b;
+#else
+    let second = in.uv;
+#endif
+    let one = textureSample(picture, picture_sampler, laid(select(in.uv, second, p.join.z > 0.5), p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
     // With no second picture the texture is plain white and changes nothing.
-    let two = textureSample(worn, worn_sampler, laid(in.uv, p.over, p.wrap.zw));
+    let two = textureSample(worn, worn_sampler, laid(select(in.uv, second, p.join.w > 0.5), p.over, p.wrap.zw));
     var t = one * two;
     // x: the second picture's alpha is added to the first's (1) or taken from it (2), not multiplied.
     if (p.join.x > 1.5) {
