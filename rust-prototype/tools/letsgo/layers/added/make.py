@@ -183,13 +183,15 @@ def walked_ever(place):
     return walked
 
 
-# water FireRed blocks (a cliff's foot) that the made grid swims: a SURF landing would walk past the move that keeps what lies beyond
-SHUT_WATER = {"four_island": [(4, y) for y in range(6, 11)]}     # above the rock of ROCK SMASH, the STAR PIECE beyond
-
-
-def shut_rows(place):
-    """The layer's `blocked` rows of an added place: each a rock in the water (nothing shuts unseen)."""
-    return [{"cell": list(c), "what": "rock"} for c in SHUT_WATER.get(place, ())]
+def shut_rows(place, rows):
+    """The layer's `blocked` rows of an added place: water FireRed blocks (a rock in it, a cliff's foot) that touches a cell FireRed lets one
+    on is a rock in the made water too (nothing shuts unseen). `rows`: the made zone's cells."""
+    width = len(place["tiles"][0])
+    free = {(i % width, i // width) for i, c in enumerate(place["cells"]) if not c & 0x0C00}
+    terrains = place.get("terrains") or [0] * len(place["cells"])
+    wet = {(i % width, i // width) for i, c in enumerate(place["cells"]) if c & 0x0C00 and terrains[i] & 2}
+    return [{"cell": [x, y], "what": "rock"} for x, y in sorted(wet, key=lambda c: (c[1], c[0]))
+            if rows[y][x] == "~" and any((x + a, y + b) in free for a, b in anchors.STEPS)]
 
 
 def layer(place, made, field=None):
@@ -203,9 +205,10 @@ def layer(place, made, field=None):
     answers = [{"cell": [i % w, i // w], "behavior": b} for w in (len(place["tiles"][0]),)
                for i, b in enumerate(place["behaviors"]) if b in acts.ACTS or b in ICE or b in (boulders.BUTTON, boulders.HOLE)]  # the grid being FireRed's, each on its own cell
     flows = acts.currents(place, made["cells"], own=True)      # a fall is floor to FireRed's collision: only this shuts it
+    rocks = shut_rows(place, made["cells"])
     second = dress2.of(place)
     healer = centre.healer(place, seen["spots"], plan.cells, seen["walked"])
-    return {**({"dress2": second} if second else {}), **({"acts": answers} if answers else {}), **({"currents": flows} if flows else {}), **({"gates": shut} if shut else {}), **({"blocked": shut_rows(place["id"])} if shut_rows(place["id"]) else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
+    return {**({"dress2": second} if second else {}), **({"acts": answers} if answers else {}), **({"currents": flows} if flows else {}), **({"gates": shut} if shut else {}), **({"blocked": rocks} if rocks else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
             "unplaced": [], "triggers": [], "walks": laid.walks, "named": laid.named, "stands": [], "trees": [], "faces": checks.faces(place, zone_form.zone(made), plan, zone_form.fr_grid(place)[0]), "doors_made": [], "pc": None, **({"healer": healer} if healer else {})}
 
 
