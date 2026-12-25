@@ -113,3 +113,29 @@ def test_rooms_firered_parts_are_parted_on_the_made_floor():
         if got:
             out.append((layer["firered"], got))
     assert not out, out
+
+
+def test_a_step_line_firered_forces_spans_the_made_way():
+    fr = place([".....", ".....", "....."], [(0, 1), (4, 1)], [])
+    fr["tiles"], fr["cells"] = ["....."] * 3, [0x400, 0x400, 0, 0x400, 0x400, 0, 0, 0, 0, 0, 0x400, 0x400, 0x400, 0x400, 0x400]
+    fr["coords"] = [{"at": [2, 1]}]
+    cells = {"warp:0,1": (0, 1), "warp:4,1": (4, 1)}
+    wide = {(x, y) for x in range(5) for y in range(3)}
+    assert rooms.lines_round(fr, cells, wide, [{"cells": [[2, 1]]}])
+    assert not rooms.lines_round(fr, cells, wide, [{"cells": [[2, 0], [2, 1], [2, 2]]}])
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_no_made_way_leads_round_a_step_line():
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    out = []
+    for layer in layers:
+        z = zones[layer["zone"]]
+        ground = {(x, y) for y, row in enumerate(z["cells"]) for x, c in enumerate(row) if c == "."}
+        ground |= {tuple(c) for key in ("open", "land") for c in layer.get(key, [])}
+        ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        ground -= {tuple(c) for g in layer.get("gates", []) if g.get("shut") for c in g["cells"]}
+        got = rooms.lines_round(maps[layer["firered"]], {k: tuple(c) for k, c in layer["cells"].items()}, ground, layer.get("triggers", []))
+        if got:
+            out.append((layer["firered"], got[:3]))
+    assert not out, out

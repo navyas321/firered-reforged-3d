@@ -181,3 +181,25 @@ def walked_round(place, cells, floor, kind, trees=()):
             if a < x and b == y and c == z:
                 out.setdefault((a, x), (one, two))
     return sorted(out.values())
+
+
+def lines_round(place, cells, floor, triggers):
+    """Two ways FireRed lets nobody between without crossing a step line, joined on the made floor with every line shut. -> [(way, way)]."""
+    if not place.get("coords"):
+        return []
+    width = len(place["tiles"][0])
+    wet = {(i % width, i // width) for i, t in enumerate(place.get("terrains", [])) if t & 2}
+    npcs = {tuple(n["at"]) for n in place.get("npcs", [])}
+    dry = their_floor(place) - wet - npcs
+    loose, held = parts(dry), parts(dry - {tuple(c["at"]) for c in place["coords"]})
+    stood = {tuple(cells["npc:%d" % n["local_id"]]) for n in place.get("npcs", []) if "npc:%d" % n["local_id"] in cells}
+    lines = {tuple(c) for t in triggers for c in t["cells"]} | {tuple(c) for i, c in cells.items() if i.startswith("trigger:")}
+    pieces = parts(floor - stood - lines)
+    seen = {}
+    for w in place.get("warps", []):
+        ident = "warp:%d,%d" % tuple(w["at"])
+        if ident in cells:
+            a, b, c = of(tuple(w["at"]), held), of(tuple(w["at"]), loose), of(tuple(cells[ident]), pieces)
+            if len(a) == len(b) == len(c) == 1:
+                seen[ident] = (min(a), min(b), min(c))
+    return [(one, two) for one, (a, b, c) in sorted(seen.items()) for two, (x, y, z) in sorted(seen.items()) if a < x and b == y and c == z]
