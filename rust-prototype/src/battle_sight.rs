@@ -109,6 +109,11 @@ impl Sight {
     /// Whether `view` is clear: (a) the eye has room and stands over `floor`, the ground's height under it; (b) it sees the foot,
     /// middle and head of each of `shown` past every face and every other of `bodies`; (c) nothing stands close in the picture.
     pub fn clear(&self, view: View, shown: &[Stand], bodies: &[Stand], floor: f32) -> bool {
+        self.clear_with(view, shown, &[], bodies, floor)
+    }
+
+    /// `clear`, with `points` that nothing may hide either (a ball has no height to take three of).
+    pub fn clear_with(&self, view: View, shown: &[Stand], points: &[Vec3], bodies: &[Stand], floor: f32) -> bool {
         if view.eye.y - floor < EYE_HEIGHT || self.near(view.eye, EYE_ROOM) {
             return false;
         }
@@ -118,7 +123,8 @@ impl Sight {
                 !self.crosses(view.eye, to) && bodies.iter().all(|b| b.feet.distance(one.feet) < 0.01 || !b.crosses(view.eye, to))
             })
         });
-        seen && picture(view).all(|to| !self.crosses(view.eye, to))
+        let pointed = points.iter().all(|to| !self.crosses(view.eye, *to) && bodies.iter().all(|b| !b.crosses(view.eye, *to)));
+        seen && pointed && picture(view).all(|to| !self.crosses(view.eye, to))
     }
 }
 
@@ -142,6 +148,18 @@ pub fn search(first: View, will_do: impl Fn(View) -> bool) -> Option<View> {
         View { eye: first.look + turned, ..first }
     })
     .find(|v| will_do(*v))
+}
+
+/// The two points of a ball resting on ground at `spot`: its middle, and 0.3 m over that, where it jumps when it shakes or opens.
+pub fn ball_points(spot: Vec3) -> [Vec3; 2] {
+    [spot + Vec3::Y * 0.1, spot + Vec3::Y * 0.4]
+}
+
+/// A move's cuts, each its own view or none that is clear: one that fails is shown from `home` alone; when two or more fail the whole
+/// move is (one view held is better than cutting in and out of it).
+pub fn held_cuts<T: Copy>(found: &[Option<T>], home: T) -> Vec<T> {
+    let failed = found.iter().filter(|f| f.is_none()).count();
+    found.iter().map(|f| if failed >= 2 { home } else { f.unwrap_or(home) }).collect()
 }
 
 /// The ends of the 15 lines through the picture, each `PICTURE_FREE` from the eye.
@@ -253,6 +271,50 @@ mod tests {
         let found = search(VIEW, |v| post.clear(v, &foe, &foe, 0.)).unwrap();
         assert!(found.eye != EYE && post.clear(found, &foe, &foe, 0.) && found.eye.distance(VIEW.look) > 0.69 * EYE.distance(VIEW.look), "{found:?}");
         assert!(search(VIEW, |_| false).is_none());
+    }
+
+    /// Step 4: a wall 1 m beside the user; a view from behind it is turned until it sees, or there is none.
+    #[test]
+    fn a_side_view_never_stands_behind_a_wall_beside_the_user() {
+        let (user, target) = (mon(1.6, 0.6), mon(-2.2, 0.7));
+        let wall = Sight::new(block(Vec3::new(1., 0., 0.), Vec3::new(1.2, 3., 5.)), Vec3::ZERO);
+        let first = View { eye: Vec3::new(2.2, 1., 3.), look: Vec3::new(0., 0.4, 0.), lens: 42. };
+        assert!(!wall.clear(first, &[user, target], &[user, target], 0.), "from behind the wall");
+        if let Some(found) = search(first, |v| wall.clear(v, &[user, target], &[user, target], 0.)) {
+            assert!(PARTS.iter().all(|k| !wall.crosses(found.eye, user.feet + Vec3::Y * user.height * *k)), "{found:?}");
+            assert!(found.eye.x < 1., "not behind it: {found:?}");
+        }
+    }
+
+    /// Step 4: the foe's person's own shot with a block on the line to his middle.
+    #[test]
+    fn a_blocked_pose_shot_is_searched_until_it_sees_him() {
+        let him = mon(-4.5, 1.6);
+        let pose = View { eye: Vec3::new(0., 0.8, -0.66), look: him.feet + Vec3::Y * 0.8, lens: 42. };
+        let block_ = Sight::new(block(Vec3::new(-0.5, 0., -3.), Vec3::new(0.5, 3., -2.)), Vec3::ZERO);
+        assert!(!block_.clear(pose, &[him], &[him], 0.));
+        if let Some(found) = search(pose, |v| block_.clear(v, &[him], &[him], 0.)) {
+            assert!(PARTS.iter().all(|k| !block_.crosses(found.eye, him.feet + Vec3::Y * him.height * *k)), "{found:?}");
+        }
+    }
+
+    /// Step 4: a 0.5 m bank between the catch's eye and the ball.
+    #[test]
+    fn a_catch_sees_both_points_of_the_ball() {
+        let spot = Vec3::new(0., 0., -2.2);
+        let bank = Sight::new(block(Vec3::new(-3., 0., -1.6), Vec3::new(3., 0.5, -1.4)), Vec3::ZERO);
+        let low = View { eye: Vec3::new(0., 0.6, 0.), look: spot, lens: 30. };
+        let points = ball_points(spot);
+        assert!(!bank.clear_with(low, &[], &points, &[], 0.), "the bank hides the resting ball");
+        let found = search(low, |v| bank.clear_with(v, &[], &points, &[], 0.)).expect("raised, it is seen");
+        assert!(points.iter().all(|p| !bank.crosses(found.eye, *p)), "{found:?}");
+    }
+
+    #[test]
+    fn one_failing_cut_is_replaced_alone_and_two_put_the_move_on_the_home_view() {
+        assert_eq!(held_cuts(&[Some(1), None, Some(3)], 0), [1, 0, 3]);
+        assert_eq!(held_cuts(&[Some(1), None, None], 0), [0, 0, 0]);
+        assert_eq!(held_cuts(&[Some(1), Some(2), Some(3)], 0), [1, 2, 3]);
     }
 
     #[test]
