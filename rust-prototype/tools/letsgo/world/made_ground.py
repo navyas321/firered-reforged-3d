@@ -711,6 +711,43 @@ def faces(zone, tops, row=None):
         x, z = (round(v[axis] / 2 - move[axis][0] + move[axis][1], 4) for axis in (0, 1))
         return x, h, z
 
+    def point(q, v):
+        """The one point of quarter `q` over the lattice point `v`; past the grid's rim the lattice point at the lowest ground's height."""
+        return flat_point(q, *v) if q in half else (v[0] / 2, 0.0, v[1] / 2)
+
+    def line(a, b, v):
+        """[points] from quarter `a`'s point over `v` to quarter `b`'s: the one edge that both sides and the cap of `v` take, whichever asks. It
+        depends on nothing but the two quarters and the point (design 12-25, cliff corners, rule 2)."""
+        first, second = half.get(a, (0.0, 'out')), half.get(b, (0.0, 'out'))
+        ends = point(a, v), point(b, v)
+        swapped = high_of(a, v) < high_of(b, v)      # built from the higher quarter down, turned round at the end
+        (high, qh, top_point), (low, ql, foot_point) = (((second, b, ends[1]), (first, a, ends[0])) if swapped
+                                                        else ((first, a, ends[0]), (second, b, ends[1])))
+        run = [foot_point, top_point]
+        if low[1] == 'bed' and high[1] != 'bed' and zone.get('kind') in ('town', 'route') and qh in half:
+            bed_y = high_of(ql, v)
+            top = high_of(qh, v)
+            if high[1] == 'plank':
+                edge = round(top - PIER_EDGE, 4)
+                run = [foot_point, (v[0] / 2, bed_y, v[1] / 2), (v[0] / 2, edge, v[1] / 2), wall_point(*v, edge), wall_point(*v, top), top_point]
+            elif not cliff_in_water(high[0], low[0]):
+                land = min(land_over(bed_y, 'bed'), top)
+                run = [foot_point, wall_point(*v, land), (v[0] / 2, land, v[1] / 2), top_point]
+        else:      # every other quarter's point that lies on the line is a point of it
+            (ax, ay, az), (bx, by, bz) = run
+            d = (bx - ax, by - ay, bz - az)
+            long_ = sum(c * c for c in d)
+            between = []
+            for q in quarters(v):
+                if q in (a, b) or q not in half:
+                    continue
+                p = point(q, v)
+                t = sum((p[n] - run[0][n]) * d[n] for n in range(3)) / long_ if long_ > EDGE else 0.0
+                if EDGE < t < 1 - EDGE and sum((run[0][n] + t * d[n] - p[n]) ** 2 for n in range(3)) < EDGE:
+                    between.append((t, p))
+            run = [run[0]] + [p for _, p in sorted(set(between))] + [run[1]]
+        return run[::-1] if not swapped else run
+
     for x, z in sorted({(i // 2, j // 2) for i, j in half}, key=lambda c: (c[1], c[0])):
         own = [(i, j) for j in (2 * z, 2 * z + 1) for i in (2 * x, 2 * x + 1) if (i, j) in half]
         level_ = len({h for q in own for h in heights[q]}) == 1
