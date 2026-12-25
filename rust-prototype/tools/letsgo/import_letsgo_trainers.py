@@ -52,6 +52,11 @@ def wanted(table):
         key = model_key(row, player)
         if key and key not in out:
             out[key] = row
+    # One who only sits in a gym's stands (`stands`) is no person of FireRed's: the pack is made for the seat alone.
+    for _, row in sorted(table.get('stands', {}).items()):
+        key = model_key(row, player)
+        if key and key not in out:
+            out[key] = row
     out.setdefault(player['key'], {'pack': player['pack']})
     her = table.get('girl')
     if her:
@@ -115,6 +120,36 @@ def battle_clips(pack_path, files=None):
     return {name: named[label] for name, label in BATTLE_CLIPS if label in named}
 
 
+def seat_donor(own, donors):
+    """The name of the donor whose skeleton is nearest `own` (bone names): the most of own's body bones shared, the fewest
+    bones of its own, then the name. `donors`: {name: bones}. None where none shares SAME_SKELETON of them."""
+    def body(bones):
+        return {b['name'] for b in bones if not b['name'].endswith('Skin') and not b['name'].startswith(('loc_', 'CamTgt'))}
+    mine = body(own)
+    rank = sorted((-len(mine & body(bones)), len(body(bones) - mine), name) for name, bones in donors.items())
+    return rank[0][2] if rank and -rank[0][0] >= ride_rule.SAME_SKELETON * max(1, len(mine)) else None
+
+
+_SITTERS = {}      # pack path -> (bones, seat depth, Sit clip), in this process; None for a pack with no chair clip (no model kept)
+
+
+def borrowed_sit(pack_path, packs):
+    """A seated person whose pack has no chair clip takes the one of the nearest model with the same skeleton (the nurse's
+    pack, tr0069_00_pc, stood in a gym's seat): carried onto this skeleton by bone name. None where no pack serves.
+    `packs`: the person packs to look among."""
+    for other in packs:
+        if other not in _SITTERS and os.path.isfile(other):
+            clip = named_clips(other).get(dict(BATTLE_CLIPS)['Sit'])
+            model = ride_rule.player_model(other)[1] if clip else None
+            _SITTERS[other] = (model['bones'], ride_rule.seat_depth(model), clip) if clip else None
+    own = ride_rule.player_model(pack_path)[1]
+    donor = seat_donor(own['bones'], {k: v[0] for k, v in _SITTERS.items() if v and k in packs and k != pack_path})
+    if donor is None:
+        return None
+    bones, depth, clip = _SITTERS[donor]
+    return ride_rule.retarget(clip, bones, own['bones'], ride_rule.seat_depth(own) - depth)
+
+
 def make_person(job):
     """One person's (or thing's) model, in a process of its own when several run at once: its file, and what it does to its manifest
     entry. It touches no file and no entry another row has, so the rows can be made in any order and the manifest built after, in the
@@ -131,6 +166,13 @@ def make_person(job):
     try:
         files = gfpak.read(src)      # once per person: the battle clips, the clips and the model read it from here
         battle = {} if folder == 'ob' else battle_clips(src, files)
+        if folder == 'tr' and 'Sit' not in battle:
+            rows = wanted(json.load(open(TABLE, encoding='utf8'))).values()
+            packs = sorted({os.path.join(os.path.dirname(src), r['pack'] + '.gfpak') for r in rows if r.get('pack', '').startswith('tr')})
+            sit = borrowed_sit(src, packs)
+            if sit is not None:
+                battle['Sit'] = sit
+                lines.append('%s sits by a clip borrowed from a model of its skeleton' % key)
         # The player's own model also gets the rider's motions of every kind the rider's pack holds (RD-6, ride_rule).
         # A failure here stops this step in plain words: without them no kind is rideable, and that must not pass quietly.
         sea = bike = None
