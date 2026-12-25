@@ -1035,8 +1035,8 @@ def test_no_made_rock_stands_higher_than_the_camera_s_line_to_somebody_north_of_
     zone = dict(kind='cave', cells=['#####', '##.##', '#####', '#####'], heights=[[0] * 5 for _ in range(4)], walls=['rrrrr'] * 4)
     plain = made_ground.surface(zone, {'r': 1.0})
     seen = made_ground.surface(dict(zone, stood=[(2, 1)], pitch=46), {'r': 1.0})
-    assert plain[4, 4][0] > 0.81 and seen[4, 4][0] == seen[5, 5][0] == 0.81, (plain[4, 4], seen[4, 4])      # 0.3 and half a cell of the line's rise
-    assert seen[4, 6][0] == min(plain[4, 6][0], 1.85) and seen[0, 4] == plain[0, 4], 'a row further the line stands higher, and beside him nothing changes'
+    assert plain[4, 4][0] > 0.51 and seen[4, 4][0] == seen[5, 5][0] == 0.51, (plain[4, 4], seen[4, 4])      # half a cell of the line's rise from his feet: a ball is seen whole
+    assert seen[4, 6][0] == min(plain[4, 6][0], 1.55) and seen[0, 4] == plain[0, 4], 'a row further the line stands higher, and beside him nothing changes'
     assert made_ground.surface(dict(zone, stood=[(4, 2)], pitch=46), {'r': 1.0})[8, 4][0] == 0.0, 'one who stands in rock has none on him'
 
 

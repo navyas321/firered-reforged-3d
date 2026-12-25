@@ -5100,3 +5100,21 @@ def test_a_block_of_our_shape_is_tinted_as_the_faces_it_takes_its_wall_from():
     n, cols = make_zone.gf2glb.decode_vertices(block['meshes'][0])
     assert {tuple(cols[7][v]) for v in range(n) if cols[1][v][1] > 0.8} == {top}
     assert {tuple(cols[7][v]) for v in range(n) if cols[1][v][1] < 0.3} == {side}
+
+
+def test_a_block_s_top_takes_the_floor_s_tint_not_the_black_under_the_cliff_s_mask():
+    """Seafoam B4F (seen wrong 16:27): the block's material draws its own tops black, its sides (41,72,107); the floor is (126,151,167). The
+    ceiling has more corners than either and is no floor."""
+    def vertex(normal, colour):
+        return struct.pack('<6f4B', 0, 0, 0, *normal, *colour)
+    groups = (((0, 1, 0), (0, 0, 0, 255), 6, 0), ((1, 0, 0), (41, 72, 107, 255), 3, 0), ((0, 1, 0), (126, 151, 167, 255), 9, 1),
+              ((0, 1, 0), (65, 104, 153, 255), 30, 2))
+    data, polys, at = b'', [], 0
+    for normal, colour, n, material in groups:
+        data += vertex(normal, colour) * n
+        polys.append(dict(material=material, faces=list(range(at, at + n))))
+        at += n
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=7, fmt=8, count=4)]
+    source = dict(materials=[dict(name='cliff001_01_grd002_01'), dict(name='cliff001_01_grd004_02'), dict(name='tenjo_01')],
+                  groups=[dict(mesh=0)], meshes=[dict(attrs=attrs, data=data, polys=polys)])
+    assert make_zone.face_colours(source, 0) == ((126, 151, 167, 255), (41, 72, 107, 255))
