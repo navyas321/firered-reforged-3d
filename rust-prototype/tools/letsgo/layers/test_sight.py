@@ -243,3 +243,25 @@ def test_the_layers_step_lays_the_same_world_over_an_earlier_run_s_files(tmp_pat
     small_world.make(str(old))
     files = lambda root: {p.name: p.read_text(encoding="utf-8") for p in sorted((root / "layers").iterdir())}
     assert files(tmp_path / "new") == files(old)
+
+
+def test_a_piece_placed_many_times_is_read_once(tmp_path, monkeypatch):
+    os.makedirs(tmp_path / "zones"), os.makedirs(tmp_path / "models")
+    (tmp_path / "zones" / "t.json").write_text(json.dumps({"zone": "t"}))
+    rows = [{"model": "pieces/tree.glb", "at": [x, 0, 0]} for x in range(5)]
+    (tmp_path / "models" / "t.json").write_text(json.dumps({"pieces": rows}))
+    read = []
+    monkeypatch.setattr(sight.unseen, "parts", lambda path: read.append(path) or [("tree", np.zeros((1, 3, 3)))])
+    monkeypatch.setattr(sight.unseen, "stood", lambda t, row: t)
+    assert len(sight.cover(str(tmp_path), "t", {})) == 5 and len(read) == 1
+
+
+def test_a_place_with_nobody_to_judge_loads_no_model(tmp_path, monkeypatch):
+    for sub in ("layers", "zones", "data"):
+        os.makedirs(tmp_path / sub)
+    (tmp_path / "layers" / "t.json").write_text(json.dumps({"zone": "t", "firered": "p", "cells": {"sign:1,1": [1, 1]}}))
+    (tmp_path / "zones" / "t.json").write_text(json.dumps({"zone": "t", "kind": "town", "cells": ["..."] * 3}))
+    (tmp_path / "data" / "world.json").write_text(json.dumps({"maps": [{"id": "p", "npcs": []}]}))
+    (tmp_path / "data" / "field.json").write_text("{}")
+    monkeypatch.setattr(sight, "cover", lambda *a, **k: pytest.fail("a model was loaded for a place with nobody in it"))
+    assert sight.judge(str(tmp_path), str(tmp_path / "data")) == []

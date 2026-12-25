@@ -17,8 +17,10 @@ import close        # noqa: E402
 import walks        # noqa: E402
 import hidden_feet  # noqa: E402
 import unseen       # noqa: E402
+import par          # noqa: E402  (tools/letsgo: the maker's own workers)
 
 SEEN, PART, CAP, GONE = "seen", "part", "cap", "gone"
+JUDGE_MEMORY = 600 << 20        # what one worker may hold: the largest places' faces
 BALL_TOP = 0.3                  # cells: the top of an item ball over its floor
 LOW_THINGS = ("BOULDER", "CUT_TREE", "ROCK", "FOSSIL", "PAPER", "AMBER", "DEX", "MAP", "CLIPBOARD", "SS_ANNE")  # nobody to be seen
 COUNTER_REASON, NO_CELL, SIGHT_REASON, WALK_REASON = ("sits or is met across a counter", "no free cell of his spot shows him",
@@ -363,57 +365,92 @@ def cover(world, zone_id, cache, form=None):
                 rows = json.load(f)["pieces"]
             for row in rows:
                 if "gate" not in row:
-                    parts += [(name, unseen.stood(t, row)) for name, t in unseen.parts(os.path.join(world, row["model"]))]
+                    piece = os.path.join(world, row["model"])
+                    if piece not in cache:      # one piece is placed many times over: its file is read once
+                        cache[piece] = unseen.parts(piece)
+                    parts += [(name, unseen.stood(t, row)) for name, t in cache[piece]]
         cache[key] = [t for name, t in parts if len(t) and not any(k in name.lower() for k in hidden_feet.UNDRAWN)]
     return cache[key]
 
 
+def _people(layer):
+    return sum(k.startswith(("npc:", "hidden:")) for k in layer.get("cells", {}))
+
+
 def judge(world, data, write=True):
-    """Over every written layer of the world (`write` off: only the report). -> [report line]."""
-    with open(os.path.join(_WORLD, "dress.json"), encoding="utf-8") as f:
-        views = json.load(f)["views"]
-    with open(os.path.join(data, "world.json"), encoding="utf-8") as f:
-        maps = {m["id"]: m for m in json.load(f)["maps"]}
-    with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
-        field = json.load(f)
-    folder, out, cache = os.path.join(world, "layers"), [], {}
+    """Over every written layer of the world (`write` off: only the report), the layers side by side in the maker's own workers: each writes
+    its own file and reads only zones and models. -> [report line], by layer file."""
+    folder, units, most = os.path.join(world, "layers"), [], []
     for name in sorted(os.listdir(folder)):
         if not name.endswith(".json"):
             continue
         with open(os.path.join(folder, name), encoding="utf-8") as f:
             written = json.load(f)
-        changed = False
-        for layer in [written] + written.get("also", []):
-            path = os.path.join(world, "zones", "%s.json" % layer["zone"])
-            place = maps.get(layer.get("firered"))
-            if not os.path.isfile(path) or place is None:
-                continue
-            with open(path, encoding="utf-8") as f:
-                zone = json.load(f)
-            triangles = list(cover(world, layer["zone"], cache))
-            for join in zone.get("joins", []):
-                if os.path.isfile(os.path.join(world, "zones", "%s.json" % join["to"])):
-                    offset = np.array([join["offset"][0], 0, join["offset"][1]], float)
-                    triangles += [t + offset for t in cover(world, join["to"], cache)]
-            if not triangles:
-                continue
-            room = hidden_feet.Room(zone, np.concatenate(triangles), views["target"])
-            view = viewer(zone, layer["firered"], room, views)
-            rooms = {None: room}
+        people = sum(map(_people, [written] + written.get("also", [])))
+        if people:      # a place with nobody in it loads no model
+            units.append((world, data, name, write))
+            most.append(people)
+    asked = dict(zip((u[2] for u in units), most))
+    got = par.run_ordered(_judge_file, units, n=par.workers(len(units), memory_each=JUDGE_MEMORY), longest_first=lambda u: asked[u[2]])
+    return [line for lines in got for line in lines]
 
-            def seen(c, ball):      # in the layout he is met in
-                form = met_in(zone, c)
-                if form not in rooms:
-                    faces = cover(world, layer["zone"], cache, form)
-                    rooms[form] = hidden_feet.Room(dict(zone, cells=zone["forms"][form]["cells"]), np.concatenate(faces), views["target"]) if faces else room
-                return shows(rooms[form], c, view(c), ball)
 
-            moved, left = found(layer, place, zone, seen, field)
-            changed = changed or bool(moved)
-            if moved:
-                out.append("%s: %d moved to where the camera shows them (%s)" % (name[:-5], len(moved), ", ".join("%s %d,%d" % (i, *layer["cells"][i]) for i in moved)))
-            out += ["%s: %s stays hidden at %s: %s" % (layer["firered"], ident, list(layer["cells"][ident]), why) for ident, why in left]
-        if changed and write:
-            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
-                json.dump(written, f, separators=(",", ":"))
+_GAME = {}      # a worker's own: FireRed's maps and the camera's rows, read once
+
+
+def _game(data):
+    if data not in _GAME:
+        with open(os.path.join(_WORLD, "dress.json"), encoding="utf-8") as f:
+            views = json.load(f)["views"]
+        with open(os.path.join(data, "world.json"), encoding="utf-8") as f:
+            maps = {m["id"]: m for m in json.load(f)["maps"]}
+        with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
+            _GAME[data] = views, maps, json.load(f)
+    return _GAME[data]
+
+
+def _judge_file(unit):
+    """One layer file judged and, where someone moved, written again. -> [report line]."""
+    world, data, name, write = unit
+    views, maps, field = _game(data)
+    folder, out, cache = os.path.join(world, "layers"), [], {}
+    with open(os.path.join(folder, name), encoding="utf-8") as f:
+        written = json.load(f)
+    changed = False
+    for layer in [written] + written.get("also", []):
+        path = os.path.join(world, "zones", "%s.json" % layer["zone"])
+        place = maps.get(layer.get("firered"))
+        if not os.path.isfile(path) or place is None or not _people(layer):
+            continue
+        with open(path, encoding="utf-8") as f:
+            zone = json.load(f)
+        rooms, view = {}, []
+
+        def room(form):      # the layout's drawn faces, loaded when the first cell is asked of it; None where nothing is drawn
+            if form not in rooms:
+                faces = list(cover(world, layer["zone"], cache, form))
+                for join in zone.get("joins", []) if form is None else []:
+                    if os.path.isfile(os.path.join(world, "zones", "%s.json" % join["to"])):
+                        offset = np.array([join["offset"][0], 0, join["offset"][1]], float)
+                        faces += [t + offset for t in cover(world, join["to"], cache)]
+                cells = zone if form is None else dict(zone, cells=zone["forms"][form]["cells"])
+                rooms[form] = hidden_feet.Room(cells, np.concatenate(faces), views["target"]) if faces else (room(None) if form else None)
+            return rooms[form]
+
+        def seen(c, ball):      # in the layout he is met in
+            if room(None) is None:
+                return True
+            met = room(met_in(zone, c))
+            if not view:
+                view.append(viewer(zone, layer["firered"], room(None), views))
+            return shows(met, c, view[0](c), ball)
+
+        moved, left = found(layer, place, zone, seen, field)
+        changed = changed or bool(moved)
+        if moved:
+            out.append("%s: %d moved to where the camera shows them (%s)" % (name[:-5], len(moved), ", ".join("%s %d,%d" % (i, *layer["cells"][i]) for i in moved)))
+        out += ["%s: %s stays hidden at %s: %s" % (layer["firered"], ident, list(layer["cells"][ident]), why) for ident, why in left]
+    if changed and write:
+        with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(written, f, separators=(",", ":"))
     return out
