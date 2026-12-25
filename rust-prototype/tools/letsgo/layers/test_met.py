@@ -73,12 +73,12 @@ def test_a_door_cut_off_from_the_other_way_is_named_where_fire_red_joins_them():
     assert met.unmet_ways(apart, zone, layer, {}) == []
 
 
-def test_a_sign_with_no_cell_to_read_it_from_is_named_with_the_side_fire_red_reads_it_from():
+def test_a_sign_with_no_walked_cell_beside_it_is_named_and_the_side_fire_red_reads_it_from_is_not_asked():
     zone = {"zone": "z", "cells": [".....", ".###.", ".###.", ".###."], "spots": [], "doors": []}
     layer = {"zone": "z", "cells": {"warp:0,0": [0, 0], "sign:1,1": [1, 1], "sign:2,2": [2, 2], "sign:3,1": [3, 1]}}
     place_ = fr([".....", ".....", ".....", "....."],
                 signs=[{"at": [1, 1]}, {"at": [2, 2]}, {"at": [3, 1], "facing": "north"}])
-    assert [i for i, _ in met.unmet_read(place_, zone, layer, {})] == ["sign:2,2", "sign:3,1"]
+    assert [i for i, _ in met.unmet_read(place_, zone, layer, {})] == ["sign:2,2"], "the game reads a sign from any side (lib.rs interact)"
 
 
 def test_a_sign_nobody_can_read_goes_to_the_nearest_cell_where_it_is_read_from_its_side():
@@ -86,6 +86,6 @@ def test_a_sign_nobody_can_read_goes_to_the_nearest_cell_where_it_is_read_from_i
     zone = {"zone": "z", "cells": [".....", ".###.", ".###.", ".###."], "spots": [], "doors": []}
     layer = {"zone": "z", "cells": {"warp:0,0": [0, 0], "sign:2,2": [2, 2], "sign:3,1": [3, 1], "sign:1,1": [1, 1]}}
     place_ = fr([".....", ".....", ".....", "....."], signs=[{"at": [2, 2]}, {"at": [3, 1], "facing": "north"}, {"at": [1, 1]}])
-    assert met.mend_read(place_, zone, layer, {}) == 2
+    assert met.mend_read(place_, zone, layer, {}) == 1
     assert met.unmet_read(place_, zone, layer, {}) == [] and layer["cells"]["sign:1,1"] == [1, 1]
     assert len({tuple(v) for v in layer["cells"].values()}) == 4, "no two on one cell"

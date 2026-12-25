@@ -119,25 +119,18 @@ def unmet_ways(place, zone, layer, arrivals):
     return out
 
 
-FACED = {"north": (0, 1), "south": (0, -1), "east": (-1, 0), "west": (1, 0)}  # where one stands who reads it facing that way
-
-
 def unmet_read(place, zone, layer, arrivals):
-    """[(sign or hidden item event, why)]: no walked cell to read it from, where FireRed has one."""
+    """[(sign or hidden item event, why)]: no walked cell beside it, where FireRed has one. The game reads a sign from any side
+    (lib.rs interact takes the cell ahead), so the side FireRed reads it from is not asked."""
     walked, _ = _fire_red(place)
     floor, seen, people = _walked(layer, zone, arrivals, place)
     out = []
     for kind, key in (("sign", "signs"), ("hidden", "hidden_items")):
         for s in place.get(key, []):
             ident = "%s:%d,%d" % ((kind,) + tuple(s["at"]))
-            if ident not in layer["cells"]:
+            if ident not in layer["cells"] or not _side(tuple(s["at"]), walked):
                 continue
-            step = FACED.get(s.get("facing"))
-            sides = [step] if step else STEPS
-            at, theirs = layer["cells"][ident], s["at"]
-            if not any((theirs[0] + dx, theirs[1] + dy) in walked for dx, dy in sides):
-                continue
-            if not any((at[0] + dx, at[1] + dy) in seen for dx, dy in sides):
+            if not _side(tuple(layer["cells"][ident]), seen):
                 out.append((ident, "no walked cell beside it to read it from"))
     return out
 
@@ -163,8 +156,8 @@ def mend(place, zone, layer, arrivals):
 
 
 def mend_read(place, zone, layer, arrivals):
-    """Each sign and hidden item with no walked cell to read it from takes the nearest free cell that has one on FireRed's side, a wall
-    or furniture where there is one. -> how many moved; changes layer["cells"]."""
+    """Each sign and hidden item with no walked cell to read it from takes the nearest free cell that has one, a wall or furniture where
+    there is one. -> how many moved; changes layer["cells"]."""
     moved = 0
     floor, _, _ = _walked(layer, zone, arrivals, place)
     rows = zone["cells"]
