@@ -4430,6 +4430,30 @@ def test_the_sea_s_whole_rock_is_the_tallest_of_middle_size_by_what_shows_over_t
     assert make_zone.whole_rock(faces[:1], runs[:1]) is None
 
 
+def test_a_flooded_cell_under_the_hall_lies_as_low_as_the_sea():
+    """One Island: the cells under the harbour's house were made water but kept the pier's height, and a square of lawn stood in the sea."""
+    heights = [[0, 0, 0, 0], [0, 31, 31, 0], [0, 31, 31, 0]]
+    laid = dict(cells=['~~~~', '~~~~', '~~~~'], heights=heights, floor=['gggg', 'g  g', 'g  g'])
+    got = make_zone.sunk(laid, {(1, 1), (2, 1), (1, 2), (2, 2)})
+    assert got['heights'] == [[0] * 4] * 3 and got['floor'] == ['gggg'] * 3
+    assert heights[1][1] == 31, 'the zone itself is not changed'
+
+
+def test_the_ferry_house_stands_at_the_water_s_height_and_not_at_the_pier_s():
+    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~~###~~~~~'] + ['~~~~~~~~~~~~~'] * 6
+    heights = [[31 if c in '.#' else 0 for c in row] for row in cells]
+    zone = dict(zone='isle', kind='town', width=13, height=11, cells=cells, heights=heights, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
+
+    class Houses:
+        def building(self, source, to, *cut):
+            return 'pieces/house.glb', set(), (-2.0, -3.0, 3.0, 1.0), 0.0, None
+
+        def piece(self, *a, **k):
+            return None
+    rows, _, _ = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Houses())
+    assert rows[0]['at'][1] == 0.0
+
+
 def test_a_run_naming_two_of_four_places_with_rocks_in_the_sea_leaves_nothing_walked_over_nothing(tmp_path, monkeypatch):
     """The first run of named places after the whole sea rocks: the made dress has no donor's name, so every place with a rock in the sea was
     refused (KeyError: 'from'), its walked cells stood over nothing and the run changed nothing."""
