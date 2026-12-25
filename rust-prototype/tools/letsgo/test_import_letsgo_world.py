@@ -406,3 +406,45 @@ def test_a_run_of_named_places_takes_what_was_read_last_time_while_nothing_it_wa
     ran.clear()
     run({})
     assert ran[0] == 'read', 'a run of the whole world reads it'
+
+
+def test_a_run_of_named_places_writes_those_and_the_places_their_borders_touch_and_no_other(tmp_path, monkeypatch):
+    """A run that named a few places wrote every place's zone and layer again, so an older copy took another seat's place back."""
+    out = game(tmp_path)
+    data = tmp_path / 'data'
+    monkeypatch.delenv('FR3D_WORLD_READ_CACHE', raising=False)
+    world = os.path.join(out, 'world')
+
+    def put(folder, name, what):
+        os.makedirs(os.path.join(folder, os.path.dirname(name)), exist_ok=True)
+        with open(os.path.join(folder, name), 'w') as f:
+            json.dump(what, f)
+
+    def read(romfs, world, say):
+        said = json.loads((data / 'world.json').read_text() or '{}').get('rule', 1)
+        for name, to in (('a', 'b'), ('b', 'a'), ('c', None)):
+            put(world, 'zones/%s.json' % name, {'zone': name, 'rule': said, 'light': name, 'joins': [{'to': to}] if to else []})
+        put(world, 'index.json', {'zones': ['a', 'b', 'c'], 'areas': {n: [n] for n in 'abc'}, 'start': said})
+        put(world, 'lights.json', {'sets': {n: said for n in 'abc'}})
+
+    def lay(world, data):
+        said = json.loads(open(os.path.join(data, 'world.json')).read() or '{}').get('rule', 1)
+        for name in 'abc':
+            put(world, 'layers/%s.json' % name, {'zone': name, 'rule': said})
+        return 'laid'
+    steps = (read, lay, lambda world, data, say: None, lambda romfs, world, work, log, only=None: None, lambda second, world, say, only=None: [])
+    run = lambda **only: stage.make('romfs', out, say=lambda line: None, steps=steps, **only)
+    (data / 'world.json').write_text('{}')
+    run()
+    files = lambda: {n: open(os.path.join(world, n), 'rb').read() for n in ('zones/a.json', 'zones/b.json', 'zones/c.json', 'layers/a.json', 'layers/b.json',
+                                                                           'layers/c.json')}
+    before = files()
+    (data / 'world.json').write_text('{"rule": 2}')
+    run(only=['a'])
+    after = files()
+    assert [n for n in sorted(before) if after[n] != before[n]] == ['layers/a.json', 'layers/b.json', 'zones/a.json', 'zones/b.json']
+    with open(os.path.join(world, 'lights.json')) as f:
+        assert json.load(f)['sets'] == {'a': 2, 'b': 2, 'c': 1}
+    with open(os.path.join(world, 'index.json')) as f:
+        assert json.load(f)['zones'] == ['a', 'b', 'c']
+    assert not os.path.exists(os.path.join(world, '.named'))

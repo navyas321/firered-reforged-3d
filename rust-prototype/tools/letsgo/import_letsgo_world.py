@@ -31,6 +31,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)      # before the importer's own modules: Setup starts a stage isolated (test_isolated_start.py)
 import arenas  # noqa: E402
+import named_write  # noqa: E402
 import par  # noqa: E402
 import read_cache  # noqa: E402
 import stopped  # noqa: E402
@@ -277,6 +278,12 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     mark = os.path.join(world, 'whole')
     if os.path.exists(mark):
         os.remove(mark)
+    # A run of named places over a whole world makes the reading, the layers and the added places apart and writes only those places (named_write.py).
+    stands = world
+    if only is not None and os.path.isfile(os.path.join(stands, 'index.json')):
+        world = os.path.join(stands, '.named')
+        shutil.rmtree(world, ignore_errors=True)
+        os.makedirs(world)
     # (a tool's speed-up, tools/world_run.py: a run of named places takes what the reading and the layers made last time, read_cache.py)
     kept = os.environ.get('FR3D_WORLD_READ_CACHE')
     reading, laid = (os.path.join(kept, 'read'), os.path.join(kept, 'laid')) if kept else (None, None)
@@ -302,6 +309,10 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
         arenas.name_zones(world, arenas.read(romfs))      # where each place's battles are fought, for every zone read and added
         if kept:
             read_cache.keep(laid, world, data, romfs, after=reading)
+    if world != stands:
+        named_write.lay(world, stands, only)
+        shutil.rmtree(world, ignore_errors=True)
+        world = stands
     say(SCREEN[3])
     forget(world, os.environ.get('FR3D_LETSGO_WORLD_AREAS'))
     refused = []
