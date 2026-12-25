@@ -37,6 +37,7 @@ A battle now opens as Let's Go's does, the water and the outdoor light take its 
 - The elevators work again: Celadon's department store, the Rocket Hideout, Silph Co. and Trainer Tower.
 - A battle opens as in Let's Go: the rows of Poke Balls, then both name cards together just after the last Pokemon stands.
 - When a Pokemon is switched in battle, no name card hangs over the empty place; it comes back when the new one stands.
+- When a Pokemon faints, its name card slides off its own side of the picture and the row of balls stays in place.
 - A Pokemon called back or fainting goes into its ball in Let's Go's beam of light, with the camera watching it, and ends in a small puff of smoke.
 - A Pokemon's eyes and mouth follow what it is doing, and its mouth opens when it cries.
 - Pokemon blink with a half-shut moment, each in its own time, and not while attacking, hit or fainted.
