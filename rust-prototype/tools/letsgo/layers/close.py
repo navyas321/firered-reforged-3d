@@ -8,6 +8,7 @@ import os
 from collections import deque
 
 import anchors
+import spun
 import checks
 import ledges
 import walks
@@ -952,6 +953,9 @@ def seen_again(layer, place, zone, holders=()):
         layer.setdefault("faces", {})[ident] = way
     for ident in anchors.underfoot_found(place, cells, floor):
         layer["cells"][ident] = list(cells[ident])
+    for ident in spun.seen_all(place, cells, walked - {tuple(c) for c in held}, zone_form.movers([s for s in zone.get("spots", []) if s.get("kind") == "mover"]).movers,
+                               [c for c in ways if c in walked], {i: layer.get("faces", {}).get(i) or spots.get(layer.get("spots", {}).get(i), {}).get("facing") for i in layer["cells"]}):
+        layer["cells"][ident] = list(cells[ident])
     for ident, cell, way in anchors.swimmers(place, {k: tuple(v) for k, v in layer["cells"].items()}, walked, grid,
                                              {i: layer.get("faces", {}).get(i) or spots.get(layer.get("spots", {}).get(i), {}).get("facing") for i in layer["cells"]},
                                              held, layer.get("part")):
@@ -1080,6 +1084,9 @@ def lay(world, maps, field=None, hand=None):
         if layer != kept and set(walked_round(maps, zones, [layer], gates)) - set(walked_round(maps, zones, [kept], gates)):
             layer.clear()
             layer.update(kept)      # a gate's own line holds by those cells
+    import parted      # (it cuts with this file's cut)
+
+    parted.keep(maps, zones, layers)      # a cave FireRed makes the only way stays it
     left += walked_round(maps, zones, layers, gates)
     for name, data in files.items():
         with open(os.path.join(world, "layers", name), "w", encoding="utf-8", newline="\n") as f:

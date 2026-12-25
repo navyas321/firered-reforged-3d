@@ -1598,12 +1598,12 @@ impl Player {
         self.tasks_not_ours = not_ours;
         // (A trainer's opening sounds the party balls ahead of its rings; a sound takes no time.)
         self.over_field = matches!(beats.iter().find(|b| !matches!(b, Beat::Sound(..))), Some(Beat::Fx(Fx::Rings)));
-        // An opening throws its Pokemon out (a wild foe is on the stage from the start): until then their cards stay away, and a trainer battle's
-        // ball rows show.
+        // An opening sends its Pokemon out, thrown or walking in (a wild foe is on the stage from the start): until then their cards stay away,
+        // and a trainer battle's ball rows show.
         for beat in &beats {
             let out: Vec<usize> = match beat {
-                Beat::LineOut(_, side) if *side & 1 == 1 => vec![1, 3],
-                Beat::LineOut(..) => vec![0, 2],
+                Beat::LineOut(_, side) | Beat::WalkIn(side) if *side & 1 == 1 => vec![1, 3],
+                Beat::LineOut(..) | Beat::WalkIn(_) => vec![0, 2],
                 Beat::SendOut(m, _) => vec![m.side],
                 _ => continue,
             };
@@ -2320,6 +2320,11 @@ impl Player {
                     self.flow = Some(stage);
                     self.line_cleared = true;
                     self.flow_done = false;
+                }
+                Some(Beat::WalkIn(side)) => {
+                    for b in self.out_with(side) {
+                        self.unsent[*b] = false;
+                    }
                 }
                 // A trainer's send-out is a throw: its trainer's Throw clip plays once, from here.
                 Some(Beat::LineOut(_, side)) => {
@@ -4687,6 +4692,26 @@ fainted!".into(), id: None },
         assert!(card_away(&d, true, true, 0, 0.) && !card_away(&d, true, true, 1, 0.), "a scripted battle has no Pokemon of the player's");
         d.player.view = Some(View::Versus);
         assert!(card_away(&d, true, false, 1, 0.), "no card over a trainer's cut");
+    }
+
+    /// MISTY's opening with PIKACHU following: it walks in with no ball and no "Go!" line, so nothing marked it as not yet out, and its HP
+    /// card stood over the rings and the fire from the wipe's first frame (BUG-5e1a7b47).
+    #[test]
+    fn a_walking_lead_s_card_stays_away_until_it_walks_in() {
+        let mut d = Director { directing: true, ..Default::default() };
+        d.player.begin(start_beats_entering(&opening_lines(Some("LEADER MISTY"), "Staryu"), "PIKACHU", &[], true, true));
+        assert!(card_away(&d, true, false, 0, 0.), "hidden from the opening's first frame");
+        let mut walked = false;
+        for _ in 0..20_000 {
+            let confirm = d.player.waiting_for_button();
+            d.player.step(1. / 60., confirm, false);
+            walked |= d.player.walking[0];
+            assert!(walked || d.player.unsent[0], "no card ahead of the walk in");
+            if d.player.choosing() {
+                break;
+            }
+        }
+        assert!(walked && d.player.choosing() && !d.player.unsent[0], "out, its card shows");
     }
 
     /// The card and the ball row of a trainer's Pokemon (owner finds 0.17.1): the foe's card is hidden every frame until its send-out begins; the ball
