@@ -17,6 +17,15 @@ use bevy::asset::LoadState;
 use bevy::scene::SceneInstance;
 use std::collections::{HashMap, HashSet};
 
+const IN_THE_DARK: &str = "the fade";
+const NOT_TAKEN_UP: &str = "the way through is not taken up by the fade yet";
+const STILL_ENTERING: &str = "the field is still taking the map in";
+
+/// Whether nothing of the room itself is waited for in these lines of `waiting`.
+fn bare(waiting: &[String]) -> bool {
+    waiting.iter().all(|w| [IN_THE_DARK, NOT_TAKEN_UP, STILL_ENTERING].contains(&w.as_str()))
+}
+
 #[derive(Resource, Default)]
 pub(super) struct SceneryLoaded {
     /// The map the verdict is for.
@@ -29,6 +38,11 @@ pub(super) struct SceneryLoaded {
     /// Everything loaded for `map` is on the GPU and every mip chain is built: the textures of what was loaded go to the GPU a few MiB a
     /// frame (`RENDER_ASSET_BYTES_PER_FRAME`) after the files have landed, and a picture taken before shows the sky.
     pub uploaded: bool,
+    /// The room is drawn whatever stands over it: nothing waits but the darkness itself and the field's entry (`bare`), and what was
+    /// loaded by then is on the GPU. The darkness holds for it (`fade::update`); `loaded` cannot serve, it waits for the darkness.
+    bare: bool,
+    bare_at: u64,
+    room_up: bool,
     /// What the scenery still waits for, named (empty when `loaded`).
     pub waiting: Vec<String>,
     /// What can never load: a scene file that failed, named.
@@ -48,6 +62,10 @@ impl SceneryLoaded {
     /// The scenery of `map` is drawn now.
     pub fn is(&self, map: &str) -> bool {
         self.loaded && self.map == map
+    }
+    /// The darkness may lift on `map`: its room is drawn, or a file of it failed to load and never will be.
+    pub fn room_up(&self, map: &str) -> bool {
+        self.map == map && (self.room_up || !self.failed.is_empty())
     }
     /// ...and all of it is on the GPU (the game's own state, no count of frames).
     pub fn settled(&self, map: &str) -> bool {
@@ -501,7 +519,7 @@ pub(super) fn track(
         waiting.push("the place is not built".to_string());
     }
     if fade.as_ref().is_some_and(|f| !f.lifted() || f.fresh) {
-        waiting.push("the fade".to_string());
+        waiting.push(IN_THE_DARK.to_string());
     }
     // The render side: a mesh whose pipeline is still being compiled is not drawn at all (the picture shows the sky only), so the place is not
     // on the screen while any pipeline waits (a window run reports it; a run with no render side has no such resource).
@@ -511,14 +529,14 @@ pub(super) fn track(
     // A way through that the fade has not taken up yet (the frame after the warp, before `fade::update` spawns the darkness), and the field's
     // own entry (the map's entry scripts, a script's screen fade): the map is not on the screen yet, whatever is drawn under the dark.
     if s.went_through {
-        waiting.push("the way through is not taken up by the fade yet".to_string());
+        waiting.push(NOT_TAKEN_UP.to_string());
     }
     // The field has not loaded this map's people and layout yet: its next update does, and rebuilds the place once more.
     if field.taken_in != map {
         waiting.push("the field has not taken the map in yet".to_string());
     }
     if field.in_transition() {
-        waiting.push("the field is still taking the map in".to_string());
+        waiting.push(STILL_ENTERING.to_string());
     }
     // What is drawn must be there: a mesh whose asset is still on its way, or whose material or picture is, is counted in view by its visibility
     // and draws nothing (the pictures showed the trees with no ground, and a place with nothing at all, while every piece was "in view").
@@ -696,6 +714,12 @@ pub(super) fn track(
         out.loaded_at = now.extracts;
     }
     out.uploaded = loaded && now.done_since(out.loaded_at);
+    let drawn = bare(&waiting) && failed.is_empty();
+    if drawn && !(out.bare && out.map == map) {
+        out.bare_at = now.extracts;
+    }
+    out.bare = drawn;
+    out.room_up = drawn && now.done_since(out.bare_at);
     if out.map != map || out.loaded != loaded || out.waiting != waiting || out.failed != failed {
         out.map = map;
         out.loaded = loaded;

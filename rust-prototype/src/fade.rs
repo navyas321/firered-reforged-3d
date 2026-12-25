@@ -57,7 +57,7 @@ impl Fade {
 
 /// The darkness over everything: started by a way through (`Simulation::went_through`), held while the
 /// new place is built, lifted, removed.
-pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>, people: Query<(&super::models::Character, &Transform)>, (residency, server, hand, uploads, roots, spawner): (Res<super::models::SceneResidency>, Res<AssetServer>, Res<super::models::MeshHandover>, Res<super::gpu_uploads::GpuUploads>, Query<(&super::presentation::LetsGoScene, Option<&bevy::scene::SceneInstance>)>, Res<bevy::scene::SceneSpawner>), zone_pieces: Query<(&super::zone_scene::ZonePiece, Option<&bevy::scene::SceneInstance>, Has<super::zone_scene::GivenUp>)>, fonts: Option<Res<super::ui_tokens::Fonts>>, (plain, parents): (super::scenery_loaded::UnswappedMeshes, Query<&ChildOf>)) {
+pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>, people: Query<(&super::models::Character, &Transform)>, (residency, server, hand, uploads, roots, spawner): (Res<super::models::SceneResidency>, Res<AssetServer>, Res<super::models::MeshHandover>, Res<super::gpu_uploads::GpuUploads>, Query<(&super::presentation::LetsGoScene, Option<&bevy::scene::SceneInstance>)>, Res<bevy::scene::SceneSpawner>), zone_pieces: Query<(&super::zone_scene::ZonePiece, Option<&bevy::scene::SceneInstance>, Has<super::zone_scene::GivenUp>)>, fonts: Option<Res<super::ui_tokens::Fonts>>, (plain, parents, drawn): (super::scenery_loaded::UnswappedMeshes, Query<&ChildOf>, Option<Res<super::scenery_loaded::SceneryLoaded>>)) {
     let dt = time.delta_secs();
     if std::mem::take(&mut s.went_through) {
         fade.count += 1;
@@ -100,7 +100,9 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
             let placing = usize::from((p.letsgo_scenery || zone) && !placed_and_up(not_placed, &mut fade.placed_at, &uploads));
             let people_left = people_waiting(&people, &s, VIEW_CELLS);
             let waiting = people_left + scenes + meshes + placing;
-            let (hold, says_loading) = zone_holds(fade.dark, zone_left);
+            // (made is not yet drawn: what was placed may still be on its way to the GPU)
+            let room_up = !zone || drawn.as_ref().is_none_or(|d| d.room_up(&s.game.map));
+            let (hold, says_loading) = zone_holds(fade.dark, zone_left, room_up);
             if says_loading && fade.word.is_none() {
                 let font = TextFont { font: fonts.as_ref().map(|f| f.bold.clone()).unwrap_or_default(), font_size: 28., ..default() };
                 let ink = if fade.white { super::ui_tokens::INK } else { super::ui_tokens::ON_ACCENT };
@@ -223,10 +225,10 @@ pub(super) fn lifts(calm: u32, dark: f32, waiting: usize) -> bool {
 
 /// The longest the darkness holds for a made zone's own model (s).
 pub const ZONE_HOLD_MAX: f32 = 30.0;
-/// Whether the darkness, `dark` seconds old, holds for `zone_left` models and pieces of a made zone still on their way, and whether it says
-/// "Loading" while it does.
-pub(super) fn zone_holds(dark: f32, zone_left: usize) -> (bool, bool) {
-    let hold = zone_left > 0 && dark < ZONE_HOLD_MAX;
+/// Whether the darkness, `dark` seconds old, holds for `zone_left` models and pieces of a made zone still on their way or for its
+/// room not yet drawn (`room_up`), and whether it says "Loading" while it does.
+pub(super) fn zone_holds(dark: f32, zone_left: usize, room_up: bool) -> (bool, bool) {
+    let hold = (zone_left > 0 || !room_up) && dark < ZONE_HOLD_MAX;
     (hold, hold && dark >= MODELS_HOLD_MAX)
 }
 
