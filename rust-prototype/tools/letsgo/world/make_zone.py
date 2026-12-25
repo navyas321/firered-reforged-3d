@@ -2591,6 +2591,32 @@ def mounds(zone, kind, pieces, log):
     return out, files, taken
 
 
+def top_rocks(zone, kind, pieces, tops, taken):
+    """(pieces, files) of the boulders on a made cave's tops (design 12-25, step 6): of the shut cells three steps and more from every
+    cell that is not shut, one in five takes one of the kind's own (dress.json `lone`), sunk a tenth into its top; none where `taken`."""
+    with open(DRESS, encoding='utf-8') as f:
+        lone = json.load(f)['kinds'].get(kind, {}).get('lone')
+    if not lone or zone.get('kind') != 'cave':
+        return [], set()
+    cells = zone['cells']
+    walked = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c != '#']
+    half = made_ground.surface(zone, tops)
+    out, files = [], set()
+    for z, row in enumerate(cells):
+        for x, c in enumerate(row):
+            if c != '#' or (7 * x + 13 * z) % 5 or (x, z) in taken or any(abs(x - a) + abs(z - b) < 3 for a, b in walked):
+                continue
+            made = pieces.boulder(lone['from'], len(out)) if lone.get('boulder') else pieces.part(lone['from'], lone['parts'][len(out) % len(lone['parts'])])
+            if not made:
+                continue
+            uri, used, wide, _ = made
+            scale = min(1, round(1 / wide, 4)) if wide else 1
+            out.append(dict(model=uri, at=[x + 0.5, round(half[2 * x, 2 * z][0] - 0.1 - pieces.low.get(uri, 0) * scale, 4), z + 0.5],
+                            turn=(x + z) % 4 * 90, scale=[scale] * 3))
+            files |= {uri, *used}
+    return out, files
+
+
 def stairwells(zone):
     """The cells under a stair that goes down (dress.json `furnished` rows with `sunk`): dressed() lays no floor and stands no wall there, so
     the steps below the floor are seen."""
@@ -4510,6 +4536,8 @@ class Maker:
                     placed_, worn_dress, taken = placed_ + houses + stall + room, worn_dress | their_files | stall_files | room_files, set(taken) | stocked
                     rocks = [r for r in rocks if (int(r['at'][0]), int(r['at'][2])) not in filled]      # where a row's thing stands, no mound
                     placed_, worn_dress, filled = placed_ + rocks, worn_dress | rock_files, filled | mounded
+                    far, far_files = top_rocks(zone, kind, pieces, made_ground.tops_of(dress), set(taken) | filled | housed)
+                    placed_, worn_dress = placed_ + far, worn_dress | far_files
                     sea, sea_files = sea_rocks(zone, dress, pieces, log)
                     placed_, worn_dress = placed_ + sea, worn_dress | sea_files
                     taken = taken | stairwells(zone)
