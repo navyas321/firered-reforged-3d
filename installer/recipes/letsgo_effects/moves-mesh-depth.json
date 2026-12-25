@@ -1,0 +1,7 @@
+{
+  "id": "moves-mesh-depth",
+  "areas": "all",
+  "changes": "The shaped parts of effects keep the depth their files give",
+  "gains": "HYPER BEAM's and HYDRO PUMP's beam is a round band that faces you, not a flat plate",
+  "at": "2.1.3"
+}
