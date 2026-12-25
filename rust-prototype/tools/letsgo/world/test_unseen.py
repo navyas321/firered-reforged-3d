@@ -1,0 +1,51 @@
+"""No shut cell looks like the walked floor beside it (world/unseen.py)."""
+import json
+import os
+
+import numpy as np
+import pytest
+
+from world import unseen
+
+MADE = os.environ.get('FIRERED_MADE_WORLD')
+
+
+def flat(x, z, y=0.0):
+    a, b, c, d = (x, y, z), (x + 1, y, z), (x + 1, y, z + 1), (x, y, z + 1)
+    return np.array([[a, b, c], [a, c, d]], float)
+
+
+def test_a_shut_cell_floored_as_its_walked_neighbour_is_unseen():
+    zone = dict(cells=['.###.', '.....'], doors=[])
+    walked, shut = unseen.rows_of(zone, [{}])
+    assert shut == {(1, 0), (2, 0), (3, 0)}
+    drawn = [('floor', np.concatenate([flat(x, z) for x in range(5) for z in (0, 1) if (x, z) not in ((2, 0), (3, 0))])),
+             ('water', flat(2, 0)), ('floor', flat(3, 0, -0.5))]
+    tops = unseen.tops(drawn, shut | walked)
+    assert unseen.alike(sorted(shut), walked, tops) == [(1, 0)], 'another material and a step down are seen'
+
+
+def test_layers_shut_and_open_cells_and_what_holds_one():
+    zone = dict(cells=['.#.', '...'], doors=[dict(cells=[[0, 0]])])
+    layer = dict(open=[[1, 0]], blocked=[dict(cell=[2, 1], what='tree')], cells={'npc:1': [1, 1]}, stands=[[2, 0]])
+    walked, shut = unseen.rows_of(zone, [layer])
+    assert (1, 0) in walked and shut == {(2, 1)}
+    assert unseen.held([layer], zone) == {(1, 1), (2, 0), (0, 0)}
+
+
+@pytest.mark.skipif(not MADE, reason='FIRERED_MADE_WORLD names no made world')
+def test_no_made_place_has_a_wall_one_cannot_see():
+    found = {}
+    for file in sorted(os.listdir(os.path.join(MADE, 'zones'))):
+        name = file[:-len('.json')]
+        listed = os.path.join(MADE, 'models', name + '.json')
+        if not os.path.isfile(listed):
+            continue
+        with open(listed, encoding='utf-8') as f:
+            made = json.load(f)
+        with open(os.path.join(MADE, 'zones', file), encoding='utf-8') as f:
+            zone = json.load(f)
+        left = unseen.cells(MADE, name, zone, made.get('pieces', []), made.get('solid', []))
+        if left:
+            found[name] = len(left)
+    assert not found, '%d cells in %d places: %s' % (sum(found.values()), len(found), sorted(found.items(), key=lambda i: -i[1]))

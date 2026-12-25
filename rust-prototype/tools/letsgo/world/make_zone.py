@@ -49,6 +49,7 @@ import skirt  # noqa: E402
 import make_materials  # noqa: E402
 from world import made_furniture, through  # noqa: E402
 from world.meshes import UNITS, stood_all, triangles  # noqa: E402
+from world import unseen  # noqa: E402
 from world import stood  # noqa: E402
 from world import source as source_  # noqa: E402
 import material_anim  # noqa: E402
@@ -4752,6 +4753,11 @@ class Maker:
                         used |= ringed
                         placed_, used = placed_ + out_there, used | (theirs if out_there else set())
                 solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)      # D-1561
+                blind = unseen.cells(world, name, zone, placed_, solid, own=bool(key))      # a wall nobody sees is stood up
+                if blind:
+                    hedges, theirs = made_blocked([dict(cell=list(c), what='wall') for c in blind], zone, pieces, log)
+                    placed_, used = placed_ + hedges, used | set(theirs)
+                    solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)
                 shown, theirs = shown_pieces(zone, world, pieces)
                 shown, used = shown + ice_rows, used | theirs
                 if placed_ or tops or sea or solid or water or shown:
