@@ -351,7 +351,7 @@ def test_the_face_shot_is_turned_onto_reds_head_from_the_cameras_own_place(tmp_p
 
     def red(pack, motion, out):
         made_glb(out, [{'name': 'letsgo_char', 'scale': [0.01] * 3, 'translation': [7.36, 0.0, 3.0], 'children': [1]}, {'name': 'Head'}],
-                 keys={1: [(0.0, head(0.0)), (20.0, head(20.0))]})
+                 keys={1: [(0.0, head(0.0)), (20.0, head(20.0)), (20.0, head(20.0))]})
 
     got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, convert_actor=red)
     camera = got['camera']

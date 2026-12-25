@@ -178,21 +178,211 @@ def convert(model_dir, name, out_path, folder=None, motion=None):
         gfpak.read = original
 
 
-def keep_nodes(path, prefix):
-    """Takes the mesh from every node of the .glb whose name does not start with `prefix`."""
+def glb_read(path):
+    """A .glb's document and its binary chunk."""
     with open(path, 'rb') as f:
         data = f.read()
     size = struct.unpack_from('<I', data, 12)[0]
-    doc = json.loads(data[20:20 + size])
+    return json.loads(data[20:20 + size]), bytearray(data[28 + size:])
+
+
+def glb_write(path, doc, body):
+    text = json.dumps(doc, separators=(',', ':')).encode()
+    text += b' ' * (-len(text) % 4)
+    body = bytes(body) + b'\0' * (-len(body) % 4)
+    chunk = struct.pack('<I4s', len(body), b'BIN\0') + body if body else b''
+    with open(path, 'wb') as f:
+        f.write(struct.pack('<4sII', b'glTF', 2, 20 + len(text) + len(chunk)) + struct.pack('<I4s', len(text), b'JSON') + text + chunk)
+
+
+def rows_of(doc, body, index):
+    """The values of the accessor `index`, one tuple a row."""
+    a = doc['accessors'][index]
+    view = doc['bufferViews'][a['bufferView']]
+    form = {5126: 'f', 5125: 'I', 5123: 'H', 5121: 'B'}[a['componentType']]
+    wide = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[a['type']]
+    at = view.get('byteOffset', 0) + a.get('byteOffset', 0)
+    step = view.get('byteStride') or wide * struct.calcsize(form)
+    return [struct.unpack_from('<%d%s' % (wide, form), body, at + i * step) for i in range(a['count'])]
+
+
+def cut_below(doc, body, primitive, cut):
+    """Takes from a mesh what lies under `cut`: each triangle cut at that height, the corners' other values between."""
+    names = [n for n in primitive['attributes'] if doc['accessors'][primitive['attributes'][n]]['componentType'] == 5126]
+    values = {n: rows_of(doc, body, primitive['attributes'][n]) for n in names}
+    index = [r[0] for r in rows_of(doc, body, primitive['indices'])] if 'indices' in primitive else list(range(len(values['POSITION'])))
+    out, triangles = {n: [] for n in names}, []
+    for t in range(0, len(index) - 2, 3):
+        corners = [{n: values[n][i] for n in names} for i in index[t:t + 3]]
+        kept = []
+        for a, b in zip(corners, corners[1:] + corners[:1]):
+            high_a, high_b = a['POSITION'][1] - cut, b['POSITION'][1] - cut
+            if high_a >= 0:
+                kept.append(a)
+            if high_a * high_b < 0:
+                u = high_a / (high_a - high_b)
+                kept.append({n: tuple(x + (y - x) * u for x, y in zip(a[n], b[n])) for n in names})
+        first = len(out['POSITION'])
+        for corner in kept:
+            for n in names:
+                out[n].append(corner[n])
+        for i in range(1, len(kept) - 1):
+            triangles += [first, first + i, first + i + 1]
+
+    def add(data, accessor):
+        body.extend(b'\0' * (-len(body) % 4))
+        doc['bufferViews'].append({'buffer': 0, 'byteOffset': len(body), 'byteLength': len(data)})
+        body.extend(data)
+        doc['accessors'].append(dict(accessor, bufferView=len(doc['bufferViews']) - 1))
+        return len(doc['accessors']) - 1
+
+    attributes = {}
+    for n in names:
+        rows = out[n]
+        accessor = {'componentType': 5126, 'count': len(rows), 'type': doc['accessors'][primitive['attributes'][n]]['type']}
+        if n == 'POSITION':
+            accessor['min'], accessor['max'] = [min(c) for c in zip(*rows)], [max(c) for c in zip(*rows)]
+        attributes[n] = add(struct.pack('<%df' % (len(rows) * len(rows[0])), *[v for r in rows for v in r]), accessor)
+    primitive['attributes'] = attributes
+    primitive['indices'] = add(struct.pack('<%dI' % len(triangles), *triangles), {'componentType': 5125, 'count': len(triangles), 'type': 'SCALAR'})
+    doc['buffers'][0]['byteLength'] = len(body)
+
+
+# The made room's walls end at 3.2 m (the room's centimetres): Let's Go's wall and its frame go on above that.
+WALL_TOP = 320.0
+WALL_MATERIALS = ('wall', 'flame')
+
+
+def wall_parts(doc, node):
+    """The primitives of a node that is a wall or its frame standing from the made room's floor to above the made wall."""
+    if 'mesh' not in node or 'meshes' not in doc:
+        return []
+    found = []
+    for p in doc['meshes'][node['mesh']].get('primitives', []):
+        if 'material' not in p or not doc['materials'][p['material']].get('name', '').startswith(WALL_MATERIALS):
+            return []
+        a = doc['accessors'][p['attributes']['POSITION']]
+        if not a['min'][1] < WALL_TOP < a['max'][1]:
+            return []
+        found.append(p)
+    return found
+
+
+def keep_nodes(path, prefix):
+    """Takes the mesh from every node of the .glb whose name does not start with `prefix`, but for the room's walls above the made
+    wall's top."""
+    doc, body = glb_read(path)
     for node in doc.get('nodes', []):
         if not node.get('name', '').startswith(prefix):
-            node.pop('mesh', None)
-            node.pop('skin', None)
-    body = json.dumps(doc, separators=(',', ':')).encode()
-    body += b' ' * (-len(body) % 4)
-    rest = data[20 + size:]
-    with open(path, 'wb') as f:
-        f.write(struct.pack('<4sII', b'glTF', 2, 20 + len(body) + len(rest)) + struct.pack('<I4s', len(body), b'JSON') + body + rest)
+            walls = wall_parts(doc, node)
+            for primitive in walls:
+                cut_below(doc, body, primitive, WALL_TOP)
+            if not walls:
+                node.pop('mesh', None)
+                node.pop('skin', None)
+    glb_write(path, doc, body)
+
+
+def turned(q, v):
+    """`v` turned by the quaternion `q` [x, y, z, w]."""
+    n = math.sqrt(sum(c * c for c in q)) or 1.0
+    x, y, z, w = (c / n for c in q)
+    t = [2 * (y * v[2] - z * v[1]), 2 * (z * v[0] - x * v[2]), 2 * (x * v[1] - y * v[0])]
+    return [v[0] + w * t[0] + y * t[2] - z * t[1], v[1] + w * t[1] + z * t[0] - x * t[2], v[2] + w * t[2] + x * t[1] - y * t[0]]
+
+
+def joint_at(path, name, seconds):
+    """Where the joint `name` of a made model stands `seconds` into its motion, in the room's metres; None where there is none."""
+    doc, body = glb_read(path)
+    nodes = doc.get('nodes', [])
+    at = next((i for i, n in enumerate(nodes) if n.get('name') == name), None)
+    if at is None:
+        return None
+    moved = {}
+    for motion in doc.get('animations', [])[:1]:
+        for channel in motion['channels']:
+            sampler = motion['samplers'][channel['sampler']]
+            times = [r[0] for r in rows_of(doc, body, sampler['input'])]
+            values = rows_of(doc, body, sampler['output'])
+            j = max(0, max((i for i, t in enumerate(times) if t <= seconds), default=0))
+            k = min(j + 1, len(times) - 1)
+            u = 0.0 if times[k] <= times[j] else max(0.0, min(1.0, (seconds - times[j]) / (times[k] - times[j])))
+            b = values[k]
+            if channel['target']['path'] == 'rotation' and sum(x * y for x, y in zip(values[j], b)) < 0:
+                b = [-v for v in b]
+            moved[(channel['target']['node'], channel['target']['path'])] = [x + (y - x) * u for x, y in zip(values[j], b)]
+    parent = {c: i for i, n in enumerate(nodes) for c in n.get('children', [])}
+    point = [0.0, 0.0, 0.0]
+    while at is not None:
+        scale, rotation, shift = (moved.get((at, key), nodes[at].get(key, none))
+                                  for key, none in (('scale', [1, 1, 1]), ('rotation', [0, 0, 0, 1]), ('translation', [0, 0, 0])))
+        point = [a + b for a, b in zip(turned(rotation, [p * s for p, s in zip(point, scale)]), shift)]
+        at = parent.get(at)
+    return point
+
+
+def looking(way):
+    """The turn of a camera (it looks along its -Z) that looks along `way`, with no roll."""
+    yaw = math.atan2(-way[0], -way[2])
+    pitch = math.asin(way[1] / math.hypot(*way))
+    s, c, t, u = math.sin(yaw / 2), math.cos(yaw / 2), math.sin(pitch / 2), math.cos(pitch / 2)
+    return [round(v, 6) for v in (c * t, s * u, -s * t, c * u)]
+
+
+def motion_of(manifest, out_dir, who):
+    """(the made model, the scene frame its motion starts at) of the actor `who`; None where it is not made."""
+    for clip in manifest['clips']:
+        stem = clip['name'].rsplit('.', 1)[0]
+        path = os.path.join(out_dir, 'models', stem + '.glb')
+        if stem.endswith(who) and os.path.isfile(path):
+            return path, clip['start']
+    return None
+
+
+# The scene's frames of the face shot: Let's Go's camera frames the partner beside its player there, and FireRed has none.
+FACE_SHOT = range(600, 714)
+
+
+def face_shot(manifest, out_dir):
+    """The camera, from its own place and with its own lens, turned onto RED's head for the face shot's frames."""
+    red = motion_of(manifest, out_dir, 'tr0001')
+    camera = manifest['camera']
+    frames = [f for f in FACE_SHOT if f < min(len(camera['position']), len(camera['rotation']))]
+    if not red or not frames:
+        return
+    turns = list(camera['rotation'])
+    for frame in frames:
+        head = joint_at(red[0], 'Head', (frame - red[1]) / 60.0)
+        if head is None:
+            return
+        turns[frame] = looking([h - p for h, p in zip(head, camera['position'][frame])])
+    camera['rotation'] = turns
+
+
+# The walls of BILL's room in the sequence's metres (x from, x to, z from, z to): a part inside them stays where the file puts it.
+ROOM_WALLS = (0.0, 14.0, 0.0, 11.9)
+
+
+def smoke_in_the_room(manifest, out_dir):
+    """A part of the scene placed outside the room rises where BILL comes out, its height and its own way kept (the fade's smoke
+    stood 14 m along and 17.5 m back, behind the camera: where Let's Go shows it was not found)."""
+    bill = motion_of(manifest, out_dir, 'tr0006')
+    if not bill:
+        return
+    for effect in manifest['effects']:
+        at, scale = effect['at'], effect['scale']
+        for emitter in manifest['files'].get(effect['name'], []):
+            path = emitter.get('path')
+            if not path:
+                continue
+            first = (at[0] + scale[0] * path[0][1] / 100, at[2] + scale[2] * path[0][3] / 100)
+            if ROOM_WALLS[0] <= first[0] <= ROOM_WALLS[1] and ROOM_WALLS[2] <= first[1] <= ROOM_WALLS[3]:
+                continue
+            there = joint_at(bill[0], 'Origin', (effect['start'] - bill[1]) / 60.0)
+            if there is None:
+                continue
+            east, south = (there[0] - first[0]) * 100 / scale[0], (there[2] - first[1]) * 100 / scale[2]
+            emitter['path'] = [[k[0], round(k[1] + east, 2), k[2], round(k[3] + south, 2)] for k in path]
 
 
 CELL = 'sequence/ev0330_masaki.bseq'     # BILL's cell separator
@@ -397,9 +587,11 @@ SCREEN_LIGHT = 0.22
 
 
 def screen_lights(emitters):
-    """A `light` of the scene lights what is there: added, never laid over it."""
+    """A light of the scene lights what is there: added, never laid over it, at the computer's light's share. A light card is told
+    by its picture (the soft blur mask) under whatever name; the computer's own is a round one named `light`."""
     for e in emitters:
-        if e.get('name') == 'light' and e.get('blend') == 'over':
+        card = 'blurmask' in e.get('picture', {}).get('file', '') and e.get('blend') in ('over', 'add')
+        if card or (e.get('name') == 'light' and e.get('blend') == 'over'):
             e['blend'] = 'add'
             e['alpha'] = [[k[0], round(k[1] * SCREEN_LIGHT, 4)] for k in e['alpha']]
     return emitters
@@ -460,6 +652,8 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
                 pack, motion = os.path.join(romfs, 'bin', 'archive', *STANDS[who].split('/')) + '.gfpak', None
             convert_actor(pack, motion, os.path.join(out_dir, 'models', clip + '.glb'))
             manifest['models'].append(clip)
+    face_shot(manifest, out_dir)
+    smoke_in_the_room(manifest, out_dir)
     manifest['waves'] = cell_waves(romfs, out_dir, manifest['cues'], sounds)
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, 'cell.json'), 'w', encoding='utf-8') as f:
