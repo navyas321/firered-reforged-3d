@@ -4928,3 +4928,14 @@ def test_a_shut_cell_of_a_let_s_go_cave_wears_that_cave_s_own_cliff(monkeypatch)
     assert [r['model'] for r in rows] == ['pieces/dress_wall-seafoam-cliff001_01_own.glb'] and 'a.png' in files
     rows, _ = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], dict(zone, source=None), Pieces(), print)
     assert [r['model'] for r in rows] == ['pieces/moon.glb']
+
+
+def test_a_current_s_sheet_tells_its_own_rate():
+    """Seafoam's lowest floor: a sheet whose numbers are not the sea family's carries its rate, by the moment its model's family sheet gives."""
+    still = dict(name='sea_com1', values=dict(tex01_U=-1.50875, tex01_V=-1.50875, tex02_U=-1.0058334, tex02_V=-1.0058334, tex03_U=1.0058334, tex03_V=1.0058334))
+    stream = dict(name='sea_com2', values=dict(tex01_V=-10.058333, tex02_V=-5.0291667, tex03_V=-9.0525))
+    got = make_zone.current_rates([still, stream])
+    assert list(got) == ['sea_com2'] and max(abs(a - b) for a, b in zip(got['sea_com2'], (0, -0.25, 0, -0.125, 0, -0.225))) < 0.001
+    assert make_zone.current_rates([dict(name='sea_com1', values={})]) == {} and make_zone.current_rates([still]) == {}
+    assert make_zone.sister_of(dict(pack='r020d01/r020d0105_1_00')) == dict(pack='r020d01/r020d0105_2_00')
+    assert make_zone.sister_of(dict(pack='area09/t006r0301_00')) is None

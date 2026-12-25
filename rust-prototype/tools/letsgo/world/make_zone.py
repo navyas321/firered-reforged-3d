@@ -648,7 +648,31 @@ def loose_rocks(model, mesh, area):
     return loose
 
 
-def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False, walk=None, below=(), banks=None):
+def scroll_of(values):
+    """A water sheet's six numbers, (u, v) of its three nets, as its file holds them: distances of one moment of the loop."""
+    return [values.get(k, 0.0) for k in ('tex01_U', 'tex01_V', 'tex02_U', 'tex02_V', 'tex03_U', 'tex03_V')]
+
+
+def current_rates(materials):
+    """{material: its six rates} of the sheets that run their own way (a current): a sheet of the sea's family holds (-3, -3, -2, -2, +2, +2)
+    of one amount a, so the file's moment is 80 s x a; another sheet's numbers over it are what it runs a second."""
+    sheets = {m['name']: scroll_of(m.get('values', {})) for m in materials}
+    family = lambda n: n[5] and all(abs(v - k * n[5] / 2) <= 1e-3 * abs(n[5]) for v, k in zip(n, (-3, -3, -2, -2, 2, 2)))
+    moment = next((80 * n[5] / 2 for _, n in sorted(sheets.items()) if family(n)), None)
+    if not moment:
+        return {}
+    return {name: [round(v / moment, 6) for v in n] for name, n in sheets.items() if any(n) and not family(n)}
+
+
+def sister_of(source):
+    """The source of the other half of a floor kept as two (_1 and _2), else None."""
+    pack = (source or {}).get('pack', '')
+    head, mark, tail = pack.rpartition('_')
+    head, _, half = head.rpartition('_')
+    return dict(pack='%s_%s_%s' % (head, '2' if half == '1' else '1', tail)) if mark and half in ('1', '2') else None
+
+
+def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False, walk=None, below=(), banks=None, currents=None):
     """(the bytes of models/<zone>.glb, the names of the pictures it could not find). `model`: gfbmdl.load's; `materials`: make_materials.settings
     of the same file; `boxes`: {zone: (x0, z0, width, height) in the area's cells} of every zone drawn from this model. `motion` ({clip name:
     gfbanm.load of one of the model's own motion files}): the triangles go to one node per joint they are bound to, standing at the joint, and
@@ -662,6 +686,9 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
              accessors=[], bufferViews=[])
     binary, missing, textures, made = bytearray(), [], {}, {}
     worn_ = {poly['material'] for group in model['groups'] for poly in model['meshes'][group['mesh']]['polys'] if poly['faces']}
+    # a sheet whose own numbers are all nothing takes the other half's: r020d0105_1's sea_com2
+    still = {m.get('name') for m in materials if not any(scroll_of(m.get('values', {})))}
+    rates = {**{name: rate for name, rate in (currents or {}).items() if name in still}, **current_rates(materials)}
     pictures.ahead(m['picture'] for i in sorted(worn_) for m in materials[i]['maps'] if m['picture'])
 
     def acc(values, width, comp=5126, target=None, minmax=False):
@@ -839,6 +866,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             lg['light_color'] = list(colors.get('WaterLight_Color', (0.0, 0.0, 0.0))[:3])
             lg['fleck'] = [values.get(k, 0.0) for k in ('Min', 'Max', 'Strength')]
             lg['scroll'][4:6] = [values.get('tex03_U', 0.0), values.get('tex03_V', 0.0)]
+            if rates.get(s.get('name')):
+                lg['rate'] = rates[s.get('name')]
         # A switch the material sets off (one it does not name keeps the game's way: it casts and receives).
         if switches.get('CastShadow') is False:
             lg['no_cast'] = 1
@@ -4712,7 +4741,13 @@ class Maker:
                             shut_rows = rows
                     walk = walk_of(zones, zones[name])
                     below = owners_ground(own, walk, zones, name, lambda source: read_source(romfs, source, work)[0]) if 'pack' in said_ else set()
-                    data, missing = zone_glb(whole, wears, pictures, name, boxes, motion=motion, walk=walk, below=below, banks=banks)
+                    other, currents = sister_of(said_), None
+                    if other:
+                        try:
+                            currents = current_rates(read_source(romfs, other, work)[1])
+                        except (OSError, KeyError):
+                            log('world: %s: no other half %s to read a current from' % (name, other['pack']))
+                    data, missing = zone_glb(whole, wears, pictures, name, boxes, motion=motion, walk=walk, below=below, banks=banks, currents=currents)
                     write(os.path.join(world, 'models', name + '.glb'), data)
                     files.update(['models/%s.glb' % name], worn(data))
                     files.update(moving(romfs, json.loads(key), os.path.join(world, 'models', name + '.glb'), log, carried=bool(motion)))
