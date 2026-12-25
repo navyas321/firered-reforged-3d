@@ -4492,6 +4492,10 @@ fn sleep_motion(has: impl Fn(usize) -> bool) -> usize {
 mod faces;
 pub(super) use faces::{face_play, face_scan};
 
+/// A model posed for a picture that is taken once (portraits.rs): it does not blink, or the picture could keep its eyes shut.
+#[derive(Component)]
+pub(super) struct StillPicture;
+
 /// An eye part of a Pokemon with a closed step (the importer's `eye_closed` in its material's extras, tools/letsgo/eye_steps.py): the
 /// part's own mesh while the eyes are open, and a copy with its picture's cells moved to the closed one while it sleeps.
 #[derive(Component)]
@@ -4576,17 +4580,26 @@ fn eyes_shut(root: &Character, t: f32, seed: u64) -> bool {
 }
 
 /// Every Pokemon with a closed step blinks, each on its own time; a sleeping battler's eyes stay shut and open the moment it wakes.
-pub(super) fn sleep_eyes(time: Res<Time>, roots: Query<(Entity, &Character)>, children: Query<&Children>, mut eyes: Query<(&mut EyeStep, &mut Mesh3d, Option<&faces::FacePart>)>, mut meshes: ResMut<Assets<Mesh>>) {
+pub(super) fn sleep_eyes(time: Res<Time>, roots: Query<(Entity, &Character, Has<StillPicture>)>, children: Query<&Children>, mut eyes: Query<(&mut EyeStep, &mut Mesh3d, Option<&faces::FacePart>)>, mut meshes: ResMut<Assets<Mesh>>) {
     let t = time.elapsed_secs();
-    for (e, root) in &roots {
+    for (e, root, posed) in &roots {
         if !root.ready {
             continue;
         }
-        let shut = eyes_shut(root, t, e.to_bits());
+        let shut = !posed && eyes_shut(root, t, e.to_bits());
+        let since = firered_native_prototype::sleep_look::blink_since(t, e.to_bits()).filter(|_| !posed);
         for d in children.iter_descendants(e) {
             if let Ok((mut step, mut mesh, face)) = eyes.get_mut(d) {
                 // A motion that keys its own eyes holds them.
                 if face.is_some_and(|f| f.held) {
+                    continue;
+                }
+                // Let's Go's own blink, with its half-shut frame, wherever no motion holds the eyes.
+                if let Some(face) = face.filter(|f| f.blinks() && !root.asleep) {
+                    let want = since.and_then(|s| face.blink_cell(s)).unwrap_or(&step.open);
+                    if mesh.0 != *want {
+                        mesh.0 = want.clone();
+                    }
                     continue;
                 }
                 set_eyes(&mut step, &mut mesh, &mut meshes, shut);

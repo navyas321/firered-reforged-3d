@@ -27,7 +27,12 @@ struct Motion {
 struct Block {
     parts: Vec<String>,
     motions: HashMap<String, Motion>,
+    /// The blink's cells in order, each with the frames (at `BLINK_FPS`) it stands.
+    blink: Vec<(Vec2, f32)>,
 }
+
+/// The frames a second the blink's own list counts in.
+const BLINK_FPS: f32 = 30.;
 
 /// `lg_faces` of a scene's extras text.
 fn block_of(extras: &str) -> Option<Block> {
@@ -39,7 +44,9 @@ fn block_of(extras: &str) -> Option<Block> {
         let tracks = clip.get("tracks")?.as_object()?.iter().filter_map(|(part, keys)| Some((part.clone(), Track(keys.as_array()?.iter().filter_map(key).collect())))).collect();
         Some((name.clone(), Motion { fps: clip.get("fps")?.as_f64()? as f32, tracks }))
     }).collect();
-    Some(Block { parts, motions })
+    let cell = |k: &serde_json::Value| Some((Vec2::new(k.get(0)?.as_f64()? as f32, k.get(1)?.as_f64()? as f32), k.get(2)?.as_f64()? as f32));
+    let blink = block.get("blink").and_then(|b| b.as_array()).map_or(Vec::new(), |b| b.iter().filter_map(cell).collect());
+    Some(Block { parts, motions, blink })
 }
 
 /// A mesh part with a face material: its own mesh, and a copy for every other cell the model's motions show, made as the model arrives.
@@ -51,6 +58,23 @@ pub(crate) struct FacePart {
     cells: Vec<(Vec2, Handle<Mesh>)>,
     /// The playing motion keys this part: the motion's face stands, and the blink leaves it alone.
     pub(super) held: bool,
+}
+
+impl FacePart {
+    /// Whether the model brings its own blink.
+    pub(super) fn blinks(&self) -> bool {
+        !self.block.blink.is_empty()
+    }
+
+    /// The part's mesh `since` seconds into its blink; None past the list's end.
+    pub(super) fn blink_cell(&self, since: f32) -> Option<&Handle<Mesh>> {
+        let mut end = 0.;
+        let (shift, _) = self.block.blink.iter().find(|(_, frames)| {
+            end += frames;
+            since * BLINK_FPS < end
+        })?;
+        Some(self.cells.iter().find(|(c, _)| c == shift).map_or(&self.open, |(_, h)| h))
+    }
 }
 
 /// A model's scene looked at once for its block.
@@ -72,15 +96,15 @@ pub(crate) fn face_scan(mut c: Commands, scenes: Query<(Entity, &GltfSceneExtras
                 continue;
             }
             let mut cells: Vec<(Vec2, Handle<Mesh>)> = Vec::new();
-            for track in block.motions.values().filter_map(|m| m.tracks.get(name)) {
-                for &(_, shift) in &track.0 {
-                    if shift == Vec2::ZERO || cells.iter().any(|(s, _)| *s == shift) {
-                        continue;
-                    }
-                    match meshes.get(&mesh.0).and_then(|m| shifted(m, shift)) {
-                        Some(copy) => cells.push((shift, meshes.add(copy))),
-                        None => eprintln!("models: a face stays at rest: the mesh of {name} is not held in memory as picture coordinates"),
-                    }
+            let blink = name.to_ascii_lowercase().contains("eye").then_some(&block.blink);
+            let asked = block.motions.values().filter_map(|m| m.tracks.get(name)).flat_map(|t| t.0.iter().map(|k| k.1)).chain(blink.into_iter().flatten().map(|b| b.0));
+            for shift in asked {
+                if shift == Vec2::ZERO || cells.iter().any(|(s, _)| *s == shift) {
+                    continue;
+                }
+                match meshes.get(&mesh.0).and_then(|m| shifted(m, shift)) {
+                    Some(copy) => cells.push((shift, meshes.add(copy))),
+                    None => eprintln!("models: a face stays at rest: the mesh of {name} is not held in memory as picture coordinates"),
                 }
             }
             c.entity(d).try_insert(FacePart { block: block.clone(), name: name.to_string(), open: mesh.0.clone(), cells, held: false });
@@ -105,7 +129,8 @@ fn playing_names(pb: &Playback) -> [&str; 2] {
 
 /// Shows on every face part the cell the playing motion holds at this moment. A part the motion does not key is left to the blink where
 /// it has one (`EyeStep`), and rests otherwise.
-pub(crate) fn face_play(players: Query<(&AnimationPlayer, &Playback)>, children: Query<&Children>, mut parts: Query<(&mut FacePart, &mut Mesh3d, Has<super::EyeStep>)>) {
+pub(crate) fn face_play(players: Query<(&AnimationPlayer, &Playback)>, children: Query<&Children>,
+    mut parts: Query<(&mut FacePart, &mut Mesh3d, Has<super::EyeStep>)>) {
     for (player, pb) in &players {
         let Some(at) = player.animation(pb.clips[pb.current]).map(|a| a.seek_time()) else { continue };
         let names = playing_names(pb);
@@ -139,6 +164,107 @@ mod tests {
     fn the_face_systems_run_in_the_game() {
         let registered = include_str!("../main.rs");
         assert!(registered.contains("models::face_scan, models::face_play, models::sleep_eyes"), "the systems are in the app's Update set");
+    }
+
+    /// Over 400 s at 60 frames a second, through the game's own blink: shut 4 frames and half shut 2 in every blink, and not one
+    /// frame of it while a motion holds the eyes.
+    #[test]
+    fn a_blink_has_its_half_shut_frames_and_never_runs_against_a_motion() {
+        use super::super::{sleep_eyes, Character, EyeStep, Role};
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>().init_resource::<Time>().add_systems(Update, sleep_eyes);
+        let mut add = || app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::from(Rectangle::new(1., 1.)));
+        let (open, shut, half) = (add(), add(), add());
+        let block = Arc::new(block_of(r#"{"lg_faces":{"parts":{"Eye":{}},"clips":{},"blink":[[0,-0.5,2],[0,-0.25,1]]}}"#).expect("the block"));
+        let cells = vec![(Vec2::new(0., -0.5), shut.clone()), (Vec2::new(0., -0.25), half.clone())];
+        let face = FacePart { block, name: "Eye".into(), open: open.clone(), cells, held: false };
+        let mut character = Character::new("pikachu", Role::Battle(0));
+        character.ready = true;
+        let part = app.world_mut().spawn((EyeStep::new(Vec2::new(0., -0.5), open.clone()), face, Mesh3d(open.clone()))).id();
+        let root = app.world_mut().spawn(character).id();
+        app.world_mut().entity_mut(root).add_child(part);
+        let mut shown = Vec::new();
+        for _ in 0..400 * 60 {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f64(1. / 60.));
+            app.update();
+            let mesh = &app.world().get::<Mesh3d>(part).unwrap().0;
+            shown.push(if *mesh == shut { 's' } else if *mesh == half { 'h' } else { '.' });
+        }
+        let shown: String = shown.into_iter().collect();
+        let blinks: Vec<&str> = shown.split('.').filter(|b| !b.is_empty()).collect();
+        assert!(blinks.len() > 90);
+        // A blink's edge may fall on a frame's own moment: a frame more or less there.
+        let good = blinks.iter().filter(|b| **b == "sssshh").count();
+        assert!(good * 10 > blinks.len() * 9 && blinks.iter().all(|b| b.starts_with("sss") && b.ends_with('h') && (5..=7).contains(&b.len())), "{blinks:?}");
+        // Posed for a still picture it never blinks.
+        app.world_mut().entity_mut(root).insert(super::super::StillPicture);
+        for _ in 0..1200 {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f64(1. / 60.));
+            app.update();
+            assert_eq!(app.world().get::<Mesh3d>(part).unwrap().0, open);
+        }
+        // While the motion keys the eyes the blink leaves them as the motion put them.
+        app.world_mut().get_mut::<FacePart>(part).unwrap().held = true;
+        for _ in 0..600 {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f64(1. / 60.));
+            app.update();
+            assert_eq!(app.world().get::<Mesh3d>(part).unwrap().0, open);
+        }
+    }
+
+    /// A battler or figure with one eye part whose block holds the blink list [shut 2, half 2's half] and the tracks `clips`, run
+    /// through the game's face and blink systems: what its part shows at each of `frames` updates at 60 a second, with the motion
+    /// `current` playing. 's' shut, 'h' half, 't' the track's own cell, '.' rest.
+    fn eyes(role: super::super::Role, asleep: bool, current: usize, clips_json: &str, frames: usize) -> String {
+        use super::super::{sleep_eyes, Character, EyeStep};
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>().init_resource::<Time>().add_systems(Update, (face_play, sleep_eyes).chain());
+        let mut add = || app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::from(Rectangle::new(1., 1.)));
+        let (open, shut, half, track) = (add(), add(), add(), add());
+        let text = format!(r#"{{"lg_faces":{{"parts":{{"Eye":{{}}}},"clips":{clips_json},"blink":[[0,-0.5,2],[0,-0.25,1]]}}}}"#);
+        let block = Arc::new(block_of(&text).expect("the block"));
+        let cells = vec![(Vec2::new(0., -0.5), shut.clone()), (Vec2::new(0., -0.25), half.clone()), (Vec2::new(0., -0.75), track.clone())];
+        let face = FacePart { block, name: "Eye".into(), open: open.clone(), cells, held: false };
+        let mut character = Character::new("pikachu", role);
+        (character.ready, character.asleep, character.motion) = (true, asleep, current);
+        let part = app.world_mut().spawn((EyeStep::new(Vec2::new(0., -0.5), open.clone()), face, Mesh3d(open.clone()))).id();
+        let root = app.world_mut().spawn(character).id();
+        app.world_mut().entity_mut(root).add_child(part);
+        let nodes: [AnimationNodeIndex; 15] = std::array::from_fn(AnimationNodeIndex::new);
+        let mut player = AnimationPlayer::default();
+        player.play(nodes[current]);
+        app.world_mut().spawn((player, Playback { owner: root, clips: nodes, current, named: Vec::new(), riding: None, phase: 0. }));
+        (0..frames)
+            .map(|_| {
+                app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f64(1. / 60.));
+                app.update();
+                let mesh = &app.world().get::<Mesh3d>(part).unwrap().0;
+                if *mesh == shut { 's' } else if *mesh == half { 'h' } else if *mesh == track { 't' } else { '.' }
+            })
+            .collect()
+    }
+
+    /// T3.2: two blinks begin 2 to 6 s apart.
+    #[test]
+    fn blinks_begin_two_to_six_seconds_apart() {
+        let shown = eyes(super::super::Role::Battle(0), false, 0, "{}", 400 * 60);
+        let starts: Vec<usize> = shown.char_indices().zip(std::iter::once('.').chain(shown.chars())).filter(|((_, c), before)| *c != '.' && *before == '.').map(|((i, _), _)| i).collect();
+        assert!(starts.len() > 90);
+        assert!(starts.windows(2).all(|w| (2 * 60 - 1..=6 * 60 + 1).contains(&(w[1] - w[0]))), "{starts:?}");
+    }
+
+    /// T3.3: while the playing motion keys the eyes, no frame of the blink's own cells that the motion does not ask for.
+    #[test]
+    fn a_motion_with_its_own_eyes_is_never_blinked_over() {
+        let shown = eyes(super::super::Role::Battle(0), false, 4, r#"{"Hurt":{"fps":30,"tracks":{"Eye":[[0,0,-0.75]]}}}"#, 400 * 60);
+        assert_eq!(shown.chars().filter(|c| *c != 't').count(), 0);
+    }
+
+    /// T3.4: one asleep in the field with a sleep clip keeps that clip's eyes in every one of 600 frames.
+    #[test]
+    fn a_sleeper_in_the_field_keeps_its_sleep_clip_s_eyes() {
+        let shown = eyes(super::super::Role::Npc(1), true, 13, r#"{"Sleep":{"fps":30,"tracks":{"Eye":[[0,0,-0.5]]}}}"#, 600);
+        assert_eq!(shown, "s".repeat(600));
     }
 
     #[test]
