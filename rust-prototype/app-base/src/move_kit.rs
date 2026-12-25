@@ -520,6 +520,13 @@ mod tests {
     use super::*;
     use firered_native_prototype::move_looks::Side;
 
+    #[test]
+    fn the_kits_pictures_are_read_smoothly_when_magnified() {
+        // The game's default sampler is nearest (its pixel pictures): a 64 pixel kit picture across half the screen showed square steps.
+        let picture = picture("duck", 1);
+        assert!(matches!(&picture.sampler, bevy::image::ImageSampler::Descriptor(d) if matches!(d.mag_filter, bevy::image::ImageFilterMode::Linear)));
+    }
+
     fn emitter(count: u32) -> Emitter {
         Emitter {
             from: firered_native_prototype::move_looks::Place::Start,

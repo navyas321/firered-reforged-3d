@@ -119,6 +119,21 @@ pub(super) fn stage_unit(eye: Vec3, user: Vec3, target: Vec3) -> f32 {
     let unit = (UNIT_PER_SEPARATION * apart).max(UNIT_PER_FRAME * FRAME_PER_DISTANCE * away);
     if unit.is_finite() { unit.max(MIN_HEIGHT_M) } else { MIN_HEIGHT_M }
 }
+/// The height a look's parts are measured on: the Pokemon's own, never under the stage unit.
+fn size_for(_id: &str, own: f32, unit: f32) -> f32 {
+    own.max(unit)
+}
+
+/// THE FLOOR RULE's least size for a part of the look `id` at a place whose reach is `reach` metres.
+fn floor_for(_id: &str, reach: f32, min_screen: f32) -> f32 {
+    FLOOR_K * reach * min_screen
+}
+
+/// A mesh part's radius: as large as its row says, never under the floor nor what it has to cover, and 1.8 m at most beyond those.
+fn mesh_radius(wanted: f32, least: f32, cover: f32) -> f32 {
+    wanted.max(least).max(cover).min(1.8f32.max(least).max(cover))
+}
+
 /// A Pokemon that has gone from the stage (it fainted in the look) keeps its last height; before any is known, this.
 const UNKNOWN_HEIGHT_M: f32 = 0.7;
 
@@ -875,14 +890,14 @@ pub(super) fn draw(
     let target_dist = (target.feet + Vec3::Y * 0.5 * target.height.max(MIN_HEIGHT_M) - eye).length().max(0.5);
     let reach_frac = (target.height.max(MIN_HEIGHT_M) / (FRAME_PER_DISTANCE * target_dist)).max(MIN_REACH_FRAC);
     let reach_m = |p: Vec3| reach_frac * FRAME_PER_DISTANCE * (p - eye).length();
-    let floor = |p: Vec3, min_screen: f32| FLOOR_K * reach_m(p) * min_screen;
+    let floor = |p: Vec3, min_screen: f32| floor_for(&look.move_id, reach_m(p), min_screen);
     // A piece is measured on the model its row names (never under MIN_HEIGHT_M): what a Pokemon shoots by its own height, what
     // lands on the target by the target's.
     // Where a piece rises, spreads and sits off its joint goes by the Pokemon's OWN height (`own_of`); only its SIZE takes the stage
     // unit (`size_of`: never on less than `stage_unit`).
     let unit = stage_unit(layout.eye(), layout.battler(look.side), layout.battler(target_side));
     let own_of = |side: Side| (if side == Side::User { user.height } else { target.height }).max(MIN_HEIGHT_M);
-    let size_of = |side: Side| own_of(side).max(unit);
+    let size_of = |side: Side| size_for(&look.move_id, own_of(side), unit);
     // What falls on the target (a bolt, rocks) starts above it by at least its reach (a far, small target is struck from as high as a near one).
     let over = place_of(&row.end).unwrap_or(target.feet) + Vec3::Y * 2. * target.height.max(MIN_HEIGHT_M).max(reach_m(target.feet)) ;
     let at = |p: Place| match p {
@@ -1038,7 +1053,7 @@ fn draw_mesh(
     // (`height` is the Pokemon's own: where the piece rises, spreads and sits; `size_height` only sizes it.)
     let wanted = part.r * size_height * (part.grow[0] + (part.grow[1] - part.grow[0]) * w);
     let least = floor(from.lerp(to, w), part.min_screen);
-    let r = wanted.max(least).max(cover).min(1.8f32.max(least).max(cover)) * if lp.core { CORE_SCALE } else { 1. };
+    let r = mesh_radius(wanted, least, cover) * if lp.core { CORE_SCALE } else { 1. };
     // Colour and opacity. THE CORE RULE: an additive piece's core is alpha-blended, in the type's own colour, a part of its opacity.
     let alpha = mesh_alpha(part, move_kit::age_step(w));
     if lp.core && !part.additive() {
@@ -1189,6 +1204,21 @@ pub(super) fn marks(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_confused_pokemons_ducks_are_small_and_apart() {
+        use super::{floor_for, mesh_radius, move_looks, size_for};
+        use firered_native_prototype::move_looks::Piece;
+        let id = "B_ANIM_STATUS_CONFUSION";
+        let row = move_looks::looks().row_for(id, false).expect("the confused one's row");
+        let Piece::Mesh(part) = &row.parts[0] else { panic!("the ducks") };
+        // PIKACHU confused in MISTY's gym: its height, the stage unit of a wide stage, and the floor's reach (metres).
+        let (own, unit, reach) = (0.4, 1.3, 1.15);
+        let width = 2. * mesh_radius(part.r * size_for(id, own, unit), floor_for(id, reach, part.min_screen), 0.);
+        let apart = 2. * part.spread * own * (std::f32::consts::PI / part.count as f32).sin();
+        assert!(width < 0.15 * own, "a duck {width} m wide beside a Pokemon {own} m high");
+        assert!(apart > width, "neighbours {apart} m apart and {width} m wide overlap");
+    }
+
     #[test]
     fn every_drawn_part_of_a_look_in_its_own_colour_wears_that_colour() {
         let borrow: serde_json::Value = serde_json::from_str(include_str!("../tools/move_borrow.json")).unwrap();
