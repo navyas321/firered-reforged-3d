@@ -941,7 +941,6 @@ def test_no_later_pass_leaves_a_swimmer_of_fire_red_s_or_of_ours_beside_a_sea_ro
     assert got["cells"]["npc:1"] != got["cells"]["npc:416"]
 
 
-
 def test_an_outdoor_pens_pokemon_is_no_place_for_a_person():
     zoo = dict(npc(2, (7, 7), graphics="OBJ_EVENT_GFX_SLOWPOKE"), script="0x0")
     at = place(npcs=[npc(1, (2, 3)), zoo], signs=[{"at": [2, 2]}])
@@ -985,3 +984,16 @@ def test_a_person_stands_in_no_wall_part_named_with_its_zone():
     wall = [{"name": "t001_room/wall_t001", "cells": [[4, 1]]}]
     assert anchors.off_furniture(place, cells, walked, grid, wall, (0, 0)) == ["npc:1"]
     assert cells["npc:1"] == (3, 1)
+
+
+def test_the_clefairy_waits_so_that_firered_s_own_steps_end_in_the_made_door():
+    """BILL's cottage: FireRed has CLEFAIRY three cells under the right machine's door and walks her up, up, then in once it opens. The made
+    door is one cell lower than FireRed's, and her wait goes with it: counted back from the door."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rows", "r025r0101.json"), encoding="utf-8") as f:
+        rows = json.load(f)["rows"]
+    door = next(tuple(r["to"]) for r in rows if r.get("named") == [10, 3])
+    ground = {(x, y) for x in range(16) for y in range(12)}
+    at = place(npcs=[npc(2, (10, 6))])
+    made = anchors.anchor(at, zone([]) | {"walked": ground}, (0, 0), (0, 0), ground,
+                          [r for r in rows if r.get("event") == "npc:2" or "named" in r])
+    assert made.cells["npc:2"] == (door[0], door[1] + 3)

@@ -649,7 +649,31 @@ def loose_rocks(model, mesh, area):
     return loose
 
 
-def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False, walk=None, below=(), banks=None):
+def scroll_of(values):
+    """A water sheet's six numbers, (u, v) of its three nets, as its file holds them: distances of one moment of the loop."""
+    return [values.get(k, 0.0) for k in ('tex01_U', 'tex01_V', 'tex02_U', 'tex02_V', 'tex03_U', 'tex03_V')]
+
+
+def current_rates(materials):
+    """{material: its six rates} of the sheets that run their own way (a current): a sheet of the sea's family holds (-3, -3, -2, -2, +2, +2)
+    of one amount a, so the file's moment is 80 s x a; another sheet's numbers over it are what it runs a second."""
+    sheets = {m['name']: scroll_of(m.get('values', {})) for m in materials}
+    family = lambda n: n[5] and all(abs(v - k * n[5] / 2) <= 1e-3 * abs(n[5]) for v, k in zip(n, (-3, -3, -2, -2, 2, 2)))
+    moment = next((80 * n[5] / 2 for _, n in sorted(sheets.items()) if family(n)), None)
+    if not moment:
+        return {}
+    return {name: [round(v / moment, 6) for v in n] for name, n in sheets.items() if any(n) and not family(n)}
+
+
+def sister_of(source):
+    """The source of the other half of a floor kept as two (_1 and _2), else None."""
+    pack = (source or {}).get('pack', '')
+    head, mark, tail = pack.rpartition('_')
+    head, _, half = head.rpartition('_')
+    return dict(pack='%s_%s_%s' % (head, '2' if half == '1' else '1', tail)) if mark and half in ('1', '2') else None
+
+
+def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False, walk=None, below=(), banks=None, currents=None):
     """(the bytes of models/<zone>.glb, the names of the pictures it could not find). `model`: gfbmdl.load's; `materials`: make_materials.settings
     of the same file; `boxes`: {zone: (x0, z0, width, height) in the area's cells} of every zone drawn from this model. `motion` ({clip name:
     gfbanm.load of one of the model's own motion files}): the triangles go to one node per joint they are bound to, standing at the joint, and
@@ -663,6 +687,9 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
              accessors=[], bufferViews=[])
     binary, missing, textures, made = bytearray(), [], {}, {}
     worn_ = {poly['material'] for group in model['groups'] for poly in model['meshes'][group['mesh']]['polys'] if poly['faces']}
+    # a sheet whose own numbers are all nothing takes the other half's: r020d0105_1's sea_com2
+    still = {m.get('name') for m in materials if not any(scroll_of(m.get('values', {})))}
+    rates = {**{name: rate for name, rate in (currents or {}).items() if name in still}, **current_rates(materials)}
     pictures.ahead(m['picture'] for i in sorted(worn_) for m in materials[i]['maps'] if m['picture'])
 
     def acc(values, width, comp=5126, target=None, minmax=False):
@@ -840,6 +867,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             lg['light_color'] = list(colors.get('WaterLight_Color', (0.0, 0.0, 0.0))[:3])
             lg['fleck'] = [values.get(k, 0.0) for k in ('Min', 'Max', 'Strength')]
             lg['scroll'][4:6] = [values.get('tex03_U', 0.0), values.get('tex03_V', 0.0)]
+            if rates.get(s.get('name')):
+                lg['rate'] = rates[s.get('name')]
         # A switch the material sets off (one it does not name keeps the game's way: it casts and receives).
         if switches.get('CastShadow') is False:
             lg['no_cast'] = 1
@@ -3878,10 +3907,33 @@ LAND_BOULDER = 'r023d0101'      # whose boulder stands on a cell the layers shut
 SHUT_EDGES = {'fence': 'f', 'rock': 'w', 'made_rock': 'w', 'bush': 'b', 'wall': 'b'}
 
 
-def wall_material(world, name):
-    """The name of the wall material (`wall...`) with the most faces in the zone `name`'s written model, else None."""
-    faces = material_faces(world, name)
-    faces = {m: n for m, n in faces.items() if m.startswith('wall')}
+def upright_faces(world, name):
+    """{material: how much of the zone `name`'s written model that stands upright wears it}: what a wall of its own looks like."""
+    path = os.path.join(world, 'models', name + '.glb')
+    out = {}
+    for worn_, t in unseen.parts(path) if os.path.isfile(path) else ():
+        if len(t):
+            n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+            size = np.linalg.norm(n, axis=1)
+            out[worn_] = out.get(worn_, 0) + float(size[np.abs(n[:, 1]) < 0.4 * size].sum()) / 2
+    return out
+
+
+# places that keep the set they wear today until a frame of Let's Go's own says what stands there: FireRed's walls one cannot see in KOGA's
+# gym are walls of the maze, and his gym's own wood in every one of them is a look not yet checked
+KEEPS_TODAYS_SET = ('t008gym01',)
+
+
+def own_material(world, name):
+    """The material of the zone `name`'s written model that a block of its own wears: its wall's, else its cliff's or rock's, else the one most
+    of its upright faces wear (Fuchsia Gym's wood; its floor's tint is commoner), else its commonest (never the black plane, a cave's ceiling,
+    a light or the far view); None where it has no model."""
+    faces = {m: n for m, n in material_faces(world, name).items() if not m.startswith(('bm_combg', 'tenjo', 'light', 'background'))}
+    for word in ('wall', 'cliff', 'rock'):
+        named = {m: n for m, n in faces.items() if m.startswith(word)}
+        if named:
+            return max(sorted(named), key=named.get)
+    faces = {m: n for m, n in upright_faces(world, name).items() if m in faces and n} or faces
     return max(sorted(faces), key=faces.get) if faces else None
 
 
@@ -4000,16 +4052,17 @@ def made_blocked(rows, zone, pieces, log, hops=None):
             out.append(dict(model=made[0], at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1]))
             files.update([made[0], *made[1]])
             continue
-        # a Let's Go room's shut cell wears that room's own wall (its model's commonest wall material)
-        if not outdoor and what != 'tree' and zone.get('source', {}).get('room') and zone.get('kind') == 'room':
-            own_material = wall_material(pieces.world, zone['zone'])
-            made = own_material and pieces.worn_rule('dress_wall', zone['zone'], own_material)
+        # a place of Let's Go's wears its own model's wall, a room, a cave or a pier alike: never another place's set (BUG-147b0868,
+        # BUG-3a6e2412, BUG-5e1a7b72: Oak's lab's mint wall and Mt. Moon's tan stood where a place had none named)
+        if what != 'tree' and zone.get('source') and zone.get('zone') not in KEEPS_TODAYS_SET:
+            worn_material = own_material(pieces.world, zone['zone'])
+            made = worn_material and pieces.worn_rule('dress_wall', zone['zone'], worn_material)
             if made:
                 out.append(dict(model=made[0], at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1]))
                 files.update([made[0], *made[1]])
                 continue
         # indoors the room's wall (a gate house is a room too); a cave's own; outdoors a tree is the town's
-        worn_dress = dress('town' if outdoor and what == 'tree' else own_dress(zone) or ('cave' if outdoor or zone.get('kind') == 'cave' else dress_kind(zone) or 'room'))
+        worn_dress = dress('town' if outdoor and what == 'tree' else own_dress(zone) or ('town' if outdoor else dress_kind(zone) or 'room'))
         size = worn_dress.get('wall_scale', 1)
         out.append(dict(model=worn_dress['wall'], at=[x + 0.5, round(height(x, z) + worn_dress.get('wall_lift', 0), 4), z + 0.5], turn=0, scale=[size, size, size]))
     if at_sea:      # a rock in the water is a whole rock of the sea's: a side piece has no back and no top (One Island's harbour)
@@ -4589,10 +4642,12 @@ def bare(world, name, zone, log):
 
 
 def forget_kept(world, name):
-    """A zone made anew drops the lists the Sinnoh dress kept of its old one (<zone>[@form].letsgo.json): it starts every run from them."""
+    """A zone made anew drops the lists the Sinnoh dress kept of its old one (<zone>[@form].letsgo.json): it starts every run from them.
+    It drops the zone's model too: a place with a source writes it anew, and on any other it is the second dress's, which writes it again
+    after this where it still dresses the place. Where it no longer does (the Tanoby chambers) the game drew the old room over the new."""
     models = os.path.join(world, 'models')
     for file in os.listdir(models) if os.path.isdir(models) else []:
-        if file.endswith('.letsgo.json') and file[:-len('.letsgo.json')].split('@')[0] == name:
+        if file == name + '.glb' or file.endswith('.letsgo.json') and file[:-len('.letsgo.json')].split('@')[0] == name:
             os.remove(os.path.join(models, file))
 
 
@@ -4699,7 +4754,13 @@ class Maker:
                             shut_rows = rows
                     walk = walk_of(zones, zones[name])
                     below = owners_ground(own, walk, zones, name, lambda source: read_source(romfs, source, work)[0]) if 'pack' in said_ else set()
-                    data, missing = zone_glb(whole, wears, pictures, name, boxes, motion=motion, walk=walk, below=below, banks=banks)
+                    other, currents = sister_of(said_), None
+                    if other:
+                        try:
+                            currents = current_rates(read_source(romfs, other, work)[1])
+                        except (OSError, KeyError):
+                            log('world: %s: no other half %s to read a current from' % (name, other['pack']))
+                    data, missing = zone_glb(whole, wears, pictures, name, boxes, motion=motion, walk=walk, below=below, banks=banks, currents=currents)
                     write(os.path.join(world, 'models', name + '.glb'), data)
                     files.update(['models/%s.glb' % name], worn(data))
                     files.update(moving(romfs, json.loads(key), os.path.join(world, 'models', name + '.glb'), log, carried=bool(motion)))

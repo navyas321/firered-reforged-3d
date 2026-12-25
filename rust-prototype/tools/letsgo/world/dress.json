@@ -416,7 +416,7 @@
       {"cells": [13, 5, 1, 0], "from": "t007r0401", "part": "door01_t007r0401", "turn": 270, "wall": true}]
   },
   "cave_sets": {"cave": "cave", "rock_tunnel": "cave", "tanoby_ruins": "cave", "mt_ember": "mountain", "sevii_islands_123": "mountain", "seafoam_islands": "cave_seafoam", "navel_rock": "cave_cerulean", "digletts_cave": "cave_diglett"},
-  "room_sets": {"pokemon_center": "room_center", "mart": "room_mart", "department_store": "room_mart", "trainer_tower": "room_gym", "_gym": "room_gym", "cave": "cave", "island_harbor": "room_harbor", "game_corner": "room_corner", "safari_zone_building": "room_lodge"},
+  "room_sets": {"pokemon_center": "room_center", "mart": "room_mart", "department_store": "room_mart", "trainer_tower": "room_gym", "_gym": "room_gym", "cave": "cave", "island_harbor": "room_harbor", "game_corner": "room_corner", "safari_zone_building": "room_lodge", "silph_co": "room_hideout"},
   "cliffs": {"rows": {
     "grass": {"whole": {"from": "road003", "material": "cliff03_com_grass01_com"}, "half": {"from": "road003", "material": "cliff01_com_grass01_com"}, "wall": {"from": "road025", "material": "cliff07_com_grass01_com"}},
     "bare": {"whole": {"from": "road003", "material": "cliff04_com_soil09_com"}, "half": {"from": "road003", "material": "cliff04_com_soil09_com"}, "wall": {"from": "road025", "material": "cliff07_com_grass01_com"}},
