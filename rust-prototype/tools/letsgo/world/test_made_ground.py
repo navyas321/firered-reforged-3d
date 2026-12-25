@@ -844,3 +844,20 @@ def test_a_soil_road_says_its_soil_weight_at_every_corner():
         _, cols = gf2glb.decoded(mesh)
         red.append(sorted({c[0] for c in cols[7]}) if 7 in cols else None)
     assert red == [None, [255]]
+
+
+def test_no_level_face_of_a_masss_top_is_wound_down():
+    """A top beside an inner corner is a quad with a corner on its own side: split the wrong way, one half looked down (a hole)
+    and the other stuck out past the corner as a stray triangle."""
+    zone = dict(kind='route', width=5, height=5, cells=['#####', '#####', '#####', '.####', '.....'],
+                walls=['rrrrr', 'rrrrr', 'rrrrr', ' rrrr', '     '], floor=['     ', '     ', '     ', 'g    ', 'ggggg'],
+                floor_kinds={'g': 'grass'}, heights=[[31] * 5] * 5, tops=['TTTTT', '    T', '  T  ', '     ', '     '],
+                grass=[], doors=[], joins=[], spots=[])
+    down = []
+    for role, quads in made_ground.faces(made_ground.laid(zone), {'r': 1.0}).items():
+        for q in quads:
+            for n in (1, 2):
+                a, b, c = q[0], q[n], q[n + 1]
+                if a[1] == b[1] == c[1] and (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]) < -1e-4:
+                    down.append((role, q))
+    assert down == []
