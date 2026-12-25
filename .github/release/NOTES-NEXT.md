@@ -1,4 +1,4 @@
-## FireRed Reforged 3D 2.1.6 for Windows
+## FireRed Reforged 3D <version> for Windows
 
 Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own rules and story, Let's Go's look, battles right where you stand. 2.0.0 rebuilds Kanto on Let's Go's own towns, routes, caves and rooms. The whole story is in it, from Pallet Town to the Hall of Fame, then the Sevii Islands and MEWTWO.
 
@@ -28,12 +28,13 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in 2.1.6: Starter balls where you stand, rooms in their own walls
+### What's new in <version>: Pokémon rest with calm faces, starter balls where you stand
 
-A small release of places put right: Oak's three balls line up with where you stand to choose, and rooms and people that stood wrong are set straight. The list below is everything that changed.
+A small release: Pokémon at rest wear their own calm face, Oak's three balls line up with where you stand to choose, and rooms and people that stood wrong are set straight. The list below is everything that changed.
 
 **Game**
 
+- Pokémon rest with their own round eyes and shut mouth instead of the cross look of their attacks.
 - In Cerulean the woman by the tree you cut stands clear of it.
 
 **Maps**
