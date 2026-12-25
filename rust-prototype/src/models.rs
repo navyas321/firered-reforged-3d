@@ -1,6 +1,7 @@
 //! Imported scene hierarchies keep skin joints, materials and authored clips intact.
 use super::*;
 use super::battle_director;
+use firered_native_prototype::battle_sea;
 use firered_native_prototype::show::AttackClass;
 use fr3d_import_lines::entry_left_out;
 use bevy::camera::{RenderTarget, visibility::RenderLayers};
@@ -14,6 +15,13 @@ use std::time::Duration;
 /// people) and the wild Pokemon that roam on beside it, which keep their idle and walk clips as in the field (`roam::RoamCtx::battle`).
 pub(super) fn held_by_battle(role: Role, battle_active: bool) -> bool {
     battle_active && !matches!(role, Role::Battle(_) | Role::Trainer(_) | Role::Onlooker(_) | Role::Wild(_))
+}
+
+/// Asks the follower's model for the mood motion it plays when talked to.
+pub(super) fn follower_mood(roots: &mut Query<&mut Character>, asked: &'static [&'static str]) {
+    for mut root in roots.iter_mut().filter(|r| matches!(r.role, Role::Follower)) {
+        root.mood = Some(asked);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -132,6 +140,8 @@ pub(super) struct Character {
     /// The ride sheet's motion (R5): a `Ride...` clip of the model by name, held at a moment (seconds) or playing, in place of
     /// the usual clips while it is set.
     ride: Option<(String, Option<f32>)>,
+    /// The follower's mood motion asked for when it is talked to (follower::mood_clips), until it has played or it walks.
+    mood: Option<&'static [&'static str]>,
     /// How fast the ride motion plays (1 at the pace it was made for), set with `ride` by the field while riding.
     ride_rate: f32,
     /// A swimmer or tuber treading on a water cell this frame (swim::treads): rings spread from him, on the water at `water_y`.
@@ -147,6 +157,8 @@ pub(super) struct Character {
     hop: firered_native_prototype::gait::Hopping,
     /// A battler whose status, as the director shows it, is sleep: its eyes are shut, it rests (its sleep motion or a slowed idle) and a Z rises over it.
     pub(super) asleep: bool,
+    /// A battler partway into its ball, or in the ball's light: no blink, as at a faint.
+    pub(super) in_light: bool,
     /// A person on a chair or a stool this frame: drawn with his feet on the floor, playing his chair loop.
     seated: bool,
 }
@@ -2515,6 +2527,22 @@ pub(super) struct Playback {
     /// Where a warped Walk or Run is in its cycle (gait::Warp).
     phase: f32,
 }
+/// What a follower's mood does this frame.
+#[derive(Debug, PartialEq)]
+enum Mood { Start(String, AnimationNodeIndex), Play, Over }
+
+/// `asked` against the model's named clips; `riding` the named clip playing now and `done` that it has played to its end;
+/// `free`: it stands, outside a battle and the menus, with animation on.
+fn mood_step(asked: &[&str], named: &[(String, AnimationNodeIndex)], riding: Option<&str>, done: bool, free: bool) -> Mood {
+    let found = asked.iter().find_map(|want| named.iter().find(|(name, _)| name == want));
+    match found {
+        Some((name, node)) if free => match riding {
+            Some(playing) if playing == name => if done { Mood::Over } else { Mood::Play },
+            _ => Mood::Start(name.clone(), *node),
+        },
+        _ => Mood::Over,
+    }
+}
 const MOTIONS: [&str; 15] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow", "Sleep", "Sit"];
 /// A sleeping battler's own motion (Let's Go's kw21_sleepA, 19 kinds). A pack without one has its Idle in that place and the battler idles
 /// slowly instead (`sleep_motion`). (kw20_drowseA is not used: its pose has the eyes open, picture-checked.)
@@ -3089,7 +3117,7 @@ fn attach_clips(
                 named("Sit").unwrap_or_else(|| base[0].clone()),
             ];
             // The riding motions (RD-6) follow the twelve, each under its own name.
-            let mut ride: Vec<String> = gltf.named_animations.keys().filter(|n| n.starts_with("Ride")).map(|n| n.to_string()).collect();
+            let mut ride: Vec<String> = gltf.named_animations.keys().filter(|n| n.starts_with("Ride") || n.starts_with("kw3")).map(|n| n.to_string()).collect();
             ride.sort();
             let riding: Vec<_> = ride.iter().filter_map(|n| gltf.named_animations.get(n.as_str()).cloned()).collect();
             let (graph, indices) = AnimationGraph::from_clips(base.into_iter().chain(extra).chain(riding));
@@ -3152,6 +3180,165 @@ fn ring_mesh(stage: usize) -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
         .with_inserted_indices(Indices::U32(idx))
+}
+
+/// What a battle at sea says of its stage (the design's step 3 fills it; nothing does yet): the water's level, how far under it the bed is
+/// where known, each battler's kind and measures, and whether RED stands on a raft of his own (his carrier fights).
+#[derive(Resource, Default)]
+pub(super) struct SeaStage(pub Option<SeaRow>);
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct SeaRow {
+    pub surface: f32,
+    pub bed: Option<f32>,
+    pub battlers: [Option<SeaBattler>; 4],
+    pub red_raft: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SeaBattler {
+    pub kind: battle_sea::Kind,
+    pub height_m: f32,
+    pub turn_radius_m: Option<f32>,
+    /// It has Let's Go's water-riding idle.
+    pub rider: bool,
+}
+
+/// RED as he stands on his own raft: as wide as a person turns.
+const RED_HEIGHT_M: f32 = 1.5;
+
+/// The raft under one who does not swim or fly (battles at sea, way C): its own thing, never the model's child, whose root carries the
+/// kind's size. It takes its owner's place along the water and never his height, and goes when he is gone or hidden.
+#[derive(Component)]
+pub(super) struct Raft(Entity);
+
+fn raft_mesh() -> Mesh {
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    let (at, normal, index) = battle_sea::raft_shape();
+    Mesh::new(PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normal)
+        .with_inserted_indices(Indices::U32(index))
+}
+
+/// Battles at sea: after `update` has put each battler and RED in place, sinks the swimmers, lifts the fliers, stands the rest on rafts and
+/// takes the shadows away (on the water they would lie on the sea bed).
+pub(super) fn sea_rafts(
+    mut c: Commands,
+    sea: Res<SeaStage>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut shared: Local<Option<(Handle<Mesh>, Handle<StandardMaterial>)>>,
+    mut owners: Query<(Entity, &Character, &mut Transform, &Visibility), Without<Raft>>,
+    mut rafts: Query<(Entity, &Raft, &mut Transform), Without<Character>>,
+    children: Query<&Children>,
+    marked: Query<(), With<bevy::light::NotShadowCaster>>,
+) {
+    let Some(row) = sea.0 else {
+        for (raft, ..) in &rafts {
+            c.entity(raft).despawn();
+        }
+        return;
+    };
+    // Who needs a raft this frame, where, and how wide.
+    let mut wanted: Vec<(Entity, Vec3, f32)> = Vec::new();
+    for (entity, root, mut at, shown) in &mut owners {
+        let (lift, radius) = match root.role {
+            Role::Battle(i) => {
+                let Some(b) = row.battlers.get(i).copied().flatten() else { continue };
+                let lift = battle_sea::root_y(&b.kind, row.surface, b.height_m, row.bed, b.rider) - row.surface;
+                let raft = (battle_sea::footing(&b.kind) == battle_sea::Footing::Raft).then(|| battle_sea::raft_radius(b.turn_radius_m, b.height_m));
+                (lift, raft)
+            }
+            Role::Trainer(0) if row.red_raft => (battle_sea::DECK_M, Some(battle_sea::raft_radius(None, RED_HEIGHT_M))),
+            _ => continue,
+        };
+        at.translation.y += lift;
+        if let Some(radius) = radius.filter(|_| *shown != Visibility::Hidden) {
+            wanted.push((entity, Vec3::new(at.translation.x, row.surface + battle_sea::DECK_M, at.translation.z), radius));
+        }
+        for child in children.iter_descendants(entity) {
+            if !marked.contains(child) {
+                c.entity(child).try_insert(bevy::light::NotShadowCaster);
+            }
+        }
+    }
+    for (raft, owner, mut at) in &mut rafts {
+        match wanted.iter().position(|w| w.0 == owner.0) {
+            Some(found) => {
+                let (_, place, radius) = wanted.swap_remove(found);
+                *at = Transform::from_translation(place).with_scale(Vec3::new(radius, 1., radius));
+            }
+            None => c.entity(raft).despawn(),
+        }
+    }
+    if wanted.is_empty() {
+        return;
+    }
+    let (mesh, material) = shared.get_or_insert_with(|| {
+        (meshes.add(raft_mesh()), materials.add(StandardMaterial { base_color: Color::srgb(0.45, 0.3, 0.17), perceptual_roughness: 1., ..default() }))
+    }).clone();
+    for (owner, place, radius) in wanted {
+        let at = Transform::from_translation(place).with_scale(Vec3::new(radius, 1., radius));
+        c.spawn((Raft(owner), Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), at, bevy::light::NotShadowCaster));
+    }
+}
+
+#[cfg(test)]
+mod sea_raft_tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    fn battler(types: [u8; 2], height_m: f32) -> SeaBattler {
+        SeaBattler { kind: battle_sea::Kind { types, measured: true, ..Default::default() }, height_m, turn_radius_m: None, rider: false }
+    }
+
+    fn rafts(app: &mut App) -> Vec<Transform> {
+        app.world_mut().query_filtered::<&Transform, With<Raft>>().iter(app.world()).copied().collect()
+    }
+
+    /// PIKACHU (on a raft) against HORSEA (swimming), at a surface of -0.5; then SQUIRTLE; then RED's own raft; then no sea.
+    #[test]
+    fn a_walker_stands_on_a_raft_that_goes_with_it_and_a_swimmer_sinks() {
+        let (pikachu, horsea, squirtle) = (battler([13, 13], 0.4), battler([11, 11], 1.0), battler([11, 11], 0.5));
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>().init_resource::<Assets<StandardMaterial>>();
+        app.insert_resource(SeaStage(Some(SeaRow { surface: -0.5, battlers: [Some(pikachu), Some(horsea), None, None], ..Default::default() })));
+        let mesh = app.world_mut().spawn_empty().id();
+        let mine = app.world_mut().spawn((Character::new("pikachu", Role::Battle(0)), Transform::from_xyz(1., -0.5, 2.), Visibility::Inherited)).add_child(mesh).id();
+        let foe = app.world_mut().spawn((Character::new("horsea", Role::Battle(1)), Transform::from_xyz(3., -0.5, -2.), Visibility::Inherited)).id();
+        let red = app.world_mut().spawn((Character::new("Player_Red", Role::Trainer(0)), Transform::from_xyz(0., -0.5, 4.), Visibility::Inherited)).id();
+        let run = |app: &mut App| {
+            app.world_mut().run_system_once(sea_rafts).unwrap();
+            app.world_mut().flush();
+        };
+        let y = |app: &App, e: Entity| app.world().get::<Transform>(e).unwrap().translation.y;
+        run(&mut app);
+        let under = rafts(&mut app);
+        assert_eq!(under.len(), 1, "one raft, under PIKACHU");
+        assert!(under[0].translation.abs_diff_eq(Vec3::new(1., -0.38, 2.), 1e-5), "{:?}", under[0].translation);
+        assert!(under[0].scale.abs_diff_eq(Vec3::new(0.6, 1., 0.6), 1e-5));
+        assert!((y(&app, mine) + 0.38).abs() < 1e-5 && (y(&app, foe) + 0.9).abs() < 1e-5, "on the deck; 4 tenths under");
+        assert_eq!(y(&app, red), -0.5, "RED sits on his ride");
+        assert!(app.world().get::<bevy::light::NotShadowCaster>(mesh).is_some(), "no shadow on the sea bed");
+        // a lunge takes the raft along (`update` sets the place anew each frame)
+        app.world_mut().get_mut::<Transform>(mine).unwrap().translation = Vec3::new(1.5, -0.5, 1.);
+        run(&mut app);
+        assert!(rafts(&mut app)[0].translation.abs_diff_eq(Vec3::new(1.5, -0.38, 1.), 1e-5));
+        // recalled or fainted: it leaves with its owner
+        *app.world_mut().get_mut::<Visibility>(mine).unwrap() = Visibility::Hidden;
+        run(&mut app);
+        assert_eq!(rafts(&mut app).len(), 0);
+        app.world_mut().resource_mut::<SeaStage>().0 = Some(SeaRow { surface: -0.5, battlers: [Some(squirtle), Some(horsea), None, None], red_raft: true, ..Default::default() });
+        app.world_mut().get_mut::<Transform>(red).unwrap().translation.y = -0.5;
+        run(&mut app);
+        let under = rafts(&mut app);
+        assert_eq!(under.len(), 1, "none under SQUIRTLE; RED's, whose carrier fights");
+        assert!((under[0].translation.z - 4.).abs() < 1e-5 && (under[0].scale.x - 0.675).abs() < 1e-5);
+        app.world_mut().resource_mut::<SeaStage>().0 = None;
+        run(&mut app);
+        assert_eq!(rafts(&mut app).len(), 0);
+    }
 }
 
 pub(super) fn swim_rings(
@@ -3548,6 +3735,7 @@ pub(super) fn update(
                 }
                 previews[i] = true;
                 root.asleep = firered_native_prototype::sleep_look::asleep(director.player.box_of(i).filter(|_| directed).map_or(battle.battle.mons[i].status, |b| b.status));
+                root.in_light = director.player.inside[i] > 0. || director.player.look.as_ref().is_some_and(|l| l.side == i && l.move_id.starts_with("ee"));
                 match &ask {
                     Some(battle_director::Act::Attack { side, class, at_self, move_id }) if *side == i => {
                         // The clip by the move's class (WS-3): physical, special, a status move on itself or at the other
@@ -3852,6 +4040,7 @@ pub(super) fn update(
         director.player.acting = acting;
     }
     let mut finished = Vec::new();
+    let mut moods_over = Vec::new();
     for (mut player, mut transitions, mut playback) in &mut playback {
         let Ok((_, root, _, _, _)) = roots.get(playback.owner) else { continue };
         // The ride sheet's motion (R5): a named riding clip, held at a moment or playing, instead of the usual clips.
@@ -3875,6 +4064,25 @@ pub(super) fn update(
                 }
             }
             continue;
+        }
+        // A follower's mood (a named clip too), once; when it is over the usual clip comes back as off a mount.
+        if let Some(asked) = root.mood {
+            let riding = playback.riding.clone();
+            let done = riding.as_ref().and_then(|r| playback.named.iter().find(|(n, _)| n == r)).is_some_and(|&(_, node)| player.animation(node).is_some_and(|a| a.is_finished()));
+            let free = root.motion == 0 && !battle.active && p.character_animation && !still;
+            match mood_step(asked, &playback.named, riding.as_deref(), done, free) {
+                Mood::Start(name, node) => {
+                    transitions.play(&mut player, node, Duration::from_millis(140));
+                    playback.riding = Some(name);
+                    player.resume_all();
+                    continue;
+                }
+                Mood::Play => {
+                    player.resume_all();
+                    continue;
+                }
+                Mood::Over => moods_over.push(playback.owner),
+            }
         }
         // Off the mount: the usual clip is played again even when it is the one that was current before he got on (the bicycle row,
         // 12-08 v0.18.6 install copy: RED stayed crouched on foot, the riding motion still playing, because Idle "had not changed").
@@ -3970,6 +4178,11 @@ pub(super) fn update(
             if let Some(active) = player.animation_mut(playback.clips[0]) { active.seek_to(0.); }
         }
     }
+    for owner in moods_over {
+        if let Ok((_, mut root, _, _, _)) = roots.get_mut(owner) {
+            root.mood = None;
+        }
+    }
     for owner in finished {
         if let Ok((_, mut root, _, _, _)) = roots.get_mut(owner) {
             // The clip it was asked for has played out: the director may go on. An attack or a hurt clip hands
@@ -4053,6 +4266,18 @@ mod ride_clock_tests {
         player.play(node).repeat().seek_to(at);
         let playback = Playback { owner, clips: [node; 15], current: 0, named: vec![("RideIdle".to_owned(), node)], riding: Some("RideIdle".to_owned()), phase: 0. };
         world.spawn((player, playback)).id()
+    }
+
+    #[test]
+    fn a_mood_is_played_once_and_only_while_the_follower_stands_free() {
+        let named = vec![("kw30_hate".to_owned(), AnimationNodeIndex::new(1)), ("kw32_happyA".to_owned(), AnimationNodeIndex::new(2))];
+        let happy: &[&str] = &["kw32_happyB", "kw32_happyA"];
+        let start = Mood::Start("kw32_happyA".to_owned(), AnimationNodeIndex::new(2));
+        assert_eq!(mood_step(happy, &named, None, false, true), start, "the first one the pack has");
+        assert_eq!(mood_step(happy, &named, Some("kw32_happyA"), false, true), Mood::Play);
+        assert_eq!(mood_step(happy, &named, Some("kw32_happyA"), true, true), Mood::Over, "once");
+        assert_eq!(mood_step(happy, &named, Some("kw32_happyA"), false, false), Mood::Over, "it walks off");
+        assert_eq!(mood_step(&["kw34_lonely"], &named, None, false, true), Mood::Over, "a pack without it stands as before");
     }
 
     #[test]
@@ -4373,7 +4598,7 @@ impl Character {
         }
     }
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, water_y: 0., gliding: false, sway: 0., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
+        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, water_y: 0., gliding: false, sway: 0., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, mood: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, in_light: false, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -4563,6 +4788,13 @@ fn sleep_motion(has: impl Fn(usize) -> bool) -> usize {
     if has(SLEEP) { SLEEP } else { 0 }
 }
 
+mod faces;
+pub(super) use faces::{cry_listen, face_play, face_scan, film_faces, CryHeard, FaceClip};
+
+/// A model posed for a picture that is taken once (portraits.rs): it does not blink, or the picture could keep its eyes shut.
+#[derive(Component)]
+pub(super) struct StillPicture;
+
 /// An eye part of a Pokemon with a closed step (the importer's `eye_closed` in its material's extras, tools/letsgo/eye_steps.py): the
 /// part's own mesh while the eyes are open, and a copy with its picture's cells moved to the closed one while it sleeps.
 #[derive(Component)]
@@ -4642,20 +4874,38 @@ fn eyes_shut(root: &Character, t: f32, seed: u64) -> bool {
     if root.asleep {
         return matches!(root.role, Role::Battle(_));
     }
+    !at_a_motion(root) && firered_native_prototype::sleep_look::blinking(t, seed)
+}
+
+/// Attacking, hit or fainted: no blink, the eyes are that motion's (a fainted one stays so while its ball takes it in).
+fn at_a_motion(root: &Character) -> bool {
     let busy = |clip: usize| (3..=5).contains(&clip);
-    !busy(root.motion) && !root.action.is_some_and(|(clip, _)| busy(clip)) && firered_native_prototype::sleep_look::blinking(t, seed)
+    root.in_light || busy(root.motion) || root.action.is_some_and(|(clip, _)| busy(clip))
 }
 
 /// Every Pokemon with a closed step blinks, each on its own time; a sleeping battler's eyes stay shut and open the moment it wakes.
-pub(super) fn sleep_eyes(time: Res<Time>, roots: Query<(Entity, &Character)>, children: Query<&Children>, mut eyes: Query<(&mut EyeStep, &mut Mesh3d)>, mut meshes: ResMut<Assets<Mesh>>) {
+pub(super) fn sleep_eyes(time: Res<Time>, roots: Query<(Entity, &Character, Has<StillPicture>)>, children: Query<&Children>, mut eyes: Query<(&mut EyeStep, &mut Mesh3d, Option<&faces::FacePart>)>, mut meshes: ResMut<Assets<Mesh>>) {
     let t = time.elapsed_secs();
-    for (e, root) in &roots {
+    for (e, root, posed) in &roots {
         if !root.ready {
             continue;
         }
-        let shut = eyes_shut(root, t, e.to_bits());
+        let shut = !posed && eyes_shut(root, t, e.to_bits());
+        let since = firered_native_prototype::sleep_look::blink_since(t, e.to_bits()).filter(|_| !posed && !at_a_motion(root));
         for d in children.iter_descendants(e) {
-            if let Ok((mut step, mut mesh)) = eyes.get_mut(d) {
+            if let Ok((mut step, mut mesh, face)) = eyes.get_mut(d) {
+                // A motion that keys its own eyes holds them.
+                if face.is_some_and(|f| f.held) {
+                    continue;
+                }
+                // Let's Go's own blink, with its half-shut frame, wherever no motion holds the eyes.
+                if let Some(face) = face.filter(|f| f.blinks() && !root.asleep) {
+                    let want = since.and_then(|s| face.blink_cell(s)).unwrap_or(&step.open);
+                    if mesh.0 != *want {
+                        mesh.0 = want.clone();
+                    }
+                    continue;
+                }
                 set_eyes(&mut step, &mut mesh, &mut meshes, shut);
             }
         }

@@ -165,7 +165,7 @@ def combiner_of(floats):
 
 def holds(name):
     """Whether what is said of an emitter keeps its move from being made (moves/made.py `lacks`)."""
-    return name in HOLDS or name.startswith('keyword ') or name.startswith('combiner ') and name != 'combiner motion'
+    return name in HOLDS or name.startswith('distortion ') or name.startswith('keyword ') or name.startswith('combiner ') and name != 'combiner motion'
 MODULES = (('SubModule', 'sub-emitter'), ('NoiseModule', 'noise'), ('CollisionModule', 'collision'))
 # (the start of a material number's name, the values that ask nothing, what is said of any other)
 NUMBERS = (('_TexRgbPowRef', (0, 1), 'picture power'), ('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'),
@@ -836,6 +836,8 @@ def read(data, shared=(), images=None, grids=None):
         made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size)
         if grids is not None:
             grid_said(grids, raw, t, renderer)
+            if raw and renderer and renderer.get('m_RenderMode') != 1:
+                made['sheet_of'] = raw          # its picture's name, for a card its own grid leaves open (made.open_cards)
             if raw and 'sheet grid' in made.get('unread', ()) and renderer.get('m_RenderMode') == 1:
                 made['grid_of'] = [raw, t['UVModule']['tilesX'], t['UVModule']['tilesY']]
         if fires(made):

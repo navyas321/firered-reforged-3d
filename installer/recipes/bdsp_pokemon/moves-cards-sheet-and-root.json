@@ -1,0 +1,7 @@
+{
+  "id": "moves-cards-sheet-and-root",
+  "areas": ["moves"],
+  "changes": "A card left open takes the sheet layout other parts say for the same picture, and a card rooted at its border may show there",
+  "gains": "Arm Thrust with Brilliant Diamond's own effects",
+  "at": "2.2.0"
+}
