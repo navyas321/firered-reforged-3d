@@ -94,6 +94,12 @@ def read_status_timelines(romfs, not_read):
     return out
 
 
+def manifest_emitter(e, files):
+    """An emitter of a particle file as the manifest holds it: its set and name, each picture slot with the made picture, and its
+    fade by depth (`soft`, metres) where the file asks one."""
+    return dict(set=e['set'], name=e['name'], **({'soft': e['soft']} if e.get('soft') else {}), slots=[dict(sl, file=files.get((sl['picture'], form_of(sl)))) for sl in e['slots']])
+
+
 def read_particle(romfs, rel):
     """(the file's reading, an mmap of the file): the file is only read where it is walked, never copied whole."""
     f = open(os.path.join(romfs, WAZA, 'particle', rel), 'rb')
@@ -286,7 +292,7 @@ def build(romfs, out_dir):
                         files = export_pictures(m, r, wanted, os.path.join(out_dir, 'pictures'), seen, saved) if wanted and r['bntx'] else {}
                     finally:
                         m.close()
-                    particles[p['file']] = dict(emitters=[dict(set=e['set'], name=e['name'], slots=[dict(sl, file=files.get((sl['picture'], form_of(sl)))) for sl in e['slots']]) for e in r['emitters']])
+                    particles[p['file']] = dict(emitters=[manifest_emitter(e, files) for e in r['emitters']])
                 for e in particles[p['file']]['emitters']:
                     pics.update(sl['picture'] for sl in e['slots'])
             for md in s['models']:
