@@ -2016,6 +2016,86 @@ pub(super) fn save_frame<R: FrameCount>(file: PathBuf) -> impl FnMut(On<Screensh
 mod tests {
     use super::*;
 
+    /// A take's cells are the made world's, which `shot_problems` cannot see (it walks data/world.json). What is wrong with a take on the
+    /// made zone its places stand in: `zone` is zones/<zone>.json, `layer` its layers/<zone>.json. The start, the waypoints and where he
+    /// stands or is chased must be open ('.' or a ledge 'v'; water '~' for a surf take), no person on them, with a way from each to the next.
+    fn made_problems(zone: &serde_json::Value, layer: &serde_json::Value, shot: &Shot, surf: bool) -> Vec<String> {
+        let grid: Vec<Vec<char>> = zone["cells"].as_array().into_iter().flatten().map(|row| match row.as_str() {
+            Some(text) => text.chars().collect(),
+            None => row.as_array().into_iter().flatten().filter_map(|c| c.as_str().and_then(|c| c.chars().next())).collect(),
+        }).collect();
+        let people: Vec<Cell> = layer["cells"].as_object().into_iter().flatten().filter(|(key, _)| key.starts_with("npc:"))
+            .filter_map(|(_, c)| Some(Cell(c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect();
+        let open = |c: Cell| {
+            let kind = usize::try_from(c.1).ok().and_then(|y| grid.get(y)).and_then(|row| usize::try_from(c.0).ok().and_then(|x| row.get(x)));
+            kind.is_some_and(|&k| if surf { k == '~' } else { k == '.' || k == 'v' }) && !people.contains(&c)
+        };
+        let mut places = vec![shot.start];
+        places.extend(shot.waypoints.iter().copied());
+        match shot.event {
+            Event::Chase { at, .. } => places.push((shot.start.0, at)),
+            Event::Talk { stand, .. } => places.push((shot.start.0, stand)),
+            Event::None | Event::Card => {}
+        }
+        let mut bad: Vec<String> = places.iter().filter(|(_, c)| !open(*c)).map(|(map, c)| format!("{map} {c:?} is shut in the made zone")).collect();
+        for pair in places.windows(2).filter(|pair| pair[0].0 == pair[1].0) {
+            let (from, to) = (pair[0].1, pair[1].1);
+            let (mut seen, mut next) = (vec![from], vec![from]);
+            while let Some(c) = next.pop() {
+                for n in [Cell(c.0 + 1, c.1), Cell(c.0 - 1, c.1), Cell(c.0, c.1 + 1), Cell(c.0, c.1 - 1)] {
+                    if open(n) && !seen.contains(&n) {
+                        seen.push(n);
+                        next.push(n);
+                    }
+                }
+            }
+            if !seen.contains(&to) {
+                bad.push(format!("{} no way from {from:?} to {to:?} in the made zone", pair[0].0));
+            }
+        }
+        bad
+    }
+
+    #[test]
+    fn a_shut_made_cell_turns_a_take_red() {
+        let zone = serde_json::json!({"cells": ["....#", ".##.#", "~~~.#"]});
+        let layer = serde_json::json!({"cells": {"npc:1": [1, 0], "sign:0": [0, 1]}});
+        let take = shot_named("pallet-orbit").unwrap();
+        let at = |start: (i32, i32), to: (i32, i32)| {
+            let cells = serde_json::json!({ take.name: {"start": ["pallet", start.0, start.1], "waypoints": [["pallet", to.0, to.1]]} });
+            on_made_cells(take, &cells).unwrap()
+        };
+        assert_eq!(made_problems(&zone, &layer, at((2, 0), (3, 2)), false), Vec::<String>::new());
+        assert!(made_problems(&zone, &layer, at((2, 0), (4, 0)), false).iter().any(|p| p.contains("is shut")), "a wall");
+        assert!(made_problems(&zone, &layer, at((2, 0), (1, 0)), false).iter().any(|p| p.contains("is shut")), "a person");
+        assert!(made_problems(&zone, &layer, at((2, 0), (0, 0)), false).iter().any(|p| p.contains("no way")), "the person stands in the only way");
+        assert_eq!(made_problems(&zone, &layer, at((0, 2), (2, 2)), true), Vec::<String>::new(), "a surf take rides the water");
+    }
+
+    /// Where FR3D_WORLD_ZONES names a made world and FR3D_REEL_CELLS the reel's cells file: every take of the file, on its made zone.
+    #[test]
+    fn the_reels_made_cells_are_open_in_the_made_world() {
+        let (Some(world), Some(file)) = (std::env::var_os("FR3D_WORLD_ZONES").map(std::path::PathBuf::from), std::env::var_os("FR3D_REEL_CELLS")) else {
+            eprintln!("skipped: FR3D_WORLD_ZONES and FR3D_REEL_CELLS are not both set");
+            return;
+        };
+        let read = |path: &std::path::Path| -> serde_json::Value { serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap() };
+        let layers: Vec<serde_json::Value> = std::fs::read_dir(world.join("layers")).unwrap().map(|f| read(&f.unwrap().path())).collect();
+        let cells = read(std::path::Path::new(&file));
+        let mut bad = vec![];
+        for name in cells.as_object().unwrap().keys() {
+            let Some(take) = shot_named(name) else { continue };
+            let take = on_made_cells(take, &cells).unwrap();
+            let Some(layer) = layers.iter().find(|l| l["firered"] == take.start.0) else {
+                bad.push(format!("{name}: no made zone for {}", take.start.0));
+                continue;
+            };
+            let zone = read(&world.join("zones").join(format!("{}.json", layer["zone"].as_str().unwrap())));
+            bad.extend(made_problems(&zone, layer, take, name == "title-lapras").into_iter().map(|p| format!("{name}: {p}")));
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
     fn args(a: &[&str]) -> Vec<String> {
         std::iter::once("game").chain(a.iter().copied()).map(|a| a.to_string()).collect()
     }
