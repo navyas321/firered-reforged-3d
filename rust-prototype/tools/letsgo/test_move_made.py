@@ -571,6 +571,19 @@ def test_as_shipped_a_passing_move_is_made_and_a_held_one_keeps_our_look(tmp_pat
     assert sorted(p.name for p in (out / 'made').glob('*.json')) == ['45.json']
 
 
+def test_a_move_held_by_name_keeps_our_look_though_the_gate_passes_it(tmp_path, monkeypatch):
+    """SKY ATTACK's tail card reads as closed, but its second picture (the mask) is not worn yet: held until it is."""
+    from test_move_lg import record, timeline
+    assert made.HELD == (143,)
+    waza = tmp_path / 'waza'
+    (waza / 'sequence').mkdir(parents=True)
+    (waza / 'sequence' / 'ew045.bseq').write_bytes(timeline(record(30, 30, 10, 0x14, (0, 41))))
+    monkeypatch.setattr(made, 'HELD', (45,))
+    out = tmp_path / 'out'
+    assert made.make(str(waza), str(out), {'particles': {}, 'models': {}, 'moves': {'45': {}}}) == []
+    assert not list(out.glob('made/*.json'))
+
+
 def test_setup_has_a_row_for_each_games_moves():
     """Setup makes a finished install's moves again only where a row says the stage changed."""
     recipes = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'installer', 'recipes')
@@ -1194,3 +1207,100 @@ def test_a_picture_no_files_table_names_is_the_one_its_own_file_holds_unnamed():
     assert made.own_unnamed({7, 8}, ['ring'], held) == {}                  # which is which is not said
     assert made.own_unnamed({7}, [], held) == {}                           # nor where two are unnamed
     assert made.own_unnamed(set(), ['ring'], held) == {}
+
+
+def ringed(tmp_path, border, inside, alpha=255, size=4):
+    """A made-up picture of one colour on its border and another inside, with the alpha everywhere."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures', exist_ok=True)
+    name = 'ring%d_%d_%d.png' % (border, inside, alpha)
+    img = Image.new('RGBA', (size, size), (border, border, border, alpha))
+    img.paste((inside, inside, inside, alpha), (1, 1, size - 1, size - 1))
+    img.save(tmp_path / 'pictures' / name)
+    return {'file': 'pictures/' + name, 'across': 1, 'down': 1}
+
+
+def opened(tmp_path, **emitter):
+    made.open_cards({'a': [emitter]}, str(tmp_path))
+    return bool(emitter.get('open_card'))
+
+
+def test_added_light_with_a_black_second_colour_shows_nothing_at_a_black_border(tmp_path):
+    picture = ringed(tmp_path, 0, 255)
+    said = dict(picture=picture, blend='add', combine='mix')
+    assert not opened(tmp_path, colour_2=[[0, 0, 0, 0]], **said)
+    assert opened(tmp_path, colour_2=[[0, 0.2, 0, 0]], **said)
+
+
+def test_a_screened_card_whose_colour_is_added(tmp_path):
+    assert not opened(tmp_path, picture=ringed(tmp_path, 0, 255), blend='screen', combine='add', colour_2=[[0, 0, 0, 0]])
+
+
+def test_a_multiplying_card_white_at_its_border(tmp_path):
+    assert not opened(tmp_path, picture=ringed(tmp_path, 255, 0), blend='multiply')
+    assert opened(tmp_path, picture=ringed(tmp_path, 128, 0), blend='multiply')
+
+
+def test_a_bending_card_is_not_judged(tmp_path):
+    assert not opened(tmp_path, picture=ringed(tmp_path, 255, 255), distorts=True)
+
+
+def test_a_card_never_drawn_is_not_open(tmp_path):
+    from PIL import Image
+    picture = ringed(tmp_path, 255, 255)
+    assert not opened(tmp_path, picture=picture, alpha=[[0, 0], [1, 0]])
+    # under the cut word the particle's alpha less twice what the picture's lacks of one is what is drawn, as the player draws it
+    low = ringed(tmp_path, 255, 255, alpha=203)
+    assert not opened(tmp_path, picture=low, alpha_cut=True, alpha=[[0, 0.1349]])
+    assert opened(tmp_path, picture=picture, alpha_cut=True, alpha=[[0, 0.1349]])
+
+
+def marks(tmp_path, name, size, boxes):
+    """A clear picture with solid boxes."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures', exist_ok=True)
+    img = Image.new('RGBA', size, (255, 255, 255, 0))
+    for box in boxes:
+        img.paste((255, 255, 255, 255), box)
+    img.save(tmp_path / 'pictures' / name)
+    return 'pictures/' + name
+
+
+def test_a_sheet_takes_the_way_the_others_say(tmp_path):
+    # four marks side by side, in a sheet of 1024 by 256: cut two by two their edges show, four across they do not
+    file = marks(tmp_path, 'four.png', (1024, 256), [(x * 256 + 100, 10, x * 256 + 156, 246) for x in range(4)])
+    def made_card(ways):
+        e = {'picture': {'file': file, 'across': 2, 'down': 2, 'frames': 4}, 'sheet_of': 'four'}
+        made.open_cards({'a': [e]}, str(tmp_path), grids={('four', 4): ways})
+        return e
+    e = made_card({(4, 1), (2, 2)})
+    assert (e['picture']['across'], e['picture']['down'], e['picture']['frames'], 'open_card' in e, 'sheet_of' in e) == (4, 1, 4, False, False)
+    e = made_card({(2, 2)})
+    assert (e['picture']['across'], e['picture']['down'], e.get('open_card')) == (2, 2, True)
+    whole = marks(tmp_path, 'eight.png', (512, 64), [(x * 64 + 20, 10, x * 64 + 44, 54) for x in range(8)])
+    e = {'picture': {'file': whole, 'across': 8, 'down': 1, 'frames': 8}, 'sheet_of': 'eight'}
+    made.open_cards({'a': [e]}, str(tmp_path), grids={('eight', 8): {(8, 1), (4, 2)}})
+    assert (e['picture']['across'], e['picture']['down']) == (8, 1)
+
+
+def test_a_rooted_card_stands_on_its_open_side(tmp_path):
+    lower = marks(tmp_path, 'lower.png', (8, 8), [(2, 3, 6, 8)])
+    two = marks(tmp_path, 'two.png', (8, 8), [(0, 3, 6, 8)])
+    said = lambda file, y: opened(tmp_path, picture={'file': file, 'across': 1, 'down': 1}, pivot=[0, y, 0])
+    assert not said(lower, 0.5)
+    assert said(two, 0.5)
+    assert said(lower, 0.25)
+    assert said(lower, -0.5)
+
+
+def test_a_wisp_is_not_an_edge(tmp_path):
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures', exist_ok=True)
+    def said(name, points, alpha):
+        img = Image.new('RGBA', (128, 128), (255, 255, 255, 0))
+        for x in points:
+            img.putpixel((x, 127), (255, 255, 255, alpha))
+        img.save(tmp_path / 'pictures' / name)
+        return opened(tmp_path, picture={'file': 'pictures/' + name, 'across': 1, 'down': 1})
+    assert not said('wisp.png', range(20, 33), 45)       # 0.0045 of the border
+    assert said('edge.png', range(128), 255)             # the whole lower border
