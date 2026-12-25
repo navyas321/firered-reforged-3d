@@ -156,7 +156,7 @@ def squared(floor, sources, sinks, free, got, marks=(), heights=None, keeps=None
         run = set(cells)
         if touches > corner_touches(got, floor):
             break
-        if sources - run and sinks - run and not any(p & sources and p & sinks for p in parts(floor - run)) and joined(floor, run, marks) == as_got and (keeps is None or keeps(run)):
+        if (sources - run or not sources) and (sinks - run or not sinks) and not any(p & sources and p & sinks for p in parts(floor - run)) and joined(floor, run, marks) == as_got and (keeps is None or keeps(run)):
             return run
     return got
 
@@ -207,6 +207,45 @@ def walls(place, cells, walked, held=(), gap=GAP, opened=None, heights=None):
             if keeps(got):
                 floor, out = floor - got, out | got
     return out
+
+
+def square_standing(maps, zones, layers):
+    """A wall another pass wrote (layers/close.py) that touches a shut cell by a corner alone is stood in the same shapes, each cluster by
+    itself: the things, ways and gates stay joined as they were, with the shut gates shut and open. -> the places still with a corner touch."""
+    named = []
+    for layer in layers:
+        place, zone = maps[layer["firered"]], zones[layer["zone"]]
+        if not zone.get("source") or place.get("map_type") in OUTDOORS:
+            continue
+        walls_ = {tuple(b["cell"]) for b in layer.get("blocked", []) if b.get("what") == "wall"}
+        if not walls_:
+            continue
+        rest = [b for b in layer["blocked"] if b.get("what") != "wall"]
+        floor = ground(zone, dict(layer, blocked=rest))
+        gates = layer.get("gates", [])
+        shut = {tuple(c) for g in gates if g.get("shut") for c in g["cells"]}
+        marks = {tuple(c) for c in layer["cells"].values()} | {tuple(c) for g in gates for c in g["cells"]}
+        left = set(walls_)
+        while left:
+            cluster, todo = set(), [min(left)]
+            while todo:
+                x, y = todo.pop()
+                if (x, y) in left:
+                    left.discard((x, y))
+                    cluster.add((x, y))
+                    todo += [(x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
+            others = walls_ - cluster
+            start = floor - others - shut
+            if not corner_touches(cluster, start):
+                continue
+            opened = floor - others
+            as_open = joined(opened, cluster, marks)
+            got = squared(start, set(), set(), start - marks, cluster, marks, zone.get("heights"), lambda run: joined(opened, run, marks) == as_open)
+            walls_ = others | got
+            if corner_touches(got, start):
+                named.append("%s: a wall at %s still touches a shut cell by a corner" % (layer["firered"], sorted(got)))
+        layer["blocked"] = rest + [{"cell": list(c), "what": "wall"} for c in sorted(walls_)]
+    return named
 
 
 def ground(zone, layer):

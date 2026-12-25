@@ -1490,10 +1490,10 @@ class Pieces:
             self.made[key] = uri, worn(data), 0, True
         return self.made[key]
 
-    def worn_rule(self, kind, zone, material):
+    def worn_rule(self, kind, zone, material, length=1):
         """A thing of our own shape (made_gates.parts) in the material `material` of the Let's Go zone `zone`, as part() gives one; None where
         the world or the model holds none."""
-        key = ('worn by rule', kind, zone, material)
+        key = ('worn by rule', kind, zone, material) + ((length,) if length != 1 else ())
         if key not in self.made:
             self.made[key] = None
             path = os.path.join(self.world, 'zones', zone + '.json')
@@ -1506,7 +1506,7 @@ class Pieces:
                 index = {m['name']: i for i, m in enumerate(model['materials'])}.get(material, material_of(model, material))      # the whole name, else its beginning
                 if index is not None:
                     k = repeat_of(triangles(model, (0, 0)), index)
-                    blocks = [(index, b, (0.0, 0.0, k, k)) for _, b in made_gates.parts(kind, 1)]
+                    blocks = [(index, b, (0.0, 0.0, k, k)) for _, b in made_gates.parts(kind, length)]
                     # BUG-5e1a7b72: and its corners' tint, which shades Let's Go's cliffs; without it our block stood pale beside them
                     shaped = made_gates.built(kind, blocks, model['textures'], model['materials'], colours=face_colours(model, index) if (model['materials'][index]['shader'] or '').startswith('FieldCliffShader') else None)
                     data, _ = zone_glb(shaped, settings,
@@ -4055,7 +4055,7 @@ def made_blocked(rows, zone, pieces, log, hops=None):
             files.update(theirs)
         return dresses[kind]
 
-    out, files, lines, at_sea = [], set(), {}, []
+    out, files, lines, at_sea, walls = [], set(), {}, [], {}
     outdoor = zone.get('kind') in ('town', 'route')
     cells = zone.get('cells') or ()
     wet = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '~'
@@ -4113,6 +4113,9 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         if what != 'tree' and zone.get('source'):
             worn_material = own_material(pieces.world, zone['zone'])
             made = worn_material and pieces.worn_rule('dress_wall', zone['zone'], worn_material)
+            if made and what == 'wall' and not outdoor:      # a wall of ours is one piece a straight run, not a block a cell (BUG-20759543)
+                walls.setdefault(round(height(x, z), 2), []).append((x, z))
+                continue
             if made:
                 out.append(dict(model=made[0], at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1]))
                 files.update([made[0], *made[1]])
@@ -4132,6 +4135,12 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         for (x, z), turn, scale in made_edges.through(cells, edge['length']):
             h = height(min(int(x), len(zone['cells'][0]) - 1) if 'heights' in zone else 0, min(int(z), len(zone['cells']) - 1) if 'heights' in zone else 0)
             out.append(dict(model=edge['model'], at=[x, round(h + edge.get('lift', 0), 4), z], turn=turn, scale=[scale, 1, 1]))
+    for level, cells_ in sorted(walls.items()):      # a run breaks where the floor's height changes
+        for run, turn in runs(cells_):
+            made = pieces.worn_rule('dress_wall', zone['zone'], own_material(pieces.world, zone['zone']), len(run))
+            out.append(dict(model=made[0], at=[sum(c[0] for c in run) / len(run) + 0.5, level, sum(c[1] for c in run) / len(run) + 0.5],
+                            turn=turn, scale=[1, 1, 1]))
+            files.update([made[0], *made[1]])
     return out, files
 
 

@@ -245,3 +245,38 @@ def test_a_thing_behind_a_shut_gate_is_not_lost():
     cells = {"warp:0,0": (0, 0), "warp:4,0": (6, 0), "npc:3": (0, 2), "npc:4": (5, 2)}
     assert rooms.walls(fr, cells, floor - gate, gate) == set()
     assert rooms.walls(fr, cells, floor - gate, gate, opened=floor)
+
+
+def test_a_wall_another_pass_wrote_corner_to_corner_is_squared():
+    """Silph 3F: a wall cell touched the gate and Let's Go's wall by corners."""
+    fr = place(["....", "....", "....", "...."], [(0, 0)], [])
+    zone = {"source": "w", "cells": ["....#", ".....", ".....", "....."]}
+    layer = {"firered": "a", "zone": "z", "cells": {"warp:0,0": [0, 3]}, "blocked": [{"cell": [3, 1], "what": "wall"}]}
+    assert rooms.corner_touches({(3, 1)}, rooms.ground(zone, {})) == 1
+    assert rooms.square_standing({"a": fr}, {"z": zone}, [layer]) == []
+    got = {tuple(b["cell"]) for b in layer["blocked"]}
+    assert rooms.corner_touches(got, rooms.ground(zone, {})) == 0 and rooms.one_piece_straight(got)
+
+
+@pytest.mark.skipif(not os.environ.get("FIRERED_MADE_WORLD"), reason="FIRERED_MADE_WORLD names no made world")
+def test_no_made_wall_indoors_touches_by_a_corner():
+    """BUG-20759543, on the made world: no wall of ours stands corner to corner with a shut cell."""
+    world = os.environ["FIRERED_MADE_WORLD"]
+    _, maps, zones, layers = things.read(world, os.path.join(world, "..", "..", "..", "data"))
+    bad = []
+    for layer in layers:
+        zone = zones[layer["zone"]]
+        walls_ = {tuple(b["cell"]) for b in layer.get("blocked", []) if b.get("what") == "wall"}
+        if not walls_ or not zone.get("source") or maps[layer["firered"]].get("map_type") in rooms.OUTDOORS:
+            continue
+        rest = [b for b in layer["blocked"] if b.get("what") != "wall"]
+        shut = {tuple(c) for g in layer.get("gates", []) if g.get("shut") for c in g["cells"]}
+        if rooms.corner_touches(walls_, rooms.ground(zone, dict(layer, blocked=rest)) - shut):
+            bad.append((layer["firered"], sorted(walls_)))
+    assert not bad, "%d places: %s" % (len(bad), bad[:8])
+
+
+def test_the_hideout_s_lift_hall_wall_is_the_rule_s_not_a_hand_row_s():
+    """Hideout B4F: a hand row wrote three cells set corner to corner, so no mend of the rule changed them (BUG-20759543)."""
+    with open(os.path.join(os.path.dirname(rooms.__file__), "rows", "t007r0804.json"), encoding="utf-8") as f:
+        assert not any("block" in row for row in json.load(f)["rows"])
