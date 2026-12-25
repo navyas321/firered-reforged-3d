@@ -55,6 +55,19 @@ def steps(data, at):
     raise ValueError("a movement list at %d does not end" % at)
 
 
+def faced(data, at):
+    """The way a movement list turns to after its last step (a face, or a walk on the spot), or None."""
+    way = None
+    for code in data[at:at + 256]:
+        if code == STEP_END:
+            break
+        if code in MOVES:
+            way = None
+        elif code <= 0x03 or 0x21 <= code <= 0x30:
+            way = ("down", "up", "left", "right")[(code if code <= 0x03 else code - 0x21) % 4]
+    return way
+
+
 def kind(walked):
     """Section 4's classes: no step; one or two cells; three or more straight; three or more with a turn."""
     if len(walked) < 3:
@@ -154,6 +167,7 @@ def _explore(field, entry, player, talked, templates, grid, walks, named, seen, 
                 movement = arg(2, 4)
                 moved = steps(data, movement)
                 walk = walks.setdefault((who, movement), {"kind": kind(moved), "steps": moved, "ends": set()})
+                walk["faced"] = faced(data, movement)
                 if moved and who in at:
                     x, z = _after(at[who], moved)
                     inside = lambda c: 0 <= c[0] < grid[0] and 0 <= c[1] < grid[1]  # one a script set past the edge (the boat) sails there
@@ -380,7 +394,7 @@ def read(place, field):
                     walks[key]["approach"] = True
     _came(field, [(c.get("script"), tuple(c["at"])) for c in place.get("coords", []) if c.get("script") in labels], templates, grid, walks, named)
     by_offset = {offset: label for label, offset in labels.items()}
-    out = [{"actor": who, "movement": movement, "label": by_offset.get(movement, ""), "kind": w["kind"], "steps": w["steps"], "ends": sorted(w["ends"]), **({"after": sorted(w["after"])} if w.get("after") else {})} for (who, movement), w in sorted(walks.items())]
+    out = [{"actor": who, "movement": movement, "label": by_offset.get(movement, ""), "kind": w["kind"], "steps": w["steps"], "ends": sorted(w["ends"]), **({"faced": w["faced"]} if w.get("faced") else {}), **({"after": sorted(w["after"])} if w.get("after") else {})} for (who, movement), w in sorted(walks.items())]
     tiles = {}  # every script of the map, the ones only loading it plays too
     for label, offset in sorted(labels.items(), key=lambda item: item[1]):
         first = label[len(own):].split("_")[0] if label.startswith(own) else ""
@@ -533,7 +547,11 @@ def lay(found, place, zone, plan, rows=()):
         for c in place.get("coords", []):
             lines_of.setdefault((c.get("var"), c.get("var_value")), []).append(tuple(c["at"]))
         shared = sum(w.get("movement", w["label"]) == walk.get("movement", walk["label"]) for w in found.walks) > 1  # one list, several people: not one coming to him
-        of = lambda line: {(e[0] - t[0], e[1] - t[1]) for _, e in pairs for t in line if abs(e[0] - t[0]) + abs(e[1] - t[1]) == 1}
+        turned = STEPS.get(walk.get("faced"))      # ending between two cells of a line, he turns to the one he comes to
+        def of(line, turned=turned):
+            sides = {(e[0] - t[0], e[1] - t[1]) for _, e in pairs for t in line if abs(e[0] - t[0]) + abs(e[1] - t[1]) == 1}
+            to = turned and (-turned[0], -turned[1])
+            return {to} if len(sides) > 1 and to in sides else sides
         for triggers in sorted(lines_of.values(), key=len, reverse=True):  # a line before a lone trigger beside it
             sides = of(triggers)
             # A line as long with him on two sides of it may be the one that plays this walk (Three Island's two rows of five): no side then.
@@ -545,6 +563,7 @@ def lay(found, place, zone, plan, rows=()):
                     del laid["beside"]
                 break
         laid.pop("after", None)
+        laid.pop("faced", None)
         out[index] = laid
     by_row = {tuple(r["named"]): tuple(r["to"]) for r in rows if "named" in r}
     named = together([[c[0], c[1], *z] for c in sorted(set(found.named) | cracking(place)) for z in [by_row.get(c) or _laid(c, events, plan, walked, 1 << 20)] if z is not None])
