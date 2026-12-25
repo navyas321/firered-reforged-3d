@@ -186,6 +186,36 @@ def test_one_in_a_room_the_layers_cut_moves_within_it():
     assert (moved, left) == (["npc:1"], []) and tuple(layer["cells"]["npc:1"]) in {tuple(c) for c in layer["open"]}
 
 
+def test_one_the_plain_layout_walls_is_judged_in_the_layout_he_is_met_in():
+    zone = zone_of(20, 20, {(5, 4), (6, 4)})
+    zone["forms"] = {"dug_out": {"cells": zone_of(20, 20, {(6, 4)})["cells"]}}
+    assert [sight.met_in(zone, c) for c in ((5, 4), (6, 4), (7, 4))] == ["dug_out", None, None]
+
+
+def test_one_hidden_in_a_cut_room_takes_the_next_free_cell_of_let_s_go_s_floor():
+    carved = [[x, 5] for x in range(3, 6)]
+    zone = zone_of(20, 20, {(x, z) for x in range(20) for z in range(20)})
+    zone["shut"] = [[x, 5] for x in range(2, 7)]
+    layer = {"cells": {"npc:1": [5, 5]}, "open": list(carved)}
+    _, (moved, left) = judged(zone, place_of(20, 20, [npc(1, (5, 5))]), layer, box(2.0, 6.0, 5.75, 6.5, 2.5))
+    assert (moved, left, layer["cells"]["npc:1"], layer["open"][-1]) == (["npc:1"], [], [6, 5], [6, 5])
+    # the same cell leading on to other floor would be a way round: it is not taken
+    zone["cells"][5] = zone["cells"][5][:7] + "." + zone["cells"][5][8:]
+    layer = {"cells": {"npc:1": [5, 5]}, "open": list(carved)}
+    _, (moved, left) = judged(zone, place_of(20, 20, [npc(1, (5, 5))]), layer, box(2.0, 6.0, 5.75, 6.5, 2.5))
+    assert moved == [] and layer["cells"]["npc:1"] == [5, 5] and layer["open"] == carved
+
+
+def test_one_who_walks_up_to_the_player_still_ends_beside_him_from_further_off():
+    zone = zone_of(20, 20, {(x, z) for x in range(20) for z in range(20)})
+    zone["shut"] = [[x, 5] for x in range(2, 7)]
+    walk = {"actor": 1, "movement": 9, "label": "Gym_Movement_DerekApproachLeft", "kind": "short", "steps": ["left", "left"],
+            "ends": [{"from": [5, 5], "to": [3, 4]}]}
+    layer = {"cells": {"npc:1": [5, 5]}, "open": [[x, 5] for x in range(3, 6)], "walks": [walk]}
+    _, (moved, left) = judged(zone, place_of(20, 20, [npc(1, (5, 5))]), layer, box(2.0, 6.0, 5.75, 6.5, 2.5))
+    assert (moved, left, walk["beside"], walk["ends"]) == (["npc:1"], [], [1, 0], [{"from": [6, 5], "to": [4, 5]}])
+
+
 def test_a_made_places_left_over_model_is_not_judged(tmp_path, monkeypatch):
     (tmp_path / "zones").mkdir()
     (tmp_path / "models").mkdir()
