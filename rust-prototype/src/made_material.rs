@@ -47,9 +47,15 @@ fn laid(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>) -> vec2<f32> {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let one = textureSample(picture, picture_sampler, laid(in.uv, p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
+    // A shaped part's second places (join.z: the first picture is read at them; join.w: the second).
+#ifdef VERTEX_UVS_B
+    let second = in.uv_b;
+#else
+    let second = in.uv;
+#endif
+    let one = textureSample(picture, picture_sampler, laid(select(in.uv, second, p.join.z > 0.5), p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
     // With no second picture the texture is plain white and changes nothing.
-    let two = textureSample(worn, worn_sampler, laid(in.uv, p.over, p.wrap.zw));
+    let two = textureSample(worn, worn_sampler, laid(select(in.uv, second, p.join.w > 0.5), p.over, p.wrap.zw));
     var t = one * two;
     // x: the second picture's alpha is added to the first's (1) or taken from it (2), not multiplied.
     if (p.join.x > 1.5) {
@@ -70,6 +76,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if (p.added.y > 0.5) {
         colour = p.first.rgb * t.rgb;
     }
+    // A mesh whose points hold their own colour is multiplied by it (white where they hold none).
+#ifdef VERTEX_COLORS
+    colour *= in.color.rgb;
+#endif
     let stood = max(colour.r, max(colour.g, colour.b));
     // z: the numbers are screen values: made linear light once put together.
     if (p.added.z > 0.5) {
@@ -88,6 +98,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (p.added.w > 1.5) {
         alpha = clamp((t.a - p.first.a) * select(1.0, 4.0, p.added.w > 2.5), 0.0, 1.0) * p.second.a;
     }
+    // A mesh whose points hold their own alpha thins with it.
+#ifdef VERTEX_COLORS
+    alpha *= in.color.a;
+#endif
     // A soft particle thins as the solid scene comes up behind it.
     var fade = 1.0;
     if (p.soft.x > 0.0) {
@@ -109,7 +123,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         alpha = min(alpha * max(stood, 1.0), 1.0);
         more = alpha / max(was, 0.000001);
     }
-    // x: how it is laid on: 0 over, 1 added, 2 solid, 3 over with the colour already carrying its alpha.
+    // x: how it is laid on: 0 over, 1 added, 2 solid, 3 over with the colour already carrying its alpha, 4 multiplied
+    // (what is behind, times the colour as far as the alpha goes).
+    if (p.added.x > 3.5) {
+        return vec4<f32>(colour * alpha, alpha);
+    }
     if (p.added.x > 2.5) {
         return vec4<f32>(colour * p.first.a * fade * more, alpha);
     }
@@ -205,6 +223,7 @@ impl Material for TwoColour {
             1 => AlphaMode::Add,
             2 => AlphaMode::Opaque,
             3 => AlphaMode::Premultiplied,
+            4 => AlphaMode::Multiply,
             _ => AlphaMode::Blend,
         }
     }
@@ -393,6 +412,11 @@ mod cut_tests {
         assert!(super::WGSL.contains("if (p.join.y > 1.5) {\n        t = vec4<f32>(max(one.rgb - two.rgb, vec3<f32>(0.0)), t.a);\n    } else if (p.join.y > 0.5) {\n        t = vec4<f32>(min(one.rgb + two.rgb, vec3<f32>(1.0)), t.a);"));
         let coloured = |join: &str| serde_json::from_str::<firered_native_prototype::made_move::Picture>(&format!(r#"{{"file":"p","across":1,"down":1,"frames":1{join}}}"#)).unwrap().joined_colour();
         assert_eq!([coloured(""), coloured(r#","colour_join":"add""#), coloured(r#","colour_join":"subtract""#)], [0., 1., 2.]);
+    }
+
+    #[test]
+    fn a_multiplying_particle_is_given_with_its_colour_carrying_its_alpha() {
+        assert!(super::WGSL.contains("if (p.added.x > 3.5) {\n        return vec4<f32>(colour * alpha, alpha);"));
     }
 
     #[test]

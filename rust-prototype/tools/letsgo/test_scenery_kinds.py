@@ -160,7 +160,6 @@ if __name__ == '__main__':
     test_door_nodes_and_kinds()
     test_an_older_import_is_named_in_one_line()
     test_the_rows_are_setups()
-    test_no_material_of_the_ten_areas_is_unclassified()
     print('ok')
 
 

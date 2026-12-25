@@ -121,6 +121,8 @@ pub struct Status {
     pub fraction: Option<f32>,
     pub finished: bool,
     pub cancelled: bool,
+    /// The places (maps, rooms) a finished import left unbuilt: the last screen names them.
+    pub unfinished: usize,
     pub log_path: Option<PathBuf>,
     /// Counts every sign that a helper is still working: a new line it printed, processor time it used, bytes it
     /// wrote. The no-progress watch (`watch`) counts it as progress, so a long step that keeps working is never ended.
@@ -555,10 +557,10 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             if let Err(e) = crate::notes::write(&plan.dir, &made) {
                 cx.log(&format!("import note not written: {e}"));
             }
-            // D-58: where the file was, so an update can add from it again by itself.
-            if let Err(e) = crate::choices::remember_firered(&plan.dir, &rom.path) {
-                cx.log(&format!("file location not remembered: {e}"));
-            }
+        }
+        // D-58: where the file was, so an update can add from it again by itself.
+        if let Err(e) = crate::choices::after_import(&plan.dir, "FireRed", result.as_ref().map(|_| ()).map_err(String::as_str), |dir| crate::choices::remember_firered(dir, &rom.path)) {
+            cx.log(&format!("file location not remembered: {e}"));
         }
         cx.mark("FireRed: ended");
         finish_part(&mut cx, index, result, if nothing { ALREADY_ADDED } else { "Battle sprites, music and sounds are ready." });
@@ -596,9 +598,9 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             if let Err(e) = crate::notes::write(&plan.dir, &made) {
                 cx.log(&format!("import note not written: {e}"));
             }
-            if let Err(e) = crate::choices::remember_letsgo(&plan.dir, lg) {
-                cx.log(&format!("file locations not remembered: {e}"));
-            }
+        }
+        if let Err(e) = crate::choices::after_import(&plan.dir, "Let's Go", result.as_ref().map(|_| ()).map_err(String::as_str), |dir| crate::choices::remember_letsgo(dir, lg)) {
+            cx.log(&format!("file locations not remembered: {e}"));
         }
         cx.mark("Let's Go: ended");
         let ok = match &result {
@@ -614,6 +616,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         let ok = if cx.stopped.is_empty() || result.is_err() {
             ok
         } else {
+            cx.st.lock().unwrap().unfinished = unfinished_places(&cx.stopped);
             format!("{ok} {} area(s) could not be finished; the next update makes them again (the log names them).", cx.stopped.len())
         };
         finish_part(&mut cx, index, result.map(|_| ()), &ok);
@@ -666,10 +669,8 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             }
         }
         // BUG-6d8abaac: an update can add these models again by itself only from files Setup remembers.
-        if result.is_ok() {
-            if let Err(e) = crate::choices::remember_bdsp(&plan.dir, bd) {
-                cx.log(&format!("file locations not remembered: {e}"));
-            }
+        if let Err(e) = crate::choices::after_import(&plan.dir, "Brilliant Diamond", result.as_ref().map(|_| ()).map_err(String::as_str), |dir| crate::choices::remember_bdsp(dir, bd)) {
+            cx.log(&format!("file locations not remembered: {e}"));
         }
         cx.mark(&format!("Brilliant Diamond: ended, {:.1} min", bd_began.elapsed().as_secs_f64() / 60.0));
         finish_part(&mut cx, index, result, if nothing { ALREADY_ADDED } else { "The Pokémon beyond the first 151 are ready." });
@@ -925,17 +926,20 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
         None => None,
     };
     if let Some((true, made)) = beside_end {
-        let _ = std::fs::remove_dir_all(&bdwork);
         if made.as_ref().is_err_and(|e| e == CANCELLED) {
+            let _ = std::fs::remove_dir_all(&bdwork);
             return Err(CANCELLED.into());
         }
         // What was made goes in, also when a kind failed; the failed run's own cause is kept for the part.
         let stop = cx.stop.take();
         cx.activity("Adding Brilliant Diamond's Pokémon to the game", None);
         let taken = bd_take_made(dir, work, cx, run, made.is_err());
-        if made.is_err() {
+        let failed = made.is_err();
+        let taken = taken.and_then(|_| if failed { Ok(()) } else { bd_moves(dir, work, cx, run) });
+        if failed {
             cx.stop = stop;
         }
+        let _ = std::fs::remove_dir_all(&bdwork);
         return match taken.and(made) {
             Err(e) if e == CANCELLED => Err(CANCELLED.into()),
             Err(e) => Err(format!("Setup couldn't add the Pokémon from Brilliant Diamond: {e}")),
@@ -984,9 +988,8 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
             run(cx, &mut cmd)
         }
     };
-    let _ = std::fs::remove_dir_all(&bdwork);
     let result = match result {
-        Ok(_) if left => bd_take_made(dir, work, cx, run, false).map(|()| Vec::new()),
+        Ok(_) if left => bd_take_made(dir, work, cx, run, false).and_then(|()| bd_moves(dir, work, cx, run)).map(|()| Vec::new()),
         Err(e) if left && e != CANCELLED => {
             // The failure's own cause is the one shown.
             let stop = cx.stop.take();
@@ -996,6 +999,7 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
         }
         other => other,
     };
+    let _ = std::fs::remove_dir_all(&bdwork);
     match result {
         Err(e) if e == CANCELLED => Err(CANCELLED.into()),
         Err(e) => Err(format!("Setup couldn't add the Pokémon from Brilliant Diamond: {e}")),
@@ -1018,6 +1022,15 @@ fn bd_take_made(dir: &Path, work: &Path, cx: &mut Ctx, run: &mut BdRunner, faile
     run(cx, &mut take)?;
     let _ = std::fs::remove_dir_all(bd_made_root(dir));
     Ok(())
+}
+
+/// Brilliant Diamond's moves, into the game's own assets: after models made beside Let's Go went in. Which moves are its own to make is read
+/// from the list Let's Go's effects wrote there, so the run beside, in a folder of its own, makes none (BUG-5e1a7b66).
+fn bd_moves(dir: &Path, work: &Path, cx: &mut Ctx, run: &mut BdRunner) -> Result<(), String> {
+    cx.activity("Making Brilliant Diamond's moves", None);
+    let mut cmd = python_cmd(work, "tools/letsgo/bdsp_import.py");
+    cmd.arg("--moves").arg(work.join("bdsp").join("romfs")).arg(dir.join("assets"));
+    run(cx, &mut cmd).map(|_| ())
 }
 
 /// What every way of making the models takes: the importer also records each model that is whole and takes up a stopped run's (goes_on.py, D-1454).
@@ -1798,6 +1811,11 @@ fn is_time_line(line: &str) -> bool {
 /// The start of the line an importer says for each map (or room) whose own rule stopped while the others were made, and the exit code it then ends with.
 const STOPPED_MAP: &str = "STOPPED MAP ";
 const EXIT_STOPPED: i32 = 3;
+
+/// How many places `stopped` (name, step) names: one that stopped in two steps is one place.
+pub(crate) fn unfinished_places(stopped: &[(String, String)]) -> usize {
+    stopped.iter().map(|(name, _)| name.as_str()).collect::<std::collections::BTreeSet<_>>().len()
+}
 
 /// The areas of `group` the helper named as stopped: a step "world ..." is the world's, every other step is the scenery's.
 fn stopped_of(group: &str, stopped: &[(String, String)]) -> Vec<String> {
@@ -3181,6 +3199,8 @@ mod tests {
         assert_eq!(result, Ok(()));
         assert!(commands[1].ends_with(&*made.to_string_lossy()), "{commands:?}");
         assert!(commands[2].contains("--take-made"), "{commands:?}");
+        // The moves are made once the models are in the game, where Let's Go's list of its moves stands (the run beside had none).
+        assert!(commands[3].contains("--moves") && commands[3].ends_with(&*game.join("assets").to_string_lossy()), "{commands:?}");
         assert!(!made.exists());
     }
 
@@ -4288,8 +4308,12 @@ mod tests {
             let mut beside = BdBeside::Done { built, end, work: work.clone() };
             let cancel = AtomicBool::new(false);
             let mut commands: Vec<String> = Vec::new();
+            let romfs = work.join("bdsp").join("romfs");
+            std::fs::create_dir_all(&romfs).unwrap();
+            let mut read_there = Vec::new();
             let mut run = |_: &mut Ctx, cmd: &mut std::process::Command| {
                 commands.push(cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" "));
+                read_there.push(romfs.is_dir());
                 Ok(vec![])
             };
             let result = with_cx(&cancel, |cx| {
@@ -4299,10 +4323,17 @@ mod tests {
                 }
                 result
             });
-            assert_eq!(commands.len(), 1, "{name}: {commands:?}");
+            // Both games given and the models whole: taken in, then the moves made into the game from the files read beside, which stay until then.
+            assert_eq!(commands.len(), if built && !failed { 2 } else { 1 }, "{name}: {commands:?}");
             if built {
                 assert!(commands[0].contains("--take-made") && commands[0].contains("bdsp-made"), "{name}: {commands:?}");
                 assert_eq!(result.is_err(), failed, "{name}");
+                if !failed {
+                    let into = dir.path().join("game").join("assets");
+                    assert!(commands[1].contains("bdsp_import.py --moves") && commands[1].contains(&*romfs.to_string_lossy()), "{commands:?}");
+                    assert!(commands[1].ends_with(&*into.to_string_lossy()), "{commands:?}");
+                    assert!(read_there[1] && !work.join("bdsp").exists(), "{name}: the files are kept for the moves, then gone");
+                }
             } else {
                 assert!(commands[0].contains("hactool"), "the way back unpacks: {commands:?}");
                 assert_eq!(result, Ok(()));

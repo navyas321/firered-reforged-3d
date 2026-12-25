@@ -19,6 +19,8 @@ STAGES = ('kit', 'battle', 'spawns')
 # A row that makes its whole group, and why it must.
 WHOLE_GROUP = {
     'bd-trainer-classes-people': "Brilliant Diamond's areas are national numbers; the row adds trainers' bodies, which no number names",
+    'a-brilliant-diamond-short-legged-follower-bounds': 'every Brilliant Diamond species has its walking and running clips measured again',
+    'a-brilliant-diamond-pokemons-feet-are-measured': 'the measure reads every model whole: each species is measured again',
     'bd-blink': 'nine species in ten blink: every species has its eyes read by the one new rule, so all are made again',
 }
 

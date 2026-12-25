@@ -63,7 +63,7 @@ A reader passes over keys and kinds it does not know.
 | `screen_colour`, `screen_colour_on` | colour, alpha; visible | a colour behind the Pokemon |
 | `feedback_on`, `feedback` | visible; weight, zoom, turn, bright, contrast, saturation, hue, way | the screen's feedback (Brilliant Diamond's alone): the last picture kept and laid over the new one, `weight` of it, at `zoom` of its size, turned by `turn`, its colour changed; `way` (the file's `move`, 0 to 9) is not understood. Drawn by `src/feedback.rs` (moves/FEEDBACK.md) |
 | `fade_in`, `fade_out` | type; colour, alpha | the whole screen |
-| `particle` | handle, file | a particle file starts and runs to `to` |
+| `particle` | handle, file, `ahead` | a particle file starts and runs to `to`; `ahead` frames of it have already run when it starts (Let's Go, a reading) |
 | `particle_auto_turn` | handle, on | while on, the emitter faces the way it is travelling (a reading of "auto rotate"). Brilliant Diamond's `ParticleSetAutoRotate`. Let's Go's 0x47 is A READING: one word, 1, where Brilliant Diamond's same move has that command (ABSORB, FLASH) |
 | `particle_stop` | handle | the particle fires no more; what it has fired lives out its life (until the particle's `to`). Brilliant Diamond's `ParticleStop`. Let's Go's 0x37 is A READING until a look in a video names it: it has no words, and it stands on the track of a particle that is running (321 times inside its frames, never before them) |
 | `particle_place` | handle, who, node, pos, rate, ease | where it stands or travels to |
@@ -83,7 +83,7 @@ A reader passes over keys and kinds it does not know.
 | `tint_particles` | colour, alpha, reset | every particle of the move is multiplied by it from that step, gliding over its frames; `reset`: back to none (a reading) |
 | `shadow_visible` | who, visible | whether that Pokemon casts its shadow |
 | `blur_on`, `blur` | visible; pos, weight, samples | the picture smeared out from `pos` (0 to 1, from the bottom left): Brilliant Diamond's radial blur (a reading) |
-| `glare` | luminance, threshold, reset | the screen's glow: that strength and threshold from the step, gliding over its frames, until the next; `reset`: back to the game's own (a reading; how strong a luminance looks is a stand-in) |
+| `glare` | luminance, threshold, reset | the screen's glow: that strength and threshold from the step, gliding over its frames, until the next; `reset`: back to the game's own (a reading; how strong a luminance looks is a stand-in). Let's Go's 0x8c (words: reset, luminance, threshold) |
 | `background` | visible | the arena behind, hidden: painted black under the move's own screen colour (a reading) |
 | `sound` | cue | the game's sound at this frame: a time mark only, the sound itself is not taken |
 
@@ -150,6 +150,8 @@ not give, or the reader does not know in that game, is left out.
 | `alpha_gain` | Brilliant Diamond, and Let's Go (0x8f9) for a kind that is on: the second colour's alpha multiplies the alpha too (`_AlphaExpression` ComboAMulA0MulA1) |
 | `alpha_cut` | Brilliant Diamond, and Let's Go (0x8f9) for a kind that is on: the alpha is the particle's less twice what the picture's lacks of 1 (`_AlphaExpression` ComboAMinusOneMinusA0MulTwo, the order read from the names) |
 | `alpha_erode` | Brilliant Diamond, and Let's Go (0x8f9) for a kind that is on: 1 or 4: the alpha is the pictures' less the first colour's (times this), clamped, times the second colour's (`_AlphaExpression` ComboAMinusA0MulA1, ClampComboAMinusA0MulFourMulA1; read from the names and from the keys, whose first alpha grows from 0) |
+| `colour` of a mesh | Let's Go: red, green and blue of each point, where the emitter's program multiplies the picture by them |
+| `second_places` | Let's Go, a mesh: which of its two pictures (0 the first, 1 the second) its own program reads at the mesh's second set of places (`uv2`) |
 | `through` | no depth test: laid over whatever stands before it (a camera flash, the jaws of a bite) |
 | `combiner` | Brilliant Diamond: the material's combiner, by its keyword's name; it keeps the move's look until it has a drawing. A dissolve whose material has keys is drawn by a stand-in: its picture wears away (`alpha_erode`), as much as the second key has fallen or, where it does not fall, by the reader's own curve, and the second colour draws the dark parts |
 | `play`, `first` | how a sheet's cells are played when not once through: `held` (the cell `first`), `random` (one cell a particle) |

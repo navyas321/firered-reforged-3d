@@ -1,0 +1,7 @@
+{
+  "id": "effects-soft-distance",
+  "areas": "all",
+  "changes": "Smoke and mist in moves and in Bill's scene thin by what stands behind them, over the distance their own files give",
+  "gains": "Bill's smoke no longer hides figures as a hard sheet",
+  "at": "2.1.5"
+}

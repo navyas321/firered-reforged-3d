@@ -1,5 +1,6 @@
 """The argument census of every script a map can reach (tools/script_arguments_census.py): any finding fails. It runs in the importer's
 pytest suite (`python -m pytest -q -p no:cacheprovider tools/letsgo`), so no fixer has a step to remember."""
+import os
 import sys
 from pathlib import Path
 
@@ -11,6 +12,8 @@ import script_arguments_census as census  # noqa: E402
 
 @pytest.fixture(scope='module')
 def found():
+    if not os.path.isdir(os.path.join(census.ROOT, 'reference', 'pokefirered')):
+        pytest.skip('no FireRed reference folder (reference/pokefirered) in this tree')
     return census.census()
 
 

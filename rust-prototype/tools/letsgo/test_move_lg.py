@@ -60,6 +60,15 @@ def test_a_sound_is_kept_as_a_time_mark_and_a_negative_word_stays_negative():
                              {'at': 2, 'to': 2, 'do': 'model_turn', 'handle': 11, 'rot': [-60.0, 180.0, 0.0], 'relative': 1, 'ease': 0}]
 
 
+def test_a_particle_records_fifth_word_after_its_path_is_the_frames_it_has_already_run():
+    """AURORA BEAM's beam on the target holds 80 there, nearly every other move's record 0 (a reading: the place of a move's
+    pre-run, as a scene's record holds it in its own)."""
+    def of(words):
+        return lg.read(timeline(record(43, 89, 4, 0x36, words, text='data:/bin/battle/waza/particle/ew062/ew062_df_bullet.ptcl')), 62)['steps'][0]
+    assert of((0, 0, 0, 6, 80))['ahead'] == 80
+    assert 'ahead' not in of((0, 0, 2, 6, 0))
+
+
 def test_a_particle_bound_to_a_model_and_a_models_light_are_read():
     name = struct.unpack('<III', b'made_node'.ljust(12, b'\0'))
     follow = (50,) + name + (0, 0, 0, 0, 0, 1, 0, 1, f(1), f(2), f(3), 0, 0, 0)
@@ -116,6 +125,13 @@ def test_a_models_state_record_carries_the_name_it_gives():
 def test_the_record_of_the_pokemons_voice_is_its_cry():
     move = lg.read(timeline(record(36, 36, 1, 0x74, (1, 0, 0))), 7)
     assert move['steps'] == [{'at': 36, 'to': 36, 'do': 'cry'}] and move['counts']['likely'] == 1
+
+
+def test_the_screens_glow_is_read_with_its_strength_threshold_and_reset():
+    move = lg.read(timeline(record(85, 100, 1, 0x8c, (0, f(50.0), f(0.8), 0)), record(111, 145, 1, 0x8c, (1, f(2.0), f(0.5), 0))), 404)
+    assert move['unread'] == [] and move['counts']['likely'] == 0
+    assert move['steps'] == [{'at': 85, 'to': 100, 'do': 'glare', 'reset': 0, 'luminance': 50.0, 'threshold': 0.8},
+                             {'at': 111, 'to': 145, 'do': 'glare', 'reset': 1, 'luminance': 2.0, 'threshold': 0.5}]
 
 
 def test_a_reading_from_the_files_alone_reads_nothing_until_its_number_is_confirmed(monkeypatch):

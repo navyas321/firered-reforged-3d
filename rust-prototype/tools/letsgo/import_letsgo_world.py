@@ -317,13 +317,16 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     room()
     # (an update keeps the world folder: the two layer steps write every layer, so one an earlier build left is taken out first)
     shutil.rmtree(os.path.join(world, 'layers'), ignore_errors=True)
+    # (the places joined to a named one have their layers copied too, so they are laid with it)
+    few = sorted(named_write.touching(world, stands, few)) if few else few
     say(lay_layers(world, data, only=few) if few and lay_layers is layers else lay_layers(world, data))
     say(SCREEN[2])
     room()
     add_places(world, data, say)
     arenas.name_zones(world, arenas.read(romfs))      # where each place's battles are fought, for every zone read and added
     if world != stands:
-        named_write.lay(world, stands, only)
+        # every zone it read in again is made with the named ones: what only the maker lays on a zone is not in the file as read
+        only = sorted(set(only) | named_write.lay(world, stands, only))
         shutil.rmtree(world, ignore_errors=True)
         world = stands
     say(SCREEN[3])

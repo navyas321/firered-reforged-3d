@@ -709,11 +709,12 @@ def glint_part(models, held, materials):
 # '0x..', that timeline command, which has no name, is left out.
 STAND_INS = {6: ('glint',),             # PAY DAY
              86: ('0x1b',),             # THUNDER WAVE
-             56: ('0x8c',),             # HYDRO PUMP
-             63: ('0x8c', 'open'),      # HYPER BEAM: its three screen-blur cards
+             63: ('open',),             # HYPER BEAM: its three screen-blur cards
              87: ('open',),             # THUNDER: its background clouds
              125: ('glint',),           # BONE CLUB
              159: ('black', 'glint'),   # SHARPEN
+             # Held by open cards alone; each keeps most of its parts without them (reports/held-moves-causes-1225).
+             **{n: ('open',) for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)},
              231: ('glint',)}           # IRON TAIL
 
 
@@ -788,8 +789,6 @@ def lacks(move, files, models, states=None, black=False, unshaded=False, glintin
                 out.add('a card open at its edge')
             if 'mesh' in e and e.get('picture', {}).get('tiles') and 'second' not in e['picture']:
                 out.add('a mesh whose picture tiles')
-            if 'mesh' in e and ('slide' in e or 'second' in e.get('picture', {})) and e.get('blend') not in (None, 'over', 'add', 'screen'):
-                out.add('a sliding mesh of that blend')
             out |= not_drawn(e)
             if 'born_of' in e and not PLAYS_CHILDREN:
                 out.add('a child emitter is not played')
@@ -948,6 +947,9 @@ def make_bd_from(romfs, out_dir, moves=None):
     if setups:
         lets_go = set()
         if SETUP_MOVES == 'gated':                       # the Let's Go stage wrote which moves it has, before this one runs
+            if not os.path.isfile(os.path.join(out_dir, 'effects.json')):   # the run beside Let's Go: Setup asks for the moves once that list is in
+                print("bdsp: moves left for later: Let's Go's list of its moves is not in this folder")
+                return []
             with open(os.path.join(out_dir, 'effects.json'), encoding='utf-8') as f:
                 lets_go = {int(k) for k in json.load(f)['moves']}
         folder = os.path.join(romfs, *SEQUENCES.split('/'))

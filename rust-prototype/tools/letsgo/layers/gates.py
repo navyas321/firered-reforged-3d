@@ -105,6 +105,25 @@ def started(laid, named, walked):
     return [dict(g, shut=starts_shut(g.get("opens"), any(back[tuple(c)] not in walked for c in g["cells"] if tuple(c) in back))) for g in laid]
 
 
+def posts(tiles, named, piece, to, ground, walked):
+    """What a script sets beside a gate and keeps shut (a beam's posts) stands in the way's wall past the gate's end, never on the floor: a cell
+    there that shuts with nothing standing is a wall nobody sees. Moves those rows of `named`."""
+    for row in named:
+        c = (row[0], row[1])
+        if c in walked or (row[2], row[3]) not in ground or set(tiles.get(c, ())) != {1}:
+            continue
+        for q in piece:
+            step = (c[0] - q[0], c[1] - q[1])
+            if abs(step[0]) + abs(step[1]) == 1:
+                at = to[q]
+                for _ in range(REACH * 2):
+                    at = (at[0] + step[0], at[1] + step[1])
+                    if at not in ground:
+                        row[2], row[3] = at
+                        break
+                break
+
+
 def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watched=()):
     """`tiles`: {FireRed cell: the shut bits scripts set there}; `named`: [[FireRed x, y, zone x, z]]; `walked`: FireRed's walked cells.
     A gate of more than one cell is laid as one, and `named` follows it: the script sets the cells the gate stands on."""
@@ -136,8 +155,10 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
             gate.update(model=s["model"], spot=s["id"], at=s.get("at"), turn=s.get("turn", 0))
         else:
             gate["make"] = made(tilesets)
-        if gate.get("make") == "shutter" or "door" in str(gate.get("model")):
+        if gate.get("make") in ("shutter", "electric_beam") or "door" in str(gate.get("model")):      # a beam shuts the whole way it stands in
             gate["cells"] = [list(c) for c in across(cells, ground)]
+        if len(piece) > 1:
+            posts(tiles, named, piece, to, ground, walked)
         opens = []
         for c in sorted(piece):
             if (when or {}).get(c) and when[c] not in opens:

@@ -119,8 +119,9 @@ KINDS = [
     K('tint_particles', None, 'DprParticleMultiplyColorSet', [('colour', '3', None, 'col'), ('alpha', 'f', None, 'alpha'), ('reset', 'i', None, 'reset')]),
     K('blur_on', None, 'PostEffectRadialBlurFlg', [('visible', 'i', None, 'isEnable')]),
     K('blur', None, 'PostEffectRadialBlurSet', [('pos', '3', None, 'center'), ('weight', 'f', None, 'intensity'), ('samples', 'i', None, 'numSamples')]),
-    # The screen's glow (bloom): its strength and threshold from that step; `reset`: back to the game's own. Brilliant Diamond's alone.
-    K('glare', None, 'EffGlareControl', [('luminance', 'f', None, 'luminance'), ('threshold', 'f', None, 'threshold'), ('reset', 'i', None, 'reset')]),
+    # The screen's glow (bloom): its strength and threshold from that step; `reset`: back to the game's own. Let's Go's words hold the very
+    # values of Brilliant Diamond's command in the same moves (reset, luminance, threshold; its fourth, an ease, is always nothing here).
+    K('glare', 0x8c, 'EffGlareControl', [('reset', 'i', 0, 'reset'), ('luminance', 'f', 1, 'luminance'), ('threshold', 'f', 2, 'threshold')]),
 ]
 BY_OP = {k.op: k for k in KINDS}
 BY_COMMAND = {k.command: k for k in KINDS}

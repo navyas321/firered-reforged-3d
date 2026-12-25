@@ -26,17 +26,17 @@ def test_another_place_s_door_into_a_named_one_takes_the_new_arrival(tmp_path):
     assert town["grass"] == [[0, 0]]                                     # and nothing else of the other place
 
 
-def test_a_town_beside_a_named_place_keeps_the_water_its_model_draws(tmp_path):
-    """A town's sea drawn by its model is laid only where the town is made: re-read for a place next to it, it came back dry."""
+def test_every_zone_the_run_re_reads_is_named_for_making(tmp_path):
+    """A zone read again is as the reader reads it: a town's drawn water, shut banks and rocks are laid only where it is made. Route 20 and
+    Route 23 came open again, and Fuchsia's ponds dry, each time one was written beside a named place and not made."""
     made, world = tmp_path / "made", tmp_path / "world"
-    wet = {"zone": "town", "kind": "town", "cells": ["..", "~~"], "width": 2, "height": 2, "floor_kinds": {"a": "sea"}, "heights": ["aa", "aa"], "floor": ["  ", "aa"]}
     put(made / "zones" / "route.json", {"zone": "route", "joins": [{"to": "town"}], "doors": []})
-    put(made / "zones" / "town.json", {"zone": "town", "kind": "town", "cells": ["..", "##"], "width": 2, "height": 2, "doors": [], "spots": [1]})
-    put(world / "zones" / "town.json", wet)
-    named_write.lay(str(made), str(world), {"route"})
-    town = json.loads((world / "zones" / "town.json").read_text(encoding="utf-8"))
-    assert {k: town[k] for k in ("cells", "width", "height", "floor_kinds", "heights", "floor")} == {k: wet[k] for k in ("cells", "width", "height", "floor_kinds", "heights", "floor")}
-    assert town["spots"] == [1]      # the rest is as just read
+    put(made / "zones" / "town.json", {"zone": "town", "joins": [], "doors": []})
+    put(made / "zones" / "apart.json", {"zone": "apart", "joins": [], "doors": []})
+    put(world / "zones" / "town.json", {"zone": "town", "joins": [], "doors": [], "cells": ["~~"]})
+    written = named_write.lay(str(made), str(world), {"route"})
+    assert written == {"route", "town"}
+    assert "cells" not in json.loads((world / "zones" / "town.json").read_text(encoding="utf-8"))      # as read: the maker lays the rest
 
 
 def test_the_layers_of_a_place_are_written_whole_whoever_re_reads_it(tmp_path):
@@ -52,8 +52,10 @@ def test_the_layers_of_a_place_are_written_whole_whoever_re_reads_it(tmp_path):
         put(made / "layers" / (zone + ".json"), {"zone": zone, "firered": place, "blocked": ["new"]})
     put(made / "layers" / "far.json", {"zone": "far", "firered": "route9", "blocked": ["new"]})
     put(world / "layers" / "far.json", {"zone": "far", "firered": "route9", "blocked": ["old"]})
-    named_write.lay(str(made), str(world), {"town"})
+    written = named_write.lay(str(made), str(world), {"town"})
     blocked = lambda zone: json.loads((world / "layers" / (zone + ".json")).read_text(encoding="utf-8"))["blocked"]
     assert blocked("east") == blocked("west") == ["new"]
     assert blocked("far") == ["old"]                                                 # another place is not written
-    assert "fresh" not in json.loads((world / "zones" / "west.json").read_text(encoding="utf-8"))      # nor the far half's zone file
+    # the far half's cut is new with them: its zone is read in and named for making too
+    assert written == {"town", "east", "west"}
+    assert json.loads((world / "zones" / "west.json").read_text(encoding="utf-8"))["fresh"]

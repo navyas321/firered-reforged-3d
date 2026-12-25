@@ -33,6 +33,8 @@ pub struct Step {
     pub fov: f32,
     pub handle: u32,
     pub file: String,
+    /// `particle`: the frames its file has already run when it starts.
+    pub ahead: f32,
     pub scale: Option<[f32; 3]>,
     pub variant: u32,
     /// The one side of the user this step plays for (0 the player's, 1 the foe's); none: both.
@@ -63,7 +65,7 @@ pub struct Step {
     pub point: Vec<[f32; 3]>,
     /// Per cent of the way a travel goes (0: not said, all of it).
     pub rate: f32,
-    /// How a change runs from `at` to `to`: 0 even, any other number eased (which curve each is, is not known).
+    /// How a change runs from `at` to `to`: 0 even, any other number eased (a camera's: `eased`).
     pub ease: u32,
     /// A Pokemon's clips run this many times as fast.
     pub speed: f32,
@@ -307,6 +309,8 @@ pub struct Emitter {
     pub picture: Option<Picture>,
     /// Brilliant Diamond: each particle is drawn as this mesh, `size` times, lying as the game made it.
     pub mesh: Option<MeshData>,
+    /// Let's Go, a mesh: which of its pictures (0 the first, 1 the second) its own program reads at the mesh's second places.
+    pub second_places: Vec<u32>,
     /// Brilliant Diamond: the picture is no colour but an offset map, and the particle bends what is behind it, this strongly
     /// across and down.
     pub bend: Option<[f32; 2]>,
@@ -382,7 +386,16 @@ pub enum Combine {
 pub struct MeshData {
     pub pos: Vec<[f32; 3]>,
     pub uv: Vec<[f32; 2]>,
+    /// The points' second places in the pictures, where the file holds them and a picture is read there.
+    #[serde(default)]
+    pub uv2: Vec<[f32; 2]>,
+    /// The points' own colour, where the file's program multiplies the picture by it.
+    #[serde(default)]
+    pub colour: Vec<[f32; 3]>,
     pub tris: Vec<u32>,
+    /// The points' own alpha, where the file gives less than one anywhere.
+    #[serde(default)]
+    pub alpha: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -563,7 +576,18 @@ pub struct Camera {
     pub from: Option<Shot>,
     pub to: Option<Shot>,
     pub k: f32,
-    pub smooth: bool,
+    pub ease: u32,
+}
+
+/// How far a camera is along its way at share `k` of its step's time, by the step's ease number. 8 runs fast first and 7 slow
+/// first (read from Let's Go's own HYPER BEAM; the third power is our pick); any other but 0 a smooth step (not read).
+pub fn eased(ease: u32, k: f32) -> f32 {
+    match ease {
+        0 => k,
+        7 => k * k * k,
+        8 => 1. - (1. - k) * (1. - k) * (1. - k),
+        _ => k * k * (3. - 2. * k),
+    }
 }
 
 /// How the first two pictures of `slide` lie at `age` frames: `[times across, times down, slid across, slid down]`, the slide kept
@@ -949,7 +973,7 @@ impl Made {
 
     /// The camera at a frame: a step that takes no time is a cut.
     pub fn camera(&self, frame: f32) -> Camera {
-        let mut now = Camera { from: None, to: None, k: 1., smooth: false };
+        let mut now = Camera { from: None, to: None, k: 1., ease: 0 };
         for s in self.steps.iter().filter(|s| s.at <= frame) {
             let to = match s.what.as_str() {
                 "camera_to" => Some(Shot { who: s.who, node: s.node, eye: s.pos, look: s.look, fov: s.fov, own: false }),
@@ -967,7 +991,7 @@ impl Made {
                 _ => continue,
             };
             let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
-            now = Camera { from: now.to, to, k, smooth: s.ease != 0 };
+            now = Camera { from: now.to, to, k, ease: s.ease };
         }
         now
     }
@@ -1520,15 +1544,15 @@ impl Made {
         // A child of an emitter that is no child itself is born from that one's particles; any other fires of itself.
         let born_of = e.born_of.as_ref().and_then(|of| Some((of, emitters.get(of.emitter)?))).filter(|(of, parent)| of.emitter != n && parent.born_of.is_none());
         let Some((of, parent)) = born_of else {
-            let mut fired = births(e, s.at + e.delay, frame, last, e.life * e.stays());
-            fired.extend(trail(e, s.at + e.delay, frame, last, &|f| origin(f).0, e.life * e.stays()));
+            let mut fired = births(e, s.at - s.ahead + e.delay, frame, last, e.life * e.stays());
+            fired.extend(trail(e, s.at - s.ahead + e.delay, frame, last, &|f| origin(f).0, e.life * e.stays()));
             self.particles(frame, s, n, e, fired, origin, &|_| ([1.; 4], 0., 1.), &mut alive, out);
             return;
         };
         // The parent's particles, those gone too for as long as a child of theirs may still be seen.
         let keep = parent.life + e.life + e.duration;
-        let mut held = births(parent, s.at + parent.delay, frame, last, keep);
-        held.extend(trail(parent, s.at + parent.delay, frame, last, &|f| origin(f).0, keep));
+        let mut held = births(parent, s.at - s.ahead + parent.delay, frame, last, keep);
+        held.extend(trail(parent, s.at - s.ahead + parent.delay, frame, last, &|f| origin(f).0, keep));
         for (index, born) in held {
             let pr = |d: u32| roll(s.handle, of.emitter as u32, index, d);
             let life = parent.life * (1. - parent.life_random * pr(0));
@@ -2129,6 +2153,17 @@ mod tests {
         assert_eq!(born[0].rgba, [1., 0.5, 2., 0.5]);
         assert_eq!(born[2].rgba, [1.; 4]);
         assert!(m.files["made.ptcl"][0].picture.as_ref().expect("its picture").linear);
+    }
+
+    #[test]
+    fn a_particle_step_that_has_already_run_has_its_older_particles_from_its_first_frame() {
+        // AURORA BEAM's beam starts 80 frames into its file; here 8, over waves every 5 frames.
+        let made = |ahead: &str| Made::parse(&format!(
+            r#"{{"format":1,"move":{{"rate":60,"end":120,"steps":[{{"at":10,"to":90,"do":"particle","handle":1,"file":"made.ptcl"{ahead}}}]}},
+              "files":{{"made.ptcl":[{{"duration":10,"count":3,"every":5,"life":20,"size":[50,50,50]}}]}}}}"#)).expect("the made-up move reads");
+        assert_eq!(made("").sprites(10., anchor).len(), 3);
+        assert_eq!(made(r#","ahead":8"#).sprites(10., anchor).len(), 6);
+        assert!(made(r#","ahead":8"#).sprites(9., anchor).is_empty(), "nothing before the step's own start");
     }
 
     #[test]
@@ -3065,9 +3100,42 @@ mod tests {
                 {"at":0,"to":40,"do":"camera_shake","srate":10,"erate":10,"dec":5,"axis":2}]},"files":{}}"#,
         )
         .expect("the made-up move reads");
-        assert_eq!((m.camera(5.).smooth, m.camera(25.).smooth), (false, true));
+        assert_eq!((m.camera(5.).ease, m.camera(25.).ease), (0, 7));
         assert!(m.shake(1.) > 0. && m.shake(3.) > 0. && m.shake(5.) < 0. && m.shake(9.) > 0.);
         assert_eq!((m.shake_axis(5.), m.shake_axis(50.)), (2, 0));
+    }
+
+    #[test]
+    fn a_cameras_ease_8_runs_fast_first_and_ease_7_slow_first() {
+        let at = |ease, k| super::eased(ease, k);
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-5, "{a} is not {b}");
+        near(at(8, 0.25), 0.578125);
+        near(at(8, 0.5), 0.875);
+        near(at(7, 0.5), 0.125);
+        for other in [3, 5, 9] {
+            near(at(other, 0.5), 0.5);
+            near(at(other, 0.25), 0.15625);
+        }
+        near(at(0, 0.25), 0.25);
+    }
+
+    #[test]
+    fn hyper_beams_lens_has_left_the_smoke_by_the_time_it_fills_the_target() {
+        // Its two camera steps round the hit (Let's Go's waza 63), in Let's Go's own units about the target's point.
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":440,"steps":[
+                {"at":260,"to":338,"do":"camera_to","pos":[120,20,340],"look":[0,10,40]},
+                {"at":339,"to":440,"do":"camera_to","pos":[240,30,600],"look":[0,15,0],"ease":8}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let lens = |frame: f32| {
+            let c = m.camera(frame);
+            let (from, to, k) = (c.from.expect("a shot before").eye, c.to.expect("a shot").eye, super::eased(c.ease, c.k));
+            (0..3).map(|i| (from[i] + (to[i] - from[i]) * k).powi(2)).sum::<f32>().sqrt() / 100.
+        };
+        assert!((lens(355.) - 4.76).abs() < 0.01, "{}", lens(355.));
+        assert!((lens(376.) - 5.74).abs() < 0.01, "{}", lens(376.));
+        assert!((lens(440.) - 6.47).abs() < 0.01, "{}", lens(440.));
     }
 
     /// A particle that flies along +x at a tenth of a metre a frame, and its child emitter.

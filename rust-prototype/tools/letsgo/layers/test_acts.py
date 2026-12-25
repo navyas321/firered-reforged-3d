@@ -350,3 +350,16 @@ def test_a_waterfall_of_an_added_place_is_water_on_its_own_cells():
     """Cape Brink and the Icefall Cave (12-25): the falls were walked up on foot."""
     place = {"tiles": [[0] * 3] * 3, "behaviors": [0x10, 0, 0, 0x13, 0, 0, 0x10, 0, 0], "terrains": [2, 0, 0, 3, 0, 0, 2, 0, 0]}
     assert acts.currents(place, ["~##", ".##", "~##"], own=True) == [[0, 1, "waterfall"]]
+
+
+def test_a_step_on_a_current_lies_on_the_made_current_of_the_same_shape():
+    """Seafoam's three UpwardCurrent cells stand at the mouth of the pocket one drops into; the made line lay eight rows off on a shore."""
+    width = 4
+    behaviors = [0] * 16
+    for x, y in ((1, 1), (2, 1), (1, 2), (2, 2)):
+        behaviors[y * width + x] = next(b for b, way in acts.CURRENTS.items() if way == "north")
+    place = {"behaviors": behaviors, "tiles": [[0] * width] * 4}
+    flows = [[30, 25, "north"], [31, 25, "north"], [30, 26, "north"], [31, 26, "north"], [5, 5, "north"], [8, 8, "east"]]
+    assert acts.on_current(place, ["trigger:1,1", "trigger:2,1"], flows) == [(30, 25), (31, 25)]
+    assert acts.on_current(place, ["trigger:0,0"], flows) is None, "a step on no current stays where it was laid"
+    assert acts.on_current(place, ["trigger:1,1"], flows[4:]) is None, "no made current of that shape"

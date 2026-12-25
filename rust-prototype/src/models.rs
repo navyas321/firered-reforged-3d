@@ -125,6 +125,8 @@ pub(super) struct Character {
     swimming: bool,
     /// How high the rider's origin stands above the player's cell (the mount's raise), metres: 0 when not riding.
     rider_lift: f32,
+    /// Its hop, and how high that has it now (gait::Hopping: a hop cut short comes down, never in one frame).
+    hop: firered_native_prototype::gait::Hopping,
     /// A battler whose status, as the director shows it, is sleep: its eyes are shut, it rests (its sleep motion or a slowed idle) and a Z rises over it.
     pub(super) asleep: bool,
     /// A person on a chair or a stool this frame: drawn with his feet on the floor, playing his chair loop.
@@ -152,14 +154,11 @@ pub(super) struct Model {
     stride: [f32; 3],
     /// The moment (seconds) of the Walk and Run clips at which a foot has just been planted: where a walk starts.
     plant: [f32; 3],
-    /// The highest rate the Walk and Run clips may be played at (`clip_rate`, [Idle, Walk, Run]; 0 = the usual edge): written by the importer for a
-    /// clip whose true rate is above it and stands the foot there (gait::choose_edged).
-    edge: [f32; 3],
-    /// The lowest FireRed pace (tiles a second) at which this kind's feet cannot keep the ground (`hop_over`; 0 = none): a follower at or above it hops
-    /// on its standing clip (gait::hops).
-    hop_over: f32,
     /// The Walk and Run clips that slide as they are, with the curve they are played through (gait::Warp; the importer's `clip_warp`).
     warp: [Option<firered_native_prototype::gait::Warp>; 3],
+    /// What the plan of its walk reads (`gait::plan`): the stride above, `clip_rate`, `hop_over`, each clip's length (`clip_s`), which strides are
+    /// measured planted feet, and the stretches in the air (`clip_air`, carried into the walk's phase by the clip's curve).
+    legs: firered_native_prototype::gait::Legs,
     /// Length of the Idle clip in seconds, from the importer (1.4 for older imports).
     idle_s: f32,
     /// How high it usually floats above the ground in metres (0 on the ground), from the importer.
@@ -376,9 +375,15 @@ impl Catalog {
             _ => Movement::Walk(speed),
         })
     }
-    /// Whether this kind's follower hops on its standing clip at `pace` (the importer's `hop_over`, gait::hops).
-    pub(super) fn hops(&self, key: &str, pace: Option<f32>) -> bool {
-        self.entry(key).is_some_and(|m| firered_native_prototype::gait::hops(m.hop_over, pace))
+    /// The tiles one hop covers where this kind's follower hops on its standing clip at `pace` (`gait::plan`: its `hop_over`, or a gait no
+    /// faster than CYCLES_MAX cannot keep); None where it plays a clip.
+    pub(super) fn hop_tiles_at(&self, key: &str, pace: Option<f32>) -> Option<u32> {
+        let m = self.entry(key)?;
+        let pace = pace.filter(|p| p.is_finite() && *p > 0.)?;
+        match firered_native_prototype::gait::plan(&m.legs, pace, None) {
+            firered_native_prototype::gait::Plan::Hop { tiles } => Some(tiles),
+            _ => None,
+        }
     }
     /// Local fix: NPC spawns must skip models that are not in the manifest (no Let's Go dump present).
     pub(super) fn has(&self, key: &str) -> bool {
@@ -2805,6 +2810,7 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
     for (i, v) in entry["clip_speed"].as_array().into_iter().flatten().take(3).enumerate() {
         speeds[i] = v.as_f64().unwrap_or(0.) as f32;
     }
+    let legs = legs_of(entry, speeds);
     let seconds = |name: &str| entry["ride_s"][name].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32;
     Model {
         path: entry["file"].as_str().unwrap().to_owned(),
@@ -2816,8 +2822,7 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         stride: stride_speeds(entry, speeds),
         plant: triple(&entry["plant_start_s"]),
         warp: clip_warps(&entry["clip_warp"]),
-        edge: clip_rates(&entry["clip_rate"]),
-        hop_over: hop_over_pace(&entry["hop_over"]),
+        legs,
         idle_s: entry["idle_s"].as_f64().filter(|s| *s > 0.1).unwrap_or(1.4) as f32,
         float_m: entry["float_m"].as_f64().unwrap_or(0.) as f32,
         field_idle: entry["field_idle"].as_bool().unwrap_or(false),
@@ -2858,6 +2863,42 @@ fn attack_release_of(entry: &serde_json::Value) -> [f32; 2] {
         out[1] = out[0];
     }
     out
+}
+/// The manifest's walking clips as the plan reads them (`gait::Legs`): `clip_s` (lengths) and `clip_air` (the stretches in the air as
+/// fractions of the clip, carried into the walk's phase where the clip has a curve). Without them: as an import from before them.
+fn legs_of(entry: &serde_json::Value, recorded: [f32; 3]) -> firered_native_prototype::gait::Legs {
+    let warp = clip_warps(&entry["clip_warp"]);
+    let air = entry["clip_air"].is_array().then(|| {
+        std::array::from_fn::<Vec<(f32, f32)>, 3, _>(|i| {
+            let phase = |f: f32| {
+                let whole = f.floor();
+                whole + warp[i].as_ref().map_or(f - whole, |w| w.phase_of(f - whole))
+            };
+            entry["clip_air"][i].as_array().into_iter().flatten().filter_map(|s| {
+                let (a, b) = (s[0].as_f64()? as f32, s[1].as_f64()? as f32);
+                (a.is_finite() && b.is_finite() && a >= 0. && b > a && b - a < 1.).then(|| (phase(a), phase(b)))
+            }).collect()
+        })
+    });
+    // where a walk starts: the moment a foot has just been planted, as a phase
+    let plant = triple(&entry["plant_start_s"]);
+    let dur = triple(&entry["clip_s"]);
+    let start = std::array::from_fn(|i| match &warp[i] {
+        Some(w) => w.phase_of(plant[i] / w.dur),
+        None if dur[i] > 0. => (plant[i] / dur[i]).rem_euclid(1.),
+        None => 0.,
+    });
+    firered_native_prototype::gait::Legs {
+        start,
+        stride: stride_speeds(entry, recorded),
+        edge: clip_rates(&entry["clip_rate"]),
+        hop_over: hop_over_pace(&entry["hop_over"]),
+        dur,
+        measured: triple(&entry["stride_speed"]).map(|v| v > 0.),
+        air,
+        // (PIKACHU and its costumes: the owner saw this walk and run and called them right, D-1800)
+        held: entry["key"].as_str().is_some_and(|k| k == "pikachu" || k.starts_with("pikachu_")),
+    }
 }
 /// The manifest's `clip_warp`: [null, {dur, knots}, {dur, knots}] for Idle, Walk and Run; a clip without a usable curve plays as it is.
 fn clip_warps(v: &serde_json::Value) -> [Option<firered_native_prototype::gait::Warp>; 3] {
@@ -2933,13 +2974,26 @@ fn scene_ready(
         if field_swimmer && firered_native_prototype::swim::lies(&root.key) {
             c.entity(child).try_insert(bevy::light::NotShadowCaster);
         }
-        // Parts Let's Go shows only in special moves (the importer marks them, D-36) start hidden.
-        if extras.get(child).is_ok_and(|x| x.value.contains("lg_hidden")) {
+        // Parts Let's Go shows only in special moves (the importer marks them, D-36) start hidden, by the standing clip of where the
+        // model stands.
+        if extras.get(child).is_ok_and(|x| part_hidden(&x.value, root.role)) {
             c.entity(child).try_insert(Visibility::Hidden);
         }
     }
     let mode = idle_mode(root.role, &root.key, &catalog);
     root.animated = attach_clips(&mut c, event.entity, &root.key, mode, &children, &catalog, &gltfs, &mut graphs, &mut players, &mut kinds);
+}
+
+/// Whether a part with these extras is not drawn for a model in this role: the mark of its place's standing clip (lg_hidden_field,
+/// lg_hidden_battle) where the made model has one, else its default (lg_hidden).
+fn part_hidden(extras: &str, role: Role) -> bool {
+    let Ok(marks) = serde_json::from_str::<serde_json::Value>(extras) else { return false };
+    let place = match role {
+        Role::Battle(_) | Role::Trainer(_) => Some("lg_hidden_battle"),
+        Role::Sheet | Role::Portrait(_) | Role::Warm => None,
+        _ => Some("lg_hidden_field"),
+    };
+    place.and_then(|key| marks[key].as_bool()).unwrap_or_else(|| marks["lg_hidden"].as_bool() == Some(true))
 }
 
 /// Which idle a model stands with: its battle one (0), a roaming Pokemon's field one (1, D-36), or a trainer's BattleIdle (2).
@@ -3154,6 +3208,8 @@ pub(super) fn update(
     let still = p.menu || team.open;
     // The game's own seconds for each of the clock's: the game speed setting, and a scripted replay's one tick per frame.
     let game_speed = if replay.enabled { 1. / (firered_native_prototype::TICK_HZ as f32 * time.delta_secs().max(0.001)) } else { f32::from(p.game_speed) };
+    // (what the eye sees of the game's time: a film is played a tick a frame, however long its frames took to make)
+    let seen_speed = if replay.enabled { 1. } else { game_speed.max(0.01) };
     // The person a script is speaking for, while the field's box prints the page they say (field_hud::BoxPrinter, run by the hud; this
     // reads the box as the last frame drew it).
     let talking = firered_native_prototype::talk::talking(s.game.dialogue.as_ref().map(|_| field.spoken_to()), printer.printing());
@@ -3387,12 +3443,12 @@ pub(super) fn update(
                     root.mover = Default::default();
                     continue;
                 };
-                let hopping = catalog.hops(&root.key, follow.pace);
-                let hop = match catalog.movement(&root.key) {
-                    Some(firered_native_prototype::roam::Movement::Walk(_)) if !hopping => 0.,
-                    _ if d.moving => (d.gone.fract() * std::f32::consts::PI).sin() * firered_native_prototype::follower::HOP,
-                    _ => 0.,
-                };
+                // a hop covers as many tiles at this pace as keeps the hops no more than CYCLES_MAX a second, whatever makes the kind hop
+                let tiles = catalog.hop_tiles_at(&root.key, follow.pace.map(|v| v * seen_speed));
+                let hops = tiles.is_some() || !matches!(catalog.movement(&root.key), Some(firered_native_prototype::roam::Movement::Walk(_)) | None);
+                let tiles = tiles.unwrap_or_else(|| firered_native_prototype::gait::hop_tiles(follow.pace.unwrap_or(0.) * seen_speed));
+                // (a kind that hops at the run alone comes down when he slows: a hop left off is brought down, never dropped in one frame)
+                let hop = root.hop.advance(hops && d.moving, d.gone, tiles, time.delta_secs() * game_speed);
                 transform.translation = Vec3::new(d.at[0], 0.025 + hop + d.lift + scenery.ground(p.letsgo_scenery, &s.game.map, d.at[0], d.at[1]), d.at[1]);
                 let goal = Quat::from_rotation_y(d.face[0].atan2(d.face[1]));
                 transform.rotation = if root.previous.is_none() { goal } else { transform.rotation.slerp(goal, 1. - (-12. * time.delta_secs()).exp()) };
@@ -3627,16 +3683,20 @@ pub(super) fn update(
             },
             // Its walking clip plays while the trail moves, at the player's own pace; a kind with no walking clip hops on its idle.
             Role::Follower => match catalog.movement(&root.key) {
-                Some(firered_native_prototype::roam::Movement::Walk(_)) | None if !catalog.hops(&root.key, follow.pace) => (follow.drawn.is_some_and(|d| d.moving), follow.pace),
+                Some(firered_native_prototype::roam::Movement::Walk(_)) | None if catalog.hop_tiles_at(&root.key, follow.pace.map(|v| v * seen_speed)).is_none() => (follow.drawn.is_some_and(|d| d.moving), follow.pace),
                 // a kind that hops (no walking clip, or feet that cannot keep the pace: `hop_over`) stands on its idle clip and lifts
                 _ => (false, None),
             },
             Role::Battle(_) | Role::Trainer(_) | Role::Onlooker(_) | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) | Role::Mount => (false, None),
         };
         let moving = going && enabled && p.character_animation && !still && !held_by_battle(root.role, battle.active);
-        let (stride, edge) = catalog.0.get(&root.key).map_or(([0.; 3], [0.; 3]), |m| (m.stride, m.edge));
         let mut mover = std::mem::take(&mut root.mover);
-        mover.advance_edged(time.delta_secs() * game_speed, moving, pace.map(|v| v * game_speed), stride, edge);
+        match catalog.0.get(&root.key) {
+            Some(m) => mover.advance_legs(time.delta_secs() * game_speed, moving, pace, &m.legs, seen_speed),
+            None => mover.advance_legs(time.delta_secs() * game_speed, moving, pace, &Default::default(), seen_speed),
+        };
+        // a bound's longer flight carries the body higher than the clip does (gait::Bound)
+        transform.translation.y += mover.lift;
         root.motion = mover.clip;
         root.rate = mover.rate;
         root.mover = mover;
@@ -3785,7 +3845,7 @@ pub(super) fn update(
             eprintln!("[slice-model] {} {}", root.key, MOTIONS[want]);
         }
         // The rate of a walk or run is the movement's pace over the clip's stride speed (gait.rs), so a planted foot stands.
-        let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate }
+        let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate * (game_speed / seen_speed) }
             else if resting && playback.current == 0 { firered_native_prototype::sleep_look::SLOW_IDLE } else { 1. };
         if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(root.pace * if root.swimming && playback.current == 1 { rate * 0.5 } else { rate }); }
         // A clip that slides as it is plays through its curve: the cycle goes round at the rate, the clip is shown where the curve says.
@@ -3793,11 +3853,22 @@ pub(super) fn update(
         if let (Some(w), true) = (warp, (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none()) {
             let moving = p.character_animation && !still && !held_by_battle(root.role, battle.active);
             if moving {
-                playback.phase = w.advance(playback.phase, rate, time.delta_secs() * game_speed);
+                playback.phase = w.advance(playback.phase, rate, time.delta_secs() * game_speed / seen_speed);
             }
             if let Some(active) = player.animation_mut(playback.clips[playback.current]) {
                 active.set_speed(0.);
                 active.seek_to(w.clip_fraction(playback.phase) * w.dur);
+            }
+        }
+        // A bound is sought to its own moment each frame: its phase goes round slower in the air than on the ground (gait::Bound).
+        if root.mover.bound.is_some() && (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() {
+            if let Some(m) = catalog.0.get(&root.key) {
+                let at = m.warp[playback.current].as_ref().map_or(root.mover.phase, |w| w.clip_fraction(root.mover.phase));
+                if let Some(active) = player.animation_mut(playback.clips[playback.current]) {
+                    active.set_speed(0.);
+                    active.seek_to(at * m.legs.dur[playback.current]);
+                }
+                playback.phase = root.mover.phase;
             }
         }
         // The bow is posed at the frame of FireRed's own bow (8 down, 32 held, 8 up), by the time the movement has left.
@@ -4228,7 +4299,7 @@ impl Character {
         }
     }
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
+        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -5154,7 +5225,7 @@ mod tests {
         assert_eq!(super::clip_rates(&j(r#"[0, "x", -1.0]"#)), [0.; 3]);
         assert_eq!(super::clip_rates(&j(r#"[0, 6.5]"#)), [0., 6.5, 0.]);
         let entry = j(r#"{"file": "models/ariados/ariados.glb", "clip_rate": [0, 0, 4.95]}"#);
-        assert_eq!(super::model_from_entry(&entry).edge, [0., 0., 4.95], "the catalog holds it");
+        assert_eq!(super::model_from_entry(&entry).legs.edge, [0., 0., 4.95], "the catalog holds it");
     }
     /// foot-hop: the manifest's `hop_over` is a pace in tiles a second; missing, zero, negative and text are "none".
     #[test]
@@ -5165,8 +5236,36 @@ mod tests {
             assert_eq!(super::hop_over_pace(&j(none)), 0., "{none}");
         }
         let entry = j(r#"{"file": "models/nincada/nincada.glb", "hop_over": 3.733}"#);
-        assert_eq!(super::model_from_entry(&entry).hop_over, 3.733, "the catalog holds it");
-        assert_eq!(super::model_from_entry(&j(r#"{"file": "models/x/x.glb"}"#)).hop_over, 0., "an import from before it");
+        assert_eq!(super::model_from_entry(&entry).legs.hop_over, 3.733, "the catalog holds it");
+        assert_eq!(super::model_from_entry(&j(r#"{"file": "models/x/x.glb"}"#)).legs.hop_over, 0., "an import from before it");
+    }
+    /// BUG-5e1a7b55: the catalog reads each clip's length and its stretches off the ground, carried into the walk's phase by the clip's
+    /// curve; an import from before them has none.
+    #[test]
+    fn a_clip_air_is_read_into_the_walk_s_phase() {
+        let j = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        let entry = j(r#"{"file": "models/x/x.glb", "stride_speed": [0, 0.7, 1.9], "clip_s": [0, 1.0, 0.4], "clip_air": [null, [], [[0.25, 0.5], [0.9, 1.15]]],
+            "clip_warp": [null, null, {"dur": 0.4, "knots": [[0,0],[0.5,0.25],[1,1]]}]}"#);
+        let legs = super::model_from_entry(&entry).legs;
+        assert_eq!((legs.dur, legs.measured), ([0., 1.0, 0.4], [false, true, true]));
+        let air = legs.air.expect("told");
+        assert!(air[1].is_empty() && air[2].len() == 2, "{air:?}");
+        // the curve shows a quarter of the clip at half the phase
+        assert!((air[2][0].0 - 0.5).abs() < 1e-5 && (air[2][0].1 - 2. / 3.).abs() < 1e-4, "{air:?}");
+        assert!(air[2][1].1 > 1., "a stretch over the end goes on past one: {air:?}");
+        assert_eq!(super::model_from_entry(&j(r#"{"file": "models/x/x.glb"}"#)).legs.air, None, "an import from before it");
+        let held = |key: &str| super::model_from_entry(&j(&format!(r#"{{"file": "models/x/x.glb", "key": "{key}"}}"#))).legs.held;
+        assert_eq!((held("pikachu"), held("pikachu_rock_star"), held("pichu")), (true, true, false), "PIKACHU's leap is the film's");
+    }
+    /// reports/model-parts-census: Pidgey's folded wings are drawn in a battle and not behind RED; a juggler's balls the other way.
+    #[test]
+    fn a_part_is_hidden_by_the_mark_of_where_its_model_stands() {
+        let (wing, ball) = (r#"{"lg_hidden_field":true}"#, r#"{"lg_hidden":true,"lg_hidden_battle":false}"#);
+        assert!(super::part_hidden(wing, super::Role::Follower) && super::part_hidden(wing, super::Role::Wild(1)));
+        assert!(!super::part_hidden(wing, super::Role::Battle(0)) && !super::part_hidden(wing, super::Role::Portrait(0)));
+        assert!(super::part_hidden(ball, super::Role::Npc(3)) && !super::part_hidden(ball, super::Role::Trainer(1)));
+        assert!(super::part_hidden(r#"{"lg_hidden":true}"#, super::Role::Battle(1)));
+        assert!(!super::part_hidden("{}", super::Role::Follower) && !super::part_hidden("not json", super::Role::Follower));
     }
     use std::collections::HashMap;
     /// BL-3183: a model's stride speeds are the importer's measured ones, the recorded speeds where a clip has none, and

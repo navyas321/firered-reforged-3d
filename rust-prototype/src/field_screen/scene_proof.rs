@@ -206,6 +206,44 @@ fn bump_line(map: &str, who: u16, to: Cell, here: &[(u16, Cell)], player: Cell) 
 fn step_stands(graphics: &str, floor: bool) -> bool {
     floor || matches!(graphics, "OBJ_EVENT_GFX_HO_OH" | "OBJ_EVENT_GFX_LUGIA")
 }
+std::thread_local! {
+    /// The people whose walk in hand FireRed ends unseen (set_invisible), by local id.
+    static HIDES: std::cell::RefCell<Vec<u16>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A walk was given to `who` (255: the player, whom the game never hides): noted where FireRed's list ends it unseen.
+pub(super) fn hide_due(who: u16, hides: bool) {
+    HIDES.with_borrow_mut(|due| {
+        due.retain(|&id| id != who);
+        if hides && who != 0xff {
+            due.push(who);
+        }
+    });
+}
+
+/// The first of `due` whose walk has ended (not `moving`) and who is still `seen`; every ended one leaves the list.
+fn still_in_view(due: &mut Vec<u16>, moving: impl Fn(u16) -> bool, seen: impl Fn(u16) -> bool) -> Option<String> {
+    let mut left = None;
+    due.retain(|&id| {
+        if moving(id) {
+            return true;
+        }
+        if seen(id) && left.is_none() {
+            left = Some(format!("left in view: person {id} stands after the walk FireRed ends unseen"));
+        }
+        false
+    });
+    left
+}
+
+#[test]
+fn a_walker_left_in_view_after_a_hiding_is_said() {
+    let mut due = vec![1, 2, 3];
+    assert_eq!(still_in_view(&mut due, |id| id == 1, |id| id == 3).as_deref(), Some("left in view: person 3 stands after the walk FireRed ends unseen"));
+    assert_eq!(due, vec![1], "one still walking is looked at later");
+    assert_eq!(still_in_view(&mut due, |_| false, |_| false), None);
+}
+
 /// A scripted step through a cell that is shut (a wall, a counter), or onto a cell somebody stands on: two faults, each with its
 /// own first words, so that a run's count of either is one search. `who` 255 is the player.
 fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> {
@@ -234,6 +272,27 @@ enum Line {
     /// The slot machine the script before it opens: one bet, one spin, and the player leaves it. The rig has not the machine's
     /// screen, so the keys go to the machine itself, as slot_screen.rs gives them.
     Spin,
+    /// The row the next list that is asked answers with (`choose 2`: the lift's third floor); a list unnamed takes its first.
+    Choose(u16),
+}
+
+thread_local! {
+    static CHOSEN: std::cell::RefCell<std::collections::VecDeque<u16>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+}
+
+/// What a list asked in a walk or a scene answers: the next row named (`choose`, `| CHOOSE: 4, 0`), else as a scene's.
+fn chosen(asked: &Request, before: u32) -> u16 {
+    match asked {
+        Request::YesNo { .. } => None,
+        _ => CHOSEN.with_borrow_mut(|rows| rows.pop_front()),
+    }
+    .unwrap_or_else(|| answered(asked, before))
+}
+
+/// The rows a scene's line names for its lists, in the order they are asked (`| CHOOSE: 4, 0`: OTHER, then the first of the page).
+fn rows_named(about: &str) -> std::collections::VecDeque<u16> {
+    let Some((_, rest)) = about.split_once("| CHOOSE: ") else { return Default::default() };
+    rest.split('|').next().unwrap_or("").split(", ").filter_map(|r| r.trim().parse().ok()).collect()
 }
 
 
@@ -282,6 +341,19 @@ fn said(app: &App) -> Option<&str> {
     app.world().resource::<Simulation>().game.dialogue.as_ref().and_then(|(_, pages, at)| pages.get(*at)).map(String::as_str)
 }
 
+/// The line up in the box, kept and printed once, and its speaker.
+fn hear(app: &App, heard: &mut String, speakers: &mut std::collections::BTreeSet<String>) {
+    let Some((tag, ..)) = app.world().resource::<Simulation>().game.dialogue.as_ref() else { return };
+    let line = said(app).unwrap_or_default().replace('\n', " ");
+    if line != *heard {
+        println!("PROOF LINE {tag:?} at {} | {line}", app.world().resource::<Field>().standing_at());
+        *heard = line;
+    }
+    if !tag.is_empty() && speakers.insert(tag.clone()) {
+        println!("PROOF SPEAKER {tag} | {}", said(app).unwrap_or_default().replace('\n', " "));
+    }
+}
+
 /// The rig's own app with the start `spec`'s world, game and state in it, or why the scene is not judged.
 fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::TestPath), End> {
     let mut game = Game::new_game(&on.world, &on.intro);
@@ -320,6 +392,9 @@ fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::Test
         sim.free = firered_native_prototype::free::Controller::new(&game);
         sim.world = on.world.clone();
         sim.game = game;
+        if warped_in(spec) {
+            sim.game.warps += 1;
+        }
     }
     Ok((app, dir))
 }
@@ -378,6 +453,12 @@ fn set_at_the_switch(app: &mut App, about: &str) -> Option<Cell> {
     let free = firered_native_prototype::free::Controller::new(&sim.game);
     sim.free = free;
     app.world_mut().resource_mut::<Session>().state.events.flag_set(firered_native_prototype::field_move::FLAG_SYS_USE_STRENGTH);
+    // The world learns where the boulder stands: a boulder moved in the actors alone is walked through, never pushed.
+    app.world_mut().resource_scope::<Field, _>(|world, field| {
+        world.resource_scope::<Session, _>(|world, session| {
+            field.actors.sync(&mut world.resource_mut::<Simulation>().world, &session.state);
+        });
+    });
     Some(way)
 }
 
@@ -409,6 +490,13 @@ fn egg_waits(spec: &str) -> bool {
     list["scenes"][id]["egg_waiting"].as_bool() == Some(true)
 }
 
+/// A scene of a list whose start says `"warped": true` in its place: the player came there by a warp, so the map's ON_WARP scripts run.
+fn warped_in(spec: &str) -> bool {
+    let Some((path, id)) = spec.split_once('#') else { return false };
+    let list: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    list["scenes"][id]["place"]["warped"].as_bool() == Some(true)
+}
+
 fn events(app: &App) -> (Vec<u8>, Vec<u16>) {
     let e = &app.world().resource::<Session>().state.events;
     (e.flags.clone(), e.vars.clone())
@@ -421,6 +509,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         Err(end) => return end,
     };
     let talk = about.contains(" (press A)");
+    CHOSEN.set(rows_named(about));
     let expects = expects_of(about);
     let mut ran = std::collections::BTreeSet::new();
     let mut fought = 0usize;
@@ -438,6 +527,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     let mut stood: std::collections::HashMap<u16, Cell> = Default::default();
     let mut on_map = String::new();
     let mut stepped = None;
+    HIDES.with_borrow_mut(Vec::clear);
     let mut first: std::collections::HashMap<u16, Cell> = Default::default();
     let mut trail: Vec<(u16, Cell)> = Vec::new();
     let mut speakers = std::collections::BTreeSet::new();
@@ -457,7 +547,10 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     };
     for n in 0..6000u32 {
         let press = waits_for_a_message(&app) && n % 4 == 0;
+        // (a start on a trigger's own cell plays its whole scene here: what is said is the scene's, on this grid as on the other)
+        hear(&app, &mut heard, &mut speakers);
         run_frame(&mut app, press);
+        hear(&app, &mut heard, &mut speakers);
         // (a start on a trigger's own cell fights its battle here, before the scene's own step: it is that scene's battle too)
         if battle_on(&app) {
             battles.push(foe(&app));
@@ -556,6 +649,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         {
             let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
             if on_map != sim.game.map {
+                HIDES.with_borrow_mut(Vec::clear);
                 stood.clear();
                 first.clear();
                 trail.clear();
@@ -563,6 +657,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             }
             let here: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
             for p in &here { if !trail.contains(p) { trail.push(*p); } }
+            let left = HIDES.with_borrow_mut(|due| still_in_view(due, |id| field.actors.moving(id), |id| here.iter().any(|p| p.0 == id)));
+            stepped = stepped.or(left);
             for &(id, at) in &here {
                 first.entry(id).or_insert(at);
                 if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && steps_are_judged(&on.world) {
@@ -595,26 +691,17 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 0
             } else {
                 boxes += 1;
-                answered(request, boxes - 1)
+                chosen(request, boxes - 1)
             };
             app.world_mut().resource_mut::<Field>().answer_choice(value, true);
         }
         // (A too while a script waits on a screen of its own, the Hall of Fame's: no line of the field's is up then)
         let screen = matches!(app.world().resource::<Field>().waiting, Some(Host::WaitState));
         let press = asked.is_none() && n % 4 == 0 && (screen || waits_for_a_message(&app) || app.world().resource::<Simulation>().game.dialogue.is_some());
+        // (heard before the A that closes it too: a box of one page that came up this tick is gone after the frame)
+        hear(&app, &mut heard, &mut speakers);
         run_frame(&mut app, press);
-        if let Some((tag, ..)) = app.world().resource::<Simulation>().game.dialogue.as_ref() {
-            let line = said(&app).unwrap_or_default().replace('\n', " ");
-            if line != heard {
-                println!("PROOF LINE {tag:?} at {} | {line}", app.world().resource::<Field>().standing_at());
-                heard = line;
-            }
-        }
-        if let Some((tag, ..)) = app.world().resource::<Simulation>().game.dialogue.as_ref().filter(|(tag, ..)| !tag.is_empty()) {
-            if speakers.insert(tag.clone()) {
-                println!("PROOF SPEAKER {tag} | {}", said(&app).unwrap_or_default().replace('\n', " "));
-            }
-        }
+        hear(&app, &mut heard, &mut speakers);
         // (a box the game itself put up, with no script behind it, is closed by the player's A, as in play: not by the field's)
         if n % 4 == 2 && asked.is_none() && !app.world().resource::<Field>().active() && app.world().resource::<Simulation>().game.dialogue.is_some() {
             tick(&mut app, Input { direction: None, run: false, interact: true });
@@ -688,21 +775,31 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let tagged = speakers.iter().find(|t| bad_tag(t)).map(|t| format!("{TAGGED}{t}"));
             let gone = |at: Cell, was: Cell| (at.0 - was.0, at.1 - was.1);
             let moved = people.iter().filter_map(|&(id, at)| first.get(&id).map(|&was| (id, gone(at, was)))).chain([(0, players_move(sim.game.map == stood_at.0, sim.game.position, stood_at.1))]).collect();
-            let did = Changes { speakers: std::mem::take(&mut speakers), battles: std::mem::take(&mut battles), moved, walked, ..changes((&before.0, &before.1), (&after.0, &after.1)) };
+            let mut did = Changes { speakers: std::mem::take(&mut speakers), battles: std::mem::take(&mut battles), moved, walked, ..changes((&before.0, &before.1), (&after.0, &after.1)) };
+            for flag in not_compared(about) {
+                did.flags.remove(&flag);
+                did.vars.remove(&flag);
+            }
+            if battles_not_compared(about) {
+                did.battles.clear();
+            }
             // A script the game cannot go on with leaves the story where it was, however the flags read.
             let cut = Some(&field.ended_because).filter(|e| !e.is_empty()).map(|e| format!("the script ended early at {}: {e}", field.script_label));
             let missed = (!expects.is_empty()).then(|| {
                 let standing: Vec<String> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| a.object.script.clone()).collect();
                 ran.insert(field.script_label.clone());
                 let session = app.world().resource::<Session>();
-                let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing };
+                let on = app.world().resource::<Simulation>().game.map.clone();
+                let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing, map: &on };
                 unmet(&expects, &seen, |f| session.state.events.flag_get(f), |item, n| session.data.ids.get(item).is_some_and(|&id| session.state.bag.has(&session.data, id, n)))
             }).flatten();
             if let Some(why) = tagged.or_else(|| stepped.take()).or(cut).or(missed) {
                 return End::Failed(why);
             }
             let left = left_to_ask(facts, sim.game.position, &trail, stood_at.1);
-            let off = unheld(&still_the_player_s(left.iter(), stood_last.unwrap_or(sim.game.position), walked), of_start_map(&people, &sim.game.map, &stood_at.0), players_cell(&sim.game.map, &stood_at.0, sim.game.position, stood_last));
+            // (where the scene walked him out by a door, that door's cell is the made place's own, not the list's)
+            let out_by_a_door = sim.game.map != stood_at.0 && stood_last.is_some_and(|c| sim.world.maps.iter().find(|m| m.id == stood_at.0).is_some_and(|m| m.warps.iter().any(|w| w.at == c)));
+            let off = unheld(&still_the_player_s(left.iter(), stood_last.unwrap_or(sim.game.position), walked && !out_by_a_door), of_start_map(&people, &sim.game.map, &stood_at.0), players_cell(&sim.game.map, &stood_at.0, sim.game.position, stood_last));
             return match off.first() {
                 Some((_, why)) => End::Unlisted { why: format!("{why} (the walk began at {},{})", stood_at.1 .0, stood_at.1 .1), who: off.iter().map(|o| o.0).collect(), did },
                 None => End::Ran(did),
@@ -728,6 +825,17 @@ fn then_of(about: &str) -> Vec<&str> {
     about.split(" | ").find_map(|part| part.strip_prefix("THEN: ")).map(|names| names.split(", ").map(str::trim).collect()).unwrap_or_default()
 }
 
+/// The flags a scene's line says are not the scene's (`| NOT: 0x680`): a trainer who saw him on one grid's own way there.
+fn not_compared(about: &str) -> Vec<u16> {
+    let Some((_, rest)) = about.split_once("| NOT: ") else { return Vec::new() };
+    rest.split('|').next().unwrap_or("").split(", ").filter_map(|f| u16::from_str_radix(f.trim().strip_prefix("0x")?, 16).ok()).collect()
+}
+
+/// Whether the line says the battles are not to be compared (`| NOT: 0x641, battles`): our own trainer, whom FireRed's run cannot meet.
+fn battles_not_compared(about: &str) -> bool {
+    about.split_once("| NOT: ").is_some_and(|(_, rest)| rest.split('|').next().unwrap_or("").split(", ").any(|w| w.trim() == "battles"))
+}
+
 /// What a scene's line says is so after it (`| EXPECT: flag 0x5a1, battle 1, item ITEM_POTION 1, gone <script>, ran <script>, said`):
 /// a generated scene has no list of where people are seen, only this. One part per thing.
 fn expects_of(about: &str) -> Vec<&str> {
@@ -743,6 +851,8 @@ struct Seen<'a> {
     ran: &'a std::collections::BTreeSet<String>,
     /// The scripts of the people who stand in view at its end.
     standing: &'a [String],
+    /// The place the player stands in at its end.
+    map: &'a str,
 }
 
 /// The first expectation that does not hold, said.
@@ -757,6 +867,7 @@ fn unmet(expects: &[&str], seen: &Seen, flag: impl Fn(u16) -> bool, has: impl Fn
             "gone" => !seen.standing.iter().any(|s| s.ends_with(a)),
             "ran" => seen.ran.iter().any(|s| s.ends_with(a)),
             "said" => seen.said,
+            "map" => seen.map == a,
             _ => false,
         }
     }).map(|e| format!("not so after it: {e}"))
@@ -778,22 +889,65 @@ fn go_to_the_person(app: &mut App, about: &str) {
             .filter(|c| line.is_some_and(|m| !matches!(m.coord_at(*c, sim.game.elevation, state), Ok(None))));
         watched.into_iter().chain(boxed).collect()
     };
+    let breakable: Vec<Cell> = breakables(app.world().resource::<Field>());
     let mut sim = app.world_mut().resource_mut::<Simulation>();
     let (from, facing) = (sim.game.position, sim.game.facing);
     // (in front of him, or across a counter, and nobody looks on)
-    let faces = from.offset(facing) == there || (from.offset(facing).offset(facing) == there && !sim.world.map(&sim.game.map).terrain_walkable(from.offset(facing)));
+    // (across a counter only: A reaches over no other shut cell)
+    let counter = |c: Cell| sim.world.map(&sim.game.map).behavior(c) == firered_native_prototype::MB_COUNTER;
+    let faces = from.offset(facing) == there || (from.offset(facing).offset(facing) == there && counter(from.offset(facing)));
     if faces && !watched.contains(&from) {
         return;
     }
     let map = sim.world.map(&sim.game.map);
     let free = |c: Cell| map.terrain_walkable(c) && !people.iter().any(|p| p.1 == c);
-    let found = crate::state_maker::clear_start(there, facing, |c| map.behavior(c) == firered_native_prototype::MB_COUNTER, |c| map.terrain_walkable(c), free, &watched);
-    if let Some((near, d)) = found {
-        let elevation = map.elevation(near);
+    let (found, broken) = talk_spot(there, facing, |c| map.behavior(c) == firered_native_prototype::MB_COUNTER, |c| map.terrain_walkable(c), free, &breakable, &watched);
+    let wet = found.is_some_and(|(at, _)| firered_native_prototype::surfable_behavior(map.behavior(at)));
+    // (the floor's height is read here: the map is borrowed from the app, which the lines below change)
+    let found = found.map(|(near, d)| (near, d, map.elevation(near)));
+    // (the rock is smashed, the tree cut, the boulder pushed away, as the player does on his way there)
+    if let Some(cell) = broken {
+        for actor in app.world_mut().resource_mut::<Field>().actors.actors.iter_mut().filter(|a| a.at == cell) {
+            (actor.present, actor.visible) = (false, false);
+        }
+    }
+    let lead = app.world().resource::<Session>().state.party.first().map(|l| (l.species, l.personality));
+    let mut sim = app.world_mut().resource_mut::<Simulation>();
+    if let (true, Some((species, pid))) = (wet, lead) {
+        sim.game.surf = Some(firered_native_prototype::surf::Surfer { species, slot: 0, pid });
+    }
+    if let Some((near, d, elevation)) = found {
         (sim.game.position, sim.game.facing, sim.game.elevation) = (near, d, elevation);
         let free = firered_native_prototype::free::Controller::new(&sim.game);
         sim.free = free;
     }
+}
+
+/// Where the things a field move takes out of the way stand: a rock, a tree, a boulder.
+fn breakables(field: &Field) -> Vec<Cell> {
+    field.actors.actors.iter().filter(|a| a.present && ["ROCK_SMASH_ROCK", "CUT_TREE", "PUSHABLE_BOULDER"].iter().any(|k| a.object.graphics.ends_with(k))).map(|a| a.at).collect()
+}
+
+/// Where the player talks to what stands at `there`: a cell beside it (or across a counter); else one a field move opens, and the
+/// cell that is opened; else across a shut cell, as `state_maker::clear_start` finds it.
+type Spot = (Option<(Cell, Cell)>, Option<Cell>);
+fn talk_spot(there: Cell, facing: Cell, counter: impl Fn(Cell) -> bool, walkable: impl Fn(Cell) -> bool, free: impl Fn(Cell) -> bool, breakable: &[Cell], watched: &[Cell]) -> Spot {
+    // (walkable to clear_start's eye: nothing is reached across a cell that is not a counter)
+    let beside = |free: &dyn Fn(Cell) -> bool| crate::state_maker::clear_start(there, facing, &counter, |_| true, free, watched);
+    // (a cell watched or on a step box is taken only where nothing opens a better one)
+    let first = beside(&free);
+    if first.is_some_and(|f| !watched.contains(&f.0)) {
+        return (first, None);
+    }
+    for &cell in breakable.iter().filter(|c| (c.0 - there.0).abs() + (c.1 - there.1).abs() == 1) {
+        if let Some(found) = beside(&|c| c == cell || free(c)).filter(|f| first.is_none() || !watched.contains(&f.0)) {
+            return (Some(found), Some(cell));
+        }
+    }
+    if first.is_some() {
+        return (first, None);
+    }
+    (crate::state_maker::clear_start(there, facing, &counter, walkable, &free, watched), None)
 }
 
 /// Whether a person's steps are held against the floor and the others on this world.
@@ -996,6 +1150,20 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
     }
 
 /// A generated scene's line says what is so after it, and the first thing that is not is the fault.
+/// Cerulean Cave's balls: rock on every side but one, and a rock to smash on that one. The talk is from that cell, the rock gone.
+#[test]
+fn a_thing_behind_a_rock_is_talked_to_from_the_cell_the_rock_stood_on() {
+    let (ball, north) = (Cell(37, 17), Cell(0, -1));
+    let shut = [Cell(37, 16), Cell(37, 18), Cell(38, 17)];
+    let rock = Cell(36, 17);
+    let walkable = |c: Cell| !shut.contains(&c);
+    let free = |c: Cell| walkable(c) && c != rock && c != ball;
+    let none = |_: Cell| false;
+    assert_eq!(talk_spot(ball, north, none, walkable, free, &[rock], &[]), (Some((rock, Cell(1, 0))), Some(rock)));
+    assert_eq!(talk_spot(ball, north, none, walkable, |c| walkable(c) && c != ball, &[rock], &[]), (Some((rock, Cell(1, 0))), None), "nothing to smash");
+    assert_eq!(talk_spot(ball, north, none, walkable, free, &[], &[]), (Some((Cell(37, 19), Cell(0, -1))), None), "no field move: across, as before");
+}
+
 #[test]
 fn a_scene_s_expectations_are_read_and_judged() {
     let about = "m: #3 (walk into sight) | THEN: T | EXPECT: battle 1, flag 0x5a1, item ITEM_POTION 1, gone Ball, ran Sign, said";
@@ -1003,10 +1171,43 @@ fn a_scene_s_expectations_are_read_and_judged() {
     assert_eq!(expects.len(), 6);
     let ran = ["X_EventScript_Sign".to_string()].into();
     let standing = ["X_EventScript_Other".to_string()];
-    let seen = Seen { battles: 1, said: true, ran: &ran, standing: &standing };
+    let seen = Seen { battles: 1, said: true, ran: &ran, standing: &standing, map: "silph_co_1f" };
     assert_eq!(unmet(&expects, &seen, |f| f == 0x5a1, |i, _| i == "ITEM_POTION"), None);
     assert_eq!(unmet(&expects, &seen, |_| false, |_, _| true).as_deref(), Some("not so after it: flag 0x5a1"));
     assert_eq!(unmet(&["battle 1"], &Seen { battles: 2, ..seen }, |_| true, |_, _| true).as_deref(), Some("not so after it: battle 1"));
+    // A door walked into: the player stands in the place behind it.
+    assert_eq!(unmet(&["map silph_co_1f"], &seen, |_| true, |_, _| true), None);
+    assert_eq!(unmet(&["map saffron"], &seen, |_| true, |_, _| true).as_deref(), Some("not so after it: map saffron"));
+}
+
+#[test]
+fn a_list_takes_the_rows_the_line_names_in_turn() {
+    assert_eq!(rows_named("m: Sailor (press A) | CHOOSE: 4, 0 | NOT: 0x680"), [4, 0]);
+    CHOSEN.set(rows_named("m: Sailor (press A) | CHOOSE: 4, 0"));
+    assert_eq!((chosen(&Request::PcMenu, 0), chosen(&Request::PcMenu, 1), chosen(&Request::PcMenu, 2)), (4, 0, 0));
+}
+
+#[test]
+fn a_flag_the_line_names_is_not_compared() {
+    assert_eq!(not_compared("m: Door (press A) | NOT: 0x680, 0x684 | THEN: T"), [0x680, 0x684]);
+    assert!(not_compared("m: Door (press A) | EXPECT: said").is_empty());
+}
+
+#[test]
+fn a_line_may_say_its_battles_are_not_compared() {
+    assert!(battles_not_compared("m: Door (press A) | NOT: 0x641, battles | THEN: T"));
+    assert!(!battles_not_compared("m: Door (press A) | NOT: 0x641"));
+    assert_eq!(not_compared("m: Door (press A) | NOT: 0x641, battles"), [0x641]);
+}
+
+#[test]
+fn a_tree_is_cut_before_a_talk_is_started_on_a_step_box() {
+    // Cerulean's thief: the free cells beside him are trigger cells, the third side is a cut tree.
+    let free = |c: Cell| c == Cell(0, -1);
+    let (found, cut) = talk_spot(Cell(0, 0), Cell(0, 1), |_| false, |_| true, free, &[Cell(0, 1)], &[Cell(0, -1)]);
+    assert_eq!((found.map(|f| f.0), cut), (Some(Cell(0, 1)), Some(Cell(0, 1))));
+    let (found, cut) = talk_spot(Cell(0, 0), Cell(0, 1), |_| false, |_| true, free, &[], &[Cell(0, -1)]);
+    assert_eq!((found.map(|f| f.0), cut), (Some(Cell(0, -1)), None));
 }
 
 #[test]
@@ -1288,6 +1489,7 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
             Some("refused") => Line::Refused(words.get(1).ok_or_else(|| format!("no item: {raw}"))?.to_string()),
             Some("save") => Line::Save,
             Some("spin") => Line::Spin,
+            Some("choose") => Line::Choose(count(words.get(1))? as u16),
             Some("at") => Line::At(words.get(1).ok_or_else(|| format!("no map: {raw}"))?.to_string()),
             Some(_) => return Err(format!("the rig has no such line: {raw}")),
         });
@@ -1299,6 +1501,11 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
 /// every scene several times slower.
 fn tick(app: &mut App, input: Input) {
     let sim = &mut *app.world_mut().resource_mut::<Simulation>();
+    // (no fade runs in the rig: the screen a way through darkened is lit again, or Task_ExitDoor waits for ever and he stands in the
+    // wall the door's sequence starts him on: the Hideout's lift, B4F, 12-25)
+    if sim.game.screen_held || sim.game.door_exit.is_some() {
+        (sim.game.screen_held, sim.game.fade_done) = (false, true);
+    }
     sim.game.tick(&sim.world, input);
 }
 
@@ -1368,7 +1575,7 @@ fn settled(app: &mut App) -> bool {
         let asked = asked(app);
         if let Some(request) = asked.as_ref().filter(|_| n % 4 == 0) {
             boxes += 1;
-            let value = answered(request, boxes - 1);
+            let value = chosen(request, boxes - 1);
             app.world_mut().resource_mut::<Field>().answer_choice(value, true);
         }
         let screen = matches!(app.world().resource::<Field>().waiting, Some(Host::WaitState));
@@ -1527,6 +1734,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
         Ok(stood) => stood,
         Err(end) => return end,
     };
+    CHOSEN.set(Default::default());
     clear_the_road(&mut app.world_mut().resource_mut::<Session>().state.events);
     let before = events(&app);
     let place = |app: &App| {
@@ -1618,6 +1826,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                 }
             }
             Line::Wait(frames) => (0..frames.min(CAP)).for_each(|_| key(&mut app, None, false, false)),
+            Line::Choose(row) => CHOSEN.with_borrow_mut(|rows| rows.push_back(row)),
             Line::Spin => {
                 if let Err(why) = spin(&mut app) {
                     return End::Failed(format!("line {}: {why}", number + 1));
@@ -1771,6 +1980,28 @@ fn a_walk_into_a_boulder_pushes_it_and_goes_on() {
     }
 }
 
+/// The story proof of 12-25 (17 scenes of Tanoby Key and Victory Road): the boulder brought to its switch was not in the player's way.
+#[test]
+fn a_boulder_set_at_its_switch_stands_in_the_way() {
+    let on = ground(None);
+    let spawn = on.world.map("victory_road_1f").spawn;
+    let list = std::env::temp_dir().join(format!("fr3d-proof-switch-{}.json", std::process::id()));
+    std::fs::write(&list, format!(
+        r#"{{"scenes": {{"switch": {{"about": "a test", "steps": [], "place": {{"map": "victory_road_1f", "cell": [{}, {}], "facing": [0, 1]}}}}}}}}"#, spawn.0, spawn.1)).unwrap();
+    let (mut app, _dir) = match stand(&format!("{}#switch", list.display()), &on) {
+        Ok(stood) => stood,
+        Err(_) => panic!("the scene does not stand"),
+    };
+    std::fs::remove_file(&list).unwrap();
+    for _ in 0..10 {
+        run_frame(&mut app, false);
+    }
+    let way = set_at_the_switch(&mut app, "victory_road_1f: FloorSwitch (walk into the line)").expect("a push at the switch");
+    let sim = app.world().resource::<Simulation>();
+    let ahead = sim.game.position.offset(way);
+    assert!(sim.world.map("victory_road_1f").npcs.iter().any(|n| n.at == ahead), "nobody stands at {ahead:?}");
+}
+
 /// Every bot script of `folder` (FR3D_PROOF_WALKS) from its start in the folder's scenes.json, on both grids.
 #[test]
 fn the_puzzle_walks_are_fed_to_the_rig() {
@@ -1894,6 +2125,16 @@ fn a_trainer_battle_s_balls_show_a_status_and_a_faint() {
 fn a_step_box_that_only_sets_a_var_has_started() {
     assert_eq!(played("exit", "route16_gate_1f: EventScript_SetExitingCyclingRoad (walk into the line)",
         r#""steps": [{"beat": "K06", "vars": [["VAR_MAP_SCENE_ROUTE16", "0x405E", 1]]}], "place": {"map": "route16_gate_1f", "cell": [11, 12], "facing": [0, -1]}"#), "ran");
+}
+
+/// Route 16's ON_WARP script puts one who warps onto the Cycling Road on his bike: it runs for a start that says he warped in, and
+/// for no other.
+#[test]
+fn a_start_that_says_he_warped_in_plays_the_map_s_on_warp_script() {
+    let on = |warped: &str| played("warped", "route16: the road (plays on arrival) | EXPECT: ran Route16_OnWarpCyclingRoad",
+        &format!(r#""steps": [{{"beat": "K06", "vars": [["VAR_MAP_SCENE_ROUTE16", "0x405E", 1]]}}], "place": {{"map": "route16", "cell": [27, 7], "facing": [-1, 0]{warped}}}"#));
+    assert_eq!(on(r#", "warped": true"#), "ran");
+    assert_ne!(on(""), "ran");
 }
 
 /// A person the map's entry has moved is talked to where she stands.

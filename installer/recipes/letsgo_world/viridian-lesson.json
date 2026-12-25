@@ -1,0 +1,9 @@
+{
+ "id": "viridian-lesson",
+ "areas": [
+  "town002"
+ ],
+ "changes": "The old man of Viridian City stands across the north road for his catching lesson",
+ "gains": "The lesson and its TEACHY TV are no longer walked past",
+ "at": "2.1.5"
+}

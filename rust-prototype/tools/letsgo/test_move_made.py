@@ -649,12 +649,12 @@ def test_a_mesh_that_slides_wears_its_two_pictures_each_as_it_lies(tmp_path):
     assert e['picture']['file'] == 'pictures/grain.png'
 
 
-def test_a_sliding_mesh_that_takes_from_what_is_behind_it_holds_its_move():
-    # The player lays two pictures on an added or a plain blended mesh only.
+def test_a_sliding_mesh_of_any_blend_holds_no_move():
+    # The player lays a sliding mesh with every blend a file asks (made_material).
     move = {'steps': [{'do': 'particle', 'file': 'f'}], 'unread': []}
-    mesh = {'mesh': {}, 'slide': [[1.0, 1.0, 0.0, 0.01]] * 2, 'blend': 'add'}
-    assert 'a sliding mesh of that blend' not in made.lacks(move, {'f': [mesh]}, {})
-    assert 'a sliding mesh of that blend' in made.lacks(move, {'f': [dict(mesh, blend='subtract')]}, {})
+    mesh = {'mesh': {}, 'slide': [[1.0, 1.0, 0.0, 0.01]] * 2}
+    for blend in ('over', 'add', 'screen', 'subtract', 'multiply'):
+        assert made.lacks(move, {'f': [dict(mesh, blend=blend)]}, {}) == []
 
 
 def test_a_screened_card_shows_nothing_where_its_picture_is_black(tmp_path):
@@ -756,13 +756,13 @@ def test_setup_makes_sharpen_without_its_black_part_and_holds_any_other_move_wit
 
 
 def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, monkeypatch):
-    # the whole of `make`: HYDRO PUMP (56) without its unread command, HYPER BEAM (63) without it and its cards with cut edges, THUNDER
-    # (87) without those cards; the same made-up move under another number is held
+    # the whole of `make`: HYPER BEAM (63) and THUNDER (87) without their cards with cut edges, HYDRO PUMP (56) whole now that its glow is
+    # read; the same made-up move under another number is held
     number_of = {}
 
     def read(data, number):
         number_of['now'] = number
-        return {'move': number, 'game': 'letsgo', 'unread': [{'code': '0x8c', 'at': 1}] if number != 87 else [], 'steps': []}
+        return {'move': number, 'game': 'letsgo', 'unread': [{'code': '0xa6', 'at': 1}] if number == 57 else [], 'steps': []}
 
     def merge(move, records, manifest):
         cards = [{'name': 'cloud', 'open_card': True}, {'name': 'spark'}] if number_of['now'] != 56 else [{'name': 'spark'}]
@@ -787,8 +787,11 @@ def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, mon
 
 
 def test_a_stood_in_move_drops_only_what_is_named_for_it():
-    assert {n: made.STAND_INS[n] for n in (6, 56, 63, 87, 125)} == {6: ('glint',), 56: ('0x8c',), 63: ('0x8c', 'open'), 87: ('open',),
-                                                                   125: ('glint',)}
+    assert {n: made.STAND_INS.get(n) for n in (6, 56, 63, 87, 125)} == {6: ('glint',), 56: None, 63: ('open',), 87: ('open',),
+                                                                       125: ('glint',)}      # 0x8c is read: the glow needs no stand-in
+    # reports/held-moves-causes-1225: the moves one cause alone holds back, drawn with the stand-in of that cause.
+    assert {made.STAND_INS[n] for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)} == {('open',)}
+    assert not {14, 20, 35, 122, 128, 134} & set(made.STAND_INS), 'highlight tables get no stand-in until their rule is read (D-1730)'
     assert made.STAND_INS[231] == ('glint',)    # IRON TAIL: the shine of its tail model is all that is not read
     assert 152 not in made.STAND_INS    # CRABHAMMER's water names no picture we read: drawn, it is a flat blue slab over the screen
 

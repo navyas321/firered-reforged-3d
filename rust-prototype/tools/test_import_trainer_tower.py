@@ -22,6 +22,8 @@ def parse(text):
     return Parser(tokens(text)).braces()
 
 
+NEEDS_REF = unittest.skipUnless(REF.is_dir(), 'no FireRed reference folder (reference/pokefirered) in this tree')
+
 class CReader(unittest.TestCase):
     def test_designated_fields_numbers_and_strings(self):
         got = parse('{ .id = 1, .name = _("COLE"), .otId = 0 | (4096 << 16), .moves = {MOVE_A, MOVE_B}, .x = 0xFFFF } // c')
@@ -45,6 +47,7 @@ class Sets(unittest.TestCase):
         cls.d = json.loads(Path(game_data.data_file('trainer_tower.json', ROOT)).read_text(encoding='utf-8'))
         cls.ids = json.loads(Path(game_data.data_file('core.json', ROOT)).read_text(encoding='utf-8'))['ids']
 
+    @NEEDS_REF
     def test_the_counts_are_the_sources(self):
         src = (REF / 'src/trainer_tower_sets.c').read_text(encoding='utf-8')
         d = self.d

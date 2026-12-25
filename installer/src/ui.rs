@@ -1252,13 +1252,12 @@ impl App {
             self.not_added_again = s.not_added.clone();
         }
         let failed = s.parts.iter().any(|p| p.state == State::Failed);
-        let heading = match (s.finished, s.cancelled, failed) {
-            (false, _, _) => if self.installed.is_some() { "Working…" } else { "Installing…" },
-            (true, true, _) => "Stopped",
-            (true, false, true) => "Finished, with a problem",
-            (true, false, false) => "All set!",
-        };
-        ui.heading(heading);
+        let unfinished = if s.finished && !s.cancelled && !failed { s.unfinished } else { 0 };
+        if s.finished {
+            ui.heading(done_heading(s.cancelled, failed, s.unfinished));
+        } else {
+            ui.heading(if self.installed.is_some() { "Working…" } else { "Installing…" });
+        }
         ui.add_space(12.0);
         card(ui, |ui| {
             for part in &s.parts {
@@ -1284,6 +1283,10 @@ impl App {
             }
         });
         ui.add_space(12.0);
+        if unfinished > 0 {
+            ui.add(egui::Label::new(unfinished_line(unfinished)).wrap());
+            ui.add_space(8.0);
+        }
         if !s.finished {
             ui.label(&s.activity);
             bar(ui, s.fraction);
@@ -1372,6 +1375,23 @@ impl App {
     }
 }
 
+/// The last screen's heading for a finished run.
+fn done_heading(cancelled: bool, failed: bool, unfinished: usize) -> String {
+    match (cancelled, failed, unfinished) {
+        (true, _, _) => "Stopped".into(),
+        (false, true, _) => "Finished, with a problem".into(),
+        (false, false, 0) => "All set!".into(),
+        (false, false, 1) => "Finished, with 1 place unfinished".into(),
+        (false, false, n) => format!("Finished, with {n} places unfinished"),
+    }
+}
+
+/// Under it, when places were left unbuilt: what builds them.
+fn unfinished_line(n: usize) -> String {
+    let (places, them) = if n == 1 { ("place", "it") } else { ("places", "them") };
+    format!("{n} {places} could not be built. Open Setup again and click Repair the game to build {them} (your save stays).")
+}
+
 #[cfg(test)]
 mod tests {
     use super::{FileChip, file_chip};
@@ -1382,6 +1402,20 @@ mod tests {
         // The row's words live in recipes.json (notes tests hold the README to them); the old "is not used yet" sentence is gone.
         let readme = include_str!("../../README.md");
         assert_eq!(readme.matches("**Pokémon Brilliant Diamond or Shining Pearl**").count(), 1);
+    }
+
+    /// A Setup that left places unbuilt says so at its head, never "All set!"; with nothing unbuilt it is as it was.
+    #[test]
+    fn the_last_screen_names_the_places_left_unbuilt() {
+        assert_eq!(super::done_heading(false, false, 0), "All set!");
+        assert_eq!(super::done_heading(false, false, 1), "Finished, with 1 place unfinished");
+        assert_eq!(super::done_heading(false, false, 2), "Finished, with 2 places unfinished");
+        assert_eq!(super::done_heading(false, true, 2), "Finished, with a problem");
+        assert_eq!(super::done_heading(true, false, 2), "Stopped");
+        assert_eq!(super::unfinished_line(1), "1 place could not be built. Open Setup again and click Repair the game to build it (your save stays).");
+        assert_eq!(super::unfinished_line(2), "2 places could not be built. Open Setup again and click Repair the game to build them (your save stays).");
+        let stopped = [("t004pc01", "world"), ("t004pc01", "world dress"), ("t006r0501", "world")].map(|(a, b)| (a.to_string(), b.to_string()));
+        assert_eq!(crate::install::unfinished_places(&stopped), 2);
     }
 
     #[test]
