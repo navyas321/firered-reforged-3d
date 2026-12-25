@@ -1515,6 +1515,11 @@ const CARD_SLIDE: f32 = 0.2;
 pub(super) fn card_slide(now: f32, gone: bool, dt: f32) -> f32 {
     (now + if gone { dt } else { -dt } / CARD_SLIDE).clamp(0., 1.)
 }
+/// Where a card goes as it leaves, in percent of its width: by its own side's edge. Ours stand the other way round from FireRed's
+/// boxes: the player's half is at the left, the foe's at the right.
+pub(super) fn card_leaves(b: usize) -> f32 {
+    if b % 2 == 1 { 110. } else { -110. }
+}
 pub(super) fn cards(
     screen: Res<Screen>,
     director: Res<super::battle_director::Director>,
@@ -1529,13 +1534,13 @@ pub(super) fn cards(
     let (actor, marked) = (screen.acting(), screen.marked());
     for (part, mut node, mut outline, mut moved, mut visibility) in &mut cards {
         let CardPart::Card(b) = *part else { continue };
-        // The card of a Pokemon that has fainted and is gone from the stage slides out toward its side's edge (the foe's to the left, yours
+        // The card of a Pokemon that has fainted and is gone from the stage slides out toward its side's edge (yours to the left, the foe's
         // to the right), stays out of sight (its place kept, nothing around it moves) until the next send-out, and slides back in.
         let gone = director.player.gone.get(b).copied().unwrap_or(false);
         let share = card_slide(slide[b], gone, time.delta_secs());
         slide[b] = share;
         let eased = share * share * (3. - 2. * share);
-        let away = Val2::percent(if b % 2 == 1 { -110. } else { 110. } * eased, 0.);
+        let away = Val2::percent(card_leaves(b) * eased, 0.);
         if moved.translation != away {
             moved.translation = away;
         }
@@ -3348,6 +3353,14 @@ mod tests {
     /// ease (not a jump) that goes back when the message does.
     /// A card goes when the fainted Pokemon is gone (FireRed's FreeMonSpriteAfterFaintAnim hides its healthbox) and not before, slides out
     /// in 0.2 s, stays out until the next send-out clears `gone`, and slides back in; no step is a jump.
+    /// The foe's card is at the right of the picture and the player's at the left: each leaves by the edge it stands at.
+    #[test]
+    fn each_card_leaves_by_the_edge_it_stands_at() {
+        assert_eq!([0, 1, 2, 3].map(super::card_leaves), [-110., 110., -110., 110.]);
+        // The row of balls hangs from the half, so it keeps its place when the card goes.
+        assert!(matches!(super::super::party_balls::tray_home(1), super::CardPart::Half(1)));
+    }
+
     #[test]
     fn a_fainted_pokemons_card_slides_out_and_stays_out_until_the_next_send_out() {
         let mut share = 0.;

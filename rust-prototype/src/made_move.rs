@@ -24,6 +24,11 @@ pub struct Step {
     pub to: f32,
     /// A particle step that started earlier than it is shown: nothing of it is drawn before this frame.
     pub from: f32,
+    /// The degrees of a `camera_pan` or a `camera_orbit`.
+    pub angle: f32,
+    /// The lens command's place before the camera (`particle_lens`): how far ahead, and its offset.
+    pub length: f32,
+    pub ofs: [f32; 3],
     #[serde(rename = "do")]
     pub what: String,
     pub who: usize,
@@ -181,6 +186,9 @@ pub struct Picture {
     /// Let's Go, a mesh: the picture worn over this one, and both their wraps (`mirror`, `repeat`, `clamp`; across, down).
     #[serde(default)]
     pub second: Option<Box<Picture>>,
+    /// Let's Go, a card laid apart: the picture worn over those two.
+    #[serde(default)]
+    pub third: Option<Box<Picture>>,
     /// Let's Go, a part that bends: what scales its shift, where that is not the second picture's alpha.
     #[serde(default)]
     pub scale: Option<Box<Picture>>,
@@ -211,6 +219,12 @@ impl Picture {
             "subtract" => 2.,
             _ => 0.,
         }
+    }
+
+    /// The third picture's wraps, across and down (`wraps` says the first two).
+    pub fn third_wraps(&self) -> [f32; 2] {
+        let all = Picture { wrap: self.wrap.iter().skip(2).cloned().collect(), ..self.clone() }.wraps();
+        [all[0], all[1]]
     }
 
     /// The two pictures' wraps as the shader counts them, across and down of the first, then of the second: 0 as the sampler
@@ -314,6 +328,10 @@ pub struct Emitter {
     pub rotation_random: f32,
     /// Let's Go: `[times across, times down, across a frame, down a frame]` of the first two pictures (`laid`); empty: once, still.
     pub slide: Vec<[f32; 4]>,
+    /// Let's Go, a card of two pictures kept apart: where each lies (`placed`); empty: the pictures of `slide`.
+    pub places: Vec<Place>,
+    /// Let's Go, a shifting card: where its third picture lies (its first two lie by `slide`).
+    pub mask: Option<Place>,
     /// Brilliant Diamond: particles a frame where it fires steadily, bursts after the first (`[frame, count]`), and whether it
     /// starts over.
     pub rate: f32,
@@ -497,6 +515,34 @@ pub struct Look {
     /// Drawn with no depth test, over what stands before it.
     #[serde(default)]
     pub through: bool,
+    /// The edge light's strength where it stands apart from `rim`, held under one (a part with a highlight table).
+    #[serde(default)]
+    pub rim_gain: Option<f32>,
+    /// A part shaded and highlighted by its own tables, read against one light.
+    #[serde(default)]
+    pub lit: Option<LitBy>,
+}
+
+/// The shade and the highlight of an effect material (reports of its program): both tables are read by how squarely the surface
+/// faces the light, `half` of that from none to one.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+pub struct LitBy {
+    pub shade: [f32; 3],
+    pub shade_range: f32,
+    /// Its table's picture; none: the shade is how squarely it faces the light itself.
+    #[serde(default)]
+    pub shade_table: Option<String>,
+    pub glint: [f32; 3],
+    pub glint_range: f32,
+    pub glint_table: String,
+    /// Added after all.
+    #[serde(default)]
+    pub last: [f32; 3],
+    /// The gloss's picture, read at the first picture's places, and how sharp it is.
+    #[serde(default)]
+    pub gloss: Option<String>,
+    #[serde(default)]
+    pub gloss_power: f32,
 }
 
 impl Look {
@@ -636,6 +682,42 @@ pub struct Camera {
     pub to: Option<Shot>,
     pub k: f32,
     pub ease: u32,
+    /// The degrees the view before and the view now are turned (`camera_pan`, `camera_orbit`); a new view starts unturned.
+    pub turn_from: [f32; 2],
+    pub turn_to: [f32; 2],
+    /// The Pokemon the view before and the view now look at (`camera_look_at`); a new view looks where it says.
+    pub aim_from: Option<usize>,
+    pub aim_to: Option<usize>,
+}
+
+impl Camera {
+    /// The turn at share `k` of the way (the angle glides, not the places).
+    pub fn turn(&self, k: f32) -> [f32; 2] {
+        std::array::from_fn(|i| self.turn_from[i] + (self.turn_to[i] - self.turn_from[i]) * k)
+    }
+}
+
+/// The look point on its way from the Pokemon the view before looked at (`from`; none: its own point) to the one now.
+pub fn aimed_look(look: [f32; 3], from: Option<[f32; 3]>, to: Option<[f32; 3]>, k: f32) -> [f32; 3] {
+    let (from, to) = (from.unwrap_or(look), to.unwrap_or(look));
+    std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k)
+}
+
+/// The view `eye`, `look` turned about the upright: by `pan` degrees the look point goes round the eye, toward the side `target` stands
+/// on; by `orbit` degrees the eye goes round the look point (its sign as the file says it).
+pub fn turned_view(eye: [f32; 3], look: [f32; 3], target: [f32; 3], [pan, orbit]: [f32; 2]) -> ([f32; 3], [f32; 3]) {
+    // About y by `degrees`: ahead (+z) goes toward +x.
+    let round = |v: [f32; 3], degrees: f32| {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        [cos * v[0] + sin * v[2], v[1], cos * v[2] - sin * v[0]]
+    };
+    let from = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| a[i] - b[i]) };
+    let to = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| a[i] + b[i]) };
+    let (ahead, toward) = (from(look, eye), from(target, eye));
+    let side = if ahead[2] * toward[0] - ahead[0] * toward[2] < 0. { -1. } else { 1. };
+    let look = if pan != 0. { to(eye, round(ahead, pan * side)) } else { look };
+    let eye = if orbit != 0. { to(look, round(from(eye, look), orbit)) } else { eye };
+    (eye, look)
 }
 
 /// How far a camera is along its way at share `k` of its step's time, by the step's ease number. 8 runs fast first and 7 slow
@@ -647,6 +729,50 @@ pub fn eased(ease: u32, k: f32) -> f32 {
         8 => 1. - (1. - k) * (1. - k) * (1. - k),
         _ => k * k * (3. - 2. * k),
     }
+}
+
+/// One picture's own place on its card, as Let's Go's programs take it: how often it lies across and down, its slide a frame,
+/// where it starts and how far either way of that chance puts it (one number a particle).
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(default)]
+pub struct Place {
+    pub times: [f32; 2],
+    pub slide: [f32; 2],
+    pub at: [f32; 2],
+    pub chance: [f32; 2],
+    /// What `times` gains a frame, and by chance.
+    pub times_step: [f32; 2],
+    pub times_chance: [f32; 2],
+    /// Radians: a frame, at start, by chance.
+    pub turn: [f32; 3],
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Place { times: [1.; 2], slide: [0.; 2], at: [0.; 2], chance: [0.; 2], times_step: [0.; 2], times_chance: [0.; 2], turn: [0.; 3] }
+    }
+}
+
+/// How the three pictures of `places` lie at `age` frames on a card whose particle drew `chance` (0 to 1), as `laid` tells it, and
+/// how far each is turned:
+/// each about the card's middle, its place taken away. `wraps` (`Picture::wraps`): a mirrored or repeated picture's place is kept
+/// within two pictures, a clamped one's runs out.
+pub fn placed(places: &[Place], age: f32, chance: f32, wraps: [f32; 6]) -> ([[f32; 4]; 3], [f32; 3]) {
+    let of = |k: usize| places.get(k).copied().unwrap_or_default();
+    let lie = std::array::from_fn(|k| {
+        let p = of(k);
+        let times: [f32; 2] = std::array::from_fn(|a| p.times[a] + p.times_chance[a] * (1. + chance) + p.times_step[a] * age);
+        let at: [f32; 2] = std::array::from_fn(|a| {
+            let from = 0.5 - 0.5 * times[a] - (p.at[a] + p.chance[a] * (1. - 2. * chance) + p.slide[a] * age);
+            if wraps[2 * k + a] == 1. || wraps[2 * k + a] == 2. { from.rem_euclid(2.) } else { from }
+        });
+        [times[0], times[1], at[0], at[1]]
+    });
+    let turn = std::array::from_fn(|k| {
+        let [frame, start, by_chance] = of(k).turn;
+        (frame * age + start + by_chance * (1. + chance)).rem_euclid(std::f32::consts::TAU)
+    });
+    (lie, turn)
 }
 
 /// How the first two pictures of `slide` lie at `age` frames: `[times across, times down, slid across, slid down]`, the slide kept
@@ -698,6 +824,8 @@ pub struct Sprite {
     pub strip: Vec<([f32; 3], [f32; 4])>,
     /// A mesh whose pictures are laid more than once or slide: how each lies now (`laid`).
     pub lie: Option<[[f32; 4]; 2]>,
+    /// A card laid apart: how its third picture lies, and how far each of the three is turned (radians).
+    pub apart: Option<([f32; 4], [f32; 3])>,
 }
 
 impl Sprite {
@@ -964,7 +1092,7 @@ impl Made {
         }
         // Of records of one frame with two numbers the lower one plays; of two cameras numbered 112 and 113 the nearer one, a
         // stand-in for a choice the files do not show (moves/FORM.md, `variant`).
-        let far = |s: &Step| if s.what == "camera_to" && matches!(s.variant, 112 | 113) { (0..3).map(|i| (s.pos[i] - s.look[i]).powi(2)).sum() } else { 0_f32 };
+        let far = |s: &Step| if matches!(s.what.as_str(), "camera_to" | "camera_spot") && matches!(s.variant, 112 | 113) { (0..3).map(|i| (s.pos[i] - s.look[i]).powi(2)).sum() } else { 0_f32 };
         let lowest: Vec<bool> = steps
             .iter()
             .map(|s| !steps.iter().any(|o| o.what == s.what && o.at == s.at && o.handle == s.handle && o.variant != s.variant && (far(o), o.variant) < (far(s), s.variant)))
@@ -975,8 +1103,8 @@ impl Made {
         let (screen, mut files) = (game == "bdsp", file.files);
         for picture in files.values_mut().flatten().filter_map(|e| e.picture.as_mut()) {
             picture.screen = screen;
-            if let Some(second) = picture.second.as_mut() {
-                second.screen = screen;
+            for worn in [&mut picture.second, &mut picture.third].into_iter().flatten() {
+                worn.screen = screen;
             }
             if let Some(scale) = picture.scale.as_mut() {
                 scale.screen = screen;
@@ -1079,15 +1207,29 @@ impl Made {
     /// Whether the move's file places the camera anywhere (a `camera_reset` alone places nothing). One that never does is seen
     /// from the battle's home view for its length (D-1725).
     pub fn places_camera(&self) -> bool {
-        self.steps.iter().any(|s| matches!(s.what.as_str(), "camera_to" | "camera_pos"))
+        self.steps.iter().any(|s| matches!(s.what.as_str(), "camera_to" | "camera_spot" | "camera_pos" | "camera_pan" | "camera_orbit" | "camera_look_at"))
     }
 
     /// The camera at a frame: a step that takes no time is a cut.
     pub fn camera(&self, frame: f32) -> Camera {
-        let mut now = Camera { from: None, to: None, k: 1., ease: 0 };
+        let mut now = Camera { from: None, to: None, k: 1., ease: 0, turn_from: [0.; 2], turn_to: [0.; 2], aim_from: None, aim_to: None };
         for s in self.steps.iter().filter(|s| s.at <= frame) {
+            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            // A pan or an orbit turns whatever view stands, and holds until the next camera step.
+            if let Some(i) = ["camera_pan", "camera_orbit"].iter().position(|w| s.what == *w) {
+                let mut turn = now.turn_to;
+                turn[i] += s.angle;
+                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: turn, aim_from: now.aim_to, aim_to: now.aim_to };
+                continue;
+            }
+            if s.what == "camera_look_at" {
+                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: now.turn_to, aim_from: now.aim_to, aim_to: Some(s.who.min(1)) };
+                continue;
+            }
             let to = match s.what.as_str() {
                 "camera_to" => Some(Shot { who: s.who, node: s.node, eye: s.pos, look: s.look, fov: s.fov, own: false }),
+                // From a standing place: the user's (0), the target's (1), between them (2), by the place's own node.
+                "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false }),
                 "camera_reset" => None,
                 // Beside (or instead of) the camera before it. With none before it, a place beside is beside the battle's own (a
                 // reading: the axes taken are the user's); a place instead of it says nothing we can place.
@@ -1101,8 +1243,7 @@ impl Made {
                 },
                 _ => continue,
             };
-            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
-            now = Camera { from: now.to, to, k, ease: s.ease };
+            now = Camera { from: now.to, to, k, ease: s.ease, turn_from: now.turn_to, turn_to: [0.; 2], aim_from: now.aim_to, aim_to: None };
         }
         now
     }
@@ -1232,7 +1373,7 @@ impl Made {
     /// Whether the move has the camera at a frame: a shot of its own, or a shake of the one that stands.
     pub fn holds_camera(&self, frame: f32) -> bool {
         let at = self.camera(frame);
-        at.from.is_some() || at.to.is_some() || self.shake(frame) != 0.
+        at.from.is_some() || at.to.is_some() || at.turn_from != [0.; 2] || at.turn_to != [0.; 2] || at.aim_from.is_some() || at.aim_to.is_some() || self.shake(frame) != 0.
     }
 
     /// The camera shake's axis bits at a frame.
@@ -1377,6 +1518,18 @@ impl Made {
         models.sort_unstable();
         models.dedup();
         (pictures.into_values().collect(), models)
+    }
+
+    /// The table pictures its models' looks read, each once: asked for with the rest.
+    pub fn tables_drawn(&self) -> Vec<&str> {
+        let tables: std::collections::BTreeSet<&str> = self.looks.values().flat_map(HashMap::values).filter_map(|l| l.lit.as_ref())
+            .flat_map(|l| l.shade_table.as_deref().into_iter().chain(l.gloss.as_deref()).chain([l.glint_table.as_str()])).collect();
+        tables.into_iter().collect()
+    }
+
+    /// Those of them that are a gloss: pictures of colours.
+    pub fn glosses(&self) -> Vec<&str> {
+        self.looks.values().flat_map(HashMap::values).filter_map(|l| l.lit.as_ref()?.gloss.as_deref()).collect()
     }
 
     /// Whose shadow the move has taken away at a frame: the user's, the target's (`shadow_visible`).
@@ -1529,10 +1682,15 @@ impl Made {
         self.steps.iter().rev().find(|p| kind == "particle" && p.what == "particle_follow_model" && p.handle == handle && p.at <= frame).filter(|p| p.model >= 0)
     }
 
+    /// The lens command on a particle's handle by `frame` (it stays before the lens from its start on: a reading).
+    fn lens_step(&self, handle: u32, frame: f32) -> Option<&Step> {
+        self.steps.iter().rev().find(|p| p.what == "particle_lens" && p.handle == handle && p.at <= frame)
+    }
+
     /// Whether a particle step's effect stands in the lens's own space: a camera file's (`_cam`), which the game puts a hand's
     /// breadth ahead of the camera, and which no Pokemon's point places.
-    fn before_lens(&self, s: &Step) -> bool {
-        s.file.contains("_cam") && !self.steps.iter().any(|p| p.handle == s.handle && matches!(p.what.as_str(), "particle_place" | "particle_follow_model"))
+    fn before_lens(&self, s: &Step, frame: f32) -> bool {
+        self.lens_step(s.handle, frame).is_some() || s.file.contains("_cam") && !self.steps.iter().any(|p| p.handle == s.handle && matches!(p.what.as_str(), "particle_place" | "particle_follow_model"))
     }
 
     /// Every particle alive at a frame. `anchor` gives a Pokemon's point (the user 0, the target 1; the game's node number).
@@ -1540,10 +1698,15 @@ impl Made {
         let mut out = Vec::new();
         for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && s.from <= frame && frame <= s.to.max(s.at)) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
-            let lens = self.before_lens(s);
+            let lens = self.before_lens(s, frame);
             let middle = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
             let origin = |f: f32| {
                 let (mut world, facing) = if lens { self.placed("particle", s.handle, f, &middle) } else { self.placed("particle", s.handle, f, &anchor) };
+                // A carried particle's own place before the camera (x right, y up, z ahead), in the move's centimetres.
+                if let Some(c) = self.lens_step(s.handle, f) {
+                    let base = [c.ofs[0] / 100., c.ofs[1] / 100., (c.length - c.ofs[2]) / 100.];
+                    world = std::array::from_fn(|i| world[i] + base[i]);
+                }
                 let held = |what: &'static str| self.steps.iter().rev().find(move |p| p.what == what && p.handle == s.handle && p.at <= f);
                 // Turned to a Pokemon, it faces that one's point from where it stands; otherwise it keeps the way of its place,
                 // turned by its latest turn.
@@ -1905,7 +2068,18 @@ impl Made {
             rgba[3] *= view_fade_at(fade, 1.);
         }
         let view_fade = e.view_fade.filter(|_| e.mesh.is_some());
-        let sprite = Sprite { view_fade, file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, bend: bend_share(&e.bend_over, t), lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
+        let masked = e.picture.as_ref().is_some_and(|p| p.third.is_some()) && e.places.is_empty();
+        let apart = (!e.places.is_empty() || masked).then(|| {
+            let wraps = e.picture.as_ref().map_or([0.; 6], |p| {
+                let ([a, b, c, d], [x, y]) = (p.wraps(), p.third_wraps());
+                [a, b, c, d, x, y]
+            });
+            match masked {
+                true => placed(&[Place::default(), Place::default(), e.mask.unwrap_or_default()], age, r(30), wraps),
+                false => placed(&e.places, age, r(30), wraps),
+            }
+        });
+        let sprite = Sprite { apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| laid(&e.slide, age), |(lie, _)| [lie[0], lie[1]])) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
@@ -2520,6 +2694,53 @@ mod tests {
     }
 
     /// A move whose one particle file holds `emitter`, started on the user at frame 0.
+    #[test]
+    fn a_shifting_cards_third_picture_lies_by_its_mask_and_the_first_two_as_they_did() {
+        let m = lone(r#"{"count":1,"life":50,"size":[5,5,5],"slide":[[2,2,0,0],[1,1,0,0]],"shift":[0.1,0.1],"mask":{"times":[2,2]},"picture":{"file":"p","across":1,"down":1,"frames":1,"second":{"file":"q","across":1,"down":1,"frames":1},"third":{"file":"r","across":1,"down":1,"frames":1,"join":"add"}}}"#);
+        let born = &m.sprites(1., anchor)[0];
+        assert_eq!(born.lie.expect("laid")[0], [2., 2., 0., 0.]);
+        let (third, turns) = born.apart.expect("the mask");
+        assert_eq!((third, turns), ([2., 2., -0.5, -0.5], [0.; 3]));
+    }
+
+    #[test]
+    fn an_emitter_says_where_each_of_its_two_pictures_lies() {
+        let m = lone(r#"{"count":1,"life":50,"size":[5,5,5],"places":[{"slide":[0,-0.036],"chance":[1,1]},{"times":[2,1]}]}"#);
+        let of = &m.files["f"][0].places;
+        assert_eq!((of[0].times, of[0].slide, of[0].chance, of[1].times, of[1].at), ([1., 1.], [0., -0.036], [1., 1.], [2., 1.], [0., 0.]));
+    }
+
+    #[test]
+    fn a_picture_is_laid_about_the_cards_middle_and_its_place_and_slide_are_taken_away() {
+        let one = Place { times: [2., 2.], slide: [0.1, 0.1], at: [0.25, 0.25], chance: [0.; 2], ..Default::default() };
+        let [first, second, _] = placed(&[one], 3., 0.5, [3.; 6]).0;
+        let at = -0.5 - 0.55;
+        assert!(first.iter().zip([2., 2., at, at]).all(|(a, b)| (a - b).abs() < 1e-5), "{first:?}");
+        assert_eq!(second, [1., 1., 0., 0.], "a picture with no place lies once");
+        // Mirrored and repeated ones come round; a clamped one runs out.
+        assert!((placed(&[one], 3., 0.5, [1.; 6]).0[0][2] - (at + 2.)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_picture_turns_and_its_times_change_with_age() {
+        let one = Place { turn: [0.1, std::f32::consts::FRAC_PI_2, 0.], times_step: [0.5, 0.], ..Default::default() };
+        let (lie, turn) = placed(&[Place::default(), Place::default(), one], 2., 0.5, [3.; 6]);
+        assert!((turn[2] - (std::f32::consts::FRAC_PI_2 + 0.2)).abs() < 1e-5 && turn[0] == 0., "{turn:?}");
+        assert!((lie[2][0] - 2.).abs() < 1e-5 && (lie[2][2] + 0.5).abs() < 1e-5, "{:?}", lie[2]);
+        assert_eq!(lie[0], [1., 1., 0., 0.]);
+    }
+
+    #[test]
+    fn each_particle_has_its_own_chance_place_and_keeps_it() {
+        let m = lone(r#"{"count":2,"life":50,"size":[5,5,5],"places":[{"chance":[1,1]},{}],"picture":{"file":"p","across":1,"down":1,"frames":1,"wrap":[["clamp","clamp"],["clamp","clamp"]]}}"#);
+        let at = |frame: f32| m.sprites(frame, anchor).iter().map(|s| s.lie.expect("laid")[0][2]).collect::<Vec<_>>();
+        let (born, later) = (at(1.), at(20.));
+        assert_eq!(born.len(), 2);
+        assert_ne!(born[0], born[1]);
+        assert!(born.iter().all(|a| a.abs() <= 1.), "{born:?}");
+        assert_eq!(born, later);
+    }
+
     fn lone(emitter: &str) -> Made {
         Made::parse(&format!(
             r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[{{"at":0,"to":50,"do":"particle","handle":1,"file":"f"}},
@@ -3268,6 +3489,19 @@ mod tests {
     }
 
     #[test]
+    fn a_part_lit_by_its_tables_says_them_and_asks_for_them() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":10,"steps":[]},"files":{},"looks":{"models/a.glb":{"m":{"rim":[1,0,0],"power":2,"rim_gain":3,
+               "lit":{"shade":[0.5,0.5,0.5],"shade_range":1.081,"shade_table":"pictures/lit_lt.png","glint":[1,1,1],"glint_range":1.226,"glint_table":"pictures/lit_ht.png"}}}}}"#,
+        )
+        .expect("the made-up move reads");
+        let look = look_in(&m.looks("models/a.glb"), "m").unwrap();
+        let lit = look.lit.unwrap();
+        assert_eq!((look.rim_gain, lit.shade_range, lit.glint_range, lit.last), (Some(3.), 1.081, 1.226, [0.; 3]));
+        assert_eq!(m.tables_drawn(), ["pictures/lit_ht.png", "pictures/lit_lt.png"]);
+    }
+
+    #[test]
     fn an_emitter_that_bends_what_is_behind_it_says_how_strongly() {
         let m = Made::parse(
             r#"{"format":1,"move":{"rate":30,"end":10,"steps":[]},"files":{"f":[{"count":1,"life":1,"bend":[0.2,0.1]},{"count":1,"life":1}]}}"#,
@@ -3824,6 +4058,66 @@ mod tests {
         assert_eq!(of(""), 0.);
         assert_eq!(of(r#","turn_random":6.2832"#), 0.);
         assert!((of(r#","rotation":3.1416"#) - std::f32::consts::PI).abs() < 1e-3);
+    }
+
+    /// `camera_pan` turns the view where it stands, toward the side its target is on; `camera_orbit` takes the eye round what it looks at.
+    #[test]
+    fn a_pan_turns_the_view_where_it_stands() {
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-3);
+        let (eye, look) = turned_view([0.; 3], [0., 0., 10.], [5., 0., 10.], [7., 0.]);
+        assert!(eye == [0.; 3] && near(look, [1.2187, 0., 9.9255]), "{look:?}");
+        assert!(near(turned_view([0.; 3], [0., 0., 10.], [5., 0., 10.], [3.5, 0.]).1, [0.6105, 0., 9.9813]));
+        assert!(near(turned_view([0.; 3], [0., 0., 10.], [-5., 0., 10.], [7., 0.]).1, [-1.2187, 0., 9.9255]), "the other side");
+    }
+
+    #[test]
+    fn an_orbit_goes_round_what_it_looks_at() {
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-2);
+        let (eye, look) = turned_view([300., 0., 0.], [0.; 3], [0.; 3], [0., -80.]);
+        assert!(look == [0.; 3] && near(eye, [52.09, 0., 295.44]), "{eye:?}");
+        let (eye, _) = turned_view([0., 120., -450.], [0., -10., 0.], [0.; 3], [0., -180.]);
+        assert!(near(eye, [0., 120., 450.]), "{eye:?}");
+    }
+
+    #[test]
+    fn a_move_with_a_pan_alone_places_its_camera() {
+        let m = Made::parse(r#"{"format":1,"move":{"rate":30,"end":120,"steps":[{"at":41,"to":59,"do":"camera_pan","angle":7},{"at":79,"to":110,"do":"camera_reset"}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        assert!(m.places_camera() && m.holds_camera(50.) && !m.holds_camera(10.));
+        let (at, after) = (m.camera(59.), m.camera(110.));
+        assert_eq!((at.turn_from, at.turn_to, after.turn_from, after.turn_to), ([0.; 2], [7., 0.], [7., 0.], [0.; 2]));
+        assert!(m.camera(80.).turn(0.)[0] > 0., "the reset glides back from the pan");
+    }
+
+    /// `camera_look_at`: the place stays; the look point glides to the Pokemon's middle.
+    #[test]
+    fn a_look_at_turns_to_the_pokemon_and_keeps_its_place() {
+        let (look, middle) = ([200., 100., 0.], [-150., 50., 0.]);
+        assert_eq!(aimed_look(look, None, Some(middle), 1.), middle);
+        assert_eq!(aimed_look(look, None, Some(middle), 0.5), [25., 75., 0.]);
+        assert_eq!(aimed_look(look, Some(middle), None, 1.), look, "the next camera step takes it back");
+        let m = Made::parse(r#"{"format":1,"move":{"rate":30,"end":60,"steps":[{"at":0,"to":10,"do":"camera_look_at","who":1},{"at":20,"to":20,"do":"camera_reset"}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        assert!(m.places_camera() && m.holds_camera(5.));
+        assert_eq!((m.camera(10.).aim_to, m.camera(20.).aim_to, m.camera(20.).aim_from), (Some(1), None, Some(1)));
+    }
+
+    /// The lens command (`particle_lens`) puts its particle before the lens at (ofs x, ofs y, length less ofs z); another handle's stays in the world.
+    #[test]
+    fn a_lens_command_puts_its_particle_before_the_lens() {
+        let of = |length: f32, ofs: &str, handle: u32| {
+            let text = format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":60,"steps":[{{"at":0,"to":60,"do":"particle","handle":{handle},"file":"f"}},
+                  {{"at":0,"to":60,"do":"particle_lens","handle":9,"length":{length},"ofs":{ofs}}}]}},"files":{{"f":[{{"count":1,"life":20,"size":[1,1,1]}}]}}}}"#
+            );
+            let s = Made::parse(&text).expect("the made-up move reads").sprites(0., anchor).remove(0);
+            (s.lens, s.pos)
+        };
+        // Computed places: compared within a hundredth of a millimetre, never to the last digit.
+        for (got, want) in [(of(30., "[0,-3,0]", 9), [0., -0.03, 0.3]), (of(0., "[0,0,-100]", 9), [0., 0., 1.])] {
+            assert!(got.0 && (0..3).all(|i| (got.1[i] - want[i]).abs() < 1e-5), "{got:?} {want:?}");
+        }
+        assert!(!of(30., "[0,-3,0]", 1).0);
     }
 
     /// A camera file's particle that no Pokemon places stands in the lens's own space: so far ahead of the camera, wherever the Pokemon are.

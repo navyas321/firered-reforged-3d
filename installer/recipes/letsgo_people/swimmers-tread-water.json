@@ -1,0 +1,7 @@
+{
+  "id": "swimmers-tread-water",
+  "areas": "all",
+  "changes": "Setup lends the three swimmer models the player's own treading-water motion",
+  "gains": "Swimmers can tread water upright",
+  "at": "2.2.1"
+}

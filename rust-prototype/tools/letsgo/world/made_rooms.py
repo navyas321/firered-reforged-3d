@@ -1,13 +1,12 @@
-"""The walls of a room Let's Go has none for, made by rule in its cells (design-added-places M6): a flat face from the floor to the donor
-wall's height wherever a wall cell lies north, west or east of the floor, and on the south a sill no higher than the camera's line to the feet
-of a player on the cell before it (the walls stay solid and nothing fades, D-1550)."""
+"""The walls and counters of a room Let's Go has none for, made by rule in its cells (design-added-places M6): one height field over the room
+(field()), a face wherever a shut cell stands higher than its neighbour, and a top on every one lower than the wall. The south side is open:
+a sill there is no higher than the camera's line to the feet of a player on the cell before it (nothing fades, D-1550)."""
 import math
 import struct
 
 UNITS = 100      # as gfbmdl gives positions
 TALL = 3.0      # D-1665: how high a made wall stands where its donor's cuts say none
 UNDER = -0.3      # how far under the floor the black lies south of a room
-SIDES = ((0, 1), (1, 0), (-1, 0), (0, -1))      # from a wall cell to its floor: the floor south, east, west, north of it
 
 
 def sill(pitch):
@@ -15,13 +14,8 @@ def sill(pitch):
     return math.floor(50 * math.tan(math.radians(pitch))) / 100
 
 
-INNER = 0.8      # how high a wall cell inside a room stands at most: a counter's height, with its own top (BUG-147b0868)
-
-
-def inside(floor, x, z):
-    """A wall cell inside the room, not of its outer wall: floor on both its sides, across or along, however thick the block."""
-    across, along = [a for a, b in floor if b == z], [b for a, b in floor if a == x]
-    return any(c and min(c) < at < max(c) for c, at in ((across, x), (along, z)))
+COUNTER = PARTITION = 0.74      # a counter, and a wall FireRed draws across a room: a player north of one is hidden to the knee at most
+NEAR = ((0, 1), (1, 0), (-1, 0), (0, -1))      # a cell's four sides: south, east, west, north
 
 
 def capped(floor, x, z, height, pitch):
@@ -33,51 +27,113 @@ def capped(floor, x, z, height, pitch):
     return min(height, math.floor(100 * (z - (max(north) + 0.5)) * math.tan(math.radians(pitch))) / 100)
 
 
-def walls(cells, height, pitch, repeat=1.0, stood=(), shown=()):
-    """[(wall cell, 'wall' | 'sill', [(point, picture point)] x 4, the way it looks)] of a room whose rows are `cells`: '.' floor, '~' water (floor too, but with no wall at the grid's edge), any other a wall. `shown`: wall cells somebody or a ball stands on, seen over the walls south of them as floor is."""
-    rows = len(cells)
-    floor = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c in '.~'}
-    water = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
-    wide = max((len(row) for row in cells), default=0)
-    out = []
-    # past the grid's north, west and east edges is wall too: a floor that reaches an edge leaves no cell of the grid for it
-    for z in range(-1, rows):
+def floors(cells, shown=()):
+    """The walked cells of a room whose rows are `cells` ('.' floor, '~' water), with the shut cells `shown`: a thing's, a person's or a
+    ball's."""
+    return {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c in '.~'} | set(shown)
+
+
+def field(cells, counters, height, pitch, shown=()):
+    """{shut cell: ('wall' | 'counter' | 'partition' | 'sill', how high it stands)} of the room and of the ring of wall past its north, west
+    and east edges. `counters`: the cells of FireRed's counter behaviour."""
+    floor, counters = floors(cells, shown), set(counters)
+    rows, wide = len(cells), max((len(row) for row in cells), default=0)
+    out = {}
+    for z in range(-1, rows):      # north first: a sill takes its height from the sill cell north of it
         for x in range(-1, wide + 1):
-            if (x, z) in floor or ((x, z) in stood and inside(floor, x, z)):      # a thing stands there: no block over it
+            if (x, z) in floor:
                 continue
-            lit = [(dx, dz) for dx, dz in SIDES if (x + dx, z + dz) in floor]
-            if not (0 <= z < rows and 0 <= x < len(cells[z])):      # a harbour's hall stands open to the sea: no wall at its water's edge
-                lit = [(dx, dz) for dx, dz in lit if (x + dx, z + dz) not in water]
-            high = capped(floor | set(shown), x, z, height, pitch)
-            if inside(floor, x, z):
-                high = min(high, INNER)
-            south = high < height      # a low wall, with its top (the second row of a thick one between two passages too)
-            for dx, dz in lit:
-                cx, cz = x + 0.5 + dx / 2, z + 0.5 + dz / 2
-                ax, az = dz / 2, -dx / 2      # along the face, left to right as it is looked at (so wound to be seen from there)
-                ends = ((cx - ax, cz - az), (cx + ax, cz + az))
-                corners = [((ends[0][0], 0.0, ends[0][1]), (0.0, 0.0)), ((ends[1][0], 0.0, ends[1][1]), (repeat, 0.0)),
-                           ((ends[1][0], high, ends[1][1]), (repeat, high * repeat)), ((ends[0][0], high, ends[0][1]), (0.0, high * repeat))]
-                out.append(((x, z), 'sill' if south else 'wall', corners, (dx, 0, dz)))
-            if south:      # its top, seen from above
-                top = [(x, z + 1), (x + 1, z + 1), (x + 1, z), (x, z)]
-                out.append(((x, z), 'sill', [((px, high, pz), (px * repeat, pz * repeat)) for px, pz in top], (0, 1, 0)))
+            off = not (0 <= z < rows and 0 <= x < len(cells[z]))
+            north = any(a == x and b < z for a, b in floor)
+            if off or not north:
+                out[(x, z)] = ('wall', height)
+            elif (x, z) in counters or any((x + dx, z + dz) in counters for dx, dz in NEAR):
+                out[(x, z)] = ('counter', COUNTER)
+            elif any(a == x and b > z for a, b in floor):
+                out[(x, z)] = ('partition', PARTITION)
+            elif out.get((x, z - 1), ('',))[0] == 'sill':
+                out[(x, z)] = out[(x, z - 1)]
+            else:
+                out[(x, z)] = ('sill', capped(floor, x, z, height, pitch))
     return out
 
 
-def lid(cells, height, reach, south, pitch=None, stood=()):
-    """walls()'s rows of the black that closes a room (D-1665): flat at the walls' `height` over its wall cells and `reach` cells past the grid
-    north, west and east, and at UNDER `south` cells past it to the south, and over a south wall, under the floor's level."""
+def walls(cells, height, pitch, repeat=1.0, stood=(), shown=(), counters=()):
+    """[(shut cell, 'wall' | 'cap' | 'counter' | 'black', [(point, picture point)] x 4, the way it looks)] of a room whose rows are `cells`:
+    '.' floor, '~' water (floor too, but with no wall at the grid's edge), any other shut. `stood`, `shown`: shut cells a thing takes, or
+    somebody or a ball stands on: nothing is drawn over them. The second item is the picture a quad wears."""
     rows, wide = len(cells), max((len(row) for row in cells), default=0)
-    floor = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.'}
+    water = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
+    heights = field(cells, counters, height, pitch, set(stood) | set(shown))
+    out = []
+    for (x, z), (kind, high) in heights.items():
+        off = not (0 <= z < rows and 0 <= x < len(cells[z]))
+        for dx, dz in NEAR:
+            near = (x + dx, z + dz)
+            if near in heights:
+                low = heights[near][1]
+            elif -1 <= near[0] <= wide and -1 <= near[1] < rows:      # floor
+                if off and near in water:      # a harbour's hall stands open to the sea: no wall at its water's edge
+                    continue
+                low = 0.0
+            else:
+                continue      # past the ring, or the open south
+            if low >= high:
+                continue
+            cx, cz = x + 0.5 + dx / 2, z + 0.5 + dz / 2
+            ax, az = dz / 2, -dx / 2      # along the face, left to right as it is looked at (so wound to be seen from there)
+            ends = ((cx - ax, cz - az), (cx + ax, cz + az))
+            corners = [((ends[0][0], low, ends[0][1]), (0.0, low * repeat)), ((ends[1][0], low, ends[1][1]), (repeat, low * repeat)),
+                       ((ends[1][0], high, ends[1][1]), (repeat, high * repeat)), ((ends[0][0], high, ends[0][1]), (0.0, high * repeat))]
+            out.append(((x, z), 'counter' if kind == 'counter' else 'wall', corners, (dx, 0, dz)))
+        if high < height:      # its top, seen from above
+            if kind == 'counter':
+                wears = 'counter'
+            elif kind == 'sill' and heights.get((x, z - 1), ('',))[0] == 'sill':
+                wears = 'black'
+            else:
+                wears = 'cap'
+            top = [(x, z + 1), (x + 1, z + 1), (x + 1, z), (x, z)]
+            out.append(((x, z), wears, [((px, high, pz), (px * repeat, pz * repeat)) for px, pz in top], (0, 1, 0)))
+    return out
+
+
+def gaps(heights, quads, water=()):
+    """[(cell, side, from, to)]: the upright strips between a shut cell of field() and a lower neighbour that no face of walls() covers."""
+    rows = max((z for _, z in heights), default=-1) + 1
+    wide = max((x for x, _ in heights), default=0)
+    faces = {}
+    for cell, _, corners, normal in quads:
+        if not normal[1]:
+            ys = [p[1] for p, _ in corners]
+            faces.setdefault((cell, (normal[0], normal[2])), []).append((min(ys), max(ys)))
+    out = []
+    for (x, z), (_, high) in heights.items():
+        for dx, dz in NEAR:
+            near = (x + dx, z + dz)
+            if near in heights:
+                low = heights[near][1]
+            elif -1 <= near[0] <= wide and -1 <= near[1] < rows and not (near in water and (x in (-1, wide) or z == -1)):
+                low = 0.0
+            else:
+                continue
+            if low < high and not any(a <= low and b >= high for a, b in faces.get(((x, z), (dx, dz)), ())):
+                out.append(((x, z), (dx, dz), low, high))
+    return out
+
+
+def lid(cells, height, reach, south, pitch=None, stood=(), shown=()):
+    """walls()'s rows of the black that closes a room (D-1665): flat at the walls' `height` over its full-height cells and `reach` cells past
+    the grid north, west and east, and at UNDER `south` cells past it to the south, under the floor's level. A lower cell has its own top."""
+    rows, wide = len(cells), max((len(row) for row in cells), default=0)
+    floor = floors(cells, set(stood) | set(shown))
     out = []
     for z in range(-reach, rows + south):
         for x in range(-reach, wide + reach):
-            if (x, z) in floor or inside(floor, x, z):      # an inner run shows its own top (or the thing on it does)
+            off = not (0 <= z < rows and 0 <= x < len(cells[z]))
+            if (x, z) in floor or (not off and any(a == x and b < z for a, b in floor)):
                 continue
-            below = z >= rows or (any((x, n) in floor for n in range(z)) and not any((x, n) in floor for n in range(z + 1, rows)))
-            low = pitch is not None and capped(floor, x, z, height, pitch) < height      # over a low wall: its own top is seen
-            y = UNDER if below or low else height
+            y = UNDER if z >= rows else height
             top = [(x, z + 1), (x + 1, z + 1), (x + 1, z), (x, z)]
             out.append(((x, z), 'lid', [((px, y, pz), (px, pz)) for px, pz in top], (0, 1, 0)))
     return out

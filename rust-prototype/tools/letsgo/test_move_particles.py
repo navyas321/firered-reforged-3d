@@ -863,6 +863,14 @@ def test_a_material_that_fades_by_how_it_faces_the_eye_holds_its_move():
     assert 'fresnel' not in bd_particles.emitter('made', system(), {'_FresnelAlphaType': 0.0}).get('unread', ())
 
 
+def test_a_fragment_fresnel_fades_the_part_between_its_two_numbers_by_the_view_angle():
+    # `_FresnelAlphaRef` with type 1: the two numbers of the fade by how squarely the surface faces the eye, what the game draws as `view_fade`.
+    e = bd_particles.emitter('made', system(), {'_FresnelAlphaType': 1.0, '_fresnel': [0.01, 0.3]})
+    assert e['view_fade'] == [0.01, 0.3] and 'fresnel' not in e.get('unread', ())
+    other = bd_particles.emitter('made', system(), {'_FresnelAlphaType': 2.0, '_fresnel': [0.0, 1.0]})
+    assert 'view_fade' not in other and 'fresnel' in other['unread']
+
+
 def test_a_pictures_repeat_and_slide_are_read_for_its_first_two_pictures():
     # Tail Whip, Sand Attack, String Shot, Confusion: a mesh wears a picture laid several times over it, sliding, and the second
     # picture moves on its own. Per picture: times across and down, then how far across and down it slides a frame.
@@ -1188,3 +1196,21 @@ def test_each_picture_of_a_lets_go_emitter_slides_by_its_own_sets_numbers():
     e = lg_particles.emitter('made', block(floats=[(0x2c0, 0.0), (0x2c4, 0.5), (0x2e0, 5.0), (0x2e4, 1.0), (0x310, 0.25), (0x330, 3.0),
                                                    (0x334, 2.0), (0x360, 0.75)]))
     assert e['slide'] == [[5.0, 1.0, 0.0, 0.5], [3.0, 2.0, 0.25, 0.0]]
+
+
+def test_each_pictures_place_is_read_from_its_own_set():
+    # A picture's set is at 0x2c0 + 0x50 k: slide a frame, place at start, place by chance, times' change, times, times by chance, turn.
+    b = block(floats=[(0x2c4, -0.036), (0x2d0, 1.0), (0x2d4, 1.0), (0x2e0, 1.0), (0x2e4, 1.0),
+                      (0x310, 0.25), (0x318, 0.5), (0x330, 2.0), (0x334, 1.0), (0x340, 0.5)])
+    assert lg_particles.places_of(b) == [{'slide': [0.0, -0.036], 'chance': [1.0, 1.0]},
+                                         {'slide': [0.25, 0.0], 'at': [0.5, 0.0], 'times': [2.0, 1.0], 'turn': [0.5, 0.0, 0.0]}, {}]
+
+
+def test_the_third_pictures_set_is_read_at_0x360():
+    b = block(floats=[(0x360, 0.125), (0x394, 1.5707964)])
+    assert lg_particles.places_of(b) == [{}, {}, {'slide': [0.125, 0.0], 'turn': [0.0, 1.5708, 0.0]}]
+
+
+def test_pictures_that_lie_once_and_stand_are_given_no_place():
+    assert lg_particles.places_of(block(floats=[(0x2e0, 1.0), (0x2e4, 1.0), (0x330, 1.0), (0x334, 1.0)])) is None
+    assert lg_particles.places_of(block()) is None
