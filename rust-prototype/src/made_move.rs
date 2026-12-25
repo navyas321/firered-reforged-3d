@@ -1707,18 +1707,33 @@ impl Made {
     }
 }
 
-/// The moves Setup made under `made` (`<number>.json`), each under the game's name for that number. Which moves are made is
-/// Setup's to say; a file under a number no shipped move has is left alone.
-fn made_files(made: &std::path::Path) -> Vec<(&'static str, u32)> {
+/// Let's Go's own sequences of the status conditions (es001 to es007, made under those names), each with the name the battle asks
+/// its look by. No file of a curse or a nightmare was found: those keep our look.
+const STATUS_FILES: [(&str, &str); 7] = [
+    ("es001", "B_ANIM_STATUS_SLP"),
+    ("es002", "B_ANIM_STATUS_PSN"),
+    ("es003", "B_ANIM_STATUS_BRN"),
+    ("es004", "B_ANIM_STATUS_FRZ"),
+    ("es005", "B_ANIM_STATUS_PRZ"),
+    ("es006", "B_ANIM_STATUS_CONFUSION"),
+    ("es007", "B_ANIM_STATUS_INFATUATION"),
+];
+
+/// The files Setup made under `made`, each as (the name it is played by, its file's stem): a status's sequence (`STATUS_FILES`)
+/// and `<number>.json` under the game's name for that number. Which are made is Setup's to say; a file under a number no shipped
+/// move has is left alone.
+fn made_files(made: &std::path::Path) -> Vec<(&'static str, String)> {
     let Ok(entries) = std::fs::read_dir(made) else { return Vec::new() };
-    let numbers: Vec<u32> = entries.filter_map(|e| e.ok()?.file_name().to_str()?.strip_suffix(".json")?.parse().ok()).collect();
-    if numbers.is_empty() {
-        return Vec::new();
+    let stems: Vec<String> = entries.filter_map(|e| Some(e.ok()?.file_name().to_str()?.strip_suffix(".json")?.to_string())).collect();
+    let mut out: Vec<(&'static str, String)> = STATUS_FILES.iter().filter(|(stem, _)| stems.iter().any(|s| s == stem)).map(|&(stem, name)| (name, stem.to_string())).collect();
+    let numbers: Vec<u32> = stems.iter().filter_map(|s| s.parse().ok()).collect();
+    if !numbers.is_empty() {
+        // FireRed's numbers and, above them, the added moves' (core::Data::source).
+        let ids = crate::core::Data::source().ids;
+        let names: HashMap<u32, &'static str> = crate::move_looks::looks().moves.keys().filter_map(|name| Some((u32::from(*ids.get(name)?), name.as_str()))).collect();
+        out.extend(numbers.into_iter().filter_map(|n| Some((*names.get(&n)?, n.to_string()))));
     }
-    // FireRed's numbers and, above them, the added moves' (core::Data::source).
-    let ids = crate::core::Data::source().ids;
-    let names: HashMap<u32, &'static str> = crate::move_looks::looks().moves.keys().filter_map(|name| Some((u32::from(*ids.get(name)?), name.as_str()))).collect();
-    numbers.into_iter().filter_map(|n| Some((*names.get(&n)?, n))).collect()
+    out
 }
 
 static MADE: std::sync::OnceLock<HashMap<&'static str, Made>> = std::sync::OnceLock::new();
@@ -1726,8 +1741,8 @@ static MADE: std::sync::OnceLock<HashMap<&'static str, Made>> = std::sync::OnceL
 /// The made moves of an asset folder; a file that is not there or does not read leaves its move with our look, the latter said.
 pub fn read(assets: &std::path::Path) -> HashMap<&'static str, Made> {
     let mut out = HashMap::new();
-    for (name, number) in made_files(&assets.join("letsgo_effects/made")) {
-        let path = assets.join(format!("letsgo_effects/made/{number}.json"));
+    for (name, stem) in made_files(&assets.join("letsgo_effects/made")) {
+        let path = assets.join(format!("letsgo_effects/made/{stem}.json"));
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         match Made::parse(&text) {
             Ok(mut made) => {
