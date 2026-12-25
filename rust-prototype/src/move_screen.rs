@@ -331,6 +331,30 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
     out
 }
 
+/// The material of a sheet of a look: a flat colour over what is behind it. Unlit: it takes no shadow and no light of the scene.
+fn sheet() -> StandardMaterial {
+    StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, double_sided: true, fog_enabled: false, ..default() }
+}
+
+/// The two veils of a darkening, one colour: the standing one and the ground's.
+fn spawn_tint(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
+    let quad = meshes.add(Rectangle::new(1., 1.));
+    let material = materials.add(sheet());
+    c.spawn((veil(TintQuad), Mesh3d(quad), MeshMaterial3d(material.clone()), Transform::default(), Visibility::Hidden));
+    // The ground's veil has a mesh of its own: it is laid over the ground corner by corner (`draped`).
+    let lying = meshes.add(veil_mesh(draped(&Transform::default(), &|_, _| 0.)));
+    c.spawn((veil(TintQuad), on_the_ground(), Mesh3d(lying), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
+}
+
+/// The backdrop's veil and its stripes.
+fn spawn_backdrop(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
+    let quad = meshes.add(Rectangle::new(1., 1.));
+    for index in 0..=STRIPES {
+        let material = materials.add(sheet());
+        c.spawn((veil(Backdrop { index }), Mesh3d(quad.clone()), MeshMaterial3d(material), Transform::default()));
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn update(
     mut c: Commands,
@@ -375,12 +399,7 @@ pub(super) fn update(
         tint_distance(out.tint_on_backdrop, &battlers, battle_strip::back_room())
     });
     if tint.is_empty() && want.is_some() {
-        let quad = meshes.add(Rectangle::new(1., 1.));
-        let material = materials.add(StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, double_sided: true, fog_enabled: false, ..default() });
-        c.spawn((veil(TintQuad), Mesh3d(quad), MeshMaterial3d(material.clone()), Transform::default(), Visibility::Hidden));
-        // The ground's veil has a mesh of its own: it is laid over the ground corner by corner (`draped`).
-        let lying = meshes.add(veil_mesh(draped(&Transform::default(), &|_, _| 0.)));
-        c.spawn((veil(TintQuad), on_the_ground(), Mesh3d(lying), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
+        spawn_tint(&mut c, &mut meshes, &mut materials);
     }
     // Big enough to fill any view from that far (6 metres across at TINT_DISTANCE).
     let size = 6. / TINT_DISTANCE * tint_at;
@@ -439,11 +458,7 @@ pub(super) fn update(
     };
     let Some((cam_pos, rotation)) = cam_pose else { return };
     if backdrop.is_empty() {
-        let quad = meshes.add(Rectangle::new(1., 1.));
-        for index in 0..=STRIPES {
-            let material = materials.add(StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, double_sided: true, fog_enabled: false, ..default() });
-            c.spawn((veil(Backdrop { index }), Mesh3d(quad.clone()), MeshMaterial3d(material), Transform::default()));
-        }
+        spawn_backdrop(&mut c, &mut meshes, &mut materials);
         last.backdrop_key = None;
         return;
     }
@@ -656,16 +671,28 @@ fn restore(
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
     use super::*;
 
-    /// BUG-5e1a7b44: no sheet of a look's darkening casts a shadow. Where one does, the floor behind it falls by two shares and
-    /// the wall and the near floor by one.
+    /// BUG-5e1a7b44: no sheet of a look's darkening or backdrop, as the game spawns them, casts a shadow (where one did, the floor
+    /// behind it fell by two shares and the wall and the near floor by one) or can take one (it is unlit).
     #[test]
-    fn no_veil_of_a_look_casts_a_shadow() {
+    fn no_veil_of_a_look_casts_a_shadow_or_takes_one() {
         let mut world = World::new();
-        let ids = [world.spawn(veil(TintQuad)).id(), world.spawn((veil(TintQuad), on_the_ground())).id(), world.spawn(veil(Backdrop { index: 0 })).id()];
-        for id in ids {
-            assert!(world.get::<bevy::light::NotShadowCaster>(id).is_some(), "a veil casts the sun's shadow over the floor behind it");
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world
+            .run_system_once(|mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>| {
+                spawn_tint(&mut c, &mut meshes, &mut materials);
+                spawn_backdrop(&mut c, &mut meshes, &mut materials);
+            })
+            .expect("the system runs");
+        let mut q = world.query::<(&MeshMaterial3d<StandardMaterial>, Has<bevy::light::NotShadowCaster>, Has<TintQuad>)>();
+        let sheets: Vec<_> = q.iter(&world).map(|(m, quiet, tint)| (m.0.clone(), quiet, tint)).collect();
+        assert_eq!((sheets.iter().filter(|s| s.2).count(), sheets.len()), (2, 2 + 1 + STRIPES), "two veils, the backdrop and its stripes");
+        for (material, quiet, _) in sheets {
+            assert!(quiet, "a sheet casts the sun's shadow over what is behind it");
+            assert!(world.resource::<Assets<StandardMaterial>>().get(&material).expect("its material").unlit, "a sheet takes the scene's shadows");
         }
     }
 
