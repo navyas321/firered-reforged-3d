@@ -35,6 +35,7 @@ mod truck_draw;
 mod desk_egg;
 mod battle_director;
 mod battle_flow_smoke;
+mod battle_sight;
 mod battle_strip;
 mod battle_onlookers;
 mod sound_proof;
