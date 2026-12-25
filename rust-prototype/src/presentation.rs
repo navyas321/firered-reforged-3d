@@ -5455,7 +5455,7 @@ fn next_look(look: (Option<u16>, bool), focus: Option<u16>, drawn: bool, active:
     }
 }
 /// Whether the one framed is near enough to RED to be framed WITH him.
-fn pair_near(red: [f32; 2], at: [f32; 2]) -> bool {
+pub(super) fn pair_near(red: [f32; 2], at: [f32; 2]) -> bool {
     let d = (at[0] - red[0]).hypot(at[1] - red[1]);
     d > 0.2 && d <= PAIR_RANGE
 }

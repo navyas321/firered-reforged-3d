@@ -345,6 +345,41 @@ pub(super) fn hide_due(who: u16, hides: bool) {
     });
 }
 
+/// Whether the one who speaks is behind something in play's own view (the game's shot: the camera at home, a pair near him framed and
+/// turned to by the game's rule, and its own sight test on the drawn place's solid heights). `red` and `other`: ground position and
+/// the ground's height there; `view`: the place's pitch and boom.
+fn speaker_hidden(top: impl Fn(Cell) -> Option<f32>, red: ([f32; 2], f32), other: ([f32; 2], f32), view: (f32, f32)) -> bool {
+    use crate::presentation::{boom_direction, eye_of, heads_seen, pair_near, pair_turn_seen, sighting_goal};
+    let head = |(at, ground): ([f32; 2], f32)| Vec3::new(at[0], ground + 1.15, at[1]);
+    let (r, o) = (head(red), head(other));
+    let near = pair_near(red.0, other.0);
+    let aim = if near { sighting_goal(r, o) } else { r };
+    let eye = |turn: f32| eye_of(aim, boom_direction(turn, view.0), view.1, |_, _| 0.);
+    let turn = if near { pair_turn_seen(0., red.0, other.0, |turn| heads_seen(&top, eye(turn), &[r, o])) } else { 0. };
+    !heads_seen(&top, eye(turn), &[o])
+}
+
+#[test]
+fn a_speaker_behind_a_wall_is_to_be_read() {
+    let view = (32f32.to_radians(), 10.5);
+    let (red, other) = (([9., 0.], 0.), ([9., 5.], 0.));
+    assert!(speaker_hidden(|c| (c == Cell(9, 6)).then_some(4.2), red, other, view), "behind the wall south of him");
+    assert!(!speaker_hidden(|_| None, red, other, view), "nothing stands there");
+}
+
+/// Those a script has taken away while play's view held them: shown the frame before, gone from the field now, within 10 cells of
+/// `player` and not on a door's cell (one who goes through a door is gone there).
+fn gone_in_view(before: &[(u16, Cell)], still: &[u16], player: Cell, doors: &[Cell]) -> Vec<(u16, Cell)> {
+    let near = |c: Cell| (c.0 - player.0).abs().max((c.1 - player.1).abs()) < 10;
+    before.iter().filter(|(id, at)| !still.contains(id) && near(*at) && !doors.contains(at)).copied().collect()
+}
+
+#[test]
+fn a_person_taken_away_in_view_is_said() {
+    let before = [(1, Cell(3, 3)), (2, Cell(20, 0)), (3, Cell(2, 0)), (4, Cell(1, 1))];
+    assert_eq!(gone_in_view(&before, &[4], Cell(0, 0), &[Cell(2, 0)]), [(1, Cell(3, 3))], "not the far one, the one in a door, or the one still there");
+}
+
 /// The first of `due` whose walk has ended (not `moving`) and who is still `seen`; every ended one leaves the list.
 fn still_in_view(due: &mut Vec<u16>, moving: impl Fn(u16) -> bool, seen: impl Fn(u16) -> bool) -> Option<String> {
     let mut left = None;
@@ -786,6 +821,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     // (the entry's own script may walk him before the scene's step is looked at: the Safari's way out. It is a walk of the scene's
     // on either grid: a second ask on one of them only was read as a walk the other lacks, safari_zone_entrance-4)
     let mut entry_walked = false;
+    // Who the frame before showed (for one taken away in view), and the speakers already looked for from play's view.
+    let (mut shown, mut looked) = (Vec::<(u16, Cell)>::new(), std::collections::BTreeSet::<(String, u16)>::new());
     for n in 0..6000u32 {
         let press = waits_for_a_message(&app) && n % 4 == 0;
         // (a start on a trigger's own cell plays its whole scene here: what is said is the scene's, on this grid as on the other)
@@ -902,6 +939,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             if on_map != sim.game.map {
                 HIDES.with_borrow_mut(Vec::clear);
                 stood.clear();
+                shown.clear();
                 first.clear();
                 trail.clear();
                 path.clear();
@@ -910,6 +948,33 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             }
             let here: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
             for p in &here { if !trail.contains(p) { trail.push(*p); } }
+            // On the made world, two things a player would see that the walks and words do not tell (to be read, not verdicts).
+            if on.world.laid.is_some() {
+                let map = sim.world.map(&sim.game.map);
+                let player = sim.game.position;
+                if field.active() && !field.fade.is_held() {
+                    let still: Vec<u16> = field.actors.actors.iter().filter(|a| a.present).map(|a| a.object.local_id).collect();
+                    let doors: Vec<Cell> = map.warps.iter().map(|w| w.at).collect();
+                    for (id, at) in gone_in_view(&shown, &still, player, &doors) {
+                        println!("PROOF TO BE READ {spec} | person {id} is taken away in view at {},{} (RED at {},{})", at.0, at.1, player.0, player.1);
+                    }
+                }
+                let speaker = sim.game.dialogue.as_ref().map(|d| &d.0).filter(|tag| !tag.is_empty()).zip(field.came().or(Some(field.selected).filter(|&id| id != 0)));
+                if let Some((tag, id)) = speaker.filter(|(tag, id)| looked.insert((tag.to_string(), *id))) {
+                    let folder = std::env::var_os("FR3D_WORLD_ZONES").map(std::path::PathBuf::from);
+                    let at = here.iter().find(|p| p.0 == id).map(|p| p.1);
+                    if let (Some(folder), Some(at)) = (folder, at) {
+                        let drawn = sim.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.about(&map.id, player, &[], (0, 0)));
+                        let tops = world_zone::solid(&folder, &drawn, map.layout_showing());
+                        let ground = |c: Cell| ([c.0 as f32, c.1 as f32], map.heights.get(c.1.max(0) as usize * map.width() + c.0.max(0) as usize).copied().unwrap_or(0.));
+                        let view = firered_native_prototype::riding::view_of(&map.id, Some(true)).map(|v| (v.pitch, v.boom));
+                        if view.is_some_and(|view| speaker_hidden(|c| tops.get(&c).copied(), ground(player), ground(at), view)) {
+                            println!("PROOF TO BE READ {spec} | {tag} speaks hidden (person {id} at {},{}, RED at {},{})", at.0, at.1, player.0, player.1);
+                        }
+                    }
+                }
+            }
+            shown = here.clone();
             for a in &field.actors.actors {
                 let id = a.object.local_id;
                 if field.active() && a.present && field.actors.moving(id) {
