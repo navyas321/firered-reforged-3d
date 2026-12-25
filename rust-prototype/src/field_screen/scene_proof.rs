@@ -1053,7 +1053,7 @@ fn holds(app: &App) -> String {
 fn settled(app: &mut App) -> bool {
     let mut boxes = 0;
     for n in 0..CAP {
-        if n > 1 && quiet(app) && !battle_on(app) && app.world().resource::<Simulation>().game.motion.is_none() {
+        if n > 1 && quiet(app) && !battle_on(app) && { let game = &app.world().resource::<Simulation>().game; game.motion.is_none() && !game.spinning() && !game.slipping() } {
             return true;
         }
         // (a box that asks and a screen a script waits on, a field move's show: answered as a scene's are)
@@ -1159,8 +1159,16 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                             break;
                         }
                     }
-                    // (a push is one press of the recipe's: the key held on would take him after the boulder and count one press for two)
+                    // (a push of the recipe's is the push and the step into the cell the boulder left, its solver's one move; the game
+                    // stands him still while it rolls)
                     if place(&app) == from && pushed(stone, boulder_on(&app, ahead)) {
+                        settled(&mut app);
+                        for _ in 0..150 {
+                            key(&mut app, Some(way), false, false);
+                            if place(&app) != from || !idle(&app) {
+                                break;
+                            }
+                        }
                         settled(&mut app);
                         continue;
                     }

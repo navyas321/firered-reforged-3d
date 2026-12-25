@@ -3544,6 +3544,18 @@ def furniture_faces(model, origin):
                 yield corners
 
 
+def before_wall(faces, model, x, z, floor):
+    """Where (south, in cells) a sign of cell (x, z) stands before a building of the zone's model that reaches past the cell's middle, or
+    None where none does. `faces`: (material, three corners in cells); `floor`: the cell's height."""
+    reach = None
+    for material, corners, *_ in faces:
+        xs, ys, zs = ([c[k] for c in corners] for k in range(3))
+        if (model['materials'][material]['name'].startswith('bldg_') and min(xs) <= x + 0.5 <= max(xs) and min(ys) < floor + 1.5 and max(ys) > floor + 0.5
+                and z + 0.5 < max(zs) <= z + 1.0):
+            reach = max(reach or 0, max(zs))
+    return reach and round(min(reach + 0.1, z + 1.0), 4)
+
+
 PLANTED = ('flower', 'plant')      # the materials of Let's Go's flower beds and boxes
 
 
@@ -3614,7 +3626,8 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
             x, raised = hung_place(list(furniture_faces(model, zone['origin'])), zone['cells'], x, row, foot, hung_at)
             hung_at.add(x)
             floor = round(floor + raised - foot, 4)
-        out.append(dict(model=uri, at=[x + span / 2 + dx * edge, floor, row + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
+        south = behavior in made_furniture.SIGNS and model and dz > 0 and before_wall(triangles(model, zone['origin']), model, x, row, floor)
+        out.append(dict(model=uri, at=[x + span / 2 + dx * edge, floor, south or row + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
         files.update([uri], used)
     made_ledges = [row for what, row in asked if what == 'ledge']      # a made ledge wears the lip a hop wears
     blocked, theirs = made_blocked([row for what, row in asked if what == 'blocked'] + [dict(cell=r['cell'], what='fence') for r in made_ledges], zone, pieces, log,
