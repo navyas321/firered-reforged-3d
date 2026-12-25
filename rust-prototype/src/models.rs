@@ -3266,7 +3266,7 @@ pub(super) fn update(
         let foes: Vec<u16> = talked.into_iter().chain(battle.foe_people.iter().copied()).collect();
         let red = (s.displayed.x.round() as i32, s.displayed.z.round() as i32);
         let alone = battle.trainer_pic.as_deref().is_some_and(battle_onlookers::one_of_a_kind);
-        let people = battle_onlookers::not_the_foe(people, red, &foes, foe_trainer, alone);
+        let people = battle_onlookers::not_the_foe(people, &foes, foe_trainer, alone);
         let cells: Vec<(i32, i32)> = people.iter().map(|p| p.2).collect();
         let stage_local = layout.local();
         let battlers: Vec<Vec3> = (0..stage_local.count()).map(|b| stage_local.battler(b)).chain((0..if layout.double { 3 } else { 2 }).map(|i| stage_local.person(i))).collect();

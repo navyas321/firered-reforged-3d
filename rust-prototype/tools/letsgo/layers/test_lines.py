@@ -1,4 +1,7 @@
 """Step triggers on made-up places: a line across a way takes the zone's step boxes there, or is laid across it."""
+import json
+import os
+
 import anchors
 import lines
 from test_anchors import npc, place, room, spot, zone
@@ -292,3 +295,13 @@ def test_a_tree_that_shuts_nothing_takes_lets_go_s_cell_only_from_beside_it():
         plan = anchors.Anchored({"npc:2": was}, {}, [])
         lines.lay(fr, zone([], cut_trees=[theirs]), plan, room(), (0, 7), (0, 7))
         assert plan.cells["npc:2"] == stands and plan.trees == []
+
+
+def test_viridian_s_catching_lesson_lies_across_the_north_road_with_the_old_man_in_its_gap():
+    """The made road north is five cells wide (x 19..23): the two steps and the post the lesson's script gives him cover one row of it, so
+    nobody walks north past the lesson once it is due. Row 0 is the road block's own, before the parcel."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rows", "town002.json"), encoding="utf-8") as f:
+        rows = json.load(f)["rows"]
+    steps = [tuple(c) for r in rows if r.get("line") in (["trigger:20,8"], ["trigger:22,8"]) for c in r["cells"]]
+    post = [tuple(r["to"]) for r in rows if r.get("named") == [21, 8]]
+    assert len(post) == 1 and sorted(steps + post) == [(x, post[0][1]) for x in range(19, 24)] and post[0] == (21, 2)

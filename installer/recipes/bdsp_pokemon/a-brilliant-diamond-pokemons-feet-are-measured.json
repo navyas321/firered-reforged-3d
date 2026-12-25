@@ -2,6 +2,6 @@
   "id": "a-brilliant-diamond-pokemons-feet-are-measured",
   "areas": "all",
   "changes": "Setup now reads the whole body of each Brilliant Diamond Pokémon when it measures how far a step goes. Before, it read only the first part of the model (often hair or feelers), so many of them had no measured feet. A figure far under the game's own is left out.",
-  "gains": "Brilliant Diamond Pokémon behind you step at the pace their own feet set",
+  "gains": "Brilliant Diamond or Shining Pearl Pokémon behind you step at the pace their own feet set",
   "at": "2.1.5"
 }
