@@ -1,0 +1,11 @@
+{
+ "id": "harbour-house-full-width",
+ "areas": [
+  "navel_rock_exterior",
+  "one_island",
+  "two_island"
+ ],
+ "changes": "A harbour's house is as wide as FireRed's, its end cells counted",
+ "gains": "The harbour houses of One Island, Two Island and Navel Rock stand at full width",
+ "at": "2.1.4"
+}
