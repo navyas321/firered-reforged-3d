@@ -781,7 +781,7 @@ fn go_to_the_person(app: &mut App, about: &str) {
     let mut sim = app.world_mut().resource_mut::<Simulation>();
     let (from, facing) = (sim.game.position, sim.game.facing);
     // (in front of him, or across a counter, and nobody looks on)
-    let faces = from.offset(facing) == there || (from.offset(facing).offset(facing) == there && !sim.world.map(&sim.game.map).terrain_walkable(from.offset(facing)));
+    let faces = from.offset(facing) == there || (from.offset(facing).offset(facing) == there && sim.world.map(&sim.game.map).behavior(from.offset(facing)) == firered_native_prototype::MB_COUNTER);
     if faces && !watched.contains(&from) {
         return;
     }
