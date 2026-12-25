@@ -359,32 +359,6 @@ def face_shot(manifest, out_dir):
     camera['rotation'] = turns
 
 
-# The walls of BILL's room in the sequence's metres (x from, x to, z from, z to): a part inside them stays where the file puts it.
-ROOM_WALLS = (0.0, 14.0, 0.0, 11.9)
-
-
-def smoke_in_the_room(manifest, out_dir):
-    """A part of the scene placed outside the room rises where BILL comes out, its height and its own way kept (the fade's smoke
-    stood 14 m along and 17.5 m back, behind the camera: where Let's Go shows it was not found)."""
-    bill = motion_of(manifest, out_dir, 'tr0006')
-    if not bill:
-        return
-    for effect in manifest['effects']:
-        at, scale = effect['at'], effect['scale']
-        for emitter in manifest['files'].get(effect['name'], []):
-            path = emitter.get('path')
-            if not path:
-                continue
-            first = (at[0] + scale[0] * path[0][1] / 100, at[2] + scale[2] * path[0][3] / 100)
-            if ROOM_WALLS[0] <= first[0] <= ROOM_WALLS[1] and ROOM_WALLS[2] <= first[1] <= ROOM_WALLS[3]:
-                continue
-            there = joint_at(bill[0], 'Origin', (effect['start'] - bill[1]) / 60.0)
-            if there is None:
-                continue
-            east, south = (there[0] - first[0]) * 100 / scale[0], (there[2] - first[1]) * 100 / scale[2]
-            emitter['path'] = [[k[0], round(k[1] + east, 2), k[2], round(k[3] + south, 2)] for k in path]
-
-
 CELL = 'sequence/ev0330_masaki.bseq'     # BILL's cell separator
 
 
@@ -775,7 +749,6 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
             manifest['models'].append(clip)
     own_camera(manifest)
     face_shot(manifest, out_dir)
-    smoke_in_the_room(manifest, out_dir)
     manifest['waves'] = cell_waves(romfs, out_dir, manifest['cues'], sounds)
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, 'cell.json'), 'w', encoding='utf-8') as f:

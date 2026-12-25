@@ -427,23 +427,3 @@ def test_every_light_card_of_the_scene_adds_a_small_share_whatever_its_name():
     got = trade.screen_lights([card('light_L', 'fxpt_0_blurmask601_u-w', 'over', 0.8), card('G_light', 'fxpt_0_blurmask601_u', 'add', 1.0),
                                card('back_gen', 'fxpt_0_blurmask601_u', 'subtract', 0.4), card('wind', 'fxpt_2_wind001_m-r', 'over', 1.0)])
     assert [(e['blend'], e['alpha'][0][1]) for e in got] == [('add', 0.176), ('add', 0.22), ('subtract', 0.4), ('over', 1.0)]
-
-
-def test_the_smoke_placed_outside_the_room_rises_where_bill_comes_out(tmp_path):
-    """The fade's two smoke emitters stood at x 14 m, z 17.5 m, outside the room and behind the camera."""
-    made_scene(tmp_path, [(1054, 1353, 40, 0x1d, 'data:/bin/demo/res/effect/ev/particle/ev0330_FadeSmoke.ptcl'),
-                          (1054, 1353, 6, 7, 'data:/bin/demo/res/ev/tr0006/anime/ev0330_tr0006.gfbanmcfg')])
-    particles = tmp_path / 'romfs' / 'bin' / 'demo' / 'res' / 'effect' / 'ev' / 'particle'
-    particles.mkdir(parents=True)
-    (particles / 'ev0330_FadeSmoke.ptcl').write_bytes(b'x')
-    lens = dict(position=[[1, 2, 3]], rotation=[[0, 0, 0, 1]], fov=0.5, near=0.1, far=100.0)
-    smoke = lambda data: [{'name': 'yoin_smoke_R', 'path': [[200.0, 1400.0, 130.0, 1750.0], [500.0, 1400.0, -450.0, 1750.0]]},
-                          {'name': 'inside', 'path': [[0.0, 700.0, 50.0, 400.0]]}, {'name': 'unplaced'}]
-
-    def bill(pack, motion, out):
-        made_glb(out, [{'name': 'Origin', 'translation': [7.23, 0.0, 7.84]}])
-
-    got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, smoke, lambda data, out: [], convert_actor=bill)
-    out_of_room, inside, unplaced = got['files']['ev0330_FadeSmoke.ptcl']
-    assert out_of_room['path'] == [[200.0, 723.0, 130.0, 784.0], [500.0, 723.0, -450.0, 784.0]]
-    assert inside['path'] == [[0.0, 700.0, 50.0, 400.0]] and 'path' not in unplaced
