@@ -307,6 +307,8 @@ pub struct Emitter {
     pub picture: Option<Picture>,
     /// Brilliant Diamond: each particle is drawn as this mesh, `size` times, lying as the game made it.
     pub mesh: Option<MeshData>,
+    /// Let's Go, a mesh: which of its pictures (0 the first, 1 the second) its own program reads at the mesh's second places.
+    pub second_places: Vec<u32>,
     /// Brilliant Diamond: the picture is no colour but an offset map, and the particle bends what is behind it, this strongly
     /// across and down.
     pub bend: Option<[f32; 2]>,
@@ -382,7 +384,16 @@ pub enum Combine {
 pub struct MeshData {
     pub pos: Vec<[f32; 3]>,
     pub uv: Vec<[f32; 2]>,
+    /// The points' second places in the pictures, where the file holds them and a picture is read there.
+    #[serde(default)]
+    pub uv2: Vec<[f32; 2]>,
+    /// The points' own colour, where the file's program multiplies the picture by it.
+    #[serde(default)]
+    pub colour: Vec<[f32; 3]>,
     pub tris: Vec<u32>,
+    /// The points' own alpha, where the file gives less than one anywhere.
+    #[serde(default)]
+    pub alpha: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
