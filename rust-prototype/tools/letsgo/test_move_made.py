@@ -1052,3 +1052,24 @@ def test_a_further_picture_that_lies_in_another_file_shapes_the_card_like_one_of
     out = made.merge({'steps': []}, {'x.ptcl': [{'name': 'smoke'}]}, whole)
     assert out['files']['x.ptcl'][0]['picture']['mask'] == 's-far'
     assert held['x/x.ptcl']['emitters'][0]['slots'] == [grain]     # Setup's own list is left as it was
+
+
+def test_a_streak_of_a_two_cell_sheet_drawn_twice_shows_the_whole_drawing(tmp_path):
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    # One drawing across the whole 8 by 4 picture, clear at its border: told as two cells, each half is cut open at the middle.
+    alpha = Image.new('L', (8, 4), 0)
+    alpha.paste(255, (1, 1, 7, 3))
+    assert [alpha.getpixel((x, 1)) for x in (0, 3, 4, 7)] == [0, 255, 255, 0]      # the seam's two texels are equal
+    Image.merge('RGBA', (alpha, alpha, alpha, alpha)).save(tmp_path / 'pictures' / 'burst.png')
+
+    def emitter(draw, file='pictures/burst.png'):
+        return {'name': draw, 'draw': draw, 'picture': {'file': file, 'across': 2, 'down': 1, 'drawn': [1, 1]}}
+
+    Image.new('RGBA', (8, 4), (255, 255, 255, 255)).save(tmp_path / 'pictures' / 'beam.png')
+    files = {'f.ptcl': [emitter('stretched'), emitter('stretched', 'pictures/beam.png')]}
+    made.open_cards(files, str(tmp_path))
+    burst, beam = files['f.ptcl']
+    assert (burst['picture']['across'], burst['picture']['down']) == (1, 1) and 'open_card' not in burst
+    # A picture that stays open either way keeps its cells, and a streak is not marked: its ends are its own shape.
+    assert (beam['picture']['across'], beam['picture']['down']) == (2, 1) and 'open_card' not in beam and 'drawn' not in beam['picture']
