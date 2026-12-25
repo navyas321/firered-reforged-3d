@@ -1329,8 +1329,10 @@ pub(super) struct BallView {
 pub(super) struct Player {
     /// The ball light's made files a test gives in place of Setup's.
     pub light_files: Option<&'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made>>,
-    /// Whether this beat's light has been started.
-    lit: bool,
+    /// Which of this beat's two send-outs have their light started (bit 0 the first, bit 1 a double's second).
+    lit: u8,
+    /// The second of two lights at once (a double's second send-out): the same kind of look, drawn and posed beside the first.
+    pub second_look: Option<Look>,
     /// How long the next sparkle waits (a send-out with a light says when the Pokemon was first seen).
     sparkle_wait: Option<f32>,
     queue: VecDeque<Beat>,
@@ -1908,12 +1910,9 @@ impl Player {
         }
     }
     /// The light a send-out of `side` plays where Setup made it and it says its marks: the one sent out in mid battle, the
-    /// player's at a battle's start, a trainer's there. Two sent out together keep the open ball (a second light is later).
+    /// player's at a battle's start, a trainer's there.
     fn send_light(&self, side: usize) -> Option<SendLight> {
         let mid = matches!(self.current, Some(Beat::SendOut(..)));
-        if !mid && self.out_with(side & 1).len() != 1 {
-            return None;
-        }
         let person = self.person_of(side);
         let id = if mid { "ee630" } else if person & 1 == 1 { "ee420" } else { "ee410" };
         let made = self.light_file(id)?;
@@ -1945,10 +1944,11 @@ impl Player {
             let light = self.send_light(side);
             let (flight, opens) = light.map_or((FLIGHT_SECS, release + FLIGHT_SECS), |l| (l.flight, l.opens));
             // The light starts as its burst does, or with the flight where the file has the flight in it.
-            if let Some(l) = light.filter(|l| !self.lit && t >= l.opens - l.appear / l.rate && t >= release && t < l.grown) {
-                self.lit = true;
+            if let Some(l) = light.filter(|l| self.lit & (1 << slot) == 0 && t >= l.opens - l.appear / l.rate && t >= release && t < l.grown) {
+                self.lit |= 1 << slot;
                 self.look_serial = self.look_serial.wrapping_add(1);
-                self.look = Some(Look { serial: self.look_serial, side, target: side, move_id: l.id.into(), at_self: true, charging: false, turn: 0, t: (l.appear / l.rate + t - l.opens).max(0.), length: l.secs, row_length: l.secs, hit_secs: 0., delay: 0. });
+                let look = Some(Look { serial: self.look_serial, side, target: side, move_id: l.id.into(), at_self: true, charging: false, turn: 0, t: (l.appear / l.rate + t - l.opens).max(0.), length: l.secs, row_length: l.secs, hit_secs: 0., delay: 0. });
+                *(if slot == 0 { &mut self.look } else { &mut self.second_look }) = look;
             }
             let mut view = BallView { side, from: side, hand: Some(person), item: self.balls[side], ..Default::default() };
             self.throw_t[person] = Some(t);
@@ -2373,6 +2373,12 @@ impl Player {
             }
         }
         // The look's own clock runs on whatever beat is playing; the sounds' `later` counts the same game seconds.
+        if let Some(l) = self.second_look.as_mut() {
+            l.t += dt;
+            if l.t >= l.length {
+                self.second_look = None;
+            }
+        }
         if let Some(l) = self.look.as_mut() {
             if l.delay > 0. {
                 l.delay -= dt;
@@ -2456,7 +2462,7 @@ impl Player {
                 }
                 // A trainer's send-out is a throw: its trainer's Throw clip plays once, from here.
                 Some(Beat::LineOut(_, side)) => {
-                    self.lit = false;
+                    self.lit = 0;
                     for b in self.out_with(side) {
                         self.unsent[*b] = false;
                         let person = self.person_of(*b);
@@ -2472,7 +2478,7 @@ impl Player {
                     self.throw_serial[0] = self.throw_serial[0].wrapping_add(1);
                 }
                 Some(Beat::SendOut(b, ball)) => {
-                    self.lit = false;
+                    self.lit = 0;
                     let side = b.side;
                     let person = self.person_of(side);
                     self.held_gone[side] = false;
