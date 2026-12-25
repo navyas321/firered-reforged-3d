@@ -1107,6 +1107,8 @@ def _held(things, cells, holders, faults):
                 faults.append("%s: its point for %s lies too far off" % (name, i))
             else:
                 out[i] = list(p)
+        if all(i in out for i in row):
+            _own_places(row, cells, out)
     return out
 
 
@@ -1142,8 +1144,28 @@ def on_points(place, cells, furniture, faults=None):
         fits = [sorted(found, key=lambda f: (f["at"][0], f["at"][2])) for found in points.values() if len(found) > 1 and all(near(f) for f in found)]
         if fits:
             best = max(fits, key=len)
-            out.update({ident: list(f["at"]) for ident, f in zip(sorted(row, key=lambda i: cells[i]), best)})
+            row = sorted(row, key=lambda i: cells[i])
+            out.update({ident: list(f["at"]) for ident, f in zip(row, best)})
+            if len(best) >= len(row):
+                _own_places(row, cells, out)
     return out
+
+
+def _own_places(row, cells, out):
+    """Each of a row chooses its own thing from the cell before it: where a cell's middle lies as near another thing as its own (points
+    closer than a cell, as Oak's table has them), the row's cells move one along if every cell is then nearest its own. The things stay
+    on their points. Moves `cells`; nothing where neither neighbour row does it."""
+    def own(moved):
+        return all(abs(x + 0.5 - out[i][0]) < abs(x + 0.5 - out[j][0]) for i, (x, _) in zip(row, moved) for j in row if i != j)
+
+    if own([cells[i] for i in row]):
+        return
+    others = {tuple(c) for i, c in cells.items() if i not in row}
+    for step in (-1, 1):
+        moved = [(cells[i][0] + step, cells[i][1]) for i in row]
+        if not others & set(moved) and own(moved):
+            cells.update(zip(row, moved))
+            return
 
 
 def statues(place, cells, spot_of, spots, furniture=()):
