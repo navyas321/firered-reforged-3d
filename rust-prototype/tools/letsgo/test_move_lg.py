@@ -127,6 +127,13 @@ def test_the_record_of_the_pokemons_voice_is_its_cry():
     assert move['steps'] == [{'at': 36, 'to': 36, 'do': 'cry'}] and move['counts']['likely'] == 1
 
 
+def test_the_screens_glow_is_read_with_its_strength_threshold_and_reset():
+    move = lg.read(timeline(record(85, 100, 1, 0x8c, (0, f(50.0), f(0.8), 0)), record(111, 145, 1, 0x8c, (1, f(2.0), f(0.5), 0))), 404)
+    assert move['unread'] == [] and move['counts']['likely'] == 0
+    assert move['steps'] == [{'at': 85, 'to': 100, 'do': 'glare', 'reset': 0, 'luminance': 50.0, 'threshold': 0.8},
+                             {'at': 111, 'to': 145, 'do': 'glare', 'reset': 1, 'luminance': 2.0, 'threshold': 0.5}]
+
+
 def test_a_reading_from_the_files_alone_reads_nothing_until_its_number_is_confirmed(monkeypatch):
     mode = lg.timeline.Record(20, 20, 20, 5, 0x56, struct.pack('<5I', 1, 15, 0, 1, 0))
     speed = lg.timeline.Record(20, 20, 20, 5, 0x69, struct.pack('<2I', f(0.9), 0))

@@ -834,8 +834,6 @@ def glint_part(models, held, materials):
 # '0x..', that timeline command, which has no name, is left out.
 STAND_INS = {6: ('glint',),             # PAY DAY
              86: ('0x1b',),             # THUNDER WAVE
-             56: ('0x8c',),             # HYDRO PUMP
-             63: ('0x8c',),             # HYPER BEAM
              87: ('open',),             # THUNDER: its background clouds
              125: ('glint',),           # BONE CLUB
              159: ('black', 'glint'),   # SHARPEN

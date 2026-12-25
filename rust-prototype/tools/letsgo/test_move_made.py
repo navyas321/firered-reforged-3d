@@ -756,13 +756,13 @@ def test_setup_makes_sharpen_without_its_black_part_and_holds_any_other_move_wit
 
 
 def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, monkeypatch):
-    # the whole of `make`: HYDRO PUMP (56) and HYPER BEAM (63) without their unread command (its screen cards are no cards with cut
-    # edges any more: they bend), THUNDER (87) without its cards with cut edges; the same made-up move under another number is held
+    # the whole of `make`: THUNDER (87) without its cards with cut edges, HYDRO PUMP (56) whole now that its glow is read and HYPER BEAM
+    # (63) whole now that its screen cards bend; the same made-up move under another number is held
     number_of = {}
 
     def read(data, number):
         number_of['now'] = number
-        return {'move': number, 'game': 'letsgo', 'unread': [{'code': '0x8c', 'at': 1}] if number != 87 else [], 'steps': []}
+        return {'move': number, 'game': 'letsgo', 'unread': [{'code': '0xa6', 'at': 1}] if number == 57 else [], 'steps': []}
 
     def merge(move, records, manifest):
         cards = [{'name': 'cloud', 'open_card': True}, {'name': 'spark'}] if number_of['now'] != 56 else [{'name': 'spark'}]
@@ -788,8 +788,8 @@ def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, mon
 
 
 def test_a_stood_in_move_drops_only_what_is_named_for_it():
-    assert {n: made.STAND_INS[n] for n in (6, 56, 63, 87, 125)} == {6: ('glint',), 56: ('0x8c',), 63: ('0x8c',), 87: ('open',),
-                                                                   125: ('glint',)}
+    assert {n: made.STAND_INS.get(n) for n in (6, 56, 63, 87, 125)} == {6: ('glint',), 56: None, 63: None, 87: ('open',),
+                                                                       125: ('glint',)}      # 0x8c is read, and the beam's cards bend
     # reports/held-moves-causes-1225: the moves one cause alone holds back, drawn with the stand-in of that cause.
     assert {made.STAND_INS[n] for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)} == {('open',)}
     assert not {14, 20, 35, 122, 128, 134} & set(made.STAND_INS), 'highlight tables get no stand-in until their rule is read (D-1730)'

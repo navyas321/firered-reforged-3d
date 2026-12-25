@@ -19,6 +19,7 @@ import shutil
 import struct
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -1693,17 +1694,29 @@ def screen_tracks(romfs):
     return dict(frames=read['frames'], fps=read['fps'], materials={m: t for m, t in kept.items() if t})
 
 
+WRITE_WAITS = (0, 0.05, 0.1, 0.2, 0.4, 0.8, 1.6, 3.2)      # seconds ahead of each try: about 6 s in all
+
+
 def write(path, data):
+    """`data` at `path`, whole or not at all. Places are made side by side and name pieces and pictures by their content: a file already there
+    with these bytes is left alone, and a replace or a read refused because another worker is just replacing it is asked again."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    part = '%s.%d.part' % (path, os.getpid())      # places are made side by side: each writer its own
-    with open(part, 'wb') as f:
-        f.write(data)
-    try:
-        os.replace(part, path)
-    except PermissionError:      # another worker holds it open: the same name, the same bytes
-        with open(path, 'rb') as f:
-            if f.read() != data:
+    part = '%s.%d.part' % (path, os.getpid())      # each writer its own
+    for n, wait in enumerate(WRITE_WAITS):
+        time.sleep(wait)
+        try:
+            if os.path.isfile(path):
+                with open(path, 'rb') as f:
+                    if f.read() == data:
+                        break
+            with open(part, 'wb') as f:
+                f.write(data)
+            os.replace(part, path)
+            return
+        except PermissionError:
+            if n == len(WRITE_WAITS) - 1:
                 raise
+    if os.path.exists(part):
         os.remove(part)
 
 
