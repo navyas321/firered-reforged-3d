@@ -25,3 +25,11 @@ def test_two_doors_into_a_house_are_left_alone():
     maps, zones, layers = town()
     maps["cave_1f"]["map_type"] = "MAP_TYPE_INDOOR"
     assert parted.keep(maps, zones, layers) == [] and "blocked" not in layers[0]
+
+
+def test_the_cut_lies_on_the_rocks_the_model_draws_where_it_can(monkeypatch):
+    maps, zones, layers = town()
+    zones["z"]["cells"] = ["~~~.~~~.~~~", "~~~.~~~.~~~", "~~~.~~~.~~~"]
+    monkeypatch.setattr(parted, "drawn", lambda world, zone: {(5, 0), (5, 1), (5, 2)})
+    parted.keep(maps, zones, layers, "w")
+    assert {tuple(b["cell"]) for b in layers[0]["blocked"]} == {(5, 0), (5, 1), (5, 2)}

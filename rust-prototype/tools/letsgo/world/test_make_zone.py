@@ -4767,3 +4767,25 @@ def test_a_town_whose_floor_names_no_sea_takes_its_water_from_the_sheet_it_draws
     assert make_zone.drawn_water(dict(zone, kind='route'), faces, model) == dict(zone, kind='route')
     south = dict(zone, joins=[dict(to='road019', side='south', offset=[0, 3])])
     assert make_zone.drawn_water(south, faces, model)['height'] == 3
+
+
+def test_every_sea_cell_the_layers_shut_with_rock_has_a_sea_rock_drawn_on_it():
+    """A cave's only way is kept by rocks in open water (layers/parted.py): a player sees each, never a wall of nothing."""
+    cells = [(1, 1), (2, 2), (3, 3), (3, 4), (3, 5), (6, 1), (7, 1), (8, 1), (10, 4)]      # a slant, a column, a run, one alone
+
+    class Pieces:
+        made = {('dress', 'town'): ({'edges': {'w': {'model': 'pieces/searock.glb', 'length': 2}}}, set())}
+        low = {}
+
+    zone = dict(zone='road020', kind='route', cells=['~' * 12] * 7)
+    out, _ = make_zone.made_blocked([dict(cell=list(c), what='rock') for c in cells], zone, Pieces(), print)
+
+    def covered(x, z):
+        for piece in out:
+            (px, _, pz), along = piece['at'], piece['scale'][0]      # `scale` along the run, of a length of 2
+            half_x, half_z = (along, 0.5) if not piece['turn'] else (0.5, along)
+            if abs(x + 0.5 - px) <= half_x and abs(z + 0.5 - pz) <= half_z:
+                return True
+        return False
+
+    assert [c for c in cells if not covered(*c)] == []

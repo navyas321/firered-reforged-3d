@@ -1,7 +1,10 @@
 """A cave FireRed makes the only way stays it: where two doors of an outdoor place lead into one cave and FireRed's own cells (walked and
 surfed) do not join them (Seafoam on Route 20, Victory Road on Route 23), no walk on the made world joins them either. The fewest made
 cells that part the two sides, the next maps' edges each with its own side, get a rock (in water) or a tree."""
+import json
+import os
 import re
+import struct
 
 import anchors
 import close
@@ -98,7 +101,47 @@ def around(cells):
     return cells | {(x + dx, y + dy) for x, y in cells for dx, dy in STEPS}
 
 
-def keep(maps, zones, layers):
+def drawn(world, zone):
+    """The cells under which the zone's own model draws a sea rock above the water (Let's Go's reefs): a cut lies there before it lies
+    on open sea."""
+    try:
+        with open(os.path.join(world, "models", zone + ".glb"), "rb") as f:
+            data = f.read()
+    except OSError:
+        return set()
+    size = struct.unpack("<I", data[12:16])[0]
+    head, body = json.loads(data[20:20 + size]), data[20 + size + 8:]
+
+    def read(i):
+        a = head["accessors"][i]
+        view = head["bufferViews"][a["bufferView"]]
+        kind = {5126: "f", 5123: "H", 5125: "I", 5121: "B"}[a["componentType"]]
+        count = {"SCALAR": 1, "VEC3": 3}[a["type"]]
+        step = view.get("byteStride") or struct.calcsize(kind) * count
+        start = view.get("byteOffset", 0) + a.get("byteOffset", 0)
+        return [struct.unpack_from("<%d%s" % (count, kind), body, start + n * step) for n in range(a["count"])]
+
+    sea, rocks = [], []
+    for mesh in head.get("meshes", []):
+        for part in mesh["primitives"]:
+            name = head["materials"][part["material"]]["name"]
+            if not name.startswith(("sea_", "searock")):
+                continue
+            at = read(part["attributes"]["POSITION"])
+            order = [n[0] for n in read(part["indices"])] if "indices" in part else range(len(at))
+            (rocks if name.startswith("searock") else sea).extend([at[n] for n in order])
+    level = min((p[1] for p in sea), default=None)
+    if level is None:
+        return set()
+    out = set()
+    for n in range(0, len(rocks) - 2, 3):
+        tri = rocks[n:n + 3]
+        if max(p[1] for p in tri) > level + 0.05:
+            out.add((int(sum(p[0] for p in tri) // 3), int(sum(p[2] for p in tri) // 3)))
+    return out
+
+
+def keep(maps, zones, layers, world=None):
     """Lay the rocks and trees. -> [(place, way, way, cells laid; None where nothing parts them)]."""
     out = []
     by_place = {}
@@ -129,6 +172,7 @@ def keep(maps, zones, layers):
             cells -= {tuple(b["cell"]) for b in layer.get("blocked", [])} | {tuple(c) for c in layer.get("stands", [])}
             floor_of[zone] = floor_of.get(zone, cells) & cells
         shift = lambda zone, c: (c[0] + off[zone][0], c[1] + off[zone][1])
+        reef = {shift(z, c) for z in off for c in drawn(world, z)} if world else set()
         floor = {shift(z, c) for z, cells in floor_of.items() for c in cells}
         named = {shift(l["zone"], tuple(c)) for l in mine if l["zone"] in off for k, c in l["cells"].items() if not k.startswith("trigger")}
 
@@ -165,7 +209,7 @@ def keep(maps, zones, layers):
                         _, side, way = min(walks)
                         ties[side] = way | ties[side]
                 sources, sinks = ties
-                allowed = {c: 1000 + int(abs(c[0] - middle[0]) + abs(c[1] - middle[1])) for c in floor - named - sources - sinks}
+                allowed = {c: 1 if c in reef else 1000 + int(abs(c[0] - middle[0]) + abs(c[1] - middle[1])) for c in floor - named - sources - sinks}
                 cells = close.cut(floor, sources, sinks, allowed)
                 if cells is not None:
                     tried.append((len(cells), cells))
