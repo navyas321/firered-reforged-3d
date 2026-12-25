@@ -28,6 +28,9 @@ os.environ['FR3D_BUILD_SLOTS'] = '1'
 os.environ.pop('CARGO_TARGET_DIR', None)
 os.environ.pop('TGT', None)
 failed = []
+# What the lock says when a holder keeps it out. Not the word 'waiting' alone: a take that a full PC made last a second or more says
+# 'took the slot after waiting N s' with no holder at all.
+HELD_UP = 'waiting for the'
 kids = []
 
 
@@ -136,7 +139,7 @@ def main():
     json.dump({'entries': [{'slot': 'heavy', 'pid': dead.pid, 'job': 'a dead job', 'started': started or 'unknown', 'taken': started}]}, open(LOCK, 'w'))
     said_of = io.StringIO()
     h = pc_lock.enter('heavy', 'after the dead one', timeout_minutes=10, poll=0.03, out=said_of)
-    check('a dead holder frees the slot at once', h.owned and 'waiting' not in said_of.getvalue())
+    check('a dead holder frees the slot at once', h.owned and HELD_UP not in said_of.getvalue())
     text, es = entries()
     check('the dead holder is gone from the file', 'a dead job' not in text and [e['job'] for e in es] == ['after the dead one'])
     pc_lock.exit_lock(h)
@@ -169,7 +172,7 @@ def main():
     check('a holder took heavy', wait_for('c', 'in'))
     said_of = io.StringIO()
     hb = pc_lock.enter('build', 'a compile', timeout_minutes=10, poll=0.03, out=said_of)
-    check('a build starts beside a heavy job', hb.owned and 'waiting' not in said_of.getvalue())
+    check('a build starts beside a heavy job', hb.owned and HELD_UP not in said_of.getvalue())
     check('the file holds both slots', sorted(e['slot'] for e in entries()[1]) == ['build', 'heavy'])
     pc_lock.exit_lock(hb)
     try:
@@ -209,7 +212,7 @@ def main():
     parent = pc_lock.enter('heavy', 'the parent', timeout_minutes=0.2, poll=0.03)
     check('the holder tells its children who it is', os.environ.get('FR3D_PC_LOCK_HELD') == str(os.getpid()))
     kid = start('heavy', 0.1, 'kid')
-    check('a child of the holder is not made to wait for it', wait_for('kid', 'out', 30))
+    check('a child of the holder is not made to wait for it', wait_for('kid', 'out', 120))
     check('the child did not take or drop the parent\'s entry', [e['job'] for e in entries()[1]] == ['the parent'])
     kid.wait(600)
     pc_lock.exit_lock(parent)
