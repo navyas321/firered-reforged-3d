@@ -127,6 +127,8 @@ pub struct App {
     start_menu: bool,
     desktop: bool,
     rom: Pick<Rom>,
+    /// The verified game file FireRed's lettering was last read from (frfont).
+    lettered: Option<std::path::PathBuf>,
     game: Pick<Nsp>,
     update: Pick<Nsp>,
     keys: Pick<Keys>,
@@ -202,6 +204,7 @@ impl App {
             start_menu,
             desktop,
             rom: Pick::default(),
+            lettered: None,
             game: Pick::default(),
             update: Pick::default(),
             keys: Pick::default(),
@@ -326,24 +329,42 @@ impl App {
     }
 }
 
-fn style(ctx: &egui::Context) {
-    // The game's lettering: Poppins Medium for text, Bold for strong text and headings (SL-8).
+/// Setup's fonts: Poppins Medium for text, Bold for strong text and headings (SL-8); ahead of both FireRed's own lettering once a
+/// verified game file has given it (D-1791), with Poppins standing in for a sign it lacks.
+fn fonts(firered: Option<Vec<u8>>) -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert("poppins".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../../rust-prototype/fonts/Poppins-Medium.ttf"))));
     fonts.font_data.insert("poppins-bold".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../../rust-prototype/fonts/Poppins-Bold.ttf"))));
     fonts.families.get_mut(&egui::FontFamily::Proportional).unwrap().insert(0, "poppins".into());
     fonts.families.insert(egui::FontFamily::Name("bold".into()), vec!["poppins-bold".into(), "poppins".into()]);
-    ctx.set_fonts(fonts);
-    ctx.set_theme(egui::Theme::Light);
+    if let Some(ttf) = firered {
+        fonts.font_data.insert("firered".into(), std::sync::Arc::new(egui::FontData::from_owned(ttf)));
+        for family in fonts.families.values_mut().filter(|f| f.first().is_some_and(|n| n.starts_with("poppins"))) {
+            family.insert(0, "firered".into());
+        }
+    }
+    fonts
+}
+
+/// The sizes of the four text styles: FireRed's letters stand on whole multiples of their 16 pixel cell.
+fn sizes(ctx: &egui::Context, firered: bool) {
+    use egui::{FontFamily, FontId, TextStyle};
+    let (heading, body, small) = if firered { (32.0, 16.0, 16.0) } else { (26.0, 15.0, 12.5) };
     ctx.all_styles_mut(|s| {
-        use egui::{FontFamily, FontId, TextStyle};
-        s.text_styles.insert(TextStyle::Heading, FontId::new(26.0, FontFamily::Proportional));
-        s.text_styles.insert(TextStyle::Body, FontId::new(15.0, FontFamily::Proportional));
-        s.text_styles.insert(TextStyle::Button, FontId::new(15.0, FontFamily::Proportional));
-        s.text_styles.insert(TextStyle::Small, FontId::new(12.5, FontFamily::Proportional));
+        s.text_styles.insert(TextStyle::Heading, FontId::new(heading, FontFamily::Name("bold".into())));
+        s.text_styles.insert(TextStyle::Body, FontId::new(body, FontFamily::Proportional));
+        s.text_styles.insert(TextStyle::Button, FontId::new(body, FontFamily::Proportional));
+        s.text_styles.insert(TextStyle::Small, FontId::new(small, FontFamily::Proportional));
+    });
+}
+
+fn style(ctx: &egui::Context) {
+    ctx.set_fonts(fonts(None));
+    ctx.set_theme(egui::Theme::Light);
+    sizes(ctx, false);
+    ctx.all_styles_mut(|s| {
         s.spacing.button_padding = Vec2::new(14.0, 7.0);
         s.spacing.item_spacing = Vec2::new(10.0, 9.0);
-        s.text_styles.insert(TextStyle::Heading, FontId::new(26.0, FontFamily::Name("bold".into())));
         // A thin bar beside a page that scrolls, always drawn while there is more (not only on hover).
         s.spacing.scroll = egui::style::ScrollStyle { floating: false, bar_width: 6.0, foreground_color: true, ..egui::style::ScrollStyle::solid() };
         let v = &mut s.visuals;
@@ -626,6 +647,14 @@ fn file_row(ui: &mut egui::Ui, label: &str, current: Option<&Path>, filter: (&st
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // FireRed's own lettering as soon as his game file is verified (D-1791).
+        if let Some(path) = self.rom.ok().map(|r| r.path.clone()).filter(|p| self.lettered.as_ref() != Some(p)) {
+            if let Some(ttf) = std::fs::read(&path).ok().and_then(|bytes| crate::frfont::from_game(&bytes)) {
+                ctx.set_fonts(fonts(Some(ttf)));
+                sizes(&ctx, true);
+            }
+            self.lettered = Some(path);
+        }
         if let Some(p) = self.pictures.as_mut() {
             if let Some(page) = p.page() {
                 // Working and Done need an install to show: a made-up one, halfway or finished.

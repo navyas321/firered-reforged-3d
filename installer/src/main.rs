@@ -15,6 +15,7 @@
 mod choices;
 mod notes;
 mod files;
+mod frfont;
 mod watched;
 mod install;
 mod goes_on;
