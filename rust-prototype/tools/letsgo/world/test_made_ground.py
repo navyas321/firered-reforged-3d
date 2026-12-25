@@ -10,6 +10,7 @@ import make_zone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import gf2glb  # noqa: E402
+import pytest  # noqa: E402
 
 # 6 x 4: a mass of rock north, a raised floor with a ledge and stairs down, a pond south. Heights in hundredths, as the cell table writes them.
 ZONE = {'kind': 'route', 'width': 6, 'height': 4,
@@ -772,6 +773,29 @@ def test_past_an_edge_a_rock_cell_wears_one_plate_and_a_face_where_the_heights_d
     assert steps and all(len({p[0] for p in q}) == 1 or len({p[2] for p in q}) == 1 for q in steps)
     cells = [(min(p[0] for p in q), min(p[2] for p in q)) for q in seen['rock']]
     assert len(cells) == len(set(cells)), 'one plate a cell'
+
+
+def sloped_wall():
+    """The model of one wall quad rising 0.5 over 0.5 back, beside a lid whose rows hold the lip's own third set."""
+    shapes = {'wall': [((0.0, 0.0, 1.0), (1.0, 0.0, 1.0), (1.0, 0.5, 0.5), (0.0, 0.5, 0.5))], 'lid': [((0.0, 0.5, 0.0), (0.0, 0.5, 0.5), (1.0, 0.5, 0.5), (1.0, 0.5, 0.0))]}
+    rows = {3: ((1, 0, 0), (0, 1, 0)), 5: ((1, 0, 0), (0, 1, 0))}
+    mesh = made_ground.model_of(shapes, {'wall': (0, None, 1.0), 'lid': (1, rows, 1.0)}, dict(textures=[], materials=[dict(name='a'), dict(name='b')]))['meshes'][0]
+    size = 4 * (6 + 2 * 2)
+    wall = next(p for p in mesh['polys'] if p['material'] == 0)
+    return [struct.unpack_from('<10f', mesh['data'], v * size) for v in sorted(set(wall['faces']))]
+
+
+def test_a_made_slope_has_no_lip_layer():
+    """The slope's third set ran like its picture, and the piece writer laid the ground's lip over the whole face: bright sheets and dark smears."""
+    assert all(corner[8:10] == pytest.approx((-0.05, 0.0)) for corner in sloped_wall())
+
+
+def test_a_made_slope_is_stored_no_flatter_than_a_side():
+    """A step of 0.5 lay at 45 degrees, up-part 0.71, and the piece writer gave it the ground's picture."""
+    for corner in sloped_wall():
+        assert corner[4] <= 0.6 + 1e-6
+        assert math.hypot(*corner[3:6]) == pytest.approx(1.0)
+    assert gf2glb.choose('FieldCliffShader01', dict(maps=[('CliffTex01', 0)], values={}), None, sloped_wall()[0][4], 0.0)[0] == 'CliffTex01'
 
 
 def test_a_road_with_no_material_of_its_own_wears_the_floors_soil_layer(monkeypatch):
