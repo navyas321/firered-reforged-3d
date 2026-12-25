@@ -91,7 +91,7 @@ impl Sight {
         let mut seen = HashSet::new();
         (low.z.floor() as i32..=high.z.floor() as i32)
             .flat_map(move |z| (low.x.floor() as i32..=high.x.floor() as i32).map(move |x| (x, z)))
-            .flat_map(|c| self.cells.get(&c).into_iter().flatten())
+            .flat_map(move |c| self.cells.get(&c).into_iter().flatten())
             .filter(move |id| seen.insert(**id))
             .map(|id| &self.faces[*id as usize])
     }
