@@ -1,0 +1,4 @@
+{"id":"straight-walls","areas":["t007r0804","t009r0202"],
+ "changes":"the wall between two rooms in Rocket Hideout B4F and the Pokemon Mansion 2F stands in a straight line",
+ "gains":"Rocket Hideout B4F and the Pokemon Mansion 2F: no wall blocks set cornerwise like steps",
+ "at":"2.2.0"}
