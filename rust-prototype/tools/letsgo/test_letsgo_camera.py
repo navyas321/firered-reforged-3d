@@ -280,6 +280,9 @@ def test_a_picture_of_two_offsets_is_the_shimmer_of_the_air_and_no_colour_to_sho
         img.save(tmp_path / (name + '.png'))
     emitters = [{'alpha': [[0, 0.7]], 'picture': {'file': 'bend.png'}}, {'alpha': [[0, 0.7]], 'picture': {'file': 'mask.png'}}, {'alpha': [[0, 1]]}]
     assert [e['alpha'] for e in trade.unseen_offsets(emitters, str(tmp_path))] == [[[0.0, 0.0]], [[0, 0.7]], [[0, 1]]]
+    # One the maker reads as bending what is behind it is drawn by the bend (the air's bend of BILL's scene): its strength stays.
+    bent = [{'alpha': [[0, 0.7]], 'picture': {'file': 'bend.png'}, 'bend': [0.1, 0.1]}]
+    assert trade.unseen_offsets(bent, str(tmp_path))[0]['alpha'] == [[0, 0.7]]
 
 
 def test_a_part_of_the_scene_stands_at_its_own_place_and_a_part_that_moves_keeps_its_way():
