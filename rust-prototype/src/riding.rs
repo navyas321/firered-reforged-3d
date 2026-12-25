@@ -316,6 +316,9 @@ pub fn turn_beside_edges<'a>(angle: f32, joined: impl Iterator<Item = &'a str>, 
 }
 /// The camera's look-at point above the player's feet on foot (presentation.rs), metres.
 pub const CAMERA_TARGET: f32 = 1.15;
+/// The heights over the floor a line to the eye is drawn from to say how much of RED shows: his middle, the point looked at, his
+/// cap's top. The maker reads the same three (dress.json `views.lines`).
+pub const RED_LINES: [f32; 3] = [0.6, CAMERA_TARGET, 1.47];
 /// RED's head clears the mount's top by this much (metres), and a point must be inside this share of the half view (the margin).
 pub const HEAD_ABOVE_TOP_M: f32 = 0.3;
 pub const VIEW_SHARE: f32 = 0.9;
