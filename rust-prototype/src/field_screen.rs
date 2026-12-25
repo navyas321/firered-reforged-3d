@@ -202,6 +202,8 @@ pub(super) struct Field {
     /// The person the running script last moved or turned (never the player or the camera): a battle it starts is that person's, where
     /// no VAR_LAST_TALKED names one (LADY SELPHY's own scene).
     moved: u16,
+    /// The person the running script last WALKED (an `applymovement` of a person; a turn is not one): who came to RED, for the camera.
+    came: u16,
     /// A field move chosen in the party card (the object it works on, the party slot of its Pokemon), until the script it starts
     /// has begun.
     pub(super) field_move: Option<(u16, usize)>,
@@ -558,6 +560,7 @@ impl Field {
             title_up: false,
             selected: 0,
             moved: 0,
+            came: 0,
             hold: Default::default(),
             before_game: None,
             before_actors: None,
@@ -758,6 +761,10 @@ impl Field {
             self.moved = id;
         }
     }
+    /// Who walked in the running script, never RED or the camera (BUG-94fa66d0).
+    pub(super) fn came(&self) -> Option<u16> {
+        Some(self.came).filter(|&id| !matches!(id, 0 | 0x7f | 0xff))
+    }
     /// The foe's own figures on the map, whatever their models: the objects whose script battles `trainer`, and the object whose script
     /// starts this battle: in a script no talk began (LADY SELPHY's own scene) whom the script last moved, since VAR_LAST_TALKED then
     /// still holds the last A press of any map; else VAR_LAST_TALKED (the one talked to, or whom the script names by it).
@@ -862,6 +869,7 @@ impl Field {
         // The object a script belongs to is the script's own: no script, no one selected.
         self.selected = 0;
         self.moved = 0;
+        self.came = 0;
         self.hold = Default::default();
         self.transition = false;
         self.vm = None;
@@ -4682,6 +4690,7 @@ pub(super) fn update(
         let _ = session.state.events.var_set(0x800c, face);
         let _ = session.state.events.var_set(0x800f, field.selected);
         field.moved = 0;
+        field.came = 0;
         // A hidden item pressed: its flag, item and quantity where EventScript_HiddenItemScript reads them.
         if let Some(h) = simulation.game.pending_hidden.take() {
             let Session { data, state, .. } = &mut *session;
@@ -5528,6 +5537,7 @@ pub(super) fn update(
                         }
                         field.count_bows(id, address);
                         field.moves(id);
+                        field.came = id;
                         if !field.actors.scripted() {
                             // With the story scripts off only service scripts run (a nurse, Mom:
                             // BL-2861 T6, D-41) and the original actors are not loaded: their turns
