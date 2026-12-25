@@ -35,6 +35,7 @@ A small release: Pokémon at rest wear their own calm face, Oak's three balls li
 **Game**
 
 - Pokémon rest with their own round eyes and shut mouth instead of the cross look of their attacks.
+- A Pokémon is sent out in Let's Go's ball light.
 - In Cerulean the woman by the tree you cut stands clear of it.
 
 **Maps**
