@@ -4033,14 +4033,16 @@ def over_furniture(tris, x, row, foot):
     return round(top, 4) if top <= CLEAR_TOP else foot
 
 
-def hung_place(tris, cells, x, row, foot, taken=()):
-    """(column, foot) of a thing hung behind the furniture on the wall at the north edge of row `row`: where FireRed has it if the wall above
-    the furniture there is free, else the nearest column of the same wall where it is (nothing of the room's taller than a thing is lifted
-    over, and none of `taken`, columns other hung things have); where no column is free, FireRed's own."""
-    wall = [c for c in range(len(cells[row - 1]) if row else 0) if cells[row - 1][c] == '#']
+def hung_place(tris, cells, x, row, foot, taken=(), span=1):
+    """(column, foot) of a thing `span` cells wide hung behind the furniture on the wall at the north edge of row `row`: where FireRed has it
+    if the wall above the furniture there is free, else the nearest column of the same wall where it is. Free: over every column it covers,
+    nothing of the room's taller than a thing is lifted over and none of `taken`, columns other hung things have (a two-cell town map showed
+    between a shelf's books by its second cell). Where no column is free, FireRed's own."""
+    wall = {c for c in range(len(cells[row - 1]) if row else 0) if cells[row - 1][c] == '#'}
     for c in sorted({x, *wall}, key=lambda c: (abs(c - x), c)):
-        if c not in taken and stands_to(tris, c, row) <= CLEAR_TOP:
-            return c, over_furniture(tris, c, row, foot)
+        covered = range(c, c + span)
+        if (c == x or wall.issuperset(covered)) and not any(k in taken or stands_to(tris, k, row) > CLEAR_TOP for k in covered):
+            return c, max(over_furniture(tris, k, row, foot) for k in covered)
     return x, foot
 
 
@@ -4129,8 +4131,9 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
         floor = round(floor + made_furniture.lift(behavior, (x, z), zone, pieces.low.get(uri, 0) * scale), 4)
         if dz < 0 and behavior in made_furniture.acts.HUNG and model:      # hung on the wall behind furniture: above it, not inside it
             foot = floor + pieces.low.get(uri, 0) * scale
-            x, raised = hung_place(list(furniture_faces(model, zone['origin'])), zone['cells'], x, row, foot, hung_at)
-            hung_at.add(x)
+            across = max(span, math.ceil(wide - 0.05)) if behavior in made_furniture.OWN_SIZE and wide else span
+            x, raised = hung_place(list(furniture_faces(model, zone['origin'])), zone['cells'], x, row, foot, hung_at, across)
+            hung_at.update(range(x, x + across))
             floor = round(floor + raised - foot, 4)
         south = behavior in made_furniture.SIGNS and model and dz > 0 and before_wall(triangles(model, zone['origin']), model, x, row, floor)
         middle = x + span / 2 + dx * edge
