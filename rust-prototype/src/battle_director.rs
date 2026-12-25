@@ -3045,6 +3045,11 @@ pub(super) fn setup(mut c: Commands) {
     ));
 }
 
+/// Whether battler `b`'s name card is out of sight this frame, its slide gone `share` of the way.
+pub(super) fn card_away(director: &Director, _integrated: bool, _lesson: bool, b: usize, share: f32) -> bool {
+    share >= 1. || director.player.unsent[b] || director.player.boxes_hidden[b]
+}
+
 /// Whether a world battle's directing (its opening over the field's picture) begins now: not while the field poison's pulse is asked for
 /// or playing (BUG-e4ce410a). FireRed's Task_BattleStart waits for `!FldEffPoison_IsActive()` before the transition (battle_setup.c 192),
 /// so a battle that starts on the step of a pulse opens when the pulse is over, the field's picture whole again.
@@ -4656,6 +4661,24 @@ fainted!".into(), id: None },
         }
         assert!(q.choosing() && !q.waiting_for_button());
         assert_eq!(q.shown, vec!["CHARMANDER used SCRATCH!".to_string(), "Wild PIDGEY used TACKLE!".to_string()]);
+    }
+
+    /// A trainer's opening showed both name cards over the field, the rings, the pose and the versus shot, neither Pokemon out yet
+    /// (BUG-5e1a7b47): FireRed shows a card only once its Pokemon is out.
+    #[test]
+    fn no_name_card_stands_over_the_opening_before_its_pokemon_is_out() {
+        let mut d = Director::default();
+        assert!(card_away(&d, true, false, 0, 0.) && card_away(&d, true, false, 1, 0.), "a world battle its director has not begun");
+        assert!(!card_away(&d, false, false, 0, 0.), "a flat battle has no opening");
+        d.directing = true;
+        d.player.begin(start_beats_from(&opening_lines(Some("BUG CATCHER RICK"), "Weedle"), "Charmander", &[]));
+        assert!(card_away(&d, true, false, 0, 0.), "the player's Pokemon is not out yet either");
+        assert!(card_away(&d, true, false, 1, 0.));
+        d.player.unsent = [false; 4];
+        assert!(!card_away(&d, true, false, 0, 0.), "out, its card shows");
+        assert!(card_away(&d, true, true, 0, 0.) && !card_away(&d, true, true, 1, 0.), "a scripted battle has no Pokemon of the player's");
+        d.player.view = Some(View::Versus);
+        assert!(card_away(&d, true, false, 1, 0.), "no card over a trainer's cut");
     }
 
     /// The card and the ball row of a trainer's Pokemon (owner finds 0.17.1): the foe's card is hidden every frame until its send-out begins; the ball
