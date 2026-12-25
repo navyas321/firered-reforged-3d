@@ -966,3 +966,15 @@ def test_a_line_walked_round_by_water_is_sealed_on_the_water_not_on_land_far_off
     layer = lambda: {"cells": {"trigger:9,9": [20, 0]}, "triggers": []}
     assert set(close.seal(dict(leak, layer=layer()), water)) <= water
     assert close.seal(dict(leak, layer=layer())) == [(1, 1)], "with no water known, the first narrow place"
+
+
+def test_one_the_gate_puts_across_is_never_put_into_furniture():
+    """Silph Co. 5F and 7F (12-25): the worker was carried onto a shelf, the Rocket onto a chair."""
+    cells = lambda **more: case("cut", floor("......."), {"trees": [[3, 0]], "cells": {"npc:2": [5, 0]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)},
+                                {"npc:2": ["warp:0,0"]}, **more)
+    one = cells()
+    close.widen([one])
+    shelf = tuple(one["layer"]["cells"]["npc:2"])
+    two = cells(furnished={shelf})
+    close.widen([two])
+    assert tuple(two["layer"]["cells"]["npc:2"]) not in (shelf, (5, 0)) and two["layer"]["cells"]["npc:2"][0] < 3
