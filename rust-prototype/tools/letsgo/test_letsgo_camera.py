@@ -530,3 +530,13 @@ def test_a_start_turns_own_lean_stays_while_the_camera_turns(monkeypatch):
     got = trade.camera_of(clip_file([(0.0, 0.0, 400.0), (400.0, 0.0, 0.0)], [(0.0, 0.0, 0.0)] * 2), 'leaned')
     assert turned(got['rotation'][1], (0, 0, -1)) == pytest.approx((-1, 0, 0), abs=1e-4)
     assert turned(got['rotation'][1], (0, 1, 0)) == pytest.approx((0, math.cos(lean), math.sin(lean)), abs=1e-4)
+
+def test_where_the_aim_says_what_the_files_turn_says_the_files_turn_stands(monkeypatch):
+    # The shake camera: still, its up (0, 1, 0), and its point gives a turn a few thousandths of a degree from the file's own.
+    import gfbanm
+    half = math.radians(-5.0) / 2
+    start = (math.sin(half), 0.0, 0.0, math.cos(half))
+    monkeypatch.setattr(gfbanm, '_rot_track', lambda kind, tt: [(0, start)])
+    point = [(0.0, -400.0 * math.tan(math.radians(5.004)), 0.0)] * 2
+    got = trade.camera_of(clip_file([(0.0, 0.0, 400.0)] * 2, point, up=(0.0, 1.0, 0.0)), 'shake')
+    assert got['rotation'] == [[round(c, 6) for c in start]] * 2
