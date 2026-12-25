@@ -59,7 +59,6 @@ KINDS = [
     K('visible', 0x0c, 'PokemonVisible', [who(), ('visible', 'i', 1, 'visible')]),
     K('visible_others', 0x0d, 'PokemonVisibleOther', [('visible', 'i', 0, 'visible')]),
     K('visible_all', 0x0e, 'PokemonVisibleAll', [('visible', 'i', 0, 'visible')], True),
-    K('away', 0xb9, 'SpecialTameVisible', [who(), ('visible', 'i', 1, 'visible')]),
     K('shadow_visible', 0x0f, 'PokemonVisibleShadow', [who(), ('visible', 'i', 1, 'visible')], True),
     K('float', 0x1e, 'PokemonSetEnableFloat', [who(), ('on', 'i', 1, 'enable')]),
     K('tint', 0x18, 'PokemonShaderCol', [who(), ('colour_from', '3', 1, 'start_col'), ('power_from', 'f', 4, 'start_pow'),
