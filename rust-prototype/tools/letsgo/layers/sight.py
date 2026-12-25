@@ -356,6 +356,45 @@ def found(layer, place, zone, seen_at, field=None):
     return moved, left
 
 
+def shut_cut(layer, zone, seen_at):
+    """A cell the layers cut open that the camera cannot see is shut again as FireRed has it, unless something needs it (Cinnabar Gym: cuts
+    under Let's Go's black surround covered RED). Needed: what stands or is read there, a sign's cell below it, what a walk crosses, a
+    person's only seen side, and any cell without which another falls off the floor. -> the cells shut."""
+    cells = {k: tuple(v) for k, v in layer.get("cells", {}).items()}
+    walked = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"}
+    cut = {tuple(c) for c in layer.get("open", [])}
+    floor = (walked | cut) - {tuple(b["cell"]) for b in layer.get("blocked", [])}
+    needed = set(cells.values()) | {(x, y + 1) for k, (x, y) in cells.items() if k.startswith(("sign:", "hidden:"))}
+    needed |= {tuple(c) for t in layer.get("triggers", []) if isinstance(t, dict) for c in t.get("cells", [])}
+    needed |= {tuple(c) for g in layer.get("gates", []) for c in g.get("cells", [])}
+    for walk in layer.get("walks", []):
+        for end in walk.get("ends", []):
+            (x, y), to = end["from"], tuple(end["to"])
+            for step in walk.get("steps", []):
+                needed.add((x, y))
+                dx, dy = STEP.get(step, (0, 0))
+                x, y = x + dx, y + dy
+            needed |= {(x, y), to, tuple(end["from"])}
+            needed |= {(a, to[1]) for a in range(min(x, to[0]), max(x, to[0]) + 1)} | {(to[0], b) for b in range(min(y, to[1]), max(y, to[1]) + 1)}
+    people = [c for k, c in cells.items() if k.startswith("npc:")]
+    out = []
+    for c in sorted(cut - walked - needed):
+        if c not in floor or seen_at(c, False):
+            continue
+        rest = floor - {c}
+        lone = any(abs(c[0] - p[0]) + abs(c[1] - p[1]) == 1 and not any(
+            (p[0] + dx, p[1] + dy) in rest and seen_at((p[0] + dx, p[1] + dy), False) for dx, dy in anchors.STEPS) for p in people)
+        beside = [(c[0] + dx, c[1] + dy) for dx, dy in anchors.STEPS if (c[0] + dx, c[1] + dy) in rest]
+        if lone or (beside and set(beside) - set(anchors.distances(rest, beside[0]))):
+            continue
+        floor = rest
+        out.append(c)
+    if out:
+        layer["open"] = [o for o in layer["open"] if tuple(o) not in out]
+        layer.setdefault("blocked", []).extend({"cell": list(c), "what": "hidden"} for c in out)
+    return out
+
+
 def cover(world, zone_id, cache, form=None):
     """The drawn faces of a zone in its own cells: Let's Go's model and every placed piece but a gate's (a script opens it). A place made for
     this game has a model of its own only from the second dress (world/dressed says that ran): without it a models/<zone>.glb beside the
@@ -455,7 +494,10 @@ def _judge_file(unit):
             return shows(met, c, view[0](c), ball)
 
         moved, left = found(layer, place, zone, seen, field)
-        changed = changed or bool(moved)
+        shut = shut_cut(layer, zone, seen) if zone.get("source") and layer.get("open") else []
+        changed = changed or bool(moved) or bool(shut)
+        if shut:
+            out.append("%s: %d cut cells the camera cannot see are shut again (%s)" % (name[:-5], len(shut), ", ".join("%d,%d" % c for c in shut)))
         if moved:
             out.append("%s: %d moved to where the camera shows them (%s)" % (name[:-5], len(moved), ", ".join("%s %d,%d" % (i, *layer["cells"][i]) for i in moved)))
         out += ["%s: %s stays hidden at %s: %s" % (layer["firered"], ident, list(layer["cells"][ident]), why) for ident, why in left]
