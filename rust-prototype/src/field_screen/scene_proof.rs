@@ -250,6 +250,7 @@ fn run_frame(app: &mut App, press: bool) {
             app.world_mut().resource_mut::<Simulation>().game.pushing = 0;
         }
     }
+    boulders(app);
     // (the dock's truck, pushed and at rest, gives its place to what lay under it, as `drive` does)
     app.world_mut().resource_scope::<Session, _>(|app_world, mut session| {
         firered_native_prototype::mew_truck::settle(&mut app_world.resource_mut::<Field>().actors, &mut session.state);
@@ -295,6 +296,10 @@ fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::Test
     app.add_systems(Update, super::super::field_move_use::drive);
     app.insert_resource(session);
     app.insert_resource(Field::new(0).on(&on.world));
+    // What play has and the rig leaves empty: the marts' lists, and the names of the buttons a line of the game's own says.
+    let shops = firered_native_prototype::shops::Shops::load(&firered_native_prototype::game_data("shops.json")).unwrap();
+    app.insert_resource(super::super::shop_screen::ShopScreen::new(shops));
+    app.world_mut().resource_mut::<Field>().buttons = button_names();
     {
         let mut sim = app.world_mut().resource_mut::<Simulation>();
         sim.free = firered_native_prototype::free::Controller::new(&game);
@@ -302,6 +307,84 @@ fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::Test
         sim.game = game;
     }
     Ok((app, dir))
+}
+
+/// The prompt bar's names for the keyboard, as `note_device` gives them to the field in play.
+fn button_names() -> std::collections::HashMap<String, String> {
+    super::super::field_hud::prompts(false, &Default::default(), false, None, true).into_iter().map(|(glyph, action)| (action, glyph)).collect()
+}
+
+/// The script an `about` names ("map: Script (how)").
+fn script_of(about: &str) -> &str {
+    about.split_once(": ").map_or("", |(_, rest)| rest.split([' ', ',']).next().unwrap_or(""))
+}
+
+/// Where a floor switch's push is made from: the boulder a cell short of the switch and the player a cell behind it, the first way
+/// both cells are free. (the way, the boulder's cell, the player's cell)
+fn push_from(switch: Cell, free: &dyn Fn(Cell) -> bool) -> Option<(Cell, Cell, Cell)> {
+    [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().find_map(|way| {
+        let back = Cell(-way.0, -way.1);
+        let boulder = switch.offset(back);
+        let player = boulder.offset(back);
+        (free(boulder) && free(player)).then_some((way, boulder, player))
+    })
+}
+
+/// A scene of a floor switch (the script of a cell a boulder presses, MB_STRENGTH_BUTTON) starts one push from it: a walked leg's
+/// start is many pushes away, and only the switch's own script is asked here (that every boulder can get to its switch is the puzzle
+/// tests'). The way to push, when such a start was made.
+fn set_at_the_switch(app: &mut App, about: &str) -> Option<Cell> {
+    let name = script_of(about);
+    if name.is_empty() {
+        return None;
+    }
+    let at = app.world().resource::<Simulation>().game.map.clone();
+    let switch = {
+        let field = app.world().resource::<Field>();
+        let map = app.world().resource::<Simulation>().world.map(&at);
+        let coords = field.actor_data.maps.get(&at)?.coords.iter();
+        let mut named = coords.filter(|c| c.script == name || c.script.ends_with(&format!("_{name}")));
+        named.find(|c| map.behavior(c.at) == firered_native_prototype::MB_STRENGTH_BUTTON)?.at
+    };
+    let (way, boulder, player) = {
+        let field = app.world().resource::<Field>();
+        let map = app.world().resource::<Simulation>().world.map(&at);
+        push_from(switch, &|c| map.terrain_walkable(c) && !field.actors.actors.iter().any(|a| a.present && a.at == c && a.object.script != "EventScript_StrengthBoulder"))?
+    };
+    let actors = &mut app.world_mut().resource_mut::<Field>().actors.actors;
+    // (a boulder already there is the one; else the nearest is brought)
+    if !actors.iter().any(|a| a.present && a.at == boulder) {
+        let far = |c: Cell| (c.0 - boulder.0).abs() + (c.1 - boulder.1).abs();
+        actors.iter_mut().filter(|a| a.present && a.object.script == "EventScript_StrengthBoulder").min_by_key(|a| far(a.at))?.at = boulder;
+    }
+    let mut sim = app.world_mut().resource_mut::<Simulation>();
+    let elevation = sim.world.map(&at).elevation(player);
+    (sim.game.position, sim.game.facing, sim.game.elevation) = (player, way, elevation);
+    let free = firered_native_prototype::free::Controller::new(&sim.game);
+    sim.free = free;
+    app.world_mut().resource_mut::<Session>().state.events.flag_set(firered_native_prototype::field_move::FLAG_SYS_USE_STRENGTH);
+    Some(way)
+}
+
+/// The boulders' own part of surf_field.rs `drive`, which is not in the rig: one that has come to rest on a hole falls through, one
+/// on a floor switch runs the switch's script.
+fn boulders(app: &mut App) {
+    app.world_mut().resource_scope::<Field, _>(|world, mut field| {
+        world.resource_scope::<Session, _>(|world, mut session| {
+            let sim = &mut *world.resource_mut::<Simulation>();
+            field.actors.advance_falls();
+            for _ in field.actors.boulders_through_holes(&sim.world, &mut session.state) {
+                sim.dirty = true;
+            }
+            let can_run = sim.game.pending_script.is_none() && !field.active();
+            let field = &mut *field;
+            let coords = field.actor_data.maps.get(&sim.game.map).map(|m| m.coords.as_slice()).unwrap_or(&[]);
+            if let Some(script) = field.actors.boulder_buttons(&sim.world, coords, can_run).into_iter().next() {
+                sim.game.pending_script = Some((script, String::new()));
+                sim.game.script_locked = true;
+            }
+        });
+    });
 }
 
 /// The scene `spec` names (its list, then #its id) asks for an egg waiting at the Day Care (`"egg_waiting": true`).
@@ -323,12 +406,15 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         Err(end) => return end,
     };
     let talk = about.contains(" (press A)");
+    let expects = expects_of(about);
+    let mut ran = std::collections::BTreeSet::new();
+    let mut fought = 0usize;
     // A scene that pushes a boulder starts with STRENGTH already used (the recipe's badges and moves let the player; the question
     // at the boulder is not this scene).
     if about.contains("push the boulder") {
         app.world_mut().resource_mut::<Session>().state.events.flag_set(firered_native_prototype::field_move::FLAG_SYS_USE_STRENGTH);
     }
-    let line = !talk && (state_maker::walks_into_line(spec) || about.contains("push the boulder"));
+    let mut line = !talk && (state_maker::walks_into_line(spec) || about.contains("push the boulder") || about.contains("(walk into sight)"));
     let (mut facing, at) = {
         let game = &app.world().resource::<Simulation>().game;
         (game.facing, game.map.clone())
@@ -371,8 +457,12 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     if talk {
         go_to_the_person(&mut app, about);
     }
+    let switch = if talk { None } else { set_at_the_switch(&mut app, about) };
+    if let Some(way) = switch {
+        (facing, line) = (way, true);
+    }
     // A walk starts as the game's own `--scene` makes it: stood before the nearest trigger of its line, facing into it.
-    if quiet(&app) && line {
+    if quiet(&app) && line && switch.is_none() {
         let turned = {
             let sim = app.world().resource::<Simulation>();
             let (game, map) = (&sim.game, sim.world.map(&at));
@@ -418,6 +508,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     let mut since = 0;
     for n in 0..CAP {
         started |= !idle(&app) || battle_on(&app);
+        if !expects.is_empty() && app.world().resource::<Field>().active() {
+            ran.insert(app.world().resource::<Field>().script_label.clone());
+        }
         sailed |= app.world().resource::<Field>().departure.begun();
         // (the HALL OF FAME's record screen is not in the rig: gone through with A, it is put away as the screen itself does)
         if n % 4 == 0 && app.world().resource::<Field>().hall_of_fame != 0 {
@@ -458,6 +551,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             // The battle is not what is proven here (only which Pokemon it is against): the player wins it.
             let foe = &app.world().resource::<super::super::battle_screen::Screen>().battle.mons[1];
             battles.push(format!("{} {}", foe.species, foe.level));
+            fought += 1;
             end_battle(&mut app, 0);
         }
         let asked = asked(&app);
@@ -490,6 +584,10 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         // (a box the game itself put up, with no script behind it, is closed by the player's A, as in play: not by the field's)
         if n % 4 == 2 && asked.is_none() && !app.world().resource::<Field>().active() && app.world().resource::<Simulation>().game.dialogue.is_some() {
             tick(&mut app, Input { direction: None, run: false, interact: true });
+        }
+        // (a shop the script opened is left with nothing bought)
+        if n % 4 == 2 && app.world().resource::<super::super::shop_screen::ShopScreen>().shop.open {
+            app.world_mut().resource_mut::<super::super::shop_screen::ShopScreen>().shop.open = false;
         }
         // (a script's chooser is the team screen's, which the rig has not: it is left with B, a player who picks nobody, on both grids)
         if n % 4 == 2 && app.world().resource::<super::super::team_screen::Team>().open {
@@ -559,7 +657,14 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let did = Changes { speakers: std::mem::take(&mut speakers), battles: std::mem::take(&mut battles), moved, walked, ..changes((&before.0, &before.1), (&after.0, &after.1)) };
             // A script the game cannot go on with leaves the story where it was, however the flags read.
             let cut = Some(&field.ended_because).filter(|e| !e.is_empty()).map(|e| format!("the script ended early at {}: {e}", field.script_label));
-            if let Some(why) = tagged.or_else(|| stepped.take()).or(cut) {
+            let missed = (!expects.is_empty()).then(|| {
+                let standing: Vec<String> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| a.object.script.clone()).collect();
+                ran.insert(field.script_label.clone());
+                let session = app.world().resource::<Session>();
+                let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing };
+                unmet(&expects, &seen, |f| session.state.events.flag_get(f), |item, n| session.data.ids.get(item).is_some_and(|&id| session.state.bag.has(&session.data, id, n)))
+            }).flatten();
+            if let Some(why) = tagged.or_else(|| stepped.take()).or(cut).or(missed) {
                 return End::Failed(why);
             }
             let left = left_to_ask(facts, sim.game.position, &trail, stood_at.1);
@@ -589,6 +694,40 @@ fn then_of(about: &str) -> Vec<&str> {
     about.split(" | ").find_map(|part| part.strip_prefix("THEN: ")).map(|names| names.split(", ").map(str::trim).collect()).unwrap_or_default()
 }
 
+/// What a scene's line says is so after it (`| EXPECT: flag 0x5a1, battle 1, item ITEM_POTION 1, gone <script>, ran <script>, said`):
+/// a generated scene has no list of where people are seen, only this. One part per thing.
+fn expects_of(about: &str) -> Vec<&str> {
+    let Some((_, rest)) = about.split_once("| EXPECT: ") else { return Vec::new() };
+    rest.split('|').next().unwrap_or("").split(", ").map(str::trim).filter(|e| !e.is_empty()).collect()
+}
+
+/// What was seen of a scene, for its expectations.
+struct Seen<'a> {
+    battles: usize,
+    said: bool,
+    /// The labels of every script that ran.
+    ran: &'a std::collections::BTreeSet<String>,
+    /// The scripts of the people who stand in view at its end.
+    standing: &'a [String],
+}
+
+/// The first expectation that does not hold, said.
+fn unmet(expects: &[&str], seen: &Seen, flag: impl Fn(u16) -> bool, has: impl Fn(&str, u16) -> bool) -> Option<String> {
+    expects.iter().find(|e| {
+        let mut words = e.split_whitespace();
+        let (what, a, b) = (words.next().unwrap_or(""), words.next().unwrap_or(""), words.next().unwrap_or(""));
+        !match what {
+            "flag" => u16::from_str_radix(a.trim_start_matches("0x"), 16).is_ok_and(&flag),
+            "battle" => a.parse() == Ok(seen.battles),
+            "item" => has(a, b.parse().unwrap_or(1)),
+            "gone" => !seen.standing.iter().any(|s| s.ends_with(a)),
+            "ran" => seen.ran.iter().any(|s| s.ends_with(a)),
+            "said" => seen.said,
+            _ => false,
+        }
+    }).map(|e| format!("not so after it: {e}"))
+}
+
 /// The player is set beside the person a talk's recipe names, facing him, where the map's entry left him.
 fn go_to_the_person(app: &mut App, about: &str) {
     let Some(name) = about.split_once(" (press A)").and_then(|(head, _)| head.split_once(": ")).map(|(_, name)| name) else { return };
@@ -607,17 +746,14 @@ fn go_to_the_person(app: &mut App, about: &str) {
     };
     let mut sim = app.world_mut().resource_mut::<Simulation>();
     let (from, facing) = (sim.game.position, sim.game.facing);
-    // (in front of him, or across a counter)
-    if from.offset(facing) == there || (from.offset(facing).offset(facing) == there && !sim.world.map(&sim.game.map).terrain_walkable(from.offset(facing))) {
+    // (in front of him, or across a counter, and nobody looks on)
+    let faces = from.offset(facing) == there || (from.offset(facing).offset(facing) == there && !sim.world.map(&sim.game.map).terrain_walkable(from.offset(facing)));
+    if faces && !watched.contains(&from) {
         return;
     }
     let map = sim.world.map(&sim.game.map);
     let free = |c: Cell| map.terrain_walkable(c) && !people.iter().any(|p| p.1 == c);
-    let beside = || [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| (Cell(there.0 - d.0, there.1 - d.1), d)).filter(|(c, _)| free(*c));
-    // (a person with no floor beside them stands behind a counter: two cells off, the counter between)
-    let across = || [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| (Cell(there.0 - 2 * d.0, there.1 - 2 * d.1), d))
-        .filter(|(c, d)| free(*c) && !map.terrain_walkable(Cell(there.0 - d.0, there.1 - d.1)));
-    let found = beside().find(|(c, _)| !watched.contains(c)).or_else(|| beside().next()).or_else(|| across().next());
+    let found = crate::state_maker::clear_start(there, facing, |c| map.behavior(c) == firered_native_prototype::MB_COUNTER, |c| map.terrain_walkable(c), free, &watched);
     if let Some((near, d)) = found {
         let elevation = map.elevation(near);
         (sim.game.position, sim.game.facing, sim.game.elevation) = (near, d, elevation);
@@ -633,28 +769,43 @@ fn steps_are_judged(world: &World) -> bool {
 
 /// The player is set before the sign (or thing of the map's header) a talk's recipe names, facing it from the side FireRed asks.
 fn go_to_the_sign(app: &mut App, name: &str) {
+    let actors = &app.world().resource::<Field>().actors.actors;
+    let people: Vec<Cell> = actors.iter().filter(|a| a.present && a.visible).map(|a| a.at).collect();
+    let watched: Vec<Cell> = actors.iter().filter(|a| a.present && a.visible && a.object.trainer_type != 0)
+        .flat_map(|a| (1..=i32::from(a.object.trainer_sight)).map(|k| Cell(a.at.0 + a.facing.0 * k, a.at.1 + a.facing.1 * k))).collect();
     let mut sim = app.world_mut().resource_mut::<Simulation>();
     let map = sim.world.map(&sim.game.map);
-    // (a machine two cells wide has a sign for each half: CinnabarIsland_Gym_EventScript_Quiz2Left)
-    // (a recipe numbers the second of two signs with one script: "Statue2")
-    let name = name.trim_end_matches(|c: char| c.is_ascii_digit() && !name.contains("Quiz"));
-    let Some(sign) = map.signs.iter().find(|s| s.script.ends_with(name)).or_else(|| map.signs.iter().find(|s| s.script.ends_with(&format!("{name}Left")))) else { return };
-    let asked = match sign.facing.as_deref() {
-        Some("north") => vec![Cell(0, -1)],
-        Some("south") => vec![Cell(0, 1)],
-        Some("west") => vec![Cell(-1, 0)],
-        Some("east") => vec![Cell(1, 0)],
-        _ => vec![Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)],
-    };
+    let signs = signs_of(map.signs.iter().map(|s| (s.script.as_str(), (s.at, s.facing.as_deref()))), name);
     // (where a made room has no floor on the side FireRed asks, the player stands on another: the game presses a sign from any side)
     let any = [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)];
-    let found = asked.into_iter().chain(any).map(|d| (Cell(sign.at.0 - d.0, sign.at.1 - d.1), d)).find(|(c, _)| map.terrain_walkable(*c));
+    let mut sides: Vec<(Cell, Cell)> = Vec::new();
+    for asked_only in [true, false] {
+        for &(at, asked) in &signs {
+            let ways: &[Cell] = match asked {
+                Some("north") if asked_only => &[Cell(0, -1)],
+                Some("south") if asked_only => &[Cell(0, 1)],
+                Some("west") if asked_only => &[Cell(-1, 0)],
+                Some("east") if asked_only => &[Cell(1, 0)],
+                _ => &any,
+            };
+            sides.extend(ways.iter().map(|&d| (Cell(at.0 - d.0, at.1 - d.1), d)).filter(|(c, _)| map.terrain_walkable(*c) && !people.contains(c)));
+        }
+    }
+    let found = sides.iter().find(|s| !watched.contains(&s.0)).or_else(|| sides.first()).copied();
     if let Some((near, d)) = found {
         let elevation = map.elevation(near);
         (sim.game.position, sim.game.facing, sim.game.elevation) = (near, d, elevation);
         let free = firered_native_prototype::free::Controller::new(&sim.game);
         sim.free = free;
     }
+}
+
+/// The signs a recipe's `name` names: those of that very script; else (a recipe numbers the second of two signs with one script:
+/// "Statue2"; a machine two cells wide has a sign for each half) those of the name without its number, or of its left half.
+fn signs_of<'a, T: Copy>(signs: impl Iterator<Item = (&'a str, T)> + Clone, name: &str) -> Vec<T> {
+    let of = |wanted: &str| signs.clone().filter(|s| s.0.ends_with(wanted)).map(|s| s.1).collect::<Vec<T>>();
+    let bare = if name.contains("Quiz") { name } else { name.trim_end_matches(|c: char| c.is_ascii_digit()) };
+    [name.to_string(), bare.to_string(), format!("{bare}Left")].iter().map(|w| of(w)).find(|f| !f.is_empty()).unwrap_or_default()
 }
 
 /// What a box that asks is answered with, `before` boxes having been answered in this scene.
@@ -759,7 +910,8 @@ fn recipe_of(start: &serde_json::Value) -> Result<serde_json::Value, String> {
             return Err(format!("{c}: not a condition the maker knows"));
         }
     }
-    let vars = vars.into_iter().filter(|(_, v)| *v > 0).map(|(name, v)| Ok(json!([name, number(&name)?, v]))).collect::<Result<Vec<_>, String>>()?;
+    // (a condition on the Hideout's gift count is kept even at 0: the state maker leaves a count the recipe names)
+    let vars = vars.into_iter().filter(|(name, v)| *v > 0 || name == "VAR_GAME_MEGA_GIFT_STEP").map(|(name, v)| Ok(json!([name, number(&name)?, v]))).collect::<Result<Vec<_>, String>>()?;
     let mut step = json!({"beat": "the conditions it stands under", "flags": flags, "clear": clear, "vars": vars, "national_dex": national});
     if let Some(n) = owned {
         step["dex_owned"] = json!(n);
@@ -797,6 +949,47 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         println!("{said}");
         (v, said)
     }).collect()
+}
+
+/// A door's number is its script's own: Door2 is not looked for as "Door".
+    #[test]
+    fn a_sign_is_found_by_its_script_s_whole_name_first() {
+        let signs = || [("X_Door1", 1), ("X_Door2", 2), ("X_Statue", 3), ("X_QuizLeft", 4)].into_iter();
+        assert_eq!(signs_of(signs(), "X_Door2"), [2]);
+        assert_eq!(signs_of(signs(), "X_Statue2"), [3], "a second sign of one script");
+        assert_eq!(signs_of(signs(), "X_Quiz"), [4], "the left half");
+        assert!(signs_of(signs(), "X_Lever").is_empty());
+    }
+
+/// A generated scene's line says what is so after it, and the first thing that is not is the fault.
+#[test]
+fn a_scene_s_expectations_are_read_and_judged() {
+    let about = "m: #3 (walk into sight) | THEN: T | EXPECT: battle 1, flag 0x5a1, item ITEM_POTION 1, gone Ball, ran Sign, said";
+    let expects = expects_of(about);
+    assert_eq!(expects.len(), 6);
+    let ran = ["X_EventScript_Sign".to_string()].into();
+    let standing = ["X_EventScript_Other".to_string()];
+    let seen = Seen { battles: 1, said: true, ran: &ran, standing: &standing };
+    assert_eq!(unmet(&expects, &seen, |f| f == 0x5a1, |i, _| i == "ITEM_POTION"), None);
+    assert_eq!(unmet(&expects, &seen, |_| false, |_, _| true).as_deref(), Some("not so after it: flag 0x5a1"));
+    assert_eq!(unmet(&["battle 1"], &Seen { battles: 2, ..seen }, |_| true, |_, _| true).as_deref(), Some("not so after it: battle 1"));
+}
+
+#[test]
+fn a_floor_switch_is_pushed_from_two_free_cells_in_a_row() {
+    // South of the switch and one more is taken: the push comes from the north.
+    let free = |c: Cell| c != Cell(5, 7);
+    assert_eq!(push_from(Cell(5, 5), &free), Some((Cell(0, 1), Cell(5, 4), Cell(5, 3))));
+    assert_eq!(push_from(Cell(5, 5), &|_| false), None);
+    assert_eq!(script_of("tanoby_key: Switch5 (push the boulder onto the switch), at the start of leg S01"), "Switch5");
+}
+
+#[test]
+fn the_rig_names_the_buttons_a_line_of_the_game_s_own_says() {
+    let names = button_names();
+    for row in firered_native_prototype::own_words::table() {
+        firered_native_prototype::own_words::fill(&row.line, &|name| names.get(name).cloned()).unwrap();
+    }
 }
 
 #[test]
