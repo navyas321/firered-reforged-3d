@@ -4966,6 +4966,41 @@ fainted!".into(), id: None },
         assert!(opened >= 1 && cries >= 1);
     }
 
+    /// In mid battle the trainer's hand and throw stay as they are; the light (ee630: the ball lands at 50, the burst at 60)
+    /// begins as the ball lands, the ball lies until the burst, and the beat ends as the Pokemon is whole.
+    #[test]
+    fn a_mid_battle_send_out_keeps_the_throw_and_lights_from_the_landing() {
+        let made = firered_native_prototype::made_move::Made::parse(
+            r#"{"format":1,"marks":{"land":50,"appear":60,"shown":65,"grown":95,"ball_gone":67},"move":{"rate":60,"end":150,"steps":[]},"files":{}}"#,
+        )
+        .expect("the made-up send-out reads");
+        let files: &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> = Box::leak(Box::new([("ee630", made)].into_iter().collect()));
+        let dt = 1. / 60.;
+        let mut p = Player { light_files: Some(files), ..Default::default() };
+        p.release = [1.27, 1.0, 1.0];
+        let mon = BoxMon { side: 1, name: "KAKUNA".into(), species: "kakuna".into(), level: 6, hp: 20, max: 20, status: 0, form: None };
+        p.chosen(vec![Beat::SendOut(mon, 4), Beat::Choose]);
+        let release = p.release[p.person_of(1)];
+        let lands = release + FLIGHT_SECS;
+        let (mut flew, mut lay) = (false, false);
+        for _ in 0..600 {
+            p.step(dt, false, false);
+            let Some((_, t, _, opens)) = p.coming_out() else { break };
+            assert!((opens - (lands + 10. / 60.)).abs() < 1e-4, "{opens}");
+            assert!((p.send_out_secs(1) - (lands + 45. / 60.)).abs() < 1e-4);
+            if t < lands - dt {
+                assert!(p.look.is_none(), "the throw is our own: {t}");
+                flew |= matches!(p.ball, Some(Ball::Flying(_)));
+            } else if t > lands + dt && t < opens - dt {
+                let look = p.look.as_ref().expect("the light began at the landing");
+                assert_eq!(look.move_id, "ee630");
+                assert!((look.t * 60. - (50. + (t - lands) * 60.)).abs() < 1.5, "from the landing's frame: {}", look.t * 60.);
+                lay |= matches!(p.ball, Some(Ball::Opening(o)) if o == 0.);
+            }
+        }
+        assert!(flew && lay);
+    }
+
     /// R-2 D-9: a double's opening sends both Pokemon of a side out together (FireRed's Task_StartSendOutAnim sends both flanks, battle_controller_opponent.c
     /// 1653-1671), through the real path (the opening's beats, the director's steps): the foe's pair, then the player's. Two balls fly at
     /// once from the person's hands (the second foe person throws the right one, else the first), the two Pokemon stand at the same
