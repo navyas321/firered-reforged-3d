@@ -4291,3 +4291,12 @@ def test_a_slanted_barrier_reads_as_one_line():
     assert sorted((turn, length) for _, turn, length, _ in got) == [(45, 1.4142), (90, 2), (315, 1.4142)]
     assert [turn for _, turn, _, _ in make_zone.lengths([[1, 1], [3, 3]], slanted=True)] == [0, 0]
     assert len(make_zone.lengths([[43, 23], [44, 24]])) == 2, "a shutter stays cell by cell"
+
+
+def test_a_flight_that_climbs_a_whole_cell_in_one_wears_a_stair_as_high():
+    """Bond Bridge: the stair is half a cell high, and on a climb of one the slope's lawn stood open above it."""
+    zone = dict(kind='route', cells=['.', '.', '.'], heights=[[131], [81], [31]], floor=['g', 's', 'g'], floor_kinds={'g': 'grass', 's': 'stairs'})
+    cuts = {part: ('s', 0.0) for part in ('narrow_left', 'narrow_right')}
+    piece = make_zone.stair_pieces(zone, cuts)[0]
+    assert piece['scale'][1] == 2.0
+    assert abs(piece['at'][1] - (0.31 + make_zone.STAIR_PROUD)) < 1e-6 and piece['at'][1] + 0.5 * piece['scale'][1] >= 1.31
