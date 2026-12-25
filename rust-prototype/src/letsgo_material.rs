@@ -1774,6 +1774,16 @@ pub(super) fn water_uv(uv: [f32; 2], rate: [f32; 2], t: f32) -> [f32; 2] {
     [uv[0] + rate[0] * t, uv[1] + rate[1] * t]
 }
 
+/// Let's Go's camera looks down 48 degrees (measured), ours 32: the difference, in radians.
+#[allow(dead_code)]
+pub(super) const WATER_EYE_LIFT: f32 = 0.279;
+
+/// The `ndv` the sky's share is taken at: the eye over the sheet raised by `lift` radians, straight down at most.
+#[allow(dead_code)]
+pub(super) fn water_eye(ndv: f32, lift: f32) -> f32 {
+    (ndv.clamp(0., 1.).asin() + lift).min(std::f32::consts::FRAC_PI_2).sin()
+}
+
 /// How much of the mirrored sky the water shows at `ndv` (the eye against the sheet's own normal): the shader's `sky_share`.
 #[allow(dead_code)]
 pub(super) fn water_sky_share(ndv: f32, fleck: [f32; 3]) -> f32 {
@@ -2934,6 +2944,18 @@ mod tests {
         assert!((share(0.3) - 0.5).abs() < 1e-5, "{}", share(0.3));
         assert!((share(0.) - 1.).abs() < 1e-5);
         assert!((super::water_sky_share(0., [0.4, 1., 0.5]) - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_sky_s_share_is_taken_at_let_s_go_s_camera() {
+        let share = |ndv: f32, low: f32| super::water_sky_share(super::water_eye(ndv, super::WATER_EYE_LIFT), [low, 1., 1.]);
+        assert_eq!(share(0.530, 0.4), 0., "the sea at the middle of the screen");
+        assert!((share(0.259, 0.4) - 0.142).abs() < 0.005, "the sea at the top row: {}", share(0.259, 0.4));
+        assert_eq!(share(0.221, 0.6), 0., "the gym's pool shows none of its mirrored floor");
+        assert!((super::water_eye(1., super::WATER_EYE_LIFT) - 1.).abs() < 1e-6);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn own_water_colour(").nth(1).expect("own_water_colour").split("\n}\n").next().unwrap();
+        assert!(body.contains("+ WATER_EYE_LIFT, 1.5707964));") && shader.contains("const WATER_EYE_LIFT: f32 = 0.279;"), "{body}");
     }
 
     #[test]

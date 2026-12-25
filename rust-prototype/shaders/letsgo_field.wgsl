@@ -214,6 +214,8 @@ const F_T5: u32 = 32u;
 const F_LOWERED: u32 = 64u;
 // 2.0.0: a made world's water, drawn from its material's own numbers (letsgo_material::own_water, water_params).
 const F_OWN_WATER: u32 = 128u;
+// Let's Go's camera looks down 48 degrees, ours 32: the difference, in radians (letsgo_material::WATER_EYE_LIFT).
+const WATER_EYE_LIFT: f32 = 0.279;
 // The white band's slide (letsgo_material::BAND_RATE), in picture widths a second. The sheet's own pace is in its material's numbers
 // (letsgo_material::water_rate).
 const BAND_RATE: f32 = 0.25;
@@ -618,7 +620,9 @@ fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
         col = col + lg.rim_color.rgb * crest;
     }
     if ((lg.flags & F_T3) != 0u) {
-        let ndv = saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
+        // Our camera looks flatter than Let's Go's, and the sheet shows more of its sky the flatter one looks: the share is taken as
+        // from Let's Go's own angle (letsgo_material.rs `water_eye`).
+        let ndv = sin(min(asin(saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)))) + WATER_EYE_LIFT, 1.5707964));
         let share = saturate((1.0 - ndv - lg.rim.x) / max(max(lg.rim.x, lg.rim.y) - lg.rim.x, 0.0001)) * lg.rim.z;
         col = mix(col, textureSampleBias(t3_tex, t3_smp, uv * SKY_SCALE - vec2<f32>(0.5 * pbr_input.V.x, 0.0), lg.mip_bias).rgb, share);
     }
