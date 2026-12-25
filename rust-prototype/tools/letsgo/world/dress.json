@@ -1,6 +1,9 @@
 {
   "about": "The dress of the places Let's Go lacks (design-2.0.0-places.md section 2): which of Let's Go's pieces each kind of place wears. `from` a Let's Go zone, `floor` and `wall` its materials. The maker reads the kinds in `made`. `tree`: in place of a wall block, one tree of that zone: a trunk and the crown about it. `rock`: the pieces its shut cells take by their shape (a cave's rock; a room's own walls on the sides `faces` turns to, floor to top).",
   "room_pitch": 26, "room_pitch_most": 55,
+  "views": {"target": 1.15, "room_pitch_most": 55, "open": [32, 10.5], "cave": [46, 11], "room": [26, 6], "house": [26, 6], "center": [15, 5.5], "lab": [30, 6.3], "gym": [30, 8.5],
+            "places": {"pokemon_mansion_": [50, 10], "rocket_hideout_": [48, 9], "silph_co_": [48, 9], "cerulean_gym": [34.5, 11.4],
+                       "vermilion_gym": [20, 6.9], "ssanne_deck": [48, 13.7], "ssanne_1f_corridor": [20, 6.9]}},
   "ground_from": {"sand": {"from": "road020", "material": "cliff06_com_sand01_com"}, "plank": {"from": "town006", "material": "roadbrige01"}, "rock": {"from": "road022", "material": "cliff04_com_soil09_com"}, "ice": {"from": "r020d0101", "material": "cliff002", "sheet": true}},
   "made": ["room_tanoby", "cave", "room", "room_center", "room_mart", "room_gym", "route", "town", "safari", "room_harbor", "mountain", "cave_seafoam", "room_hideout", "forest", "cave_cerulean", "cave_moon", "cave_diglett", "room_museum", "room_gate", "room_lodge", "room_corner", "room_warden"],
   "kinds": {"room_tanoby": {"from": "t005r0303", "floor": "floor01_t005r03_ref", "wall": "wall01_t005r03"}, 
@@ -413,7 +416,7 @@
       {"cells": [13, 5, 1, 0], "from": "t007r0401", "part": "door01_t007r0401", "turn": 270, "wall": true}]
   },
   "cave_sets": {"cave": "cave", "rock_tunnel": "cave", "tanoby_ruins": "cave", "mt_ember": "mountain", "sevii_islands_123": "mountain", "seafoam_islands": "cave_seafoam", "navel_rock": "cave_cerulean", "digletts_cave": "cave_diglett"},
-  "room_sets": {"pokemon_center": "room_center", "mart": "room_mart", "department_store": "room_mart", "trainer_tower": "room_gym", "_gym": "room_gym", "cave": "cave", "island_harbor": "room_harbor", "game_corner": "room_corner", "safari_zone_building": "room_lodge"},
+  "room_sets": {"pokemon_center": "room_center", "mart": "room_mart", "department_store": "room_mart", "trainer_tower": "room_gym", "_gym": "room_gym", "cave": "cave", "island_harbor": "room_harbor", "game_corner": "room_corner", "safari_zone_building": "room_lodge", "silph_co": "room_hideout"},
   "cliffs": {"rows": {
     "grass": {"whole": {"from": "road003", "material": "cliff03_com_grass01_com"}, "half": {"from": "road003", "material": "cliff01_com_grass01_com"}, "wall": {"from": "road025", "material": "cliff07_com_grass01_com"}},
     "bare": {"whole": {"from": "road003", "material": "cliff04_com_soil09_com"}, "half": {"from": "road003", "material": "cliff04_com_soil09_com"}, "wall": {"from": "road025", "material": "cliff07_com_grass01_com"}},

@@ -81,11 +81,12 @@ def unpack(e, out_dir):
     e['combine'] = 'mix'
 
 
-def grain(made, e, slots, infos, out_dir):
+def grain(made, e, slots, infos, out_dir, shift=False):
     """A card of two pictures, one a shape and one a tiling grain, is drawn as the one laid over the other. Where the first is a shape
     drawn once (the forest's light shafts) the grain lies over it; where the first tiles and the second is a sheet of several shapes
     (Pokemon Tower's mist) the sheet's cells are what is drawn, each broken by the grain. One picture alone is a solid beam with cut
-    ends, or a slab with straight edges. How Let's Go slides the grain and what its third picture does are not read: the grain lies still."""
+    ends, or a slab with straight edges. How Let's Go slides the grain is not read: the grain lies still. `shift`: the emitter's program
+    reads the first picture only to shift where the sheet is read, and the card's cover is the sheet times the third picture."""
     from PIL import Image, ImageChops
     picture = e.get('picture')
     if not picture or 'mesh' in e or 'trail' in e or len(slots) < 2 or not slots[1].get('file'):
@@ -109,9 +110,13 @@ def grain(made, e, slots, infos, out_dir):
         cell = (shape.width // across, shape.height // down)
         with Image.open(os.path.join(out_dir, picture['file'])) as img:
             noise = img.convert('RGBA').resize(cell)
+        # A shifted sheet (the program's own sum): the third picture breaks the puffs and is their cover; the first is in no alpha.
+        third = shift and len(slots) > 2 and slots[2].get('file') and slots[2].get('wrap') == tiles and slots[2].get('cells', 1) == 1
+        if third:
+            noise = load(os.path.join('pictures', slots[2]['file'] + '.png'), slots[2]).resize(cell)
         # (Where the game draws no depth fade the grain the file names a second time lies over it too: one alone left the floor covered.
         # A floor mist it does fade wears it once: held still, the second is the first's own square, and the mist was all but invisible.)
-        if not e.get('soft') and len(slots) > 2 and slots[2].get('file') and slots[2].get('wrap') == tiles and slots[2].get('cells', 1) == 1:
+        if not third and not e.get('soft') and len(slots) > 2 and slots[2].get('file') and slots[2].get('wrap') == tiles and slots[2].get('cells', 1) == 1:
             noise = ImageChops.multiply(noise, load(os.path.join('pictures', slots[2]['file'] + '.png'), slots[2]).resize(cell))
         # The puffs stand on the floor, which cuts each card along its middle: Let's Go fades them there by depth, the game draws no
         # depth fade, so the fade is in the picture (whole in the top quarter, nothing from the middle down) and the card stays upright.
@@ -127,7 +132,7 @@ def grain(made, e, slots, infos, out_dir):
             for y in range(down):
                 cover.paste(noise, (x * cell[0], y * cell[1]))
         out = ImageChops.multiply(shape, cover)
-        if e.get('soft'):
+        if e.get('soft') and not third:
             # A mist the game fades: its cover is the grain over the whole card, faded to nothing over the outer quarter of the way
             # from the middle (our fade; how Let's Go ends a card is not read). The puffs stay in the colour alone: as the cover,
             # about 130 cards on the floor lay as white patches where Let's Go lays an even veil.
@@ -160,6 +165,13 @@ def grain(made, e, slots, infos, out_dir):
     os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
     out.save(os.path.join(out_dir, rel))
     picture['file'] = rel
+
+
+def bare(e):
+    """A world effect's stripe is drawn alone: the card at its head is the picture the stripe takes, and Let's Go shows no head (the
+    Cycling Road's wind: one thin line a streak)."""
+    if 'trail' in e:
+        e['draw'] = 'none'
 
 
 def plain(out_dir):
@@ -237,11 +249,12 @@ def make(romfs, world, log=print):
                     if told[i].get('soft'):      # the game fades this card by the scene behind it
                         e['soft'] = told[i]['soft']
                     slots = sorted(told[i]['slots'] + [shapes[i]], key=lambda s: s.get('slot', 0)) if i in shapes else told[i]['slots']
-                    grain(made, e, slots, {**r['pictures'], **more}, out_dir)
+                    grain(made, e, slots, {**r['pictures'], **more}, out_dir, shift=bool(told[i].get('first_shifts')))
             steps = made.tables(data, r)
             for i, e in enumerate(laid[key]):
                 unpack(e, out_dir)
                 white(e, out_dir)
+                bare(e)
                 if i in steps:
                     made.in_step(e, steps[i])
             made.square_ends(laid, out_dir)

@@ -139,3 +139,23 @@ def test_no_made_way_leads_round_a_step_line():
         if got:
             out.append((layer["firered"], got[:3]))
     assert not out, out
+
+
+def test_a_wall_across_a_gap_stands_in_a_straight_line():
+    rows = ["..####..", "..#...##", "...B..##", "....BB..", "........"]
+    floor = {(x, y) for y, row in enumerate(rows) for x, c in enumerate(row) if c != "#"}
+    corner = {(3, 2), (4, 3), (5, 3)}
+    got = rooms.straight(floor, {(0, 0)}, {(7, 3)}, floor, corner)
+    assert len(got) == 3 and (len({x for x, _ in got}) == 1 or len({y for _, y in got}) == 1)
+    assert not any((0, 0) in p and (7, 3) in p for p in rooms.parts(floor - got))
+    assert rooms.straight(floor, {(0, 0)}, {(7, 3)}, floor - {(x, y) for x in range(8) for y in range(5)} | corner, corner) == corner
+
+
+def test_a_straight_wall_closes_no_way_the_cornerwise_one_leaves_open():
+    """Pokemon Mansion 2F: the straight run parted the two rooms and shut a third room's way with it, B1F and the SECRET KEY behind it."""
+    floor = {(x, y) for y, row in enumerate([".....", ".....", "....#", "....."]) for x, c in enumerate(row) if c == "."}
+    one, two, third, corner = (0, 0), (4, 0), (2, 0), {(1, 0), (0, 1)}
+    free = floor - {one, two, third}
+    assert rooms.straight(floor, {one}, {two}, free, corner) != corner, "a straight run parts the two"
+    got = rooms.straight(floor, {one}, {two}, free, corner, {one, two, third})
+    assert rooms.joined(floor, got, {one, two, third}) == rooms.joined(floor, corner, {one, two, third}), got
