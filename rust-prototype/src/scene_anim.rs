@@ -245,6 +245,9 @@ pub(super) fn play(
             if !r.data.materials.contains_key(name) {
                 panic!("scene animation: material {name} is bound but not in the clip");
             }
+            if super::letsgo_material::own_sheet(field.get(handle).expect("read above")) {
+                continue;      // a made world's sheet runs at its own pace (water_rate): a clip would slide it a second time
+            }
             let turned = super::letsgo_material::v_turned(field.get(handle).expect("read above"));
             if r.data.apply(name, now - b.start, turned, &mut wanted) {
                 field.get_mut(handle).expect("the material was just read").base = wanted;

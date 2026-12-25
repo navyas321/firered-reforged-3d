@@ -5445,12 +5445,12 @@ pub(super) fn sighting_goal(red: Vec3, trainer: Vec3) -> Vec3 {
 }
 /// Whom the scene camera frames (TS-4): a sighting's trainer from its start (`drawn`: a picture has been drawn to be out of;
 /// `out_of_picture` asks whether he shows in it), kept while his script runs.
-fn next_look(look: (Option<u16>, bool), focus: Option<u16>, drawn: bool, active: bool, out_of_picture: impl FnOnce(u16) -> bool) -> (Option<u16>, bool) {
+fn next_look(look: (Option<u16>, bool), focus: Option<u16>, drawn: bool, active: bool, walker: Option<u16>, out_of_picture: impl FnOnce(u16) -> bool) -> (Option<u16>, bool) {
     match focus {
         Some(id) if look.0 != Some(id) && drawn => (Some(id), out_of_picture(id)),
         // The talk after the walk-up (the trainer's script runs) is part of the same picture: the trainer stays the one framed until it ends.
         None if look.0.is_some() && active => look,
-        None => (None, false),
+        None => (walker, false),
         _ => look,
     }
 }
@@ -5463,6 +5463,11 @@ fn pair_near(red: [f32; 2], at: [f32; 2]) -> bool {
 /// ground's own height, never on FireRed's flat one); else RED.
 fn scene_aim(scripted: Option<Vec3>, other: Option<Vec3>, red: Vec3) -> Vec3 {
     scripted.unwrap_or_else(|| other.map_or(red, |t| sighting_goal(red, t)))
+}
+/// Whom a talk's camera frames where no sighting began it (BUG-94fa66d0): the one who walked in the running script, once a line is up.
+/// A talk started by RED's own press walks nobody and leaves the camera where it is.
+fn talk_walker(came: Option<u16>, line_up: bool, active: bool) -> Option<u16> {
+    came.filter(|_| line_up && active)
 }
 /// How near a trainer is to RED for the two to be framed as a pair (its walk-up and its talk).
 pub(super) const PAIR_RANGE: f32 = 3.5;
@@ -5514,7 +5519,7 @@ pub(super) mod scene_rig {
 
     /// The camera's place and aim, the camera at his own angle `angle` (0: south of him).
     pub(crate) fn shot(scene: &Scene, angle: f32) -> Shot {
-        let look = next_look((None, false), scene.focus, true, scene.active, |_| false);
+        let look = next_look((None, false), scene.focus, true, scene.active, None, |_| false);
         let pair = look.0.filter(|_| scene.focus.is_some() || scene.active).map(|_| scene.other).filter(|at| pair_near([0., 0.], *at));
         let turn = pair.map_or(0., |at| pair_turn(angle, [0., 0.], at));
         let aim = scene_aim(None, pair.map(|at| Vec3::new(at[0], HEAD, at[1])), Vec3::new(0., HEAD, 0.));
@@ -6539,7 +6544,10 @@ pub(super) fn animate(
             // A mark stands on the same ground its person's model does (models.rs Role::Npc adds scenery.ground): on a Let's Go
             // scenery map with raised ground (Route 3) it would otherwise be drawn under the hill.
             if part.emote {
-                transform.translation.y += scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]);
+                let ground = scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]);
+                // Over one who treads water the mark is over his head where it now is (swim::feet).
+                let key = field.actors.actors.iter().find(|a| a.object.local_id == part.id).and_then(|a| models::npc_key(&a.object.graphics));
+                transform.translation.y += key.map_or(ground, |key| models::ahead_swim_y(&s.world, &scenery, p.letsgo_scenery, &s.game.map, at[0], at[1], key, &catalog, ground));
             }
             transform.rotation = rotation * Quat::from_rotation_z(part.tilt);
             // A person who wants a rematch waves (vs_seeker.rs wave_pose): the block stand-in lifts with him.
@@ -6593,7 +6601,9 @@ pub(super) fn animate(
         let focus = field.sighting_focus();
         // Before the camera has drawn a frame (a game that starts in a trainer's sight) there is no picture to be out of: not
         // decided yet. The first frame frames the player, and the look is taken from the next.
-        *look = next_look(*look, focus.map(|f| f.0), rig.0.is_some(), field.active(), |id| {
+        // Someone who walked in the script (BLUE on Nugget Bridge) is framed from his first line on, as a sighting's trainer is.
+        let walker = talk_walker(field.came(), s.game.dialogue.is_some(), field.active());
+        *look = next_look(*look, focus.map(|f| f.0), rig.0.is_some(), field.active(), walker, |id| {
             field.actors.displayed(id).is_some_and(|(at, _)| !in_picture(&camera.0, head_of(&scenery, p.letsgo_scenery, &s.game.map, at)))
         });
         // The pair: the trainer walking up to RED or talking to him, near him. When the two stand along the camera's line of sight the one nearer hides the other (a trainer who
@@ -7040,6 +7050,14 @@ mod tests {
 
     /// The four ways the map tour turns the camera (ride_smoke's VIEWS n, e, s, w: the camera south, east, north and west of RED).
     const TOUR_ANGLES: [(&str, f32); 4] = [("n", 0.), ("e", std::f32::consts::FRAC_PI_2), ("s", std::f32::consts::PI), ("w", 3. * std::f32::consts::FRAC_PI_2)];
+
+    #[test]
+    fn who_walked_up_in_a_script_is_framed_once_he_speaks() {
+        assert_eq!(talk_walker(Some(3), true, true), Some(3), "he walked up and speaks");
+        assert_eq!(talk_walker(None, true, true), None, "a talk by RED's own press");
+        assert_eq!(talk_walker(Some(3), false, true), None, "no line yet");
+        assert_eq!(talk_walker(Some(3), true, false), None, "the script is over");
+    }
 
     /// A trainer who walks up to RED from straight ahead (or comes from behind him) stands in the camera's line of sight and is hidden behind him, through the walk-up and the talk:
     /// the camera is turned about the pair until the line between them is 65 degrees or more off its view; a trainer who already shows beside him changes nothing.

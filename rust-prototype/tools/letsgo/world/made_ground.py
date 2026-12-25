@@ -295,7 +295,30 @@ def surface(zone, tops):
             for half, (high, role) in enumerate(here):
                 for i in (2 * x, 2 * x + 1):
                     out[i, 2 * z + half] = round(high, 4), role
-    return out
+    return seen_over(zone, out)
+
+
+SHOWN_LINE = 0.3      # over the floor of one who stands: what is seen over the rock south of him (a ball's top, the lowest of the lines)
+
+
+def seen_over(zone, half):
+    """surface()'s half cells with no shut one higher than the camera's line to somebody or a ball standing north of it in its column (`stood`:
+    their cells; `pitch`: the camera's, in degrees): Two Island's ball, a man in Dunsparce Tunnel and Navel Rock's HO-OH lay behind made rock."""
+    cells = zone['cells']
+    heights = zone.get('heights') or [[0] * len(row) for row in cells]
+    for x, z in zone.get('stood', ()):
+        if not (0 <= z < len(cells) and 0 <= x < len(cells[z])):
+            continue
+        floor = heights[z][x] / 100
+        for south in range(z, len(cells)):
+            if cells[south][x] != '#':
+                continue
+            cap = floor if south == z else floor + SHOWN_LINE + (south - z - 0.5) * math.tan(math.radians(zone['pitch']))
+            cap = math.floor(cap * 100) / 100
+            for q in ((i, j) for i in (2 * x, 2 * x + 1) for j in (2 * south, 2 * south + 1)):
+                if q in half and half[q][0] > cap:
+                    half[q] = cap, half[q][1]
+    return half
 
 
 def land_over(low, low_role):
@@ -1001,6 +1024,34 @@ def course_mesh(courses, wear):
             count += 4
     attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3)] + [dict(type=k, fmt=0, count=2) for k in (3, 4, 5)] + [dict(type=7, fmt=3, count=4)]
     return dict(polys=[dict(material=m, faces=f) for m, f in sorted(polys.items())], attrs=attrs, data=bytes(data))
+
+
+CUT_FOOT = 0.1      # a cut bank's side goes this far under the water
+
+
+def cut_faces(cut, kept, level):
+    """The sides of a bank the maker cut over water (make_zone.zone_glb `banks`): one upright quad under every edge a triangle left out shares
+    with a triangle kept, from the edge down to just under the water, looking over the water. Without them the cut was a bare hole in the ledge
+    (Route 12, BUG-1f017983). `cut`, `kept`: triangles as three (x, y, z) in cells; `level`: the water's height."""
+    point = lambda p: tuple(round(float(c), 2) for c in p)
+    edges = lambda t: ((t[0], t[1]), (t[1], t[2]), (t[2], t[0]))
+    stays = {frozenset((point(a), point(b))) for t in kept for a, b in edges(t)}
+    quads, done = [], set()
+    low = round(level - CUT_FOOT, 4)
+    for t in cut:
+        mid = [sum(p[i] for p in t) / 3 for i in (0, 2)]
+        for a, b in edges(t):
+            key = frozenset((point(a), point(b)))
+            if key in done or key not in stays or max(a[1], b[1]) <= level + EDGE:
+                continue
+            ux, uz = b[0] - a[0], b[2] - a[2]
+            if abs(ux) + abs(uz) < 0.01:      # an upright edge stands no side
+                continue
+            done.add(key)
+            if -uz * (mid[0] - (a[0] + b[0]) / 2) + ux * (mid[1] - (a[2] + b[2]) / 2) < 0:
+                a, b, ux, uz = b, a, -ux, -uz
+            quads.append(((a[0], low, a[2]), (b[0], low, b[2]), tuple(b), tuple(a)))
+    return quads
 
 
 def model_of(shapes, wear, donor):
