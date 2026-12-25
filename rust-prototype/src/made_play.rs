@@ -1096,6 +1096,18 @@ mod tests {
         }
     }
 
+    /// JUMP KICK's tint: a subtracting part takes its own colour away from what is behind it, so blue and green go first.
+    #[test]
+    fn a_subtracting_part_is_laid_as_its_own_kind() {
+        assert_eq!(super::laid_with(Blend::Subtract, false, false), 5);
+        let left = crate::made_material::taken_away([0.5; 3], [0.373, 0.8095, 1.0], 0.8);
+        assert!(left.iter().zip([0.2016, 0., 0.]).all(|(a, b)| (a - b).abs() < 0.001), "{left:?}");
+        let takes = crate::made_material::takes_away();
+        assert_eq!(takes.color.operation, bevy::render::render_resource::BlendOperation::ReverseSubtract);
+        assert_eq!((takes.color.src_factor, takes.color.dst_factor), (bevy::render::render_resource::BlendFactor::SrcAlpha, bevy::render::render_resource::BlendFactor::One));
+        assert!(crate::made_material::WGSL.contains("if (p.added.x > 4.5)"));
+    }
+
     /// One sprite of an emitter that bends, laid: (bending entities, two-colour ones, plain ones).
     fn laid_bent(mesh: bool, strip: bool) -> (usize, usize, usize) {
         use bevy::ecs::system::RunSystemOnce;
@@ -1222,7 +1234,7 @@ mod view_fade_tests {
     fn each_blend_of_a_sliding_mesh_is_laid_on_its_own_way() {
         use super::made_move::Blend;
         let all = [Blend::Over, Blend::Add, Blend::Screen, Blend::Subtract, Blend::Multiply];
-        assert_eq!(all.map(|b| super::laid_with(b, false, false)), [0, 1, 1, 0, 4]);
+        assert_eq!(all.map(|b| super::laid_with(b, false, false)), [0, 1, 1, 5, 4]);
     }
 
     fn colours_of(mesh: &bevy::prelude::Mesh) -> Vec<[f32; 4]> {
