@@ -145,6 +145,26 @@ def _run(walked, cell, side, sight):
     return out
 
 
+def reach(place, zone, cells, spot_of, turned, fr_walked):
+    """{event: cells} of each trainer whose sight FireRed stops at a wall and the zone's way is one cell wider before him (Nugget Bridge's four
+    cells for three): he looks to the far rail, so nobody walks by unseen."""
+    out, walked = {}, zone["walked"] - zone.get("water", set())      # the rail: water is past it
+    sides = {side: way for way, side in SIDE_OF.items()}
+    for n in place.get("npcs", []):
+        ident, own = "npc:%d" % n["local_id"], FACES.get(n.get("movement"))
+        sight = int(n.get("trainer_sight") or 0)
+        if sight <= 0 or ident not in cells or not own:
+            continue
+        spot = next((s for s in zone["spots"] if s["id"] == spot_of.get(ident)), {})
+        face = sides[turned[ident]] if ident in turned else tuple(spot.get("facing") or own)
+        theirs = len(_run(fr_walked, tuple(n["at"]), own, sight))
+        if not theirs or (n["at"][0] + own[0] * (theirs + 1), n["at"][1] + own[1] * (theirs + 1)) in fr_walked:
+            continue
+        if len(_run(walked, tuple(cells[ident]), face, theirs + 2)) == theirs + 1 and theirs + 1 > sight:
+            out[ident] = theirs + 1
+    return out
+
+
 def watched(place, cells):
     """The zone's cells the standing trainers of `place` see as far as FireRed's own trainers do, from where they stand on the zone: no
     gate of ours is laid in them (FireRed has no door or barrier there, and one would stand between a trainer and the player)."""
@@ -179,7 +199,7 @@ def _crossed(zone, walked):
 def faces(place, zone, plan, fr_walked):
     """The trainers who must be turned: {event: side}. Let's Go's facing, or FireRed's, is kept where it looks along as many walked cells
     as FireRed's trainer does; else he is turned to the walked run a player must cross."""
-    out, walked = {}, zone["walked"] | zone.get("water", set())
+    out, walked = {}, zone["walked"] - zone.get("water", set())      # the rail: water is past it
     crossed = None
     for n in place.get("npcs", []):
         ident, own = "npc:%d" % n["local_id"], FACES.get(n.get("movement"))

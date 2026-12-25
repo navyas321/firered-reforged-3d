@@ -28,4 +28,31 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>
+### What's new in <version>: No more walls you cannot see, followers keep their pace, softer smoke and mist
+
+This release is about the places and what walks beside you: a way that is shut now shows what shuts it, a follower's legs step at a steady rate, and smoke and mist thin where they meet what stands behind them. The list below is everything that changed since 2.1.4.
+
+**Setup**
+
+- Setup no longer leaves a place unbuilt when two of its workers reach for the same piece at once.
+- If building from your game files fails, Setup remembers which files you chose, so Update tries again without asking.
+
+**Game**
+
+- A Pokemon walking with you steps at three steps a second instead of hurrying its legs, and its walk and hop keep one rhythm.
+- A short-legged Pokemon walking with you leaps to keep your pace instead of whirling its legs.
+- A following Pokemon's body rises into a step instead of jumping up to it, and its hop starts where it sets off.
+- Many Brilliant Diamond Pokemon that slid or skated beside you now have their feet measured and walk at their own pace.
+- Smoke and mist in moves and in Bill's scene thin where they meet what stands behind them.
+- A move's camera gathers and eases its pace the way Let's Go's does.
+- People who walk in a scene stop before you instead of stepping into you, as at Mt. Moon's fossils and Cinnabar's quiz.
+- The Safari Zone's gate always brings you to its centre.
+- In Silph Co. the lift on the tenth floor takes you in instead of sending you up the stairs.
+- Mists, torch fires, drips and the fountain thin where they meet walls and people, mostly over a shorter distance than before.
+
+**Maps**
+
+- Where a way is shut, something now stands there: a hedge out of doors, a wall indoors.
+- On Victory Road's second floor the way to a ladder is no longer shut by the trainer beside the boulder.
+- No two people of Saffron's Fan Club are seated on one spot.
+- A save left in the Rocket Hideout's lift hall without the LIFT KEY wakes at the last place you healed.

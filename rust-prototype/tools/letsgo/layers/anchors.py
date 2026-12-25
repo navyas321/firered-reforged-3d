@@ -225,6 +225,7 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
                 held.add(spot["cell"])
                 used.add(spot["id"])
                 cells[e["id"]], spot_of[e["id"]] = spot["cell"], spot["id"]
+    in_line(all_events, cells, spot_of, spots, held)
     # A hidden item is no landmark: its spots are taken in the order met, whatever place each stood for, so one far off carries all beside it
     # (Route 12's last Cut tree went 40 cells up the route, and from there onto the pier).
     landmarks = [e for e in all_events if e["id"] in cells and not e["id"].startswith("hidden:")] or [e for e in all_events if e["id"] in cells]
@@ -249,7 +250,82 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
             cells[row["event"]] = (cells[row["by"]][0] + row["offset"][0], cells[row["by"]][1] + row["offset"][1])
         else:
             unplaced.append(row["event"])
+    hand = {row["event"] for row in rows if "event" in row}
+    start = tuple(zone_entrance)
+    if not any((start[0] + dx, start[1] + dy) in ground for dx, dy in ((0, 0),) + STEPS):      # a stair's cell off the floor: where it puts one down
+        start = _free(ground, set(), start) or start
+    along([e for e in all_events if e["id"] not in hand], cells, spot_of, here, distances(ground, start, zone.get("ledges")))
     return Anchored(cells, spot_of, unplaced)
+
+
+RUN, ABREAST = 6, 4  # FireRed's trainers this far apart along a way and this far across it at most stand along one way
+
+
+def runs(trainers):
+    """FireRed's trainers ({id, at}) along one way: chains of three or more, each near the next."""
+    left, out = list(trainers), []
+    while left:
+        run = [left.pop(0)]
+        for a in run:
+            for b in [b for b in left if max(abs(a["at"][0] - b["at"][0]), abs(a["at"][1] - b["at"][1])) <= RUN
+                      and min(abs(a["at"][0] - b["at"][0]), abs(a["at"][1] - b["at"][1])) <= ABREAST]:
+                left.remove(b)
+                run.append(b)
+        if len(run) > 2:
+            out.append(run)
+    return out
+
+
+def disordered(run, at):
+    """The pairs of a run that stand the other way round than FireRed has them along its way. `at`: id -> the zone's cell."""
+    axis = 1 if max(e["at"][1] for e in run) - min(e["at"][1] for e in run) >= max(e["at"][0] for e in run) - min(e["at"][0] for e in run) else 0
+    return [(a["id"], b["id"]) for a, b in itertools.combinations(run, 2)
+            if abs(a["at"][axis] - b["at"][axis]) > 1 and (a["at"][axis] - b["at"][axis]) * (at[a["id"]][axis] - at[b["id"]][axis]) < 0]
+
+
+def in_line(events_, cells, spot_of, spots, held):
+    """Trainers along one way take Let's Go's trainer spots in FireRed's order along it (Nugget Bridge's five and the one in the grass): the
+    order met from the entrance can run a way backwards. A run that stands out of order gets the pairing under one move of the whole that
+    leaves FireRed's cells nearest their spots, where that is in order all the way (a gym's scattered people stay). Moves `cells` and `spot_of`."""
+    stood = [e for e in events_ if e["kind"] == "trainer" and spots.get(spot_of.get(e["id"]), {}).get("kind") == "trainer"]
+    for run in runs(stood):
+        wrong = disordered(run, cells)
+        if not wrong:
+            continue
+        theirs = {spot_of[e["id"]] for e in run}
+        taken = set(spot_of.values()) - theirs
+        offered = [s for s in spots.values() if s["kind"] == "trainer" and s["id"] not in taken and (s["id"] in theirs or s["cell"] not in held)]
+        pairs = _by_place([[e] for e in run], offered)
+        new = {e["id"]: pairs[i]["cell"] for i, e in enumerate(run) if i in pairs}
+        if len(new) == len(run) and not disordered(run, new):
+            held.difference_update(cells[e["id"]] for e in run)
+            for i, e in enumerate(run):
+                cells[e["id"]], spot_of[e["id"]] = pairs[i]["cell"], pairs[i]["id"]
+                held.add(pairs[i]["cell"])
+
+
+def along(events_, cells, spot_of, here, there):
+    """Where FireRed's order shows on no straight line (a way that bends, a floor with fewer of Let's Go's spots than people: Pokemon Tower's
+    seventh floor), it is counted as the player meets them: along the walked way from where he enters. The run's own cells are dealt again in that
+    order (nobody stands on a new cell), each with its spot. `here`, `there`: the steps from the entrance to each walked cell, FireRed's and the
+    zone's."""
+    stood = [e for e in events_ if e["kind"] == "trainer" and e["id"] in cells]
+    for run in runs(stood):
+        if not disordered(run, cells):
+            continue
+        theirs = {e["id"]: _met(here, e["at"]) for e in run}
+        ours = {e["id"]: _met(there, cells[e["id"]]) for e in run}
+        if FAR in theirs.values() or FAR in ours.values():
+            continue
+        order = sorted(run, key=lambda e: (theirs[e["id"]], e["at"][1], e["at"][0]))
+        places = sorted(((ours[e["id"]], cells[e["id"]][1], cells[e["id"]][0], e["id"]) for e in run))
+        dealt = [(cells[i], spot_of.get(i)) for *_, i in places]
+        for e, (cell, spot) in zip(order, dealt):
+            cells[e["id"]] = cell
+            if spot:
+                spot_of[e["id"]] = spot
+            else:
+                spot_of.pop(e["id"], None)
 
 
 THINGS = ("TOWN_MAP", "ITEM_BALL", "POKEDEX")  # the graphics of what lies, not stands: on furniture where FireRed has it so
