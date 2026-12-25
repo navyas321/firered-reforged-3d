@@ -723,28 +723,35 @@ def _apart_one(name, e, told, infos, out_dir):
     words, places = e.get('said'), e.get('places') or [{}, {}, {}]
     if not e.get('picture') or 'mesh' in e or 'trail' in e or not words or e.get('shifted') or any(bd_particles.holds(n) for n in e.get('unread', ())):
         return None
-    worn = [slots[k] for k in (0, 1, 2) if slots.get(k, {}).get('file')]
-    if len(worn) < 2 or worn[1] is not slots.get(1) or worn[0] is not slots.get(0):
+    # The program samples the slots that hold a picture, each by its own slot's words and place (the waterfall's spray: 0 and 2).
+    ks = [k for k in (0, 1, 2) if slots.get(k, {}).get('file')]
+    if len(ks) < 2 or ks[0] != 0:
         return None
+    worn = [slots[k] for k in ks]
+    places = [places[k] if k < len(places) else {} for k in ks]
     if any(k not in slots for k, _picture in told.get('unnamed', ())):
         return None
     if e.get('blend', 'over') not in ('over', 'add', 'screen') or e['picture'].get('drawn'):
         return None
     if any((s.get('across') or 1, s.get('down') or 1) != (1, 1) for s in worn[1:]):
         return None
+    wraps = []
     for s, one in zip(worn, places):
         if not s.get('wrap') or None in s['wrap']:
             return None
-        # (a picture drawn twice is made twice as wide, which is right only while it lies where the file leaves it)
-        if list(s.get('repeat') or [1, 1]) != [1, 1] and any(key in one for key in ('slide', 'at', 'chance')):
+        # A picture drawn twice is exported doubled and squeezed to its size, so the file's numbers lie on it as they stand (a
+        # reading: the game's program multiplies the place by the times drawn); what mirrored then repeats. A sheet is not doubled.
+        repeat, whole = list(s.get('repeat') or [1, 1]), s.get('cells', 1) == 1
+        if repeat != [1, 1] and not whole and any(key in one for key in ('slide', 'at', 'chance')):
             return None
+        wraps.append(['repeat' if whole and n == 2 and w == 'mirror' else w for n, w in zip(repeat, s['wrap'])])
     r = copy.deepcopy(e)
     r.pop('said'), r.pop('pictures', None)
     picture = r['picture']
     for key in ('mask', 'shapes', 'tiles'):
         picture.pop(key, None)
-    picture['wrap'] = [s['wrap'] for s in worn]
-    further = list(zip((1, 2), ('second', 'third'), worn[1:]))
+    picture['wrap'] = wraps
+    further = list(zip(ks[1:], ('second', 'third'), worn[1:]))
     for k, key, slot in further:
         picture[key] = {'file': 'pictures/%s.png' % slot['file'], 'across': 1, 'down': 1, 'frames': 1}
         for join, word in (('colour_join', '_ColorTexture%dBlendType' % k), ('join', '_AlphaTexture%dBlendType' % k)):
@@ -753,6 +760,8 @@ def _apart_one(name, e, told, infos, out_dir):
                 return None
             if blend:
                 picture[key][join] = ('add', 'subtract')[blend - 1]
+    if 'places' in r:
+        r['places'] = places
     draw_picture(name, r, {k: v for k, v in words.items() if 'BlendType' not in k}, {}, infos, out_dir)
     for k, key, _slot in further:
         one = picture[key]

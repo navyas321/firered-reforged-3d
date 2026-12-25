@@ -1297,3 +1297,27 @@ def test_setups_log_gives_a_card_laid_apart_its_alpha_at_each_border(tmp_path, c
     shut.save(tmp_path / 'pictures' / 'shut.png')
     made.apart(files, before, manifest, infos, str(tmp_path))
     assert made.edges(files['f.ptcl'][0], str(tmp_path)) == [1.0, 0.0, 0.0, 0.0]
+
+
+def test_a_picture_the_export_draws_twice_keeps_its_numbers_and_a_mirrored_one_then_repeats(tmp_path):
+    files, before, manifest, infos = _sky(tmp_path)
+    manifest['f/f.ptcl']['emitters'][0]['slots'][0]['repeat'] = [2, 1]
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    e = files['f.ptcl'][0]
+    assert e['picture']['wrap'][0] == ['repeat', 'mirror'] and e['places'][0]['slide'] == [0.0, -0.036] and 'open_card' not in e
+
+
+def test_a_card_whose_second_picture_is_in_the_third_slot_is_laid_apart_by_that_slots_words(tmp_path):
+    from PIL import Image
+    files, before, manifest, infos = _sky(tmp_path)
+    Image.new('RGBA', (8, 8), (255, 255, 255, 255)).save(tmp_path / 'pictures' / 'mask.png')
+    e = before['f.ptcl'][0]
+    e['said']['_ColorTexture2BlendType'] = 1
+    e['pictures'] = {2: {'file': 'pictures/mask.png', 'across': 1, 'down': 1}}
+    e['places'] = [{'slide': [0.0, -0.036]}, {}, {'at': [0.25, 0.0]}]
+    slots = manifest['f/f.ptcl']['emitters'][0]['slots']
+    slots[1] = {**slots[1], 'slot': 2, 'picture': 'mask', 'file': 'mask'}
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    e = files['f.ptcl'][0]
+    assert e['picture']['second']['file'] == 'pictures/mask.png' and e['picture']['second']['colour_join'] == 'add'
+    assert e['places'] == [{'slide': [0.0, -0.036]}, {'at': [0.25, 0.0]}] and 'third' not in e['picture'] and 'open_card' not in e
