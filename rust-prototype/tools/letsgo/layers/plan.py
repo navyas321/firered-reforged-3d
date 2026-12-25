@@ -311,6 +311,12 @@ def _lay(key, place, table, zone_id, data, firered, field):
     else:
         own = not data[zone_id].get("source") and (len(data[zone_id]["cells"][0]), len(data[zone_id]["cells"])) == (len(place["tiles"][0]), len(place["tiles"]))
         flows, still = acts.currents(place, data[zone_id]["cells"], part, own), acts.currents_stopped(place, data[zone_id]["cells"], part)
+    for line in triggers:
+        got = acts.on_current(place, line["events"], flows)
+        if got:
+            line["cells"] = got
+            for ident, cell in zip(line["events"], got):
+                made.cells[ident] = cell
     if field:  # again, now that everybody stands where he stays: a walk starts from its actor's own cell
         again = walks.lay(found_walks, place, zone, made, file["rows"])
         laid = walks.Laid(again.walks, laid.named, again.faults)
