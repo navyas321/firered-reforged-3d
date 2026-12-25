@@ -1,6 +1,6 @@
 {
   "id": "moves-gloss",
-  "areas": ["moves"],
+  "areas": "all",
   "changes": "Let's Go's move models with a gloss are drawn with it",
   "gains": "Pay Day's coins glint as they turn",
   "at": "2.2.0"
