@@ -214,9 +214,8 @@ const F_T5: u32 = 32u;
 const F_LOWERED: u32 = 64u;
 // 2.0.0: a made world's water, drawn from its material's own numbers (letsgo_material::own_water, water_params).
 const F_OWN_WATER: u32 = 128u;
-// Let's Go's scroll speeds (letsgo_material::WATER_RATE and BAND_RATE, readings): the sheet's as cells a second, its picture over
-// six cells; the white band's as picture widths a second.
-const WATER_RATE: f32 = 0.16666667;
+// The white band's slide (letsgo_material::BAND_RATE), in picture widths a second. The sheet's own pace is in its material's numbers
+// (letsgo_material::water_rate).
 const BAND_RATE: f32 = 0.25;
 // Gas: how see-through at most, its colours' gain against the sun-lit white level, and the two smoke layers'
 // speeds in texture widths per second (slow, in different directions).
@@ -602,7 +601,7 @@ fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
 #else
     let uv = vec2<f32>(0.0);
 #endif
-    let t = globals.time * WATER_RATE;
+    let t = globals.time;
     let s1 = lg.scroll_a.xy;
     let s3 = lg.scroll_b.xy;
     var n1 = 0.0;

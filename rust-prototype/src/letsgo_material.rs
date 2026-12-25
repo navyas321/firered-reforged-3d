@@ -1366,7 +1366,7 @@ pub(super) fn swap(
                     rim,
                     base: v4(&lg["base_color"], flat_says(lg)),
                     deep: conifer_green(&json).map_or_else(|| v4(&lg["deep_color"], edge_says(lg)), |[r, g, b]| Vec4::new(r, g, b, edge_says(lg))),
-                    scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
+                    scroll_a: water_scroll(kind, lg, Vec4::new(sc(0), sc(1), sc(2), sc(3))),
                     scroll_b,
                     tune: if flags & F_LETSGO_CHAR != 0 { CHAR_TUNE } else { TUNE },
                     white: Vec4::new(0., 0., own_light(kind, shader), ground_mix(lg)),
@@ -1702,15 +1702,36 @@ fn lg_blend(lg: &serde_json::Value) -> Result<Option<(AlphaMode, bool)>, String>
     }
 }
 
-/// A made world's water (`water_own`), from Let's Go's own numbers: `scroll_b` = the third scroll speed (u, v) and the two net
+/// The pace of a made world's sheet, in pictures a second: its three pictures' (u, v). Every sheet runs Let's Go's loop of 80 seconds
+/// (read from the clips of three of its rooms: `tex01` 0 to -3, `tex02` 0 to -2, `tex03` 0 to +2) unless its material says `rate`.
+/// The file's `scroll` numbers are no speeds: they are where that loop stood when the place was saved.
+pub(super) fn water_rate(lg: &serde_json::Value) -> [f32; 6] {
+    let said: Vec<f32> = lg["rate"].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
+    said.try_into().unwrap_or_else(|_| [-3., -3., -2., -2., 2., 2.].map(|turns: f32| turns / 80.))
+}
+
+/// The sheet's first two paces (`scroll_a`) for a made world's water; `file` for every other material.
+fn water_scroll(kind: u32, lg: &serde_json::Value, file: Vec4) -> Vec4 {
+    if kind != KIND_WATER || own_water(lg) == 0 {
+        return file;
+    }
+    let [a, b, c, d, ..] = water_rate(lg);
+    Vec4::new(a, b, c, d)
+}
+
+/// Whether this material is a made world's sheet of water: its pace is the shader's own, so no scene's clip slides it as well.
+pub(super) fn own_sheet(m: &FieldMaterial) -> bool {
+    m.extension.p.kind == KIND_WATER && m.extension.p.flags & F_OWN_WATER != 0
+}
+
+/// A made world's water (`water_own`), from Let's Go's own numbers: `scroll_b` = the third pace (u, v; `water_rate`) and the two net
 /// colours; `rim.xyz` = the mirrored sky's Min, Max and Strength; `rim_color` = the light colour. A made file from before these keys
 /// keeps about today's look: its third slide runs against the first, the nets add no light, and the crests are faint.
 pub(super) fn water_params(lg: &serde_json::Value) -> (Vec4, [f32; 3], [f32; 3]) {
     let numbers = |key: &str| -> Vec<f32> { lg[key].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect() };
-    let (scroll, nets, fleck, light) = (numbers("scroll"), numbers("net_color"), numbers("fleck"), numbers("light_color"));
+    let (rate, nets, fleck, light) = (water_rate(lg), numbers("net_color"), numbers("fleck"), numbers("light_color"));
     let at = |list: &[f32], i: usize, or: f32| list.get(i).copied().unwrap_or(or);
-    let third = if nets.is_empty() { [-at(&scroll, 0, 0.), -at(&scroll, 1, 0.)] } else { [at(&scroll, 4, 0.), at(&scroll, 5, 0.)] };
-    (Vec4::new(third[0], third[1], at(&nets, 0, 0.), at(&nets, 1, 0.)),
+    (Vec4::new(rate[4], rate[5], at(&nets, 0, 0.), at(&nets, 1, 0.)),
      [at(&fleck, 0, 0.6), at(&fleck, 1, 1.), at(&fleck, 2, 0.25)],
      [at(&light, 0, 1.), at(&light, 1, 1.), at(&light, 2, 1.)])
 }
@@ -1747,10 +1768,10 @@ pub(super) fn cloud_shade(cloud: f32, open: f32, ambient: f32) -> f32 {
     lit(open.min(cloud)) / lit(open).max(1e-4)
 }
 
-/// Where a water picture is read `t` seconds on (the shader's `lg_slide`): moved by its speed times `WATER_RATE`.
+/// Where a water picture is read `t` seconds on: moved by its pace (`water_rate`).
 #[allow(dead_code)]
-pub(super) fn water_uv(uv: [f32; 2], speed: [f32; 2], t: f32) -> [f32; 2] {
-    [uv[0] + speed[0] * t * WATER_RATE, uv[1] + speed[1] * t * WATER_RATE]
+pub(super) fn water_uv(uv: [f32; 2], rate: [f32; 2], t: f32) -> [f32; 2] {
+    [uv[0] + rate[0] * t, uv[1] + rate[1] * t]
 }
 
 /// How much of the mirrored sky the water shows at `ndv` (the eye against the sheet's own normal): the shader's `sky_share`.
@@ -1802,9 +1823,6 @@ pub(super) fn band_alpha(a1: f32, a2: f32, vertex: f32) -> f32 {
     a1.max(a2) * vertex
 }
 
-/// Picture widths a second for one of the sheet's scroll speeds, taken as cells a second (its picture lies over six cells): a
-/// river's 3 is then about a walk's pace, a sea's 0.5 a slow drift. A reading: the unit is not in Let's Go's files.
-const WATER_RATE: f32 = 1. / 6.;
 /// Picture widths a second the white band slides along its strip: Let's Go's own clips of it move Tex01 and Tex02_Translate_U by 0.25.
 const BAND_RATE: f32 = 0.25;
 
@@ -2878,10 +2896,10 @@ mod tests {
         let lg = serde_json::json!({"water_own": 1, "net_color": [0.871, 0.776], "fleck": [0.4, 1.0, 1.0], "light_color": [1.0, 0.9, 0.8],
                                     "scroll": [-3.0, -3.0, -2.0, -2.0, 2.0, 2.0]});
         let (scroll_b, fleck, light) = super::water_params(&lg);
-        assert_eq!((scroll_b.to_array(), fleck, light), ([2., 2., 0.871, 0.776], [0.4, 1., 1.], [1., 0.9, 0.8]));
-        // A made file from before the keys: its third slide runs against the first, its crests stay faint.
+        assert_eq!((scroll_b.to_array(), fleck, light), ([0.025, 0.025, 0.871, 0.776], [0.4, 1., 1.], [1., 0.9, 0.8]));
+        // A made file from before the keys: it runs the same loop, its crests stay faint.
         let (scroll_b, fleck, light) = super::water_params(&serde_json::json!({"water_own": 1, "scroll": [-3.0, -1.0, -2.0, -2.0, 0.0, 0.0]}));
-        assert_eq!((scroll_b.to_array(), fleck, light), ([3., 1., 0., 0.], [0.6, 1., 0.25], [1.; 3]));
+        assert_eq!((scroll_b.to_array(), fleck, light), ([0.025, 0.025, 0., 0.], [0.6, 1., 0.25], [1.; 3]));
     }
 
     #[test]
@@ -2895,7 +2913,7 @@ mod tests {
         }
         assert_eq!(super::water_fields(5, &serde_json::json!({"scroll": [1, 1, 1, 1]}), given), given);
         let [light, rim, scroll_b] = super::water_fields(5, &lg, given);
-        assert_eq!((light.to_array(), rim.to_array(), scroll_b.to_array()), ([1.; 4], [0.4, 1., 1., 2.], [2., 2., 0.871, 0.776]));
+        assert_eq!((light.to_array(), rim.to_array(), scroll_b.to_array()), ([1.; 4], [0.4, 1., 1., 2.], [0.025, 0.025, 0.871, 0.776]));
     }
 
     #[test]
@@ -2924,8 +2942,7 @@ mod tests {
         assert_eq!(still, [[1., 0.5], [0.5, 0.25], [1.5, 0.75], [1., 0.5]]);
         // A slide is part of the place that is then repeated.
         let moving = super::water_reads([0., 0.], [1., 0.], [0., 1.], 1.);
-        let r = super::WATER_RATE;
-        assert_eq!(moving, [[2. * r, 0.], [0., r], [3. * r, 0.], [0., 2. * r]]);
+        assert_eq!(moving, [[2., 0.], [0., 1.], [3., 0.], [0., 2.]]);
     }
 
     #[test]
@@ -2941,11 +2958,30 @@ mod tests {
     }
 
     #[test]
-    fn water_with_no_speed_stands_still() {
-        assert_eq!(super::water_uv([0.25, 0.5], [0., 0.], 0.), super::water_uv([0.25, 0.5], [0., 0.], 10.));
-        // The sheet's picture lies over six cells: a river's speed of 3 takes a crest 3 cells a second, about a walk's pace.
-        let [u, v] = super::water_uv([0.25, 0.5], [-3., 2.], 3.);
-        assert!((u + 1.25).abs() < 1e-5 && (v - 1.5).abs() < 1e-5, "{u} {v}");
+    fn every_sheet_runs_let_s_go_s_loop_whatever_moment_its_file_holds() {
+        let family = [-0.0375, -0.0375, -0.025, -0.025, 0.025, 0.025];
+        for scroll in [[0.; 6], [-0.545, -0.545, -0.3633, -0.3633, 0.3633, 0.3633], [-3., -3., -2., -2., 2., 2.]] {
+            let lg = serde_json::json!({"water_own": 1, "scroll": scroll});
+            assert_eq!(super::water_rate(&lg), family, "{scroll:?}");
+            assert_eq!(super::water_scroll(5, &lg, bevy::prelude::Vec4::ONE).to_array(), [-0.0375, -0.0375, -0.025, -0.025]);
+        }
+        let told = [0., -0.25, 0., -0.125, 0., -0.225];
+        assert_eq!(super::water_rate(&serde_json::json!({"water_own": 1, "rate": told})), told);
+        assert_eq!(super::water_scroll(6, &serde_json::json!({"water_own": 1}), bevy::prelude::Vec4::ONE), bevy::prelude::Vec4::ONE, "the band keeps its file's");
+        let [u, v] = super::water_uv([0.1, 0.2], [-0.0375, -0.0375], 80.);
+        assert!((u + 2.9).abs() < 1e-5 && (v + 2.8).abs() < 1e-5, "three whole pictures in 80 seconds: {u} {v}");
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(!shader.contains("WATER_RATE"), "the pace is in the material's numbers");
+    }
+
+    #[test]
+    fn a_clip_does_not_move_a_made_world_s_water() {
+        use super::{FieldMaterial, LgExt, LgParams, F_OWN_WATER, KIND_WATER};
+        let of = |kind: u32, flags: u32| FieldMaterial { base: Default::default(), extension: LgExt { p: LgParams { kind, flags, ..Default::default() }, ..Default::default() } };
+        assert!(super::own_sheet(&of(KIND_WATER, F_OWN_WATER)));
+        assert!(!super::own_sheet(&of(KIND_WATER, 0)) && !super::own_sheet(&of(6, F_OWN_WATER)));
+        let play = include_str!("scene_anim.rs");
+        assert!(play.contains("letsgo_material::own_sheet("), "the scene's clip leaves the sheet alone");
     }
 
     #[test]
