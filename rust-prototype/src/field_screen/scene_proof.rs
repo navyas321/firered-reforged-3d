@@ -523,7 +523,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     if about.contains("push the boulder") {
         app.world_mut().resource_mut::<Session>().state.events.flag_set(firered_native_prototype::field_move::FLAG_SYS_USE_STRENGTH);
     }
-    let mut line = !talk && (state_maker::walks_into_line(spec) || about.contains("push the boulder") || about.contains("(walk into sight)"));
+    let mut line = !talk && turns_to_a_line(about, state_maker::walks_into_line(spec));
     let (mut facing, at) = {
         let game = &app.world().resource::<Simulation>().game;
         (game.facing, game.map.clone())
@@ -872,6 +872,12 @@ struct Seen<'a> {
     turned: &'a [u16],
 }
 
+/// A scene that is walked into a line, a boulder's push or a sight is stood before it. One that "plays on arrival" is not: the map's
+/// entry plays it, and a step onto a trigger after its own walk would be a second scene (FireRed fires none on a scripted step).
+fn turns_to_a_line(about: &str, walks: bool) -> bool {
+    !about.contains("(plays on arrival)") && (walks || about.contains("push the boulder") || about.contains("(walk into sight)"))
+}
+
 /// A step straight back: one cell, the next, and the first again.
 fn turned_back(cells: &[Cell]) -> bool {
     cells.windows(3).any(|w| w[0] == w[2])
@@ -1197,6 +1203,8 @@ fn a_thing_behind_a_rock_is_talked_to_from_the_cell_the_rock_stood_on() {
 fn a_person_who_steps_straight_back_is_told() {
     // CLEFAIRY at BILL's machine (owner 12-25): up, up, and one step down.
     assert!(turned_back(&[Cell(10, 6), Cell(10, 5), Cell(10, 4), Cell(10, 5)]));
+    assert!(!turns_to_a_line("safari_zone_entrance: ExitWarpIn (plays on arrival), at the start of leg K11", true));
+    assert!(turns_to_a_line("safari_zone_entrance: EntryTriggerMid (walk into the line)", true) && turns_to_a_line("x: push the boulder", false));
     assert!(!turned_back(&[Cell(10, 6), Cell(11, 6), Cell(11, 5), Cell(11, 4), Cell(10, 4), Cell(10, 3)]));
     let ran = Default::default();
     let seen = Seen { battles: 0, said: false, ran: &ran, standing: &[], map: "m", turned: &[2] };
