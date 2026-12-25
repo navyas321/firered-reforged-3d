@@ -764,6 +764,7 @@ def _apart_one(name, e, told, infos, out_dir):
 
 def _shaped(one, words, k, infos, out_dir):
     """The further picture `one`, the `k`th, by its own channel words: its own copy under made/pictures where they change it."""
+    from PIL import Image
     stem = one['file'].rsplit('/', 1)[-1][:-len('.png')]
     info = infos.get(stem.split('-')[0])
     with Image.open(os.path.join(out_dir, one['file'])) as img:
