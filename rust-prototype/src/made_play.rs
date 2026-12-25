@@ -460,7 +460,7 @@ pub(super) fn draw(
         }
         (s, &m.files)
     });
-    lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", drawn, camera.0.rotation, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), MOVES_FADE, false));
+    lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", drawn, &camera.0, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), MOVES_FADE, false));
 }
 
 /// What a particle's entity is asked for by the query that moves it again.
@@ -471,12 +471,12 @@ type Held<'w, M> = (Entity, Mut<'w, Transform>, Mut<'w, MeshMaterial3d<M>>, Mut<
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, server: &AssetServer, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>,
     (twos, bends): (&mut Assets<TwoColour>, &mut Assets<Bend>), made: &mut Made, root: &str,
-    sprites: impl Iterator<Item = (made_move::Sprite, &'a std::collections::HashMap<String, Vec<made_move::Emitter>>)>, eye: Quat,
+    sprites: impl Iterator<Item = (made_move::Sprite, &'a std::collections::HashMap<String, Vec<made_move::Emitter>>)>, camera: &Transform,
     mut entities: impl Iterator<Item = Held<'w, StandardMaterial>>, mut entities_two: impl Iterator<Item = Held<'w, TwoColour>>,
     mut entities_bend: impl Iterator<Item = Held<'w, Bend>>, mark: T,
     // The scene's depth, whether these sprites thin by it, and whether they are the made world's.
     (depth, fades, world): (&Handle<Image>, bool, bool)) {
-    let turned = eye;
+    let turned = camera.rotation;
     let quad = made.quad.get_or_insert_with(|| meshes.add(Rectangle::new(1., 1.))).clone();
     for (s, files) in sprites {
         let Some(emitter) = files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
@@ -491,7 +491,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let (shape, place) = match &emitter.mesh {
             _ if strip => (meshes.add(strip_mesh(&s, turned * Vec3::Z)), Transform::from_translation(Vec3::from(s.pos))),
             Some(data) => {
-                let rotation = mesh_turn(&emitter.draw, &s, turned, camera.0.translation - Vec3::from(s.pos));
+                let rotation = mesh_turn(&emitter.draw, &s, turned, camera.translation - Vec3::from(s.pos));
                 (
                     made.meshes.entry((s.file.clone(), s.emitter)).or_insert_with(|| meshes.add(particle_mesh(data))).clone(),
                     Transform { translation: Vec3::from(s.pos), rotation, scale: mesh_scale(&s) },
@@ -773,7 +773,7 @@ mod tests {
             let sprite = made_move::Sprite { file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
                 second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, lens: false, strip: Vec::new(), lie: None };
             let mut made = Made::default();
-            lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), Quat::IDENTITY,
+            lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&lent, fades, world_s));
         }).unwrap();
         let twos = app.world().resource::<Assets<TwoColour>>();
