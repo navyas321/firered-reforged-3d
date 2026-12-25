@@ -3535,6 +3535,16 @@ mod texture_count_tests {
         assert!(crest.contains("uv * 2.0 + lg.scroll_b.xy * t"), "{crest}");
     }
 
+    /// water-purple-patches (BUG-18d92d0a, D-1742): the sky picture was read at the sheet's own uv, one tile per 6 cells, and its clouds stood in a
+    /// grid of pale purple blotches. It repeats every 48 cells: an eighth of the sheet's uv.
+    #[test]
+    fn the_waters_mirrored_sky_repeats_every_48_cells() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("const SKY_SCALE: f32 = 0.125;"));
+        let body = shader.split("fn own_water_colour(").nth(1).expect("own_water_colour").split("\n}\n").next().unwrap();
+        assert!(body.contains("textureSampleBias(t3_tex, t3_smp, (uv + push) * SKY_SCALE, lg.mip_bias)"), "{body}");
+    }
+
     /// 12-14 (`counting 0 new files` up to 170 ms a frame): a read under way is polled without asking the file system for the file's length
     /// and time, which the read took itself. Here the file is gone by the time the read is polled: its facts are given all the same (the
     /// poll asked nothing), where the stamp taken each frame used to see a changed file and read it again.
