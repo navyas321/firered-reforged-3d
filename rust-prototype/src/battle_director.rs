@@ -898,6 +898,9 @@ pub(super) fn start_beats_staged(opening: &[String], own: &str, after: &[(String
 }
 
 /// The opening beats; `walks_in`: the player's Pokemon is the follower beside him and walks in with no ball and no "Go!" line.
+/// A walking lead's row fills over this long (the made send-out's opens-to-grown: 35 frames).
+const ROW_FILL_SECS: f32 = 35. / 60.;
+
 /// The cards' wait after the last Pokemon of an opening stands, and the wheel's after the cards, in frames.
 const CARDS_WAIT: u32 = 120;
 const CARDS_HOLD: u32 = 30;
@@ -1430,6 +1433,11 @@ pub(super) struct Player {
     /// Seconds since the last send-out beat ended (`CardsIn`'s wait counts from there), and the beat's own clock as its cards came in.
     since_stood: f32,
     cards_at: Option<f32>,
+    /// The ball rows of an opening (party_balls::row_state): held back until their moments; whether the foe's is up; the seconds since the
+    /// player's began to fill, and how long it fills.
+    rows_held: bool,
+    foe_row: bool,
+    own_row: Option<(f32, f32)>,
     /// What the stage was last asked to do (read by the models), counting up with each ask; `acting` is the stage
     /// saying it is still playing it, `taken` the ask it has seen.
     pub act: Option<Act>,
@@ -1646,7 +1654,10 @@ impl Player {
         // An opening's cards all stay away until its CardsIn beat; a send-out in mid battle keeps its own side's away until it begins.
         for beat in &beats {
             match beat {
-                Beat::CardsIn { .. } => self.unsent = [true; 4],
+                Beat::CardsIn { .. } => {
+                    self.unsent = [true; 4];
+                    self.rows_held = true;
+                }
                 Beat::SendOut(m, _) => self.unsent[m.side] = true,
                 _ => {}
             }
@@ -1876,6 +1887,16 @@ impl Player {
         }
         k >= 1.
     }
+    /// How many of a side's balls its row shows yet; None: no row (party_balls::row_state).
+    pub fn row(&self, side: usize) -> Option<usize> {
+        let whole = crate::party_balls::SLOTS;
+        match (self.rows_held, side) {
+            (false, _) => Some(whole),
+            (true, 0) => self.own_row.map(|(since, span)| (((since + 1e-3) / (span.max(1e-3) / whole as f32)) as usize).min(whole)),
+            (true, _) => self.foe_row.then_some(whole),
+        }
+    }
+
     /// How long a send-out of a battler lasts, from its start (the line's, or the switch's) to the Pokemon standing: the
     /// moment its person's hand lets the ball go, the ball's flight, and the opening of its lid.
     pub fn send_out_secs(&self, side: usize) -> f32 {
@@ -2344,6 +2365,9 @@ impl Player {
         self.wall += real;
         let dt = self.clock.tick(dt);
         self.since_stood += dt;
+        if let Some((since, _)) = self.own_row.as_mut() {
+            *since += dt;
+        }
         // A held button never changes a beat's pace (D-462, BL-3236): in FireRed a held A or B only prints text faster (the printer, below),
         // and a press passes a waiting line. The run button held in the field, or A or B held through the text, hurries nothing here.
         for (left, ask) in std::mem::take(&mut self.later) {
@@ -2417,6 +2441,8 @@ impl Player {
             self.printed_at = None;
             if let Some(l) = self.current.as_ref().and_then(Self::text) {
                 self.shown.push(l.to_owned());
+                // The foe's row comes up with the first line.
+                self.foe_row = true;
                 self.line_cleared = false;
                 self.prize_kept = false;
             }
@@ -2432,7 +2458,12 @@ impl Player {
                     self.line_cleared = true;
                     self.flow_done = false;
                 }
-                Some(Beat::CardsIn { .. }) => self.cards_at = None,
+                Some(Beat::CardsIn { .. }) => {
+                    self.cards_at = None;
+                    self.rows_held = false;
+                }
+                // A walking lead has no ball to open: its side's row fills from the walk's first frame.
+                Some(Beat::WalkIn(side)) if side & 1 == 0 => self.own_row = Some((0., ROW_FILL_SECS)),
                 // A trainer's send-out is a throw: its trainer's Throw clip plays once, from here.
                 Some(Beat::LineOut(_, side)) => {
                     self.lit = false;
@@ -2616,6 +2647,12 @@ impl Player {
                         self.send_out_sounds(*b, before, self.t);
                     }
                     self.come_out(self.out_with(*side), self.t);
+                    if *side == 0 && self.own_row.is_none() {
+                        let opens = self.opens_at(self.out_with(0)[0]);
+                        if self.t >= opens - 1e-3 {
+                            self.own_row = Some((0., self.send_out_secs(self.out_with(0)[0]) - opens));
+                        }
+                    }
                     if *side == 1 && self.staged {
                         self.view = Some(self.send_out_view(1, self.t));
                     }
@@ -4929,6 +4966,69 @@ fainted!".into(), id: None },
         assert_eq!(f[first].1, [false; 4]);
     }
 
+    /// The rows' moments (Let's Go, seen in its frames): none over the rings, the foe's with its first line, the player's with his own ball.
+    #[test]
+    fn no_ball_row_over_the_rings_and_the_foe_s_comes_with_the_first_line() {
+        let row = crate::party_balls::row_state;
+        let mut p = Player::default();
+        p.begin(rick());
+        p.release = [1.27, 1., 1.];
+        p.inside = [1.; 4];
+        let mut said = false;
+        for _ in 0..6000 {
+            p.step(1. / 60., p.waiting_for_button(), false);
+            said |= !p.shown.is_empty();
+            if !said {
+                assert_eq!((row(0, &p), row(1, &p)), (None, None), "{:?}", p.current);
+                continue;
+            }
+            assert_eq!(row(1, &p), Some(6), "the foe's is whole from the first line");
+            if p.shown.iter().all(|l| !l.starts_with("Go!")) {
+                assert_eq!(row(0, &p), None, "not the player's yet");
+            }
+            if p.choosing() {
+                break;
+            }
+        }
+        assert_eq!((row(0, &p), row(1, &p)), (Some(6), Some(6)));
+        p.chosen(vec![Beat::Hp { side: 1, to: 0, max: 20 }, Beat::Gone(1), Beat::Choose]);
+        while !p.choosing() {
+            p.step(1. / 60., p.waiting_for_button(), false);
+            assert_eq!((row(0, &p), row(1, &p)), (Some(6), Some(6)), "whole for the rest of the battle");
+        }
+    }
+
+    #[test]
+    fn the_player_s_row_fills_ball_by_ball_as_his_pokemon_comes_out() {
+        use crate::party_balls::{filled, player_balls, row_state, Ball};
+        let made = firered_native_prototype::made_move::Made::parse(
+            r#"{"format":1,"marks":{"land":160,"appear":170,"shown":174,"grown":205,"ball_gone":177},"move":{"rate":60,"end":250,"steps":[]},"files":{}}"#,
+        )
+        .expect("a made-up send-out reads");
+        let files: &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> = Box::leak(Box::new([("ee410", made)].into_iter().collect()));
+        let mut p = Player::default();
+        p.begin(rick());
+        p.light_files = Some(files);
+        p.release = [1.27, 1., 1.];
+        p.inside = [1.; 4];
+        // (frames since the row came up, how many it holds)
+        let mut seen = Vec::new();
+        for _ in 0..6000 {
+            p.step(1. / 60., p.waiting_for_button(), false);
+            if let Some(n) = row_state(0, &p) {
+                seen.push(n);
+            }
+            if p.choosing() {
+                break;
+            }
+        }
+        assert_eq!([seen[0], seen[5], seen[6], seen[18], seen[34], seen[35]], [0, 0, 1, 3, 5, 6], "{:?}", &seen[..40]);
+        let three = player_balls(&[(20, 0), (18, 1), (15, 0)]);
+        assert_eq!(filled(three, 1), [Ball::Healthy, Ball::Empty, Ball::Empty, Ball::Empty, Ball::Empty, Ball::Empty]);
+        assert_eq!(filled(three, 3), three);
+        assert_eq!(filled(three, 6)[1], Ball::Status);
+    }
+
     /// The card and the ball row of a trainer's Pokemon (owner finds 0.17.1): the foe's card is hidden every frame until its send-out begins; the ball
     /// rows are up only from the opening until the send-outs are over, and again around a later send-out, never in between; a ball is grey only
     /// at or after the faint beat, not while the finishing move's look and the bar's run are still playing.
@@ -4941,18 +5041,15 @@ fainted!".into(), id: None },
         p.inside = [1., 1., 1., 1.];
         // D-575: both rows are up at every moment of a trainer battle (the opening, a turn of moves, a faint, a send-out), so each frame of each
         // phase asks the screen's own rule for the rows and finds both.
-        let rows_up = |p: &Player| {
-            let (own, foe) = ([crate::party_balls::Ball::Healthy; crate::party_balls::SLOTS], [crate::party_balls::Ball::Healthy; crate::party_balls::SLOTS]);
-            let _ = p;
-            crate::party_balls::rows(true, Some(own), Some(foe)).iter().all(Option::is_some)
-        };
-        assert!(rows_up(&p) && p.unsent[1], "the opening begins with the rows up and the foe's card away");
-        let mut frames = 0;
+        let rows_up = |p: &Player| (0..2).all(|side| crate::party_balls::row_state(side, p) == Some(crate::party_balls::SLOTS));
+        assert!(!rows_up(&p) && p.unsent[1], "the opening begins with no rows and no card");
+        let (mut frames, mut up) = (0, false);
         while !p.choosing() {
             p.step(dt, p.waiting_for_button(), false);
             frames += 1;
             assert!(frames < 4000, "the opening ends");
-            assert!(rows_up(&p), "the rows stay up through the opening, frame {frames}");
+            assert!(!up || rows_up(&p), "a row once whole stays up, frame {frames}");
+            up |= rows_up(&p);
             // Both cards come in together (the CardsIn beat's own tests).
             assert_eq!(p.unsent[1], p.unsent[0], "the two cards are one, frame {frames}");
         }
