@@ -97,17 +97,20 @@ def faces(x0, x1, y0, y1, z0, z1):
             ((-1, 0, 0), [(x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)])]
 
 
-def built(kind, blocks, textures, materials, cut=()):
-    """A model (as gfbmdl.load gives one) of `blocks` [(material index, block, (u0, v0, u1, v1))]."""
-    data, by = bytearray(), {}
+def built(kind, blocks, textures, materials, cut=(), colours=None):
+    """A model (as gfbmdl.load gives one) of `blocks` [(material index, block, (u0, v0, u1, v1))]. `colours`: (of the tops, of the sides), the
+    vertex colours (RGBA bytes) the corners carry; none by default."""
+    data, by, stride = bytearray(), {}, 36 if colours else 32
     for material, block, (u0, v0, u1, v1) in blocks:
         flat = block[3] - block[2] < 0.02      # a picture on the floor: its top alone, or its sides show the picture as a square line round it
         for normal, corners in faces(*block)[:1 if flat and material in cut else None]:
-            at = len(data) // 32
+            at = len(data) // stride
             for corner, (p, q) in zip(corners, ((0, 0), (1, 0), (1, 1), (0, 1))):
                 data += struct.pack('<8f', *[c * UNITS for c in corner], *normal, u0 + (u1 - u0) * p, v0 + (v1 - v0) * q)
+                if colours:
+                    data += struct.pack('<4B', *colours[0 if normal[1] else 1])
             by.setdefault(material, []).extend([at, at + 1, at + 2, at, at + 2, at + 3])
-    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2)] + ([dict(type=7, fmt=8, count=4)] if colours else [])
     polys = [dict(material=m, faces=f) for m, f in by.items()]
     return dict(textures=textures, materials=materials, bones=[BONE], groups=[dict(bone=0, mesh=0)], meshes=[dict(polys=polys, attrs=attrs, data=bytes(data))])
 

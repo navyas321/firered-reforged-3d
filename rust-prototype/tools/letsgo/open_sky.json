@@ -1,0 +1,4 @@
+{
+  "tilesets": ["secondary/sevii_islands_123", "secondary/sevii_islands_45", "secondary/sevii_islands_67", "secondary/berry_forest", "secondary/viridian_forest"],
+  "tiles": [["secondary/navel_rock", 695], ["secondary/condominiums", 808], ["secondary/department_store", 855], ["secondary/trainer_tower", 815]]
+}

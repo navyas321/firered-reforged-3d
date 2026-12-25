@@ -105,23 +105,13 @@ def top_rows(place, cells, found):
     return [''.join('T' if c == '#' and _rock(place, z * width + x) in found else ' ' for x, c in enumerate(row)) for z, row in enumerate(cells)]
 
 
-# The tiles that draw the open sky: one flat blue, blocked, with no behaviour and no water (every metatile of every FireRed map was looked through;
-# the sea is the same blue and is told by its terrain). Celadon's two roofs draw theirs too, and are Let's Go's own rooms.
-SKY = {('secondary/navel_rock', 0x2b7), ('secondary/condominiums', 0x328), ('secondary/department_store', 0x357)}
-
-
 def skied(place, zone):
     """`zone` with each shut cell FireRed draws as open sky outside it (' ' in its cells and walls): no floor and nothing standing there, so no
-    mass of rock is raised where the place stands in the sky."""
-    tilesets = place.get('tilesets') or ()
+    mass of rock is raised where the place stands in the sky (open_sky.py)."""
+    import open_sky
     cells = zone['cells']
-    width = len(cells[0]) if cells else 0
-
-    def sky(x, z):
-        mid = place['cells'][z * width + x] & METATILE
-        second = mid >= SECONDARY
-        return len(tilesets) > second and (tilesets[second], mid) in SKY
-    open_ = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#' and sky(x, z)}
+    sky = open_sky.cells(place, len(cells[0]) if cells else 0)
+    open_ = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#' and (x, z) in sky}
     if not open_:
         return zone
     blank = lambda rows: [''.join(' ' if (x, z) in open_ else c for x, c in enumerate(row)) for z, row in enumerate(rows)]
