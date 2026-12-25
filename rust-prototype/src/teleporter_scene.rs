@@ -832,7 +832,8 @@ mod tests {
         let world = world();
         let (map, door) = (world.map(MAP), Cell(3, 3));
         let mut scene = Scene { replica_left: 100, ..Scene::default() };
-        assert_eq!(scene.door(true, door, map), Some(DOOR_FRAMES + 100));
+        // the door and BILL's step out play under the scene's last frames: he stands outside the machine when it ends
+        assert_eq!(scene.door(true, door, map), Some(DOOR_FRAMES + 100 - (DOOR_FRAMES + 66)));
         assert_eq!(scene.door(false, door, map), Some(DOOR_FRAMES));
         scene.replica_left = 0;
         assert_eq!(scene.door(true, door, map), Some(DOOR_FRAMES));

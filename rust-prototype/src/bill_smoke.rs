@@ -34,6 +34,10 @@ const MAP: &str = "route25_sea_cottage";
 const BY_CLEFAIRY: Cell = Cell(9, 6);
 const AT_COMPUTER: Cell = Cell(4, 6);
 const BY_BILL: Cell = Cell(7, 7);
+/// Where the player stands for the ticket: a step south of BILL the man where he stands, else FireRed's cell.
+fn by_bill(_man: Option<Cell>) -> Cell {
+    BY_BILL
+}
 /// Route 25's door to the cottage is the cell (51, 4): the player stands below it and walks north onto it.
 const BELOW_DOOR: Cell = Cell(51, 5);
 /// Where FireRed's cell `at` of `map` lies in the world that runs: on Let's Go's zone the layer's cell for it, else itself.
@@ -671,6 +675,13 @@ impl super::reel::FrameCount for BillSmoke {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The take walks RED to BILL where the made room has him, not to FireRed's cell.
+    #[test]
+    fn the_ticket_is_taken_a_step_south_of_bill_where_he_stands() {
+        assert_eq!(super::by_bill(Some(super::Cell(9, 4))), super::Cell(9, 5));
+        assert_eq!(super::by_bill(None), super::Cell(7, 7));
+    }
+
 
     /// `--promo` asks for a fixed step a frame: `--fps` with no number after it, or one that is not a finite number above 0 ("inf" would make the step 0 and stall the take), stops the run, named (main.rs
     /// would read no step from it and the take would run on the frame's own time).
