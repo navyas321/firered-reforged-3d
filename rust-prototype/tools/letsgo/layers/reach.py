@@ -177,7 +177,7 @@ def with_ours(maps, layers):
     for layer in layers:
         theirs = {"npc:%d" % n["local_id"] for n in maps[layer["firered"]].get("npcs", [])}
         ours = [list(c) for k, c in layer["cells"].items() if k.startswith("npc:") and k not in theirs]
-        out.append(dict(layer, stands=list(layer.get("stands", [])) + ours))
+        out.append(dict(layer, blocked=list(layer.get("blocked", [])) + [{"cell": c} for c in ours]))
     return out
 
 

@@ -517,6 +517,26 @@ def drawn_water(zone, faces, model):
     return dict(zone, cells=rows, floor=[''.join(row) for row in floor], heights=heights, floor_kinds=kinds, height=len(rows))
 
 
+# what `drawn_water` lays on a town
+DRAWN = ('cells', 'width', 'height', 'floor_kinds', 'heights', 'floor')
+
+
+def recorded(record):
+    """-> (the zone file's hash it was made of, the rows the maker shut, what it drew on a town) of a record of `.made`; None where it holds none."""
+    got = record[0] if record else None
+    return tuple((got + [None, None])[:3]) if isinstance(got, list) else (got, None, None)
+
+
+def lay_again(world, name, zone, rows, drawn):
+    """The reader writes every zone file anew: what only the maker's step lays on a zone (a town's drawn water, black cells and banks shut) is
+    written again from its record when the zone is not made in this run."""
+    new = dict(zone, **(drawn or {}))
+    if rows:
+        new['cells'] = rows
+    if new != zone:
+        write(os.path.join(world, 'zones', name + '.json'), json.dumps(new).encode())
+
+
 def joined_cells(cells):
     """The runs of cells next to one another in `cells` (a set)."""
     left, out = set(cells), []
@@ -4572,12 +4592,11 @@ class Maker:
             record = goes_on.read_model(world, name) if goes_on.on() else None
             # (a room whose black cells were shut: its record holds the rows beside the hash, and they are written again; the reader
             # writes every zone file anew)
-            made_of, rows = record[0] if record and isinstance(record[0], list) else (record[0] if record else None, None)
+            made_of, rows, drawn = recorded(record)
             if made_of != held[name]:
                 left.append(name)
             else:
-                if rows and rows != zones[name].get('cells'):
-                    write(os.path.join(world, 'zones', name + '.json'), json.dumps(dict(zones[name], cells=rows)).encode())
+                lay_again(world, name, zones[name], rows, drawn)
                 count()
         if not left:
             return made
@@ -4594,7 +4613,7 @@ class Maker:
                 count()
             return made
         for name in left:
-            shut_rows, ice_rows = None, []
+            shut_rows, ice_rows, on_town = None, [], None
             try:
                 forget_kept(world, name)
                 files = set()
@@ -4615,6 +4634,7 @@ class Maker:
                         if watered is not zones[name]:
                             log('world: %s: %d water cells from the sheet its model draws' % (name, sum(row.count('~') for row in watered['cells'])))
                             zones[name] = watered
+                            on_town = {k: watered[k] for k in DRAWN if k in watered}
                             write(os.path.join(world, 'zones', name + '.json'), json.dumps(watered).encode())
                     zone, banks = zones[name], {}
                     if any('~' in row for row in zone.get('cells', ())):      # no way by water runs into a bank Let's Go draws over it
@@ -4778,7 +4798,7 @@ class Maker:
                 # what gf2glb has read of this zone's models is let go: it holds every decoded mesh, and the whole world is one process
                 gf2glb.clear_caches()
                 if goes_on.on():
-                    goes_on.record_model(world, name, [held[name], shut_rows] if shut_rows else held[name], files)
+                    goes_on.record_model(world, name, [held[name], shut_rows, on_town] if on_town else [held[name], shut_rows] if shut_rows else held[name], files)
                 if files:
                     made.append(name)
                     log('world: %s made (%d files, %d objects placed)' % (name, len(files), len(placed_)))
@@ -4822,6 +4842,11 @@ def make_world(romfs, world, work, log=print, only=None, tick=None, workers=1, s
     zones = zones_of(world)
     asked = {name: asked_of(world, name) for name in zones}
     held = {name: record_of(zone, asked[name]) for name, zone in zones.items()}
+    if only is not None and goes_on.on():      # a zone not asked for was read anew too: what only its making lays is written again
+        for name, zone in zones.items():
+            made_of, rows, drawn = recorded(goes_on.read_model(world, name))
+            if name not in only and made_of == held[name]:
+                lay_again(world, name, zone, rows, drawn)
     sources = {}
     for name, zone in zones.items():
         source = json.dumps(zone['source'], sort_keys=True) if zone.get('source') else None

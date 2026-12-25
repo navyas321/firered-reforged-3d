@@ -32,8 +32,8 @@ def test_every_leader_and_story_person_is_walked_to():
 
 def test_our_people_stand_as_walls_in_their_own_state():
     maps = {"a": {"npcs": [{"local_id": 1}]}}
-    layer = {"firered": "a", "cells": {"npc:1": [1, 0], "npc:303": [2, 0]}, "stands": [[9, 9]]}
-    assert reach.with_ours(maps, [layer])[0]["stands"] == [[9, 9], [2, 0]] and layer["stands"] == [[9, 9]]
+    layer = {"firered": "a", "cells": {"npc:1": [1, 0], "npc:303": [2, 0]}, "blocked": [{"cell": [9, 9]}]}
+    assert [b["cell"] for b in reach.with_ours(maps, [layer])[0]["blocked"]] == [[9, 9], [2, 0]] and layer["blocked"] == [{"cell": [9, 9]}]
 
 
 @pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")

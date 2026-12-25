@@ -3150,6 +3150,31 @@ def test_a_room_that_is_not_made_again_still_has_its_black_cells_shut(tmp_path, 
         assert json.loads(path.read_text())['cells'] == shut
 
 
+def test_a_town_that_is_not_made_again_keeps_the_water_its_model_draws(tmp_path, monkeypatch):
+    """The reader writes every zone file anew at each run; a town's drawn water is laid only while the town is made. A later run that took the
+    town from its record, or that was asked for another place, left Cinnabar with no sea."""
+    model, settings, boxes = made_up()
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+
+    def drawn(zone, faces, model):
+        rows = list(zone['cells'][:-1]) + ['~' * zone['width'], '~' * zone['width']]
+        return dict(zone, cells=rows, height=len(rows), heights=[[0] * zone['width']] * len(rows), floor=['a' * zone['width']] * len(rows), floor_kinds={'a': 'sea'})
+    monkeypatch.setattr(make_zone, 'drawn_water', drawn)
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    (tmp_path / 'zones').mkdir()
+    raw = json.dumps(dict(kind='town', origin=[0, 0], width=40, height=4, cells=['.' * 40] * 4, source=dict(pack='made/up')))
+    path = tmp_path / 'zones' / 'A.json'
+    path.write_text(raw)
+    (tmp_path / 'zones' / 'B.json').write_text(json.dumps(dict(kind='route', origin=[50, 0], width=1, height=1, cells=['.'])))
+    assert make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None).count('A') == 1
+    wet = json.loads(path.read_text())
+    assert wet['height'] == 5 and '~' in wet['cells'][-1]
+    for only in (None, ['B']):
+        path.write_text(raw)      # the reader, at the next run
+        assert make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None, only=only).count('A') == 0
+        assert json.loads(path.read_text()) == wet, only
+
+
 def test_only_the_pictures_a_model_names_are_decoded_and_written_for_it(tmp_path, monkeypatch):
     """An area's shared sheet holds every place's pictures (212 in one, a route wearing 39): all were decoded and copied for each place."""
     drawn = []

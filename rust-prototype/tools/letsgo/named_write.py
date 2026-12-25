@@ -70,6 +70,15 @@ def keep_water(new, old):
         _save(new, fresh)
 
 
+def whole(made, places):
+    """The zones whose layers a run that writes `places` has to write: every zone of each FireRed place laid on one of them. A place is laid as a
+    whole (its cut, its people, its currents), so half of it written anew is half of it lost."""
+    top = os.path.join(made, 'layers')
+    laid = [(_load(os.path.join(top, n)), n) for n in _layers(made)]
+    theirs = {layer.get('firered') for layer, _ in laid if layer.get('zone') in places} - {None}
+    return places | {layer.get('zone') for layer, _ in laid if layer.get('firered') in theirs}
+
+
 def lay(made, world, names):
     """Lays of `made` into `world` the zones and layers of `names` and of the places their borders touch, and their rows of the index and the
     lights."""
@@ -87,11 +96,12 @@ def lay(made, world, names):
         elif os.path.isfile(old):
             os.remove(old)
     lead_to(made, world, places)
+    layered = whole(made, places)
     for name, zone in _layers(world).items():
-        if zone in places:
+        if zone in layered:
             os.remove(os.path.join(world, 'layers', name))
     for name, zone in _layers(made).items():
-        if zone in places:
+        if zone in layered:
             shutil.copy2(os.path.join(made, 'layers', name), os.path.join(world, 'layers', name))
     index, fresh = (_load(os.path.join(folder, 'index.json')) for folder in (world, made))
     if index and fresh:

@@ -37,3 +37,23 @@ def test_a_town_beside_a_named_place_keeps_the_water_its_model_draws(tmp_path):
     town = json.loads((world / "zones" / "town.json").read_text(encoding="utf-8"))
     assert {k: town[k] for k in ("cells", "width", "height", "floor_kinds", "heights", "floor")} == {k: wet[k] for k in ("cells", "width", "height", "floor_kinds", "heights", "floor")}
     assert town["spots"] == [1]      # the rest is as just read
+
+
+def test_the_layers_of_a_place_are_written_whole_whoever_re_reads_it(tmp_path):
+    """Route 20 lies on two zones and its wall of rock is laid over both at once: a run of the town beside one of them wrote that half anew and
+    left the other half as it was, and the route was surfed round Seafoam again."""
+    made, world = tmp_path / "made", tmp_path / "world"
+    put(made / "zones" / "town.json", {"zone": "town", "joins": [{"to": "east"}], "doors": []})
+    put(made / "zones" / "east.json", {"zone": "east", "joins": [], "doors": []})
+    put(made / "zones" / "west.json", {"zone": "west", "joins": [], "doors": [], "fresh": True})
+    put(world / "zones" / "west.json", {"zone": "west", "joins": [], "doors": []})
+    for zone, place in (("town", "cinnabar"), ("east", "route20"), ("west", "route20")):
+        put(world / "layers" / (zone + ".json"), {"zone": zone, "firered": place, "blocked": ["old"]})
+        put(made / "layers" / (zone + ".json"), {"zone": zone, "firered": place, "blocked": ["new"]})
+    put(made / "layers" / "far.json", {"zone": "far", "firered": "route9", "blocked": ["new"]})
+    put(world / "layers" / "far.json", {"zone": "far", "firered": "route9", "blocked": ["old"]})
+    named_write.lay(str(made), str(world), {"town"})
+    blocked = lambda zone: json.loads((world / "layers" / (zone + ".json")).read_text(encoding="utf-8"))["blocked"]
+    assert blocked("east") == blocked("west") == ["new"]
+    assert blocked("far") == ["old"]                                                 # another place is not written
+    assert "fresh" not in json.loads((world / "zones" / "west.json").read_text(encoding="utf-8"))      # nor the far half's zone file
