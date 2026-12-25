@@ -5215,6 +5215,21 @@ mod tests {
         assert_eq!(super::model_from_entry(&entry).legs.hop_over, 3.733, "the catalog holds it");
         assert_eq!(super::model_from_entry(&j(r#"{"file": "models/x/x.glb"}"#)).legs.hop_over, 0., "an import from before it");
     }
+    /// BUG-5e1a7b55: the catalog reads each clip's length and its stretches off the ground, carried into the walk's phase by the clip's
+    /// curve; an import from before them has none.
+    #[test]
+    fn a_clip_air_is_read_into_the_walk_s_phase() {
+        let entry = j(r#"{"file": "models/x/x.glb", "stride_speed": [0, 0.7, 1.9], "clip_s": [0, 1.0, 0.4], "clip_air": [null, [], [[0.25, 0.5], [0.9, 1.15]]],
+            "clip_warp": [null, null, {"dur": 0.4, "knots": [[0,0],[0.5,0.25],[1,1]]}]}"#);
+        let legs = super::model_from_entry(&entry).legs;
+        assert_eq!((legs.dur, legs.measured), ([0., 1.0, 0.4], [false, true, true]));
+        let air = legs.air.expect("told");
+        assert!(air[1].is_empty() && air[2].len() == 2, "{air:?}");
+        // the curve shows a quarter of the clip at half the phase
+        assert!((air[2][0].0 - 0.5).abs() < 1e-5 && (air[2][0].1 - 2. / 3.).abs() < 1e-4, "{air:?}");
+        assert!(air[2][1].1 > 1., "a stretch over the end goes on past one: {air:?}");
+        assert_eq!(super::model_from_entry(&j(r#"{"file": "models/x/x.glb"}"#)).legs.air, None, "an import from before it");
+    }
     use std::collections::HashMap;
     /// BL-3183: a model's stride speeds are the importer's measured ones, the recorded speeds where a clip has none, and
     /// nothing a clip could divide by: missing, short, zero, negative, null and text entries are all "none".
