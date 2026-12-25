@@ -1600,7 +1600,8 @@ impl Player {
         self.text_speed = text_speed;
         self.tasks_inexact = inexact;
         self.tasks_not_ours = not_ours;
-        self.over_field = matches!(beats.first(), Some(Beat::Fx(Fx::Rings)));
+        // (A trainer's opening sounds the party balls ahead of its rings; a sound takes no time.)
+        self.over_field = matches!(beats.iter().find(|b| !matches!(b, Beat::Sound(..))), Some(Beat::Fx(Fx::Rings)));
         // A trainer's opening throws its Pokemon out (a wild foe is on the stage from the start): until then its card stays away, and both ball
         // rows show.
         for beat in &beats {
@@ -3006,7 +3007,7 @@ impl Director {
     /// where he stands, and nothing of the battle is laid on the world. Always true for a battle whose opening is not over the field.
     pub fn covered(&self) -> bool {
         let is_early = |b: &Beat| matches!(b, Beat::Fx(Fx::Rings | Fx::Smear));
-        !self.directing || !self.player.over_field || !self.player.current.as_ref().or(self.player.queue.front()).is_some_and(is_early)
+        !self.directing || !self.player.over_field || !self.player.current.iter().chain(self.player.queue.iter()).find(|b| !matches!(b, Beat::Sound(..))).is_some_and(is_early)
     }
     /// Directing a world battle (start, turns, ending).
     pub fn directing(&self) -> bool {
@@ -4989,6 +4990,18 @@ fainted!".into(), id: None },
             p.step(dt, p.waiting_for_button(), false);
             assert_eq!(p.view, Some(View::Main));
         }
+    }
+
+    // A trainer's opening has the party balls' sounds ahead of its rings (with_party_tray): the rings are still the field's,
+    // or the stage is drawn under them before its ground is there (the pale sky the owner saw, 12-24).
+    #[test]
+    fn a_trainers_rings_stand_over_the_field_though_the_party_balls_sound_first() {
+        let lines = opening_lines(Some("BROCK"), "PIDGEY");
+        let mut d = Director::default();
+        d.player.begin(with_party_tray(start_beats_staged(&lines, "BULBASAUR", &[], true), 1, 2));
+        d.directing = true;
+        assert!(d.player.over_field, "the rings are drawn over the battle's stage");
+        assert!(!d.covered(), "the battle is laid on the world before the opening has covered the screen");
     }
 
     /// BL-3233, through the director's real path: a trainer's battle plays the rings, the smear and the white over the field
