@@ -4993,6 +4993,18 @@ fainted!".into(), id: None },
     /// (the stage's camera waits), the wipe with the foe's trainer in its pose, the versus shot with the first line, the close
     /// shot as the second begins, the mid shot as the ball leaves the hand, then the main view as the Pokemon lands. A wild
     /// battle fades the white off to the main view with no versus shot. Holding hurries nothing and passes no waiting page.
+    // A trainer's opening has the party balls' sounds ahead of its rings (with_party_tray): the rings are still the field's,
+    // or the stage is drawn under them before its ground is there (the pale sky the owner saw, 12-24).
+    #[test]
+    fn a_trainers_rings_stand_over_the_field_though_the_party_balls_sound_first() {
+        let lines = opening_lines(Some("BROCK"), "PIDGEY");
+        let mut d = Director::default();
+        d.player.begin(with_party_tray(start_beats_staged(&lines, "BULBASAUR", &[], true), 1, 2));
+        d.directing = true;
+        assert!(d.player.over_field, "the rings are drawn over the battle's stage");
+        assert!(!d.covered(), "the battle is laid on the world before the opening has covered the screen");
+    }
+
     #[test]
     fn a_battle_starts_as_let_s_go_starts_it() {
         let dt = 1. / 60.;
