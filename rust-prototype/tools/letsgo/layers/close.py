@@ -891,6 +891,12 @@ def seen_again(layer, place, zone, holders=()):
     held += [tuple(c) for g in layer.get("gates", []) if g.get("shut") for c in g["cells"]] + [tuple(d["cell"]) for d in layer.get("doors_made", [])]
     for ident in anchors.seeing(place, cells, walked, grid, (-1, -1), held, layer.get("triggers", []), set(holders)):
         layer["cells"][ident] = list(cells[ident])
+    # who was turned (the layer's face, or Let's Go's spot's) into one of them is turned to floor FireRed's way has
+    spots = {s["id"]: s for s in zone.get("spots", [])}
+    floor = {tuple(c) for c in walked} - set(held)
+    for ident, way in anchors.turns(place, {k: tuple(v) for k, v in layer["cells"].items()}, floor,
+                                    {i: layer.get("faces", {}).get(i) or spots.get(layer.get("spots", {}).get(i), {}).get("facing") for i in layer["cells"]}):
+        layer.setdefault("faces", {})[ident] = way
 
 
 def keep_rowed(layers, table):
