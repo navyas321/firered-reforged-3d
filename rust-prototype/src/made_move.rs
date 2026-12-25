@@ -259,6 +259,10 @@ pub struct Trail {
     pub world: bool,
     pub dies: bool,
     pub inherit: bool,
+    /// How the picture lies: "across": u from side to side, v from head to tail. No word: u along, v across.
+    pub lay: String,
+    /// How the strip turns: "ribbon": by its program's formula. No word: flat to the eye.
+    pub facing: String,
 }
 
 /// The points of a trail's strip.
@@ -2035,7 +2039,7 @@ impl Made {
                 })
                 .collect();
             let wide = sprite.size[0] * trail.width;
-            out.push(Sprite { strip, size: [wide, wide], rgba: [1.; 4], second: None, combine: Combine::Product, along: None, turn3: None, cut: false, erode: None, ..sprite.clone() });
+            out.push(Sprite { strip, size: [wide, wide], rgba: [1.; 4], along: None, turn3: None, cut: false, erode: None, ..sprite.clone() });
         }
         // Past its life only a trail that stays is left.
         if e.draw != "none" && age < life {
