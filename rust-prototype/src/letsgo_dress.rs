@@ -395,7 +395,7 @@ mod tests {
     fn a_map_that_only_shifts_another_picture_is_worn_by_no_card() {
         let fx = parse(r#"{"moves": {}, "particles": {"a/wave.ptcl": {"emitters": [{"shifts": true, "slots": [{"picture": "flow", "file": "p_flow"}, {"picture": "water", "file": "p_water"}]}]}},
             "pictures": {"p_flow": {}, "p_water": {}}}"#).expect("the made-up manifest");
-        let part: PartFx = serde_json::from_str(r#"{"particles": [{"file": "a/wave.ptcl", "start": 0, "end": 1}]}"#).expect("its part");
+        let part: PartFx = serde_json::from_str(r#"{"first": 0, "last": 1, "particles": [{"file": "a/wave.ptcl", "start": 0, "end": 1}]}"#).expect("its part");
         let own = fx.own_pictures(&part);
         assert!(own.len() == 1 && own[0].ends_with("p_water"), "{own:?}");
     }

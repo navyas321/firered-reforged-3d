@@ -2760,9 +2760,10 @@ fn spot_asked() -> bool {
     static SPOT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *SPOT.get_or_init(|| asks_spot(std::env::var(STAGE_SWITCH).ok().as_deref()))
 }
-/// (A surfer's battle on a made place keeps the arena: the floor under it is water.)
+/// The mix (D-1812): an old map's battle stands on its field; a made place's on its own floor only out of doors (a town, a route, a
+/// wood: `far_set`), never on water. Gyms, caves, houses, gates, ships and a surfer keep Let's Go's arena.
 fn stands_on_field(map: &firered_native_prototype::Map, spot: bool, surfing: bool) -> bool {
-    map.heights.is_empty() || (spot && !surfing)
+    map.heights.is_empty() || (spot && !surfing && far_set(map) == FarSet::Outdoor)
 }
 
 /// Whether a battle may be fought on the field of `map`.
@@ -3329,6 +3330,28 @@ mod tests {
         assert!(stands_on_field(&map, true, false), "spot: on its floor");
         assert!(!stands_on_field(&map, true, true), "surfing: the arena");
         assert!(asks_spot(Some("spot")) && !asks_spot(Some("arena")) && !asks_spot(None));
+    }
+
+    /// Step 1 of the outdoor camera (D-1815): every made zone by its own kind. A town, route or wood stands on the spot; every cave, room
+    /// and gate (the harbour and the S.S. ANNE's deck among them) takes its arena. Over the small world kept with the tests, or the one
+    /// FR3D_WORLD_ZONES names.
+    #[test]
+    fn only_a_made_zone_out_of_doors_fights_on_the_spot() {
+        let named = firered_native_prototype::world_zone::setting(std::env::var_os(firered_native_prototype::world_zone::SETTING));
+        let kept = std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests").join("fixtures").join("made-world");
+        let made = firered_native_prototype::world_zone::read(named.as_deref().unwrap_or(&kept)).unwrap();
+        let (mut stands, mut arena) = (0, 0);
+        for zone in &made.zones {
+            let map = zone.map(&made.zones).unwrap();
+            let outdoors = matches!(zone.kind.as_str(), "town" | "route" | "wood");
+            assert_eq!(stands_on_field(&map, true, false), outdoors, "{} ({})", zone.zone, zone.kind);
+            assert!(!stands_on_field(&map, true, true), "{}: surfing takes the arena", zone.zone);
+            *(if outdoors { &mut stands } else { &mut arena }) += 1;
+        }
+        println!("outdoor zones {stands}, arena zones {arena}");
+        if named.is_none() {
+            assert_eq!((stands, arena), (5, 7));
+        }
     }
 
     /// Arm A: the camera's ground on a made zone holds what stands over it.
