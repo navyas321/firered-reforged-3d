@@ -143,14 +143,18 @@ def test_the_shape_particles_are_born_in():
     assert lg_particles.emitter('made', block(bytes_=[(0x838, 11)]))['shape'] == 'block'
 
 
-def test_lets_gos_arc_stands_by_its_middle_from_the_start_the_block_names():
-    def of(arc, start, random=0, shape=1):
-        return lg_particles.emitter('made', block(bytes_=[(0x838, shape), (0x839, random)], floats=[(0x840, arc), (0x848, start)]))
-    # Start 0: the middle is straight ahead, so the arc begins half of it to the other side.
+def test_lets_gos_arc_stands_as_its_blocks_byte_says_about_the_angle_it_names():
+    def of(arc, angle, starts=0, random=0, shape=1):
+        return lg_particles.emitter('made', block(bytes_=[(0x838, shape), (0x839, random), (0x83a, starts)], floats=[(0x840, arc), (0x848, angle)]))
+    # Byte 0x83a is 0: the angle is the arc's middle. The dash dust: 90 degrees at 180, square behind the runner.
+    assert of(1.5708, 3.1416)['arc_from'] == 2.3562
     assert of(1.5708, 0.0)['arc_from'] == -0.7854
-    # NASTY PLOT's two laughing marks: 40 and 320 degrees with 70 each, one the other's mirror.
-    one, other = of(1.2217, 0.6981), of(1.2217, 5.5851)
-    assert (round(one['arc_from'] + 1.2217 / 2, 3), round(other['arc_from'] + 1.2217 / 2, 3)) == (0.698, 5.585)
+    # FIRE BLAST's arms: 130 degrees at 220 are 155 to 285.
+    arms = of(2.2689, 3.8397)
+    assert abs(arms['arc_from'] - 2.7053) < 2e-4
+    # Byte 0x83a is 1: the angle is where the arc starts. SURF's wave, 90 at 315; BILL's smoke, 90 at 0, is unchanged.
+    assert of(1.5708, 5.4978, starts=1)['arc_from'] == 5.4978
+    assert 'arc_from' not in of(1.5708, 0.0, starts=1)
     assert 'arc_from' not in of(3.1416, 1.5708)
     assert 'arc_from' not in of(6.2832, 0.0)
     assert 'arc_from' not in of(4.7124, 0.0, random=1)
