@@ -52,6 +52,11 @@ def wanted(table):
         key = model_key(row, player)
         if key and key not in out:
             out[key] = row
+    # One who only sits in a gym's stands (`stands`) is no person of FireRed's: the pack is made for the seat alone.
+    for _, row in sorted(table.get('stands', {}).items()):
+        key = model_key(row, player)
+        if key and key not in out:
+            out[key] = row
     out.setdefault(player['key'], {'pack': player['pack']})
     her = table.get('girl')
     if her:

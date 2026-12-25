@@ -25,3 +25,8 @@ def test_each_player_is_given_the_motions_of_its_own_riding_pack():
     assert her["optional"], "a fault in her riding motions never stops the whole people's step"
     assert trainers.player_row(table, "tr0023_00_green") == table["player"], "the rival is no player"
     assert trainers.player_row({"player": table["player"]}, "green") == table["player"], "a table with no girl"
+
+
+def test_one_who_only_sits_in_the_stands_is_made_too():
+    made = trainers.wanted(_table())
+    assert made["tr0059_00_youngm"]["pack"] == "tr0059_00_youngm"
