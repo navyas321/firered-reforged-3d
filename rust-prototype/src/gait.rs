@@ -133,18 +133,170 @@ impl Warp {
     }
 }
 
+/// No walking clip goes round more often than this a second, and no hop comes more often (BUG-5e1a7b55: a short-legged follower's legs went
+/// round 6 to 9 times a second beside RED; Let's Go's own go round 2 to 3 times).
+pub const CYCLES_MAX: f32 = 4.5;
+/// The least share of a clip with every limb off the ground for its flight to be lengthened.
+pub const AIR_MIN: f32 = 0.10;
+/// The part of a clip in the air is never played slower than this against the clip's own speed.
+pub const AIR_RATE_MIN: f32 = RATE_LO;
+/// The part with a foot down is never played faster than this (the importer's RATE_TRUE_MAX).
+pub const GROUND_RATE_MAX: f32 = 10.0;
+const GRAVITY: f32 = 9.81;
+/// The height of a hop (the follower's, and the wandering ones'), and the time a hop cut short takes to come down from it.
+pub const HOP_M: f32 = crate::follower::HOP;
+const HOP_FALL_S: f32 = 0.10;
+/// The time a bound's extra rise takes to go when the movement ends: the clip's own blend to standing.
+const RISE_FALL_S: f32 = 0.15;
+/// No bound rises more than this above the clip's own height (its flight is under 1 / CYCLES_MAX seconds).
+const RISE_MOST: f32 = 0.062;
+
+/// What one model's walking clips are, for the plan: [Idle, Walk, Run] of each.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Legs {
+    /// The speed the ground must pass under the model at rate 1 (measured, else Let's Go's recorded travel; 0 = none).
+    pub stride: [f32; 3],
+    /// The importer's `clip_rate` (`choose_edged`).
+    pub edge: [f32; 3],
+    /// The importer's `hop_over` (`hops`).
+    pub hop_over: f32,
+    /// Each clip's length in seconds (`clip_s`; 0 = an import from before it).
+    pub dur: [f32; 3],
+    /// Whether the stride is a measured planted foot.
+    pub measured: [bool; 3],
+    /// The phase at which each clip is started: a foot has just been planted.
+    pub start: [f32; 3],
+    /// The stretches of each clip with every limb off the ground (`clip_air`), in the walk's phase (start, end; end past 1 goes round).
+    /// None: an import from before it.
+    pub air: Option<[Vec<(f32, f32)>; 3]>,
+}
+
+/// How a model goes at a pace.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Plan {
+    /// The clip at one rate, as it always was.
+    Clip { clip: usize, rate: f32 },
+    /// The clip goes round every `period` seconds: the part with a foot down at `ground_rate` (the foot stands), the part in the air at `air_rate`.
+    Bound { clip: usize, ground_rate: f32, air_rate: f32, period: f32 },
+    /// The standing clip, lifted, one hop every `tiles` tiles.
+    Hop { tiles: u32 },
+}
+
+/// How many tiles one hop covers at `pace`, so that hops come no more than CYCLES_MAX times a second.
+pub fn hop_tiles(pace: f32) -> u32 {
+    ((pace - 0.001) / CYCLES_MAX).ceil().max(1.) as u32
+}
+
+/// The plan for a movement at `pace`; `playing`: the clip being played now (`keep_or_choose`).
+pub fn plan(legs: &Legs, pace: f32, playing: Option<usize>) -> Plan {
+    let pace = if pace.is_finite() && pace > 0. { pace } else { TICKS_HZ / 16. };
+    let chosen = keep_or_choose_edged(legs.stride, legs.edge, pace, playing);
+    let clip = chosen.clip;
+    let (stride, dur) = (legs.stride[clip], legs.dur[clip]);
+    let today = if hops(legs.hop_over, Some(pace)) { Plan::Hop { tiles: hop_tiles(pace) } } else { Plan::Clip { clip, rate: chosen.rate } };
+    // the rate at which a planted foot stands, and the cycles a second it makes
+    let ground_rate = if stride > 0. { pace / stride } else { 0. };
+    if dur <= 0. || ground_rate / dur <= CYCLES_MAX + 1e-3 {
+        return today;
+    }
+    if !legs.measured[clip] {
+        // no planted foot, nothing to slide: the clip is only held back
+        return match today {
+            Plan::Clip { .. } => Plan::Clip { clip, rate: chosen.rate.min(CYCLES_MAX * dur) },
+            other => other,
+        };
+    }
+    let Some(air) = &legs.air else { return today };
+    let share: f32 = air[clip].iter().map(|(a, b)| b - a).sum();
+    let period = 1. / CYCLES_MAX;
+    let flight = period - (1. - share) * dur / ground_rate;
+    let air_rate = if flight > 0. { share * dur / flight } else { 0. };
+    if share >= AIR_MIN && ground_rate <= GROUND_RATE_MAX + 1e-3 && air_rate >= AIR_RATE_MIN {
+        Plan::Bound { clip, ground_rate, air_rate, period }
+    } else {
+        Plan::Hop { tiles: hop_tiles(pace) }
+    }
+}
+
+/// A bound's clock: the phase of the walk goes round slower in the air than on the ground, and the body rises by the height gravity asks
+/// for the longer flight.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bound {
+    /// (start, length) of each stretch in the air, in phase.
+    air: Vec<(f32, f32)>,
+    /// Phase a second, with a foot down and in the air.
+    ground: f32,
+    flight: f32,
+    /// Each stretch's extra rise at its middle, metres.
+    peak: Vec<f32>,
+}
+
+impl Bound {
+    pub fn new(stretches: &[(f32, f32)], dur: f32, ground_rate: f32, air_rate: f32) -> Self {
+        let air: Vec<(f32, f32)> = stretches.iter().map(|&(a, b)| (a.rem_euclid(1.), (b - a).clamp(0., 1.))).filter(|&(_, len)| len > 1e-4).collect();
+        let peak = air.iter().map(|&(_, len)| {
+            let (long, own) = (len * dur / air_rate, len * dur / ground_rate);
+            (GRAVITY / 8. * (long * long - own * own)).clamp(0., RISE_MOST)
+        }).collect();
+        Self { air, ground: ground_rate / dur, flight: air_rate / dur, peak }
+    }
+    fn stretch(&self, phase: f32) -> Option<(usize, f32)> {
+        self.air.iter().enumerate().find_map(|(i, &(start, len))| {
+            let into = (phase - start).rem_euclid(1.);
+            (into < len - 1e-5).then_some((i, into))
+        })
+    }
+    /// The phase `dt` seconds on; a step that crosses the edge of a stretch is split there.
+    pub fn advance(&self, phase: f32, mut dt: f32) -> f32 {
+        let mut at = phase.rem_euclid(1.);
+        for _ in 0..16 {
+            let (speed, to_edge) = match self.stretch(at) {
+                Some((i, into)) => (self.flight, self.air[i].1 - into),
+                None => (self.ground, self.air.iter().map(|&(start, _)| (start - at).rem_euclid(1.)).filter(|d| *d > 1e-5).fold(1., f32::min)),
+            };
+            if speed <= 0. || to_edge / speed >= dt {
+                return (at + dt * speed).rem_euclid(1.);
+            }
+            dt -= to_edge / speed;
+            at = (at + to_edge + 2e-5).rem_euclid(1.);
+        }
+        at
+    }
+    /// The extra rise at `phase`, metres.
+    pub fn lift(&self, phase: f32) -> f32 {
+        self.stretch(phase.rem_euclid(1.)).map_or(0., |(i, into)| {
+            let u = into / self.air[i].1;
+            4. * self.peak[i] * u * (1. - u)
+        })
+    }
+}
+
+/// A hop's height `gone` tiles along its way, one hop every `tiles`; stopped, it comes down from where it was (`lift`) in HOP_FALL_S.
+pub fn hop_lift(lift: f32, moving: bool, gone: f32, tiles: u32, dt: f32) -> f32 {
+    if moving {
+        ((gone / tiles.max(1) as f32).fract() * std::f32::consts::PI).sin().max(0.) * HOP_M
+    } else {
+        (lift - HOP_M / HOP_FALL_S * dt).max(0.)
+    }
+}
+
 /// What one model plays while it moves: Idle (0), Walk (1) or Run (2) at a rate, chosen once for a movement.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mover {
     pub clip: usize,
     pub rate: f32,
+    /// The walk's phase, 0 to 1, where the clip is a bound (and its curve's, where it has one).
+    pub phase: f32,
+    /// The bound being made, and the extra height it has the model at now.
+    pub bound: Option<Bound>,
+    pub lift: f32,
     pace: f32,
     quiet: f32,
 }
 
 impl Default for Mover {
     fn default() -> Self {
-        Self { clip: 0, rate: 1., pace: 0., quiet: f32::MAX }
+        Self { clip: 0, rate: 1., phase: 0., bound: None, lift: 0., pace: 0., quiet: f32::MAX }
     }
 }
 
@@ -157,10 +309,16 @@ impl Mover {
     }
     /// `advance` for a model with written edges (`choose_edged`).
     pub fn advance_edged(&mut self, dt: f32, going: bool, pace: Option<f32>, stride: [f32; 3], edge: [f32; 3]) -> bool {
+        self.advance_legs(dt, going, pace, &Legs { stride, edge, ..Legs::default() }, 1.)
+    }
+    /// One frame for a model whose clips are known (`plan`). `pace` is the movement's own; `speed` the game's, at which it is all played
+    /// (`dt` is the game's time already).
+    pub fn advance_legs(&mut self, dt: f32, going: bool, pace: Option<f32>, legs: &Legs, speed: f32) -> bool {
         self.quiet = if going { 0. } else { self.quiet + dt.max(0.) };
         let before = self.clip;
         if self.quiet >= GRACE_S {
-            *self = Self { quiet: self.quiet, ..Self::default() };
+            let lift = (self.lift - RISE_MOST / RISE_FALL_S * dt).max(0.);
+            *self = Self { quiet: self.quiet, lift, ..Self::default() };
             return before != 0;
         }
         match pace.filter(|p| p.is_finite() && *p > 0.05) {
@@ -168,9 +326,29 @@ impl Mover {
             None if self.pace <= 0. => self.pace = TICKS_HZ / 16.,
             None => {}
         }
-        let c = keep_or_choose_edged(stride, edge, self.pace, (self.clip != 0).then_some(self.clip));
-        self.clip = c.clip;
-        self.rate = c.rate;
+        let playing = (self.clip != 0).then_some(self.clip);
+        let chosen = keep_or_choose_edged(legs.stride, legs.edge, self.pace, playing);
+        if chosen.clip != before {
+            self.phase = legs.start[chosen.clip];
+        }
+        self.clip = chosen.clip;
+        self.bound = None;
+        self.rate = match plan(legs, self.pace, playing) {
+            Plan::Clip { rate, .. } => rate,
+            Plan::Bound { clip, ground_rate, air_rate, .. } => {
+                self.bound = legs.air.as_ref().map(|air| Bound::new(&air[clip], legs.dur[clip], ground_rate, air_rate));
+                ground_rate
+            }
+            // (a hop is the caller's: it stands the model on its idle clip; one that does not plays the clip as before)
+            Plan::Hop { .. } => chosen.rate,
+        } * speed;
+        match &self.bound {
+            Some(b) => {
+                self.phase = b.advance(self.phase, dt);
+                self.lift = b.lift(self.phase);
+            }
+            None => self.lift = (self.lift - RISE_MOST / RISE_FALL_S * dt).max(0.),
+        }
         before != self.clip
     }
 }
@@ -376,5 +554,175 @@ mod tests {
         }
         assert!(ticks > 40, "three steps take 48 ticks at least: {ticks}");
         assert_eq!(starts, 1, "three steps in a row start the movement once");
+    }
+    fn run_pace() -> f32 { step_pace(1., 8) }
+    fn walk_pace() -> f32 { step_pace(1., 16) }
+
+    /// A kind with one walking clip (Run), its air one stretch of `air` of the cycle from 0.1.
+    fn legs(dur: f32, v: f32, air: f32, measured: bool) -> Legs {
+        let stretches = if air > 0. { vec![(0.1, 0.1 + air)] } else { vec![] };
+        Legs { stride: [0., 0., v], dur: [0., 0., dur], measured: [false, false, measured], air: Some([vec![], vec![], stretches]), ..Legs::default() }
+    }
+
+    fn bound(p: Plan) -> (f32, f32, f32) {
+        match p {
+            Plan::Bound { clip: 2, ground_rate, air_rate, period } => (ground_rate, air_rate, period),
+            other => panic!("not a bound: {other:?}"),
+        }
+    }
+
+    fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.002 }
+
+    /// BUG-5e1a7b55: no walking clip goes round more than 4.5 times a second; the foot stands while it is down, the flight is longer.
+    /// (The clip numbers are made up in the shape of a short-legged, a middling and a long-legged kind.)
+    #[test]
+    fn a_short_stride_bounds_at_the_cap_and_a_long_one_plays_as_before() {
+        let short = legs(0.3333, 1.8881, 0.725, true);
+        let (ground, air, period) = bound(plan(&short, walk_pace(), None));
+        assert!(near(ground, 1.9771) && near(air, 1.374) && near(period, 0.2222), "{ground} {air} {period}");
+        let (ground, air, _) = bound(plan(&short, run_pace(), None));
+        assert!(near(ground, 3.9542) && near(air, 1.214), "no 3.0 cap on the part with the foot down: {ground} {air}");
+        let hopper = Legs { hop_over: run_pace(), ..legs(0.3667, 1.2608, 0.4583, true) };
+        let (ground, air, _) = bound(plan(&hopper, walk_pace(), None));
+        assert!(near(ground, 2.9608) && near(air, 1.0835), "{ground} {air}");
+        let (ground, air, _) = bound(plan(&hopper, run_pace(), None));
+        assert!(near(ground, 5.9216) && near(air, 0.891), "the bound wins over hop_over: {ground} {air}");
+        let middling = legs(0.4, 2.7763, 0.39, true);
+        assert!(matches!(plan(&middling, walk_pace(), None), Plan::Clip { clip: 2, rate } if near(rate, 1.3446)), "3.36 cycles: unchanged");
+        let (ground, ..) = bound(plan(&middling, run_pace(), None));
+        assert!(near(ground, 2.6892));
+        let long = legs(0.5, 3.4872, 0.43, true);
+        for (pace, rate) in [(walk_pace(), 1.0705), (run_pace(), 2.1410)] {
+            assert!(matches!(plan(&long, pace, None), Plan::Clip { rate: r, .. } if near(r, rate)), "{:?}", plan(&long, pace, None));
+        }
+        let flat = legs(0.4, 1.7956, 0., true);
+        assert_eq!(plan(&flat, walk_pace(), None), Plan::Hop { tiles: 1 }, "a foot always down: the plain hop");
+        assert_eq!(plan(&flat, run_pace(), None), Plan::Hop { tiles: 2 });
+        let crawler = legs(0.5, 1.287, 0., false);
+        assert!(matches!(plan(&crawler, walk_pace(), None), Plan::Clip { clip: 2, rate } if near(rate, 2.25)), "no foot to slide: the rate is capped");
+        assert_eq!(plan(&legs(0.3, 1.0, 0.2, true), run_pace(), None), Plan::Hop { tiles: 2 }, "the air part would crawl");
+        assert_eq!(plan(&legs(1.0, 0.434, 0.63, true), run_pace(), None), Plan::Hop { tiles: 2 }, "the ground part would race");
+        assert_eq!((hop_tiles(4.5), hop_tiles(4.51), hop_tiles(9.1)), (1, 2, 3));
+        // an import from before clip_air and clip_s: today's clip and rate
+        for (pace, rate) in [(walk_pace(), 1.977), (run_pace(), 3.0)] {
+            let old = Legs { air: None, ..legs(0.3333, 1.8881, 0.725, true) };
+            assert!(matches!(plan(&old, pace, None), Plan::Clip { clip: 2, rate: r } if near(r, rate)), "{:?}", plan(&old, pace, None));
+        }
+    }
+
+    #[test]
+    fn one_bound_takes_the_cap_s_time_and_rises_by_gravity_s_height() {
+        let (dt, dur) = (1. / 144., 0.3333);
+        for (pace, high) in [(walk_pace(), 0.0196), (run_pace(), 0.0440)] {
+            let (ground, air, _) = bound(plan(&legs(dur, 1.8881, 0.725, true), pace, None));
+            let b = Bound::new(&[(0.1, 0.825)], dur, ground, air);
+            assert!(near(b.lift(0.4625), high), "{} for {high}", b.lift(0.4625));
+            for p in [0., 0.05, 0.1, 0.825, 0.9] {
+                assert!(b.lift(p).abs() < 1e-4, "on the ground at {p}: {}", b.lift(p));
+            }
+        }
+        let (ground, air, _) = bound(plan(&legs(dur, 1.8881, 0.725, true), walk_pace(), None));
+        let b = Bound::new(&[(0.1, 0.825)], dur, ground, air);
+        let (mut phase, mut t, mut up, mut last) = (0f32, 0f32, 0f32, 0f32);
+        loop {
+            let next = b.advance(phase, dt);
+            t += dt;
+            if (0.1..0.825).contains(&next) { up += dt; }
+            if next < last { break; }
+            (phase, last) = (next, next);
+            assert!(t < 1., "it never comes round");
+        }
+        assert!((t - 0.2222).abs() <= dt + 1e-4, "one bound took {t} s");
+        assert!((up - 0.1759).abs() <= 2. * dt && (t - up - 0.0464).abs() <= 2. * dt, "{up} of {t}");
+        // twice the step, half the frames to the same phase
+        assert!(near(b.advance(b.advance(0., dt), dt), b.advance(0., 2. * dt)));
+        // two stretches of 0.34 (a two-legged run): each its own short flight
+        let two = legs(0.6667, 1.931, 0., true);
+        let two = Legs { air: Some([vec![], vec![], vec![(0.1, 0.44), (0.6, 0.94)]]), ..two };
+        let (ground, air, _) = bound(plan(&two, run_pace(), None));
+        let b = Bound::new(&[(0.1, 0.44), (0.6, 0.94)], 0.6667, ground, air);
+        assert!(near(b.lift(0.27), 0.0044) && near(b.lift(0.77), 0.0044) && b.lift(0.52).abs() < 1e-4);
+        // a stretch that goes past the clip's end
+        let b = Bound::new(&[(0.9, 1.15)], 0.5, 2., 1.);
+        assert!(b.lift(0.025) > 0. && b.lift(0.5).abs() < 1e-6 && near(b.lift(0.95), b.lift(0.1)));
+    }
+
+    #[test]
+    fn a_hop_spans_two_tiles_at_a_run_and_lands_softly() {
+        let dt = 1. / 60.;
+        assert!(hop_lift(0., true, 0., 2, dt).abs() < 1e-5 && hop_lift(0., true, 2., 2, dt).abs() < 1e-5);
+        assert!(near(hop_lift(0., true, 1., 2, dt), HOP_M), "the top is a tile in");
+        assert!(near(hop_lift(0., true, 0.5, 1, dt), HOP_M), "a walk's hop is a tile");
+        let (mut up, mut t) = (HOP_M, 0.);
+        while up > 0. {
+            let next = hop_lift(up, false, 1., 2, dt);
+            assert!(up - next <= 0.04, "it drops {} in one frame", up - next);
+            up = next;
+            t += dt;
+        }
+        assert!(t <= 0.10 + dt, "{t} s to come down");
+    }
+
+    /// A walking model whose plan is a bound: in one second it goes round 4 or 5 times, never 6, and its lift dies when it stops.
+    #[test]
+    fn a_model_with_air_in_its_run_goes_round_at_the_cap() {
+        let short = legs(0.3333, 1.8881, 0.725, true);
+        let mut m = Mover::default();
+        let (dt, mut rounds, mut last, mut top) = (1. / 144., 0, 0f32, 0f32);
+        for _ in 0..144 {
+            m.advance_legs(dt, true, Some(walk_pace()), &short, 1.);
+            rounds += usize::from(m.phase < last);
+            last = m.phase;
+            top = top.max(m.lift);
+        }
+        assert!((4..=5).contains(&rounds), "{rounds} rounds in a second");
+        assert!(near(top, 0.0196), "{top}");
+        m.phase = 0.4625;
+        for _ in 0..30 {
+            m.advance_legs(dt, false, None, &short, 1.);
+        }
+        assert_eq!((m.clip, m.lift), (0, 0.), "down and standing");
+    }
+
+    /// Every kind of the made manifest on this machine keeps the cap and the planted foot (skipped where none is made).
+    #[test]
+    fn the_made_kinds_keep_the_cap_and_the_planted_foot() {
+        let path = std::env::var("FR3D_MODELS_MANIFEST").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/assets/models/slice-models.json").to_string());
+        let Ok(text) = std::fs::read_to_string(&path) else { return };
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
+        let three = |v: &serde_json::Value| -> [f32; 3] { std::array::from_fn(|i| v[i].as_f64().unwrap_or(0.).max(0.) as f32) };
+        for row in rows.iter().filter(|r| r["dex"].as_u64().is_some_and(|d| (1..=151).contains(&d)) && r["clip_s"].is_array()) {
+            let measured = three(&row["stride_speed"]);
+            let recorded = three(&row["clip_speed"]);
+            let dur = three(&row["clip_s"]);
+            let stretches = |i: usize| -> Vec<(f32, f32)> {
+                row["clip_air"][i].as_array().into_iter().flatten().map(|s| (s[0].as_f64().unwrap() as f32, s[1].as_f64().unwrap() as f32)).collect()
+            };
+            let legs = Legs {
+                stride: std::array::from_fn(|i| if measured[i] > 0. { measured[i] } else { recorded[i] }),
+                edge: three(&row["clip_rate"]),
+                hop_over: row["hop_over"].as_f64().unwrap_or(0.) as f32,
+                dur,
+                measured: measured.map(|v| v > 0.),
+                air: row["clip_air"].is_array().then(|| [vec![], stretches(1), stretches(2)]),
+                ..Legs::default()
+            };
+            let key = row["key"].as_str().unwrap_or("?");
+            for pace in [walk_pace(), run_pace()] {
+                match plan(&legs, pace, None) {
+                    Plan::Clip { clip, rate } => {
+                        assert!(dur[clip] <= 0. || rate / dur[clip] <= CYCLES_MAX + 0.01, "{key} goes round {} a second", rate / dur[clip]);
+                    }
+                    Plan::Bound { clip, ground_rate, air_rate, period } => {
+                        assert!(1. / period <= CYCLES_MAX + 0.01, "{key}");
+                        assert!(near(ground_rate, pace / legs.stride[clip]), "{key}: the planted foot stands");
+                        assert!(air_rate >= AIR_RATE_MIN && ground_rate <= GROUND_RATE_MAX + 1e-3, "{key}: {air_rate} {ground_rate}");
+                        let b = Bound::new(&legs.air.as_ref().unwrap()[clip], dur[clip], ground_rate, air_rate);
+                        assert!((0..100).all(|k| b.lift(k as f32 / 100.) <= 0.062), "{key} leaps too high");
+                    }
+                    Plan::Hop { tiles } => assert!(pace / tiles as f32 <= CYCLES_MAX + 0.01, "{key} hops too often"),
+                }
+            }
+        }
     }
 }
