@@ -932,3 +932,49 @@ def test_a_cave_s_course_sides_are_modelled_to_the_end_with_the_rim_on_the_crest
     crest = [c for c in corners if abs(c[9] - 1.0) < 1e-6]      # the second set's v: the donor's row
     assert crest and all(c[10:12] == (c[10], 0.5) and abs(c[10] + 0.05) > 1e-3 for c in crest if abs(c[8]) > 0.06)
     assert all(abs(c[10] + 0.05) < 1e-6 for c in corners if c[9] < 0.3)
+
+
+def _meshed(*cells, rate=0.5):
+    """(the course's sides of a made cave, the u of each of their points [(x, y, z, u)])."""
+    shapes = made_ground.faces(_cave(*cells), {'r': 1.0}, lambda role: 'cave')
+    rows = [dict(up=u, back=u * 0.5, up_value=u, fringe=None, colour=(255, 255, 255, 255)) for u in (0.0, 1.0)]
+    wear = {'course_cave': (None, {'whole': dict(high=1.0, rows=rows, material=0, rate=rate, donor='d')}, 1.0)}
+    mesh = made_ground.model_of({'course_cave': shapes['course_cave']}, wear, dict(textures=[], materials=[{}]))['meshes'][-1]
+    corners = [struct.unpack_from('<12f', mesh['data'], at) for at in range(0, len(mesh['data']), 52)]
+    scale = made_ground.UNITS
+    return shapes, [(c[0] / scale, c[1] / scale, c[2] / scale, c[8]) for c in corners]
+
+
+def _u_at(points, x, y, z):
+    return {round(p[3], 4) for p in points if abs(p[0] - x) < 1e-3 and abs(p[1] - y) < 1e-3 and abs(p[2] - z) < 1e-3}
+
+
+def test_a_cave_s_picture_reads_one_value_where_two_faces_meet():
+    """Design 12-25 step 3: u goes by (x - z) of the foot of the point's own upright line, so no face shears it and a corner reads one."""
+    shapes, points = _meshed(*(['.' * 6] * 2 + ['..##..'] * 2 + ['.' * 6] * 2))
+    sides = shapes['course_cave']
+    assert len(sides) == 16 and sum(len({left[-1], right[-1]}) == 1 for left, right in sides) == 8
+    for foot, crest in (((2, 0, 2), (2.5, 1, 2.5)), ((4, 0, 2), (3.5, 1, 2.5)), ((2, 0, 4), (2.5, 1, 3.5)), ((4, 0, 4), (3.5, 1, 3.5))):
+        hips = [s for s in sides for line in s if tuple(line[0]) == foot and tuple(line[-1]) == crest]
+        assert len(hips) == 2, foot
+        at = lambda p, q: all(abs(a - b) < 1e-3 for a, b in zip(p, q))
+        on_it = [(quad[i], quad[j]) for quad in zip(*[iter(points)] * 4) for i, j in ((0, 3), (1, 2)) if at(quad[i], foot) and at(quad[j], crest)]
+        assert len(on_it) >= 2 and {p[3] for pair in on_it for p in pair} == {(foot[0] - foot[2]) * 0.5}, foot
+    shapes, points = _meshed('######', '######', '##..##', '##..##', '######', '######')
+    for x, z in ((2, 2), (4, 2), (2, 4), (4, 4)):
+        fan = [s for s in shapes['course_cave'] if tuple(s[0][0]) == (x, 0, z) == tuple(s[1][0])]
+        assert len(fan) == 2 and _u_at(points, x, 0, z) == {(x - z) * 0.5}, (x, z)
+    shapes, points = _meshed(*(['#' * 9] * 3 + ['.' * 9]))
+    assert [_u_at(points, i / 2, 0, 3) for i in range(19)] == [{(i / 2 - 3) * 0.5} for i in range(19)]
+
+
+def test_stubs_thin_walls_and_narrow_ways_close_in_the_cave_s_slopes():
+    shapes, _ = _meshed('...', '.#.', '...')
+    assert len(shapes['course_cave']) == 8 and {tuple(line[-1]) for s in shapes['course_cave'] for line in s if len({tuple(s[0][-1]), tuple(s[1][-1])}) == 1} == {(1.5, 1.0, 1.5)}
+    above = lambda got, cells: [q for r, qs in got.items() if r != 'course_cave' for q in qs if min(p[1] for p in q) > 0.5 and all(0 <= p[0] <= len(cells[0]) and 0 <= p[2] <= len(cells) for p in q)]
+    assert not above(shapes, ['...'] * 3)
+    shapes, _ = _meshed('...', '###', '...')
+    assert not above(shapes, ['...'] * 3) and {p[2] for s in shapes['course_cave'] for line in s for p in line if p[1] == 1.0 and 0 <= p[0] <= 3} == {1.5}
+    shapes, _ = _meshed('###', '#.#', '#.#', '###')
+    along = [(line[0][0], line[-1][0]) for s in shapes['course_cave'] for line in s if 1 < line[0][2] < 3 and 0 <= line[0][0] <= 3]
+    assert {a for a, _ in along} == {1, 2} and {b for _, b in along} == {0.5, 2.5}
