@@ -828,6 +828,14 @@ def test_a_colour_table_of_the_third_kind_gives_each_particle_one_colour_whole()
     assert 'colour_pick' not in lg_particles.picked(lg_particles.emitter('made', plain), plain)
 
 
+def test_a_moves_own_emitter_takes_one_colour_of_that_table_for_each_particle_too():
+    """The byte was asked for world effects only: a move's particles all took the last key's colour (JUMP KICK's rays white, not orange)."""
+    keys = [(0x3c0 + 4 * i, v) for i, v in enumerate((1.0, 1.0, 1.0, 0.0, 0.0, 0.25, 1.0, 0.0))]
+    held = block(floats=keys, ints=[(0x60, 2), (0x7f8, 100)], bytes_=[(0x99c, 3)])
+    e = lg_particles.read(vfxb(held, block(ints=[(0x7f8, 100)])))[0]
+    assert e.get('colour_pick') is True and len(e['colour']) == 4
+
+
 def test_a_lets_go_emitters_byte_says_how_its_cards_stand():
     draw = lambda kind: lg_particles.emitter('made', block(bytes_=[(0x8aa, kind)], floats=[(0x9c0, 1.0), (0x9c4, 8.0)])).get('draw')      # a long card
     assert [draw(k) for k in (0, 2, 4, 5)] == [None, 'upright', 'flat', 'stretched']      # 5: its long side lies along its flight
