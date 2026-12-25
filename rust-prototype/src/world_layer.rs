@@ -3,7 +3,7 @@
 //! people, signs, hidden items, scripts, music and weather, each moved to the zone's cell the layer names. FireRed's warps are dropped:
 //! the zone's doors are the warps. The world alone is what stands with no layer.
 use crate::world_zone::Side;
-use crate::{Cell, EAST, Map, NORTH, SOUTH, WEST, World, actors, route};
+use crate::{Cell, EAST, LANE, Map, NORTH, SOUTH, WEST, World, actors, route};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
