@@ -3906,15 +3906,29 @@ LAND_BOULDER = 'r023d0101'      # whose boulder stands on a cell the layers shut
 SHUT_EDGES = {'fence': 'f', 'rock': 'w', 'made_rock': 'w', 'bush': 'b', 'wall': 'b'}
 
 
+def upright_faces(world, name):
+    """{material: how much of the zone `name`'s written model that stands upright wears it}: what a wall of its own looks like."""
+    path = os.path.join(world, 'models', name + '.glb')
+    out = {}
+    for worn_, t in unseen.parts(path) if os.path.isfile(path) else ():
+        if len(t):
+            n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+            size = np.linalg.norm(n, axis=1)
+            out[worn_] = out.get(worn_, 0) + float(size[np.abs(n[:, 1]) < 0.4 * size].sum()) / 2
+    return out
+
+
 def own_material(world, name):
-    """The material of the zone `name`'s written model that a block of its own wears: its wall's, else its cliff's or rock's, else its
-    commonest (never the black plane or a cave's ceiling); None where it has no model."""
-    faces = {m: n for m, n in material_faces(world, name).items() if not m.startswith(('bm_combg', 'tenjo'))}
-    for word in ('wall', 'cliff', 'rock', ''):
+    """The material of the zone `name`'s written model that a block of its own wears: its wall's, else its cliff's or rock's, else the one most
+    of its upright faces wear (Fuchsia Gym's wood; its floor's tint is commoner), else its commonest (never the black plane, a cave's ceiling,
+    a light or the far view); None where it has no model."""
+    faces = {m: n for m, n in material_faces(world, name).items() if not m.startswith(('bm_combg', 'tenjo', 'light', 'background'))}
+    for word in ('wall', 'cliff', 'rock'):
         named = {m: n for m, n in faces.items() if m.startswith(word)}
         if named:
             return max(sorted(named), key=named.get)
-    return None
+    faces = {m: n for m, n in upright_faces(world, name).items() if m in faces and n} or faces
+    return max(sorted(faces), key=faces.get) if faces else None
 
 
 def garden(world, name):
