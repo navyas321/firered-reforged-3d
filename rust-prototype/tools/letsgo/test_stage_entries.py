@@ -51,6 +51,11 @@ def listing(top):
     return sorted(os.path.relpath(os.path.join(d, f), top).replace('\\', '/') for d, _, files in os.walk(top) for f in files)
 
 
+def made_data(root, name):
+    """Where a made-up data file of the made-up tree is written (the tree's own are never touched)."""
+    return root / 'data' / (name + '.json')
+
+
 def test_the_item_pictures_stage_runs_to_its_end(tmp_path, monkeypatch):
     ii = script('import_item_icons')
     rom = Rom()
@@ -61,7 +66,7 @@ def test_the_item_pictures_stage_runs_to_its_end(tmp_path, monkeypatch):
     rom.put(bytes(32), 'sKantoTrainerCardBadges_Pal')
     rom.put(packed(bytes(32 * 32)), 'sKantoTrainerCardBadges_Gfx')
     folder(tmp_path, rom, 'made.tsv')
-    (tmp_path / 'data' / 'core.json').write_text(json.dumps({'items': {'0': {'itemId': 'ITEM_NONE'}, '1': {'itemId': 'ITEM_POTION'}}}))
+    made_data(tmp_path, 'core').write_text(json.dumps({'items': {'0': {'itemId': 'ITEM_NONE'}, '1': {'itemId': 'ITEM_POTION'}}}))
     monkeypatch.setattr(ii, 'ROOT', tmp_path)
     monkeypatch.setattr(ii.game_data, 'data_file', lambda name, root: str(tmp_path / 'data' / name))
     monkeypatch.setattr(ii, 'REVISIONS', {hashlib.sha1(bytes(rom.bytes)).hexdigest(): 'made.tsv'})
@@ -84,7 +89,7 @@ def test_the_battle_pictures_stage_runs_to_its_end(tmp_path, monkeypatch):
     for name in ('gGhostFrontPic', 'gGhostPalette', 'gMonFrontPic_Egg', 'gMonPalette_Egg'):
         rom.put(bytes(4), name)
     folder(tmp_path, rom, 'firered.tsv')
-    (tmp_path / 'data' / 'core.json').write_text(json.dumps({'ids': {}}))
+    made_data(tmp_path, 'core').write_text(json.dumps({'ids': {}}))
     real = hashlib.sha1
     class Usa:      # (the stage takes the two known files alone: this one is named as the first of them)
         def __init__(self, data):
