@@ -1,10 +1,10 @@
-"""What the reading made (every zone, the index and the lights) and, apart from it, what FireRed's layers and the added places made of it, kept
-between runs beside the standing world, so that a run of named places does not read and lay the whole world again. A tool's speed-up: off unless FR3D_WORLD_READ_CACHE names a folder (tools/world_run.py does).
+"""What the reading made (every zone, the index and the lights), kept between runs beside the standing world, so that a run of named places does
+not read the whole world again. A tool's speed-up: off unless FR3D_WORLD_READ_CACHE names a folder (tools/world_run.py does).
 
-It holds as long as what those steps are made of is as it was: the modules their entry points import, function by function (and no test, no
-file nothing imports, no untracked helper beside them), every file and every listing of rows they read here or in FireRed's data, where Let's
-Go's files are and, for what was made of an earlier keeping (`after`), that keeping: a change to a layer rule makes the layers again and not
-the reading; a change to the reader makes both. Every run says, for each of the two, how many zones it took and how many it made again, and why."""
+A keeping holds as long as what the reading is made of is as it was: the modules its entry point imports, function by function (and no test, no
+file nothing imports, no untracked helper beside them), every file and every listing of rows it read here or in FireRed's data, and where Let's
+Go's files are. One keeping for each such key (read-<its digest>), the newest three: seats' trees differ, and each found its own thrown out.
+This file is in no key; FORM counts the keeping's form instead. Every run says how many zones it took and how many it made again, and why."""
 import ast
 import hashlib
 import json
@@ -13,7 +13,8 @@ import shutil
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FOLDERS, FILES = ('zones', 'layers'), ('index.json', 'lights.json')
+FOLDERS, FILES = ('zones',), ('index.json', 'lights.json')
+FORM, KEEPINGS = 2, 3      # the form of a keeping: raised when what is kept or how changes
 _opened = None      # {(listed, path)} while a watch is on
 _before = set()      # the modules loaded when the watch began
 _hooked = False
@@ -41,13 +42,9 @@ def _passing(name):
     return name == '__pycache__' or name.startswith('test_') or name == 'conftest.py' or name.endswith('.pyc')
 
 
-# The entry points of the two steps: what they import, however deep, is what each is made of (nothing else under this folder is).
-READ = ('read_cache.py', 'world/read.py')
-LAID = ('read_cache.py', 'layers/lay.py', 'layers/alias.py', 'layers/wall_kinds.py', 'layers/added/copy.py', 'layers/added/make.py',
-        'world/added_cells.py', 'world/skirt.py', 'arenas.py')
-# the reader asks these only where a thing of theirs stands (`placed`): what their makers import inside a function is not the reading's
-PLACERS = ('world/made_cameras.py', 'world/made_effects.py', 'world/made_fog.py', 'world/made_sounds.py')
-_why = {}      # the keeping's folder -> why it was not taken
+# The reading's entry point: what it imports, however deep, is what it is made of (nothing else under this folder is).
+READ = ('world/read.py',)
+_why = {}      # the keepings' folder -> why none was taken
 
 
 def _module(name, near):
@@ -67,9 +64,8 @@ def _module(name, near):
     return []
 
 
-def _closure(roots, shallow=()):
-    """Every file under this folder that `roots` import, at the top or inside a function, and theirs; of the files `shallow` names, what they
-    import at the top alone."""
+def _closure(roots):
+    """Every file under this folder that `roots` import, at the top or inside a function, and theirs."""
     seen, todo = set(), [os.path.join(HERE, *r.split('/')) for r in roots]
     while todo:
         path = os.path.abspath(todo.pop())
@@ -78,8 +74,7 @@ def _closure(roots, shallow=()):
         seen.add(path)
         with open(path, 'rb') as f:
             tree = ast.parse(f.read())
-        only_top = os.path.relpath(path, HERE).replace(os.sep, '/') in shallow
-        for node in (tree.body if only_top else ast.walk(tree)):
+        for node in ast.walk(tree):
             names, near = [], os.path.dirname(path)
             if isinstance(node, ast.Import):
                 names = [a.name for a in node.names]
@@ -105,33 +100,30 @@ def _digest(path, listed):
         return hashlib.sha1(f.read()).hexdigest()
 
 
-def _mark(after):
-    return _digest(os.path.join(after, 'manifest.json'), False) if after else None
-
-
-def keep(cache, world, data, romfs, after=None, roots=(), say=None, what='', places=None):
-    """Ends the watch and keeps what the reading steps made in `world` under `cache`; `roots`: the step's entry points (READ, LAID)."""
+def keep(cache, world, data, romfs, roots=READ, say=None):
+    """Ends the watch and keeps what the reading made in `world` under `cache`, in the folder of its own key."""
     global _opened
     before = _before
     seen, _opened = set(_opened or ()), None
-    # read as data: what is no module; a module counts by the step's imports, and by being loaded for the first time while it ran (by name)
+    # read as data: what is no module; a module counts by the reading's imports, and by being loaded for the first time while it ran (by name)
     seen = {(listed, path) for listed, path in seen if not path.endswith('.py') and not (listed and path in [os.path.abspath(p) for p in sys.path])}
-    seen |= {(False, path) for path in _closure(roots, PLACERS if roots == READ else ())}
+    seen |= {(False, path) for path in _closure(roots)}
     seen |= {(False, os.path.abspath(f)) for f in (getattr(m, '__file__', None) for n, m in list(sys.modules.items()) if n not in before) if f}
     if say:
         there = os.path.join(world, 'zones')
-        say('world: cache: %s: used 0 zones, made again %d zones: %s' % (what, len(os.listdir(there)) if os.path.isdir(there) else 0,
-                                                                         _why.pop(cache, 'a run of the whole world makes its own')))
-    roots = {'tool': HERE, 'data': os.path.abspath(data)}
+        say('world: cache: the reading: used 0 zones, made again %d zones: %s' % (len(os.listdir(there)) if os.path.isdir(there) else 0,
+                                                                                _why.pop(cache, 'a run of the whole world makes its own')))
+    folders = {'tool': HERE, 'data': os.path.abspath(data)}
     inputs = []
     for listed, path in sorted(seen):
-        for root, folder in roots.items():
+        for root, folder in folders.items():
             if path == folder or path.startswith(folder + os.sep):
-                rel = os.path.relpath(path, folder)
-                if not any(_passing(part) for part in rel.split(os.sep)):
-                    inputs.append([root, rel.replace(os.sep, '/'), listed, _digest(path, listed)])
+                rel = os.path.relpath(path, folder).replace(os.sep, '/')
+                if not any(_passing(part) for part in rel.split('/')) and rel != 'read_cache.py':
+                    inputs.append([root, rel, listed, _digest(path, listed)])
+    there = os.path.join(cache, 'read-' + hashlib.sha1(json.dumps([romfs, inputs]).encode()).hexdigest()[:12])
     # written beside and given its name when whole: another run's keeping or taking never finds half of one (tools/world_run.py side by side)
-    new, old = '%s.%d.new' % (cache, os.getpid()), '%s.%d.old' % (cache, os.getpid())
+    new, old = '%s.%d.new' % (there, os.getpid()), '%s.%d.old' % (there, os.getpid())
     try:
         shutil.rmtree(new, ignore_errors=True)
         os.makedirs(new)
@@ -142,58 +134,66 @@ def keep(cache, world, data, romfs, after=None, roots=(), say=None, what='', pla
             if os.path.isfile(os.path.join(world, name)):
                 shutil.copy2(os.path.join(world, name), os.path.join(new, name))
         with open(os.path.join(new, 'manifest.json'), 'w', encoding='utf-8') as f:
-            json.dump(dict(romfs=romfs, inputs=inputs, after=_mark(after), places=places), f)
-        if os.path.isdir(cache):
-            os.rename(cache, old)
-        os.rename(new, cache)
+            json.dump(dict(form=FORM, romfs=romfs, inputs=inputs), f)
+        if os.path.isdir(there):
+            os.rename(there, old)
+        os.rename(new, there)
+        for spare in _keepings(cache)[KEEPINGS:]:
+            shutil.rmtree(spare, ignore_errors=True)
     except OSError:      # nothing kept is no fault: the next run reads for itself
         pass
     shutil.rmtree(new, ignore_errors=True)
     shutil.rmtree(old, ignore_errors=True)
 
 
-def _stale(cache, data, romfs):
-    """None where the keeping `cache` holds still; else what changed ('' where there is none)."""
+def _keepings(cache):
+    """The whole keepings under `cache`, the one last made or taken first."""
+    found = []
+    for name in os.listdir(cache) if os.path.isdir(cache) else []:
+        if name.startswith('read-') and '.' not in name:
+            try:
+                found.append((os.path.getmtime(os.path.join(cache, name, 'manifest.json')), os.path.join(cache, name)))
+            except OSError:
+                pass
+    return [path for _, path in sorted(found, reverse=True)]
+
+
+def _stale(keeping, data, romfs):
+    """None where `keeping` holds still; else what changed ('' where it cannot be read)."""
     try:
-        with open(os.path.join(cache, 'manifest.json'), encoding='utf-8') as f:
+        with open(os.path.join(keeping, 'manifest.json'), encoding='utf-8') as f:
             manifest = json.load(f)
     except (OSError, ValueError):
         return ''
+    if manifest.get('form') != FORM:
+        return 'the form of a keeping'
     if manifest['romfs'] != romfs:
         return "Let's Go's folder"
-    roots = {'tool': HERE, 'data': os.path.abspath(data)}
-    return next((rel for root, rel, listed, digest in manifest['inputs'] if _digest(os.path.join(roots[root], rel), listed) != digest), None)
+    folders = {'tool': HERE, 'data': os.path.abspath(data)}
+    return next((rel for root, rel, listed, digest in manifest['inputs'] if _digest(os.path.join(folders[root], rel), listed) != digest), None)
 
 
-def take(cache, world, data, romfs, say=print, after=None, what='the reading', places=None):
-    """Lays what was kept into `world` where all it was made from is as it was (and the keeping `after` it was made of holds too, and is the
-    same one); False, with the first difference said, where not."""
-    changed = _stale(cache, data, romfs)
-    if changed is None and after:
-        changed = _stale(after, data, romfs)
-        if changed is None:
-            with open(os.path.join(cache, 'manifest.json'), encoding='utf-8') as f:
-                if json.load(f).get('after') != _mark(after):
-                    changed = 'the reading under it'
-    if changed is None:
-        with open(os.path.join(cache, 'manifest.json'), encoding='utf-8') as f:
-            held = json.load(f).get('places')      # None: every place's
-        if held is not None and (places is None or not set(places) <= set(held)):
-            _why[cache] = 'it was laid for other places'
-            return False
-    if changed is not None:
-        _why[cache] = changed + ' changed' if changed else 'nothing was kept'
-        return False
-    shutil.rmtree(os.path.join(world, 'layers'), ignore_errors=True)
-    try:
-        for name in FOLDERS:
-            if os.path.isdir(os.path.join(cache, name)):
-                shutil.copytree(os.path.join(cache, name), os.path.join(world, name), dirs_exist_ok=True)
-        for name in FILES:
-            if os.path.isfile(os.path.join(cache, name)):
-                shutil.copy2(os.path.join(cache, name), os.path.join(world, name))
-    except (OSError, shutil.Error):      # swapped away meanwhile: made again
-        return False
-    there = os.path.join(world, 'zones')
-    say('world: cache: %s: used %d zones, made again 0' % (what, len(os.listdir(there)) if os.path.isdir(there) else 0))
-    return True
+def take(cache, world, data, romfs, say=print):
+    """Lays into `world` a kept reading that was made of what is here now; False where none is, with the first difference of the newest one
+    noted for keep() to say."""
+    why = ''
+    for n, keeping in enumerate(_keepings(cache)):
+        changed = _stale(keeping, data, romfs)
+        if changed is not None:
+            why = why if n else changed
+            continue
+        try:
+            for name in FOLDERS:
+                if os.path.isdir(os.path.join(keeping, name)):
+                    shutil.copytree(os.path.join(keeping, name), os.path.join(world, name), dirs_exist_ok=True)
+            for name in FILES:
+                if os.path.isfile(os.path.join(keeping, name)):
+                    shutil.copy2(os.path.join(keeping, name), os.path.join(world, name))
+            os.utime(os.path.join(keeping, 'manifest.json'))
+        except (OSError, shutil.Error):      # swapped away meanwhile
+            continue
+        there = os.path.join(world, 'zones')
+        say('world: cache: the reading: used %d zones, made again 0' % (len(os.listdir(there)) if os.path.isdir(there) else 0))
+        return True
+    _why[cache] = why + ' changed' if why else 'nothing was kept'
+    return False
