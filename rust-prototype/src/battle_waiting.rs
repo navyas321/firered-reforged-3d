@@ -339,6 +339,21 @@ impl Waiting {
 
 #[cfg(test)]
 mod tests {
+    /// Between two frames of a clip the camera has turned part of the way, as it has moved part of the way: 30 degrees between
+    /// two frames is 15 half-way, by the shorter arc whichever sign the file's quaternion has.
+    #[test]
+    fn a_turn_between_two_frames_is_blended_as_the_place_is() {
+        let half = 15f32.to_radians();
+        let turned_30 = [0., half.sin(), 0., half.cos()];
+        for second in [turned_30, turned_30.map(|v| -v)] {
+            let clip = Clip { name: "w".into(), fps: 30., fov: Lens::One(0.8), position: vec![[0., 1., 9.], [0., 1., 9.]], rotation: vec![[0., 0., 0., 1.], second], ..Clip::default() };
+            let forward = at(&clip, 0.5).forward;
+            let want = [-half.sin(), 0., -half.cos()];
+            let off = (0..3).map(|a| forward[a] * want[a]).sum::<f32>().min(1.).acos().to_degrees();
+            assert!(off < 0.1, "{off} degrees off: {forward:?}");
+        }
+    }
+
     /// A Gym's arena has walls: a clip whose camera stands behind one shows the wall and none of the fight, however well its lens
     /// would hold the Pokemon (MISTY's Gym at the choice of a move). Such a clip is not played.
     #[test]
