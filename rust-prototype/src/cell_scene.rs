@@ -335,6 +335,21 @@ mod tests {
         assert!(made.sprites(1500., c.anchor()).is_empty());
     }
 
+    /// The slide's smoke has already run 280 frames when the sequence starts it: started new, every card of it lay behind RED.
+    #[test]
+    fn an_effect_starts_as_far_into_its_life_as_its_record_says() {
+        let mut c = cell();
+        c.effects[0].start = 834;
+        c.effects[0].end = 1054;
+        c.files = serde_json::from_str(r#"{"ev0330_PClight.ptcl":[{"delay":0,"duration":400,"count":1,"every":100,"life":600,"size":[10,10,10],"colour":[[0,1,1,1]]}]}"#).expect("files");
+        c.frames = 1400;
+        let cards = |c: &Cell, frame: f32| c.particles().expect("a made move").sprites(frame, c.anchor()).len();
+        assert_eq!(cards(&c, 834.), 1);
+        c.effects[0].ahead = 280;
+        // Born at 554, 654 and 754, and none seen before the effect's own start.
+        assert_eq!((cards(&c, 833.), cards(&c, 834.)), (0, 3));
+    }
+
     #[test]
     fn the_partners_cries_are_heard_only_with_pikachu_beside_red() {
         let mut c = cell();
