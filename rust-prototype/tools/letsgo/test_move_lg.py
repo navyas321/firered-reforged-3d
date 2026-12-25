@@ -141,6 +141,13 @@ def test_the_record_that_turns_a_model_to_face_a_pokemon_is_read():
                              {'at': 23, 'to': 23, 'do': 'model_turn_to', 'handle': 2, 'toward': 1, 'node': 0, 'degrees': 180.0, 'vertical': 0, 'ease': 0}]
 
 
+def test_the_record_by_which_a_model_goes_with_a_pokemons_point_is_read():
+    move = lg.read(timeline(record(113, 113, 0, 0x5c, (1, 1, 5, 0, 0, 0, 1, 0)), record(1, 1, 0x6F0000, 0x5c, (1, 0, 5, 0, f(-3.5), 0, 1, 0))), 406)
+    assert move['unread'] == [] and move['counts']['likely'] == 2
+    assert move['steps'] == [{'at': 1, 'to': 1, 'do': 'model_follow', 'handle': 0, 'on': 1, 'who': 0, 'node': 5, 'offset': [0.0, -3.5, 0.0], 'variant': 111},
+                             {'at': 113, 'to': 113, 'do': 'model_follow', 'handle': 0, 'on': 1, 'who': 1, 'node': 5, 'offset': [0.0, 0.0, 0.0]}]
+
+
 def test_a_reading_from_the_files_alone_reads_nothing_until_its_number_is_confirmed(monkeypatch):
     speed = lg.timeline.Record(20, 20, 20, 5, 0x69, struct.pack('<2I', f(0.9), 0))
     shown = lg.timeline.Record(170, 170, 170, 0, 0x1b, struct.pack('<I', 1))

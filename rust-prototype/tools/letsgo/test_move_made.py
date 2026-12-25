@@ -1015,6 +1015,10 @@ def test_the_game_is_said_to_play_a_models_turn_to_a_pokemon_and_no_longer_a_dra
     assert 'model_turn_to' in made.PLAYED and 'model_mode' not in made.PLAYED
 
 
+def test_the_game_is_said_to_play_a_model_that_goes_with_a_point():
+    assert 'model_follow' in made.PLAYED
+
+
 def test_thunder_wave_is_made_without_its_unnamed_command():
     assert made.STAND_INS.get(86) == ('0x1b',)
 

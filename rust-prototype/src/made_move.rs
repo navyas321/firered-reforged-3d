@@ -1370,6 +1370,12 @@ impl Made {
                 }
                 Some("_move") if s.relative != 0 => Anchor { pos: now.unwrap_or(user.pos), yaw }.place(s.pos),
                 Some("_move") => field.place(s.pos),
+                // A model that goes with a Pokemon's point: there while it is on. Let go (`on` 0: no arm), it stays.
+                Some("_follow") if kind == "model" && s.on != 0 => {
+                    let beside = anchor(s.who, s.node);
+                    yaw = beside.yaw;
+                    beside.place(s.offset)
+                }
                 // To a model: where that one stands at this frame (its node is not read).
                 Some("_to_model") => self.placed("model", s.model as u32, s.at, anchor).0,
                 // Let go by its model: it stays where it was with that one then.
@@ -2687,6 +2693,31 @@ mod tests {
         // The emitter travels sideways (the field is turned as the user is, so its +x is the world's -x): what it pushes out goes that way,
         // no longer the way the user faces (-z).
         assert!(turning[0] < plain[0] - 0.5 && turning[2] > plain[2] + 0.5, "{plain:?} {turning:?}");
+    }
+
+    /// DRAGON PULSE's last burst goes with a model that has no place of its own, only the target's point to go with: it was drawn
+    /// on the user.
+    #[test]
+    fn a_model_that_goes_with_a_pokemons_point_stands_there_and_stays_when_let_go() {
+        let made = |who: usize, node: u32, down: f32| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":60,"end":250,"steps":[
+                {{"at":113,"to":250,"do":"model","handle":0,"file":"m"}},
+                {{"at":113,"to":113,"do":"model_follow","handle":0,"on":1,"who":{who},"node":{node},"offset":[0,{down},0]}},
+                {{"at":116,"to":116,"do":"model_follow","handle":0,"on":0,"who":{who},"node":{node},"offset":[0,{down},0]}},
+                {{"at":191,"to":250,"do":"particle","handle":6,"file":"f"}},
+                {{"at":191,"to":250,"do":"particle_follow_model","handle":6,"model":0,"on_pos":1,"offset":[0,0,0]}}]}},
+              "files":{{"f":[{{"count":1,"every":10,"duration":40,"life":100,"size":[50,50,50],"follows":true}}]}},"models":{{"m":"m.glb"}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 0.001);
+        let points = |who: usize, _: u32| if who == 0 { Anchor { pos: [0., 0., 1.], yaw: 0. } } else { Anchor { pos: [0., 0.5, -2.], yaw: 0. } };
+        let on_target = made(1, 5, 0.);
+        assert!(near(on_target.models(120., points)[0].pos, [0., 0.5, -2.]));
+        assert!(near(on_target.sprites(200., points)[0].pos, [0., 0.5, -2.]));
+        let under = made(0, 0, -3.5);
+        assert!(near(under.models(120., points)[0].pos, [0., -3.5 * UNIT, 1.]));
     }
 
     /// A particle system sent to an effect model stands where that model stands at that frame, and stays there.
