@@ -533,7 +533,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                         cell: Vec4::new(corner.x, corner.y, size.x, size.y),
                         colour: Vec4::new(r, g, b, a),
                         lie: one,
-                        over,
+                        over: Vec4::from_array(made_move::about_middle(over.to_array(), [mask.is_some() && mask_across == 3., mask.is_some() && mask_down == 3.])),
                         wrap: Vec4::new(across, down, if mask.is_some() { mask_across } else { 0. }, if mask.is_some() { mask_down } else { 0. }),
                         mode: Vec4::new(f32::from(u8::from(emitter.bend_masked)), f32::from(u8::from(added)), 0., 0.),
                     };

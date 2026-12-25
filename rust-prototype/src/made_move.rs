@@ -712,6 +712,12 @@ fn at_keys<const N: usize>(keys: &[[f32; N]], t: f32, value: usize, none: f32) -
     keys[keys.len() - 1][value]
 }
 
+/// A picture's lie [times across, times down, slid across, down] moved about the middle of what wears it, each way its edge is
+/// drawn out (`clamped`): laid from the corner, a disc sat to one side of its card.
+pub fn about_middle([x, y, across, down]: [f32; 4], clamped: [bool; 2]) -> [f32; 4] {
+    [x, y, across + if clamped[0] { (1. - x) * 0.5 } else { 0. }, down + if clamped[1] { (1. - y) * 0.5 } else { 0. }]
+}
+
 /// A bent part's strength at share `t` of its life (its keys; none: whole).
 pub fn bend_share(keys: &[[f32; 2]], t: f32) -> f32 {
     at_keys(keys, t, 1, 1.)
