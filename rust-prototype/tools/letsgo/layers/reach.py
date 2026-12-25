@@ -2,7 +2,12 @@
 lifts), with every gate its puzzle opens open and everything cut or pushed gone; those whom the story takes away (a flag) block nobody.
 Asked of FireRed's own maps (the check of this file) and of the made world.
 
-Run: python reach.py <world folder> <data folder> [report.md]"""
+Run: python reach.py <world folder> <data folder> [report.md]
+NOT SEEN by this reading (read them by another tool before "reached" is taken for playable): a script's walk and where it ends; a trainer's
+sight stopping the player; which floor a lift is told to go to (any floor is taken); which way a STRENGTH boulder can be pushed (boulders are
+simply gone: boulders.py solves them); a switch that shuts one gate as it opens another (all gates stand open at once); what the player holds
+when he comes to a gate (held.py walks the story's order); ledges are walked one way, as modelled.
+"""
 import collections
 import json
 import os
