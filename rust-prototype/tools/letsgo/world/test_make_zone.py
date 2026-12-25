@@ -4364,3 +4364,13 @@ def test_a_gate_a_sleeper_shuts_has_no_piece():
             raise AssertionError('no model is asked for')
 
     assert make_zone.gate_pieces(dict(cells=[[14, 70]], make='none'), dict(zone='road012'), Pieces(), print) == ([], set())
+
+
+def test_a_town_s_wood_stands_one_tree_to_each_of_fire_red_s_two_by_two():
+    """Two Island (30..39,13..14): five of FireRed's firs, each two cells by two, stood as twenty trees in two rows before the camera."""
+    zone = dict(zone='isle', kind='town', cells=['......', '######', '######', '......'], walls=['      ', 'tttttt', 'tttttt', '      '])
+    out = make_zone.dressed(zone, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
+    assert sorted((r['at'][0], r['at'][2], r['scale'][0]) for r in out if r['model'] == 'w') == [(1.0, 2.0, 0.75), (3.0, 2.0, 0.75), (5.0, 2.0, 0.75)]
+    one = dict(zone='isle', kind='town', cells=['...', '###', '...'], walls=['   ', 'ttt', '   '])
+    out = make_zone.dressed(one, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
+    assert sorted(r['at'][0] for r in out if r['model'] == 'w') == [0.5, 1.5, 2.5], 'a line one deep keeps a tree a cell'

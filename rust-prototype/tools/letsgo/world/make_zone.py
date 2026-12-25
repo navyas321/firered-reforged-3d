@@ -2146,6 +2146,17 @@ def rock_on_sides(zone, dress, edge, letter, letters, under):
     return out
 
 
+def tree_blocks(timber):
+    """The north-west cells of the two-by-two blocks that part a wood's cells, taken row by row: FireRed's tree is two cells by two, and stands once."""
+    blocks, left = [], set(timber)
+    for x, z in sorted(left, key=lambda c: (c[1], c[0])):
+        four = {(x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)}
+        if four <= left:
+            blocks.append((x, z))
+            left -= four
+    return blocks
+
+
 FLOWER_SIZE = 2.4      # Let's Go's patch is 0.37 of a cell, FireRed's bush fills its cell
 
 
@@ -2250,6 +2261,12 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     around = globals()['outline'](cells) if zone.get('kind') == 'room' else None      # a room's shut cells inside it stand, whatever is beside them
     wood = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if 'wall_big' in dress and walls and c == '#' and walls[z][x] == 't'} - set(worn_as) - taken
     firs, saplings = forest_rooms(wood, max(map(len, cells), default=0), len(cells))
+    timber = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if walls and c == '#' and walls[z][x] == 't' and 'wall_scale' in dress and zone.get('zone')} - wood - set(worn_as) - taken      # (the ring past an edge keeps its own)
+    blocks, fours = tree_blocks(timber), set()
+    for x, z in blocks:
+        fours |= {(x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)}
+    out += [dict(model=dress['wall'], at=[x + 1.0, round(height(x, z) + dress.get('wall_lift', 0), 4), z + 1.0], turn=0,
+                 scale=[dress['wall_scale']] * 3, dress=True) for x, z in blocks]
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
             if (x, z) in wood:      # a forest of firs: a tree stands by its room, not one to every cell
@@ -2259,7 +2276,7 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
                 continue
             deep = 'wall_scale' in dress and walls and walls[z][x] == 't'      # a wood: a tree on every cell of it, not only its edge
             deep = deep or around is not None and c == '#' and (x, z) not in around
-            if c == '#' and (x, z) not in worn_as and (x, z) not in taken and (deep or any((x + dx, z + dz) in open_ | wet for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))):
+            if c == '#' and (x, z) not in worn_as and (x, z) not in taken and (x, z) not in fours and (deep or any((x + dx, z + dz) in open_ | wet for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))):
                 size = dress.get('wall_scale', 1)
                 out.append(dict(model=dress['wall'], at=[x + 0.5, round(height(x, z) + dress.get('wall_lift', 0), 4) if 'wall_lift' in dress else height(x, z), z + 0.5],
                                 turn=0, scale=[size, size, size], dress=True))
