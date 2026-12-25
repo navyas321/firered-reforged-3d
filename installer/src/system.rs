@@ -845,13 +845,11 @@ mod tests {
         cmd.raw_arg(format!("/c ping -n 600 127.0.0.1 > \"{}\"", out.display()));
         let child = cmd.spawn().unwrap();
         let tree = ProcessTree::adopt(&child);
-        for _ in 0..100 {
-            if out.exists() {
-                break;
-            }
+        // (ping's first words in the file say its child is up and holds it: waited for, not counted)
+        let started = std::time::Instant::now();
+        while std::fs::metadata(out).map_or(0, |m| m.len()) == 0 && started.elapsed() < std::time::Duration::from_secs(60) {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        std::thread::sleep(std::time::Duration::from_millis(300));
         assert!(std::fs::remove_file(out).is_err(), "the helper's child holds the file");
         (child, tree)
     }
