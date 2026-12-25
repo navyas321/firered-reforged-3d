@@ -1598,12 +1598,12 @@ impl Player {
         self.tasks_not_ours = not_ours;
         // (A trainer's opening sounds the party balls ahead of its rings; a sound takes no time.)
         self.over_field = matches!(beats.iter().find(|b| !matches!(b, Beat::Sound(..))), Some(Beat::Fx(Fx::Rings)));
-        // An opening throws its Pokemon out (a wild foe is on the stage from the start): until then their cards stay away, and a trainer battle's
-        // ball rows show.
+        // An opening sends its Pokemon out, thrown or walking in (a wild foe is on the stage from the start): until then their cards stay away,
+        // and a trainer battle's ball rows show.
         for beat in &beats {
             let out: Vec<usize> = match beat {
-                Beat::LineOut(_, side) if *side & 1 == 1 => vec![1, 3],
-                Beat::LineOut(..) => vec![0, 2],
+                Beat::LineOut(_, side) | Beat::WalkIn(side) if *side & 1 == 1 => vec![1, 3],
+                Beat::LineOut(..) | Beat::WalkIn(_) => vec![0, 2],
                 Beat::SendOut(m, _) => vec![m.side],
                 _ => continue,
             };
@@ -2320,6 +2320,11 @@ impl Player {
                     self.flow = Some(stage);
                     self.line_cleared = true;
                     self.flow_done = false;
+                }
+                Some(Beat::WalkIn(side)) => {
+                    for b in self.out_with(side) {
+                        self.unsent[*b] = false;
+                    }
                 }
                 // A trainer's send-out is a throw: its trainer's Throw clip plays once, from here.
                 Some(Beat::LineOut(_, side)) => {
