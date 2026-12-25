@@ -183,6 +183,9 @@ pub struct Place {
     /// `layers/starts.py`): FireRed's `cell` is then not laid by rule.
     #[serde(default)]
     pub made: Option<[i32; 2]>,
+    /// He came there by a warp: the story test's player runs the map's ON_WARP scripts (`field_screen/scene_proof.rs`).
+    #[serde(default)]
+    pub warped: bool,
 }
 
 /// Where a recipe's player stands: on a made world (`laid` is FireRed's cell as the world lays it) the made cell it names, else that.
@@ -329,7 +332,7 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
     // The leg ends where its play would have left the player: the map's own spawn (the cell the game puts him on arriving).
     if let Some(map) = place {
         let m = world.maps.iter().find(|m| m.id == map).ok_or_else(|| format!("{map} is no map"))?;
-        recipe.place = Some(Place { map, cell: [m.spawn.0, m.spawn.1], facing: [0, 1], made: None });
+        recipe.place = Some(Place { map, cell: [m.spawn.0, m.spawn.1], facing: [0, 1], made: None, warped: false });
     }
     Ok(recipe)
 }
