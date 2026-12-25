@@ -36,9 +36,11 @@ Signs, bushes and trees standing in shade came out almost black; they keep their
 
 - Signs, bushes and other things standing in shade are no longer drawn almost black.
 - In scenes, a person walking to their place no longer walks through a door and onto other people.
+- On Route 24 the TEAM ROCKET man at the end of the bridge battles you whichever side you walk up.
 
 **Maps**
 
 - Viridian Gym: the walkway to GIOVANNI is no longer covered in black.
 - In Lavender Town the stone path past the western house is back.
 - In Vermilion City the gym's sign stands where a fir tree stood.
+- In Viridian City the sign by the Pokémon Center stands on the ground, not inside the flower box.
