@@ -160,6 +160,44 @@ def mend(place, zone, layer, arrivals):
     return moved
 
 
+def unmet_own(ours, place, zone, layer, arrivals):
+    """[(id, why)] of the game's own people and things (own-scenes.json rows of this place): each has a walked cell beside it."""
+    _, seen, _ = _walked(layer, zone, arrivals, place)
+    out = []
+    for p in ours:
+        at = layer["cells"].get("npc:%d" % p["local_id"])
+        if at is None:
+            out.append((p["id"], "not laid"))
+        elif not _side(tuple(at), seen):
+            out.append((p["id"], "no walked cell beside it"))
+    return out
+
+
+def own(folder, data, table=own_people.TABLE):
+    """unmet_own over the world. -> ([(id, map, why)], how many asked)."""
+    with open(os.path.join(data, "world.json"), encoding="utf-8") as f:
+        maps = {m["id"]: m for m in json.load(f)["maps"]}
+    with open(table, encoding="utf-8") as f:
+        rows = [p for p in json.load(f)["people"] if p.get("built", True)]
+    zones, arrivals = _zones(folder)
+    layers = {}
+    for name in sorted(os.listdir(os.path.join(folder, "layers"))):
+        if name.endswith(".json"):
+            with open(os.path.join(folder, "layers", name), encoding="utf-8") as f:
+                got = json.load(f)
+            for x in [got] + got.get("also", []):
+                layers.setdefault(x["firered"], []).append(x)
+    out = []
+    for where in sorted({p["map"] for p in rows}):
+        mine = [p for p in rows if p["map"] == where]
+        found = None
+        for layer in layers.get(where, []):  # a place on two zones: one that fails on every one of them fails
+            got = dict(unmet_own(mine, maps[where], zones[layer["zone"]], layer, arrivals))
+            found = got if found is None else {k: v if v != "not laid" else got.get(k, v) for k, v in found.items() if k in got}
+        out += [(k, where, v) for k, v in (found if found is not None else {p["id"]: "not laid" for p in mine}).items()]
+    return out, len(rows)
+
+
 def mend_read(place, zone, layer, arrivals):
     """Each sign and hidden item with no walked cell to read it from takes the nearest free cell that has one, a wall or furniture where
     there is one. -> how many moved; changes layer["cells"]."""
@@ -274,6 +312,10 @@ if __name__ == "__main__":
     for row in others(sys.argv[1], sys.argv[2])[0]:
         print("%s %s made %s: %s" % row)
     print("%d doors, warps, signs and hidden items asked, %d fail" % (others(sys.argv[1], sys.argv[2])[1], len(others(sys.argv[1], sys.argv[2])[0])))
+    mine, many = own(sys.argv[1], sys.argv[2])
+    for row in mine:
+        print("%s on %s: %s" % row)
+    print("%d of the game's own asked, %d cannot be met" % (many, len(mine)))
     found, asked = world(sys.argv[1], sys.argv[2])
     for row in found:
         print("%s %s FireRed %s made %s: %s" % row)

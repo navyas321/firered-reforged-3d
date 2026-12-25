@@ -99,3 +99,9 @@ def test_a_way_behind_a_ledge_is_walked_by_the_jump():
     theirs = fr([".......", "#######"], warps=[{"at": [0, 0]}, {"at": [6, 0]}])
     theirs["behaviors"][3] = next(k for k, v in zone_form.FR_LEDGES.items() if v == zone_form.SIDES["east"] or v == "east")
     assert met.unmet_ways(theirs, zone, layer, {}) == []
+
+
+def test_one_of_ours_with_nobody_able_to_reach_him_or_not_laid_at_all_is_named():
+    layer = {"zone": "z", "cells": {"warp:0,0": [0, 0], "npc:301": [2, 1], "npc:302": [7, 1]}}
+    ours = [{"id": "A", "local_id": 301}, {"id": "B", "local_id": 302}, {"id": "C", "local_id": 303}]
+    assert met.unmet_own(ours, place(), ZONE, layer, {}) == [("B", "no walked cell beside it"), ("C", "not laid")]
