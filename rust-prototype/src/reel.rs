@@ -1256,8 +1256,8 @@ pub(super) fn drive(
         }
     }
     if shot.name == "pallet-orbit" && rs.stage != Stage::Setup {
-        // 150 degrees over the walk's 150 frames, never starting or stopping while it is filmed (it is turning from the first frame).
-        view.yaw = (-75. + rs.asked as f32).to_radians();
+        // 155 degrees over the walk's 155 frames, turning from the first to the last; it starts east of him and ends west, so the camera stays over the town's middle.
+        view.yaw = (75. - rs.asked as f32).to_radians();
     }
     // His walk ends inside a long cut: from frame 129 the camera goes on round him, so it is still moving when the cut ends.
     if shot.name == "cerulean-night" && rs.asked > 129 { view.yaw = ((rs.asked - 129) as f32 * 0.5).to_radians(); }
