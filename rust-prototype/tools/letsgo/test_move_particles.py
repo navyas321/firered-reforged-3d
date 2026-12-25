@@ -973,3 +973,10 @@ def test_a_brilliant_diamond_emitter_stands_where_its_transforms_put_it_and_turn
     assert one['path'] == [[0, -100.0, 200.0, 0.0]], 'the metre ahead is a metre to the side of the turned holder, 2 m up, in units'
     assert one['velocity'] == [5.0, 0.0, 0.0] and one['tilt'] == [0.0, round(-math.pi / 2, 4), 0.0]
     assert one['size'] == [20, 20, 20]
+
+
+def test_a_particle_whose_file_cuts_its_alpha_is_cut():
+    # D-1767: the word is on for every emitter that says it (the game draws `p.a - (1 - t.a) * 2`, nothing under half of t.a).
+    e = lg_particles.emitter('made', block(bytes_=[(0x8f9, 2)]))
+    assert e['alpha_cut'] is True
+    assert 'alpha_cut' not in lg_particles.emitter('made', block())
