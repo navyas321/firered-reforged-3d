@@ -588,10 +588,9 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 // different speeds; the colour runs from the base to the layer colour of each pair by the smoke; it fades
 // where the surface turns edge-on to the eye, so the face behind shows through.
 // A made world's water (letsgo_material::water_colour is its twin): the two soft nets slide by their speeds; the body runs from
-// deep to base by the first and each net's colour is added as light; white comes where the crest picture, sliding by the first and
-// third speeds against itself, passes the band's Min to Max; the sky picture, pushed by the normal map, shows more at a flat view;
-// all times the vertex colour (teal out at sea), at the vertex's alpha. Not lit as a glossy surface: the day's light multiplies it.
-// What the numbers are is read from Let's Go's files; how they are put together is a reading.
+// deep to base by the first and each net's colour is added as light; the two reads of the light picture, multiplied, add white; the
+// sky picture lies over that; all times the vertex colour (teal out at sea), at the vertex's alpha. Not lit as a glossy surface: the
+// day's light multiplies it. What the numbers are is read from Let's Go's files; the body's mix by the first net is a reading.
 // The repeats, the sky's place and its share are read from Let's Go's own water program (FieldWaterShader01): the first net at twice
 // the sheet's uv, the light picture at three times with the first speed and twice with the third, the sky at a tenth of the uv moved
 // by half the eye's x, shown by Fresnel between the material's Min and Max times its Strength. Which speed goes with which read is
