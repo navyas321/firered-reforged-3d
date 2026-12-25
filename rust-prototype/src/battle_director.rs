@@ -702,8 +702,7 @@ struct SendLight {
     rate: f32,
     appear: f32,
     secs: f32,
-    /// The ball's flight, its opening (the burst), when it is gone, when the Pokemon is first seen and when it is whole.
-    flight: f32,
+    /// The ball's opening (the burst), when it is gone, when the Pokemon is first seen and when it is whole.
     opens: f32,
     gone: f32,
     shown: f32,
@@ -1869,11 +1868,11 @@ impl Player {
         let made = self.light_file(id)?;
         let mark = |name: &str| made.marks.get(name).copied();
         let (appear, rate) = (mark("appear")?, made.rate);
-        // In mid battle the file's own frames up to the ball's landing are the flight, and the ball lies until the burst.
-        let (flight, lie) = if mid { (mark("land")? / rate, (appear - mark("land")?) / rate) } else { (FLIGHT_SECS, 0.) };
-        let opens = self.release[person] + flight + lie;
+        // The hand's throw and the flight are ours; in mid battle the ball then lies, as long as the file has it, until the burst.
+        let lie = if mid { (appear - mark("land")?) / rate } else { 0. };
+        let opens = self.release[person] + FLIGHT_SECS + lie;
         let after = |m: f32| opens + (m - appear) / rate;
-        Some(SendLight { id, rate, appear, secs: made.secs(0), flight, opens, gone: after(mark("ball_gone")?), shown: after(mark("shown")?), grown: after(mark("grown")?) })
+        Some(SendLight { id, rate, appear, secs: made.secs(0), opens, gone: after(mark("ball_gone")?), shown: after(mark("shown")?), grown: after(mark("grown")?) })
     }
     /// The send-out under way: the battler coming out (a double's first of two), the seconds since it began, when its ball leaves the hand
     /// and when it opens.
@@ -1893,9 +1892,9 @@ impl Player {
             let person = self.person_of(side);
             let release = self.release[person];
             let light = self.send_light(side);
-            let (flight, opens) = light.map_or((FLIGHT_SECS, release + FLIGHT_SECS), |l| (l.flight, l.opens));
-            // The light starts as its burst does, or with the flight where the file has the flight in it.
-            if let Some(l) = light.filter(|l| !self.lit && t >= l.opens - l.appear / l.rate && t >= release && t < l.grown) {
+            let opens = light.map_or(release + FLIGHT_SECS, |l| l.opens);
+            // The light starts as the ball lands: as the burst does, or ahead of it where the file has the ball lie first.
+            if let Some(l) = light.filter(|l| !self.lit && t >= release + FLIGHT_SECS && t < l.grown) {
                 self.lit = true;
                 self.look_serial = self.look_serial.wrapping_add(1);
                 self.look = Some(Look { serial: self.look_serial, side, target: side, move_id: l.id.into(), at_self: true, charging: false, turn: 0, t: (l.appear / l.rate + t - l.opens).max(0.), length: l.secs, row_length: l.secs, hit_secs: 0., delay: 0. });
@@ -1906,7 +1905,7 @@ impl Player {
                 view.ball = Some(Ball::Held);
                 self.inside[side] = 1.;
             } else if t < opens {
-                view.ball = Some(if t < release + flight { Ball::Flying((t - release) / flight) } else { Ball::Opening(0.) });
+                view.ball = Some(if t < release + FLIGHT_SECS { Ball::Flying((t - release) / FLIGHT_SECS) } else { Ball::Opening(0.) });
                 self.inside[side] = 1.;
             } else if let Some(l) = light {
                 // The ball opens in the burst and is gone under it; the Pokemon's size and whether it is seen are the file's.
