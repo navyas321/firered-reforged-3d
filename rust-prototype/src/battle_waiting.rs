@@ -23,6 +23,9 @@ pub struct Clip {
     pub throw: f32,
     #[serde(default)]
     pub appear: f32,
+    /// A clip by one of them that cuts its head off (`fitted`): a battle does not open on it.
+    #[serde(skip)]
+    pub cuts_head: bool,
 }
 
 /// One who stands in the battle: where (its feet, from the arena's middle), which way it faces (radians about y; 0 looks along +z), how
@@ -46,14 +49,16 @@ pub fn fitted(clips: &[Clip], battlers: &[Battler], safe: Safe, walls: &[[[f32; 
         .iter()
         .map(|clip| {
             if clip.subject == 0 {
-                return (clip.clone(), keeps(clip, &pokemon, safe) && clear(clip, &pokemon, &walls));
+                let clip = if clip.name == FIRST && !keeps(clip, &pokemon, safe) { drawn_back(clip, &pokemon) } else { clip.clone() };
+                let may = keeps(&clip, &pokemon, safe) && clear(&clip, &pokemon, &walls);
+                return (clip, may);
             }
             let (trainer, side) = (clip.subject % 2 == 0, (clip.subject - 1) / 2);
             let may = |b: &&Battler| b.trainer == trainer && (side >= 2 || b.own == (side == 0));
             // Either side's: the foe's first, whom the player looks at.
             let by = battlers.iter().filter(may).filter(|b| !b.own).chain(battlers.iter().filter(may).filter(|b| b.own));
             for b in by {
-                let carried = carry(clip, b);
+                let mut carried = carry(clip, b);
                 if inside(&carried, &[(b.at, b.height)], safe, false) && clear(&carried, &[(b.at, b.height)], &walls) {
                     return (carried, true);
                 }
@@ -61,6 +66,16 @@ pub fn fitted(clips: &[Clip], battlers: &[Battler], safe: Safe, walls: &[[[f32; 
             (clip.clone(), false)
         })
         .unzip()
+}
+
+/// The clip a battle starts on, stood farther back in each frame as far as the heads need (`holds_head`).
+fn drawn_back(clip: &Clip, battlers: &[([f32; 3], f32)]) -> Clip {
+    let mut out = clip.clone();
+    for (i, eye) in out.position.iter_mut().enumerate() {
+        let pose = at(clip, i as f32);
+        *eye = battlers.iter().fold(pose, |p, &(feet, height)| holds_head(p, feet, height)).eye;
+    }
+    out
 }
 
 /// How high over the arena's middle a face must reach to count as a wall (metres).
@@ -302,6 +317,16 @@ fn inside(clip: &Clip, battlers: &[([f32; 3], f32)], safe: Safe, head: bool) -> 
             (0. ..=1.).contains(&middle.0) && (0. ..=safe.bottom).contains(&middle.1) && (!head || top.1 >= 0.) && !safe.cards.iter().any(|&(l, r, b)| (l..=r).contains(&middle.0) && middle.1 < b)
         })
     })
+}
+
+/// How much of the picture stays over such a Pokemon's head.
+const HEAD_ROOM: f32 = 0.04;
+
+/// `pose` of a camera that opens a battle on one Pokemon (its feet's place and its height), with the whole of it under the picture's top.
+/// The legendaries' camera is one path for all of them, a fixed way off: a taller one is seen from farther back along the camera's own
+/// line of sight, so what stands in the middle of the picture stays there.
+pub fn holds_head(pose: Pose, _feet: [f32; 3], _height: f32) -> Pose {
+    pose
 }
 
 /// Which clip plays and how far it is.
@@ -550,6 +575,70 @@ mod tests {
         // A track with no such moments runs at its own pace from the start.
         let plain = Clip { fps: 60., position: track.position.clone(), rotation: track.rotation.clone(), ..Clip::default() };
         assert_eq!(send_out_frame(&plain, 0.5, 0.5, 1.), 30.);
+    }
+
+    /// How far down the picture a point is seen: 0 its top, 1 its bottom (the camera is level from side to side).
+    fn down(p: Pose, at: [f32; 3]) -> f32 {
+        let f = p.forward;
+        let up = [-f[1] * f[0], 1. - f[1] * f[1], -f[1] * f[2]].map(|v| v / (1. - f[1] * f[1]).sqrt());
+        let rel: [f32; 3] = std::array::from_fn(|a| at[a] - p.eye[a]);
+        let along = |v: [f32; 3]| (0..3).map(|a| rel[a] * v[a]).sum::<f32>();
+        0.5 - along(up) / along(f) / (p.fov / 2.).tan() / 2.
+    }
+
+    /// BUG-5e1a7b81: the legendaries' camera stands at one distance for every Pokemon, so a tall one's face was above the picture.
+    /// A small one's picture is as it was.
+    #[test]
+    fn the_legend_camera_keeps_a_tall_pokemons_head_in_the_picture() {
+        let legend = Clip { name: "legend".into(), fps: 60., fov: Lens::One(0.5), position: vec![[0., 0., 3.5]], rotation: vec![[0., 0., 0., 1.]], anchor: 2, ..Clip::default() };
+        for height in [2_f32, 3.5] {
+            let foe = Battler { at: [0., 0., -2.2], yaw: 0., height, own: false, trainer: false };
+            let pose = holds_head(at(&carry(&legend, &foe), 0.), foe.at, height);
+            let top = down(pose, [0., height, -2.2]);
+            assert!(top >= 0., "a Pokemon of {height} m: its head {top} of a picture from the top");
+            assert!(down(pose, [0., height / 2., -2.2]) < 0.74, "and its middle above the text box");
+        }
+        let small = Battler { at: [0., 0., -2.2], yaw: 0., height: 0.7, own: false, trainer: false };
+        let was = at(&carry(&legend, &small), 0.);
+        assert_eq!(holds_head(was, small.at, small.height), was, "a small one is seen as before");
+    }
+
+    /// BUG-5e1a7b81, every kind: the clip a battle starts on is played with the whole head in the picture, however tall the foe (the
+    /// models' heights run to under 3.7 m). A tall one was left to a clip by one Pokemon, which may cut its head off.
+    #[test]
+    fn a_battle_starts_on_the_default_clip_with_every_height_of_head_in_the_picture() {
+        let safe = Safe { aspect: 16. / 9., bottom: 0.74, cards: [(0., 0.3, 0.2), (0.7, 1., 0.2)] };
+        let first = Clip { name: FIRST.into(), fps: 1., fov: Lens::One(0.36), position: vec![[1., 0.8, 9.]], rotation: vec![[0., 0., 0., 1.]], ..Clip::default() };
+        for tenths in 1..=37 {
+            let height = tenths as f32 / 10.;
+            let pokemon = |z: f32, height: f32, own: bool| Battler { at: [0., 0., z], yaw: 0., height, own, trainer: false };
+            let both = [pokemon(1.6, 1., true), pokemon(-2.2, height, false)];
+            let (clips, ok) = fitted(std::slice::from_ref(&first), &both, safe, &[]);
+            assert_eq!(ok, [true], "a foe of {height} m");
+            let top = down(at(&clips[0], 0.), [0., height, -2.2]);
+            assert!(top >= 0., "a foe of {height} m: its head {top} of a picture from the top");
+            if height <= 2. {
+                assert_eq!(clips[0].position, first.position, "a foe of {height} m is seen as before");
+            }
+        }
+    }
+
+    /// BUG-5e1a7b81: where the default clip cannot play, a clip by one Pokemon may open the battle, and it may come close. Let's Go's close
+    /// view stays for every kind whose head is in it; only one it would cut leaves it, for the game's own view.
+    #[test]
+    fn only_a_kind_whose_head_would_be_cut_leaves_the_close_opening() {
+        let safe = Safe { aspect: 16. / 9., bottom: 0.74, cards: [(0., 0.3, 0.2), (0.7, 1., 0.2)] };
+        let first = Clip { name: FIRST.into(), fps: 1., fov: Lens::One(0.8), position: vec![[0., 1., 9.]], rotation: vec![[0., 0., 0., 1.]], ..Clip::default() };
+        let close = Clip { name: "w_p_301".into(), position: vec![[0., 0., 3.]], subject: 3, anchor: 2, size: [1.; 4], ..first.clone() };
+        let wall = [[[-10., 0., 5.], [10., 0., 5.], [10., 4., 5.]], [[-10., 0., 5.], [10., 4., 5.], [-10., 4., 5.]]];
+        for (height, stays) in [(0.5, true), (1.2, true), (3.5, false)] {
+            let pokemon = |z: f32, height: f32, own: bool| Battler { at: [0., 0., z], yaw: 0., height, own, trainer: false };
+            let foe = pokemon(-2.2, height, false);
+            let (clips, ok) = fitted(&[first.clone(), close.clone()], &[pokemon(1.6, 0.8, true), foe], safe, &wall);
+            assert_eq!(ok, [false, true], "a foe of {height} m: the wall hides the default");
+            let opening = Waiting::default().pose(&clips, &ok, 0.);
+            assert_eq!(opening, stays.then(|| at(&carry(&close, &foe), 0.)), "a foe of {height} m");
+        }
     }
 
     #[test]

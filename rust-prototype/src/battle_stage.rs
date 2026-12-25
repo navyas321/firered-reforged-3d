@@ -2139,6 +2139,7 @@ pub(super) fn camera(
         }
         let arrives = screen.battle.is_wild && director.player.boxes[1].as_ref().is_some_and(|m| battle_waiting::legend(&m.species));
         arrives.then(|| shown("legend", 1, &|c| (time.elapsed_secs() - state.started) * c.fps)).flatten()
+            .map(|p| battle_waiting::holds_head(p, (layout.battler(1) - STAGE).to_array(), heights.get(1).copied().unwrap_or(1.)))
     }).flatten();
     let clip = own.or(clip);
     if let Some(p) = clip {
