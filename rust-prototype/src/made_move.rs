@@ -367,6 +367,8 @@ pub struct Emitter {
     pub speed_share: Option<f32>,
     /// Let's Go: the share of its whole first speed (the way out and the push) a particle may lose by chance.
     pub speed_random: f32,
+    /// Let's Go: a card nearer the lens than these two numbers melts (`near_fade_at`).
+    pub near_fade: Option<[f32; 2]>,
     /// Its particles thin where the solid scene is closer than this many cells behind them (Let's Go's mist).
     pub soft: Option<f32>,
 }
@@ -652,6 +654,11 @@ impl Sprite {
 
 /// What is left of a part whose face stands `facing` to the eye (1 square on, 0 edge on): a smooth step from the first number
 /// to the second (`made_material` does the same for a mesh).
+/// Let's Go: the share of its alpha a card keeps `far` units from the lens, none at the first number and whole from the second.
+pub fn near_fade_at([from, to]: [f32; 2], far: f32) -> f32 {
+    ((far - from) / (to - from).max(1e-6)).clamp(0., 1.)
+}
+
 pub fn view_fade_at([first, second]: [f32; 2], facing: f32) -> f32 {
     let t = ((facing - first) / (second - first)).clamp(0., 1.);
     t * t * (3. - 2. * t)

@@ -550,7 +550,9 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let Some(emitter) = files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
         let Some(picture) = emitter.picture.as_ref() else { continue };
         let strip = !s.strip.is_empty();
-        let step = s.rgba.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
+        // A card at the lens melts, where its emitter says how near (BILL's scene).
+        let near = emitter.near_fade.map_or(1., |fade| made_move::near_fade_at(fade, camera.translation.distance(Vec3::from(s.pos))));
+        let step = [s.rgba[0], s.rgba[1], s.rgba[2], s.rgba[3] * near].map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
         if step[3] == 0 {
             continue;
         }
