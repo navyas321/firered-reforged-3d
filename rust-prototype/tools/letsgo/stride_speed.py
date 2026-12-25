@@ -760,6 +760,32 @@ def table(models_dir, entries, keys=None):
     return out
 
 
+# What measure_glb writes into a manifest entry: a measure written again drops them first.
+MEASURED_FIELDS = ('stride_speed', 'plant_start_s', 'hop_over', 'clip_rate', 'clip_warp', 'clip_s', 'clip_air')
+
+
+def write_again(manifest, keys=None):
+    """Every Pokemon entry (or `keys`) of the manifest measured again from its made model, and written into it; no game file is read and no
+    model is made. Returns how many entries were written."""
+    entries = json.load(open(manifest, encoding='utf-8'))
+    folder, done = os.path.dirname(manifest), 0
+    for e in entries:
+        p = os.path.join(folder, e['file'].replace('models/', '', 1)) if not os.path.isabs(e['file']) else e['file']
+        if (keys is not None and e['key'] not in keys) or not e.get('dex') or not os.path.exists(p):
+            continue
+        made = import_fields(p, e['key'], recorded=e.get('clip_speed'))
+        if not made:
+            continue
+        for k in MEASURED_FIELDS:
+            e.pop(k, None)
+        e.update(made)
+        done += 1
+    with open(manifest + '.tmp', 'w', encoding='utf-8') as f:
+        json.dump(entries, f, indent=2)
+    os.replace(manifest + '.tmp', manifest)
+    return done
+
+
 def main(argv):
     root = argv[0]
     mf = root if root.endswith('.json') else os.path.join(root, 'slice-models.json')
@@ -768,6 +794,9 @@ def main(argv):
     keys = None
     if '--keys' in argv:
         keys = set(argv[argv.index('--keys') + 1].split(','))
+    if '--write' in argv:      # python -I stride_speed.py <assets/models> --write [--keys a,b]
+        print('%d entries measured again' % write_again(mf, keys))
+        return
     rows = table(models_dir, entries, keys)
     for r in rows:
         r.pop('_paths', None)
