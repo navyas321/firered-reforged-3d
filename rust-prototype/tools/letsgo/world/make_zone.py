@@ -4350,8 +4350,13 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
         if back is not None and behavior in made_furniture.acts.HUNG and model:      # hung on the wall behind furniture: above it, not inside it
             foot = floor + pieces.low.get(uri, 0) * scale
             across = max(span, math.ceil(wide - 0.05)) if behavior in made_furniture.OWN_SIZE and wide else span
-            x, raised = hung_place(list(furniture_faces(model, zone['origin'])), zone['cells'], x, back, foot, hung_at, across)
-            hung_at.update(range(x, x + across))
+            first = x
+            if behavior in made_furniture.OWN_SIZE and wide > span:      # it spills to both sides of its middle: every column it covers is judged
+                first = math.floor(x + span / 2 - wide / 2 + 0.05)
+                across = math.ceil(x + span / 2 + wide / 2 - 0.05) - first
+            got, raised = hung_place(list(furniture_faces(model, zone['origin'])), zone['cells'], first, back, foot, hung_at, across)
+            hung_at.update(range(got, got + across))
+            x += got - first
             floor = round(floor + raised - foot, 4)
         south = behavior in made_furniture.SIGNS and model and dz > 0 and before_wall(triangles(model, zone['origin']), model, x, row, floor)
         middle = x + span / 2 + dx * edge

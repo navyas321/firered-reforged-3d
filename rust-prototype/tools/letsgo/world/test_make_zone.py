@@ -4123,6 +4123,23 @@ def test_a_map_on_a_wall_row_under_a_bookshelf_moves_as_one_hung_behind_it_does(
     assert len(out) == 1 and out[0]['at'][2] == 2.0, out
 
 
+def test_a_map_wider_than_its_cell_is_clear_of_a_shelf_at_either_side(monkeypatch):
+    """BUG-893e1a13, Lavender house 2: the map is a cell and a half about its cell's middle; only the cells east of it were judged."""
+    monkeypatch.setattr(make_zone, 'furniture_faces', lambda model, origin: [[(2, 0.0, 2), (3, 2.3, 2), (3, 2.3, 3)]])
+
+    class Pieces:
+        low = {}
+
+        def part(self, *a, **k):
+            return 'pieces/map.glb', set(), 1.45, True
+
+        by_rule = part
+    zone = dict(zone='z', kind='room', origin=[0, 0], cells=['       ', '#######', '.......'], furniture=[dict(name='shelf', cells=[[3, 1]])])
+    out, _ = make_zone.make_things([('act', dict(cell=[3, 1], behavior=0x85))], zone, dict(groups=[]), None, None, Pieces(), 'w', print)
+    west, east = out[0]['at'][0] - 0.725, out[0]['at'][0] + 0.725
+    assert east <= 2.02 or west >= 2.98, out
+
+
 def test_a_cave_s_corner_cut_is_not_buried_in_the_slope():
     """The corner cut leans from its cell's edges to the middle already: moved back with the straight cuts it lay inside the slope, and a one-cell
     east or west face was the smooth made one."""
