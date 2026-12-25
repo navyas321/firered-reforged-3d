@@ -778,22 +778,59 @@ fn go_to_the_person(app: &mut App, about: &str) {
             .filter(|c| line.is_some_and(|m| !matches!(m.coord_at(*c, sim.game.elevation, state), Ok(None))));
         watched.into_iter().chain(boxed).collect()
     };
+    let breakable: Vec<Cell> = breakables(app.world().resource::<Field>());
     let mut sim = app.world_mut().resource_mut::<Simulation>();
     let (from, facing) = (sim.game.position, sim.game.facing);
     // (in front of him, or across a counter, and nobody looks on)
-    let faces = from.offset(facing) == there || (from.offset(facing).offset(facing) == there && !sim.world.map(&sim.game.map).terrain_walkable(from.offset(facing)));
+    // (across a counter only: A reaches over no other shut cell)
+    let counter = |c: Cell| sim.world.map(&sim.game.map).behavior(c) == firered_native_prototype::MB_COUNTER;
+    let faces = from.offset(facing) == there || (from.offset(facing).offset(facing) == there && counter(from.offset(facing)));
     if faces && !watched.contains(&from) {
         return;
     }
     let map = sim.world.map(&sim.game.map);
     let free = |c: Cell| map.terrain_walkable(c) && !people.iter().any(|p| p.1 == c);
-    let found = crate::state_maker::clear_start(there, facing, |c| map.behavior(c) == firered_native_prototype::MB_COUNTER, |c| map.terrain_walkable(c), free, &watched);
+    let (found, broken) = talk_spot(there, facing, |c| map.behavior(c) == firered_native_prototype::MB_COUNTER, |c| map.terrain_walkable(c), free, &breakable, &watched);
+    let wet = found.is_some_and(|(at, _)| firered_native_prototype::surfable_behavior(map.behavior(at)));
+    // (the rock is smashed, the tree cut, the boulder pushed away, as the player does on his way there)
+    if let Some(cell) = broken {
+        for actor in app.world_mut().resource_mut::<Field>().actors.actors.iter_mut().filter(|a| a.at == cell) {
+            (actor.present, actor.visible) = (false, false);
+        }
+    }
+    let lead = app.world().resource::<Session>().state.party.first().map(|l| (l.species, l.personality));
+    let mut sim = app.world_mut().resource_mut::<Simulation>();
+    if let (true, Some((species, pid))) = (wet, lead) {
+        sim.game.surf = Some(firered_native_prototype::surf::Surfer { species, slot: 0, pid });
+    }
     if let Some((near, d)) = found {
         let elevation = map.elevation(near);
         (sim.game.position, sim.game.facing, sim.game.elevation) = (near, d, elevation);
         let free = firered_native_prototype::free::Controller::new(&sim.game);
         sim.free = free;
     }
+}
+
+/// Where the things a field move takes out of the way stand: a rock, a tree, a boulder.
+fn breakables(field: &Field) -> Vec<Cell> {
+    field.actors.actors.iter().filter(|a| a.present && ["ROCK_SMASH_ROCK", "CUT_TREE", "PUSHABLE_BOULDER"].iter().any(|k| a.object.graphics.ends_with(k))).map(|a| a.at).collect()
+}
+
+/// Where the player talks to what stands at `there`: a cell beside it (or across a counter); else one a field move opens, and the
+/// cell that is opened; else across a shut cell, as `state_maker::clear_start` finds it.
+type Spot = (Option<(Cell, Cell)>, Option<Cell>);
+fn talk_spot(there: Cell, facing: Cell, counter: impl Fn(Cell) -> bool, walkable: impl Fn(Cell) -> bool, free: impl Fn(Cell) -> bool, breakable: &[Cell], watched: &[Cell]) -> Spot {
+    // (walkable to clear_start's eye: nothing is reached across a cell that is not a counter)
+    let beside = |free: &dyn Fn(Cell) -> bool| crate::state_maker::clear_start(there, facing, &counter, |_| true, free, watched);
+    if let Some(found) = beside(&free) {
+        return (Some(found), None);
+    }
+    for &cell in breakable.iter().filter(|c| (c.0 - there.0).abs() + (c.1 - there.1).abs() == 1) {
+        if let Some(found) = beside(&|c| c == cell || free(c)) {
+            return (Some(found), Some(cell));
+        }
+    }
+    (crate::state_maker::clear_start(there, facing, &counter, walkable, &free, watched), None)
 }
 
 /// Whether a person's steps are held against the floor and the others on this world.
@@ -996,6 +1033,20 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
     }
 
 /// A generated scene's line says what is so after it, and the first thing that is not is the fault.
+/// Cerulean Cave's balls: rock on every side but one, and a rock to smash on that one. The talk is from that cell, the rock gone.
+#[test]
+fn a_thing_behind_a_rock_is_talked_to_from_the_cell_the_rock_stood_on() {
+    let (ball, north) = (Cell(37, 17), Cell(0, -1));
+    let shut = [Cell(37, 16), Cell(37, 18), Cell(38, 17)];
+    let rock = Cell(36, 17);
+    let walkable = |c: Cell| !shut.contains(&c);
+    let free = |c: Cell| walkable(c) && c != rock && c != ball;
+    let none = |_: Cell| false;
+    assert_eq!(talk_spot(ball, north, none, walkable, free, &[rock], &[]), (Some((rock, Cell(1, 0))), Some(rock)));
+    assert_eq!(talk_spot(ball, north, none, walkable, |c| walkable(c) && c != ball, &[rock], &[]), (Some((rock, Cell(1, 0))), None), "nothing to smash");
+    assert_eq!(talk_spot(ball, north, none, walkable, free, &[], &[]), (Some((Cell(37, 19), Cell(0, -1))), None), "no field move: across, as before");
+}
+
 #[test]
 fn a_scene_s_expectations_are_read_and_judged() {
     let about = "m: #3 (walk into sight) | THEN: T | EXPECT: battle 1, flag 0x5a1, item ITEM_POTION 1, gone Ball, ran Sign, said";

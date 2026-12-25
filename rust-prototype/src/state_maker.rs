@@ -1168,11 +1168,26 @@ fn sighted(about: &str, session: &mut Session, game: &mut Game, world: &World) -
     }
     let map = world.map(&game.map);
     let seen = watched(people, &session.state, him.at);
-    let free = |c: Cell| map.terrain_walkable(c) && !firered_native_prototype::surfable_behavior(map.behavior(c)) && !seen.contains(&c)
-        && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
-    let Some((at, facing)) = into_sight(him.at, actors::facing(him.movement), him.trainer_sight, |c| map.terrain_walkable(c), free) else { return false };
+    let free = |c: Cell| map.terrain_walkable(c) && !seen.contains(&c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
+    let wet = |c: Cell| firered_native_prototype::surfable_behavior(map.behavior(c));
+    let Some((at, facing, surfing)) = dry_else_surfing(free, wet, |free| into_sight(him.at, actors::facing(him.movement), him.trainer_sight, |c| map.terrain_walkable(c), free)) else { return false };
     (game.position, game.facing, game.elevation) = (at, facing, map.elevation(at));
+    if surfing {
+        surf_on_the_lead(session, game);
+    }
     true
+}
+
+/// A start on land where one serves; else one on the water, the player surfing (a swimmer is walked into from the sea).
+pub(super) fn dry_else_surfing(free: impl Fn(Cell) -> bool, wet: impl Fn(Cell) -> bool, find: impl Fn(&dyn Fn(Cell) -> bool) -> Option<(Cell, Cell)>) -> Option<(Cell, Cell, bool)> {
+    let dry = |c: Cell| free(c) && !wet(c);
+    find(&dry).map(|(at, way)| (at, way, false)).or_else(|| find(&free).map(|(at, way)| (at, way, wet(at))))
+}
+
+fn surf_on_the_lead(session: &Session, game: &mut Game) {
+    if let Some(lead) = session.state.party.first() {
+        game.surf = Some(firered_native_prototype::surf::Surfer { species: lead.species, slot: 0, pid: lead.personality });
+    }
 }
 
 /// The recipe's place is the thing talked to (a notebook on its table): the player stands on a free cell beside it, facing it.
@@ -1319,6 +1334,17 @@ mod tests {
     }
 
     /// A trainer is walked into from the far end of what he sees, else across it; a man against a wall sees nothing to walk into.
+    #[test]
+    fn a_swimmer_is_walked_into_from_the_water_where_no_land_serves() {
+        let (him, down) = (Cell(5, 2), Cell(0, 1));
+        let floor = |_: Cell| true;
+        let start = |free: &dyn Fn(Cell) -> bool| into_sight(him, down, 1, floor, free);
+        assert_eq!(dry_else_surfing(floor, |_| false, start), Some((Cell(5, 4), Cell(0, -1), false)), "on land");
+        assert_eq!(dry_else_surfing(floor, |_| true, start), Some((Cell(5, 4), Cell(0, -1), true)), "all sea: surfing");
+        assert_eq!(dry_else_surfing(floor, |c| c == Cell(5, 4), start), Some((Cell(4, 3), Cell(1, 0), false)), "a dry side goes first");
+        assert_eq!(dry_else_surfing(|_| false, |_| true, start), None);
+    }
+
     #[test]
     fn a_trainer_s_scene_starts_a_step_outside_his_sight() {
         let (him, down, floor) = (Cell(5, 2), Cell(0, 1), |_: Cell| true);
