@@ -165,7 +165,7 @@ def unmet_own(ours, place, zone, layer, arrivals):
     _, seen, _ = _walked(layer, zone, arrivals, place)
     out = []
     for p in ours:
-        at = layer["cells"].get("npc:%d" % p["local_id"])
+        at = layer["cells"].get("npc:%d" % p["local_id"]) or own_people.plan_cell(own_people.known_of(place, layer), tuple(p["at"]))
         if at is None:
             out.append((p["id"], "not laid"))
         elif not _side(tuple(at), seen):
