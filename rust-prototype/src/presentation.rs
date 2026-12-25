@@ -7619,6 +7619,17 @@ mod room_pitch_tests {
         let unmeasured = firered_native_prototype::riding::view_of("no such place", Some(true)).unwrap();
         assert!((super::ROOM_PITCH_MOST - degrees("room_pitch_most")).abs() < 1e-4, "the steepest a room is raised to");
         assert!((unmeasured.pitch - degrees("room_pitch")).abs() < 1e-4, "a room with no measured camera: {}", unmeasured.pitch.to_degrees());
+        // the maker shuts cells by the same views (dress.json `views`, hidden_feet.py)
+        let views = &dress["views"];
+        let row = |v: &serde_json::Value| (v[0].as_f64().unwrap() as f32, v[1].as_f64().unwrap() as f32);
+        let kinds = [("room", "no such place"), ("house", "x_house1"), ("center", "x_center"), ("lab", "lab"), ("gym", "x_gym")].map(|(key, place)| (place.to_string(), row(&views[key])));
+        let places = views["places"].as_object().unwrap().iter().map(|(key, v)| (if key.ends_with('_') { format!("{key}1f") } else { key.clone() }, row(v)));
+        for (place, (pitch, boom)) in kinds.into_iter().chain(places) {
+            let view = firered_native_prototype::riding::view_of(&place, Some(true)).unwrap();
+            assert!((view.pitch.to_degrees() - pitch).abs() < 1e-3 && (view.boom - boom).abs() < 1e-4, "{place}");
+        }
+        assert!((views["target"].as_f64().unwrap() as f32 - firered_native_prototype::riding::CAMERA_TARGET).abs() < 1e-4);
+        assert_eq!(views["room_pitch_most"], dress["room_pitch_most"]);
     }
 }
 

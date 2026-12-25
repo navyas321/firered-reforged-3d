@@ -50,22 +50,6 @@
       "in_readme": false
     },
     {
-      "id": "made-edge-when-turned",
-      "area": "Maps",
-      "sees": "When you turn the camera toward the edge of a map, the land can end in open sky.",
-      "since": "2.0.0",
-      "kind": "fault",
-      "in_readme": false
-    },
-    {
-      "id": "made-trees-bright",
-      "area": "Maps",
-      "sees": "Some trees are brighter or smoother than Let's Go's, and trees you can Cut can look like a smooth green bell.",
-      "since": "2.0.0",
-      "kind": "fault",
-      "in_readme": false
-    },
-    {
       "id": "made-cave-battle-sky",
       "area": "Battle",
       "sees": "A battle in a cave can show a blue sky behind it.",
@@ -215,22 +199,6 @@
       "sees": "Seven kinds of Poké Ball look like the nearest-coloured ball (a NEST BALL like a PREMIER BALL) unless Setup has your Brilliant Diamond files.",
       "since": "0.17.0",
       "kind": "left-out",
-      "in_readme": false
-    },
-    {
-      "id": "move-cuts-do-not-cross",
-      "area": "Battle",
-      "sees": "CROSS POISON draws a bent line where its two cuts should cross.",
-      "since": "1.3.3",
-      "kind": "fault",
-      "in_readme": false
-    },
-    {
-      "id": "move-hit-gone-fast",
-      "area": "Battle",
-      "sees": "The cut and flash of CROSS POISON and WOOD HAMMER on their target are gone almost before you see them.",
-      "since": "1.3.3",
-      "kind": "fault",
       "in_readme": false
     }
   ]
