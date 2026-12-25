@@ -2,11 +2,11 @@
  {
   "slot": 0,
   "title": "hero",
-  "caption": "Cerulean City, your Pokémon beside you",
-  "how": "shots",
+  "caption": "Surfing on LAPRAS off Route 19",
+  "how": "reel title",
   "image": "docs/screenshots/readme-hero.jpg",
   "reused_from": null,
-  "retake": true
+  "retake": false
  },
  {
   "slot": 1,

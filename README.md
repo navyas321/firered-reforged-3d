@@ -10,9 +10,9 @@
 
 The game is built from Pallet Town to Vermilion City and far past it: the whole story is in it, through the League, the Sevii Islands, MEWTWO and the second League run. Scenery and rooms are Let's Go's own everywhere: see [how far you can go today](#how-far-you-can-go-today).
 
-<img src="docs/screenshots/readme-hero.jpg" width="100%" alt="Cerulean City by day: the player and a following Pokémon in front of the Pokémon Center, with two people of the town">
+<img src="docs/screenshots/readme-hero.jpg" width="100%" alt="FireRed Reforged 3D: RED surfing on LAPRAS off Route 19's beach, among rocks and swimmers">
 
-<sub>Cerulean City, your Pokémon beside you</sub>
+<sub>Surfing on LAPRAS off Route 19</sub>
 
 <!-- GIF SLOT: the reel's opening as a GIF under docs/media (not docs/screenshots: a test counts that folder's pictures at the top). Not written until the file exists. -->
 
