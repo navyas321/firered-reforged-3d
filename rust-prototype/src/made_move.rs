@@ -1930,7 +1930,13 @@ pub fn install(assets: &std::path::Path) {
 
 /// The made move a look plays, if Setup made it.
 pub fn plays(move_id: &str, charging: bool) -> Option<&'static Made> {
-    MADE.get().and_then(|m| m.get(move_id)).and_then(|m| m.turn(charging))
+    MADE.get().and_then(|m| made_for(m, move_id)).and_then(|m| m.turn(charging))
+}
+
+/// The made file `move_id` plays of `made`: its own, else the one of the move its look is borrowed from (an added move that
+/// Setup made no file for).
+fn made_for<'a>(made: &'a HashMap<&'static str, Made>, move_id: &str) -> Option<&'a Made> {
+    made.get(move_id).or_else(|| made.get(crate::move_looks::looks().moves.get(move_id)?.like.as_str()))
 }
 
 /// The moves whose target is pushed back and returns, each with how far as a share of its size (D-1682, "Copy it"): seen in footage of the
@@ -2065,6 +2071,17 @@ mod tests {
         let mut names: Vec<_> = found.keys().copied().collect();
         names.sort_unstable();
         assert_eq!(names, ["MOVE_DUAL_WINGBEAT", "MOVE_GROWL", "MOVE_JUMP_KICK"]);
+    }
+
+    #[test]
+    fn an_added_move_with_no_file_plays_the_file_of_the_move_it_borrows_from() {
+        let one = |end: u32| Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":{end},"steps":[]}},"files":{{}}}}"#)).expect("made");
+        let mut made = HashMap::from([("MOVE_THUNDER_WAVE", one(30))]);
+        let played = |made: &HashMap<&'static str, Made>, id: &str| made_for(made, id).map(|m| std::ptr::eq(m, &made["MOVE_THUNDER_WAVE"]));
+        assert_eq!(played(&made, "MOVE_NUZZLE"), Some(true));
+        assert!(made_for(&made, "MOVE_POUND").is_none(), "a FireRed move borrows from none");
+        made.insert("MOVE_NUZZLE", one(40));
+        assert_eq!(played(&made, "MOVE_NUZZLE"), Some(false), "its own file comes first");
     }
 
     /// The ball light's five files are played under their own sequence names, and a folder without them gives none.
