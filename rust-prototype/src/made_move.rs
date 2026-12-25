@@ -153,6 +153,9 @@ pub struct Picture {
     /// Let's Go, a mesh: the picture worn over this one, and both their wraps (`mirror`, `repeat`, `clamp`; across, down).
     #[serde(default)]
     pub second: Option<Box<Picture>>,
+    /// Let's Go, a part that bends: what scales its shift, where that is not the second picture's alpha.
+    #[serde(default)]
+    pub scale: Option<Box<Picture>>,
     #[serde(default)]
     pub wrap: Vec<[String; 2]>,
     /// The second picture's: `add` or `subtract` where its alpha is not multiplied into the first's.
@@ -306,6 +309,13 @@ pub struct Emitter {
     /// Brilliant Diamond: the picture is no colour but an offset map, and the particle bends what is behind it, this strongly
     /// across and down.
     pub bend: Option<[f32; 2]>,
+    /// Let's Go's bending (`bend` then is the emitter's own strength): the strength over a life as keys of (share, value), how far it
+    /// reaches (`bend_reach`, units of its world; 0: Brilliant Diamond's own sum) and whether the mask also scales the shift.
+    pub bend_over: Vec<[f32; 2]>,
+    pub bend_reach: f32,
+    pub bend_masked: bool,
+    /// Let's Go, 0x908 = 2: the worn picture only shifts where the first is read, this strongly (`bend_over` of it now).
+    pub shift: Option<[f32; 2]>,
     /// Let's Go: the emitter's own movement, keys of (frame from its start, x, y, z).
     pub path: Vec<[f32; 4]>,
     /// Brilliant Diamond: a colour said as two, the other end of each of the keys above; each particle takes its own share
@@ -610,6 +620,8 @@ pub struct Sprite {
     pub through: bool,
     /// A mesh's fade by the view angle (`view_fade_at`), done by its program.
     pub view_fade: Option<[f32; 2]>,
+    /// A bent part's strength now (`bend_share` of its life).
+    pub bend: f32,
     /// Its places are the lens's own (x right, y up, z ahead of the camera), not the world's (`before_lens`).
     pub lens: bool,
     /// A trail: its points in the world from head to tail with their colours; `size[0]` is its width. Empty: a particle.
@@ -722,6 +734,43 @@ fn at_keys<const N: usize>(keys: &[[f32; N]], t: f32, value: usize, none: f32) -
         }
     }
     keys[keys.len() - 1][value]
+}
+
+/// A picture's lie [times across, times down, slid across, down] moved about the middle of what wears it, each way its edge is
+/// drawn out (`clamped`): laid from the corner, a disc sat to one side of its card.
+pub fn about_middle([x, y, across, down]: [f32; 4], clamped: [bool; 2]) -> [f32; 4] {
+    [x, y, across + if clamped[0] { (1. - x) * 0.5 } else { 0. }, down + if clamped[1] { (1. - y) * 0.5 } else { 0. }]
+}
+
+/// The colour of a bent part with two colours: the scene `seen` through it and its picture's colour, taken from `second` to
+/// `first` (`BEND_WGSL` does the same).
+pub fn bend_colour(seen: [f32; 3], picture: [f32; 3], first: [f32; 3], second: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| second[i] + (seen[i] + picture[i]) * (first[i] - second[i]))
+}
+
+/// Where the second picture is read when the first shifts it (0x908 = 2): the map's red and green about their middles times the
+/// emitter's strength, `share` of it now, in shares of the picture read (`made_material` does the same).
+pub fn shifted([u, v]: [f32; 2], [red, green]: [f32; 2], own: [f32; 2], share: f32) -> [f32; 2] {
+    [u + (red * 2. - 1.) * own[0] * share, v + (green * 2. - 1.) * own[1] * share]
+}
+
+/// A bent part's strength at share `t` of its life (its keys; none: whole).
+pub fn bend_share(keys: &[[f32; 2]], t: f32) -> f32 {
+    at_keys(keys, t, 1, 1.)
+}
+
+/// How far from a pixel the scene is read for a bent part, as shares of the picture's width and height (across to the right, down):
+/// by the map's red and green about their middle. Let's Go (`reach` above 0): `reach x own x strength` units of its world at the
+/// part's distance (`distance` in metres, 100 units each), times the map's alpha and the mask. Its program's sum; that green pushes
+/// DOWN the picture is a reading. No reach: Brilliant Diamond's, a quarter of the picture at full strength (`mask`: its falloff).
+/// The shader (`made_material::BEND_WGSL`) does the same.
+pub fn bend_shift([red, green]: [f32; 2], own: [f32; 2], strength: f32, map_alpha: f32, mask: f32, reach: f32, distance: f32) -> [f32; 2] {
+    if reach > 0. {
+        let k = reach * strength * map_alpha * mask / (distance.max(0.01) * 100.);
+        return [(red * 2. - 1.) * own[0] * k, (green * 2. - 1.) * own[1] * k];
+    }
+    let k = strength * mask * 0.25;
+    [(red - 0.5) * own[0] * k, (green - 0.5) * own[1] * k]
 }
 
 /// Where an emitter's own movement has it `age` frames from its start: even between keys, the first before them and the
@@ -848,6 +897,9 @@ impl Made {
             picture.screen = screen;
             if let Some(second) = picture.second.as_mut() {
                 second.screen = screen;
+            }
+            if let Some(scale) = picture.scale.as_mut() {
+                scale.screen = screen;
             }
         }
         Ok(Made { screen, rate, end, steps, hits, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None })
@@ -1718,7 +1770,7 @@ impl Made {
             rgba[3] *= view_fade_at(fade, 1.);
         }
         let view_fade = e.view_fade.filter(|_| e.mesh.is_some());
-        let sprite = Sprite { view_fade, file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
+        let sprite = Sprite { view_fade, file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, bend: bend_share(&e.bend_over, t), lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
@@ -2800,6 +2852,62 @@ mod tests {
         let looks = m.looks("models/a.glb");
         assert_eq!((look_in(&looks, "glowing"), look_in(&looks, "glowing__blend"), look_in(&looks, "plain")), (look.clone(), look, None));
         assert!(m.looks("models/b.glb").is_empty());
+    }
+
+    /// Let's Go's distortion: the scene is read `25 x own x strength / distance in units` of the picture away, the way the map's
+    /// red and green lean from their middle.
+    #[test]
+    fn a_bent_parts_shift_is_its_files_arithmetic() {
+        let near = |a: [f32; 2], b: [f32; 2]| assert!((a[0] - b[0]).abs() < 2e-4 && (a[1] - b[1]).abs() < 2e-4, "{a:?} for {b:?}");
+        near(bend_shift([1., 0.5], [2.1, 2.1], 1., 1., 1., 25., 3.29), [0.1596, 0.]);
+        near(bend_shift([0.75, 0.75], [2.1, 2.1], 0.38, 1., 1., 25., 3.29), [0.0303, 0.0303]);
+        near(bend_shift([1., 0.5], [2.1, 2.1], 1., 1., 0., 25., 3.29), [0., 0.]);
+        near(bend_shift([1., 0.5], [2.1, 2.1], 1., 1., 1., 25., 6.58), [0.0798, 0.]);
+        // No reach (Brilliant Diamond's): its own sum, about the map's middle, a quarter of the picture at full strength.
+        near(bend_shift([1., 0.5], [0.2, 0.1], 1., 1., 1., 0., 3.29), [0.025, 0.]);
+    }
+
+    /// HYPER BEAM's mask is laid 16 to 9 across its card, about the card's middle: a round disc as wide as the card is high.
+    #[test]
+    fn a_bent_parts_clamped_mask_lies_about_its_cards_middle() {
+        let [x, y, across, down] = about_middle([1.7778, 1., 0., 0.], [true, true]);
+        assert!((x - 1.7778).abs() < 1e-4 && y == 1. && (across + 0.3889).abs() < 1e-4 && down == 0.);
+        assert!((0.5 * x + across - 0.5).abs() < 1e-4, "the card's middle reads the mask's middle");
+        assert_eq!(about_middle([2., 3., 0.5, 0.], [false, false]), [2., 3., 0.5, 0.], "a repeating one lies as it says");
+    }
+
+    /// AQUA JET's glass: the scene and its picture's colour, taken from the second colour to the first.
+    #[test]
+    fn a_bent_parts_two_colours_are_mixed_over_the_scene_and_its_picture() {
+        let out = bend_colour([0.2, 0.4, 0.6], [0.1; 3], [0.676, 1., 1.], [0., 0., 0.187]);
+        for (got, want) in out.into_iter().zip([0.203, 0.5, 0.756]) {
+            assert!((got - want).abs() < 2e-3, "{out:?}");
+        }
+    }
+
+    /// SLEEP POWDER's puff: what is seen is read where the first picture's red and green, about their middles, push it.
+    #[test]
+    fn a_shifting_picture_moves_the_place_the_second_is_read_at() {
+        let [x, y] = shifted([0.5, 0.5], [0.75, 1.], [0.1, 0.05], 0.5);
+        assert!((x - 0.525).abs() < 1e-6 && (y - 0.525).abs() < 1e-6, "{x} {y}");
+        assert_eq!(shifted([0.2, 0.3], [0.5, 0.5], [2., 2.], 1.), [0.2, 0.3], "the middle of the map shifts nothing");
+    }
+
+    #[test]
+    fn a_bent_parts_strength_goes_by_its_own_keys_over_its_life() {
+        let rise = [[0., 0.05], [0.9, 1.]];
+        assert!((bend_share(&rise, 0.45) - 0.525).abs() < 1e-5 && bend_share(&rise, 0.95) == 1.);
+        let and_back = [[0., 0.], [0.12, 1.], [0.56, 1.], [1., 0.]];
+        assert!((bend_share(&and_back, 0.78) - 0.5).abs() < 1e-5);
+        assert_eq!(bend_share(&[], 0.5), 1., "no keys: whole");
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+                {"count":1,"life":20,"size":[1,1,1],"bend":[2.1,2.1],"bend_over":[[0,0.05],[0.9,1]],"bend_reach":25,"bend_masked":true}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let e = &m.files["f"][0];
+        assert_eq!((e.bend, e.bend_over.as_slice(), e.bend_reach, e.bend_masked), (Some([2.1, 2.1]), &[[0., 0.05], [0.9, 1.]][..], 25., true));
+        assert!((m.sprites(9., anchor)[0].bend - 0.525).abs() < 1e-4, "half way up its rise at 9 of 20 frames");
     }
 
     #[test]

@@ -286,7 +286,7 @@ def build(romfs, out_dir):
                         files = export_pictures(m, r, wanted, os.path.join(out_dir, 'pictures'), seen, saved) if wanted and r['bntx'] else {}
                     finally:
                         m.close()
-                    particles[p['file']] = dict(emitters=[dict(set=e['set'], name=e['name'], slots=[dict(sl, file=files.get((sl['picture'], form_of(sl)))) for sl in e['slots']]) for e in r['emitters']])
+                    particles[p['file']] = dict(emitters=[dict(set=e['set'], name=e['name'], **({'shifts': True} if e.get('shifts') else {}), slots=[dict(sl, file=files.get((sl['picture'], form_of(sl)))) for sl in e['slots']]) for e in r['emitters']])
                 for e in particles[p['file']]['emitters']:
                     pics.update(sl['picture'] for sl in e['slots'])
             for md in s['models']:

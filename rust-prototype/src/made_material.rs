@@ -16,7 +16,7 @@ pub(super) const WGSL: &str = r#"
 #import bevy_pbr::view_transformations::depth_ndc_to_view_z
 #import bevy_pbr::mesh_view_bindings::{view, lights}
 
-struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32> };
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
@@ -50,9 +50,14 @@ fn laid(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>) -> vec2<f32> {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let one = textureSample(picture, picture_sampler, laid(in.uv, p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
     // With no second picture the texture is plain white and changes nothing.
     var two = textureSample(worn, worn_sampler, laid(in.uv, p.over, p.wrap.zw));
+    // shift.z above a half: the worn picture is no layer but a map that shifts where the first is read, by shift.xy.
+    var push = vec2<f32>(0.0);
+    if (p.shift.z > 0.5) {
+        push = (two.rg * 2.0 - 1.0) * p.shift.xy;
+        two = vec4<f32>(1.0);
+    }
     // y 3: a lit mesh. What it wears is its light tables, read by how its face stands to the sun (1 facing it, 0 turned away),
     // not a picture laid on it.
     var table = vec2<f32>(0.0);
@@ -65,6 +70,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         table = textureSampleLevel(worn, worn_sampler, vec2<f32>(across, 0.5), 0.0).rg;
         two = vec4<f32>(1.0);
     }
+    let one = textureSample(picture, picture_sampler, laid(in.uv, p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy) * p.cell.zw + p.cell.xy);
     var t = one * two;
     // x: the second picture's alpha is added to the first's (1) or taken from it (2), not multiplied.
     if (p.join.x > 1.5) {
@@ -162,6 +168,8 @@ pub(super) struct Particle {
     /// x: the cells over which the particle thins as the solid scene comes up behind it (0: it does not). y: it lies in the made
     /// world. z, w: its fade by the view angle.
     pub soft: Vec4,
+    /// xy: how far the worn picture shifts where the first is read; z above a half: it does.
+    pub shift: Vec4,
 }
 
 /// The colour of a laid-over card: a soft card of the made world (`world` 1) holds none over white, as Let's Go's picture
@@ -324,47 +332,140 @@ impl Material for Glow {
 
 const BEND_SHADER: Handle<Shader> = uuid_handle!("6c1e9b52-04a7-4d3f-8e56-1b9a7f2c4d08");
 
-/// The scene's own colour, taken from a little beside where the particle stands: the offset is the map's red and green about
-/// their middle, fading to nothing at the particle's rim, so no edge of it shows. How far the game's strength reaches is not
-/// known: a share `REACH` of it is taken for the picture's width.
+/// The scene's own colour, taken from beside where the particle stands, by the map's red and green about their middle
+/// (made_move.rs, `bend_shift`, is the same sum).
+/// Let's Go's (`strength.w`, its reach, above 0): the file's own strength over its life, the mask's alpha scaling the shift where
+/// the file says and laid as the particle's alpha, the particle's colour on what is read.
+/// Brilliant Diamond's: fading to nothing at the particle's rim, so no edge of it shows, a quarter of the picture at full strength
+/// (how far its strength reaches is not read).
 pub(super) const BEND_WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
-#import bevy_pbr::mesh_view_bindings::{view, view_transmission_texture, view_transmission_sampler}
+#import bevy_pbr::mesh_view_bindings::view
+#import bevy_pbr::view_transformations::depth_ndc_to_view_z
 
-struct Bend { strength: vec4<f32>, cell: vec4<f32> };
+struct Bend { strength: vec4<f32>, cell: vec4<f32>, colour: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, mode: vec4<f32>, dark: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Bend;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
+// With no mask the texture is plain white.
+@group(#{MATERIAL_BIND_GROUP}) @binding(3) var mask: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(4) var mask_sampler: sampler;
+// What scales the shift where it is masked: the mask itself, or the further pictures' own product.
+@group(#{MATERIAL_BIND_GROUP}) @binding(5) var shifting: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(6) var shifting_sampler: sampler;
+// The scene with everything of it drawn, copied this frame (bend_layer.rs).
+@group(#{MATERIAL_BIND_GROUP}) @binding(7) var scene: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(8) var scene_sampler: sampler;
 
-// A stand-in: no field of the material says how far its strength reaches (the game's shader does, and it is not read).
-const REACH: f32 = 0.25;
+// A place in a picture by its wrap: 0 as it is (the sampler's), 1 mirrored, 2 repeated, 3 the edge drawn out.
+fn wrapped(x: f32, mode: f32) -> f32 {
+    if (mode > 2.5) {
+        return clamp(x, 0.0, 1.0);
+    }
+    if (mode > 1.5) {
+        return fract(x);
+    }
+    if (mode > 0.5) {
+        return 1.0 - abs(fract(x * 0.5) * 2.0 - 1.0);
+    }
+    return x;
+}
+
+fn laid(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>) -> vec2<f32> {
+    let at = uv * lie.xy + lie.zw;
+    return vec2<f32>(wrapped(at.x, wrap.x), wrapped(at.y, wrap.y));
+}
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    let screen = (in.position.xy - view.viewport.xy) / view.viewport.zw;
+    if (p.strength.w > 0.0) {
+        let t = textureSample(picture, picture_sampler, laid(in.uv, p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
+        let worn = textureSample(mask, mask_sampler, laid(in.uv, p.over, p.wrap.zw));
+        let scale = textureSample(shifting, shifting_sampler, laid(in.uv, p.over, p.wrap.zw)).a;
+        let m = worn.a;
+        var push = (t.rg * 2.0 - 1.0) * p.strength.xy * (p.strength.w * p.strength.z * t.a);
+        if (p.mode.x > 0.5) {
+            push *= scale;
+        }
+        let metres = max(-depth_ndc_to_view_z(in.position.z), 0.01);
+        let alpha = clamp(m * p.colour.a, 0.0, 1.0);
+        if (alpha <= 0.0) {
+            discard;
+        }
+        var seen = textureSampleLevel(scene, scene_sampler, screen + push / (metres * 100.0), 0.0).rgb;
+        // Two colours (mode.z): the scene and the picture's colour, from the second colour to the first (`made_move::bend_colour`).
+        if (p.mode.z > 0.5) {
+            seen = p.dark.rgb + (seen + worn.rgb) * (p.colour.rgb - p.dark.rgb);
+        } else {
+            seen *= p.colour.rgb;
+        }
+        // An added one is given multiplied by its own alpha, with none to cover what is behind.
+        if (p.mode.y > 0.5) {
+            return vec4<f32>(seen * alpha, 0.0);
+        }
+        return vec4<f32>(seen, alpha);
+    }
     let t = textureSample(picture, picture_sampler, in.uv * p.cell.zw + p.cell.xy);
     let fade = clamp(1.0 - length(in.uv * 2.0 - 1.0), 0.0, 1.0);
-    let screen = (in.position.xy - view.viewport.xy) / view.viewport.zw;
-    let off = (t.rg - 0.5) * p.strength.xy * p.strength.z * fade * REACH;
-    return vec4<f32>(textureSampleLevel(view_transmission_texture, view_transmission_sampler, screen + off, 0.0).rgb, 1.0);
+    let off = (t.rg - 0.5) * p.strength.xy * p.strength.z * fade * 0.25;
+    return vec4<f32>(textureSampleLevel(scene, scene_sampler, screen + off, 0.0).rgb, 1.0);
 }
 "#;
 
 #[derive(Clone, Debug, ShaderType)]
 pub(super) struct Bending {
-    /// x, y: how strongly across and down; z: how much of the particle is left (its alpha).
+    /// x, y: how strongly across and down; z: the strength now (Brilliant Diamond's: the particle's alpha); w: how far it reaches
+    /// in Let's Go's units (0: Brilliant Diamond's sum).
     pub strength: Vec4,
     /// The cell's corner and size in the picture.
     pub cell: Vec4,
+    /// The particle's colour and alpha.
+    pub colour: Vec4,
+    /// How the map and the mask lie, and their wraps.
+    pub lie: Vec4,
+    pub over: Vec4,
+    pub wrap: Vec4,
+    /// x above a half: the mask scales the shift too; y: added, not laid over; z: two colours.
+    pub mode: Vec4,
+    /// The second colour.
+    pub dark: Vec4,
 }
 
-/// A particle that bends what is behind it (made_move.rs, `bend`): drawn after the solid scene, from a copy of it.
+/// What a bending material's pipeline depends on: whether it is laid over everything.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct BendKey {
+    through: bool,
+}
+
+impl From<&Bend> for BendKey {
+    fn from(m: &Bend) -> Self {
+        BendKey { through: m.through }
+    }
+}
+
+/// A particle that bends what is behind it (made_move.rs, `bend`): drawn after everything else, from a copy of it (bend_layer.rs).
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+#[bind_group_data(BendKey)]
 pub(super) struct Bend {
     #[uniform(0)]
     pub bending: Bending,
     #[texture(1)]
     #[sampler(2)]
     pub map: Handle<Image>,
+    #[texture(3)]
+    #[sampler(4)]
+    pub mask: Option<Handle<Image>>,
+    /// What scales the shift where it is masked (with no picture of its own for it, the mask).
+    #[texture(5)]
+    #[sampler(6)]
+    pub scale: Option<Handle<Image>>,
+    /// The copy of the scene's colour (`bend_layer::SCENE_COLOUR`).
+    #[texture(7)]
+    #[sampler(8)]
+    pub scene: Handle<Image>,
+    /// No depth test.
+    pub through: bool,
 }
 
 impl Material for Bend {
@@ -372,15 +473,22 @@ impl Material for Bend {
         BEND_SHADER.into()
     }
 
-    fn reads_view_transmission_texture(&self) -> bool {
-        true
+    fn alpha_mode(&self) -> AlphaMode {
+        match (self.bending.strength.w > 0., self.bending.mode.y > 0.5) {
+            (false, _) => AlphaMode::Opaque,
+            (true, true) => AlphaMode::Add,
+            (true, false) => AlphaMode::Blend,
+        }
     }
 
-    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         // It hides nothing behind it, and is seen from both sides.
         descriptor.primitive.cull_mode = None;
         if let Some(depth) = descriptor.depth_stencil.as_mut() {
             depth.depth_write_enabled = false;
+            if key.bind_group_data.through {
+                depth.depth_compare = bevy::render::render_resource::CompareFunction::Always;
+            }
         }
         Ok(())
     }
