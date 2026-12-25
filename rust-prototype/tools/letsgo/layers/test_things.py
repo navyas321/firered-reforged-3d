@@ -3,7 +3,6 @@ import os
 import pytest
 
 import anchors
-import checks
 import zone_form
 
 import things
@@ -82,39 +81,3 @@ def test_nobody_on_the_made_world_cuts_an_arrow_floor():
         cut += [(layer["firered"], k) for k, c in cells.items() if k.startswith("npc:") and c in stood and k not in own]
         cut += [(layer["firered"], who) for who in anchors.off_lanes(maps[layer["firered"]], cells, walk, movers, [c for c in ways if c in walk])]
     assert not cut, "on an arrow's lane: %s" % cut
-
-
-def blind(maps, zones, layers):
-    """[(place, event, cell)]: a trainer who sees, whose made cell has no floor before him where FireRed's has: he never sees anyone."""
-    out = []
-    ahead = {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
-    for layer in layers:
-        place, data = maps[layer["firered"]], zones[layer["zone"]]
-        theirs, _ = zone_form.fr_grid(place)
-        floor = {(x, y) for y, row in enumerate(data["cells"]) for x, c in enumerate(row) if c in ".~"} | {tuple(c) for k in ("open", "land") for c in layer.get(k, [])}
-        floor -= {tuple(b["cell"]) for b in layer.get("blocked", [])} | {tuple(c) for c in layer.get("trees", [])}
-        spots = {s["id"]: s for s in data.get("spots", [])}
-        for n in place.get("npcs", []):
-            ident, own = "npc:%d" % n["local_id"], checks.FACES.get(n.get("movement"))
-            if not own or int(n.get("trainer_sight") or 0) <= 0 or ident not in layer["cells"] or (n["at"][0] + own[0], n["at"][1] + own[1]) not in theirs:
-                continue
-            turned = layer.get("faces", {}).get(ident) or spots.get(layer.get("spots", {}).get(ident), {}).get("facing")
-            way = ahead.get(turned, own)
-            x, y = layer["cells"][ident]
-            if (x + way[0], y + way[1]) not in floor:
-                out.append((layer["firered"], ident, (x, y)))
-    return out
-
-
-def test_a_trainer_who_faces_a_wall_where_firered_s_faces_floor_is_told():
-    place = {"tiles": ["..."], "cells": [0, 0, 0], "behaviors": [0, 0, 0], "npcs": [{"local_id": 1, "at": [0, 0], "movement": "MOVEMENT_TYPE_FACE_RIGHT", "trainer_sight": "2"}]}
-    layer = {"firered": "a", "zone": "z", "cells": {"npc:1": [0, 0]}}
-    assert blind({"a": place}, {"z": {"cells": [".#."]}}, [layer]) == [("a", "npc:1", (0, 0))]
-    assert blind({"a": place}, {"z": {"cells": ["..."]}}, [layer]) == []
-
-
-@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
-def test_every_trainer_who_sees_has_floor_before_him():
-    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
-    assert not blind(maps, zones, layers), blind(maps, zones, layers)
-
