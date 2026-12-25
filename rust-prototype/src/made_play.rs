@@ -543,7 +543,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                         mode: Vec4::new(f32::from(u8::from(emitter.bend_masked)), f32::from(u8::from(added)), f32::from(u8::from(dark.is_some())), 0.),
                         dark: Vec4::new(dr, dg, db, 0.),
                     };
-                    bends.add(Bend { bending, map, mask: mask_image, scale: scale_image, through: s.through })
+                    bends.add(Bend { bending, map, mask: mask_image, scale: scale_image, scene: super::bend_layer::SCENE_COLOUR, through: s.through })
                 })
                 .clone();
             match entities_bend.next() {
@@ -556,7 +556,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     c.entity(entity).try_insert_if_new(bevy::camera::visibility::NoFrustumCulling);
                 }
                 None => {
-                    c.spawn((mark.clone(), MadeSprite, MadeBend, Mesh3d(shape), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+                    c.spawn((mark.clone(), MadeSprite, MadeBend, bevy::camera::visibility::RenderLayers::layer(super::bend_layer::BENT_LAYER), Mesh3d(shape), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
                 }
             }
             continue;

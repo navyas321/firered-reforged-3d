@@ -1526,6 +1526,7 @@ fn main() {
         // A made move's two-colour particles.
         .add_plugins(made_material::plugin())
         .add_plugins(scene_depth::SceneDepthPlugin)
+        .add_plugins(bend_layer::BendLayerPlugin)
         .add_plugins(made_material::glow_plugin())
         .add_plugins(made_material::bend_plugin())
         .add_plugins(made_light::plugin())

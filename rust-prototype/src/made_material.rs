@@ -299,7 +299,7 @@ const BEND_SHADER: Handle<Shader> = uuid_handle!("6c1e9b52-04a7-4d3f-8e56-1b9a7f
 /// (how far its strength reaches is not read).
 pub(super) const BEND_WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
-#import bevy_pbr::mesh_view_bindings::{view, view_transmission_texture, view_transmission_sampler}
+#import bevy_pbr::mesh_view_bindings::view
 #import bevy_pbr::view_transformations::depth_ndc_to_view_z
 
 struct Bend { strength: vec4<f32>, cell: vec4<f32>, colour: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, mode: vec4<f32>, dark: vec4<f32> };
@@ -312,6 +312,9 @@ struct Bend { strength: vec4<f32>, cell: vec4<f32>, colour: vec4<f32>, lie: vec4
 // What scales the shift where it is masked: the mask itself, or the further pictures' own product.
 @group(#{MATERIAL_BIND_GROUP}) @binding(5) var shifting: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(6) var shifting_sampler: sampler;
+// The scene with everything of it drawn, copied this frame (bend_layer.rs).
+@group(#{MATERIAL_BIND_GROUP}) @binding(7) var scene: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(8) var scene_sampler: sampler;
 
 // A place in a picture by its wrap: 0 as it is (the sampler's), 1 mirrored, 2 repeated, 3 the edge drawn out.
 fn wrapped(x: f32, mode: f32) -> f32 {
@@ -349,7 +352,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (alpha <= 0.0) {
             discard;
         }
-        var seen = textureSampleLevel(view_transmission_texture, view_transmission_sampler, screen + push / (metres * 100.0), 0.0).rgb;
+        var seen = textureSampleLevel(scene, scene_sampler, screen + push / (metres * 100.0), 0.0).rgb;
         // Two colours (mode.z): the scene and the picture's colour, from the second colour to the first (`made_move::bend_colour`).
         if (p.mode.z > 0.5) {
             seen = p.dark.rgb + (seen + worn.rgb) * (p.colour.rgb - p.dark.rgb);
@@ -365,7 +368,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let t = textureSample(picture, picture_sampler, in.uv * p.cell.zw + p.cell.xy);
     let fade = clamp(1.0 - length(in.uv * 2.0 - 1.0), 0.0, 1.0);
     let off = (t.rg - 0.5) * p.strength.xy * p.strength.z * fade * 0.25;
-    return vec4<f32>(textureSampleLevel(view_transmission_texture, view_transmission_sampler, screen + off, 0.0).rgb, 1.0);
+    return vec4<f32>(textureSampleLevel(scene, scene_sampler, screen + off, 0.0).rgb, 1.0);
 }
 "#;
 
@@ -400,7 +403,7 @@ impl From<&Bend> for BendKey {
     }
 }
 
-/// A particle that bends what is behind it (made_move.rs, `bend`): drawn after the solid scene, from a copy of it.
+/// A particle that bends what is behind it (made_move.rs, `bend`): drawn after everything else, from a copy of it (bend_layer.rs).
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 #[bind_group_data(BendKey)]
 pub(super) struct Bend {
@@ -416,6 +419,10 @@ pub(super) struct Bend {
     #[texture(5)]
     #[sampler(6)]
     pub scale: Option<Handle<Image>>,
+    /// The copy of the scene's colour (`bend_layer::SCENE_COLOUR`).
+    #[texture(7)]
+    #[sampler(8)]
+    pub scene: Handle<Image>,
     /// No depth test.
     pub through: bool,
 }
@@ -431,10 +438,6 @@ impl Material for Bend {
             (true, true) => AlphaMode::Add,
             (true, false) => AlphaMode::Blend,
         }
-    }
-
-    fn reads_view_transmission_texture(&self) -> bool {
-        true
     }
 
     fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
