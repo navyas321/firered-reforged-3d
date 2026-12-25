@@ -491,7 +491,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let (shape, place) = match &emitter.mesh {
             _ if strip => (meshes.add(strip_mesh(&s, turned * Vec3::Z)), Transform::from_translation(Vec3::from(s.pos))),
             Some(data) => {
-                let rotation = mesh_turn(&emitter.draw, &s, turned);
+                let rotation = mesh_turn(&emitter.draw, &s, turned, camera.0.translation - Vec3::from(s.pos));
                 (
                     made.meshes.entry((s.file.clone(), s.emitter)).or_insert_with(|| meshes.add(particle_mesh(data))).clone(),
                     Transform { translation: Vec3::from(s.pos), rotation, scale: mesh_scale(&s) },
@@ -659,7 +659,7 @@ fn mesh_scale(s: &made_move::Sprite) -> Vec3 {
 
 /// How a particle's mesh is turned: about the upright, or as its whole start turn says; a stretched one is made along +y and
 /// lies along its flight (which the camera has already turned, where it flies before the lens).
-fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat) -> Quat {
+fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat, _to_eye: Vec3) -> Quat {
     let rotation = s.turn3.map_or_else(|| Quat::from_rotation_y(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z));
     if let Some(way) = s.along.filter(|_| draw == "stretched") {
         return Quat::from_rotation_arc(Vec3::Y, Vec3::from(way)) * rotation;
@@ -670,6 +670,28 @@ fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat) -> Quat {
 
 #[cfg(test)]
 mod tests {
+
+    /// HYPER BEAM's and HYDRO PUMP's beam is a half shell: laid along its flight and no more, its hollow faced the ground and the
+    /// camera saw a level plate edge on. Rolled about its way, its own z axis points at the eye.
+    #[test]
+    fn a_stretched_mesh_rolls_to_the_eye() {
+        use super::{made_move, mesh_turn};
+        use bevy::prelude::{Quat, Vec3};
+        let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+            {"count":1,"life":60,"size":[1,1,1],"draw":"stretched","speed":0.005,"direction":[0,0,1]}]}}"#;
+        let made = made_move::Made::parse(text).expect("the made-up move reads");
+        let mut s = made.sprites(10., |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. }).remove(0);
+        s.along = Some([0., 0., -1.]);
+        for (eye, wanted) in [(Vec3::new(1., 0.25, 2.8), Vec3::new(0.97, 0.24, 0.)), (Vec3::new(-1., 0.25, 2.8), Vec3::new(-0.97, 0.24, 0.))] {
+            let turn = mesh_turn("stretched", &s, Quat::IDENTITY, eye);
+            assert!((turn * Vec3::Z).abs_diff_eq(wanted, 0.01), "{eye:?}: {:?}", turn * Vec3::Z);
+            assert!((turn * Vec3::Y).abs_diff_eq(-Vec3::Z, 1e-4), "it still lies along its way");
+        }
+        // The emitter's turn is in the way it flies; the roll takes no more of it.
+        s.turn3 = Some([3.14159, 0., 0.]);
+        let turn = mesh_turn("stretched", &s, Quat::IDENTITY, Vec3::new(1., 0.25, 2.8));
+        assert!((turn * Vec3::Z).abs_diff_eq(Vec3::new(0.97, 0.24, 0.), 0.01), "{:?}", turn * Vec3::Z);
+    }
 
     #[test]
     fn a_mesh_is_made_as_large_as_its_file_says_each_way() {
@@ -694,9 +716,9 @@ mod tests {
         let made = made_move::Made::parse(text).expect("the made-up move reads");
         let mut s = made.sprites(10., |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. }).remove(0);
         s.along = Some([0., 0., 1.]);
-        let end = mesh_turn("stretched", &s, Quat::IDENTITY) * Vec3::Y;
+        let end = mesh_turn("stretched", &s, Quat::IDENTITY, Vec3::X) * Vec3::Y;
         assert!(end.abs_diff_eq(Vec3::Z, 1e-4), "{end:?}");
-        assert!((mesh_turn("mesh", &s, Quat::IDENTITY) * Vec3::Y).abs_diff_eq(Vec3::Y, 1e-4), "one that is not stretched stands as made");
+        assert!((mesh_turn("mesh", &s, Quat::IDENTITY, Vec3::X) * Vec3::Y).abs_diff_eq(Vec3::Y, 1e-4), "one that is not stretched stands as made");
     }
     /// A particle's picture is drawn far larger than its pixels: read with the loader's own default (nearest) its edges are steps.
     #[test]
