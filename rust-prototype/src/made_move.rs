@@ -929,7 +929,7 @@ impl Made {
         }
         // Of records of one frame with two numbers the lower one plays; of two cameras numbered 112 and 113 the nearer one, a
         // stand-in for a choice the files do not show (moves/FORM.md, `variant`).
-        let far = |s: &Step| if s.what == "camera_to" && matches!(s.variant, 112 | 113) { (0..3).map(|i| (s.pos[i] - s.look[i]).powi(2)).sum() } else { 0_f32 };
+        let far = |s: &Step| if matches!(s.what.as_str(), "camera_to" | "camera_spot") && matches!(s.variant, 112 | 113) { (0..3).map(|i| (s.pos[i] - s.look[i]).powi(2)).sum() } else { 0_f32 };
         let lowest: Vec<bool> = steps
             .iter()
             .map(|s| !steps.iter().any(|o| o.what == s.what && o.at == s.at && o.handle == s.handle && o.variant != s.variant && (far(o), o.variant) < (far(s), s.variant)))
@@ -1041,7 +1041,7 @@ impl Made {
     /// Whether the move's file places the camera anywhere (a `camera_reset` alone places nothing). One that never does is seen
     /// from the battle's home view for its length (D-1725).
     pub fn places_camera(&self) -> bool {
-        self.steps.iter().any(|s| matches!(s.what.as_str(), "camera_to" | "camera_pos" | "camera_pan" | "camera_orbit"))
+        self.steps.iter().any(|s| matches!(s.what.as_str(), "camera_to" | "camera_spot" | "camera_pos" | "camera_pan" | "camera_orbit"))
     }
 
     /// The camera at a frame: a step that takes no time is a cut.
@@ -1058,6 +1058,8 @@ impl Made {
             }
             let to = match s.what.as_str() {
                 "camera_to" => Some(Shot { who: s.who, node: s.node, eye: s.pos, look: s.look, fov: s.fov, own: false }),
+                // From a standing place: the user's (0), the target's (1), between them (2), by the place's own node.
+                "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false }),
                 "camera_reset" => None,
                 // Beside (or instead of) the camera before it. With none before it, a place beside is beside the battle's own (a
                 // reading: the axes taken are the user's); a place instead of it says nothing we can place.

@@ -88,7 +88,13 @@ const GAME_LENS_DEGREES: f32 = 34.5;
 /// Where the camera stands, what it looks at and its lens for a move's shot; the battle's own (`own`) with none.
 fn shot_pose(shot: Option<Shot>, anchor: impl Fn(usize, u32) -> Anchor, own: (Vec3, Vec3, f32)) -> (Vec3, Vec3, f32) {
     shot.map_or(own, |s| {
-        let a = anchor(s.who, s.node);
+        // Who 2: between the two, facing as the user does (`camera_spot`).
+        let a = if s.who == 2 {
+            let (user, target) = (anchor(0, s.node), anchor(1, s.node));
+            Anchor { pos: std::array::from_fn(|i| (user.pos[i] + target.pos[i]) * 0.5), yaw: user.yaw }
+        } else {
+            anchor(s.who, s.node)
+        };
         // (a shot of the battle's own camera moved: its offsets turn with the one who acts, and it keeps the battle's lens)
         if s.own {
             let by = |offset| Vec3::from(a.place(offset)) - Vec3::from(a.place([0.; 3]));
@@ -777,6 +783,17 @@ mod tests {
 
     /// HYPER BEAM's and HYDRO PUMP's beam is a half shell: laid along its flight and no more, its hollow faced the ground and the
     /// camera saw a level plate edge on. Rolled about its way, its own z axis points at the eye.
+    /// A camera measured from a standing place (`camera_spot`): 5 m before the user at 1 m, looking back level; the same from the
+    /// target's and from between them.
+    #[test]
+    fn a_spot_camera_is_measured_from_the_standing_place() {
+        let anchor = |who: usize, _: u32| Anchor { pos: [0., 0., if who == 0 { 0. } else { 6. }], yaw: 0. };
+        let own = (Vec3::ZERO, Vec3::Z, 1.);
+        let of = |who| shot_pose(Some(Shot { who, node: 0, eye: [0., 100., 500.], look: [0., 100., 0.], fov: 40., own: false }), anchor, own);
+        assert_eq!((of(0).0, of(0).1), (Vec3::new(0., 1., 5.), Vec3::new(0., 1., 0.)));
+        assert_eq!((of(1).0, of(2).0), (Vec3::new(0., 1., 11.), Vec3::new(0., 1., 8.)));
+    }
+
     #[test]
     fn a_stretched_mesh_rolls_to_the_eye_and_a_reaching_card_lies_along_its_way() {
         use super::{drawn, made_move};
