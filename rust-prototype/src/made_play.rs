@@ -537,6 +537,14 @@ pub(super) fn draw(
         }
         (s, &m.files)
     });
+    // A second light at once (a double's send-out): its particles, at its own Pokemon.
+    let second = director.player.second_look.as_ref().and_then(|l| made_move::plays(&l.move_id, false).map(|two| (l.side, two, two.frame(0, l.t))));
+    let drawn = drawn.chain(second.into_iter().flat_map(|(side, two, at)| {
+        let key = director.player.kind_on(side, director.directing(), &screen.battle);
+        let (height, float) = if catalog.has(&key) { (catalog.height(&key), catalog.float_height(&key)) } else { (HEIGHT_M, 0.) };
+        let spot = layout.battler(side);
+        two.sprites(at, move |_, node| anchor_at(hovering(spot, float, node), side, height, node, None)).into_iter().map(move |s| (s, &two.files))
+    }));
     lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", drawn, &camera.0, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), MOVES_FADE, false));
 }
 

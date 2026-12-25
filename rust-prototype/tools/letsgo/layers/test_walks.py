@@ -372,3 +372,14 @@ def test_the_walk_that_brought_one_where_the_next_starts_is_read_off_the_script(
                    "Made_Movement_Step": [RIGHT, 0xFE], "Made_Movement_On": [UP, 0xFE]})
     got = {w["steps"][0]: w.get("after") for w in walks.read(made_place(), field).walks}
     assert got == {"right": None, "up": [((2, 1), field["labels"]["Made_Movement_Step"], (1, 1))]}
+
+
+def test_the_cottages_pokemon_takes_her_last_step_one_cell_inside_the_machine():
+    """The made door's cell is the right machine's front row, not its opening (seen in the game 12-25): FireRed's two ups put her on it, in front
+    of the shut machine, and the up after the door opens takes her through the lit doorway, one cell past it. Ending on the door's cell would
+    have her vanish in front of the machine."""
+    with open(os.path.join(os.path.dirname(__file__), "rows", "r025r0101.json"), encoding="utf-8") as f:
+        rows = json.load(f)["rows"]
+    door = next(r["to"] for r in rows if r.get("named") == [10, 3])
+    wait = next(r["cell"] for r in rows if r.get("event") == "npc:2")
+    assert [wait[0], wait[1] - 3] == [door[0], door[1] - 1]

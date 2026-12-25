@@ -724,9 +724,7 @@ def shows_at_border(name, e, out_dir, info=None):
     picture = e['picture']
     with Image.open(os.path.join(out_dir, picture['file'])) as img:
         red, green, blue, alpha = (mapped(img, info['map']) if info and info['map'] != SAME else img.convert('RGBA')).split()
-    # added or taken light: black shows nothing, where the picture's own colour is the one drawn
-    if e.get('blend') in ('add', 'screen', 'subtract') and not e.get('mix') and e.get('combine') not in ('mix', 'add'):
-        alpha = ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(red, green), blue))
+    alpha = _drawn(red, green, blue, alpha, e)
     across, down = picture.get('across', 1), picture.get('down', 1)
     # A camera file's solid card is a tint the game lays before the lens: it covers the view, so no edge of it is seen.
     if '_cam' in name and alpha.getextrema()[0] >= 250:
@@ -742,21 +740,59 @@ def borders(name, e, out_dir):
     from PIL import Image
     with Image.open(os.path.join(out_dir, e['picture']['file'])) as img:
         red, green, blue, alpha = img.convert('RGBA').split()
-    if e.get('blend') in ('add', 'screen', 'subtract') and not e.get('mix') and e.get('combine') not in ('mix', 'add'):
-        from PIL import ImageChops
-        alpha = ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(red, green), blue))
+    alpha = _drawn(red, green, blue, alpha, e)
     across, down = e['picture'].get('across', 1), e['picture'].get('down', 1)
     if e['picture'].get('quarter'):
         across, down = down, across
     return _shown(alpha, across, down, e)
 
 
+def _drawn(red, green, blue, alpha, e):
+    """How much each point of a card shows, as it is drawn: its alpha (under the cut word the particle's alpha less twice what the
+    picture's lacks of one), and where it is added, taken away or multiplied, the colour that is drawn there: the picture times the
+    first colour, or the two colours mixed by it, or that plus the second (the largest of each colour over its life)."""
+    from PIL import ImageChops
+    most = lambda keys, none: [min(max((k[c] for k in keys), default=none), 1.0) if keys else none for c in (1, 2, 3)]
+    if e.get('alpha_cut'):
+        first = max((k[1] for k in e.get('alpha') or ()), default=1.0)
+        alpha = alpha.point(lambda v: max(0, min(255, round(first * 255 - (255 - v) * 2))))
+    blend = e.get('blend')
+    if blend not in ('add', 'screen', 'subtract', 'multiply'):
+        return alpha
+    mixed = 'mix' if e.get('mix') or e.get('combine') == 'mix' else e.get('combine')
+    one, two = most(e.get('colour'), 1.0), most(e.get('colour_2'), 0.0)
+    drawn = []
+    for channel, c0, c2 in zip((red, green, blue), one, two):
+        if mixed == 'mix':
+            drawn.append(channel.point(lambda v: round(max(0.0, min(255.0, c2 * 255 + (c0 - c2) * v)))))
+        elif mixed == 'add':
+            drawn.append(channel.point(lambda v: round(min(255.0, c0 * v + c2 * 255))))
+        else:
+            drawn.append(channel.point(lambda v: round(c0 * v)))
+    r, g, b = drawn
+    if blend == 'multiply':             # white changes nothing behind it
+        return ImageChops.multiply(alpha, ImageChops.invert(ImageChops.darker(ImageChops.darker(r, g), b)))
+    return ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(r, g), b))
+
+
 def _shown(alpha, across, down, e):
     width, height = alpha.width // across, alpha.height // down
-    shows = 127 if e.get('alpha_cut') else 32   # the cut takes what is under half
+    shows = 32
     sides = ((0, 0, 1, height), (width - 1, 0, width, height), (0, 0, width, 1), (0, height - 1, width, height))
-    return max(sum(cell.crop(side).getextrema()[1] > shows for side in sides)
-               for cell in (alpha.crop((x * width, y * height, (x + 1) * width, (y + 1) * height)) for x in range(across) for y in range(down)))
+    cells = (alpha.crop((x * width, y * height, (x + 1) * width, (y + 1) * height)) for x in range(across) for y in range(down))
+    return max(sum(cell.crop(side).getextrema()[1] > shows for side in sides) if _edge(cell) >= WISP else 0 for cell in cells)
+
+
+# The share of a cell's border (its points over 32, their alpha summed, against every point full) under which it shows a wisp and
+# no edge: between the largest wisp read (0.0123) and the smallest real edge (0.08); the figure is ours.
+WISP = 0.03
+
+
+def _edge(cell):
+    width, height = cell.size
+    strips = [(0, 0, width, 1), (0, height - 1, width, height), (0, 1, 1, height - 1), (width - 1, 1, width, height - 1)]
+    points = [v for box in strips if box[2] > box[0] and box[3] > box[1] for v in cell.crop(box).tobytes()]
+    return sum(v for v in points if v > 32) / (255 * len(points)) if points else 0.0
 
 
 def _apart_one(name, e, told, infos, out_dir):
@@ -934,13 +970,34 @@ def card(e):
         and ('shift' not in e or 'unmasked' in e)
 
 
-def open_cards(files, out_dir, stretched=()):
+def sides_shown(name, e, out_dir):
+    """Which borders (0 left, 1 right, 2 upper, 3 lower) the emitter's picture shows at, in any cell."""
+    from PIL import Image
+    with Image.open(os.path.join(out_dir, e['picture']['file'])) as img:
+        alpha = _drawn(*img.convert('RGBA').split(), e)
+    across, down = e['picture'].get('across', 1), e['picture'].get('down', 1)
+    width, height = alpha.width // across, alpha.height // down
+    sides = ((0, 0, 1, height), (width - 1, 0, width, height), (0, 0, width, 1), (0, height - 1, width, height))
+    return {i for x in range(across) for y in range(down) for i, side in enumerate(sides)
+            if alpha.crop((x * width, y * height, (x + 1) * width, (y + 1) * height)).crop(side).getextrema()[1] > 32}
+
+
+def rooted(name, e, out_dir):
+    """Whether the card is rooted at a border (its pivot lies on it) and its picture shows at that one border alone: a half shape
+    that stands there (a reading of what a root is)."""
+    up = (e.get('pivot') or (0, 0, 0))[1]
+    return abs(up) >= 0.45 and not e['picture'].get('quarter') and sides_shown(name, e, out_dir) == {3 if up > 0 else 2}
+
+
+def open_cards(files, out_dir, stretched=(), grids=None):
     """Marks each flat particle of `files` whose picture still shows at the border of a cell: its card's straight edges are seen
     (the shape is another picture's, not read). A mesh has its own shape and a trail its own rule (`square_ends`).
     A sheet drawn twice along an axis is taken to hold half as many cells there where that closes the card (a reading from the
     pictures: four told and drawn twice is a sheet of two whole puffs). So for a streak too (two told and drawn twice is one
     whole burst, not its two halves), which is otherwise not marked: its ends are its own shape.
-    A file of `stretched` is a card drawn out from its root by a length step: it is meant to touch that one border."""
+    A file of `stretched` is a card drawn out from its root by a length step: it is meant to touch that one border; so is a card
+    whose pivot is on the border it shows at. A card still open whose sheet other emitters of the game say another way (`grids`
+    {(picture, cells): {(across, down)}}, its `sheet_of`), and closed that way, takes it."""
     for name, emitters in files.items():
         for e in emitters:
             drawn = e.get('picture', {}).pop('drawn', None)
@@ -950,8 +1007,21 @@ def open_cards(files, out_dir, stretched=()):
                 e['picture']['across'], e['picture']['down'] = drawn
                 if shows_at_border(name, e, out_dir):
                     e['picture']['across'], e['picture']['down'] = told
-            if card(e) and shows_at_border(name, e, out_dir) and not (name in stretched and borders(name, e, out_dir) == 1):
-                e['open_card'] = True
+            # A bending card's picture is how far it bends, no colour (the player lets it fall to nothing at its rim); a card whose
+            # alpha is nothing its whole life is never drawn.
+            unseen = e.get('distorts') or (e.get('alpha') and not any(k[1] > 0 for k in e['alpha']))
+            sheet = e.pop('sheet_of', None)
+            if not (card(e) and not unseen and shows_at_border(name, e, out_dir)):
+                continue
+            told = e['picture'].get('across', 1), e['picture'].get('down', 1)
+            for way in sorted((grids or {}).get((sheet, told[0] * told[1]), set()) - {told}):
+                e['picture']['across'], e['picture']['down'] = way
+                if not shows_at_border(name, e, out_dir):
+                    break
+                e['picture']['across'], e['picture']['down'] = told
+            else:
+                if not (name in stretched and borders(name, e, out_dir) == 1) and not rooted(name, e, out_dir):
+                    e['open_card'] = True
 
 
 def split(numbers, lets_go_has, diamond_has):
@@ -1098,6 +1168,10 @@ STAND_INS = {6: ('glint',),             # PAY DAY
              # Held by open cards alone; each keeps most of its parts without them (reports/held-moves-causes-1225).
              **{n: ('open',) for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)},
              231: ('glint',)}           # IRON TAIL
+
+
+# Held whatever the gate says, until what they lack is drawn. 143, SKY ATTACK: a tail card would wear one picture without its mask.
+HELD = (143,)
 
 
 def leave_out(move, models, names):
@@ -1288,7 +1362,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
             from . import bd_particles
             bd_particles.settle(files, grids)
         square_ends(files, out_dir)
-        open_cards(files, out_dir)
+        open_cards(files, out_dir, grids=grids)
         if gated and lacks(move, files, models):
             continue
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
@@ -1492,10 +1566,10 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
         if 'black' in stood:
             leave_out(made['move'], made['models'], [n for n in made['models']
                                                      if black_part({n: made['models'][n]}, manifest.get('models', {}), lambda source: materials_of(waza, source))])
-        if gated and lacks(made['move'], made['files'], made['models'], made['states'],
+        if gated and (number in HELD or lacks(made['move'], made['files'], made['models'], made['states'],
                            black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
                            unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
-                           'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
+                           'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)))):
             held.add(number)
             continue
         # The rest of the move plays without them.

@@ -842,7 +842,7 @@ mod tests {
     /// cmd starts ping, which holds the output file open: once the job ends, nothing does.
     fn helper_with_a_child(out: &Path) -> (std::process::Child, Option<ProcessTree>) {
         let mut cmd = hidden("cmd.exe");
-        cmd.raw_arg(format!("/c ping -n 30 127.0.0.1 > \"{}\"", out.display()));
+        cmd.raw_arg(format!("/c ping -n 600 127.0.0.1 > \"{}\"", out.display()));
         let child = cmd.spawn().unwrap();
         let tree = ProcessTree::adopt(&child);
         for _ in 0..100 {
@@ -856,11 +856,17 @@ mod tests {
         (child, tree)
     }
 
+    /// Windows ends a closed job's programs in its own time, seconds late on a PC short of memory: the bound is far above
+    /// that and only a file that stays held fails.
     fn deletable_soon(file: &Path) -> bool {
-        (0..40).any(|_| {
+        let asked = std::time::Instant::now();
+        while std::fs::remove_file(file).is_err() {
+            if asked.elapsed() > std::time::Duration::from_secs(60) {
+                return false;
+            }
             std::thread::sleep(std::time::Duration::from_millis(50));
-            std::fs::remove_file(file).is_ok()
-        })
+        }
+        true
     }
 
     #[test]
