@@ -198,6 +198,17 @@ fn is_grass_card(shader: &str, alpha_mode: &AlphaMode, double_sided: bool) -> bo
     shader.starts_with("FieldGrassShader") && matches!(alpha_mode, AlphaMode::Mask(_)) && double_sided
 }
 
+/// A two-sided leaf or petal (a cut-out of a tree shader, or of the plain object shader where the file marks foliage or the
+/// material is a flower's) keeps its front's shading on its back: the game draws both faces and turns no normal round.
+fn keep_front_shading(std: &mut StandardMaterial, lg: &serde_json::Value, name: &str) {
+    let shader = lg["shader"].as_str().unwrap_or("");
+    let green = shader.starts_with("FieldTreeShader") || shader == "FieldObjectShader" && (lg["foliage"].as_u64() == Some(1) || name.contains("flower"));
+    if green && std.double_sided && matches!(std.alpha_mode, AlphaMode::Mask(_)) {
+        // (`cull_mode` stays none: both faces are still drawn)
+        std.double_sided = false;
+    }
+}
+
 /// Whether the entity of a material with these flags casts no shadow (a grass card).
 fn casts_no_shadow(flags: u32) -> bool {
     flags & F_CARD != 0
@@ -1316,6 +1327,7 @@ pub(super) fn swap(
         let scroll: Vec<f32> = lg["scroll"].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
         let sc = |i: usize| *scroll.get(i).unwrap_or(&0.);
         let mut std = base.clone();
+        keep_front_shading(&mut std, lg, material_name.map_or("", |n| n.0.as_str()));
         let turn = picture_turn(shader, kind, material_name.map_or("", |n| n.0.as_str()), &path.to_string(), upright());
         if turn { flags |= F_V_TURNED; }
         std.uv_transform = turned_uv_transform(turn, std.uv_transform);
@@ -3876,6 +3888,25 @@ mod card_tests {
         let after = &block[at..];
         assert!(after.contains("pbr_input.N = normalize(in.world_normal)"), "N from the vertex normal");
         assert!(after.contains("pbr_input.world_normal = normalize(in.world_normal)"), "world_normal from the vertex normal");
+    }
+
+    /// BUG-498cdd1b: Cinnabar's blossoms were black inside at dusk. A cup's petals are wound against their stored normals, which
+    /// point up and out: Bevy turns the normal round on the face it takes for the back, and the inside was lit from below.
+    #[test]
+    fn a_two_sided_leaf_or_petal_keeps_its_fronts_shading_on_its_back() {
+        let cut = AlphaMode::Mask(0.5);
+        let made = |shader: &str, name: &str, foliage: u64, mode: AlphaMode| {
+            let mut std = StandardMaterial { alpha_mode: mode, double_sided: true, cull_mode: None, ..default() };
+            keep_front_shading(&mut std, &serde_json::json!({"shader": shader, "foliage": foliage}), name);
+            (std.double_sided, std.cull_mode.is_none())
+        };
+        // (not turned on the back, and still drawn from both sides)
+        assert_eq!(made("FieldObjectShader", "flower12_flo", 0, cut), (false, true), "the blossom");
+        assert_eq!(made("FieldTreeShader04", "flower12_sha", 0, cut), (false, true), "its stem and leaves");
+        assert_eq!(made("FieldObjectShader", "plant01_area02", 1, cut), (false, true), "a plant the file marks as foliage");
+        assert_eq!(made("FieldObjectShader", "poster01_area06", 0, cut), (true, true), "a poster is neither");
+        assert_eq!(made("FieldWaterShader01", "sea_com", 1, cut), (true, true));
+        assert_eq!(made("FieldTreeShader01", "tree01_01_com", 1, AlphaMode::Blend), (true, true), "no cut-out");
     }
 
     #[test]
