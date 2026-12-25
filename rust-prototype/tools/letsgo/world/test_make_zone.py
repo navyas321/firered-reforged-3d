@@ -4105,6 +4105,23 @@ def test_a_thing_two_cells_wide_hangs_clear_of_the_furniture_over_both():
     assert make_zone.hung_place(shelf, cells, 3, 2, 0.8, {2}, 2)[0] == 5, "nor on another hung thing"
 
 
+def test_a_map_on_a_wall_row_under_a_bookshelf_moves_as_one_hung_behind_it_does(monkeypatch):
+    """BUG-893e1a13, the Saffron house: the map's own cell is the wall's row under the shelf, so it faced off that cell and stayed behind it."""
+    monkeypatch.setattr(make_zone, 'furniture_faces', lambda model, origin: [[(3, 0.0, 2), (4, 2.3, 2), (4, 2.3, 3)]])
+
+    class Pieces:
+        low = {}
+
+        def part(self, *a, **k):
+            return 'pieces/map.glb', set(), 1.0, True
+
+        by_rule = part
+    zone = dict(zone='z', kind='room', origin=[0, 0], cells=['       ', '#######', '.......'], furniture=[dict(name='shelf', cells=[[3, 1]])])
+    out, _ = make_zone.make_things([('act', dict(cell=[3, 1], behavior=0x85))], zone, dict(groups=[]), None, None, Pieces(), 'w', print)
+    assert [round(r['at'][0], 1) for r in out] != [3.5], out
+    assert len(out) == 1 and out[0]['at'][2] == 2.0, out
+
+
 def test_a_cave_s_corner_cut_is_not_buried_in_the_slope():
     """The corner cut leans from its cell's edges to the middle already: moved back with the straight cuts it lay inside the slope, and a one-cell
     east or west face was the smooth made one."""
