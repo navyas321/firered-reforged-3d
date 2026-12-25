@@ -54,6 +54,9 @@ pub struct Step {
     pub power_from: f32,
     pub power_to: f32,
     pub toward: usize,
+    /// `model_turn_to`: degrees added to the turn, and whether the model also tips up or down to the point.
+    pub degrees: f32,
+    pub vertical: u32,
     /// A special turn's spot (1: the middle of the other side).
     pub spot: u32,
     /// The effect model (its handle) a particle is sent to or goes with; -1 on a follow step: that one lets it go.
@@ -1314,7 +1317,19 @@ impl Made {
                     (clip, began) = (index, p.at);
                 }
             }
-            let (pos, yaw) = self.placed("model", s.handle, frame, &anchor);
+            let (pos, mut yaw) = self.placed("model", s.handle, frame, &anchor);
+            // Turned to face a Pokemon: the way is taken once, from where the model stood at that step, and stands in place of
+            // the facing of its place.
+            let mut tip = 0.;
+            if let Some(p) = held("model_turn_to") {
+                let from = self.placed("model", s.handle, p.at, &anchor).0;
+                let at = anchor(p.toward.min(1), p.node).pos;
+                let way: [f32; 3] = std::array::from_fn(|i| at[i] - from[i]);
+                yaw = way[0].atan2(way[2]) + p.degrees.to_radians();
+                if p.vertical != 0 {
+                    tip = (-way[1]).atan2(way[0].hypot(way[2]));
+                }
+            }
             // A turn that is relative adds to the one before it.
             let mut turn = [0.; 3];
             for p in self.steps.iter().filter(|p| p.what == "model_turn" && p.handle == s.handle && p.at <= frame) {
@@ -1329,7 +1344,7 @@ impl Made {
                 handle: s.handle,
                 file: file.clone(),
                 pos,
-                rot: [x, yaw + y, z],
+                rot: [tip + x, yaw + y, z],
                 scale: self.along("model_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]),
                 clip,
                 light: self.light(s.handle, frame, anchor(0, 0).yaw),
@@ -2397,6 +2412,38 @@ mod tests {
         assert!((at(30.)[0].pos[1] - 3.).abs() < 1e-4);
         assert!((at(45.)[0].rot[1] - std::f32::consts::PI).abs() < 1e-4);
         assert!(at(50.).is_empty());
+    }
+
+    /// A needle sent from the user's mouth to the target's body points at the body all the way (it turned to the target's own
+    /// facing, back at the user, the frame it set off).
+    #[test]
+    fn a_model_told_to_face_a_pokemon_points_at_it_from_where_it_stood() {
+        let points = |who: usize, node: u32| match (who, node) {
+            (0, 2) => Anchor { pos: [0., 1., 1.], yaw: std::f32::consts::PI },
+            (1, 5) => Anchor { pos: [0., 0.4, -2.], yaw: 0. },
+            _ => anchor(who, node),
+        };
+        let forward = |turn: &str, frame: f32| {
+            let m = Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":60,"end":30,"steps":[
+                    {{"at":0,"to":30,"do":"model","handle":1,"file":"made.gfbmdl"}},
+                    {{"at":0,"to":0,"do":"model_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}},
+                    {turn}
+                    {{"at":2,"to":19,"do":"model_place","handle":1,"who":1,"node":5,"pos":[0,0,0]}}]}},
+                  "files":{{}},"models":{{"made.gfbmdl":"models/made.glb"}}}}"#
+            ))
+            .expect("the made-up move reads");
+            let [x, y, _] = m.models(frame, points)[0].rot;
+            [x.cos() * y.sin(), -x.sin(), x.cos() * y.cos()]
+        };
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 0.01);
+        let turned = |vertical: u32, degrees: f32| format!(r#"{{"at":0,"to":0,"do":"model_turn_to","handle":1,"toward":1,"node":5,"degrees":{degrees},"vertical":{vertical}}},"#);
+        for frame in [0., 10., 19.] {
+            assert!(near(forward(&turned(1, 0.), frame), [0., -0.196, -0.981]), "{frame}: {:?}", forward(&turned(1, 0.), frame));
+            assert!(near(forward(&turned(0, 0.), frame), [0., 0., -1.]));
+            assert!(near(forward(&turned(0, 180.), frame), [0., 0., 1.]));
+        }
+        assert!(near(forward("", 10.), [0., 0., 1.]));
     }
 
     #[test]

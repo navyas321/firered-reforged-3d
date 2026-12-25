@@ -103,6 +103,10 @@ KINDS = [
     K('model_move', 0x50, 'ModelMovePosition', moved('pos')),
     K('model_scale', 0x54, 'ModelScale', scaled()),
     K('model_turn', 0x55, 'ModelRotate', turned()),
+    # The twin of 0x40 by place and length, with the very values of Brilliant Diamond's command in the same moves: the model turns to
+    # face that Pokemon's point; `degrees` added to the turn (a reading), `vertical`: it tips up or down to it too.
+    K('model_turn_to', 0x56, 'ModelRotatePoke', [('toward', 'i', 0, 'dirPoke'), ('node', 'i', 1, 'node'), ('degrees', 'f', 2, 'ofs'),
+                                                 ('vertical', 'i', 3, 'vertical'), ease(4)]),
     K('model_visible', 0x5a, 'ModelVisible', [('visible', 'i', 0, 'visible')], True),
     K('model_state', 0x6a, 'ModelCahngeAnimationState', [('state', 's', None, 'state')], True),
     K('model_clip', 0x67, 'DprModelAnimationPlayIndex', [('index', 'i', None, 'index')]),

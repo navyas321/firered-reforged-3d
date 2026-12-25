@@ -1011,6 +1011,10 @@ def test_a_trail_that_fades_out_at_its_tail_is_not_held_for_that_end(tmp_path):
     assert marked([[0.0, 1.0]]) and not marked([[0.0, 1.0], [1.0, 0.0]])
 
 
+def test_the_game_is_said_to_play_a_models_turn_to_a_pokemon_and_no_longer_a_drawing_mode():
+    assert 'model_turn_to' in made.PLAYED and 'model_mode' not in made.PLAYED
+
+
 def test_thunder_wave_is_made_without_its_unnamed_command():
     assert made.STAND_INS.get(86) == ('0x1b',)
 
