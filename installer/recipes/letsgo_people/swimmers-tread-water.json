@@ -1,0 +1,7 @@
+{
+  "id": "swimmers-tread-water",
+  "areas": ["tr0036_00_swimmerm", "tr0037_00_swimmerf", "tr0037_02_swimmerf"],
+  "changes": "Setup lends the three swimmer models the player's own treading-water motion",
+  "gains": "Swimmers can tread water upright",
+  "at": "2.1.6"
+}
