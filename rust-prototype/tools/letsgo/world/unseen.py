@@ -36,9 +36,12 @@ def rows_of(zone, layers):
 
 
 def alike(candidates, walked, tops):
-    """Those of `candidates` whose top ({cell: (material, height)}) is a walked neighbour's."""
+    """Those of `candidates` whose top ({cell: (material, height)}) is a walked neighbour's, and which have no walked neighbour LEVEL or more
+    below them: there the cell is a ledge's rim, seen by its drop (Let's Go's own: Seafoam B4F)."""
     same = lambda a, b: a in tops and b in tops and tops[a][0] == tops[b][0] and abs(tops[a][1] - tops[b][1]) < LEVEL
-    return [(x, z) for x, z in candidates if any((x + dx, z + dz) in walked and same((x, z), (x + dx, z + dz)) for dx, dz in NEAR)]
+    drop = lambda a, b: a in tops and b in tops and tops[a][1] - tops[b][1] >= LEVEL
+    near = lambda x, z: [c for c in ((x + dx, z + dz) for dx, dz in NEAR) if c in walked]
+    return [a for a in candidates if any(same(a, b) for b in near(*a)) and not any(drop(a, b) for b in near(*a))]
 
 
 def parts(path):
