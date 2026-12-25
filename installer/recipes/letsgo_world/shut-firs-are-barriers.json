@@ -1,0 +1,7 @@
+{
+ "id": "shut-firs-are-barriers",
+ "areas": ["road002_1", "road009", "road014", "road016_1", "town002", "town004"],
+ "changes": "Where FireRed keeps a way shut with a line of trees that Let's Go does not have, a barrier stands there instead of a row of equal firs",
+ "gains": "Open views on Route 2, Route 9, Route 14, Route 16 and Cerulean City where rows of firs stood across the road, and Viridian City's ledge can be hopped again",
+ "at": "2.1.1"
+}

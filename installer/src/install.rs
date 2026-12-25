@@ -585,7 +585,11 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             let made: Vec<_> = lg_groups
                 .iter()
                 .map(|g| {
-                    let n = crate::notes::note(&g.group, lg_sources.clone(), if g.group == "letsgo_pokemon" { added.trim_end_matches('.') } else { "" });
+                    let mut counts = if g.group == "letsgo_pokemon" { added.trim_end_matches('.').to_string() } else { String::new() };
+                    if counts.is_empty() && g.group == "letsgo_pokemon" {
+                        counts = old.iter().find(|o| o.group == g.group).map_or_else(String::new, |o| o.counts.clone());
+                    }
+                    let n = crate::notes::note(&g.group, lg_sources.clone(), &counts);
                     crate::notes::with_stopped(n, &old, g.areas.as_deref(), stopped_of(&g.group, &cx.stopped))
                 })
                 .collect();
@@ -2365,6 +2369,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         }
         cmd.env_remove("FR3D_IMPORT_BESIDE");
         world_areas(&mut cmd, groups);
+        let kinds = pokemon_kinds(&mut cmd, groups);
         bd_for_world(&mut cmd, bd.map(|bd| (bd.game.path.as_path(), bd.update.as_ref().map(|u| u.path.as_path()), bd.keys.path.as_path())), scripts);
         // import_all.py prints "== <script>" as it starts each of its stages.
         // The bar of this step only grows (setup-map-count): a line without a count, or a pass that counts from 1 again, never moves it back.
@@ -2393,7 +2398,8 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             format!("{}{again}", letsgo_stop_message(cx.stop.as_ref(), scripts))
         })?;
         // The count is the importer's last line, so it is read once the importer has ended.
-        added = pokemon_count(&output);
+        // A run for named kinds has no count of them all to say.
+        added = if kinds { String::new() } else { pokemon_count(&output) };
         crate::goes_on::strip(work);
         cx.mark("Let's Go: copying what was made into the game's folder");
         if writes_letsgo {
@@ -2649,6 +2655,19 @@ fn world_areas(cmd: &mut std::process::Command, groups: &[crate::notes::Recipe])
             cmd.env("FR3D_LETSGO_WORLD_AREAS", format!("all:{:016x}", rows.finish()));
         }
     }
+}
+
+/// The kinds an update's Pokémon rows name (`areas`, keys): the stage makes those alone, over the copy of the game's models. Only when the people are not
+/// made with them: then the models' folder starts empty and every kind is made. True when the stage was told.
+fn pokemon_kinds(cmd: &mut std::process::Command, groups: &[crate::notes::Recipe]) -> bool {
+    cmd.env_remove("FR3D_LETSGO_POKEMON_KINDS");
+    if groups.iter().any(|g| g.group == "letsgo_people") {
+        return false;
+    }
+    let kinds = groups.iter().find(|g| g.group == "letsgo_pokemon").and_then(|g| g.areas.as_ref()).filter(|k| !k.is_empty());
+    let Some(kinds) = kinds else { return false };
+    cmd.env("FR3D_LETSGO_POKEMON_KINDS", kinds.join(","));
+    true
 }
 
 /// A whole world made without Brilliant Diamond's files (no `dressed` mark) is made again once the player has added them: its records leave
@@ -4522,6 +4541,24 @@ mod tests {
         assert!(handed(&[row("letsgo_world", None)])[0].starts_with("all:"), "the whole world: every place made again");
         assert!(handed(&[row("letsgo_world", Some(vec![]))]).is_empty(), "no place named: the records stand");
         assert!(handed(&[row("letsgo_rooms", Some(vec!["road001"]))]).is_empty());
+    }
+
+    #[test]
+    fn an_updates_pokemon_row_hands_the_stage_its_kinds_alone() {
+        let row = |group: &str, areas: Option<Vec<&str>>| {
+            let mut r = crate::notes::recipes().remove(0);
+            r.group = group.into();
+            r.areas = areas.map(|a| a.into_iter().map(String::from).collect());
+            r
+        };
+        let handed = |groups: &[crate::notes::Recipe]| {
+            let mut cmd = std::process::Command::new("x");
+            super::pokemon_kinds(&mut cmd, groups);
+            cmd.get_envs().filter_map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned())).collect::<Vec<_>>()
+        };
+        assert_eq!(handed(&[row("letsgo_pokemon", Some(vec!["snorlax"]))]), ["snorlax"]);
+        assert!(handed(&[row("letsgo_pokemon", None)]).is_empty(), "no names: every kind");
+        assert!(handed(&[row("letsgo_pokemon", Some(vec!["snorlax"])), row("letsgo_people", None)]).is_empty(), "the people are made too: the models folder starts empty");
     }
 
     /// An update's new rows, one of them saying "all", hand the stage the whole world by name; rows that name places hand it those alone.

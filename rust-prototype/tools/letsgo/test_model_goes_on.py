@@ -74,6 +74,19 @@ def pokemon_world(monkeypatch, root, stop_at=None):
     return conv
 
 
+def test_an_updates_named_kinds_are_the_only_ones_made(tmp_path, monkeypatch):
+    models = str(tmp_path / 'assets' / 'models')
+    pokemon_world(monkeypatch, tmp_path)
+    pokemon.main('romfs')
+    for e in os.listdir(os.path.join(models, '.made')):      # Setup's copy of the game's models holds no records
+        os.remove(os.path.join(models, '.made', e))
+    again = pokemon_world(monkeypatch, tmp_path)
+    monkeypatch.setenv('FR3D_LETSGO_POKEMON_KINDS', 'bb')
+    pokemon.main('romfs')
+    assert again.made == ['bb.glb.new', 'bb_shiny.glb.new']
+    assert [e['key'] for e in manifest(models)] == ['aa', 'bb', 'cc'], 'the others keep their entries'
+
+
 def test_a_stop_among_the_pokemon_makes_only_what_was_not_whole(tmp_path, monkeypatch):
     models = str(tmp_path / 'assets' / 'models')
     pokemon_world(monkeypatch, tmp_path, stop_at=4)      # aa and its shiny, bb; stopped in bb's shiny

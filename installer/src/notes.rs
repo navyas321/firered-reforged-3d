@@ -549,7 +549,9 @@ fn to_make_of(table: Vec<Recipe>, dir: &Path, from: &str, sources: &[Source], ag
 /// R1). The other groups' scripts make their whole group.
 /// Brilliant Diamond's Pokémon (review of D-1291, proposal 4): a row names kinds by their national number ("282"), and only those are made again,
 /// over the game's models list, whose other entries are kept (the importer's `--kinds`). A row that changes nothing already installed names "none".
-const AREA_GROUPS: [(&str, &str); 3] = [("letsgo_scenery", "letsgo/scenery.json"), ("bdsp_pokemon", "models/slice-models.json"), ("letsgo_world", "letsgo/world/index.json")];
+/// Let's Go's Pokémon: a row names the kinds it covers by their keys ("snorlax"), and only those are made again over the game's models list. A row
+/// that says "all" or "none" names none: the whole group, as before.
+const AREA_GROUPS: [(&str, &str); 4] = [("letsgo_pokemon", "models/slice-models.json"), ("letsgo_scenery", "letsgo/scenery.json"), ("bdsp_pokemon", "models/slice-models.json"), ("letsgo_world", "letsgo/world/index.json")];
 /// What a row's `areas` says when the rows the install lacks change nothing in the files it already holds (only what a new install makes).
 pub const NO_AREAS: &str = "none";
 /// What a Brilliant Diamond row names when its change is written on the models already made (their numbers measured again, no game file opened):
@@ -584,7 +586,7 @@ fn areas_to_make(r: &Recipe, notes: &[Note], dir: &Path, given: &[(u64, String)]
     // The importer makes some areas over the game's manifest and keeps the entries of the rest: a manifest that is gone or cannot be read
     // leaves it nothing to keep, so the whole group is made (the same rule the item pictures' listings follow).
     let manifest = std::fs::read_to_string(dir.join("assets").join(listing)).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
-    if !manifest.is_some_and(|m| m.is_object() || (r.group == "bdsp_pokemon" && m.is_array())) {
+    if !manifest.is_some_and(|m| m.is_object() || (matches!(r.group.as_str(), "bdsp_pokemon" | "letsgo_pokemon") && m.is_array())) {
         return None;
     }
     let note = notes.iter().find(|n| n.group == r.group && !n.sources.is_empty() && key(&n.sources) == given)?;
@@ -594,6 +596,12 @@ fn areas_to_make(r: &Recipe, notes: &[Note], dir: &Path, given: &[(u64, String)]
     let missing = r.missing(note);
     if missing.is_empty() && note.stopped.is_empty() {
         return None;
+    }
+    if r.group == "letsgo_pokemon" {
+        let named = |a: &String| !a.is_empty() && a != "all" && a != NO_AREAS && !STAGE_AREAS.contains(&a.as_str());
+        if !note.stopped.is_empty() || missing.iter().any(|row| row.areas.is_empty() || !row.areas.iter().all(named)) {
+            return None;
+        }
     }
     // The areas a past run could not finish are made again with the rows' (alone, when no row is lacking).
     let mut areas: Vec<String> = note.stopped.clone();
@@ -1219,6 +1227,17 @@ mod tests {
         assert_eq!(to_make_of(by_area(&[("row-a", serde_json::json!(["route3"]))]), &dir, "Let's Go", &both, true).iter().map(|r| r.areas.clone()).collect::<Vec<_>>(), vec![None; 6], "the player asked for it all again: every group whole");
         let other = [Source { name: "game.nsp".into(), size: 8, fingerprint: "abc".into() }, Source { name: "update.nsp".into(), size: 3, fingerprint: "def".into() }];
         assert_eq!(to_make_of(by_area(&[("row-a", serde_json::json!(["route3"]))]), &dir, "Let's Go", &other, false).iter().find(|r| r.group == "letsgo_scenery").unwrap().areas, None, "other game files: the whole group");
+        // A Pokémon row that names its kinds makes those alone; one that says "all" makes every kind, as before.
+        std::fs::create_dir_all(dir.join("assets/models")).unwrap();
+        std::fs::write(dir.join("assets/models/slice-models.json"), b"[]").unwrap();
+        let pokemon = |areas: serde_json::Value| {
+            let mut v: serde_json::Value = serde_json::from_str(RECIPES_JSON).unwrap();
+            let g = v["recipes"].as_array_mut().unwrap().iter_mut().find(|r| r["group"] == "letsgo_pokemon").unwrap();
+            g["rows"].as_array_mut().unwrap().push(serde_json::json!({"id": "row-p", "areas": areas, "gains": "p"}));
+            areas_of(recipes_of(&v.to_string()), "letsgo_pokemon")
+        };
+        assert_eq!(pokemon(serde_json::json!(["snorlax"])), Some(Some(vec!["snorlax".to_string()])));
+        assert_eq!(pokemon(serde_json::json!("all")), Some(None), "a row that names no kind: every kind");
         // Two rows from two branches: the order they were merged in does not matter, and a note that holds one lacks the other.
         let mut one = note("letsgo_effects", both.to_vec(), "");
         one.rows.push("look-route-24-ledges".into());

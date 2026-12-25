@@ -616,7 +616,11 @@ def _one_way(case):
     stood = lambda w: set().union(set(), *(({c} & floor) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & floor) for c in ways[w]))
     stay = {tuple(c) for c in layer["cells"].values()}
     pairs = list(itertools.permutations(sorted(ways), 2))
-    for a, b in ((a, b) for a, b in pairs if b not in connected.get(a, ())):
+    # A door's cell is shut and never "reached", so it is missing from the lists of a way it was never walked to and of one it was: that a way is not
+    # walked to a door is known only of another door that the door itself walks to.
+    door = lambda w: not w.startswith("the ")
+    one_way = lambda a, b: b not in connected.get(a, ()) and (not door(b) or door(a) and a in connected.get(b, ()))
+    for a, b in ((a, b) for a, b in pairs if one_way(a, b)):
         while True:
             path = _walk(floor, stood(a), stood(b), (), pads)
             doors = set().union(set(), *(stood(w) for w in ways))

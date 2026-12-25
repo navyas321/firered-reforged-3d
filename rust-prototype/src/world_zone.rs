@@ -900,6 +900,12 @@ pub fn light_level(folder: &Path, zone: &str) -> Option<f32> {
     kept_json(&folder.join("zones").join(format!("{zone}.json"))).ok()?["light_level"].as_f64().map(|level| level as f32)
 }
 
+/// Whether the zone is one Let's Go draws at full light though it is a cave: its own battle ground is the ice cave's (`arena` of
+/// `zones/<zone>.json`; a rule read from pictures, no file of the game's says a place's amount).
+pub fn lit_whole(folder: &Path, zone: &str) -> bool {
+    kept_json(&folder.join("zones").join(format!("{zone}.json"))).is_ok_and(|json| json["arena"] == "btl_N_caveI")
+}
+
 /// FORM.md's `fog` of `zones/<zone>.json`: the colour, the distances from the eye it grows over, and the box it fills (zone cells and height).
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 pub struct Fog {

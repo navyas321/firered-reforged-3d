@@ -35,7 +35,9 @@ Signs, bushes and trees standing in shade came out almost black; they keep their
 **Game**
 
 - Signs, bushes and other things standing in shade are no longer drawn almost black.
+- The Seafoam Islands and Icefall Cave are lit as brightly as in Let's Go, where they were dark and gloomy.
 - In scenes, a person walking to their place no longer walks through a door and onto other people.
+- SMOG, POISON GAS and SMOKESCREEN send one thick round cloud from the user's mouth toward the target, where it sat on the ground.
 - On Route 24 the TEAM ROCKET man at the end of the bridge battles you whichever side you walk up.
 
 **Maps**
@@ -43,4 +45,7 @@ Signs, bushes and trees standing in shade came out almost black; they keep their
 - Viridian Gym: the walkway to GIOVANNI is no longer covered in black.
 - In Lavender Town the stone path past the western house is back.
 - In Vermilion City the gym's sign stands where a fir tree stood.
+- Rows of identical firs that stood across open roads (Routes 2, 9, 14 and 16, Cerulean City) are barriers now, so the view beyond is open.
+- On Route 12 no CUT tree stands in the sea or on the bridge.
+- The sleeping SNORLAX lies on its back.
 - In Viridian City the sign by the Pokémon Center stands on the ground, not inside the flower box.
