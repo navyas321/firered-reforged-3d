@@ -558,11 +558,15 @@ def cell_waves(romfs, out_dir, cues, sounds=None):
 
 def placed_emitters(data, read):
     """The scene's emitters, each that does not move standing at its own place in the room (`read` with `world`): read from no
-    place, the slide's smoke lay 7 m from where it rises. A part with a path keeps its own."""
+    place, the slide's smoke lay 7 m from where it rises. A part with a path keeps its own. A part its file does not mark to
+    fire once goes on as long as its effect is shown (the machine's windows, lit for 20 frames, were then dark)."""
     emitters = read(data)
     for e, there in zip(emitters, read(data, world=True)):
         if 'path' not in e and 'path' in there:
             e['path'] = there['path']
+        # Where the world's reading keeps a mesh that fires once going too, it gives it its life for its count of frames: not here.
+        if there.get('loop') and there.get('every') == e.get('every'):
+            e.update({k: there[k] for k in ('loop', 'every', 'duration') if k in there})
     return emitters
 
 

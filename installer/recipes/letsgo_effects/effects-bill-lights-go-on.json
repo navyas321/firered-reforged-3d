@@ -1,0 +1,7 @@
+{
+  "id": "effects-bill-lights-go-on",
+  "areas": "all",
+  "changes": "The windows, flashes and sparks of Bill's cell separator stay lit as long as they should",
+  "gains": "Bill's machine lit and sparking through its shots",
+  "at": "2.1.4"
+}
