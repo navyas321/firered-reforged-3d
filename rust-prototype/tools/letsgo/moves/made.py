@@ -201,6 +201,13 @@ def holders(folder, ids):
     return found
 
 
+def own_unnamed(missing, named, pictures):
+    """{id: name} for the one picture id of `missing` that no particle file's table names, where the file that asks for it holds
+    just one picture its own table does not name (`named`), of the `pictures` it holds; else nothing, never a guess."""
+    spare = [name for name in pictures if name not in named]
+    return {next(iter(missing)): spare[0]} if len(missing) == 1 and len(spare) == 1 else {}
+
+
 def give_borrowed(waza, data, out_dir, infos, folder=None, further=None):
     """`borrowed` for the particle file of bytes `data`, its pictures saved under `out_dir`/pictures; what `lay` needs of
     them is added to `infos` {picture name: its row}. `folder`: where the other files lie, else the moves' own."""
@@ -210,7 +217,13 @@ def give_borrowed(waza, data, out_dir, infos, folder=None, further=None):
     if not ids:
         return {}
     held, rows = {}, {}
-    for i, (path, picture) in holders(folder or os.path.join(waza, 'particle'), ids).items():
+    found = holders(folder or os.path.join(waza, 'particle'), ids)
+    table = next((t for t in lg_particle.flatten(lg_particle.walk(data, 0x40)) if t['tag'] == 'GTNT'), None) if ids - set(found) else None
+    if table and own['bntx']:
+        for i, picture in own_unnamed(ids - set(found), list(lg_particle.texture_names(data, table).values()), own['pictures']).items():
+            held[picture] = (data, own)
+            rows[i] = (picture, own['pictures'][picture])
+    for i, (path, picture) in found.items():
         with open(path, 'rb') as f:
             other = f.read()
         reading = lg_particle.read(other)
