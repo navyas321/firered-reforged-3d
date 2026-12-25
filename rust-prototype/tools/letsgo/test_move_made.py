@@ -819,13 +819,15 @@ def test_a_move_with_stand_ins_is_drawn_without_its_unread_parts():
     made.leave_out(move, models, ['glint.gfbmdl'])
     assert models == {'a.gfbmdl': 'models/a.glb'}
     assert [(s['do'], s['handle']) for s in move['steps']] == [('model', 1), ('model_scale', 1), ('particle', 2)]
-    assert made.STAND_INS[159] == ('black', 'glint')
+    assert made.STAND_INS[159] == ('black',)    # its highlight is drawn now (design H2): only the black block is left out
     assert made.lacks(move, {'p.ptcl': []}, models) == []
 
 
 def test_setup_makes_sharpen_without_its_black_part_and_holds_any_other_move_with_the_same_parts(tmp_path, monkeypatch):
     # the whole of `make` on a made-up move: the file is written for 159 with the cube alone; 160 with the same models is held
-    part = lambda **said: {'name': 'm', 'shader': 'FxDefault02', 'colors': {}, 'switches': {}, 'values': {}, 'maps': [], **said}
+    part = lambda **said: {'name': 'm', 'shader': 'FxDefault02', 'colors': {}, 'switches': {}, 'values': {}, 'maps': [], 'textures': ['web'], **said}
+    # The cube's highlight table stands (design H2): it holds no move by itself; 160 is held by its black part.
+    monkeypatch.setattr(made, 'table_picture', lambda waza, source, name, out_dir: 'pictures/lit_%s.png' % name)
     materials = {'cube': [part(switches={'Tex01Enable': True}, maps=[('HighLightTableTex', 0)])],
                  'black': [part(colors={'ConstantColor01': (0.0, 0.0, 0.0)})]}
     held = {name: {'file': 'models/%s.glb' % name, 'complete': True, 'source': name} for name in materials}
@@ -876,12 +878,12 @@ def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, mon
 
 
 def test_a_stood_in_move_drops_only_what_is_named_for_it():
-    assert {n: made.STAND_INS.get(n) for n in (6, 56, 63, 87, 125)} == {6: ('glint',), 56: None, 63: None, 87: ('open',),
-                                                                       125: ('glint',)}      # 0x8c is read, and the beam's cards bend
+    assert {n: made.STAND_INS.get(n) for n in (6, 56, 63, 87, 125)} == {6: None, 56: None, 63: None, 87: ('open',),
+                                                                       125: None}      # 0x8c is read, the beam's cards bend, BONE CLUB's highlight is drawn
     # reports/held-moves-causes-1225: the moves one cause alone holds back, drawn with the stand-in of that cause.
     assert {made.STAND_INS[n] for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)} == {('open',)}
     assert not {14, 20, 35, 122, 128, 134} & set(made.STAND_INS), 'highlight tables get no stand-in until their rule is read (D-1730)'
-    assert made.STAND_INS[231] == ('glint',)    # IRON TAIL: the shine of its tail model is all that is not read
+    assert 231 not in made.STAND_INS    # IRON TAIL: the shine of its tail model is read now (design H2)
     assert 152 not in made.STAND_INS    # CRABHAMMER's water names no picture we read: drawn, it is a flat blue slab over the screen
 
 
@@ -923,18 +925,42 @@ def test_a_card_whose_shape_is_in_a_later_picture_is_cut_by_it_and_no_longer_hel
     assert not any('shapes' in e['picture'] for e in files['p'])
 
 
-def test_a_part_with_a_highlight_table_holds_its_move():
-    """D-1668 choice 3: how the highlight table is looked up is in the compiled shader, so a move with such a part keeps our look."""
-    def part(*maps, shader='FxDefault01'):
-        return {'name': 'm', 'shader': shader, 'maps': [(slot, 0) for slot in maps], 'colors': {}, 'switches': {}, 'values': {}}
+def lit_part(**over):
+    """An effect model's material lit by a shade and a highlight table, as reports/moves-gate-design-1225.md 1.5 names it."""
+    m = {'name': 'm', 'shader': 'FxDefault01', 'textures': ['lt', 'ht'], 'maps': [('LightTableTex', 0), ('HighLightTableTex', 1)],
+         'colors': {'Shadow_Color': (0.557, 0.557, 0.557), 'HighLight_Color': (0.289, 0.134, 0.428), 'FresnelColor': (0.742, 0.344, 0.684),
+                    'LastConstantColor': (0.222, 0.216, 0.13)},
+         'values': {'ShadowRange': 1.081, 'HighLightRange': 1.226, 'FresnelStrengthCol': 53.195, 'FresnelPowerCol': 25.977},
+         'switches': {'LightTableEnable': True, 'HighLightTableEnable': True, 'FresnelEnable': True}}
+    for key, value in over.items():
+        m[key] = dict(m[key], **value) if isinstance(value, dict) else value
+    return m
 
+
+def test_a_part_with_a_highlight_table_says_how_it_is_lit():
+    look = made.look_of([lit_part()], lambda name: 'pictures/lit_%s.png' % name)['m']
+    assert look == {'rim': [0.742, 0.344, 0.684], 'power': 25.977, 'rim_gain': 53.195,
+                    'lit': {'shade': [0.557, 0.557, 0.557], 'shade_range': 1.081, 'shade_table': 'pictures/lit_lt.png',
+                            'glint': [0.289, 0.134, 0.428], 'glint_range': 1.226, 'glint_table': 'pictures/lit_ht.png'}}
+    bare = made.look_of([lit_part(maps=[('HighLightTableTex', 1)], colors={'Shadow_Color': (0.0, 0.0, 0.0)},
+                                  switches={'LightTableEnable': False, 'FresnelEnable': False})], lambda name: name)['m']
+    assert 'shade_table' not in bare['lit'] and bare['lit']['shade'] == [0.0, 0.0, 0.0] and bare['rim'] == [0.0, 0.0, 0.0]
+
+
+def test_a_read_highlight_holds_no_move():
     held = {'glint': {'source': 'a'}}
     models = ['x/glint.gfbmdl']
-    assert made.glint_part(models, held, lambda _s: [part('Tex01WRAP', 'HighLightTableTex')])
-    assert not made.glint_part(models, held, lambda _s: [part('Tex01WRAP')])
-    assert not made.glint_part(models, held, lambda _s: [part('HighLightTableTex', shader='PokeDefault')])
-    move = {'unread': [], 'steps': []}
-    assert made.lacks(move, {}, {}, glinting=True) == ['a part whose highlight table is not read']
+    table = lambda source, name: name
+    assert not made.glint_part(models, held, lambda _s: [lit_part()], table)
+    assert made.glint_part(models, held, lambda _s: [lit_part()], lambda source, name: None)     # a table that does not export
+    assert made.glint_part(models, held, lambda _s: [lit_part(switches={'SpecularEnable': True})], table)   # the gloss is not drawn yet
+    assert not made.glint_part(models, held, lambda _s: [lit_part(shader='PokeDefault')], table)
+    assert made.lacks({'unread': [], 'steps': []}, {}, {}, glinting=True) == ['a part whose highlight table is not read']
+
+
+def test_the_last_colour_is_said():
+    look = made.look_of([lit_part(switches={'Last_ConstantColor_Enable': True})], lambda name: name)['m']
+    assert look['lit']['last'] == [0.222, 0.216, 0.13]
 
 
 def test_a_word_the_file_says_is_not_overwritten_by_our_guess_of_two_colours(tmp_path):
@@ -1207,6 +1233,17 @@ def test_a_picture_no_files_table_names_is_the_one_its_own_file_holds_unnamed():
     assert made.own_unnamed({7, 8}, ['ring'], held) == {}                  # which is which is not said
     assert made.own_unnamed({7}, [], held) == {}                           # nor where two are unnamed
     assert made.own_unnamed(set(), ['ring'], held) == {}
+def test_the_gloss_is_said_and_holds_no_move():
+    coin = lit_part(maps=[('LightTableTex', 0), ('HighLightTableTex', 1), ('SpecularTexture', 2)], textures=['lt', 'ht', 'hlm'],
+                    switches={'SpecularEnable': True}, values={'SpecularPhongPow': 3.0})
+    look = made.look_of([coin], lambda name: name)['m']
+    assert (look['lit']['gloss'], look['lit']['gloss_power']) == ('hlm', 3.0)
+    held = {'glint': {'source': 'a'}}
+    assert not made.glint_part(['x/glint.gfbmdl'], held, lambda _s: [coin], lambda source, name: name)
+    assert made.glint_part(['x/glint.gfbmdl'], held, lambda _s: [coin], lambda source, name: None if name == 'hlm' else name)
+    assert 6 not in made.STAND_INS
+
+
 
 
 def ringed(tmp_path, border, inside, alpha=255, size=4):
