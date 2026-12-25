@@ -53,7 +53,7 @@ def lacking(asked, zone):
         if not theirs:      # a room with its own is not given a second (marts' tools, shelves, computers)
             out.setdefault(cell, a['behavior'])
     # a sign two cells wide is one board, on the cell that is not before a doorway; a sign before a doorway has none (it still reads out)
-    before = {(x, z - 1) for d in zone.get('doors', []) for x, z in d['cells']}
+    before = {(x, z - 1) for d in zone.get('doors', []) for x, z in d.get('cells', ())}
     for (x, z), b in sorted(out.items()):
         if b in SIGNS and out.get((x, z)) == b and out.get((x + 1, z)) == b:
             del out[(x, z) if (x, z) in before else (x + 1, z)]
