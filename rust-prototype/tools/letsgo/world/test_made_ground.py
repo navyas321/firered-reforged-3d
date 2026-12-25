@@ -1253,3 +1253,31 @@ def test_the_named_corners_are_shut(monkeypatch, name):
     for row in (None, lambda role: 'cliff'):
         left = holes(block_field(monkeypatch, CORNERS[name]), (0.76, 0.76, 3.24, 3.24), row)
         assert not left, (len(left), left[:6])
+
+def test_every_edge_of_a_cave_s_rock_is_shared(monkeypatch):
+    """Caves go through the same faces: a mass comes down to the lowest quarter round a point, and nothing round it stays open."""
+    chance = random.Random(1225)
+    bad = []
+    for n in range(60):
+        cells, walls, heights, half = [], [], [], {}
+        block = {}
+        for z in range(6):
+            rows = ['', '', []]
+            for x in range(6):
+                at_ = (x // 2, z // 2)
+                if at_ not in block:
+                    block[at_] = chance.choice(((0.31, 'ground'), (1.31, 'ground'), (2.31, 'lid'), (3.31, 'lid'), (4.31, 'lid')))
+                h, role = block[at_]
+                rows[0] += '#' if role == 'lid' else '.'
+                rows[1] += 'r' if role == 'lid' else ' '
+                rows[2].append(round(h * 100))
+                for i in (2 * x, 2 * x + 1):
+                    half[i, 2 * z] = half[i, 2 * z + 1] = (h, role)
+            for into, one in zip((cells, walls, heights), rows):
+                into.append(one)
+        zone = dict(zone='z', kind='cave', width=6, height=6, cells=cells, walls=walls, heights=heights)
+        monkeypatch.setattr(made_ground, 'surface', lambda z, t, half=half: dict(half))
+        left = holes(zone, (0.76, 0.76, 5.24, 5.24))
+        if left:
+            bad.append((n, left[:3]))
+    assert not bad, (len(bad), bad[:4])
