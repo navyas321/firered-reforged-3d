@@ -1,0 +1,4 @@
+{"id":"added-stair-marks","areas":["route16_gate_1f","route16_gate_2f","trainer_tower_lobby","trainer_tower_1f","trainer_tower_2f","trainer_tower_3f","trainer_tower_4f","trainer_tower_5f","trainer_tower_6f","trainer_tower_7f","trainer_tower_8f","trainer_tower_roof"],
+ "changes":"Route 16's gate and the Trainer Tower: the side stairs are walked into sideways",
+ "gains":"RED climbs the side stairs as in FireRed",
+ "at":"2.2.0"}

@@ -165,6 +165,7 @@ def _scripted(place, made, field):
 
 HOLES = {"icefall_cave_b1f": "icefall_cave_1f"}  # a floor fallen to -> the floor above it (FireRed's hole warps)
 ICE = {0x26, 0x27}  # MB_THIN_ICE, MB_CRACKED_ICE: a step does something on them
+STAIRS = frozenset(range(0x6C, 0x70))  # the stair warps: walked sideways into, as FireRed's
 EDGES = frozenset(range(0x30, 0x38))  # MB_IMPASSABLE_EAST .. SOUTHEAST: a wall on a cell's edge, which the made grid cannot say
 BREAKS = ICE | {0x66}  # and MB_FALL_WARP
 
@@ -304,7 +305,7 @@ def layer(place, made, field=None):
         if any(anchors._met(anchors.distances(ground, tuple(e["from"]), seen["ledges"]), tuple(e["to"])) >= anchors.FAR for e in walk["ends"]):
             walk["kind"] = "still"
     answers = [{"cell": [i % w, i // w], "behavior": b} for w in (len(place["tiles"][0]),)
-               for i, b in enumerate(place["behaviors"]) if b in acts.ACTS or b in ICE or b in (boulders.BUTTON, boulders.HOLE, anchors.COUNTER) or b in EDGES]  # the grid being FireRed's, each on its own cell
+               for i, b in enumerate(place["behaviors"]) if b in acts.ACTS or b in ICE or b in (boulders.BUTTON, boulders.HOLE, anchors.COUNTER) or b in EDGES or b in STAIRS]  # the grid being FireRed's, each on its own cell
     flows = acts.currents(place, made["cells"], own=True)      # a fall is floor to FireRed's collision: only this shuts it
     rocks = shut_rows(place, made["cells"])
     second = dress2.of(place)

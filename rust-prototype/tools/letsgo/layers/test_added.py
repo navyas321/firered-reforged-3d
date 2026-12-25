@@ -376,3 +376,10 @@ def test_a_wall_on_a_cell_s_edge_is_said_in_the_made_room():
     made = make.zone(place, {"floor": "f", "light": "l"})
     assert made["cells"][2][2] == "." and made["cells"][1][2] == "."
     assert make.layer(place, made)["acts"] == [{"cell": [2, 2], "behavior": 50}]
+
+
+def test_a_stair_warp_is_said_in_the_made_room():
+    behaviors = list(BEHAVIORS)
+    behaviors[4 * W + 2] = 0x6C      # MB_UP_RIGHT_STAIR_WARP on the warp's own cell
+    place = dict(PLACE, behaviors=behaviors)
+    assert make.layer(place, make.zone(place, {"floor": "f", "light": "l"}))["acts"] == [{"cell": [2, 4], "behavior": 108}]
