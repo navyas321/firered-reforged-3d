@@ -1181,7 +1181,7 @@ fn furniture(c: &mut Commands, a: &Art, p: &Prop) {
 /// models setting is off. `rest` is how high it lies above the ground: the top of the furniture on its cell. `at` stands on the ground.
 /// `doll`: the object is a doll (D-1122, Npc::is_doll): a Pokemon's model drawn at a doll's size, resting on its furniture as a ball does.
 /// `shift`: from the object's own cell to the cell it is drawn on (a doll in the wall row is drawn on the piece below it, D-1122).
-fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, id: u16, cell: Cell, at: Vec3, rest: f32, built: Option<&firered_native_prototype::furniture_plan::Plan>, doll: bool, seat: Option<f32>, shift: Vec2, indoor: bool) {
+fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, id: u16, cell: Cell, at: Vec3, rest: f32, built: Option<&firered_native_prototype::furniture_plan::Plan>, doll: bool, seat: Option<f32>, shift: Vec2, indoor: bool) -> Option<Entity> {
     use firered_native_prototype::people_models::{Plan, plan, table};
     let t = table();
     let room_has = matches!((t.room_has(graphics), built), (Some(kind), Some(p)) if firered_native_prototype::furniture_plan::has_beside(p, kind, cell));
@@ -1193,12 +1193,12 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
         let entity = models::spawn_sized(c, catalog, key, models::Role::Npc(id), at + Vec3::Y * (firered_native_prototype::furniture_plan::thing_lift(rest) + rest), size);
         c.entity(entity).try_insert((Geometry, models::Thing { rest, pokemon: is_pokemon, size, shift }));
         if !is_pokemon {
-            return;
+            return Some(entity);
         }
         (pokemon, model) = (true, Some(entity));
     }
     if matches!(drawn, Plan::Nothing) {
-        return;
+        return None;
     }
     // A slab or a post (and a Pokemon's, for when its models are off): they stand on the ground, rest on their furniture, and follow
     // their object as a person's parts do (NpcPart sets the height from its offset, so the ground is in it).
@@ -1213,6 +1213,7 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
         block(c, a, base + offset, size, STONE)
     };
     c.entity(part).try_insert(NpcPart { id, offset, emote: false, kind: 0, tilt: 0., marker: false, model, pokemon });
+    model
 }
 fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model: Option<Entity>) {
     let parts = [
@@ -6249,7 +6250,14 @@ pub(super) fn rebuild(
         let o = maps.iter().find(|(id, _)| *id == p.map).map_or(Vec3::ZERO, |(_, o)| *o);
         let lift = scenery.ground(preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z);
         if !firered_native_prototype::people_models::table().is_person(&p.graphics) {
-            thing(&mut c, &a, &catalog, &p.graphics, 0, Cell(p.at.0, p.at.1), at + Vec3::Y * lift, 0., None, false, None, Vec2::ZERO, false);
+            // (a cut tree of a bordering place stands as its layer says from here too, D-1743)
+            let cell = firered_native_prototype::Cell(p.at.0 - o.x as i32, p.at.1 - o.z as i32);
+            let pose = s.world.laid.as_deref().filter(|_| p.graphics.ends_with("_CUT_TREE")).map(|l| l.pose(&p.map, cell)).filter(|p| *p != ([0., 0.], 0.));
+            let spot = at + Vec3::Y * lift + pose.map_or(Vec3::ZERO, |([x, z], _)| Vec3::new(x, 0., z));
+            let stood = thing(&mut c, &a, &catalog, &p.graphics, 0, Cell(p.at.0, p.at.1), spot, 0., None, false, None, Vec2::ZERO, false);
+            if let (Some(entity), Some((_, turn))) = (stood, pose) {
+                c.entity(entity).entry::<Transform>().and_modify(move |mut t| t.rotate_y(turn));
+            }
             continue;
         }
         let pkey = (map_tag(&p.map), p.local_id);

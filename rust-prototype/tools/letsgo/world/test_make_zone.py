@@ -3257,7 +3257,7 @@ def test_every_cave_kind_stands_let_s_go_s_boulders_in_its_lone_shut_cells():
 def test_every_cut_of_a_cliff_says_its_height_for_the_side_it_stands_on(tmp_path, monkeypatch):
     """Which side a cut dresses is judged at the side (rock_on_sides): every length is kept, each with its own height."""
     monkeypatch.setattr(make_zone, 'edge_source', lambda *a: ({}, None, None, None))
-    monkeypatch.setattr(make_zone.made_edges, 'straights', lambda model, placed, material, length, *a: [({'height': {4: 3.0, 2: 0.8, 1: 1.0}[length]}, (length, 0, 0))])
+    monkeypatch.setattr(make_zone.made_edges, 'straights', lambda model, placed, material, length, *a, **k: [({'height': {4: 3.0, 2: 0.8, 1: 1.0}[length]}, (length, 0, 0))])
     monkeypatch.setattr(make_zone.made_edges, 'raised', lambda *a: None)
     monkeypatch.setattr(make_zone, 'edge_model', lambda world, source, found: ('cut%d' % found[1][0], set(), 0.5))
     made, _ = make_zone.edge_shapes('romfs', str(tmp_path), str(tmp_path), dict(material='cliff', lengths=[4, 2, 1], top=1.0))

@@ -2858,7 +2858,7 @@ def kind_dress(romfs, world, work, kind):
                 files |= theirs
         extra['edges'] = edges
     if 'rock' in entry:      # a cave's own rock along its shut cells, by the run's shape; the block stays where none is cut
-        made, theirs = edge_shapes(romfs, world, work, entry['rock'])
+        made, theirs = edge_shapes(romfs, world, work, entry['rock'], boxed=entry['rock'].get('foot') is None)      # a room's wall stands on its floor
         if made:
             extra.update(edges={'r': dict(made, top=entry['rock']['top'], **({'faces': entry['rock']['faces']} if 'faces' in entry['rock'] else {}),
                                                **({'low': entry['rock']['low']} if 'low' in entry['rock'] else {}))}, rock=True)
@@ -3177,9 +3177,10 @@ def edge_piece(romfs, world, work, asked):
     return uri, files, -lift
 
 
-def edge_shapes(romfs, world, work, asked):
+def edge_shapes(romfs, world, work, asked, boxed=False):
     """(dict(model, lengths={length: [(path, lift)]}, corner=(path, lift) or None), files) for a row with `lengths`: up to `variants` cuts of
-    each length from different places, and the outer corner; (None, set()) where the world or the model has no length at all."""
+    each length from different places, and the outer corner; (None, set()) where the world or the model has no length at all. `boxed`: a cave's
+    rock, each length a box (made_edges.walled)."""
     source = edge_source(romfs, world, work, asked)
     lengths, files, corner = {}, set(), None
     heights, tall = {}, None      # uri -> the cut's height in cells, where a side is fitted to it; a wall's height
@@ -3187,7 +3188,7 @@ def edge_shapes(romfs, world, work, asked):
     sided = bool(asked.get('top')) and asked.get('foot') is None      # a room's wall, a lip at the ground: no side to fit
     for length in asked['lengths'] if source else []:
         material = asked['material'] if isinstance(asked['material'], str) else tuple(asked['material'])
-        for found in made_edges.straights(source[0], source[3], material, length, asked.get('variants', 1), asked.get('tall', 1.2), asked.get('foot')):
+        for found in made_edges.straights(source[0], source[3], material, length, asked.get('variants', 1), asked.get('tall', 1.2), asked.get('foot'), boxed=boxed):
             uri, theirs, lift = edge_model(world, source, found)
             lengths.setdefault(length, []).append((uri, lift))
             tall = tall or found[0].get('height')
@@ -3201,7 +3202,7 @@ def edge_shapes(romfs, world, work, asked):
     inside = {}      # end -> [(path, lift)] of a cell's length mitred there for an inside corner (a cliff with corners alone)
     for end, ends in (('west', (True, False)), ('east', (False, True)), ('both', (True, True))) if sided and lengths and asked.get('corner') else ():
         material = asked['material'] if isinstance(asked['material'], str) else tuple(asked['material'])
-        for found in made_edges.straights(source[0], source[3], material, 1, asked.get('variants', 1), asked.get('tall', 1.2), ends=ends):
+        for found in made_edges.straights(source[0], source[3], material, 1, asked.get('variants', 1), asked.get('tall', 1.2), ends=ends, boxed=boxed):
             uri, theirs, lift = edge_model(world, source, found)
             inside.setdefault(end, []).append((uri, lift))
             files |= theirs

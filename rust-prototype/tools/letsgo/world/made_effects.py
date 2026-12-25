@@ -144,8 +144,21 @@ def grain(made, e, slots, infos, out_dir):
             for y in range(down):
                 cover.paste(noise, (x * cell[0], y * cell[1]))
         out = ImageChops.multiply(shape, cover)
-        if e.get('soft'):      # a mist the game fades is as thick as its shape: the grain colours it and does not thin it again
-            out.putalpha(shape.getchannel('A'))
+        if e.get('soft'):
+            # A mist the game fades: its cover is the grain over the whole card, faded to nothing over the outer quarter of the way
+            # from the middle (our fade; how Let's Go ends a card is not read). The puffs stay in the colour alone: as the cover,
+            # about 130 cards on the floor lay as white patches where Let's Go lays an even veil.
+            grey = load(e['picture']['file'], first).resize(cell).getchannel('A')
+            def at(i, n):
+                return max(0.0, min(i, n - 1 - i) / n)
+            was = list(grey.getdata())
+            grey.putdata([round(was[y * cell[0] + x] * min(1.0, min(at(x, cell[0]), at(y, cell[1])) / 0.125))
+                          for y in range(cell[1]) for x in range(cell[0])])
+            alpha = Image.new('L', shape.size)
+            for x in range(across):
+                for y in range(down):
+                    alpha.paste(grey, (x * cell[0], y * cell[1]))
+            out.putalpha(alpha)
         over = second['file'] if e.get('draw') == 'flat' or e.get('soft') else second['file'] + '-soft'      # (its own name: the flat card wrote over it)
         picture.update(across=across, down=down, frames=second.get('frames') or 1)
         picture.pop('tiles', None)
