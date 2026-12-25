@@ -619,7 +619,8 @@ def prune(out_dir, game, kept):
     folder = os.path.join(out_dir, 'made')
     for name in os.listdir(folder) if os.path.isdir(folder) else ():
         stem, kind = os.path.splitext(name)
-        if kind == '.json' and stem.isdigit() and int(stem) not in kept:
+        move, status = stem.isdigit(), stem[:2] == 'es' and stem[2:].isdigit()
+        if kind == '.json' and (move and int(stem) not in kept or status and stem not in kept):
             with open(os.path.join(folder, name), encoding='utf-8') as f:
                 mine = json.load(f).get('move', {}).get('game') == game
             if mine:
@@ -1014,12 +1015,14 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
     returns the numbers made. A move whose files do not read is left out (it keeps our look) and said."""
     setups, gated = moves is None, moves is None and SETUP_MOVES == 'gated'
     if setups:
-        moves = of_the_game(sorted(int(k) for k in manifest['moves'])) if gated else MOVES
+        moves = of_the_game(sorted(int(k) for k in manifest['moves'])) if gated else list(MOVES)
+        moves += sorted(manifest.get('statuses', {}))                   # a status's own, named by its sequence (es001)
     done = []
     for number in moves:
+        stem = number if isinstance(number, str) else None
         try:
-            with open(os.path.join(waza, 'sequence', 'ew%03d.bseq' % number), 'rb') as f:
-                move = lg.read(f.read(), number)
+            with open(os.path.join(waza, 'sequence', (stem or 'ew%03d' % number) + '.bseq'), 'rb') as f:
+                move = lg.read(f.read(), int(stem[2:]) if stem else number)
             records, infos, lent, further, steps = {}, {}, {}, {}, {}
             for step in move['steps']:
                 if step['do'] == 'particle' and step['file'] not in records:
@@ -1081,7 +1084,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             made['looks'] = {f: look for f, look in made['looks'].items() if f not in files}
             made['states'] = {n: s for n, s in made['states'].items() if n not in bare}
         os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
-        with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
+        with open(os.path.join(out_dir, 'made', '%s.json' % number), 'w', encoding='utf-8', newline='\n') as f:
             json.dump(made, f, separators=(',', ':'))
         done.append(number)
     if setups:
