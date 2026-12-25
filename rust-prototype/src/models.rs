@@ -217,6 +217,8 @@ pub(super) struct Model {
     extent: f32,
     /// The thing's own width, height and depth in metres, from the importer (zero when unknown).
     size: Vec3,
+    /// How high the walk carries it, metres; None where the importer measured nothing (a model that is not Let's Go's).
+    walk_low_m: Option<f32>,
 }
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
@@ -338,6 +340,9 @@ impl Catalog {
         self.entry(key).map_or(1.4, |m| m.idle_s)
     }
     /// How high the kind usually floats, in metres (0 on the ground).
+    pub(super) fn walk_low(&self, key: &str) -> Option<f32> {
+        self.entry(key).and_then(|m| m.walk_low_m)
+    }
     pub(super) fn float_height(&self, key: &str) -> f32 {
         self.entry(key).map_or(0., |m| m.float_m)
     }
@@ -2844,6 +2849,7 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         scale: entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.) as f32,
         portrait_s: portrait_moment(entry),
         turn: turn_envelope(entry),
+        walk_low_m: entry["walk_low_m"].as_f64().map(|h| h.max(0.) as f32),
         throw_release: entry["throw_release"].as_f64().filter(|r| r.is_finite() && *r > 0.).map(|r| r as f32),
         attack_release: attack_release_of(entry),
         extent: entry["extent"].as_f64().filter(|e| e.is_finite() && *e > 0.).unwrap_or(0.) as f32,
