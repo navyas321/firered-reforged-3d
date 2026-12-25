@@ -113,6 +113,11 @@ def _motion(block):
     e['shape'] = SHAPES[block[0x838]] if block[0x838] < len(SHAPES) else 'point'
     if 0 < _f(block, 0x840) < 6.28:
         e['arc'] = _f(block, 0x840)
+        # The angle at 0x848 is the arc's middle: two marks written at 40 and 320 degrees are each other's mirror so, and 0 is
+        # straight ahead. An arc that starts at random (0x839) has none.
+        start = round(_f(block, 0x848) - e['arc'] / 2, 4) + 0.0
+        if start and block[0x839] == 0:
+            e['arc_from'] = start
     return e
 
 
