@@ -1073,3 +1073,11 @@ def test_a_further_picture_that_lies_in_another_file_shapes_the_card_like_one_of
     out = made.merge({'steps': []}, {'x.ptcl': [{'name': 'smoke'}]}, whole)
     assert out['files']['x.ptcl'][0]['picture']['mask'] == 's-far'
     assert held['x/x.ptcl']['emitters'][0]['slots'] == [grain]     # Setup's own list is left as it was
+
+
+def test_a_picture_no_files_table_names_is_the_one_its_own_file_holds_unnamed():
+    held = {'ring': 1, 'heart': 2}
+    assert made.own_unnamed({7}, ['ring'], held) == {7: 'heart'}           # infatuation's hearts
+    assert made.own_unnamed({7, 8}, ['ring'], held) == {}                  # which is which is not said
+    assert made.own_unnamed({7}, [], held) == {}                           # nor where two are unnamed
+    assert made.own_unnamed(set(), ['ring'], held) == {}
