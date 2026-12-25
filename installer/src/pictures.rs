@@ -52,6 +52,12 @@ impl Pictures {
         Self { dir, at: 0, frames: 0, asked: false, arrived: Arc::default(), saved: Vec::new(), overflow: Vec::new(), key_step: 0, keys: Vec::new() }
     }
 
+    /// Sets up the page of PAGES[at] for a test, with no window to picture it.
+    #[cfg(test)]
+    pub fn show(&mut self, at: usize) {
+        self.at = at;
+    }
+
     /// The name of the picture being taken ("game-files-long"), to set up its page.
     pub fn current(&self) -> Option<&'static str> {
         self.page().map(|_| PAGES[self.at % PAGES.len()].1)
