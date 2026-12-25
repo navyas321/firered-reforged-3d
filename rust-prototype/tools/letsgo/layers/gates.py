@@ -1,5 +1,7 @@
 """What a script opens or shuts (the game's `gates`): the FireRed cells its set-tile commands change the walking of, side by side as one
 gate on the zone's cells, with the zone's own piece that stands there; a gate with no piece says so (`model` None)."""
+import json
+import os
 
 PIECES = ("door", "wall", "curtain", "gimmick")  # the zone's object models that shut a way
 NEAR = 2
@@ -64,6 +66,37 @@ def starts_shut(opens, shut_cells):
     ops = {"==": lambda v: 0 == v, "!=": lambda v: 0 != v, "<": lambda v: 0 < v, ">=": lambda v: 0 >= v, "<=": lambda v: 0 <= v, ">": lambda v: 0 > v}
     now = lambda o: not o["set"] if "flag" in o else ops[o["op"]](o["value"]) if "var" in o else False
     return not all(now(o) for o in opens)
+
+
+def signs_on_doors(layer):
+    """A sign FireRed lays on a door's cell (Silph Co.'s card key doors are read by one on each cell) lies on that cell of the laid door, where
+    `named` says the cell went: pressing A at the shut door finds it. -> how many moved; changes layer["cells"]."""
+    to = {(n[0], n[1]): [n[2], n[3]] for n in layer.get("named", [])}
+    shut = {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
+    moved = 0
+    for ident, at in layer.get("cells", {}).items():
+        if ident.startswith("sign:"):
+            cell = to.get(tuple(map(int, ident[5:].split(","))))
+            if cell and tuple(cell) in shut and cell != at:
+                layer["cells"][ident] = list(cell)
+                moved += 1
+    return moved
+
+
+def signs_on_doors_of(world):
+    """signs_on_doors over every written layer of the world. -> how many signs moved."""
+    folder, total = os.path.join(world, "layers"), 0
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            data = json.load(f)
+        moved = sum(signs_on_doors(layer) for layer in [data] + data.get("also", []))
+        if moved:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+        total += moved
+    return total
 
 
 def started(laid, named, walked):

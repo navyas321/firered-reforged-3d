@@ -1,4 +1,5 @@
 """Gates on made-up scripts and a made-up zone: FireRed's set-tile commands give the cells, the zone's object spots the piece."""
+import json
 import gates
 import walks
 from test_walks import build, place
@@ -90,3 +91,22 @@ def test_a_door_in_a_passage_wider_than_it_reaches_the_walls_on_both_sides():
     named = [[1, 1, 3, 3], [2, 1, 4, 3]]
     got = gates.lay({(1, 1): {1}, (2, 1): {1}}, named, {"spots": [], "cells": rows}, walked, ["primary/building", "secondary/silph_co"])
     assert [g["cells"] for g in got] == [[[2, 3], [3, 3], [4, 3], [5, 3]]] and got[0]["make"] == "shutter", got
+
+
+def test_a_door_s_sign_lies_on_the_door_s_own_cell():
+    """Silph Co.'s card key doors: FireRed reads the door by a sign on each cell of it, and the signs were laid where the nearest events
+    pointed, up to 12 cells off, so pressing A at a door found nothing."""
+    layer = {"named": [[10, 12, 33, 13], [9, 12, 32, 13], [29, 1, 30, 3]],
+             "gates": [{"cells": [[32, 13], [33, 13]], "make": "shutter"}],
+             "cells": {"sign:10,12": [17, 11], "sign:9,12": [11, 14], "sign:29,1": [30, 4], "npc:1": [1, 1]}}
+    assert gates.signs_on_doors(layer) == 2
+    assert layer["cells"] == {"sign:10,12": [33, 13], "sign:9,12": [32, 13], "sign:29,1": [30, 4], "npc:1": [1, 1]}, "a sign on no door stays"
+
+
+def test_the_signs_are_moved_in_every_written_layer_of_the_world(tmp_path):
+    folder = tmp_path / "layers"
+    folder.mkdir()
+    door = {"named": [[1, 1, 5, 5]], "gates": [{"cells": [[5, 5]]}], "cells": {"sign:1,1": [9, 9]}}
+    (folder / "z.json").write_text(json.dumps({"cells": {}, "also": [door]}))
+    assert gates.signs_on_doors_of(str(tmp_path)) == 1
+    assert json.loads((folder / "z.json").read_text())["also"][0]["cells"] == {"sign:1,1": [5, 5]}
