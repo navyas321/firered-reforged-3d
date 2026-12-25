@@ -39,6 +39,12 @@ pub struct Battler {
 /// The clips as this battle can play them, one for each of the table's, and whether it may: an arena clip as it is, if it keeps every
 /// Pokemon; a Pokemon's or a trainer's carried to that one's place, if it keeps that one.
 pub fn fitted(clips: &[Clip], battlers: &[Battler], safe: Safe, walls: &[[[f32; 3]; 3]]) -> (Vec<Clip>, Vec<bool>) {
+    fitted_by(clips, battlers, safe, walls, &|clip, _| (clip.clone(), true))
+}
+
+/// `fitted`, each clip also asked of the place the battle stands in: `also` is given the clip and the ones it must keep, and returns
+/// it as it will play and whether it may (out of doors: `battle_sight`, D-1815).
+pub fn fitted_by(clips: &[Clip], battlers: &[Battler], safe: Safe, walls: &[[[f32; 3]; 3]], also: &dyn Fn(&Clip, &[Battler]) -> (Clip, bool)) -> (Vec<Clip>, Vec<bool>) {
     // Only what stands high enough to stand in front of a body: the floor and what lies on it hide no one.
     let walls: Vec<[[f32; 3]; 3]> = walls.iter().copied().filter(|t| t.iter().any(|v| v[1] > WALL_OVER)).collect();
     let pokemon: Vec<([f32; 3], f32)> = battlers.iter().filter(|b| !b.trainer).map(|b| (b.at, b.height)).collect();
@@ -46,7 +52,9 @@ pub fn fitted(clips: &[Clip], battlers: &[Battler], safe: Safe, walls: &[[[f32; 
         .iter()
         .map(|clip| {
             if clip.subject == 0 {
-                return (clip.clone(), keeps(clip, &pokemon, safe) && clear(clip, &pokemon, &walls));
+                let all: Vec<Battler> = battlers.iter().filter(|b| !b.trainer).copied().collect();
+                let (played, may) = also(clip, &all);
+                return (played, may && keeps(clip, &pokemon, safe) && clear(clip, &pokemon, &walls));
             }
             let (trainer, side) = (clip.subject % 2 == 0, (clip.subject - 1) / 2);
             let may = |b: &&Battler| b.trainer == trainer && (side >= 2 || b.own == (side == 0));
@@ -55,7 +63,10 @@ pub fn fitted(clips: &[Clip], battlers: &[Battler], safe: Safe, walls: &[[[f32; 
             for b in by {
                 let carried = carry(clip, b);
                 if inside(&carried, &[(b.at, b.height)], safe, false) && clear(&carried, &[(b.at, b.height)], &walls) {
-                    return (carried, true);
+                    let (played, may) = also(&carried, std::slice::from_ref(b));
+                    if may {
+                        return (played, true);
+                    }
                 }
             }
             (clip.clone(), false)

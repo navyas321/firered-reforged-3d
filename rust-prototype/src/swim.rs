@@ -1,14 +1,16 @@
 //! People on water (owner 2026-12-05, common-issue row C36): a SWIMMER in the Cerulean Gym's pool stood upright on top of the water. A person whose
-//! cell is water is drawn swimming: sunk so the water line is at his chest, rocking a little on the swell, in his idle clip (the Let's Go swimmer
-//! packs have no swim clip: Idle, Walk, Run, BattleIdle, Throw, LoseStart, Lose, BattlePose, Talk). One rule, on the map's own water cells
-//! (the cells SURF and fishing read), for every map: a pool in a room, a route's sea, a cave's pools.
+//! cell is water is drawn in it: sunk so the water line is just under his chest. A swimmer or tuber treads there (owner 12-25, "People swimming look
+//! like they are just dead"; reports/swimmers-design-1225.md): upright, rising, falling and swaying in his idle clip (the Let's Go swimmer packs
+//! have no swim clip). One rule, on the map's own water cells (the cells SURF and fishing read), for every map.
 use crate::{Cell, Map};
 
-/// How much of his height is under the water: the water line is at his chest.
-pub const SINK: f32 = 0.55;
-/// How far a swimmer rocks up and down on the swell, in metres, and how fast (radians a second).
-pub const BOB: f32 = 0.025;
-pub const BOB_RATE: f32 = 2.2;
+/// How much of his height is under the water: Let's Go's own swimmers stand with the water just under the chest.
+pub const SINK: f32 = 0.58;
+/// How far he rises and falls each way, in metres (6 cm in all), and how fast (radians a second: once in 2.7 s).
+pub const BOB: f32 = 0.03;
+pub const BOB_RATE: f32 = std::f32::consts::TAU / 2.7;
+/// A swimmer's sway to each side (2 degrees), at half the rate of the rise and fall.
+pub const SWAY: f32 = 0.035;
 /// A room's pool surface lies this far below its walkways (presentation.rs RC-27).
 pub const POOL_DEPTH: f32 = 0.3;
 
@@ -22,14 +24,8 @@ pub fn bob(t: f32, seed: f32) -> f32 {
     (t * BOB_RATE + seed).sin() * BOB
 }
 
-/// A swimmer lies forward at the surface (owner 12-17, "Why are the swimmers standing not swimming?"): the Let's Go swimmer packs have no swim clip, so
-/// the body is pitched forward about the hip, head up and facing his way, the hip at the water line; the Walk clip drives the stroke at half speed
-/// while he moves, the Idle clip (and the swell's bob) while he stays. Only these kinds: a boat, a rider and a Pokemon keep their own drawing.
-pub const LIE_PITCH: f32 = 1.31;
-/// Where the hip is on a person, as a share of his height.
-pub const HIP: f32 = 0.5;
-/// The kinds (model keys) that swim lying on a water cell: the swimmers and the tubers.
-pub fn lies(key: &str) -> bool {
+/// The kinds (model keys) that tread on a water cell: the swimmers and the tubers.
+pub fn treads(key: &str) -> bool {
     let k = key.to_ascii_lowercase();
     k.contains("swimmer") || k.contains("tuber")
 }
@@ -38,18 +34,21 @@ pub fn lies(key: &str) -> bool {
 pub enum Pose {
     /// Not on water: his own drawing, untouched.
     Land,
-    /// On water but not a swimmer or tuber (a Lapras rider, a person who wades): sunk to the water line, upright.
+    /// On water but not a swimmer or tuber (a Lapras rider, a person who wades): sunk to the water line, upright and unswayed.
     Sunk,
-    /// A swimmer or tuber on water: lying forward at the surface, with the soft ring round him.
-    Lying,
+    /// A swimmer or tuber on water: upright, treading, with the soft ring round him.
+    Tread,
 }
 pub fn pose(key: &str, on_water: bool) -> Pose {
-    if !on_water { Pose::Land } else if lies(key) { Pose::Lying } else { Pose::Sunk }
+    if !on_water { Pose::Land } else if treads(key) { Pose::Tread } else { Pose::Sunk }
 }
-/// Where a lying person's origin (his feet) goes so that his hip is at `surface`: (its height, how far behind the hip along his facing, metres).
-pub fn lie_origin(surface: f32, height: f32) -> (f32, f32) {
-    let hip = height.max(0.5) * HIP;
-    (surface - hip * LIE_PITCH.cos(), hip * LIE_PITCH.sin())
+/// Where a treading person is drawn `t` seconds in: the height of his origin (his feet) and his roll. He stays upright, on his own cell.
+pub struct Stance {
+    pub y: f32,
+    pub roll: f32,
+}
+pub fn stance(surface: f32, height: f32, t: f32, seed: f32) -> Stance {
+    Stance { y: surface - height.max(0.5) * SINK + bob(t, seed), roll: (t * BOB_RATE * 0.5 + seed).sin() * SWAY }
 }
 
 #[cfg(test)]
@@ -93,29 +92,44 @@ mod tests {
         }
         assert!(BOB < 0.05 && SINK > 0.4 && SINK < 0.8);
     }
-    /// A swimmer's pose on water (owner 12-17): the swimmer and the tuber lie; a boat, a rider, Lapras and a land person do not; a lying person's hip
-    /// is at the water line, his feet behind and under it.
+    /// Owner 12-25, "People swimming look like they are just dead" (swimmers-design-1225.md step 1): upright, the water line at 0.58 of the
+    /// height, the head and shoulders out; the same height as the same swimmer drawn from across a map's edge (`sink`).
     #[test]
-    fn a_swimmer_on_water_lies_at_the_surface_and_a_land_person_is_untouched() {
-        assert!(lies("tr0036_00_swimmerm") && lies("tr0037_02_swimmerf") && lies("TUBER_M_WATER"));
+    fn a_swimmer_on_water_stands_upright_in_it_to_the_chest() {
+        let s = stance(-0.5, 1.65, 0., 0.);
+        assert!((s.y - -1.457).abs() < 1e-3, "root {}", s.y);
+        assert!((s.y + 1.65 - (-0.5 + 0.693)).abs() < 1e-3, "head top {}", s.y + 1.65);
+        assert!((s.y - (-0.5 - 1.65 * SINK)).abs() < 1e-6, "as across a map's edge");
+        assert!(treads("tr0036_00_swimmerm") && treads("tr0037_02_swimmerf") && treads("TUBER_M_WATER"));
         for kind in ["tr0033_00_woman", "seagallop", "ss_anne", "lapras", "red", "tr0003_01_rival"] {
-            assert!(!lies(kind), "{kind} keeps its own drawing");
+            assert!(!treads(kind), "{kind} keeps its own drawing");
         }
-        let (y, back) = lie_origin(-0.5, 1.65);
-        let hip = 1.65 * HIP;
-        assert!((y - (-0.5 - hip * LIE_PITCH.cos())).abs() < 1e-6 && back > 0.7 * hip, "feet under the surface, behind the hip: {y} {back}");
-        assert!(y > -0.5 - hip, "less sunk than standing at the hip");
     }
 
-    /// The pose chosen at the draw site for (kind, on_water): a swimmer or tuber lies only on water; the same kind on land, and any other kind, never lie.
+    /// 6 cm in all over 2.7 s, and a sway within 2 degrees over 5.4 s.
+    #[test]
+    fn a_swimmer_rises_and_falls_six_centimetres_and_sways_two_degrees() {
+        let still = -0.5 - 1.65 * SINK;
+        let at = |t: f32| stance(-0.5, 1.65, t, 0.);
+        let (low, high) = (0..540).map(|i| at(i as f32 * 0.01).y - still).fold((0f32, 0f32), |(l, h), d| (l.min(d), h.max(d)));
+        assert!((high - low - 0.06).abs() < 1e-3, "span {}", high - low);
+        for i in 0..100 {
+            let t = i as f32 * 0.05;
+            assert!((at(t).y - at(t + 2.7).y).abs() < 1e-4, "period at {t}");
+            assert!((at(t).roll - at(t + 5.4).roll).abs() < 1e-4 && at(t).roll.abs() <= 0.035 + 1e-6, "roll at {t}: {}", at(t).roll);
+        }
+        assert!((0..540).any(|i| at(i as f32 * 0.01).roll.abs() > 0.03), "he does sway");
+    }
+
+    /// The pose chosen at the draw site for (kind, on_water): a swimmer or tuber treads only on water; any other kind never does.
     #[test]
     fn the_pose_follows_the_kind_and_the_cell() {
         for kind in ["tr0036_00_swimmerm", "tr0037_02_swimmerf", "TUBER_M_WATER"] {
-            assert_eq!(pose(kind, true), Pose::Lying, "{kind} on water");
+            assert_eq!(pose(kind, true), Pose::Tread, "{kind} on water");
             assert_eq!(pose(kind, false), Pose::Land, "{kind} on land");
         }
         for kind in ["tr0033_00_woman", "red", "lapras", "seagallop"] {
-            assert_ne!(pose(kind, true), Pose::Lying, "{kind} on water");
+            assert_ne!(pose(kind, true), Pose::Tread, "{kind} on water");
             assert_eq!(pose(kind, false), Pose::Land, "{kind} on land");
         }
     }

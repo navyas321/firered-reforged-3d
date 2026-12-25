@@ -142,8 +142,11 @@ def borrowed_sit(pack_path, packs):
             clip = named_clips(other).get(dict(BATTLE_CLIPS)['Sit'])
             model = ride_rule.player_model(other)[1] if clip else None
             _SITTERS[other] = (model['bones'], ride_rule.seat_depth(model), clip) if clip else None
+    donors = {k: v[0] for k, v in _SITTERS.items() if v and k in packs and k != pack_path}
+    if not donors:
+        return None     # nothing to borrow from: his own pack is not read for it
     own = ride_rule.player_model(pack_path)[1]
-    donor = seat_donor(own['bones'], {k: v[0] for k, v in _SITTERS.items() if v and k in packs and k != pack_path})
+    donor = seat_donor(own['bones'], donors)
     if donor is None:
         return None
     bones, depth, clip = _SITTERS[donor]

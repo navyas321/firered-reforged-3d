@@ -2,7 +2,12 @@
 lifts), with every gate its puzzle opens open and everything cut or pushed gone; those whom the story takes away (a flag) block nobody.
 Asked of FireRed's own maps (the check of this file) and of the made world.
 
-Run: python reach.py <world folder> <data folder> [report.md]"""
+Run: python reach.py <world folder> <data folder> [report.md]
+NOT SEEN by this reading (read them by another tool before "reached" is taken for playable): a script's walk and where it ends; a trainer's
+sight stopping the player; which floor a lift is told to go to (any floor is taken); which way a STRENGTH boulder can be pushed (boulders are
+simply gone: boulders.py solves them); a switch that shuts one gate as it opens another (all gates stand open at once); what the player holds
+when he comes to a gate (held.py walks the story's order); ledges are walked one way, as modelled.
+"""
 import collections
 import json
 import os
@@ -36,9 +41,19 @@ def wanted(maps):
     return out
 
 
-def stays(n):
-    """Who stands there whatever the story does: he blocks."""
-    return str(n.get("flag", "0")) in ("0", "None") and not str(n.get("graphics", "")).endswith(anchors.THINGS + anchors.OBSTACLES)
+
+def new_game_flags(path):
+    """The hide flags a new game sets (EventScript_ResetAllMapFlags in `path`, FireRed's data/event_scripts.s): those people are not there
+    until a script clears it. The caller names the file: Setup stages this module and a player has no such source."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read().split("EventScript_ResetAllMapFlags::", 1)[1].split("return", 1)[0]
+    return frozenset(re.findall(r"setflag (FLAG_HIDE_\w+)", text))
+
+
+def stays(n, gone=frozenset()):
+    """Does he stand, the flags in `gone` being set? A person is passed only where his flag is set: a flag to be set later hides him not
+    (walking past everyone who has one passed Silph Co's door with its guard on it)."""
+    return n.get("flag") not in gone and not str(n.get("graphics", "")).endswith(anchors.THINGS + anchors.OBSTACLES)
 
 
 def flood(floors, jumps, starts):
@@ -58,12 +73,12 @@ def flood(floors, jumps, starts):
     return got
 
 
-def their_world(maps, field, targets):
+def their_world(maps, field, targets, gone=frozenset()):
     floors, jumps, starts = {}, collections.defaultdict(list), []
     for name, place in maps.items():
         cells, ledges = zone_form.fr_grid(place)
         opened = set(walks.read(place, field).tiles) if field else set()
-        blocked = {tuple(n["at"]) for n in place.get("npcs", []) if stays(n) and (name, n["local_id"]) not in targets}
+        blocked = {tuple(n["at"]) for n in place.get("npcs", []) if stays(n, gone) and (name, n["local_id"]) not in targets}
         doors = {tuple(w["at"]) for w in place.get("warps", [])}
         width = len(place["tiles"][0])      # by then he surfs
         water = {(i % width, i // width) for i, t in enumerate(place.get("terrains", [])) if t & 2 and not place["cells"][i] & 0x0C00}
@@ -90,7 +105,7 @@ def ride(jumps, lifts):
             jumps[way] += [d for d in doors if d != way]
 
 
-def our_world(maps, zones, layers, targets):
+def our_world(maps, zones, layers, targets, gone=frozenset()):
     by_place = collections.defaultdict(list)
     for layer in layers:
         by_place[layer["firered"]].append(layer)
@@ -110,7 +125,7 @@ def our_world(maps, zones, layers, targets):
             cells -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
             for n in maps[layer["firered"]].get("npcs", []):
                 ident = "npc:%d" % n["local_id"]
-                if ident in layer["cells"] and stays(n) and (layer["firered"], n["local_id"]) not in targets:
+                if ident in layer["cells"] and stays(n, gone) and (layer["firered"], n["local_id"]) not in targets:
                     cells.discard(tuple(layer["cells"][ident]))
         floors[name] = (cells, zone["ledges"])
 
@@ -141,12 +156,12 @@ def talked_from(cell, counter=()):
     return out
 
 
-def reach(maps, zones, layers, field):
+def reach(maps, zones, layers, field, gone=frozenset()):
     """-> [(name, place, FireRed reached, made reached)]; the made one None where the game does not lay him."""
     people = wanted(maps)
     targets = {(p, i) for p, i, _ in people}
-    fr = flood(*their_world(maps, field, targets))
-    made = flood(*our_world(maps, zones, layers, targets))
+    fr = flood(*their_world(maps, field, targets, gone))
+    made = flood(*our_world(maps, zones, layers, targets, gone))
     out = []
     for place, local, name in people:
         n = next(n for n in maps[place]["npcs"] if n["local_id"] == local)
@@ -164,11 +179,11 @@ def reach(maps, zones, layers, field):
     return out
 
 
-def all_of(world, data):
+def all_of(world, data, gone=frozenset()):
     _, maps, zones, layers = things.read(world, data)
     with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
         field = json.load(f)
-    return reach(maps, zones, layers, field)
+    return reach(maps, zones, layers, field, gone)
 
 
 def with_ours(maps, layers):
@@ -254,7 +269,7 @@ def report(rows):
 
 
 if __name__ == "__main__":
-    found = report(all_of(sys.argv[1], sys.argv[2]))
+    found = report(all_of(sys.argv[1], sys.argv[2], new_game_flags(sys.argv[4]) if len(sys.argv) > 4 else frozenset()))
     print("\n".join(found))
     if len(sys.argv) > 3:
         with open(sys.argv[3], "w", encoding="utf-8", newline="\n") as f:
