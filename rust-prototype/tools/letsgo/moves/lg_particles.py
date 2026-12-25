@@ -63,8 +63,11 @@ def said(block):
 # The kinds that are drawn (D-1714): 'colour', 'picture', 'mix', 'add' (how the two colours meet), 'gain', 'cut', 'erode' (how the alpha is
 # made), 'channel' (which channel of each picture), 'join' (how the further pictures join the first), 'trail' (the strip's alpha at its ends)
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
-# turned as it says, `stand` and `turned`). A kind that is not here is read and changes nothing.
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade'))
+# turned as it says, `stand` and `turned`), 'bend' (a distortion emitter, 0x908 = 1: it paints nothing and bends what is behind it).
+# A kind that is not here is read and changes nothing (a distortion emitter then keeps its move from being made).
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift'))
+# How far a distortion's shift reaches: the number its program adds to the projected place, in units of the game's world.
+BEND_REACH = 25.0
 
 
 def switched(words):
@@ -123,13 +126,14 @@ def _motion(block):
 
 
 def _slide(block):
-    """[[times across, times down, across a frame, down a frame]] of the first two pictures, from 0x2e0 and 0x50 on: how often a
-    picture lies over what wears it and how it slides (a reading: whole numbers and small steps in the game's files); none where
-    both lie once and stand. A picture that says no times lies once."""
+    """[[times across, times down, across a frame, down a frame]] of the first two pictures: how often a picture lies over what
+    wears it and how it slides. The block holds a set 0x50 long for each picture from 0x2c0: the slide a frame at its start, the
+    times 0x20 on (read in the emitters' vertex programs). None where both lie once and stand; a picture that says no times lies
+    once."""
     out = []
     for at in (0x2e0, 0x330):
         times = [_f(block, at + 4 * i) or 1.0 for i in range(2)]
-        out.append(times + [_f(block, at + 0x30 + 4 * i) + 0.0 for i in range(2)])
+        out.append(times + [_f(block, at - 0x20 + 4 * i) + 0.0 for i in range(2)])
     return out if out != [[1.0, 1.0, 0.0, 0.0]] * 2 else []
 
 
@@ -183,6 +187,18 @@ def emitter(name, block):
     unread = set()
     if block[0x8aa] and block[0x8aa] not in STANDS and not (block[0x8aa] == 3 and 'own' in ON):
         unread.add('stand %d' % block[0x8aa])      # only said: the card faces the eye
+    # 0x908: 1 the first picture is a map that shifts the scene behind the part (its program's text); 2 it shifts where the second
+    # picture is read, in shares of that picture, by the same strength with no other factor (its program's text). Its strength: 0x100, 0x104; over the life: the keys from 0x680, their
+    # count at 0x74 (a reading); the mask scales the shift where 0x909 says (a reading).
+    if block[0x908] == 1 and 'bend' in ON:
+        e['bend'] = [_f(block, 0x100), _f(block, 0x104)]
+        e['bend_over'] = _keys(block, (0x74, 0x680), 1)
+        e['bend_reach'], e['bend_masked'] = BEND_REACH, block[0x909] == 1
+    elif block[0x908] == 2 and 'shift' in ON:
+        e['shift'] = [_f(block, 0x100), _f(block, 0x104)]
+        e['bend_over'] = _keys(block, (0x74, 0x680), 1)
+    elif block[0x908] == 1 or block[0x908] > 2:
+        unread.add('distortion %d' % block[0x908])
     words = said(block)
     bd_particles.words(e, switched(words), unread)
     kept = baked(words)
@@ -446,14 +462,6 @@ def cards_stand(e):
     return e
 
 
-def spun(e, raw):
-    """`e` with its spin field: radians a frame about one axis (0 x, 1 y, 2 z), by which its particles are taken round (`orbit`).
-    That axis 1 is the upright is a reading; the field's third number, a speed outward, is not read."""
-    turn, axis = struct.unpack_from('<fI', raw, 0)
-    if turn and axis < 3:
-        e['orbit'] = [round(turn, 5) if k == axis else 0.0 for k in range(3)]
-
-
 def at_second_places(made, block, programs):
     """Which of the emitter's two pictures its program reads at the mesh's second places, as `second_places`; a mesh no picture
     is read so on goes without them."""
@@ -480,9 +488,19 @@ def own_colour(made, block, programs):
         made['mesh'] = {k: v for k, v in mesh.items() if k != 'colour'}
 
 
-def read(data, world=False, spins=False):
+def spun(e, raw):
+    """`e` with its spin field: radians a frame about one axis (0 x, 1 y, 2 z), by which its particles are taken round (`orbit`).
+    That axis 1 is the upright is a reading; the field's third number, a speed outward, is not read."""
+    turn, axis = struct.unpack_from('<fI', raw, 0)
+    if turn and axis < 3:
+        e['orbit'] = [round(turn, 5) if k == axis else 0.0 for k in range(3)]
+
+
+def read(data, world=False, spins=False, first_speed=False):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
-    world, whose emitters go on (`kept_going`). `spins`: a spin field (`FSPN`) is read (`spun`)."""
+    world, whose emitters go on (`kept_going`). `spins`: a spin field (`FSPN`) is read (`spun`).
+    `first_speed`: a card's speed out from the emitter's upright axis (`outward`, at 0x97c) and the share of its first speed it
+    may lose by chance (`speed_random`, at 0x98c in hundredths) are read: only BILL's scene asks, the numbers being unread elsewhere."""
     if data[:4] != b'VFXB':
         raise lg_particle.ParticleError('not VFXB')
     flat = lg_particle.flatten(lg_particle.walk(data, 0x40))
@@ -506,11 +524,20 @@ def read(data, world=False, spins=False):
                 trail(made, part['tag'], data[part['data']:part['at'] + part['size']])
                 if spins and part['tag'] == 'FSPN':
                     spun(made, data[part['data']:part['at'] + part['size']])
+            if first_speed:
+                if _f(block, 0x97c):
+                    made['outward'] = _f(block, 0x97c)
+                if _f(block, 0x98c):
+                    made['speed_random'] = round(_f(block, 0x98c) / 100, 4)
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
             if mesh:
                 made['mesh'] = mesh
                 at_second_places(made, block, programs)
                 own_colour(made, block, programs)
+                if 'light' in ON:
+                    # What the mesh's own program reads of its light tables: how far on the first is read, how much of the
+                    # second is added.
+                    made['lit'] = [_f(block, 0x680), _f(block, 0x684)]
             if parents.get(e['at']) in placed:
                 child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'])
             placed[e['at']] = len(out)

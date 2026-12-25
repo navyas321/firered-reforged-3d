@@ -1,0 +1,7 @@
+{
+  "id": "effects-rocks-lit",
+  "areas": "all",
+  "changes": "Rocks and coins in moves were one flat colour: they now have their light and shade (HEADBUTT, ROCK THROW, HYPER BEAM, SPIKE CANNON, SUPERPOWER, PAY DAY).",
+  "gains": "Rocks and coins in moves have light and shade",
+  "at": "2.1.7"
+}
