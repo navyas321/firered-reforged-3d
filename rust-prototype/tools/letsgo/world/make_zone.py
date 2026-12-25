@@ -2443,6 +2443,17 @@ def boulder_blocks(zone):
     return found
 
 
+def under_boulders(zone):
+    """The zone's `floor` with a lone boulder's cells wearing the floor beside it: their own letter is FireRed's rock, laid as lawn."""
+    cells, floor = zone.get('cells', []), [list(row) for row in zone.get('floor', [])]
+    for group, _, _, _ in boulder_blocks(zone):
+        beside = sorted(n for x, z in group for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if n not in group)
+        worn = [floor[z][x] for x, z in beside if 0 <= z < len(cells) and 0 <= x < len(cells[z])]
+        for x, z in group:
+            floor[z][x] = max(sorted(set(worn)), key=worn.count)
+    return [''.join(row) for row in floor]
+
+
 def mounds(zone, kind, pieces, log):
     """(pieces, files, shut cells they stand in) for the lone shut cells of a place whose dress names rocks for them (dress.json `lone`:
     Icefall's mounds, Seafoam's rocks): a shut cell with walked floor on all four sides wears one rock, shrunk to the cell, on the floor."""
@@ -4310,6 +4321,8 @@ class Maker:
                     def whole(cells):      # the place's pieces over one layout of its cells: the dress's, on the made ground or between the made walls
                         wet = harbour_feet(zone)
                         laid = dict(zone, cells=flooded(floored(cells, filled), wet))
+                        if 'floor' in zone:
+                            laid['floor'] = under_boulders(zone)
                         base, theirs = ground_of_place(world, laid, dress, under=housed - wet)
                         walls_, their_walls, walled = room_walls(world, laid, walled_in, laid['cells'])
                         return base + walls_ + dressed(laid, dress, set(taken) | walled, busy, ground=not base, under=housed), theirs | their_walls
