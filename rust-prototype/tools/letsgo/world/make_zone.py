@@ -3395,7 +3395,8 @@ def edge_shapes(romfs, world, work, asked, boxed=False):
     if not lengths:
         let_go(source)
         return None, set()
-    found = asked.get('corner') and made_edges.corner(source[0], source[3], asked['material'], boxed=boxed)
+    found = asked.get('corner') and made_edges.corner(source[0], source[3], asked['material'], boxed=boxed,
+                                                      over=0.0 if asked.get('top') == 0 else None)      # a rock in water shows over it
     if found:
         uri, theirs, lift = edge_model(world, source, found)
         corner = (uri, lift)

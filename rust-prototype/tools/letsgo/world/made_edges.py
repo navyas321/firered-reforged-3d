@@ -469,7 +469,7 @@ def clump(model, placed, prefix):
     return cut, ((x0 + x1) / 2, low, (z0 + z1) / 2)
 
 
-def corner(model, placed, prefix, tall=1.2, boxed=False):
+def corner(model, placed, prefix, tall=1.2, boxed=False, over=None):
     """(the model with only one outer corner kept, the middle (x, lowest y, z) of its cell): where a south face near a cell's south edge and an
     east face near its east edge stand in one cell, with neither going on past it; the one with the most faces. None where the source has none. `boxed`: a cave's rock, only what looks out south or
     east, to DEPTH past its own foot, so that its height is its own and no wall across the passage comes with it."""
@@ -485,6 +485,8 @@ def corner(model, placed, prefix, tall=1.2, boxed=False):
     best = None
     for key in sorted(set(south) & set(east)):
         cx, cz, level = key
+        if over is not None and max(p[1] for f in south[key] + east[key] for p in f[6]) <= over:      # wholly under the water
+            continue
         if (cx + 1, cz, level) in south or (cx, cz + 1, level) in east:
             continue
         if best is None or len(south[key]) + len(east[key]) > len(south[best]) + len(east[best]):
@@ -502,7 +504,7 @@ def corner(model, placed, prefix, tall=1.2, boxed=False):
             far[n] = min(far[n], max(p[axis] for p in points if p[1] <= low + 0.02) + DEPTH)
         if not mine:
             return None
-    return clipped(model, mine, (0, 2), ((0, cx, True), (0, far[0], False), (1, cz, True), (1, far[1], False))), (cx + 0.5, level, cz + 0.5)
+    return clipped(model, mine, (0, 2), ((0, cx, True), (0, far[0], False), (1, cz, True), (1, far[1], False))), (cx + 0.5, level if over is None else over, cz + 0.5)      # a rock in water keeps the donor's water height
 
 
 CORNERS = ((((0, 1), (1, 0)), 0), (((1, 0), (0, -1)), 90), (((0, -1), (-1, 0)), 180), (((-1, 0), (0, 1)), 270))
