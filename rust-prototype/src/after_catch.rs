@@ -86,7 +86,7 @@ pub(super) fn drive(mut screen: ResMut<Screen>, mut director: ResMut<Director>, 
         if page.age >= DEX_OPEN && !page.cried {
             page.cried = true;
             let species = screen.battle.mons[1].species.clone();
-            director.player.sounds.push(super::battle_director::Ask::Cry { species, mode: firered_native_prototype::sound::CryMode::Normal, pan: 0 });
+            director.player.sounds.push(super::battle_director::Ask::Cry { species, mode: firered_native_prototype::sound::CryMode::Normal, pan: 0, of: None });
         }
     } else if page.age > 0. {
         // The page has closed: the battle comes back from black.

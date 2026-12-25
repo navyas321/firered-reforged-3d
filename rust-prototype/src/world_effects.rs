@@ -87,7 +87,12 @@ pub fn sprites(made: &Made, secs: f32, place: &Placed) -> Vec<Sprite> {
     let mut out = made.sprites(secs * RATE, |_, _| Anchor { pos: [0.; 3], yaw: 0. });
     for s in &mut out {
         s.pos = stand(s.pos);
-        s.size = s.size.map(|v| v * place.scale[0]);
+        // A mesh is a shape in the world: it takes the row's three scales. A card faces the eye and takes one.
+        if made.files[&s.file][s.emitter].mesh.is_some() {
+            (s.size, s.deep) = ([s.size[0] * place.scale[0], s.size[1] * place.scale[1]], s.deep * place.scale[2]);
+        } else {
+            s.size = s.size.map(|v| v * place.scale[0]);
+        }
         s.turn += place.turn;
         s.along = s.along.map(|way| turned(way, place.turn));
         s.turn3 = s.turn3.map(|[x, y, z]| [x, y + place.turn, z]);
@@ -141,6 +146,39 @@ mod tests {
             assert_eq!(out[0].pos, [5., 2., 7.]);
             assert!((out[0].size[0] - 1.).abs() < 1e-4, "50 centimetres at twice the size");
         }
+    }
+
+    #[test]
+    fn a_mesh_takes_the_rows_three_scales_and_a_card_its_first() {
+        let (made, _) = read(
+            r#"{"effects":{"a":{"emitters":[
+                {"set":"a","name":"column","delay":0,"duration":10,"every":10,"count":1,"life":10,"loop":true,"size":[50,52,50],"radius":[0,0,0],
+                 "colour":[[0,1,1,1]],"alpha":[[0,1]],"picture":{"file":"pictures/p.png","across":1,"down":1,"frames":1},
+                 "mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}},
+                {"set":"a","name":"card","delay":0,"duration":10,"every":10,"count":1,"life":10,"loop":true,"size":[50,52,50],"radius":[0,0,0],
+                 "colour":[[0,1,1,1]],"alpha":[[0,1]],"picture":{"file":"pictures/p.png","across":1,"down":1,"frames":1}}]}},"not_made":[]}"#,
+        );
+        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [0.8, 1., 0.8] };
+        let out = sprites(&made["a"], 0.05, &place);
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        let mesh = out.iter().find(|s| s.emitter == 0).expect("the column");
+        assert!(close(mesh.size[0], 0.4) && close(mesh.size[1], 0.52) && close(mesh.deep, 0.4), "{:?} {}", mesh.size, mesh.deep);
+        let card = out.iter().find(|s| s.emitter == 1).expect("the card");
+        assert!(close(card.size[0], 0.4) && close(card.size[1], 0.416), "{:?}", card.size);
+    }
+
+    /// The fountain's froth with its own numbers: at its own place, the top of the water column, it rises over the rim.
+    #[test]
+    fn the_froth_at_its_own_place_stands_high_over_the_basin() {
+        let (made, _) = read(
+            r#"{"effects":{"a":{"emitters":[{"set":"a","name":"froth","delay":0,"duration":1,"every":1,"count":2,"life":46,"loop":true,"size":[80,65,80],"radius":[11,0,11],"shape":"disc",
+                "speed":1,"push":5,"direction":[0,1,0],"fall":[0,-0.3,0],"path":[[0,0,121,0]],
+                "grow":[[0,0.38,0.38,0.38],[0.3,1.2,1.2,1.2],[1,1.78,1.78,1.78]],"colour":[[0,1,1,1]],"alpha":[[0,1]],
+                "picture":{"file":"pictures/p.png","across":1,"down":1,"frames":1}}]}},"not_made":[]}"#,
+        );
+        let place = Placed { name: "a".into(), at: [0., 0.25, 0.], turn: 0., scale: [0.8, 1., 0.8] };
+        let top = (0..120).flat_map(|f| sprites(&made["a"], f as f32 / 30., &place)).map(|s| s.pos[1] + s.size[1] / 2.).fold(0., f32::max);
+        assert!((2.0..=2.3).contains(&top), "{top}");
     }
 
     /// An effect dropped is named: one whose form does not read, one with nothing that could be drawn (the maker once wrote pictures

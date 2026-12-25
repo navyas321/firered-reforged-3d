@@ -49,3 +49,15 @@ def test_the_scenes_smoke_is_soft_in_the_games_own_files():
             found.update({e['name']: e.get('soft') for e in lg_particle.read(f.read())['emitters']})
     assert [found[n] for n in ('smoke_back', 'center_main', 'yoin_smoke_R', 'sita', 'smoke_C', 'wind_', 'line_add', 'light')] == [
         1.5, 1.5, 1.5, 1.5, 1.5, 1.0, None, None]
+
+
+def test_an_emitter_whose_first_picture_only_shifts_its_second_says_so(monkeypatch):
+    monkeypatch.setattr(lg_particle, 'slot_of', lambda block, k, names, sizes: {'slot': k, 'picture': 'p%d' % k} if k < block[0x700] else None)
+
+    def made(mark, pictures):
+        d = bytearray(one_emitter(0, 100.0))
+        at = len(d) - lg_particles.BLOCK
+        d[at + 0x908], d[at + 0x700] = mark, pictures
+        return lg_particle.read(bytes(d))['emitters'][0]
+    assert made(2, 2)['shifts'] is True
+    assert 'shifts' not in made(2, 1) and 'shifts' not in made(1, 2)

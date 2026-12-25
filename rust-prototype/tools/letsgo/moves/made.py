@@ -93,7 +93,14 @@ def merge(move, records, manifest):
                 e['soft'] = told[i]['soft']
             slots = told[i]['slots'] if named else []
             first = next((s for s in slots if s.get('file')), None)
-            if first:
+            seen = next((s for s in slots if s.get('slot') == 1 and s.get('file')), None) if 'shift' in e else None
+            if 'shift' in e and not (first and seen and first is not seen):
+                del e['shift'], e['bend_over']      # one picture alone: drawn as before
+            if first and 'shift' in e:
+                shifted(e, seen, first)
+            elif first and 'bend' in e:
+                bent(e, first, slots)
+            elif first:
                 # the manifest holds a picture's stem
                 e['picture'] = {'file': 'pictures/%s.png' % first['file'], 'across': first.get('across') or 1, 'down': first.get('down') or 1,
                                 'frames': first.get('frames') or 1}
@@ -119,6 +126,44 @@ def merge(move, records, manifest):
             out.append(e)
         files[name] = out
     return {'format': FORMAT, 'move': move, 'files': files}
+
+
+def bent(e, first, slots):
+    """The pictures of an emitter that bends what is behind it: the first is its map, the second its mask (worn as `second`), each
+    laid as its slot says; no rule that makes a picture to paint touches them."""
+    named = lambda s: {'file': 'pictures/%s.png' % s['file'], 'across': s.get('across') or 1, 'down': s.get('down') or 1, 'frames': s.get('frames') or 1}
+    e['picture'] = named(first)
+    mask = next((s for s in slots if s.get('slot') == 1), None)
+    if mask and not mask.get('file'):
+        e['unread'] = sorted({*e.get('unread', ()), 'distortion mask'})
+    two = [first] + ([mask] if mask and mask.get('file') else [])
+    if len(two) == 2:
+        e['picture']['second'] = named(mask)
+    if 'said' in e:     # the further pictures, joined by the block's words (`bend_join`)
+        e['pictures'] = {s['slot']: named(s) for s in slots if s.get('file') and s.get('slot') in (1, 2)}
+    if all(s.get('wrap') and None not in s['wrap'] for s in two):
+        e['picture']['wrap'] = [s['wrap'] for s in two]
+    slide = [list(k) for k in e.get('slide') or [[1.0, 1.0, 0.0, 0.0]] * 2]
+    for k, s in zip(slide, two):
+        k[0] *= s.get('repeat', [1, 1])[0]
+        k[1] *= s.get('repeat', [1, 1])[1]
+    if slide != [[1.0, 1.0, 0.0, 0.0]] * 2:
+        e['slide'] = slide
+
+
+def shifted(e, seen, map_):
+    """The pictures of an emitter whose first picture only shifts where the second is read: the second is the card's picture, the
+    first is worn as `second` (its map), and the lies and wraps change places with them."""
+    named = lambda s: {'file': 'pictures/%s.png' % s['file'], 'across': s.get('across') or 1, 'down': s.get('down') or 1, 'frames': s.get('frames') or 1}
+    e['picture'] = named(seen)
+    e['picture']['second'] = named(map_)
+    if all(s.get('wrap') and None not in s['wrap'] for s in (seen, map_)):
+        e['picture']['wrap'] = [seen['wrap'], map_['wrap']]
+    slide = [list(k) for k in e.get('slide') or [[1.0, 1.0, 0.0, 0.0]] * 2][::-1]
+    for k, s in zip(slide, (seen, map_)):
+        k[0] *= s.get('repeat', [1, 1])[0]
+        k[1] *= s.get('repeat', [1, 1])[1]
+    e['slide'] = slide
 
 
 def models_of(move, held):
@@ -180,8 +225,15 @@ def with_further(particles, further):
     return out
 
 
-def holders(folder, ids):
-    """{picture id: the particle file under `folder` (the first by its path) whose table names it}."""
+def holders(folder, ids, elsewhere=None):
+    """{picture id: the particle file under `folder` (the first by its path) whose table names it}; what none of them names is
+    looked for under `elsewhere` in the same way."""
+    if elsewhere:
+        found = holders(folder, ids)
+        missing = set(ids) - set(found)
+        if missing:
+            found.update(holders(elsewhere, missing))
+        return found
     found = {}
     for root, folders, files in os.walk(folder):
         folders.sort()
@@ -217,7 +269,9 @@ def give_borrowed(waza, data, out_dir, infos, folder=None, further=None):
     if not ids:
         return {}
     held, rows = {}, {}
-    found = holders(folder or os.path.join(waza, 'particle'), ids)
+    # A move's picture that lies with a scene's effects (HYPER BEAM's mask: with Bill's scene).
+    scenes = None if folder else os.path.normpath(os.path.join(waza, '..', '..', 'demo', 'res', 'effect'))
+    found = holders(folder or os.path.join(waza, 'particle'), ids, scenes)
     table = next((t for t in lg_particle.flatten(lg_particle.walk(data, 0x40)) if t['tag'] == 'GTNT'), None) if ids - set(found) else None
     if table and own['bntx']:
         for i, picture in own_unnamed(ids - set(found), list(lg_particle.texture_names(data, table).values()), own['pictures']).items():
@@ -374,8 +428,26 @@ def lay(files, infos, out_dir):
     for name, emitters in files.items():
         for e in emitters:
             if not e.get('picture'):
+                e.pop('lit', None)
                 continue
             words, further = e.pop('said', None), e.pop('pictures', {})
+            if 'shift' in e:
+                sampled(e['picture'], infos.get(name, {}), out_dir)
+                sampled(e['picture']['second'], infos.get(name, {}), out_dir)
+                e['picture']['second']['linear'] = True
+                continue
+            if 'bend' in e:
+                # A map and a mask: nothing of theirs is shaped or painted.
+                e.pop('combine', None)
+                if words and two_colours(e):
+                    e['combine'] = 'mix'
+                for one in (e['picture'], e['picture'].get('second')):
+                    if one:
+                        sampled(one, infos.get(name, {}), out_dir)
+                        one['linear'] = True
+                if words:
+                    bend_join(e, words, further, infos.get(name, {}), out_dir)
+                continue
             apart = {k: v for k, v in (words or {}).items() if 'BlendType' not in k}
             if apart == (words or {}):
                 draw_picture(name, e, words, further, infos.get(name, {}), out_dir)
@@ -388,6 +460,60 @@ def lay(files, infos, out_dir):
                 if not shows_at_border(name, kept, out_dir):
                     e.clear()
                     e.update(kept)
+
+
+def bend_join(e, words, further, infos, out_dir):
+    """A distortion emitter is a plain one with picture 0 taken out: the scene stands where its colour was and 1 where its alpha
+    was. Pictures 1 and 2 join that 1 by their alpha words (cut to 1 only at the end) into the mask's alpha, the mask keeps picture
+    1's colour (the two colours are mixed over the scene by it), and where the shift is masked their alphas' product is `scale`. A
+    map whose alpha channel says whole (2) does not scale the shift by its alpha."""
+    from PIL import Image
+    from . import bd_particles
+    picture = e['picture']
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+
+    def held(one, k):
+        with Image.open(os.path.join(out_dir, one['file'])) as img:
+            image = img.convert('RGBA')
+        info = infos.get(one['file'].rsplit('/', 1)[-1][:-len('.png')])
+        if info and info['map'] != SAME and one['file'].startswith('pictures/'):
+            image = mapped(image, info['map'])
+        return bd_particles.picture_of(image, words, k)[1].convert('RGBA')
+
+    def saved(image, stem):
+        rel = 'made/pictures/%s.png' % stem
+        image.save(os.path.join(out_dir, rel))
+        return {'file': rel, 'across': 1, 'down': 1, 'frames': 1, 'linear': True}
+
+    stem = lambda one: one['file'].rsplit('/', 1)[-1][:-len('.png')]
+    if int(words.get('_AlphaTexture0Channel', 0)) == 2:
+        with Image.open(os.path.join(out_dir, picture['file'])) as img:
+            whole = img.convert('RGBA')
+        whole.putalpha(255)
+        picture['file'] = saved(whole, stem(picture) + '-whole')['file']
+    if not further or not any('BlendType' in word for word in words):
+        return
+    ones = [(k, further[k], held(further[k], k)) for k in (1, 2) if k in further]
+    size = ones[0][2].size
+    alphas = [[v / 255 for v in image.getchannel('A').resize(size).getdata()] for _k, _one, image in ones]
+    joined, product = [1.0] * len(alphas[0]), [1.0] * len(alphas[0])
+    for (k, _one, _image), alpha in zip(ones, alphas):
+        blend = min(words.get('_AlphaTexture%dBlendType' % k, 0), 2)
+        joined = [(a * b, a + b, a - b)[blend] for a, b in zip(joined, alpha)]
+        product = [a * b for a, b in zip(product, alpha)]
+
+    def grey(values):
+        out = Image.new('L', size)
+        out.putdata([round(min(1.0, max(0.0, v)) * 255) for v in values])
+        return out
+
+    told = ' '.join('%s:%d' % (stem(one), words.get('_AlphaTexture%dBlendType' % k, 0)) for k, one, _image in ones)
+    name = stem(ones[0][1]) + '-bend' + hashlib.md5((told + str(sorted(words.items()))).encode()).hexdigest()[:8]
+    mask = Image.merge('RGBA', (*ones[0][2].convert('RGB').split(), grey(joined))) if ones[0][0] == 1 else \
+        Image.merge('RGBA', (*[grey(joined)] * 3, grey(joined)))
+    picture['second'] = {**(picture.get('second') or {}), 'file': saved(mask, name)['file'], 'linear': True}
+    if e.get('bend_masked'):
+        picture['scale'] = saved(Image.merge('RGBA', (*[grey(product)] * 3, grey(product))), name + '-scale')
 
 
 def draw_picture(name, e, words, further, infos, out_dir):
@@ -421,6 +547,45 @@ def light_table(one):
     return stem.startswith('fxpt_cmn_lt') or stem.split('-')[0].split('.')[0].endswith('_lta')
 
 
+def is_ramp(one):
+    """A shared ramp the light is read across (`fxpt_cmn_lt...`); any other highlight table is the mesh's own, laid on its skin."""
+    return one['file'].rsplit('/', 1)[-1].startswith('fxpt_cmn_lt')
+
+
+def shine_picture(own, strength, out_dir):
+    """A mesh's own highlight picture as grey, its red times `strength`: added where the mesh's places say."""
+    from PIL import Image
+    with Image.open(os.path.join(out_dir, own['file'])) as img:
+        red = img.convert('RGBA').getchannel('R').point([min(round(v * strength), 255) for v in range(256)])
+    stem = own['file'].rsplit('/', 1)[-1][:-len('.png')]
+    rel = 'made/pictures/%s-shine%d.png' % (stem, round(strength * 100))
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    Image.merge('RGB', (red, red, red)).save(os.path.join(out_dir, rel))
+    return dict(file=rel, across=1, down=1, frames=1, linear=True)
+
+
+def light_picture(first, second, lit, out_dir):
+    """One 256 x 1 picture of a mesh's light tables, read across by how the face stands to the light: red, how much of the first
+    colour (the first table, read `lit[0]` further on); green, what is added (the second table times `lit[1]`)."""
+    from PIL import Image
+
+    def row(one):
+        with Image.open(os.path.join(out_dir, one['file'])) as img:
+            red = img.convert('RGBA').getchannel('R').resize((256, img.size[1]))
+        return [red.getpixel((x, 0)) for x in range(256)]
+
+    shift, strength = lit
+    mix = row(first)
+    added = row(second) if second and is_ramp(second) else [0] * 256
+    out = Image.new('RGB', (256, 1))
+    out.putdata([(mix[min(round(x + shift * 255), 255)], min(round(added[x] * strength), 255), 0) for x in range(256)])
+    told = '%s %s %g %g' % (first['file'], second and second['file'], shift, strength)
+    rel = 'made/pictures/light-%s.png' % hashlib.md5(told.encode()).hexdigest()[:8]
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    out.save(os.path.join(out_dir, rel))
+    return dict(file=rel, across=1, down=1, frames=1, linear=True)
+
+
 def bake(e, words, further, infos, out_dir):
     """The emitter's picture by its block's words, as Brilliant Diamond's: each picture's channels (`bd_particles.picture_of`), the further
     ones joined to the first (`combined`). A mesh whose pictures slide apart cannot be joined: it is marked (`lacks`)."""
@@ -435,6 +600,12 @@ def bake(e, words, further, infos, out_dir):
         return (stem, *bd_particles.picture_of(image, words, k))
 
     picture = e['picture']
+    lit, ramp = e.pop('lit', None), further.get(1)
+    if lit and 'mesh' in e and ramp and light_table(ramp):
+        e['light'] = light_picture(ramp, further.get(2), lit, out_dir)
+        own = further.get(2)
+        if own and light_table(own) and not is_ramp(own):
+            e['shine'] = shine_picture(own, lit[1], out_dir)
     stem, ends, image = held(picture, 0)
     layers, told = [], []
     sliding = 'mesh' in e and 'second' in picture
@@ -527,9 +698,7 @@ def shows_at_border(name, e, out_dir, info=None):
     picture = e['picture']
     with Image.open(os.path.join(out_dir, picture['file'])) as img:
         red, green, blue, alpha = (mapped(img, info['map']) if info and info['map'] != SAME else img.convert('RGBA')).split()
-    # added or taken light: black shows nothing, where the picture's own colour is the one drawn
-    if e.get('blend') in ('add', 'screen', 'subtract') and not e.get('mix') and e.get('combine') not in ('mix', 'add'):
-        alpha = ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(red, green), blue))
+    alpha = _drawn(red, green, blue, alpha, e)
     across, down = picture.get('across', 1), picture.get('down', 1)
     # A camera file's solid card is a tint the game lays before the lens: it covers the view, so no edge of it is seen.
     if '_cam' in name and alpha.getextrema()[0] >= 250:
@@ -545,36 +714,95 @@ def borders(name, e, out_dir):
     from PIL import Image
     with Image.open(os.path.join(out_dir, e['picture']['file'])) as img:
         red, green, blue, alpha = img.convert('RGBA').split()
-    if e.get('blend') in ('add', 'screen', 'subtract') and not e.get('mix') and e.get('combine') not in ('mix', 'add'):
-        from PIL import ImageChops
-        alpha = ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(red, green), blue))
+    alpha = _drawn(red, green, blue, alpha, e)
     across, down = e['picture'].get('across', 1), e['picture'].get('down', 1)
     if e['picture'].get('quarter'):
         across, down = down, across
     return _shown(alpha, across, down, e)
 
 
+def _drawn(red, green, blue, alpha, e):
+    """How much each point of a card shows, as it is drawn: its alpha (under the cut word the particle's alpha less twice what the
+    picture's lacks of one), and where it is added, taken away or multiplied, the colour that is drawn there: the picture times the
+    first colour, or the two colours mixed by it, or that plus the second (the largest of each colour over its life)."""
+    from PIL import ImageChops
+    most = lambda keys, none: [min(max((k[c] for k in keys), default=none), 1.0) if keys else none for c in (1, 2, 3)]
+    if e.get('alpha_cut'):
+        first = max((k[1] for k in e.get('alpha') or ()), default=1.0)
+        alpha = alpha.point(lambda v: max(0, min(255, round(first * 255 - (255 - v) * 2))))
+    blend = e.get('blend')
+    if blend not in ('add', 'screen', 'subtract', 'multiply'):
+        return alpha
+    mixed = 'mix' if e.get('mix') or e.get('combine') == 'mix' else e.get('combine')
+    one, two = most(e.get('colour'), 1.0), most(e.get('colour_2'), 0.0)
+    drawn = []
+    for channel, c0, c2 in zip((red, green, blue), one, two):
+        if mixed == 'mix':
+            drawn.append(channel.point(lambda v: round(max(0.0, min(255.0, c2 * 255 + (c0 - c2) * v)))))
+        elif mixed == 'add':
+            drawn.append(channel.point(lambda v: round(min(255.0, c0 * v + c2 * 255))))
+        else:
+            drawn.append(channel.point(lambda v: round(c0 * v)))
+    r, g, b = drawn
+    if blend == 'multiply':             # white changes nothing behind it
+        return ImageChops.multiply(alpha, ImageChops.invert(ImageChops.darker(ImageChops.darker(r, g), b)))
+    return ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(r, g), b))
+
+
 def _shown(alpha, across, down, e):
     width, height = alpha.width // across, alpha.height // down
-    shows = 127 if e.get('alpha_cut') else 32   # the cut takes what is under half
+    shows = 32
     sides = ((0, 0, 1, height), (width - 1, 0, width, height), (0, 0, width, 1), (0, height - 1, width, height))
-    return max(sum(cell.crop(side).getextrema()[1] > shows for side in sides)
-               for cell in (alpha.crop((x * width, y * height, (x + 1) * width, (y + 1) * height)) for x in range(across) for y in range(down)))
+    cells = (alpha.crop((x * width, y * height, (x + 1) * width, (y + 1) * height)) for x in range(across) for y in range(down))
+    return max(sum(cell.crop(side).getextrema()[1] > shows for side in sides) if _edge(cell) >= WISP else 0 for cell in cells)
+
+
+# The share of a cell's border (its points over 32, their alpha summed, against every point full) under which it shows a wisp and
+# no edge: between the largest wisp read (0.0123) and the smallest real edge (0.08); the figure is ours.
+WISP = 0.03
+
+
+def _edge(cell):
+    width, height = cell.size
+    strips = [(0, 0, width, 1), (0, height - 1, width, height), (0, 1, 1, height - 1), (width - 1, 1, width, height - 1)]
+    points = [v for box in strips if box[2] > box[0] and box[3] > box[1] for v in cell.crop(box).tobytes()]
+    return sum(v for v in points if v > 32) / (255 * len(points)) if points else 0.0
 
 
 def card(e):
     """Whether the emitter `e` is drawn as a flat card with a picture: a mesh has its own shape, a trail its own rule (`square_ends`), and
     a streak's ends are its own shape."""
-    return bool(e.get('picture')) and 'mesh' not in e and 'trail' not in e and e.get('draw') != 'stretched'
+    return bool(e.get('picture')) and 'mesh' not in e and 'trail' not in e and e.get('draw') != 'stretched' and 'bend' not in e and 'shift' not in e
 
 
-def open_cards(files, out_dir, stretched=()):
+def sides_shown(name, e, out_dir):
+    """Which borders (0 left, 1 right, 2 upper, 3 lower) the emitter's picture shows at, in any cell."""
+    from PIL import Image
+    with Image.open(os.path.join(out_dir, e['picture']['file'])) as img:
+        alpha = _drawn(*img.convert('RGBA').split(), e)
+    across, down = e['picture'].get('across', 1), e['picture'].get('down', 1)
+    width, height = alpha.width // across, alpha.height // down
+    sides = ((0, 0, 1, height), (width - 1, 0, width, height), (0, 0, width, 1), (0, height - 1, width, height))
+    return {i for x in range(across) for y in range(down) for i, side in enumerate(sides)
+            if alpha.crop((x * width, y * height, (x + 1) * width, (y + 1) * height)).crop(side).getextrema()[1] > 32}
+
+
+def rooted(name, e, out_dir):
+    """Whether the card is rooted at a border (its pivot lies on it) and its picture shows at that one border alone: a half shape
+    that stands there (a reading of what a root is)."""
+    up = (e.get('pivot') or (0, 0, 0))[1]
+    return abs(up) >= 0.45 and not e['picture'].get('quarter') and sides_shown(name, e, out_dir) == {3 if up > 0 else 2}
+
+
+def open_cards(files, out_dir, stretched=(), grids=None):
     """Marks each flat particle of `files` whose picture still shows at the border of a cell: its card's straight edges are seen
     (the shape is another picture's, not read). A mesh has its own shape and a trail its own rule (`square_ends`).
     A sheet drawn twice along an axis is taken to hold half as many cells there where that closes the card (a reading from the
     pictures: four told and drawn twice is a sheet of two whole puffs). So for a streak too (two told and drawn twice is one
     whole burst, not its two halves), which is otherwise not marked: its ends are its own shape.
-    A file of `stretched` is a card drawn out from its root by a length step: it is meant to touch that one border."""
+    A file of `stretched` is a card drawn out from its root by a length step: it is meant to touch that one border; so is a card
+    whose pivot is on the border it shows at. A card still open whose sheet other emitters of the game say another way (`grids`
+    {(picture, cells): {(across, down)}}, its `sheet_of`), and closed that way, takes it."""
     for name, emitters in files.items():
         for e in emitters:
             drawn = e.get('picture', {}).pop('drawn', None)
@@ -584,8 +812,21 @@ def open_cards(files, out_dir, stretched=()):
                 e['picture']['across'], e['picture']['down'] = drawn
                 if shows_at_border(name, e, out_dir):
                     e['picture']['across'], e['picture']['down'] = told
-            if card(e) and shows_at_border(name, e, out_dir) and not (name in stretched and borders(name, e, out_dir) == 1):
-                e['open_card'] = True
+            # A bending card's picture is how far it bends, no colour (the player lets it fall to nothing at its rim); a card whose
+            # alpha is nothing its whole life is never drawn.
+            unseen = e.get('distorts') or (e.get('alpha') and not any(k[1] > 0 for k in e['alpha']))
+            sheet = e.pop('sheet_of', None)
+            if not (card(e) and not unseen and shows_at_border(name, e, out_dir)):
+                continue
+            told = e['picture'].get('across', 1), e['picture'].get('down', 1)
+            for way in sorted((grids or {}).get((sheet, told[0] * told[1]), set()) - {told}):
+                e['picture']['across'], e['picture']['down'] = way
+                if not shows_at_border(name, e, out_dir):
+                    break
+                e['picture']['across'], e['picture']['down'] = told
+            else:
+                if not (name in stretched and borders(name, e, out_dir) == 1) and not rooted(name, e, out_dir):
+                    e['open_card'] = True
 
 
 def split(numbers, lets_go_has, diamond_has):
@@ -607,7 +848,7 @@ STOOD_IN = frozenset(('damage',))
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
 DRAWN = frozenset(('slide', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
-                   'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade'))
+                   'stretched', 'flat', 'upright', 'own', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'light', 'shine', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode')
 # Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).
@@ -726,13 +967,16 @@ def glint_part(models, held, materials):
 # '0x..', that timeline command, which has no name, is left out.
 STAND_INS = {6: ('glint',),             # PAY DAY
              86: ('0x1b',),             # THUNDER WAVE
-             63: ('open',),             # HYPER BEAM: its three screen-blur cards
              87: ('open',),             # THUNDER: its background clouds
              125: ('glint',),           # BONE CLUB
              159: ('black', 'glint'),   # SHARPEN
              # Held by open cards alone; each keeps most of its parts without them (reports/held-moves-causes-1225).
              **{n: ('open',) for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)},
              231: ('glint',)}           # IRON TAIL
+
+
+# Held whatever the gate says, until what they lack is drawn. 143, SKY ATTACK: a tail card would wear one picture without its mask.
+HELD = (143,)
 
 
 def leave_out(move, models, names):
@@ -923,7 +1167,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
             from . import bd_particles
             bd_particles.settle(files, grids)
         square_ends(files, out_dir)
-        open_cards(files, out_dir)
+        open_cards(files, out_dir, grids=grids)
         if gated and lacks(move, files, models):
             continue
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
@@ -1083,7 +1327,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                     infos[step['file']] = dict(reading['pictures'])
                     steps[step['file']] = tables(data, reading)
                     further[step['file']] = {}
-                    lent[step['file']] = give_borrowed(waza, data, out_dir, infos[step['file']], further[step['file']])
+                    lent[step['file']] = give_borrowed(waza, data, out_dir, infos[step['file']], further=further[step['file']])
             points.bake(move, waza)
             made = merge(move, records, with_further(manifest['particles'], further))
             for file, pictures in lent.items():
@@ -1125,10 +1369,10 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
         if 'black' in stood:
             leave_out(made['move'], made['models'], [n for n in made['models']
                                                      if black_part({n: made['models'][n]}, manifest.get('models', {}), lambda source: materials_of(waza, source))])
-        if gated and lacks(made['move'], made['files'], made['models'], made['states'],
+        if gated and (number in HELD or lacks(made['move'], made['files'], made['models'], made['states'],
                            black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
                            unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
-                           'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
+                           'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)))):
             held.add(number)
             continue
         # The rest of the move plays without them.
