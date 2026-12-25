@@ -1260,3 +1260,11 @@ def test_setups_log_gives_a_card_laid_apart_its_alpha_at_each_border(tmp_path, c
     shut.save(tmp_path / 'pictures' / 'shut.png')
     made.apart(files, before, manifest, infos, str(tmp_path))
     assert made.edges(files['f.ptcl'][0], str(tmp_path)) == [1.0, 0.0, 0.0, 0.0]
+
+
+def test_a_picture_the_export_draws_twice_keeps_its_numbers_and_a_mirrored_one_then_repeats(tmp_path):
+    files, before, manifest, infos = _sky(tmp_path)
+    manifest['f/f.ptcl']['emitters'][0]['slots'][0]['repeat'] = [2, 1]
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    e = files['f.ptcl'][0]
+    assert e['picture']['wrap'][0] == ['repeat', 'mirror'] and e['places'][0]['slide'] == [0.0, -0.036] and 'open_card' not in e

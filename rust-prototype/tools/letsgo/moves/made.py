@@ -581,18 +581,22 @@ def _apart_one(name, e, told, infos, out_dir):
         return None
     if any((s.get('across') or 1, s.get('down') or 1) != (1, 1) for s in worn[1:]):
         return None
+    wraps = []
     for s, one in zip(worn, places):
         if not s.get('wrap') or None in s['wrap']:
             return None
-        # (a picture drawn twice is made twice as wide, which is right only while it lies where the file leaves it)
-        if list(s.get('repeat') or [1, 1]) != [1, 1] and any(key in one for key in ('slide', 'at', 'chance')):
+        # A picture drawn twice is exported doubled and squeezed to its size, so the file's numbers lie on it as they stand (a
+        # reading: the game's program multiplies the place by the times drawn); what mirrored then repeats. A sheet is not doubled.
+        repeat, whole = list(s.get('repeat') or [1, 1]), s.get('cells', 1) == 1
+        if repeat != [1, 1] and not whole and any(key in one for key in ('slide', 'at', 'chance')):
             return None
+        wraps.append(['repeat' if whole and n == 2 and w == 'mirror' else w for n, w in zip(repeat, s['wrap'])])
     r = copy.deepcopy(e)
     r.pop('said'), r.pop('pictures', None)
     picture = r['picture']
     for key in ('mask', 'shapes', 'tiles'):
         picture.pop(key, None)
-    picture['wrap'] = [s['wrap'] for s in worn]
+    picture['wrap'] = wraps
     further = list(zip((1, 2), ('second', 'third'), worn[1:]))
     for k, key, slot in further:
         picture[key] = {'file': 'pictures/%s.png' % slot['file'], 'across': 1, 'down': 1, 'frames': 1}
