@@ -1355,7 +1355,7 @@ pub(super) fn swap(
                     rim_color,
                     rim,
                     base: v4(&lg["base_color"], flat_says(lg)),
-                    deep: v4(&lg["deep_color"], edge_says(lg)),
+                    deep: conifer_green(&json).map_or_else(|| v4(&lg["deep_color"], edge_says(lg)), |[r, g, b]| Vec4::new(r, g, b, edge_says(lg))),
                     scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
                     scroll_b,
                     tune: if flags & F_LETSGO_CHAR != 0 { CHAR_TUNE } else { TUNE },
@@ -1882,8 +1882,13 @@ fn uses_ramp(shader: &str) -> bool {
 
 /// A material's flag bits with the ramp bit (bit 1) cleared when the material is a tree that does not use a ramp: a conifer's
 /// second picture is another colour picture (S-6), read as a ramp it drew the conifers grey-white.
-fn conifer_green(_said: &serde_json::Value) -> Option<[f32; 3]> {
-    None
+/// A conifer's (FieldTreeShader02) own GreenColor, the colour of its shaded side (`foliage_shading`; a reading from Let's Go's Route 1).
+fn conifer_green(said: &serde_json::Value) -> Option<[f32; 3]> {
+    if said["lg"]["shader"].as_str() != Some("FieldTreeShader02") {
+        return None;
+    }
+    let c = said["lg_world"]["colors"]["GreenColor"].as_array()?;
+    Some(std::array::from_fn(|i| c.get(i).and_then(serde_json::Value::as_f64).unwrap_or(0.) as f32))
 }
 
 fn tree_bits(kind: u32, shader: &str, flags: u32) -> u32 {
