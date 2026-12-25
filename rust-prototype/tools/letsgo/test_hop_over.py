@@ -82,13 +82,17 @@ def test_a_recorded_speed_stands_in_for_a_missing_stride_in_the_choice_of_the_cl
 
 
 def test_the_importers_measure_passes_the_recorded_speeds_so_a_run_the_game_plays_is_not_hopped_for():
-    with tempfile.TemporaryDirectory() as d:
-        walk = os.path.join(d, 'walk.glb')
-        ts.make_glb(walk, ts.CYCLE, clip='Walk')    # stride 1.0, held at 3.0 at a follower's pace: slides over 6 cm
-        assert S.measure_glb(walk)['hop_over'] == round(WALK, 3)                                    # nothing recorded: as before
-        assert 'hop_over' not in S.measure_glb(walk, recorded=[0, 1.0, 4.2])               # the game plays Run (0.89 / 1.78)
-        assert 'hop_over' not in S.import_fields(walk, 'k', recorded=[0, 1.0, 4.2])
-        assert S.import_fields(walk, 'k')['hop_over'] == round(WALK, 3)
+    was, S.CYCLES_MAX = S.CYCLES_MAX, 4.5     # these made clips' numbers are a cap of 4.5's
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            walk = os.path.join(d, 'walk.glb')
+            ts.make_glb(walk, ts.CYCLE, clip='Walk')    # stride 1.0, held at 3.0 at a follower's pace: slides over 6 cm
+            assert S.measure_glb(walk)['hop_over'] == round(WALK, 3)                                    # nothing recorded: as before
+            assert 'hop_over' not in S.measure_glb(walk, recorded=[0, 1.0, 4.2])               # the game plays Run (0.89 / 1.78)
+            assert 'hop_over' not in S.import_fields(walk, 'k', recorded=[0, 1.0, 4.2])
+            assert S.import_fields(walk, 'k')['hop_over'] == round(WALK, 3)
+    finally:
+        S.CYCLES_MAX = was
 
 
 def test_every_importer_that_measures_a_model_hands_over_the_recorded_clip_speeds():
