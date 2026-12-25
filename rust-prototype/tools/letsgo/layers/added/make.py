@@ -303,7 +303,7 @@ def layer(place, made, field=None):
         if any(anchors._met(anchors.distances(ground, tuple(e["from"]), seen["ledges"]), tuple(e["to"])) >= anchors.FAR for e in walk["ends"]):
             walk["kind"] = "still"
     answers = [{"cell": [i % w, i // w], "behavior": b} for w in (len(place["tiles"][0]),)
-               for i, b in enumerate(place["behaviors"]) if b in acts.ACTS or b in ICE or b in (boulders.BUTTON, boulders.HOLE)]  # the grid being FireRed's, each on its own cell
+               for i, b in enumerate(place["behaviors"]) if b in acts.ACTS or b in ICE or b in (boulders.BUTTON, boulders.HOLE, anchors.COUNTER)]  # the grid being FireRed's, each on its own cell
     flows = acts.currents(place, made["cells"], own=True)      # a fall is floor to FireRed's collision: only this shuts it
     rocks = shut_rows(place, made["cells"])
     second = dress2.of(place)

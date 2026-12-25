@@ -357,3 +357,12 @@ def test_a_made_place_s_fall_is_named_as_a_current_so_nobody_walks_up_it():
     place = dict(PLACE, behaviors=behaviors, terrains=terrains, npcs=[])
     layer = make.layer(place, make.zone(place, {"floor": "f", "light": "l"}))
     assert layer["currents"] == [[2, 1, "waterfall"], [3, 1, "west"]]
+
+
+def test_a_counter_of_firered_s_is_said_in_the_made_room():
+    # the made grid only says blocked: without the behaviour nobody behind the counter answers across it
+    behaviors = list(BEHAVIORS)
+    behaviors[3] = anchors.COUNTER
+    place = dict(PLACE, behaviors=behaviors)
+    layer = make.layer(place, make.zone(place, {"floor": "f", "light": "l"}))
+    assert layer["acts"] == [{"cell": [3, 0], "behavior": 128}]
