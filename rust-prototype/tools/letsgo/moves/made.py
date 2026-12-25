@@ -762,7 +762,6 @@ def _apart_one(name, e, told, infos, out_dir):
     return r
 
 
-<<<<<<< HEAD
 def _shaped(one, words, k, infos, out_dir):
     """The further picture `one`, the `k`th, by its own channel words: its own copy under made/pictures where they change it."""
     from PIL import Image
@@ -776,7 +775,8 @@ def _shaped(one, words, k, infos, out_dir):
         one['file'] = 'made/pictures/%s%s.png' % (stem, ends)
         os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
         image.save(os.path.join(out_dir, one['file']))
-=======
+
+
 def edges(e, out_dir):
     """The largest alpha a card laid apart shows at its [left, right, top, bottom] border, drawn as the player lays it (FORM.md,
     `places`): over the card's life and its particles' chance, in the first picture's cell that shows most. What is added to the
@@ -844,7 +844,6 @@ def edges(e, out_dir):
                             t = colour + [min(a + b, 1.0) if joins[1] == 'add' else max(a - b, 0.0) if joins[1] == 'subtract' else a * b]
                         out[n] = max(out[n], t[3] * max(t[:3]) if lit else t[3])
     return out
->>>>>>> work/second-mask-2
 
 
 # A move the two pictures laid apart would free, held until a frame of the real game stands for what it then shows.
