@@ -2452,10 +2452,15 @@ fn on_zone(world: &firered_native_prototype::World, map: &str, x: u16, y: u16) -
 }
 
 fn warp_by_script(field: &mut Field, simulation: &mut Simulation, session: &mut Session, number: [u8; 2], x: u16, y: u16) -> Result<(), String> {
-    let target_map = field.actor_data.map_id(number)?.to_string();
+    let mut target_map = field.actor_data.map_id(number)?.to_string();
     field.league_light = None;
-    let at = firered_native_prototype::Cell(x as i32, y as i32);
-    let at = simulation.world.laid.as_ref().map_or(at, |laid| laid.cell(simulation.world.map(&target_map), at));
+    let mut at = firered_native_prototype::Cell(x as i32, y as i32);
+    if let Some(laid) = simulation.world.laid.as_ref() {
+        match laid.way_through(&target_map, at) {
+            Some((own, door)) => (target_map, at) = (own.to_owned(), door),
+            None => at = laid.cell(simulation.world.map(&target_map), at),
+        }
+    }
     // The one move function (BL-2935): tile, facing, height and free movement together.
     simulation.place(&target_map, at, Some(firered_native_prototype::Cell(0, -1)));
     // The load is made here, below: the warp `place` counted for a placement onto the same map is seen already, so the field does not load it again.
