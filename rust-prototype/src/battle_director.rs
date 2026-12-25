@@ -1824,8 +1824,7 @@ impl Player {
         }
     }
     /// The ball takes the Pokemon on `side` in and goes back to its trainer's hand; true when it is over.
-    fn recall(&mut self, side: usize, ball: u16, before: f32) -> bool {
-        self.at(before, 0., Ask::Hook("recall"));
+    fn recall(&mut self, side: usize, ball: u16) -> bool {
         let k = (self.t / RECALL_SECS).min(1.);
         let absorbed = (self.t / RECALL_ABSORB_SECS).min(1.);
         self.ball_side = side;
@@ -2875,12 +2874,15 @@ impl Player {
                     hp == *to
                 }
             }
-            Beat::Recall(side, ball) => self.recall(*side, *ball, before),
-            // A wild Pokemon has no ball to go to: it is gone as its fall left it.
+            Beat::Recall(side, ball) => {
+                self.at(before, 0., Ask::Hook("recall"));
+                self.recall(*side, *ball)
+            }
+            // A wild Pokemon has no ball to go to: it is gone as its fall left it. No sound of the ball's own: FireRed plays none at a faint.
             Beat::FaintRecall(side) if self.wild && side & 1 == 1 => true,
             Beat::FaintRecall(side) => {
                 let ball = self.balls[*side];
-                self.recall(*side, ball, before)
+                self.recall(*side, ball)
             }
             Beat::SendOut(b, _) => {
                 self.send_out_sounds(b.side, before, self.t);
@@ -5785,6 +5787,8 @@ RATTATA") } else { name.to_string() };
             p.step(0.01, false, false);
             assert_eq!(p.ball.is_some(), recalled, "wild {wild} side {side}");
             if !recalled {
+                // (a beat that does nothing is over in its own step; the next one is taken up by the next)
+                p.step(0.01, false, false);
                 assert_eq!((p.inside[side], matches!(p.current, Some(Beat::Choose))), (0., true), "wild {wild} side {side}");
                 continue;
             }
