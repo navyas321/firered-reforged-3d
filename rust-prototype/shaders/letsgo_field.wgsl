@@ -361,7 +361,10 @@ fn classic_colour(c: vec3<f32>, in: VertexOutput, pbr_input: PbrInput) -> vec3<f
     if (t < 1e-4) {
         return c;
     }
-    let out = tint * (dot(c, LUMA) / t);
+    // The tint is the texture's own colour: the light's colour (the hour's) is laid on it again, or a Pokemon alone stands as under
+    // white light beside people who are warm at dusk.
+    let light = char_light(pbr_input).full;
+    let out = tint * (dot(c, LUMA) / t) * (light / max(dot(light, LUMA), 1e-4));
     if ((lg.flags & F_POKEMON) != 0u) {
         // A bright, saturated colour must not clip channel by channel (an orange's red past 1.0 while its green keeps
         // rising turns it salmon, a yellow lemon): over 1.0 the whole colour scales down, its hue and saturation kept.
