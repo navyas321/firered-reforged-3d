@@ -29,6 +29,8 @@ pub(super) struct CellModel {
     clips: Vec<Handle<AnimationClip>>,
     /// How often its player has been gone and looked for again.
     lost: u8,
+    /// Frames since its player was found.
+    age: u8,
 }
 
 #[derive(Resource, Default)]
@@ -41,6 +43,8 @@ pub(super) struct CellPlay {
     heard: Option<u32>,
     /// The scene has played since the machines last stood idle: one run of them plays it once.
     played: bool,
+    /// Frames the scene's start has waited for its first models.
+    waited: u8,
 }
 
 /// What the made room of the zone `zone` lies off Let's Go's own room, x and z: what its `origin` takes away from Let's Go's places.
@@ -119,6 +123,30 @@ fn drawn(clip: &str, girl: bool, partner: bool) -> bool {
     !clip.starts_with(if girl { "ev0330_tr0001" } else { "ev0330_tr0002" })
 }
 
+/// Frames ahead of its clip a model is made, unseen, so that it is loaded and posed when its clip starts.
+const LEAD: u32 = 60;
+/// The longest the scene's start waits for its first models.
+const WAIT: u8 = 90;
+
+/// Whether a model is drawn at `frame`: its clip has started and it stands in its motion's pose (`ready`).
+fn shows(frame: u32, began: u32, ready: bool) -> bool {
+    ready && frame >= began
+}
+
+/// A model stands in its motion's pose: its player is found and has played a frame.
+fn posed(model: &CellModel) -> bool {
+    model.node.is_some() && model.age >= 2
+}
+
+/// The scene's frame after `step` frames. It starts only when its first models are posed, or `WAIT` frames on.
+fn clock(at: f32, step: f32, ready: bool, waited: &mut u8) -> f32 {
+    if at > 0. || ready || *waited >= WAIT {
+        return at + step;
+    }
+    *waited += 1;
+    at
+}
+
 /// The scene's file and its particle files, as a made move for the drawer.
 fn read(assets: &std::path::Path) -> Option<(Scene, Made)> {
     let scene = Scene::parse(&std::fs::read_to_string(assets.join("letsgo_effects/cell/cell.json")).ok()?).ok()?;
@@ -161,6 +189,7 @@ pub(super) fn update(
     }
     if starts(&s.game.map, !map.heights.is_empty(), working, play.scene.is_some(), play.played) {
         (play.at, play.played, play.heard) = (Some(0.), true, None);
+        play.waited = 0;
         if let Some((scene, _)) = &mut play.scene {
             scene.partner = session.as_ref().is_some_and(|x| firered_native_prototype::field_move::follower_slot(&x.state).is_some_and(|i| x.state.party[i].species == PIKACHU));
         }
@@ -190,7 +219,6 @@ pub(super) fn update(
         }
         return;
     };
-    play.at = Some(at + time.delta_secs() * 60.);
     let frame = at as u32;
     for wave in scene.waves_in(play.heard, frame) {
         sound.sounds.wave_at(&super::models::asset_root().join("letsgo_effects/cell").join(wave).to_string_lossy(), firered_native_prototype::sound::SCENE_WAVE_LEVEL);
@@ -202,7 +230,13 @@ pub(super) fn update(
 
     // One model a track, the one its latest motion moves; its motion held at the scene's frame.
     let girl = session.is_some_and(|x| x.state.girl);
-    let wanted: Vec<&Clip> = scene.clips_at(frame).into_iter().filter(|w| drawn(&w.name, girl, scene.partner)).collect();
+    let shown = |w: &&Clip| drawn(&w.name, girl, scene.partner) && super::models::asset_root().join(model_of(&w.name)).exists();
+    let now: Vec<&Clip> = scene.clips_at(frame).into_iter().filter(shown).collect();
+    // The models of the clips to come are made ahead, unseen.
+    let mut wanted = now.clone();
+    wanted.extend(scene.clips_at(frame + LEAD).into_iter().filter(shown).filter(|w| w.start > frame));
+    let ready = now.iter().all(|w| models.iter().any(|(_, m, ..)| m.name == w.name && m.began == w.start && posed(m)));
+    play.at = Some(clock(at, time.delta_secs() * 60., ready, &mut play.waited));
     for (e, model, ..) in &models {
         if !wanted.iter().any(|w| w.name == model.name && w.start == model.began) {
             c.entity(e).despawn();
@@ -213,18 +247,20 @@ pub(super) fn update(
             continue;
         }
         let file = model_of(&clip.name);
-        if !super::models::asset_root().join(&file).exists() {
-            continue;
-        }
         let many = if scene.paths.contains_key(&clip.name) { 2 } else { 1 };
         let clips = (0..many).map(|n| server.load(GltfAssetLabel::Animation(n).from_asset(file.clone()))).collect();
         let body: Handle<bevy::scene::Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(file));
         let stand = Transform::from_translation(Vec3::from(scene.stand([0.; 3])));
-        c.spawn((CellModel { name: clip.name.clone(), track: clip.track, began: clip.start, node: None, clips, lost: 0 }, SceneRoot(body), stand, InCell));
+        c.spawn((CellModel { name: clip.name.clone(), track: clip.track, began: clip.start, node: None, clips, lost: 0, age: 0 }, SceneRoot(body), stand, Visibility::Hidden, InCell));
     }
-    for (_, model, mut place, mut seen) in &mut models {
+    for (_, mut model, mut place, mut seen) in &mut models {
+        let visible = if shows(frame, model.began, posed(&model)) { Visibility::Inherited } else { Visibility::Hidden };
+        seen.set_if_neq(visible);
+        if model.node.is_some() {
+            model.age = model.age.saturating_add(1);
+        }
         // A model on a path is put there each frame, walking or standing; past the path's end it is gone.
-        let frames_in = at - model.began as f32;
+        let frames_in = (at - model.began as f32).max(0.);
         let mut walking = 0;
         if scene.paths.contains_key(&model.name) {
             let Some((pos, yaw, goes)) = scene.stands(&model.name, frames_in as u32) else {
@@ -264,7 +300,7 @@ pub(super) fn find_players(mut c: Commands, mut graphs: ResMut<Assets<AnimationG
         // A scene built again takes its player with it (its file is read a second time when the scene begins): look for the new one.
         if model.node.as_ref().is_some_and(|(player, _)| !players.contains(*player)) && model.lost < FINDS {
             eprintln!("[cell] {} (from frame {}): the player its motion was given to is gone, and is looked for again", model.name, model.began);
-            (model.node, model.lost) = (None, model.lost + 1);
+            (model.node, model.lost, model.age) = (None, model.lost + 1, 0);
         }
         if model.node.is_none() {
             if let Some(player) = children.iter_descendants(e).find(|d| players.get(*d).is_ok()) {
@@ -278,7 +314,11 @@ pub(super) fn find_players(mut c: Commands, mut graphs: ResMut<Assets<AnimationG
 
 /// The scene's people are never culled: their models stand at the room's corner and their bones carry them metres away, so the box Bevy
 /// culls them by stays behind (BILL walked out of the smoke unseen).
-pub(super) fn seen_where_they_go(mut c: Commands, models: Query<Entity, With<CellModel>>, children: Query<&Children>, meshes: Query<(), (With<Mesh3d>, Without<NoFrustumCulling>)>) {
+pub(super) fn seen_where_they_go(mut c: Commands, models: Query<Entity, With<CellModel>>, children: Query<&Children>, meshes: Query<(), (With<Mesh3d>, Without<NoFrustumCulling>)>, extras: Query<&bevy::gltf::GltfExtras>) {
+    // A part the model's maker marked as not worn (the partner's hairstyles) is not drawn.
+    for part in models.iter().flat_map(|e| children.iter_descendants(e)).filter(|d| extras.get(*d).is_ok_and(|x| x.value.contains("lg_hidden"))) {
+        c.entity(part).try_insert(Visibility::Hidden);
+    }
     for part in models.iter().flat_map(|e| children.iter_descendants(e)).filter(|d| meshes.contains(*d)) {
         c.entity(part).try_insert(NoFrustumCulling);
     }
@@ -306,7 +346,7 @@ mod tests {
         let gone = app.world_mut().spawn(AnimationPlayer::default()).id();
         app.world_mut().despawn(gone);
         let new = app.world_mut().spawn(AnimationPlayer::default()).id();
-        let model = CellModel { name: "ev0330_tr0001.gfbanmcfg".into(), track: 1, began: 0, node: Some((gone, Vec::new())), clips: Vec::new(), lost: 0 };
+        let model = CellModel { name: "ev0330_tr0001.gfbanmcfg".into(), track: 1, began: 0, node: Some((gone, Vec::new())), clips: Vec::new(), lost: 0, age: 0 };
         let e = app.world_mut().spawn(model).add_child(new).id();
         app.update();
         assert_eq!(app.world().get::<CellModel>(e).and_then(|m| m.node.as_ref()).map(|(p, _)| *p), Some(new));
@@ -316,7 +356,7 @@ mod tests {
     fn every_part_of_the_scenes_people_is_drawn_wherever_their_bones_take_them() {
         let mut app = App::new();
         app.add_systems(Update, seen_where_they_go);
-        let model = CellModel { name: "ev0330_tr0006.gfbanmcfg".into(), track: 6, began: 1054, node: None, clips: Vec::new(), lost: 0 };
+        let model = CellModel { name: "ev0330_tr0006.gfbanmcfg".into(), track: 6, began: 1054, node: None, clips: Vec::new(), lost: 0, age: 0 };
         let part = app.world_mut().spawn(Mesh3d(Handle::default())).id();
         let joint = app.world_mut().spawn_empty().add_child(part).id();
         app.world_mut().spawn((model, InCell)).add_child(joint);
@@ -381,6 +421,36 @@ mod tests {
         assert_eq!(app.world().get::<Visibility>(shown), Some(&Visibility::Inherited));
         assert_eq!(app.world().get::<Transform>(shown), Some(&Transform::from_xyz(3., 0., 4.)), "where the script left him");
         assert_eq!(app.world().get::<Visibility>(gone), Some(&Visibility::Hidden), "one the field had hidden stays so");
+    }
+
+    /// The first shot opened without RED, and BILL came in for one frame with no arms: their models were still being loaded and posed.
+    #[test]
+    fn a_model_is_drawn_only_posed_and_from_its_clips_start() {
+        assert_eq!([shows(10, 0, true), shows(10, 0, false), shows(1053, 1054, true), shows(1054, 1054, true)], [true, false, false, true]);
+    }
+
+    #[test]
+    fn the_scene_waits_for_its_first_models_and_never_for_ever() {
+        let mut waited = 0;
+        assert_eq!(clock(0., 1., false, &mut waited), 0.);
+        assert_eq!(clock(0., 1., true, &mut waited), 1.);
+        // Under way it never stops for a model.
+        assert_eq!(clock(500., 1., false, &mut waited), 501.);
+        let mut waited = WAIT;
+        assert_eq!(clock(0., 1., false, &mut waited), 1.);
+    }
+
+    /// PIKACHU wore a woolly wig: a part the converter marked as not worn was drawn.
+    #[test]
+    fn a_part_marked_not_worn_is_not_drawn() {
+        let mut app = App::new();
+        app.add_systems(Update, seen_where_they_go);
+        let model = CellModel { name: "ev0330_bd0001.gfbanmcfg".into(), track: 23, began: 0, node: None, clips: Vec::new(), lost: 0, age: 0 };
+        let wig = app.world_mut().spawn(bevy::gltf::GltfExtras { value: r#"{"lg_hidden":true}"#.into() }).id();
+        let body = app.world_mut().spawn(Visibility::Inherited).id();
+        app.world_mut().spawn((model, InCell)).add_child(wig).add_child(body);
+        app.update();
+        assert_eq!((app.world().get::<Visibility>(wig), app.world().get::<Visibility>(body)), (Some(&Visibility::Hidden), Some(&Visibility::Inherited)));
     }
 
     #[test]
