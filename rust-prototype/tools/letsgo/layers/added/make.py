@@ -278,6 +278,9 @@ def behind(folder, names):
                 edge = {"east": lambda x, y: x == len(rows[0]) - 1, "west": lambda x, y: x == 0, "south": lambda x, y: y == len(rows) - 1,
                         "north": lambda x, y: y == 0}[j["side"]]
                 sources |= {(n, c) for n, c in floor if n == name and edge(*c)}
+    for name, zone in zones.items():      # no way in of its own (a lift: FireRed warps there by a script): reached whole, not water behind rocks
+        if not zone.get("joins") and not any(k.startswith("warp:") for k in layers[name].get("cells", {})):
+            sources |= {(n, c) for n, c in floor if n == name}
     left = set(dry)
     while left:
         island = flood([left.pop()], dry)
