@@ -151,6 +151,30 @@ def walls(place, cells, walked, held=(), gap=GAP):
     return out
 
 
+def ground(zone, layer):
+    """The layout's floor as walls are reckoned on it: walked and water, what the layer cuts, less what it has shut."""
+    out = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"}
+    out |= {tuple(c) for key in ("open", "land") for c in layer.get(key, [])}
+    return out - {tuple(b["cell"]) for b in layer.get("blocked", [])}
+
+
+def shut_ways(place, zone, layer, opened=()):
+    """-> [(warp, warp)]: two ways of one FireRed room walked between without the made walls and parted by them. A wall parts rooms
+    FireRed parts and never closes a way of his."""
+    walls_ = {tuple(b["cell"]) for b in layer.get("blocked", []) if b.get("what") == "wall"}
+    if not walls_:
+        return []
+    floor = ground(zone, dict(layer, blocked=[b for b in layer["blocked"] if b.get("what") != "wall"]))
+    theirs = parts(their_floor(place) | {tuple(c) for c in opened})      # `opened`: what FireRed's scripts open (gates, switches)
+    ways = {}
+    for w in place.get("warps", []):
+        ident, room = "warp:%d,%d" % tuple(w["at"]), of(tuple(w["at"]), theirs)
+        if len(room) == 1 and ident in layer["cells"]:
+            ways[tuple(layer["cells"][ident])] = (ident, min(room))
+    open_, shut = joined(floor, set(), ways), joined(floor, walls_, ways)
+    return sorted((ways[a][0], ways[b][0]) for a, b in open_ - shut if a != b and ways[a][1] == ways[b][1])
+
+
 def part(maps, zones, layers):
     """Indoors on Let's Go's own floor, a gap between two rooms FireRed parts is walled (`blocked`, "wall": the maker stands a wall block),
     with the start's shut gates as walls; then whoever lies in the other room's piece goes to his own."""
@@ -158,12 +182,10 @@ def part(maps, zones, layers):
         place, zone = maps[layer["firered"]], zones[layer["zone"]]
         if not zone.get("source") or place.get("map_type") in OUTDOORS:
             continue
-        ground = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"}
-        ground |= {tuple(c) for key in ("open", "land") for c in layer.get(key, [])}
-        ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        floor = ground(zone, layer)
         gates = layer.get("gates", [])
         gated = {tuple(c) for g in gates for c in g["cells"]}
-        start = ground - {tuple(c) for g in gates if g.get("shut") for c in g["cells"]}
+        start = floor - {tuple(c) for g in gates if g.get("shut") for c in g["cells"]}
         cells = {i: tuple(c) for i, c in layer["cells"].items()}
         got = walls(place, cells, start, gated)
         if not got:
