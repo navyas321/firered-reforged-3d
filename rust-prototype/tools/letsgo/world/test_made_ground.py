@@ -710,3 +710,46 @@ def test_a_pool_s_one_row_is_its_water_walls_alone():
     shapes = made_ground.faces(zone, {}, lambda role: role)
     assert shapes['bank_grass'] and 'bank_sand' not in shapes
     assert shapes.get('course_bare') and 'course_grass' not in shapes, sorted(shapes)
+
+
+def test_a_quad_a_lean_draws_to_a_triangle_is_one_triangle_that_looks_up():
+    """Two drops moved two corners of a top onto one point: it was written as two triangles on the same three points, one wound down, and
+    showed as a dark hole (Two Island)."""
+    zone = dict(zone='z', kind='town', width=3, height=3, cells=['###', '###', '~##'], walls=['rrr', 'rrr', ' rr'],
+                heights=[[31, 31, 31], [31, 31, 31], [0, 31, 31]], tops=['   ', '  T', '   '],
+                floor=['   ', '   ', 'g  '], floor_kinds={'g': 'grass'})
+    seen = set()
+    for quads in made_ground.faces(zone, TOPS).values():
+        for q in quads:
+            for n in (1, 2):
+                a, b, c = q[0], q[n], q[n + 1]
+                u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+                normal = [u[i] * v[j] - u[j] * v[i] for i, j in ((1, 2), (2, 0), (0, 1))]
+                if max(map(abs, normal)) <= 1e-6:
+                    continue
+                assert frozenset((a, b, c)) not in seen, 'the same three points twice'
+                seen.add(frozenset((a, b, c)))
+                assert not (a[1] == b[1] == c[1] and normal[1] < 0), 'a flat face wound down'
+
+
+def test_a_leaning_run_s_end_is_closed_where_it_meets_an_upright_run():
+    """The end triangle between a leaning south side and the upright side that goes on from it had no face: a light gap in the ledge."""
+    zone = dict(zone='z', kind='town', width=2, height=3, cells=['##', '##', '.#'], walls=['rr', 'rr', ' h'])
+    want = {(1.0, 0.0, 2.0), (1.0, 0.5, 1.75), (1.0, 0.5, 2.0)}
+    found = [q for quads in made_ground.faces(zone, {'r': 0.5, 'h': 0.5}).values() for q in quads if want <= set(q)]
+    assert len(found) == 1
+
+
+def test_past_an_edge_the_top_is_the_laid_ground_s_not_the_zone_s_as_written():
+    """A building parted the rock's top in two when the ground was laid; the ring read one patch and stood a course and a half over the grid."""
+    import make_zone
+    zone = dict(rock_zone(['#####'], [[31, 31, 31, 31, 181]], ['TTTTT']), width=5, height=1, border='rrrr', zone='t')
+    seen = []
+    keep = make_zone.dressed
+    make_zone.dressed = lambda ring, dress: seen.append(ring) or []
+    try:
+        make_zone.bordered(zone, 'tile', {}, {}, housed={(3, 0)})
+    finally:
+        make_zone.dressed = keep
+    reach = make_zone.skirt.BORDER_REACH
+    assert seen[0]['heights'][reach - 1][reach + 2] == 31

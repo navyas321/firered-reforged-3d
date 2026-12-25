@@ -2447,7 +2447,7 @@ def goods(zone, pieces, log):
     return out, files, taken
 
 
-def bordered(zone, tile, zones, dress):
+def bordered(zone, tile, zones, dress, housed=()):
     """(pieces, the sides that are water) past an added place's open edges: FireRed's border block (skirt.past), each cell of it dressed as a shut
     cell of its letter inside the place (dressed), over its own ground."""
     cells = skirt.past(zone, zones)
@@ -2455,7 +2455,7 @@ def bordered(zone, tile, zones, dress):
     wide, deep = zone['width'] + 2 * reach, zone['height'] + reach + skirt.BORDER_REACH_SOUTH
     grid, walls, heights = [['~'] * wide for _ in range(deep)], [[' '] * wide for _ in range(deep)], [[0] * wide for _ in range(deep)]
     sea = set()
-    tops_, faced = made_ground.rock_field(zone) if zone.get('kind') in OPEN else ({}, {})
+    tops_, faced = made_ground.rock_field(made_ground.laid(zone, housed)) if zone.get('kind') in OPEN else ({}, {})
     w, h = zone['width'], zone['height']
     for x, z, letter, height in cells:
         i, k = x + reach, z + reach
@@ -2476,13 +2476,13 @@ def bordered(zone, tile, zones, dress):
     return under + moved, [side for side in skirt.SIDES if side in sea]
 
 
-def carried(zone, under, tile, zones=None, dress=None):
+def carried(zone, under, tile, zones=None, dress=None, housed=()):
     """(pieces, the sides that are water) of an outdoor zone's ground carried past its open edges (skirt.py); `under`: the cells its own model's
-    ground covers, `tile`: the piece of one cell of ground."""
+    ground covers, `tile`: the piece of one cell of ground, `housed`: the cells a building stands on, floor where the ground was laid."""
     if 'width' not in zone or 'height' not in zone:
         return [], []
     if zone.get('border') and dress:
-        return bordered(zone, tile, zones, dress)
+        return bordered(zone, tile, zones, dress, housed)
     cells, sea = skirt.skirt(zone, skirt.open_sides(zone, under, zones), zones=zones)
     return [dict(model=tile, at=[x + 0.5, y, z + 0.5], turn=0, scale=[1, 1, 1]) for x, z, y in cells], sea
 
@@ -4196,7 +4196,7 @@ class Maker:
                     else:
                         tile, theirs = next(iter(dress['floor'].values())), worn_dress
                     if tile:
-                        out_there, sea = carried(zone, under, tile, zones, None if key else dress)
+                        out_there, sea = carried(zone, under, tile, zones, None if key else dress, () if key else housed)
                         placed_, used = placed_ + out_there, used | (theirs if out_there else set())
                 solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)      # D-1561
                 shown, theirs = shown_pieces(zone, world, pieces)
