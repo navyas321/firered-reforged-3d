@@ -5127,7 +5127,8 @@ fainted!".into(), id: None },
         assert!(f[..end].iter().all(|x| !matches!(x.0, Some(Beat::SendOut(..))) || (x.1[0] && x.1[1])), "none while it comes out");
         let back = f.iter().position(|x| !x.1[1]).unwrap();
         assert!((back as i64 - end as i64 - 56).abs() <= 1, "{}", back as i64 - end as i64);
-        assert!(!f[back].1[0] && f.iter().position(|x| matches!(x.0, Some(Beat::Hp { .. }))).unwrap() >= back);
+        // (The bar's beat is over in the step that starts it, so the buttons stand for "the next beat".)
+        assert!(!f[back].1[0] && f.iter().position(|x| x.0 == Some(Beat::Choose)).unwrap() >= back);
         let turn = turn_beats(&[ShowEvent::SwitchInAnim { side: 1, name: "KAKUNA".into(), species: "kakuna".into(), level: 6, hp: 20, max: 20, status: 0, ball: 4, form: None }], false, "PIDGEY", true);
         let at = turn.iter().position(|b| matches!(b, Beat::SendOut(..))).unwrap();
         assert_eq!(turn[at + 1], Beat::CardsIn { wait: 56, hold: 0 }, "{turn:?}");
