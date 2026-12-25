@@ -277,3 +277,11 @@ def test_a_part_of_the_scene_stands_at_its_own_place_and_a_part_that_moves_keeps
     way = {True: [{'path': [[0, 7.0, 0.0, 0.0]]}, {'path': [[9, 14.0, 0.0, 0.0]]}, {}], False: [{}, {'path': [[9, 7.0, 0.0, 0.0]]}, {}]}
     got = trade.placed_emitters(b'', lambda data, world=False: [dict(e) for e in way[world]])
     assert got == [{'path': [[0, 7.0, 0.0, 0.0]]}, {'path': [[9, 7.0, 0.0, 0.0]]}, {}]
+
+
+def test_the_computers_light_adds_to_what_is_there_and_covers_nothing():
+    """Let's Go's frame at BILL's computer shows the wall's seams through the screen's light; drawn over, it was a cyan disc 4 m across."""
+    emitters = [{'name': 'light', 'blend': 'over', 'alpha': [[0.0, 1.0]]}, {'name': 'light', 'blend': 'add', 'alpha': [[0.0, 0.35]]},
+                {'name': 'smoke_C', 'blend': 'over', 'alpha': [[0.0, 1.0]]}]
+    got = trade.screen_lights(emitters)
+    assert [(e['blend'], e['alpha']) for e in got] == [('add', [[0.0, 0.22]]), ('add', [[0.0, 0.35]]), ('over', [[0.0, 1.0]])]

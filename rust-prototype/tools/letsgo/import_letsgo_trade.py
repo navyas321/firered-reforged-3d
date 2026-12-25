@@ -392,6 +392,19 @@ def unseen_offsets(emitters, out_dir):
     return emitters
 
 
+# Of its colour, what the computer's light adds to the wall behind in Let's Go's own frame (+45, +57, +50 of 203, 255, 255: a reading).
+SCREEN_LIGHT = 0.22
+
+
+def screen_lights(emitters):
+    """A `light` of the scene lights what is there: added, never laid over it."""
+    for e in emitters:
+        if e.get('name') == 'light' and e.get('blend') == 'over':
+            e['blend'] = 'add'
+            e['alpha'] = [[k[0], round(k[1] * SCREEN_LIGHT, 4)] for k in e['alpha']]
+    return emitters
+
+
 def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slots=None, convert_model=None, convert_actor=None, sounds=None, read_path=None, read_infos=None):
     """assets/letsgo_effects/cell/: BILL's cell separator (`cell_scene`), from the player's own file: cell.json with the particle
     files' emitters, their pictures, the effect models the sequence names, and its people and Pokemon each with the sequence's own
@@ -421,7 +434,7 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
             infos.clear()
             infos.update(read_infos(data))
             slots = read_slots(data, os.path.join(out_dir, 'pictures'))
-            manifest['files'][os.path.basename(p)] = unseen_offsets(worn(os.path.basename(p), read_particles(data), slots, infos, out_dir), out_dir)
+            manifest['files'][os.path.basename(p)] = screen_lights(unseen_offsets(worn(os.path.basename(p), read_particles(data), slots, infos, out_dir), out_dir))
         elif model:
             root, home, name = model.groups()
             # written under the name of the motion that moves it (`cell_screen` asks by the clip's), its own where none does
