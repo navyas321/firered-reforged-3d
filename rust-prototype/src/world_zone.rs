@@ -689,11 +689,12 @@ struct Piece {
     /// A piece a script makes appear: shown while all of these hold.
     #[serde(default)]
     shown_when: Vec<When>,
-    /// Said of what the maker stands itself (a dress block, a made wall, a gate's part), not of what Let's Go placed.
+    /// Said of what is stood by a rule of ours, not of what Let's Go placed: `dress` by the maker's dress blocks and made walls, `ours`
+    /// by everything else of ours (a gate the layers make).
     #[serde(default)]
     dress: Option<serde_json::Value>,
     #[serde(default)]
-    gate: Option<serde_json::Value>,
+    ours: bool,
 }
 
 /// One condition of a piece that appears (FORM.md, the form of a gate's `opens`): a flag set or clear, or a variable against a value.
@@ -1292,7 +1293,7 @@ pub fn solid_lots(folder: &Path, drawn: &[(String, Cell)]) -> [Vec<[[f32; 3]; 3]
         let model = usize::from(folder.join("models").join(format!("{zone}.glb")).is_file());
         let ours: Vec<bool> = std::iter::repeat(false)
             .take(model)
-            .chain(pieces.into_iter().flat_map(|p| p.pieces.into_iter().chain(p.shown)).map(|p| p.dress.is_some() || p.gate.is_some()))
+            .chain(pieces.into_iter().flat_map(|p| p.pieces.into_iter().chain(p.shown)).map(|p| p.dress.is_some() || p.ours))
             .collect();
         for (p, ours) in placed.into_iter().zip(ours) {
             lots[usize::from(ours)].extend(stood(folder, std::slice::from_ref(&p)));
@@ -2028,9 +2029,9 @@ mod kept_glb_tests {
         glb(&dir.join("models").join("t.glb"), "m", 2.);
         glb(&dir.join("pieces").join("lamp.glb"), "m", 1.);
         glb(&dir.join("pieces").join("block.glb"), "m", 3.);
-        std::fs::write(dir.join("models").join("t.json"), r#"{"pieces":[{"model":"pieces/lamp.glb","at":[1,0,1]},{"model":"pieces/block.glb","at":[2,0,1],"dress":true}]}"#).unwrap();
+        std::fs::write(dir.join("models").join("t.json"), r#"{"pieces":[{"model":"pieces/lamp.glb","at":[1,0,1]},{"model":"pieces/block.glb","at":[2,0,1],"dress":true},{"model":"pieces/block.glb","at":[3,0,1],"ours":true}]}"#).unwrap();
         let [theirs, ours] = solid_lots(&dir, &[("t".into(), Cell(0, 0))]);
-        assert_eq!((theirs.len(), ours.len()), (2, 1));
+        assert_eq!((theirs.len(), ours.len()), (2, 2));
         assert_eq!(ours[0][0][1], 3.);
     }
 
