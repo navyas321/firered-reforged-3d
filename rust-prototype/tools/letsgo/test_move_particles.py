@@ -260,7 +260,7 @@ def test_a_materials_further_pictures_multiply_the_first_tiled_as_they_are_scale
     assert bd_particles.multiplied({}) == []
 
 
-def primitive_file(points, uvs, indices, uv=(0x0512, '2e')):
+def primitive_file(points, uvs, indices, uv=(0x0512, '2e'), alphas=None):
     """A made-up FRES of one model of one mesh, holding only what the reader asks: its vertex list, its mesh, its buffers."""
     base, rlt = 0x400, 0x300
     b = bytearray(base)
@@ -274,20 +274,22 @@ def primitive_file(points, uvs, indices, uv=(0x0512, '2e')):
     b[0x140:0x144] = b'FVTX'
     struct.pack_into('<Q', b, 0x140 + 0x10, 0x1a0)                              # attributes
     struct.pack_into('<QQ', b, 0x140 + 0x38, 0x1d0, 0x1e0)                      # buffer sizes, strides
-    struct.pack_into('<IBBHI', b, 0x140 + 0x50, 8, 2, 1, 0, len(points))        # the buffer's place, past the indices
-    for k, (name, form, at) in enumerate(((b'_p0', 0x0518, 0), (b'_u0', uv[0], 12))):
+    struct.pack_into('<IBBHI', b, 0x140 + 0x50, 8, 3 if alphas else 2, 1, 0, len(points))        # the buffer's place, past the indices
+    held = ((b'_p0', 0x0518, 0), (b'_u0', uv[0], 12)) + (((b'_c0', 0x010b, 20),) if alphas else ())
+    for k, (name, form, at) in enumerate(held):
         text = 0x280 + 8 * k
         struct.pack_into('<H', b, text, len(name))
         b[text + 2:text + 2 + len(name)] = name
         struct.pack_into('<Q', b, 0x1a0 + 16 * k, text)
         struct.pack_into('>H', b, 0x1a0 + 16 * k + 8, form)
         struct.pack_into('<HH', b, 0x1a0 + 16 * k + 12, at, 0)
-    struct.pack_into('<I', b, 0x1d0, 16 * len(points))
-    struct.pack_into('<I', b, 0x1e0, 16)
+    struct.pack_into('<I', b, 0x1d0, (24 if alphas else 16) * len(points))
+    struct.pack_into('<I', b, 0x1e0, 24 if alphas else 16)
     struct.pack_into('<IIII', b, 0x200 + 0x20, 0, 3, 1, len(indices))           # face buffer, triangles, two bytes, how many
     struct.pack_into('<QIIII', b, rlt + 0x10 + 24, 0, base, 0, 0, 0)            # the second section: the buffers
     faces = struct.pack('<%dH' % len(indices), *indices).ljust(8, b'\0')
-    verts = b''.join(struct.pack('<3f' + uv[1], *p, *u).ljust(16, b'\0') for p, u in zip(points, uvs))
+    verts = b''.join(struct.pack('<3f' + uv[1], *p, *u).ljust(20, b'\0') + bytes((255, 0, 0, a)) if alphas
+                     else struct.pack('<3f' + uv[1], *p, *u).ljust(16, b'\0') for p, u, a in zip(points, uvs, alphas or uvs))
     return bytes(b) + faces + verts
 
 
@@ -307,6 +309,17 @@ def test_a_meshs_picture_places_held_as_whole_numbers_are_read():
         data = primitive_file(points, [(0, 0), (full, 0), (0, full)], [0, 1, 2], uv=(form, stored))
         mesh, = lg_particles.primitives(data)
         assert mesh['uv'] == [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], hex(form)
+
+
+def test_a_meshs_own_alpha_by_point_is_read():
+    # HYPER BEAM's beam fades to nothing at its end on the target: the rim past it holds no alpha. Not read, the rim was drawn
+    # whole and the beam ended in cut corners beside its burst.
+    points = [(1.0, 0.0, -13.0), (0.0, 1.0, -5.0), (0.0, 0.0, 5.0)]
+    uvs = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)]
+    mesh, = lg_particles.primitives(primitive_file(points, uvs, [0, 1, 2], alphas=(0, 51, 255)))
+    assert mesh['alpha'] == [0.0, 0.2, 1.0]
+    whole, = lg_particles.primitives(primitive_file(points, uvs, [0, 1, 2], alphas=(255, 255, 255)))
+    assert 'alpha' not in whole
 
 
 def one_colour(r, g, b, a=1.0):
