@@ -602,6 +602,14 @@ impl Laid {
         let map = world.map(place);
         // One who comes to the player ends beside him, on whichever cell of the line he stands (`beside`).
         let beside = him.zip(walk.beside).map(|(him, [x, z])| Cell(him.0 + x, him.1 + z));
+        // Where that side of him is shut (S.S. ANNE: north of RED is the corridor's wall), the free side of him nearest the walker.
+        let beside = beside.zip(him).map(|(to, him)| {
+            if map.terrain_walkable(to) {
+                return to;
+            }
+            let sides = [NORTH, SOUTH, WEST, EAST].map(|d| him.offset(d));
+            sides.into_iter().filter(|c| map.terrain_walkable(*c) && !others.contains(c)).min_by_key(|c| (c.0 - from.0).abs() + (c.1 - from.1).abs()).unwrap_or(to)
+        });
         if walk.kind == "short" && beside.is_none() {
             let mut at = from;
             let player = him.filter(|_| actor != 0xff);
@@ -2649,6 +2657,23 @@ mod tests {
         let goes = |movement: u32, him: Cell| laid.walk_to(&world, "town", 1, movement, Cell(0, 1), 3, him, &[]).unwrap_or_default().iter().fold(Cell(0, 1), |at, d| at.offset(*d));
         assert_eq!((goes(40, Cell(3, 1)), goes(40, Cell(4, 2))), (Cell(3, 2), Cell(4, 3)), "beside him, on whichever cell");
         assert_eq!(goes(50, Cell(3, 1)), Cell(2, 3), "a walk that says none goes to its written end");
+    }
+
+    /// S.S. ANNE 2F: BLUE comes to RED from the north on FireRed's maps, where ours has the corridor's wall: the walk played FireRed's
+    /// three steps down from his door, through a wall and seven cells short. He comes to another side of RED.
+    #[test]
+    fn a_walk_to_a_shut_side_of_the_player_ends_on_a_free_side_of_him() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 1, "movement": 60, "kind": "straight", "steps": ["down"], "ends": [{"from": [0, 1], "to": [2, 3]}], "beside": [0, -9]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let him = Cell(4, 3);
+        let way = laid.walk_to(&world, "town", 1, 60, Cell(0, 1), 3, him, &[]).expect("a way to him");
+        let end = way.iter().fold(Cell(0, 1), |at, d| at.offset(*d));
+        assert_eq!((end.0 - him.0).abs() + (end.1 - him.1).abs(), 1, "{way:?}");
     }
 
     /// pewter-2 and -9: FireRed's list ends walking east, and the walker behind comes in behind; cut straight to its end, the way of
