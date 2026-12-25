@@ -5291,3 +5291,11 @@ def test_the_tower_s_floor_is_a_floor_and_the_counters_are_let_s_go_s():
         rows = table['furnished'][room]
         assert not [r for r in rows if r.get('rule') == 'counter'], room
         assert sum(r.get('part') == 'bm_counter01_1' for r in rows) == counters, room
+
+
+def test_the_secret_house_s_computers_stand_on_desks():
+    """FireRed draws desks under them; the computer's piece alone begins at the height of a desk top and hung in the air."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        rows = json.load(f)['furnished']['safari_secret_house']
+    cells = lambda part: [r['cells'] for r in rows if r.get('part') == part]
+    assert cells('pc01_') and cells('bm_desk02_1') == cells('pc01_')
