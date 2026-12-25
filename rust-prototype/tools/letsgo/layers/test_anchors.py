@@ -975,3 +975,13 @@ def test_a_scenery_pokemon_stands_in_lets_gos_pen_of_its_kind(tmp_path, stood):
         assert left == [] and layer["spots"] == {}
     else:
         assert layer["spots"] == {"npc:%d" % (i + 1): "z:person:%d" % i for i in range(5)}
+
+
+def test_a_person_stands_in_no_wall_part_named_with_its_zone():
+    grid = ["....#", "....#", "....#"]
+    place = {"tiles": [[0] * 5] * 3, "npcs": [{"local_id": 1, "at": [4, 1], "graphics": "OBJ_EVENT_GFX_WORKER_F"}]}
+    cells = {"npc:1": (4, 1)}
+    walked = {(x, y) for y in range(3) for x in range(4)}
+    wall = [{"name": "t001_room/wall_t001", "cells": [[4, 1]]}]
+    assert anchors.off_furniture(place, cells, walked, grid, wall, (0, 0)) == ["npc:1"]
+    assert cells["npc:1"] == (3, 1)

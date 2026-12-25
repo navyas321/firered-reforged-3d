@@ -1030,7 +1030,7 @@ def off_furniture(place, cells, walked, grid, furniture, entrance, held=(), keep
     """No person stands in Let's Go's furniture (BUG-8b3af8da): he goes to the nearest free walked cell, of two as near the one on FireRed's
     side of the room. `walked`: the zone's; `held`: cells that hold something no event names; `keep`: events placed by a hand row or behind a counter.
     Moves `cells`; -> the events moved."""
-    pillars = {tuple(c) for f in furniture if "/pillar/" in f["name"] or "/wall/" in f["name"] for c in f["cells"]}  # a shut cell the zone opens may hold one, or a wall's piece
+    pillars = {tuple(c) for f in furniture if any(part in f["name"] for part in ("/pillar/", "/wall/", "/wall_")) for c in f["cells"]}  # a shut cell the zone opens may hold one, or a wall's piece
     under = furnished(furniture) | {tuple(s["cell"]) for s in spots if str(s.get("pose", "")).startswith("chair")}  # a seat is for one who sits
     floor = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "." and (x, y) in walked}
     if not floor:
