@@ -100,6 +100,9 @@ pub struct Shot {
     pub far: f32,
 }
 
+/// A camera that goes farther than this between two frames has cut to another shot (within a shot it goes 3 cm at most).
+const CUT: f32 = 0.5;
+
 impl Cell {
     pub fn parse(text: &str) -> Result<Cell, String> {
         let cell: Cell = serde_json::from_str(text).map_err(|e| e.to_string())?;
@@ -128,8 +131,12 @@ impl Cell {
         let c = &self.camera;
         let last = c.position.len() - 1;
         let f = frame.clamp(0., last as f32);
-        let (i, k) = (f as usize, f.fract());
+        let (i, mut k) = (f as usize, f.fract());
         let j = (i + 1).min(last);
+        // A cut is between two frames: nothing is read between two shots (the lens stood out in the room for one frame).
+        if (0..3).map(|n| (c.position[j][n] - c.position[i][n]).powi(2)).sum::<f32>() > CUT * CUT {
+            k = 0.;
+        }
         let pos = std::array::from_fn(|a| c.position[i][a] + (c.position[j][a] - c.position[i][a]) * k);
         // With PIKACHU in the picture the face shot is Let's Go's own.
         let turn = |f: usize| {
@@ -215,6 +222,18 @@ mod tests {
               "cues":[[85,"Play_01"],[98,"Play_02"]]}"#,
         )
         .expect("reads")
+    }
+
+    /// A cut is between two frames: read half way between them, the lens stood out in the room for one frame.
+    #[test]
+    fn no_frame_is_drawn_between_two_shots() {
+        let c = Cell::parse(r#"{"frames":4,"camera":{"position":[[1,1,1],[1.02,1,1],[7,1,9],[7,1,9]],"rotation":[[0,0,0,1],[0,0,0,1],[0,1,0,0],[0,1,0,0]],"fov":[0.5,0.5,0.7,0.7],"near":1,"far":9},"effects":[],"clips":[],"cues":[]}"#).expect("reads");
+        // Within a shot: between the two frames.
+        assert!((c.shot(0.5).pos[0] - 1.01).abs() < 1e-5);
+        // Across the cut: the shot's last frame, whole, until the next frame.
+        let cut = c.shot(1.6);
+        assert_eq!((cut.pos, cut.turn, cut.fov), ([1.02, 1., 1.], [0., 0., 0., 1.], 0.5));
+        assert_eq!(c.shot(2.).pos, [7., 1., 9.]);
     }
 
     #[test]

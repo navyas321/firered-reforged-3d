@@ -500,6 +500,24 @@ def waist_of(pack):
     return next(b for b in model['bones'] if b['name'] == 'Waist')['trans'][1]
 
 
+def not_worn(names, standing):
+    """The parts of a model that are not drawn: what its standing motion hides (PIKACHU's eyelids) and, of the partner's model, the parts
+    Let's Go puts on only when the player dresses him: the hairstyles, and the second tail (the female's: a reading)."""
+    hidden = {name for name in names if standing.get(name) is False}
+    return hidden | {name for name in names if re.match(r'bd\d+_\d+_hair\d+Skin_vis$', name) or re.match(r'bd\d+_01_tailSkin_vis$', name)}
+
+
+def parts_not_worn(pack):
+    import anim_names
+    import gfbmdl
+    import gfpak
+    files = gfpak.read(pack)
+    model = next(gfbmdl.load(d) for _, d in files if d[:4] == b'\x20\x00\x00\x00')
+    idle = stand_clips(anim_names.resolve(files, gfpak.name_hashes(pack))).get('Idle')
+    idle = idle[0] if isinstance(idle, tuple) else idle
+    return not_worn([bone['name'] for bone in model['bones']], (idle or {}).get('visible', {}))
+
+
 def actor(pack, motion, out_path):
     """One of the scene's people or Pokemon: the game's own pack (model and pictures) with the scene's motion for it, to .glb; with
     no motion, its own standing and walking ones."""
@@ -515,7 +533,7 @@ def actor(pack, motion, out_path):
         if any(player in motion for player in ('tr0001', 'tr0002')):
             clips = {'Play': worn_by(clips['Play'], waist_of(pack), PLAYER_WAIST)}
     # Its Origin goes where the scene takes it: BILL comes out of the smoke, the player runs from the computer.
-    return char2glb.convert(pack, out_path, clips=clips, travels=motion is not None)
+    return char2glb.convert(pack, out_path, clips=clips, travels=motion is not None, hide=parts_not_worn(pack))
 
 
 def cell_waves(romfs, out_dir, cues, sounds=None):
