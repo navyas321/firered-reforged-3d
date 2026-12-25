@@ -1,0 +1,30 @@
+{
+  "id": "added-sea-rock-corner",
+  "areas": [
+    "birth_island_exterior",
+    "bond_bridge",
+    "five_island",
+    "five_isle_meadow",
+    "four_island",
+    "green_path",
+    "kindle_road",
+    "memorial_pillar",
+    "navel_rock_exterior",
+    "one_island",
+    "outcast_island",
+    "resort_gorgeous",
+    "safari_zone_center",
+    "seven_island",
+    "seven_island_trainer_tower",
+    "six_island",
+    "tanoby_ruins",
+    "three_isle_port",
+    "treasure_beach",
+    "two_island",
+    "water_labyrinth",
+    "water_path"
+  ],
+  "changes": "The corner piece of a sea rock is cut from what stands over the water, at the water height",
+  "gains": "No more flat grey shards floating a cell above the sea beside its rocks",
+  "at": "2.1.2"
+}

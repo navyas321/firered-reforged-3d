@@ -423,3 +423,16 @@ def test_a_cave_s_length_is_taken_from_a_whole_wall_not_from_the_fullest_tongue(
     model = donor_of(faces)
     found = made_edges.straights(model, at_cells(model), 'cliff0', 2, 1, boxed=True)
     assert found and found[0][1][0] == 1.0
+
+
+def test_a_corner_wholly_under_the_water_is_no_sea_rock_s_corner():
+    """Tanoby: the donor's footing under the sea was cut as the outer corner and stood a cell high over the water, grey shards."""
+    model = cliff_model()
+    sunk = lambda bone, point, direction=False: at_cells(model)(bone, point, direction) if direction else [
+        v * (0.44 if n == 1 else 1) - (0.5 if n == 1 else 0) for n, v in enumerate(at_cells(model)(bone, point, direction))]
+    assert made_edges.corner(model, sunk, 'cliff0') is not None
+    assert made_edges.corner(model, sunk, 'cliff0', over=0.0) is None
+    assert made_edges.corner(model, at_cells(model), 'cliff0', over=0.0)[1] == (5.5, 0, 4.5)
+    deep = lambda bone, point, direction=False: at_cells(model)(bone, point, direction) if direction else [
+        v - (0.5 if n == 1 else 0) for n, v in enumerate(at_cells(model)(bone, point, direction))]
+    assert made_edges.corner(model, deep, 'cliff0', over=0.0)[1][1] == 0.0      # not lifted a cell by its footing

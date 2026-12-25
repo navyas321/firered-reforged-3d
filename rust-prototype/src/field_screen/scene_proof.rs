@@ -413,6 +413,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             }
         }
     }
+    // Things the player uses after the first script has ended (`| THEN: script, script`): a PC, a machine, the same person again.
+    let mut then: std::collections::VecDeque<&str> = then_of(about).into();
+    let mut since = 0;
     for n in 0..CAP {
         started |= !idle(&app) || battle_on(&app);
         sailed |= app.world().resource::<Field>().departure.begun();
@@ -497,7 +500,25 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         if app.world().resource::<Simulation>().game.motion.is_some() {
             tick(&mut app, Input { direction: None, run: false, interact: false });
         }
-        if n > 8 && quiet(&app) && !battle_on(&app) {
+        if n > since + 8 && quiet(&app) && !battle_on(&app) {
+            if let Some(name) = then.pop_front() {
+                go_to_the_person(&mut app, &format!("then: {name} (press A)"));
+                (was, since) = (None, n);
+                let mut answered_it = false;
+                for _ in 0..64 {
+                    tick(&mut app, Input { direction: None, run: false, interact: true });
+                    run_frame(&mut app, false);
+                    answered_it = !idle(&app);
+                    if answered_it {
+                        break;
+                    }
+                }
+                if !answered_it && app.world().resource::<Field>().ended_because.is_empty() {
+                    let game = &app.world().resource::<Simulation>().game;
+                    return End::Failed(format!("nothing started at {name} ({} {},{} facing {},{})", game.map, game.position.0, game.position.1, game.facing.0, game.facing.1));
+                }
+                continue;
+            }
             println!("FRAMES {n} {spec}"); // (the frame cap is set from the longest of these)
             let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
             println!("PROOF END {spec} | at {} {},{} | last script at {:?} | pending {:?}", sim.game.map, sim.game.position.0, sim.game.position.1, field.script_label, sim.game.pending_script);
@@ -536,7 +557,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let gone = |at: Cell, was: Cell| (at.0 - was.0, at.1 - was.1);
             let moved = people.iter().filter_map(|&(id, at)| first.get(&id).map(|&was| (id, gone(at, was)))).chain([(0, gone(sim.game.position, came.1))]).collect();
             let did = Changes { speakers: std::mem::take(&mut speakers), battles: std::mem::take(&mut battles), moved, walked, ..changes((&before.0, &before.1), (&after.0, &after.1)) };
-            if let Some(why) = tagged.or_else(|| stepped.take()) {
+            // A script the game cannot go on with leaves the story where it was, however the flags read.
+            let cut = Some(&field.ended_because).filter(|e| !e.is_empty()).map(|e| format!("the script ended early at {}: {e}", field.script_label));
+            if let Some(why) = tagged.or_else(|| stepped.take()).or(cut) {
                 return End::Failed(why);
             }
             let left = left_to_ask(facts, sim.game.position, &trail, stood_at.1);
@@ -559,6 +582,11 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     }
     End::Failed(format!("did not end: {} at {} {},{} waiting on {} ({holds})", if started { "started" } else { "not started" }, sim.game.map,
         sim.game.position.0, sim.game.position.1, field.waiting_on()))
+}
+
+/// The scripts a recipe's line asks for after its first one (`| THEN: a, b`), in order.
+fn then_of(about: &str) -> Vec<&str> {
+    about.split(" | ").find_map(|part| part.strip_prefix("THEN: ")).map(|names| names.split(", ").map(str::trim).collect()).unwrap_or_default()
 }
 
 /// The player is set beside the person a talk's recipe names, facing him, where the map's entry left him.
@@ -769,6 +797,12 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         println!("{said}");
         (v, said)
     }).collect()
+}
+
+#[test]
+fn a_recipe_names_what_is_used_after_its_first_script() {
+    assert_eq!(then_of("m: Bill (press A) | THEN: PC, Bill | GIRL: her own lines"), ["PC", "Bill"]);
+    assert!(then_of("m: Bill (press A) | SEE: person 2 to [11,5]").is_empty());
 }
 
 #[test]

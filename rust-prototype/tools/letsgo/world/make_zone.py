@@ -724,7 +724,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         moved = values.get('Tex01_Translate_U', 0.0) % 1.0
         if base >= 0 and shader.startswith('FieldObjectShader') and min(moved, 1.0 - moved) > 1e-3:
             pbr['baseColorTexture']['extensions'] = {'KHR_texture_transform': {'offset': [-round(moved, 6), 0.0]}}
-            j['extensionsUsed'] = ['KHR_texture_transform']
+            j['extensionsUsed'] = sorted({*j.get('extensionsUsed', []), 'KHR_texture_transform'})
         # a baked card picture is already turned: the material says so by name, as the importer's does (letsgo_material `baked_upside_down`)
         name = '%s|%s' % (s['name'], first) if cards.get(index) and first == cards[index][0] else s['name']
         out = dict(name=name, pbrMetallicRoughness=pbr, doubleSided=gf2glb.two_sided(source, mask),
@@ -747,9 +747,12 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         lamp = next((m for m in s['maps'] if m['slot'] == 'EmissionMap' and m['picture']), None)
         if shader == 'FieldObjectShader_Emission' and lamp and glow and any(glow[:3]):
             at = texture(lamp['picture'], wraps_of(lamp['sampler']))
-            if at >= 0:      # its strength up to the colour itself: more is bloom, which the game has not
-                strength = min(1.0, values.get('Emissive_Intensity', 1.0))
-                out.update(emissiveTexture=dict(index=at), emissiveFactor=[round(min(1.0, v) * strength, 4) for v in glow[:3]])
+            if at >= 0:      # its colour, and its strength as the file says it: over 1 (a lamp's globe: 10) in glTF's own word for it
+                strength = values.get('Emissive_Intensity', 1.0)
+                out.update(emissiveTexture=dict(index=at), emissiveFactor=[round(min(1.0, v) * min(1.0, strength), 4) for v in glow[:3]])
+                if strength > 1:
+                    out.setdefault('extensions', {})['KHR_materials_emissive_strength'] = dict(emissiveStrength=round(strength, 4))
+                    j['extensionsUsed'] = sorted({*j.get('extensionsUsed', []), 'KHR_materials_emissive_strength'})
                 if values.get('Emission_UV') == 1:      # placed by the model's second coordinates (Victory Road's columns)
                     out['emissiveTexture']['texCoord'] = 1
         second = next((m for m in s['maps'] if m['slot'] == 'Texture02' and m['picture']), None)
@@ -2150,6 +2153,17 @@ def rock_on_sides(zone, dress, edge, letter, letters, under):
     return out
 
 
+def tree_blocks(timber):
+    """The north-west cells of the two-by-two blocks that part a wood's cells, taken row by row: FireRed's tree is two cells by two, and stands once."""
+    blocks, left = [], set(timber)
+    for x, z in sorted(left, key=lambda c: (c[1], c[0])):
+        four = {(x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)}
+        if four <= left:
+            blocks.append((x, z))
+            left -= four
+    return blocks
+
+
 FLOWER_SIZE = 2.4      # Let's Go's patch is 0.37 of a cell, FireRed's bush fills its cell
 
 
@@ -2254,6 +2268,12 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     around = globals()['outline'](cells) if zone.get('kind') == 'room' else None      # a room's shut cells inside it stand, whatever is beside them
     wood = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if 'wall_big' in dress and walls and c == '#' and walls[z][x] == 't'} - set(worn_as) - taken
     firs, saplings = forest_rooms(wood, max(map(len, cells), default=0), len(cells))
+    timber = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if walls and c == '#' and walls[z][x] == 't' and 'wall_scale' in dress and zone.get('zone')} - wood - set(worn_as) - taken      # (the ring past an edge keeps its own)
+    blocks, fours = tree_blocks(timber), set()
+    for x, z in blocks:
+        fours |= {(x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)}
+    out += [dict(model=dress['wall'], at=[x + 1.0, round(height(x, z) + dress.get('wall_lift', 0), 4), z + 1.0], turn=0,
+                 scale=[dress['wall_scale']] * 3, dress=True) for x, z in blocks]
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
             if (x, z) in wood:      # a forest of firs: a tree stands by its room, not one to every cell
@@ -2263,7 +2283,7 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
                 continue
             deep = 'wall_scale' in dress and walls and walls[z][x] == 't'      # a wood: a tree on every cell of it, not only its edge
             deep = deep or around is not None and c == '#' and (x, z) not in around
-            if c == '#' and (x, z) not in worn_as and (x, z) not in taken and (deep or any((x + dx, z + dz) in open_ | wet for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))):
+            if c == '#' and (x, z) not in worn_as and (x, z) not in taken and (x, z) not in fours and (deep or any((x + dx, z + dz) in open_ | wet for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))):
                 size = dress.get('wall_scale', 1)
                 out.append(dict(model=dress['wall'], at=[x + 0.5, round(height(x, z) + dress.get('wall_lift', 0), 4) if 'wall_lift' in dress else height(x, z), z + 0.5],
                                 turn=0, scale=[size, size, size], dress=True))
@@ -3395,7 +3415,8 @@ def edge_shapes(romfs, world, work, asked, boxed=False):
     if not lengths:
         let_go(source)
         return None, set()
-    found = asked.get('corner') and made_edges.corner(source[0], source[3], asked['material'], boxed=boxed)
+    found = asked.get('corner') and made_edges.corner(source[0], source[3], asked['material'], boxed=boxed,
+                                                      over=0.0 if asked.get('top') == 0 else None)      # a rock in water shows over it
     if found:
         uri, theirs, lift = edge_model(world, source, found)
         corner = (uri, lift)

@@ -2413,6 +2413,9 @@ def test_an_emission_material_of_let_s_go_s_glows_by_its_picture_and_colour(tmp_
     out = {m['name']: m for m in j['materials']}
     assert out['ball']['emissiveFactor'] == [1.0, 0.44, 0.0] and 'emissiveTexture' in out['ball']
     assert out['dark']['emissiveFactor'] == [0.25, 0.25, 0.25]
+    # a strength over 1 is the file's own too (the lamps' globes say 10): held at 1 they stood mid blue by day beside Let's Go's white
+    assert out['ball']['extensions']['KHR_materials_emissive_strength'] == dict(emissiveStrength=1.1)
+    assert 'extensions' not in out['dark'] or 'KHR_materials_emissive_strength' not in out['dark']['extensions']
     assert 'emissiveFactor' not in out['plain'] and 'emissiveTexture' not in out['plain']
 
 
@@ -4347,3 +4350,13 @@ def test_a_gate_a_sleeper_shuts_has_no_piece():
             raise AssertionError('no model is asked for')
 
     assert make_zone.gate_pieces(dict(cells=[[14, 70]], make='none'), dict(zone='road012'), Pieces(), print) == ([], set())
+
+
+def test_a_town_s_wood_stands_one_tree_to_each_of_fire_red_s_two_by_two():
+    """Two Island (30..39,13..14): five of FireRed's firs, each two cells by two, stood as twenty trees in two rows before the camera."""
+    zone = dict(zone='isle', kind='town', cells=['......', '######', '######', '......'], walls=['      ', 'tttttt', 'tttttt', '      '])
+    out = make_zone.dressed(zone, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
+    assert sorted((r['at'][0], r['at'][2], r['scale'][0]) for r in out if r['model'] == 'w') == [(1.0, 2.0, 0.75), (3.0, 2.0, 0.75), (5.0, 2.0, 0.75)]
+    one = dict(zone='isle', kind='town', cells=['...', '###', '...'], walls=['   ', 'ttt', '   '])
+    out = make_zone.dressed(one, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
+    assert sorted(r['at'][0] for r in out if r['model'] == 'w') == [0.5, 1.5, 2.5], 'a line one deep keeps a tree a cell'
