@@ -6539,7 +6539,7 @@ pub(super) fn animate(
         let [add_pitch, add_boom, add_fov, add_up, add_south, add_angle] = rig.5;
         let (pitch, frame_boom) = (pitch + add_pitch, frame_boom + add_boom);
         let fov = firered_native_prototype::riding::camera_fov(row) + add_fov;
-        let angle = p.angle + rig.4 + add_angle;
+        let angle = p.angle + rig.4 + add_angle + view.yaw;
         let trainer = match (focus, *look) {
             (Some((id, false)), (_, true)) => field.actors.displayed(id).map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at)),
             _ => None,

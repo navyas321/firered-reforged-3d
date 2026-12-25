@@ -182,6 +182,8 @@ pub(super) struct ViewOverride {
     pub cut: bool,
     /// Cells the camera slides to its right (negative: left), so the player stands off the middle (pictures only, not committed).
     pub pan: f32,
+    /// Radians added to the field camera's turn at the draw, past the player's own arc (pictures only).
+    pub yaw: f32,
     /// A picture of a room taken close (a hidden run's own, service_smoke.rs): the point the fixed camera looks at and how
     /// many cells high its view is, in place of the whole room.
     pub frame: Option<(Vec3, f32)>,

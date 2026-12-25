@@ -437,9 +437,12 @@ pub(super) fn join_frames(frames: u32, fps: u32, bar: f64) -> u32 {
 /// The release tour's two scripted takes (promo/next/tour-takes.md): not reel shots (no cut, no card), filmed by name with `--reel` like them.
 /// door-open-anim: from two cells south of the Viridian Center's door (26,26) in, to the cell inside two rows above its exit warps (6..8,8), and back out
 /// to the cell south of the door. battle-wild-freeze: Route 1's battle (as route1-battle) with the battle screen held up 240 frames before the first move.
-pub(super) const TAKES: [Shot; 23] = [
+pub(super) const TAKES: [Shot; 24] = [
+    // pictures agent, local filming tool: RED walks the lawn above Pallet's pond at dusk while the camera goes round him in one even sweep.
+    Shot { name: "pallet-orbit", start: ("pallet", Cell(3, 15)), waypoints: &[("pallet", Cell(20, 15))], hour: 18.5, follower: Some("SPECIES_PIKACHU"), roaming: false, turn: None, tail: 0, cut_seconds: 4,
+        sound: Sound::Effects, event: Event::None, party_extra: None, moves: &[], lead: None, end: End::Hit, camera: Some((0., 0.35)), event_frames: 0, battle: false, hold: 0, max_frames: 4000 },
     // pictures agent, local filming tool: the title, RED on LAPRAS swims east off Route 19's beach.
-    Shot { name: "title-lapras", start: ("route19", Cell(31, 13)), waypoints: &[("route19", Cell(35, 13))], hour: 12., follower: None, roaming: false, turn: None, tail: 180, cut_seconds: 5,
+    Shot { name: "title-lapras", start: ("route19", Cell(2, 17)), waypoints: &[("route19", Cell(22, 17))], hour: 12., follower: None, roaming: false, turn: None, tail: 30, cut_seconds: 5,
         sound: Sound::Effects, event: Event::None, party_extra: None, moves: &[], lead: None, end: End::Hit, camera: Some((0., 0.25)), event_frames: 0, battle: false, hold: 0, max_frames: 4000 },
     // pictures agent, local filming tool: the title, RED on ARCANINE comes west along Route 4 and stops before Mt. Moon's mouth.
     Shot { name: "title-arcanine", start: ("route4", Cell(26, 6)), waypoints: &[("route4", Cell(21, 6))], hour: 12., follower: None, roaming: false, turn: None, tail: 180, cut_seconds: 5,
@@ -1247,6 +1250,10 @@ pub(super) fn drive(
                 eprintln!("[reel] title-lapras: {e}");
             }
         }
+    }
+    if shot.name == "pallet-orbit" && rs.stage != Stage::Setup {
+        // 150 degrees over the walk's 150 frames, never starting or stopping while it is filmed (it is turning from the first frame).
+        view.yaw = (-75. + rs.asked as f32).to_radians();
     }
     if shot.name == "cerulean-hero" && rs.stage != Stage::Setup {
         view.boom = Some(5.);
