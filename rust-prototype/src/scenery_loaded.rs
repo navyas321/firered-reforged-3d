@@ -461,7 +461,7 @@ pub(super) fn tour_counts(
     nodes: TourNodes,
     parents: Query<&ChildOf>,
     (owners, zones): (Query<&presentation::LetsGoScene>, Query<&super::zone_scene::ZonePiece>),
-    cameras: Query<(&Camera, Option<&bevy::camera::visibility::RenderLayers>), With<Camera3d>>,
+    cameras: Query<(&Camera, Option<&bevy::camera::visibility::RenderLayers>), (With<Camera3d>, Without<super::bend_layer::BendsScene>)>,
     (mesh_assets, standard, field, images, server): (Res<Assets<Mesh>>, Res<Assets<StandardMaterial>>, Option<Res<Assets<letsgo_material::FieldMaterial>>>, Res<Assets<Image>>, Res<AssetServer>),
     gpu: Option<Res<super::cpu_copies::GpuMissing>>,
 ) {
