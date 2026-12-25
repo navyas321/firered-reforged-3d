@@ -16,6 +16,7 @@ part naming the same frames. The camera files' tracks are the animation tracks o
 import bisect
 import hashlib
 import io
+import functools
 import json
 import math
 import os
@@ -746,7 +747,7 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
     read_path = read_path or nidorino_path
     if read_particles is None:
         from moves import lg_particles
-        read_particles = lambda data: placed_emitters(data, lg_particles.read)
+        read_particles = lambda data: placed_emitters(data, functools.partial(lg_particles.read, first_speed=True))
     demo = os.path.join(romfs, DEMO)
     infos = {}
     real = read_slots is None

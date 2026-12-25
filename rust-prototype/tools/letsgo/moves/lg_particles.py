@@ -480,9 +480,11 @@ def own_colour(made, block, programs):
         made['mesh'] = {k: v for k, v in mesh.items() if k != 'colour'}
 
 
-def read(data, world=False, spins=False):
+def read(data, world=False, spins=False, first_speed=False):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
-    world, whose emitters go on (`kept_going`). `spins`: a spin field (`FSPN`) is read (`spun`)."""
+    world, whose emitters go on (`kept_going`). `spins`: a spin field (`FSPN`) is read (`spun`).
+    `first_speed`: a card's speed out from the emitter's upright axis (`outward`, at 0x97c) and the share of its first speed it
+    may lose by chance (`speed_random`, at 0x98c in hundredths) are read: only BILL's scene asks, the numbers being unread elsewhere."""
     if data[:4] != b'VFXB':
         raise lg_particle.ParticleError('not VFXB')
     flat = lg_particle.flatten(lg_particle.walk(data, 0x40))
@@ -506,6 +508,11 @@ def read(data, world=False, spins=False):
                 trail(made, part['tag'], data[part['data']:part['at'] + part['size']])
                 if spins and part['tag'] == 'FSPN':
                     spun(made, data[part['data']:part['at'] + part['size']])
+            if first_speed:
+                if _f(block, 0x97c):
+                    made['outward'] = _f(block, 0x97c)
+                if _f(block, 0x98c):
+                    made['speed_random'] = round(_f(block, 0x98c) / 100, 4)
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
             if mesh:
                 made['mesh'] = mesh
