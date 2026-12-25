@@ -8,7 +8,7 @@ import sys
 
 import numpy as np
 
-from . import furniture, gfbcol, grid, placing, searocks, source, spots, zones
+from . import furniture, gfbcol, grid, moved, placing, searocks, source, spots, zones
 
 WAVE0 = ('town001', 'road001', 't001r0101', 't001r0102', 't001r0201', 't001r0301')
 START = 't001r0102'                                     # the bedroom: a walk of the world alone begins here
@@ -183,11 +183,12 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             placed = spots.patches({5: [row]}, f['origin'], patch_of_zone(f['area']))
             return sorted(list(c) for c in grid.grass(f['origin'], f['width'], f['height'], np.array(placed)) & on)
         kind = kind_of(name, where[name])
-        made = spots.spots(name, lists.get(name, {}), f['origin'], f['width'], f['height'], grass_of, dex, people)
+        made = moved.spots(name, spots.spots(name, lists.get(name, {}), f['origin'], f['width'], f['height'], grass_of, dex, people))
         cells = spots.shut_under(cells, made)
         _write(os.path.join(out, 'zones', name + '.json'), {
             'format': 1, 'zone': name, 'area': f['area'], 'kind': kind, 'origin': f['origin'], 'width': f['width'], 'height': f['height'],
             'cells': cells, 'floor_kinds': kinds, 'floor': floor_rows, 'heights': g['heights'],
+            **({'middle_shut': held} if kind == 'room' and (held := [[x, z] for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.' and g['samples'][z * 4 + 1:z * 4 + 3, x * 4 + 1:x * 4 + 3].sum() < 4]) else {}),
             'grass': sorted([list(c) for c in g['grass'] if c in walked[name]]),
             **({'water_kind': water} if (water := water_of(meshes[name][0])) else {}),      # whose arena a battle on its water takes (arenas.py)
             **({'effects': found} if (found := placing.effects(lists.get(name, {}).get(placing.EFFECTS, []), f['origin'])) else {}),

@@ -160,6 +160,8 @@ pub enum Drawn {
 const PREFIX: &str = "OBJ_EVENT_GFX_";
 /// Joins a picture and the trainer picture of its class in a person's graphics (`Table::own_class_graphics`).
 pub const CLASS_MARK: char = '~';
+/// What follows the mark on a worker who stands behind a counter: he is drawn as the Mart's clerk.
+pub const BEHIND_COUNTER: &str = "COUNTER";
 /// FireRed's VAR_OBJ_GFX_ID_0 (include/constants/vars.h); _1.._F follow it.
 const VAR_OBJ_GFX_ID_0: u16 = 0x4010;
 
@@ -226,6 +228,9 @@ impl Table {
     pub fn row(&self, graphics: &str) -> Option<&Row> {
         // A trainer of a class with a model of its own (`own_class_graphics`): "<picture>~<TRAINER_PIC_...>" is drawn by the class's row.
         if let Some((_, pic)) = graphics.split_once(CLASS_MARK) {
+            if pic == BEHIND_COUNTER {
+                return self.kinds.get("CLERK");
+            }
             return self.pics.get(pic).filter(|r| r.is_own());
         }
         self.kinds.get(self.kind(graphics))

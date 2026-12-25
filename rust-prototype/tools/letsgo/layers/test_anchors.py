@@ -328,6 +328,27 @@ def test_a_row_takes_its_holder_s_points_unchanged():
     assert anchors.on_points(fr, cells, furniture, faults) == {"npc:1": points[0], "npc:2": points[1], "npc:3": points[2]} and faults == []
 
 
+def test_a_row_on_points_closer_than_a_cell_is_chosen_from_the_cells_nearest_each():
+    """Oak's table: its stands are two thirds of a cell apart. Set so that a row of cells can each be nearest its own, the choosing
+    cells go there and the balls stay on their stands."""
+    fr, cells, furniture, _ = lab([(15, 11), (16, 11), (17, 11)])
+    stands = [[14.85, 0.52, 11.51], [15.5, 0.52, 11.51], [16.18, 0.52, 11.51]]
+    furniture[0]["points"] = stands
+    out = anchors.on_points(fr, cells, furniture, [])
+    assert out == {"npc:1": stands[0], "npc:2": stands[1], "npc:3": stands[2]}
+    assert [cells["npc:%d" % n] for n in (1, 2, 3)] == [(14, 11), (15, 11), (16, 11)]
+    for n in (1, 2, 3):
+        middle = cells["npc:%d" % n][0] + 0.5
+        assert min(out, key=lambda i: abs(out[i][0] - middle)) == "npc:%d" % n
+
+
+def test_a_row_no_neighbour_cells_put_right_stays():
+    """The table where Let's Go sets it: the middle ball's span holds no cell's middle."""
+    fr, cells, furniture, _ = lab([(15, 11), (16, 11), (17, 11)])
+    anchors.on_points(fr, cells, furniture, [])
+    assert [cells["npc:%d" % n] for n in (1, 2, 3)] == [(15, 11), (16, 11), (17, 11)]
+
+
 def test_fewer_things_take_the_nearest_points_and_more_things_are_named():
     fr, cells, furniture, points = lab([(15, 11), (16, 11)])
     assert anchors.on_points(fr, cells, furniture, []) == {"npc:1": points[0], "npc:2": points[2]}
@@ -919,3 +940,57 @@ def test_no_later_pass_leaves_a_swimmer_of_fire_red_s_or_of_ours_beside_a_sea_ro
         assert abs(x - 2) > 1 or abs(z - 1) > 1
     assert got["cells"]["npc:1"] != got["cells"]["npc:416"]
 
+
+def test_an_outdoor_pens_pokemon_is_no_place_for_a_person():
+    zoo = dict(npc(2, (7, 7), graphics="OBJ_EVENT_GFX_SLOWPOKE"), script="0x0")
+    at = place(npcs=[npc(1, (2, 3)), zoo], signs=[{"at": [2, 2]}])
+    pen = zone([spot("pen", "person", (3, 2), pokemon="pm0079_00"), spot("board", "sign", (2, 1))])
+    made = anchors.anchor(at, pen, (0, 0), (0, 0), pen["walked"])
+    assert made.spot_of == {"sign:2,2": "board"} and made.cells["npc:1"] in pen["walked"] and made.cells["npc:1"] != (3, 2)
+    for same in (place(npcs=[npc(1, (2, 3)), zoo], indoor=True), place(npcs=[npc(1, (2, 3))])):      # indoors, or no zoo of that kind
+        assert anchors.anchor(same, pen, (0, 0), (0, 0), pen["walked"]).spot_of["npc:1"] == "pen"
+
+
+@pytest.mark.parametrize("stood", [False, True])
+def test_a_scenery_pokemon_stands_in_lets_gos_pen_of_its_kind(tmp_path, stood):
+    zoo = ["SLOWPOKE", "VOLTORB", "CHANSEY", "KANGASKHAN", "LAPRAS"]
+    at = place(npcs=[dict(npc(i + 1, (i, 1), graphics="OBJ_EVENT_GFX_" + g), script="0x0") for i, g in enumerate(zoo)]
+               + [dict(npc(6, (6, 1), graphics="OBJ_EVENT_GFX_LAPRAS"), script="PetLapras")])
+    spots = []
+    for i, n in enumerate((79, 100, 113, 115, 131)):
+        s = {"id": "z:person:%d" % i, "kind": "person", "cell": [i + 1, 4], "at": [i + 1.5, 0, 4.5], "pokemon": "pm%04d_00" % n}
+        if stood:
+            s = {"id": "z:helper:%d" % i, "kind": "helper", "cell": [i + 1, 4], "at": s["at"], "model": s["pokemon"]}
+        spots.append(s)
+    cells = {"npc:%d" % (i + 1): [i, 6] for i in range(6)}
+    os.makedirs(tmp_path / "zones"), os.makedirs(tmp_path / "layers")
+    (tmp_path / "zones" / "z.json").write_text(json.dumps({"zone": "z", "cells": ["........"] * 8, "spots": spots}))
+    (tmp_path / "layers" / "z.json").write_text(json.dumps({"zone": "z", "firered": "p", "cells": cells, "spots": {"npc:1": "z:person:9"}}))
+    assert anchors.penned_world(str(tmp_path), {"p": at})
+    layer = json.loads((tmp_path / "layers" / "z.json").read_text())
+    left = json.loads((tmp_path / "zones" / "z.json").read_text())["spots"]
+    assert [layer["cells"]["npc:%d" % (i + 1)] for i in range(6)] == [[1, 4], [2, 4], [3, 4], [4, 4], [5, 4], [5, 6]]
+    if stood:      # the maker had drawn Let's Go's own there: it is not drawn twice
+        assert left == [] and layer["spots"] == {}
+    else:
+        assert layer["spots"] == {"npc:%d" % (i + 1): "z:person:%d" % i for i in range(5)}
+
+
+def test_a_person_stands_in_no_wall_part_named_with_its_zone():
+    grid = ["....#", "....#", "....#"]
+    place = {"tiles": [[0] * 5] * 3, "npcs": [{"local_id": 1, "at": [4, 1], "graphics": "OBJ_EVENT_GFX_WORKER_F"}]}
+    cells = {"npc:1": (4, 1)}
+    walked = {(x, y) for y in range(3) for x in range(4)}
+    wall = [{"name": "t001_room/wall_t001", "cells": [[4, 1]]}]
+    assert anchors.off_furniture(place, cells, walked, grid, wall, (0, 0)) == ["npc:1"]
+    assert cells["npc:1"] == (3, 1)
+
+
+def test_who_stands_at_the_player_s_side_in_a_scene_stands_there_on_the_made_floor():
+    """Oak's lab: FireRed has BLUE at RED's left hand under OAK; ours had him behind a shelf at (9,14) (BUG-5e1a7b80)."""
+    place = {"npcs": [{"local_id": 4, "at": [6, 3]}, {"local_id": 8, "at": [5, 4]}]}
+    found = type("Found", (), {"walks": [{"actor": 255, "steps": ["up"] * 8, "ends": [((6, 12), (6, 4))]}]})()
+    cells = {"npc:4": (13, 13), "npc:8": (9, 14)}
+    walked = {(x, y) for x in range(8, 16) for y in range(10, 19)}
+    assert anchors.at_the_players_side(place, cells, walked, found) == ["npc:8"] and cells["npc:8"] == (12, 14)
+    assert anchors.at_the_players_side(place, cells, walked, found) == []

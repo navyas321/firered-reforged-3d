@@ -25,3 +25,20 @@ def test_each_player_is_given_the_motions_of_its_own_riding_pack():
     assert her["optional"], "a fault in her riding motions never stops the whole people's step"
     assert trainers.player_row(table, "tr0023_00_green") == table["player"], "the rival is no player"
     assert trainers.player_row({"player": table["player"]}, "green") == table["player"], "a table with no girl"
+
+
+def test_one_who_only_sits_in_the_stands_is_made_too():
+    made = trainers.wanted(_table())
+    assert made["tr0059_00_youngm"]["pack"] == "tr0059_00_youngm"
+
+
+def test_a_person_with_no_chair_clip_borrows_from_the_nearest_skeleton():
+    bones = lambda *names: [{'name': n} for n in names]
+    own = bones('Waist', 'Hips', 'LArm', 'RArm', 'Head', 'HairSkin', 'loc_x')
+    donors = {'far': bones('Waist', 'Hips', 'Wing'), 'near': bones('Waist', 'Hips', 'LArm', 'RArm', 'Head', 'Tail'),
+              'exact': bones('Waist', 'Hips', 'LArm', 'RArm', 'Head')}
+    assert trainers.seat_donor(own, donors) == 'exact'
+    del donors['exact']
+    assert trainers.seat_donor(own, donors) == 'near'
+    assert trainers.seat_donor(own, {'far': donors['far']}) is None
+    assert trainers.seat_donor(own, {}) is None

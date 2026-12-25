@@ -1,0 +1,7 @@
+{
+  "id": "moves-alpha-wear",
+  "areas": "all",
+  "changes": "Effect particles whose files wear their alpha away are worn as the file says",
+  "gains": "Smoke and sparks in some moves break up as they fade instead of fading as whole shapes",
+  "at": "2.1.5"
+}

@@ -49,12 +49,12 @@ def test_a_pair_is_told_from_the_pack_itself():
 
 
 def test_the_smallest_step_puts_the_pair_on_a_mirror_edge():
-    # GASTLY's numbers: centre 2.25, the nearest mirror edge 2.0, one step of -0.25.
-    m, d, dec = made_up()
+    # Centre 4.25 (translate 1.875, written 3.75): the nearest mirror edge 4.0, one step of -0.25.
+    m, d, dec = made_up(translate=1.875)
     out, rep = run(m, d, dec)
     assert rep[0]['state'] == 'moved' and rep[0]['step'] == -0.25, rep
     assert rep[0]['mismatch_after'] == 0.0
-    assert out == {0: (1.5, 0.0), 1: (1.5, 0.0)}
+    assert out == {0: (3.5, 0.0), 1: (3.5, 0.0)}
 
 
 def test_a_tie_waits_for_its_fine_tune_row():
@@ -68,7 +68,7 @@ def test_a_tie_waits_for_its_fine_tune_row():
     try:
         model_tuning.find = lambda pack, part, fix: 0.5 if (pack, part, fix) == ('made_up', 'EyeL/EyeR', 'eye_pair_step') else None
         out, rep = run(m, d, dec)
-        assert rep[0]['state'] == 'moved by row' and out == {0: (1.5, 0.0), 1: (1.5, 0.0)}, rep
+        assert rep[0]['state'] == 'moved by row' and out == {0: (2.5, 0.0), 1: (2.5, 0.0)}, rep
         model_tuning.find = lambda pack, part, fix: 0.25 if fix == 'eye_pair_step' else None
         try:
             run(m, d, dec)
@@ -118,7 +118,8 @@ def test_gastly_shows_a_pupil_in_both_eyes():
         out = os.path.join(t, 'gastly.glb')
         info = char2glb.convert(pack, out, clips=ilp.clips_for(pack), size_rule=ilp.drawn_height, texdir=os.path.join(t, 'tex'))
         pair = [r for r in info['eye_pairs'] if r['left'] == 'EyeL'][0]
-        assert pair['state'] == 'moved' and pair['step'] == -0.25 and pair['mismatch_after'] == 0.0, pair
+        # (raw + 1.75) x 2 puts GASTLY's two eyes mirrored on the open cell: no step is needed any more.
+        assert pair['state'] == 'equal' and pair['mismatch_before'] == 0.0, pair
         d = open(out, 'rb').read()
         n = struct.unpack_from('<I', d, 12)[0]
         j = json.loads(d[20:20 + n])
@@ -157,3 +158,49 @@ if __name__ == '__main__':
         if name.startswith('test_'):
             f()
     print('ok')
+
+
+def mat_of(translate, base):
+    values = dict(ColorUVScaleU=2.0, ColorUVScaleV=1.0, ColorUVTranslateU=translate, ColorUVTranslateV=0.0, ColorBaseU=base)
+    return dict(name='EyeL', values=values, switches={'Layer1Enable': True}, wraps={'Col0Tex': (2, 0)})
+
+
+def test_a_resting_translate_that_is_no_whole_cell_is_not_taken_as_a_cell_step():
+    """BUG-5e1a7b7d. BLASTOISE: 1.75 x 2 columns = 3.5, half a cell, and each eye mirrored into a column of its own; with the base it is
+    4.0 and both rest on one cell. GASTLY keeps 3.5 (its base gives no whole cell either) and KOFFING its whole 2.0."""
+    eye_l, eye_r = [(1.008, 2.772), (1.242, 2.978)], [(0.758, 2.772), (0.992, 2.978)]
+    rests = [char2glb.eye_rest_translate_by_rule(mat_of(1.75, 0.25), uv)[0] for uv in (eye_l, eye_r)]
+    assert rests == [4.0, 4.0]
+    written = [u * 2.0 + r for uv, r in zip((eye_l, eye_r), rests) for u, _ in uv]
+    assert round((min(written) + max(written)) / 2, 2) == 6.0           # a mirror edge: both eyes read one cell
+    assert char2glb.eye_rest_translate_by_rule(mat_of(1.75, 0.5), [(0.1, 0.0), (0.4, 0.5)])[0] == 3.5
+    assert char2glb.eye_rest_translate_by_rule(mat_of(1.0, 0.25), [(0.1, 0.0), (0.4, 0.5)])[0] == 2.0
+
+
+def test_every_packs_two_eyes_rest_on_one_cell():
+    """Over the player's own files: a pair laid more than once is written mirrored about a whole number (both eyes read one cell of the
+    mirrored sheet), but for a picture holding two drawn eyes."""
+    if not ROMFS or not os.path.isdir(ROMFS):
+        import pytest
+        pytest.skip("FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
+    import glob, gfpak, gfbmdl
+    off = []
+    for path in sorted(glob.glob(os.path.join(ROMFS, 'bin', 'archive', 'pokemon', 'pm*.gfpak'))):
+        files = gfpak.read(path)
+        char2glb.CURRENT_PACK = os.path.basename(path)[:-6]
+        m = next((gfbmdl.load(d) for _, d in files if d[:4] == b'\x20\x00\x00\x00'), None)
+        if m is None:
+            continue
+        char2glb.rest_as_standing(m['materials'], char2glb.standing_translates(files, gfpak.name_hashes(path)))
+        decoded = {g['mesh']: char2glb.decode_vertices(m['meshes'][g['mesh']]) for g in m['groups']}
+        for pair in char2glb.eye_pairs(m, decoded):
+            a = pair['axis']
+            s = m['materials'][pair['left']]['values'].get('ColorUVScale' + 'UV'[a], 1.0)
+            if s < 1.5 or char2glb.two_drawn_eyes(m, pair):
+                continue
+            written = [u[a] * s + char2glb.rest_of(m['materials'][k], pair['raw'][k])[a]
+                       for k in (pair['left'], pair['right']) for u in pair['raw'][k]]
+            centre = (min(written) + max(written)) / 2
+            if abs(centre - round(centre)) > 0.05:
+                off.append((char2glb.CURRENT_PACK, round(centre, 3)))
+    assert off == []

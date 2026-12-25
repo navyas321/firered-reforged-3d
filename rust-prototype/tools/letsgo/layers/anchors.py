@@ -227,6 +227,12 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
                 held.add(spot["cell"])
                 used.add(spot["id"])
                 cells[e["id"]], spot_of[e["id"]] = spot["cell"], spot["id"]
+    # Out of doors the pen one of FireRed's scenery Pokemon is to stand in is its own (penned_world): who took it stands by where
+    # FireRed has him instead, and every other keeps the spot he took.
+    if not place.get("indoor"):
+        theirs = {"pm%04d_00" % number for number, _ in scenery_pokemon(place)}
+        for ident in [i for i, s in spot_of.items() if spots[s].get("pokemon") in theirs]:
+            del cells[ident], spot_of[ident]
     carried = any(kind == "arrow" for _, kind in getattr(zone.get("ledges"), "movers", {}).values())  # an arrow floor: no way runs along it
     if not carried:
         in_line(all_events, cells, spot_of, spots, held)
@@ -1024,7 +1030,7 @@ def off_furniture(place, cells, walked, grid, furniture, entrance, held=(), keep
     """No person stands in Let's Go's furniture (BUG-8b3af8da): he goes to the nearest free walked cell, of two as near the one on FireRed's
     side of the room. `walked`: the zone's; `held`: cells that hold something no event names; `keep`: events placed by a hand row or behind a counter.
     Moves `cells`; -> the events moved."""
-    pillars = {tuple(c) for f in furniture if "/pillar/" in f["name"] or "/wall/" in f["name"] for c in f["cells"]}  # a shut cell the zone opens may hold one, or a wall's piece
+    pillars = {tuple(c) for f in furniture if any(part in f["name"] for part in ("/pillar/", "/wall/", "/wall_")) for c in f["cells"]}  # a shut cell the zone opens may hold one, or a wall's piece
     under = furnished(furniture) | {tuple(s["cell"]) for s in spots if str(s.get("pose", "")).startswith("chair")}  # a seat is for one who sits
     floor = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "." and (x, y) in walked}
     if not floor:
@@ -1107,6 +1113,8 @@ def _held(things, cells, holders, faults):
                 faults.append("%s: its point for %s lies too far off" % (name, i))
             else:
                 out[i] = list(p)
+        if all(i in out for i in row):
+            _own_places(row, cells, out)
     return out
 
 
@@ -1142,8 +1150,28 @@ def on_points(place, cells, furniture, faults=None):
         fits = [sorted(found, key=lambda f: (f["at"][0], f["at"][2])) for found in points.values() if len(found) > 1 and all(near(f) for f in found)]
         if fits:
             best = max(fits, key=len)
-            out.update({ident: list(f["at"]) for ident, f in zip(sorted(row, key=lambda i: cells[i]), best)})
+            row = sorted(row, key=lambda i: cells[i])
+            out.update({ident: list(f["at"]) for ident, f in zip(row, best)})
+            if len(best) >= len(row):
+                _own_places(row, cells, out)
     return out
+
+
+def _own_places(row, cells, out):
+    """Each of a row chooses its own thing from the cell before it: where a cell's middle lies as near another thing as its own (points
+    closer than a cell, as Oak's table has them), the row's cells move one along if every cell is then nearest its own. The things stay
+    on their points. Moves `cells`; nothing where neither neighbour row does it."""
+    def own(moved):
+        return all(abs(x + 0.5 - out[i][0]) < abs(x + 0.5 - out[j][0]) for i, (x, _) in zip(row, moved) for j in row if i != j)
+
+    if own([cells[i] for i in row]):
+        return
+    others = {tuple(c) for i, c in cells.items() if i not in row}
+    for step in (-1, 1):
+        moved = [(cells[i][0] + step, cells[i][1]) for i in row]
+        if not others & set(moved) and own(moved):
+            cells.update(zip(row, moved))
+            return
 
 
 def statues(place, cells, spot_of, spots, furniture=()):
@@ -1256,4 +1284,88 @@ def off_rocks_world(world):
             with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
                 json.dump(data, f, separators=(",", ":"))
             out.append("%s: %d swimmers moved clear of the sea's rocks" % (name[:-5], moved))
+    return out
+
+
+def at_the_players_side(place, cells, walked, found, held=()):
+    """Where a scene walks the player up to somebody (his last step faces him) and another stands at the player's side there, the other stands
+    by the first as FireRed has him: the game's first scene had BLUE behind a shelf, out of the picture (BUG-5e1a7b80). `found`: walks.read's.
+    -> the events moved."""
+    ahead = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
+    people = {tuple(n["at"]): "npc:%d" % n["local_id"] for n in place.get("npcs", []) if "at" in n}
+    out = []
+    for walk in found.walks:
+        steps = walk.get("steps") or []
+        if walk["actor"] != 255 or len(steps) < 3 or steps[-1] not in ahead:
+            continue
+        for _, end in walk["ends"]:
+            first = (end[0] + ahead[steps[-1]][0], end[1] + ahead[steps[-1]][1])
+            if people.get(first) not in cells:
+                continue
+            for dx, dy in STEPS:
+                at = (end[0] + dx, end[1] + dy)
+                ident = people.get(at)
+                if at == first or ident not in cells or ident in out:
+                    continue
+                anchor = cells[people[first]]
+                want = (anchor[0] + at[0] - first[0], anchor[1] + at[1] - first[1])
+                taken = {tuple(c) for i, c in cells.items() if i != ident} | {tuple(c) for c in held}
+                if want != tuple(cells[ident]) and want in walked and want not in taken:
+                    cells[ident] = want
+                    out.append(ident)
+    return out
+
+
+# FireRed's Pokemon that only stand about (no script), by their graphics' names, with their numbers.
+PENNED = {"SLOWPOKE": 79, "VOLTORB": 100, "CHANSEY": 113, "KANGASKHAN": 115, "LAPRAS": 131}
+
+
+def scenery_pokemon(place):
+    """[(number, "npc:<id>")] of FireRed's Pokemon of this place that only stand about."""
+    found = [(PENNED.get(str(n.get("graphics", "")).replace("OBJ_EVENT_GFX_", "")), n) for n in place.get("npcs", [])]
+    return [(number, "npc:%d" % n["local_id"]) for number, n in found if number and n.get("script") == "0x0"]
+
+
+def penned_world(world, maps):
+    """Out of doors, where Let's Go has a pen of its kind, FireRed's scenery Pokemon stands in it, and Let's Go's own is not drawn there as
+    well (stood.py leaves a spot FireRed's is laid on; one the maker has stood already is taken out of the zone). -> [report line]."""
+    folder, out = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            data = json.load(f)
+        moved = 0
+        for layer in [data] + data.get("also", []):
+            place = maps.get(layer.get("firered"))
+            path = os.path.join(world, "zones", "%s.json" % layer["zone"])
+            if not place or place.get("indoor") or not os.path.exists(path):
+                continue
+            with open(path, encoding="utf-8") as f:
+                zone = json.load(f)
+            gone = []
+            for number, ident in scenery_pokemon(place):
+                if ident not in layer.get("cells", {}):
+                    continue
+                here = layer["cells"][ident]
+                pens = [s for s in zone.get("spots", []) if s not in gone
+                        and (s.get("pokemon") or s["kind"] == "helper" and s.get("model")) == "pm%04d_00" % number]
+                if not pens:
+                    continue
+                pen = min(pens, key=lambda s: abs(s["cell"][0] - here[0]) + abs(s["cell"][1] - here[1]))
+                layer["cells"][ident] = list(pen["cell"])
+                if pen["kind"] == "helper":
+                    gone.append(pen)
+                    layer.get("spots", {}).pop(ident, None)
+                else:
+                    layer.setdefault("spots", {})[ident] = pen["id"]
+                moved += 1
+            if gone:
+                zone["spots"] = [s for s in zone["spots"] if s not in gone]
+                with open(path, "w", encoding="utf-8", newline="\n") as f:
+                    json.dump(zone, f, separators=(",", ":"))
+        if moved:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+            out.append("%s: %d of FireRed's Pokemon stand in Let's Go's pens" % (name[:-5], moved))
     return out

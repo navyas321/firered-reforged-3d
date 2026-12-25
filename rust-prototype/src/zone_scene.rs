@@ -73,6 +73,9 @@ pub(super) fn sea_out(m: &firered_native_prototype::Map, sides: &[Side]) -> Opti
 /// (scenery_loaded.rs). Its `MapPiece` stays the one of no map, so that every rebuild makes the zones anew.
 #[derive(Component)]
 pub(super) struct ZonePiece(pub u64);
+/// A made zone's own model: its ground, banks and walls, one mesh over wide ground, that no rule for things in a lens may hide.
+#[derive(Component)]
+pub(super) struct ZoneModel;
 
 /// Which of the made world's drawn things a root is (its zone, file and place in the zone, not where the zone lies from the player's):
 /// a redraw keeps the root that is already standing.
@@ -201,6 +204,12 @@ pub(super) fn open_sky(seen: &mut (String, bool), zones: Option<&ZoneScenes>, wo
     seen.1
 }
 
+/// Whether the player stands on a ship's deck (world_zone.rs `on_deck`).
+pub(super) fn on_deck(zones: Option<&ZoneScenes>, world: &firered_native_prototype::World, map: &str, at: Cell) -> bool {
+    let Some((folder, _)) = zones.and_then(|z| z.0.as_ref()) else { return false };
+    shown(world.map(map), world.laid.as_deref(), at).first().is_some_and(|(zone, _)| firered_native_prototype::world_zone::on_deck(folder, zone))
+}
+
 /// The zones that are drawn where the player stands in `m`, each with where it lies from it.
 pub(super) fn shown(m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>, at: Cell) -> Vec<(String, Cell)> {
     // A laid place goes by FireRed's id in the game, its files by its zones' names; one Let's Go cuts in two has both, each where it lies.
@@ -221,9 +230,12 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
     let gates: Vec<_> = laid.into_iter().flat_map(|l| l.gates(&m.id)).filter(|g| g.model.is_some())
         .map(|g| (Vec3::from(firered_native_prototype::world_zone::placed(g.at)), g.cells.clone())).collect();
     let shown = shown(m, laid, at);
+    // (card crossing-spans: the files read for each zone, apart from the pieces made of them; one [SLOW] zone_reads line a call)
+    let mut reads = std::time::Duration::ZERO;
     // Two places of one zone are drawn by the same model: once.
     let mut seen = std::collections::HashSet::new();
     for (zone, offset) in shown.into_iter().filter(|s| seen.insert(s.clone())) {
+        let from = std::time::Instant::now();
         match drawing(folder, &zone, offset) {
             Err(e) => error!("zone {zone}: {e}"),
             Ok(placed) => {
@@ -267,6 +279,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                 eprintln!("[zones] {zone}: {model}{missing}, {pieces} pieces placed");
                 let ship = laid.is_some_and(|l| l.place_of(&zone) == "ssanne_exterior")
                     .then(|| firered_native_prototype::world_zone::ship(folder, &zone, offset)).flatten().map(|s| s.file);
+                reads += from.elapsed();
                 for p in placed {
                     let key = format!("{zone} {} {:.3} {:.3} {:.3} {:.3} {:?}", p.file, p.at[0] - offset.0 as f32, p.at[1], p.at[2] - offset.1 as f32, p.turn, p.scale);
                     let gate = barred.iter().chain(&gates).find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01);
@@ -316,6 +329,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     if beside {
                         root.insert(Neighbour);
                     }
+                    if p.file == model {
+                        root.insert(ZoneModel);
+                    }
                     if let Some(thing) = thing {
                         root.insert(thing);
                     }
@@ -363,6 +379,10 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                 }
             }
         }
+    }
+    let ms = reads.as_secs_f32() * 1000.;
+    if ms > 3. {
+        eprintln!("[SLOW] t={:.3} zone_reads {ms:.1} ms", super::stutter_smoke::seconds());
     }
 }
 
@@ -496,6 +516,8 @@ pub(super) struct LeafNode(AnimationNodeIndex);
 #[derive(Resource, Default)]
 pub(super) struct ZoneSolid {
     pub tops: std::collections::HashMap<Cell, f32>,
+    /// `tops` with the joined neighbours' too: a battle's camera looks past the map's own edge.
+    pub beside: std::collections::HashMap<Cell, f32>,
     /// A made room's one angle (presentation::room_pitch), worked out when the room is come into.
     pub room: Option<f32>,
     read: Option<(String, Option<String>, Option<String>)>,
@@ -532,6 +554,11 @@ pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut
     }
     solid.tops = folder.map_or_else(Default::default, |folder| {
         let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.about(&map.id, s.game.position, &[], (0, 0)));
+        firered_native_prototype::world_zone::solid(folder, &drawn, map.layout_showing())
+    });
+    solid.beside = folder.map_or_else(Default::default, |folder| {
+        let own = (map.width() as i32, map.height() as i32);
+        let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.about(&map.id, s.game.position, &map.joined, own));
         firered_native_prototype::world_zone::solid(folder, &drawn, map.layout_showing())
     });
     solid.room = folder.filter(|_| map.indoor).map(|folder| room_view(folder, &s.world, map).0);
@@ -1557,10 +1584,12 @@ mod tests {
             app.add_plugins((MinimalPlugins, AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }, ScenePlugin))
                 .init_asset::<Flaky>()
                 .register_asset_loader(Loader { reads: reads.clone(), bad })
-                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(250)))
+                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(20)))
                 .add_systems(Update, retry_failed_zone_files);
             let scene: Handle<Scene> = app.world().resource::<AssetServer>().load("x.flaky#Scene0");
             let root = app.world_mut().spawn((SceneRoot(scene.clone()), ZonePiece(7), Stood("pallet x".into()))).id();
+            // (20 ms of the manual clock an update, so a retry's second is some 50 updates of 5 ms of real sleep: at 250 ms it was 20 ms
+            // of real time, and on a loaded machine a late report of one failure counted as the next try: 3 reads for 4, red twice.)
             // The retries are counted on the manual clock, the reads run on the asset server's own threads: the test waits for
             // what it looks for, however late a loaded machine brings it, then goes on a while to see that nothing more follows.
             let mut after = 0;

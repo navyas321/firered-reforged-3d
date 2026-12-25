@@ -1,0 +1,4 @@
+{"id":"prize-room-walls","areas":["celadon_prize_room"],
+ "changes":"Celadon's Prize Room wears the Game Corner's walls",
+ "gains":"The Prize Room no longer has bare pale mint walls",
+ "at":"2.1.6"}

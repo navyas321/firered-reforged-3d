@@ -135,6 +135,42 @@ def test_a_shaft_s_shape_is_broken_by_the_grain_that_lies_over_it(tmp_path, monk
         assert img.convert('RGBA').getpixel((3, 3)) == (40, 40, 40, 200)      # a fifth of the light, the shape's own outline
 
 
+def test_a_shaft_s_cover_is_its_shape_alone_and_the_third_picture_is_added(tmp_path, monkeypatch):
+    """Viridian Forest's shafts were all but unseen: the grain thinned their cover as well as their colour, and the third
+    picture, which lies in another file, was not read. Their program takes the cover from the shape alone and adds the third."""
+    from PIL import Image
+    romfs, world = tmp_path / 'romfs', tmp_path / 'world'
+    folder = romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a'
+    folder.mkdir(parents=True)
+    (folder / 'ef_a.ptcl').write_bytes(one_emitter())
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'one.json').write_text(json.dumps({'effects': [{'name': 'ef_a', 'file': 'bin/field/effect/particle/a/ef_a.ptcl'}]}))
+    reading = lg_particle.read(one_emitter())
+    reading['emitters'][0]['slots'] = [{'picture': 'blur', 'slot': 0, 'wrap': ['clamp', 'clamp']},
+                                       {'picture': 'flow', 'slot': 1, 'wrap': ['repeat', 'repeat']}]
+    reading['bntx'] = (0, 0)
+    monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: reading)
+
+    def export(m, r, wanted, out_dir, seen, saved):
+        Image.new('RGBA', (8, 8), (200, 200, 200, 200)).save(out_dir + '/blur.png')
+        Image.new('RGBA', (4, 4), (51, 51, 51, 51)).save(out_dir + '/flow.png')
+        return {(name, form): name for name, form in wanted}
+
+    def of_slot(particles, data, r, out_dir, number):
+        if number != 2:
+            return {}, {}
+        Image.new('RGBA', (4, 4), (60, 60, 60, 60)).save(out_dir + '/third.png')
+        return {0: {'picture': 'third', 'slot': 2, 'file': 'third', 'wrap': ['repeat', 'repeat']}}, {}
+
+    monkeypatch.setattr(import_letsgo_effects, 'export_pictures', export)
+    monkeypatch.setattr(made_effects, 'of_slot', of_slot)
+    made_effects.make(str(romfs), str(world), log=lambda line: None)
+    e, = json.loads((world / 'effects.json').read_text())['effects']['ef_a']['emitters']
+    with Image.open(world / 'effects' / e['picture']['file']) as img:
+        r, _g, _b, a = img.convert("RGBA").getpixel((3, 3))
+        assert abs(r - 100) <= 2 and a == 200      # (the resize rounds a step or two off)
+
+
 def test_a_mist_s_grain_takes_its_shape_from_the_sheet_of_another_file(tmp_path, monkeypatch):
     """A card whose first picture tiles (Pokemon Tower's mist: a soft noise) and whose shapes are a sheet of puffs that lies in
     another particle file: the puff is what is drawn, broken by the grain. The noise alone was drawn, a slab with straight edges."""
@@ -393,3 +429,48 @@ def test_an_emitter_stands_at_its_own_place_in_its_effect():
     struct.pack_into('<3f', held, len(held) - lg_particles.BLOCK + 0x770, 0.0, 121.0, 0.0)
     assert lg_particles.read(bytes(held), world=True)[0]['path'] == [[0, 0.0, 121.0, 0.0]]
     assert 'path' not in lg_particles.read(one_emitter(), world=True)[0]
+
+
+def test_a_shifted_mist_s_cover_is_the_sheet_times_the_third_picture(tmp_path):
+    """Pokemon Tower's mist: the program reads the first picture only to shift where the sheet of puffs is read, and the card's cover
+    is the puffs times the third picture. The first picture was the cover, a full square, three times as dense as the game's."""
+    from PIL import Image
+    from moves import made
+    out = tmp_path / 'effects'
+    (out / 'pictures').mkdir(parents=True)
+    Image.new('RGBA', (4, 4), (255, 255, 255, 255)).save(out / 'pictures' / 'shift.png')
+    puffs = Image.new('RGBA', (8, 8), (0, 0, 0, 0))
+    for x in range(8):
+        puffs.putpixel((x, 1), (200, 200, 200, 200))
+    puffs.save(out / 'pictures' / 'puffs.png')
+    Image.new('RGBA', (4, 4), (102, 102, 102, 102)).save(out / 'pictures' / 'third.png')
+    slots = [{'picture': 'shift', 'file': 'shift', 'slot': 0, 'cells': 1, 'wrap': ['repeat', 'repeat']},
+             {'picture': 'puffs', 'file': 'puffs', 'slot': 1, 'cells': 4, 'across': 2, 'down': 2, 'frames': 4},
+             {'picture': 'third', 'file': 'third', 'slot': 2, 'cells': 1, 'wrap': ['repeat', 'repeat']}]
+    e = {'name': 'mist', 'draw': None, 'soft': 0.5, 'picture': {'file': 'pictures/shift.png'}}
+    made_effects.grain(made, e, slots, {}, str(out), shift=True)
+    with Image.open(out / e['picture']['file']) as img:
+        a = img.convert('RGBA').getchannel('A')
+        assert a.getpixel((2, 1)) == 80      # the puff (200) times the third picture (102 of 255)
+        assert a.getpixel((2, 3)) == 0       # no puff, no cover
+
+
+def test_a_world_effect_s_stripe_is_drawn_without_the_card_at_its_head(tmp_path, monkeypatch):
+    """The wind of Route 17 is one thin line a streak in Let's Go; its particle's own card (a pointed oval) is the picture the stripe
+    takes, and is not drawn at the head of it: they stood as white ovals on the routes round the Cycling Road (BUG-5e1a7b6e)."""
+    romfs, world = tmp_path / 'romfs', tmp_path / 'world'
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a').mkdir(parents=True)
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a' / 'ef_a.ptcl').write_bytes(one_emitter())
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'one.json').write_text(json.dumps({'effects': [{'name': 'ef_a', 'file': 'bin/field/effect/particle/a/ef_a.ptcl'}]}))
+    read = lg_particles.read
+
+    def striped(data, **kw):
+        out = read(data, **kw)
+        out[0].update(trail={'life': 0.2, 'width': 1.0, 'colour': [], 'alpha': []}, trail_part='EP03')
+        return out
+
+    monkeypatch.setattr(lg_particles, 'read', striped)
+    made_effects.make(str(romfs), str(world), log=lambda line: None)
+    e, = json.loads((world / 'effects.json').read_text())['effects']['ef_a']['emitters']
+    assert e['draw'] == 'none' and e['trail'], e

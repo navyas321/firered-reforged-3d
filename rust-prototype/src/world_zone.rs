@@ -313,7 +313,7 @@ pub fn read(folder: &Path) -> Result<Made, String> {
 /// cave's door (taken by any step), one with a way is that way's arrow warp.
 const TALL_GRASS: u16 = 0x02;
 const DEEP_WATER: u16 = 0x12;
-const DOOR_ANY_STEP: u16 = 0x60;
+pub const DOOR_ANY_STEP: u16 = 0x60;
 /// The other spinner tiles beside `MB_SPIN_RIGHT` (metatile_behaviors.h).
 use crate::MB_SPIN_RIGHT;
 const MB_SPIN_LEFT: u16 = 0x55;
@@ -336,7 +336,7 @@ fn arrow(way: Side) -> u16 {
 
 impl Zone {
     /// The zone as a place. A door or a join to a zone that is not among `all` is left out: nothing is there to arrive on.
-    fn map(&self, all: &[Zone]) -> Result<Map, String> {
+    pub fn map(&self, all: &[Zone]) -> Result<Map, String> {
         self.map_noting(all, &mut Vec::new())
     }
 
@@ -689,6 +689,12 @@ struct Piece {
     /// A piece a script makes appear: shown while all of these hold.
     #[serde(default)]
     shown_when: Vec<When>,
+    /// Said of what is stood by a rule of ours, not of what Let's Go placed: `dress` by the maker's dress blocks and made walls, `ours`
+    /// by everything else of ours (a gate the layers make).
+    #[serde(default)]
+    dress: Option<serde_json::Value>,
+    #[serde(default)]
+    ours: bool,
 }
 
 /// One condition of a piece that appears (FORM.md, the form of a gate's `opens`): a flag set or clear, or a variable against a value.
@@ -989,6 +995,13 @@ pub fn open_air(folder: &Path, zone: &str) -> bool {
     json["kind"].as_str() == Some("room") && json["area"].as_str().is_some_and(|area| area.starts_with("area"))
 }
 
+/// A ship's deck: a room to both games whose stage is Let's Go's deck (`arena`). Nothing of it stands against the sky, so a camera low
+/// enough to look past it (a battle on the spot) must find sky there.
+pub fn on_deck(folder: &Path, zone: &str) -> bool {
+    let Some(json) = kept_json(&folder.join("zones").join(format!("{zone}.json"))).ok() else { return false };
+    json["kind"].as_str() == Some("room") && json["arena"].as_str() == Some("btl_N_deck")
+}
+
 /// Which of the light sets `zones/<zone>.json` names: `default` under the open sky, `room` or `dungeon` under a roof.
 pub fn light(folder: &Path, zone: &str) -> Option<String> {
     let json = kept_json(&folder.join("zones").join(format!("{zone}.json"))).ok()?;
@@ -1269,6 +1282,26 @@ pub fn solid_triangles(folder: &Path, drawn: &[(String, Cell)]) -> Vec<[[f32; 3]
     drawn.iter().flat_map(|(zone, by)| stood(folder, &drawing(folder, zone, *by).unwrap_or_default())).collect()
 }
 
+/// `solid_triangles` in two lots: Let's Go's (the zone's model and what it placed) and ours (RED hidden, D-1848: whose piece hides him).
+pub fn solid_lots(folder: &Path, drawn: &[(String, Cell)]) -> [Vec<[[f32; 3]; 3]>; 2] {
+    let mut lots: [Vec<[[f32; 3]; 3]>; 2] = Default::default();
+    for (zone, by) in drawn {
+        let placed = drawing(folder, zone, *by).unwrap_or_default();
+        let list = folder.join("models").join(format!("{zone}.json"));
+        let pieces = list.is_file().then(|| kept::<Pieces>(&list).ok()).flatten();
+        // (`drawing`'s order: the zone's model where it has one, then the pieces, then those that appear)
+        let model = usize::from(folder.join("models").join(format!("{zone}.glb")).is_file());
+        let ours: Vec<bool> = std::iter::repeat(false)
+            .take(model)
+            .chain(pieces.into_iter().flat_map(|p| p.pieces.into_iter().chain(p.shown)).map(|p| p.dress.is_some() || p.ours))
+            .collect();
+        for (p, ours) in placed.into_iter().zip(ours) {
+            lots[usize::from(ours)].extend(stood(folder, std::slice::from_ref(&p)));
+        }
+    }
+    lots
+}
+
 /// What `placed` stands that is solid: water, its foam, the sky, fire and gas are not.
 fn stood(folder: &Path, placed: &[Placed]) -> Vec<[[f32; 3]; 3]> {
     let mut read: std::collections::HashMap<&str, std::sync::Arc<Vec<(u64, [[f32; 3]; 3])>>> = Default::default();
@@ -1339,6 +1372,21 @@ pub fn height_at(map: &Map, x: f32, z: f32) -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
+    /// BUG (the A/B's row 10, 12-25): a battle on the spot on the S.S. ANNE's deck looked past the model into a room's black.
+    #[test]
+    fn a_deck_is_told_by_its_stage() {
+        let dir = std::env::temp_dir().join(format!("fr3d-on-deck-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("zones")).unwrap();
+        for (zone, kind, arena) in [("deck", "room", "btl_N_deck"), ("cabin", "room", "btl_N_room"), ("pier", "town", "btl_N_deck")] {
+            std::fs::write(dir.join("zones").join(format!("{zone}.json")), format!(r#"{{"kind":"{kind}","arena":"{arena}"}}"#)).unwrap();
+        }
+        assert!(on_deck(&dir, "deck"));
+        for zone in ["cabin", "pier", "none"] {
+            assert!(!on_deck(&dir, zone), "{zone}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// A room to both games that lies in a town's own area is out of doors (Let's Go's harbour, the S.S. ANNE beside it): a gym with a
     /// pool, a cave and the town itself say nothing of the kind.
     #[test]
@@ -1948,7 +1996,8 @@ mod default_folder_tests {
 
 #[cfg(test)]
 mod kept_glb_tests {
-    use super::{Placed, animated, motions, stood};
+    use super::{Placed, animated, motions, solid_lots, stood};
+    use crate::Cell;
     use std::path::Path;
 
     /// A GLB of one triangle at height `y`, with one motion of the given name.
@@ -1970,6 +2019,20 @@ mod kept_glb_tests {
         }
         out.extend(&bin);
         std::fs::write(path, out).unwrap();
+    }
+
+    #[test]
+    fn a_zone_s_solid_comes_in_two_lots() {
+        let dir = crate::TestPath::new(format!("zone-lots-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        std::fs::create_dir_all(dir.join("pieces")).unwrap();
+        glb(&dir.join("models").join("t.glb"), "m", 2.);
+        glb(&dir.join("pieces").join("lamp.glb"), "m", 1.);
+        glb(&dir.join("pieces").join("block.glb"), "m", 3.);
+        std::fs::write(dir.join("models").join("t.json"), r#"{"pieces":[{"model":"pieces/lamp.glb","at":[1,0,1]},{"model":"pieces/block.glb","at":[2,0,1],"dress":true},{"model":"pieces/block.glb","at":[3,0,1],"ours":true}]}"#).unwrap();
+        let [theirs, ours] = solid_lots(&dir, &[("t".into(), Cell(0, 0))]);
+        assert_eq!((theirs.len(), ours.len()), (2, 2));
+        assert_eq!(ours[0][0][1], 3.);
     }
 
     /// The crossing's pause: a piece's file is read once while it stays as it is (its time and length), and anew when it changes.

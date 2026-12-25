@@ -105,6 +105,19 @@ def top_rows(place, cells, found):
     return [''.join('T' if c == '#' and _rock(place, z * width + x) in found else ' ' for x, c in enumerate(row)) for z, row in enumerate(cells)]
 
 
+def skied(place, zone):
+    """`zone` with each shut cell FireRed draws as open sky outside it (' ' in its cells and walls): no floor and nothing standing there, so no
+    mass of rock is raised where the place stands in the sky (open_sky.py)."""
+    import open_sky
+    cells = zone['cells']
+    sky = open_sky.cells(place, len(cells[0]) if cells else 0)
+    open_ = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#' and (x, z) in sky}
+    if not open_:
+        return zone
+    blank = lambda rows: [''.join(' ' if (x, z) in open_ else c for x, c in enumerate(row)) for z, row in enumerate(rows)]
+    return dict(zone, **{key: blank(zone[key]) for key in ('cells', 'walls') if zone.get(key)})
+
+
 def path(place, index):
     """Whether FireRed draws a path on cell `index` of the place."""
     mid, tilesets = place['cells'][index] & METATILE, place.get('tilesets') or ()

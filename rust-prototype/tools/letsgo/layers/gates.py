@@ -4,6 +4,9 @@ import json
 import os
 import re
 
+import anchors
+import close
+
 PIECES = ("door", "wall", "curtain", "gimmick")  # the zone's object models that shut a way
 NEAR = 2
 REACH = 4  # cells round the matched ones a gate is set in
@@ -84,6 +87,22 @@ def signs_on_doors(layer):
     return moved
 
 
+def mark_ours(world):
+    """`ours: true` on every piece a written layer places: a made gate (one with no Let's Go model), a blocked thing, a made door
+    and the PC. A gate that is Let's Go's own piece on its own spot carries none."""
+    folder = os.path.join(world, "layers")
+    for name in sorted(os.listdir(folder)):
+        path = os.path.join(folder, name)
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        for layer in [data] + data.get("also", []):
+            placed = [g for g in layer.get("gates", []) if not g.get("model")] + layer.get("blocked", []) + layer.get("doors_made", [])
+            for piece in placed + ([layer["pc"]] if layer.get("pc") else []):
+                piece["ours"] = True
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, separators=(",", ":"))
+
+
 def signs_on_doors_of(world):
     """signs_on_doors over every written layer of the world. -> how many signs moved."""
     folder, total = os.path.join(world, "layers"), 0
@@ -98,6 +117,103 @@ def signs_on_doors_of(world):
                 json.dump(data, f, separators=(",", ":"))
         total += moved
     return total
+
+
+def off_gates(layer, place, zone):
+    """Nobody and nothing is laid on a gate's own cell unless FireRed has it on one: it is drawn inside the shutter or the door. One the
+    pairing set there takes the nearest free floor that is reached from the place's own ways with every gate shut, shutting no way itself.
+    A counter is furniture its keeper stands at. -> [(id, from, to)]; changes layer["cells"]."""
+    gates = [g for g in layer.get("gates", []) if g.get("make") != "counter"]
+    shut = {tuple(c) for g in gates for c in g["cells"]}
+    back = {(n[2], n[3]): (n[0], n[1]) for n in layer.get("named", [])}
+    theirs = {back[c] for c in shut if c in back}
+    at = {"npc:%d" % n["local_id"]: tuple(n["at"]) for n in place.get("npcs", [])}
+    at.update({"hidden:%d,%d" % tuple(h["at"]): tuple(h["at"]) for h in place.get("hidden_items", [])})
+    cells = {i: tuple(c) for i, c in layer.get("cells", {}).items()}
+    there = [i for i in sorted(cells) if cells[i] in shut and i in at and at[i] not in theirs and i not in layer.get("hand", ())]
+    if not there:
+        return []
+    walked = {(x, y) for y, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "."} | {tuple(c) for c in layer.get("open", [])}
+    walked -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+    floor, moved = walked - shut, []
+    ways = {i: {c} for i, c in cells.items() if i.startswith("warp:")}
+    for ident in there:
+        others = {c for i, c in cells.items() if i != ident and not i.startswith("warp:")}
+        reached = set().union(set(), *(anchors.distances(floor - others, w) for w, in ways.values() if w in floor))
+        goals = dict(ways, **{i: {(x + dx, y + dy) for dx, dy in anchors.STEPS} for i, (x, y) in cells.items() if i != ident and i.startswith(("npc:", "hidden:", "sign:"))})
+        x, y = cells[ident]
+        for c in sorted(reached - others - {w for w, in ways.values()}, key=lambda c: (abs(c[0] - x) + abs(c[1] - y), c[1], c[0])):
+            if not close.shuts_a_way(floor - others, goals, c):
+                moved.append((ident, list(cells[ident]), list(c)))
+                cells[ident], layer["cells"][ident] = c, list(c)
+                layer.get("spots", {}).pop(ident, None)
+                break
+    return moved
+
+
+def off_gates_of(world, maps):
+    """off_gates over every written layer of the world. -> report lines."""
+    folder, out = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            data = json.load(f)
+        moved = []
+        for layer in [data] + data.get("also", []):
+            path = os.path.join(world, "zones", "%s.json" % layer["zone"])
+            if layer.get("firered") in maps and os.path.isfile(path):
+                with open(path, encoding="utf-8") as f:
+                    zone = json.load(f)
+                moved += off_gates(layer, maps[layer["firered"]], zone)
+        if moved:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+            out += ["%s: %s off a gate's cell %s -> %s" % (name[:-5], i, a, b) for i, a, b in moved]
+    return out
+
+
+def apart(layer):
+    """A made gate's cells that do not touch by a side are gates of their own, each drawn straight: two that touch at a corner alone were one
+    piece leaning across the floor. Three or more along one diagonal are a slanted line, and stay one gate. A gate with the zone's own piece stays as it is. -> how many gates more; changes layer["gates"]."""
+    out = []
+    for gate in layer.get("gates", []):
+        if gate.get("model"):
+            out.append(gate)
+            continue
+        left = {tuple(c) for c in gate["cells"]}
+        all_ = set(left)
+        slant = lambda x, y, dx, dy: (x + dx, y + dy) in all_ and ((x - dx, y - dy) in all_ or (x + 2 * dx, y + 2 * dy) in all_)
+        while left:
+            part = [min(left, key=lambda c: (c[1], c[0]))]
+            left.discard(part[0])
+            for x, y in part:
+                along = [(x + dx, y + dy) for dx in (1, -1) for dy in (1, -1) if slant(x, y, dx, dy)]
+                for n in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] + along:
+                    if n in left:
+                        left.discard(n)
+                        part.append(n)
+            out.append(dict(gate, cells=[list(c) for c in sorted(part, key=lambda c: (c[1], c[0]))]))
+    more = len(out) - len(layer.get("gates", []))
+    if more:
+        layer["gates"] = out
+    return more
+
+
+def apart_of(world):
+    """apart over every written layer of the world. -> report lines."""
+    folder, lines = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            data = json.load(f)
+        more = sum(apart(layer) for layer in [data] + data.get("also", []))
+        if more:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+            lines.append("%s: %d more gates, each straight" % (name[:-5], more))
+    return lines
 
 
 def started(laid, named, walked):
@@ -125,9 +241,10 @@ def posts(tiles, named, piece, to, ground, walked):
                 break
 
 
-def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watched=()):
+def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watched=(), said=None):
     """`tiles`: {FireRed cell: the shut bits scripts set there}; `named`: [[FireRed x, y, zone x, z]]; `walked`: FireRed's walked cells.
-    A gate of more than one cell is laid as one, and `named` follows it: the script sets the cells the gate stands on."""
+    A gate of more than one cell is laid as one, and `named` follows it: the script sets the cells the gate stands on.
+    `said`: {a FireRed cell of a door: its row {"cells": the zone cells it stands on, "drawn": false where Let's Go's own piece is it}}."""
     to = {(n[0], n[1]): (n[2], n[3]) for n in named}
     changed = {c for c, bits in tiles.items() if c in to and any(bit in (0, 1) and bool(bit) != (c not in walked) for bit in bits)}
     ground = {(x, z) for z, row in enumerate(zone.get("cells", ())) for x, c in enumerate(row) if c in ".~"}
@@ -141,24 +258,33 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
                 if n in changed:
                     changed.discard(n)
                     piece.append(n)
-        if len(piece) > 1 and not exact:
+        row = next(((said or {})[c] for c in piece if c in (said or {})), None)
+        if row:
+            own = [tuple(c) for c in row["cells"]]
+            for n in named:
+                if (n[0], n[1]) in piece:
+                    n[2], n[3] = own[min(sorted(piece).index((n[0], n[1])), len(own) - 1)]
+            to.update({c: own[min(i, len(own) - 1)] for i, c in enumerate(sorted(piece))})
+        if len(piece) > 1 and not exact and not row:
             moved = together(piece, to, ground, doors, {z for c, z in to.items() if c not in piece}, watched)
             for n in named:
                 if (n[0], n[1]) in moved:
                     n[2], n[3] = moved[(n[0], n[1])]
             to.update(moved)
-        cells = sorted({to[c] for c in piece}, key=lambda c: (c[1], c[0]))
+        cells = sorted({tuple(c) for c in row["cells"]} if row else {to[c] for c in piece}, key=lambda c: (c[1], c[0]))
         near = [(min(abs(s["cell"][0] - x) + abs(s["cell"][1] - z) for x, z in cells), s["id"], s) for s in zone["spots"]
                 if s["kind"] == "object" and any(word in str(s.get("model")) for word in PIECES)]
         gate = {"cells": [list(c) for c in cells], "model": None}
-        if near and min(near)[0] <= NEAR:
+        if row and row.get("drawn") is False:
+            pass
+        elif near and min(near)[0] <= (0 if row else NEAR):
             s = min(near)[2]
             gate.update(model=s["model"], spot=s["id"], at=s.get("at"), turn=s.get("turn", 0))
         else:
             gate["make"] = made(tilesets)
-        if gate.get("make") in ("shutter", "electric_beam") or "door" in str(gate.get("model")):      # a beam shuts the whole way it stands in
+        if not row and (gate.get("make") in ("shutter", "electric_beam") or "door" in str(gate.get("model"))):      # a beam shuts the whole way it stands in
             gate["cells"] = [list(c) for c in across(cells, ground)]
-        if len(piece) > 1:
+        if len(piece) > 1 and not row:
             posts(tiles, named, piece, to, ground, walked)
         opens = []
         for c in sorted(piece):

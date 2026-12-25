@@ -283,6 +283,19 @@ pub(super) struct LgParams {
     gleam: Vec4,
     /// The material's own mip bias (make_zone: `mip_bias`), added to the level every picture of its is read at; 0 none.
     mip_bias: f32,
+    /// A conifer's or flower bush's (FieldTreeShader02) other colours of its program (`conifer`): GreenColor with w 1 (the mark that
+    /// this material is drawn by that program), DirlightColor and rimColor02; zero on every other material.
+    conifer_green: Vec4,
+    conifer_light: Vec4,
+    conifer_rim: Vec4,
+    /// Let's Go's AutoShadow of an object (`auto_shade`): `auto_colour` = ShadowColor with w its strength (0: none), `auto_range` =
+    /// Shadow_Min and Shadow_Max in x and y.
+    auto_colour: Vec4,
+    auto_range: Vec4,
+    /// A pane of glass (FieldWindowShader, `glass`): `glass_top` = Color01 less Color02 with w 1 (the mark), `glass_edge` = Min, Max
+    /// and Intensity of its sheen from the side.
+    glass_top: Vec4,
+    glass_edge: Vec4,
 }
 
 /// S-12: the fade's line, in ONE buffer every field material reads (a = eye and strength, b = head and radius): the system
@@ -1365,8 +1378,8 @@ pub(super) fn swap(
                     rim_color,
                     rim,
                     base: v4(&lg["base_color"], flat_says(lg)),
-                    deep: conifer_green(&json).map_or_else(|| v4(&lg["deep_color"], edge_says(lg)), |[r, g, b]| Vec4::new(r, g, b, edge_says(lg))),
-                    scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
+                    deep: v4(&lg["deep_color"], edge_says(lg)),
+                    scroll_a: water_scroll(kind, lg, Vec4::new(sc(0), sc(1), sc(2), sc(3))),
                     scroll_b,
                     tune: if flags & F_LETSGO_CHAR != 0 { CHAR_TUNE } else { TUNE },
                     white: Vec4::new(0., 0., own_light(kind, shader), ground_mix(lg)),
@@ -1376,6 +1389,13 @@ pub(super) fn swap(
                     stripe_middle: Vec4::ZERO,
                     gleam: gleam_of(lg),
                     mip_bias: mip_bias_of(lg),
+                    conifer_green: conifer_colours(&json).filter(|_| tex[1].is_some()).map_or(Vec4::ZERO, |c| Vec3::from(c[0]).extend(1.)),
+                    conifer_light: conifer_colours(&json).map_or(Vec4::ZERO, |c| Vec3::from(c[1]).extend(0.)),
+                    conifer_rim: conifer_colours(&json).map_or(Vec4::ZERO, |c| Vec3::from(c[2]).extend(0.)),
+                    auto_colour: auto_shadow(&json).map_or(Vec4::ZERO, |(colour, [_, _, strength])| Vec3::from(colour).extend(strength)),
+                    auto_range: auto_shadow(&json).map_or(Vec4::ZERO, |(_, [min, max, _])| Vec4::new(min, max, 0., 0.)),
+                    glass_top: pane(&json).map_or(Vec4::ZERO, |(top, _)| Vec3::from(top).extend(1.)),
+                    glass_edge: pane(&json).map_or(Vec4::ZERO, |(_, [min, max, intensity])| Vec4::new(min, max, intensity, 0.)),
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
@@ -1468,6 +1488,13 @@ pub(super) fn fade_made_rock(
                             stripe_middle: Vec4::ZERO,
                             gleam: Vec4::ZERO,
                             mip_bias: 0.,
+                            conifer_green: Vec4::ZERO,
+                            conifer_light: Vec4::ZERO,
+                            conifer_rim: Vec4::ZERO,
+                            auto_colour: Vec4::ZERO,
+                            auto_range: Vec4::ZERO,
+                            glass_top: Vec4::ZERO,
+                            glass_edge: Vec4::ZERO,
                         },
                         fade: fade_buffer.0.clone(),
                         ..default()
@@ -1649,6 +1676,13 @@ pub(super) fn pool_water(
                         stripe_middle: Vec4::ZERO,
                         gleam: Vec4::ZERO,
                         mip_bias: 0.,
+                        conifer_green: Vec4::ZERO,
+                        conifer_light: Vec4::ZERO,
+                        conifer_rim: Vec4::ZERO,
+                        auto_colour: Vec4::ZERO,
+                        auto_range: Vec4::ZERO,
+                        glass_top: Vec4::ZERO,
+                        glass_edge: Vec4::ZERO,
                     },
                     t0: None,
                     t1: None,
@@ -1702,15 +1736,36 @@ fn lg_blend(lg: &serde_json::Value) -> Result<Option<(AlphaMode, bool)>, String>
     }
 }
 
-/// A made world's water (`water_own`), from Let's Go's own numbers: `scroll_b` = the third scroll speed (u, v) and the two net
+/// The pace of a made world's sheet, in pictures a second: its three pictures' (u, v). Every sheet runs Let's Go's loop of 80 seconds
+/// (read from the clips of three of its rooms: `tex01` 0 to -3, `tex02` 0 to -2, `tex03` 0 to +2) unless its material says `rate`.
+/// The file's `scroll` numbers are no speeds: they are where that loop stood when the place was saved.
+pub(super) fn water_rate(lg: &serde_json::Value) -> [f32; 6] {
+    let said: Vec<f32> = lg["rate"].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
+    said.try_into().unwrap_or_else(|_| [-3., -3., -2., -2., 2., 2.].map(|turns: f32| turns / 80.))
+}
+
+/// The sheet's first two paces (`scroll_a`) for a made world's water; `file` for every other material.
+fn water_scroll(kind: u32, lg: &serde_json::Value, file: Vec4) -> Vec4 {
+    if kind != KIND_WATER || own_water(lg) == 0 {
+        return file;
+    }
+    let [a, b, c, d, ..] = water_rate(lg);
+    Vec4::new(a, b, c, d)
+}
+
+/// Whether this material is a made world's sheet of water: its pace is the shader's own, so no scene's clip slides it as well.
+pub(super) fn own_sheet(m: &FieldMaterial) -> bool {
+    m.extension.p.kind == KIND_WATER && m.extension.p.flags & F_OWN_WATER != 0
+}
+
+/// A made world's water (`water_own`), from Let's Go's own numbers: `scroll_b` = the third pace (u, v; `water_rate`) and the two net
 /// colours; `rim.xyz` = the mirrored sky's Min, Max and Strength; `rim_color` = the light colour. A made file from before these keys
 /// keeps about today's look: its third slide runs against the first, the nets add no light, and the crests are faint.
 pub(super) fn water_params(lg: &serde_json::Value) -> (Vec4, [f32; 3], [f32; 3]) {
     let numbers = |key: &str| -> Vec<f32> { lg[key].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect() };
-    let (scroll, nets, fleck, light) = (numbers("scroll"), numbers("net_color"), numbers("fleck"), numbers("light_color"));
+    let (rate, nets, fleck, light) = (water_rate(lg), numbers("net_color"), numbers("fleck"), numbers("light_color"));
     let at = |list: &[f32], i: usize, or: f32| list.get(i).copied().unwrap_or(or);
-    let third = if nets.is_empty() { [-at(&scroll, 0, 0.), -at(&scroll, 1, 0.)] } else { [at(&scroll, 4, 0.), at(&scroll, 5, 0.)] };
-    (Vec4::new(third[0], third[1], at(&nets, 0, 0.), at(&nets, 1, 0.)),
+    (Vec4::new(rate[4], rate[5], at(&nets, 0, 0.), at(&nets, 1, 0.)),
      [at(&fleck, 0, 0.6), at(&fleck, 1, 1.), at(&fleck, 2, 0.25)],
      [at(&light, 0, 1.), at(&light, 1, 1.), at(&light, 2, 1.)])
 }
@@ -1747,10 +1802,35 @@ pub(super) fn cloud_shade(cloud: f32, open: f32, ambient: f32) -> f32 {
     lit(open.min(cloud)) / lit(open).max(1e-4)
 }
 
-/// Where a water picture is read `t` seconds on (the shader's `lg_slide`): moved by its speed times `WATER_RATE`.
+/// How much of its edge light a surface keeps where the place is lit at `level` of the full light: the shader's `edge_level`. Added
+/// light goes inside the hour's light, as Let's Go's own programs have it (a Pokemon's was added whole at dusk, at night and in caves).
 #[allow(dead_code)]
-pub(super) fn water_uv(uv: [f32; 2], speed: [f32; 2], t: f32) -> [f32; 2] {
-    [uv[0] + speed[0] * t * WATER_RATE, uv[1] + speed[1] * t * WATER_RATE]
+pub(super) fn edge_level(level: f32) -> f32 {
+    level.min(1.)
+}
+
+/// Where a water picture is read `t` seconds on: moved by its pace (`water_rate`).
+#[allow(dead_code)]
+pub(super) fn water_uv(uv: [f32; 2], rate: [f32; 2], t: f32) -> [f32; 2] {
+    [uv[0] + rate[0] * t, uv[1] + rate[1] * t]
+}
+
+/// Let's Go's camera looks down 48 degrees (measured), ours 32: the difference, in radians.
+#[allow(dead_code)]
+pub(super) const WATER_EYE_LIFT: f32 = 0.279;
+
+/// The `ndv` the sky's share is taken at: the eye over the sheet raised by `lift` radians, straight down at most.
+#[allow(dead_code)]
+pub(super) fn water_eye(ndv: f32, lift: f32) -> f32 {
+    (ndv.clamp(0., 1.).asin() + lift).min(std::f32::consts::FRAC_PI_2).sin()
+}
+
+/// The light water is drawn by, `light` being the place's own over the scene's white: under an open sky as it is; with none, where the
+/// place is drawn dim, at full strength in the light's tint (the shader's `own_water` branch).
+#[allow(dead_code)]
+pub(super) fn water_light(light: [f32; 3], open_sky: bool) -> [f32; 3] {
+    let most = light[0].max(light[1]).max(light[2]).max(1e-4);
+    if open_sky { light } else { light.map(|c| c / most) }
 }
 
 /// How much of the mirrored sky the water shows at `ndv` (the eye against the sheet's own normal): the shader's `sky_share`.
@@ -1774,16 +1854,37 @@ pub(super) fn water_sky_uv(uv: [f32; 2], view_x: f32) -> [f32; 2] {
     [uv[0] * 0.1 - 0.5 * view_x, uv[1] * 0.1]
 }
 
-/// The shader's water colour (`own_water_colour`): the two blues by the first net, each net's colour as light, the two light
-/// pictures' product as white, the sky picture by its share (`water_sky_share`), all times the vertex colour; the see-through is
-/// the vertex's. The two blues are still mixed by the net here; Let's Go's program mixes them by the waves' normal.
+/// The way up of the water's waves in the world, from the normal picture's two reads (values as the picture holds them): Let's Go's
+/// program adds them, times 2 minus 1, on tangent +x, bitangent -z, normal up.
+#[allow(dead_code)]
+pub(super) fn water_wave(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    let t: [f32; 3] = std::array::from_fn(|i| (a[i] + b[i]) * 2. - 1.);
+    let long = (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt().max(1e-4);
+    [t[0] / long, t[2] / long, -t[1] / long]
+}
+
+/// How far the water turns to its deeper blue in a wave's hollow (the program's (3, 1, 5.5) term).
+#[allow(dead_code)]
+pub(super) fn water_deep(n: [f32; 3]) -> f32 {
+    ((1. - (n[0] * 3. + n[1] + n[2] * 5.5) - 0.938) / (1. - 0.938)).clamp(0., 1.)
+}
+
+/// The thin white streak on a wave's crest (the program's (5, 1, 9.5) term).
+#[allow(dead_code)]
+pub(super) fn water_glint(n: [f32; 3]) -> f32 {
+    1. - ((1. - (n[0] * 5. + n[1] + n[2] * 9.5) - 0.757) * 4.118).clamp(0., 1.)
+}
+
+/// The shader's water colour (`own_water_colour`): the lighter blue, the deeper in a wave's hollow (`water_deep`), each net's colour
+/// as light, the two light pictures' product as white, the sky picture by its share (`water_sky_share`), all times the vertex colour;
+/// the glint (`water_glint`) is added after that, so it stays white on any water. The see-through is the vertex's.
 #[allow(dead_code, clippy::too_many_arguments)]
 pub(super) fn water_colour(deep: [f32; 3], base: [f32; 3], nets: [f32; 2], net_colours: [f32; 2], crests: [f32; 2],
-                           light: [f32; 3], sky: [f32; 3], sky_weight: f32, vertex: [f32; 4]) -> [f32; 4] {
+                           light: [f32; 3], sky: [f32; 3], sky_weight: f32, vertex: [f32; 4], hollow: f32, glint: f32) -> [f32; 4] {
     let white = crests[0] * crests[1];
     let lit = |i: usize| {
-        let body = deep[i] + (base[i] - deep[i]) * nets[0] + nets[0] * net_colours[0] + nets[1] * net_colours[1] + white * light[i];
-        (body + (sky[i] - body) * sky_weight).clamp(0., 1.) * vertex[i]
+        let body = base[i] + (deep[i] - base[i]) * hollow + nets[0] * net_colours[0] + nets[1] * net_colours[1] + white * light[i];
+        ((body + (sky[i] - body) * sky_weight).clamp(0., 1.) * vertex[i] + glint).clamp(0., 1.)
     };
     [lit(0), lit(1), lit(2), vertex[3]]
 }
@@ -1802,9 +1903,6 @@ pub(super) fn band_alpha(a1: f32, a2: f32, vertex: f32) -> f32 {
     a1.max(a2) * vertex
 }
 
-/// Picture widths a second for one of the sheet's scroll speeds, taken as cells a second (its picture lies over six cells): a
-/// river's 3 is then about a walk's pace, a sea's 0.5 a slow drift. A reading: the unit is not in Let's Go's files.
-const WATER_RATE: f32 = 1. / 6.;
 /// Picture widths a second the white band slides along its strip: Let's Go's own clips of it move Tex01 and Tex02_Translate_U by 0.25.
 const BAND_RATE: f32 = 0.25;
 
@@ -1911,13 +2009,86 @@ fn uses_ramp(shader: &str) -> bool {
 
 /// A material's flag bits with the ramp bit (bit 1) cleared when the material is a tree that does not use a ramp: a conifer's
 /// second picture is another colour picture (S-6), read as a ramp it drew the conifers grey-white.
-/// A conifer's (FieldTreeShader02) own GreenColor, the colour of its shaded side (`foliage_shading`; a reading from Let's Go's Route 1).
-fn conifer_green(said: &serde_json::Value) -> Option<[f32; 3]> {
+/// A conifer's or flower bush's (FieldTreeShader02) GreenColor, DirlightColor and rimColor02, as its file says them.
+fn conifer_colours(said: &serde_json::Value) -> Option<[[f32; 3]; 3]> {
     if said["lg"]["shader"].as_str() != Some("FieldTreeShader02") {
         return None;
     }
-    let c = said["lg_world"]["colors"]["GreenColor"].as_array()?;
-    Some(std::array::from_fn(|i| c.get(i).and_then(serde_json::Value::as_f64).unwrap_or(0.) as f32))
+    let colors = &said["lg_world"]["colors"];
+    colors["GreenColor"].as_array()?;
+    Some(["GreenColor", "DirlightColor", "rimColor02"].map(|name| std::array::from_fn(|i| colors[name].get(i).and_then(serde_json::Value::as_f64).unwrap_or(0.) as f32)))
+}
+
+/// A made object's AutoShadow as its file says it: ShadowColor, then Shadow_Min, Shadow_Max and Shadow_Strangth; None where the
+/// switch is off. The switches are the material's own over the ones it shares (`common`).
+fn auto_shadow(said: &serde_json::Value) -> Option<([f32; 3], [f32; 3])> {
+    let world = &said["lg_world"];
+    let on = world["switches"]["AutoShadow"].as_bool().or_else(|| world["common"]["switches"]["AutoShadow"].as_bool());
+    if on != Some(true) {
+        return None;
+    }
+    let value = |name: &str, or: f64| world["values"][name].as_f64().unwrap_or(or) as f32;
+    let colour = std::array::from_fn(|i| world["colors"]["ShadowColor"].get(i).and_then(serde_json::Value::as_f64).unwrap_or(1.) as f32);
+    Some((colour, [value("Shadow_Min", 0.), value("Shadow_Max", 1.), value("Shadow_Strangth", 1.)]))
+}
+
+/// How much of its ShadowColor a face takes by AutoShadow, `normal` in the world (the shader's `auto_shade`): Let's Go's own fixed
+/// way, (-1, 1, 1): a face looking up, south or west takes none, one looking east, north or down all of it.
+#[allow(dead_code)]
+pub(super) fn auto_shade(normal: [f32; 3], min: f32, max: f32, strength: f32) -> f32 {
+    let toward = -normal[0] + normal[1] + normal[2];
+    (((1. - toward).clamp(0., 1.) - min) / (max.max(min) - min).max(1e-4)).clamp(0., 1.) * strength
+}
+
+/// A pane's (FieldWindowShader) Color01 less Color02, then Min, Max and Intensity, as its file says them. The base picture is Color02
+/// and the pane already (make_zone: `glass_picture`), so the program's gradient is the difference laid on it.
+fn pane(said: &serde_json::Value) -> Option<([f32; 3], [f32; 3])> {
+    if !said["lg"]["shader"].as_str().is_some_and(|s| s.starts_with("FieldWindowShader")) {
+        return None;
+    }
+    let world = &said["lg_world"];
+    let either = |part: &str, name: &str| world[part].get(name).or_else(|| world["common"][part].get(name)).cloned();
+    let colour = |name: &str| either("colors", name).map(|c| std::array::from_fn::<f32, 3, _>(|i| c.get(i).and_then(serde_json::Value::as_f64).unwrap_or(0.) as f32));
+    let value = |name: &str| either("values", name).and_then(|v| v.as_f64()).unwrap_or(0.) as f32;
+    let (one, two) = (colour("Color01")?, colour("Color02")?);
+    Some((std::array::from_fn(|i| one[i] - two[i]), [value("Min"), value("Max"), value("Intensity")]))
+}
+
+/// Let's Go's own program for FieldWindowShader, before its shade and the hour (the shader's `window_shading`): `base` is Color02 and
+/// the pane's picture; toward the picture's v = 0 it takes Color01, from the side it whitens by Min, Max and Intensity, and glass
+/// west of the eye (`to_eye_x` over 0) takes the sine of that.
+#[allow(dead_code)]
+pub(super) fn glass(base: [f32; 3], v: f32, v_dot_n: f32, to_eye_x: f32, top: [f32; 3], edge: [f32; 3]) -> [f32; 3] {
+    let [min, max, intensity] = edge;
+    let side = ((1. - v_dot_n - min) / (max.max(min) - min).max(1e-4)).clamp(0., 1.) * intensity;
+    std::array::from_fn(|i| base[i] + (1. - v.clamp(0., 1.)) * top[i] + side + to_eye_x.sin().max(0.))
+}
+
+/// What FieldTreeShader02 draws with, from its material.
+#[allow(dead_code)]
+pub(super) struct Conifer {
+    pub green: [f32; 3],
+    pub shade: [f32; 3],
+    pub rim_colour: [f32; 3],
+    pub light: [f32; 3],
+    pub rim_two: [f32; 3],
+    /// RimLight_Min, RimLight_Max, RimLight_Strength.
+    pub rim: [f32; 3],
+}
+
+/// Let's Go's own program for FieldTreeShader02 (the shader's `conifer_shading`): the dark body (Texture01), plus, only where the mask of
+/// the tufts' tips (Texture02) has them, the edge light, a second edge term and the light the light table gives; where the vertex's alpha
+/// is 0 it is GreenColor instead (a bush's white stamens); all of it times the shade mix.
+#[allow(dead_code)]
+pub(super) fn conifer(body: [f32; 3], mask: f32, vertex: [f32; 4], c: &Conifer, v_dot_n: f32, table_light: f32, lit: f32) -> [f32; 3] {
+    let [min, max, strength] = c.rim;
+    let rim = ((1. - v_dot_n - min) / (max.max(min) - min).max(1e-4)).clamp(0., 1.) * strength;
+    let rim_two = 1. - ((1. - v_dot_n) / 0.6).clamp(0., 1.);
+    std::array::from_fn(|i| {
+        let sum = body[i] + mask * (c.rim_colour[i] * rim + c.rim_two[i] * rim_two + c.light[i] * table_light);
+        let seen = c.green[i] + (vertex[i] * sum - c.green[i]) * vertex[3];
+        seen * (c.shade[i] + (1. - c.shade[i]) * lit)
+    })
 }
 
 fn tree_bits(kind: u32, shader: &str, flags: u32) -> u32 {
@@ -2686,14 +2857,14 @@ mod outside_tests {
         assert!(!open_arena_under_a_roof(true, true, false), "the field itself is decided as before");
     }
 
-    /// C8: a battle in any room or cave never shows the sky, whether it stands on the map's world (black round it) or on the far set (a cave's
+    /// C8: a battle in any room or cave that is not under the open sky (a roof, a dock, a summit) never shows the sky, whether it stands on the map's world (black round it) or on the far set (a cave's
     /// rock or a room's walls).
     #[test]
     fn no_battle_under_the_ground_shows_sky() {
         use super::*;
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut under = 0;
-        for map in world.maps.iter().filter(|m| m.indoor || m.map_type == "MAP_TYPE_UNDERGROUND") {
+        for map in world.maps.iter().filter(|m| (m.indoor || m.map_type == "MAP_TYPE_UNDERGROUND") && !m.open_sky()) {
             under += 1;
             for world_battle in [true, false] {
                 if world_battle {
@@ -2784,7 +2955,10 @@ pub(super) fn sky(
     let map = s.world.map(&s.game.map);
     // S8: a room drawn as one whole Let's Go scene (the S.S. ANNE's deck) is open air: sky and daylight, not the black of a room.
     let open = p.letsgo_scenery && super::zone_scene::open_sky(&mut seen, zones.as_deref(), &s.world, &s.game.map, s.game.position);
-    let indoor = map.closed_over() && !firered_native_prototype::open_sky::under_sky(map) && !open;      // SV-7: the sky goes by the tileset
+    // (a battle on the spot on a ship's deck: its camera is low and looks past the model, where the sky is, not a room's black)
+    let deck = p.letsgo_scenery && super::battle_stage::scene_up(&battle, &director) && super::battle_stage::world_battle()
+        && super::zone_scene::on_deck(zones.as_deref(), &s.world, &s.game.map, s.game.position);
+    let indoor = map.closed_over() && !open && !deck;
     if !shots.probe() {
         // A battle on the far stage has its own sky; a battle on the world of a room or a cave keeps the black (C8: never a sky under the ground).
         // The black stays while the field is what shows: the opening's rings and smear are the FIELD's picture (`scene_up` is false until they have covered it).
@@ -2829,6 +3003,19 @@ mod follower_dusk_tests {
 
     /// BUG: at 18:30 PIKACHU stood pale grey-green behind a warm RED: a Pokemon's classic colour kept only how bright the lit result
     /// was and threw the light's colour away, so it alone was drawn as under white light.
+    #[test]
+    fn a_pokemons_edge_light_takes_the_hours_level() {
+        assert_eq!(super::edge_level(0.3), 0.3);
+        assert_eq!(super::edge_level(1.4), 1.);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let end = shader.find("out.color = vec4<f32>((lit + edge) * lg.tune.z, out.color.a);").expect("where the edge is added");
+        let from = shader[..end].rfind("Every rim but a person's").expect("the edge's level");
+        let block = &shader[from..end];
+        assert!(block.contains("edge *= min(char_light(pbr_input).full / lg.light_ref, vec3<f32>(1.0));"), "{block}");
+        assert!(!block.contains("lg.kind != KIND_CHAR"), "a Pokemon is KIND_CHAR: its edge is left out of the hour's level\n{block}");
+        assert!(shader.contains("col = (albedo + rim) * level;") || shader.contains("(albedo + rim) * level"), "people's own edge is as it was");
+    }
+
     #[test]
     fn a_follower_takes_the_hours_colour_as_the_player_and_a_townsman_do() {
         // A person is drawn by the light's own colour (`char_shading`): warm at dusk, cool at night. The numbers the follower must take too.
@@ -2875,10 +3062,10 @@ mod tests {
         let lg = serde_json::json!({"water_own": 1, "net_color": [0.871, 0.776], "fleck": [0.4, 1.0, 1.0], "light_color": [1.0, 0.9, 0.8],
                                     "scroll": [-3.0, -3.0, -2.0, -2.0, 2.0, 2.0]});
         let (scroll_b, fleck, light) = super::water_params(&lg);
-        assert_eq!((scroll_b.to_array(), fleck, light), ([2., 2., 0.871, 0.776], [0.4, 1., 1.], [1., 0.9, 0.8]));
-        // A made file from before the keys: its third slide runs against the first, its crests stay faint.
+        assert_eq!((scroll_b.to_array(), fleck, light), ([0.025, 0.025, 0.871, 0.776], [0.4, 1., 1.], [1., 0.9, 0.8]));
+        // A made file from before the keys: it runs the same loop, its crests stay faint.
         let (scroll_b, fleck, light) = super::water_params(&serde_json::json!({"water_own": 1, "scroll": [-3.0, -1.0, -2.0, -2.0, 0.0, 0.0]}));
-        assert_eq!((scroll_b.to_array(), fleck, light), ([3., 1., 0., 0.], [0.6, 1., 0.25], [1.; 3]));
+        assert_eq!((scroll_b.to_array(), fleck, light), ([0.025, 0.025, 0., 0.], [0.6, 1., 0.25], [1.; 3]));
     }
 
     #[test]
@@ -2892,17 +3079,40 @@ mod tests {
         }
         assert_eq!(super::water_fields(5, &serde_json::json!({"scroll": [1, 1, 1, 1]}), given), given);
         let [light, rim, scroll_b] = super::water_fields(5, &lg, given);
-        assert_eq!((light.to_array(), rim.to_array(), scroll_b.to_array()), ([1.; 4], [0.4, 1., 1., 2.], [2., 2., 0.871, 0.776]));
+        assert_eq!((light.to_array(), rim.to_array(), scroll_b.to_array()), ([1.; 4], [0.4, 1., 1., 2.], [0.025, 0.025, 0.871, 0.776]));
     }
 
     #[test]
     fn water_is_its_two_blues_and_white_only_where_two_crests_meet() {
         let of = |crests: [f32; 2]| super::water_colour([0., 0.19, 0.899], [0., 0.292, 1.], [0., 0.], [0.871, 0.776], crests,
-                                                         [1.; 3], [0.5; 3], 0., [1.; 4]);
+                                                         [1.; 3], [0.5; 3], 0., [1.; 4], 0., 0.);
         let flat = of([0., 0.]);
         assert!(flat[0] < 0.05 && flat[2] >= 0.85, "{flat:?}");
         assert!(of([1., 1.])[..3].iter().all(|c| *c >= 0.95), "{:?}", of([1., 1.]));
         assert!((of([0.6, 0.5])[0] - 0.3).abs() < 1e-5, "the product itself is the light added: {:?}", of([0.6, 0.5]));
+    }
+
+    #[test]
+    fn the_two_blues_and_the_glint_follow_the_waves() {
+        use super::{water_colour, water_deep, water_glint, water_wave};
+        let at = |green: f32| water_wave([0.5, green, 1.], [0.5, green, 1.]);
+        let flat = at(0.5);
+        assert!(flat.iter().zip([0.3015, 0.9045, -0.3015]).all(|(g, w)| (g - w).abs() < 1e-3), "{flat:?}");
+        assert_eq!((water_deep(flat), water_glint(flat)), (0., 0.), "a flat texel is neither");
+        assert!((water_deep(at(0.515)) - 0.17).abs() < 0.02, "{}", water_deep(at(0.515)));
+        assert_eq!(water_deep(at(0.56)), 1.);
+        assert!((water_glint(at(0.45)) - 0.50).abs() < 0.03, "{}", water_glint(at(0.45)));
+        assert_eq!(water_glint(at(0.42)), 1.);
+        let sea = |hollow: f32| water_colour([0., 0.190, 0.899], [0., 0.292, 1.], [0.; 2], [0.871, 0.776], [0.; 2], [1.; 3], [0.5; 3], 0., [1.; 4], hollow, 0.);
+        assert_eq!(sea(0.), [0., 0.292, 1., 1.]);
+        assert!(sea(1.)[..3].iter().zip([0., 0.190, 0.899]).all(|(g, w)| (g - w).abs() < 1e-6), "{:?}", sea(1.));
+        let teal = [2. / 255., 117. / 255., 145. / 255., 1.];
+        assert_eq!(water_colour([0.; 3], [0.; 3], [0.; 2], [0.; 2], [0.; 2], [1.; 3], [0.; 3], 0., teal, 0., 1.)[..3], [1., 1., 1.], "the glint is not tinted");
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn own_water_colour(").nth(1).expect("own_water_colour").split("\n}\n").next().unwrap();
+        for read in ["textureSampleBias(t4_tex, t4_smp, (uv + s1 * t) * 2.0", "textureSampleBias(t4_tex, t4_smp, uv * 0.5 + s2 * t", "vec3<f32>(3.0, 1.0, 5.5)", "vec3<f32>(5.0, 1.0, 9.5)"] {
+            assert!(body.contains(read), "{read}: {body}");
+        }
     }
 
     // The next three are read from the text of Let's Go's own water program (FieldWaterShader01's fragment program).
@@ -2916,13 +3126,24 @@ mod tests {
     }
 
     #[test]
+    fn the_sky_s_share_is_taken_at_let_s_go_s_camera() {
+        let share = |ndv: f32, low: f32| super::water_sky_share(super::water_eye(ndv, super::WATER_EYE_LIFT), [low, 1., 1.]);
+        assert_eq!(share(0.530, 0.4), 0., "the sea at the middle of the screen");
+        assert!((share(0.259, 0.4) - 0.142).abs() < 0.005, "the sea at the top row: {}", share(0.259, 0.4));
+        assert_eq!(share(0.221, 0.6), 0., "the gym's pool shows none of its mirrored floor");
+        assert!((super::water_eye(1., super::WATER_EYE_LIFT) - 1.).abs() < 1e-6);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn own_water_colour(").nth(1).expect("own_water_colour").split("\n}\n").next().unwrap();
+        assert!(body.contains("+ WATER_EYE_LIFT, 1.5707964));") && shader.contains("const WATER_EYE_LIFT: f32 = 0.279;"), "{body}");
+    }
+
+    #[test]
     fn the_water_s_pictures_are_read_at_the_program_s_repeats() {
         let still = super::water_reads([0.5, 0.25], [0., 0.], [0., 0.], 7.);
         assert_eq!(still, [[1., 0.5], [0.5, 0.25], [1.5, 0.75], [1., 0.5]]);
         // A slide is part of the place that is then repeated.
         let moving = super::water_reads([0., 0.], [1., 0.], [0., 1.], 1.);
-        let r = super::WATER_RATE;
-        assert_eq!(moving, [[2. * r, 0.], [0., r], [3. * r, 0.], [0., 2. * r]]);
+        assert_eq!(moving, [[2., 0.], [0., 1.], [3., 0.], [0., 2.]]);
     }
 
     #[test]
@@ -2938,17 +3159,36 @@ mod tests {
     }
 
     #[test]
-    fn water_with_no_speed_stands_still() {
-        assert_eq!(super::water_uv([0.25, 0.5], [0., 0.], 0.), super::water_uv([0.25, 0.5], [0., 0.], 10.));
-        // The sheet's picture lies over six cells: a river's speed of 3 takes a crest 3 cells a second, about a walk's pace.
-        let [u, v] = super::water_uv([0.25, 0.5], [-3., 2.], 3.);
-        assert!((u + 1.25).abs() < 1e-5 && (v - 1.5).abs() < 1e-5, "{u} {v}");
+    fn every_sheet_runs_let_s_go_s_loop_whatever_moment_its_file_holds() {
+        let family = [-0.0375, -0.0375, -0.025, -0.025, 0.025, 0.025];
+        for scroll in [[0.; 6], [-0.545, -0.545, -0.3633, -0.3633, 0.3633, 0.3633], [-3., -3., -2., -2., 2., 2.]] {
+            let lg = serde_json::json!({"water_own": 1, "scroll": scroll});
+            assert_eq!(super::water_rate(&lg), family, "{scroll:?}");
+            assert_eq!(super::water_scroll(5, &lg, bevy::prelude::Vec4::ONE).to_array(), [-0.0375, -0.0375, -0.025, -0.025]);
+        }
+        let told = [0., -0.25, 0., -0.125, 0., -0.225];
+        assert_eq!(super::water_rate(&serde_json::json!({"water_own": 1, "rate": told})), told);
+        assert_eq!(super::water_scroll(6, &serde_json::json!({"water_own": 1}), bevy::prelude::Vec4::ONE), bevy::prelude::Vec4::ONE, "the band keeps its file's");
+        let [u, v] = super::water_uv([0.1, 0.2], [-0.0375, -0.0375], 80.);
+        assert!((u + 2.9).abs() < 1e-5 && (v + 2.8).abs() < 1e-5, "three whole pictures in 80 seconds: {u} {v}");
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(!shader.contains("WATER_RATE"), "the pace is in the material's numbers");
+    }
+
+    #[test]
+    fn a_clip_does_not_move_a_made_world_s_water() {
+        use super::{FieldMaterial, LgExt, LgParams, F_OWN_WATER, KIND_WATER};
+        let of = |kind: u32, flags: u32| FieldMaterial { base: Default::default(), extension: LgExt { p: LgParams { kind, flags, ..Default::default() }, ..Default::default() } };
+        assert!(super::own_sheet(&of(KIND_WATER, F_OWN_WATER)));
+        assert!(!super::own_sheet(&of(KIND_WATER, 0)) && !super::own_sheet(&of(6, F_OWN_WATER)));
+        let play = include_str!("scene_anim.rs");
+        assert!(play.contains("letsgo_material::own_sheet("), "the scene's clip leaves the sheet alone");
     }
 
     #[test]
     fn the_vertex_colour_tints_the_whole_water() {
         let teal = [2. / 255., 117. / 255., 145. / 255., 0.5];
-        let [r, g, b, a] = super::water_colour([1.; 3], [1.; 3], [0.; 2], [0.; 2], [1., 1.], [1.; 3], [1.; 3], 0.3, teal);
+        let [r, g, b, a] = super::water_colour([1.; 3], [1.; 3], [0.; 2], [0.; 2], [1., 1.], [1.; 3], [1.; 3], 0.3, teal, 0., 0.);
         assert_eq!([r, g, b, a], teal);
     }
 
@@ -3140,7 +3380,7 @@ mod tests {
         assert!(app.world().resource::<Assets<Image>>().get(&lost).is_some(), "and there is a picture to draw with");
     }
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        for (map, closed, cap, at) in [("viridian_forest", false, 0.85f32, (10., 10.)), ("mt_moon_1f", true, 1.0f32, (18., 36.))] {
+        for (map, closed, cap, at) in [("viridian_forest", false, 0.85f32, (10., 10.)), ("mt_moon_1f", true, 1.0f32, (18., 36.)), ("navel_rock_summit", false, 0.85f32, (10., 10.))] {
             assert_eq!(world.map(map).closed_over(), closed, "{map}");
             assert!(!world.map(map).indoor, "{map}: the fade acts on it");
             let game = firered_native_prototype::Game::new(&world, map);
@@ -4483,16 +4723,88 @@ mod plain_tree_tests {
         GltfMaterialExtras { value: j.to_string() }
     }
 
-    /// Let's Go's Route 1 shows its fir deep green: drawn with Shadow_Color over the leaf picture's navy foot it was near black.
     #[test]
-    fn a_conifers_shade_is_its_own_green() {
-        let said = |shader: &str| serde_json::json!({"lg": {"shader": shader}, "lg_world": {"colors": {"GreenColor": [0.022, 0.113, 0.053]}}});
-        assert_eq!(super::conifer_green(&said("FieldTreeShader02")), Some([0.022, 0.113, 0.053]));
-        assert_eq!(super::conifer_green(&said("FieldTreeShader05")), None, "a broadleaf tree is painted by its ramp");
-        assert_eq!(super::conifer_green(&serde_json::json!({"lg": {"shader": "FieldTreeShader02"}})), None, "a file that says none");
+    fn a_pane_is_drawn_by_lets_gos_glass_program() {
+        let (one, two) = ([0.627f32, 0.793, 1.0], [0.373f32, 0.774, 1.0]);
+        let top: [f32; 3] = std::array::from_fn(|i| one[i] - two[i]);
+        let of = |v: f32, ndv: f32, x: f32| super::glass(two, v, ndv, x, top, [0.494, 1., 1.]);
+        let near = |got: [f32; 3], want: [f32; 3]| assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 2e-3), "{got:?}, want {want:?}");
+        near(of(1., 1., 0.), two);
+        near(of(0., 1., 0.), one);
+        near(of(0.5, 1., 0.), [0.5, 0.7835, 1.0]);
+        near(of(1., 0.25, 0.), two.map(|c| c + 0.506));
+        near(of(1., 1., 0.3), two.map(|c| c + 0.2955));
+        near(of(1., 1., -0.3), two);
+    }
+
+    #[test]
+    fn a_pane_takes_its_own_path_in_the_shader() {
+        let said = serde_json::json!({"lg": {"shader": "FieldWindowShader"}, "lg_world": {"colors": {"Color01": [0.627, 0.793, 1.0], "Color02": [0.373, 0.774, 1.0]},
+            "values": {"Min": 0.494, "Max": 1.0, "Intensity": 1.0}}});
+        let (top, edge) = super::pane(&said).expect("a pane");
+        assert!((top[0] - 0.254).abs() < 1e-3 && edge == [0.494, 1., 1.], "{top:?} {edge:?}");
+        assert_eq!(super::pane(&serde_json::json!({"lg": {"shader": "FieldDefaultShader"}})), None);
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        let body = shader.split("fn foliage_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
-        assert!(body.contains("mix(lg.deep.rgb, col, high)"), "where the table says shade, the green: {body}");
+        assert!(shader.contains("} else if (lg.glass_top.w > 0.5) {\n        out.color = vec4<f32>(window_shading(in, pbr_input)"), "not apply_pbr_lighting");
+        assert!(shader.contains("&& lg.glass_top.w < 0.5) {"), "the general edge light adds nothing to glass");
+    }
+
+    #[test]
+    fn a_face_turned_from_lets_gos_way_takes_its_auto_shadow() {
+        use super::auto_shade;
+        let at = |n: [f32; 3]| auto_shade(n, 0., 1., 1.);
+        for (normal, want) in [([0., 1., 0.], 0.), ([0., 0., 1.], 0.), ([-1., 0., 0.], 0.), ([1., 0., 0.], 1.), ([0., 0., -1.], 1.), ([0., -1., 0.], 1.), ([0.6, 0.8, 0.], 0.8), ([0.5, 0.7071, 0.5], 0.2929)] {
+            assert!((at(normal) - want).abs() < 1e-3, "{normal:?}: {}", at(normal));
+        }
+        assert_eq!(auto_shade([0.5, 0.7071, 0.5], 0.3, 1., 1.), 0., "Viridian Gym's roof starts later");
+        assert!((auto_shade([0.6, 0.8, 0.], 0.3, 1., 1.) - 0.714).abs() < 1e-3);
+        assert_eq!(auto_shade([1., 0., 0.], 0., 1., 0.5), 0.5);
+        let roof = [0.361f32, 0.434, 0.445].map(|c| 1. + (c - 1.) * at([0.6, 0.8, 0.]));
+        assert!(roof.iter().zip([0.489, 0.547, 0.556]).all(|(g, w)| (g - w).abs() < 2e-3), "{roof:?}");
+    }
+
+    #[test]
+    fn auto_shadow_is_read_from_the_file_and_drawn_under_an_open_sky_only() {
+        let said = |own: serde_json::Value, shared: bool| serde_json::json!({"lg_world": {"switches": own, "common": {"switches": {"AutoShadow": shared}},
+            "values": {"Shadow_Min": 0, "Shadow_Max": 1.0, "Shadow_Strangth": 1.0}, "colors": {"ShadowColor": [0.361, 0.434, 0.445]}}});
+        assert_eq!(super::auto_shadow(&said(serde_json::json!({}), true)), Some(([0.361, 0.434, 0.445], [0., 1., 1.])));
+        assert_eq!(super::auto_shadow(&said(serde_json::json!({"AutoShadow": false}), true)), None, "its own switch wins");
+        assert_eq!(super::auto_shadow(&said(serde_json::json!({}), false)), None);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn object_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(body.contains("if (fade_data.f.x < 1.0) {\n        col = col * mix(vec3<f32>(1.0), lg.auto_colour.rgb, auto_shade(normalize(in.world_normal)));"), "{body}");
+    }
+
+    /// Let's Go's own program for FieldTreeShader02, with the files' own numbers (a flower bush, a route's fir, Pewter's fir).
+    #[test]
+    fn a_conifer_is_drawn_by_lets_gos_program() {
+        let near = |got: [f32; 3], want: [f32; 3]| assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 2e-3), "{got:?}, want {want:?}");
+        let flower = super::Conifer { green: [1.; 3], shade: [0.235, 0.362, 0.392], rim_colour: [0.234, 0.425, 0.], light: [0.046, 0.379, 0.184], rim_two: [0.; 3], rim: [0., 1., 0.] };
+        let leaf = [0., 0.35, 0.15];
+        near(super::conifer(leaf, 0., [1.; 4], &flower, 1., 0., 0.), [0., 0.127, 0.059]);      // in shade it is a dark leaf, never white
+        near(super::conifer(leaf, 0., [1., 1., 1., 0.], &flower, 1., 0., 1.), [1.; 3]);      // the stamens
+        near(super::conifer(leaf, 0., [1., 1., 1., 0.5], &flower, 1., 0., 1.), [0.5, 0.675, 0.575]);
+        let route = super::Conifer { green: [0.022, 0.113, 0.053], shade: [0.123, 0.264, 0.286], rim_colour: [0.56, 6.90, 1.99], light: [0.0877, 0.3662, 0.0900], rim_two: [0.; 3], rim: [0.3448, 0.9074, 0.2469] };
+        let body = [0.02, 0.07, 0.04];
+        near(super::conifer(body, 1., [1.; 4], &route, 0., 0., 1.), [0.158, 1.773, 0.530]);      // edge on, at a tip
+        near(super::conifer(body, 1., [1.; 4], &route, 1., 1., 1.), [0.1077, 0.4362, 0.1300]);      // face on, where the light table says
+        near(super::conifer(body, 0., [1.; 4], &route, 0., 1., 1.), body);      // nothing is added without the mask
+        near(super::conifer(body, 0., [1.; 4], &route, 1., 0., 0.), [0.02 * 0.123, 0.07 * 0.264, 0.04 * 0.286]);      // and shade is Shadow_Color, not GreenColor
+    }
+
+    #[test]
+    fn a_conifers_colours_reach_its_program_and_its_shade_is_no_longer_green_color() {
+        let said = |shader: &str| serde_json::json!({"lg": {"shader": shader}, "lg_world": {"colors": {"GreenColor": [0.022, 0.113, 0.053], "DirlightColor": [0.3, 0.5, 0.], "rimColor02": [0., 0.1, 0.]}}});
+        assert_eq!(super::conifer_colours(&said("FieldTreeShader02")), Some([[0.022, 0.113, 0.053], [0.3, 0.5, 0.], [0., 0.1, 0.]]));
+        assert_eq!(super::conifer_colours(&said("FieldTreeShader05")), None, "a broadleaf tree is painted by its ramp");
+        assert_eq!(super::conifer_colours(&serde_json::json!({"lg": {"shader": "FieldTreeShader02"}})), None, "a file that says none");
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(!shader.contains("mix(lg.deep.rgb, col, high)"), "GreenColor is no shade");
+        let body = shader.split("fn conifer_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(body.contains("textureSampleBias(t1_tex, pbr_bindings::base_color_sampler"), "the mask of the tips, read as the first picture is: {body}");
+        assert!(body.contains("mask * (lg.rim_color.rgb * rim + lg.conifer_rim.rgb * rim_two + lg.conifer_light.rgb * table_light)"), "{body}");
+        assert!(body.contains("mix(lg.conifer_green.rgb, vertex.rgb * sum, vertex.a) * mix(lg.shadow.rgb, vec3<f32>(1.0), lit)"), "{body}");
+        assert!(shader.contains("&& !own_water && lg.conifer_green.w < 0.5"), "the general edge light adds nothing more");
     }
 
     /// A kit tree (file says 'picture'), a Pallet tree (file says nothing) and a map tree come out the same: no colours; a conifer keeps its own.
@@ -4875,7 +5187,7 @@ mod picture_turn_tests {
         // place is dim: the 89 cave zones (Mt. Moon, Rock Tunnel, Victory Road, the Sevii caves) and every town, route and wood at night;
         // on rocks, objects, trees and grass cards alike. Rooms (the Tower's floors too) are lit evenly and unchanged; a person's rim is theirs.
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        let line = "if (lg.kind != KIND_CHAR) {\n            edge *= min(char_light(pbr_input).full / lg.light_ref, vec3<f32>(1.0));";
+        let line = "edge *= min(char_light(pbr_input).full / lg.light_ref, vec3<f32>(1.0));";
         assert!(shader.contains(line), "every rim but a person's goes down with the light of its place");
         assert!(shader.find(line) < shader.find("out.color = vec4<f32>((lit + edge) * lg.tune.z, out.color.a);"), "before the rim is added");
     }
@@ -5598,7 +5910,7 @@ mod own_water_tests {
         assert!(shader.contains(&format!("const F_OWN_WATER: u32 = {}u;", super::F_OWN_WATER)));
         // (Changed with the water drawn by its own function: the two colours are mixed there, no longer handed to the older water.)
         assert!(shader.contains("let own_water = lg.kind == KIND_WATER && (lg.flags & F_OWN_WATER) != 0u;"));
-        assert!(shader.contains("mix(lg.deep.rgb, lg.base.rgb, n1)"));
+        assert!(shader.contains("mix(lg.base.rgb, lg.deep.rgb, hollow)"));
     }
 
     #[test]
@@ -5707,9 +6019,19 @@ mod foam_order_tests {
     /// The sea read near its lighter blue: it was lit at the scene's white level itself (LIGHT_REF, 1.2), where every other surface is
     /// divided by that level and then takes the overall gain (tune.z).
     #[test]
+    fn water_keeps_its_colours_in_a_dim_place() {
+        assert_eq!(super::water_light([0.3; 3], false), super::water_light([1.; 3], false));
+        assert_eq!(super::water_light([0.3; 3], false), [1.; 3]);
+        assert_eq!(super::water_light([0.5, 0.4, 0.25], false), [1., 0.8, 0.5], "the tint stays");
+        assert_eq!(super::water_light([0.5, 0.4, 0.25], true), [0.5, 0.4, 0.25], "out of doors the hour's light as before");
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("if (fade_data.f.x >= 1.0) {\n            light = light / max(max(light.r, max(light.g, light.b)), 1e-4);"), "no sky only");
+    }
+
+    #[test]
     fn water_takes_the_same_light_level_as_every_other_surface() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        assert!(shader.contains("out.color = vec4<f32>(water.rgb * (char_light(pbr_input).full / lg.light_ref) * lg.tune.z, water.a);"), "the sea's light level");
+        assert!(shader.contains("var light = char_light(pbr_input).full / lg.light_ref;") && shader.contains("out.color = vec4<f32>(water.rgb * light * lg.tune.z, water.a);"), "the sea's light level");
     }
 
     /// Cerulean gym: the glass walkway stands 0.28 over the pool and both are blended; the pool, one wide sheet, was drawn after the

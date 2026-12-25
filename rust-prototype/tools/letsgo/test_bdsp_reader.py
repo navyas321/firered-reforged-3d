@@ -297,9 +297,7 @@ def test_the_recipe_is_on_and_names_what_it_adds():
     row = next(r for r in table if r['group'] == 'bdsp_pokemon')
     assert row.get('enabled', True) is True and row['from'] == 'Brilliant Diamond' and row['stages'] == ['bdsp_import.py']
     readme = open(os.path.join(here, '..', '..', '..', 'README.md'), encoding='utf-8').read()
-    # The README is put right by hand, on its own, when the release that takes both games is out: until then it names one.
-    one_game = row['adds'].replace("and their own models of the seven balls", "and Brilliant Diamond's own models of the seven balls")
-    assert (row['adds'] in readme or one_game in readme) and row['without'] in readme, "the README says what the file adds and what you see without it, in the recipe's words"
+    assert row['adds'] in readme and row['without'] in readme, "the README says what the file adds and what you see without it, in the recipe's words"
 
 
 if __name__ == '__main__':

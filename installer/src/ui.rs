@@ -651,7 +651,6 @@ fn row_todo(ui: &mut egui::Ui, line: &str) {
 }
 
 /// One row: label | file name | Browse | Clear, all left-aligned in fixed columns.
-#[cfg(test)]
 /// Returns a newly chosen path, and whether Clear was pressed.
 fn file_row(ui: &mut egui::Ui, label: &str, current: Option<&Path>, filter: (&str, &[&str]), title: &str) -> (Option<PathBuf>, bool) {
     let mut picked = None;
@@ -1491,7 +1490,7 @@ mod tests {
     fn the_readme_says_the_brilliant_diamond_row_once() {
         // The row's words live in recipes.json (notes tests hold the README to them); the old "is not used yet" sentence is gone.
         let readme = include_str!("../../README.md");
-        assert_eq!(readme.matches("**Pokémon Brilliant Diamond").count(), 1);
+        assert_eq!(readme.matches("**Pokémon Brilliant Diamond or Shining Pearl**").count(), 1);
     }
 
     const BOTH_GAMES_KEYS: &str = "To add Brilliant Diamond or Shining Pearl, choose your keys file (prod.keys) in the Let's Go row too: it opens these games too.";

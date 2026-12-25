@@ -280,6 +280,10 @@ impl Scene {
         // The way out plays under the replayed scene's last frames, so that BILL stands in the room when it ends and comes out once.
         Some(DOOR_FRAMES + if open { self.replica_left.saturating_sub(EXIT_FRAMES) } else { 0 })
     }
+    /// Whether the script has opened the machine's door on `cell` and not shut it again (the story proof asks: a walk into it is the scene's).
+    pub fn opened(&self, cell: Cell) -> bool {
+        self.doors.iter().any(|d| d.cell == cell && d.opening)
+    }
     /// One frame of every task (60 a second).
     pub fn tick(&mut self) {
         for h in &mut self.housing {
@@ -590,6 +594,9 @@ mod tests {
         assert_eq!((m.left.door, m.right.door), (Cell(6, 4), Cell(11, 4)));
         let mut scene = Scene::default();
         assert_eq!((scene.door(true, Cell(11, 4), &made), scene.door(true, Cell(6, 4), &made)), (Some(DOOR_FRAMES), Some(DOOR_FRAMES)));
+        assert!(scene.opened(Cell(11, 4)) && !scene.opened(Cell(10, 4)));
+        scene.door(false, Cell(11, 4), &made);
+        assert!(!scene.opened(Cell(11, 4)), "shut again");
     }
 
     /// 2.1.2: a layer may name the machines' doors nearer than FireRed's. 4 apart, the fourth cable cell fell on the left machine's
