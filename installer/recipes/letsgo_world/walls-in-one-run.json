@@ -1,1 +1,1 @@
-{"id": "walls-in-one-run", "areas": ["r020d0102", "t007r0104", "t007r0804", "t009r0202", "t011r0403"], "changes": "A wall between two rooms stands as one straight piece", "gains": "No more blocks set corner to corner", "at": "2.2.0"}
+{"id": "walls-in-one-run", "areas": ["r020d0102", "t007r0104", "t007r0804", "t009r0202", "t011r0403"], "changes": "A wall between two rooms stands as one straight piece", "gains": "No more blocks set corner to corner", "at": "2.2.1"}
