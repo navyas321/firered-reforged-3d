@@ -1946,6 +1946,38 @@ mod tests {
         }
     }
 
+    /// A crossing whose next view was made ahead takes what was made: that zone's root is the one made, shown, and no new one is given.
+    #[test]
+    fn a_crossing_takes_the_pieces_made_ahead() {
+        use crate::Simulation;
+        #[derive(Resource, Default)]
+        struct Spawned(usize);
+        let dir = firered_native_prototype::TestPath::new(format!("zone-ahead-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(dir.join("world").join("models")).unwrap();
+        for zone in ["pallet", "route1"] {
+            std::fs::write(dir.join("world").join("models").join(format!("{zone}.glb")), b"fixture").unwrap();
+        }
+        let folder = dir.join("world");
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for (id, joined) in [("pallet", vec![]), ("route1", vec![("pallet".to_string(), Cell(0, 40))])] {
+            let map = world.maps.iter_mut().find(|m| m.id == id).unwrap();
+            map.heights = vec![0.; map.width() * map.height()];
+            map.connections.clear();
+            map.joined = joined;
+        }
+        let (mut app, _dir) = five_frames_of(world, "pallet", Default::default(), dir);
+        assert_eq!(standing(&mut app).len(), 1, "route1 is not in view");
+        let piece = super::drawing(&folder, "route1", Cell::default()).unwrap().remove(0);
+        let made = app.world_mut().spawn((super::Stood(super::piece_key("route1", &piece, Cell::default())), SceneRoot(Default::default()),
+            ZonePiece(super::AHEAD_TAG), super::MadeAhead, Transform::default(), Visibility::Hidden)).id();
+        app.init_resource::<Spawned>().add_observer(|_: On<Add, Stood>, mut spawned: ResMut<Spawned>| spawned.0 += 1);
+        app.world_mut().resource_mut::<Simulation>().game.map = "route1".into();
+        app.update();
+        assert_eq!((app.world().resource::<Spawned>().0, standing(&mut app).len()), (0, 2));
+        let w = app.world();
+        assert_eq!((w.get::<super::MadeAhead>(made).is_some(), *w.get::<Visibility>(made).unwrap()), (false, Visibility::Inherited));
+    }
+
     #[test]
     fn the_made_world_is_named_from_the_asset_folder() {
         let dir = firered_native_prototype::TestPath::new(format!("zone-scene-{}", firered_native_prototype::test_run_id()));
