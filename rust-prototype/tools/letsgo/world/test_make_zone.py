@@ -4480,3 +4480,19 @@ def test_a_run_naming_two_of_four_places_with_rocks_in_the_sea_leaves_nothing_wa
     assert not [line for line in said if 'refused' in line], said
     assert bare.report(str(world), said.append, only=['a', 'b']) == {}
     assert sorted(f.name for f in (world / 'models').iterdir()) == ['a.json', 'b.json']
+
+def test_a_seated_person_s_spot_is_no_thing_of_the_zone_s_model(tmp_path, monkeypatch):
+    """The stands' people stop no map: the spot says who sits there, under a key nothing makes a piece of."""
+    monkeypatch.syspath_prepend(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from world import spots
+    row = {'at': (100.0, 0.0, 100.0), 'yaw': 90.0, 'scale': (1, 1, 1), 'strings': ['chairwait01'], 'mark': None, 'who': (1, 77)}
+    seats = spots.spots('A', {1: [row]}, (0, 0), 4, 4, models={77: 'tr0065_00_oldf'})
+    assert seats[0]['sits'] == 'tr0065_00_oldf'
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: None, folder(tmp_path / 'tex')))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'A.json').write_text(json.dumps(dict(origin=[0, 0], width=4, height=4, spots=seats)))
+    said = []
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == [], 'no thing is named, so there is nothing to make'
+    assert not any('refused' in line for line in said), said
