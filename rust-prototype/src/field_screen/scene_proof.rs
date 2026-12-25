@@ -747,7 +747,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 let standing: Vec<String> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| a.object.script.clone()).collect();
                 ran.insert(field.script_label.clone());
                 let session = app.world().resource::<Session>();
-                let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing };
+                let on = app.world().resource::<Simulation>().game.map.clone();
+                let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing, map: &on };
                 unmet(&expects, &seen, |f| session.state.events.flag_get(f), |item, n| session.data.ids.get(item).is_some_and(|&id| session.state.bag.has(&session.data, id, n)))
             }).flatten();
             if let Some(why) = tagged.or_else(|| stepped.take()).or(cut).or(missed) {
@@ -795,6 +796,8 @@ struct Seen<'a> {
     ran: &'a std::collections::BTreeSet<String>,
     /// The scripts of the people who stand in view at its end.
     standing: &'a [String],
+    /// The place the player stands in at its end.
+    map: &'a str,
 }
 
 /// The first expectation that does not hold, said.
@@ -809,6 +812,7 @@ fn unmet(expects: &[&str], seen: &Seen, flag: impl Fn(u16) -> bool, has: impl Fn
             "gone" => !seen.standing.iter().any(|s| s.ends_with(a)),
             "ran" => seen.ran.iter().any(|s| s.ends_with(a)),
             "said" => seen.said,
+            "map" => seen.map == a,
             _ => false,
         }
     }).map(|e| format!("not so after it: {e}"))
@@ -1107,10 +1111,13 @@ fn a_scene_s_expectations_are_read_and_judged() {
     assert_eq!(expects.len(), 6);
     let ran = ["X_EventScript_Sign".to_string()].into();
     let standing = ["X_EventScript_Other".to_string()];
-    let seen = Seen { battles: 1, said: true, ran: &ran, standing: &standing };
+    let seen = Seen { battles: 1, said: true, ran: &ran, standing: &standing, map: "silph_co_1f" };
     assert_eq!(unmet(&expects, &seen, |f| f == 0x5a1, |i, _| i == "ITEM_POTION"), None);
     assert_eq!(unmet(&expects, &seen, |_| false, |_, _| true).as_deref(), Some("not so after it: flag 0x5a1"));
     assert_eq!(unmet(&["battle 1"], &Seen { battles: 2, ..seen }, |_| true, |_, _| true).as_deref(), Some("not so after it: battle 1"));
+    // A door walked into: the player stands in the place behind it.
+    assert_eq!(unmet(&["map silph_co_1f"], &seen, |_| true, |_, _| true), None);
+    assert_eq!(unmet(&["map saffron"], &seen, |_| true, |_, _| true).as_deref(), Some("not so after it: map saffron"));
 }
 
 #[test]
