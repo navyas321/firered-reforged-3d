@@ -459,6 +459,29 @@ fn rehome(saved: &mut Save, world: &World) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the saved cell of the Rocket Hideout's bottom floor has no way out but the lift, and the LIFT KEY is not held: the made floor of
+/// 2.1.3 and before let one walk into the lift's hall from the stairs, which a wall shuts now.
+fn boxed_in(saved: &Save, data: &Data, world: &World) -> bool {
+    let at = &saved.exploration_fixture;
+    let Some(map) = world.maps.iter().find(|m| m.id == at.map && m.id == "rocket_hideout_b4f") else { return false };
+    if data.ids.get("ITEM_LIFT_KEY").is_some_and(|&key| saved.state.bag.has(data, key, 1)) {
+        return false;
+    }
+    let mut seen = std::collections::HashSet::from([at.cell]);
+    let mut todo = vec![at.cell];
+    while let Some(c) = todo.pop() {
+        for n in [Cell(c.0 + 1, c.1), Cell(c.0 - 1, c.1), Cell(c.0, c.1 + 1), Cell(c.0, c.1 - 1)] {
+            if map.warps.iter().any(|w| w.at == n && w.map != "rocket_hideout_elevator") {
+                return false;
+            }
+            if map.terrain_walkable(n) && seen.insert(n) {
+                todo.push(n);
+            }
+        }
+    }
+    true
+}
+
 fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     finish_writing(path)?;
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
@@ -487,7 +510,7 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     firered_native_prototype::fame_checker::catch_up_save(data, &mut saved.state);
     // An update makes the made world again: a place it no longer has, or no longer lets one stand on, is left the same way.
     let lost = new_world && !world.maps.iter().any(|m| m.id == saved.exploration_fixture.map && m.terrain_walkable(saved.exploration_fixture.cell));
-    if from_the_old_world || lost {
+    if from_the_old_world || lost || (new_world && boxed_in(&saved, data, world)) {
         rehome(&mut saved, world)?;
     }
     let mut actor_data = firered_native_prototype::actors::Data::source();
@@ -2359,6 +2382,35 @@ pub(crate) mod tests {
             let got = &read.exploration_fixture;
             assert_eq!((got.map.clone(), got.cell), (map.clone(), cell), "{name}");
             assert_eq!(read.state.map, map, "{name}");
+        }
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
+    }
+
+    /// The lift's hall of the Hideout's bottom floor has no other way out: without the LIFT KEY a save there wakes at the last heal.
+    #[test]
+    fn a_save_boxed_in_the_hideouts_lift_hall_wakes_at_the_last_heal() {
+        let new = new_world();
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-boxed-{}", firered_native_prototype::test_run_id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (home, at_home) = new.respawn(1).unwrap();
+        let data = Data::source();
+        for key in [false, true] {
+            let save = dir.join(format!("native-state-{key}.json"));
+            let mut game = Game::new(&new, "pallet");
+            let mut session = Session::new_game(save.clone(), &mut game, &new);
+            game.position = Cell(10, 12);
+            if key {
+                assert!(session.state.bag.add(&data, &mut Default::default(), data.ids["ITEM_LIFT_KEY"], 1));
+            }
+            session.save_now(&game).unwrap();
+            let mut written: serde_json::Value = serde_json::from_slice(&std::fs::read(&save).unwrap()).unwrap();
+            written["exploration_fixture"]["map"] = "rocket_hideout_b4f".into();
+            written["exploration_fixture"]["cell"] = serde_json::json!([20, 24]);
+            std::fs::write(&save, serde_json::to_vec(&written).unwrap()).unwrap();
+            let read = read_save(&save, &data, &new).unwrap();
+            let got = (read.exploration_fixture.map.clone(), read.exploration_fixture.cell);
+            let want = if key { ("rocket_hideout_b4f".to_string(), Cell(20, 24)) } else { (home.clone(), at_home) };
+            assert_eq!(got, want, "key held: {key}");
         }
         let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
