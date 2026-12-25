@@ -183,9 +183,9 @@ def with_ours(maps, layers):
 
 
 # the places whose people and balls give what opens a way (HMs, the Gold Teeth, the FLUTE, keys, tickets, passes, the Tea, the bicycle)
-GIVERS = ("ssanne_captains_office", "route16_house", "safari_zone_secret_house", "safari_zone_west", "safari_wardens_house", "route2_east_building", "ember_spa",
-          "lavender_volunteer_house", "silph_co_5f", "rocket_hideout_b4f", "pokemon_mansion_b1f", "route25_sea_cottage", "one_island_center", "celadon_condominiums_1f",
-          "vermilion_fan_club", "cerulean_bike_shop", "icefall_cave_1f", "viridian_mart", "celadon_game_corner", "cinnabar_lab", "one_island")
+GIVERS = ("ssanne_captains_office", "route16_house", "safari_secret_house", "safari_zone_west", "safari_wardens_house", "route2_gate_east", "kindle_road_ember_spa",
+          "lavender_volunteer_house", "silph_co_5f", "rocket_hideout_b4f", "pokemon_mansion_b1f", "route25_sea_cottage", "one_island_center", "celadon_condo_1f",
+          "vermilion_fan_club", "cerulean_bike_shop", "icefall_cave_1f", "viridian_mart", "celadon_game_corner")
 
 
 def giver_faults(maps, zones, layers, field):

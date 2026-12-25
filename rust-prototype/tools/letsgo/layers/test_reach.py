@@ -50,5 +50,6 @@ def test_every_giver_is_reached_as_early_as_firered_reaches_him_and_no_posted_pe
     _, maps, zones, layers = things.read(WORLD, data)
     with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
         field = json.load(f)
+    assert not [p for p in reach.GIVERS if p not in maps]
     assert not reach.posted_faults(maps, layers, field)
     assert not reach.giver_faults(maps, zones, layers, field)
