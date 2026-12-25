@@ -4661,8 +4661,8 @@ def bare(world, name, zone, log):
 
 def forget_kept(world, name):
     """A zone made anew drops the lists the Sinnoh dress kept of its old one (<zone>[@form].letsgo.json): it starts every run from them.
-    It drops the zone's model too: a place with a source writes it anew, and on any other it is the old dress's, which the game would draw
-    over the new ground (Mt. Ember's item balls lay under a floor of earlier heights)."""
+    It drops the zone's model too: a place with a source writes it anew, and on any other it is the second dress's, which writes it again
+    after this where it still dresses the place. Where it no longer does (the Tanoby chambers) the game drew the old room over the new."""
     models = os.path.join(world, 'models')
     for file in os.listdir(models) if os.path.isdir(models) else []:
         if file == name + '.glb' or file.endswith('.letsgo.json') and file[:-len('.letsgo.json')].split('@')[0] == name:

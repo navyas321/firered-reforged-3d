@@ -566,6 +566,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         let game = &app.world().resource::<Simulation>().game;
         (game.map.clone(), game.position)
     };
+    // (the entry's own script may walk him before the scene's step is looked at: the Safari's way out. It is a walk of the scene's
+    // on either grid: a second ask on one of them only was read as a walk the other lacks, safari_zone_entrance-4)
+    let mut entry_walked = false;
     for n in 0..6000u32 {
         let press = waits_for_a_message(&app) && n % 4 == 0;
         // (a start on a trigger's own cell plays its whole scene here: what is said is the scene's, on this grid as on the other)
@@ -581,6 +584,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         // A line said, or the player moved with no input: a script of the map's entry has him (it may say nothing).
         let game = &app.world().resource::<Simulation>().game;
         started |= said(&app).is_some() || (game.map.clone(), game.position) != came;
+        entry_walked |= game.map == came.0 && game.position != came.1;
         if n > 4 && quiet(&app) && !battle_on(&app) {
             break;
         }
@@ -686,7 +690,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 first.entry(id).or_insert(at);
                 if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && (steps_are_judged(&on.world) || OVERLAPS_TOO.get()) {
                     // (FireRed's floor is the measure: only who stands on whom is asked of it)
-                    let floor = !steps_are_judged(&on.world) || sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at));
+                    // (a door's own cell is floor to a walker too, and so is the machine whose door the script has opened: the Sea
+                    // Cottage's CLEFAIRY walks into it)
+                    let floor = !steps_are_judged(&on.world) || field.teleporter.opened(at) || sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at) || m.warps.iter().any(|w| w.at == at));
                     let flies = field.actors.actors.iter().any(|a| a.object.local_id == id && step_stands(&a.object.graphics, false));
                     let others: Vec<Cell> = here.iter().filter(|p| p.0 != id).map(|p| p.1).chain([sim.game.position]).collect();
                     stepped = bad_step(id, at, floor || flies, &others);
@@ -799,7 +805,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let tagged = speakers.iter().find(|t| bad_tag(t)).map(|t| format!("{TAGGED}{t}"));
             let gone = |at: Cell, was: Cell| (at.0 - was.0, at.1 - was.1);
             let moved = people.iter().filter_map(|&(id, at)| first.get(&id).map(|&was| (id, gone(at, was)))).chain([(0, players_move(sim.game.map == stood_at.0, sim.game.position, stood_at.1))]).collect();
-            let mut did = Changes { speakers: std::mem::take(&mut speakers), battles: std::mem::take(&mut battles), moved, walked, ..changes((&before.0, &before.1), (&after.0, &after.1)) };
+            let mut did = Changes { speakers: std::mem::take(&mut speakers), battles: std::mem::take(&mut battles), moved, walked: walked || entry_walked, ..changes((&before.0, &before.1), (&after.0, &after.1)) };
             for flag in not_compared(about) {
                 did.flags.remove(&flag);
                 did.vars.remove(&flag);

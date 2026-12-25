@@ -5006,3 +5006,13 @@ def test_a_place_made_anew_drops_the_old_second_dress_s_model(tmp_path):
         (models / file).write_bytes(b'x')
     make_zone.forget_kept(str(tmp_path), 'mt_ember')
     assert sorted(os.listdir(models)) == ['mt_ember.json', 'mt_ember_summit.glb']
+
+
+def test_a_place_made_anew_drops_the_second_dress_s_old_model(tmp_path):
+    """The Tanoby chambers left the second dress, and an updated install drew its old ruin room over the new made ground."""
+    models = tmp_path / 'models'
+    models.mkdir()
+    for file in ('tanoby_key.glb', 'tanoby_key.letsgo.json', 'tanoby_key.json', 'tanoby_key_b.glb'):
+        (models / file).write_bytes(b'x')
+    make_zone.forget_kept(str(tmp_path), 'tanoby_key')
+    assert sorted(os.listdir(models)) == ['tanoby_key.json', 'tanoby_key_b.glb']
