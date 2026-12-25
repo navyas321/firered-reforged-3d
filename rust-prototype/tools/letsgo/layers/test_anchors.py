@@ -877,3 +877,28 @@ def test_a_trainer_keeps_floor_in_the_cell_he_faces():
     assert list(anchors.turns(place, {"npc:7": (3, 0)}, strip, {})) == [("npc:7", "west")]             # three cells west, one east
     shut = {"tiles": [".....", "XXXXX"], "npcs": [dict(trainer, at=[1, 0])]}
     assert list(anchors.turns(shut, {"npc:7": (3, 0)}, strip, {})) == []                               # FireRed's faces a wall too
+
+
+def test_a_gym_s_statue_sign_is_read_at_the_statue_the_zone_draws_as_a_piece_of_the_room():
+    """Cerulean's gym: the statues are furniture, one two parts in the same cells; one sign stood a row off its statue. Saffron's are two
+    cells wide, both signs two rows off."""
+    signs = [{"at": [x, 17], "script": "Gym_EventScript_GymStatue"} for x in (6, 10)]
+    furniture = [{"name": "alp/statue_A", "cells": [[12, 19]]}, {"name": "alp/statue_B", "cells": [[12, 19]]}, {"name": "alp/statue_C", "cells": [[16, 19]]}]
+    cells = {"sign:6,17": (12, 20), "sign:10,17": (15, 21)}
+    assert anchors.statues(place(signs=signs), cells, {}, [], furniture) == ["sign:10,17"]
+    assert cells == {"sign:6,17": (12, 20), "sign:10,17": (16, 20)}
+    wide = [{"name": "statue_set", "cells": [[29, 57], [30, 57], [33, 57], [34, 57]]}]
+    cells = {"sign:6,17": (31, 55), "sign:10,17": (34, 55)}
+    anchors.statues(place(signs=signs), cells, {}, [], wide)
+    assert cells == {"sign:6,17": (30, 58), "sign:10,17": (34, 58)}
+
+
+def test_a_computer_read_at_bare_floor_is_read_at_the_zone_s_own_computer():
+    """Celadon mansion 3F: the zone draws its computers at the desks; one sign lay two cells off with nothing there. One already at a piece
+    stays, and so does a room that draws none."""
+    signs = [{"at": [x, 12], "script": "Condo_EventScript_Computer%d" % x} for x in (0, 1)]
+    furniture = [{"name": "obj/bm_pc0", "cells": [[8, 21], [8, 22]]}, {"name": "obj/bm_desk02", "cells": [[3, 16]]}]
+    cells = {"sign:0,12": (8, 19), "sign:1,12": (3, 17)}
+    assert anchors.computers(place(signs=signs), cells, {}, furniture) == ["sign:0,12"]
+    assert cells == {"sign:0,12": (8, 23), "sign:1,12": (3, 17)}
+    assert anchors.computers(place(signs=signs), {"sign:0,12": (8, 19)}, {}, []) == []

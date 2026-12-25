@@ -162,6 +162,27 @@ def test_the_written_layers_are_widened_in_their_files(tmp_path, monkeypatch):
 
 
 
+def test_a_close_of_some_zones_writes_those_and_leaves_the_others_as_they_stand(tmp_path, monkeypatch):
+    """A few places laid again over a closed world: closing a closed layer a second time moves its people."""
+    import held
+    (tmp_path / "zones").mkdir()
+    (tmp_path / "layers").mkdir()
+    for name in ("y", "z"):
+        (tmp_path / "zones" / (name + ".json")).write_text('{"zone": "%s", "cells": ["..."]}' % name)
+        (tmp_path / "layers" / (name + ".json")).write_text('{"zone": "%s", "firered": "town", "cells": {}, "mark": 1}' % name)
+
+    def leaks(maps, zones, layers, gates, cases=None, later=False):
+        assert not later, "no report of the whole world"
+        cases.extend({"layer": x, "place": "town", "kind": "cut", "floor": floor("..."), "people": []} for x in layers if x["zone"] == "y")
+
+    monkeypatch.setattr(held, "leaks", leaks)
+    monkeypatch.setattr(held, "story_leaks", lambda *a: [])
+    before = (tmp_path / "layers" / "y.json").read_bytes()
+    place = {"tiles": ["a"], "cells": [0], "npcs": [], "signs": [], "coords": [], "warps": []}
+    assert close.lay(str(tmp_path), {"town": place}, only={"z"}) == []
+    assert (tmp_path / "layers" / "y.json").read_bytes() == before
+
+
 def test_the_cells_beside_a_trigger_line_are_named_on_the_line_s_own_side():
     """A scene starts a cell past FireRed's line: moved by the event's offset that cell is a table, and the nearest walked one is across the line."""
     place = {"tiles": ["..."] * 3, "cells": [0] * 9, "coords": [{"at": [1, 1]}]}
