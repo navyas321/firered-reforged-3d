@@ -29,3 +29,10 @@ def test_a_story_line_that_shuts_a_way_firered_leaves_open_is_named(monkeypatch)
     line = lambda *laid: {"cells": cells, "triggers": [{"events": ["trigger:3,0"], "cells": [list(c) for c in laid]}]}
     assert after.shut_ways(place, {}, line((3, 0))) == []
     assert [r[0] for r in after.shut_ways(place, {}, line((3, 0), (3, 2)))] == ["a line shuts a way"] * 2
+
+
+def test_a_story_line_s_far_land_cell_is_named_and_one_between_its_events_or_on_water_is_not():
+    data = {"cells": ["." * 20, "~" * 20]}
+    layer = {"cells": {"trigger:1,0": [0, 0], "trigger:2,0": [9, 0]},
+             "triggers": [{"events": ["trigger:1,0", "trigger:2,0"], "cells": [[0, 0], [5, 0], [9, 0], [13, 0], [14, 0], [19, 1]]}]}
+    assert after.far_cells(data, layer) == [("a line gains a far cell", "trigger:1,0", (14, 0))]

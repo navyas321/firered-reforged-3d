@@ -6,6 +6,7 @@ import os
 
 import anchors
 import checks
+import close
 import zone_form
 
 
@@ -47,6 +48,21 @@ def shut_ways(place, data, layer):
     return out
 
 
+def far_cells(data, layer):
+    """A story line keeps by its own events: -> [("a line gains a far cell", line, cell)] of the land cells it took more than close.SEAL_NEAR
+    from the box round them (water is where a way round is parted: it is not asked)."""
+    cells, out = layer.get("cells", {}), []
+    for line in layer.get("triggers", []):
+        own = [cells[e] for e in line["events"] if e in cells]
+        if not own:
+            continue
+        x0, x1 = min(c[0] for c in own), max(c[0] for c in own)
+        z0, z1 = min(c[1] for c in own), max(c[1] for c in own)
+        out += [("a line gains a far cell", line["events"][0], (x, z)) for x, z in sorted(map(tuple, line["cells"]))
+                if data["cells"][z][x] == "." and max(x0 - x, x - x1, 0) + max(z0 - z, z - z1, 0) > close.SEAL_NEAR]
+    return out
+
+
 def broken(place, zone, layer):
     """-> [(rule, event, cell)] of the placed things that break their rule."""
     cells = {k: tuple(v) for k, v in layer.get("cells", {}).items()}
@@ -85,7 +101,7 @@ def world(folder, maps):
             if layer["firered"] in maps and os.path.exists(zone):
                 with open(zone, encoding="utf-8") as f:
                     read = json.load(f)
-                out += [(layer["firered"],) + row for row in broken(maps[layer["firered"]], read, layer) + shut_ways(maps[layer["firered"]], read, layer)]
+                out += [(layer["firered"],) + row for row in broken(maps[layer["firered"]], read, layer) + shut_ways(maps[layer["firered"]], read, layer) + far_cells(read, layer)]
     return out
 
 
