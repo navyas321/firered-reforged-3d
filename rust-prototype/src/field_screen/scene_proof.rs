@@ -272,6 +272,27 @@ enum Line {
     /// The slot machine the script before it opens: one bet, one spin, and the player leaves it. The rig has not the machine's
     /// screen, so the keys go to the machine itself, as slot_screen.rs gives them.
     Spin,
+    /// The row the next list that is asked answers with (`choose 2`: the lift's third floor); a list unnamed takes its first.
+    Choose(u16),
+}
+
+thread_local! {
+    static CHOSEN: std::cell::RefCell<std::collections::VecDeque<u16>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+}
+
+/// What a list asked in a walk or a scene answers: the next row named (`choose`, `| CHOOSE: 4, 0`), else as a scene's.
+fn chosen(asked: &Request, before: u32) -> u16 {
+    match asked {
+        Request::YesNo { .. } => None,
+        _ => CHOSEN.with_borrow_mut(|rows| rows.pop_front()),
+    }
+    .unwrap_or_else(|| answered(asked, before))
+}
+
+/// The rows a scene's line names for its lists, in the order they are asked (`| CHOOSE: 4, 0`: OTHER, then the first of the page).
+fn rows_named(about: &str) -> std::collections::VecDeque<u16> {
+    let Some((_, rest)) = about.split_once("| CHOOSE: ") else { return Default::default() };
+    rest.split('|').next().unwrap_or("").split(", ").filter_map(|r| r.trim().parse().ok()).collect()
 }
 
 
@@ -478,6 +499,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         Err(end) => return end,
     };
     let talk = about.contains(" (press A)");
+    CHOSEN.set(rows_named(about));
     let expects = expects_of(about);
     let mut ran = std::collections::BTreeSet::new();
     let mut fought = 0usize;
@@ -659,7 +681,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 0
             } else {
                 boxes += 1;
-                answered(request, boxes - 1)
+                chosen(request, boxes - 1)
             };
             app.world_mut().resource_mut::<Field>().answer_choice(value, true);
         }
@@ -1140,6 +1162,13 @@ fn a_scene_s_expectations_are_read_and_judged() {
 }
 
 #[test]
+fn a_list_takes_the_rows_the_line_names_in_turn() {
+    assert_eq!(rows_named("m: Sailor (press A) | CHOOSE: 4, 0 | NOT: 0x680"), [4, 0]);
+    CHOSEN.set(rows_named("m: Sailor (press A) | CHOOSE: 4, 0"));
+    assert_eq!((chosen(&Request::PcMenu, 0), chosen(&Request::PcMenu, 1), chosen(&Request::PcMenu, 2)), (4, 0, 0));
+}
+
+#[test]
 fn a_flag_the_line_names_is_not_compared() {
     assert_eq!(not_compared("m: Door (press A) | NOT: 0x680, 0x684 | THEN: T"), [0x680, 0x684]);
     assert!(not_compared("m: Door (press A) | EXPECT: said").is_empty());
@@ -1434,6 +1463,7 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
             Some("refused") => Line::Refused(words.get(1).ok_or_else(|| format!("no item: {raw}"))?.to_string()),
             Some("save") => Line::Save,
             Some("spin") => Line::Spin,
+            Some("choose") => Line::Choose(count(words.get(1))? as u16),
             Some("at") => Line::At(words.get(1).ok_or_else(|| format!("no map: {raw}"))?.to_string()),
             Some(_) => return Err(format!("the rig has no such line: {raw}")),
         });
@@ -1445,6 +1475,11 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
 /// every scene several times slower.
 fn tick(app: &mut App, input: Input) {
     let sim = &mut *app.world_mut().resource_mut::<Simulation>();
+    // (no fade runs in the rig: the screen a way through darkened is lit again, or Task_ExitDoor waits for ever and he stands in the
+    // wall the door's sequence starts him on: the Hideout's lift, B4F, 12-25)
+    if sim.game.screen_held || sim.game.door_exit.is_some() {
+        (sim.game.screen_held, sim.game.fade_done) = (false, true);
+    }
     sim.game.tick(&sim.world, input);
 }
 
@@ -1514,7 +1549,7 @@ fn settled(app: &mut App) -> bool {
         let asked = asked(app);
         if let Some(request) = asked.as_ref().filter(|_| n % 4 == 0) {
             boxes += 1;
-            let value = answered(request, boxes - 1);
+            let value = chosen(request, boxes - 1);
             app.world_mut().resource_mut::<Field>().answer_choice(value, true);
         }
         let screen = matches!(app.world().resource::<Field>().waiting, Some(Host::WaitState));
@@ -1673,6 +1708,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
         Ok(stood) => stood,
         Err(end) => return end,
     };
+    CHOSEN.set(Default::default());
     clear_the_road(&mut app.world_mut().resource_mut::<Session>().state.events);
     let before = events(&app);
     let place = |app: &App| {
@@ -1764,6 +1800,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                 }
             }
             Line::Wait(frames) => (0..frames.min(CAP)).for_each(|_| key(&mut app, None, false, false)),
+            Line::Choose(row) => CHOSEN.with_borrow_mut(|rows| rows.push_back(row)),
             Line::Spin => {
                 if let Err(why) = spin(&mut app) {
                     return End::Failed(format!("line {}: {why}", number + 1));
