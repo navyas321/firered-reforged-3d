@@ -105,10 +105,12 @@ def test_the_scenes_people_and_pokemon_are_made_from_their_own_packs_and_the_sce
     got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, convert_actor=lambda *a: seen.append(a),
                            read_path=lambda motion, pack: read.append((motion, pack)) or [[1.0, 0.0, 2.0, 0.0, 1]])
     archive = tmp_path / 'romfs' / 'bin' / 'archive'
-    assert got['models'] == ['ev0330_tr0001', 'ev0330_pm0033']     # the partner is left out: FireRed's player has none
+    assert got['models'] == ['ev0330_tr0001', 'ev0330_bd0001', 'ev0330_pm0033']     # PIKACHU too: drawn when it follows RED
     assert [(a[0], a[1], a[2]) for a in seen] == [
         (str(archive / 'chara' / 'data' / 'tr' / 'tr0022_00_red.gfpak'), str(demo / 'res' / 'ev' / 'tr0001' / 'anime' / 'ev0330_tr0001_motion01_p.gfbanm'),
          str(tmp_path / 'out' / 'models' / 'ev0330_tr0001.glb')),
+        (str(archive / 'chara' / 'data' / 'bd' / 'bd0001_00_pikachu.gfpak'), str(demo / 'res' / 'ev' / 'bd0001' / 'anime' / 'ev0330_bd0001_motion01.gfbanm'),
+         str(tmp_path / 'out' / 'models' / 'ev0330_bd0001.glb')),
         # FireRed's CLEFAIRY stands where Let's Go moves NIDORINO, with its own motions
         (str(archive / 'pokemon' / 'pm0035_00.gfpak'), None, str(tmp_path / 'out' / 'models' / 'ev0330_pm0033.glb'))]
     assert read == [(str(demo / 'res' / 'ev' / 'pm0033' / 'anime' / 'ev0330_pm0033_motion01.gfbanm'), str(archive / 'pokemon' / 'pm0033_00.gfpak'))]
@@ -185,7 +187,15 @@ def test_one_of_the_scenes_waves_is_decoded_by_the_moves_own_decoder(tmp_path):
     assert (tmp_path / 'out' / 'made' / 'sounds' / 'lg-7.wav').read_bytes() == b'RIFFone wave'
 
 
-def test_the_cottages_own_room_is_not_written_over_the_made_one_and_a_one_channel_card_is_drawn_as_the_file_says(tmp_path):
+def added_under_demo_model(monkeypatch, *names):
+    """A stage whose added parts are `names` (each hung on `demo_model`), with no picture of its own."""
+    bones = [dict(name='demo_model', parent=-1)] + [dict(name=n, parent=0) for n in names]
+    model = dict(bones=bones, groups=[dict(bone=i + 1) for i in range(len(names))], materials=[], textures=[])
+    monkeypatch.setattr(trade, 'stage_model', lambda path: model)
+
+
+def test_the_cottages_own_room_is_not_written_over_the_made_one_and_a_one_channel_card_is_drawn_as_the_file_says(tmp_path, monkeypatch):
+    added_under_demo_model(monkeypatch)
     from PIL import Image
 
     def head(start, end, track, op):
@@ -227,7 +237,8 @@ def test_the_cottages_own_room_is_not_written_over_the_made_one_and_a_one_channe
     assert drawn.getpixel((0, 0))[3] == 0 and drawn.getpixel((1, 1))[3] == 200
 
 
-def test_the_cells_room_is_made_with_the_walls_and_things_the_scene_adds_and_nothing_else(tmp_path):
+def test_the_cells_room_is_made_with_the_walls_and_things_the_scene_adds_and_nothing_else(tmp_path, monkeypatch):
+    added_under_demo_model(monkeypatch, 'demo_wall_09')
     def head(start, end, track, op):
         return struct.pack('<4I', start, end, track, op << 16)
 
@@ -277,6 +288,16 @@ def test_a_part_of_the_scene_stands_at_its_own_place_and_a_part_that_moves_keeps
     way = {True: [{'path': [[0, 7.0, 0.0, 0.0]]}, {'path': [[9, 14.0, 0.0, 0.0]]}, {}], False: [{}, {'path': [[9, 7.0, 0.0, 0.0]]}, {}]}
     got = trade.placed_emitters(b'', lambda data, world=False: [dict(e) for e in way[world]])
     assert got == [{'path': [[0, 7.0, 0.0, 0.0]]}, {'path': [[9, 7.0, 0.0, 0.0]]}, {}]
+
+
+def test_a_part_of_the_scene_that_is_not_marked_to_fire_once_goes_on():
+    """The machine's windows were lit for 20 frames and then dark; Let's Go's stay lit all shot long. A mesh that fires once, which
+    the placed world's reading keeps going on its own (its count of frames becomes its life), is left to fire once here."""
+    plain = [{'name': 'window_2', 'every': 20, 'duration': 1}, {'name': 'tips', 'every': 4, 'duration': 1}, {'name': 'obj_light_L', 'every': 100, 'duration': 1}]
+    world = [{'name': 'window_2', 'every': 20, 'duration': 20, 'loop': True}, {'name': 'tips', 'every': 4, 'duration': 1},
+             {'name': 'obj_light_L', 'every': 200, 'duration': 200, 'loop': True}]
+    got = trade.placed_emitters(b'', lambda data, world_=False, **k: [dict(e) for e in (world if k.get('world', world_) else plain)])
+    assert got == [{'name': 'window_2', 'every': 20, 'duration': 20, 'loop': True}, plain[1], plain[2]]
 
 
 def test_the_computers_light_adds_to_what_is_there_and_covers_nothing():
@@ -366,7 +387,8 @@ def test_the_face_shot_is_turned_onto_reds_head_from_the_cameras_own_place(tmp_p
     assert json.load(open(tmp_path / 'out' / 'cell.json'))['camera']['rotation'] == camera['rotation']
 
 
-def test_the_rooms_walls_are_added_from_the_made_walls_top_up(tmp_path):
+def test_the_rooms_walls_are_added_from_the_made_walls_top_up(tmp_path, monkeypatch):
+    added_under_demo_model(monkeypatch, 'demo_wall_09', 'demo_wall_08', 'demo_box')
     """The made room's walls end at 3.2 m and Let's Go's at 5.2 m: black stood above them in the scene."""
     made_scene(tmp_path, [(0, 1353, 10, 1, 'data:/bin/demo/res/ev/r025r0101/model/ev_BG.gfbmdl'),
                           (0, 0, 10, 7, 'data:/bin/demo/res/ev/r025r0101/anime/ev0330_BG01.gfbanmcfg')])

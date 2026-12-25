@@ -15,6 +15,7 @@ part naming the same frames. The camera files' tracks are the animation tracks o
 """
 import bisect
 import hashlib
+import io
 import json
 import math
 import os
@@ -268,12 +269,11 @@ def wall_parts(doc, node):
     return found
 
 
-def keep_nodes(path, prefix):
-    """Takes the mesh from every node of the .glb whose name does not start with `prefix`, but for the room's walls above the made
-    wall's top."""
+def keep_nodes(path, names):
+    """Takes the mesh from every node of the .glb not named in `names`, but for the room's walls above the made wall's top."""
     doc, body = glb_read(path)
     for node in doc.get('nodes', []):
-        if not node.get('name', '').startswith(prefix):
+        if node.get('name', '') not in names:
             walls = wall_parts(doc, node)
             for primitive in walls:
                 cut_below(doc, body, primitive, WALL_TOP)
@@ -423,9 +423,8 @@ def worn(name, emitters, slots, infos, out_dir):
 
 
 # The cottage's own room: the made cottage is already it (with its furniture), so its model is not written over it.
-# BILL's room is the made world's own; of the scene's copy only what it adds for its cameras is drawn (the front walls).
+# BILL's room is the made world's own; of the scene's copy only what it adds for its cameras is drawn.
 ROOM = 'r025r0101'
-ADDED = 'mesh_demo_'
 
 
 def with_pictures(emitters, slots):
@@ -439,10 +438,10 @@ def with_pictures(emitters, slots):
     return emitters
 
 
-# Who the sequence's motions move, and the pack the game keeps each in (bin/archive/). The partner's two (bd0001, bd0002) have no
-# entry: FireRed's player has no partner beside him here. The two players are FireRed's own, RED and GREEN, as the field draws them.
+# Who the sequence's motions move, and the pack the game keeps each in (bin/archive/). Of the partner's two, PIKACHU (bd0001) is made,
+# drawn when it follows RED; FireRed has no partner EEVEE. The two players are FireRed's own, RED and GREEN, as the field draws them.
 ACTORS = {'tr0001': 'chara/data/tr/tr0022_00_red', 'tr0002': 'chara/data/tr/tr0023_00_green',
-          'tr0006': 'chara/data/tr/tr0006_00_masaki', 'pm0033': 'pokemon/pm0033_00'}
+          'tr0006': 'chara/data/tr/tr0006_00_masaki', 'pm0033': 'pokemon/pm0033_00', 'bd0001': 'chara/data/bd/bd0001_00_pikachu'}
 # FireRed's Pokemon is CLEFAIRY: it takes the path Let's Go's NIDORINO is moved on, with its own motions (their bones differ).
 STANDS = {'pm0033': 'pokemon/pm0035_00'}
 
@@ -559,11 +558,15 @@ def cell_waves(romfs, out_dir, cues, sounds=None):
 
 def placed_emitters(data, read):
     """The scene's emitters, each that does not move standing at its own place in the room (`read` with `world`): read from no
-    place, the slide's smoke lay 7 m from where it rises. A part with a path keeps its own."""
+    place, the slide's smoke lay 7 m from where it rises. A part with a path keeps its own. A part its file does not mark to
+    fire once goes on as long as its effect is shown (the machine's windows, lit for 20 frames, were then dark)."""
     emitters = read(data)
     for e, there in zip(emitters, read(data, world=True)):
         if 'path' not in e and 'path' in there:
             e['path'] = there['path']
+        # Where the world's reading keeps a mesh that fires once going too, it gives it its life for its count of frames: not here.
+        if there.get('loop') and there.get('every') == e.get('every'):
+            e.update({k: there[k] for k in ('loop', 'every', 'duration') if k in there})
     return emitters
 
 
@@ -595,6 +598,124 @@ def screen_lights(emitters):
             e['blend'] = 'add'
             e['alpha'] = [[k[0], round(k[1] * SCREEN_LIGHT, 4)] for k in e['alpha']]
     return emitters
+
+
+# The stage's own motion carries things off for its cameras: the made room's cup, lamp, east shelf and sofa set, and the parts it adds.
+MOVERS = ('cup01_01', 'lamp01_01', 'r025r0101_shelf_01', 'r025r0101_sofa_set')
+ADDED_UNDER = 'demo_model'      # the joint every added part hangs on
+LAMP_IN_THE_ROOM = 'ddb4428f622967b767e4798de'      # the made room's name for the lamp, matched by its box (a reading)
+
+
+def hung_on(model, joint):
+    """The names of the parts of a model (gfbmdl.load) that hang on the joint `joint` or below it."""
+    bones = model['bones']
+
+    def under(i):
+        while i is not None and i >= 0:
+            if bones[i]['name'] == joint:
+                return True
+            i = bones[i].get('parent', -1)
+        return False
+    return [bones[g['bone']]['name'] for g in model['groups'] if under(g['bone'])]
+
+
+def added_parts(model):
+    """The nodes of the stage's .glb that Let's Go adds to the room for its cameras."""
+    return {'mesh_' + name for name in hung_on(model, ADDED_UNDER)}
+
+
+def stage_moves(model, motion):
+    """[{nodes, keys: [[frame, x, y, z]]}]: what the stage's motion (gfbanm.load) moves off its place, the offsets in metres from each
+    frame on; the made room's nodes, and the stage's own added parts."""
+    rest = {b['name']: b.get('trans', (0.0, 0.0, 0.0)) for b in model['bones']}
+    out = []
+    for joint in MOVERS + (ADDED_UNDER,):
+        track = motion['bones'].get(joint, {}).get('trans')
+        if not track or joint not in rest:
+            continue
+        keys = []
+        for frame, value in track:
+            off = [round((v - r) * CM, 4) + 0.0 for v, r in zip(value, rest[joint])]
+            if not keys or keys[-1][1:] != off:
+                keys.append([int(frame)] + off)
+        if not any(any(k[1:]) for k in keys):
+            continue
+        nodes = sorted(added_parts(model)) if joint == ADDED_UNDER else hung_on(model, joint)
+        out.append(dict(nodes=nodes + ([LAMP_IN_THE_ROOM] if joint == 'lamp01_01' else []), keys=keys))
+    return out
+
+
+def dress_parts(path, pictures):
+    """Gives the materials of the .glb their picture (`pictures`: {material name: image}), inside the file."""
+    doc, body = glb_read(path)
+    for material in doc.get('materials', []):
+        image = pictures.get(material.get('name'))
+        if image is None:
+            continue
+        held = io.BytesIO()
+        image.save(held, format='PNG')
+        body += b'\0' * (-len(body) % 4)
+        doc.setdefault('bufferViews', []).append(dict(buffer=0, byteOffset=len(body), byteLength=len(held.getvalue())))
+        body += held.getvalue()
+        doc.setdefault('images', []).append(dict(bufferView=len(doc['bufferViews']) - 1, mimeType='image/png'))
+        doc.setdefault('textures', []).append(dict(source=len(doc['images']) - 1))
+        material['pbrMetallicRoughness'] = dict(baseColorTexture=dict(index=len(doc['textures']) - 1), metallicFactor=0.0, roughnessFactor=1.0)
+        if image.mode == 'RGBA' and image.getextrema()[3][0] < 255:
+            material['alphaMode'] = 'MASK'
+    doc.setdefault('buffers', [{}])[0]['byteLength'] = len(body) + (-len(body) % 4)
+    glb_write(path, doc, body)
+
+
+def stage_pictures(model, folder):
+    """{material name: its first picture} of the stage's materials, from the .bntx files beside the model."""
+    import bntx
+    found, read = {}, {}
+    for material in model['materials']:
+        maps = material.get('maps') or []
+        if not maps:
+            continue
+        name = model['textures'][maps[0][1]]
+        path = os.path.join(folder, name + '.bntx')
+        if name not in read:
+            read[name] = None
+            if os.path.isfile(path):
+                with open(path, 'rb') as f:
+                    one = next((t for t in bntx.textures(f.read()) if t['name'] == name), None)
+                if one and one['fmt'] >> 8 in bntx.FMTS:
+                    read[name] = bntx.to_image(one)
+        if read[name] is not None:
+            found[material['name']] = read[name]
+    return found
+
+
+def stage_model(path):
+    import gfbmdl
+    with open(path, 'rb') as f:
+        return gfbmdl.load(f.read())
+
+
+def stage(folder, anime, name, out_path):
+    """The stage's .glb with only what it adds (and the walls above the made wall), each part with its picture; returns what its motion
+    moves (stage_moves)."""
+    import gfbanm
+    model = stage_model(os.path.join(folder, name + '.gfbmdl'))
+    keep_nodes(out_path, added_parts(model))
+    dress_parts(out_path, stage_pictures(model, folder))
+    if not os.path.isfile(anime):
+        return []
+    with open(anime, 'rb') as f:
+        return stage_moves(model, gfbanm.load(f.read()))
+
+
+def motion_name(who, clip):
+    """The motion file of an actor: the two players have one for each partner, and Pikachu's (_p) is taken, as its camera is."""
+    return clip + ('_motion01_p.gfbanm' if who in ('tr0001', 'tr0002') else '_motion01.gfbanm')
+
+
+def own_camera(manifest):
+    """Keeps Let's Go's own turns of the face shot (`camera_own`), for when the partner is drawn there."""
+    turns = manifest['camera']['rotation']
+    manifest['camera_own'] = dict(first=FACE_SHOT[0], rotation=[turns[f] for f in FACE_SHOT if f < len(turns)])
 
 
 def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slots=None, convert_model=None, convert_actor=None, sounds=None, read_path=None, read_infos=None):
@@ -636,15 +757,15 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
                 convert_model(os.path.join(demo, 'res', root), name, os.path.join(out_dir, 'models', clip + '.glb'), home,
                               os.path.join(demo, 'res', root, home, 'anime', clip + '.gfbanm'))
                 if home == ROOM:
-                    keep_nodes(os.path.join(out_dir, 'models', clip + '.glb'), ADDED)
+                    manifest['moved'] = stage(os.path.join(demo, 'res', root, home, 'model'), os.path.join(demo, 'res', root, home, 'anime', clip + '.gfbanm'),
+                                              name, os.path.join(out_dir, 'models', clip + '.glb'))
                 manifest['models'].append(clip)
     for p in paths:
         moved = re.fullmatch(r'(.+)/([^/]+)/anime/([^/]+)\.gfbanmcfg', p)
         if moved and moved.group(2) in ACTORS:
             root, who, clip = moved.groups()
             anime = os.path.join(demo, 'res', root, who, 'anime')
-            # the two players have one motion for each partner; Pikachu's (_p) is taken, as its camera is
-            motion = os.path.join(anime, clip + ('_motion01_p.gfbanm' if who in ('tr0001', 'tr0002') else '_motion01.gfbanm'))
+            motion = os.path.join(anime, motion_name(who, clip))
             os.makedirs(os.path.join(out_dir, 'models'), exist_ok=True)
             pack = os.path.join(romfs, 'bin', 'archive', *ACTORS[who].split('/')) + '.gfpak'
             if who in STANDS:
@@ -652,6 +773,7 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
                 pack, motion = os.path.join(romfs, 'bin', 'archive', *STANDS[who].split('/')) + '.gfpak', None
             convert_actor(pack, motion, os.path.join(out_dir, 'models', clip + '.glb'))
             manifest['models'].append(clip)
+    own_camera(manifest)
     face_shot(manifest, out_dir)
     smoke_in_the_room(manifest, out_dir)
     manifest['waves'] = cell_waves(romfs, out_dir, manifest['cues'], sounds)
