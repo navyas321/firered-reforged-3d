@@ -80,11 +80,47 @@ def parts(floor, cell, goals):
     return any(before[a] & before[b] and not after[a] & after[b] for a in range(len(goals)) for b in range(a + 1, len(goals)))
 
 
+def resolved(layer, place, at):
+    """The cell the game reads for FireRed's cell `at` that has none of its own: the nearest known pair's offset (FORM.md; people first, then
+    the named events by their id, then `named`)."""
+    known = [(tuple(n["at"]), layer["cells"]["npc:%d" % n["local_id"]]) for n in place.get("npcs", []) if "npc:%d" % n["local_id"] in layer["cells"]]
+    for ident in sorted(layer["cells"]):
+        name = ident.split(":")[-1].split(",")
+        if len(name) == 2:
+            known.append(((int(name[0]), int(name[1])), layer["cells"][ident]))
+    known += [((n[0], n[1]), (n[2], n[3])) for n in layer.get("named", [])]
+    if not known:
+        return None
+    a, b = min(known, key=lambda k: abs(k[0][0] - at[0]) + abs(k[0][1] - at[1]))
+    return (b[0] + at[0] - a[0], b[1] + at[1] - a[1])
+
+
+def pinned(layer, place, field):
+    """{FireRed cell: the cell it reads now} of everything that has no cell of its own: signs, hidden items, triggers and the cells scripts name."""
+    cells = {tuple(e["at"]) for k in ("signs", "hidden_items", "coords") for e in place.get(k, [])
+             if not any("%s:%d,%d" % (kind, *e["at"]) in layer["cells"] for kind in ("sign", "hidden", "trigger"))}
+    if field and "bytes" in field:
+        found_ = walks.read(place, field)
+        cells |= {tuple(c) for c in found_.named} | {tuple(c) for c in found_.seats}
+    return {c: resolved(layer, place, c) for c in cells}
+
+
+def keep(layer, place, was):
+    """Writes into `named` each cell of `was` (`pinned`, read before people moved) that now reads elsewhere: a person carries nothing with him."""
+    for _ in range(4):
+        moved = [c for c, to in sorted(was.items()) if to is not None and resolved(layer, place, c) != to]
+        if not moved:
+            return
+        for c in moved:
+            layer["named"] = [n for n in layer.get("named", []) if (n[0], n[1]) != c] + [[c[0], c[1], *was[c]]]
+
+
 def found(layer, place, zone, seen_at, field=None):
     """Moves in `layer` whoever `seen_at(cell, ball)` does not show to the nearest free cell of his spot that does.
     -> (the ids moved, [(id, reason)] of those left)."""
     cells = {k: tuple(v) for k, v in layer.get("cells", {}).items()}
     grid = zone["cells"]
+    was_read = None
     walked = {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
     water = {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "~"}
     doors = {tuple(c) for d in zone.get("doors", []) for c in d["cells"]}
@@ -170,6 +206,8 @@ def found(layer, place, zone, seen_at, field=None):
             if walks_from and not close._rewalk(layer, own, here, c, ground - blocked):
                 why = WALK_REASON
                 continue
+            if was_read is None:
+                was_read = pinned(layer, place, field)
             cells[ident] = c
             layer["cells"][ident] = list(c)
             layer.get("spots", {}).pop(ident, None)
@@ -177,6 +215,8 @@ def found(layer, place, zone, seen_at, field=None):
             break
         else:
             left.append((ident, why))
+    if was_read:
+        keep(layer, place, was_read)
     return moved, left
 
 

@@ -112,3 +112,14 @@ def test_the_list_of_those_left_gives_each_one_of_the_four_reasons():
     reasons = {sight.COUNTER_REASON, sight.NO_CELL, sight.SIGHT_REASON, sight.WALK_REASON}
     assert rows and all(set(r) == {"place", "event", "cell", "reason"} and r["reason"] in reasons for r in rows)
     assert len({(r["place"], r["event"]) for r in rows}) == len(rows)
+
+
+def test_one_who_is_moved_carries_no_sign_item_or_script_cell_with_him():
+    zone = zone_of(20, 20)
+    place = place_of(20, 20, [npc(1, (5, 5), "ITEM_BALL")])
+    place["signs"], place["hidden_items"], place["coords"] = [{"at": [5, 4]}], [{"at": [6, 5]}], [{"at": [5, 6]}]
+    layer = {"cells": {"npc:1": [5, 5], "warp:15,15": [15, 15]}}
+    before = {c: sight.resolved(layer, place, c) for c in ((5, 4), (6, 5), (5, 6))}
+    _, (moved, _) = judged(zone, place, layer, box(4.8, 6.2, 5.6, 6.2, 1.2))
+    assert moved == ["npc:1"] and layer["cells"]["npc:1"] != [5, 5]
+    assert {c: sight.resolved(layer, place, c) for c in before} == before
