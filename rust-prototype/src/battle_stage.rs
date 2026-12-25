@@ -2141,7 +2141,7 @@ pub(super) fn camera(
     // A made move whose file places no camera is seen from the home view for its length (D-1725): a close waiting clip, or the
     // side view, would leave its pieces out of sight or across the lens.
     let held = director.player.look.as_ref().filter(|l| l.delay <= 0.).and_then(|l| firered_native_prototype::made_move::plays(&l.move_id, l.charging).map(|m| m.seen_by(l.side)));
-    if held.is_some_and(|m| !m.places_camera()) {
+    if held.is_some_and(|m| !m.places_camera() && m.view.is_none()) {
         let (eye, look) = arc_view(&state.arc.table, layout, 0., 0., &subjects);
         *camera.0 = Transform::from_translation(world(eye)).looking_at(world(look), Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: 0.05, far: 600., ..default() });
@@ -2178,6 +2178,9 @@ pub(super) fn camera(
             }
             (n < track.position.len() as f32).then(|| battle_waiting::at(&played, n))
         };
+        if let Some((b, track, n)) = director.player.light_view() {
+            return Some(battle_waiting::at(&battle_waiting::carry(track, &by(b, heights.get(b).copied().unwrap_or(1.))), n));
+        }
         if let Some((b, t, release, opens)) = director.player.coming_out() {
             return shown(battle_waiting::send_out_name(b, heights.get(b).copied().unwrap_or(1.)), b, &|c| battle_waiting::send_out_frame(c, t, release, opens));
         }

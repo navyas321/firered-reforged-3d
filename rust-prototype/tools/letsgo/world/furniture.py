@@ -165,9 +165,10 @@ def read(romfs, where, origin, width, height, heights=None):
     import gf2glb
     import gfbmdl
 
+    from . import moved
     from .bones import placed
     with open(path, 'rb') as f:
-        model = gfbmdl.load(f.read())
+        model = moved.model(gfbmdl.load(f.read()), where['room'])
     parts = []
     for group in model['groups']:
         mesh = model['meshes'][group['mesh']]
