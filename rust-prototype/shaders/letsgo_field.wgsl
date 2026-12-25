@@ -225,6 +225,8 @@ const F_OWN_WATER: u32 = 128u;
 // six cells; the white band's as picture widths a second.
 const WATER_RATE: f32 = 0.16666667;
 const BAND_RATE: f32 = 0.25;
+// The game turns the picture of this material (letsgo_material::picture_turn).
+const F_V_TURNED: u32 = 536870912u;
 // Gas: how see-through at most, its colours' gain against the sun-lit white level, and the two smoke layers'
 // speeds in texture widths per second (slow, in different directions).
 const GAS_ALPHA: f32 = 0.95;
