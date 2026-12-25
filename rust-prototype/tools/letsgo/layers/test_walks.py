@@ -329,3 +329,16 @@ def test_the_boats_start_far_past_the_edge_is_laid_and_sails_its_own_steps():
     made = anchors.Anchored({"warp:3,1": (3, 1)}, {}, [])
     laid = walks.lay(walks.read(here, build(parts)), here, zone, made)
     assert {"from": [40, 6], "to": [35, 6]} in laid.walks[0]["ends"], (laid.walks, laid.faults)
+
+
+def test_a_walk_between_two_cells_of_a_line_is_no_coming_to_the_side_another_line_sees():
+    """Three Island: PAXTON ends between two cells of the lower line; the upper line sees him on one side only, and beside the player
+    that way he walked through him."""
+    parts = {"Made_EventScript_Trigger": [move(1, "Made_Movement_Come"), ("end",)], "Made_Movement_Come": [DOWN, DOWN, RIGHT, RIGHT, 0xFE]}
+    coords = [{"at": [x, 7], "var": "OAK", "var_value": "2", "script": "0x0"} for x in (4, 5, 6)]
+    coords += [{"at": [x, 6], "var": "OAK", "var_value": "3", "script": "Made_EventScript_Trigger"} for x in (5, 6, 7)]
+    fr = wide(npcs=[{"local_id": 1, "at": [4, 4], "script": "0x0"}], coords=coords)
+    cells = dict({"npc:1": (4, 4)}, **{"trigger:%d,%d" % tuple(c["at"]): tuple(c["at"]) for c in coords})
+    made = anchors.Anchored(cells, {}, [])
+    zone = {"walked": {(x, y) for x in range(17) for y in range(13)}, "spots": []}
+    assert [w.get("beside") for w in walks.lay(walks.read(fr, build(parts)), fr, zone, made).walks] == [None]

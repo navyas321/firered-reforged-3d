@@ -1,0 +1,7 @@
+{
+ "id": "paxton-walks-past",
+ "areas": ["three_island"],
+ "changes": "On Three Island the bikers' boss comes up to where he should when you step in at the side of the line",
+ "gains": "He no longer walks through you",
+ "at": "2.1.1"
+}
