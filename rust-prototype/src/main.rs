@@ -36,6 +36,9 @@ mod desk_egg;
 mod battle_director;
 mod battle_flow_smoke;
 mod battle_strip;
+// The ring of an arena's onlookers: drawn once models.rs and battle_stage.rs take it up.
+#[allow(dead_code)]
+mod battle_onlookers;
 mod sound_proof;
 mod battle_screen;
 use fr3d_app_base::hand_back;
