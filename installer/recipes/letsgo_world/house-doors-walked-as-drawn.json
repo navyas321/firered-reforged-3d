@@ -1,0 +1,21 @@
+{
+  "id": "house-doors-walked-as-drawn",
+  "areas": [
+    "t006r0302",
+    "t006r0305",
+    "t006r0307",
+    "t007r0506",
+    "t009r0101",
+    "town002",
+    "town003",
+    "town005",
+    "town006",
+    "town007",
+    "town008",
+    "town009",
+    "town011"
+  ],
+  "changes": "A door drawn across two cells is walked into from both",
+  "gains": "Doors of Marts and other buildings open when you walk into the doorway you see, from either half of it",
+  "at": "2.1.4"
+}
