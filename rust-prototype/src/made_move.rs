@@ -264,6 +264,10 @@ pub struct Trail {
     pub world: bool,
     pub dies: bool,
     pub inherit: bool,
+    /// How the picture lies: "across": u from side to side, v from head to tail. No word: u along, v across.
+    pub lay: String,
+    /// How the strip turns: "ribbon": by its program's formula. No word: flat to the eye.
+    pub facing: String,
 }
 
 /// The points of a trail's strip.
@@ -2111,7 +2115,7 @@ impl Made {
                 })
                 .collect();
             let wide = sprite.size[0] * trail.width;
-            out.push(Sprite { strip, size: [wide, wide], rgba: [1.; 4], second: None, combine: Combine::Product, along: None, turn3: None, cut: false, erode: None, ..sprite.clone() });
+            out.push(Sprite { strip, size: [wide, wide], rgba: [1.; 4], along: None, turn3: None, cut: false, erode: None, ..sprite.clone() });
         }
         // Past its life only a trail that stays is left.
         if e.draw != "none" && age < life {
@@ -4017,6 +4021,17 @@ mod tests {
         let m = brilliant(r#"{"count":1,"life":40,"size":[1,1,1],"velocity":[0,10,0],"orbit":[0.15708,0,0]}"#);
         let p = m.sprites(10., |_, _| Anchor { pos: [0.; 3], yaw: 0. })[0].pos;
         assert!(p[1].abs() < 1e-3 && (p[2].abs() - 1.).abs() < 1e-3, "{p:?}");
+    }
+
+    /// The strip is laid with its emitter's second colour and combine, as the head is (Let's Go's program adds it to the picture).
+    #[test]
+    fn a_trail_keeps_its_emitters_second_colour() {
+        let made = brilliant(r#"{"count":1,"life":20,"size":[1,1,1],"direction":[0,0,1],"push":0.5,"combine":"add","colour_2":[[0,0.2,0.1,0]],"trail":{"life":0.5,"width":2,"world":true,"lay":"across","facing":"ribbon"}}"#);
+        let drawn = made.sprites(16., anchor);
+        let strip = drawn.iter().find(|s| !s.strip.is_empty()).expect("the trail");
+        assert!(strip.second.is_some() && strip.combine == Combine::Add, "{:?} {:?}", strip.second, strip.combine);
+        let trail = made.files["f"][0].trail.as_ref().expect("read");
+        assert_eq!((trail.lay.as_str(), trail.facing.as_str()), ("across", "ribbon"));
     }
 
     #[test]
