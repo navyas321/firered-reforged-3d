@@ -5,8 +5,7 @@ A file is 'SESD', u32 version (3), u32 first frame, u32 last frame, then records
 A record is u32 start frame, u32 end frame, u32 track, u16 0, u16 opcode, then the opcode's parameters, a number of 4-byte
 words that is fixed per opcode. The file does not write that number: OP_SIZES holds ONE length per opcode, proved by the
 derivation described there, and a file is read only when exactly one walk of its records reaches the end marker; otherwise it is
-not read and the importer lists it with the reason. No length is ever picked among several. ee610 and ee620 (no move timelines)
-are simply not opened.
+not read and the importer lists it with the reason. No length is ever picked among several.
 
 ONLY the records proved by their own text are read; every other record is counted by opcode and skipped, never guessed:
   0x36  a particle file starts      parameters: a 256-byte zero-padded path ('data:/bin/battle/waza/particle/ew052/ew052_hit.ptcl'),
@@ -39,18 +38,18 @@ CAMERA_DIR = 'data:/bin/battle/waza/camera/'
 # over all 353 timelines; the tests re-run it when the files are present): start from OP_CANDIDATES (the gaps seen between record
 # heads: far too loose to read a file with, 310 of the 353 files can then be walked to the end marker in more than one way);
 # a timeline is "unique" when exactly one walk of its records reaches the end marker; the lengths such a timeline uses are
-# proved; with the lengths proved so far the other timelines are tried again, and so on until nothing is added. Result: 350 of
-# 353 timelines are unique, 114 opcodes are proved, and EVERY proved opcode has exactly one length (no unique walk ever used a
-# second length for an opcode). Under these lengths ee301, ee610 and ee620 have no walk (an opcode whose length is not proved, or a
-# damaged file) and are not read; the importer does not even open them (no move timelines). All 253 move timelines are read.
+# proved; with the lengths proved so far the other timelines are tried again, and so on until nothing is added. Result: 352 of
+# 353 timelines are unique, 116 opcodes are proved, and EVERY proved opcode has exactly one length (no unique walk ever used a
+# second length for an opcode). Under these lengths ee301 alone has no walk (an opcode whose length is not proved, or a damaged
+# file) and is not read; the importer does not even open it (no move timeline). All 253 move timelines are read.
 OP_SIZES = {
     0x00: 0, 0x02: 11, 0x03: 15, 0x04: 16, 0x05: 2, 0x06: 1, 0x07: 6, 0x08: 7,
     0x09: 5, 0x0a: 9, 0x0b: 3, 0x0c: 2, 0x0d: 1, 0x0e: 1, 0x0f: 2, 0x10: 2,
     0x11: 18, 0x12: 18, 0x14: 2, 0x15: 2, 0x18: 9, 0x1b: 1, 0x1c: 7, 0x1e: 3,
     0x20: 5, 0x23: 15, 0x24: 21, 0x25: 11, 0x26: 1, 0x29: 2, 0x2a: 6, 0x2b: 5,
     0x2c: 137, 0x2e: 146, 0x31: 1, 0x32: 1, 0x33: 3, 0x34: 1, 0x36: 69, 0x37: 0,
-    0x38: 0, 0x39: 8, 0x3a: 15, 0x3b: 7, 0x3c: 10, 0x3e: 5, 0x3f: 5, 0x40: 5,
-    0x42: 5, 0x44: 18, 0x45: 8, 0x47: 1, 0x48: 4, 0x4b: 5, 0x4d: 68, 0x4e: 4,
+    0x38: 0, 0x39: 8, 0x3a: 15, 0x3b: 7, 0x3c: 10, 0x3d: 15, 0x3e: 5, 0x3f: 5, 0x40: 5,
+    0x42: 5, 0x43: 3, 0x44: 18, 0x45: 8, 0x47: 1, 0x48: 4, 0x4b: 5, 0x4d: 68, 0x4e: 4,
     0x4f: 0, 0x50: 8, 0x51: 15, 0x54: 5, 0x55: 5, 0x56: 5, 0x58: 5, 0x5a: 1,
     0x5c: 8, 0x5e: 11, 0x60: 4, 0x62: 6, 0x67: 64, 0x69: 2, 0x6a: 16, 0x6e: 5,
     0x70: 17, 0x71: 33, 0x73: 16, 0x74: 3, 0x77: 6, 0x78: 6, 0x79: 5, 0x7c: 3,
@@ -75,7 +74,7 @@ OP_CANDIDATES = {
     0x33: [3], 0x34: [1, 0], 0x36: [69, 68], 0x37: [0, 4],
     0x38: [0, 4], 0x39: [8, 12, 7], 0x3a: [15, 14, 19], 0x3b: [7],
     0x3c: [10, 9], 0x3d: [14, 15], 0x3e: [5, 13, 4, 9, 12], 0x3f: [5, 4, 9],
-    0x40: [5, 4], 0x42: [5], 0x43: [6], 0x44: [18, 17],
+    0x40: [5, 4], 0x42: [5], 0x43: [3, 6], 0x44: [18, 17],
     0x45: [8], 0x47: [1, 5], 0x48: [4], 0x4b: [5],
     0x4d: [68, 67], 0x4e: [4, 8], 0x4f: [0], 0x50: [12, 8, 11, 7],
     0x51: [15, 19, 14, 18], 0x54: [5, 4, 13], 0x55: [5, 4], 0x56: [5],
