@@ -521,17 +521,6 @@ pub(super) struct ZoneSolid {
     /// A made room's one angle (presentation::room_pitch), worked out when the room is come into.
     pub room: Option<f32>,
     read: Option<(String, Option<String>, Option<String>)>,
-    /// What is drawn about the place, and its triangles, read the first time a sight line is asked there (`triangles`).
-    folder: Option<std::path::PathBuf>,
-    drawn: Vec<(String, Cell)>,
-    triangles: std::sync::OnceLock<Vec<[[f32; 3]; 3]>>,
-}
-
-impl ZoneSolid {
-    /// What stands solid in the drawn place and its neighbours, as triangles: the talk's camera asks its sight lines of them.
-    pub fn triangles(&self) -> &[[[f32; 3]; 3]] {
-        self.triangles.get_or_init(|| self.folder.as_deref().map_or_else(Vec::new, |folder| firered_native_prototype::world_zone::solid_triangles(folder, &self.drawn)))
-    }
 }
 
 /// The one angle of the made room `map`, from what is drawn in it and the cells he can stand on (presentation::room_pitch).
@@ -572,10 +561,6 @@ pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut
         let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.about(&map.id, s.game.position, &map.joined, own));
         firered_native_prototype::world_zone::solid(folder, &drawn, map.layout_showing())
     });
-    solid.folder = folder.map(std::path::Path::to_owned);
-    let own = (map.width() as i32, map.height() as i32);
-    solid.drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.about(&map.id, s.game.position, &map.joined, own));
-    solid.triangles = Default::default();
     solid.room = folder.filter(|_| map.indoor).map(|folder| room_view(folder, &s.world, map).0);
     solid.read = place;
 }
