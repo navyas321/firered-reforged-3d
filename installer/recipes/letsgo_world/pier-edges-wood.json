@@ -1,0 +1,19 @@
+{
+  "id": "pier-edges-wood",
+  "areas": [
+    "birth_island_exterior",
+    "bond_bridge",
+    "five_island",
+    "four_island",
+    "navel_rock_exterior",
+    "one_island",
+    "sevault_canyon_entrance",
+    "seven_island",
+    "six_island",
+    "three_isle_port",
+    "two_island"
+  ],
+  "changes": "A pier's edge is its own wood down into the water",
+  "gains": "No grass or earth shows under a pier's planks",
+  "at": "2.1.2"
+}

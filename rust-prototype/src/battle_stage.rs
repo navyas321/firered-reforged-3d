@@ -2427,7 +2427,7 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
     // Every map: a cave, a tower or a hideout stands the battle on its own floor between its own walls, as a route does (a place with no
     // room for the row gets the far set of its own kind, `far_set`, never the outdoor one).
     let map = s.world.maps.iter().find(|m| m.id == s.game.map)?;
-    if !on_the_field(map) {
+    if !on_the_field(map, s.game.surf.is_some()) {
         return None;
     }
     let red = s.displayed;
@@ -2708,9 +2708,9 @@ pub(super) fn strip_census_run(p: Res<Preferences>, s: Res<Simulation>, scenery:
     exit.write(AppExit::Success);
 }
 
-/// The A/B of D-1764, to be taken out with its verdict: `FRLG_BATTLE_STAGE=spot` lets a made place's battle stand on its own floor.
+/// The A/B of D-1764, to be taken out with its verdict: `FR3D_BATTLE_STAGE=spot` lets a made place's battle stand on its own floor.
 /// Unset, or anything else (`arena`): as before. Read once.
-const STAGE_SWITCH: &str = "FRLG_BATTLE_STAGE";
+const STAGE_SWITCH: &str = "FR3D_BATTLE_STAGE";
 fn asks_spot(value: Option<&str>) -> bool {
     value == Some("spot")
 }
@@ -2718,13 +2718,14 @@ fn spot_asked() -> bool {
     static SPOT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *SPOT.get_or_init(|| asks_spot(std::env::var(STAGE_SWITCH).ok().as_deref()))
 }
-fn stands_on_field(map: &firered_native_prototype::Map, spot: bool) -> bool {
-    spot || map.heights.is_empty()
+/// (A surfer's battle on a made place keeps the arena: the floor under it is water.)
+fn stands_on_field(map: &firered_native_prototype::Map, spot: bool, surfing: bool) -> bool {
+    map.heights.is_empty() || (spot && !surfing)
 }
 
 /// Whether a battle may be fought on the field of `map`.
-pub(super) fn on_the_field(map: &firered_native_prototype::Map) -> bool {
-    stands_on_field(map, spot_asked())
+pub(super) fn on_the_field(map: &firered_native_prototype::Map, surfing: bool) -> bool {
+    stands_on_field(map, spot_asked(), surfing)
 }
 
 /// The arena a made zone's battle is fought in, None for the far set drawn in the game's own shapes.
@@ -2866,7 +2867,7 @@ pub(super) fn clear_strip(
     pieces: Query<(Entity, &Transform, &Visibility), With<super::presentation::Sway>>,
     meshes: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &Visibility, Option<&MeshMaterial3d<StandardMaterial>>), With<Mesh3d>>,
     art: Res<super::presentation::Art>,
-    (drawn, people, parents): (Query<(), Or<(With<super::presentation::Geometry>, With<super::presentation::LetsGoScene>)>>, Query<(), With<super::models::Character>>, Query<&ChildOf>),
+    (drawn, people, parents, made): (Query<(), Or<(With<super::presentation::Geometry>, With<super::presentation::LetsGoScene>)>>, Query<(), With<super::models::Character>>, Query<&ChildOf>, Query<(), With<super::zone_scene::ZonePiece>>),
     (mut hidden, mut done): (Local<Vec<Entity>>, Local<bool>),
 ) {
     if !(screen.active && battle_strip::world_battle()) {
@@ -2951,6 +2952,9 @@ pub(super) fn clear_strip(
             hidden.push(e);
         }
     }
+    // What the rule took away: the meshes of a made zone's own parts are the sheet's measure (D-1768).
+    let zone = hidden.iter().filter(|e| std::iter::successors(Some(**e), |e| parents.get(*e).ok().map(ChildOf::parent)).any(|e| made.get(e).is_ok())).count();
+    eprintln!("[battle-strip] cleared {} ({zone} of a made zone's)", hidden.len());
 }
 /// Whether a mesh is a part of the game's own scenery (itself or a parent carries the drawing's marker) and no part of a person or a Pokemon (a
 /// `Character` above it). A person is hidden or shown whole, by his root, never part by part: a part-by-part rule that hid his body and left his
@@ -3184,12 +3188,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_stage_switch_lets_a_made_zone_s_battle_stand_on_its_floor() {
+    fn the_switch_opens_a_made_zone_s_floor() {
         let mut map = firered_native_prototype::Map::empty("route1", vec![".".into()], firered_native_prototype::Cell(0, 0));
-        assert!(stands_on_field(&map, false) && stands_on_field(&map, true), "an old map's either way");
+        assert!(stands_on_field(&map, false, false) && stands_on_field(&map, true, true), "an old map's either way");
         map.heights = vec![0.];
-        assert!(!stands_on_field(&map, false), "unset: the arena");
-        assert!(stands_on_field(&map, true), "spot: on its floor");
+        assert!(!stands_on_field(&map, false, false), "unset: the arena");
+        assert!(stands_on_field(&map, true, false), "spot: on its floor");
+        assert!(!stands_on_field(&map, true, true), "surfing: the arena");
         assert!(asks_spot(Some("spot")) && !asks_spot(Some("arena")) && !asks_spot(None));
     }
 
@@ -3212,9 +3217,9 @@ mod tests {
     #[test]
     fn a_made_zone_s_battle_is_never_on_its_floor() {
         let mut map = firered_native_prototype::Map::empty("route1", vec![".".into()], firered_native_prototype::Cell(0, 0));
-        assert!(on_the_field(&map), "an old map's battle stands on the field as before");
+        assert!(on_the_field(&map, false), "an old map's battle stands on the field as before");
         map.heights = vec![0.];
-        assert!(!on_the_field(&map));
+        assert!(!on_the_field(&map, false));
     }
 
     // Changed: the choice was by the kind of place and by names; Let's Go chooses by the ground, and the zone's file says it.

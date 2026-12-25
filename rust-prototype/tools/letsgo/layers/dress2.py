@@ -3,7 +3,7 @@
 import re
 
 RULES = ((r"mt_ember_.*", "stark", "B"), (r"icefall_cave_.*", "icefall", "B slide, C rest"), (r"resort_gorgeous_house", "villa", "C"),
-         (r"lost_cave_.*", "turnback", "B"), (r"dotted_hole_.*|tanoby_key", "ruin_hall", "B"), (r"tanoby_ruins_.*_chamber", "ruin_room", "A"),
+         (r"lost_cave_.*", "turnback", "B"), (r"dotted_hole_.*|tanoby_key", "ruin_hall", "B"),
          (r"trainer_tower_(lobby|\df)", "battle_tower", "B"), (r"navel_rock_summit", "spear_pillar", "B"), (r"navel_rock_base", "legend_room", "B"))
 
 
