@@ -1501,6 +1501,9 @@ mod tests {
         assert_eq!(readme.matches("**Pokémon Brilliant Diamond**").count(), 1);
     }
 
+    const BOTH_GAMES_KEYS: &str = "To add Brilliant Diamond or Shining Pearl, choose your keys file (prod.keys) in the Let's Go row too: it opens these games too.";
+    const BOTH_GAMES_PROGRESS: &str = "Building the Brilliant Diamond or Shining Pearl Pokémon: 268 of 268";
+
     /// Every page at both window sizes, in today's font and in FireRed's: nothing draws wider than its box. The made-up game file's letters are
     /// 7 pixels wide, a pixel over most of FireRed's; the "long" page holds the longest names and a problem on every row.
     #[test]
@@ -1530,6 +1533,14 @@ mod tests {
                         let _ = ctx.run_ui(input.clone(), |ui| eframe::App::ui(&mut app, ui, &mut frame));
                         if let Some(job) = app.job.as_ref().filter(|_| unfinished > 0) {
                             job.status.lock().unwrap().unfinished = unfinished;
+                        }
+                        // (the longest sentences that name both games, in the message line and the progress line; a page's first frame
+                        // clears the message, so they are put back after each)
+                        if long {
+                            app.message = Some(BOTH_GAMES_KEYS.into());
+                            if let Some(job) = app.job.as_ref() {
+                                job.status.lock().unwrap().activity = BOTH_GAMES_PROGRESS.into();
+                            }
                         }
                     }
                     assert!(unfinished == 0 || app.job.as_ref().is_some_and(|j| j.status.lock().unwrap().unfinished == 2), "the unfinished screen was not laid out");
