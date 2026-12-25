@@ -143,8 +143,10 @@ pub(super) struct Character {
     mood: Option<&'static [&'static str]>,
     /// How fast the ride motion plays (1 at the pace it was made for), set with `ride` by the field while riding.
     ride_rate: f32,
-    /// A swimmer lying on a water cell this frame (swim::lies): the pitch his rotation carries, taken off before the next turn is blended; his Walk plays at half speed.
+    /// A swimmer or tuber treading on a water cell this frame (swim::treads): he wears the swimmers' ring.
     swimming: bool,
+    /// The treading sway his rotation carries this frame (radians), taken off before the next turn is blended.
+    sway: f32,
     /// How high the rider's origin stands above the player's cell (the mount's raise), metres: 0 when not riding.
     rider_lift: f32,
     /// Its hop, and how high that has it now (gait::Hopping: a hop cut short comes down, never in one frame).
@@ -2630,6 +2632,10 @@ pub(super) fn ahead_swim_y(world: &firered_native_prototype::World, scenery: &Sc
         None => y,
     }
 }
+/// What takes last frame's rolls (a VS SEEKER wave's, a treading swimmer's sway) off a person's rotation before he turns.
+fn unlean(wave: f32, sway: f32) -> Quat {
+    Quat::from_rotation_z(-wave) * Quat::from_rotation_z(-sway)
+}
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     spawn_sized(c, catalog, key, role, at, 1.)
 }
@@ -3011,7 +3017,7 @@ fn scene_ready(
     for child in children.iter_descendants(event.entity) {
         c.entity(child).try_insert(layers.clone());
         // A swimmer or tuber on the field casts no shadow: it would lie on the sea bed seen through the water (owner 12-17).
-        if field_swimmer && firered_native_prototype::swim::lies(&root.key) {
+        if field_swimmer && firered_native_prototype::swim::treads(&root.key) {
             c.entity(child).try_insert(bevy::light::NotShadowCaster);
         }
         // Parts Let's Go shows only in special moves (the importer marks them, D-36) start hidden, by the standing clip of where the
@@ -3180,14 +3186,14 @@ pub(super) fn swim_rings(
     for (ring, owner, mut at) in &mut rings {
         let Ok((_, root, global, shown)) = swimmers.get(owner.0) else { c.entity(ring).despawn(); continue };
         if !root.swimming || *shown == Visibility::Hidden { c.entity(ring).despawn(); continue };
-        let hip = global.transform_point(Vec3::new(0., catalog.height(&root.key) * 0.5, 0.));
+        let hip = global.transform_point(Vec3::new(0., catalog.height(&root.key) * firered_native_prototype::swim::SINK, 0.));
         let swell = 1. + 0.08 * (t * 1.6 + (owner.0.to_bits() % 97) as f32).sin();
         *at = Transform::from_translation(Vec3::new(hip.x, hip.y + 0.02, hip.z)).with_scale(Vec3::splat(swell));
         has.insert(owner.0);
     }
     for (e, root, global, shown) in &swimmers {
         if root.swimming && *shown != Visibility::Hidden && !has.contains(&e) {
-            let hip = global.transform_point(Vec3::new(0., catalog.height(&root.key) * 0.5, 0.));
+            let hip = global.transform_point(Vec3::new(0., catalog.height(&root.key) * firered_native_prototype::swim::SINK, 0.));
             c.spawn((SwimRing(e), Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), Transform::from_translation(Vec3::new(hip.x, hip.y + 0.02, hip.z)), bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
         }
     }
@@ -3378,16 +3384,16 @@ pub(super) fn update(
                         root.seated = seat.is_some();
                         transform.translation.y -= seat.unwrap_or(0.);
                         // C36: a person whose cell is water swims: sunk to the water line (his chest), rocking a little on the swell.
-                        // A swimmer or tuber lies forward at the surface instead (swim::lies), his hip at the water line.
-                        let mut lying = None;
+                        // A swimmer or tuber treads water upright (swim::stance): the same depth, rising, falling and swaying.
+                        let mut treading = None;
                         if thing.is_none() {
                             let cell = firered_native_prototype::Cell(at[0].round() as i32, at[1].round() as i32);
                             if let Some(depth) = firered_native_prototype::swim::sink(s.world.map(&s.game.map), cell, catalog.height(&root.key)) {
                                 let surface = scenery.surface(p.letsgo_scenery, &s.game.map, at[0], at[1]);
-                                if firered_native_prototype::swim::pose(&root.key, true) == firered_native_prototype::swim::Pose::Lying {
-                                    let (y, back) = firered_native_prototype::swim::lie_origin(surface, catalog.height(&root.key));
-                                    transform.translation.y = y + firered_native_prototype::swim::bob(now, f32::from(id));
-                                    lying = Some(back);
+                                if firered_native_prototype::swim::pose(&root.key, true) == firered_native_prototype::swim::Pose::Tread {
+                                    let stance = firered_native_prototype::swim::stance(surface, catalog.height(&root.key), now, f32::from(id));
+                                    transform.translation.y = stance.y;
+                                    treading = Some(stance.roll);
                                 } else {
                                     transform.translation.y = surface - depth + firered_native_prototype::swim::bob(now, f32::from(id));
                                 }
@@ -3398,17 +3404,12 @@ pub(super) fn update(
                         // A turn where FireRed snaps (PA-5), over about the player's own turning time.
                         let goal = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32) + posed);
                         // Last frame's lean of a wave is taken off before the turn is blended, so it does not pile up.
-                        let leaned = Quat::from_rotation_z(-field.actors.wave_pose(id, now - time.delta_secs()).roll)
-                            * if root.swimming { Quat::from_rotation_x(-firered_native_prototype::swim::LIE_PITCH) } else { Quat::IDENTITY };
+                        let leaned = unlean(field.actors.wave_pose(id, now - time.delta_secs()).roll, root.sway);
                         transform.rotation = if root.previous.is_none() { goal }
                             else { (transform.rotation * leaned).slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
-                        root.swimming = lying.is_some();
-                        if let Some(back) = lying {
-                            transform.rotation *= Quat::from_rotation_x(firered_native_prototype::swim::LIE_PITCH);
-                            let phi = (facing.0 as f32).atan2(facing.1 as f32);
-                            transform.translation.x -= back * phi.sin();
-                            transform.translation.z -= back * phi.cos();
-                        }
+                        root.swimming = treading.is_some();
+                        root.sway = treading.unwrap_or(0.);
+                        transform.rotation *= Quat::from_rotation_z(root.sway);
                         // A person who wants a rematch waves (the VS SEEKER's, vs_seeker.rs pose): lifted and leaning as his kind of wave goes.
                         let wave = field.actors.wave_pose(id, now);
                         transform.translation.y += wave.lift;
@@ -3928,7 +3929,7 @@ pub(super) fn update(
         // The rate of a walk or run is the movement's pace over the clip's stride speed (gait.rs), so a planted foot stands.
         let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate * (game_speed / seen_speed) }
             else if resting && playback.current == 0 { firered_native_prototype::sleep_look::SLOW_IDLE } else { 1. };
-        if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(root.pace * if root.swimming && playback.current == 1 { rate * 0.5 } else { rate }); }
+        if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(root.pace * rate); }
         // A clip that slides as it is plays through its curve: the cycle goes round at the rate, the clip is shown where the curve says.
         let warp = catalog.0.get(&root.key).and_then(|m| m.warp.get(playback.current)).and_then(|w| w.as_ref());
         if let (Some(w), true) = (warp, (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none()) {
@@ -4397,7 +4398,7 @@ impl Character {
         }
     }
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, mood: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, in_light: false, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
+        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, sway: 0., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, mood: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, in_light: false, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -5770,9 +5771,9 @@ mod foe_hiding_tests {
 
 /// The shadow of a surfer and his mount (BUG-18d92d0a part 9, the owner's water record): a hard dark shadow of the mount and the rider lay on the
 /// bed seen through the sea, as a swimmer's did before (`SwimRing`, "it would lie on the sea bed seen through the water"). What floats on the water
-/// casts none: the player and the Pokemon he surfs on while he surfs (`surfing`), and every swimmer or tuber (`swim::lies`). Anything else keeps its shadow.
+/// casts none: the player and the Pokemon he surfs on while he surfs (`surfing`), and every swimmer or tuber (`swim::treads`). Anything else keeps its shadow.
 pub(super) fn casts_shadow(role: &Role, key: &str, surfing: bool) -> bool {
-    if firered_native_prototype::swim::lies(key) && !matches!(role, Role::Battle(_)) {
+    if firered_native_prototype::swim::treads(key) && !matches!(role, Role::Battle(_)) {
         return false;
     }
     !(surfing && matches!(role, Role::Player | Role::Mount))
@@ -5944,5 +5945,25 @@ mod film_run_tests {
     #[test]
     fn a_pokemon_that_slides_in_at_a_run_plays_its_run() {
         assert_eq!((super::slide_clip(false, true), super::slide_clip(true, false), super::slide_clip(false, false)), (Some(2), Some(1), None));
+    }
+}
+
+#[cfg(test)]
+mod tread_tests {
+    use super::*;
+
+    /// 600 frames of a turn with the sway put on and taken off again: nothing of it piles up, and the body is never pitched.
+    #[test]
+    fn a_treading_swimmer_s_sway_does_not_pile_up_in_his_turn() {
+        let (goal, dt) = (Quat::from_rotation_y(1.9), 1. / 60.);
+        let (mut turned, mut sway) = (Quat::IDENTITY, 0.);
+        for i in 0..600 {
+            let stance = firered_native_prototype::swim::stance(0., 1.65, i as f32 * dt, 3.);
+            turned = (turned * unlean(0., sway)).slerp(goal, 1. - (-16f32 * dt).exp());
+            sway = stance.roll;
+            turned *= Quat::from_rotation_z(sway);
+        }
+        let (yaw, pitch, roll) = (turned * unlean(0., sway)).to_euler(EulerRot::YXZ);
+        assert!((yaw - 1.9).abs() < 1e-3 && pitch.abs() < 1e-4 && roll.abs() < 1e-4, "{yaw} {pitch} {roll}");
     }
 }
