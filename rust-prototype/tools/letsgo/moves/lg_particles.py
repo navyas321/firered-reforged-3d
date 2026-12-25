@@ -290,12 +290,6 @@ def primitives(d):
         return []
 
 
-def flattened(mesh, size):
-    """`mesh` for an emitter of `size`, as its file gives it: the player sizes a mesh each way (its depth by `size[2]`), so none of
-    that is taken here."""
-    return mesh
-
-
 def _meshes(data, flat):
     """{a primitive's number: its mesh} of a particle file."""
     held = next((s for s in flat if s['tag'] == 'G3PR'), None)
@@ -441,7 +435,7 @@ def read(data, world=False):
                 trail(made, part['tag'], data[part['data']:part['at'] + part['size']])
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
             if mesh:
-                made['mesh'] = flattened(mesh, made['size'])
+                made['mesh'] = mesh
             if parents.get(e['at']) in placed:
                 child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'])
             placed[e['at']] = len(out)
