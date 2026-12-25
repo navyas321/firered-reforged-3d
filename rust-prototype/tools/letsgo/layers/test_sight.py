@@ -184,3 +184,17 @@ def test_one_in_a_room_the_layers_cut_moves_within_it():
     layer = {"cells": {"npc:1": [5, 4]}, "open": [[x, z] for x in range(3, 9) for z in range(3, 6)]}
     _, (moved, left) = judged(zone, place_of(20, 20, [npc(1, (5, 4))]), layer, box(4.6, 6.4, 4.75, 5.5, 2.5))
     assert (moved, left) == (["npc:1"], []) and tuple(layer["cells"]["npc:1"]) in {tuple(c) for c in layer["open"]}
+
+
+def test_a_made_places_left_over_model_is_not_judged(tmp_path, monkeypatch):
+    (tmp_path / "zones").mkdir()
+    (tmp_path / "models").mkdir()
+    (tmp_path / "models" / "t.glb").write_bytes(b"")
+    monkeypatch.setattr(sight.unseen, "parts", lambda path: [("floor", np.array(box(0, 1, 0, 1, 1), float))])
+    (tmp_path / "zones" / "t.json").write_text(json.dumps({"source": None}), encoding="utf-8")
+    assert sight.cover(str(tmp_path), "t", {}) == []
+    (tmp_path / "zones" / "t.json").write_text(json.dumps({"source": "a_file_of_the_game"}), encoding="utf-8")
+    assert len(sight.cover(str(tmp_path), "t", {})) == 1
+    (tmp_path / "zones" / "t.json").write_text(json.dumps({"source": None}), encoding="utf-8")
+    (tmp_path / "dressed").write_text("", encoding="utf-8")      # the second dress wrote it: it is the place's
+    assert len(sight.cover(str(tmp_path), "t", {})) == 1

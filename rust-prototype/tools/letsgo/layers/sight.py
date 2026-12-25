@@ -274,11 +274,15 @@ def found(layer, place, zone, seen_at, field=None):
 
 
 def cover(world, zone_id, cache):
-    """The drawn faces of a zone in its own cells: Let's Go's model and every placed piece but a gate's (a script opens it)."""
+    """The drawn faces of a zone in its own cells: Let's Go's model and every placed piece but a gate's (a script opens it). A place made for
+    this game has a model of its own only from the second dress (world/dressed says that ran): without it a models/<zone>.glb beside the
+    pieces is one left by an older run, and is not read."""
     if zone_id not in cache:
         parts = []
         path = os.path.join(world, "models", "%s.glb" % zone_id)
-        if os.path.isfile(path):
+        with open(os.path.join(world, "zones", "%s.json" % zone_id), encoding="utf-8") as f:
+            copied = json.load(f).get("source")
+        if (copied or os.path.exists(os.path.join(world, "dressed"))) and os.path.isfile(path):
             parts += unseen.parts(path)
         path = os.path.join(world, "models", "%s.json" % zone_id)
         if os.path.isfile(path):
