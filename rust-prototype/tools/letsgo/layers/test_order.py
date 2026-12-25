@@ -1,0 +1,64 @@
+"""Trainers along one way stand in FireRed's order along it, on Let's Go's own spots (anchors.in_line)."""
+import json
+import os
+
+import pytest
+
+import anchors
+import checks
+
+MADE = os.environ.get("FIRERED_MADE_WORLD")
+
+# Nugget Bridge: FireRed's six cells, and Let's Go's spots for them.
+THEIRS = [(12, 19), (10, 22), (12, 25), (10, 28), (12, 31), (5, 21)]
+OURS = [(13, 20), (10, 24), (13, 28), (10, 32), (13, 36), (5, 22)]
+
+
+def test_the_bridge_s_trainers_take_the_spots_in_fire_red_s_order():
+    events = [{"id": "npc:%d" % (i + 2), "kind": "trainer", "at": at} for i, at in enumerate(THEIRS)]
+    spots = {"s%d" % i: {"id": "s%d" % i, "kind": "trainer", "cell": c} for i, c in enumerate(OURS)}
+    backwards = ["s4", "s2", "s1", "s0", "s5", "s3"]      # as met from the far end
+    spot_of = {e["id"]: s for e, s in zip(events, backwards)}
+    cells = {i: spots[s]["cell"] for i, s in spot_of.items()}
+    anchors.in_line(events, cells, spot_of, spots, set(cells.values()))
+    assert [cells[e["id"]] for e in events] == OURS
+    assert [spot_of[e["id"]] for e in events] == ["s%d" % i for i in range(6)]
+
+
+def test_a_run_in_order_and_two_trainers_are_left_alone():
+    events = [{"id": "a", "kind": "trainer", "at": (1, 1)}, {"id": "b", "kind": "trainer", "at": (1, 4)}]
+    spots = {"s": {"id": "s", "kind": "trainer", "cell": (1, 9)}, "t": {"id": "t", "kind": "trainer", "cell": (1, 2)}}
+    cells, spot_of = {"a": (1, 9), "b": (1, 2)}, {"a": "s", "b": "t"}
+    anchors.in_line(events, cells, spot_of, spots, set(cells.values()))
+    assert cells == {"a": (1, 9), "b": (1, 2)}
+
+
+@pytest.mark.skipif(not MADE, reason="FIRERED_MADE_WORLD names no made world")
+def test_no_made_way_has_its_trainers_in_an_order_the_rule_would_set_right():
+    data = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "data")
+    with open(os.path.join(data, "world.json"), encoding="utf-8") as f:
+        maps = {m["id"]: m for m in json.load(f)["maps"]}
+    bad = []
+    for name in sorted(os.listdir(os.path.join(MADE, "layers"))):
+        with open(os.path.join(MADE, "layers", name), encoding="utf-8") as f:
+            top = json.load(f)
+        with open(os.path.join(MADE, "zones", name), encoding="utf-8") as f:
+            spots = {s["id"]: dict(s, cell=tuple(s["cell"])) for s in json.load(f).get("spots", [])}
+        for layer in [top] + top.get("also", []):
+            if layer["firered"] not in maps:
+                continue
+            cells = {i: tuple(c) for i, c in layer["cells"].items()}
+            was = dict(cells)
+            anchors.in_line(anchors.events(maps[layer["firered"]]), cells, dict(layer.get("spots", {})), spots, set(cells.values()))
+            if cells != was:
+                bad.append("%s %s: %s" % (layer["firered"], name, sorted(i for i in cells if cells[i] != was[i])))
+    assert not bad, "%d ways: %s" % (len(bad), bad)
+
+
+def test_a_sight_fire_red_stops_at_a_wall_reaches_the_made_wall_one_cell_farther():
+    place = {"npcs": [{"local_id": 2, "at": [3, 0], "movement": "MOVEMENT_TYPE_FACE_LEFT", "trainer_sight": "2"}]}
+    zone = {"walked": {(x, 0) for x in range(1, 5)}, "spots": []}
+    theirs = {(x, 0) for x in range(1, 4)}      # three wide: two cells before him, then the wall
+    assert checks.reach(place, zone, {"npc:2": (4, 0)}, {}, {}, theirs) == {"npc:2": 3}
+    assert checks.reach(place, zone, {"npc:2": (4, 0)}, {}, {}, theirs | {(0, 0)}) == {}, "FireRed's own way goes on past his sight"
+    assert checks.reach(place, dict(zone, walked=zone["walked"] | {(0, 0)}), {"npc:2": (4, 0)}, {}, {}, theirs) == {}, "a wide place, no rail"

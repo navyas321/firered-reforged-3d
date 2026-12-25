@@ -52,6 +52,7 @@ class Place(NamedTuple):
     currents: list = []  # FireRed's currents and waterfall on the zone's water: [[x, z, way]]
     currents_stopped: list = []  # those its current_stopped layout keeps
     ledges: list = []  # the one-way ledges a zone's rows ask of the maker: [{"cell", "way"}]
+    reach: dict = {}  # trainers who see one cell farther than FireRed's figure, to the far rail: {event: cells}
     off: dict = {}  # keepers drawn off their cell's middle, where Let's Go's own stands: {event: [dx, dz]}
 
 
@@ -351,7 +352,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
                                    ways)[:max(0, place["behaviors"].count(acts.TALL_GRASS) - len(tall))],
                  land, flows,
                  still,
-                 off=anchors.keepers_off(place, made.cells, made.spot_of, data[zone_id]["spots"]))
+                 off=anchors.keepers_off(place, made.cells, made.spot_of, data[zone_id]["spots"]),
+                 reach=checks.reach(place, zone, made.cells, made.spot_of, turned, walked))
 
 
 LEDGE = {">": (1, 0), "<": (-1, 0), "v": (0, 1), "^": (0, -1)}
@@ -521,6 +523,8 @@ def write(got, folder):
             made["gates"] = p.gates
         if p.shown:
             made["shown"] = p.shown
+        if p.reach:
+            made["reach"] = p.reach
         if p.grass:
             made["grass"] = p.grass
         if p.land:
