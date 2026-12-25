@@ -3177,14 +3177,15 @@ pub(super) fn update(
             .filter_map(|a| keys.iter().find(|(id, key)| *id == a.object.local_id && Some(key.as_str()) != foe_trainer2).map(|(id, key)| (*id, key.as_str(), (a.at.0, a.at.1))))
             .collect();
         let cells: Vec<(i32, i32)> = people.iter().map(|p| p.2).collect();
-        let middle = layout.frame.world(Vec3::new(0., 0., -0.3));
-        let battlers: Vec<Vec3> = (0..layout.count()).map(|b| layout.battler(b)).chain((0..if layout.double { 3 } else { 2 }).map(|i| layout.person(i))).collect();
+        let stage_local = layout.local();
+        let battlers: Vec<Vec3> = (0..stage_local.count()).map(|b| stage_local.battler(b)).chain((0..if layout.double { 3 } else { 2 }).map(|i| stage_local.person(i))).collect();
+        let view = battle_onlookers::View { middle: Vec3::new(0., 0., -0.3), eye: stage_local.eye(), aim: stage_local.aim(), lens: stage_local.lens(), battlers: &battlers };
         let red = (s.displayed.x.round() as i32, s.displayed.z.round() as i32);
         // Turned so that the foe the map shows lies ahead, as in the arena; else the way RED faces.
         let foe = talked.and_then(|id| field.actors.actors.iter().find(|a| a.object.local_id == id && a.present)).map(|a| (a.at.0 - red.0, a.at.1 - red.1)).filter(|w| *w != (0, 0));
-        battle_onlookers::ring(&cells, red, foe.unwrap_or((s.game.facing.0 as i32, s.game.facing.1 as i32)), middle, layout.eye(), &battlers)
+        battle_onlookers::ring(&cells, red, foe.unwrap_or((s.game.facing.0 as i32, s.game.facing.1 as i32)), &view)
             .into_iter()
-            .map(|o| (people[o.who].0, people[o.who].1.to_string(), o.at, layout.frame.rot() * o.facing))
+            .map(|o| (people[o.who].0, people[o.who].1.to_string(), layout.frame.world(o.at), layout.frame.rot() * o.facing))
             .collect()
     } else {
         Vec::new()

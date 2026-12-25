@@ -1,19 +1,18 @@
-//! Who of the map's own people stand round a battle in an arena, and where (D-1768). No invented fillers: the people shown on the
-//! map near RED, each at the bearing they had from him on the map, on a ring well outside the battlers. Pure rule; the caller
-//! leaves out the foe and anyone in a running scene.
+//! Who of the map's own people stand round a battle in an arena, and where (D-1768, D-1780). No invented fillers: the people shown
+//! on the map near RED, behind the foe where the battle's first frame sees them, left and right and their order across the picture
+//! as on the map. Pure rule; the caller leaves out the foe and anyone hidden.
 
 use bevy::math::{Quat, Vec3};
 
-/// How near RED (cells) a person has to stand on the map, and how many are taken, the nearest first.
-// The reach is the owner's to choose. In the ten battles of the arena page, on the made maps (a first reading), 8 cells leave five
-// with nobody, one with one and four with two or more; 12 cells: two, three, five; 16 cells: one, one, eight.
-const REACH: f32 = 8.;
+/// How near RED (cells) a person has to stand on the map, and how many are taken, the nearest first. One number for every kind of
+/// place: a person 16 cells off is still seen from the field's camera.
+const REACH: f32 = 16.;
 const MOST: usize = 8;
-/// The ring's radii round the arena's middle (metres): the nearest on the map stands on the inner one.
+/// The ring's two depths from the arena's middle (metres): the nearer half on the map on the inner one.
 const INNER: f32 = 6.5;
 const OUTER: f32 = 8.;
-/// Kept free either side of the home eye's bearing, so that nobody stands in the camera's way.
-const EYE_CLEAR: f32 = 35. * std::f32::consts::PI / 180.;
+/// How much of the picture's half width an onlooker's place may use: a tenth of the width stays spare each side.
+const SEEN: f32 = 0.8;
 /// Between two of them, and from every battler (metres).
 const APART: f32 = 1.2;
 const FROM_BATTLERS: f32 = 2.;
@@ -26,35 +25,96 @@ pub(super) struct Onlooker {
     pub facing: Quat,
 }
 
-/// The ring of a battle. `people` and `red` are cells of the map (x east, y south), `toward` the cell step RED faces at the battle's
-/// start or the way to the foe (only its direction counts), which becomes the arena's forward (-Z); `middle`, `eye` and `battlers` (everyone already on the stage) are the arena's.
-pub(super) fn ring(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i32), middle: Vec3, eye: Vec3, battlers: &[Vec3]) -> Vec<Onlooker> {
-    let off = |p: (i32, i32)| ((p.0 - red.0) as f32, (p.1 - red.1) as f32);
-    let far = |p: (i32, i32)| off(p).0.hypot(off(p).1);
-    let mut near: Vec<usize> = (0..people.len()).filter(|&i| far(people[i]) > 0. && far(people[i]) <= REACH).collect();
-    near.sort_by(|&a, &b| far(people[a]).total_cmp(&far(people[b])));
-    near.truncate(MOST);
-    let (fx, fz) = (toward.0 as f32, toward.1 as f32);
-    let home = (eye.x - middle.x).atan2(eye.z - middle.z);
-    let mut placed: Vec<Onlooker> = Vec::new();
-    for who in near {
-        let (ox, oz) = off(people[who]);
-        // RED's right becomes +X, what lies ahead of him -Z.
-        let (x, z) = (ox * -fz + oz * fx, -(ox * fx + oz * fz));
-        let bearing = x.atan2(z);
-        let radius = INNER + (OUTER - INNER) * ((far(people[who]) - 1.) / (REACH - 1.)).clamp(0., 1.);
-        // Its own bearing, else the nearest one to it that is free.
-        let free = (0..=180).flat_map(|d| [d, -d]).find_map(|d| {
-            let a = bearing + (d as f32).to_radians();
-            let at = middle + Vec3::new(a.sin(), 0., a.cos()) * radius;
-            let from_home = (a - home).sin().atan2((a - home).cos()).abs();
-            let clear = from_home > EYE_CLEAR && placed.iter().all(|o| o.at.distance(at) >= APART) && battlers.iter().all(|b| (at.x - b.x).hypot(at.z - b.z) >= FROM_BATTLERS);
-            clear.then_some(at)
-        });
-        let Some(at) = free else { continue };
-        placed.push(Onlooker { who, at, facing: Quat::from_rotation_y((middle.x - at.x).atan2(middle.z - at.z)) });
+/// The battle's home view and the stage it sees, in the stage's frame: the middle of the arena, the camera and what it looks at, its
+/// vertical lens (degrees), and everyone already on the stage.
+pub(super) struct View<'a> {
+    pub middle: Vec3,
+    pub eye: Vec3,
+    pub aim: Vec3,
+    pub lens: f32,
+    pub battlers: &'a [Vec3],
+}
+
+impl View<'_> {
+    /// The place at `bearing` from the middle (0 the line behind the foe, -Z; positive to the right) and `radius`.
+    fn place(&self, bearing: f32, radius: f32) -> Vec3 {
+        self.middle + Vec3::new(bearing.sin(), 0., -bearing.cos()) * radius
     }
-    placed
+
+    /// Where a point falls across the first frame: -1 the left edge, 1 the right one (16:9).
+    fn across(&self, at: Vec3) -> f32 {
+        let ahead = (self.aim - self.eye).normalize();
+        let right = ahead.cross(Vec3::Y).normalize();
+        let v = at - self.eye;
+        v.dot(right) / (v.dot(ahead) * (self.lens.to_radians() / 2.).tan() * 16. / 9.)
+    }
+
+    /// The bearings (left, right) between which a place at `radius` is in the frame with its spare.
+    fn arc(&self, radius: f32) -> (f32, f32) {
+        let edge = |side: f32| (0..180).map(|d| side * (d as f32).to_radians()).take_while(|&b| self.across(self.place(b, radius)).abs() <= SEEN).last().unwrap_or(0.);
+        (edge(-1.), edge(1.))
+    }
+}
+
+/// Who of `people` takes part: within reach of RED's cell, the nearest first, at most `MOST`; with each, how far (cells).
+fn in_reach(people: &[(i32, i32)], red: (i32, i32)) -> Vec<(usize, f32)> {
+    let far = |p: (i32, i32)| ((p.0 - red.0) as f32).hypot((p.1 - red.1) as f32);
+    let mut near: Vec<(usize, f32)> = people.iter().enumerate().map(|(i, &p)| (i, far(p))).filter(|&(_, d)| d > 0. && d <= REACH).collect();
+    near.sort_by(|a, b| a.1.total_cmp(&b.1));
+    near.truncate(MOST);
+    near
+}
+
+/// The bearing a person had from RED on the map, from the line towards the foe: `step` is the cell offset from RED, `toward` the way
+/// that becomes the arena's forward. -180 to 180 degrees (in radians), positive to RED's right.
+fn bearing_of(step: (i32, i32), toward: (i32, i32)) -> f32 {
+    let (ox, oz) = (step.0 as f32, step.1 as f32);
+    let (fx, fz) = (toward.0 as f32, toward.1 as f32);
+    (ox * -fz + oz * fx).atan2(ox * fx + oz * fz)
+}
+
+/// `bearing` pressed into the arc: each side by its own factor, so that left stays left and the order stays.
+fn folded(bearing: f32, arc: (f32, f32)) -> f32 {
+    bearing / std::f32::consts::PI * if bearing < 0. { -arc.0 } else { arc.1 }
+}
+
+/// The ring of a battle. `people` and `red` are cells of the map (x east, y south), `toward` the cell step RED faces at the battle's
+/// start or the way to the foe (only its direction counts).
+pub(super) fn ring(people: &[(i32, i32)], red: (i32, i32), toward: (i32, i32), view: &View) -> Vec<Onlooker> {
+    let near = in_reach(people, red);
+    let inner = near.len().div_ceil(2);
+    // (who, the bearing folded into its own depth's arc, the radius), left to right as on the map
+    let mut row: Vec<(usize, f32, f32, f32)> = near.iter().enumerate().map(|(n, &(who, _))| {
+        let radius = if n < inner { INNER } else { OUTER };
+        let was = bearing_of((people[who].0 - red.0, people[who].1 - red.1), toward);
+        (who, was, folded(was, view.arc(radius)), radius)
+    }).collect();
+    row.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let step = 0.5_f32.to_radians();
+    let free = |at: Vec3, placed: &[(usize, Vec3, f32)]| placed.iter().all(|p| p.1.distance(at) >= APART) && view.battlers.iter().all(|b| (at.x - b.x).hypot(at.z - b.z) >= FROM_BATTLERS);
+    // From the left, each at its bearing or the next free one to the right of the one before in the picture.
+    let mut placed: Vec<(usize, Vec3, f32)> = Vec::new();
+    for &(who, _, wanted, radius) in &row {
+        let after = placed.last().map(|p| view.across(p.1));
+        let mut b = wanted;
+        while b < std::f32::consts::PI && !(after.is_none_or(|x| view.across(view.place(b, radius)) > x) && free(view.place(b, radius), &placed)) {
+            b += step;
+        }
+        placed.push((who, view.place(b, radius), b));
+    }
+    // Where that ran out of the picture on the right, from the right: each back to the left of the one after it.
+    if placed.iter().zip(&row).any(|(p, r)| p.2 > view.arc(r.3).1) {
+        placed.clear();
+        for &(who, _, wanted, radius) in row.iter().rev() {
+            let before = placed.last().map(|p| view.across(p.1));
+            let mut b = wanted.min(view.arc(radius).1);
+            while b > -std::f32::consts::PI && !(before.is_none_or(|x| view.across(view.place(b, radius)) < x) && free(view.place(b, radius), &placed)) {
+                b -= step;
+            }
+            placed.push((who, view.place(b, radius), b));
+        }
+    }
+    placed.into_iter().map(|(who, at, _)| Onlooker { who, at, facing: Quat::from_rotation_y((view.middle.x - at.x).atan2(view.middle.z - at.z)) }).collect()
 }
 
 #[cfg(test)]
@@ -62,50 +122,76 @@ mod tests {
     use super::*;
 
     const MIDDLE: Vec3 = Vec3::new(0., 0., -0.3);
-    const EYE: Vec3 = Vec3::new(0.9, 1.5, 5.6);
     const BATTLERS: [Vec3; 4] = [Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -2.2), Vec3::new(-0.3, 0., 3.9), Vec3::new(0.3, 0., -4.5)];
 
-    fn ring_of(people: &[(i32, i32)], toward: (i32, i32)) -> Vec<Onlooker> {
-        ring(people, (10, 10), toward, MIDDLE, EYE, &BATTLERS)
+    fn view() -> View<'static> {
+        View { middle: MIDDLE, eye: Vec3::new(0.9, 1.5, 5.6), aim: Vec3::new(-0.1, 0.45, -1.0), lens: 42., battlers: &BATTLERS }
     }
 
-    fn degrees_from_eye(at: Vec3) -> f32 {
-        let a = (at - MIDDLE).x.atan2((at - MIDDLE).z) - (EYE - MIDDLE).x.atan2((EYE - MIDDLE).z);
-        a.sin().atan2(a.cos()).abs().to_degrees()
+    /// The ten battles of the arena page on the made maps: RED's way to the foe, and the people within reach as steps from him.
+    const BATTLES: [((i32, i32), &[(i32, i32)]); 10] = [
+        ((0, -1), &[]),
+        ((1, 0), &[(3, 0), (-7, 2), (9, 7), (10, -8)]),
+        ((-1, 0), &[(-4, -4), (-4, 4), (-1, 8), (-1, -8), (-9, -6), (-1, -14)]),
+        ((-1, 0), &[(3, 8), (10, 0)]),
+        ((0, -1), &[(-7, 2), (-10, -12)]),
+        ((0, -1), &[(-1, -3), (-7, 0), (-11, 0), (-2, 15)]),
+        ((0, -1), &[(1, 8), (2, 14), (5, 14)]),
+        ((0, -1), &[(-1, 10), (12, -2), (8, 10), (15, 4)]),
+        ((0, -1), &[(10, 10)]),
+        ((0, 1), &[(2, -1), (-3, 0), (-1, 4), (1, 6)]),
+    ];
+
+    #[test]
+    fn over_the_page_s_ten_battles_every_ring_is_seen_in_its_order_and_clear() {
+        let view = view();
+        let mut sizes = [0; 3];
+        for (battle, (toward, people)) in BATTLES.iter().enumerate() {
+            let got = ring(people, (0, 0), *toward, &view);
+            sizes[got.len().min(2)] += 1;
+            assert_eq!(got.len(), people.len().min(MOST), "battle {battle}: somebody was left out");
+            for (n, o) in got.iter().enumerate() {
+                let out = (o.at.x - MIDDLE.x).hypot(o.at.z - MIDDLE.z);
+                assert!((out - INNER).abs() < 0.01 || (out - OUTER).abs() < 0.01, "battle {battle}: {out} m out");
+                assert!(view.across(o.at).abs() <= 1., "battle {battle}: out of the first frame at {:?}", o.at);
+                assert!(BATTLERS.iter().all(|b| o.at.distance(*b) >= FROM_BATTLERS), "battle {battle}: on a battler");
+                assert!((o.facing * Vec3::Z).dot((MIDDLE - o.at).normalize()) > 0.99);
+                for p in &got[n + 1..] {
+                    assert!(o.at.distance(p.at) >= APART, "battle {battle}: two too near");
+                    let was = |who: usize| bearing_of(people[who], *toward);
+                    assert!(was(o.who) == was(p.who) || (was(o.who) < was(p.who)) == (view.across(o.at) < view.across(p.at)), "battle {battle}: the order across the picture broke");
+                }
+            }
+        }
+        assert_eq!(sizes, [1, 1, 8], "rings with nobody, one, two or more");
     }
 
     #[test]
-    fn a_crowd_stands_round_the_arena_clear_of_the_camera_the_battlers_and_each_other() {
-        // Twelve people, some out of reach and several behind RED (the camera's side).
-        let people = [(10, 11), (10, 12), (11, 12), (9, 12), (13, 10), (7, 10), (10, 6), (14, 6), (6, 14), (10, 13), (10, 19), (19, 10)];
-        let got = ring_of(&people, (0, -1));
-        assert_eq!(got.len(), 8, "the nearest eight");
-        assert!(got.iter().all(|o| o.who < 10), "nobody farther than eight cells");
-        for (n, o) in got.iter().enumerate() {
-            let out = (o.at.x - MIDDLE.x).hypot(o.at.z - MIDDLE.z);
-            assert!((6.49..=8.01).contains(&out), "{out} m out");
-            assert!(degrees_from_eye(o.at) >= 35., "in the home eye's way");
-            assert!(BATTLERS.iter().all(|b| o.at.distance(*b) >= 2.));
-            assert!(got.iter().skip(n + 1).all(|p| o.at.distance(p.at) >= 1.2));
-            assert!((o.facing * Vec3::Z).dot((MIDDLE - o.at).normalize()) > 0.99, "it faces the middle");
-        }
+    fn only_those_within_reach_take_part_the_nearest_first() {
+        let people = [(10, 26), (10, 10), (10, 27), (11, 10)];
+        assert_eq!(in_reach(&people, (10, 10)), [(3, 1.), (0, 16.)], "RED's own cell and the seventeenth are not in");
+        assert_eq!(in_reach(&[(11, 10); 12], (10, 10)).len(), MOST);
     }
 
-    // The map's own arrangement turned into the arena: what was on RED's left stays on the left, whichever way he faced.
     #[test]
-    fn each_keeps_the_bearing_it_had_from_red() {
-        for (toward, left) in [((0, -1), (6, 10)), ((1, 0), (10, 6)), ((0, 1), (14, 10)), ((-1, 0), (10, 14))] {
-            let got = ring_of(&[left], toward);
-            assert!(got[0].at.x < -6., "left of a RED facing {toward:?} is {:?}", got[0].at);
-            assert!((got[0].at.z - MIDDLE.z).abs() < 0.01);
-        }
-        let ahead = ring_of(&[(10, 7)], (0, -1));
-        assert!(ahead[0].at.z < -6. && ahead[0].at.x.abs() < 0.01);
+    fn a_bearing_is_told_from_the_line_to_the_foe_and_folded_side_by_side() {
+        assert_eq!(bearing_of((0, -1), (0, -1)), 0., "straight ahead of him");
+        assert!((bearing_of((8, 0), (0, -1)) - std::f32::consts::FRAC_PI_2).abs() < 0.001, "on his right");
+        assert!((bearing_of((0, 8), (1, 0)) - std::f32::consts::FRAC_PI_2).abs() < 0.001, "whichever way he faced");
+        assert_eq!(folded(std::f32::consts::PI, (-1., 0.8)), 0.8);
+        assert_eq!(folded(-std::f32::consts::FRAC_PI_2, (-1., 0.8)), -0.5);
+    }
+
+    #[test]
+    fn the_arc_is_what_the_first_frame_sees_behind_the_foe() {
+        let view = view();
+        let (left, right) = view.arc(7.);
+        assert!(left < -0.7 && right > 0.5 && -left > right, "the view looks left of straight ahead: {left} {right}");
     }
 
     #[test]
     fn nobody_near_means_nobody() {
-        assert!(ring_of(&[(30, 30)], (0, -1)).is_empty());
-        assert!(ring_of(&[], (0, -1)).is_empty());
+        assert!(ring(&[(30, 30)], (10, 10), (0, -1), &view()).is_empty());
+        assert!(ring(&[], (10, 10), (0, -1), &view()).is_empty());
     }
 }
