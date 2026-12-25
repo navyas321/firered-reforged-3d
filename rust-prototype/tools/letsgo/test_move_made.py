@@ -358,6 +358,24 @@ def test_an_unshaded_effect_models_material_keeps_its_rim_light(tmp_path):
         'models/made.glb': {'glowing': {'rim': [1.0, 2.0, 0.0], 'power': 3.0}}}
 
 
+def test_a_material_looked_up_by_facing_wears_the_first_constant_as_a_glint_down_its_middle():
+    whip = {'name': 'sh_base01', 'shader': 'FxDefault01', 'switches': {'Tex01Enable': True, 'SubColor_Tex1Enable': True},
+            'values': {'Tex01_UVW': 1}, 'colors': {'ConstantColor01': (1.0, 1.0, 1.0), 'ConstantColor02': (0.032, 0.032, 0.032),
+                                                  'Shadow_Color': (0.294, 0.294, 0.294)}}
+    assert made.look_of([whip]) == {'sh_base01': {'rim': [0.968, 0.968, 0.968], 'power': 4.0, 'inner': True}}
+
+
+def test_an_effect_models_fading_sheet_keeps_its_alpha_keys_and_draws_over():
+    sheet = {'name': 'sh_base02', 'shader': 'FxMulti01', 'switches': {'DepthTest': False}, 'values': {'Alpha_Multiply': 0}, 'colors': {}}
+    other = {'name': 'sh_base03', 'shader': 'FxMulti01', 'switches': {}, 'values': {}, 'colors': {}}
+    held = {'fol': {'file': 'models/fol.glb', 'source': 'fol/fol.gfbmdl', 'animation': 'anm/fol.gfbanmcfg'}}
+    moving = {'fps': 60, 'materials': {'sh_base02': {'Alpha_Multiply': {'kind': 2, 'keys': [[0, 0.06], [7, 1.0], [20, 1.0], [31, 0.0]]}}}}
+    out = made.looks_of({'fol.gfbmdl': 'models/fol.glb'}, held, lambda source: [sheet, other], lambda animation: moving)
+    assert out['models/fol.glb']['sh_base02'] == {'rim': [0.0, 0.0, 0.0], 'power': 1.0, 'through': True,
+                                                 'alpha': [[0.0, 0.06], [0.117, 1.0], [0.333, 1.0], [0.517, 0.0]]}
+    assert out['models/fol.glb']['sh_base03'] == {'rim': [0.0, 0.0, 0.0], 'power': 1.0}
+
+
 def test_a_models_own_animation_settings_named_as_it_is_made_leave_nothing_out():
     model = {'do': 'model', 'at': 2, 'to': 9, 'handle': 3, 'file': 'x/made_hand.gfbmdl'}
     settings = lambda at, name: {'do': 'model_config', 'at': at, 'to': at, 'handle': 3, 'file': 'anm/%s.gfbanmcfg' % name}

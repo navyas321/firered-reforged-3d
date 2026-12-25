@@ -368,21 +368,6 @@ pub fn ground_brightness(look: &Look) -> f32 {
     lit(look) / lit(&look_at(NOON)).max(1.)
 }
 
-/// The ground is drawn darker at night than its lights alone give: the picture of the field at 23:00 (and of a battle in it) has the
-/// grass at about 0.14 of its noon light where `ground_brightness` says 0.37, i.e. the lights' value to this power (the toon ramp and
-/// the grass's own shading take the lights' level twice over). 1 at noon, so nothing changes by day.
-const GROUND_SHADE: f32 = 1.5;
-pub fn ground_seen(look: &Look) -> f32 {
-    ground_brightness(look).clamp(0., 1.).powf(GROUND_SHADE)
-}
-
-/// How much of the models' light the floor of TD-8 gives that the ground beside it does not have (0 at noon, where the two are the
-/// same; at most 0.65): people, Pokemon and trees are drawn this much darker (`letsgo_material::dim_models`) so that they sit in the
-/// night as the grass does, lit by the light of the scene, not by the floor.
-pub fn model_dim(look: &Look) -> f32 {
-    (1. - ground_seen(look) / model_brightness(look).max(0.01)).clamp(0., 0.65)
-}
-
 #[cfg(test)]
 mod tests {
     /// The ground is lit warm at dusk: at 18:30 the ambient light has more red than blue (the reel showed day-green grass under an orange sky), and at noon and at
@@ -495,26 +480,6 @@ mod tests {
         assert!(night.moon && night.light_colour[2] > night.light_colour[0], "a cool moon");
         assert!(night.light_illuminance < 0.25 * noon.light_illuminance, "a weaker one");
         assert!(look_at(12.).light_illuminance == 3400. && !look_at(12.).moon);
-    }
-
-    /// The models sit in the scene's light: drawn `model_dim` darker, a model is exactly as bright as the ground beside it at every hour
-    /// where the floor held it up, and nothing changes at noon or indoors.
-    #[test]
-    fn models_sit_in_the_night_as_the_ground_does() {
-        assert_eq!(model_dim(&look_at(NOON)), 0.);
-        assert_eq!(model_dim(&indoors()), 0.);
-        let mut dimmed = 0;
-        for m in 0..=1440 {
-            let look = look_at(m as f32 / 60.);
-            let d = model_dim(&look);
-            if d > 0. && d < 0.65 {
-                dimmed += 1;
-                let seen = model_brightness(&look) * (1. - d);
-                assert!((seen - ground_seen(&look)).abs() < 0.01, "{}: a model at {seen}, the ground at {}", look.hour, ground_seen(&look));
-            }
-        }
-        assert!(dimmed > 300, "the night is dimmed ({dimmed})");
-        assert!(model_dim(&look_at(0.)) > 0.1, "at midnight the floor is taken off: {}", model_dim(&look_at(0.)));
     }
 
     /// TD-8: at no hour are the models lit under the floor; and the light never jumps from one minute to the next.

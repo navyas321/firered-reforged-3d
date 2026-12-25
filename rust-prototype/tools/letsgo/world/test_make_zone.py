@@ -1692,25 +1692,25 @@ def test_a_room_s_sheet_of_tints_is_multiplied_twice_as_strong(tmp_path, monkeyp
         assert seen(str(tmp_path / (name + '.png'))) is expected, name
 
 
-def test_a_harbour_s_hall_stands_in_fire_red_s_blocked_cells_south_of_its_door(tmp_path):
-    """The Sevii harbours are walked into going south: FireRed's red roof over the water is a building. It was left out as a way through."""
-    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~.###.~~~~', '~~~~#####~~~~', '~~~~#####~~~~', '~~~~~~~~~~~~~']
-    zone = dict(zone='isle', kind='town', width=13, height=8, cells=cells, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
+def test_a_harbour_s_ferry_house_is_a_low_house_as_wide_as_fire_red_s_cells_with_its_front_at_the_door(tmp_path):
+    """The Sevii harbours are walked into going south: FireRed's flat red roof over the water is a low house. It was Cerulean's gym, of which
+    only the glass showed."""
+    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~~###~~~~~'] + ['~~~~~~~~~~~~~'] * 6
+    zone = dict(zone='isle', kind='town', width=13, height=11, cells=cells, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
     asked = []
 
-    class Halls:
+    class Houses:
         def building(self, source, to, *cut):
             asked.append(to)
-            return 'pieces/hall.glb', set(), (-2.0, -2.5, 3.0, 0.5), 0.0, None
-
-        def piece(self, *a, **k):
-            return None
-    rows, _, taken = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Halls())
+            return 'pieces/house.glb', set(), (-2.0, -3.0, 3.0, 1.0), 0.0, None
+    rows, _, taken = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Houses())
     with open(make_zone.DRESS, encoding='utf-8') as f:
-        assert asked == [json.load(f)['buildings']['hall']['door']]
-    assert [row['house'] for row in rows] == ['isle:door:0'] and rows[0]['at'][0] == 6.5 and rows[0]['at'][2] > 4.5
-    walked = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.'}
-    assert taken and not taken & walked, 'the hall stands on the blocked cells and on no walked one'
+        assert asked == [json.load(f)['buildings']['ferry']['door']]
+    row, size = rows[0], 0.6
+    assert len(rows) == 1 and row['house'] == 'isle:door:0' and row['turn'] == 180 and row['scale'] == [size] * 3, 'three cells, a house five wide'
+    # turned half round about its own place: its front edge is at the door's south edge, its middle over the three cells
+    assert row['at'][2] - size * (1.0 - 0.5) == 4 and row['at'][0] - size * ((-2.0 + 3.0) / 2 - 0.5) == 6.5
+    assert {(5, 4), (6, 4), (7, 4)} <= taken
 
 
 def test_what_is_read_of_one_model_is_let_go_before_the_next_zone_is_made(tmp_path, monkeypatch):
@@ -1772,23 +1772,6 @@ def test_a_fire_red_building_with_no_door_is_built_and_no_roof_cell_is_left_bare
     out = make_zone.dressed(zone, dress, taken)
     hedged = {(int(row['at'][0]), int(row['at'][2])) for row in out if row['model'] == 'pieces/hedge.glb'}
     assert roof - taken - hedged == set() and (9, 3) in hedged
-
-
-def test_a_harbour_s_hall_is_full_size_where_its_blocked_cells_are_few(tmp_path):
-    """One Island's hall stood at 0.3 of its size, a toy: a building is never made smaller than Let's Go's. Three blocked cells under the pier's
-    door, water round them: the hall stands there whole, its north edge at the door, on no walked cell. (This test asked for a hall shrunk
-    into the blocked cells before.)"""
-    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~~###~~~~~'] + ['~~~~~~~~~~~~~'] * 6
-    zone = dict(zone='isle', kind='town', width=13, height=11, cells=cells, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
-
-    class Halls:
-        def building(self, source, to, *cut):
-            return 'pieces/hall.glb', set(), (-3.0, -4.0, 4.0, 1.0), 0.0, None
-    rows, _, taken = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Halls())
-    walked = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.'}
-    assert rows[0]['house'] == 'isle:door:0' and rows[0]['scale'] == [1, 1, 1] and not taken & walked
-    assert min(z for _, z in taken) == 4 and {(5, 4), (6, 4), (7, 4)} <= taken, 'it stands on FireRed\'s cells, up to the door'
-
 
 
 def test_a_harbour_s_roof_is_its_hall_s_and_no_second_house_stands_in_the_sea(tmp_path):
@@ -2125,6 +2108,11 @@ def test_the_route_s_dress_makes_a_path_tile_for_every_set_of_grass_sides(tmp_pa
     dress, files = make_zone.kind_dress('romfs', str(tmp_path), str(tmp_path), 'route')
     assert sorted(dress['path_sides']) == list(range(1, 16)) and len(set(dress['path_sides'].values())) == 15
     assert set(dress['path_sides'].values()) <= files and dress['wall_scale'] == 1
+    # road001 names `soil01_com` only as the floor's second layer: no strips there. Sevii's sand is a cell or two wide, and strips open to
+    # grass on three sides made each cell a diamond (Memorial Pillar's patch)
+    model['materials'] = [floor] + [dict(name=n) for n in ('trunk', 'crown')]
+    dress, files = make_zone.kind_dress('romfs', str(tmp_path), str(tmp_path), 'route')
+    assert 'path_sides' not in dress
 
 
 def test_a_way_through_with_no_building_gets_let_s_go_s_doorway_behind_its_cell():
@@ -2425,6 +2413,9 @@ def test_an_emission_material_of_let_s_go_s_glows_by_its_picture_and_colour(tmp_
     out = {m['name']: m for m in j['materials']}
     assert out['ball']['emissiveFactor'] == [1.0, 0.44, 0.0] and 'emissiveTexture' in out['ball']
     assert out['dark']['emissiveFactor'] == [0.25, 0.25, 0.25]
+    # a strength over 1 is the file's own too (the lamps' globes say 10): held at 1 they stood mid blue by day beside Let's Go's white
+    assert out['ball']['extensions']['KHR_materials_emissive_strength'] == dict(emissiveStrength=1.1)
+    assert 'extensions' not in out['dark'] or 'KHR_materials_emissive_strength' not in out['dark']['extensions']
     assert 'emissiveFactor' not in out['plain'] and 'emissiveTexture' not in out['plain']
 
 
@@ -2609,6 +2600,36 @@ def test_a_harbour_hall_stands_over_water_and_not_on_squares_of_lawn():
     assert feet == {(5, 1), (4, 2), (5, 2), (6, 2)}
     assert make_zone.flooded(cells, feet) == ['~~~~...~~~~', '~~~~.~.~~~~', '~~~~~~~~~~~', '~~~~~~~~~~~']
     assert make_zone.harbour_feet(dict(zone, doors=[dict(cells=[[5, 0]], to='isle_house', dir='south')])) == set()
+
+
+def test_a_cell_nobody_can_reach_beside_the_hall_is_water_too():
+    """Two Island: under the hall's eaves FireRed marks a cell each side walked, with water and wall all round: lawn squares at the pier's corners."""
+    cells = ['~~~~...~~~~', '~~~~~.~~~~~', '~~~~.#.~~~~', '~~~~###~~~~', '~~~~~~~~~~~']
+    zone = dict(zone='isle', kind='town', cells=cells, doors=[dict(cells=[[5, 1]], to='isle_harbor', dir='south')])
+    assert make_zone.harbour_feet(zone) == {(4, 2), (5, 2), (6, 2), (4, 3), (5, 3), (6, 3)}
+    assert (5, 1) not in make_zone.harbour_feet(zone)
+
+
+def test_the_ground_under_a_lone_boulder_is_the_ground_round_it():
+    """Green Path: the boulder stood on a square of lawn in the sand."""
+    zone = dict(zone='path', kind='route', cells=['...', '.#.', '...'], walls=['   ', ' r ', '   '], floor=['sss', 'sgs', 'sss'])
+    assert make_zone.under_boulders(zone) == ['sss', 'sss', 'sss']
+    assert make_zone.under_boulders(dict(zone, walls=['   '] * 3)) == ['sss', 'sgs', 'sss']
+
+
+def test_a_boulder_at_the_water_s_edge_is_one_rock_too_and_a_sea_rock_stays():
+    """Green Path's west edge: two cells of rock over two of rocky shore stood as a brown block with a lawn top."""
+    cells = ['~....', '~##..', '~##..', '~....', '~~~~~', '~##~~', '~~~~~']
+    walls = [' ' * 5, ' ww  ', ' rr  ', ' ' * 5, ' ' * 5, ' rr  ', ' ' * 5]
+    zone = dict(zone='path', kind='route', cells=cells, walls=walls)
+    assert [(sorted(group), side) for group, _, _, side in make_zone.boulder_blocks(zone)] == [([(1, 1), (1, 2), (2, 1), (2, 2)], 2)]
+
+
+def test_a_boulder_stands_level_with_the_ground_beside_it_and_in_no_pit():
+    """Green Path's west boulder: FireRed's rock cells lie at the water's height, so their floor was a pit with a sand rim full of water."""
+    zone = dict(zone='path', kind='route', cells=['~...', '~##.', '~##.', '~...'], walls=['    ', ' ww ', ' rr ', '    '],
+                heights=[[0, 31, 31, 31], [0, 0, 0, 31], [0, 0, 31, 31], [0, 31, 31, 31]])
+    assert [row[1:3] for row in make_zone.boulder_heights(zone)[1:3]] == [[31, 31], [31, 31]]
 
 
 def test_the_two_rooms_door_and_escalator_have_their_let_s_go_piece_on_fire_red_s_cells():
@@ -4276,3 +4297,98 @@ def test_a_slanted_barrier_reads_as_one_line():
     assert sorted((turn, length) for _, turn, length, _ in got) == [(45, 1.4142), (90, 2), (315, 1.4142)]
     assert [turn for _, turn, _, _ in make_zone.lengths([[1, 1], [3, 3]], slanted=True)] == [0, 0]
     assert len(make_zone.lengths([[43, 23], [44, 24]])) == 2, "a shutter stays cell by cell"
+
+
+def test_a_barrier_of_ours_stops_at_lets_go_s_fence():
+    """Cerulean row 39 ran straight through Let's Go's white fence, and Route 16's last piece into it."""
+    fence = lambda x0, x1, z0, z1: [(x0, -0.5, z0), (x1, 0.2, z0), (x1, 0.2, z1)]
+    across = [fence(30.6, 30.7, 38.0, 41.0)]      # north to south, through the run's last cell
+    assert make_zone.clear_of_fences((28.5, 39.5), 0, 5, -0.5, across) == ((28.25, 39.5), 4.5)
+    assert make_zone.clear_of_fences((28.5, 39.5), 0, 5, -0.5, []) == ((28.5, 39.5), 5)
+    along = [fence(26.0, 31.0, 39.45, 39.55)]
+    assert make_zone.clear_of_fences((28.5, 39.5), 0, 5, -0.5, along) is None, "Let's Go's fence shuts the line already"
+    beside = [fence(26.0, 31.0, 40.4, 40.5)]
+    assert make_zone.clear_of_fences((28.5, 39.5), 0, 5, -0.5, beside) == ((28.5, 39.5), 5)
+    slant = make_zone.clear_of_fences((11.0, 8.0), 315, 1.4142, 0.0, [[(11.3, 0.0, 7.0), (11.4, 0.9, 9.0), (11.4, 0.9, 7.0)]])
+    assert slant and slant[1] < 1.2 and slant[0][0] < 11.0, slant
+
+
+def test_a_flight_that_climbs_a_whole_cell_in_one_wears_a_stair_as_high():
+    """Bond Bridge: the stair is half a cell high, and on a climb of one the slope's lawn stood open above it."""
+    zone = dict(kind='route', cells=['.', '.', '.'], heights=[[131], [81], [31]], floor=['g', 's', 'g'], floor_kinds={'g': 'grass', 's': 'stairs'})
+    cuts = {part: ('s', 0.0) for part in ('narrow_left', 'narrow_right')}
+    piece = make_zone.stair_pieces(zone, cuts)[0]
+    assert piece['scale'][1] == 2.0
+    assert abs(piece['at'][1] - (0.31 + make_zone.STAIR_PROUD)) < 1e-6 and piece['at'][1] + 0.5 * piece['scale'][1] >= 1.31
+
+
+def test_memorial_pillar_keeps_its_pillar_in_its_cells_with_sand_round_it(tmp_path, monkeypatch):
+    """The pillar asked its stone by the material name's beginning (`searock`) where this rule took whole names only: no piece, and its cells
+    stood empty on the sand. A made-up Memorial Pillar: path cells all round the pillar's own, and a source whose stone is `searock02_com`."""
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'road019.json').write_text(json.dumps(dict(source={'pack': 'x'})))
+    tex = folder(tmp_path / 'tex', ice=(150, 190, 230, 255))
+    colours = {}
+    model = dict(textures=['ice'], materials=[dict(name='searock02_com', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors=colours)],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((0, 0), (100, 0), (0, 100)))])
+    settings = [dict(name='searock02_com', shader='FieldObjectShader', switches={}, values={}, colors=colours, render={},
+                     maps=[dict(slot='Texture01', picture='ice', sampler={})])]
+    monkeypatch.setattr(make_zone, 'read_source', lambda *a: (model, settings, tex))
+    pieces = make_zone.Pieces('', str(tmp_path), str(tmp_path))
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        row = json.load(f)['furnished']['memorial_pillar'][0]
+    x, z, w, d = row['cells']
+    cells = [''.join('#' if x <= cx < x + w and z <= cz < z + d else '.' for cx in range(x + w + 3)) for cz in range(z + d + 3)]
+    said = []
+    for of in (row['of'], ['road019', 'searock']):      # the table's own ask, and a name by its beginning
+        assert pieces.worn_rule(row['rule'], *of), of
+    out, _, taken = make_zone.furnished(dict(zone='memorial_pillar', width=len(cells[0]), height=len(cells), cells=cells), pieces, said.append)
+    assert not said and [r['at'] for r in out] == [[x + w / 2, 0.0, z + d / 2]]
+    assert taken == {(cx, cz) for cx in range(x, x + w) for cz in range(z, z + d)}
+
+
+def test_a_red_flower_cell_holds_a_flower_patch_about_the_cells_size():
+    """Let's Go's patch is 0.37 of a cell and lay as a few specks where FireRed draws a bush that fills its cell; its foot stays on the ground."""
+    zone = dict(zone='path', kind='route', cells=['...', '...', '...'], flowers=[(1, 1)])
+    lift = -3.5535      # the piece's own lift: its vertices stand 3.5675 above its origin
+    out = make_zone.dressed(zone, dict(floor={'ground': 'pieces/g.glb'}, flower=('pieces/f.glb', lift)), ground=False)
+    row = next(r for r in out if r['model'] == 'pieces/f.glb')
+    assert row['scale'] == [2.4, 2.4, 2.4]
+    assert abs(row['at'][1] + 2.4 * (0.014 - lift) - 0.014) < 1e-3
+
+
+def test_a_gate_a_sleeper_shuts_has_no_piece():
+    """The cells a sleeping Snorlax lies on till the flute are a gate of `make: none`: nothing is stood on them, and no door's model."""
+    class Pieces:
+        def piece(self, *a, **k):
+            raise AssertionError('no model is asked for')
+
+    assert make_zone.gate_pieces(dict(cells=[[14, 70]], make='none'), dict(zone='road012'), Pieces(), print) == ([], set())
+
+
+def test_a_town_s_wood_stands_one_tree_to_each_of_fire_red_s_two_by_two():
+    """Two Island (30..39,13..14): five of FireRed's firs, each two cells by two, stood as twenty trees in two rows before the camera."""
+    zone = dict(zone='isle', kind='town', cells=['......', '######', '######', '......'], walls=['      ', 'tttttt', 'tttttt', '      '])
+    out = make_zone.dressed(zone, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
+    assert sorted((r['at'][0], r['at'][2], r['scale'][0]) for r in out if r['model'] == 'w') == [(1.0, 2.0, 0.75), (3.0, 2.0, 0.75), (5.0, 2.0, 0.75)]
+    one = dict(zone='isle', kind='town', cells=['...', '###', '...'], walls=['   ', 'ttt', '   '])
+    out = make_zone.dressed(one, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
+    assert sorted(r['at'][0] for r in out if r['model'] == 'w') == [0.5, 1.5, 2.5], 'a line one deep keeps a tree a cell'
+
+
+def test_dotted_hole_stands_pale_as_fire_red_s_does():
+    """FireRed draws it in Navel Rock's tiles but in pale grey stone: by the tiles' cave set its floor was Cerulean Cave's dark blue-green."""
+    for floor in ('1f', 'b1f', 'b4f', 'sapphire_room'):
+        zone = dict(kind='cave', zone='dotted_hole_' + floor, tileset='navel_rock')
+        assert make_zone.dress_kind(zone) == 'cave_seafoam', floor
+    assert make_zone.dress_kind(dict(kind='cave', zone='navel_rock_1f', tileset='navel_rock')) == 'cave_cerulean'
+
+
+def test_the_trunk_row_under_a_town_s_two_by_two_is_the_same_tree():
+    """Two Island (30..39,13..15): FireRed's one row of firs is three rows of tiles (crown, middle, base); the base stood as a second rank of firs before the camera."""
+    stood = lambda rows: sorted((r['at'][0], r['at'][2]) for r in make_zone.dressed(
+        dict(zone='isle', kind='town', cells=rows, walls=[''.join('t' if c == '#' else ' ' for c in r) for r in rows]),
+        dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False) if r['model'] == 'w')
+    assert stood(['....', '####', '####', '####', '....']) == [(1.0, 3.0), (3.0, 3.0)]
+    # five deep: a tree, then a tree with its base
+    assert stood(['..', '##', '##', '##', '##', '##', '..']) == [(1.0, 2.0), (1.0, 5.0)]

@@ -131,3 +131,12 @@ def test_a_hot_springs_floor_is_sunk_so_that_bathers_stand_in_it():
     got = added_cells.applied(place(['...'], {(1, 0): 0x28}), dict(zone(['...']), spots=[{'cell': [1, 0], 'at': [1.5, 0, 0.5]}]))
     assert got['bath'] == [[1, 0]] and got['heights'] == [[0, -added_cells.BATH, 0]]
     assert got['spots'][0]['at'][1] == -added_cells.BATH / 100
+
+
+def test_a_cave_s_mouth_wears_the_ground_that_leads_into_it():
+    """Tanoby's gates stand on sand: the door cell has no kind of its own and lay as a square of the route's lawn in each mouth."""
+    sand, door = 0x21, 0x60
+    got = added_cells.table(place(['...', '...'], {(1, 0): door, (0, 1): sand, (1, 1): sand, (2, 1): sand}), zone(['#.#', '...']))
+    assert got['floor_kinds'][got['floor'][0][1]] == 'sand'
+    plain = added_cells.table(place(['...', '...'], {(1, 0): door}), zone(['#.#', '...']))
+    assert plain['floor_kinds'][plain['floor'][0][1]] == 'grass', 'on lawn it stays lawn'

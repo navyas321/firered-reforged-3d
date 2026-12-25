@@ -871,6 +871,32 @@ def keep_rowed(layers, table):
                 layer["cells"][row["event"]] = list(row["cell"])
 
 
+SLEEPER_FLAGS = {"FLAG_HIDE_ROUTE_12_SNORLAX": 0x54, "FLAG_HIDE_ROUTE_16_SNORLAX": 0x80}
+SLEEPER_NEAR = 2      # how far from his FireRed cell Let's Go's own spot of him may be
+
+
+def sleeper(layer, place, zone):
+    """A Snorlax lies where Let's Go has him (its spot with a `sleep` pose): there he shuts the way himself, so the trees beside him and the cell
+    he stood on are no walls for good but a gate with no piece, shut until his flag."""
+    for n in place.get("npcs", []):
+        ident, flag = "npc:%d" % n["local_id"], SLEEPER_FLAGS.get(n.get("flag"))
+        here = layer.get("cells", {}).get(ident)
+        if not str(n.get("graphics", "")).endswith("SNORLAX") or flag is None or here is None:
+            continue
+        spots = [s["cell"] for s in zone.get("spots", []) if s.get("kind") == "person" and str(s.get("pose", "")).startswith("sleep")
+                 and max(abs(s["cell"][0] - here[0]), abs(s["cell"][1] - here[1])) <= SLEEPER_NEAR]
+        if not spots or list(spots[0]) == list(here):
+            continue
+        there = list(spots[0])
+        beside = [b for b in layer.get("blocked", []) if b["what"] == "tree" and max(abs(b["cell"][0] - there[0]), abs(b["cell"][1] - there[1])) <= 1]
+        layer["blocked"] = [b for b in layer.get("blocked", []) if b not in beside]
+        for other, cell in layer["cells"].items():
+            if other == ident or other.startswith("hidden:") and cell == here:
+                layer["cells"][other] = list(there)
+        shut = sorted([list(b["cell"]) for b in beside] + [list(here)])
+        layer.setdefault("gates", []).append({"cells": shut, "model": None, "make": "none", "opens": [{"flag": flag, "set": True}], "shut": True})
+
+
 def lay(world, maps, field=None, hand=None):
     """The written layers' leaks widened and written again (lay.py, after plan.write). -> report lines."""
     import alias
@@ -938,6 +964,11 @@ def lay(world, maps, field=None, hand=None):
         if layer != kept and set(walked_round(maps, zones, [layer], gates)) - set(walked_round(maps, zones, [kept], gates)):
             layer.clear()
             layer.update(kept)      # he holds something after all
+        kept = copy.deepcopy(layer)
+        sleeper(layer, maps[layer["firered"]], zones[layer["zone"]])
+        if layer != kept and set(walked_round(maps, zones, [layer], gates)) - set(walked_round(maps, zones, [kept], gates)):
+            layer.clear()
+            layer.update(kept)      # a way round him stays open: he lies where he did
     left += walked_round(maps, zones, layers, gates)
     for name, data in files.items():
         with open(os.path.join(world, "layers", name), "w", encoding="utf-8", newline="\n") as f:

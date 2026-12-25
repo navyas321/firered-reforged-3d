@@ -1,0 +1,14 @@
+{
+  "id": "sea-one-level-at-edges",
+  "areas": [
+    "icefall_cave_back",
+    "one_island",
+    "sevault_canyon",
+    "sevault_canyon_entrance",
+    "seven_island",
+    "six_island"
+  ],
+  "changes": "Water that runs off a place lies at one level with the next place's",
+  "gains": "No thin green line across the sea where two places meet",
+  "at": "2.1.2"
+}

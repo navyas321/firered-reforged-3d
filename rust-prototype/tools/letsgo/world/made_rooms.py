@@ -15,6 +15,15 @@ def sill(pitch):
     return math.floor(50 * math.tan(math.radians(pitch))) / 100
 
 
+def capped(floor, x, z, height, pitch):
+    """How high the wall cell (x, z) may stand so that the floor north of it in its column is seen over it: the camera's line to the feet on
+    the nearest floor there, at the cell's north edge (D-1550). `height` where no floor is north of it, or the line passes over it."""
+    north = [n for n in range(z) if (x, n) in floor]
+    if not north:
+        return height
+    return min(height, math.floor(100 * (z - (max(north) + 0.5)) * math.tan(math.radians(pitch))) / 100)
+
+
 def walls(cells, height, pitch, repeat=1.0):
     """[(wall cell, 'wall' | 'sill', [(point, picture point)] x 4, the way it looks)] of a room whose rows are `cells`: '.' floor, any other a wall."""
     rows = len(cells)
@@ -26,8 +35,8 @@ def walls(cells, height, pitch, repeat=1.0):
             if (x, z) in floor:
                 continue
             lit = [(dx, dz) for dx, dz in SIDES if (x + dx, z + dz) in floor]
-            south = (x, z - 1) in floor
-            high = sill(pitch) if south else height
+            high = capped(floor, x, z, height, pitch)
+            south = high < height      # a low wall, with its top (the second row of a thick one between two passages too)
             for dx, dz in lit:
                 cx, cz = x + 0.5 + dx / 2, z + 0.5 + dz / 2
                 ax, az = dz / 2, -dx / 2      # along the face, left to right as it is looked at (so wound to be seen from there)
@@ -41,7 +50,7 @@ def walls(cells, height, pitch, repeat=1.0):
     return out
 
 
-def lid(cells, height, reach, south):
+def lid(cells, height, reach, south, pitch=None):
     """walls()'s rows of the black that closes a room (D-1665): flat at the walls' `height` over its wall cells and `reach` cells past the grid
     north, west and east, and at UNDER `south` cells past it to the south, and over a south wall, under the floor's level."""
     rows, wide = len(cells), max((len(row) for row in cells), default=0)
@@ -52,7 +61,8 @@ def lid(cells, height, reach, south):
             if (x, z) in floor:
                 continue
             below = z >= rows or (any((x, n) in floor for n in range(z)) and not any((x, n) in floor for n in range(z + 1, rows)))
-            y = UNDER if below else height
+            low = pitch is not None and capped(floor, x, z, height, pitch) < height      # over a low wall: its own top is seen
+            y = UNDER if below or low else height
             top = [(x, z + 1), (x + 1, z + 1), (x + 1, z), (x, z)]
             out.append(((x, z), 'lid', [((px, y, pz), (px, pz)) for px, pz in top], (0, 1, 0)))
     return out

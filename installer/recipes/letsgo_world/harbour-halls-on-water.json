@@ -1,0 +1,17 @@
+{
+ "id": "harbour-halls-on-water",
+ "areas": [
+  "birth_island_exterior",
+  "five_island",
+  "four_island",
+  "navel_rock_exterior",
+  "one_island",
+  "seven_island",
+  "six_island",
+  "three_isle_port",
+  "two_island"
+ ],
+ "changes": "The harbour houses of the Sevii Islands stand over the water, with no squares of grass at the pier's corners",
+ "gains": "The harbours look as FireRed draws them",
+ "at": "2.1.2"
+}

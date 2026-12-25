@@ -88,3 +88,10 @@ def test_a_hot_spring_has_no_shore_band_between_its_own_cells():
     sheet, band = made_water.shapes(zone, wet, {c: 0.08 for c in wet})
     assert not band
     assert {round(corner[2], 4) for corner in sheet} == {made_water.ALPHA}      # no rim either: nothing but spring round it
+
+
+def test_water_that_runs_off_the_zone_at_the_ground_lies_as_water_with_a_shore_does():
+    """Five Island's north edge: its sea lay 0.12 under the ground and the Water Labyrinth's, whose only land is a raised islet, at the ground: the
+    step showed the bed as a thin green line across the sea."""
+    islet = dict(zone='open', origin=[0, 0], width=3, height=2, cells=['~~~', '~#~'], heights=[[0, 0, 0], [0, 30, 0]])
+    assert set(made_water.levels(islet).values()) == {-made_water.SINK} == set(made_water.levels(POND).values())

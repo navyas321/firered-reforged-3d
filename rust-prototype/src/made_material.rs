@@ -245,9 +245,23 @@ pub(super) struct Glowing {
     pub mode: Vec4,
 }
 
+/// What a `Glow`'s pipeline depends on: whether it is laid over everything.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct GlowKey {
+    pub through: bool,
+}
+
+impl From<&Glow> for GlowKey {
+    fn from(m: &Glow) -> Self {
+        GlowKey { through: m.through }
+    }
+}
+
 /// An effect model's unshaded material (made_move.rs, `Look`): its own colour and picture, and a light on its edge.
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+#[bind_group_data(GlowKey)]
 pub(super) struct Glow {
+    pub through: bool,
     #[uniform(0)]
     pub glowing: Glowing,
     #[texture(1)]
@@ -265,9 +279,12 @@ impl Material for Glow {
         self.alpha
     }
 
-    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         // Both sides are drawn, as the models' flat parts want (made_light.rs).
         descriptor.primitive.cull_mode = None;
+        if key.bind_group_data.through && let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_compare = bevy::render::render_resource::CompareFunction::Always;
+        }
         Ok(())
     }
 }
@@ -379,6 +396,12 @@ mod cut_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sheet_with_no_depth_test_is_laid_over_everything() {
+        let glow = |through| Glow { through, glowing: Glowing { colour: Vec4::ONE, rim: Vec4::ZERO, mode: Vec4::ZERO }, picture: None, alpha: AlphaMode::Blend };
+        assert!(GlowKey::from(&glow(true)).through && !GlowKey::from(&glow(false)).through);
+    }
 
     #[test]
     fn a_world_mist_card_holds_no_colour_over_white() {

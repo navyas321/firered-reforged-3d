@@ -1511,15 +1511,18 @@ pub(super) fn record_made_water(
     new: Query<(Entity, Option<&MeshMaterial3d<FieldMaterial>>, Option<&MeshMaterial3d<StandardMaterial>>), Or<(Added<LgSeen>, Added<MeshMaterial3d<StandardMaterial>>)>>,
     parents: Query<&ChildOf>,
     roots: Query<&SceneRoot>,
+    stood: Query<&super::zone_scene::Stood>,
     mut made: ResMut<MadeWater>,
     materials: Option<Res<Assets<FieldMaterial>>>,
 ) {
     for (entity, field, standard) in &new {
         let mut at = entity;
         let mut path = None;
+        let mut zone = None;
         for _ in 0..64 {
             if let Ok(root) = roots.get(at) {
                 path = root.0.path().map(|p| p.without_label().to_string());
+                zone = stood.get(at).ok().map(|s| s.0.clone());
                 break;
             }
             match parents.get(at) {
@@ -1534,20 +1537,17 @@ pub(super) fn record_made_water(
             c.entity(entity).try_insert(bevy::light::NotShadowReceiver);
         }
         note_made_water(&mut made, &path, field.map(|h| &h.0), standard.map(|h| &h.0));
-        if let Some((h, m)) = field.and_then(|h| Some((&h.0, materials.as_ref()?.get(&h.0)?))) {
-            note_zone_water(&mut made, &path, h, m.extension.p.kind);
+        if let Some((zone, h, m)) = field.and_then(|h| Some((zone.as_ref()?, &h.0, materials.as_ref()?.get(&h.0)?))) {
+            note_zone_water(&mut made, zone, h, m.extension.p.kind);
         }
     }
 }
-/// The water of a made zone's own model (`<world>/models/<zone>.glb`), for the sea carried past its `sea` sides.
-pub(super) fn note_zone_water(made: &mut MadeWater, path: &str, field: &Handle<FieldMaterial>, kind: u32) {
-    let file = std::path::Path::new(path);
-    if kind != KIND_WATER || file.parent().and_then(|p| p.file_name()) != Some("models".as_ref()) {
-        return;
-    }
-    // (a layout's own model, `<zone>@<form>.glb`, is the same zone's water)
-    if let Some(zone) = file.file_stem().and_then(|s| s.to_str()).and_then(|s| s.split('@').next()) {
-        made.sea.entry(zone.to_string()).or_insert_with(|| field.clone());
+/// The water of a made zone's own sheet, for the sea carried past its `sea` sides. `stood` is the piece's `zone_scene::Stood` key
+/// (`<zone> <file> <x> <y> <z> ...`): the sheet is the water laid at the zone's origin; a placed thing's water is not the zone's sea.
+pub(super) fn note_zone_water(made: &mut MadeWater, stood: &str, field: &Handle<FieldMaterial>, kind: u32) {
+    let parts: Vec<&str> = stood.split(' ').collect();
+    if kind == KIND_WATER && parts.len() > 4 && parts[2..5] == ["0.000"; 3] {
+        made.sea.entry(parts[0].to_string()).or_insert_with(|| field.clone());
     }
 }
 
@@ -2715,31 +2715,6 @@ pub(super) fn tint_skies(
         material.extension.p.light_ref = light_ref * brightness;
         material.extension.p.white.y = now.stars as f32 / 64.;
     }
-}
-
-/// The models sit in the scene's light (`daynight::model_dim`): every person, Pokemon and tree material is drawn that much darker by
-/// the shader (`white.z`), so the floor that holds the models up at night does not make them glow against the ground. Written when the
-/// hour's value changes and onto every model material that does not have it yet.
-pub(super) fn dim_models(look: Res<super::daynight_scene::DayLook>, mut field: ResMut<Assets<FieldMaterial>>, mut seen: Local<(f32, usize)>) {
-    let want = (firered_native_prototype::daynight::model_dim(&look.0).clamp(0., 1.) * 64.).round() / 64.;
-    // Nothing to do while the value and the set of materials are as at the last pass (a new material changes the count).
-    if *seen == (want, field.len()) {
-        return;
-    }
-    let stale: Vec<AssetId<FieldMaterial>> = field
-        .iter()
-        .filter(|(_, m)| {
-            let p = &m.extension.p;
-            (p.kind == KIND_CHAR || p.kind == KIND_TREE || p.flags & F_FOLIAGE != 0) && p.white.z != want
-        })
-        .map(|(id, _)| id)
-        .collect();
-    for id in stale {
-        if let Some(m) = field.get_mut(id) {
-            m.extension.p.white.z = want;
-        }
-    }
-    *seen = (want, field.len());
 }
 
 /// A made place's battle stands on a Let's Go arena with no roof and, under one, no far ring and no sky (battle_stage::stage_scenes):
@@ -4713,6 +4688,24 @@ mod picture_turn_tests {
         assert_eq!((char_flags(KIND_CHAR, false, &letsgo), char_flags(KIND_CHAR, true, &letsgo)), (F_LETSGO_CHAR, F_LETSGO_CHAR));
     }
 
+    /// BUG-3bfe5ac0 (the owner, 12-24: "green looks like it's shaded with extra grey at night"): people, Pokemon, trees and leaves are lit by
+    /// the scene's own lights, which carry the night, so nothing darkens them a second time: they stand as the ground beside them does.
+    #[test]
+    fn a_model_takes_the_night_once_as_the_ground_beside_it_does() {
+        use firered_native_prototype::daynight::{ground_brightness, look_at, Look, NOON};
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(!shader.contains("1.0 - lg.white.z"), "the shader darkens a lit model again");
+        let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        // What char_light's `full` sums, the one light level people, Pokemon and trees are drawn at: the ambient light and every directional light over pi.
+        let full = |l: &Look| luma(l.ambient_colour) * l.ambient_brightness + luma(l.light_colour) * l.light_illuminance / std::f32::consts::PI;
+        for hour in [0., 3., 19., 20., 22., 23.] {
+            let look = look_at(hour);
+            let model = full(&look) / full(&look_at(NOON));
+            let ratio = model / ground_brightness(&look);
+            assert!((0.8..1.35).contains(&ratio), "{hour}: a model at {model}, the ground at {}", ground_brightness(&look));
+        }
+    }
+
     #[test]
     fn a_material_s_highlight_picture_is_added_in_its_light_colour_on_the_lit_side() {
         assert_eq!(gleam_of(&serde_json::json!({"gleam": [0.1, 0.2, 0.3, 1.2]})), Vec4::new(0.1, 0.2, 0.3, 1.2));
@@ -5441,12 +5434,12 @@ mod made_water_look_tests {
         let mut materials = Assets::<FieldMaterial>::default();
         let (sheet, band) = (materials.add(look(None)), materials.add(look(None)));
         let mut made = MadeWater::default();
-        note_zone_water(&mut made, "world/pieces/rock.glb", &sheet, KIND_WATER);
-        note_zone_water(&mut made, "world/models/route19.glb", &band, KIND_WAVE);
-        assert!(made.sea_of("rock").is_none() && made.sea_of("route19").is_none(), "a piece's water and a band are no sea");
-        note_zone_water(&mut made, "world/models/route19.glb", &sheet, KIND_WATER);
-        note_zone_water(&mut made, "world/models/route20@low.glb", &sheet, KIND_WATER);
-        assert_eq!((made.sea_of("route19"), made.sea_of("route20")), (Some(&sheet), Some(&sheet)));
+        // (a made zone's sheet is a piece, pieces/<hash>.glb, laid at the zone's origin: its root's `Stood` names the zone)
+        note_zone_water(&mut made, "rock pieces/aa.glb 4.000 0.000 7.000 0.000 [1.0, 1.0, 1.0]", &sheet, KIND_WATER);
+        note_zone_water(&mut made, "route19 pieces/bb.glb 0.000 0.000 0.000 0.000 [1.0, 1.0, 1.0]", &band, KIND_WAVE);
+        assert!(made.sea_of("rock").is_none() && made.sea_of("route19").is_none(), "a placed thing's water and a band are no sea");
+        note_zone_water(&mut made, "route19 pieces/bb.glb 0.000 0.000 0.000 0.000 [1.0, 1.0, 1.0]", &sheet, KIND_WATER);
+        assert_eq!(made.sea_of("route19"), Some(&sheet));
     }
 
     /// The sheet laid for a map that borrows a donor's water is dressed plain first; it takes the donor's look when it is recorded AND its pictures are in, not before.

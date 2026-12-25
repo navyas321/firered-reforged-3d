@@ -26,10 +26,10 @@
     "room_hideout": {"from": "t007r0801", "floor": "floor01_t007r08", "wall": "wall01_t007r08", "rock": {"from": "t007r0801", "material": ["wall01_t007r08"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270], "low": 0.46}},
     "room_harbor": {"from": "t006r0301", "floor": "asphalt01_area02", "wall": "tile03_01_area09"}
   },
-  "places": {"pattern_bush": "forest", "berry_forest": "forest", "mt_ember_exterior": "mountain", "rocket_warehouse": "room_hideout", "resort_gorgeous_house": "room_museum", "seven_island_house_room2": "room_gate", "route16_gate_1f": "room_gate", "four_island_lorelei_house": "room_lodge", "two_island_game_corner": "room_corner", "seven_island_house_room1": "room_warden"},
+  "places": {"dotted_hole_1f": "cave_seafoam", "dotted_hole_b1f": "cave_seafoam", "dotted_hole_b2f": "cave_seafoam", "dotted_hole_b3f": "cave_seafoam", "dotted_hole_b4f": "cave_seafoam", "dotted_hole_sapphire_room": "cave_seafoam", "pattern_bush": "forest", "berry_forest": "forest", "mt_ember_exterior": "mountain", "rocket_warehouse": "room_hideout", "resort_gorgeous_house": "room_museum", "seven_island_house_room2": "room_gate", "route16_gate_1f": "room_gate", "four_island_lorelei_house": "room_lodge", "two_island_game_corner": "room_corner", "seven_island_house_room1": "room_warden"},
   "furnished": {
     "memorial_pillar": [
-      {"cells": [8, 41, 2, 3], "rule": "pillar", "of": ["road001", "rockmask01_com"]}],
+      {"cells": [8, 41, 2, 3], "rule": "pillar", "of": ["road019", "searock02_com"]}],
     "icefall_cave_1f": [
       {"cells": [5, 9, 1, 1], "rule": "ice_spike", "of": ["r020d0101", "cliff002_01_r020d01_grd001"]},
       {"cells": [5, 10, 1, 1], "rule": "ice_spike", "of": ["r020d0101", "cliff002_01_r020d01_grd001"]},
@@ -436,7 +436,7 @@
     "house": {"from": "town001", "door": "t001r0101"},
     "center": {"from": "town002", "door": "t002pc01"},
     "mart": {"from": "town002", "door": "t002fs01"},
-    "hall": {"from": "town002", "door": "t002gym01"}
+    "hall": {"from": "town002", "door": "t002gym01"}, "ferry": {"from": "town001", "door": "t001r0101"}
   },
   "flower": {"from": "road001", "material": "flower01_com"},
   "door": "town008_door03.gfbmdl",
