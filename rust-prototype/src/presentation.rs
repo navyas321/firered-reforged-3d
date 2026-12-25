@@ -5508,6 +5508,9 @@ pub(super) mod scene_rig {
         pub focus: Option<u16>,
         /// A script runs.
         pub active: bool,
+        /// The person the script last walked, and whether a line is up.
+        pub came: Option<u16>,
+        pub line_up: bool,
     }
 
     pub(crate) struct Shot {
@@ -5519,7 +5522,8 @@ pub(super) mod scene_rig {
 
     /// The camera's place and aim, the camera at his own angle `angle` (0: south of him).
     pub(crate) fn shot(scene: &Scene, angle: f32) -> Shot {
-        let look = next_look((None, false), scene.focus, true, scene.active, None, |_| false);
+        let walker = talk_walker(scene.came, scene.line_up, scene.active);
+        let look = next_look((None, false), scene.focus, true, scene.active, walker, |_| false);
         let pair = look.0.filter(|_| scene.focus.is_some() || scene.active).map(|_| scene.other).filter(|at| pair_near([0., 0.], *at));
         let turn = pair.map_or(0., |at| pair_turn(angle, [0., 0.], at));
         let aim = scene_aim(None, pair.map(|at| Vec3::new(at[0], HEAD, at[1])), Vec3::new(0., HEAD, 0.));
@@ -5545,14 +5549,23 @@ pub(super) mod scene_rig {
     #[test]
     fn a_trainer_who_saw_him_from_ahead_shows_beside_red_from_every_side() {
         for (angle, ahead) in [(0., [0., -1.]), (std::f32::consts::PI, [0., 1.]), (std::f32::consts::FRAC_PI_2, [-1., 0.])] {
-            let scene = Scene { other: ahead, focus: Some(1), active: true };
+            let scene = Scene { other: ahead, focus: Some(1), active: true, came: None, line_up: true };
             assert!(apart(&scene, angle) > 0.08, "angle {angle}: {}", apart(&scene, angle));
         }
     }
 
+    /// BUG-94fa66d0: BLUE walks up from ahead with no sighting and speaks.
+    #[test]
+    fn who_walked_up_in_a_script_shows_beside_red_from_his_first_line() {
+        let walked = |came, line_up| Scene { other: [0., -1.], focus: None, active: true, came, line_up };
+        assert!(apart(&walked(Some(1), true), 0.) > 0.08, "{}", apart(&walked(Some(1), true), 0.));
+        assert!(apart(&walked(Some(1), false), 0.) < 0.01, "not while he only walks");
+        assert!(apart(&walked(None, true), 0.) < 0.01, "a talk by RED's own press moves nothing");
+    }
+
     #[test]
     fn with_nobody_framed_the_camera_stays_behind_red() {
-        let scene = Scene { other: [0., -1.], focus: None, active: false };
+        let scene = Scene { other: [0., -1.], focus: None, active: false, came: None, line_up: false };
         assert!(apart(&scene, 0.) < 0.01);
         assert_eq!(shot(&scene, 0.).aim, Vec3::new(0., HEAD, 0.));
     }
