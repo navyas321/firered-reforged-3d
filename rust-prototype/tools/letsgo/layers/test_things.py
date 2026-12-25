@@ -49,6 +49,15 @@ def test_a_way_is_a_warp_one_steps_on_and_a_made_door_carries_it():
     assert got == {"a>b": "carried", "a>c": "carried"}, "the third is only landed on"
 
 
+def test_a_lift_s_made_door_is_a_way_in_to_what_only_the_lift_reaches():
+    ball = {"local_id": 1, "at": [4, 0], "graphics": "OBJ_EVENT_GFX_ITEM_BALL"}
+    maps = {"a": place("a", ["....."], npcs=[ball], warps=[{"at": [2, 0], "map": "a_elevator"}]), "a_elevator": place("a_elevator", ["."])}
+    layer = {"zone": "z", "firered": "a", "cells": {"warp:2,0": [2, 0], "npc:1": [4, 0]}, "blocked": [{"cell": [1, 0]}],
+             "doors_made": [{"cell": [2, 0], "to": "a_elevator", "event": "warp:2,0"}]}
+    rows = {r[2]: r[3] for r in things.census(maps, {"z": zone(["....."])}, [layer])}
+    assert rows["npc:1"] == "carried" and rows["warp:2,0"] == "carried"
+
+
 @pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
 def test_nothing_of_firered_s_is_dropped_from_the_made_world():
     lost = [r for r in things.all_of(WORLD, os.path.join(WORLD, "..", "..", "..", "data")) if r[3] != things.CARRIED]
