@@ -660,7 +660,7 @@ fn walked_in(map: &firered_native_prototype::Map, from: Cell, to: Cell, stand: &
                 let mut next = at.offset(d);
                 if map.in_bounds(next) && firered_native_prototype::ledge_jump(map.behavior(next), d) {
                     next = next.offset(d);
-                } else if next != to && !(map.terrain_walkable(next) || firered_native_prototype::surfable_behavior(map.behavior(next))) {
+                } else if !map.in_bounds(next) || next != to && !(map.terrain_walkable(next) || firered_native_prototype::surfable_behavior(map.behavior(next))) {
                     continue;
                 }
                 let held = next != to && (stand.contains(&(next.0, next.1)) || shunned.contains(&(next.0, next.1)) || map.warps.iter().any(|w| w.at == next));
