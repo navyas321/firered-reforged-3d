@@ -1,0 +1,9 @@
+{
+ "id": "arena-walls-shaded-as-the-files-say",
+ "areas": [
+  "battle"
+ ],
+ "changes": "The battle arenas' walls, pillars and stands are shaded as Let's Go shades an object, by the material's shadow ramp and not by which way it faces: indoors the walls no longer stand grey. A wall's second picture is laid over the first where Let's Go lays it: the Cerulean gym's rainbow and its stars are back.",
+ "gains": "battle arenas whose walls are as light as their picture indoors, and the Cerulean gym's rainbow wall",
+ "at": "2.1.4"
+}
