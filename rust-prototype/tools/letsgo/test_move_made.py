@@ -240,7 +240,7 @@ def test_a_move_s_sheet_shows_its_cells_in_the_order_its_table_gives(tmp_path, m
     sheet = {'slot': 0, 'file': 'fist', 'across': 4, 'down': 2, 'frames': 10, 'wrap': ['clamp', 'clamp']}
     monkeypatch.setattr(made.lg, 'read', lambda data, number: {'number': number, 'unread': [], 'steps': [
         {'do': 'particle', 'at': 0, 'to': 9, 'handle': 1, 'file': 'f.ptcl'}]})
-    monkeypatch.setattr(made.lg_particles, 'read', lambda data: [{'name': 'punch', 'life': 16, 'size': [1.0, 1.0, 1.0]}])
+    monkeypatch.setattr(made.lg_particles, 'read', lambda data, **_: [{'name': 'punch', 'life': 16, 'size': [1.0, 1.0, 1.0]}])
     monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: {'pictures': {}, 'emitters': [
         {'name': 'punch', 'slots': [{**sheet, 'table': table}]}]})
     monkeypatch.setattr(made, 'give_borrowed', lambda *a: {})
