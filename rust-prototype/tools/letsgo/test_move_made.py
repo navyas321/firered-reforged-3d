@@ -586,6 +586,35 @@ def test_a_move_held_by_name_keeps_our_look_though_the_gate_passes_it(tmp_path, 
     assert not list(out.glob('made/*.json'))
 
 
+def test_a_move_neither_game_plays_is_written_as_the_like_moves_file(tmp_path):
+    """RETURN (216) has no effect in either game: Setup writes it as BODY SLAM (34), look and sounds, and keeps it from the pruning."""
+    from test_move_lg import record, timeline
+    waza = tmp_path / 'waza'
+    (waza / 'sequence').mkdir(parents=True)
+    (waza / 'sequence' / 'ew034.bseq').write_bytes(timeline(record(30, 30, 10, 0x14, (0, 41))))
+    out = tmp_path / 'out'
+    assert made.make(str(waza), str(out), {'particles': {}, 'models': {}, 'moves': {'34': {}}}) == [34, 216]
+    assert (out / 'made' / '216.json').read_bytes() == (out / 'made' / '34.json').read_bytes()
+
+
+def test_a_move_whose_like_move_is_not_made_keeps_our_look(tmp_path):
+    (tmp_path / 'made').mkdir()
+    assert made.lend_moves(str(tmp_path), [1, 2]) == [] and not list((tmp_path / 'made').iterdir())
+
+
+def test_brilliant_diamond_does_not_make_a_borrowed_move(tmp_path, monkeypatch):
+    (tmp_path / 'effects.json').write_text(json.dumps({'moves': {}}), encoding='utf-8')
+    folder = tmp_path.joinpath('romfs', *made.SEQUENCES.split('/'))
+    folder.mkdir(parents=True)
+    for name in ('ew172', 'ew216'):
+        (folder / name).write_bytes(b'')
+    asked = []
+    monkeypatch.setattr(made, 'make_bd', lambda sequence, system, out, moves, **kw: asked.extend(moves) or [])
+    monkeypatch.setattr(made, 'SETUP_MOVES', 'gated')
+    made.make_bd_from(str(tmp_path / 'romfs'), str(tmp_path))
+    assert asked == [172]
+
+
 def test_setup_has_a_row_for_each_games_moves():
     """Setup makes a finished install's moves again only where a row says the stage changed."""
     recipes = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'installer', 'recipes')
@@ -593,6 +622,9 @@ def test_setup_has_a_row_for_each_games_moves():
         with open(os.path.join(recipes, group, row + '.json'), encoding='utf-8') as f:
             r = json.load(f)
         assert (r['id'], r['areas'], r['at']) == (row, areas, '2.0.0')
+    with open(os.path.join(recipes, 'letsgo_effects', 'moves-neither-game-plays.json'), encoding='utf-8') as f:
+        r = json.load(f)
+    assert (r['id'], r['areas'], r['at']) == ('moves-neither-game-plays', 'all', '2.2.0')
 
 
 def test_a_picture_that_tiles_is_shaped_by_the_clamped_one_laid_over_it(tmp_path):
