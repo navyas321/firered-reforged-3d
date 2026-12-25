@@ -1711,6 +1711,8 @@ def test_a_harbour_s_ferry_house_is_a_low_house_as_wide_as_fire_red_s_cells_with
     # turned half round about its own place: its front edge is at the door's south edge, its middle over the three cells
     assert row['at'][2] - size * (1.0 - 0.5) == 4 and row['at'][0] - size * ((-2.0 + 3.0) / 2 - 0.5) == 6.5
     assert {(5, 4), (6, 4), (7, 4)} <= taken
+    # its roof alone stands over the sea: a house at its full height south of the door stood between the camera and RED
+    assert row['at'][1] == round(-make_zone.FERRY_SINK * size, 4)
 
 
 @pytest.mark.parametrize('below', [['~~~~~###~~~~~'] + ['~~~~#####~~~~'] * 2, ['~~~~~###~~~~~']])
@@ -4481,7 +4483,7 @@ def test_the_ferry_house_stands_at_the_water_s_height_and_not_at_the_pier_s():
         def piece(self, *a, **k):
             return None
     rows, _, _ = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Houses())
-    assert rows[0]['at'][1] == 0.0
+    assert rows[0]['at'][1] == round(-make_zone.FERRY_SINK * rows[0]['scale'][1], 4), 'from the sea (0), not from the pier (0.31)'
 
 
 def test_a_run_naming_two_of_four_places_with_rocks_in_the_sea_leaves_nothing_walked_over_nothing(tmp_path, monkeypatch):
