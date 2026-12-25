@@ -175,6 +175,8 @@ def emitter(name, block):
     slide = _slide(block)
     if slide:
         e['slide'] = slide
+    if _f(block, 0x97c):        # a speed out from the emitter's upright axis (its meaning a reading from the files' numbers)
+        e['outward'] = _f(block, 0x97c)
     if block[0x899] == 0:       # no depth test (the render state from 0x898: blend on, depth test, its way, depth write): a reading
         e['through'] = True
     # The turn a particle is born with, three angles from 0x700. Only the half turn about the line of sight is read (the lower jaw
@@ -512,7 +514,7 @@ def own_colour(made, block, programs):
 
 def spun(e, raw):
     """`e` with its spin field: radians a frame about one axis (0 x, 1 y, 2 z), by which its particles are taken round (`orbit`).
-    That axis 1 is the upright is a reading; the field's third number, a speed outward, is not read."""
+    That axis 1 is the upright is a reading; the field's third number, a speed outward, is not read (the block's own is, `outward`)."""
     turn, axis = struct.unpack_from('<fI', raw, 0)
     if turn and axis < 3:
         e['orbit'] = [round(turn, 5) if k == axis else 0.0 for k in range(3)]
@@ -521,8 +523,8 @@ def spun(e, raw):
 def read(data, world=False, spins=False, first_speed=False, places=False):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
     world, whose emitters go on (`kept_going`). `spins`: a spin field (`FSPN`) is read (`spun`).
-    `first_speed`: a card's speed out from the emitter's upright axis (`outward`, at 0x97c) and the share of its first speed it
-    may lose by chance (`speed_random`, at 0x98c in hundredths) are read: only BILL's scene asks, the numbers being unread elsewhere.
+    `first_speed`: the share of its first speed a card may lose by chance (`speed_random`, at 0x98c in hundredths) is read: only
+    BILL's scene asks, the number being unread elsewhere.
     `places`: each picture's own place (`places_of`) and whether the first only shifts the second (`shifted`), for `made.apart`."""
     if data[:4] != b'VFXB':
         raise lg_particle.ParticleError('not VFXB')
@@ -547,11 +549,8 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
                 trail(made, part['tag'], data[part['data']:part['at'] + part['size']])
                 if spins and part['tag'] == 'FSPN':
                     spun(made, data[part['data']:part['at'] + part['size']])
-            if first_speed:
-                if _f(block, 0x97c):
-                    made['outward'] = _f(block, 0x97c)
-                if _f(block, 0x98c):
-                    made['speed_random'] = round(_f(block, 0x98c) / 100, 4)
+            if first_speed and _f(block, 0x98c):
+                made['speed_random'] = round(_f(block, 0x98c) / 100, 4)
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
             if mesh:
                 made['mesh'] = mesh

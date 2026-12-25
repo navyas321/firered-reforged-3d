@@ -1,0 +1,7 @@
+{
+  "id": "moves-speed-from-axis",
+  "areas": "all",
+  "changes": "Parts of a move that its game throws outward all round now spread so: spikes, dust, ice and sparks",
+  "gains": "Crunch's burst stands all round the bite, as in Let's Go",
+  "at": "2.1.7"
+}

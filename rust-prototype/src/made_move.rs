@@ -1732,15 +1732,16 @@ impl Made {
         // Where on the shape, and its speed out of it, turn with the shape.
         let mut start: [f32; 3] = std::array::from_fn(|a| from[a] * e.radius[a] + way[a] * e.length * r(11));
         let mut out_of: [f32; 3] = way.map(|w| w * e.speed);
+        // The way out from the emitter's own axis, level before the tilt: a particle's own direction about it.
+        let wide = (way[0] * way[0] + way[2] * way[2]).sqrt().max(1e-6);
+        let mut outward = [way[0] / wide, 0., way[2] / wide].map(|v| v * e.outward);
         if e.tilt != [0.; 3] {
-            (start, out_of) = (tilted(start, e.tilt), tilted(out_of, e.tilt));
+            (start, out_of, outward) = (tilted(start, e.tilt), tilted(out_of, e.tilt), tilted(outward, e.tilt));
         }
         // The share of its speed this particle keeps, and the way straight out from the emitter.
         let keeps = e.speed_share.map_or(1., |low| low + (1. - low) * r(15));
         let kept = 1. - e.speed_random * r(22);
-        let level = if start[0] == 0. && start[2] == 0. { way } else { start };
-        let wide = (level[0] * level[0] + level[2] * level[2]).sqrt().max(1e-6);
-        let outward = [level[0] / wide, 0., level[2] / wide].map(|v| v * e.outward * kept);
+        let outward = outward.map(|v| v * kept);
         let from_middle = if start == [0.; 3] { way } else { start };
         let far = from_middle.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
         // Unity's axes are mirrored as the game's points are: x turns over, and with it the turns about y and z.
