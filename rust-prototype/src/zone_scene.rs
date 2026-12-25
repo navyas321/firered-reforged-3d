@@ -1526,6 +1526,28 @@ mod tests {
         assert!(!far(&|p| p.z < -1. || p.x > size.0), "not past a side that is not named");
     }
 
+    /// BUG-5e1a7b36: a zone that meets the place has its own sea carried out past its own end, however far past the place it runs.
+    #[test]
+    fn the_sea_carried_past_a_joined_zone_reaches_beyond_that_zone_s_own_end() {
+        use crate::presentation::OuterWater;
+        let mut end = 0.0_f32;
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |pallet, world| {
+            let south = pallet.height() as i32;
+            end = south as f32;
+            pallet.joined = vec![("route21_north".into(), Cell(0, south))];
+            std::fs::write(world.join("models").join("route21_north.glb"), b"fixture").unwrap();
+            std::fs::write(world.join("models").join("route21_north.json"), r#"{"pieces": [], "sea": ["south"]}"#).unwrap();
+        });
+        end += app.world().resource::<crate::Simulation>().world.map("route21_north").height() as f32;
+        let w = app.world_mut();
+        let sheets: Vec<(Handle<Mesh>, Vec3)> = w.query_filtered::<(&Mesh3d, &Transform), With<OuterWater>>().iter(w).map(|(m, t)| (m.0.clone(), t.translation)).collect();
+        let meshes = w.resource::<Assets<Mesh>>();
+        let reaches = sheets.iter().any(|(mesh, at)| {
+            meshes.get(mesh).unwrap().attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().iter().any(|p| p[2] + at.z > end + 30.)
+        });
+        assert!(reaches, "the joined zone's sea stops short of {} cells past its own end", 30);
+    }
+
     /// FORM.md's `models/<zone>.anim.json`: the zone's moving materials play on its model, as a scenery file's do.
     #[test]
     fn a_zone_s_model_plays_its_material_animation() {
