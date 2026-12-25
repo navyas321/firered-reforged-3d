@@ -714,6 +714,8 @@ STAND_INS = {6: ('glint',),             # PAY DAY
              87: ('open',),             # THUNDER: its background clouds
              125: ('glint',),           # BONE CLUB
              159: ('black', 'glint'),   # SHARPEN
+             # Held by open cards alone; each keeps most of its parts without them (reports/held-moves-causes-1225).
+             **{n: ('open',) for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)},
              231: ('glint',)}           # IRON TAIL
 
 
