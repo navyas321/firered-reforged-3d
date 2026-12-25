@@ -4,9 +4,10 @@
   "t003gym01",
   "t004gym01",
   "t006gym01",
-  "t011gym01"
+  "t011gym01",
+  "t007r0103"
  ],
- "changes": "A gym statue is read at the statue",
+ "changes": "Gym statues and the mansion's computer are read where they are drawn",
  "gains": "In Pewter, Cerulean, Vermilion and Saffron the statues answer where they stand",
  "at": "2.1.5"
 }

@@ -878,3 +878,14 @@ def test_a_gym_s_statue_sign_is_read_at_the_statue_the_zone_draws_as_a_piece_of_
     cells = {"sign:6,17": (31, 55), "sign:10,17": (34, 55)}
     anchors.statues(place(signs=signs), cells, {}, [], wide)
     assert cells == {"sign:6,17": (30, 58), "sign:10,17": (34, 58)}
+
+
+def test_a_computer_read_at_bare_floor_is_read_at_the_zone_s_own_computer():
+    """Celadon mansion 3F: the zone draws its computers at the desks; one sign lay two cells off with nothing there. One already at a piece
+    stays, and so does a room that draws none."""
+    signs = [{"at": [x, 12], "script": "Condo_EventScript_Computer%d" % x} for x in (0, 1)]
+    furniture = [{"name": "obj/bm_pc0", "cells": [[8, 21], [8, 22]]}, {"name": "obj/bm_desk02", "cells": [[3, 16]]}]
+    cells = {"sign:0,12": (8, 19), "sign:1,12": (3, 17)}
+    assert anchors.computers(place(signs=signs), cells, {}, furniture) == ["sign:0,12"]
+    assert cells == {"sign:0,12": (8, 23), "sign:1,12": (3, 17)}
+    assert anchors.computers(place(signs=signs), {"sign:0,12": (8, 19)}, {}, []) == []

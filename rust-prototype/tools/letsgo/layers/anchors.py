@@ -1175,6 +1175,27 @@ def statues(place, cells, spot_of, spots, furniture=()):
     return out
 
 
+def computers(place, cells, spot_of, furniture):
+    """A computer one reads with no piece of the room at it or beside it is read before the nearest computer the zone draws (`bm_pc`), a free
+    cell. Moves `cells`; -> the events moved."""
+    drawn = {tuple(c) for f in furniture for c in f["cells"]}
+    pcs = {tuple(c) for f in furniture if "bm_pc" in f["name"] for c in f["cells"]}
+    out = []
+    for s in place.get("signs", []):
+        ident = "sign:%d,%d" % tuple(s["at"])
+        if "EventScript_Computer" not in str(s.get("script", "")) or ident not in cells or not pcs:
+            continue
+        x, z = was = tuple(cells[ident])
+        if drawn & {was, (x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)}:
+            continue
+        free = {(a, b + 1) for a, b in pcs} - drawn - {tuple(c) for c in cells.values()}
+        if free:
+            cells[ident] = min(free, key=lambda c: (abs(c[0] - x) + abs(c[1] - z), c))
+            spot_of.pop(ident, None)
+            out.append(ident)
+    return out
+
+
 def off_rocks(place, cells, water, rocks, held=()):
     """Nobody who stands in water stands on a sea rock of the model or beside one (a swimmer's stroke is longer than his cell): he takes
     the nearest water cell clear of them, nobody's and nothing's. Moves `cells`; -> the events moved."""
