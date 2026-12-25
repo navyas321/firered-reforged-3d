@@ -53,7 +53,7 @@ import skirt  # noqa: E402
 import make_materials  # noqa: E402
 from world import made_furniture, through  # noqa: E402
 from world.meshes import UNITS, stood_all, triangles  # noqa: E402
-from world import under_crowns, unseen  # noqa: E402
+from world import behind, under_crowns, unseen  # noqa: E402
 from world import stood  # noqa: E402
 from world import source as source_  # noqa: E402
 import material_anim  # noqa: E402
@@ -2002,6 +2002,26 @@ def free_place(cells, covers, want, taken, from_z=None):
 FERRY_LEAST = 0.6      # the ferry house is never drawn smaller than this of Let's Go's own (SIZES' least)
 FERRY_SINK = 2.4       # and stands this far under the water (cells at its full size): its roof alone above, FireRed's roof over the sea
 WAYS = dict(north=(0, -1), south=(0, 1), west=(-1, 0), east=(1, 0))      # the way an arrow door is walked through
+
+
+def behind_houses(world, name, zone, rows):
+    """The walked cells of `zone` to close behind the houses among its placed pieces `rows` (behind.py)."""
+    houses = [unseen.stood(t, row) for row in rows if row.get('house') and not row.get('turn')
+              for _, t in unseen.parts(os.path.join(world, row['model']))]
+    if not houses or zone.get('kind') not in ('town', 'route'):
+        return set()
+    layers = []
+    path = os.path.join(world, 'layers', name + '.json')
+    if os.path.isfile(path):
+        with open(path, encoding='utf-8') as f:
+            layer = json.load(f)
+        layers = [layer] + layer.get('also', [])
+    heights = zone.get('heights')
+    walked = {(x, z) for z, row in enumerate(zone.get('cells', ())) for x, c in enumerate(row) if c == '.'}
+    with open(DRESS, encoding='utf-8') as f:
+        pitch = json.load(f)['views']['open'][0]
+    hid = behind.hidden(houses, walked, lambda x, z: heights[z][x] / 100 if heights else 0.0, pitch)
+    return behind.closed(zone['cells'], hid, behind.needed(zone, layers))
 
 
 def buildings(zone, zones, pieces, log=print, warps=()):
@@ -5115,6 +5135,12 @@ class Maker:
                         out_there, sea = carried(zone, under, tile, zones, None if key else dress, () if key else housed, world, ringed)
                         used |= ringed
                         placed_, used = placed_ + out_there, used | (theirs if out_there else set())
+                shut_in = behind_houses(world, name, zone, placed_)      # D-1848: a house we placed hides no walked cell FireRed can do without
+                if shut_in:
+                    rows = [''.join('#' if (x, z) in shut_in else c for x, c in enumerate(row)) for z, row in enumerate(zone['cells'])]
+                    zones[name] = zone = dict(zone, cells=rows)
+                    write(os.path.join(world, 'zones', name + '.json'), json.dumps(zone).encode())
+                    log('world: %s: %d cells behind our houses closed' % (name, len(shut_in)))
                 solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)      # D-1561
                 blind = unseen.cells(world, name, zone, placed_, solid, own=bool(key))      # a wall nobody sees is stood up
                 if blind:
