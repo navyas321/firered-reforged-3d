@@ -85,12 +85,24 @@ pub struct Cell {
     pub moved: Vec<Moved>,
     #[serde(default)]
     pub camera_own: Option<OwnCamera>,
-    /// PIKACHU walks behind RED: it is drawn in the scene, heard, and Let's Go's own face shot shows it.
+    /// Let's Go, Eevee's camera for the whole scene.
+    #[serde(default)]
+    pub camera_eevee: Option<Camera>,
+    /// Who walks behind RED: it is drawn in the scene and heard, and the scene is that game's.
     #[serde(skip)]
-    pub partner: bool,
+    pub partner: Partner,
     /// What the made room's own zero lies off Let's Go's, x and z: its zone's `origin` turned round (`world_zone::origin`).
     #[serde(skip)]
     pub room: [f32; 2],
+}
+
+/// The partner of one of the two Let's Go games, when it walks behind RED.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Partner {
+    #[default]
+    None,
+    Pikachu,
+    Eevee,
 }
 
 /// The camera at one moment: its place in the game, its turn, its lens (radians) and how near and far it sees.
@@ -131,7 +143,7 @@ impl Cell {
 
     /// The camera at `frame`, the frames between two kept between; the room's metres laid where the game stands them.
     pub fn shot(&self, frame: f32) -> Shot {
-        let c = &self.camera;
+        let c = self.camera_eevee.as_ref().filter(|_| self.partner == Partner::Eevee).unwrap_or(&self.camera);
         let last = c.position.len() - 1;
         let f = frame.clamp(0., last as f32);
         let (i, mut k) = (f as usize, f.fract());
@@ -143,7 +155,7 @@ impl Cell {
         let pos = std::array::from_fn(|a| c.position[i][a] + (c.position[j][a] - c.position[i][a]) * k);
         // With PIKACHU in the picture the face shot is Let's Go's own.
         let turn = |f: usize| {
-            let own = self.camera_own.as_ref().filter(|_| self.partner);
+            let own = self.camera_own.as_ref().filter(|_| self.partner == Partner::Pikachu);
             own.and_then(|o| f.checked_sub(o.first as usize).and_then(|n| o.rotation.get(n))).copied().unwrap_or(c.rotation[f])
         };
         let (a, b) = (turn(i), turn(j));
@@ -202,9 +214,9 @@ impl Cell {
 
     /// The waves of the cues passed going from frame `from` (None: the scene's start, frame 0's cues with it) to frame `to`.
     pub fn waves_in(&self, from: Option<u32>, to: u32) -> impl Iterator<Item = &str> {
-        // The two partners' own cries: PIKACHU's only when it is in the picture, EEVEE's never (FireRed has no partner EEVEE).
+        // The two partners' own cries: each only when it is in the picture.
         self.cues.iter().filter(move |(at, _)| from.is_none_or(|f| *at > f) && *at <= to)
-            .filter(move |(_, name)| !name.contains("_evee_") && (self.partner || !name.contains("_pk_")))
+            .filter(move |(_, name)| (self.partner == Partner::Eevee || !name.contains("_evee_")) && (self.partner == Partner::Pikachu || !name.contains("_pk_")))
             .flat_map(|(_, name)| self.waves.get(name).into_iter().flatten().map(String::as_str))
     }
 
@@ -356,15 +368,17 @@ mod tests {
     }
 
     #[test]
-    fn the_partners_cries_are_heard_only_with_pikachu_beside_red() {
+    fn each_partners_cries_are_heard_only_with_it_beside_red() {
         let mut c = cell();
         for (name, wave) in [("Play_vo_bl_pk_demo_007", "pika"), ("Play_vo_bl_evee_demo_006", "eevee"), ("Play_01", "machine")] {
             c.waves.insert(name.into(), vec![wave.into()]);
             c.cues.push((0, name.into()));
         }
         assert_eq!(c.waves_in(None, 0).collect::<Vec<_>>(), ["machine"]);
-        c.partner = true;
+        c.partner = Partner::Pikachu;
         assert_eq!(c.waves_in(None, 0).collect::<Vec<_>>(), ["pika", "machine"]);
+        c.partner = Partner::Eevee;
+        assert_eq!(c.waves_in(None, 0).collect::<Vec<_>>(), ["eevee", "machine"]);
     }
 
     #[test]
@@ -374,8 +388,20 @@ mod tests {
         c.camera_own = Some(OwnCamera { first, rotation: vec![[0., 1., 0., 0.]] });
         let turned = c.shot(0.).turn;
         assert_ne!(turned, [0., 1., 0., 0.]);
-        c.partner = true;
+        c.partner = Partner::Pikachu;
         assert_eq!(c.shot(0.).turn, [0., 1., 0., 0.]);
+    }
+
+    /// Let's Go, Eevee has its own camera for the whole scene.
+    #[test]
+    fn with_eevee_the_camera_is_lets_go_eevees() {
+        let mut c = cell();
+        let mut own = c.camera.clone();
+        own.position = vec![[9., 1., 9.]; 2];
+        c.camera_eevee = Some(own);
+        assert_ne!(c.shot(0.).pos, c.stand([9., 1., 9.]));
+        c.partner = Partner::Eevee;
+        assert_eq!(c.shot(0.).pos, c.stand([9., 1., 9.]));
     }
 
     #[test]
