@@ -437,7 +437,12 @@ pub(super) fn join_frames(frames: u32, fps: u32, bar: f64) -> u32 {
 /// The release tour's two scripted takes (promo/next/tour-takes.md): not reel shots (no cut, no card), filmed by name with `--reel` like them.
 /// door-open-anim: from two cells south of the Viridian Center's door (26,26) in, to the cell inside two rows above its exit warps (6..8,8), and back out
 /// to the cell south of the door. battle-wild-freeze: Route 1's battle (as route1-battle) with the battle screen held up 240 frames before the first move.
-pub(super) const TAKES: [Shot; 24] = [
+pub(super) const TAKES: [Shot; 25] = [
+    // The reel's opening (owner 12-25: a BLUE battle in the place of the short MISTY one): the Champion's room, BLUE's BLASTOISE first (the take puts
+    // it first), PIKACHU's THUNDERBOLT; the take ends 3 seconds after the hit.
+    Shot { name: "blue-bolt", start: ("league_champion", Cell(6, 19)), waypoints: &[], hour: 12., follower: None, roaming: false, turn: None, tail: 90, cut_seconds: 3,
+        sound: Sound::Effects, event: Event::Talk { stand: Cell(6, 9), face: NORTH }, party_extra: None, moves: &["MOVE_THUNDERBOLT"], lead: Some(("PIKACHU", 70)), end: End::Hit,
+        camera: None, event_frames: 9000, battle: true, hold: 0, max_frames: 12000 },
     // pictures agent, local filming tool: RED walks the lawn above Pallet's pond at dusk while the camera goes round him in one even sweep.
     Shot { name: "pallet-orbit", start: ("pallet", Cell(3, 15)), waypoints: &[("pallet", Cell(20, 15))], hour: 18.5, follower: Some("SPECIES_PIKACHU"), roaming: false, turn: None, tail: 0, cut_seconds: 4,
         sound: Sound::Effects, event: Event::None, party_extra: None, moves: &[], lead: None, end: End::Hit, camera: Some((0., 0.35)), event_frames: 0, battle: false, hold: 0, max_frames: 4000 },
@@ -953,6 +958,16 @@ fn on_made_cells(shot: &'static Shot, cells: &serde_json::Value) -> Result<&'sta
     Ok(Box::leak(Box::new(made)))
 }
 
+/// A film's foe: `species` moved to the front of `trainer`'s team, the rest in their order.
+fn ace_first(data: &mut firered_native_prototype::core::Data, trainer: &str, species: &str) -> Result<(), String> {
+    let id = *data.ids.get(trainer).ok_or_else(|| format!("no {trainer} in the data"))?;
+    let kind = *data.ids.get(species).ok_or_else(|| format!("no {species} in the data"))?;
+    let team = &mut data.trainers.get_mut(&id.to_string()).ok_or_else(|| format!("no team for {trainer}"))?.party;
+    let at = team.iter().position(|m| m.0 == kind).ok_or_else(|| format!("{trainer} has no {species}"))?;
+    team[..=at].rotate_right(1);
+    Ok(())
+}
+
 /// The shot or take called `name`.
 pub(super) fn shot_named(name: &str) -> Option<&'static Shot> {
     SHOTS.iter().chain(TAKES.iter()).find(|s| s.name == name)
@@ -1369,6 +1384,11 @@ pub(super) fn drive(
                     for (_, flag) in super::bill_smoke::route25_trainers(&field.actor_data, &field.data)? {
                         state.events.flag_set(flag);
                     }
+                }
+                // The opening's foe: BLUE's team with BLASTOISE first (VAR_STARTER_MON 2: the player chose CHARMANDER, so BLUE has the SQUIRTLE line).
+                if shot.name == "blue-bolt" {
+                    state.events.var_set(firered_native_prototype::starter::VAR_STARTER_MON, 2)?;
+                    ace_first(data, "TRAINER_CHAMPION_FIRST_SQUIRTLE", "SPECIES_BLASTOISE")?;
                 }
                 // The trade's ABRA, after the follower; the lead's only move, where the shot says.
                 if let Some(name) = shot.party_extra {
@@ -2748,10 +2768,24 @@ mod tests {
         assert_eq!(played.iter().collect::<std::collections::HashSet<_>>().len(), 7);
     }
 
+    /// The opening take: BLUE's BLASTOISE is put first, the five others keep their order, and PIKACHU's THUNDERBOLT is what hits it.
+    #[test]
+    fn the_blue_bolt_take_has_blastoise_first_and_thunderbolt() {
+        let take = shot_named("blue-bolt").unwrap();
+        assert_eq!((take.moves, take.lead, take.end, take.tail), (&["MOVE_THUNDERBOLT"][..], Some(("PIKACHU", 70)), End::Hit, 3 * REEL_FPS));
+        let mut data = firered_native_prototype::core::Data::source();
+        let id = data.ids["TRAINER_CHAMPION_FIRST_SQUIRTLE"].to_string();
+        let was: Vec<u16> = data.trainers[&id].party.iter().map(|m| m.0).collect();
+        ace_first(&mut data, "TRAINER_CHAMPION_FIRST_SQUIRTLE", "SPECIES_BLASTOISE").unwrap();
+        let now: Vec<u16> = data.trainers[&id].party.iter().map(|m| m.0).collect();
+        assert_eq!(now[0], data.ids["SPECIES_BLASTOISE"]);
+        assert_eq!(now[1..].to_vec(), was.iter().copied().filter(|k| *k != now[0]).collect::<Vec<_>>());
+    }
+
     /// REEL-2-PLAN section 2: each new take's hour.
     #[test]
     fn the_second_reels_takes_have_the_plans_hours() {
-        for (name, hour) in [("gym-misty", 12.), ("route1-flame", 18.5), ("route1-beam", 21.), ("nugget-pump", 12.), ("cerulean-night", 21.), ("sevii-dusk", 18.5), ("nugget-bridge-bolt", 12.)] {
+        for (name, hour) in [("blue-bolt", 12.), ("gym-misty", 12.), ("route1-flame", 18.5), ("route1-beam", 21.), ("nugget-pump", 12.), ("cerulean-night", 21.), ("sevii-dusk", 18.5), ("nugget-bridge-bolt", 12.)] {
             let take = TAKES.iter().find(|s| s.name == name).unwrap_or_else(|| panic!("no take {name}"));
             assert_eq!(take.hour, hour, "{name}");
             assert!(shot_named(name).is_some());
