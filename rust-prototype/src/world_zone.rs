@@ -995,6 +995,13 @@ pub fn light(folder: &Path, zone: &str) -> Option<String> {
     json["light"].as_str().map(str::to_owned)
 }
 
+/// A zone's `origin`: the cell of its area that the zone's own zero stands on; [0, 0] where the file gives none. All a zone file holds is in the
+/// zone's cells already; what is read from Let's Go's own files is in the area's, and lies this far off.
+pub fn origin(folder: &Path, zone: &str) -> [i32; 2] {
+    let Ok(json) = kept_json(&folder.join("zones").join(format!("{zone}.json"))) else { return [0; 2] };
+    std::array::from_fn(|a| json["origin"][a].as_i64().unwrap_or(0) as i32)
+}
+
 /// FORM.md's `sounds`: a sound heard in a zone, with its wave and how it carries (world/sounds.json).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Heard {
