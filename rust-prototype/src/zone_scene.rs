@@ -545,7 +545,7 @@ pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut s
     let said = zone.as_deref().zip(folder).and_then(|(zone, folder)| firered_native_prototype::world_zone::sun(folder, zone));
     sun.0 = said.map(Vec3::from);
     sun.1 = zone.is_some() && map.indoor && !map.on_the_sea();
-    sun.2 = zone.as_deref().zip(folder).and_then(|(zone, folder)| firered_native_prototype::world_zone::light_level(folder, zone));
+    sun.2 = zone.as_deref().zip(folder).filter(|(zone, folder)| !firered_native_prototype::world_zone::lit_whole(folder, zone)).and_then(|(zone, folder)| firered_native_prototype::world_zone::light_level(folder, zone));
     *read = zone;
 }
 
@@ -1065,6 +1065,32 @@ mod tests {
 
     /// FORM.md's `light_level`: a made zone says how much of full daylight its place has (a cave 0.3); the sun and the ambient light
     /// are drawn that much.
+    /// Let's Go draws the ice cave at full light (its pictures beside ours: at the cave's 0.3 Seafoam was a dim navy), and its
+    /// own battle ground is how a zone file says it is that cave. Every other cave keeps the cave's share.
+    #[test]
+    fn an_ice_cave_is_lit_whole_and_every_other_cave_is_not() {
+        use crate::{daynight_scene, presentation};
+        let lights = |zone: &'static str| {
+            let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), move |_, world| {
+                std::fs::create_dir_all(world.join("zones")).unwrap();
+                std::fs::write(world.join("zones").join("pallet.json"), zone).unwrap();
+            });
+            app.insert_resource(daynight_scene::Indoors(true));
+            app.init_resource::<ZoneSun>().init_resource::<ZoneFog>().init_resource::<daynight_scene::LightDim>().init_resource::<daynight_scene::Indoors>().add_systems(PostUpdate, (zone_sun, daynight_scene::shine).chain());
+            app.update();
+            let w = app.world_mut();
+            let sun = w.query_filtered::<&DirectionalLight, With<presentation::SceneSun>>().single(w).unwrap().illuminance;
+            (sun, w.resource::<AmbientLight>().brightness)
+        };
+        let full = lights("{}");
+        assert_eq!(lights(r#"{"light_level": 0.3, "arena": "btl_N_caveI"}"#), full, "the ice cave");
+        let level = firered_native_prototype::daynight::CAVE_LEVEL;
+        for other in [r#"{"light_level": 0.3, "arena": "btl_N_cave"}"#, r#"{"light_level": 0.3, "arena": "btl_N_caveH"}"#] {
+            let dim = lights(other);
+            assert!((dim.0 - full.0 * level).abs() < 0.5 && (dim.1 - full.1 * level).abs() < 0.5, "{other}: {dim:?} against {full:?}");
+        }
+    }
+
     #[test]
     fn a_made_zone_s_lights_are_as_strong_as_the_zone_says() {
         use crate::{daynight_scene, presentation};
