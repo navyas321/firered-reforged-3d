@@ -213,3 +213,12 @@ def test_nothing_is_laid_on_a_gate_s_own_cell_but_what_firered_has_there():
     layer["gates"][0]["make"] = "counter"
     layer["cells"]["npc:1"] = [3, 0]
     assert gates.off_gates(layer, place_, zone) == []
+
+
+def test_a_gate_s_cells_that_touch_only_at_a_corner_are_two_gates():
+    opens = [{"flag": 645, "set": True}]
+    layer = {"gates": [{"model": None, "make": "barrier", "opens": opens, "shut": True, "cells": [[27, 16], [28, 15], [19, 11], [20, 11]]},
+                       {"model": "door.gfbmdl", "cells": [[1, 1], [3, 3]]}], "also": []}
+    assert gates.apart(layer) == 2
+    assert [g["cells"] for g in layer["gates"]] == [[[19, 11], [20, 11]], [[28, 15]], [[27, 16]], [[1, 1], [3, 3]]]
+    assert all(g["opens"] == opens and g["make"] == "barrier" and g["shut"] for g in layer["gates"][:3])

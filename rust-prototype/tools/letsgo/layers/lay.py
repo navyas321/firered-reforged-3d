@@ -33,7 +33,7 @@ def lay(world, data, read, rows=alias.ROWS, only=None):
     mine = own_people.lay(world, maps)
     mine += pads.keep_rooms_world(world, maps) + met.mend_world(world, data)
     mine += anchors.off_rocks_world(world)      # last: the passes above place people too
-    mine += gates.off_gates_of(world, maps)
+    mine += gates.off_gates_of(world, maps) + gates.apart_of(world)
     return "\n".join([plan.report(got)] + left + mine + poses.lay(world, maps) + audience.lay(world))
 
 

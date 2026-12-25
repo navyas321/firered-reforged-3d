@@ -157,6 +157,46 @@ def off_gates_of(world, maps):
     return out
 
 
+def apart(layer):
+    """A made gate's cells that do not touch by a side are gates of their own, each drawn straight: two that touch at a corner alone were one
+    piece leaning across the floor. A gate with the zone's own piece stays as it is. -> how many gates more; changes layer["gates"]."""
+    out = []
+    for gate in layer.get("gates", []):
+        if gate.get("model"):
+            out.append(gate)
+            continue
+        left = {tuple(c) for c in gate["cells"]}
+        while left:
+            part = [min(left, key=lambda c: (c[1], c[0]))]
+            left.discard(part[0])
+            for x, y in part:
+                for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                    if n in left:
+                        left.discard(n)
+                        part.append(n)
+            out.append(dict(gate, cells=[list(c) for c in sorted(part, key=lambda c: (c[1], c[0]))]))
+    more = len(out) - len(layer.get("gates", []))
+    if more:
+        layer["gates"] = out
+    return more
+
+
+def apart_of(world):
+    """apart over every written layer of the world. -> report lines."""
+    folder, lines = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            data = json.load(f)
+        more = sum(apart(layer) for layer in [data] + data.get("also", []))
+        if more:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+            lines.append("%s: %d more gates, each straight" % (name[:-5], more))
+    return lines
+
+
 def started(laid, named, walked):
     """The laid gates, each saying whether it stands at a new game (`shut`)."""
     back = {(n[2], n[3]): (n[0], n[1]) for n in named}
