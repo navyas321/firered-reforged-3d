@@ -505,6 +505,84 @@ fn hear(app: &App, heard: &mut String, speakers: &mut std::collections::BTreeSet
     }
 }
 
+/// Where a scene starts, by the ways a player gets there: the map, the ways in that reach the start, and all the map has.
+#[derive(Debug, Default)]
+struct Reached {
+    map: String,
+    ways: std::collections::BTreeSet<String>,
+    all: std::collections::BTreeSet<String>,
+}
+
+thread_local! {
+    /// The last start stood on, as it is reached.
+    static STOOD: std::cell::RefCell<Reached> = std::cell::RefCell::new(Reached::default());
+}
+
+/// The ways into `map` from which a player walks to `to`, each named by where it leads (a door's or a pad's place, a joined edge's
+/// neighbour). The ground alone: people, cut trees and rocks give way in play, water is surfed, a ledge goes one way.
+fn ways_in(map: &firered_native_prototype::Map, to: Cell) -> Reached {
+    let walked = |c: Cell| map.in_bounds(c) && (map.terrain_walkable(c) || firered_native_prototype::surfable_behavior(map.behavior(c)));
+    let mut seeds = std::collections::BTreeMap::<&str, Vec<Cell>>::new();
+    for warp in &map.warps {
+        seeds.entry(&warp.map).or_default().push(warp.at);
+    }
+    let (w, h) = (map.width() as i32, map.height() as i32);
+    for joined in &map.connections {
+        let edge = (0..w).flat_map(|x| [Cell(x, 0), Cell(x, h - 1)]).chain((0..h).flat_map(|y| [Cell(0, y), Cell(w - 1, y)]));
+        seeds.entry(&joined.map).or_default().extend(edge.filter(|&c| walked(c)));
+    }
+    let mut reached = Reached { map: map.id.clone(), ..Reached::default() };
+    for (name, from) in seeds {
+        reached.all.insert(name.to_owned());
+        let mut seen: std::collections::HashSet<(i32, i32)> = from.iter().map(|c| (c.0, c.1)).collect();
+        let mut open = from;
+        while let Some(at) = open.pop() {
+            if at == to {
+                reached.ways.insert(name.to_owned());
+                break;
+            }
+            for d in [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)] {
+                let mut next = at.offset(d);
+                if map.in_bounds(next) && firered_native_prototype::ledge_jump(map.behavior(next), d) {
+                    next = next.offset(d);
+                } else if !walked(next) && next != to {
+                    continue;
+                }
+                // (a start on a cell that is no floor, an arrival's doorway, is stepped onto only from floor)
+                if map.in_bounds(next) && (walked(next) || map.warps.iter().any(|w| w.at == next)) && seen.insert((next.0, next.1)) {
+                    open.push(next);
+                }
+            }
+        }
+    }
+    reached
+}
+
+/// The ways FireRed's start is reached by that ours is not (ways our map has at all), where both starts are of one map.
+fn ways_lost(made: &Reached, firered: &Reached) -> Vec<String> {
+    if made.map != firered.map {
+        return Vec::new();
+    }
+    firered.ways.iter().filter(|w| made.all.contains(*w) && !made.ways.contains(*w)).cloned().collect()
+}
+
+#[test]
+fn a_start_is_reached_from_a_door() {
+    // A room with two doors, a wall across it: the way between them shut (the MANSION), and a cell walled in (behind a counter).
+    let mut map = firered_native_prototype::Map::empty("room", ["..#..#.", "..#..#.", "..#..##"].iter().map(|s| s.to_string()).collect(), Cell(0, 0));
+    let door = |x: i32, to: &str| serde_json::from_value(serde_json::json!({"at": [x, 2], "map": to, "to": [0, 0], "source_index": 0})).unwrap();
+    map.warps = vec![door(0, "town"), door(4, "cellar")];
+    map.cells = map.tiles.concat().bytes().map(|b| if b == b'#' { 0x0400 } else { 0 }).collect();
+    let ways = |c: Cell| ways_in(&map, c).ways.into_iter().collect::<Vec<_>>();
+    assert_eq!(ways(Cell(1, 0)), ["town"]);
+    assert_eq!(ways(Cell(3, 0)), ["cellar"]);
+    assert!(ways(Cell(6, 0)).is_empty() && ways(Cell(2, 0)).is_empty(), "walled in, and a wall");
+    assert_eq!(ways_in(&map, Cell(6, 0)).all.len(), 2);
+    let mut open = map.clone();
+    open.cells[2] = 0;
+    assert_eq!(ways_lost(&ways_in(&map, Cell(3, 0)), &ways_in(&open, Cell(3, 0))), ["town"], "one way in of FireRed's two is shut");
+}
+
 /// The rig's own app with the start `spec`'s world, game and state in it, or why the scene is not judged.
 fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::TestPath), End> {
     let mut game = Game::new_game(&on.world, &on.intro);
@@ -516,6 +594,12 @@ fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::Test
     // (an arrival stands in its doorway, which is no floor)
     if game.surf.is_none() && !map.terrain_walkable(game.position) && !map.warps.iter().any(|w| w.at == game.position) {
         return Err(End::NotJudged(format!("start cell not walked: {} {},{}", game.map, game.position.0, game.position.1)));
+    }
+    let reached = ways_in(map, game.position);
+    let nowhere = !reached.all.is_empty() && reached.ways.is_empty();
+    STOOD.set(reached);
+    if nowhere && on.world.laid.is_some() {
+        return Err(End::NotJudged(format!("start not reachable: {} {},{} from no door or edge of its place", game.map, game.position.0, game.position.1)));
     }
     // (an egg waiting at the Day Care, check C04: the party's first two are left there and the egg's number drawn, as the game keeps it)
     if egg_waits(spec) {
@@ -1333,6 +1417,7 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         println!("PROOF RUN made {spec}"); // (the WALK lines below are this run's)
         let on_made = tried(&spec, about, seen.get(id).map_or(&[], Vec::as_slice), made);
         let walked_made = WALKED.take();
+        let stood_made = STOOD.take();
         let beside = firered.filter(|_| !matches!(on_made, End::NotJudged(_))).map(|g| {
             println!("PROOF RUN firered {spec}");
             OVERLAPS_TOO.set(matches!(&on_made, End::Failed(why) if why.starts_with(OVERLAP)));
@@ -1343,6 +1428,10 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         let name = shown(id, recipe);
         let walked_firered = if beside.is_some() { WALKED.take() } else { Vec::new() };
         judge_walks(&name, &walked_made, &walked_firered, made, firered);
+        let stood_firered = STOOD.take();
+        for to in ways_lost(&stood_made, &stood_firered) {
+            println!("PROOF WALK OFF {name} | to be read: the start on {} is not reached from the way to {to}, which reaches it on FireRed's maps", stood_made.map);
+        }
         let v = verdict(&on_made, beside.as_ref());
         let said = line(&name, v, &on_made, beside.as_ref());
         println!("{said}");
