@@ -494,6 +494,8 @@ pub(super) struct LeafNode(AnimationNodeIndex);
 #[derive(Resource, Default)]
 pub(super) struct ZoneSolid {
     pub tops: std::collections::HashMap<Cell, f32>,
+    /// `tops` with the joined neighbours' too: a battle's camera looks past the map's own edge.
+    pub beside: std::collections::HashMap<Cell, f32>,
     /// A made room's one angle (presentation::room_pitch), worked out when the room is come into.
     pub room: Option<f32>,
     read: Option<(String, Option<String>, Option<String>)>,
@@ -522,6 +524,11 @@ pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut
     }
     solid.tops = folder.map_or_else(Default::default, |folder| {
         let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.about(&map.id, s.game.position, &[], (0, 0)));
+        firered_native_prototype::world_zone::solid(folder, &drawn, map.layout_showing())
+    });
+    solid.beside = folder.map_or_else(Default::default, |folder| {
+        let own = (map.width() as i32, map.height() as i32);
+        let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.about(&map.id, s.game.position, &map.joined, own));
         firered_native_prototype::world_zone::solid(folder, &drawn, map.layout_showing())
     });
     solid.room = folder.filter(|_| map.indoor).map(|folder| room_view(folder, &s.world, map).0);

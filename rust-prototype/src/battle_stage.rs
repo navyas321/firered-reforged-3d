@@ -2380,7 +2380,7 @@ pub(super) fn sync(
     if !state.decided {
         state.decided = true;
         *MADE_GROUND.write().unwrap_or_else(std::sync::PoisonError::into_inner) = s.world.maps.iter().find(|m| m.id == s.game.map)
-            .map(|m| zone_solid.as_ref().map_or_else(Default::default, |z| tall_cells(m, &z.tops)));
+            .map(|m| zone_solid.as_ref().map_or_else(Default::default, |z| tall_cells(m, &z.beside)));
         state.world = world_frame(&p, &s, &scenery, &screen, &field);
         battle_strip::set_lifts(state.world.map_or([0.; 8], |frame| place_lifts(&p, &s, &scenery, &screen, frame)));
         battle_strip::set_back_room(state.world.map_or(f32::MAX, |frame| back_room_for(&s, &p, &scenery, &screen, frame)));
@@ -2486,7 +2486,11 @@ const BATTLE_SOLID: f32 = 1.0;
 /// the field camera's own list), the ones `BATTLE_SOLID` or more above their floor.
 fn tall_cells(map: &firered_native_prototype::Map, tops: &HashMap<firered_native_prototype::Cell, f32>) -> std::collections::HashSet<(i32, i32)> {
     tops.iter()
-        .filter(|(c, top)| map.in_bounds(**c) && map.heights.get(c.1 as usize * map.width() + c.0 as usize).is_some_and(|floor| **top - floor >= BATTLE_SOLID))
+        .filter(|(c, top)| {
+            // (a neighbour's cell stands off this map: against the floor of the nearest cell of it)
+            let (x, z) = (c.0.clamp(0, map.width() as i32 - 1), c.1.clamp(0, map.height() as i32 - 1));
+            map.heights.get(z as usize * map.width() + x as usize).is_some_and(|floor| **top - floor >= BATTLE_SOLID)
+        })
         .map(|(c, _)| (c.0, c.1))
         .collect()
 }
@@ -3259,8 +3263,9 @@ mod tests {
         let mut map = firered_native_prototype::Map::empty("route1", vec!["...".into()], Cell(0, 0));
         (map.cells, map.behaviors) = (vec![0, 1 << 10, 1 << 10], vec![0, 0, 0x10]);
         map.heights = vec![0.5, 0.5, -0.5];
-        let tops = HashMap::from([(Cell(1, 0), 2.), (Cell(0, 0), 1.), (Cell(9, 9), 5.)]);
-        assert_eq!(tall_cells(&map, &tops), std::collections::HashSet::from([(1, 0)]), "a wall, not a counter, nothing off the map");
+        let tops = HashMap::from([(Cell(1, 0), 2.), (Cell(0, 0), 1.), (Cell(9, 0), 5.), (Cell(-4, 0), 1.2)]);
+        // (9,0 is a neighbour's tree past the east edge, against the edge's floor; -4,0 is low ground of the west neighbour)
+        assert_eq!(tall_cells(&map, &tops), std::collections::HashSet::from([(1, 0), (9, 0)]), "a wall and a neighbour's tree, not a counter");
     }
 
     /// The design: battles are fought in Let's Go's own arenas, never on a made zone's floor (its camera looks where nothing was made).
