@@ -526,7 +526,7 @@ def widen_one(case):
 def _shut_in(case, gates):
     """gates.shut_in over the case's floor with `gates` shut."""
     doors = case.get("doors", [])
-    return gates_of.shut_in(case["floor"] - gates - set().union(set(), *doors), case.get("landings", ()), doors, gates, case.get("switches", set()))
+    return gates_of.shut_in(case["floor"] - gates - set().union(set(), *doors), case.get("landings", ()), doors, gates, case.get("switches", set()), case.get("rocks", set()))
 
 
 def _shut(case, layer):
@@ -1056,7 +1056,7 @@ def lay(world, maps, field=None, hand=None):
         stops = field and case["kind"] == "strength" and case["layer"].get("currents") and walks.stops(field, "%s_OnTransition" % maps[case["place"]].get("source"))
         if stops:
             case["stops"], case["gate"] = stops, case["kind"]
-        case["landings"], case["doors"], case["switches"] = gates_of.rooms_of(zones, case["layer"], maps[case["place"]])
+        case["landings"], case["doors"], case["switches"], case["rocks"] = gates_of.rooms_of(zones, case["layer"], maps[case["place"]])
     left = widen(cases)
     for leak in held.story_leaks(maps, zones, layers):
         if not seal(leak, {(x, z) for z, row in enumerate(zones[leak["layer"]["zone"]]["cells"]) for x, c in enumerate(row) if c == "~"}):

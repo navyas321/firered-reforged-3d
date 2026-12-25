@@ -604,11 +604,11 @@ def test_a_widened_gate_never_shuts_a_landing_in_away_from_its_switch():
                  "#.#####")
     gate = {"cells": [[1, 1]], "model": None, "make": "rock_barrier", "opens": [{"var": 1, "op": "==", "value": 100}], "shut": True}
     one = case("strength", room, {"gates": [gate], "cells": {"trigger:2,9": [2, 0]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {},
-               gate="strength", landings={(0, 0)}, doors=[{(-1, 0)}, {(7, 0)}], switches={(2, 0)})
+               gate="strength", landings={(0, 0)}, doors=[{(-1, 0)}, {(7, 0)}], switches={(2, 0)}, rocks={(3, 0)})
     assert close.widen([one]) == []
     shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
     far = close._flood(room - shut, {(0, 0)})
-    assert (2, 0) in far and (6, 0) not in far
+    assert (2, 0) in far and (3, 0) in far and (6, 0) not in far, "the switch and the boulder that presses it"
 
 
 def test_what_a_current_keeps_apart_is_shut_until_the_current_stops():

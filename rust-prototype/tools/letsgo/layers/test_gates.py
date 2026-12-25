@@ -142,10 +142,10 @@ def test_on_every_made_floor_with_a_switch_no_gate_shuts_a_landing_in():
     stuck = []
     for layer in layers:
         shut = {tuple(c) for g in layer.get("gates", []) if g.get("shut") for c in g["cells"]}
-        landings, doors, switches = gates.rooms_of(zones, layer, maps[layer["firered"]])
+        landings, doors, switches, rocks = gates.rooms_of(zones, layer, maps[layer["firered"]])
         if not shut or not switches:
             continue
         ground = {(x, z) for z, row in enumerate(zones[layer["zone"]]["cells"]) for x, c in enumerate(row) if c in ".~"} | {tuple(c) for c in layer.get("open", [])}
         ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])} | shut | set().union(set(), *doors)
-        stuck += [(layer["firered"], at) for at in gates.shut_in(ground, landings, doors, shut, switches)]
+        stuck += [(layer["firered"], at) for at in gates.shut_in(ground, landings, doors, shut, switches, rocks)]
     assert not stuck, stuck
