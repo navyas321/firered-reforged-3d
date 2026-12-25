@@ -1791,6 +1791,23 @@ def test_a_harbour_s_hall_is_full_size_where_its_blocked_cells_are_few(tmp_path)
 
 
 
+def test_a_harbour_s_roof_is_its_hall_s_and_no_second_house_stands_in_the_sea(tmp_path):
+    """Two Island: FireRed's red roof ('h') below the harbour door was not covered by the hall, so a second house was built for it, on the
+    water beside the pier."""
+    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~~###~~~~~'] * 2 + ['~~~~~~~~~~~~~'] * 6
+    walls = ['.' * 13] * 4 + ['.....hhh.....'] + ['.' * 13] * 7
+    zone = dict(zone='isle', kind='town', width=13, height=12, cells=cells, walls=walls, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
+
+    class Halls:
+        def building(self, source, to, *cut):
+            return 'pieces/hall.glb', set(), (-0.5, 0.5, 0.5, 1.5), 0.0, None
+
+        def piece(self, *a, **k):
+            return None
+    rows, _, taken = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Halls())
+    assert [row.get('house') for row in rows] == ['isle:door:0'] and {(5, 4), (6, 4), (7, 4)} <= taken
+
+
 def test_tall_grass_the_layers_lay_where_the_zone_has_none_is_let_s_go_s_clump_on_each_cell(tmp_path):
     """Route 21's north has FireRed's grass and Let's Go's zone none: the layers list the cells (`grass`), the maker stands the clumps."""
     (tmp_path / 'layers').mkdir()
