@@ -229,6 +229,9 @@ def read(d, more=None):
             emitters.append(dict(set=set_name, name=cstr(d, e['data'] + 0x10), slots=slots))
             if len(block) > SOFT and block[SOFT] == 2:
                 emitters[-1]['soft'] = round(struct.unpack_from('<f', block, SOFT_DISTANCE)[0] / 100, 4)
+            # 0x908 = 2: the program reads the first picture only to shift where the second is read.
+            if len(block) > 0x908 and block[0x908] == 2:
+                emitters[-1]['first_shifts'] = True
             if len(block) > NEAR and block[NEAR] == 1:
                 emitters[-1]['near_fade'] = [round(v / 100, 4) for v in struct.unpack_from('<2f', block, NEAR_AT)]
             elsewhere = unnamed(block, names)
