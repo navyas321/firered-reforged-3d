@@ -4926,7 +4926,7 @@ def test_a_shut_cell_of_a_place_of_let_s_go_s_wears_that_place_s_own_wall(monkey
     models = dict(seafoam={'tenjo_01': 900, 'cliff001_own': 500, 'cliff002_own': 200}, pier={'bm_combg': 900, 'tile_own': 30, 'sea_own': 10},
                   house={'floor_own': 900, 'wall01_own': 100})
     models['gym'] = {'seat_own': 900, 'parts_own': 100}
-    monkeypatch.setattr(make_zone, 'material_faces', lambda world, name: models[name])
+    monkeypatch.setattr(make_zone, 'material_faces', lambda world, name: models.get(name, {}))
     monkeypatch.setattr(make_zone, 'upright_faces', lambda world, name: {'gym': {'seat_own': 80.0, 'parts_own': 160.0}}.get(name, {}))
     wanted = dict(seafoam=('cave', 'cliff001_own'), pier=('room', 'tile_own'), house=('room', 'wall01_own'), gym=('room', 'parts_own'))
     for name, (kind, material) in wanted.items():
