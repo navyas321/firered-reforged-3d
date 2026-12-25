@@ -1886,10 +1886,10 @@ def buildings(zone, zones, pieces, log=print, warps=()):
         cave = door.get('dir') is None and door.get('cells') and dest and dest.get('kind') == 'cave'
         kind = 'cave' if cave else kind
         x, z = door['cells'][0] if door.get('cells') else (0, 0)
-        foot = set()
+        foot, ends = set(), set()
         # a harbour is walked into going south: its hall (FireRed's red roof over the water) fills the blocked cells below the door
         if door.get('dir') == 'south' and door.get('to', '').endswith('_harbor') and door.get('cells'):
-            foot = block_from(zone.get('cells', []), (x, z + 1))
+            foot, ends = hall_cells(zone.get('cells', []), x, z)
             if foot:
                 kind = 'ferry'
         if not kind or kind not in table:
@@ -1900,7 +1900,7 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             continue
         uri, pictures, covers, lift, leaf = found
         if foot:      # FireRed's ferry house: a low house as wide as its cells, turned so its front is at FireRed's door north of it
-            row = [c[0] for c in foot if c[1] == z + 1]
+            row = [c[0] for c in foot | ends]
             size = max(FERRY_LEAST, min(1, round((max(row) + 1 - min(row)) / (covers[2] - covers[0]), 4)))
             at_x = (min(row) + max(row) + 1) / 2 + size * ((covers[0] + covers[2]) / 2 - 0.5)
             at_z = z + 1 + size * (covers[3] - 0.5)
@@ -2446,19 +2446,24 @@ def furnished(zone, pieces, log):
     return out, files, taken
 
 
+def hall_cells(cells, x, z):
+    """(the blocked cells of the hall below the harbour door at (x, z), the cells beside them that are marked walked but have only water and
+    wall round them): together what FireRed's roof covers."""
+    foot = block_from(cells, (x, z + 1))
+    at = lambda u, v: cells[v][u] if 0 <= v < len(cells) and 0 <= u < len(cells[v]) else '#'
+    beside = {(u + d, v) for u, v in foot for d in (1, -1)}
+    return foot, {(u, v) for u, v in beside - foot if at(u, v) == '.'
+                  and all(at(u + du, v + dv) in '#~' for du, dv in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
+
+
 def harbour_feet(zone):
-    """The blocked cells a harbour's hall fills, south of its door (buildings()): FireRed draws its roof over the sea there. With them the cells
-    beside the hall that are marked walked but have only water and wall round them: nobody stands there, and they were lawn at the pier's corners."""
+    """The cells a harbour's hall fills, south of its door (buildings()): FireRed draws its roof over the sea there. The walked cells beside it
+    that nobody can reach were lawn at the pier's corners."""
     feet = set()
-    cells = zone.get('cells', [])
     for door in zone.get('doors', []):
         if door.get('dir') == 'south' and door.get('to', '').endswith('_harbor') and door.get('cells'):
-            x, z = door['cells'][0]
-            feet |= block_from(cells, (x, z + 1))
-    at = lambda x, z: cells[z][x] if 0 <= z < len(cells) and 0 <= x < len(cells[z]) else '#'
-    beside = {(x + dx, z + dz) for x, z in feet for dx, dz in ((1, 0), (-1, 0))}
-    return feet | {(x, z) for x, z in beside - feet if at(x, z) == '.'
-                   and all(at(x + dx, z + dz) in '#~' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
+            feet |= set().union(*hall_cells(zone.get('cells', []), *door['cells'][0]))
+    return feet
 
 
 def sunk(laid, wet):
