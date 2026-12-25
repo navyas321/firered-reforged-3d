@@ -151,9 +151,9 @@ const RISE_FALL_S: f32 = 0.15;
 /// The bound's rise never changes faster than this, metres a second: more than any bound of its own moves (GRAVITY / (2 CYCLES_MAX),
 /// 1.6 at 3), so it only takes the jump out of a change of pace.
 const LIFT_MOST_S: f32 = 2.3;
-/// No bound rises more than this above the clip's own height: what gravity asks for a flight as long as the whole cycle, which no
-/// flight reaches, so the bound follows the cap and never cuts a leap.
-const RISE_MOST: f32 = GRAVITY / 8. / (CYCLES_MAX * CYCLES_MAX);
+/// No bound rises more than this above the clip's own height: the leap of the walk the owner saw and called right (D-1800, "Now is
+/// perfect"; the film tree's figure). Gravity asks more of PIKACHU and a few others; their flight keeps its time on a flatter curve.
+const RISE_MOST: f32 = 0.062;
 
 /// What one model's walking clips are, for the plan: [Idle, Walk, Run] of each.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -748,8 +748,8 @@ mod tests {
     }
 
     /// PIKACHU at game speed 1, the walk the owner approved (D-1800, "Now is perfect"), by his made clips: he bounds on his RUN clip at
-    /// both paces, three times a second, the foot standing while down. The leap is gravity's (7.4 cm at a walk, 10.7 at a run); the film
-    /// he saw held the walk's at 6.2 cm (the bound of an older cap).
+    /// both paces, three times a second, the foot standing while down, with the leap of the film he saw: 6.2 cm at both (gravity asks 7.4
+    /// at a walk, 10.7 at a run).
     #[test]
     fn pikachu_at_game_speed_one_bounds_three_times_a_second() {
         let legs = Legs {
@@ -759,7 +759,7 @@ mod tests {
             air: Some([vec![], vec![], vec![(0.1167, 0.7083)]]),
             ..Legs::default()
         };
-        for (pace, ground, up, leap) in [(walk_pace(), 1.977, 0.746, 0.074), (run_pace(), 3.954, 0.660, 0.107)] {
+        for (pace, ground, up, leap) in [(walk_pace(), 1.977, 0.746, 0.062), (run_pace(), 3.954, 0.660, 0.062)] {
             let Plan::Bound { clip, ground_rate, air_rate, period } = plan(&legs, pace, None) else { panic!("no bound at {pace}") };
             assert_eq!(clip, 2, "the run clip");
             assert!((ground_rate - ground).abs() < 0.01 && (air_rate - up).abs() < 0.01, "{ground_rate} {air_rate}");
@@ -794,10 +794,10 @@ mod tests {
             assert!(m.rate / short.dur[m.clip] <= CYCLES_MAX + 0.01, "speed {speed}: the clip goes {} a second", m.rate / short.dur[m.clip]);
         }
     }
-    /// The extra rise is what gravity asks, never cut: a flight lasts less than 1 / CYCLES_MAX seconds.
+    /// The extra rise is what gravity asks, held at the leap of the film the owner called right (6.2 cm).
     #[test]
-    fn the_rise_s_bound_follows_the_cap_and_the_importer_holds_the_same_cap() {
-        assert!(near(RISE_MOST, 9.81 / 8. / (CYCLES_MAX * CYCLES_MAX)));
+    fn the_rise_is_held_at_the_film_s_leap_and_the_importer_holds_the_same_cap() {
+        assert_eq!(RISE_MOST, 0.062);
         let importer = include_str!("../tools/letsgo/stride_speed.py").replace('\r', "");
         assert!(importer.contains(&format!("\nCYCLES_MAX = {CYCLES_MAX:?}\n")), "stride_speed.py's cap is not {CYCLES_MAX}");
     }
@@ -837,9 +837,9 @@ mod tests {
             top = top.max(m.lift);
         }
         assert!((rounds as f32 - CYCLES_MAX).abs() <= 1. && rounds as f32 <= CYCLES_MAX + 0.5, "{rounds} rounds in a second");
-        // the height gravity asks for the flight the cap leaves over the clip's own
+        // the height gravity asks for the flight the cap leaves over the clip's own, up to the bound
         let (up, own) = (1. / CYCLES_MAX - 0.275 * 0.3333 / 1.9771, 0.725 * 0.3333 / 1.9771);
-        assert!(near(top, 9.81 / 8. * (up * up - own * own)), "{top}");
+        assert!(near(top, (9.81 / 8. * (up * up - own * own)).min(RISE_MOST)), "{top}");
         m.phase = 0.4625;
         for _ in 0..30 {
             m.advance_legs(dt, false, None, &short, 1.);
