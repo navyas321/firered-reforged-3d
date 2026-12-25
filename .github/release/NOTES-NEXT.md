@@ -50,5 +50,6 @@ Signs, bushes and trees standing in shade came out almost black; they keep their
 - On Route 12 no CUT tree stands in the sea or on the bridge.
 - CUT trees stand where Let's Go has its own, turned the same way; on Route 2 the tree no longer grows through the rope fence.
 - Cinnabar Gym: every quiz machine can be reached again.
+- In Icefall Cave, flat plates of rock no longer lie across the ground you walk on.
 - The sleeping SNORLAX lies on its back.
 - In Viridian City the sign by the Pokémon Center stands on the ground, not inside the flower box.
