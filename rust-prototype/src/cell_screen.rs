@@ -58,7 +58,7 @@ fn starts(map: &str, made: bool, working: bool, there: bool, played: bool, ready
 }
 
 /// The clips whose models are made at `frame`: those playing and, unseen until their frame, all those to come.
-fn wanted(scene: &Scene, frame: u32, girl: bool, partner: Partner) -> Vec<&Clip> {
+fn wanted(scene: &Scene, frame: u32, girl: bool, partner: bool) -> Vec<&Clip> {
     let mut all = scene.clips_at(frame);
     all.extend(scene.clips.iter().filter(|w| w.start > frame));
     all.retain(|w| drawn(&w.name, girl, partner));
@@ -192,12 +192,7 @@ pub(super) fn update(
     let girl = session.as_ref().is_some_and(|x| x.state.girl);
     let follows = session.as_ref().and_then(|x| firered_native_prototype::field_move::follower_slot(&x.state).map(|i| x.state.party[i].species));
     if let Some((scene, _)) = play.scene.as_mut().filter(|_| play.at.is_none()) {
-        scene.partner = match follows {
-            Some(PIKACHU) => Partner::Pikachu,
-            // Where Setup made no Eevee version, the scene is as it is with nobody behind RED.
-            Some(EEVEE) if scene.camera_eevee.is_some() => Partner::Eevee,
-            _ => Partner::None,
-        };
+        scene.partner = follows == Some(PIKACHU);
     }
     let there = |w: &&Clip| super::models::asset_root().join(model_of(&w.name)).exists();
     let ready: Vec<bool> = play.scene.as_ref().map_or_else(Vec::new, |(scene, _)| {
@@ -467,7 +462,7 @@ mod tests {
     fn the_models_of_the_whole_scene_are_asked_for_ahead() {
         let c = Scene::parse(r#"{"frames":9,"camera":{"position":[[0,0,0]],"rotation":[[0,0,0,1]],"fov":1,"near":1,"far":9},"effects":[],"cues":[],
             "clips":[{"name":"ev0330_tr0001.gfbanmcfg","start":0,"track":23},{"name":"ev0330_tr0002.gfbanmcfg","start":0,"track":23},{"name":"ev0330_tr0006.gfbanmcfg","start":1054,"track":6}]}"#).expect("reads");
-        let names = |frame| wanted(&c, frame, false, Partner::None).iter().map(|w| w.start).collect::<Vec<_>>();
+        let names = |frame| wanted(&c, frame, false, false).iter().map(|w| w.start).collect::<Vec<_>>();
         assert_eq!((names(0), names(1054)), (vec![0, 1054], vec![0, 1054]));
     }
 
