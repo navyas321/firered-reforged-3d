@@ -192,3 +192,14 @@ Reading, off until `'side'` is in `lg.CONFIRMED`: 20 plays when the player's sid
 and 1 on the steps, in place of `variant`). (110,111) stand mostly on whom the user is (`who` 0), (112,113) mostly on the
 target (`who` 1), and neither mirrors: a thing of the Pokemon shown (its size is the likeliest) that no field of the record names
 and whose direction the files do not settle: the second stands nearer about twice as often as farther, not always.
+
+## The ball's light (events.py)
+
+Five made files by name, `made/ee410.json` (the player's send-out), `ee420` (a trainer's), `ee630` (in mid battle), `ee610` (the recall)
+and `ee620` (the faint): a made move (`move`, `files`, `models`), and beside it
+- `marks`, frames at 60 a second read from the file. A send-out: `land` (the ball lands), `appear` (the burst), `shown`, `grown`,
+  `ball_gone` (the landed ball's record ends), `cry`. A return: `fall` (the faint alone), `cry`, `unseen`.
+- `view`, the two returns: the camera of the file baked as the battle's views are (`fps`, `position`, `rotation`, `fov`, told from
+  the Pokemon).
+The Pokemon is `who` 0. The throw, the balls, the sounds, the cry, the Pokemon's own motions and the two starts' camera are not in
+the file: the battle plays them itself.

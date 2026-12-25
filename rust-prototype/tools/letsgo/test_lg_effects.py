@@ -235,7 +235,7 @@ class Particles(unittest.TestCase):
 
 
 def tiny_romfs(root):
-    """A made-up RomFS: ew001 (a particle file and a sound), ew002 (an opcode whose length is not proved), ee610 (not opened)."""
+    """A made-up RomFS: ew001 (a particle file and a sound), ew002 (an opcode whose length is not proved), ee610 (an event, damaged: listed, the import goes on)."""
     waza = os.path.join(root, 'bin', 'battle', 'waza')
     os.makedirs(os.path.join(waza, 'sequence'))
     os.makedirs(os.path.join(waza, 'particle', 'ew001'))
@@ -270,7 +270,8 @@ class Importer(unittest.TestCase):
             for _dp, f in files[0]:
                 with open(os.path.join(outs[0] + _dp, f), 'rb') as a, open(os.path.join(outs[1] + _dp, f), 'rb') as b:
                     self.assertEqual(a.read(), b.read(), f)
-            self.assertEqual([x['file'] for x in manifest['timelines_not_read']], ['ew002.bseq'])   # ee610 is not opened
+            self.assertEqual([x['file'] for x in manifest['timelines_not_read']], ['ew002.bseq', 'ee610.bseq'])
+            self.assertEqual(manifest['events'], {})
             self.assertEqual(list(manifest['moves']), ['1'])
             self.assertEqual(manifest['moves']['1']['parts']['main']['hit'], dict(frame=5, file='ew001/ew001_hit.ptcl'))
 

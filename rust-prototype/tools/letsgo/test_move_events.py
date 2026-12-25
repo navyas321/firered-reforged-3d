@@ -47,3 +47,99 @@ def test_the_records_with_nothing_to_show_are_named():
     from moves import made
     assert {'0xa4', '0xba', '0xcc'} <= made.NOTHING
     assert form.BY_OP[0xb9].command == 'SpecialTameVisible'
+
+
+@pytest.fixture(scope='module')
+def built(tmp_path_factory):
+    """The five events made from the game's own files, as the importer's build and `made.make` do it."""
+    import import_letsgo_effects as imp
+    from moves import made
+    out = str(tmp_path_factory.mktemp('events'))
+    os.makedirs(os.path.join(out, 'pictures'))
+    romfs = os.path.dirname(os.path.dirname(os.path.dirname(WAZA)))
+    parts = imp.read_sequence_timelines(romfs, imp.EVENT_SEQUENCES, [])
+    particles, seen, saved = {}, {}, {}
+    for one in parts.values():
+        for p in one['main']['particles']:
+            if p['file'] not in particles:
+                r, m = imp.read_particle(romfs, p['file'])
+                wanted = {(sl['picture'], imp.form_of(sl)) for e in r['emitters'] for sl in e['slots']}
+                files = imp.export_pictures(m, r, wanted, os.path.join(out, 'pictures'), seen, saved) if wanted and r['bntx'] else {}
+                m.close()
+                particles[p['file']] = dict(emitters=[imp.manifest_emitter(e, files) for e in r['emitters']])
+    done = made.make(WAZA, out, dict(moves={}, events=parts, particles=particles, models={}), moves=list(parts))
+    import json
+    held = {}
+    for name in done:
+        with open(os.path.join(out, 'made', name + '.json'), encoding='utf-8') as h:
+            held[name] = json.load(h)
+    return out, held
+
+
+def steps(one, do):
+    return [s for s in one['move']['steps'] if s['do'] == do]
+
+
+@there
+def test_the_three_send_outs_are_made_with_their_marks_and_the_burst_alone(built):
+    _, held = built
+    assert {n: held[n]['marks'] for n in ('ee420', 'ee410', 'ee630')} == {
+        'ee420': dict(land=140, appear=151, shown=155, grown=185, ball_gone=158, cry=177),
+        'ee410': dict(land=160, appear=170, shown=175, grown=205, ball_gone=178, cry=197),
+        'ee630': dict(land=50, appear=60, shown=65, grown=95, ball_gone=67, cry=87)}
+    for name in ('ee410', 'ee420', 'ee630'):
+        one = held[name]
+        assert [e['name'] for e in one['files']['eb004_ballout.ptcl']] == ['tubu_Copy1', 'tubu', 'star1_add', 'ball', 'oura', 'flashA', 'flashA_fast', 'kira_blue', 'ring_Copy1']
+        burst, = steps(one, 'particle')
+        assert burst['at'] == one['marks']['appear']
+        assert [(s['at'], s['to'], s['scale'][0]) for s in steps(one, 'particle_scale')] == [(burst['at'], burst['at'], 2.0), (burst['at'], burst['at'] + 15, 2.5)]
+        assert not [s for s in one['move']['steps'] if s['do'].startswith('model') or s['do'] in ('sound', 'cry', 'motion', 'particle_follow_model')]
+        assert {s['who'] for s in one['move']['steps'] if 'who' in s} == {0}
+    assert not steps(held['ee410'], 'camera_to') and steps(held['ee630'], 'camera_to')
+
+
+@there
+def test_the_return_and_the_faint_are_made_with_the_far_point_and_their_camera(built):
+    _, held = built
+    want = {'ee610': ([(11, 55), (19, 80), (37, 84)], (21, 35), dict(unseen=36), 88), 'ee620': ([(68, 112), (77, 135), (96, 150)], (80, 88), dict(fall=0, cry=2, unseen=89), 151)}
+    for name, (particles, shrink, marks, frames) in want.items():
+        one = held[name]
+        assert [(s['at'], s['to'], s['file']) for s in lowest(one['move'], 'particle')] == [
+            (a, b, f) for (a, b), f in zip(particles, ('ee600_line.ptcl', 'ee600_center.ptcl', 'ee600_absorb.ptcl'))]
+        assert [(s['at'], s['to']) for s in steps(one, 'scale') if s['scale'][0] == 0.01] == [shrink]
+        assert one['marks'] == marks
+        assert one['view']['fps'] == 60 and len(one['view']['position']) == len(one['view']['rotation']) == len(one['view']['fov']) == frames
+        points = lowest(one['move'], 'particle_to_point')
+        assert points and all(s['point'] == [250.0, 0.0, -500.0] and s['waist'] is True for s in points)
+        assert {f: len(e) for f, e in one['files'].items()} == {'ee600_line.ptcl': 1, 'ee600_center.ptcl': 10, 'ee600_absorb.ptcl': 4}
+
+
+@there
+def test_the_beam_may_touch_its_root_s_edge_and_the_solid_puff_is_drawn_as_nothing(built):
+    from PIL import Image
+    out, held = built
+    for name in ('ee610', 'ee620'):
+        beam, = held[name]['files']['ee600_line.ptcl']
+        assert 'open_card' not in beam and beam.get('draw') != 'none'
+        center = held[name]['files']['ee600_center.ptcl']
+        assert [e.get('draw') == 'none' for e in center].count(True) == 1
+        assert not any(e.get('open_card') for e in center)
+    with Image.open(os.path.join(out, beam['picture']['file'])) as img:
+        alpha = img.convert('RGBA').split()[3]
+        w, h = alpha.size
+        sides = {'top': (0, 0, w, 1), 'bottom': (0, h - 1, w, h), 'left': (0, 0, 1, h), 'right': (w - 1, 0, w, h)}
+        assert [n for n, side in sides.items() if alpha.crop(side).getextrema()[1] > 32] in ([], ['bottom'])
+
+
+def test_a_stretched_card_is_open_only_where_it_shows_at_two_borders(tmp_path):
+    from PIL import Image
+    from moves import made
+    for name, sides in (('one', ('b',)), ('two', ('b', 't'))):
+        img = Image.new('RGBA', (8, 8), (0, 0, 0, 0))
+        for side in sides:
+            for x in range(1, 7):
+                img.putpixel((x, 7 if side == 'b' else 0), (255, 255, 255, 255))
+        img.save(str(tmp_path / (name + '.png')))
+    files = {n: [dict(name=n, picture=dict(file=n + '.png', across=1, down=1, frames=1))] for n in ('one', 'two')}
+    made.open_cards(files, str(tmp_path), stretched={'one', 'two'})
+    assert [files[n][0].get('open_card', False) for n in ('one', 'two')] == [False, True]
