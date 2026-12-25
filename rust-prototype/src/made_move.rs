@@ -379,6 +379,9 @@ pub struct MeshData {
     pub pos: Vec<[f32; 3]>,
     pub uv: Vec<[f32; 2]>,
     pub tris: Vec<u32>,
+    /// The points' own alpha, where the file gives less than one anywhere.
+    #[serde(default)]
+    pub alpha: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

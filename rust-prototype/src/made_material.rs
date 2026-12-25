@@ -88,6 +88,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (p.added.w > 1.5) {
         alpha = clamp((t.a - p.first.a) * select(1.0, 4.0, p.added.w > 2.5), 0.0, 1.0) * p.second.a;
     }
+    // A mesh whose points hold their own alpha thins with it.
+#ifdef VERTEX_COLORS
+    alpha *= in.color.a;
+#endif
     // A soft particle thins as the solid scene comes up behind it.
     var fade = 1.0;
     if (p.soft.x > 0.0) {

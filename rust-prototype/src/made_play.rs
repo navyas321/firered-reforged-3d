@@ -181,6 +181,10 @@ fn particle_mesh(data: &made_move::MeshData) -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, data.uv.clone())
         .with_inserted_indices(Indices::U32(data.tris.clone()));
     mesh.compute_smooth_normals();
+    if data.alpha.len() == data.pos.len() && !data.alpha.is_empty() {
+        let colours: Vec<[f32; 4]> = data.alpha.iter().map(|a| [1., 1., 1., *a]).collect();
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
+    }
     mesh
 }
 
