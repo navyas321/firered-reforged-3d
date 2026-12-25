@@ -981,3 +981,13 @@ def test_a_particle_whose_file_cuts_its_alpha_is_cut():
     e = lg_particles.emitter('made', block(bytes_=[(0x8f9, 2)]))
     assert e['alpha_cut'] is True
     assert 'alpha_cut' not in lg_particles.emitter('made', block())
+
+
+def test_a_part_that_fades_with_the_view_angle_says_its_two_numbers():
+    def of(kind, first, second):
+        return lg_particles.emitter('made', block(floats=[(0x5c8, first), (0x5cc, second)], bytes_=[(0x995, kind)])).get('view_fade')
+
+    assert of(2, 0.0, 2.0) == [0.0, 2.0]
+    assert of(1, 1.0, 0.0) == [1.0, 0.0]
+    assert of(2, 1.0, 0.3) == [1.0, 0.3]
+    assert of(0, 1.0, 0.0) is None
