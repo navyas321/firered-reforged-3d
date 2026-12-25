@@ -876,3 +876,16 @@ def test_a_cliff_over_water_is_one_face_from_its_crest_to_the_bed():
     low = dict(rock_zone(['...', '...', '~~~'], [[31] * 3, [31] * 3, [0] * 3]), kind='town')
     faces = made_ground.faces(low, {'r': 1.0}, lambda role: 'grass')
     assert len(faces['bank_grass']) == 6 and [1 for q in faces['grass'] if all(abs(p[1] - 0.31) < 1e-6 and p[2] >= 2.0 - 1e-6 for p in q)], 'a low shore stays'
+
+
+def test_a_pier_s_edge_is_wood_down_to_the_bed_and_no_earth_shows_under_a_plank():
+    """One Island's pier: the deck's cells were land, so the lawn's lipped water wall stood under both long edges."""
+    zone = dict(kind='town', cells=['...', '~.~', '~.~'], walls=['   '] * 3, tops=['   '] * 3, floor=['ggg', 'gkg', 'gkg'], floor_kinds={'g': 'grass', 'k': 'plank'},
+                heights=[[31, 31, 31], [0, 31, 0], [0, 31, 0]])
+    faces = made_ground.faces(zone, {}, lambda role: 'grass')
+    xs = lambda left, right: {left[0][0], right[0][0]}
+    assert not [s for s in faces.get('bank_grass', []) if xs(*s) in ({0.8}, {2.2})], 'no water wall of the lawn under the deck'
+    assert [s for s in faces['bank_grass'] if {s[0][0][2], s[1][0][2]} == {1.2}], "the lawn's own shore stays"
+    stands = {(x, round(min(p[1] for p in q), 2), round(max(p[1] for p in q), 2)) for q in faces['pier'] for x in {p[0] for p in q}}
+    assert stands == {(0.8, 0.11, 0.31), (2.2, 0.11, 0.31), (1.0, -0.4, 0.11), (2.0, -0.4, 0.11)}, stands
+    assert [q for q in faces['plank'] if {p[0] for p in q} == {0.8, 1.0}], 'the deck keeps its strip'
