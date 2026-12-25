@@ -1,4 +1,5 @@
 {"zone": "town002", "firered": "viridian", "rows": [
-  {"line": ["trigger:20,8"], "cells": [[36, 11]], "why": "the two steps lie either side of the old man, not one on a house door"},
-  {"line": ["trigger:22,8"], "cells": [[38, 11]], "why": "the two steps lie either side of the old man, not one on a house door"}
+  {"line": ["trigger:20,8"], "cells": [[19, 2], [20, 2]], "why": "the catching lesson lies across the north road: beside the old man out east it was walked past"},
+  {"line": ["trigger:22,8"], "cells": [[22, 2], [23, 2]], "why": "the same line, its east side"},
+  {"named": [21, 8], "to": [21, 2], "why": "he stands in its gap when the lesson is due, as FireRed posts him"}
 ]}

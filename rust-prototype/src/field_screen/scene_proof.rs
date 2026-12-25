@@ -66,6 +66,7 @@ fn verdict(made: &End, firered: Option<&End>) -> Verdict {
         (End::Ran(_), _) => Verdict::Played,
         (End::NotJudged(_), _) => Verdict::NotJudged,
         (End::Failed(why), _) if why.starts_with(TAGGED) => Verdict::GameFault,
+        (End::Failed(m), Some(End::Failed(f))) if firereds_own_overlap(m, f) => Verdict::Played,
         (End::Failed(_), Some(End::Ran(_)) | None) => Verdict::GameFault,
         (End::Failed(_), Some(_)) => Verdict::Both,
         (End::Unlisted { who, did, .. }, Some(End::Ran(f))) if differs(did, f).is_none() && who.iter().all(|n| did.moved.get(n).is_some_and(|by| f.moved.get(n) == Some(by))) => Verdict::Played,
@@ -277,6 +278,20 @@ enum Line {
 }
 
 thread_local! {
+    /// Set for FireRed's run of a scene whose made run stopped on an overlap: its own walks are then held against each other too.
+    static OVERLAPS_TOO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The first words of a step onto somebody.
+const OVERLAP: &str = "two on a cell: ";
+
+/// FireRed's own lists stand the same walker on somebody (Icefall's two Rockets leave by one door): the game does as FireRed does.
+fn firereds_own_overlap(made: &str, firered: &str) -> bool {
+    let who = |why: &str| why.strip_prefix(OVERLAP).and_then(|w| w.split_once(" stepped to ")).map(|w| w.0.to_owned());
+    who(made).is_some() && who(made) == who(firered)
+}
+
+thread_local! {
     static CHOSEN: std::cell::RefCell<std::collections::VecDeque<u16>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
 }
 
@@ -392,9 +407,6 @@ fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::Test
         sim.free = firered_native_prototype::free::Controller::new(&game);
         sim.world = on.world.clone();
         sim.game = game;
-        if warped_in(spec) {
-            sim.game.warps += 1;
-        }
     }
     Ok((app, dir))
 }
@@ -490,13 +502,6 @@ fn egg_waits(spec: &str) -> bool {
     list["scenes"][id]["egg_waiting"].as_bool() == Some(true)
 }
 
-/// A scene of a list whose start says `"warped": true` in its place: the player came there by a warp, so the map's ON_WARP scripts run.
-fn warped_in(spec: &str) -> bool {
-    let Some((path, id)) = spec.split_once('#') else { return false };
-    let list: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    list["scenes"][id]["place"]["warped"].as_bool() == Some(true)
-}
-
 fn events(app: &App) -> (Vec<u8>, Vec<u16>) {
     let e = &app.world().resource::<Session>().state.events;
     (e.flags.clone(), e.vars.clone())
@@ -530,6 +535,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     HIDES.with_borrow_mut(Vec::clear);
     let mut first: std::collections::HashMap<u16, Cell> = Default::default();
     let mut trail: Vec<(u16, Cell)> = Vec::new();
+    // (each person's cells in the order stood on: `trail` keeps a cell once, so a step straight back shows only here)
+    let mut path: std::collections::BTreeMap<u16, Vec<Cell>> = Default::default();
     let mut speakers = std::collections::BTreeSet::new();
     // (every line said, named or not, and where the run went quiet: what the log did not keep for pewter-4, ssanne_2f_corridor-3
     // and safari_zone_entrance-4)
@@ -653,16 +660,19 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 stood.clear();
                 first.clear();
                 trail.clear();
+                path.clear();
                 on_map = sim.game.map.clone();
             }
             let here: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
             for p in &here { if !trail.contains(p) { trail.push(*p); } }
+            for &(id, at) in &here { let cells = path.entry(id).or_default(); if cells.last() != Some(&at) { cells.push(at); } }
             let left = HIDES.with_borrow_mut(|due| still_in_view(due, |id| field.actors.moving(id), |id| here.iter().any(|p| p.0 == id)));
             stepped = stepped.or(left);
             for &(id, at) in &here {
                 first.entry(id).or_insert(at);
-                if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && steps_are_judged(&on.world) {
-                    let floor = sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at));
+                if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && (steps_are_judged(&on.world) || OVERLAPS_TOO.get()) {
+                    // (FireRed's floor is the measure: only who stands on whom is asked of it)
+                    let floor = !steps_are_judged(&on.world) || sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at));
                     let flies = field.actors.actors.iter().any(|a| a.object.local_id == id && step_stands(&a.object.graphics, false));
                     let others: Vec<Cell> = here.iter().filter(|p| p.0 != id).map(|p| p.1).chain([sim.game.position]).collect();
                     stepped = bad_step(id, at, floor || flies, &others);
@@ -790,7 +800,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 ran.insert(field.script_label.clone());
                 let session = app.world().resource::<Session>();
                 let on = app.world().resource::<Simulation>().game.map.clone();
-                let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing, map: &on };
+                let turned: Vec<u16> = path.iter().filter(|(_, cells)| turned_back(cells)).map(|(&id, _)| id).collect();
+                let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing, map: &on, turned: &turned };
                 unmet(&expects, &seen, |f| session.state.events.flag_get(f), |item, n| session.data.ids.get(item).is_some_and(|&id| session.state.bag.has(&session.data, id, n)))
             }).flatten();
             if let Some(why) = tagged.or_else(|| stepped.take()).or(cut).or(missed) {
@@ -836,7 +847,7 @@ fn battles_not_compared(about: &str) -> bool {
     about.split_once("| NOT: ").is_some_and(|(_, rest)| rest.split('|').next().unwrap_or("").split(", ").any(|w| w.trim() == "battles"))
 }
 
-/// What a scene's line says is so after it (`| EXPECT: flag 0x5a1, battle 1, item ITEM_POTION 1, gone <script>, ran <script>, said`):
+/// What a scene's line says is so after it (`| EXPECT: flag 0x5a1, battle 1, item ITEM_POTION 1, gone <script>, ran <script>, said, onward <local id>` - that person never steps straight back onto the cell he just left):
 /// a generated scene has no list of where people are seen, only this. One part per thing.
 fn expects_of(about: &str) -> Vec<&str> {
     let Some((_, rest)) = about.split_once("| EXPECT: ") else { return Vec::new() };
@@ -853,6 +864,13 @@ struct Seen<'a> {
     standing: &'a [String],
     /// The place the player stands in at its end.
     map: &'a str,
+    /// The people who stepped straight back onto the cell they had just left, by local id.
+    turned: &'a [u16],
+}
+
+/// A step straight back: one cell, the next, and the first again.
+fn turned_back(cells: &[Cell]) -> bool {
+    cells.windows(3).any(|w| w[0] == w[2])
 }
 
 /// The first expectation that does not hold, said.
@@ -868,6 +886,7 @@ fn unmet(expects: &[&str], seen: &Seen, flag: impl Fn(u16) -> bool, has: impl Fn
             "ran" => seen.ran.iter().any(|s| s.ends_with(a)),
             "said" => seen.said,
             "map" => seen.map == a,
+            "onward" => a.parse().is_ok_and(|id| !seen.turned.contains(&id)),
             _ => false,
         }
     }).map(|e| format!("not so after it: {e}"))
@@ -1057,6 +1076,9 @@ fn line(id: &str, verdict: Verdict, made: &End, firered: Option<&End>) -> String
     if verdict == Verdict::Played && matches!(made, End::Unlisted { .. }) && matches!(firered, Some(End::Ran(_))) {
         line += " | the list's cell is old: FireRed's run moves them the same way";
     }
+    if verdict == Verdict::Played && matches!(made, End::Failed(_)) {
+        line += " | FireRed's own walks stand them so too";
+    }
     line
 }
 
@@ -1130,7 +1152,10 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         let on_made = tried(&spec, about, seen.get(id).map_or(&[], Vec::as_slice), made);
         let beside = firered.filter(|_| !matches!(on_made, End::NotJudged(_))).map(|g| {
             println!("PROOF RUN firered {spec}");
-            tried(&spec, about, &[], g)
+            OVERLAPS_TOO.set(matches!(&on_made, End::Failed(why) if why.starts_with(OVERLAP)));
+            let end = tried(&spec, about, &[], g);
+            OVERLAPS_TOO.set(false);
+            end
         });
         let v = verdict(&on_made, beside.as_ref());
         let said = line(id, v, &on_made, beside.as_ref());
@@ -1165,13 +1190,24 @@ fn a_thing_behind_a_rock_is_talked_to_from_the_cell_the_rock_stood_on() {
 }
 
 #[test]
+fn a_person_who_steps_straight_back_is_told() {
+    // CLEFAIRY at BILL's machine (owner 12-25): up, up, and one step down.
+    assert!(turned_back(&[Cell(10, 6), Cell(10, 5), Cell(10, 4), Cell(10, 5)]));
+    assert!(!turned_back(&[Cell(10, 6), Cell(11, 6), Cell(11, 5), Cell(11, 4), Cell(10, 4), Cell(10, 3)]));
+    let ran = Default::default();
+    let seen = Seen { battles: 0, said: false, ran: &ran, standing: &[], map: "m", turned: &[2] };
+    assert_eq!(unmet(&["onward 2"], &seen, |_| false, |_, _| false).as_deref(), Some("not so after it: onward 2"));
+    assert_eq!(unmet(&["onward 1"], &seen, |_| false, |_, _| false), None);
+}
+
+#[test]
 fn a_scene_s_expectations_are_read_and_judged() {
     let about = "m: #3 (walk into sight) | THEN: T | EXPECT: battle 1, flag 0x5a1, item ITEM_POTION 1, gone Ball, ran Sign, said";
     let expects = expects_of(about);
     assert_eq!(expects.len(), 6);
     let ran = ["X_EventScript_Sign".to_string()].into();
     let standing = ["X_EventScript_Other".to_string()];
-    let seen = Seen { battles: 1, said: true, ran: &ran, standing: &standing, map: "silph_co_1f" };
+    let seen = Seen { battles: 1, said: true, ran: &ran, standing: &standing, map: "silph_co_1f", turned: &[2] };
     assert_eq!(unmet(&expects, &seen, |f| f == 0x5a1, |i, _| i == "ITEM_POTION"), None);
     assert_eq!(unmet(&expects, &seen, |_| false, |_, _| true).as_deref(), Some("not so after it: flag 0x5a1"));
     assert_eq!(unmet(&["battle 1"], &Seen { battles: 2, ..seen }, |_| true, |_, _| true).as_deref(), Some("not so after it: battle 1"));
@@ -1290,6 +1326,10 @@ fn a_scene_s_verdict_is_told_from_both_grids() {
     assert_eq!(verdict(&failed, Some(&ran)), Verdict::GameFault);
     assert_eq!(verdict(&failed, None), Verdict::GameFault);
     assert_eq!(verdict(&failed, Some(&failed)), Verdict::Both);
+    let onto = |who: &str, x: u8| End::Failed(format!("two on a cell: {who} stepped to {x},22"));
+    assert_eq!(verdict(&onto("person 2", 12), Some(&onto("person 2", 9))), Verdict::Played, "FireRed's lists do it too");
+    assert_eq!(verdict(&onto("person 2", 12), Some(&onto("person 1", 12))), Verdict::Both);
+    assert_eq!(verdict(&onto("person 2", 12), Some(&ran)), Verdict::GameFault);
     // The list's cells are the made world's: where FireRed's own run moves the same ones the same way, the cell is what is old:
     // the scene does what FireRed's does, so it is played, and its line still says the list wants a new cell.
     let moved = |who: u16, by: (i32, i32)| Changes { moved: [(who, by)].into(), ..Default::default() };
@@ -2125,16 +2165,6 @@ fn a_trainer_battle_s_balls_show_a_status_and_a_faint() {
 fn a_step_box_that_only_sets_a_var_has_started() {
     assert_eq!(played("exit", "route16_gate_1f: EventScript_SetExitingCyclingRoad (walk into the line)",
         r#""steps": [{"beat": "K06", "vars": [["VAR_MAP_SCENE_ROUTE16", "0x405E", 1]]}], "place": {"map": "route16_gate_1f", "cell": [11, 12], "facing": [0, -1]}"#), "ran");
-}
-
-/// Route 16's ON_WARP script puts one who warps onto the Cycling Road on his bike: it runs for a start that says he warped in, and
-/// for no other.
-#[test]
-fn a_start_that_says_he_warped_in_plays_the_map_s_on_warp_script() {
-    let on = |warped: &str| played("warped", "route16: the road (plays on arrival) | EXPECT: ran Route16_OnWarpCyclingRoad",
-        &format!(r#""steps": [{{"beat": "K06", "vars": [["VAR_MAP_SCENE_ROUTE16", "0x405E", 1]]}}], "place": {{"map": "route16", "cell": [27, 7], "facing": [-1, 0]{warped}}}"#));
-    assert_eq!(on(r#", "warped": true"#), "ran");
-    assert_ne!(on(""), "ran");
 }
 
 /// A person the map's entry has moved is talked to where she stands.

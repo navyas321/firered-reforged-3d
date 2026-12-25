@@ -43,18 +43,18 @@ pub struct Bdsp {
 }
 
 impl Bdsp {
-    /// The three files as one import: the game is Brilliant Diamond's own game file, the update (when given) its update.
+    /// The three files as one import: the game is Brilliant Diamond's or Shining Pearl's own game file, the update (when given) that game's update.
     pub fn checked(game: Nsp, update: Option<Nsp>, keys: Keys) -> Result<Self, String> {
         use crate::files::Game;
-        if game.game != Game::BrilliantDiamond {
-            return Err(format!("That file is {}, not Pokémon Brilliant Diamond.", game.game.name()));
+        if !game.game.is_bdsp() {
+            return Err(format!("That file is {}, not Pokémon Brilliant Diamond or Shining Pearl.", game.game.name()));
         }
         if game.update {
-            return Err("The Brilliant Diamond file you chose is an update. Choose the game itself in \"Game\" and the update in \"Update\".".into());
+            return Err("The Brilliant Diamond or Shining Pearl file you chose is an update. Choose the game itself in \"Game\" and the update in \"Update\".".into());
         }
         if let Some(u) = &update {
-            if u.game != Game::BrilliantDiamond || !u.update {
-                return Err("The Brilliant Diamond update file you chose is not Brilliant Diamond's update.".into());
+            if u.game != game.game || !u.update {
+                return Err(format!("The update file you chose is not the update of {}.", game.game.name()));
             }
         }
         Ok(Self { game, update, keys })
@@ -185,7 +185,7 @@ impl Plan {
             parts.push(format!("Models and scenery from {}", lg.game.game.name()));
         }
         if self.bdsp.is_some() {
-            parts.push("Models of the Pokémon beyond the first 151 from Pokémon Brilliant Diamond".into());
+            parts.push("Models of the Pokémon beyond the first 151 from Pokémon Brilliant Diamond or Shining Pearl".into());
         }
         parts.push("Shortcuts".into());
         parts
@@ -609,7 +609,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             _ => "Let's Go models, scenery and battle arenas are ready.".to_string(),
         };
         let ok = if world_bd.is_none() && lg_groups.iter().any(|g| g.group == "letsgo_world") {
-            format!("{ok} The places added to the world keep Let's Go's look, as no Brilliant Diamond files were given.")
+            format!("{ok} The places added to the world keep Let's Go's look, as no Brilliant Diamond or Shining Pearl files were given.")
         } else {
             ok
         };
@@ -851,9 +851,9 @@ const BDSP_READ_IN_PLACE: u64 = 2 << 30;
 fn bdsp_space_message(unpack: bool, need: u64) -> String {
     let gb = need.div_ceil(1 << 30);
     if unpack {
-        format!("There isn't enough free disk space. Unpacking Brilliant Diamond needs about {gb} GB while it unpacks; free up some space and try again.")
+        format!("There isn't enough free disk space. Unpacking Brilliant Diamond or Shining Pearl needs about {gb} GB while it unpacks; free up some space and try again.")
     } else {
-        format!("There isn't enough free disk space. Brilliant Diamond needs about {gb} GB while its Pokémon are made; free up some space and try again.")
+        format!("There isn't enough free disk space. Brilliant Diamond or Shining Pearl needs about {gb} GB while its Pokémon are made; free up some space and try again.")
     }
 }
 
@@ -920,7 +920,7 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
     };
     std::fs::create_dir_all(&bdwork).map_err(|e| e.to_string())?;
     // Made beside the Let's Go importer (BdBeside): its end is taken up here.
-    cx.activity("Reading Brilliant Diamond's game files", Some(0.0));
+    cx.activity("Reading the Brilliant Diamond or Shining Pearl game files", Some(0.0));
     let beside_end = match beside {
         Some(b) => b.finish(cx),
         None => None,
@@ -932,7 +932,7 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
         }
         // What was made goes in, also when a kind failed; the failed run's own cause is kept for the part.
         let stop = cx.stop.take();
-        cx.activity("Adding Brilliant Diamond's Pokémon to the game", None);
+        cx.activity("Adding the Brilliant Diamond or Shining Pearl Pokémon to the game", None);
         let taken = bd_take_made(dir, work, cx, run, made.is_err());
         let failed = made.is_err();
         let taken = taken.and_then(|_| if failed { Ok(()) } else { bd_moves(dir, work, cx, run) });
@@ -942,7 +942,7 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
         let _ = std::fs::remove_dir_all(&bdwork);
         return match taken.and(made) {
             Err(e) if e == CANCELLED => Err(CANCELLED.into()),
-            Err(e) => Err(format!("Setup couldn't add the Pokémon from Brilliant Diamond: {e}")),
+            Err(e) => Err(format!("Setup couldn't add the Pokémon from Brilliant Diamond or Shining Pearl: {e}")),
             Ok(()) => Ok(()),
         };
     }
@@ -966,7 +966,7 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
     let _ = std::fs::remove_file(bd_made_list(dir));      // this run's own list, or none
     let result = match first {
         Ok(_) => {
-            cx.activity(if moves_alone { "Making Brilliant Diamond's moves" } else { "Building Brilliant Diamond's Pokémon" }, Some(0.25));
+            cx.activity(if moves_alone { "Making the Brilliant Diamond or Shining Pearl moves" } else { "Building the Brilliant Diamond or Shining Pearl Pokémon" }, Some(0.25));
             run(cx, &mut bd_build_cmd(work, kinds, &into))
         }
         Err(e) if e == CANCELLED => Err(CANCELLED.into()),
@@ -979,7 +979,7 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
                 return Err(bdsp_space_message(true, need));
             }
             std::fs::create_dir_all(&bdwork).map_err(|e| e.to_string())?;
-            cx.activity("Unpacking Brilliant Diamond and building its Pokémon (a quarter of an hour or more)", Some(0.0));
+            cx.activity("Unpacking Brilliant Diamond or Shining Pearl and building its Pokémon (a quarter of an hour or more)", Some(0.0));
             let mut cmd = python_cmd(work, "tools/letsgo/bdsp_import.py");
             sources(&mut cmd);
             arg_hactool(&mut cmd, work);
@@ -1002,7 +1002,7 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
     let _ = std::fs::remove_dir_all(&bdwork);
     match result {
         Err(e) if e == CANCELLED => Err(CANCELLED.into()),
-        Err(e) => Err(format!("Setup couldn't add the Pokémon from Brilliant Diamond: {e}")),
+        Err(e) => Err(format!("Setup couldn't add the Pokémon from Brilliant Diamond or Shining Pearl: {e}")),
         Ok(_) => Ok(()),
     }
 }
@@ -1027,7 +1027,7 @@ fn bd_take_made(dir: &Path, work: &Path, cx: &mut Ctx, run: &mut BdRunner, faile
 /// Brilliant Diamond's moves, into the game's own assets: after models made beside Let's Go went in. Which moves are its own to make is read
 /// from the list Let's Go's effects wrote there, so the run beside, in a folder of its own, makes none (BUG-5e1a7b66).
 fn bd_moves(dir: &Path, work: &Path, cx: &mut Ctx, run: &mut BdRunner) -> Result<(), String> {
-    cx.activity("Making Brilliant Diamond's moves", None);
+    cx.activity("Making the Brilliant Diamond or Shining Pearl moves", None);
     let mut cmd = python_cmd(work, "tools/letsgo/bdsp_import.py");
     cmd.arg("--moves").arg(work.join("bdsp").join("romfs")).arg(dir.join("assets"));
     run(cx, &mut cmd).map(|_| ())
@@ -2584,7 +2584,7 @@ fn pokemon_added(line: &str) -> String {
 /// What the Brilliant Diamond stage's bar says and how far it is, from the importer's lines: a quarter once its game files are open (read in place
 /// or unpacked), then up to 95% as "bdsp: variant <n>/<total> <key>: ..." lines come, and 95% for the balls. None before any of its lines.
 fn bdsp_bar(output: &str) -> Option<(String, f32)> {
-    let building = "Building Brilliant Diamond's Pokémon";
+    let building = "Building the Brilliant Diamond or Shining Pearl Pokémon";
     let variant = output.lines().rev().find(|l| l.starts_with("bdsp: variant ")).and_then(|l| {
         let (n, rest) = l["bdsp: variant ".len()..].split_once('/')?;
         let (n, total): (usize, usize) = (n.parse().ok()?, rest.split(' ').next()?.parse().ok()?);
@@ -3298,7 +3298,7 @@ mod tests {
         let (commands, result, _) = run_bd_stage("disk-back", Some(3 << 30), None, |i, _, _| if i == 0 { Err("helper exit code 1".into()) } else { Ok(vec![]) });
         assert_eq!(commands.len(), 1, "no unpack is started without room: {commands:?}");
         let message = result.unwrap_err();
-        assert!(message.starts_with("There isn't enough free disk space. Unpacking Brilliant Diamond needs about 13 GB while it unpacks;"), "{message}");
+        assert!(message.starts_with("There isn't enough free disk space. Unpacking Brilliant Diamond or Shining Pearl needs about 13 GB while it unpacks;"), "{message}");
         // 1 GB free: not even the first way.
         let (commands, result, _) = run_bd_stage("disk-first", Some(1 << 30), None, |_, _, _| Ok(vec![]));
         assert!(commands.is_empty());
@@ -4666,8 +4666,8 @@ mod tests {
         let (fraction, words) = world_progress(&out.progress_text()).unwrap();
         assert_eq!(words, "place 83 of 415");
         assert!((fraction - 0.95 * 83.0 / 415.0).abs() < 1e-6, "{fraction}");
-        out.push("world: step 5 of 5: Dressing the added places from your Brilliant Diamond".to_string());
-        assert_eq!(world_progress(&out.progress_text()), Some((0.95, "Dressing the added places from your Brilliant Diamond".to_string())));
+        out.push("world: step 5 of 5: Dressing the added places from your Brilliant Diamond or Shining Pearl".to_string());
+        assert_eq!(world_progress(&out.progress_text()), Some((0.95, "Dressing the added places from your Brilliant Diamond or Shining Pearl".to_string())));
         let lines: Vec<String> = ["== import_letsgo_world.py", "world: the PC ran out of memory to go on (about 1.0 GB can still be given, 3 GB is needed)", "world: place 2 of 415", "world: step 4 of 5: x"]
             .iter().map(|l| l.to_string()).collect();
         let cause = stop_cause(&lines).unwrap();
@@ -4695,12 +4695,12 @@ mod tests {
         assert_eq!(bdsp_bar(&out.progress_text()), None, "only the lines that say where it is count");
         out.push("bdsp: variant 67/268 shiny-025: made (3 s)".to_string());
         let (text, fraction) = bdsp_bar(&out.progress_text()).unwrap();
-        assert_eq!(text, "Building Brilliant Diamond's Pokémon: 67 of 268");
+        assert_eq!(text, "Building the Brilliant Diamond or Shining Pearl Pokémon: 67 of 268");
         assert!((fraction - (0.25 + 0.7 * 67.0 / 268.0)).abs() < 1e-6, "{fraction}");
         out.push("bdsp: variant 268/268 x: failed: boom (1 s)".to_string());
         assert!((bdsp_bar(&out.progress_text()).unwrap().1 - 0.95).abs() < 1e-6, "the last variant fills to 95%");
         out.push("bdsp: balls (4 s)".to_string());
-        assert_eq!(bdsp_bar(&out.progress_text()), Some(("Building Brilliant Diamond's Pokémon: the balls".to_string(), 0.95)));
+        assert_eq!(bdsp_bar(&out.progress_text()), Some(("Building the Brilliant Diamond or Shining Pearl Pokémon: the balls".to_string(), 0.95)));
     }
 
     #[test]
@@ -4708,7 +4708,7 @@ mod tests {
         for line in ["bdsp: game files unpacked (586 s)", "bdsp: game files read in place (127 files, 20 MB written)"] {
             let mut out = ToolOutput::default();
             out.push(line.to_string());
-            assert_eq!(bdsp_bar(&out.progress_text()), Some(("Building Brilliant Diamond's Pokémon".to_string(), 0.25)), "{line}");
+            assert_eq!(bdsp_bar(&out.progress_text()), Some(("Building the Brilliant Diamond or Shining Pearl Pokémon".to_string(), 0.25)), "{line}");
         }
         assert_eq!(bdsp_bar("bdsp: variant 3/0 x: made (1 s)"), None);
         assert_eq!(bdsp_bar("bdsp: variant x/9 y: made (1 s)"), None);
@@ -4863,5 +4863,33 @@ mod tests {
         assert_eq!(scrub("Saving romfs/bin/archive/field/x.gfpak"), "Saving romfs/bin/archive/field/x.gfpak");
         assert_eq!(scrub("Rights ID: 0100187003a36000000000000000000a"), "Rights ID: [hidden]");
         assert_eq!(scrub("size 1234 cafe"), "size 1234 cafe");
+    }
+}
+
+#[cfg(test)]
+mod shining_pearl_tests {
+    use super::Bdsp;
+    use crate::files::{Game, Keys, Nsp};
+
+    fn nsp(game: Game, update: bool) -> Nsp {
+        Nsp { path: "made-up.nsp".into(), game, update, rights_id: [0; 16], title_key: [0; 16], program: crate::files::Entry { name: "a.nca".into(), offset: 0, size: 1 }, version: None }
+    }
+
+    #[test]
+    fn either_game_is_taken_with_its_own_update_and_not_the_other_s() {
+        let keys = || Keys { count: 1, path: "prod.keys".into() };
+        for game in [Game::BrilliantDiamond, Game::ShiningPearl] {
+            assert!(Bdsp::checked(nsp(game, false), Some(nsp(game, true)), keys()).is_ok());
+        }
+        assert!(Bdsp::checked(nsp(Game::ShiningPearl, false), Some(nsp(Game::BrilliantDiamond, true)), keys()).is_err());
+        assert!(Bdsp::checked(nsp(Game::Eevee, false), None, keys()).is_err());
+    }
+
+    /// What a player reads while Setup refuses for space or builds the Pokemon names both games.
+    #[test]
+    fn the_progress_and_refusals_name_both_games() {
+        for text in [super::bdsp_space_message(true, 1), super::bdsp_space_message(false, 1), super::bdsp_bar("bdsp: balls").unwrap().0] {
+            assert!(text.contains("Brilliant Diamond or Shining Pearl"), "{text}");
+        }
     }
 }

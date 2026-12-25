@@ -100,6 +100,28 @@ def test_another_game_is_refused_by_name_and_leaves_nothing(tmp_path):
     assert not (out / 'work').exists() and not (out / 'romfs').exists()
 
 
+def _rights(title):
+    return title.to_bytes(8, 'big') + b'\x00' * 8
+
+
+@pytest.mark.parametrize('game', [rf.BRILLIANT_DIAMOND, rf.SHINING_PEARL])
+def test_either_of_the_two_games_opens_with_its_own_update(tmp_path, game):
+    tool = setup(tmp_path, game_tik=ticket(rights=_rights(game)), update_tik=ticket(rights=_rights(game | 0x800)))
+    out = tmp_path / 'out'
+    out.mkdir()
+    dest = rf.unpack(str(tmp_path / 'g.nsp'), str(tmp_path / 'prod.keys'), str(out), str(tmp_path / 'u.nsp'), tool)
+    assert os.path.isdir(os.path.join(dest, 'Data', 'StreamingAssets'))
+
+
+def test_the_other_game_s_update_is_refused(tmp_path):
+    tool = setup(tmp_path, game_tik=ticket(rights=_rights(rf.SHINING_PEARL)), update_tik=ticket(rights=_rights(rf.BRILLIANT_DIAMOND | 0x800)))
+    out = tmp_path / 'out'
+    out.mkdir()
+    with pytest.raises(rf.RomfsError, match='its update'):
+        rf.unpack(str(tmp_path / 'g.nsp'), str(tmp_path / 'prod.keys'), str(out), str(tmp_path / 'u.nsp'), tool)
+    assert not (out / 'work').exists()
+
+
 def test_a_failing_tool_says_so_without_passing_its_output_on(tmp_path):
     (tmp_path / 'g.nsp').write_bytes(nsp_bytes(ticket()))
     (tmp_path / 'prod.keys').write_text('k')
