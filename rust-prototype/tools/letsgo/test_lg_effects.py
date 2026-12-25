@@ -267,6 +267,56 @@ class Importer(unittest.TestCase):
             self.assertEqual(manifest['moves']['1']['parts']['main']['hit'], dict(frame=5, file='ew001/ew001_hit.ptcl'))
 
 
+def status_romfs(root):
+    """`tiny_romfs` with a status's own sequence, es006, and its particle file in a folder of its own."""
+    tiny_romfs(root)
+    waza = os.path.join(root, 'bin', 'battle', 'waza')
+    os.makedirs(os.path.join(waza, 'particle', 'es006'))
+    with open(os.path.join(waza, 'sequence', 'es006.bseq'), 'wb') as f:
+        f.write(timeline([particle(0, 90, 3, 'es006/es006_confusion.ptcl'), place(0, 3, 1, 5)]))
+    d = bytearray(0x40) + section('ESET', 0x40, child=0x20, data=0x100) + section('EMTR', 0x20 + 0xac0, data=0x20) + bytearray(0xac0)
+    d[0:4] = b'VFXB'
+    d[0x40 + 0x100 + 0x10:0x40 + 0x100 + 0x14] = b'fire'
+    d[0x80 + 0x10:0x80 + 0x14] = b'duck'
+    with open(os.path.join(waza, 'particle', 'es006', 'es006_confusion.ptcl'), 'wb') as f:
+        f.write(bytes(d))
+
+
+class Statuses(unittest.TestCase):
+    def test_a_statuss_sequence_and_particle_file_are_taken_beside_the_moves(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root, out = os.path.join(tmp, 'romfs'), os.path.join(tmp, 'out')
+            status_romfs(root)
+            os.makedirs(out)
+            manifest, _seconds, _tl = E.build(root, out)
+            self.assertEqual(list(manifest['statuses']), ['es006'])         # the six with no file are left out
+            self.assertEqual(manifest['statuses']['es006']['parts']['main']['particles'][0]['file'], 'es006/es006_confusion.ptcl')
+            self.assertIn('es006/es006_confusion.ptcl', manifest['particles'])
+            self.assertEqual(list(manifest['moves']), ['1'])
+
+    def test_a_statuss_made_file_is_written_under_its_sequences_name(self):
+        import tempfile
+        from moves import made
+        with tempfile.TemporaryDirectory() as tmp:
+            root, out = os.path.join(tmp, 'romfs'), os.path.join(tmp, 'out')
+            status_romfs(root)
+            os.makedirs(out)
+            manifest, _seconds, _tl = E.build(root, out)
+            asked, real = [], made.lg_particles.read
+            made.lg_particles.read = lambda data, *a, **k: (asked.append(k.get('spins')), real(data, *a, **k))[1]
+            try:
+                self.assertEqual(made.make(os.path.join(root, E.WAZA), out, manifest, moves=['es006']), ['es006'])
+            finally:
+                made.lg_particles.read = real
+            self.assertEqual(asked, [True])                                # a status's spin fields are read
+            with open(os.path.join(out, 'made', 'es006.json'), encoding='utf-8') as f:
+                held = json.load(f)
+            self.assertEqual(list(held['files']), ['es006_confusion.ptcl'])
+            made.prune(out, 'letsgo', set())                                # an older run's status file goes with its moves'
+            self.assertEqual([n for n in os.listdir(os.path.join(out, 'made')) if n.endswith('.json')], [])
+
+
 class Shown(unittest.TestCase):
     """A picture is saved as its slot shows it (FLAMETHROWER's hard-edged patch: the quarter of a flash, drawn as it is, put its
     light on two edges of the particle's square)."""
