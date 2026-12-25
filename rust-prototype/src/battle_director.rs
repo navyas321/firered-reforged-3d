@@ -693,6 +693,22 @@ pub(super) const OPEN_SECS: f32 = 21. / 60.;
 /// SH-4: the seconds a sparkle waits once the Pokemon stands: AnimTask_ShinySparkles' 60 frames count from the moment its sprite is
 /// visible (as its ball opens), which the send-out has already spent.
 const SPARKLE_WAIT_SECS: f32 = firered_native_prototype::shiny::WAIT_FRAMES / firered_native_prototype::shiny::FPS - OPEN_SECS;
+
+/// A send-out with Let's Go's ball light: its file and when the parts of the send-out come, in seconds from the beat's start.
+#[derive(Clone, Copy, Debug)]
+struct SendLight {
+    id: &'static str,
+    /// The file's frames a second, its burst's first frame and its length.
+    rate: f32,
+    appear: f32,
+    secs: f32,
+    /// The ball's flight, its opening (the burst), when it is gone, when the Pokemon is first seen and when it is whole.
+    flight: f32,
+    opens: f32,
+    gone: f32,
+    shown: f32,
+    grown: f32,
+}
 pub(super) const FALL_SECS: f32 = 85. / 60.;
 /// Frames after the first landing that the ball lands again (pokeball.c SpriteCB_BallThrow_FallToGround, run frame by frame: landings on frames 16, 42, 64 and 84 of the fall).
 pub(super) const BOUNCE_AFTER_SECS: [f32; 3] = [26. / 60., 48. / 60., 68. / 60.];
@@ -1308,6 +1324,12 @@ pub(super) struct BallView {
 /// The queue and the beat being played. Pure: `step` is driven by the Bevy system and by the tests.
 #[derive(Default)]
 pub(super) struct Player {
+    /// The ball light's made files a test gives in place of Setup's.
+    pub light_files: Option<&'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made>>,
+    /// Whether this beat's light has been started.
+    lit: bool,
+    /// How long the next sparkle waits (a send-out with a light says when the Pokemon was first seen).
+    sparkle_wait: Option<f32>,
     queue: VecDeque<Beat>,
     current: Option<Beat>,
     /// Seconds into the current beat.
@@ -1643,7 +1665,7 @@ impl Player {
         let release = self.release[self.person_of(side)];
         if t < release {
             View::Close
-        } else if t < release + FLIGHT_SECS {
+        } else if t < self.opens_at(side) {
             View::Mid
         } else {
             View::Main
@@ -1823,7 +1845,35 @@ impl Player {
     /// How long a send-out of a battler lasts, from its start (the line's, or the switch's) to the Pokemon standing: the
     /// moment its person's hand lets the ball go, the ball's flight, and the opening of its lid.
     pub fn send_out_secs(&self, side: usize) -> f32 {
-        self.release[self.person_of(side)] + FLIGHT_SECS + OPEN_SECS
+        self.send_light(side).map_or_else(|| self.release[self.person_of(side)] + FLIGHT_SECS + OPEN_SECS, |l| l.grown)
+    }
+    /// When a battler's ball opens, from its send-out's start.
+    fn opens_at(&self, side: usize) -> f32 {
+        self.send_light(side).map_or_else(|| self.release[self.person_of(side)] + FLIGHT_SECS, |l| l.opens)
+    }
+    fn light_file(&self, id: &'static str) -> Option<&'static firered_native_prototype::made_move::Made> {
+        match self.light_files {
+            Some(files) => files.get(id),
+            None => firered_native_prototype::made_move::plays(id, false),
+        }
+    }
+    /// The light a send-out of `side` plays where Setup made it and it says its marks: the one sent out in mid battle, the
+    /// player's at a battle's start, a trainer's there. Two sent out together keep the open ball (a second light is later).
+    fn send_light(&self, side: usize) -> Option<SendLight> {
+        let mid = matches!(self.current, Some(Beat::SendOut(..)));
+        if !mid && self.out_with(side & 1).len() != 1 {
+            return None;
+        }
+        let person = self.person_of(side);
+        let id = if mid { "ee630" } else if person & 1 == 1 { "ee420" } else { "ee410" };
+        let made = self.light_file(id)?;
+        let mark = |name: &str| made.marks.get(name).copied();
+        let (appear, rate) = (mark("appear")?, made.rate);
+        // In mid battle the file's own frames up to the ball's landing are the flight, and the ball lies until the burst.
+        let (flight, lie) = if mid { (mark("land")? / rate, (appear - mark("land")?) / rate) } else { (FLIGHT_SECS, 0.) };
+        let opens = self.release[person] + flight + lie;
+        let after = |m: f32| opens + (m - appear) / rate;
+        Some(SendLight { id, rate, appear, secs: made.secs(0), flight, opens, gone: after(mark("ball_gone")?), shown: after(mark("shown")?), grown: after(mark("grown")?) })
     }
     /// The send-out under way: the battler coming out (a double's first of two), the seconds since it began, when its ball leaves the hand
     /// and when it opens.
@@ -1834,7 +1884,7 @@ impl Player {
             _ => return None,
         };
         let release = self.release[self.person_of(b)];
-        Some((b, self.t, release, release + FLIGHT_SECS))
+        Some((b, self.t, release, self.opens_at(b)))
     }
     /// How Pokemon come out of their balls `t` seconds into their send-out (one, or a double's two together): each ball is in its
     /// person's hand until the release, flies from there, then opens on the Pokemon's spot.
@@ -1842,15 +1892,28 @@ impl Player {
         for (slot, &side) in battlers.iter().enumerate() {
             let person = self.person_of(side);
             let release = self.release[person];
-            let opens = release + FLIGHT_SECS;
+            let light = self.send_light(side);
+            let (flight, opens) = light.map_or((FLIGHT_SECS, release + FLIGHT_SECS), |l| (l.flight, l.opens));
+            // The light starts as its burst does, or with the flight where the file has the flight in it.
+            if let Some(l) = light.filter(|l| !self.lit && t >= l.opens - l.appear / l.rate && t >= release && t < l.grown) {
+                self.lit = true;
+                self.look_serial = self.look_serial.wrapping_add(1);
+                self.look = Some(Look { serial: self.look_serial, side, target: side, move_id: l.id.into(), at_self: true, charging: false, turn: 0, t: (l.appear / l.rate + t - l.opens).max(0.), length: l.secs, row_length: l.secs, hit_secs: 0., delay: 0. });
+            }
             let mut view = BallView { side, from: side, hand: Some(person), item: self.balls[side], ..Default::default() };
             self.throw_t[person] = Some(t);
             if t < release {
                 view.ball = Some(Ball::Held);
                 self.inside[side] = 1.;
             } else if t < opens {
-                view.ball = Some(Ball::Flying((t - release) / FLIGHT_SECS));
+                view.ball = Some(if t < release + flight { Ball::Flying((t - release) / flight) } else { Ball::Opening(0.) });
                 self.inside[side] = 1.;
+            } else if let Some(l) = light {
+                // The ball opens in the burst and is gone under it; the Pokemon's size and whether it is seen are the file's.
+                let o = ((t - opens) / (l.gone - opens).max(1e-3)).min(1.);
+                view.ball = (t < l.gone).then_some(Ball::Opening(o));
+                view.clip = (t < l.gone).then_some((BallClip::Open, o * OPEN_SECS));
+                self.inside[side] = 0.;
             } else {
                 let o = ((t - opens) / OPEN_SECS).min(1.);
                 view.ball = Some(Ball::Opening(o));
@@ -1875,6 +1938,9 @@ impl Player {
     fn queue_sparkle(&mut self, battlers: &[usize]) {
         let mask = battlers.iter().filter(|b| self.boxes[**b].as_ref().is_some_and(BoxMon::shiny)).fold(0u8, |m, b| m | (1u8 << *b));
         if mask != 0 {
+            // AnimTask_ShinySparkles' 60 frames count from the Pokemon being seen.
+            let seen = battlers.first().and_then(|b| self.send_light(*b)).filter(|_| matches!(self.current, Some(Beat::SendOut(..) | Beat::LineOut(..)))).map(|l| l.grown - l.shown);
+            self.sparkle_wait = seen.map(|s| firered_native_prototype::shiny::WAIT_FRAMES / firered_native_prototype::shiny::FPS - s);
             self.queue.push_front(Beat::Sparkle(mask));
         }
     }
@@ -2226,7 +2292,7 @@ impl Player {
     /// ShouldPlayNormalMonCry), as it comes out. No throw: SE_BALL_THROW is the ball thrown at a wild Pokemon
     /// (battle_anim_special.c 794) and an unused branch (pokeball.c 435), never a send-out.
     fn send_out_sounds(&mut self, side: usize, before: f32, t: f32) {
-        let opens = self.release[self.person_of(side)] + FLIGHT_SECS;
+        let opens = self.opens_at(side);
         if before < opens && t >= opens {
             self.sounds.push(Ask::Hook("ball.open"));
             if let Some(b) = self.boxes[side].as_ref() {
@@ -2337,6 +2403,7 @@ impl Player {
                 }
                 // A trainer's send-out is a throw: its trainer's Throw clip plays once, from here.
                 Some(Beat::LineOut(_, side)) => {
+                    self.lit = false;
                     for b in self.out_with(side) {
                         self.unsent[*b] = false;
                         let person = self.person_of(*b);
@@ -2352,6 +2419,7 @@ impl Player {
                     self.throw_serial[0] = self.throw_serial[0].wrapping_add(1);
                 }
                 Some(Beat::SendOut(b, ball)) => {
+                    self.lit = false;
                     let side = b.side;
                     let person = self.person_of(side);
                     self.held_gone[side] = false;
@@ -2486,8 +2554,9 @@ impl Player {
             // line's first star, panned to the Pokemon's side (battle_anim_special.c 2128-2137). The battle waits for it all.
             Beat::Sparkle(mask) => {
                 use firered_native_prototype::shiny;
-                let frame = (self.t - SPARKLE_WAIT_SECS) * shiny::FPS;
-                if before < SPARKLE_WAIT_SECS && self.t >= SPARKLE_WAIT_SECS {
+                let wait = self.sparkle_wait.unwrap_or(SPARKLE_WAIT_SECS);
+                let frame = (self.t - wait) * shiny::FPS;
+                if before < wait && self.t >= wait {
                     let side = (0..4usize).find(|b| *mask & (1u8 << *b) != 0).unwrap_or(0);
                     self.sounds.push(Ask::HookAt("shiny", side_pan(side)));
                 }
