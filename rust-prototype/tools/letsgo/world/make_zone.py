@@ -3378,25 +3378,37 @@ def runs(cells):
     return out + [([c], 0) for c in sorted(left, key=lambda c: (c[1], c[0]))]
 
 
+def lengths(cells, slanted=False):
+    """[((x, z) of the middle, turn, length in cells, its cells)] of the pieces along `cells`: the straight runs (runs()), and with `slanted`
+    a piece from middle to middle of two cells that touch by a corner alone, so that a slanted line reads as one."""
+    all_ = {tuple(c) for c in cells}
+    straight = runs(cells)
+    alone_ = {run[0] for run, _ in straight if len(run) == 1}
+    links = [((x, z), (x + dx, z + 1)) for x, z in sorted(all_, key=lambda c: (c[1], c[0])) for dx in (1, -1)
+             if slanted and (x + dx, z + 1) in all_ and (x + dx, z) not in all_ and (x, z + 1) not in all_ and {(x, z), (x + dx, z + 1)} & alone_]
+    linked = {c for link in links for c in link}
+    out = [((sum(c[0] for c in run) / len(run) + 0.5, sum(c[1] for c in run) / len(run) + 0.5), turn, len(run), run)
+           for run, turn in straight if len(run) > 1 or run[0] not in linked]
+    return out + [(((a[0] + b[0]) / 2 + 0.5, (a[1] + b[1]) / 2 + 0.5), 315 if b[0] > a[0] else 45, round(math.sqrt(2), 4), [a, b]) for a, b in links]
+
+
 def made_gate(gate, zone, model, materials, pictures, world):
     """(the pieces, their files) of a gate made by rule (made_gates), each straight run of its cells its own length."""
     out, files = [], set()
-    for run, turn in runs(gate.get('cells', [])):
+    for (x, z), turn, length, run in lengths(gate.get('cells', []), slanted=gate['make'] == 'barrier'):
         worn_ = made_gates.worn_of(model, gate['make'], triangles)
         if worn_:
             index, uv = worn_
-            blocks = [(index, block, uv) for _, block in made_gates.parts(gate['make'], len(run))]
+            blocks = [(index, block, uv) for _, block in made_gates.parts(gate['make'], length)]
             shape, settings, pics = made_gates.built(gate['make'], blocks, model['textures'], model['materials']), materials, pictures
         else:
-            shape, settings, folder = made_gates.own(gate['make'], len(run))
+            shape, settings, folder = made_gates.own(gate['make'], length)
             pics = Pictures(world, folder)
         data, _ = zone_glb(shape, settings, pics, 'piece', {'piece': (0, 0, 1, 1)})
         if not worn_:
             shutil.rmtree(folder, ignore_errors=True)
         uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
         write(os.path.join(world, uri), data)
-        x = sum(c[0] for c in run) / len(run) + 0.5
-        z = sum(c[1] for c in run) / len(run) + 0.5
         floor = zone['heights'][run[0][1]][run[0][0]] / 100 if 'heights' in zone else 0.0
         out.append(dict(model=uri, at=[x, floor, z], turn=turn, scale=[1, 1, 1], gate=[list(c) for c in run]))
         files |= {uri, *worn(data)}

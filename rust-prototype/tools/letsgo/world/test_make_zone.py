@@ -4256,3 +4256,13 @@ def test_a_flight_s_stair_stands_over_the_slope_the_ground_lays_under_it():
     for z, y in ((-0.185, 0.32), (0.14, 0.155), (0.465, 0.0)):      # the back corner of each tread of Let's Go's stair, and its foot
         line = middle - rise * z * deep
         assert piece['at'][1] + y >= line - 1e-6, (z, y)
+
+
+def test_a_slanted_barrier_reads_as_one_line():
+    """Route 16 west and Cerulean south: a line that runs slantwise fell into short pieces in stair steps."""
+    got = make_zone.lengths([[43, 23], [44, 24], [45, 25]], slanted=True)
+    assert [(at, turn) for at, turn, _, _ in got] == [((44.0, 24.0), 315), ((45.0, 25.0), 315)]
+    got = make_zone.lengths([[3, 19], [4, 20], [4, 21], [3, 22]], slanted=True)
+    assert sorted((turn, length) for _, turn, length, _ in got) == [(45, 1.4142), (90, 2), (315, 1.4142)]
+    assert [turn for _, turn, _, _ in make_zone.lengths([[1, 1], [3, 3]], slanted=True)] == [0, 0]
+    assert len(make_zone.lengths([[43, 23], [44, 24]])) == 2, "a shutter stays cell by cell"
