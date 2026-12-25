@@ -32,7 +32,7 @@ struct Changes {
     walks: Vec<Walk>,
 }
 
-/// One walk of one person's, as it ended: who, on which map, the cell, and where the player and the others stood then.
+/// One scripted walk of a person's or the player's (255), as it ended: who, on which map, the cell, and where the player and the others stood then.
 #[derive(Debug, PartialEq, Default, Clone)]
 struct Walk {
     who: u16,
@@ -61,7 +61,8 @@ fn walks_off(made: &[Walk], firered: &[Walk], door: &dyn Fn(&str, Cell) -> Optio
             continue;
         };
         judged += 1;
-        off.extend(fault.map(|why| format!("a walk ends off its target: person {} on {} ends {},{}, {why}", f.who, f.map, m.end.0, m.end.1)));
+        let name = if f.who == 0xff { "the player".to_owned() } else { format!("person {}", f.who) };
+        off.extend(fault.map(|why| format!("a walk ends off its target: {name} on {} ends {},{}, {why}", f.map, m.end.0, m.end.1)));
     }
     (judged, off)
 }
@@ -111,6 +112,13 @@ fn a_walk_is_judged_by_where_it_ends() {
     let fr = [came(Cell(3, 3), Cell(3, 4))];
     assert_eq!(walks_off(&[came(Cell(8, 7), Cell(8, 8))], &fr, &door), (1, Vec::new()));
     assert_eq!(walks_off(&[came(Cell(8, 6), Cell(8, 8))], &fr, &door).1.len(), 1);
+    // The player: onto a warp, and beside a person.
+    let red = |end: Cell, others: Vec<(u16, Cell)>| Walk { who: 0xff, end, player: end, others, ..at(0, 0) };
+    let off = walks_off(&[red(Cell(9, 9), Vec::new())], &[red(Cell(10, 3), Vec::new())], &door).1;
+    assert!(off[0].contains("the player on route25_sea_cottage ends 9,9, not on the door's 10,4"), "{off:?}");
+    let fr = [red(Cell(5, 5), vec![(1, Cell(5, 4))])];
+    assert_eq!(walks_off(&[red(Cell(7, 8), vec![(1, Cell(7, 7))])], &fr, &door), (1, Vec::new()));
+    assert_eq!(walks_off(&[red(Cell(7, 9), vec![(1, Cell(7, 7))])], &fr, &door).1.len(), 1);
 }
 
 /// Where the list says one of a scene's people (None is the player) is seen after it: any of the cells, or beside the player.
@@ -641,6 +649,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     let mut battles = Vec::new();
     // (who is walking, and the walks that have ended)
     let (mut going, mut walks) = (std::collections::BTreeSet::<u16>::new(), Vec::<Walk>::new());
+    // (the player's walk in hand: its map, the cell it began on and the last one seen on that map)
+    let mut red = None::<(String, Cell, Cell)>;
     let mut started = false;
     let mut boxes = 0;
     let mut sailed = false;
@@ -776,6 +786,22 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 } else if going.remove(&id) {
                     let others = here.iter().filter(|p| p.0 != id).copied().collect();
                     walks.push(Walk { who: id, map: sim.game.map.clone(), end: a.at, player: sim.game.position, others });
+                }
+            }
+            // The player's: a walk onto a warp may leave the map in the same tick, so its own map's last cell is the end. A turn is no walk.
+            if field.actors.player_walking() {
+                let (map, at) = (sim.game.map.clone(), sim.game.position);
+                match &mut red {
+                    Some((of, _, last)) if *of == map => *last = at,
+                    Some(_) => {}
+                    None => red = Some((map, at, at)),
+                }
+            } else if let Some((map, began, last)) = red.take() {
+                let same = map == sim.game.map;
+                let end = if same { sim.game.position } else { last };
+                if end != began {
+                    let others = if same { here.clone() } else { Vec::new() };
+                    walks.push(Walk { who: 0xff, map, end, player: end, others });
                 }
             }
             for &(id, at) in &here { let cells = path.entry(id).or_default(); if cells.last() != Some(&at) { cells.push(at); } }
