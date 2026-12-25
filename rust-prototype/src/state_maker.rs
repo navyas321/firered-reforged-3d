@@ -922,7 +922,10 @@ fn apply(recipe: &Recipe, fast: Option<&FastPlan>, session: &mut Session, game: 
         maker.changes.push(format!("healed last at {center}"));
     }
     // A state past the Hideout holds its gifts under the mega rule, as GIOVANNI's talk leaves it.
-    maker.mega_gifts()?;
+    // (a recipe that names the count means it: the Hideout's waiting GIOVANNI is there only while it is short)
+    if !recipe.steps.iter().any(|s| s.vars.iter().any(|v| v.0 == "VAR_GAME_MEGA_GIFT_STEP")) {
+        maker.mega_gifts()?;
+    }
     // A state with the eighth badge: the lead has learned the League's machines.
     maker.league_machines()?;
     let changes = std::mem::take(&mut maker.changes);

@@ -250,6 +250,7 @@ fn run_frame(app: &mut App, press: bool) {
             app.world_mut().resource_mut::<Simulation>().game.pushing = 0;
         }
     }
+    boulders(app);
     // (the dock's truck, pushed and at rest, gives its place to what lay under it, as `drive` does)
     app.world_mut().resource_scope::<Session, _>(|app_world, mut session| {
         firered_native_prototype::mew_truck::settle(&mut app_world.resource_mut::<Field>().actors, &mut session.state);
@@ -295,6 +296,10 @@ fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::Test
     app.add_systems(Update, super::super::field_move_use::drive);
     app.insert_resource(session);
     app.insert_resource(Field::new(0).on(&on.world));
+    // What play has and the rig leaves empty: the marts' lists, and the names of the buttons a line of the game's own says.
+    let shops = firered_native_prototype::shops::Shops::load(&firered_native_prototype::game_data("shops.json")).unwrap();
+    app.insert_resource(super::super::shop_screen::ShopScreen::new(shops));
+    app.world_mut().resource_mut::<Field>().buttons = button_names();
     {
         let mut sim = app.world_mut().resource_mut::<Simulation>();
         sim.free = firered_native_prototype::free::Controller::new(&game);
@@ -302,6 +307,84 @@ fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::Test
         sim.game = game;
     }
     Ok((app, dir))
+}
+
+/// The prompt bar's names for the keyboard, as `note_device` gives them to the field in play.
+fn button_names() -> std::collections::HashMap<String, String> {
+    super::super::field_hud::prompts(false, &Default::default(), false, None, true).into_iter().map(|(glyph, action)| (action, glyph)).collect()
+}
+
+/// The script an `about` names ("map: Script (how)").
+fn script_of(about: &str) -> &str {
+    about.split_once(": ").map_or("", |(_, rest)| rest.split([' ', ',']).next().unwrap_or(""))
+}
+
+/// Where a floor switch's push is made from: the boulder a cell short of the switch and the player a cell behind it, the first way
+/// both cells are free. (the way, the boulder's cell, the player's cell)
+fn push_from(switch: Cell, free: &dyn Fn(Cell) -> bool) -> Option<(Cell, Cell, Cell)> {
+    [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().find_map(|way| {
+        let back = Cell(-way.0, -way.1);
+        let boulder = switch.offset(back);
+        let player = boulder.offset(back);
+        (free(boulder) && free(player)).then_some((way, boulder, player))
+    })
+}
+
+/// A scene of a floor switch (the script of a cell a boulder presses, MB_STRENGTH_BUTTON) starts one push from it: a walked leg's
+/// start is many pushes away, and only the switch's own script is asked here (that every boulder can get to its switch is the puzzle
+/// tests'). The way to push, when such a start was made.
+fn set_at_the_switch(app: &mut App, about: &str) -> Option<Cell> {
+    let name = script_of(about);
+    if name.is_empty() {
+        return None;
+    }
+    let at = app.world().resource::<Simulation>().game.map.clone();
+    let switch = {
+        let field = app.world().resource::<Field>();
+        let map = app.world().resource::<Simulation>().world.map(&at);
+        let coords = field.actor_data.maps.get(&at)?.coords.iter();
+        let mut named = coords.filter(|c| c.script == name || c.script.ends_with(&format!("_{name}")));
+        named.find(|c| map.behavior(c.at) == firered_native_prototype::MB_STRENGTH_BUTTON)?.at
+    };
+    let (way, boulder, player) = {
+        let field = app.world().resource::<Field>();
+        let map = app.world().resource::<Simulation>().world.map(&at);
+        push_from(switch, &|c| map.terrain_walkable(c) && !field.actors.actors.iter().any(|a| a.present && a.at == c && a.object.script != "EventScript_StrengthBoulder"))?
+    };
+    let actors = &mut app.world_mut().resource_mut::<Field>().actors.actors;
+    // (a boulder already there is the one; else the nearest is brought)
+    if !actors.iter().any(|a| a.present && a.at == boulder) {
+        let far = |c: Cell| (c.0 - boulder.0).abs() + (c.1 - boulder.1).abs();
+        actors.iter_mut().filter(|a| a.present && a.object.script == "EventScript_StrengthBoulder").min_by_key(|a| far(a.at))?.at = boulder;
+    }
+    let mut sim = app.world_mut().resource_mut::<Simulation>();
+    let elevation = sim.world.map(&at).elevation(player);
+    (sim.game.position, sim.game.facing, sim.game.elevation) = (player, way, elevation);
+    let free = firered_native_prototype::free::Controller::new(&sim.game);
+    sim.free = free;
+    app.world_mut().resource_mut::<Session>().state.events.flag_set(firered_native_prototype::field_move::FLAG_SYS_USE_STRENGTH);
+    Some(way)
+}
+
+/// The boulders' own part of surf_field.rs `drive`, which is not in the rig: one that has come to rest on a hole falls through, one
+/// on a floor switch runs the switch's script.
+fn boulders(app: &mut App) {
+    app.world_mut().resource_scope::<Field, _>(|world, mut field| {
+        world.resource_scope::<Session, _>(|world, mut session| {
+            let sim = &mut *world.resource_mut::<Simulation>();
+            field.actors.advance_falls();
+            for _ in field.actors.boulders_through_holes(&sim.world, &mut session.state) {
+                sim.dirty = true;
+            }
+            let can_run = sim.game.pending_script.is_none() && !field.active();
+            let field = &mut *field;
+            let coords = field.actor_data.maps.get(&sim.game.map).map(|m| m.coords.as_slice()).unwrap_or(&[]);
+            if let Some(script) = field.actors.boulder_buttons(&sim.world, coords, can_run).into_iter().next() {
+                sim.game.pending_script = Some((script, String::new()));
+                sim.game.script_locked = true;
+            }
+        });
+    });
 }
 
 /// The scene `spec` names (its list, then #its id) asks for an egg waiting at the Day Care (`"egg_waiting": true`).
@@ -331,7 +414,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     if about.contains("push the boulder") {
         app.world_mut().resource_mut::<Session>().state.events.flag_set(firered_native_prototype::field_move::FLAG_SYS_USE_STRENGTH);
     }
-    let line = !talk && (state_maker::walks_into_line(spec) || about.contains("push the boulder") || about.contains("(walk into sight)"));
+    let mut line = !talk && (state_maker::walks_into_line(spec) || about.contains("push the boulder") || about.contains("(walk into sight)"));
     let (mut facing, at) = {
         let game = &app.world().resource::<Simulation>().game;
         (game.facing, game.map.clone())
@@ -374,8 +457,12 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     if talk {
         go_to_the_person(&mut app, about);
     }
+    let switch = if talk { None } else { set_at_the_switch(&mut app, about) };
+    if let Some(way) = switch {
+        (facing, line) = (way, true);
+    }
     // A walk starts as the game's own `--scene` makes it: stood before the nearest trigger of its line, facing into it.
-    if quiet(&app) && line {
+    if quiet(&app) && line && switch.is_none() {
         let turned = {
             let sim = app.world().resource::<Simulation>();
             let (game, map) = (&sim.game, sim.world.map(&at));
@@ -497,6 +584,10 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         // (a box the game itself put up, with no script behind it, is closed by the player's A, as in play: not by the field's)
         if n % 4 == 2 && asked.is_none() && !app.world().resource::<Field>().active() && app.world().resource::<Simulation>().game.dialogue.is_some() {
             tick(&mut app, Input { direction: None, run: false, interact: true });
+        }
+        // (a shop the script opened is left with nothing bought)
+        if n % 4 == 2 && app.world().resource::<super::super::shop_screen::ShopScreen>().shop.open {
+            app.world_mut().resource_mut::<super::super::shop_screen::ShopScreen>().shop.open = false;
         }
         // (a script's chooser is the team screen's, which the rig has not: it is left with B, a player who picks nobody, on both grids)
         if n % 4 == 2 && app.world().resource::<super::super::team_screen::Team>().open {
@@ -819,7 +910,8 @@ fn recipe_of(start: &serde_json::Value) -> Result<serde_json::Value, String> {
             return Err(format!("{c}: not a condition the maker knows"));
         }
     }
-    let vars = vars.into_iter().filter(|(_, v)| *v > 0).map(|(name, v)| Ok(json!([name, number(&name)?, v]))).collect::<Result<Vec<_>, String>>()?;
+    // (a condition on the Hideout's gift count is kept even at 0: the state maker leaves a count the recipe names)
+    let vars = vars.into_iter().filter(|(name, v)| *v > 0 || name == "VAR_GAME_MEGA_GIFT_STEP").map(|(name, v)| Ok(json!([name, number(&name)?, v]))).collect::<Result<Vec<_>, String>>()?;
     let mut step = json!({"beat": "the conditions it stands under", "flags": flags, "clear": clear, "vars": vars, "national_dex": national});
     if let Some(n) = owned {
         step["dex_owned"] = json!(n);
@@ -881,6 +973,23 @@ fn a_scene_s_expectations_are_read_and_judged() {
     assert_eq!(unmet(&expects, &seen, |f| f == 0x5a1, |i, _| i == "ITEM_POTION"), None);
     assert_eq!(unmet(&expects, &seen, |_| false, |_, _| true).as_deref(), Some("not so after it: flag 0x5a1"));
     assert_eq!(unmet(&["battle 1"], &Seen { battles: 2, ..seen }, |_| true, |_, _| true).as_deref(), Some("not so after it: battle 1"));
+}
+
+#[test]
+fn a_floor_switch_is_pushed_from_two_free_cells_in_a_row() {
+    // South of the switch and one more is taken: the push comes from the north.
+    let free = |c: Cell| c != Cell(5, 7);
+    assert_eq!(push_from(Cell(5, 5), &free), Some((Cell(0, 1), Cell(5, 4), Cell(5, 3))));
+    assert_eq!(push_from(Cell(5, 5), &|_| false), None);
+    assert_eq!(script_of("tanoby_key: Switch5 (push the boulder onto the switch), at the start of leg S01"), "Switch5");
+}
+
+#[test]
+fn the_rig_names_the_buttons_a_line_of_the_game_s_own_says() {
+    let names = button_names();
+    for row in firered_native_prototype::own_words::table() {
+        firered_native_prototype::own_words::fill(&row.line, &|name| names.get(name).cloned()).unwrap();
+    }
 }
 
 #[test]
