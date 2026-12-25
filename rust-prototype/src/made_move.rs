@@ -3202,6 +3202,16 @@ mod tests {
         assert!(of(r#","view_fade":[1,0]"#).abs() < 1e-6, "a rim part is gone where it faces the eye");
     }
 
+    /// The file's own sum, at the three pairs HYPER BEAM's parts hold: facing the eye (1), half way, at the rim (0).
+    #[test]
+    fn the_view_fade_is_a_smooth_step_between_the_two_numbers() {
+        let at = |pair: [f32; 2]| [1., 0.5, 0.].map(|d| view_fade_at(pair, d));
+        for (pair, want) in [([0., 2.], [0.5, 0.15625, 0.]), ([1., 0.], [0., 0.5, 1.])] {
+            assert!(at(pair).iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-5), "{pair:?} {:?}", at(pair));
+        }
+        assert_eq!((view_fade_at([1., 0.3], 1.), view_fade_at([1., 0.3], 0.3)), (0., 1.));
+    }
+
     /// A card stretched along its flight takes no turn of its own but the half turn at birth, which lays its picture end for end.
     #[test]
     fn a_stretched_card_takes_the_half_turn_and_no_other_turn() {
