@@ -5498,6 +5498,8 @@ pub(super) fn update(
                             });
                             #[cfg(test)]
                             println!("{}", scene_proof::walk_line(u16::from(id as u8), address, field.actors.stands(id, &simulation.game), way.as_deref()));
+                            #[cfg(test)]
+                            scene_proof::hide_due(u16::from(id as u8), firered_native_prototype::actors::ends_hidden(&field.data.bytes, address));
                             match way {
                                 Some(way) => {
                                     let way = firered_native_prototype::actors::keep_delays(way, &field.data.bytes, address);
