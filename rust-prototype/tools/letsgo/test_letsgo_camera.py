@@ -285,3 +285,143 @@ def test_the_computers_light_adds_to_what_is_there_and_covers_nothing():
                 {'name': 'smoke_C', 'blend': 'over', 'alpha': [[0.0, 1.0]]}]
     got = trade.screen_lights(emitters)
     assert [(e['blend'], e['alpha']) for e in got] == [('add', [[0.0, 0.22]]), ('add', [[0.0, 0.35]]), ('over', [[0.0, 1.0]])]
+
+
+def made_glb(path, nodes, keys=None, meshes=None, materials=None):
+    """A made-up .glb: `nodes`; `keys` {node: [(seconds, [x, y, z])]} its motion; `meshes` [(material, [corner of each triangle])]."""
+    doc, body = {'asset': {'version': '2.0'}, 'nodes': nodes, 'accessors': [], 'bufferViews': [], 'buffers': [{'byteLength': 0}]}, bytearray()
+
+    def add(rows, kind, form, code):
+        data = struct.pack('<%d%s' % (len(rows) * len(rows[0]), form), *[v for r in rows for v in r])
+        doc['bufferViews'].append({'buffer': 0, 'byteOffset': len(body), 'byteLength': len(data)})
+        a = {'bufferView': len(doc['bufferViews']) - 1, 'componentType': code, 'count': len(rows), 'type': kind}
+        if kind == 'VEC3':
+            a['min'], a['max'] = [min(c) for c in zip(*rows)], [max(c) for c in zip(*rows)]
+        doc['accessors'].append(a)
+        body.extend(data)
+        return len(doc['accessors']) - 1
+
+    if materials:
+        doc['materials'] = [{'name': m} for m in materials]
+        doc['meshes'] = [{'primitives': [{'attributes': {'POSITION': add(corners, 'VEC3', 'f', 5126)},
+                                          'indices': add([[i] for i in range(len(corners))], 'SCALAR', 'I', 5125), 'material': i}]}
+                         for i, (_material, corners) in enumerate(meshes)]
+    if keys:
+        doc['animations'] = [{'samplers': [], 'channels': []}]
+        for node, frames in keys.items():
+            motion = doc['animations'][0]
+            motion['samplers'].append({'input': add([[t] for t, _v in frames], 'SCALAR', 'f', 5126), 'output': add([v for _t, v in frames], 'VEC3', 'f', 5126)})
+            motion['channels'].append({'sampler': len(motion['samplers']) - 1, 'target': {'node': node, 'path': 'translation'}})
+    doc['buffers'][0]['byteLength'] = len(body)
+    text = json.dumps(doc).encode()
+    text += b' ' * (-len(text) % 4)
+    body += b'\0' * (-len(body) % 4)
+    with open(path, 'wb') as f:
+        f.write(struct.pack('<4sII', b'glTF', 2, 28 + len(text) + len(body)) + struct.pack('<I4s', len(text), b'JSON') + text + struct.pack('<I4s', len(body), b'BIN\0') + body)
+
+
+def read_glb(path):
+    data = open(path, 'rb').read()
+    size = struct.unpack_from('<I', data, 12)[0]
+    return json.loads(data[20:20 + size]), data[28 + size:]
+
+
+def made_scene(tmp_path, commands):
+    """A made-up cell separator of `commands` [(start, end, track, op, text)] and the camera's."""
+    seq = struct.pack('<4I', 0, 0, 0, 1353)
+    for start, end, track, op, value in [(0, 0, 0, 0x35, 'data:/bin/demo/res/ev/camera/cam_p.gfbcama')] + commands:
+        seq += struct.pack('<4I', start, end, track, op << 16) + value.encode() + b'\0' * (4 - len(value) % 4)
+    demo = tmp_path / 'romfs' / 'bin' / 'demo'
+    (demo / 'sequence').mkdir(parents=True)
+    (demo / 'sequence' / 'ev0330_masaki.bseq').write_bytes(seq)
+    return demo
+
+
+def forward(q, way=(0.0, 0.0, -1.0)):
+    x, y, z, w = q
+    t = [2 * (y * way[2] - z * way[1]), 2 * (z * way[0] - x * way[2]), 2 * (x * way[1] - y * way[0])]
+    return [way[0] + w * t[0] + y * t[2] - z * t[1], way[1] + w * t[1] + z * t[0] - x * t[2], way[2] + w * t[2] + x * t[1] - y * t[0]]
+
+
+def test_the_face_shot_is_turned_onto_reds_head_from_the_cameras_own_place(tmp_path):
+    """Let's Go's camera for BILL's face shot looks past RED's stand-in: at frame 650 the cosine to RED's head was 0.94."""
+    made_scene(tmp_path, [(0, 0, 23, 7, 'data:/bin/demo/res/ev/tr0001/anime/ev0330_tr0001.gfbanmcfg')])
+    head = lambda t: [-127.0 + 2 * t, 97.0, 347.0]      # cm, under the model's scale of a hundredth
+    lens = dict(position=[[7.36, 0.02, 3.0]] * 1354, rotation=[[0.0, 0.990, 0.0, 0.0]] * 1354, fov=0.5, near=0.1, far=100.0)
+
+    def red(pack, motion, out):
+        made_glb(out, [{'name': 'letsgo_char', 'scale': [0.01] * 3, 'translation': [7.36, 0.0, 3.0], 'children': [1]}, {'name': 'Head'}],
+                 keys={1: [(0.0, head(0.0)), (20.0, head(20.0)), (20.0, head(20.0))]})
+
+    got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, convert_actor=red)
+    camera = got['camera']
+    for frame in (600, 650, 713):
+        there = [7.36 + head(frame / 60)[0] / 100, 0.97, 3.0 + 3.47]
+        way = [a - b for a, b in zip(there, camera['position'][frame])]
+        cosine = sum(a * b for a, b in zip(forward(camera['rotation'][frame]), way)) / math.hypot(*way)
+        assert cosine >= 0.999, (frame, cosine)
+        assert abs(forward(camera['rotation'][frame], (1.0, 0.0, 0.0))[1]) < 1e-4, 'no roll'
+    assert camera['rotation'][599] == camera['rotation'][714] == [0.0, 0.990, 0.0, 0.0]
+    assert camera['position'] == lens['position'] and camera['fov'] == 0.5
+    assert json.load(open(tmp_path / 'out' / 'cell.json'))['camera']['rotation'] == camera['rotation']
+
+
+def test_the_rooms_walls_are_added_from_the_made_walls_top_up(tmp_path):
+    """The made room's walls end at 3.2 m and Let's Go's at 5.2 m: black stood above them in the scene."""
+    made_scene(tmp_path, [(0, 1353, 10, 1, 'data:/bin/demo/res/ev/r025r0101/model/ev_BG.gfbmdl'),
+                          (0, 0, 10, 7, 'data:/bin/demo/res/ev/r025r0101/anime/ev0330_BG01.gfbanmcfg')])
+    lens = dict(position=[[1, 2, 3]], rotation=[[0, 0, 0, 1]], fov=0.5, near=0.1, far=100.0)
+
+    def quad(low, high):
+        a, b, c, d = [0.0, low, 0.0], [400.0, low, 0.0], [400.0, high, 0.0], [0.0, high, 0.0]
+        return [a, b, c, a, c, d]
+
+    meshes = [('paper01', quad(0, 560)), ('wall01_r025r01', quad(16, 521)), ('flame_r025r01', quad(0, 560)), ('flame_r025r01', quad(521, 560)),
+              ('wall01_r025r01', quad(16, 521)), ('flame_r025r01', quad(0, 16)), ('box01', quad(0, 42))]
+    names = ['mesh_floor_00', 'mesh_wall', 'mesh_frame', 'mesh_top', 'mesh_demo_wall_09', 'mesh_demo_wall_08', 'mesh_demo_box']
+
+    def room(root, name, out, *a):
+        made_glb(out, [{'name': n, 'mesh': i} for i, n in enumerate(names)], meshes=meshes, materials=[m for m, _c in meshes])
+
+    got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, convert_model=room)
+    assert got['models'] == ['ev0330_BG01']
+    doc, body = read_glb(tmp_path / 'out' / 'models' / 'ev0330_BG01.glb')
+    drawn = {n['name']: doc['meshes'][n['mesh']]['primitives'][0] for n in doc['nodes'] if 'mesh' in n}
+    assert sorted(drawn) == ['mesh_demo_box', 'mesh_demo_wall_08', 'mesh_demo_wall_09', 'mesh_frame', 'mesh_wall']
+    for name, top in (('mesh_wall', 521.0), ('mesh_frame', 560.0)):
+        a = doc['accessors'][drawn[name]['attributes']['POSITION']]
+        assert (a['min'][1], a['max'][1]) == (320.0, top)
+        view = doc['bufferViews'][a['bufferView']]
+        heights = struct.unpack_from('<%df' % (3 * a['count']), body, view['byteOffset'])[1::3]
+        assert min(heights) == 320.0 and doc['accessors'][drawn[name]['indices']]['count'] >= 6
+    assert doc['buffers'][0]['byteLength'] <= len(body)
+
+
+def test_every_light_card_of_the_scene_adds_a_small_share_whatever_its_name():
+    """Let's Go's soft light picture laid over at 0.8 was a yellow sheet across the picture; on five more it was added whole."""
+    def card(name, picture, blend, alpha):
+        return {'name': name, 'blend': blend, 'alpha': [[0.0, alpha]], 'picture': {'file': 'made/pictures/%s.png' % picture}}
+
+    got = trade.screen_lights([card('light_L', 'fxpt_0_blurmask601_u-w', 'over', 0.8), card('G_light', 'fxpt_0_blurmask601_u', 'add', 1.0),
+                               card('back_gen', 'fxpt_0_blurmask601_u', 'subtract', 0.4), card('wind', 'fxpt_2_wind001_m-r', 'over', 1.0)])
+    assert [(e['blend'], e['alpha'][0][1]) for e in got] == [('add', 0.176), ('add', 0.22), ('subtract', 0.4), ('over', 1.0)]
+
+
+def test_the_smoke_placed_outside_the_room_rises_where_bill_comes_out(tmp_path):
+    """The fade's two smoke emitters stood at x 14 m, z 17.5 m, outside the room and behind the camera."""
+    made_scene(tmp_path, [(1054, 1353, 40, 0x1d, 'data:/bin/demo/res/effect/ev/particle/ev0330_FadeSmoke.ptcl'),
+                          (1054, 1353, 6, 7, 'data:/bin/demo/res/ev/tr0006/anime/ev0330_tr0006.gfbanmcfg')])
+    particles = tmp_path / 'romfs' / 'bin' / 'demo' / 'res' / 'effect' / 'ev' / 'particle'
+    particles.mkdir(parents=True)
+    (particles / 'ev0330_FadeSmoke.ptcl').write_bytes(b'x')
+    lens = dict(position=[[1, 2, 3]], rotation=[[0, 0, 0, 1]], fov=0.5, near=0.1, far=100.0)
+    smoke = lambda data: [{'name': 'yoin_smoke_R', 'path': [[200.0, 1400.0, 130.0, 1750.0], [500.0, 1400.0, -450.0, 1750.0]]},
+                          {'name': 'inside', 'path': [[0.0, 700.0, 50.0, 400.0]]}, {'name': 'unplaced'}]
+
+    def bill(pack, motion, out):
+        made_glb(out, [{'name': 'Origin', 'translation': [7.23, 0.0, 7.84]}])
+
+    got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, smoke, lambda data, out: [], convert_actor=bill)
+    out_of_room, inside, unplaced = got['files']['ev0330_FadeSmoke.ptcl']
+    assert out_of_room['path'] == [[200.0, 723.0, 130.0, 784.0], [500.0, 723.0, -450.0, 784.0]]
+    assert inside['path'] == [[0.0, 700.0, 50.0, 400.0]] and 'path' not in unplaced
