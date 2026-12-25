@@ -26,6 +26,16 @@ def test_the_south_row_is_a_sill_under_the_cameras_line():
     assert (0, 0) not in by_cell, 'a corner that touches no floor shows no face'
 
 
+def test_one_who_stands_in_a_wall_cell_is_seen_over_the_wall_south_of_him():
+    """Lorelei's house: two dolls on the shelf along the north wall, the room's floor two cells south of them."""
+    pitch, shelf = 26.0, ['############', '############', '............', '............']
+    shown = {(9, 0), (10, 0)}
+    for quads, seen in ((made_rooms.walls(shelf, 3.0, pitch), False), (made_rooms.walls(shelf, 3.0, pitch, shown=shown), True)):
+        for x, z in shown:
+            over = [(y, pz - (z + 0.5)) for cell, _, corners, _ in quads if cell[0] == x for (_, y, pz), _ in corners if pz > z + 0.5]
+            assert all(y <= far * math.tan(math.radians(pitch)) + 1e-9 for y, far in over) == seen
+
+
 def test_a_lift_wears_the_room_its_door_leads_to():
     zones = {'x_elevator': {'doors': [{'to': 'x_1f'}]}, 'x_1f': {'doors': [{'to': 'x_elevator'}, {'to': 't_shop'}]},
              't_shop': {'source': {'room': 't_shop'}, 'doors': []}, 'y_elevator': {'doors': [{'to': 'y_hall'}]}, 'y_hall': {'source': {'room': 'hall'}, 'doors': []}}

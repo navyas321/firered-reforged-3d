@@ -66,7 +66,7 @@ PICTURES = 'pictures'
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 56
-ROOMS = 1      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
+ROOMS = 2      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
 ADDED = 33      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
@@ -3637,6 +3637,16 @@ def lift_dress(romfs, world, work, name, zones, dress):
     return dict(dress, room_wall=wall) if wall else dress
 
 
+def stood_of(world, zone):
+    """The cells the layers stand a person or a ball on in `zone`."""
+    path = os.path.join(world, 'layers', str(zone) + '.json')
+    if not os.path.isfile(path):
+        return set()
+    with open(path, encoding='utf-8') as f:
+        layer = json.load(f)
+    return {tuple(v) for each in [layer] + layer.get('also', []) for k, v in each.get('cells', {}).items() if k.startswith('npc:')}
+
+
 def room_walls(world, zone, dress, cells, stood=()):
     """(the piece of a room's walls by rule (made_rooms.py) over the outline of `cells`, its files, the outline) or ([], set(), set())."""
     worn_, height = dress.get('room_wall'), dress.get('edges', {}).get('r', {}).get('tall') or made_rooms.TALL
@@ -3647,7 +3657,7 @@ def room_walls(world, zone, dress, cells, stood=()):
     rows = [''.join('#' if (x, z) in found else '~' if c == '~' else '.' for x, c in enumerate(row)) for z, row in enumerate(cells)]
     with open(DRESS, encoding='utf-8') as f:
         pitch = json.load(f)['room_pitch']
-    model, settings = made_rooms.model_of(made_rooms.walls(rows, height, pitch, repeat, stood), material, (donor[0], donor[1]))
+    model, settings = made_rooms.model_of(made_rooms.walls(rows, height, pitch, repeat, stood, shown=stood_of(world, zone.get('zone'))), material, (donor[0], donor[1]))
     piece, files = made_piece(world, model, (donor[0], settings, donor[2]), zone)
     # the black over the walls: the donor room's own plane's material, else black by rule under that name
     black = next((n for n, m in enumerate(donor[0]['materials']) if m.get('name', '').startswith(BACKDROP)), None)

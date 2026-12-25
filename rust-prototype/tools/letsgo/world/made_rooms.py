@@ -33,8 +33,8 @@ def capped(floor, x, z, height, pitch):
     return min(height, math.floor(100 * (z - (max(north) + 0.5)) * math.tan(math.radians(pitch))) / 100)
 
 
-def walls(cells, height, pitch, repeat=1.0, stood=()):
-    """[(wall cell, 'wall' | 'sill', [(point, picture point)] x 4, the way it looks)] of a room whose rows are `cells`: '.' floor, '~' water (floor too, but with no wall at the grid's edge), any other a wall."""
+def walls(cells, height, pitch, repeat=1.0, stood=(), shown=()):
+    """[(wall cell, 'wall' | 'sill', [(point, picture point)] x 4, the way it looks)] of a room whose rows are `cells`: '.' floor, '~' water (floor too, but with no wall at the grid's edge), any other a wall. `shown`: wall cells somebody or a ball stands on, seen over the walls south of them as floor is."""
     rows = len(cells)
     floor = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c in '.~'}
     water = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
@@ -48,7 +48,7 @@ def walls(cells, height, pitch, repeat=1.0, stood=()):
             lit = [(dx, dz) for dx, dz in SIDES if (x + dx, z + dz) in floor]
             if not (0 <= z < rows and 0 <= x < len(cells[z])):      # a harbour's hall stands open to the sea: no wall at its water's edge
                 lit = [(dx, dz) for dx, dz in lit if (x + dx, z + dz) not in water]
-            high = capped(floor, x, z, height, pitch)
+            high = capped(floor | set(shown), x, z, height, pitch)
             if inside(floor, x, z):
                 high = min(high, INNER)
             south = high < height      # a low wall, with its top (the second row of a thick one between two passages too)
