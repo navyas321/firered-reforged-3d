@@ -175,6 +175,10 @@ pub(super) fn glow(
 }
 
 /// A mesh particle's mesh for the renderer; it is lit by nothing, its normals serve the fade by the view angle.
+fn card_mesh() -> Mesh {
+    Mesh::from(Rectangle::new(1., 1.))
+}
+
 fn particle_mesh(data: &made_move::MeshData) -> Mesh {
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, data.pos.clone())
@@ -524,7 +528,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
     // The scene's depth, whether these sprites thin by it, and whether they are the made world's.
     (depth, fades, world): (&Handle<Image>, bool, bool)) {
     let turned = camera.rotation;
-    let quad = made.quad.get_or_insert_with(|| meshes.add(Rectangle::new(1., 1.))).clone();
+    let quad = made.quad.get_or_insert_with(|| meshes.add(card_mesh())).clone();
     for (s, files) in sprites {
         let Some(emitter) = files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
         let Some(picture) = emitter.picture.as_ref() else { continue };
@@ -1025,6 +1029,25 @@ mod view_fade_tests {
         assert!(shader.contains("smoothstep(0.0, 1.0, (facing - p.soft.z) / (p.soft.w - p.soft.z))"));
     }
 
+    fn colours_of(mesh: &bevy::prelude::Mesh) -> Vec<[f32; 4]> {
+        match mesh.attribute(bevy::prelude::Mesh::ATTRIBUTE_COLOR) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x4(colours)) => colours.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Bevy draws nothing of a part until the pipeline for its points' layout stands: a shaped part in a layout of its own was not
+    /// seen for the 1.3 s HYPER BEAM's beam leaves the mouth. The card and every mesh name the same things per point.
+    #[test]
+    fn a_card_and_a_shaped_part_hold_the_same_things_by_point() {
+        let data = super::made_move::MeshData { pos: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], uv: vec![[0., 0.]; 3], tris: vec![0, 1, 2], alpha: Vec::new() };
+        let (card, mesh) = (super::card_mesh(), super::particle_mesh(&data));
+        assert_eq!(colours_of(&card), vec![[1.; 4]; 4]);
+        let names = |m: &bevy::prelude::Mesh| m.attributes().map(|(a, _)| a.name).collect::<Vec<_>>();
+        assert_eq!(names(&card), names(&mesh));
+        assert_eq!(names(&card).len(), 4);
+    }
+
     #[test]
     fn a_meshs_own_alpha_thins_it_point_by_point() {
         // HYPER BEAM's beam fades to nothing at its end on the target.
@@ -1037,7 +1060,7 @@ mod view_fade_tests {
         assert_eq!(colours, &vec![[1., 1., 1., 0.], [1., 1., 1., 0.2], [1., 1., 1., 1.]]);
         // A mesh whose file gives none holds none.
         let whole = super::made_move::MeshData { alpha: Vec::new(), ..data };
-        assert!(super::particle_mesh(&whole).attribute(bevy::prelude::Mesh::ATTRIBUTE_COLOR).is_none());
+        assert_eq!(colours_of(&super::particle_mesh(&whole)), vec![[1.; 4]; 3], "a file that gives none: whole, in the same layout");
         assert!(crate::made_material::WGSL.contains("alpha *= in.color.a;"));
     }
 }

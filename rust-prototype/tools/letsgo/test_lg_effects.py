@@ -437,3 +437,10 @@ class TheRealFiles(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main(verbosity=1)
+
+
+def test_the_manifest_keeps_an_emitters_fade_by_depth():
+    """The particle file says smoke_out thins within 0.5 m of what is behind it; the manifest dropped it, so no made move held it."""
+    smoke = E.manifest_emitter(dict(set='s', name='smoke_out', slots=[], soft=0.5), {})
+    assert smoke == dict(set='s', name='smoke_out', slots=[], soft=0.5)
+    assert 'soft' not in E.manifest_emitter(dict(set='s', name='flash', slots=[]), {})
