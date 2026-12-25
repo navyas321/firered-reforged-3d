@@ -125,8 +125,8 @@ pub(super) struct Character {
     swimming: bool,
     /// How high the rider's origin stands above the player's cell (the mount's raise), metres: 0 when not riding.
     rider_lift: f32,
-    /// How high its hop has it now (gait::hop_lift: a hop cut short comes down, never in one frame).
-    hop: f32,
+    /// Its hop, and how high that has it now (gait::Hopping: a hop cut short comes down, never in one frame).
+    hop: firered_native_prototype::gait::Hopping,
     /// A battler whose status, as the director shows it, is sleep: its eyes are shut, it rests (its sleep motion or a slowed idle) and a Z rises over it.
     pub(super) asleep: bool,
     /// A person on a chair or a stool this frame: drawn with his feet on the floor, playing his chair loop.
@@ -3430,8 +3430,7 @@ pub(super) fn update(
                 let tiles = catalog.hop_tiles_at(&root.key, follow.pace);
                 let hops = tiles.is_some() || !matches!(catalog.movement(&root.key), Some(firered_native_prototype::roam::Movement::Walk(_)) | None);
                 let tiles = tiles.unwrap_or_else(|| firered_native_prototype::gait::hop_tiles(follow.pace.unwrap_or(0.)));
-                root.hop = if hops { firered_native_prototype::gait::hop_lift(root.hop, d.moving, d.gone, tiles, time.delta_secs() * game_speed) } else { 0. };
-                let hop = root.hop;
+                let hop = if hops { root.hop.advance(d.moving, d.gone, tiles, time.delta_secs() * game_speed) } else { root.hop = Default::default(); 0. };
                 transform.translation = Vec3::new(d.at[0], 0.025 + hop + d.lift + scenery.ground(p.letsgo_scenery, &s.game.map, d.at[0], d.at[1]), d.at[1]);
                 let goal = Quat::from_rotation_y(d.face[0].atan2(d.face[1]));
                 transform.rotation = if root.previous.is_none() { goal } else { transform.rotation.slerp(goal, 1. - (-12. * time.delta_secs()).exp()) };
@@ -4282,7 +4281,7 @@ impl Character {
         }
     }
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., hop: 0., bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
+        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {

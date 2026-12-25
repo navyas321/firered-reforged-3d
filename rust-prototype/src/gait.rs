@@ -148,8 +148,9 @@ pub const HOP_M: f32 = crate::follower::HOP;
 const HOP_FALL_S: f32 = 0.10;
 /// The time a bound's extra rise takes to go when the movement ends: the clip's own blend to standing.
 const RISE_FALL_S: f32 = 0.15;
-/// No bound rises more than this above the clip's own height (its flight is under 1 / CYCLES_MAX seconds).
-const RISE_MOST: f32 = 0.062;
+/// No bound rises more than this above the clip's own height: what gravity asks for a flight as long as the whole cycle, which no
+/// flight reaches, so the bound follows the cap and never cuts a leap.
+const RISE_MOST: f32 = GRAVITY / 8. / (CYCLES_MAX * CYCLES_MAX);
 
 /// What one model's walking clips are, for the plan: [Idle, Walk, Run] of each.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -271,12 +272,40 @@ impl Bound {
     }
 }
 
-/// A hop's height `gone` tiles along its way, one hop every `tiles`; stopped, it comes down from where it was (`lift`) in HOP_FALL_S.
-pub fn hop_lift(lift: f32, moving: bool, gone: f32, tiles: u32, dt: f32) -> f32 {
-    if moving {
-        ((gone / tiles.max(1) as f32).fract() * std::f32::consts::PI).sin().max(0.) * HOP_M
-    } else {
-        (lift - HOP_M / HOP_FALL_S * dt).max(0.)
+/// A follower's hop (BUG-5e1a7b55).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Hopping {
+    /// How high it has the model now, metres.
+    pub lift: f32,
+    /// Where along the way the hop in the air began, and the tiles it covers: both held till it lands.
+    span: Option<(f32, u32)>,
+    /// What is left of a hop that a stop cut short, on its way down.
+    cut: f32,
+}
+
+impl Hopping {
+    /// The height `dt` seconds on. `gone`: the tiles gone along the way in all; `tiles`: what a hop begun now covers. A hop begins
+    /// where the model sets off; a stop brings it down over HOP_FALL_S, never in one frame.
+    pub fn advance(&mut self, moving: bool, gone: f32, tiles: u32, dt: f32) -> f32 {
+        let fall = HOP_M / HOP_FALL_S * dt;
+        if !moving {
+            self.span = None;
+            self.lift = (self.lift - fall).max(0.);
+            self.cut = self.lift;
+            return self.lift;
+        }
+        let (mut from, mut long) = self.span.unwrap_or((gone, tiles.max(1)));
+        if gone < from {
+            from = gone;
+        }
+        while gone - from >= long as f32 {
+            from += long as f32;
+            long = tiles.max(1);
+        }
+        self.span = Some((from, long));
+        self.cut = (self.cut - fall).max(0.);
+        self.lift = (((gone - from) / long as f32 * std::f32::consts::PI).sin().max(0.) * HOP_M).max(self.cut);
+        self.lift
     }
 }
 
