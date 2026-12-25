@@ -687,6 +687,22 @@ fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat, to_eye: Vec3) -> Quat
 #[cfg(test)]
 mod tests {
 
+    /// THUNDERBOLT's bolt is a mesh in its emitter's own plane, running from the root 6 m along the effect's +z. PIKACHU on the
+    /// player's side faces half a turn from the foe: the bolt runs the way PIKACHU faces, not away behind it.
+    #[test]
+    fn an_own_plane_mesh_turns_with_the_pokemon_it_hangs_on() {
+        use super::{made_move, mesh_scale, mesh_turn};
+        use bevy::prelude::{Quat, Vec3};
+        let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+            {"count":1,"life":60,"size":[0.6,0.6,0.6],"draw":"own","mesh":{"pos":[[0,0,0],[100,0,0],[0,0,1000]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}]}}"#;
+        let made = made_move::Made::parse(text).expect("the made-up move reads");
+        for (yaw, end) in [(std::f32::consts::PI, Vec3::new(0., 0., -6.)), (std::f32::consts::FRAC_PI_2, Vec3::new(6., 0., 0.))] {
+            let s = made.sprites(10., |_, _| made_move::Anchor { pos: [0.; 3], yaw }).remove(0);
+            let far = Vec3::from(s.pos) + mesh_turn("own", &s, Quat::IDENTITY, Vec3::Z) * (mesh_scale(&s) * Vec3::new(0., 0., 1000.));
+            assert!(far.abs_diff_eq(end, 1e-3), "turned {yaw}: {far}");
+        }
+    }
+
     /// HYPER BEAM's and HYDRO PUMP's beam is a half shell: laid along its flight and no more, its hollow faced the ground and the
     /// camera saw a level plate edge on. Rolled about its way, its own z axis points at the eye.
     #[test]
