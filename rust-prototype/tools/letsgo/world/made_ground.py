@@ -295,7 +295,30 @@ def surface(zone, tops):
             for half, (high, role) in enumerate(here):
                 for i in (2 * x, 2 * x + 1):
                     out[i, 2 * z + half] = round(high, 4), role
-    return out
+    return seen_over(zone, out)
+
+
+SHOWN_LINE = 0.3      # over the floor of one who stands: what is seen over the rock south of him (a ball's top, the lowest of the lines)
+
+
+def seen_over(zone, half):
+    """surface()'s half cells with no shut one higher than the camera's line to somebody or a ball standing north of it in its column (`stood`:
+    their cells; `pitch`: the camera's, in degrees): Two Island's ball, a man in Dunsparce Tunnel and Navel Rock's HO-OH lay behind made rock."""
+    cells = zone['cells']
+    heights = zone.get('heights') or [[0] * len(row) for row in cells]
+    for x, z in zone.get('stood', ()):
+        if not (0 <= z < len(cells) and 0 <= x < len(cells[z])):
+            continue
+        floor = heights[z][x] / 100
+        for south in range(z, len(cells)):
+            if cells[south][x] != '#':
+                continue
+            cap = floor if south == z else floor + SHOWN_LINE + (south - z - 0.5) * math.tan(math.radians(zone['pitch']))
+            cap = math.floor(cap * 100) / 100
+            for q in ((i, j) for i in (2 * x, 2 * x + 1) for j in (2 * south, 2 * south + 1)):
+                if q in half and half[q][0] > cap:
+                    half[q] = cap, half[q][1]
+    return half
 
 
 def land_over(low, low_role):
