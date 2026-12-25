@@ -66,6 +66,7 @@ fn verdict(made: &End, firered: Option<&End>) -> Verdict {
         (End::Ran(_), _) => Verdict::Played,
         (End::NotJudged(_), _) => Verdict::NotJudged,
         (End::Failed(why), _) if why.starts_with(TAGGED) => Verdict::GameFault,
+        (End::Failed(m), Some(End::Failed(f))) if firereds_own_overlap(m, f) => Verdict::Played,
         (End::Failed(_), Some(End::Ran(_)) | None) => Verdict::GameFault,
         (End::Failed(_), Some(_)) => Verdict::Both,
         (End::Unlisted { who, did, .. }, Some(End::Ran(f))) if differs(did, f).is_none() && who.iter().all(|n| did.moved.get(n).is_some_and(|by| f.moved.get(n) == Some(by))) => Verdict::Played,
@@ -274,6 +275,20 @@ enum Line {
     Spin,
     /// The row the next list that is asked answers with (`choose 2`: the lift's third floor); a list unnamed takes its first.
     Choose(u16),
+}
+
+thread_local! {
+    /// Set for FireRed's run of a scene whose made run stopped on an overlap: its own walks are then held against each other too.
+    static OVERLAPS_TOO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The first words of a step onto somebody.
+const OVERLAP: &str = "two on a cell: ";
+
+/// FireRed's own lists stand the same walker on somebody (Icefall's two Rockets leave by one door): the game does as FireRed does.
+fn firereds_own_overlap(made: &str, firered: &str) -> bool {
+    let who = |why: &str| why.strip_prefix(OVERLAP).and_then(|w| w.split_once(" stepped to ")).map(|w| w.0.to_owned());
+    who(made).is_some() && who(made) == who(firered)
 }
 
 thread_local! {
@@ -651,8 +666,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             stepped = stepped.or(left);
             for &(id, at) in &here {
                 first.entry(id).or_insert(at);
-                if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && steps_are_judged(&on.world) {
-                    let floor = sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at));
+                if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && (steps_are_judged(&on.world) || OVERLAPS_TOO.get()) {
+                    // (FireRed's floor is the measure: only who stands on whom is asked of it)
+                    let floor = !steps_are_judged(&on.world) || sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at));
                     let flies = field.actors.actors.iter().any(|a| a.object.local_id == id && step_stands(&a.object.graphics, false));
                     let others: Vec<Cell> = here.iter().filter(|p| p.0 != id).map(|p| p.1).chain([sim.game.position]).collect();
                     stepped = bad_step(id, at, floor || flies, &others);
@@ -1047,6 +1063,9 @@ fn line(id: &str, verdict: Verdict, made: &End, firered: Option<&End>) -> String
     if verdict == Verdict::Played && matches!(made, End::Unlisted { .. }) && matches!(firered, Some(End::Ran(_))) {
         line += " | the list's cell is old: FireRed's run moves them the same way";
     }
+    if verdict == Verdict::Played && matches!(made, End::Failed(_)) {
+        line += " | FireRed's own walks stand them so too";
+    }
     line
 }
 
@@ -1120,7 +1139,10 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         let on_made = tried(&spec, about, seen.get(id).map_or(&[], Vec::as_slice), made);
         let beside = firered.filter(|_| !matches!(on_made, End::NotJudged(_))).map(|g| {
             println!("PROOF RUN firered {spec}");
-            tried(&spec, about, &[], g)
+            OVERLAPS_TOO.set(matches!(&on_made, End::Failed(why) if why.starts_with(OVERLAP)));
+            let end = tried(&spec, about, &[], g);
+            OVERLAPS_TOO.set(false);
+            end
         });
         let v = verdict(&on_made, beside.as_ref());
         let said = line(id, v, &on_made, beside.as_ref());
@@ -1280,6 +1302,10 @@ fn a_scene_s_verdict_is_told_from_both_grids() {
     assert_eq!(verdict(&failed, Some(&ran)), Verdict::GameFault);
     assert_eq!(verdict(&failed, None), Verdict::GameFault);
     assert_eq!(verdict(&failed, Some(&failed)), Verdict::Both);
+    let onto = |who: &str, x: u8| End::Failed(format!("two on a cell: {who} stepped to {x},22"));
+    assert_eq!(verdict(&onto("person 2", 12), Some(&onto("person 2", 9))), Verdict::Played, "FireRed's lists do it too");
+    assert_eq!(verdict(&onto("person 2", 12), Some(&onto("person 1", 12))), Verdict::Both);
+    assert_eq!(verdict(&onto("person 2", 12), Some(&ran)), Verdict::GameFault);
     // The list's cells are the made world's: where FireRed's own run moves the same ones the same way, the cell is what is old:
     // the scene does what FireRed's does, so it is played, and its line still says the list wants a new cell.
     let moved = |who: u16, by: (i32, i32)| Changes { moved: [(who, by)].into(), ..Default::default() };
