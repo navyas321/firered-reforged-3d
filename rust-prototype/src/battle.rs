@@ -7259,6 +7259,19 @@ pub(crate) mod tests {
         fighter.sync_to_pokemon(&mut mon);
         assert_eq!(mon.held_item, 0, "eaten in battle: gone after it");
     }
+    /// A wild battle's announce line is the opening's to say (battle_director::opening_lines), so it is no show event of the battle
+    /// begun: with it there, "Wild PIDGEY appeared!" was typed a second time after the HP cards.
+    #[test]
+    fn a_wild_battle_says_its_appearance_once() {
+        let d = Data::source();
+        let player_mon = Mon::create(&d, 0, [31; 6], [0; 6], 0).unwrap();
+        let wild = Mon::create_at_level(&d, 3, 3, [15; 6], [0; 6], 1234).unwrap();
+        let mut b = Battle::wild(&d, player_mon, wild, 255, 0x1111);
+        b.begin().unwrap();
+        let again = b.show_events().iter().filter(|e| matches!(e, crate::show::ShowEvent::Line { text, .. } if text.contains("appeared!"))).count();
+        assert_eq!(again, 0, "show events: {:?}", b.show_events());
+        assert_eq!(b.log.iter().filter(|l| l.contains("appeared!")).count(), 1, "the plain battle box still has it: {:?}", b.log);
+    }
     /// RM-6 (AI_Roaming, F-77): the roamer flees every turn it can; wrapped or held (MEAN LOOK's escape prevention), or against a
     /// SHADOW TAG, it does not; ARENA TRAP does not hold a flier. Its flight ends the battle as a run does (winner 2), which RM-7 says
     /// never retires it. A Pokemon that is not the roamer never flees this way.
