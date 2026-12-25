@@ -12,12 +12,21 @@ function Invoke-Git {
     try { & git @args 2>&1 | ForEach-Object { Write-Output "$_" } } finally { $ErrorActionPreference = $saved }
     $script:gitExit = $LASTEXITCODE
 }
+# A step that asks GitHub is asked again when it fails (a busy server, a dropped line), five times, 5 to 60 s between.
+function Invoke-GitAgain {
+    foreach ($wait in 5, 10, 20, 40, 60, 0) {
+        Invoke-Git @args
+        if ($script:gitExit -eq 0 -or $wait -eq 0) { return }
+        Write-Output "git failed (exit $script:gitExit); asking again in $wait s"
+        Start-Sleep -Seconds $wait
+    }
+}
 if (!(Test-Path $reference)) {
-    Invoke-Git clone --filter=blob:none --no-checkout https://github.com/pret/pokefirered.git $reference
+    Invoke-GitAgain clone --filter=blob:none --no-checkout https://github.com/pret/pokefirered.git $reference
     if ($script:gitExit -ne 0) {throw "Reference clone failed (git exit $script:gitExit)"}
 }
 # The importers read 180 maps plus graphics, so check out the whole pinned tree (a sparse set went stale).
-Invoke-Git -C $reference sparse-checkout disable
+Invoke-GitAgain -C $reference sparse-checkout disable
 if ($script:gitExit -ne 0) {throw "Sparse checkout disable failed (git exit $script:gitExit)"}
-Invoke-Git -C $reference checkout --detach $revision
+Invoke-GitAgain -C $reference checkout --detach $revision
 if ($script:gitExit -ne 0) {throw "Pinned reference checkout failed (git exit $script:gitExit)"}

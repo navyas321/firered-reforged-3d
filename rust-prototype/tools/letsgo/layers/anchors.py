@@ -2,6 +2,8 @@
 The rule, in turn: a hand row of the zone's rows file; a spot of the event's own kind, in the order met walking from the place's entrance (a door: the door to
 the same place); what is left over stands as it stood by the nearest anchored event; what that does not place is left for a hand row."""
 import itertools
+import json
+import os
 import re
 from collections import deque
 from dataclasses import dataclass, field
@@ -225,6 +227,9 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
                 held.add(spot["cell"])
                 used.add(spot["id"])
                 cells[e["id"]], spot_of[e["id"]] = spot["cell"], spot["id"]
+    carried = any(kind == "arrow" for _, kind in getattr(zone.get("ledges"), "movers", {}).values())  # an arrow floor: no way runs along it
+    if not carried:
+        in_line(all_events, cells, spot_of, spots, held)
     # A hidden item is no landmark: its spots are taken in the order met, whatever place each stood for, so one far off carries all beside it
     # (Route 12's last Cut tree went 40 cells up the route, and from there onto the pier).
     landmarks = [e for e in all_events if e["id"] in cells and not e["id"].startswith("hidden:")] or [e for e in all_events if e["id"] in cells]
@@ -249,7 +254,83 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
             cells[row["event"]] = (cells[row["by"]][0] + row["offset"][0], cells[row["by"]][1] + row["offset"][1])
         else:
             unplaced.append(row["event"])
+    hand = {row["event"] for row in rows if "event" in row}
+    start = tuple(zone_entrance)
+    if not any((start[0] + dx, start[1] + dy) in ground for dx, dy in ((0, 0),) + STEPS):      # a stair's cell off the floor: where it puts one down
+        start = _free(ground, set(), start) or start
+    if not carried:
+        along([e for e in all_events if e["id"] not in hand], cells, spot_of, here, distances(ground, start, zone.get("ledges")))
     return Anchored(cells, spot_of, unplaced)
+
+
+RUN, ABREAST = 6, 4  # FireRed's trainers this far apart along a way and this far across it at most stand along one way
+
+
+def runs(trainers):
+    """FireRed's trainers ({id, at}) along one way: chains of three or more, each near the next."""
+    left, out = list(trainers), []
+    while left:
+        run = [left.pop(0)]
+        for a in run:
+            for b in [b for b in left if max(abs(a["at"][0] - b["at"][0]), abs(a["at"][1] - b["at"][1])) <= RUN
+                      and min(abs(a["at"][0] - b["at"][0]), abs(a["at"][1] - b["at"][1])) <= ABREAST]:
+                left.remove(b)
+                run.append(b)
+        if len(run) > 2:
+            out.append(run)
+    return out
+
+
+def disordered(run, at):
+    """The pairs of a run that stand the other way round than FireRed has them along its way. `at`: id -> the zone's cell."""
+    axis = 1 if max(e["at"][1] for e in run) - min(e["at"][1] for e in run) >= max(e["at"][0] for e in run) - min(e["at"][0] for e in run) else 0
+    return [(a["id"], b["id"]) for a, b in itertools.combinations(run, 2)
+            if abs(a["at"][axis] - b["at"][axis]) > 1 and (a["at"][axis] - b["at"][axis]) * (at[a["id"]][axis] - at[b["id"]][axis]) < 0]
+
+
+def in_line(events_, cells, spot_of, spots, held):
+    """Trainers along one way take Let's Go's trainer spots in FireRed's order along it (Nugget Bridge's five and the one in the grass): the
+    order met from the entrance can run a way backwards. A run that stands out of order gets the pairing under one move of the whole that
+    leaves FireRed's cells nearest their spots, where that is in order all the way (a gym's scattered people stay). Moves `cells` and `spot_of`."""
+    stood = [e for e in events_ if e["kind"] == "trainer" and spots.get(spot_of.get(e["id"]), {}).get("kind") == "trainer"]
+    for run in runs(stood):
+        wrong = disordered(run, cells)
+        if not wrong:
+            continue
+        theirs = {spot_of[e["id"]] for e in run}
+        taken = set(spot_of.values()) - theirs
+        offered = [s for s in spots.values() if s["kind"] == "trainer" and s["id"] not in taken and (s["id"] in theirs or s["cell"] not in held)]
+        pairs = _by_place([[e] for e in run], offered)
+        new = {e["id"]: pairs[i]["cell"] for i, e in enumerate(run) if i in pairs}
+        if len(new) == len(run) and not disordered(run, new):
+            held.difference_update(cells[e["id"]] for e in run)
+            for i, e in enumerate(run):
+                cells[e["id"]], spot_of[e["id"]] = pairs[i]["cell"], pairs[i]["id"]
+                held.add(pairs[i]["cell"])
+
+
+def along(events_, cells, spot_of, here, there):
+    """Where FireRed's order shows on no straight line (a way that bends, a floor with fewer of Let's Go's spots than people: Pokemon Tower's
+    seventh floor), it is counted as the player meets them: along the walked way from where he enters. The run's own cells are dealt again in that
+    order (nobody stands on a new cell), each with its spot. `here`, `there`: the steps from the entrance to each walked cell, FireRed's and the
+    zone's."""
+    stood = [e for e in events_ if e["kind"] == "trainer" and e["id"] in cells]
+    for run in runs(stood):
+        if not disordered(run, cells):
+            continue
+        theirs = {e["id"]: _met(here, e["at"]) for e in run}
+        ours = {e["id"]: _met(there, cells[e["id"]]) for e in run}
+        if FAR in theirs.values() or FAR in ours.values():
+            continue
+        order = sorted(run, key=lambda e: (theirs[e["id"]], e["at"][1], e["at"][0]))
+        places = sorted(((ours[e["id"]], cells[e["id"]][1], cells[e["id"]][0], e["id"]) for e in run))
+        dealt = [(cells[i], spot_of.get(i)) for *_, i in places]
+        for e, (cell, spot) in zip(order, dealt):
+            cells[e["id"]] = cell
+            if spot:
+                spot_of[e["id"]] = spot
+            else:
+                spot_of.pop(e["id"], None)
 
 
 THINGS = ("TOWN_MAP", "ITEM_BALL", "POKEDEX")  # the graphics of what lies, not stands: on furniture where FireRed has it so
@@ -552,6 +633,28 @@ def doorway(place, cells, posts, named, walked):
     return out
 
 
+def reseat(place, cells, named, seats, walked):
+    """A seat a script sets a person on never answers to a made cell that another person's own place or another seat holds: two FireRed
+    cells, two made cells (two would stand in one). `seats`: FireRed cells; `named`: [FireRed x, z, made x, z]. Moves `named`; -> the seats moved."""
+    own = {tuple(cells["npc:%d" % n["local_id"]]): tuple(n["at"]) for n in place.get("npcs", []) if "npc:%d" % n["local_id"] in cells}
+    doors = {tuple(c) for i, c in cells.items() if i.startswith("warp:")}
+    before = {(x + dx, y + dy) for x, y in doors for dx, dy in STEPS}
+    taken, out = {}, []
+    for row in sorted(named, key=lambda n: (n[0], n[1])):
+        seat, at = (row[0], row[1]), (row[2], row[3])
+        if seat not in seats:
+            continue
+        if own.get(at, seat) != seat or taken.get(at, seat) != seat:
+            held = set(own) | set(taken) | {(n[2], n[3]) for n in named} | {tuple(c) for c in cells.values()} | before
+            free = sorted(walked - held, key=lambda c: (abs(c[0] - at[0]) + abs(c[1] - at[1]), c[1], c[0]))
+            if free:
+                at = free[0]
+                row[2], row[3] = at
+                out.append(seat)
+        taken[at] = seat
+    return out
+
+
 BOX, SLACK = 4, 3  # cells: a step box this near one in FireRed is his scene's; he is left where he is only this much farther from it
 
 
@@ -638,17 +741,30 @@ def ways(movement):
 
 
 def turns(place, cells, floor, faced):
-    """(event, side) of each trainer whose face (`faced` {event: side}: the layer's, or his spot's) looks at no floor while a way FireRed's
-    looks does: that way."""
+    """(event, side) of each trainer whose face (`faced` {event: side}: the layer's, or his spot's; else FireRed's one way) looks at no
+    floor: a way FireRed's looks that does, else the side with the longest floor before him, for his sight's length."""
     sides = {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
     for n in place.get("npcs", []):
         ident = "npc:%d" % n["local_id"]
-        face, here = sides.get(faced.get(ident)), cells.get(ident)
-        if face is None or here is None or int(n.get("trainer_sight") or 0) <= 0:
+        face, here, sight = sides.get(faced.get(ident)), cells.get(ident), int(n.get("trainer_sight") or 0)
+        looks = ways(n.get("movement"))
+        face = face or (looks[0] if len(looks) == 1 else None)
+        if face is None or here is None or sight <= 0:
             continue
-        taken = {tuple(c) for i, c in cells.items() if i != ident and not i.startswith("trigger:")}      # one who sees somebody's back sees no floor
-        ahead = lambda way: (here[0] + way[0], here[1] + way[1]) in floor - taken
-        found = None if ahead(face) else next((way for way in ways(n.get("movement")) if ahead(way)), None)
+        free = floor - {tuple(c) for i, c in cells.items() if i != ident and not i.startswith("trigger:")}   # one who sees somebody's back sees no floor
+
+        def run(way):
+            k = 0
+            while k < sight and (here[0] + way[0] * (k + 1), here[1] + way[1] * (k + 1)) in free:
+                k += 1
+            return k
+
+        if run(face):
+            continue
+        found = next((way for way in looks if run(way)), None)
+        rows, at = place.get("tiles"), n.get("at")
+        if not found and (not rows or any(0 <= at[1] + w[1] < len(rows) and 0 <= at[0] + w[0] < len(rows[0]) and rows[at[1] + w[1]][at[0] + w[0]] != "X" for w in looks)):
+            found = max((way for way in sides.values() if run(way)), key=run, default=None)      # FireRed's looks at floor: his does too
         if found:
             yield ident, next(name for name, way in sides.items() if way == found)
 
@@ -1030,21 +1146,114 @@ def on_points(place, cells, furniture, faults=None):
     return out
 
 
-def off_rocks(place, cells, water, rocks, held=()):
-    """Nobody who stands in water stands on a sea rock of the model or beside one (a swimmer's stroke is longer than his cell): he takes
-    the nearest water cell clear of them, nobody's and nothing's. Moves `cells`; -> the events moved."""
+def statues(place, cells, spot_of, spots, furniture=()):
+    """A statue one presses (FireRed's `EventScript_Statue`, the Mansion's switch; `EventScript_GymStatue`) is read where the zone draws its
+    statue: the cell before it, whatever Let's Go's sign spot the order gave it (2F's switch was read 24 cells from its statue). The zone draws
+    one as an object's spot or as a piece of the room (`furniture`: each block of its cells a statue); a sign already on a piece's cell stays.
+    What held the cell takes the old one. Nearest pairing; nothing where the zone draws fewer statues than FireRed has. Moves `cells`;
+    -> the events moved."""
+    ids = sorted({"sign:%d,%d" % tuple(s["at"]) for s in place.get("signs", []) if str(s.get("script", "")).endswith(("EventScript_Statue", "EventScript_GymStatue"))} & set(cells))
+    drawn = [({tuple(s["cell"])}, False) for s in spots if s.get("kind") == "object" and "statue" in str(s.get("model"))]
+    if not drawn:
+        left = {tuple(c) for f in furniture if "statue" in f["name"].lower() for c in f["cells"]}
+        while left:
+            block = [left.pop()]
+            for x, z in block:
+                for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                    if n in left:
+                        left.remove(n)
+                        block.append(n)
+            drawn.append((set(block), True))
+        drawn.sort(key=lambda d: min(d[0]))
+    if not ids or len(drawn) < len(ids):
+        return []
+
+    def best(ident, statue):
+        block, piece = statue
+        was = tuple(cells[ident])
+        front = [(x, max(z for a, z in block if a == x) + 1) for x in {x for x, _ in block}]
+        to = was if was in front or piece and was in block else min(front, key=lambda c: (abs(c[0] - was[0]) + abs(c[1] - was[1]), c))
+        return abs(to[0] - was[0]) + abs(to[1] - was[1]), to
+
+    pick = min(itertools.permutations(drawn, len(ids)), key=lambda pick: sum(best(i, d)[0] for i, d in zip(ids, pick)))
+    out = []
+    for ident, to in [(i, best(i, d)[1]) for i, d in zip(ids, pick)]:
+        was = tuple(cells[ident])
+        if to == was:
+            continue
+        for other in [k for k, c in cells.items() if tuple(c) == to and k != ident]:
+            cells[other] = was
+            spot_of.pop(other, None)
+        cells[ident] = to
+        spot_of.pop(ident, None)
+        out.append(ident)
+    return out
+
+
+def computers(place, cells, spot_of, furniture):
+    """A computer one reads with no piece of the room at it or beside it is read before the nearest computer the zone draws (`bm_pc`), a free
+    cell. Moves `cells`; -> the events moved."""
+    drawn = {tuple(c) for f in furniture for c in f["cells"]}
+    pcs = {tuple(c) for f in furniture if "bm_pc" in f["name"] for c in f["cells"]}
+    out = []
+    for s in place.get("signs", []):
+        ident = "sign:%d,%d" % tuple(s["at"])
+        if "EventScript_Computer" not in str(s.get("script", "")) or ident not in cells or not pcs:
+            continue
+        x, z = was = tuple(cells[ident])
+        if drawn & {was, (x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)}:
+            continue
+        free = {(a, b + 1) for a, b in pcs} - drawn - {tuple(c) for c in cells.values()}
+        if free:
+            cells[ident] = min(free, key=lambda c: (abs(c[0] - x) + abs(c[1] - z), c))
+            spot_of.pop(ident, None)
+            out.append(ident)
+    return out
+
+
+def off_rocks(cells, water, rocks, held=(), things=()):
+    """Nobody who stands in water, FireRed's or ours, stands on a sea rock of the model or beside one: he takes the nearest water cell
+    clear of them, nobody's and nothing's. `things` (balls, rocks) are nobody. Moves `cells`; -> the events moved."""
     near = lambda c: {(c[0] + dx, c[1] + dz) for dx in (-1, 0, 1) for dz in (-1, 0, 1)}
     rocks = {tuple(c) for c in rocks}
     taken = {tuple(c) for c in cells.values()} | {tuple(c) for c in held}
     out = []
-    for n in place.get("npcs", []):
-        ident = "npc:%d" % n["local_id"]
-        here = tuple(cells.get(ident, ()))
-        if not here or here not in water or not near(here) & rocks:
+    for ident in sorted(k for k in cells if k.startswith("npc:") and k not in things):
+        here = tuple(cells[ident])
+        if here not in water or not near(here) & rocks:
             continue
         clear = [c for c in water if c not in taken and not near(c) & rocks]
         if clear:
             cells[ident] = min(clear, key=lambda c: ((c[0] - here[0]) ** 2 + (c[1] - here[1]) ** 2, c[1], c[0]))
             taken.add(cells[ident])
             out.append(ident)
+    return out
+
+
+def off_rocks_world(world):
+    """off_rocks over every written layer of the world: the last word, since the passes after the plan place people too. -> [report line]."""
+    folder, out = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            data = json.load(f)
+        moved = 0
+        for layer in [data] + data.get("also", []):
+            path = os.path.join(world, "zones", "%s.json" % layer["zone"])
+            if not os.path.exists(path):
+                continue
+            with open(path, encoding="utf-8") as f:
+                zone = json.load(f)
+            water = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "~"}
+            cells = {k: tuple(v) for k, v in layer.get("cells", {}).items()}
+            held = [c for k in ("stands", "trees") for c in layer.get(k, [])] + [b["cell"] for b in layer.get("blocked", [])]
+            for ident in off_rocks(cells, water, zone.get("rocks", ()), held, layer.get("things", ())):
+                layer["cells"][ident] = list(cells[ident])
+                layer.get("spots", {}).pop(ident, None)
+                moved += 1
+        if moved:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+            out.append("%s: %d swimmers moved clear of the sea's rocks" % (name[:-5], moved))
     return out

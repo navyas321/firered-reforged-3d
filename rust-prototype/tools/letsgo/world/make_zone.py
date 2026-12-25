@@ -19,6 +19,7 @@ import shutil
 import struct
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -48,6 +49,8 @@ import par  # noqa: E402
 import skirt  # noqa: E402
 import make_materials  # noqa: E402
 from world import made_furniture, through  # noqa: E402
+from world.meshes import UNITS, stood_all, triangles  # noqa: E402
+from world import under_crowns, unseen  # noqa: E402
 from world import stood  # noqa: E402
 from world import source as source_  # noqa: E402
 import material_anim  # noqa: E402
@@ -62,7 +65,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 56
 ROOMS = 1      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 32      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 33      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -72,7 +75,6 @@ def record_of(zone, asked):
     parts = [['rooms', ROOMS]] if ROOMS and added and zone.get('kind') == 'room' else []
     parts += [['added', ADDED]] if ADDED and added else []
     return hashlib.sha256(json.dumps([MADE, zone, asked] + parts, sort_keys=True).encode()).hexdigest()[:16]
-UNITS = 100.0                                   # Let's Go units in one cell
 # pieces that only cast a shadow are not drawn (Viridian Forest's shade card is written, marked to cast alone: `SHADE_CARD`)
 SKIPPED = gf2glb.SKIP_SHADERS
 SHADE_CARD = 'FieldForestShadowShader'      # a cut-out over the trees: its holes are the sun's flecks on the forest's floor
@@ -97,16 +99,6 @@ def owner(boxes, x, z):
 def takes(boxes, name, x, z):
     """Whether `name` has the triangle: it is owner()'s, or a zone of the very same box is (a room copied under another name: both have it all)."""
     return boxes[owner(boxes, x, z)] == boxes[name]
-
-
-def stood_all(bones, bone, vertices, direction=False):
-    """[placed(bones, bone, v[:3], direction)] for a list of vertices, at once: the same arithmetic on columns of numbers, so the same
-    numbers to the last bit."""
-    if not len(vertices):
-        return []
-    columns = np.array([v[:3] for v in vertices], np.float64)
-    x, y, z = placed(bones, bone, (columns[:, 0], columns[:, 1], columns[:, 2]), direction)
-    return list(zip(x.tolist(), y.tolist(), z.tolist()))
 
 
 # (world folder, a source picture's bytes, its sampler) -> the file written for them: the places of one area wear the same pictures, and
@@ -1702,17 +1694,29 @@ def screen_tracks(romfs):
     return dict(frames=read['frames'], fps=read['fps'], materials={m: t for m, t in kept.items() if t})
 
 
+WRITE_WAITS = (0, 0.05, 0.1, 0.2, 0.4, 0.8, 1.6, 3.2)      # seconds ahead of each try: about 6 s in all
+
+
 def write(path, data):
+    """`data` at `path`, whole or not at all. Places are made side by side and name pieces and pictures by their content: a file already there
+    with these bytes is left alone, and a replace or a read refused because another worker is just replacing it is asked again."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    part = '%s.%d.part' % (path, os.getpid())      # places are made side by side: each writer its own
-    with open(part, 'wb') as f:
-        f.write(data)
-    try:
-        os.replace(part, path)
-    except PermissionError:      # another worker holds it open: the same name, the same bytes
-        with open(path, 'rb') as f:
-            if f.read() != data:
+    part = '%s.%d.part' % (path, os.getpid())      # each writer its own
+    for n, wait in enumerate(WRITE_WAITS):
+        time.sleep(wait)
+        try:
+            if os.path.isfile(path):
+                with open(path, 'rb') as f:
+                    if f.read() == data:
+                        break
+            with open(part, 'wb') as f:
+                f.write(data)
+            os.replace(part, path)
+            return
+        except PermissionError:
+            if n == len(WRITE_WAITS) - 1:
                 raise
+    if os.path.exists(part):
         os.remove(part)
 
 
@@ -1720,23 +1724,6 @@ def worn(data):
     """The pictures a made model names, as paths in the world folder."""
     n = struct.unpack_from('<I', data, 12)[0]
     return [i['uri'][len('../'):] for i in json.loads(data[20:20 + n]).get('images', []) if 'uri' in i]      # one inside the model is no file
-
-
-def triangles(model, origin):
-    """(material, corners in the zone's cells, first picture coordinates) of every triangle of a source model."""
-    ox, oz = origin
-    for group in model['groups']:
-        mesh = model['meshes'][group['mesh']]
-        _, cols = gf2glb.decoded(mesh)
-        if 0 not in cols or 3 not in cols:
-            continue
-        # each vertex once, a mesh at a time: many triangles share it
-        at = [(x / UNITS - ox, y / UNITS, z / UNITS - oz) for x, y, z in stood_all(model['bones'], group['bone'], cols[0])]
-        for poly in mesh['polys']:
-            f = poly['faces']
-            for t in range(0, len(f) - 2, 3):
-                corners = [at[v] for v in f[t:t + 3]]
-                yield (poly['material'], corners, [cols[3][v][:2] for v in f[t:t + 3]])
 
 
 ONE_THING = 0.25      # cells: a part's triangles no farther apart than this over the ground are one thing
@@ -3934,6 +3921,8 @@ def made_blocked(rows, zone, pieces, log, hops=None):
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
     for row in rows:
         (x, z), what = row['cell'], row['what']
+        if what == 'tree' and outdoor and 'floor' in zone and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'tile':
+            what = 'fence'      # a fir grows out of grass or earth only: paving takes the city's own fence
         if what == BEHIND_ROCKS:      # open sea to the eye: only its collision is shut
             continue
         if what == UNDER_COMPUTER:      # the computer's desk lies over it (layers/centre.py under): nothing more is drawn
@@ -4779,6 +4768,13 @@ class Maker:
                         used |= ringed
                         placed_, used = placed_ + out_there, used | (theirs if out_there else set())
                 solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)      # D-1561
+                blind = unseen.cells(world, name, zone, placed_, solid, own=bool(key))      # a wall nobody sees is stood up
+                if blind:
+                    hedges, theirs = made_blocked([dict(cell=list(c), what='wall') for c in blind], zone, pieces, log)
+                    placed_, used = placed_ + hedges, used | set(theirs)
+                    solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)
+                if outdoor:      # nobody stands in a tree's leaves
+                    under_crowns.clear_layers(world, name, zone, placed_, own=bool(key))
                 shown, theirs = shown_pieces(zone, world, pieces)
                 shown, used = shown + ice_rows, used | theirs
                 if placed_ or tops or sea or solid or water or shown:

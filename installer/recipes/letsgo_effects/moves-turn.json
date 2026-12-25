@@ -1,0 +1,7 @@
+{
+  "id": "moves-turn",
+  "areas": "all",
+  "changes": "A move's thrown model now turns to face the Pokemon it flies at",
+  "gains": "POISON STING, TWINEEDLE and VINE WHIP are made from Let's Go, the needle flying point first",
+  "at": "2.1.6"
+}

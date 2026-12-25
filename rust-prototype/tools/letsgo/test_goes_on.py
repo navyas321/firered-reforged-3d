@@ -37,6 +37,25 @@ def test_a_room_with_a_file_gone_or_cut_short_is_made_again(tmp_path, damage):
     assert goes_on.read(dest, 'a') is None
 
 
+def test_a_file_of_zeros_of_the_right_size_is_not_whole(tmp_path):
+    # what a power cut leaves: the file's length on the disk and none of its bytes
+    dest = str(tmp_path)
+    write(dest, 'a.glb', b'abc')
+    goes_on.record(dest, 'a', made_room('a'), {'a.glb'})
+    goes_on.record_model(dest, 'm', ['held'], {'a.glb'})
+    assert goes_on.read(dest, 'a') and goes_on.read_model(dest, 'm')
+    write(dest, 'a.glb', b'\0\0\0')
+    assert goes_on.read(dest, 'a') is None and goes_on.read_model(dest, 'm') is None
+
+
+def test_a_record_of_sizes_alone_is_not_taken(tmp_path):
+    dest = str(tmp_path)
+    write(dest, 'a.glb', b'abc')
+    os.makedirs(os.path.join(dest, goes_on.RECORDS))
+    write(dest, os.path.join(goes_on.RECORDS, 'm.json'), json.dumps({'made': [], 'sizes': {'a.glb': 3}}).encode())
+    assert goes_on.read_model(dest, 'm') is None
+
+
 def test_a_room_that_names_a_file_it_does_not_hold_gets_no_record(tmp_path):
     goes_on.record(str(tmp_path), 'a', made_room('a'), {'missing.glb'})
     assert goes_on.read(str(tmp_path), 'a') is None

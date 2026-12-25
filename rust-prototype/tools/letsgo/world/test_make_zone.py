@@ -1,6 +1,7 @@
 """One zone's model on a made-up area of two zones: no Let's Go data."""
 import io
 import os
+import sys
 import re
 import json
 import math
@@ -3102,9 +3103,10 @@ def test_a_vertex_many_triangles_share_is_stood_once(monkeypatch):
     bones = [dict(parent=-1, scale=(2.0, 2.0, 2.0), rot=(0.0, 0.0, 0.0), trans=(100.0, 0.0, 0.0))]
     cols = {0: [(0.0, 0.0, 0.0, 1.0), (100.0, 0.0, 0.0, 1.0), (0.0, 0.0, 100.0, 1.0), (100.0, 0.0, 100.0, 1.0)], 3: [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]}
     monkeypatch.setattr(make_zone.gf2glb, 'decoded', lambda mesh: (None, cols))
-    stood, real = [], make_zone.placed
+    meshes = sys.modules[make_zone.triangles.__module__]
+    stood, real = [], meshes.placed
     # (a mesh's vertices are handed over at once, as columns: the points counted are the columns' length)
-    monkeypatch.setattr(make_zone, 'placed', lambda b, bone, p, direction=False: stood.extend(zip(*p)) or real(b, bone, p, direction))
+    monkeypatch.setattr(meshes, 'placed', lambda b, bone, p, direction=False: stood.extend(zip(*p)) or real(b, bone, p, direction))
     model = dict(bones=bones, meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2, 1, 3, 2])])], groups=[dict(bone=0, mesh=0)])
     got = list(make_zone.triangles(model, (0, 0)))
     assert [corners for _, corners, _ in got] == [[(1.0, 0.0, 0.0), (3.0, 0.0, 0.0), (1.0, 0.0, 2.0)], [(3.0, 0.0, 0.0), (3.0, 0.0, 2.0), (1.0, 0.0, 2.0)]]
@@ -3631,6 +3633,40 @@ def test_two_workers_may_write_the_same_file_of_the_world(tmp_path):
     with open(into, 'rb'):      # another worker reads it while this one writes the same bytes
         make_zone.write(str(into), b'piece')
     assert into.read_bytes() == b'piece' and [p.name for p in into.parent.glob('a.glb*') if p.name != 'a.glb.part'] == ['a.glb']
+
+
+def test_a_piece_another_worker_is_just_replacing_stops_no_place(tmp_path, monkeypatch):
+    """Two places make one piece at once: Windows refuses the second worker's replace AND its read while the first's file is coming in (12-25:
+    two places left unmade on a player's Setup). The writer asks again; a file already there with these bytes is not written a second time."""
+    import builtins
+    into = tmp_path / 'pieces' / 'a.glb'
+    into.parent.mkdir()
+    refused = {'replace': 1, 'read': 2}
+    real_open, real_replace, replaced = builtins.open, os.replace, []
+
+    def busy_open(file, mode='r', *a, **k):
+        if str(file) == str(into) and mode == 'rb' and refused['read']:
+            refused['read'] -= 1
+            raise PermissionError(13, 'Permission denied', str(file))
+        return real_open(file, mode, *a, **k)
+
+    def busy_replace(a, b):
+        if refused['replace']:      # the other worker's lands as this one is refused
+            refused['replace'] -= 1
+            with real_open(b, 'wb') as f:
+                f.write(b'piece')
+            raise PermissionError(13, 'Permission denied', str(a), None, str(b))
+        replaced.append(b)
+        real_replace(a, b)
+
+    monkeypatch.setattr(builtins, 'open', busy_open)
+    monkeypatch.setattr(os, 'replace', busy_replace)
+    make_zone.write(str(into), b'piece')
+    make_zone.write(str(into), b'piece')
+    monkeypatch.undo()
+    assert into.read_bytes() == b'piece' and replaced == [] and [p.name for p in into.parent.iterdir()] == ['a.glb'] and refused == {'replace': 0, 'read': 0}
+    make_zone.write(str(into), b'other bytes')
+    assert into.read_bytes() == b'other bytes'
 
 
 def made_up_reads():
@@ -4820,3 +4856,14 @@ def test_every_sea_cell_the_layers_shut_with_rock_has_a_sea_rock_drawn_on_it():
         return False
 
     assert [c for c in cells if not covered(*c)] == []
+
+
+def test_a_tree_row_on_paving_is_the_city_s_own_fence_and_on_grass_stays_a_tree():
+    class Pieces:
+        made, low = {('dress', 'town'): (dict(wall='tree', edges=dict(f=dict(model='rail', length=1, top=0))), set())}, {}
+
+        def piece(self, *a, **k):
+            return None
+    zone = dict(zone='z', kind='town', cells=['....'], floor=['aabb'], floor_kinds={'a': 'tile', 'b': 'grass'})
+    made, _ = make_zone.made_blocked([dict(cell=[0, 0], what='tree'), dict(cell=[3, 0], what='tree')], zone, Pieces(), print)
+    assert sorted(p['model'] for p in made) == ['rail', 'tree']

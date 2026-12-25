@@ -2,6 +2,6 @@
   "id": "bd-fliers-field-idle",
   "areas": "numbers",
   "changes": "Brilliant Diamond Pokémon that fly or float roam on their field idle, chosen from each made model; no game file is opened and no model is made again",
-  "gains": "Brilliant Diamond Pokémon that fly or float walk the field with their field idle",
+  "gains": "Brilliant Diamond or Shining Pearl Pokémon that fly or float walk the field with their field idle",
   "at": "1.2.2"
 }
