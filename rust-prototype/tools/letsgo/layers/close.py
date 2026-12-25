@@ -998,8 +998,10 @@ def sleeper(layer, place, zone):
         layer.setdefault("gates", []).append({"cells": shut, "model": None, "make": "none", "opens": [{"flag": flag, "set": True}], "shut": True})
 
 
-def lay(world, maps, field=None, hand=None):
-    """The written layers' leaks widened and written again (lay.py, after plan.write). -> report lines."""
+def lay(world, maps, field=None, hand=None, only=None):
+    """The written layers' leaks widened and written again (lay.py, after plan.write). -> report lines.
+    `only`: zones; their layers alone are closed and written, the rest read as they stand (a relay of a few places over a closed world:
+    closing a closed layer again moves its people)."""
     import alias
     import held
 
@@ -1026,8 +1028,10 @@ def lay(world, maps, field=None, hand=None):
         for n in place.get("npcs", []):
             if n["local_id"] in posts and held.needs(n):
                 n["posted"], n["until"] = list(posts[n["local_id"]]), until.get(n["local_id"])
+    mine = [x for x in layers if only is None or x["zone"] in only]
     cases = []
     held.leaks(maps, zones, layers, gates, cases)
+    cases = [c for c in cases if only is None or c["layer"]["zone"] in only]
     for case in cases:
         stand = stands_for(maps[case["place"]], case["layer"])
         case["own"] = {c: {way for way, ground in case.get("fr_ground", {}).items() if stand(c) in ground} for c in case["floor"]}
@@ -1043,10 +1047,10 @@ def lay(world, maps, field=None, hand=None):
         if stops:
             case["stops"], case["gate"] = stops, case["kind"]
     left = widen(cases)
-    for leak in held.story_leaks(maps, zones, layers):
+    for leak in [x for x in held.story_leaks(maps, zones, layers) if only is None or x["layer"]["zone"] in only]:
         if not seal(leak, {(x, z) for z, row in enumerate(zones[leak["layer"]["zone"]]["cells"]) for x, c in enumerate(row) if c == "~"}):
             left.append((leak["place"], "story", "%s is walked round and no cells part its ways" % leak["line"]))
-    for layer in layers:
+    for layer in mine:
         own_walls(layer, zones[layer["zone"]])
         rows = zones[layer["zone"]]["cells"]
         shut = {tuple(c) for g in layer.get("gates", []) for c in g["cells"]} | {tuple(b["cell"]) for b in layer.get("blocked", [])}
@@ -1054,7 +1058,7 @@ def lay(world, maps, field=None, hand=None):
         ground = {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "."} | {tuple(c) for c in layer.get("open", [])}
         edge = {"east": lambda x, z: x == len(rows[0]) - 1, "west": lambda x, z: x == 0, "south": lambda x, z: z == len(rows) - 1, "north": lambda x, z: z == 0}
         joins = {c for c in ground for j in zones[layer["zone"]].get("joins", []) if edge[j["side"]](*c)}
-    for layer in layers:  # the door guard's own cell is not his post before the door (Silph)
+    for layer in mine:  # the door guard's own cell is not his post before the door (Silph)
         place, rows = maps[layer["firered"]], zones[layer["zone"]]["cells"]
         posts = walks.posted(field, "%s_OnTransition" % place.get("source")) if field else {}
         if posts:
@@ -1064,8 +1068,8 @@ def lay(world, maps, field=None, hand=None):
                 layer["cells"][ident] = list(cells[ident])
             for c in sorted(anchors.doorway(place, cells, posts, layer.get("named", []), ground)):
                 layer.setdefault("blocked", []).append({"cell": list(c), "what": "tree"})
-    keep_rowed(layers, alias.read(hand or alias.ROWS))
-    for layer in layers:
+    keep_rowed(mine, alias.read(hand or alias.ROWS))
+    for layer in mine:
         rows = zones[layer["zone"]]["cells"]
         ground = {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "."} | {tuple(c) for c in layer.get("open", [])}
         ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
@@ -1096,18 +1100,21 @@ def lay(world, maps, field=None, hand=None):
             layer.update(kept)      # a gate's own line holds by those cells
     import parted      # (it cuts with this file's cut)
 
-    parted.keep(maps, zones, layers, world)      # a cave FireRed makes the only way stays it
+    parted.keep(maps, zones, mine, world)      # a cave FireRed makes the only way stays it
     import rooms
 
-    rooms.part(maps, zones, layers)      # rooms FireRed parts are not one floor
-    for layer in layers if field else ():  # after everyone stands where he stays: a script's seats keep clear of them
+    rooms.part(maps, zones, mine)      # rooms FireRed parts are not one floor
+    for layer in mine if field else ():  # after everyone stands where he stays: a script's seats keep clear of them
         place, rows = maps[layer["firered"]], zones[layer["zone"]]["cells"]
         seats = walks.read(place, field).seats if layer.get("named") else set()
         if seats:
             ground = {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "."} - {tuple(b["cell"]) for b in layer.get("blocked", [])}
             anchors.reseat(place, layer["cells"], layer["named"], seats, ground)
-    left += walked_round(maps, zones, layers, gates)
+    if only is None:      # a report of the whole world
+        left += walked_round(maps, zones, layers, gates)
     for name, data in files.items():
+        if only is not None and name[:-5] not in only:
+            continue
         with open(os.path.join(world, "layers", name), "w", encoding="utf-8", newline="\n") as f:
             json.dump(data, f, separators=(",", ":"))
     return ["a gate walked round: %s (%s): %s" % one for one in sorted(set(left))]
