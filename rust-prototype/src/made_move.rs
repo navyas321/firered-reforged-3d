@@ -2185,6 +2185,14 @@ mod tests {
     }
 
     #[test]
+    fn a_card_melts_as_it_nears_the_lens_between_its_emitters_two_numbers() {
+        // Let's Go's ground smoke: gone at 0.3 m from the lens, whole from 1 m on.
+        for (far, share) in [(0.1, 0.), (0.3, 0.), (0.65, 0.5), (1., 1.), (4., 1.)] {
+            assert!((near_fade_at([0.3, 1.], far) - share).abs() < 1e-4, "{far}");
+        }
+    }
+
+    #[test]
     fn a_particle_keeps_a_share_of_its_speed_and_falls_as_its_emitter_says() {
         let m = Made::parse(
             r#"{"format":1,"move":{"rate":60,"end":200,"steps":[{"at":0,"to":100,"do":"particle","handle":1,"file":"made.ptcl"}]},
