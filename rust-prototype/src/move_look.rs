@@ -176,6 +176,12 @@ pub(super) fn hold_look_files(screen: Res<battle_screen::Screen>, director: Res<
         for file in models {
             scenes.0.entry(format!("letsgo_effects/{file}")).or_insert_with_key(|path| server.load(GltfAssetLabel::Scene(0).from_asset(path.clone())));
         }
+        for table in made.tables_drawn() {
+            let path = format!("letsgo_effects/{table}");
+            // (the tables are read as stored; a gloss is a picture of colours)
+            let linear = !made.glosses().contains(&table);
+            kit.external.entry(format!("made:{path}")).or_insert_with(|| server.load_with_settings(path, move |s: &mut ImageLoaderSettings| made_play::picture_settings(linear, s)));
+        }
     }
     let Some(rows) = move_looks::dress() else { return };
     let moves = screen.battle.mons.iter().flat_map(|m| &m.moves).map(String::as_str).chain(playing);
