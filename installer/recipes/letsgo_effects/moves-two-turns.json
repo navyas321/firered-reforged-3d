@@ -1,0 +1,7 @@
+{
+  "id": "moves-two-turns",
+  "areas": "all",
+  "changes": "Two-turn moves play their own file on each turn",
+  "gains": "DIG and SOLAR BEAM are made from Let's Go, and RAZOR WIND, BIDE and SKULL BASH now strike on their second turn",
+  "at": "2.1.6"
+}

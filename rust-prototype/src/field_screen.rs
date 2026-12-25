@@ -199,6 +199,9 @@ pub(super) struct Field {
     /// The title is over the game (`Preferences::title`): the game behind it is nobody's, and no trainer sees it.
     title_up: bool,
     selected: u16,
+    /// The person the running script last moved or turned (never the player or the camera): a battle it starts is that person's, where
+    /// no VAR_LAST_TALKED names one (LADY SELPHY's own scene).
+    moved: u16,
     /// A field move chosen in the party card (the object it works on, the party slot of its Pokemon), until the script it starts
     /// has begun.
     pub(super) field_move: Option<(u16, usize)>,
@@ -554,6 +557,7 @@ impl Field {
             coord_cell: None,
             title_up: false,
             selected: 0,
+            moved: 0,
             hold: Default::default(),
             before_game: None,
             before_actors: None,
@@ -748,6 +752,24 @@ impl Field {
     pub(super) fn objects_of_trainer(&self, trainer: u16) -> Vec<u16> {
         self.actors.actors.iter().filter(|a| a.present && self.trainer_of(&a.object.script) == Some(trainer)).map(|a| a.object.local_id).collect()
     }
+    /// The running script moves or turns the person `id` (0 no one, 0xff RED, 0x7f the camera).
+    fn moves(&mut self, id: u16) {
+        if !matches!(id, 0 | 0x7f | 0xff) {
+            self.moved = id;
+        }
+    }
+    /// The foe's own figures on the map, whatever their models: the objects whose script battles `trainer`, and the object whose script
+    /// starts this battle: in a script no talk began (LADY SELPHY's own scene) whom the script last moved, since VAR_LAST_TALKED then
+    /// still holds the last A press of any map; else VAR_LAST_TALKED (the one talked to, or whom the script names by it).
+    fn foe_figures(&self, trainer: u16, state: &State) -> Vec<u16> {
+        let named = state.events.var_get(0x800f).ok().filter(|&id| !matches!(id, 0 | 0x7f | 0xff));
+        let by = if self.selected == 0 && self.moved != 0 { self.moved } else { named.unwrap_or(self.moved) };
+        let mut figures = self.objects_of_trainer(trainer);
+        if by != 0 && !figures.contains(&by) {
+            figures.push(by);
+        }
+        figures
+    }
     /// A trainer's sighting scene is under way (the player has no control; no other scene starts).
     pub fn sighting(&self) -> bool {
         self.sighting.is_some()
@@ -839,6 +861,7 @@ impl Field {
     fn stop(&mut self) {
         // The object a script belongs to is the script's own: no script, no one selected.
         self.selected = 0;
+        self.moved = 0;
         self.hold = Default::default();
         self.transition = false;
         self.vm = None;
@@ -1544,7 +1567,7 @@ fn start_trainer_battle(
         .find(|a| a.present && a.object.local_id == field.selected && field.selected != 0)
         .map(|a| a.object.graphics.clone());
     battle.trainer_pic = Some(t.pic.clone()).filter(|p| !p.is_empty());
-    battle.foe_people = field.objects_of_trainer(trainer);
+    battle.foe_people = field.foe_figures(trainer, &session.state);
     battle.learn.clear();
     Ok(())
 }
@@ -1729,7 +1752,7 @@ fn start_double_battle(
             .map(|a| a.object.graphics.clone())
     });
     battle.trainer_pic = Some(t.pic.clone()).filter(|p| !p.is_empty());
-    battle.foe_people = field.objects_of_trainer(trainer);
+    battle.foe_people = field.foe_figures(trainer, &session.state);
     battle.learn.clear();
     battle.double_pick = None;
     Ok(())
@@ -2452,10 +2475,15 @@ fn on_zone(world: &firered_native_prototype::World, map: &str, x: u16, y: u16) -
 }
 
 fn warp_by_script(field: &mut Field, simulation: &mut Simulation, session: &mut Session, number: [u8; 2], x: u16, y: u16) -> Result<(), String> {
-    let target_map = field.actor_data.map_id(number)?.to_string();
+    let mut target_map = field.actor_data.map_id(number)?.to_string();
     field.league_light = None;
-    let at = firered_native_prototype::Cell(x as i32, y as i32);
-    let at = simulation.world.laid.as_ref().map_or(at, |laid| laid.cell(simulation.world.map(&target_map), at));
+    let mut at = firered_native_prototype::Cell(x as i32, y as i32);
+    if let Some(laid) = simulation.world.laid.as_ref() {
+        match laid.way_through(&target_map, at) {
+            Some((own, door)) => (target_map, at) = (own.to_owned(), door),
+            None => at = laid.cell(simulation.world.map(&target_map), at),
+        }
+    }
     // The one move function (BL-2935): tile, facing, height and free movement together.
     simulation.place(&target_map, at, Some(firered_native_prototype::Cell(0, -1)));
     // The load is made here, below: the warp `place` counted for a placement onto the same map is seen already, so the field does not load it again.
@@ -4653,6 +4681,7 @@ pub(super) fn update(
         };
         let _ = session.state.events.var_set(0x800c, face);
         let _ = session.state.events.var_set(0x800f, field.selected);
+        field.moved = 0;
         // A hidden item pressed: its flag, item and quantity where EventScript_HiddenItemScript reads them.
         if let Some(h) = simulation.game.pending_hidden.take() {
             let Session { data, state, .. } = &mut *session;
@@ -5498,6 +5527,7 @@ pub(super) fn update(
                             }
                         }
                         field.count_bows(id, address);
+                        field.moves(id);
                         if !field.actors.scripted() {
                             // With the story scripts off only service scripts run (a nurse, Mom:
                             // BL-2861 T6, D-41) and the original actors are not loaded: their turns
@@ -5548,6 +5578,9 @@ pub(super) fn update(
                             if let Some(who) = host_speaker(simulation.world.map(&simulation.game.map), &Host::Object { command: command.clone(), id, values: values.clone(), map }) {
                                 field.name = who;
                             }
+                        }
+                        if command == "turnobject" {
+                            field.moves(id);
                         }
                         if id == 0xff && command == "turnobject" {
                             simulation.game.facing =
@@ -9482,6 +9515,39 @@ pub(crate) mod trainer_battle_tests {
         // The rival of OAK's lab starts from a coordinate trigger (no one selected): his own picture too.
         start_trainer_battle(&mut field, &mut screen, &mut session, 326).unwrap();
         assert_eq!((screen.trainer_graphics.as_deref(), screen.trainer_pic.as_deref()), (None, Some("TRAINER_PIC_RIVAL_EARLY")));
+    }
+
+    /// The object whose script starts a battle is the foe's figure, whatever its model (LADY SELPHY walks as a woman and is drawn in
+    /// battle as a LADY; her scene talks to nobody): the one VAR_LAST_TALKED names, else the one the script last moved.
+    #[test]
+    fn the_object_whose_script_starts_a_battle_is_one_of_the_foe_s_figures() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        let mut field = Field::new(0);
+        let mut screen = super::super::battle_screen::Screen::new(false);
+        field.actors.load(&firered_native_prototype::actors::Data::source(), "route1", &session.state, &[]).unwrap();
+        // moved by the script (RED and the camera moved after him do not count)
+        field.moves(1);
+        field.moves(0xff);
+        field.moves(0x7f);
+        start_trainer_battle(&mut field, &mut screen, &mut session, 326).unwrap();
+        assert_eq!(screen.foe_people, [1]);
+        // a number left from an earlier talk does not stand for a scene nobody was talked to in
+        session.state.events.var_set(0x800f, 2).unwrap();
+        start_trainer_battle(&mut field, &mut screen, &mut session, 326).unwrap();
+        assert_eq!(screen.foe_people, [1]);
+        // in a script a talk began, VAR_LAST_TALKED goes before whom it moved
+        field.selected = 2;
+        start_trainer_battle(&mut field, &mut screen, &mut session, 326).unwrap();
+        assert_eq!(screen.foe_people, [2]);
+        // the script ended: nobody
+        field.stop();
+        session.state.events.var_set(0x800f, 0).unwrap();
+        start_trainer_battle(&mut field, &mut screen, &mut session, 326).unwrap();
+        assert!(screen.foe_people.is_empty());
     }
 
     /// A BIRD KEEPER's battle is drawn by the bird keeper's model, not the Rocker's picture the person walks as; a BUG CATCHER's (a class with no model

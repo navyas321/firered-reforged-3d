@@ -87,6 +87,25 @@ def _events(root):
     return out
 
 
+def material_tracks(root, nframes):
+    """{material: {value name: (kind, [(frame, value)])}}: the clip's float tracks per material (root table 2, each entry's table 2;
+    a track: its name, its kind as a bone's, its data)."""
+    out = {}
+    table = root.table(2)
+    for entry in (table.tables(0) if table else []):
+        if not entry.off(2):
+            continue
+        tracks = {}
+        for t in entry.tables(2):
+            kind = t.scalar(1, 'B')
+            keys = _vec_track(kind, t.table(2), nframes, 1)
+            if keys:
+                tracks[t.string(0)] = (kind, [(f, 0.0 if v is None else v[0]) for f, v in keys])   # a fixed 0 is left out of the file
+        if tracks:
+            out[entry.string(0)] = tracks
+    return out
+
+
 def load(d):
     root = T(d, struct.unpack_from('<I', d, 0)[0])
     cfg = root.table(0)
@@ -112,7 +131,8 @@ def load(d):
             kind = e.scalar(1, 'B')
             inner = e.table(2)
             visible[name] = bool(inner.scalar(0, 'B')) if kind == 1 and inner else True
-    return dict(frames=frames, fps=fps or 30, bones=bones, visible=visible, events=_events(root))
+    return dict(frames=frames, fps=fps or 30, bones=bones, visible=visible, events=_events(root),
+                mats=material_tracks(root, frames))
 
 def is_gfbanm(d):
     try:

@@ -651,7 +651,7 @@ pub fn stale_line(states: &[(Recipe, State, u32)], from: &str) -> Option<String>
                 "letsgo_scenery" => "scenery",
                 "letsgo_pokemon" => "Pokémon",
                 "letsgo_people" => "people",
-                "bdsp_pokemon" => "Brilliant Diamond Pokémon",
+                "bdsp_pokemon" => "Brilliant Diamond or Shining Pearl Pokémon",
                 "letsgo_items" | "firered_items" => "item picture",
                 _ => "game",
             })]),

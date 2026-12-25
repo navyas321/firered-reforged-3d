@@ -2,6 +2,6 @@
   "id": "moves-own-sounds-bd",
   "areas": ["moves"],
   "changes": "FLAME WHEEL brings its own sound: Setup makes it from Brilliant Diamond's sound banks",
-  "gains": "FLAME WHEEL with Brilliant Diamond's own sound",
+  "gains": "FLAME WHEEL with Brilliant Diamond or Shining Pearl's own sound",
   "at": "2.0.0"
 }

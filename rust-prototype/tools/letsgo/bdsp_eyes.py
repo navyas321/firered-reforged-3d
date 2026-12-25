@@ -124,21 +124,31 @@ def closed_step(rest, shut):
     return None if abs(du) < 1e-6 and abs(dv) < 1e-6 else (du, -dv + 0.0)
 
 
-def stacked_uv(uv, height, gutter=GUTTER):
-    """A glTF UV of the open cell, in the stacked picture of two cells `height` rows high."""
-    return (uv[0], uv[1] * height / (2 * height + gutter))
+def stacked_uv(uv, height, gutter=GUTTER, cells=2):
+    """A glTF UV of the first cell, in the stacked picture of `cells` cells `height` rows high."""
+    return (uv[0], uv[1] * height / (cells * height + (cells - 1) * gutter))
+
+
+def stack_rows(cells, gutter=GUTTER):
+    """(the picture holding `cells` one under another with `gutter` rows between them, each half repeating its own cell's edge row; for
+    each cell the glTF UV step from a texel of the first to the same one of it)."""
+    first = cells[0]
+    for c in cells[1:]:
+        if (first.W, first.H) != (c.W, c.H):
+            raise ValueError('%s: cells differ: %d x %d open, %d x %d other' % (first.name, first.W, first.H, c.W, c.H))
+    W, H = first.W, first.H
+    above, below = gutter // 2, gutter - gutter // 2
+    px = list(first.px)
+    for before, c in zip(cells, cells[1:]):
+        px += list(before.px[-W:]) * above + list(c.px[:W]) * below + list(c.px)
+    total = len(cells) * H + (len(cells) - 1) * gutter
+    return Pic(first.name, W, total, px, (1, 1), first.filt), [(0.0, k * (H + gutter) / total) for k in range(len(cells))]
 
 
 def stack_cells(open_, shut, gutter=GUTTER):
-    """(the picture holding `open_` above `shut` with `gutter` rows between them, each half repeating its own cell's edge row; the glTF UV step
-    from a texel of the open cell to the same one of the shut)."""
-    if (open_.W, open_.H) != (shut.W, shut.H):
-        raise ValueError('%s: cells differ: %d x %d open, %d x %d shut' % (open_.name, open_.W, open_.H, shut.W, shut.H))
-    W, H = open_.W, open_.H
-    above, below = gutter // 2, gutter - gutter // 2
-    px = list(open_.px) + list(open_.px[-W:]) * above + list(shut.px[:W]) * below + list(shut.px)
-    total = 2 * H + gutter
-    return Pic(open_.name, W, total, px, (1, 1), open_.filt), (0.0, (H + gutter) / total)
+    """(the picture holding `open_` above `shut`, the glTF UV step from a texel of the open cell to the same one of the shut)."""
+    pic, steps = stack_rows([open_, shut], gutter)
+    return pic, steps[1]
 
 
 # ---- BD-23: the bake ----

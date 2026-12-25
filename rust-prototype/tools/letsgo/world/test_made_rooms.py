@@ -121,3 +121,30 @@ def test_a_harbour_hall_s_water_at_the_grid_s_edge_gets_no_wall():
     quads = made_rooms.walls(['#.#', '..~', '...'], 2.0, 26.0)
     east = {cell for cell, _, corners, looks in quads if looks == (-1, 0, 0) and all(point[0] == 3 for point, _ in corners)}
     assert east == {(3, 2)}
+
+
+def test_a_wall_run_inside_a_room_has_its_own_top_as_let_s_go_s_do_and_no_black_lid():
+    """The Rocket Warehouse (BUG-c8e276e1): a shelving run across the room lay under the black lid and read as a strip missing."""
+    cells = ['#########', '#...#...#', '#...##..#', '#...##..#', '#.......#', '#########']      # a run one wide, then two
+    inner = {(4, 1), (4, 2), (5, 2), (4, 3), (5, 3)}
+    covered = {cell for cell, _, _, _ in made_rooms.lid(cells, 3.0, 2, 2, 41.0)}
+    assert not inner & covered
+    assert {(0, 2), (8, 2), (4, 0)} <= covered, 'the room is still closed all round'
+    quads = made_rooms.walls(cells, 3.0, 41.0)
+    for cell in inner:
+        tops = [c for at, _, c, n in quads if at == cell and n == (0, 1, 0)]
+        assert len(tops) == 1, cell
+        assert max(p[1] for p, _ in tops[0]) <= made_rooms.INNER
+    assert max(p[1] for at, _, c, _ in quads if at == (2, 0) for p, _ in c) == 3.0, 'the far wall stays whole'
+
+
+def test_no_block_higher_than_a_counter_stands_inside_a_room_and_none_under_a_thing():
+    """Trainer Tower's lobby (BUG-147b0868): white blocks as high as the player all round him, half over the computer."""
+    cells = ['###########', '#.........#', '#..#####..#', '#..#####..#', '#..#####..#', '#.........#', '###########']
+    inner = {(x, z) for x in range(3, 8) for z in (2, 3, 4)}
+    stood = {(3, 2), (4, 2)}
+    quads = made_rooms.walls(cells, 3.0, 41.0, stood=stood)
+    assert not [1 for at, _, _, _ in quads if at in stood]
+    assert max(p[1] for at, _, c, _ in quads if at in inner for p, _ in c) <= made_rooms.INNER <= 0.8
+    assert max(p[1] for at, _, c, _ in quads if at == (3, 0) for p, _ in c) == 3.0, 'the far wall stays whole'
+    assert not (inner & {cell for cell, _, _, _ in made_rooms.lid(cells, 3.0, 2, 2, 41.0, stood=stood)})

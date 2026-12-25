@@ -19,6 +19,7 @@ import shutil
 import struct
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -40,6 +41,7 @@ import made_ice  # noqa: E402
 import made_edges  # noqa: E402
 import made_gates  # noqa: E402
 import made_helpers  # noqa: E402
+import moved  # noqa: E402
 import made_land  # noqa: E402
 import made_water  # noqa: E402
 import made_ground  # noqa: E402
@@ -49,7 +51,7 @@ import skirt  # noqa: E402
 import make_materials  # noqa: E402
 from world import made_furniture, through  # noqa: E402
 from world.meshes import UNITS, stood_all, triangles  # noqa: E402
-from world import unseen  # noqa: E402
+from world import under_crowns, unseen  # noqa: E402
 from world import stood  # noqa: E402
 from world import source as source_  # noqa: E402
 import material_anim  # noqa: E402
@@ -64,7 +66,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 56
 ROOMS = 1      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 32      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 33      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -1195,6 +1197,7 @@ def read_source(romfs, source, work):
                     sheets.append(sheet.read())
     out = tempfile.mkdtemp(dir=work)
     model, materials = gfbmdl.load(data), make_materials.settings(data)
+    model = moved.model(model, source.get('room'))
     sheets_into(sheets, out, work, wanted=set(model['textures']))
     for part in source.get('more', ()):      # a long zone is several packs (source.py `locate`): all of them are its model, as all are its collision
         other, settings, theirs = read_source(romfs, dict(pack=part), work)
@@ -1693,17 +1696,29 @@ def screen_tracks(romfs):
     return dict(frames=read['frames'], fps=read['fps'], materials={m: t for m, t in kept.items() if t})
 
 
+WRITE_WAITS = (0, 0.05, 0.1, 0.2, 0.4, 0.8, 1.6, 3.2)      # seconds ahead of each try: about 6 s in all
+
+
 def write(path, data):
+    """`data` at `path`, whole or not at all. Places are made side by side and name pieces and pictures by their content: a file already there
+    with these bytes is left alone, and a replace or a read refused because another worker is just replacing it is asked again."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    part = '%s.%d.part' % (path, os.getpid())      # places are made side by side: each writer its own
-    with open(part, 'wb') as f:
-        f.write(data)
-    try:
-        os.replace(part, path)
-    except PermissionError:      # another worker holds it open: the same name, the same bytes
-        with open(path, 'rb') as f:
-            if f.read() != data:
+    part = '%s.%d.part' % (path, os.getpid())      # each writer its own
+    for n, wait in enumerate(WRITE_WAITS):
+        time.sleep(wait)
+        try:
+            if os.path.isfile(path):
+                with open(path, 'rb') as f:
+                    if f.read() == data:
+                        break
+            with open(part, 'wb') as f:
+                f.write(data)
+            os.replace(part, path)
+            return
+        except PermissionError:
+            if n == len(WRITE_WAITS) - 1:
                 raise
+    if os.path.exists(part):
         os.remove(part)
 
 
@@ -2566,7 +2581,32 @@ def harbour_feet(zone):
     for door in zone.get('doors', []):
         if door.get('dir') == 'south' and door.get('to', '').endswith('_harbor') and door.get('cells'):
             feet |= set().union(*hall_cells(zone.get('cells', []), *door['cells'][0]))
-    return feet
+    return feet | {tuple(c) for c in zone.get('hall_over', ())}
+
+
+HALL_DEEP = 4      # rows from the hall's first: Let's Go's ferry house is deeper than FireRed's cells (3.4 of them)
+
+
+def hall_over(zones):
+    """Marks on the place south of a harbour (`hall_over`) its cells that the hall stands over past the shared edge: they are sea, and no
+    rock stands in them (One Island: Treasure Beach's rocks came up through the ferry's deck). `zones` is changed."""
+    for zone in list(zones.values()):
+        for door in zone.get('doors', []):
+            if not (door.get('dir') == 'south' and door.get('to', '').endswith('_harbor') and door.get('cells')):
+                continue
+            foot, _ = hall_cells(zone.get('cells', []), *door['cells'][0])
+            if not foot:
+                continue
+            across, top = [x for x, _ in foot], min(z for _, z in foot)
+            for join in zone.get('joins', []):
+                other = zones.get(join['to'])
+                if join['side'] != 'south' or not other:
+                    continue
+                ox, oz = join['offset']
+                cells = [[x - ox, z - oz] for z in range(max(top, zone['height']), top + HALL_DEEP) for x in range(min(across) - 1, max(across) + 2)
+                         if 0 <= x - ox < other['width'] and 0 <= z - oz < other['height']]
+                if cells:
+                    zones[join['to']] = dict(other, hall_over=cells)
 
 
 def sunk(laid, wet):
@@ -2594,6 +2634,12 @@ def sunk(laid, wet):
 def flooded(cells, wet):
     """`cells` with the cells `wet` as water, for the ground that is laid."""
     return [''.join('~' if (x, z) in wet else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
+
+
+def halls_wet(zone):
+    """`zone` with the cells under a harbour's hall as sea: the water's sheet is made from this, as the ground is (harbour_feet)."""
+    feet = harbour_feet(zone)
+    return sunk(dict(zone, cells=flooded(zone.get('cells', []), feet)), feet) if feet else zone
 
 
 def boulder_blocks(zone):
@@ -3136,7 +3182,7 @@ def whole_rock(faces, runs):
 def sea_rocks(zone, dress, pieces, log):
     """(pieces, their files): FireRed's rocks in the sea (`searocks`), each block of two by two and each single cell one whole rock of the
     donor's. A rock is not a side: the two corners of a side that stood there had no back and no top."""
-    left = {(x, z) for x, z in zone.get('searocks', ())}
+    left = {(x, z) for x, z in zone.get('searocks', ())} - {tuple(c) for c in zone.get('hall_over', ())}
     out, files = [], set()
     if not left or 'w' not in dress.get('edges', {}):
         return out, files
@@ -3535,7 +3581,7 @@ def lift_dress(romfs, world, work, name, zones, dress):
     return dict(dress, room_wall=wall) if wall else dress
 
 
-def room_walls(world, zone, dress, cells):
+def room_walls(world, zone, dress, cells, stood=()):
     """(the piece of a room's walls by rule (made_rooms.py) over the outline of `cells`, its files, the outline) or ([], set(), set())."""
     worn_, height = dress.get('room_wall'), dress.get('edges', {}).get('r', {}).get('tall') or made_rooms.TALL
     found = outline(cells)
@@ -3545,7 +3591,7 @@ def room_walls(world, zone, dress, cells):
     rows = [''.join('#' if (x, z) in found else '~' if c == '~' else '.' for x, c in enumerate(row)) for z, row in enumerate(cells)]
     with open(DRESS, encoding='utf-8') as f:
         pitch = json.load(f)['room_pitch']
-    model, settings = made_rooms.model_of(made_rooms.walls(rows, height, pitch, repeat), material, (donor[0], donor[1]))
+    model, settings = made_rooms.model_of(made_rooms.walls(rows, height, pitch, repeat, stood), material, (donor[0], donor[1]))
     piece, files = made_piece(world, model, (donor[0], settings, donor[2]), zone)
     # the black over the walls: the donor room's own plane's material, else black by rule under that name
     black = next((n for n, m in enumerate(donor[0]['materials']) if m.get('name', '').startswith(BACKDROP)), None)
@@ -3900,7 +3946,7 @@ def made_blocked(rows, zone, pieces, log, hops=None):
             files.update(theirs)
         return dresses[kind]
 
-    out, files, lines = [], set(), {}
+    out, files, lines, at_sea = [], set(), {}, []
     outdoor = zone.get('kind') in ('town', 'route')
     cells = zone.get('cells') or ()
     wet = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '~'
@@ -3908,6 +3954,10 @@ def made_blocked(rows, zone, pieces, log, hops=None):
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
     for row in rows:
         (x, z), what = row['cell'], row['what']
+        if what in ('rock', 'made_rock') and [x, z] in zone.get('hall_over', ()):      # under a neighbour's harbour hall
+            continue
+        if what == 'tree' and outdoor and 'floor' in zone and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'tile':
+            what = 'fence'      # a fir grows out of grass or earth only: paving takes the city's own fence
         if what == BEHIND_ROCKS:      # open sea to the eye: only its collision is shut
             continue
         if what == UNDER_COMPUTER:      # the computer's desk lies over it (layers/centre.py under): nothing more is drawn
@@ -3936,6 +3986,9 @@ def made_blocked(rows, zone, pieces, log, hops=None):
                 out.append(dict(model=uri, at=[x + 0.5, round(height(x, z) - pieces.low.get(uri, 0) * scale, 4), z + 0.5], turn=0, scale=[scale] * 3))
                 files.update([uri, *used])
                 continue
+        if outdoor and what in ('rock', 'made_rock') and wet(x, z):
+            at_sea.append([x, z])
+            continue
         letter = SHUT_EDGES.get(what)
         hedged = what == 'wall' and not outdoor and zone.get('source', {}).get('room') and garden(pieces.world, zone['zone'])
         if letter and (outdoor or what == 'fence' or hedged) and dress('town').get('edges', {}).get(letter, {}).get('model'):
@@ -3958,6 +4011,12 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         worn_dress = dress('town' if outdoor and what == 'tree' else own_dress(zone) or ('cave' if outdoor or zone.get('kind') == 'cave' else dress_kind(zone) or 'room'))
         size = worn_dress.get('wall_scale', 1)
         out.append(dict(model=worn_dress['wall'], at=[x + 0.5, round(height(x, z) + worn_dress.get('wall_lift', 0), 4), z + 0.5], turn=0, scale=[size, size, size]))
+    if at_sea:      # a rock in the water is a whole rock of the sea's: a side piece has no back and no top (One Island's harbour)
+        rocks, theirs = sea_rocks(dict(zone, searocks=at_sea), dress('town'), pieces, log)
+        out += rocks
+        files |= theirs
+        if not rocks:
+            lines.setdefault(SHUT_EDGES['rock'], []).extend((x, z) for x, z in at_sea)
     for letter, cells in sorted(lines.items()):
         edge = dress('town')['edges'][letter]
         for (x, z), turn, scale in made_edges.through(cells, edge['length']):
@@ -4018,14 +4077,16 @@ def over_furniture(tris, x, row, foot):
     return round(top, 4) if top <= CLEAR_TOP else foot
 
 
-def hung_place(tris, cells, x, row, foot, taken=()):
-    """(column, foot) of a thing hung behind the furniture on the wall at the north edge of row `row`: where FireRed has it if the wall above
-    the furniture there is free, else the nearest column of the same wall where it is (nothing of the room's taller than a thing is lifted
-    over, and none of `taken`, columns other hung things have); where no column is free, FireRed's own."""
-    wall = [c for c in range(len(cells[row - 1]) if row else 0) if cells[row - 1][c] == '#']
+def hung_place(tris, cells, x, row, foot, taken=(), span=1):
+    """(column, foot) of a thing `span` cells wide hung behind the furniture on the wall at the north edge of row `row`: where FireRed has it
+    if the wall above the furniture there is free, else the nearest column of the same wall where it is. Free: over every column it covers,
+    nothing of the room's taller than a thing is lifted over and none of `taken`, columns other hung things have (a two-cell town map showed
+    between a shelf's books by its second cell). Where no column is free, FireRed's own."""
+    wall = {c for c in range(len(cells[row - 1]) if row else 0) if cells[row - 1][c] == '#'}
     for c in sorted({x, *wall}, key=lambda c: (abs(c - x), c)):
-        if c not in taken and stands_to(tris, c, row) <= CLEAR_TOP:
-            return c, over_furniture(tris, c, row, foot)
+        covered = range(c, c + span)
+        if (c == x or wall.issuperset(covered)) and not any(k in taken or stands_to(tris, k, row) > CLEAR_TOP for k in covered):
+            return c, max(over_furniture(tris, k, row, foot) for k in covered)
     return x, foot
 
 
@@ -4114,8 +4175,9 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
         floor = round(floor + made_furniture.lift(behavior, (x, z), zone, pieces.low.get(uri, 0) * scale), 4)
         if dz < 0 and behavior in made_furniture.acts.HUNG and model:      # hung on the wall behind furniture: above it, not inside it
             foot = floor + pieces.low.get(uri, 0) * scale
-            x, raised = hung_place(list(furniture_faces(model, zone['origin'])), zone['cells'], x, row, foot, hung_at)
-            hung_at.add(x)
+            across = max(span, math.ceil(wide - 0.05)) if behavior in made_furniture.OWN_SIZE and wide else span
+            x, raised = hung_place(list(furniture_faces(model, zone['origin'])), zone['cells'], x, row, foot, hung_at, across)
+            hung_at.update(range(x, x + across))
             floor = round(floor + raised - foot, 4)
         south = behavior in made_furniture.SIGNS and model and dz > 0 and before_wall(triangles(model, zone['origin']), model, x, row, floor)
         middle = x + span / 2 + dx * edge
@@ -4526,10 +4588,12 @@ def bare(world, name, zone, log):
 
 
 def forget_kept(world, name):
-    """A zone made anew drops the lists the Sinnoh dress kept of its old one (<zone>[@form].letsgo.json): it starts every run from them."""
+    """A zone made anew drops the lists the Sinnoh dress kept of its old one (<zone>[@form].letsgo.json): it starts every run from them.
+    It drops the zone's model too: a place with a source writes it anew, and on any other it is the second dress's, which writes it again
+    after this where it still dresses the place. Where it no longer does (the Tanoby chambers) the game drew the old room over the new."""
     models = os.path.join(world, 'models')
     for file in os.listdir(models) if os.path.isdir(models) else []:
-        if file.endswith('.letsgo.json') and file[:-len('.letsgo.json')].split('@')[0] == name:
+        if file == name + '.glb' or file.endswith('.letsgo.json') and file[:-len('.letsgo.json')].split('@')[0] == name:
             os.remove(os.path.join(models, file))
 
 
@@ -4699,13 +4763,16 @@ class Maker:
                         wet = harbour_feet(zone)
                         cells = made_water.under_rocks(dict(zone, cells=cells))['cells'] if sea else cells      # a whole rock: no side under it
                         laid = dict(zone, cells=flooded(floored(cells, filled), wet))
+                        if zone.get('hall_over') and 'walls' in laid:      # no side or rock of FireRed's shut cells under the hall
+                            over = {tuple(c) for c in zone['hall_over']}
+                            laid['walls'] = [''.join(' ' if (x, z) in over else c for x, c in enumerate(row)) for z, row in enumerate(laid['walls'])]
                         if 'floor' in zone:
                             laid['floor'] = under_boulders(zone)
                         if 'heights' in zone:
                             laid['heights'] = boulder_heights(zone)
                         laid = sunk(laid, wet)
                         base, theirs = ground_of_place(world, laid, dress, under=housed - wet)
-                        walls_, their_walls, walled = room_walls(world, laid, walled_in, laid['cells'])
+                        walls_, their_walls, walled = room_walls(world, laid, walled_in, laid['cells'], set(taken))
                         return base + walls_ + dressed(laid, dress, set(taken) | walled, busy, ground=not base, under=housed), theirs | their_walls
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
                         of_form, theirs = whole(other['cells'])
@@ -4718,7 +4785,7 @@ class Maker:
                     cell_pieces, ice_rows, cell_files = cell_things(zone, pieces)
                     placed_, used = of_place + cell_pieces + placed_, used | worn_dress | theirs | cell_files
                 water = None      # every water cell under a sheet, Let's Go's or one made in its form: the game lays none of its own
-                run = made_water.under_rocks(zone)
+                run = made_water.under_rocks(halls_wet(zone))
                 wet = {(x, z) for z, row in enumerate(run.get('cells', ())) for x, c in enumerate(row) if c == '~'}
                 if wet:
                     missing = wet - (made_water.covered(whole, placed, zone['origin']) if key else set())
@@ -4758,6 +4825,8 @@ class Maker:
                     hedges, theirs = made_blocked([dict(cell=list(c), what='wall') for c in blind], zone, pieces, log)
                     placed_, used = placed_ + hedges, used | set(theirs)
                     solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)
+                if outdoor:      # nobody stands in a tree's leaves
+                    under_crowns.clear_layers(world, name, zone, placed_, own=bool(key))
                 shown, theirs = shown_pieces(zone, world, pieces)
                 shown, used = shown + ice_rows, used | theirs
                 if placed_ or tops or sea or solid or water or shown:
@@ -4822,6 +4891,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None, workers=1, s
     layers have run, so FireRed's cells are known."""
     stood.stand(world, log)
     zones = zones_of(world)
+    hall_over(zones)
     asked = {name: asked_of(world, name) for name in zones}
     held = {name: record_of(zone, asked[name]) for name, zone in zones.items()}
     if only is not None and goes_on.on():      # a zone not asked for was read anew too: what only its making lays is written again

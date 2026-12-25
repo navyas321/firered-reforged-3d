@@ -14,6 +14,15 @@ The fastest way to fill it in is from the game: press F8 (on a controller, hold 
 
 Please do not attach any game file: no ROM, no keys, nothing made from one. Requests for game files are closed without answer.
 
+## Setup stops
+
+If Setup stops before it is done:
+
+1. Download the newest setup from the [latest release](https://github.com/navyas321/firered-reforged-3d/releases/latest) and open it.
+2. Click **Add or change game files**, choose your Let's Go game, its update and your keys file again, and click **Add files**. **Update** alone does not add them: Setup only remembers files it finished adding. If Setup does not show that button, go through its pages as for a new install and choose the same folder.
+
+There is nothing to delete first: Setup goes on from what the stopped run had made. If it stops again, report it as above and say what the last line on its screen was.
+
 ## Which versions get fixes
 
 Only the newest stable version gets fixes. A fault found after a stable release is fixed in a later release. Beta versions, published as prereleases, are for trying what comes next and get no separate fixes: report against the newest stable one when you can.

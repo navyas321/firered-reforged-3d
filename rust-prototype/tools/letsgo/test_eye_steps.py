@@ -73,10 +73,11 @@ def test_the_shut_cell_of_an_eye_on_a_sheet_of_two_columns_is_the_games_own():
     # Ivysaur blinked from one open picture to another. His sheet is two columns by four rows and his material lays the eye twice
     # across (scale 2), at translate 1. The clip's translate is added to the raw place BEFORE that scale: its frames 0, 10, 20, 30 are
     # then one column's open, half shut, shut and lowered; added after it they are open, another eye's arc, open and an empty cell.
-    # So the shut place is (raw + closed) x scale, and the step from where the model was written is closed x scale - translate.
-    assert eye_steps.shut_step((0.0, 0.5), (1.0, 0.5), (2.0, 1.0), (1.0, 0.0)) == (1.0, 0.5)
-    # an axis the sheet is laid once along keeps the clip's own difference, whatever the eye rests at
-    assert eye_steps.shut_step((0.5, -0.25), (0.5, -0.25), (1.0, 1.0), (0.3, 0.1)) == (0.5, -0.25)
+    # So the shut place is (raw + closed) x scale, and from a model written at (raw + rest) x scale the step is the difference x scale.
+    assert eye_steps.face_shift((1.0, 0.5), (1.0, 0.0), (2.0, 1.0)) == (0.0, 0.5)
+    assert eye_steps.face_shift((0.5, 0.0), (1.0, 0.0), (2.0, 1.0)) == (-1.0, 0.0)
+    # an axis the sheet is laid once along keeps the plain difference: an eye that already rests on the closed cell takes no step
+    assert eye_steps.face_shift((0.0, 0.5), (0.0, 0.5), (1.0, 1.0)) == (0.0, 0.0)
 
 
 def test_the_clips_own_shut_place_is_read_beside_the_step(monkeypatch):
