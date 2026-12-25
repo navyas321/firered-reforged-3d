@@ -936,6 +936,14 @@ def test_a_lets_go_particle_file_says_every_word_its_block_holds():
     assert (words['_ColorTextureExpression'], words['_ColorTexture1BlendType'], words['_AlphaTexture0Channel'], words['_FresnelAlphaType']) == (3, 1, 1, 2)
 
 
+def test_a_lets_go_particle_that_says_it_wears_away_does():
+    """Alpha words 3 and 4 (the pictures' alpha less the first colour's, times one or four): the player draws them for Brilliant
+    Diamond, so a Let's Go emitter that says so is worn too, with no switch of the test's."""
+    of = lambda alpha: lg_particles.emitter('made', block(floats=[(0x9b0, 1.0), (0x9b4, 0.5)], bytes_=[(0x8f8, 2), (0x8f9, alpha)]))
+    assert of(3)['alpha_erode'] == 1 and of(4)['alpha_erode'] == 4
+    assert 'alpha_erode' not in of(0)
+
+
 def test_a_kind_of_word_that_is_not_switched_on_changes_nothing(monkeypatch):
     """The words of a kind that is not in `lg_particles.ON` are read and change nothing."""
     monkeypatch.setattr(lg_particles, 'ON', frozenset())
