@@ -1,6 +1,7 @@
 //! Imported scene hierarchies keep skin joints, materials and authored clips intact.
 use super::*;
 use super::battle_director;
+use firered_native_prototype::battle_sea;
 use firered_native_prototype::show::AttackClass;
 use fr3d_import_lines::entry_left_out;
 use bevy::camera::{RenderTarget, visibility::RenderLayers};
@@ -3152,6 +3153,165 @@ fn ring_mesh(stage: usize) -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
         .with_inserted_indices(Indices::U32(idx))
+}
+
+/// What a battle at sea says of its stage (the design's step 3 fills it; nothing does yet): the water's level, how far under it the bed is
+/// where known, each battler's kind and measures, and whether RED stands on a raft of his own (his carrier fights).
+#[derive(Resource, Default)]
+pub(super) struct SeaStage(pub Option<SeaRow>);
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct SeaRow {
+    pub surface: f32,
+    pub bed: Option<f32>,
+    pub battlers: [Option<SeaBattler>; 4],
+    pub red_raft: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SeaBattler {
+    pub kind: battle_sea::Kind,
+    pub height_m: f32,
+    pub turn_radius_m: Option<f32>,
+    /// It has Let's Go's water-riding idle.
+    pub rider: bool,
+}
+
+/// RED as he stands on his own raft: as wide as a person turns.
+const RED_HEIGHT_M: f32 = 1.5;
+
+/// The raft under one who does not swim or fly (battles at sea, way C): its own thing, never the model's child, whose root carries the
+/// kind's size. It takes its owner's place along the water and never his height, and goes when he is gone or hidden.
+#[derive(Component)]
+pub(super) struct Raft(Entity);
+
+fn raft_mesh() -> Mesh {
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    let (at, normal, index) = battle_sea::raft_shape();
+    Mesh::new(PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normal)
+        .with_inserted_indices(Indices::U32(index))
+}
+
+/// Battles at sea: after `update` has put each battler and RED in place, sinks the swimmers, lifts the fliers, stands the rest on rafts and
+/// takes the shadows away (on the water they would lie on the sea bed).
+pub(super) fn sea_rafts(
+    mut c: Commands,
+    sea: Res<SeaStage>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut shared: Local<Option<(Handle<Mesh>, Handle<StandardMaterial>)>>,
+    mut owners: Query<(Entity, &Character, &mut Transform, &Visibility), Without<Raft>>,
+    mut rafts: Query<(Entity, &Raft, &mut Transform), Without<Character>>,
+    children: Query<&Children>,
+    marked: Query<(), With<bevy::light::NotShadowCaster>>,
+) {
+    let Some(row) = sea.0 else {
+        for (raft, ..) in &rafts {
+            c.entity(raft).despawn();
+        }
+        return;
+    };
+    // Who needs a raft this frame, where, and how wide.
+    let mut wanted: Vec<(Entity, Vec3, f32)> = Vec::new();
+    for (entity, root, mut at, shown) in &mut owners {
+        let (lift, radius) = match root.role {
+            Role::Battle(i) => {
+                let Some(b) = row.battlers.get(i).copied().flatten() else { continue };
+                let lift = battle_sea::root_y(&b.kind, row.surface, b.height_m, row.bed, b.rider) - row.surface;
+                let raft = (battle_sea::footing(&b.kind) == battle_sea::Footing::Raft).then(|| battle_sea::raft_radius(b.turn_radius_m, b.height_m));
+                (lift, raft)
+            }
+            Role::Trainer(0) if row.red_raft => (battle_sea::DECK_M, Some(battle_sea::raft_radius(None, RED_HEIGHT_M))),
+            _ => continue,
+        };
+        at.translation.y += lift;
+        if let Some(radius) = radius.filter(|_| *shown != Visibility::Hidden) {
+            wanted.push((entity, Vec3::new(at.translation.x, row.surface + battle_sea::DECK_M, at.translation.z), radius));
+        }
+        for child in children.iter_descendants(entity) {
+            if !marked.contains(child) {
+                c.entity(child).try_insert(bevy::light::NotShadowCaster);
+            }
+        }
+    }
+    for (raft, owner, mut at) in &mut rafts {
+        match wanted.iter().position(|w| w.0 == owner.0) {
+            Some(found) => {
+                let (_, place, radius) = wanted.swap_remove(found);
+                *at = Transform::from_translation(place).with_scale(Vec3::new(radius, 1., radius));
+            }
+            None => c.entity(raft).despawn(),
+        }
+    }
+    if wanted.is_empty() {
+        return;
+    }
+    let (mesh, material) = shared.get_or_insert_with(|| {
+        (meshes.add(raft_mesh()), materials.add(StandardMaterial { base_color: Color::srgb(0.45, 0.3, 0.17), perceptual_roughness: 1., ..default() }))
+    }).clone();
+    for (owner, place, radius) in wanted {
+        let at = Transform::from_translation(place).with_scale(Vec3::new(radius, 1., radius));
+        c.spawn((Raft(owner), Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), at, bevy::light::NotShadowCaster));
+    }
+}
+
+#[cfg(test)]
+mod sea_raft_tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    fn battler(types: [u8; 2], height_m: f32) -> SeaBattler {
+        SeaBattler { kind: battle_sea::Kind { types, measured: true, ..Default::default() }, height_m, turn_radius_m: None, rider: false }
+    }
+
+    fn rafts(app: &mut App) -> Vec<Transform> {
+        app.world_mut().query_filtered::<&Transform, With<Raft>>().iter(app.world()).copied().collect()
+    }
+
+    /// PIKACHU (on a raft) against HORSEA (swimming), at a surface of -0.5; then SQUIRTLE; then RED's own raft; then no sea.
+    #[test]
+    fn a_walker_stands_on_a_raft_that_goes_with_it_and_a_swimmer_sinks() {
+        let (pikachu, horsea, squirtle) = (battler([13, 13], 0.4), battler([11, 11], 1.0), battler([11, 11], 0.5));
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>().init_resource::<Assets<StandardMaterial>>();
+        app.insert_resource(SeaStage(Some(SeaRow { surface: -0.5, battlers: [Some(pikachu), Some(horsea), None, None], ..Default::default() })));
+        let mesh = app.world_mut().spawn_empty().id();
+        let mine = app.world_mut().spawn((Character::new("pikachu", Role::Battle(0)), Transform::from_xyz(1., -0.5, 2.), Visibility::Inherited)).add_child(mesh).id();
+        let foe = app.world_mut().spawn((Character::new("horsea", Role::Battle(1)), Transform::from_xyz(3., -0.5, -2.), Visibility::Inherited)).id();
+        let red = app.world_mut().spawn((Character::new("Player_Red", Role::Trainer(0)), Transform::from_xyz(0., -0.5, 4.), Visibility::Inherited)).id();
+        let run = |app: &mut App| {
+            app.world_mut().run_system_once(sea_rafts).unwrap();
+            app.world_mut().flush();
+        };
+        let y = |app: &App, e: Entity| app.world().get::<Transform>(e).unwrap().translation.y;
+        run(&mut app);
+        let under = rafts(&mut app);
+        assert_eq!(under.len(), 1, "one raft, under PIKACHU");
+        assert!(under[0].translation.abs_diff_eq(Vec3::new(1., -0.38, 2.), 1e-5), "{:?}", under[0].translation);
+        assert!(under[0].scale.abs_diff_eq(Vec3::new(0.6, 1., 0.6), 1e-5));
+        assert!((y(&app, mine) + 0.38).abs() < 1e-5 && (y(&app, foe) + 0.9).abs() < 1e-5, "on the deck; 4 tenths under");
+        assert_eq!(y(&app, red), -0.5, "RED sits on his ride");
+        assert!(app.world().get::<bevy::light::NotShadowCaster>(mesh).is_some(), "no shadow on the sea bed");
+        // a lunge takes the raft along (`update` sets the place anew each frame)
+        app.world_mut().get_mut::<Transform>(mine).unwrap().translation = Vec3::new(1.5, -0.5, 1.);
+        run(&mut app);
+        assert!(rafts(&mut app)[0].translation.abs_diff_eq(Vec3::new(1.5, -0.38, 1.), 1e-5));
+        // recalled or fainted: it leaves with its owner
+        *app.world_mut().get_mut::<Visibility>(mine).unwrap() = Visibility::Hidden;
+        run(&mut app);
+        assert_eq!(rafts(&mut app).len(), 0);
+        app.world_mut().resource_mut::<SeaStage>().0 = Some(SeaRow { surface: -0.5, battlers: [Some(squirtle), Some(horsea), None, None], red_raft: true, ..Default::default() });
+        app.world_mut().get_mut::<Transform>(red).unwrap().translation.y = -0.5;
+        run(&mut app);
+        let under = rafts(&mut app);
+        assert_eq!(under.len(), 1, "none under SQUIRTLE; RED's, whose carrier fights");
+        assert!((under[0].translation.z - 4.).abs() < 1e-5 && (under[0].scale.x - 0.675).abs() < 1e-5);
+        app.world_mut().resource_mut::<SeaStage>().0 = None;
+        run(&mut app);
+        assert_eq!(rafts(&mut app).len(), 0);
+    }
 }
 
 pub(super) fn swim_rings(
