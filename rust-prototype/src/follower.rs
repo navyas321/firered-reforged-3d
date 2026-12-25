@@ -394,6 +394,18 @@ pub fn talk_line(name: &str, friendship: u8) -> String {
     }
 }
 
+/// Which of Let's Go's own mood motions it plays when talked to, by how close they are (the bands of `talk_line`): the first
+/// of these its model has.
+pub fn mood_clips(friendship: u8) -> &'static [&'static str] {
+    match friendship {
+        0..=49 => &["kw30_hate"],
+        50..=99 => &["kw34_lonely"],
+        100..=149 => &["kw31_question"],
+        150..=219 => &["kw32_happyB", "kw32_happyA"],
+        _ => &["kw32_happyA"],
+    }
+}
+
 /// How long the ball takes the Pokemon in, and how long it takes to open and let it out: the battle's own (battle_director.rs ABSORB_SECS and
 /// OPEN_SECS, which a test below holds equal), so the follower goes into and comes out of its ball with the same look as the battle's send-out.
 pub const BALL_IN_SECS: f32 = 20. / 60.;
@@ -468,6 +480,18 @@ impl Pop {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_followers_mood_goes_by_how_close_they_are() {
+        let asked = |f| super::mood_clips(f);
+        assert_eq!(asked(0), ["kw30_hate"]);
+        assert_eq!(asked(49), ["kw30_hate"]);
+        assert_eq!(asked(50), ["kw34_lonely"]);
+        assert_eq!(asked(100), ["kw31_question"]);
+        assert_eq!(asked(150), ["kw32_happyB", "kw32_happyA"], "the second happy one where the pack has it");
+        assert_eq!(asked(220), ["kw32_happyA"]);
+        assert_eq!(asked(255), ["kw32_happyA"]);
+    }
+
     #[test]
     fn set_down_anywhere_it_stands_on_a_free_cell_behind_him_never_on_his_own() {
         let open = |_: i32, _: i32| true;

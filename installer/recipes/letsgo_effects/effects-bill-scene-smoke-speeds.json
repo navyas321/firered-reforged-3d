@@ -1,0 +1,7 @@
+{
+  "id": "effects-bill-scene-smoke-speeds",
+  "areas": "all",
+  "changes": "Bill's cell separator scene knows how fast the smoke of its burst spreads, and how the puffs at Bill's door differ in speed",
+  "gains": "Bill stands faint in the smoke he steps out of, not behind two puffs at his feet",
+  "at": "2.2.0"
+}
