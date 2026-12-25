@@ -7,6 +7,7 @@ MB_PUDDLE = 0x16
 MB_TALL_GRASS, MB_MOUNTAIN_TOP, MB_SHALLOW_WATER, MB_SAND, MB_ICE, MB_THIN_ICE, MB_ROCK_STAIRS = 0x02, 0x0C, 0x17, 0x21, 0x23, 0x26, 0x2A
 MB_LADDER, MB_FALL_WARP = 0x61, 0x66
 MB_WATERFALL = 0x13
+MB_OPEN_WATER = (0x10, 0x11, 0x12, 0x15)      # a shut cell of one of these is a rock standing in the water (R15: by itself, no land)
 BY_BEHAVIOUR = {MB_TALL_GRASS: 'tallgrass', MB_SHALLOW_WATER: 'sand', MB_PUDDLE: 'sand', MB_SAND: 'sand', MB_MOUNTAIN_TOP: 'rock', MB_ROCK_STAIRS: 'stairs',
                 MB_ICE: 'ice', MB_THIN_ICE: 'thin_ice', MB_LADDER: 'ladder', MB_FALL_WARP: 'pit',
                 MB_WATERFALL: 'waterfall'}
@@ -178,6 +179,7 @@ def table(place, zone):
     width, height, rows = zone['width'], zone['height'], zone['cells']
     every = [(x, z) for z in range(height) for x in range(width)]
     wet = {(x, z) for x, z in every if rows[z][x] == '~'}
+    rocks = {(x, z) for x, z in every if rows[z][x] == '#' and place['behaviors'][z * width + x] in MB_OPEN_WATER}
     walked = {(x, z) for x, z in every if rows[z][x] not in '#~ '}
     ledges = {(x, z): DROPS[rows[z][x]] for x, z in walked if rows[z][x] in DROPS}
     kinds = {c: _ground(place, zone, *c) for c in walked}
@@ -187,8 +189,8 @@ def table(place, zone):
     if wet:
         heights = {c: h + BANK for c, h in heights.items()}
         falls = {c for c in walked if kinds[c] == 'waterfall'}      # FireRed's fall is walked water: it is no shore of either pool
-        for body in _bodies(wet):
-            shore = [heights[n] for c in body for n in _around(c) if n in heights and n not in wet and n not in falls]
+        for body in _bodies(wet | rocks):
+            shore = [heights[n] for c in body for n in _around(c) if n in heights and n not in wet and n not in rocks and n not in falls]
             heights.update({c: max(min(shore) - BANK, 0) if shore else 0 for c in body})
         for x, z0, z1 in _flights(falls):      # down from the upper water (north) to the lower, the cell's middle on the slope
             if (x, z0 - 1) in wet and (x, z1 + 1) in wet:
@@ -211,6 +213,8 @@ def table(place, zone):
     used = {c for row in letters for c in row} - {' '}
     out = {'floor': [''.join(row) for row in letters], 'floor_kinds': {letter: kind for kind, letter in LETTERS.items() if letter in used},
            'heights': [[heights.get((x, z), 0) for x in range(width)] for z in range(height)]}
+    if rocks:
+        out['searocks'] = [list(c) for c in sorted(rocks, key=lambda c: (c[1], c[0]))]
     if zone.get('kind') == 'cave' and not zone.get('walls'):
         out['walls'] = [''.join('r' if c == '#' else ' ' for c in row) for row in rows]
     tiles = place.get('tiles') or ()
