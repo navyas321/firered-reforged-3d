@@ -309,7 +309,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
         flows, still = acts.currents_laid(place, data[zone_id], pairs, part)
         faults += missed + unpaired + acts.current_faults(data[zone_id], flows)
     else:
-        flows, still = acts.currents(place, data[zone_id]["cells"], part), acts.currents_stopped(place, data[zone_id]["cells"], part)
+        own = not data[zone_id].get("source") and (len(data[zone_id]["cells"][0]), len(data[zone_id]["cells"])) == (len(place["tiles"][0]), len(place["tiles"]))
+        flows, still = acts.currents(place, data[zone_id]["cells"], part, own), acts.currents_stopped(place, data[zone_id]["cells"], part)
     if field:  # again, now that everybody stands where he stays: a walk starts from its actor's own cell
         again = walks.lay(found_walks, place, zone, made, file["rows"])
         laid = walks.Laid(again.walks, laid.named, again.faults)

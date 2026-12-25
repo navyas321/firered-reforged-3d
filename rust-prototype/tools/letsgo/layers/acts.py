@@ -97,12 +97,15 @@ def grass(place, zone, walked, pairs, ways=()):
 CURRENTS = {0x13: "waterfall", 0x50: "east", 0x51: "west", 0x52: "north", 0x53: "south"}
 
 
-def currents(place, rows, part=None):
+def currents(place, rows, part=None, own=False):
     """A made cell has no behaviour: FireRed's water, stretched from end to end over the zone's (or its part's), says the way of each
-    water cell. -> [[x, z, way]]."""
+    water cell. `own`: the zone is FireRed's place cell for cell (an added one), so each of its cells says its own, a waterfall's too, which
+    FireRed's collision leaves open and the zone therefore has as floor. -> [[x, z, way]]."""
     width = len(place["tiles"][0])
     ways = {(i % width, i // width): CURRENTS[b] for i, b in enumerate(place["behaviors"]) if b in CURRENTS}
     ways = {c: ways[c] for c in _own(place, ways)}
+    if own:
+        return [[x, z, way] for (x, z), way in sorted(ways.items(), key=lambda w: (w[0][1], w[0][0])) if rows[z][x] in ".~"]
     theirs = set(_own(place, [(i % width, i // width) for i, t in enumerate(place.get("terrains") or ()) if t == 2])) | set(ways)
     x0, z0, x1, z1 = part or (0, 0, max(map(len, rows)), len(rows))
     ours = [(x, z) for z in range(z0, min(z1, len(rows))) for x in range(x0, min(x1, len(rows[z]))) if rows[z][x] == "~"]
