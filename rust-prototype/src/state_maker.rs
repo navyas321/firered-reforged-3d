@@ -1063,7 +1063,9 @@ fn walked_into(about: &str, session: &Session, game: &mut Game, world: &World) {
     // (the event's own cell, the first it is laid on: a line wider than FireRed's walks the player on from where he stepped, pewter_museum-1)
     // (a line that shuts the water beside the way has cells there too: one walks into it on land, cerulean-2)
     let map = world.map(&game.map);
-    let cells: Vec<Cell> = people.coords.iter().filter(|c| c.script.ends_with(name)).map(|c| c.at).min_by_key(|c| map.elevation(*c) == 1).into_iter().collect();
+    let event: Vec<Cell> = people.coords.iter().filter(|c| c.script.ends_with(name)).map(|c| c.at).collect();
+    let near = |c: &Cell| event.first().map_or(0, |f| (c.0 - f.0).abs() + (c.1 - f.1).abs());
+    let cells: Vec<Cell> = event.iter().copied().min_by_key(|c| (map.elevation(*c) == 1, near(c))).into_iter().collect();
     // (nor on a trigger of another name: a step along its own line fires nothing, ssanne_2f_corridor-3)
     let free = |c: Cell| map.terrain_walkable(c) && !people.coords.iter().any(|t| t.at == c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
     if let Some((at, facing)) = before_trigger(&cells, game.position, game.facing, free) {
