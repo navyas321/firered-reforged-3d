@@ -5166,8 +5166,11 @@ fainted!".into(), id: None },
                     let far = (at - foe).xz().length();
                     assert!(far < last, "double {double}, battler {b}, step {step}: it walks away from the foe ({far:.2} after {last:.2})");
                     last = far;
-                    assert!(side != 0 || (at - red).xz().length() >= 0.6, "double {double}, battler {b}, step {step}: inside RED");
+                    assert!((at - red).xz().length() >= 0.6, "double {double}, battler {b}, step {step}: inside RED");
                 }
+                let start = walk_in_off(side, 0.);
+                let own = if side == 0 { Vec3::new(0.7, 0., 1.8) } else { Vec3::new(-0.7, 0., -1.8) };
+                assert!(start.distance(own) < 1e-4, "side {side} starts {start}, behind its own spot: the player's side is +z, the foe's -z");
                 assert_eq!(walk_in_off(side, 1.), Vec3::ZERO, "it ends on its spot");
             }
         }
