@@ -889,6 +889,8 @@ def seen_again(layer, place, zone, holders=()):
     walked = {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c in ".~"} | {tuple(c) for c in layer.get("open", [])}
     held = [tuple(c) for c in layer.get("stands", []) + layer.get("trees", [])] + [tuple(b["cell"]) for b in layer.get("blocked", [])]
     held += [tuple(c) for g in layer.get("gates", []) if g.get("shut") for c in g["cells"]] + [tuple(d["cell"]) for d in layer.get("doors_made", [])]
+    for ident in anchors.out_of_doors(place, cells, walked, layer.get("gates", []), [c for k, c in layer["cells"].items() if k.startswith("warp:")]):
+        layer["cells"][ident] = list(cells[ident])
     for ident in anchors.seeing(place, cells, walked, grid, (-1, -1), held, layer.get("triggers", []), set(holders), anchors.furnished(zone.get("furniture", []))):
         layer["cells"][ident] = list(cells[ident])
     # who was turned (the layer's face, or Let's Go's spot's) into one of them is turned to floor FireRed's way has
@@ -900,6 +902,12 @@ def seen_again(layer, place, zone, holders=()):
     for ident, way in anchors.turns(place, {k: tuple(v) for k, v in layer["cells"].items()}, floor,
                                     {i: layer.get("faces", {}).get(i) or spots.get(layer.get("spots", {}).get(i), {}).get("facing") for i in layer["cells"]}):
         layer.setdefault("faces", {})[ident] = way
+    for ident, cell, way in anchors.swimmers(place, {k: tuple(v) for k, v in layer["cells"].items()}, walked, grid,
+                                             {i: layer.get("faces", {}).get(i) or spots.get(layer.get("spots", {}).get(i), {}).get("facing") for i in layer["cells"]},
+                                             held):
+        layer["cells"][ident] = list(cell)
+        layer.setdefault("faces", {})[ident] = way
+        layer.get("spots", {}).pop(ident, None)
 
 
 def keep_rowed(layers, table):

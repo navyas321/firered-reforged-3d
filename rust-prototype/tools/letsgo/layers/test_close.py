@@ -921,3 +921,24 @@ def test_an_item_ball_on_the_only_floor_before_a_trainer_rolls_aside():
     close.seen_again(layer, fr, zone)
     ball = tuple(layer["cells"]["npc:2"])
     assert ball != (2, 1) and layer["cells"]["npc:1"] == [2, 0]
+
+
+def test_a_swimmer_put_on_land_goes_to_water_with_water_before_him():
+    """Cerulean Gym's Luis (12-25): Let's Go's pool is a channel, and FireRed's facing looks at its side."""
+    tiles = [[0] * 5] * 4
+    fr = {"id": "made", "tiles": tiles, "cells": [0] * 20, "terrains": [2] * 20,
+          "npcs": [{"local_id": 1, "at": [1, 1], "movement": "MOVEMENT_TYPE_FACE_LEFT", "trainer_sight": "1", "graphics": "OBJ_EVENT_GFX_SWIMMER_M_WATER"}]}
+    zone = {"cells": [".....", "..~..", "..~..", "....."], "spots": []}
+    layer = {"cells": {"npc:1": [4, 3]}}
+    close.seen_again(layer, fr, zone)
+    assert layer["cells"]["npc:1"] in ([2, 1], [2, 2]) and layer["faces"]["npc:1"] == ("south" if layer["cells"]["npc:1"] == [2, 1] else "north")
+
+
+def test_nobody_stands_in_a_shut_door_s_own_cells():
+    """The hideout's lift key Rocket (12-25): laid on a door's spot, the shutter over him."""
+    fr = {"id": "made", "tiles": [[0] * 5] * 5, "cells": [0] * 25,
+          "npcs": [{"local_id": 3, "at": [4, 0], "movement": "MOVEMENT_TYPE_FACE_DOWN", "trainer_sight": "1", "graphics": "OBJ_EVENT_GFX_ROCKET_M"}]}
+    zone = {"cells": ["#...#", "#...#", ".....", ".....", "....."], "spots": []}
+    layer = {"cells": {"npc:3": [2, 1], "warp:2,4": [2, 4]}, "gates": [{"cells": [[1, 1], [2, 1], [3, 1]], "make": "shutter", "shut": True, "opens": []}]}
+    close.seen_again(layer, fr, zone)
+    assert layer["cells"]["npc:3"] == [2, 2]

@@ -525,6 +525,56 @@ def unblocked(place, cells, floor):
     return moved
 
 
+def swimmers(place, cells, walked, grid, faced, held=()):
+    """A trainer FireRed has in water whom the zone has on land, or in water with no water before him, is put on the nearest water with water
+    before him and floor beside him (to talk from), turned to that water: Let's Go's pools are channels, and FireRed's own facing may look
+    at their side. `faced` {event: side}. -> [(event, cell, side)]."""
+    rows, sides = place.get("tiles") or [], {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
+    water = {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "~"}
+    land = {tuple(c) for c in walked} - water
+    out = []
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        here = cells.get(ident)
+        if here is None or int(n.get("trainer_sight") or 0) <= 0 or not place.get("terrains") or not place["terrains"][n["at"][1] * len(rows[0]) + n["at"][0]] & 2:
+            continue
+        taken = {tuple(c) for i, c in cells.items() if i != ident and not i.startswith("trigger:")} | {tuple(c) for c in held}
+        open_water, here = water - taken, tuple(here)
+        step = lambda c, w: (c[0] + w[0], c[1] + w[1])
+        face = sides.get(faced.get(ident))
+        if here in water and face and step(here, face) in open_water:
+            continue
+        looks = list(ways(n.get("movement"))) + [w for w in sides.values() if w not in ways(n.get("movement"))]
+        best = [(abs(c[0] - here[0]) + abs(c[1] - here[1]), looks.index(w), c[1], c[0], w) for c in open_water for w in looks
+                if step(c, w) in open_water and any(step(c, d) in land - taken for d in sides.values())]
+        if best:
+            _, _, z, x, way = min(best)
+            out.append((ident, (x, z), next(name for name, w in sides.items() if w == way)))
+    return out
+
+
+def out_of_doors(place, cells, walked, gates, starts):
+    """Nobody stands in a shut door's own cells (a shutter drawn over him, never reached): he goes to the nearest free floor outside every
+    shut gate that is walked to from a way in (`starts`). Moves `cells`; -> the ids moved."""
+    shut = {tuple(c) for g in gates if g.get("shut") for c in g["cells"]}
+    doors = {tuple(c) for g in gates if g.get("shut") and g.get("make") == "shutter" for c in g["cells"]}
+    floor = {tuple(c) for c in walked} - shut
+    reached = set()
+    for start in starts:
+        reached.update(set(distances(floor, tuple(start))) & floor)      # a door's cell need not be walked: from its mat
+    moved = []
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        here = cells.get(ident)
+        if here is None or tuple(here) not in doors or str(n.get("graphics", "")).endswith(THINGS + OBSTACLES):
+            continue
+        free = reached - {tuple(c) for c in cells.values()} - {tuple(s) for s in starts}
+        if free:
+            cells[ident] = min(free, key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
+            moved.append(ident)
+    return moved
+
+
 def seeing(place, cells, walked, grid, entrance, held=(), lines=(), keep=(), under=()):
     """A trainer who sees no floor on any way he looks, where FireRed has floor on one, goes to the nearest free cell of his part of the
     room that sees as far as FireRed's on one of those ways (else the nearest that sees any floor). A swimmer stays on water. Where
