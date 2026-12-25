@@ -666,7 +666,7 @@ pub(super) fn setup(
         DirectionalLight {
             illuminance: 3400.,
             color: Color::srgb(1., 0.97, 0.9),
-            shadows_enabled: true,
+            shadows_enabled: sun_casts(std::env::var_os("FR3D_NO_SUN_SHADOW")),
             ..default()
         },
         bevy::light::CascadeShadowConfigBuilder {
@@ -7527,5 +7527,20 @@ mod room_pitch_tests {
         let unmeasured = firered_native_prototype::riding::view_of("no such place", Some(true)).unwrap();
         assert!((super::ROOM_PITCH_MOST - degrees("room_pitch_most")).abs() < 1e-4, "the steepest a room is raised to");
         assert!((unmeasured.pitch - degrees("room_pitch")).abs() < 1e-4, "a room with no measured camera: {}", unmeasured.pitch.to_degrees());
+    }
+}
+
+/// The sun casts its shadows unless a picture tool asks for the same view without them (`FR3D_NO_SUN_SHADOW` set): the one
+/// measurement that says whether a mark on a thing is the shadow map's.
+fn sun_casts(off: Option<std::ffi::OsString>) -> bool {
+    off.is_none()
+}
+
+#[cfg(test)]
+mod sun_tests {
+    #[test]
+    fn the_suns_shadows_are_off_only_when_a_tool_asks() {
+        assert!(super::sun_casts(None));
+        assert!(!super::sun_casts(Some("1".into())));
     }
 }
