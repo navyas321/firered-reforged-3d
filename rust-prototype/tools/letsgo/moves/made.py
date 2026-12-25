@@ -134,6 +134,8 @@ def bent(e, first, slots):
     two = [first] + ([mask] if mask and mask.get('file') else [])
     if len(two) == 2:
         e['picture']['second'] = named(mask)
+    if 'said' in e:     # the further pictures, joined by the block's words (`bend_join`)
+        e['pictures'] = {s['slot']: named(s) for s in slots if s.get('file') and s.get('slot') in (1, 2)}
     if all(s.get('wrap') and None not in s['wrap'] for s in two):
         e['picture']['wrap'] = [s['wrap'] for s in two]
     slide = [list(k) for k in e.get('slide') or [[1.0, 1.0, 0.0, 0.0]] * 2]
@@ -396,12 +398,16 @@ def lay(files, infos, out_dir):
                 continue
             words, further = e.pop('said', None), e.pop('pictures', {})
             if 'bend' in e:
-                # A map and a mask, as stored: nothing of theirs is joined, shaped or painted.
+                # A map and a mask: nothing of theirs is shaped or painted.
                 e.pop('combine', None)
+                if words and two_colours(e):
+                    e['combine'] = 'mix'
                 for one in (e['picture'], e['picture'].get('second')):
                     if one:
                         sampled(one, infos.get(name, {}), out_dir)
                         one['linear'] = True
+                if words:
+                    bend_join(e, words, further, infos.get(name, {}), out_dir)
                 continue
             apart = {k: v for k, v in (words or {}).items() if 'BlendType' not in k}
             if apart == (words or {}):
@@ -415,6 +421,60 @@ def lay(files, infos, out_dir):
                 if not shows_at_border(name, kept, out_dir):
                     e.clear()
                     e.update(kept)
+
+
+def bend_join(e, words, further, infos, out_dir):
+    """A distortion emitter is a plain one with picture 0 taken out: the scene stands where its colour was and 1 where its alpha
+    was. Pictures 1 and 2 join that 1 by their alpha words (cut to 1 only at the end) into the mask's alpha, the mask keeps picture
+    1's colour (the two colours are mixed over the scene by it), and where the shift is masked their alphas' product is `scale`. A
+    map whose alpha channel says whole (2) does not scale the shift by its alpha."""
+    from PIL import Image
+    from . import bd_particles
+    picture = e['picture']
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+
+    def held(one, k):
+        with Image.open(os.path.join(out_dir, one['file'])) as img:
+            image = img.convert('RGBA')
+        info = infos.get(one['file'].rsplit('/', 1)[-1][:-len('.png')])
+        if info and info['map'] != SAME and one['file'].startswith('pictures/'):
+            image = mapped(image, info['map'])
+        return bd_particles.picture_of(image, words, k)[1].convert('RGBA')
+
+    def saved(image, stem):
+        rel = 'made/pictures/%s.png' % stem
+        image.save(os.path.join(out_dir, rel))
+        return {'file': rel, 'across': 1, 'down': 1, 'frames': 1, 'linear': True}
+
+    stem = lambda one: one['file'].rsplit('/', 1)[-1][:-len('.png')]
+    if int(words.get('_AlphaTexture0Channel', 0)) == 2:
+        with Image.open(os.path.join(out_dir, picture['file'])) as img:
+            whole = img.convert('RGBA')
+        whole.putalpha(255)
+        picture['file'] = saved(whole, stem(picture) + '-whole')['file']
+    if not further or not any('BlendType' in word for word in words):
+        return
+    ones = [(k, further[k], held(further[k], k)) for k in (1, 2) if k in further]
+    size = ones[0][2].size
+    alphas = [[v / 255 for v in image.getchannel('A').resize(size).getdata()] for _k, _one, image in ones]
+    joined, product = [1.0] * len(alphas[0]), [1.0] * len(alphas[0])
+    for (k, _one, _image), alpha in zip(ones, alphas):
+        blend = min(words.get('_AlphaTexture%dBlendType' % k, 0), 2)
+        joined = [(a * b, a + b, a - b)[blend] for a, b in zip(joined, alpha)]
+        product = [a * b for a, b in zip(product, alpha)]
+
+    def grey(values):
+        out = Image.new('L', size)
+        out.putdata([round(min(1.0, max(0.0, v)) * 255) for v in values])
+        return out
+
+    told = ' '.join('%s:%d' % (stem(one), words.get('_AlphaTexture%dBlendType' % k, 0)) for k, one, _image in ones)
+    name = stem(ones[0][1]) + '-bend' + hashlib.md5((told + str(sorted(words.items()))).encode()).hexdigest()[:8]
+    mask = Image.merge('RGBA', (*ones[0][2].convert('RGB').split(), grey(joined))) if ones[0][0] == 1 else \
+        Image.merge('RGBA', (*[grey(joined)] * 3, grey(joined)))
+    picture['second'] = {**(picture.get('second') or {}), 'file': saved(mask, name)['file'], 'linear': True}
+    if e.get('bend_masked'):
+        picture['scale'] = saved(Image.merge('RGBA', (*[grey(product)] * 3, grey(product))), name + '-scale')
 
 
 def draw_picture(name, e, words, further, infos, out_dir):

@@ -2773,6 +2773,15 @@ mod tests {
         assert_eq!(about_middle([2., 3., 0.5, 0.], [false, false]), [2., 3., 0.5, 0.], "a repeating one lies as it says");
     }
 
+    /// AQUA JET's glass: the scene and its picture's colour, taken from the second colour to the first.
+    #[test]
+    fn a_bent_parts_two_colours_are_mixed_over_the_scene_and_its_picture() {
+        let out = bend_colour([0.2, 0.4, 0.6], [0.1; 3], [0.676, 1., 1.], [0., 0., 0.187]);
+        for (got, want) in out.into_iter().zip([0.203, 0.5, 0.756]) {
+            assert!((got - want).abs() < 2e-3, "{out:?}");
+        }
+    }
+
     #[test]
     fn a_bent_parts_strength_goes_by_its_own_keys_over_its_life() {
         let rise = [[0., 0.05], [0.9, 1.]];

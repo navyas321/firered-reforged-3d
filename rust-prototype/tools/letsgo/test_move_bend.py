@@ -49,7 +49,7 @@ def test_its_second_picture_is_its_mask_and_no_other_picture_rule_touches_it():
     assert e['picture']['second']['file'] == 'pictures/disc.png'
     assert e['picture']['wrap'] == [['clamp', 'clamp'], ['clamp', 'clamp']]
     assert [k[:2] for k in e['slide']] == [[1.0, 1.0], [2.0, 1.0]]
-    assert not any(k in e['picture'] for k in ('mask', 'shapes', 'tiles', 'drawn')) and 'pictures' not in e
+    assert not any(k in e['picture'] for k in ('mask', 'shapes', 'tiles', 'drawn'))
     lost = record([MAP, {'slot': 1}])
     assert made.not_drawn(lost) == {"an emitter's distortion mask is not read"}
 
@@ -58,7 +58,7 @@ def test_its_pictures_are_kept_as_stored_and_it_is_no_open_card(tmp_path):
     os.makedirs(tmp_path / 'pictures')
     for name in ('map', 'disc'):
         Image.new('RGBA', (4, 4), (255, 123, 0, 255)).save(tmp_path / 'pictures' / (name + '.png'))
-    e = record([MAP, MASK], colour_2=[[0.0, 0.0, 0.0, 1.0]])
+    e = record([MAP, MASK])
     files = {'f': [e]}
     info = {'map': lg_particle_same(), 'fmt': 0x0b01}
     made.lay(files, {'f': {'map': info, 'disc': info}}, str(tmp_path))
