@@ -1,0 +1,104 @@
+"""Everyone shows from play's camera: the judge's shapes, written here."""
+import math
+
+import numpy as np
+
+import sight
+
+OPEN = (math.radians(32), 10.5)
+BOX = (math.atan2(9.12 - 1.0, 7.24), math.hypot(9.12 - 1.0, 7.24))
+
+
+def box(x0, x1, z0, z1, top):
+    p = lambda x, y, z: (x, y, z)
+    faces = []
+    for a, b, c, d in ((p(x0, 0, z0), p(x1, 0, z0), p(x1, top, z0), p(x0, top, z0)), (p(x0, 0, z1), p(x1, 0, z1), p(x1, top, z1), p(x0, top, z1)),
+                       (p(x0, top, z0), p(x1, top, z0), p(x1, top, z1), p(x0, top, z1)), (p(x0, 0, z0), p(x0, 0, z1), p(x0, top, z1), p(x0, top, z0)),
+                       (p(x1, 0, z0), p(x1, 0, z1), p(x1, top, z1), p(x1, top, z0))):
+        faces += [(a, b, c), (a, c, d)]
+    return faces
+
+
+def zone_of(width, height, shut=()):
+    rows = ["".join("#" if (x, z) in shut else "." for x in range(width)) for z in range(height)]
+    return {"kind": "town", "cells": rows, "width": width, "height": height, "doors": [], "joins": []}
+
+
+def place_of(width, height, npcs):
+    return {"tiles": ["." * width] * height, "cells": [0] * (width * height), "behaviors": [0] * (width * height), "npcs": npcs, "coords": []}
+
+
+def judged(zone, place, layer, faces, view=OPEN):
+    room = sight.hidden_feet.Room(zone, np.array(faces, float), 1.15)
+    return room, sight.found(layer, place, zone, lambda c, ball: sight.shows(room, c, view, ball))
+
+
+def npc(i, at, graphics="SAILOR", movement="MOVEMENT_TYPE_FACE_DOWN", sight_=0):
+    return {"local_id": i, "at": list(at), "graphics": "OBJ_EVENT_GFX_" + graphics, "movement": movement, "trainer_sight": str(sight_)}
+
+
+def test_the_sailor_steps_out_from_behind_the_fir():
+    zone, fir = zone_of(48, 34), box(38.78, 40.25, 27.75, 29.25, 2.46)
+    walk = {"actor": 5, "kind": "short", "ends": [{"from": [39, 27], "to": [40, 27]}]}
+    layer = {"cells": {"npc:5": [39, 27], "npc:7": [38, 27]}, "walks": [walk], "blocked": [{"cell": [39, 28], "what": "tree"}], "trees": [[38, 27]]}
+    room = sight.hidden_feet.Room(zone, np.array(fir, float), 1.15)
+    assert sight.grade(room, (39, 27), OPEN) == sight.GONE
+    _, (moved, left) = judged(zone, place_of(48, 34, [npc(5, (39, 27), movement="MOVEMENT_TYPE_WANDER_LEFT_AND_RIGHT"), npc(7, (38, 27), "CUT_TREE")]), layer, fir)
+    assert (moved, left) == (["npc:5"], [])
+    assert layer["cells"]["npc:5"] == [40, 27]
+    assert walk["ends"][0] == {"from": [40, 27], "to": [41, 27]}
+
+
+def test_a_wall_of_let_s_go_s_model_moves_a_person_too():
+    zone, wall = zone_of(30, 30), box(11.0, 14.0, 15.0, 15.3, 1.8)
+    layer = {"cells": {"npc:1": [12, 14]}}
+    room, (moved, left) = judged(zone, place_of(30, 30, [npc(1, (12, 14), "WORKER_M")]), layer, wall, BOX)
+    assert (moved, left) == (["npc:1"], []) and layer["cells"]["npc:1"][1] < 14
+    assert sight.shows(room, tuple(layer["cells"]["npc:1"]), BOX)
+
+
+def test_one_met_across_a_counter_stays_and_is_named():
+    zone = zone_of(20, 20)
+    layer = {"cells": {"npc:1": [5, 5]}}
+    _, (moved, left) = judged(zone, place_of(20, 20, [npc(1, (5, 5), "CLERK")]), layer, box(4, 7, 5.75, 6.5, 2.5))
+    assert (moved, left) == ([], [("npc:1", sight.COUNTER_REASON)]) and layer["cells"]["npc:1"] == [5, 5]
+
+
+def test_a_trainer_keeps_his_line():
+    zone = zone_of(30, 20)
+    layer = {"cells": {"npc:1": [5, 5]}}
+    place = place_of(30, 20, [npc(1, (5, 5), "YOUNGSTER", "MOVEMENT_TYPE_FACE_RIGHT", 3)])
+    wall = box(4.4, 5.9, 5.75, 6.5, 2.5) + box(8.0, 9.0, 4.0, 5.2, 1.0)
+    _, (moved, left) = judged(zone, place, layer, wall)
+    at = tuple(layer["cells"]["npc:1"])
+    assert moved == ["npc:1"] and all(zone["cells"][at[1]][at[0] + d] == "." for d in (1, 2, 3))
+
+
+def test_a_ball_moves_from_behind_a_plant():
+    zone = zone_of(20, 20)
+    layer = {"cells": {"npc:1": [5, 5]}}
+    _, (moved, left) = judged(zone, place_of(20, 20, [npc(1, (5, 5), "ITEM_BALL")]), layer, box(4.8, 6.2, 5.6, 6.2, 1.2))
+    assert (moved, left) == (["npc:1"], [])
+
+
+def test_no_free_cell_leaves_him_named():
+    shut = {(x, z) for x in range(10) for z in range(10)} - {(4, 4), (5, 4)}
+    zone = zone_of(10, 10, shut)
+    layer = {"cells": {"npc:1": [4, 4]}}
+    _, (moved, left) = judged(zone, place_of(10, 10, [npc(1, (4, 4))]), layer, box(3, 7, 4.75, 5.5, 2.5))
+    assert (moved, left) == ([], [("npc:1", sight.NO_CELL)])
+
+
+def test_those_left_are_named_with_a_reason_and_no_other():
+    zone = zone_of(30, 20)
+    layer = {"cells": {"npc:1": [5, 5], "npc:2": [15, 5], "npc:3": [20, 15]}}
+    place = place_of(30, 20, [npc(1, (5, 5), "CLERK"), npc(2, (15, 5), "NURSE"), npc(3, (20, 15))])
+    faces = box(4, 7, 5.75, 6.5, 2.5) + box(14, 17, 5.75, 6.5, 2.5) + box(19, 22, 15.75, 16.5, 2.5)
+    _, (moved, left) = judged(zone, place, layer, faces)
+    assert moved == ["npc:3"] and left == [("npc:1", sight.COUNTER_REASON), ("npc:2", sight.COUNTER_REASON)]
+
+
+def test_nobody_is_moved_into_a_way_s_one_cell():
+    floor = {(x, 0) for x in range(5)} | {(x, 2) for x in range(5)} | {(2, 1)}
+    ways = [{(0, 0)}, {(0, 2)}]
+    assert sight.parts(floor, (2, 1), ways) and not sight.parts(floor, (0, 1), ways) and not sight.parts(floor, (3, 0), ways)
