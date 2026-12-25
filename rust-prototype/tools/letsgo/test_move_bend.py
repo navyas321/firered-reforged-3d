@@ -142,3 +142,49 @@ def test_a_map_whose_alpha_channel_says_whole_is_kept_whole(tmp_path):
     # STEALTH ROCK's rocks: the map's own alpha does not scale the shift.
     e = joined(tmp_path, [MAP, MASK], {'_AlphaTexture0Channel': 2})
     assert pixel(tmp_path, e['picture']) == (200, 100, 0, 255)
+
+
+def shifting(more=()):
+    """A made-up emitter marked 0x908 = 2: the first picture shifts where the second is read."""
+    floats = [(0x100, 0.2), (0x104, 0.1)] + [(0x680 + 4 * i, v) for i, v in enumerate((0.5, 0, 0, 0.0, 1.0, 0, 0, 1.0))]
+    return block(floats=floats + list(more), ints=[(0x74, 2)], bytes_=[(0x908, 2), (0x909, 1)])
+
+
+def shifted_record(slots):
+    e = lg_particles.emitter('wave', shifting())
+    return made.merge({}, {'f': [e]}, {'x/f': {'emitters': [{'name': 'wave', 'slots': slots}]}})['files']['f'][0]
+
+
+RED = {'file': 'flow', 'slot': 0, 'wrap': ['repeat', 'repeat'], 'repeat': [1, 3]}
+SEEN = {'file': 'smoke', 'slot': 1, 'wrap': ['clamp', 'clamp'], 'repeat': [2, 1]}
+
+
+def test_a_shifting_emitter_is_no_distortion_of_the_scene_and_reads_its_strength():
+    e = lg_particles.emitter('wave', shifting())
+    assert 'bend' not in e and not e.get('unread')
+    assert [round(v, 2) for v in e['shift']] == [0.2, 0.1]
+    assert [[t, v] for t, v in e['bend_over']] == [[0.0, 0.5], [1.0, 1.0]]
+    assert not made.not_drawn(e)
+
+
+def test_what_is_seen_is_the_second_picture_and_the_first_only_shifts_it():
+    e = shifted_record([RED, SEEN])
+    assert e['picture']['file'] == 'pictures/smoke.png' and e['picture']['second']['file'] == 'pictures/flow.png'
+    assert e['picture']['wrap'] == [['clamp', 'clamp'], ['repeat', 'repeat']]
+    assert [k[:2] for k in e['slide']] == [[2.0, 1.0], [1.0, 3.0]]
+    assert not any(k in e['picture'] for k in ('mask', 'shapes', 'tiles'))
+
+
+def test_the_shifting_map_is_kept_as_sampled_and_never_painted(tmp_path):
+    os.makedirs(tmp_path / 'pictures')
+    for name in ('flow', 'smoke'):
+        Image.new('RGBA', (4, 4), (255, 0, 0, 255)).save(tmp_path / 'pictures' / (name + '.png'))
+    e = shifted_record([RED, SEEN])
+    made.lay({'f': [e]}, {'f': {n: {'map': made.SAME, 'fmt': 0x0b01} for n in ('flow', 'smoke')}}, str(tmp_path))
+    assert e['picture']['second']['linear'] and 'pictures' not in e and 'said' not in e
+    assert not made.not_drawn(e)
+
+
+def test_a_shifting_emitter_with_one_picture_is_left_as_it_was():
+    e = shifted_record([RED])
+    assert 'shift' not in e and e['picture']['file'] == 'pictures/flow.png'
