@@ -105,6 +105,7 @@ def keep_rooms(place, zone, layer):
         return (ax - bx) ** 2 + (ay - by) ** 2 - there  # the room holding most of it already, then the nearer one
 
     moved, taken = 0, set()
+    beds = anchors.furnished(zone.get("furniture", []))      # nobody is put into furniture while the room has other floor
     for i, j in enumerate(_match(held, ours, cost)):
         theirs, mine = held[i]
         room = ours[j]
@@ -114,6 +115,8 @@ def keep_rooms(place, zone, layer):
             free = room - taken - {tuple(v) for k, v in layer["cells"].items() if k not in events}
             if not free:
                 continue
+            if ident.startswith("npc:"):
+                free = free - beds or free
             cell = min(free, key=lambda c: (sum((a - b) ** 2 for a, b in zip(_within(c, room), want)), c[1], c[0]))
             moved += tuple(layer["cells"][ident]) not in room
             layer["cells"][ident] = list(cell)

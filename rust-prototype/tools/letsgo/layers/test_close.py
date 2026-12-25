@@ -978,3 +978,19 @@ def test_one_the_gate_puts_across_is_never_put_into_furniture():
     two = cells(furnished={shelf})
     close.widen([two])
     assert tuple(two["layer"]["cells"]["npc:2"]) not in (shelf, (5, 0)) and two["layer"]["cells"]["npc:2"][0] < 3
+
+
+def test_a_story_line_takes_no_cell_where_a_cut_tree_already_parts_the_ways():
+    """Vermilion (12-25): the yard behind the Gym's tree got a second ticket check of its own."""
+    room = floor(".......",
+                 "###.###",
+                 ".......")
+    ticket = lambda **more: case("ticket", room, {"cells": {"trigger:1,0": [6, 0]}, "triggers": []}, {"warp:0,0": (0, 0), "warp:0,2": (0, 2)}, {},
+                                 lines={"trigger:1,0"}, **more)
+    assert (3, 1) not in close._trees_stand(ticket(cut_trees={(3, 1)}))["floor"]
+    one = ticket(cut_trees={(3, 1)})
+    close.widen([one])
+    assert one["layer"]["triggers"] == []
+    two = ticket()
+    close.widen([two])
+    assert two["layer"]["triggers"], "with no tree the line has to part them"

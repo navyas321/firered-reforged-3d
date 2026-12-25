@@ -698,13 +698,22 @@ def _drop_gate(case):
         layer.setdefault("gates", []).append({"cells": [list(c) for c in sorted(cells)], "model": None, "make": "barrier", "opens": [{"flag": flag, "set": True}], "shut": True})
 
 
+def _trees_stand(case):
+    """A story line's ways are parted with every cut tree standing, as FireRed judged them: the line takes no cell to part what a tree
+    already does (Vermilion's (40,29): a second ticket check far from the pier, for the Gym's yard behind its tree)."""
+    if case["kind"] == "cut" or not case.get("lines"):
+        return case
+    trees = {tuple(c) for c in case["layer"].get("trees", [])} | case.get("cut_trees", set())
+    return dict(case, floor=case["floor"] - trees)
+
+
 def widen(cases):
     """held.leaks' cases, each widened in its layer. -> [(place, kind, why)] left open."""
     out = []
     for case in cases:
         if case.get("hops"):  # a named hop is a pad of the zone like any other
             case = dict(case, pads=[*case.get("pads", ()), *case["hops"]])
-        case = _one_way(_house_walls(case))
+        case = _trees_stand(_one_way(_house_walls(case)))
         before = copy.deepcopy(case["layer"])
         was = {tuple(before["cells"][i]) for i in case["people"]}
         had = _lost(case, before, was)
@@ -987,6 +996,8 @@ def lay(world, maps, field=None, hand=None):
         case["watched"] = checks.watched(maps[case["place"]], case["layer"]["cells"])
         case["under"] = underfoot(maps[case["place"]], case["layer"], case["people"])
         case["furnished"] = anchors.furnished(zones[case["layer"]["zone"]].get("furniture", []))
+        case["cut_trees"] = {tuple(case["layer"]["cells"]["npc:%d" % n["local_id"]]) for n in maps[case["place"]].get("npcs", [])
+                             if str(n.get("graphics", "")).endswith("CUT_TREE") and "npc:%d" % n["local_id"] in case["layer"]["cells"]}
         case["until"] = next((n["until"] for n in maps[case["place"]].get("npcs", []) if n.get("until") and "npc:%d" % n["local_id"] in case["people"]), None)
         # where Let's Go's water has no current FireRed's keeps apart, a gate stands until the flag that stops the current
         stops = field and case["kind"] == "strength" and case["layer"].get("currents") and walks.stops(field, "%s_OnTransition" % maps[case["place"]].get("source"))
