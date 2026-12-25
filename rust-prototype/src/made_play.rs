@@ -407,6 +407,19 @@ fn node_height(node: u32) -> f32 {
     }
 }
 
+/// The sprite drawn `units` nearer the eye of a camera turned as `camera` is, along its line of view.
+fn toward_eye(s: &mut made_move::Sprite, units: f32, camera: Quat) {
+    if units == 0. {
+        return;
+    }
+    let by = camera * Vec3::Z * (units * made_move::UNIT);
+    let moved = |p: [f32; 3]| (Vec3::from(p) + by).to_array();
+    s.pos = moved(s.pos);
+    for point in &mut s.strip {
+        point.0 = moved(point.0);
+    }
+}
+
 /// A move's soft card thins where it meets the scene, as a field effect's does.
 const MOVES_FADE: bool = true;
 
@@ -611,9 +624,10 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
     let quad = made.quad.get_or_insert_with(|| meshes.add(card_mesh())).clone();
     // How many particles of each emitter have been ordered from their file's place.
     let mut ordered: HashMap<(String, usize), usize> = HashMap::new();
-    for (s, files) in sprites {
+    for (mut s, files) in sprites {
         let Some(emitter) = files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
         let Some(picture) = emitter.picture.as_ref() else { continue };
+        toward_eye(&mut s, emitter.toward_eye, turned);
         let strip = !s.strip.is_empty();
         // A card at the lens melts, where its emitter says how near (BILL's scene).
         let near = emitter.near_fade.map_or(1., |fade| made_move::near_fade_at(fade, camera.translation.distance(Vec3::from(s.pos))));
@@ -1139,6 +1153,24 @@ mod tests {
         assert!(a.angle_between(b) < 1e-4, "it turned with the eye: {a:?} {b:?}");
         // With no whole turn of the emitter's it lies in the emitter's frame, turned about its own normal.
         assert!(a.angle_between(Quat::from_rotation_z(0.5)) < 1e-4, "{a:?}");
+    }
+
+    #[test]
+    fn a_part_that_is_drawn_nearer_the_eye_moves_along_the_view_by_its_own_number() {
+        // VINE WHIP's hit spark, 30 units nearer the eye than the foe's middle where it is placed.
+        let mut s = made_move::Sprite {
+            file_place: None,
+            file: "f".into(), emitter: 0, pos: [0., 1., -3.], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: made_move::Blend::Over,
+            second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
+            lens: false, strip: vec![([0., 0., 0.], [1.; 4])], lie: None, apart: None, bend: 1.,
+        };
+        super::toward_eye(&mut s, 30., Quat::IDENTITY);
+        assert!((s.pos[2] + 2.7).abs() < 1e-5 && (s.strip[0].0[2] - 0.3).abs() < 1e-5, "{:?}", s.pos);
+        // an eye that looks the other way
+        super::toward_eye(&mut s, 30., Quat::from_rotation_y(std::f32::consts::PI));
+        assert!((s.pos[2] + 3.).abs() < 1e-5, "{:?}", s.pos);
+        super::toward_eye(&mut s, 0., Quat::IDENTITY);
+        assert!((s.pos[2] + 3.).abs() < 1e-5);
     }
 
     /// A stretched card's long side is its way, rolled about it to the eye: HYPER BEAM's streaks, flown along nearly toward the

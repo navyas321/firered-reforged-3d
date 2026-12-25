@@ -175,6 +175,8 @@ def emitter(name, block):
     slide = _slide(block)
     if slide:
         e['slide'] = slide
+    if _f(block, 0xd8):         # the particle is drawn this far (game units) toward the eye: its program adds it to the view depth
+        e['toward_eye'] = round(_f(block, 0xd8), 3)
     if block[0x899] == 0:       # no depth test (the render state from 0x898: blend on, depth test, its way, depth write): a reading
         e['through'] = True
     # The turn a particle is born with, three angles from 0x700. Only the half turn about the line of sight is read (the lower jaw

@@ -890,6 +890,13 @@ def test_an_emitter_without_depth_test_says_so():
     assert 'through' not in lg_particles.emitter('made', block(bytes_=[(0x899, 1)]))
 
 
+def test_an_emitter_says_how_far_toward_the_eye_it_is_drawn():
+    # VINE WHIP's hit spark (30): placed at the foe's middle, its program draws it that far nearer the eye (0x0d8).
+    assert lg_particles.emitter('made', block(floats=[(0xd8, 30.0)]))['toward_eye'] == 30.0
+    assert lg_particles.emitter('made', block(floats=[(0xd8, -80.0)]))['toward_eye'] == -80.0
+    assert 'toward_eye' not in lg_particles.emitter('made', block())
+
+
 def test_a_half_turn_at_birth_turns_the_card_half_way_round():
     # Changed: this held the move. Crunch (242): the lower jaw's teeth are the upper's picture, born turned half way round about
     # the line of sight. The hold took Hyper Fang too, which was seen right, so the turn is played: the card's turn at birth.
