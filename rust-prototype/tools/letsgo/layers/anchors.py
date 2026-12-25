@@ -211,7 +211,9 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
                 held.add(spot["cell"])
                 used.add(spot["id"])
                 cells[e["id"]], spot_of[e["id"]] = spot["cell"], spot["id"]
-    landmarks = [e for e in all_events if e["id"] in cells]
+    # A hidden item is no landmark: its spots are taken in the order met, whatever place each stood for, so one far off carries all beside it
+    # (Route 12's last Cut tree went 40 cells up the route, and from there onto the pier).
+    landmarks = [e for e in all_events if e["id"] in cells and not e["id"].startswith("hidden:")] or [e for e in all_events if e["id"] in cells]
     taken = set(cells.values())
     unplaced = []
     side = sides(all_events, cells, fr_walked, fr_ledges, ground, zone.get("ledges"))

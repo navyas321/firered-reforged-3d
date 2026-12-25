@@ -34,6 +34,10 @@ const MAP: &str = "route25_sea_cottage";
 const BY_CLEFAIRY: Cell = Cell(9, 6);
 const AT_COMPUTER: Cell = Cell(4, 6);
 const BY_BILL: Cell = Cell(7, 7);
+/// Where the player stands for the ticket: a step south of BILL the man where he stands, else FireRed's cell.
+fn by_bill(man: Option<Cell>) -> Cell {
+    man.map_or(BY_BILL, |at| at.offset(SOUTH))
+}
 /// Route 25's door to the cottage is the cell (51, 4): the player stands below it and walks north onto it.
 const BELOW_DOOR: Cell = Cell(51, 5);
 /// Where FireRed's cell `at` of `map` lies in the world that runs: on Let's Go's zone the layer's cell for it, else itself.
@@ -64,6 +68,8 @@ enum Stage {
     Computer,
     Man,
     Ticket,
+    /// The take only: the last frames after the ticket.
+    Filmed,
     South,
     Done,
 }
@@ -478,17 +484,12 @@ pub(super) fn drive(
                 sm.check("BILL the man stands at (7, 6)", person(BILL_MAN).is_some_and(|a| a.present && (s.world.laid.is_some() || a.at == Cell(7, 6))), String::new());
                 shot(sm, &mut c, 4);
             }
-            // The take ends here (S3: BILL the man stands in the room), once every frame it asked for is on disk.
-            if sm.promo.is_some() && sm.t >= 150 {
-                sm.rolling = false;
-                if sm.saved + sm.unsaved.len() as u32 == sm.asked {
-                    sm.check("every frame of the take is on disk", sm.unsaved.is_empty() && sm.saved > 0, format!("{} saved of {}: {:?}", sm.saved, sm.asked, sm.unsaved));
-                    finish(sm, &path, &session, &mut exit);
-                }
-                return;
-            }
             if sm.t == 150 {
-                s.place(MAP, BY_BILL, Some(NORTH));
+                if sm.promo.is_some() {
+                    sm.approach = Some((by_bill(person(BILL_MAN).map(|a| a.at)), NORTH));
+                } else {
+                    s.place(MAP, BY_BILL, Some(NORTH));
+                }
                 sm.next(Stage::Ticket);
             }
         }
@@ -516,7 +517,17 @@ pub(super) fn drive(
                 sm.check("the ticket's flags are set", [0x234, 0x235, 0x031].iter().all(|f| session.state.events.flag_get(*f)), String::new());
                 sm.check("his line says the ticket", sm.lines.iter().any(|l| l.contains("s.s. ticket")), format!("{:?}", sm.lines));
                 sm.check("no end line was said in the cottage", !sm.lines.iter().any(|l| l.contains(END_LINE)), format!("{:?}", sm.lines));
-                sm.next(Stage::South);
+                sm.next(if sm.promo.is_some() { Stage::Filmed } else { Stage::South });
+            }
+        }
+        // The take ends with the S.S. TICKET held, once every frame it asked for is on disk.
+        Stage::Filmed => {
+            if sm.t >= 60 {
+                sm.rolling = false;
+                if sm.saved + sm.unsaved.len() as u32 == sm.asked {
+                    sm.check("every frame of the take is on disk", sm.unsaved.is_empty() && sm.saved > 0, format!("{} saved of {}: {:?}", sm.saved, sm.asked, sm.unsaved));
+                    finish(sm, &path, &session, &mut exit);
+                }
             }
         }
         // With the ticket: Cerulean City's south way, then Route 5, where the smoke ends once the player stands there free.
@@ -671,6 +682,13 @@ impl super::reel::FrameCount for BillSmoke {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The take walks RED to BILL where the made room has him, not to FireRed's cell.
+    #[test]
+    fn the_ticket_is_taken_a_step_south_of_bill_where_he_stands() {
+        assert_eq!(super::by_bill(Some(super::Cell(9, 4))), super::Cell(9, 5));
+        assert_eq!(super::by_bill(None), super::Cell(7, 7));
+    }
+
 
     /// `--promo` asks for a fixed step a frame: `--fps` with no number after it, or one that is not a finite number above 0 ("inf" would make the step 0 and stall the take), stops the run, named (main.rs
     /// would read no step from it and the take would run on the frame's own time).

@@ -1,0 +1,14 @@
+{
+ "id": "gym-stands-seated",
+ "areas": [
+  "t003gym01",
+  "t004gym01",
+  "t006gym01",
+  "t008gym01",
+  "t009gym01",
+  "t011gym01"
+ ],
+ "changes": "Each gym's file names the people Let's Go seats in its stands",
+ "gains": "Needed for the stands to be filled",
+ "at": "2.1.4"
+}

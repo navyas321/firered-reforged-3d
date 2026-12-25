@@ -4047,11 +4047,10 @@ def test_no_piece_of_firered_s_furniture_is_shrunk_under_eight_tenths_of_its_siz
 @pytest.mark.parametrize('behavior, span, donor, at', [
     (0x85, 1, 'com_pc_map_01', 1.5), (0x85, 2, 'com_pc_map_01', 2.0),
     (0x93, 2, 'whiteboard', 2.0), (0x8E, 3, 'whiteboard', 2.5),
-    (0x93, 1, 'signboard_keiziban', 1.5)])
+    (0x93, 1, 'whiteboard', 1.5), (0x85, 1, 'com_pc_map_01', 1.5)])
 def test_a_map_and_a_wide_board_hang_at_their_own_size_on_the_middle_of_their_cells(behavior, span, donor, at):
-    """The region map is never shrunk to a cell; a board FireRed draws over two cells or more is Let's Go's whiteboard whole, one cell's is
-    the notice board."""
-    widths = {'com_pc_map_01': 1.52, 'whiteboard': 2.23, 'signboard_keiziban': 0.95}
+    """The region map and the board are never shrunk to a cell, nor traded for a smaller piece (D-1786)."""
+    widths = {'com_pc_map_01': 1.52, 'whiteboard': 2.23}
 
     class Fake:
         low, size, wide = {}, {}, {}
@@ -4063,6 +4062,22 @@ def test_a_map_and_a_wide_board_hang_at_their_own_size_on_the_middle_of_their_ce
     asked = [('act', {'cell': [1 + i, 0], 'behavior': behavior}) for i in range(span)]
     out, _ = make_zone.make_things(asked, zone, None, None, None, Fake(), 'nowhere', print)
     assert [(p['model'], p['at'][0], p['scale']) for p in out] == [(donor, at, [1, 1, 1])]
+
+
+@pytest.mark.parametrize('behavior, wide, beside, at', [
+    (0x93, 2.23, [], 4.5),            # nothing beside: on the middle of its cell, over the wall cells beside it
+    (0x93, 2.23, [3], 5.5),           # a picture west of it: one cell east
+    (0x93, 2.23, [5], 3.5),           # a picture east of it: one cell west
+    (0x85, 1.52, [3], 5.5),
+    (0x93, 2.23, [3, 6], 4.5),        # both sides taken as near: no near place clears it but further off
+])
+def test_a_wide_hung_thing_moves_off_the_hung_thing_beside_it_by_the_fewest_cells(behavior, wide, beside, at):
+    from world import made_furniture
+    got = made_furniture.cleared(4.5, wide, set(beside))
+    if beside == [3, 6]:
+        assert not any(c < got + wide / 2 and c + 1 > got - wide / 2 for c in beside) and abs(got - 4.5) == 3
+    else:
+        assert got == at
 
 
 def test_water_outside_every_zone_s_box_goes_to_the_nearest_zone():
@@ -4480,3 +4495,19 @@ def test_a_run_naming_two_of_four_places_with_rocks_in_the_sea_leaves_nothing_wa
     assert not [line for line in said if 'refused' in line], said
     assert bare.report(str(world), said.append, only=['a', 'b']) == {}
     assert sorted(f.name for f in (world / 'models').iterdir()) == ['a.json', 'b.json']
+
+def test_a_seated_person_s_spot_is_no_thing_of_the_zone_s_model(tmp_path, monkeypatch):
+    """The stands' people stop no map: the spot says who sits there, under a key nothing makes a piece of."""
+    monkeypatch.syspath_prepend(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from world import spots
+    row = {'at': (100.0, 0.0, 100.0), 'yaw': 90.0, 'scale': (1, 1, 1), 'strings': ['chairwait01'], 'mark': None, 'who': (1, 77)}
+    seats = spots.spots('A', {1: [row]}, (0, 0), 4, 4, models={77: 'tr0065_00_oldf'})
+    assert seats[0]['sits'] == 'tr0065_00_oldf'
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: None, folder(tmp_path / 'tex')))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'A.json').write_text(json.dumps(dict(origin=[0, 0], width=4, height=4, spots=seats)))
+    said = []
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == [], 'no thing is named, so there is nothing to make'
+    assert not any('refused' in line for line in said), said

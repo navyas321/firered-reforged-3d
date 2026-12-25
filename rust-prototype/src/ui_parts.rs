@@ -1277,6 +1277,10 @@ mod tests {
     /// is the same size whatever its word (a status coming or going moves nothing beside it).
     #[test]
     fn every_status_is_one_badge_of_one_size_in_its_own_colour() {
+        // (the bar beside it, at FireRed's two thresholds: yellow from half down, red from a fifth down)
+        for (hp, want) in [(100u16, t::HP_OK), (51, t::HP_OK), (50, t::HP_MID), (21, t::HP_MID), (20, t::HP_LOW), (1, t::HP_LOW)] {
+            assert_eq!(hp_colours(hp, 100).1, want, "{hp} of 100");
+        }
         let fonts = Fonts { bold: Handle::default(), medium: Handle::default() };
         let mut seen = Vec::new();
         for (status, want) in [(0u32, None), (3, Some("SLP")), (1 << 3, Some("PSN")), (1 << 7, Some("PSN")), (1 << 4, Some("BRN")), (1 << 5, Some("FRZ")), (1 << 6, Some("PAR"))] {

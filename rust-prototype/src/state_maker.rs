@@ -179,6 +179,18 @@ pub struct Place {
     pub map: String,
     pub cell: [i32; 2],
     pub facing: [i32; 2],
+    /// The made cell the player stands on, where the recipe names one (the generator takes it from the layers' own list of free cells,
+    /// `layers/starts.py`): FireRed's `cell` is then not laid by rule.
+    #[serde(default)]
+    pub made: Option<[i32; 2]>,
+}
+
+/// Where a recipe's player stands: on a made world (`laid` is FireRed's cell as the world lays it) the made cell it names, else that.
+fn start_cell(place: &Place, laid: Option<Cell>) -> Cell {
+    match laid {
+        Some(by_rule) => place.made.map_or(by_rule, |m| Cell(m[0], m[1])),
+        None => Cell(place.cell[0], place.cell[1]),
+    }
 }
 
 /// The request in the command line: `--make-state <route file>#<id> --out <path> [--from <state>]`: with `--from`, leg `<id>`'s `makes` over
@@ -317,7 +329,7 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
     // The leg ends where its play would have left the player: the map's own spawn (the cell the game puts him on arriving).
     if let Some(map) = place {
         let m = world.maps.iter().find(|m| m.id == map).ok_or_else(|| format!("{map} is no map"))?;
-        recipe.place = Some(Place { map, cell: [m.spawn.0, m.spawn.1], facing: [0, 1] });
+        recipe.place = Some(Place { map, cell: [m.spawn.0, m.spawn.1], facing: [0, 1], made: None });
     }
     Ok(recipe)
 }
@@ -935,7 +947,7 @@ fn apply(recipe: &Recipe, fast: Option<&FastPlan>, session: &mut Session, game: 
         let map = world.maps.iter().find(|m| m.id == place.map).ok_or_else(|| format!("{} is no map", place.map))?;
         // On a made world FireRed's cell is the made world's own.
         let cell = Cell(place.cell[0], place.cell[1]);
-        let cell = world.laid.as_ref().map_or(cell, |laid| laid.cell_before(map, cell, Cell(place.facing[0], place.facing[1])));
+        let cell = start_cell(place, world.laid.as_ref().map(|laid| laid.cell_before(map, cell, Cell(place.facing[0], place.facing[1]))));
         // (a talk's recipe may name the thing talked to: `beside` stands the player next to it)
         // (and an arrival stands in its doorway)
         if !map.terrain_walkable(cell) && !recipe.about.contains(" (press A)") && !map.warps.iter().any(|w| w.at == cell) {
@@ -1226,6 +1238,16 @@ mod tests {
     }
     /// The Pewter Aide's scene is FireRed original's (Modern gives the RUNNING SHOES at the start and settles it): a scene that says
     /// `rules` is made under them, so the trigger is there to walk into.
+    #[test]
+    fn a_recipe_that_names_its_made_cell_starts_there() {
+        let mut place: Place = serde_json::from_value(serde_json::json!({"map": "pallet", "cell": [1, 2], "facing": [0, -1]})).unwrap();
+        assert_eq!(start_cell(&place, Some(Cell(5, 6))), Cell(5, 6));
+        assert_eq!(start_cell(&place, None), Cell(1, 2));
+        place.made = Some([7, 8]);
+        assert_eq!(start_cell(&place, Some(Cell(5, 6))), Cell(7, 8));
+        assert_eq!(start_cell(&place, None), Cell(1, 2), "no made world: FireRed's");
+    }
+
     #[test]
     fn a_scene_s_start_can_be_under_firered_original_s_rules() {
         let (world, intro) = (world(), intro());
