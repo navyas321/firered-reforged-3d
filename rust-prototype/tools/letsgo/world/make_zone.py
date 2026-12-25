@@ -3298,11 +3298,11 @@ def room_walls(world, zone, dress, cells):
     black = next((n for n, m in enumerate(donor[0]['materials']) if m.get('name', '').startswith(BACKDROP)), None)
     if black is None:
         shape, theirs, folder = made_gates.own('bm_combg_made', 1)
-        model, settings = made_rooms.model_of(made_rooms.lid(rows, height, skirt.BORDER_REACH, skirt.BORDER_REACH_SOUTH), 0, (shape, theirs))
+        model, settings = made_rooms.model_of(made_rooms.lid(rows, height, skirt.BORDER_REACH, skirt.BORDER_REACH_SOUTH, pitch), 0, (shape, theirs))
         lid, more = made_piece(world, model, (shape, settings, Pictures(world, folder)), zone)
         shutil.rmtree(folder, ignore_errors=True)
     else:
-        model, settings = made_rooms.model_of(made_rooms.lid(rows, height, skirt.BORDER_REACH, skirt.BORDER_REACH_SOUTH), black, (donor[0], donor[1]))
+        model, settings = made_rooms.model_of(made_rooms.lid(rows, height, skirt.BORDER_REACH, skirt.BORDER_REACH_SOUTH, pitch), black, (donor[0], donor[1]))
         lid, more = made_piece(world, model, (donor[0], settings, donor[2]), zone)
     return [dict(piece, dress='wall'), dict(lid, dress='wall')], files | more, found
 
