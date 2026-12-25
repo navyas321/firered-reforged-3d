@@ -183,8 +183,6 @@ pub(super) struct Particle {
     pub wrap: Vec4,
     /// x: how the second picture's alpha joins the first's (`made_move::Picture::joined`); y: its colour (`joined_colour`).
     pub join: Vec4,
-    /// x, y: the shift now of a picture that only shifts the other (`Emitter::shift`), in shares of the picture; z: it does.
-    pub shift: Vec4,
     /// x: the cells over which the particle thins as the solid scene comes up behind it (0: it does not). y: it lies in the made
     /// world. z, w: its fade by the view angle.
     pub soft: Vec4,
