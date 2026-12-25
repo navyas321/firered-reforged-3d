@@ -282,6 +282,19 @@ fn said(app: &App) -> Option<&str> {
     app.world().resource::<Simulation>().game.dialogue.as_ref().and_then(|(_, pages, at)| pages.get(*at)).map(String::as_str)
 }
 
+/// The line up in the box, kept and printed once, and its speaker.
+fn hear(app: &App, heard: &mut String, speakers: &mut std::collections::BTreeSet<String>) {
+    let Some((tag, ..)) = app.world().resource::<Simulation>().game.dialogue.as_ref() else { return };
+    let line = said(app).unwrap_or_default().replace('\n', " ");
+    if line != *heard {
+        println!("PROOF LINE {tag:?} at {} | {line}", app.world().resource::<Field>().standing_at());
+        *heard = line;
+    }
+    if !tag.is_empty() && speakers.insert(tag.clone()) {
+        println!("PROOF SPEAKER {tag} | {}", said(app).unwrap_or_default().replace('\n', " "));
+    }
+}
+
 /// The rig's own app with the start `spec`'s world, game and state in it, or why the scene is not judged.
 fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::TestPath), End> {
     let mut game = Game::new_game(&on.world, &on.intro);
@@ -602,19 +615,10 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         // (A too while a script waits on a screen of its own, the Hall of Fame's: no line of the field's is up then)
         let screen = matches!(app.world().resource::<Field>().waiting, Some(Host::WaitState));
         let press = asked.is_none() && n % 4 == 0 && (screen || waits_for_a_message(&app) || app.world().resource::<Simulation>().game.dialogue.is_some());
+        // (heard before the A that closes it too: a box of one page that came up this tick is gone after the frame)
+        hear(&app, &mut heard, &mut speakers);
         run_frame(&mut app, press);
-        if let Some((tag, ..)) = app.world().resource::<Simulation>().game.dialogue.as_ref() {
-            let line = said(&app).unwrap_or_default().replace('\n', " ");
-            if line != heard {
-                println!("PROOF LINE {tag:?} at {} | {line}", app.world().resource::<Field>().standing_at());
-                heard = line;
-            }
-        }
-        if let Some((tag, ..)) = app.world().resource::<Simulation>().game.dialogue.as_ref().filter(|(tag, ..)| !tag.is_empty()) {
-            if speakers.insert(tag.clone()) {
-                println!("PROOF SPEAKER {tag} | {}", said(&app).unwrap_or_default().replace('\n', " "));
-            }
-        }
+        hear(&app, &mut heard, &mut speakers);
         // (a box the game itself put up, with no script behind it, is closed by the player's A, as in play: not by the field's)
         if n % 4 == 2 && asked.is_none() && !app.world().resource::<Field>().active() && app.world().resource::<Simulation>().game.dialogue.is_some() {
             tick(&mut app, Input { direction: None, run: false, interact: true });
