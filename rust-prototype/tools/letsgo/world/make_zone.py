@@ -4389,11 +4389,17 @@ def undrawn(zone, drawn, layers):
 
 
 BACKDROP = 'bm_combg'      # Let's Go's black plane under and over what a room does not show
+FRAME = 'base_frame'      # the frame of a room's walls (its top stands cells above the floor; a strip of it lies on the floor too)
 
 
 def ground_drawn(model, origin):
-    """The cells a room's own model draws something under, its black backdrop not counted."""
-    return skirt.covered(t for t in triangles(model, origin) if not model['materials'][t[0]]['name'].startswith(BACKDROP))
+    """The cells a room's own model draws something under, its black backdrop not counted, nor the top of its wall frame (a cell under
+    that alone is inside the wall, BUG-5d77d7e4)."""
+    def floor(t):
+        name = model['materials'][t[0]]['name']
+        return not name.startswith(BACKDROP) and not (name.startswith(FRAME) and min(c[1] for c in t[1]) > 1)
+
+    return skirt.covered(t for t in triangles(model, origin) if floor(t))
 
 
 def never_shown(world, name, zone):
