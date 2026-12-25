@@ -112,7 +112,7 @@ def sequence(d):
 def camera(root_dir, stem):
     """One camera's frames from its animation file: {fps, frames, fov, near, far, position: [[x, y, z]] (metres), rotation: [[x, y, z, w]]}.
     Group 1 of the file holds the lens (near, far, field of view in radians, aspect, each a fixed track), group 2 the transform tracks
-    (slot 0 the rotation, slot 2 the position, each a track of the kinds gfbanm.py reads)."""
+    (slot 0 the rotation, slot 2 the position, slot 4 the up, slot 6 the point looked at, each a track of the kinds gfbanm.py reads)."""
     return camera_of(open(os.path.join(root_dir, stem + '.gfbcama'), 'rb').read(), stem)
 
 
@@ -141,9 +141,55 @@ def camera_of(d, stem):
     pos = gfbanm._vec_track(move.scalar(2, 'B'), move.table(3), frames)
     assert rot and pos, f'{stem}: a transform track is missing'
     fov = lens_value(4)
+    position = [v for _f, v in expand(pos, frames)]
+    turns = [q for _f, q in expand(rot, frames)]
+    if move.scalar(6, 'B') and len(set(turns)) == 1:
+        point = [v for _f, v in expand(gfbanm._vec_track(move.scalar(6, 'B'), move.table(7), frames), frames)]
+        ups = gfbanm._vec_track(move.scalar(4, 'B'), move.table(5), frames)
+        turns = aimed(turns[0], position, point, [v for _f, v in expand(ups, frames)] if ups else None)
     return dict(fps=fps, frames=frames, near=in_metres(lens_value(0)), far=in_metres(lens_value(2)), fov=round(fov, 6) if isinstance(fov, float) else [round(v, 6) for v in fov],
-                position=[[round(c * CM, 5) for c in v] for _f, v in expand(pos, frames)],
-                rotation=[[round(c, 6) for c in q] for _f, q in expand(rot, frames)])
+                position=[[round(c * CM, 5) for c in v] for v in position],
+                rotation=[[round(c, 6) for c in q] for q in turns])
+
+
+def aimed(start, position, point, ups):
+    """A camera's turn at every frame: it looks from `position` to `point`. The file's one turn `start` is the first frame's pose;
+    one that does not look at the point there is the file's own framing and is kept at every frame (the evolution's cameras).
+    `ups` (where the file gives one that is not zero) is what the picture's up leans to; elsewhere the start's own lean is kept."""
+    def turned(q, v):
+        x, y, z, w = q
+        t = (2 * (y * v[2] - z * v[1]), 2 * (z * v[0] - x * v[2]), 2 * (x * v[1] - y * v[0]))
+        return (v[0] + w * t[0] + y * t[2] - z * t[1], v[1] + w * t[1] + z * t[0] - x * t[2], v[2] + w * t[2] + x * t[1] - y * t[0])
+
+    def dot(a, b):
+        return sum(i * j for i, j in zip(a, b))
+
+    def lean(flat, up):
+        return math.atan2(-dot(up, turned(flat, (1, 0, 0))), dot(up, turned(flat, (0, 1, 0))))
+
+    looks = [tuple(a - b for a, b in zip(at, eye)) for eye, at in zip(position, point)]
+    if not all(math.hypot(*way) > 1e-6 for way in looks):
+        return [start] * len(position)
+    if dot(turned(start, (0, 0, -1)), looks[0]) < math.cos(math.radians(0.5)) * math.hypot(*looks[0]):
+        return [start] * len(position)
+    ups = ups if ups and any(math.hypot(*up) > 1e-6 for up in ups) else None
+    own = lean(looking(looks[0]), turned(start, (0, 1, 0)))
+    out, last = [], start
+    for i, way in enumerate(looks):
+        up = ups[i] if ups and math.hypot(*ups[i]) > 1e-6 else None
+        if way == looks[0] and up is None:
+            q = start
+        else:
+            flat = looking(way)
+            half = (lean(flat, up) if up else own) / 2
+            x, y, z, w = flat
+            s, c = math.sin(half), math.cos(half)
+            q = (x * c + y * s, y * c - x * s, z * c + w * s, w * c - z * s)
+        if dot(q, last) < 0:
+            q = tuple(-v for v in q)
+        out.append(q)
+        last = q
+    return out
 
 
 def scalar_track(kind, tt):
