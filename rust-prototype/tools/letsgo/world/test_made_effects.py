@@ -201,11 +201,11 @@ def test_a_floor_mist_the_game_fades_by_depth_wears_its_grain_once(tmp_path, mon
     monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: reading)
 
     def export(m, r, wanted, out_dir, seen, saved):
-        Image.new('RGBA', (4, 4), (51, 51, 51, 51)).save(out_dir + '/noise.png')
+        Image.new('RGBA', (64, 64), (60, 60, 60, 60)).save(out_dir + '/noise.png')
         return {(name, form): name for name, form in wanted}
 
     def elsewhere(particles, data, r, out_dir):
-        Image.new('RGBA', (8, 8), (200, 200, 200, 200)).save(out_dir + '/puffs.png')
+        Image.new('RGBA', (128, 128), (200, 200, 200, 200)).save(out_dir + '/puffs.png')
         return {0: {'picture': 'puffs', 'slot': 1, 'file': 'puffs', 'cells': 4, 'across': 2, 'down': 2, 'frames': 4}}, {}
 
     monkeypatch.setattr(import_letsgo_effects, 'export_pictures', export)
@@ -214,11 +214,17 @@ def test_a_floor_mist_the_game_fades_by_depth_wears_its_grain_once(tmp_path, mon
     e, = json.loads((world / 'effects.json').read_text())['effects']['ef_a']['emitters']
     assert (e['picture']['across'], e['picture']['down'], e['picture']['frames']) == (2, 2, 4), e['picture']
     with Image.open(world / 'effects' / e['picture']['file']) as img:
-        assert img.convert('RGBA').size == (8, 8)
-        # The colour is the puff broken by its grain once; the see-through is the puff's own: the grain thinning it too left a
-        # quarter of the mist, patches on the water where Let's Go lays a veil over the whole floor.
-        assert img.convert('RGBA').getpixel((5, 4)) == (40, 40, 40, 200)
-        assert img.convert('RGBA').getpixel((5, 6)) == (40, 40, 40, 200)    # whole: the game fades it at the floor
+        made = img.convert('RGBA')
+        assert made.size == (128, 128)
+    # The colour is the puff broken by its grain once. The see-through is the grain's over the whole card, faded to nothing at the
+    # card's rim: a puff's own left most of its card clear, and about 130 cards on the floor lay as white patches, not a veil.
+    assert made.getpixel((32, 32))[:3] == (47, 47, 47)
+    card = made.crop((64, 64, 128, 128)).getchannel('A')
+    cover = list(card.getdata())
+    assert sum(v > 25 for v in cover) >= 0.6 * len(cover)
+    assert sum(v > 127 for v in cover) <= 0.05 * len(cover)
+    assert all(card.getpixel((x, y)) == 0 for x in range(64) for y in (0, 63)) and all(card.getpixel((x, y)) == 0 for y in range(64) for x in (0, 63))
+    assert 0.15 <= sum(cover) / len(cover) / 255 <= 0.22
 
 
 def test_an_emitter_whose_picture_lies_in_a_battle_effect_s_file_wears_it(tmp_path, monkeypatch):
@@ -263,7 +269,7 @@ def test_a_soft_emitter_keeps_its_picture_whole_and_says_soft():
     e = {'name': 'mist', 'draw': None, 'soft': 1.0, 'spin': 0.5, 'fall': [0.0, -0.01, 0.0], 'picture': {'file': 'pictures/noise.png'}}
     made_effects.grain(made, e, slots, {}, str(out))
     with Image.open(out / e['picture']['file']) as img:
-        assert img.convert('RGBA').getpixel((1, 3))[3] > 0      # nothing cut off under the middle
+        assert img.convert('RGBA').getpixel((1, 2))[3] > 0      # nothing cut off under the middle (row 3 is the card's rim)
     assert e['spin'] == 0.5 and e['fall'] == [0.0, -0.01, 0.0] and e['soft'] == 1.0
 
 
