@@ -1,0 +1,7 @@
+{
+  "id": "moves-cards-wisp",
+  "areas": ["moves"],
+  "changes": "A few faint points at a card's border are no edge",
+  "gains": "Poison Fang, Overheat and Synthesis with Brilliant Diamond's own effects",
+  "at": "2.2.0"
+}
