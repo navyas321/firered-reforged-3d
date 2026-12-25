@@ -280,7 +280,16 @@ def _model_mesh(d, model, base):
         stored, full = _PICTURE[form]
         uv = [[round(v / full, 4) + 0.0 for v in struct.unpack_from(stored, d, first + stride * i)] for i in range(count)]
     tris = list(struct.unpack_from('<%d%s' % (indices, 'H' if wide == 1 else 'I'), d, base + face))
-    return {'pos': pos, 'uv': uv, 'tris': tris} if max(tris, default=count) < count else None
+    if max(tris, default=count) >= count:
+        return None
+    mesh = {'pos': pos, 'uv': uv, 'tris': tris}
+    # The points' own alpha (four bytes, the last): a mesh fades where its file says, the beam to nothing at its end on the target.
+    if b'_c0' in found and found[b'_c0'][0] == 0x010b:
+        _, first, stride = found[b'_c0']
+        alpha = [round(d[first + stride * i + 3] / 255, 4) + 0.0 for i in range(count)]
+        if min(alpha) < 1.0:
+            mesh['alpha'] = alpha
+    return mesh
 
 
 def primitives(d):
