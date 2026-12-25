@@ -150,6 +150,26 @@ def our_world(maps, zones, layers, targets, gone=frozenset()):
     return floors, jumps, starts
 
 
+def doors_shut(maps, zones, layers, field):
+    """[(place, warp, "not reached" or "not laid")] of each door, stair and pad FireRed's walk comes to and the made one does not, every
+    gate open and nobody standing in either (who stands in a way is another test's)."""
+    empty = {name: dict(place, npcs=[]) for name, place in maps.items()}
+    theirs = flood(*their_world(empty, field, set()))
+    ours = flood(*our_world(empty, zones, layers, set()))
+    out = []
+    for name, place in sorted(maps.items()):
+        # (the link rooms and the Centers' upper floors are left out of the game)
+        for at in sorted({tuple(w["at"]) for w in place.get("warps", []) if not (things.LEFT_OUT.search(name) or things.LEFT_OUT.search(str(w.get("map"))))}):
+            if (name, at) not in theirs:
+                continue
+            made = [(x["zone"], tuple(x["cells"]["warp:%d,%d" % at])) for x in layers if x["firered"] == name and "warp:%d,%d" % at in x["cells"]]
+            if not made:
+                out.append((name, at, "not laid"))
+            elif not any(m in ours for m in made):
+                out.append((name, at, "not reached"))
+    return out
+
+
 def talked_from(cell, counter=()):
     out = {(cell[0] + x, cell[1] + y) for x, y in STEPS}
     out |= {(cell[0] + 2 * x, cell[1] + 2 * y) for x, y in STEPS if (cell[0] + x, cell[1] + y) in counter}
