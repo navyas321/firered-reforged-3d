@@ -365,6 +365,8 @@ pub struct Emitter {
     pub radial: f32,
     pub orbit: [f32; 3],
     pub speed_share: Option<f32>,
+    /// Let's Go: the share of its whole first speed (the way out and the push) a particle may lose by chance.
+    pub speed_random: f32,
     /// Its particles thin where the solid scene is closer than this many cells behind them (Let's Go's mist).
     pub soft: Option<f32>,
 }
@@ -1520,6 +1522,7 @@ impl Made {
         }
         // The share of its speed this particle keeps, and the way straight out from the emitter.
         let keeps = e.speed_share.map_or(1., |low| low + (1. - low) * r(15));
+        let kept = 1. - e.speed_random * r(22);
         let from_middle = if start == [0.; 3] { way } else { start };
         let far = from_middle.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
         // Unity's axes are mirrored as the game's points are: x turns over, and with it the turns about y and z.
@@ -1528,7 +1531,7 @@ impl Made {
         // Where the emitter itself has moved to: by the particle's birth, or by now where the particle goes with it.
         let moved = along_path(&e.path, if follows { when } else { born } - s.at - e.delay);
         let mut own: [f32; 3] = std::array::from_fn(|a| {
-            let speed = out_of[a] * keeps + e.direction[a] * e.push;
+            let speed = (out_of[a] * keeps + e.direction[a] * e.push) * kept;
             start[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + velocity[a] * age + from_middle[a] / far * e.radial * age
         });
         if orbit != [0.; 3] {
