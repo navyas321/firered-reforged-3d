@@ -1934,6 +1934,7 @@ fn main() {
         .add_plugins(cpu_copies::GpuWatch { on: qa })
         .add_plugins(picture_share::PictureShare)
         .insert_resource(sky_band::SkyBand::new(qa && !stutter_smoke))
+        .add_systems(PostUpdate, world_material::roof_shadows.after(bevy::transform::TransformSystems::Propagate).after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).before(bevy::camera::visibility::VisibilitySystems::CheckVisibility))
         .add_systems(PostUpdate, sky_band::note.after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).before(cpu_copies::release))
         .add_systems(PostUpdate, (cpu_copies::release, cpu_copies::restore).chain().after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).after(bevy::asset::AssetEventSystems))
         .init_resource::<letsgo_material::MipWork>()

@@ -93,6 +93,14 @@ class AfterTheFirstFilm(unittest.TestCase):
         self.assertEqual(T.motion_name('bd0001', 'ev0330_bd0001'), 'ev0330_bd0001_motion01.gfbanm')
         self.assertEqual(T.motion_name('tr0001', 'ev0330_tr0001'), 'ev0330_tr0001_motion01_p.gfbanm')
 
+    def test_a_plain_partner_wears_no_hairstyle_and_its_eyelids_are_up(self):
+        names = ['bd0001_00_bodySkin', 'bd0001_00_eyelid00Skin', 'bd0001_00_tailSkin_vis', 'bd0001_01_tailSkin_vis',
+                 'bd0001_00_hair00Skin_vis', 'bd0001_00_hair07Skin_vis']
+        standing = {'bd0001_00_eyelid00Skin': False, 'bd0001_00_bodySkin': True}
+        self.assertEqual(sorted(T.not_worn(names, standing)),
+                         ['bd0001_00_eyelid00Skin', 'bd0001_00_hair00Skin_vis', 'bd0001_00_hair07Skin_vis', 'bd0001_01_tailSkin_vis'])
+        self.assertEqual(T.not_worn(['tr0006_00_hairSkin', 'pm0033_00_bodySkin'], {}), set())
+
     def test_lets_gos_own_camera_is_kept_beside_the_turned_one(self):
         manifest = dict(camera=dict(position=[[0.0, 0.0, 0.0]] * 700, rotation=[[0.0, 0.0, 0.0, 1.0]] * 700), clips=[])
         T.own_camera(manifest)

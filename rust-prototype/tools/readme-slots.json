@@ -2,8 +2,8 @@
  {
   "slot": 0,
   "title": "hero",
-  "caption": "Cerulean City, your Pokémon beside you",
-  "how": "shots",
+  "caption": "Surfing on LAPRAS off Route 19",
+  "how": "reel title",
   "image": "docs/screenshots/readme-hero.jpg",
   "reused_from": null,
   "retake": true
@@ -66,9 +66,9 @@
  },
  {
   "slot": 4,
-  "title": "Surfing the open sea",
-  "caption": "Surfing LAPRAS across the open sea",
-  "how": "shots",
+  "title": "A Gym Leader's battle",
+  "caption": "Facing MISTY in the Cerulean Gym",
+  "how": "reel frame",
   "image": "docs/screenshots/readme-4.jpg",
   "reused_from": null,
   "retake": true
@@ -85,8 +85,8 @@
  {
   "slot": 6,
   "title": "Day and night",
-  "caption": "Night falls on Route 4",
-  "how": "shots",
+  "caption": "Playing as GREEN, the girl, as night falls on Pallet Town",
+  "how": "reel frame",
   "image": "docs/screenshots/readme-6.jpg",
   "reused_from": null,
   "retake": true

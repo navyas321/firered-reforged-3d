@@ -1,0 +1,9 @@
+{
+  "id": "current-step-placed",
+  "areas": [
+    "r020d0105_1"
+  ],
+  "changes": "A step FireRed has on a current lies on that current",
+  "gains": "Seafoam Islands pushes a surfer back at the mouth of its current pocket, not eight rows away",
+  "at": "2.1.4"
+}

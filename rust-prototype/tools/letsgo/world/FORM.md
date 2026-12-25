@@ -111,7 +111,7 @@ grid on that side lands on that cell of `to`, if it is walked there. Joined grid
 Of two things Let's Go puts in one spot for its two versions (the bedroom's dolls) a zone holds the Pikachu game's alone (D-1542): a row marked for the Eevee game is left out.
 
 A `plant` that is a patch of tall grass also carries `cells`, every cell the patch covers: its one model is a clump of one cell, and the maker
-stands it on each. `object` and `plant` also carry `turn` (degrees about y, anticlockwise seen from above) and `scale` `[x, y, z]`, where the
+stands it on each. A thing Let's Go stands only while a condition of its own holds says `conditioned`; one of those whose own clip fades it away is not stood over walked cells (it stands lifted). `object` and `plant` also carry `turn` (degrees about y, anticlockwise seen from above) and `scale` `[x, y, z]`, where the
 source gives them. `facing` is left out where the source gives none. `<n>` counts from 0 within a zone and kind, in the source's row order, so
 an id stays the same from one making to the next. `cell` of a spot may be blocked (a person behind a counter, a sign).
 

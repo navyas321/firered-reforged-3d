@@ -319,6 +319,8 @@ pub(super) struct Field {
     seeker_waved: Vec<u16>,
     encounters: firered_native_prototype::encounter::EncounterState,
     cries: firered_native_prototype::encounter::AmbientCry,
+    /// The map and cell he stood on last frame: the step from it to this one may splash (`sound_hooks::splashes`).
+    splash_from: Option<(String, firered_native_prototype::Cell)>,
     wild_mon: Option<firered_native_prototype::core::Pokemon>,
     wild_party_slot: usize,
     /// Team slots that fought the current wild foe, as a bit set (D-42 shared experience).
@@ -610,6 +612,7 @@ impl Field {
             seeker_waved: Vec::new(),
             encounters: firered_native_prototype::encounter::EncounterState::seeded(seed),
             cries: Default::default(),
+            splash_from: None,
             wild_mon: None,
             wild_party_slot: 0,
             participants: 0,
@@ -740,6 +743,10 @@ impl Field {
     /// to know who has not yet been fought and watches the way (flight_field.rs, FL-10).
     pub(super) fn trainer_of(&self, script: &str) -> Option<u16> {
         Vm::start(&self.data, script).ok().and_then(|vm| vm.peek_trainer(&self.data))
+    }
+    /// The map's present objects whose script battles `trainer`: his own figures, whoever started the battle.
+    pub(super) fn objects_of_trainer(&self, trainer: u16) -> Vec<u16> {
+        self.actors.actors.iter().filter(|a| a.present && self.trainer_of(&a.object.script) == Some(trainer)).map(|a| a.object.local_id).collect()
     }
     /// A trainer's sighting scene is under way (the player has no control; no other scene starts).
     pub fn sighting(&self) -> bool {
@@ -1537,6 +1544,7 @@ fn start_trainer_battle(
         .find(|a| a.present && a.object.local_id == field.selected && field.selected != 0)
         .map(|a| a.object.graphics.clone());
     battle.trainer_pic = Some(t.pic.clone()).filter(|p| !p.is_empty());
+    battle.foe_people = field.objects_of_trainer(trainer);
     battle.learn.clear();
     Ok(())
 }
@@ -1721,6 +1729,7 @@ fn start_double_battle(
             .map(|a| a.object.graphics.clone())
     });
     battle.trainer_pic = Some(t.pic.clone()).filter(|p| !p.is_empty());
+    battle.foe_people = field.objects_of_trainer(trainer);
     battle.learn.clear();
     battle.double_pick = None;
     Ok(())
@@ -3013,6 +3022,7 @@ pub(super) fn begin_wild_battle_as(
     battle.trainer_graphics = None;
     battle.trainer_graphics2 = None;
     battle.trainer_pic = None;
+    battle.foe_people.clear();
     battle.active = true;
     battle.integrated = true;
     // Persistence must wait for the world-party battle result.
@@ -4864,6 +4874,17 @@ pub(super) fn update(
     for hook in std::mem::take(&mut simulation.game.step_sounds) {
         sound.sounds.hook(hook);
     }
+    // SE_PUDDLE: one step over water underfoot, however he walks (grid or free movement).
+    let now = (&simulation.game.map, simulation.game.position);
+    if field.splash_from.as_ref().is_none_or(|(map, at)| (map, *at) != now) {
+        if let Some((map, at)) = field.splash_from.replace((now.0.clone(), now.1)) {
+            let step = (at.0 - now.1.0).abs().max((at.1 - now.1.1).abs()) == 1 && &map == now.0 && simulation.game.sky.is_none();
+            let under = |cell| simulation.world.map(&map).behavior(cell);
+            if step && firered_native_prototype::sound_hooks::splashes(under(at), under(now.1)) {
+                sound.sounds.hook("puddle");
+            }
+        }
+    }
     // PlaySpinSound: each step the spinner floor carries him.
     if std::mem::take(&mut simulation.game.spun) {
         sound.sounds.effect("SE_M_RAZOR_WIND2");
@@ -5491,6 +5512,8 @@ pub(super) fn update(
                             });
                             #[cfg(test)]
                             println!("{}", scene_proof::walk_line(u16::from(id as u8), address, field.actors.stands(id, &simulation.game), way.as_deref()));
+                            #[cfg(test)]
+                            scene_proof::hide_due(u16::from(id as u8), firered_native_prototype::actors::ends_hidden(&field.data.bytes, address));
                             match way {
                                 Some(way) => {
                                     let way = firered_native_prototype::actors::keep_delays(way, &field.data.bytes, address);

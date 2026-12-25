@@ -1,0 +1,14 @@
+{
+  "id": "story-ways-open",
+  "areas": [
+    "r023d0101",
+    "r023d0102",
+    "ruin_valley",
+    "t007gym01",
+    "t008r0201",
+    "town011"
+  ],
+  "changes": "Boulders, trees and one guard stand where they close no way FireRed leaves open",
+  "gains": "The Safari Warden and Silph Co can be reached, so the story can be finished",
+  "at": "2.1.4"
+}

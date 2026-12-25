@@ -22,6 +22,8 @@ const MOST: usize = 200;
 pub struct Step {
     pub at: f32,
     pub to: f32,
+    /// A particle step that started earlier than it is shown: nothing of it is drawn before this frame.
+    pub from: f32,
     #[serde(rename = "do")]
     pub what: String,
     pub who: usize,
@@ -31,6 +33,8 @@ pub struct Step {
     pub fov: f32,
     pub handle: u32,
     pub file: String,
+    /// `particle`: the frames its file has already run when it starts.
+    pub ahead: f32,
     pub scale: Option<[f32; 3]>,
     pub variant: u32,
     /// The one side of the user this step plays for (0 the player's, 1 the foe's); none: both.
@@ -262,6 +266,8 @@ pub struct Emitter {
     /// Where particles are born (moves/FORM.md, `shape`; empty: a filled ball), and radians of the round ones (0: all the way).
     pub shape: String,
     pub arc: f32,
+    /// The radian the arc starts at, from straight ahead (0: straight ahead).
+    pub arc_from: f32,
     /// A donut: units from its ring to the skin of its tube.
     pub tube: f32,
     /// A cone: radians its sides lean from its axis (+z), units it is filled along the axis, the share of the radius in from
@@ -303,6 +309,8 @@ pub struct Emitter {
     pub picture: Option<Picture>,
     /// Brilliant Diamond: each particle is drawn as this mesh, `size` times, lying as the game made it.
     pub mesh: Option<MeshData>,
+    /// Let's Go, a mesh: which of its pictures (0 the first, 1 the second) its own program reads at the mesh's second places.
+    pub second_places: Vec<u32>,
     /// Brilliant Diamond: the picture is no colour but an offset map, and the particle bends what is behind it, this strongly
     /// across and down.
     pub bend: Option<[f32; 2]>,
@@ -327,6 +335,9 @@ pub struct Emitter {
     /// (`_AlphaExpression`); 0 none.
     #[serde(default)]
     pub alpha_erode: u8,
+    /// Let's Go: the part fades by how squarely its face is to the eye, between these two numbers (`view_fade_at`).
+    #[serde(default)]
+    pub view_fade: Option<[f32; 2]>,
     /// Let's Go: no depth test, so it is laid over whatever stands before it (moves/FORM.md, `through`).
     #[serde(default)]
     pub through: bool,
@@ -375,7 +386,16 @@ pub enum Combine {
 pub struct MeshData {
     pub pos: Vec<[f32; 3]>,
     pub uv: Vec<[f32; 2]>,
+    /// The points' second places in the pictures, where the file holds them and a picture is read there.
+    #[serde(default)]
+    pub uv2: Vec<[f32; 2]>,
+    /// The points' own colour, where the file's program multiplies the picture by it.
+    #[serde(default)]
+    pub colour: Vec<[f32; 3]>,
     pub tris: Vec<u32>,
+    /// The points' own alpha, where the file gives less than one anywhere.
+    #[serde(default)]
+    pub alpha: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -598,6 +618,8 @@ pub struct Sprite {
     pub erode: Option<[f32; 2]>,
     /// Drawn with no depth test (`through`).
     pub through: bool,
+    /// A mesh's fade by the view angle (`view_fade_at`), done by its program.
+    pub view_fade: Option<[f32; 2]>,
     /// Its places are the lens's own (x right, y up, z ahead of the camera), not the world's (`before_lens`).
     pub lens: bool,
     /// A trail: its points in the world from head to tail with their colours; `size[0]` is its width. Empty: a particle.
@@ -613,6 +635,13 @@ impl Sprite {
         let light = |v: f32| if self.screen { v.max(0.).powf(2.2) } else { v };
         [light(r), light(g), light(b), a]
     }
+}
+
+/// What is left of a part whose face stands `facing` to the eye (1 square on, 0 edge on): a smooth step from the first number
+/// to the second (`made_material` does the same for a mesh).
+pub fn view_fade_at([first, second]: [f32; 2], facing: f32) -> f32 {
+    let t = ((facing - first) / (second - first)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
 }
 
 /// A number from 0 to 1 that is the same for the same particle every frame.
@@ -636,12 +665,12 @@ fn travel(keep: f32, age: f32) -> (f32, f32) {
 
 /// Where on an emitter's shape a particle is born, in shares of the radius per axis, and the way it flies from there. `r` are its
 /// own numbers from 0 to 1.
-fn birth(shape: &str, arc: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) {
+fn birth(shape: &str, arc: f32, from: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) {
     let (up, turn) = (r[0] * 2. - 1., r[1]);
     let round = turn * std::f32::consts::TAU;
     let flat = (1. - up * up).max(0.).sqrt();
     let any = [flat * round.cos(), up, flat * round.sin()];
-    let angle = turn * if arc > 0. { arc } else { std::f32::consts::TAU };
+    let angle = from + turn * if arc > 0. { arc } else { std::f32::consts::TAU };
     let level = [angle.sin(), 0., angle.cos()];
     let side = |v: f32| v * 2. - 1.;
     let times = |v: [f32; 3], k: f32| v.map(|c| c * k);
@@ -1360,7 +1389,7 @@ impl Made {
     /// Every particle alive at a frame. `anchor` gives a Pokemon's point (the user 0, the target 1; the game's node number).
     pub fn sprites(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Sprite> {
         let mut out = Vec::new();
-        for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && frame <= s.to.max(s.at)) {
+        for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && s.from <= frame && frame <= s.to.max(s.at)) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
             let lens = self.before_lens(s);
             let middle = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
@@ -1471,7 +1500,7 @@ impl Made {
         let age = when - born;
         // Where it is born and the way out of the emitter, the same all its life.
         let own = [r(1), r(2), r(3), r(10)];
-        let (from, way) = if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, own) };
+        let (from, way) = if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, e.arc_from, own) };
         // Where on the shape, and its speed out of it, turn with the shape.
         let mut start: [f32; 3] = std::array::from_fn(|a| from[a] * e.radius[a] + way[a] * e.length * r(11));
         let mut out_of: [f32; 3] = way.map(|w| w * e.speed);
@@ -1504,15 +1533,15 @@ impl Made {
         // A child of an emitter that is no child itself is born from that one's particles; any other fires of itself.
         let born_of = e.born_of.as_ref().and_then(|of| Some((of, emitters.get(of.emitter)?))).filter(|(of, parent)| of.emitter != n && parent.born_of.is_none());
         let Some((of, parent)) = born_of else {
-            let mut fired = births(e, s.at + e.delay, frame, last, e.life * e.stays());
-            fired.extend(trail(e, s.at + e.delay, frame, last, &|f| origin(f).0, e.life * e.stays()));
+            let mut fired = births(e, s.at - s.ahead + e.delay, frame, last, e.life * e.stays());
+            fired.extend(trail(e, s.at - s.ahead + e.delay, frame, last, &|f| origin(f).0, e.life * e.stays()));
             self.particles(frame, s, n, e, fired, origin, &|_| ([1.; 4], 0., 1.), &mut alive, out);
             return;
         };
         // The parent's particles, those gone too for as long as a child of theirs may still be seen.
         let keep = parent.life + e.life + e.duration;
-        let mut held = births(parent, s.at + parent.delay, frame, last, keep);
-        held.extend(trail(parent, s.at + parent.delay, frame, last, &|f| origin(f).0, keep));
+        let mut held = births(parent, s.at - s.ahead + parent.delay, frame, last, keep);
+        held.extend(trail(parent, s.at - s.ahead + parent.delay, frame, last, &|f| origin(f).0, keep));
         for (index, born) in held {
             let pr = |d: u32| roll(s.handle, of.emitter as u32, index, d);
             let life = parent.life * (1. - parent.life_random * pr(0));
@@ -1681,7 +1710,23 @@ impl Made {
         } else {
             turn3
         };
-        let sprite = Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
+        // A part in its emitter's own plane stands as that emitter does in the world: the row's heading is turned about the upright
+        // ahead of everything else (a card with no turn of the emitter's keeps its own in that plane, a mesh about the upright).
+        let turn3 = if e.draw == "own" {
+            let yaw = origin(if follows { frame } else { born }).1;
+            let still = if e.mesh.is_some() { [0., turn, 0.] } else { [0., 0., turn] };
+            let [x, y, z] = turn3.unwrap_or(still);
+            Some([x, y + yaw, z])
+        } else {
+            turn3
+        };
+        // A card faces the eye: it takes the fade's value there, once. A mesh's program fades it point by point.
+        let mut rgba = rgba;
+        if let Some(fade) = e.view_fade.filter(|_| e.mesh.is_none() && e.draw.is_empty()) {
+            rgba[3] *= view_fade_at(fade, 1.);
+        }
+        let view_fade = e.view_fade.filter(|_| e.mesh.is_some());
+        let sprite = Sprite { view_fade, file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
@@ -1711,18 +1756,33 @@ impl Made {
     }
 }
 
-/// The moves Setup made under `made` (`<number>.json`), each under the game's name for that number. Which moves are made is
-/// Setup's to say; a file under a number no shipped move has is left alone.
-fn made_files(made: &std::path::Path) -> Vec<(&'static str, u32)> {
+/// Let's Go's own sequences of the status conditions (es001 to es007, made under those names), each with the name the battle asks
+/// its look by. No file of a curse or a nightmare was found: those keep our look.
+const STATUS_FILES: [(&str, &str); 7] = [
+    ("es001", "B_ANIM_STATUS_SLP"),
+    ("es002", "B_ANIM_STATUS_PSN"),
+    ("es003", "B_ANIM_STATUS_BRN"),
+    ("es004", "B_ANIM_STATUS_FRZ"),
+    ("es005", "B_ANIM_STATUS_PRZ"),
+    ("es006", "B_ANIM_STATUS_CONFUSION"),
+    ("es007", "B_ANIM_STATUS_INFATUATION"),
+];
+
+/// The files Setup made under `made`, each as (the name it is played by, its file's stem): a status's sequence (`STATUS_FILES`)
+/// and `<number>.json` under the game's name for that number. Which are made is Setup's to say; a file under a number no shipped
+/// move has is left alone.
+fn made_files(made: &std::path::Path) -> Vec<(&'static str, String)> {
     let Ok(entries) = std::fs::read_dir(made) else { return Vec::new() };
-    let numbers: Vec<u32> = entries.filter_map(|e| e.ok()?.file_name().to_str()?.strip_suffix(".json")?.parse().ok()).collect();
-    if numbers.is_empty() {
-        return Vec::new();
+    let stems: Vec<String> = entries.filter_map(|e| Some(e.ok()?.file_name().to_str()?.strip_suffix(".json")?.to_string())).collect();
+    let mut out: Vec<(&'static str, String)> = STATUS_FILES.iter().filter(|(stem, _)| stems.iter().any(|s| s == stem)).map(|&(stem, name)| (name, stem.to_string())).collect();
+    let numbers: Vec<u32> = stems.iter().filter_map(|s| s.parse().ok()).collect();
+    if !numbers.is_empty() {
+        // FireRed's numbers and, above them, the added moves' (core::Data::source).
+        let ids = crate::core::Data::source().ids;
+        let names: HashMap<u32, &'static str> = crate::move_looks::looks().moves.keys().filter_map(|name| Some((u32::from(*ids.get(name)?), name.as_str()))).collect();
+        out.extend(numbers.into_iter().filter_map(|n| Some((*names.get(&n)?, n.to_string()))));
     }
-    // FireRed's numbers and, above them, the added moves' (core::Data::source).
-    let ids = crate::core::Data::source().ids;
-    let names: HashMap<u32, &'static str> = crate::move_looks::looks().moves.keys().filter_map(|name| Some((u32::from(*ids.get(name)?), name.as_str()))).collect();
-    numbers.into_iter().filter_map(|n| Some((*names.get(&n)?, n))).collect()
+    out
 }
 
 static MADE: std::sync::OnceLock<HashMap<&'static str, Made>> = std::sync::OnceLock::new();
@@ -1730,8 +1790,8 @@ static MADE: std::sync::OnceLock<HashMap<&'static str, Made>> = std::sync::OnceL
 /// The made moves of an asset folder; a file that is not there or does not read leaves its move with our look, the latter said.
 pub fn read(assets: &std::path::Path) -> HashMap<&'static str, Made> {
     let mut out = HashMap::new();
-    for (name, number) in made_files(&assets.join("letsgo_effects/made")) {
-        let path = assets.join(format!("letsgo_effects/made/{number}.json"));
+    for (name, stem) in made_files(&assets.join("letsgo_effects/made")) {
+        let path = assets.join(format!("letsgo_effects/made/{stem}.json"));
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         match Made::parse(&text) {
             Ok(mut made) => {
@@ -1897,6 +1957,25 @@ mod tests {
         let mut names: Vec<_> = found.keys().copied().collect();
         names.sort_unstable();
         assert_eq!(names, ["MOVE_DUAL_WINGBEAT", "MOVE_GROWL", "MOVE_JUMP_KICK"]);
+    }
+
+    /// A status condition's own made file, named by its sequence, is played under the name the battle asks by; a sequence
+    /// number with no status is left alone.
+    #[test]
+    fn a_statuss_made_file_is_taken_under_the_statuss_name() {
+        let dir = std::env::temp_dir().join(format!("made-statuses-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        let one = r#"{"format":1,"move":{"rate":60,"end":1,"steps":[]},"files":{}}"#;
+        for n in 1..=8 {
+            std::fs::write(dir.join(format!("letsgo_effects/made/es{n:03}.json")), one).expect("file");
+        }
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        let mut names: Vec<_> = found.keys().copied().collect();
+        names.sort_unstable();
+        let mut want = ["SLP", "PSN", "BRN", "FRZ", "PRZ", "CONFUSION", "INFATUATION"].map(|s| format!("B_ANIM_STATUS_{s}"));
+        want.sort();
+        assert_eq!(names, want);
     }
 
     /// A move that brings its own sounds gives each at its step's time, by the folder they lie in; one that lacks a wave
@@ -2066,6 +2145,17 @@ mod tests {
     }
 
     #[test]
+    fn a_particle_step_that_has_already_run_has_its_older_particles_from_its_first_frame() {
+        // AURORA BEAM's beam starts 80 frames into its file; here 8, over waves every 5 frames.
+        let made = |ahead: &str| Made::parse(&format!(
+            r#"{{"format":1,"move":{{"rate":60,"end":120,"steps":[{{"at":10,"to":90,"do":"particle","handle":1,"file":"made.ptcl"{ahead}}}]}},
+              "files":{{"made.ptcl":[{{"duration":10,"count":3,"every":5,"life":20,"size":[50,50,50]}}]}}}}"#)).expect("the made-up move reads");
+        assert_eq!(made("").sprites(10., anchor).len(), 3);
+        assert_eq!(made(r#","ahead":8"#).sprites(10., anchor).len(), 6);
+        assert!(made(r#","ahead":8"#).sprites(9., anchor).is_empty(), "nothing before the step's own start");
+    }
+
+    #[test]
     fn a_particle_keeps_a_share_of_its_speed_and_falls_as_its_emitter_says() {
         let m = Made::parse(
             r#"{"format":1,"move":{"rate":60,"end":200,"steps":[{"at":0,"to":100,"do":"particle","handle":1,"file":"made.ptcl"}]},
@@ -2115,6 +2205,18 @@ mod tests {
               {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}}]}},"files":{{"f":[{emitter}]}}}}"#
         ))
         .expect("the made-up move reads")
+    }
+
+    #[test]
+    fn an_arc_starts_where_its_file_says_on_both_sides_of_ahead() {
+        // BILL's smoke (sita): a quarter circle about straight ahead, 45 degrees to each side.
+        let m = lone(r#"{"count":200,"life":50,"size":[5,5,5],"shape":"circle","radius":[100,100,100],"arc":1.5708,"arc_from":-0.7854,"follows":true}"#);
+        let at: Vec<[f32; 3]> = m.sprites(1., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().map(|s| s.pos).collect();
+        let share: Vec<f32> = at.iter().map(|p| p[0] / p[0].hypot(p[2])).collect();
+        let (low, high) = share.iter().fold((1f32, -1f32), |(l, h), &x| (l.min(x), h.max(x)));
+        assert_eq!(at.len(), 200);
+        // (200 cards by chance do not reach the two edges themselves: within 45 degrees, and well out to both)
+        assert!((-0.7072..-0.64).contains(&low) && (0.64..0.7072).contains(&high), "{low} {high}");
     }
 
     #[test]
@@ -3064,13 +3166,28 @@ mod tests {
         Made::parse(&text.replace("EMITTER", emitter)).expect("the made-up move reads")
     }
 
+    /// A part drawn in its emitter's own plane stands as its emitter does: where the battle's row is turned in the world (yaw), so
+    /// is the plane. A card carries its own turn in that plane; a mesh turns about the upright.
+    #[test]
+    fn a_part_in_its_emitters_plane_is_turned_with_the_row() {
+        let text = |more: &str| format!(r#"{{"format":1,"move":{{"rate":60,"end":60,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}}]}},"files":{{"f":[
+            {{"count":1,"life":60,"size":[1,1,1],"draw":"own"{more}}}]}}}}"#);
+        let turned = |more: &str, yaw: f32| Made::parse(&text(more)).expect("reads").sprites(10., |_, _| Anchor { pos: [0.; 3], yaw }).remove(0).turn3;
+        let quarter = std::f32::consts::FRAC_PI_2;
+        assert_eq!(turned("", quarter), Some([0., quarter, 0.]), "a card");
+        assert_eq!(turned("", 0.), Some([0.; 3]), "a row that is not turned lays it as before");
+        let mesh = r#","mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}"#;
+        assert_eq!(turned(mesh, quarter), Some([0., quarter, 0.]), "a mesh");
+    }
+
     #[test]
     fn a_coin_tumbles_about_x_and_y_as_it_flies() {
         // PAY DAY's coin file spins it on all three axes; only z was played, so every coin lay flat.
         let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
             {"count":1,"life":60,"size":[1,1,1],"draw":"own","spin_across":[[0.1,0],[0.05,0]]}]}}"#;
         let made = Made::parse(text).expect("the made-up move reads");
-        let at = |frame| made.sprites(frame, anchor)[0].turn3.expect("a whole turn");
+        // (on a row that is not turned: the row's heading is added about the upright)
+        let at = |frame| made.sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. })[0].turn3.expect("a whole turn");
         assert!((at(20.)[0] - 2.).abs() < 0.15 && (at(20.)[1] + 1.).abs() < 0.1, "{:?}", at(20.));
     }
 
@@ -3199,6 +3316,25 @@ mod tests {
         let eroded = of(r#","alpha_erode":4"#);
         assert_eq!(eroded.erode, Some([4., 0.5]));
         assert!((eroded.rgba[3] - 0.25).abs() < 1e-6, "{:?}", eroded.rgba);
+    }
+
+    /// `view_fade`: a part fades by how squarely its face is to the eye; a card faces it, so it takes the value there.
+    #[test]
+    fn a_card_that_fades_with_the_view_angle_is_as_thin_as_facing_the_eye_makes_it() {
+        let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"alpha":[[0,0.8]]{more}}}"#)).sprites(0., anchor)[0].rgba[3];
+        assert!((of("") - 0.8).abs() < 1e-6);
+        assert!((of(r#","view_fade":[0,2]"#) - 0.4).abs() < 1e-6, "half way between 0 and 2: {}", of(r#","view_fade":[0,2]"#));
+        assert!(of(r#","view_fade":[1,0]"#).abs() < 1e-6, "a rim part is gone where it faces the eye");
+    }
+
+    /// The file's own sum, at the three pairs HYPER BEAM's parts hold: facing the eye (1), half way, at the rim (0).
+    #[test]
+    fn the_view_fade_is_a_smooth_step_between_the_two_numbers() {
+        let at = |pair: [f32; 2]| [1., 0.5, 0.].map(|d| view_fade_at(pair, d));
+        for (pair, want) in [([0., 2.], [0.5, 0.15625, 0.]), ([1., 0.], [0., 0.5, 1.])] {
+            assert!(at(pair).iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-5), "{pair:?} {:?}", at(pair));
+        }
+        assert_eq!((view_fade_at([1., 0.3], 1.), view_fade_at([1., 0.3], 0.3)), (0., 1.));
     }
 
     /// A card stretched along its flight takes no turn of its own but the half turn at birth, which lays its picture end for end.

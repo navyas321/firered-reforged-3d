@@ -7,7 +7,7 @@ import struct
 
 import lg_particle
 
-from . import bd_particles
+from . import bd_particles, lg_program
 
 BLOCK = 0xac0
 # (count word, table): keys of four floats, the last the time within a life (0 to 1)
@@ -64,7 +64,7 @@ def said(block):
 # made), 'channel' (which channel of each picture), 'join' (how the further pictures join the first), 'trail' (the strip's alpha at its ends)
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`). A kind that is not here is read and changes nothing.
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'channel', 'own', 'join', 'stand'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'channel', 'own', 'join', 'stand', 'fade'))
 
 
 def switched(words):
@@ -113,6 +113,12 @@ def _motion(block):
     e['shape'] = SHAPES[block[0x838]] if block[0x838] < len(SHAPES) else 'point'
     if 0 < _f(block, 0x840) < 6.28:
         e['arc'] = _f(block, 0x840)
+        # The angle at 0x848 is the arc's middle where the byte at 0x83a is 0 (dash dust square behind the runner), and its
+        # start where it is 1 (SURF's wave, 90 degrees at 315, stands square ahead only so). An arc that starts at random
+        # (0x839) has none.
+        start = round(_f(block, 0x848) - (0 if block[0x83a] == 1 else e['arc'] / 2), 4) + 0.0
+        if start and block[0x839] == 0:
+            e['arc_from'] = start
     return e
 
 
@@ -136,6 +142,10 @@ def emitter(name, block):
     if block[0x838] == 2:               # the circle in equal parts, their number at 0x880: a burst is one to each (a reading)
         e['count'] *= max(1, _i(block, 0x880))
     e.update(_motion(block))
+    if block[0x995] in (1, 2) and 'fade' in ON:
+        # A part fades by how squarely its face is to the eye: a smooth step from the first number to the second (the file's
+        # own program). Kinds 1 and 2 do the same sum.
+        e['view_fade'] = [_f(block, 0x5c8), _f(block, 0x5cc)]
     slide = _slide(block)
     if slide:
         e['slide'] = slide
@@ -276,7 +286,25 @@ def _model_mesh(d, model, base):
         stored, full = _PICTURE[form]
         uv = [[round(v / full, 4) + 0.0 for v in struct.unpack_from(stored, d, first + stride * i)] for i in range(count)]
     tris = list(struct.unpack_from('<%d%s' % (indices, 'H' if wide == 1 else 'I'), d, base + face))
-    return {'pos': pos, 'uv': uv, 'tris': tris} if max(tris, default=count) < count else None
+    if max(tris, default=count) >= count:
+        return None
+    mesh = {'pos': pos, 'uv': uv, 'tris': tris}
+    # A second set of places: kept for the emitters whose own program reads a picture at them (`second_places`).
+    if b'_u1' in found and found[b'_u1'][0] in _PICTURE:
+        form, first, stride = found[b'_u1']
+        stored, full = _PICTURE[form]
+        mesh['uv2'] = [[round(v / full, 4) + 0.0 for v in struct.unpack_from(stored, d, first + stride * i)] for i in range(count)]
+    # The points' own alpha (four bytes, the last): a mesh fades where its file says, the beam to nothing at its end on the target.
+    if b'_c0' in found and found[b'_c0'][0] == 0x010b:
+        _, first, stride = found[b'_c0']
+        alpha = [round(d[first + stride * i + 3] / 255, 4) + 0.0 for i in range(count)]
+        if min(alpha) < 1.0:
+            mesh['alpha'] = alpha
+        # The first three bytes: the point's own colour, kept for the emitters whose program multiplies by it (`own_colour`).
+        colour = [[round(d[first + stride * i + k] / 255, 4) + 0.0 for k in range(3)] for i in range(count)]
+        if min(map(min, colour)) < 0.98:
+            mesh['colour'] = colour
+    return mesh
 
 
 def primitives(d):
@@ -418,14 +446,50 @@ def cards_stand(e):
     return e
 
 
-def read(data, world=False):
+def spun(e, raw):
+    """`e` with its spin field: radians a frame about one axis (0 x, 1 y, 2 z), by which its particles are taken round (`orbit`).
+    That axis 1 is the upright is a reading; the field's third number, a speed outward, is not read."""
+    turn, axis = struct.unpack_from('<fI', raw, 0)
+    if turn and axis < 3:
+        e['orbit'] = [round(turn, 5) if k == axis else 0.0 for k in range(3)]
+
+
+def at_second_places(made, block, programs):
+    """Which of the emitter's two pictures its program reads at the mesh's second places, as `second_places`; a mesh no picture
+    is read so on goes without them."""
+    mesh = made.get('mesh')
+    if not mesh or 'uv2' not in mesh:
+        return
+    number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
+    vertex, fragment = programs[number] if number < len(programs) else (None, None)
+    slots = [s for s in lg_program.second_slots(vertex, fragment) if s < 2] if vertex and fragment else []
+    if slots:
+        made['second_places'] = slots
+    else:
+        made['mesh'] = {k: v for k, v in mesh.items() if k != 'uv2'}
+
+
+def own_colour(made, block, programs):
+    """A mesh's colour by point goes on only where the emitter's program multiplies by it."""
+    mesh = made.get('mesh')
+    if not mesh or 'colour' not in mesh:
+        return
+    number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
+    vertex, fragment = programs[number] if number < len(programs) else (None, None)
+    if not (vertex and fragment and lg_program.reads_colour(vertex, fragment)):
+        made['mesh'] = {k: v for k, v in mesh.items() if k != 'colour'}
+
+
+def read(data, world=False, spins=False):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
-    world, whose emitters go on (`kept_going`)."""
+    world, whose emitters go on (`kept_going`). `spins`: a spin field (`FSPN`) is read (`spun`)."""
     if data[:4] != b'VFXB':
         raise lg_particle.ParticleError('not VFXB')
     flat = lg_particle.flatten(lg_particle.walk(data, 0x40))
     out = []
     meshes = _meshes(data, flat)
+    archive = next((s for s in flat if s['tag'] == 'GRSN'), None)
+    programs = lg_program.programs(data[archive['data']:archive['at'] + archive['size']]) if archive else []
     parents = {k['at']: e['at'] for e in flat if e['tag'] == 'EMTR' for k in e['kids'] if k['tag'] == 'EMTR'}
     placed = {}                                             # an emitter's place in `out`, by its section's
     for es in (s for s in flat if s['tag'] == 'ESET'):
@@ -440,9 +504,13 @@ def read(data, world=False):
                 if path:
                     made['path'] = path
                 trail(made, part['tag'], data[part['data']:part['at'] + part['size']])
+                if spins and part['tag'] == 'FSPN':
+                    spun(made, data[part['data']:part['at'] + part['size']])
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
             if mesh:
                 made['mesh'] = mesh
+                at_second_places(made, block, programs)
+                own_colour(made, block, programs)
             if parents.get(e['at']) in placed:
                 child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'])
             placed[e['at']] = len(out)

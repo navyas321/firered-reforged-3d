@@ -944,7 +944,8 @@ def _u_at(points, x, y, z):
 
 
 def test_a_cave_s_picture_reads_one_value_where_two_faces_meet():
-    """Design 12-25 step 3: u goes by (x - z) of the foot of the point's own upright line, so no face shears it and a corner reads one."""
+    """u goes by (x - z) of the middle of the point's own upright line: no face shears it, a line two faces share reads one, and the
+    lines of an inside corner, which start at one point, still differ."""
     shapes, points = _meshed(*(['.' * 6] * 2 + ['..##..'] * 2 + ['.' * 6] * 2))
     sides = shapes['course_cave']
     assert len(sides) == 16 and sum(len({left[-1], right[-1]}) == 1 for left, right in sides) == 8
@@ -953,13 +954,20 @@ def test_a_cave_s_picture_reads_one_value_where_two_faces_meet():
         assert len(hips) == 2, foot
         at = lambda p, q: all(abs(a - b) < 1e-3 for a, b in zip(p, q))
         on_it = [(quad[i], quad[j]) for quad in zip(*[iter(points)] * 4) for i, j in ((0, 3), (1, 2)) if at(quad[i], foot) and at(quad[j], crest)]
-        assert len(on_it) >= 2 and {p[3] for pair in on_it for p in pair} == {(foot[0] - foot[2]) * 0.5}, foot
+        assert len(on_it) >= 2 and {p[3] for pair in on_it for p in pair} == {(foot[0] + crest[0] - foot[2] - crest[2]) / 2 * 0.5}, foot
     shapes, points = _meshed('######', '######', '##..##', '##..##', '######', '######')
     for x, z in ((2, 2), (4, 2), (2, 4), (4, 4)):
         fan = [s for s in shapes['course_cave'] if tuple(s[0][0]) == (x, 0, z) == tuple(s[1][0])]
-        assert len(fan) == 2 and _u_at(points, x, 0, z) == {(x - z) * 0.5}, (x, z)
+        mids = {round((line[0][0] + line[-1][0] - line[0][2] - line[-1][2]) / 2 * 0.5, 4) for side in fan for line in side}
+        assert len(fan) == 2 and len(mids) >= 2 and _u_at(points, x, 0, z) == mids, (x, z)
+    assert _u_at(points, 2, 0, 2) == {0.125, 0.0, -0.125}
+    for quad in zip(*[iter(points)] * 4):
+        if len({p[:3] for p in quad}) == 3:
+            for corners in (quad[:3], (quad[0], quad[2], quad[3])):
+                if len({p[:3] for p in corners}) == 3:
+                    assert len({round(p[3], 4) for p in corners}) >= 2, corners
     shapes, points = _meshed(*(['#' * 9] * 3 + ['.' * 9]))
-    assert [_u_at(points, i / 2, 0, 3) for i in range(19)] == [{(i / 2 - 3) * 0.5} for i in range(19)]
+    assert [_u_at(points, i / 2, 0, 3) for i in range(1, 18)] == [{(i / 2 - 2.75) * 0.5} for i in range(1, 18)]      # (the ends turn)
 
 
 def test_stubs_thin_walls_and_narrow_ways_close_in_the_cave_s_slopes():
@@ -1008,3 +1016,16 @@ def test_a_cave_s_rim_is_laid_where_z_is_past_x():
     assert [c for c in crest if abs(c[0] / made_ground.UNITS - 1) < 1e-3 and abs(c[2] / made_ground.UNITS - 8.5) < 1e-3]
     assert all(c[10] > -0.04 for c in crest)
     assert all(abs(c[8] - (c[0] - c[2]) / made_ground.UNITS * 0.5) < 2 for c in corners)
+
+
+def test_a_cave_s_band_wears_its_row_s_material():
+    shapes = made_ground.faces(_cave('######', '#....#', '######'), {'r': 1.0}, lambda role: 'cave')
+    rows = [dict(up=u, back=u * 0.5, up_value=u, fringe=None, colour=(255, 255, 255, 255), material=m)
+            for u, m in ((0.0, 0), (0.37, 0), (0.9, 1), (1.0, 1))]
+    wear = {'course_cave': (None, {'whole': dict(high=1.0, rows=rows, material=0, rate=1.0, donor='d')}, 1.0)}
+    mesh = made_ground.model_of({'course_cave': shapes['course_cave']}, wear, dict(textures=[], materials=[{}, {}]))['meshes'][-1]
+    heights = {}
+    for poly in mesh['polys']:
+        for at in poly['faces']:
+            heights.setdefault(poly['material'], set()).add(round(struct.unpack_from('<12f', mesh['data'], at * 52)[9], 2))
+    assert heights == {0: {0.0, 0.37}, 1: {0.37, 0.9, 1.0}}

@@ -10,9 +10,9 @@
 
 The game is built from Pallet Town to Vermilion City and far past it: the whole story is in it, through the League, the Sevii Islands, MEWTWO and the second League run. Scenery and rooms are Let's Go's own everywhere: see [how far you can go today](#how-far-you-can-go-today).
 
-<img src="docs/screenshots/readme-hero.jpg" width="100%" alt="Cerulean City by day: the player and a following Pokémon in front of the Pokémon Center, with two people of the town">
+<img src="docs/screenshots/readme-hero.jpg" width="100%" alt="FireRed Reforged 3D: RED surfing on LAPRAS off Route 19's beach, among rocks and swimmers">
 
-<sub>Cerulean City, your Pokémon beside you</sub>
+<sub>Surfing on LAPRAS off Route 19</sub>
 
 <!-- GIF SLOT: the reel's opening as a GIF under docs/media (not docs/screenshots: a test counts that folder's pictures at the top). Not written until the file exists. -->
 
@@ -23,8 +23,8 @@ The game is built from Pallet Town to Vermilion City and far past it: the whole 
 
 <table>
 <tr><td width="50%"><img src="docs/screenshots/readme-1.jpg" width="100%" alt="Route 1: RED and PIKACHU at the tall grass, Pidgeys flying over it"><br><sub>Wild Pokémon out in Route 1's grass</sub></td><td width="50%"><img src="docs/screenshots/readme-2.jpg" width="100%" alt="Viridian Forest: RED and PIKACHU in a patch of sun beside a shaft of light"><br><sub>Light through Viridian Forest's trees</sub></td></tr>
-<tr><td width="50%"><img src="docs/screenshots/readme-3.jpg" width="100%" alt="A battle on Route 24's Nugget Bridge: PIKACHU against NIDORAN"><br><sub>A battle right on the Nugget Bridge</sub></td><td width="50%"><img src="docs/screenshots/readme-4.jpg" width="100%" alt="RED surfing on LAPRAS off Fuchsia City's beach"><br><sub>Surfing LAPRAS off Fuchsia City</sub></td></tr>
-<tr><td width="50%"><img src="docs/screenshots/readme-5.jpg" width="100%" alt="RED riding ARCANINE along Route 4"><br><sub>Riding ARCANINE along Route 4</sub></td><td width="50%"><img src="docs/screenshots/readme-6.jpg" width="100%" alt="Pallet Town at night: RED and Pikachu by the town sign, between the houses"><br><sub>Night falls on Pallet Town</sub></td></tr>
+<tr><td width="50%"><img src="docs/screenshots/readme-3.jpg" width="100%" alt="A battle on Route 24's Nugget Bridge: PIKACHU against NIDORAN"><br><sub>A battle right on the Nugget Bridge</sub></td><td width="50%"><img src="docs/screenshots/readme-4.jpg" width="100%" alt="MISTY's gym: her STARYU facing PIKACHU's THUNDERBOLT, the rainbow wall and the people watching behind it"><br><sub>Facing MISTY in the Cerulean Gym</sub></td></tr>
+<tr><td width="50%"><img src="docs/screenshots/readme-5.jpg" width="100%" alt="RED riding ARCANINE along Route 4"><br><sub>Riding ARCANINE along Route 4</sub></td><td width="50%"><img src="docs/screenshots/readme-6.jpg" width="100%" alt="Pallet Town at night: GREEN, the girl character, running past the town sign with PIKACHU behind her"><br><sub>Playing as GREEN, the girl, as night falls on Pallet Town</sub></td></tr>
 <tr><td width="50%"><img src="docs/screenshots/readme-7.jpg" width="100%" alt="Inside Viridian City's Pokémon Center: the nurse, the machine, the counter"><br><sub>Inside Viridian City's Pokémon Center</sub></td><td width="50%"><img src="docs/screenshots/readme-8.jpg" width="100%" alt="The S.S. ANNE at Vermilion's pier"><br><sub>The S.S. ANNE at Vermilion's pier</sub></td></tr>
 </table>
 
@@ -124,6 +124,7 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 
 - **The Sevii Islands in 3D, for the first time.** Let's Go left them out. Sail there and walk One Island to Seven Island, with their caves, people and wild Pokémon where FireRed puts them.
 - **Let's Go's look.** All 151 Pokémon as animated 3D models, not sprites; Let's Go's model of every person, walking in step with the ground; Kanto's own maps as Let's Go made them; 3D portraits in the PC's boxes.
+- **Play as RED or GREEN.** You choose the boy or the girl at the start, as in FireRed, and she is Let's Go's own 3D model of GREEN.
 - **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break.
 - **A world that holds together.** One sea level along every coast, rivers at their banks, foam at the shore, grass in its own tufts, real cliff pieces, and swimmers lying along the surface.
 - **Caves with real rock.** Caves wear their own rock. The Sevii Islands' caves, Seafoam Islands B4F and Cerulean Cave B1F, which Let's Go does not draw as FireRed has them, are made from a cave's floor and rock walls two to three tiles high.

@@ -120,3 +120,9 @@ def test_a_door_whose_nearest_setting_is_the_cell_before_a_trainer_is_set_one_ov
     assert sorted(gates.together(piece, to, ground, [(13, 11)], set()).values()) == [(13, 12), (14, 12)]
     got = sorted(gates.together(piece, to, ground, [(13, 11)], set(), {(13, 12)}).values())
     assert (13, 12) not in got and got[1][0] - got[0][0] == 1 and got[0][1] == got[1][1], got
+
+
+def test_a_beam_shuts_the_whole_way_it_stands_in():
+    rows = ["#######", "#.....#", "#######"]
+    got = gates.lay({(3, 1): {1}}, [[3, 1, 3, 1]], {"spots": [], "cells": rows}, {(3, 1)}, ["secondary/vermilion_gym"])
+    assert got[0]["cells"] == [[1, 1], [2, 1], [3, 1], [4, 1], [5, 1]]

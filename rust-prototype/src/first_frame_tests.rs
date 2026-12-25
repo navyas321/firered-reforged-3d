@@ -17,6 +17,29 @@ const COVERED: &[(&str, &str)] = &[
     ("Bend", "laid over a scene that stays drawn"),
 ];
 
+/// Where the code does what a line above says: (material, the file, words that stand in it). A material laid over a picture or a scene that stays
+/// drawn hides nothing while its pipeline is built, so it has none.
+const BACKED: &[(&str, &str, &str)] = &[
+    ("LgExt", "fade.rs", "instance_is_ready"),
+    ("VersusMaterial", "battle_stage.rs", "scale: Vec3::ZERO"),
+    ("StartMaterial", "battle_start.rs", "StartMaterial::dormant("),
+    ("MosaicMaterial", "battle_start.rs", "MosaicMaterial::dormant("),
+    ("DarkMaterial", "darkness.rs", "DarkMaterial::dormant()"),
+    ("FeedbackMaterial", "feedback.rs", "ClearColorConfig::Custom(Color::NONE)"),
+];
+
+#[test]
+fn what_a_material_says_of_its_first_frame_stands_in_the_code() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src");
+    for (name, file, words) in BACKED {
+        let code = std::fs::read_to_string(folder.join(file)).unwrap();
+        assert!(code.contains(words), "{name}: {file} no longer says `{words}`: how is its first frame covered now?");
+    }
+    for (name, how) in COVERED {
+        assert!(how.starts_with("laid over") || BACKED.iter().any(|b| b.0 == *name), "{name}: `{how}` is backed by nothing");
+    }
+}
+
 #[test]
 fn every_material_of_our_own_says_how_its_first_frame_is_covered() {
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src");
