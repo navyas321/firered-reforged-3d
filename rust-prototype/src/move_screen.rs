@@ -242,7 +242,7 @@ fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides:
         let visible = if stage.visible[who] { 1. } else { 0. };
         let [_, yaw, roll] = stage.turn[who];
         out.pose[sides[who]] = move_tasks::Pose { offset: stage.offset[who], scale: stage.scale[who], yaw, roll, visible };
-        out.battler_tint[sides[who]] = made_wash(stage.wash[who]);
+        out.battler_tint[sides[who]] = made_wash(stage.wash[who], who == 0);
         out.boxes_hidden[sides[who]] = !stage.boxes[who];
     }
     out
@@ -496,12 +496,16 @@ pub(super) fn update(
 }
 
 /// The wash a made move's `tint` puts on a Pokemon.
-fn made_wash(w: [f32; 4]) -> [f32; 4] {
+fn made_wash(w: [f32; 4], user: bool) -> [f32; 4] {
     // Bounded as our own moves' washes are (move_tasks: at most 0.65 of the colour).
-    [w[0], w[1], w[2], w[3].min(0.65)]
+    // But a made move's own darkening of its user goes as far as its file says (Harden turns it black); light does not.
+    let most = if user { 0.65 + 0.35 * (1. - w[0].max(w[1]).max(w[2]).clamp(0., 1.)) } else { 0.65 };
+    [w[0], w[1], w[2], w[3].min(most)]
 }
 
-fn washed(c: [f32; 4], base: Color) -> (Color, LinearRgba) {
+/// (the colour, the light to add, and the share of its own light and shine the material keeps: all of it up to the bound, none
+/// under a whole black)
+fn washed(c: [f32; 4], base: Color) -> (Color, LinearRgba, f32) {
     let b = base.to_linear();
     let a = c[3].clamp(0., 1.);
     let tint = Color::srgb(c[0], c[1], c[2]).to_linear();
@@ -509,6 +513,7 @@ fn washed(c: [f32; 4], base: Color) -> (Color, LinearRgba) {
     (
         Color::LinearRgba(LinearRgba::new(mix(b.red, tint.red), mix(b.green, tint.green), mix(b.blue, tint.blue), b.alpha)),
         LinearRgba::new(tint.red * a, tint.green * a, tint.blue * a, 1.),
+        1. - ((a - 0.65) / 0.35).max(0.) * (1. - c[0].max(c[1]).max(c[2]).clamp(0., 1.)),
     )
 }
 
@@ -546,18 +551,20 @@ pub(super) fn apply_wash(
                     match had.and_then(|h| h.standard.as_ref()) {
                         Some((_, copy)) => {
                             let original = had.and_then(|h| h.standard.as_ref()).map(|(o, _)| o.clone());
-                            if let (Some(original), Some(mat)) = (original.and_then(|o| std_assets.get(&o).map(|o| (o.base_color, o.emissive))), std_assets.get_mut(copy)) {
-                                let (col, em) = washed(w, original.0);
+                            if let (Some(original), Some(mat)) = (original.and_then(|o| std_assets.get(&o).map(|o| (o.base_color, o.emissive, o.reflectance))), std_assets.get_mut(copy)) {
+                                let (col, em, keep) = washed(w, original.0);
                                 mat.base_color = col;
-                                mat.emissive = LinearRgba::new(original.1.red + em.red, original.1.green + em.green, original.1.blue + em.blue, 1.);
+                                mat.reflectance = original.2 * keep;
+                                mat.emissive = LinearRgba::new(original.1.red * keep + em.red, original.1.green * keep + em.green, original.1.blue * keep + em.blue, 1.);
                             }
                         }
                         None => {
                             let Some(src) = std_assets.get(&m.0).cloned() else { continue };
-                            let (col, em) = washed(w, src.base_color);
+                            let (col, em, keep) = washed(w, src.base_color);
                             let mut copy = src.clone();
                             copy.base_color = col;
-                            copy.emissive = LinearRgba::new(src.emissive.red + em.red, src.emissive.green + em.green, src.emissive.blue + em.blue, 1.);
+                            copy.reflectance = src.reflectance * keep;
+                            copy.emissive = LinearRgba::new(src.emissive.red * keep + em.red, src.emissive.green * keep + em.green, src.emissive.blue * keep + em.blue, 1.);
                             let copy = std_assets.add(copy);
                             c.entity(e).try_insert((Washed { standard: Some((m.0.clone(), copy.clone())), field: None }, MeshMaterial3d(copy)));
                         }
@@ -566,19 +573,21 @@ pub(super) fn apply_wash(
                 if let Ok((m, had)) = field.get(e) {
                     match had.and_then(|h| h.field.as_ref()) {
                         Some((original, copy)) => {
-                            let src = field_assets.get(original).map(|o| (o.base.base_color, o.base.emissive));
+                            let src = field_assets.get(original).map(|o| (o.base.base_color, o.base.emissive, o.base.reflectance));
                             if let (Some(src), Some(mat)) = (src, field_assets.get_mut(copy)) {
-                                let (col, em) = washed(w, src.0);
+                                let (col, em, keep) = washed(w, src.0);
                                 mat.base.base_color = col;
-                                mat.base.emissive = LinearRgba::new(src.1.red + em.red, src.1.green + em.green, src.1.blue + em.blue, 1.);
+                                mat.base.reflectance = src.2 * keep;
+                                mat.base.emissive = LinearRgba::new(src.1.red * keep + em.red, src.1.green * keep + em.green, src.1.blue * keep + em.blue, 1.);
                             }
                         }
                         None => {
                             let Some(src) = field_assets.get(&m.0).cloned() else { continue };
-                            let (col, em) = washed(w, src.base.base_color);
+                            let (col, em, keep) = washed(w, src.base.base_color);
                             let mut copy = src.clone();
                             copy.base.base_color = col;
-                            copy.base.emissive = LinearRgba::new(src.base.emissive.red + em.red, src.base.emissive.green + em.green, src.base.emissive.blue + em.blue, 1.);
+                            copy.base.reflectance = src.base.reflectance * keep;
+                            copy.base.emissive = LinearRgba::new(src.base.emissive.red * keep + em.red, src.base.emissive.green * keep + em.green, src.base.emissive.blue * keep + em.blue, 1.);
                             let copy = field_assets.add(copy);
                             c.entity(e).try_insert((Washed { standard: None, field: Some((m.0.clone(), copy.clone())) }, MeshMaterial3d(copy)));
                         }
