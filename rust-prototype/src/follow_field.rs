@@ -251,6 +251,7 @@ pub(super) fn talk(
     battle: Res<battle_screen::Screen>,
     p: Res<Preferences>,
     mut sound: ResMut<sound_device::SoundPlayer>,
+    mut models: Query<&mut super::models::Character>,
 ) {
     if !s.controls.interact || follow.drawn.is_none() || p.menu || team.open || battle.active {
         return;
@@ -270,5 +271,6 @@ pub(super) fn talk(
     sound.sounds.cry(mon.species, firered_native_prototype::sound::CryMode::Normal, 0);
     s.controls.interact = false;
     s.game.dialogue = Some((String::new(), vec![follower::talk_line(&name, mon.friendship)], 0));
+    super::models::follower_mood(&mut models, follower::mood_clips(mon.friendship));
     follow.turned = true;
 }
