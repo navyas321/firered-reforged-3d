@@ -684,13 +684,17 @@ def stage_pictures(model, folder):
     return found
 
 
+def stage_model(path):
+    import gfbmdl
+    with open(path, 'rb') as f:
+        return gfbmdl.load(f.read())
+
+
 def stage(folder, anime, name, out_path):
     """The stage's .glb with only what it adds (and the walls above the made wall), each part with its picture; returns what its motion
     moves (stage_moves)."""
     import gfbanm
-    import gfbmdl
-    with open(os.path.join(folder, name + '.gfbmdl'), 'rb') as f:
-        model = gfbmdl.load(f.read())
+    model = stage_model(os.path.join(folder, name + '.gfbmdl'))
     keep_nodes(out_path, added_parts(model))
     dress_parts(out_path, stage_pictures(model, folder))
     if not os.path.isfile(anime):
