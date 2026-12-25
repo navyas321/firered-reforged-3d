@@ -1255,6 +1255,8 @@ pub(super) fn drive(
         // 150 degrees over the walk's 150 frames, never starting or stopping while it is filmed (it is turning from the first frame).
         view.yaw = (-75. + rs.asked as f32).to_radians();
     }
+    // His walk ends inside a long cut: from frame 129 the camera goes on round him, so it is still moving when the cut ends.
+    if shot.name == "cerulean-night" && rs.asked > 129 { view.yaw = ((rs.asked - 129) as f32 * 0.5).to_radians(); }
     if shot.name == "cerulean-hero" && rs.stage != Stage::Setup {
         view.boom = Some(5.);
         s.free.yaw = super::world_shots::camera_angle(180.) + std::f32::consts::PI;
