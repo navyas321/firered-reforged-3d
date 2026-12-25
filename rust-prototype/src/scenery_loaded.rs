@@ -40,9 +40,9 @@ pub(super) struct SceneryLoaded {
     pub uploaded: bool,
     /// The room is drawn whatever stands over it: nothing waits but the darkness itself and the field's entry (`bare`), and what was
     /// loaded by then is on the GPU. The darkness holds for it (`fade::update`); `loaded` cannot serve, it waits for the darkness.
-    bare: bool,
-    bare_at: u64,
-    room_up: bool,
+    pub bare: bool,
+    pub bare_at: u64,
+    pub room_up: bool,
     /// What the scenery still waits for, named (empty when `loaded`).
     pub waiting: Vec<String>,
     /// What can never load: a scene file that failed, named.
