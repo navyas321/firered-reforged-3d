@@ -577,6 +577,11 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             }
         }
         if battle_on(&app) {
+            if about.contains("(party balls)") {
+                if let Err(why) = party_balls(spec, &mut app) {
+                    return End::Failed(why);
+                }
+            }
             // The battle is not what is proven here (only which Pokemon it is against): the player wins it.
             battles.push(foe(&app));
             fought += 1;
@@ -1410,6 +1415,39 @@ fn asked(app: &App) -> Option<Request> {
     }
 }
 
+/// A trainer battle's two rows of party balls, as a player reads them: the player's second Pokemon is poisoned and the foe's in
+/// battle too, so each side shows a status ball; then the foe's faints (no move is played: its HP goes) and its ball is a fainted one.
+fn party_balls(spec: &str, app: &mut App) -> Result<(), String> {
+    use super::super::party_balls::{live, Ball};
+    const POISON: u32 = 1 << 3;
+    if let Some(m) = app.world_mut().resource_mut::<Session>().state.party.get_mut(1) {
+        m.status = POISON;
+    }
+    let frame = |app: &mut App, hp: Option<u16>, said: &str| {
+        {
+            let mut screen = app.world_mut().resource_mut::<super::super::battle_screen::Screen>();
+            screen.battle.mons[1].status = POISON;
+            if let Some(hp) = hp {
+                screen.battle.mons[1].hp = hp;
+            }
+        }
+        let world = app.world();
+        let rows = live(world.resource(), world.resource(), world.resource(), None);
+        println!("PROOF BALLS {spec} | {said} | own {:?} | foe {:?}", rows[0], rows[1]);
+        rows
+    };
+    let [own, foe] = frame(app, None, "both sides with a status");
+    let (Some(own), Some(foe)) = (own, foe) else { return Err("a trainer battle shows no party balls".into()) };
+    if !own.contains(&Ball::Status) || !foe.contains(&Ball::Status) {
+        return Err(format!("no status ball on a side: own {own:?} foe {foe:?}"));
+    }
+    let [_, after] = frame(app, Some(0), "the foe's has fainted");
+    match after {
+        Some(after) if after.contains(&Ball::Fainted) => Ok(()),
+        other => Err(format!("no fainted ball after the faint: {other:?}")),
+    }
+}
+
 /// Who of the map's boulders stands on `cell`.
 fn boulder_on(app: &App, cell: Cell) -> Option<u16> {
     let field = app.world().resource::<Field>();
@@ -1791,6 +1829,13 @@ fn a_walk_sits_at_a_slot_machine_spins_once_and_leaves() {
     let end = walk(&format!("{}#spin", list.display()), &bot_lines("wait 30\na\nspin\n").unwrap(), &on);
     std::fs::remove_file(&list).unwrap();
     assert!(matches!(end, End::Ran(_)), "{end:?}");
+}
+
+/// Brock with a poisoned Pokemon on each side: a status ball on both rows, then a fainted one.
+#[test]
+fn a_trainer_battle_s_balls_show_a_status_and_a_faint() {
+    assert_eq!(played("balls", "pewter_gym: Brock (press A) (party balls)",
+        r#""party": [{"species": "SPECIES_CHARIZARD", "level": 70}, {"species": "SPECIES_LAPRAS", "level": 60}], "place": {"map": "pewter_gym", "cell": [6, 6], "facing": [0, -1]}"#), "ran");
 }
 
 /// A trigger whose script says nothing and is over within a frame has still started.
