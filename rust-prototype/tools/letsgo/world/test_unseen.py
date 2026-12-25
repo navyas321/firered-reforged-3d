@@ -72,3 +72,15 @@ def test_a_cell_something_else_lies_over_takes_no_wall_s_block():
     layer = dict(cells={}, blocked=[dict(cell=[2, 0], what='truck'), dict(cell=[3, 0], what='water behind the rocks'),
                                     dict(cell=[4, 0], what='under the computer'), dict(cell=[5, 0], what='rock')])
     assert unseen.held([layer], {}) == {(2, 0), (3, 0), (4, 0)}
+
+
+def test_a_wall_firered_does_not_draw_takes_no_block(tmp_path):
+    """KOGA's maze (BUG-5e1a7b73): 68 mint blocks stood where FireRed and Let's Go both draw nothing."""
+    os.makedirs(tmp_path / 'layers')
+    (tmp_path / 'layers' / 'z.json').write_text('{"unseen_walls": true}', encoding='utf-8')
+    drawn = [dict(model='floor', at=[x, 0, 0]) for x in range(3)]
+    real, unseen.parts = unseen.parts, lambda path: [('grass', flat(0, 0))]
+    try:
+        assert unseen.cells(str(tmp_path), 'z', dict(cells=['.##'], doors=[]), drawn, [], own=False) == []
+    finally:
+        unseen.parts = real

@@ -115,7 +115,7 @@ def cells(world, name, zone, rows, solid, own=True):
         with open(path, encoding='utf-8') as f:
             top = json.load(f)
         layers = [top] + top.get('also', [])
-    if not layers:      # never shown
+    if not layers or any(layer.get('unseen_walls') for layer in layers):      # never shown; or walls nobody is meant to see
         return []
     walked, shut = rows_of(zone, layers)
     standing = {(x, z) for x, z, _ in solid}

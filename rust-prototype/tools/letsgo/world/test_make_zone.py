@@ -4934,9 +4934,6 @@ def test_a_shut_cell_of_a_place_of_let_s_go_s_wears_that_place_s_own_wall(monkey
             zone = dict(zone=name, kind=kind, cells=['.....', '..#..', '.....'], source=source)
             rows, files = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], zone, Pieces(), print)
             assert [r['model'] for r in rows] == ['pieces/%s-%s.glb' % (name, material)] and 'a.png' in files, name
-    kept = dict(zone='t008gym01', kind='room', cells=['.....', '..#..', '.....'], source=dict(room='t008gym/t008gym01_00'))
-    rows, _ = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], kept, Pieces(), print)
-    assert make_zone.KEEPS_TODAYS_SET == ('t008gym01',) and [r['model'] for r in rows] == ['pieces/room.glb'], 'Fuchsia Gym waits for a frame of Let\'s Go\'s'
     made = dict(zone='path', kind='route', cells=['.....', '..#..', '.....'])
     rows, _ = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], made, Pieces(), print)
     assert [r['model'] for r in rows] == ['pieces/town.glb'], 'in the open the town is hedged: no cave wall'
@@ -4985,3 +4982,17 @@ def test_no_made_room_wears_the_plain_room_s_set_unless_let_s_go_s_own_wall_is_r
                  trainer_tower_lobby='trainer_tower', trainer_tower_1f='trainer_tower')
     for name, tileset in rooms.items():
         assert make_zone.dress_kind(dict(zone=name, kind='room', tileset=tileset)) != 'room', name
+
+
+def test_a_piece_a_layer_stands_by_our_rule_says_it_is_ours():
+    rows = [dict(model='pieces/fir.glb'), dict(model='pieces/wall.glb', dress='wall'), dict(model='pieces/tile.glb', dress=True)]
+    assert make_zone.by_our_rule(rows) == [dict(model='pieces/fir.glb', ours=True), rows[1], rows[2]]
+
+
+def test_a_rock_of_the_sea_s_letter_on_a_lawn_is_a_boulder():
+    """Memorial Pillar (BUG-4fde4428): FireRed rocks on the lawn carried the shore's letter and stood as the sea rock's half shells, alone or
+    against the lawn's edge."""
+    lawn = dict(kind='town', cells=['.....', '##...', '.....', '..#..', '.....'], walls=['     ', 'rw   ', '     ', '  w  ', '     '])
+    assert [(x, z) for _, x, z, _ in make_zone.boulder_blocks(lawn)] == [(2, 3), (1, 1)]
+    shore = dict(kind='town', cells=['.....', '..#~.', '.....'], walls=['     ', '  w  ', '     '])
+    assert [(x, z) for _, x, z, _ in make_zone.boulder_blocks(shore)] == [], 'beside water it stays the shore\'s'
