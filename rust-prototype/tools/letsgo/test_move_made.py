@@ -928,6 +928,27 @@ def test_a_lets_go_pictures_alpha_comes_from_the_channel_its_block_names(tmp_pat
     assert lg_laid(tmp_path / 'own', {'_AlphaTexture0Channel': 0})[0]['picture']['file'] == 'pictures/p.png'
 
 
+def test_a_streak_of_a_two_cell_sheet_drawn_twice_shows_the_whole_drawing(tmp_path):
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    # One drawing across the whole 8 by 4 picture, clear at its border: told as two cells, each half is cut open at the middle.
+    alpha = Image.new('L', (8, 4), 0)
+    alpha.paste(255, (1, 1, 7, 3))
+    assert [alpha.getpixel((x, 1)) for x in (0, 3, 4, 7)] == [0, 255, 255, 0]      # the seam's two texels are equal
+    Image.merge('RGBA', (alpha, alpha, alpha, alpha)).save(tmp_path / 'pictures' / 'burst.png')
+
+    def emitter(draw, file='pictures/burst.png'):
+        return {'name': draw, 'draw': draw, 'picture': {'file': file, 'across': 2, 'down': 1, 'drawn': [1, 1]}}
+
+    Image.new('RGBA', (8, 4), (255, 255, 255, 255)).save(tmp_path / 'pictures' / 'beam.png')
+    files = {'f.ptcl': [emitter('stretched'), emitter('stretched', 'pictures/beam.png')]}
+    made.open_cards(files, str(tmp_path))
+    burst, beam = files['f.ptcl']
+    assert (burst['picture']['across'], burst['picture']['down']) == (1, 1) and 'open_card' not in burst
+    # A picture that stays open either way keeps its cells, and a streak is not marked: its ends are its own shape.
+    assert (beam['picture']['across'], beam['picture']['down']) == (2, 1) and 'open_card' not in beam and 'drawn' not in beam['picture']
+
+
 def test_a_second_picture_lies_once_on_each_cell_of_the_first(tmp_path):
     """The card shows one cell of the first picture's sheet and the whole of the second over it: laid once over the sheet it was
     stretched across the cells, and a soft spot showed cut at every card's edge (Thunderbolt's sparks)."""
