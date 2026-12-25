@@ -2164,6 +2164,14 @@ def tree_blocks(timber):
     return blocks
 
 
+def tree_feet(timber, blocks):
+    """The blocks with one more row of wood under them and none under that: FireRed's tree is drawn three tiles high (crown, middle, base), so
+    that row is its base, no tree of its own."""
+    parted = {(x + i, z + k) for x, z in blocks for i in (0, 1) for k in (0, 1)}
+    row = lambda x, z: {(x, z), (x + 1, z)}
+    return {(x, z) for x, z in blocks if row(x, z + 2) <= set(timber) - parted and not row(x, z + 3) & set(timber)}
+
+
 FLOWER_SIZE = 2.4      # Let's Go's patch is 0.37 of a cell, FireRed's bush fills its cell
 
 
@@ -2270,9 +2278,10 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     firs, saplings = forest_rooms(wood, max(map(len, cells), default=0), len(cells))
     timber = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if walls and c == '#' and walls[z][x] == 't' and 'wall_scale' in dress and zone.get('zone')} - wood - set(worn_as) - taken      # (the ring past an edge keeps its own)
     blocks, fours = tree_blocks(timber), set()
+    feet = tree_feet(timber, blocks)
     for x, z in blocks:
-        fours |= {(x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)}
-    out += [dict(model=dress['wall'], at=[x + 1.0, round(height(x, z) + dress.get('wall_lift', 0), 4), z + 1.0], turn=0,
+        fours |= {(x + i, z + k) for i in (0, 1) for k in range(3 if (x, z) in feet else 2)}
+    out += [dict(model=dress['wall'], at=[x + 1.0, round(height(x, z) + dress.get('wall_lift', 0), 4), z + (2.0 if (x, z) in feet else 1.0)], turn=0,
                  scale=[dress['wall_scale']] * 3, dress=True) for x, z in blocks]
     for z, row in enumerate(cells):
         for x, c in enumerate(row):

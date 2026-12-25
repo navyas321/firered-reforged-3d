@@ -4374,3 +4374,13 @@ def test_a_town_s_wood_stands_one_tree_to_each_of_fire_red_s_two_by_two():
     one = dict(zone='isle', kind='town', cells=['...', '###', '...'], walls=['   ', 'ttt', '   '])
     out = make_zone.dressed(one, dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False)
     assert sorted(r['at'][0] for r in out if r['model'] == 'w') == [0.5, 1.5, 2.5], 'a line one deep keeps a tree a cell'
+
+
+def test_the_trunk_row_under_a_town_s_two_by_two_is_the_same_tree():
+    """Two Island (30..39,13..15): FireRed's one row of firs is three rows of tiles (crown, middle, base); the base stood as a second rank of firs before the camera."""
+    stood = lambda rows: sorted((r['at'][0], r['at'][2]) for r in make_zone.dressed(
+        dict(zone='isle', kind='town', cells=rows, walls=[''.join('t' if c == '#' else ' ' for c in r) for r in rows]),
+        dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75), ground=False) if r['model'] == 'w')
+    assert stood(['....', '####', '####', '####', '....']) == [(1.0, 3.0), (3.0, 3.0)]
+    # five deep: a tree, then a tree with its base
+    assert stood(['..', '##', '##', '##', '##', '##', '..']) == [(1.0, 2.0), (1.0, 5.0)]
