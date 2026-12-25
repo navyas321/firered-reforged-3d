@@ -1,0 +1,7 @@
+{
+  "id": "moves-colour-of-each-particle",
+  "areas": "all",
+  "changes": "In a move whose sparks and rays come in several colours, each one now keeps its own colour; they all took the same one",
+  "gains": "Jump Kick's orange rays, and the mixed colours of many other moves",
+  "at": "2.2.0"
+}
