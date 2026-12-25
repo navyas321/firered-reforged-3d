@@ -2513,7 +2513,15 @@ impl Player {
                     // A catch's throw is RED's own Throw clip: the same path as a send-out's.
                     self.throw_serial[0] = self.throw_serial[0].wrapping_add(1);
                 }
-                Some(Beat::Recall(..)) => self.unsent = [true; 4],
+                // A switch takes every card until the new Pokemon stands; a wild battle's ROAR or WHIRLWIND sends nobody in, and
+                // takes the recalled one's card alone (FireRed's DoSwitchOutAnimation hides that healthbox).
+                Some(Beat::Recall(side, _)) => {
+                    if self.queue.iter().any(|b| matches!(b, Beat::SendOut(..))) {
+                        self.unsent = [true; 4];
+                    } else {
+                        self.unsent[side] = true;
+                    }
+                }
                 Some(Beat::SendOut(b, ball)) => {
                     self.lit = 0;
                     let side = b.side;
@@ -5022,6 +5030,7 @@ fainted!".into(), id: None },
         let first = cards_in(&f, 0);
         assert!(f[..first].iter().all(|x| x.1 == [true; 4]), "all four away until then");
         assert_eq!(f[first].1, [false; 4]);
+        assert!((first as i64 - stood(&f) as i64 - 120).abs() <= 1, "after the last send-out: {}", first as i64 - stood(&f) as i64);
     }
 
     /// The rows' moments (Let's Go, seen in its frames): none over the rings, the foe's with its first line, the player's with his own ball.
@@ -5122,6 +5131,25 @@ fainted!".into(), id: None },
         let turn = turn_beats(&[ShowEvent::SwitchInAnim { side: 1, name: "KAKUNA".into(), species: "kakuna".into(), level: 6, hp: 20, max: 20, status: 0, ball: 4, form: None }], false, "PIDGEY", true);
         let at = turn.iter().position(|b| matches!(b, Beat::SendOut(..))).unwrap();
         assert_eq!(turn[at + 1], Beat::CardsIn { wait: 56, hold: 0 }, "{turn:?}");
+    }
+
+    /// A wild battle's ROAR ends it with the recall: the other side's card stands at the last line.
+    #[test]
+    fn a_recall_with_nobody_sent_in_takes_that_card_alone() {
+        for side in 0..2u8 {
+            let f = turn_frames(turn_beats(&[ShowEvent::ReturnToBall { side, ball: 4 }], true, "PIDGEY", true));
+            let last = f.last().unwrap().1;
+            assert!(last[usize::from(side)] && !last[usize::from(side ^ 1)], "side {side}: {last:?}");
+        }
+    }
+
+    /// A battle's last Pokemon faints and nobody follows: no card is held away (the fainted one's slides off with `gone`).
+    #[test]
+    fn a_faint_that_ends_the_battle_holds_no_card_away() {
+        for side in 0..2u8 {
+            let f = turn_frames(turn_beats(&[ShowEvent::FaintAnimation { side }], true, "PIDGEY", true));
+            assert!(f.iter().all(|x| x.1 == [false; 4]), "side {side}");
+        }
     }
 
     #[test]
