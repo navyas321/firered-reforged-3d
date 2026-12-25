@@ -59,6 +59,7 @@ With none of them you can still play, with simpler 3D characters and textures an
 
 - **Update:** download the newer setup and open it. Your save, settings and added files stay. With Let's Go added, Setup makes Kanto's maps again with the new version's changes, which takes a while.
 - **Add or change game files:** open **FireRed Reforged 3D Setup** from the Start menu.
+- **Setup stopped while building Let's Go's trees, fences and props (versions 2.0.1 to 2.1.3):** get the newest setup and run it again. It goes on from what the stopped run had made. ([SUPPORT.md](SUPPORT.md#setup-stops))
 - **Uninstall:** Windows Settings → Apps → Installed apps → FireRed Reforged 3D → Uninstall. Setup asks whether to keep your save.
 - **After an update, most Pokémon show as a tuft of grass:** your Let's Go files were added by an older version. In Setup click **Add or change game files** (it says *Added by an older version*), choose your Let's Go files and keys again, and click **Add files**.
 - **After an update, no battle music and Charmander's flame is missing:** an update remakes these by itself when your game files are still where they were. If they have moved, Setup could not. In Setup click **Add or change game files**, choose your FireRed and Let's Go files again, and click **Add files**.
