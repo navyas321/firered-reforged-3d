@@ -464,9 +464,11 @@ def pair_signs(layer, place, zone):
     return moved
 
 
-def at_their_machines(layer, place, zone, walked_ends):
+def at_their_machines(layer, place, zone, walked_ends, seen=lambda c, ball: True):
     """Who walks up to the reader of a sign (Cinnabar's quiz trainers) stands by the made sign as he stands by FireRed's, whatever the
-    camera sees of him there: his walk is the script's. `walked_ends`: [(local id, FireRed's end of one of his walks)]. -> ids moved."""
+    camera sees of him there: his walk is the script's. But never on a cell of our cut (`open`) that the place's own wall covers (`seen`):
+    Cinnabar's Ramon stood behind the studio's wall; there he stands the nearest seen cell back toward the reader (BUG-5e1a7b80's family).
+    `walked_ends`: [(local id, FireRed's end of one of his walks)]. -> ids moved."""
     cells, moved = layer.get("cells", {}), []
     walked = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "."} | {tuple(c) for c in layer.get("open", [])}
     walked -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
@@ -478,6 +480,20 @@ def at_their_machines(layer, place, zone, walked_ends):
             continue
         want = (made[0] + n["at"][0] - sign[0], made[1] + n["at"][1] - sign[1])
         here, taken = tuple(cells[ident]), {tuple(c) for k, c in cells.items() if k.startswith("npc:") and k != ident}
+        covered = lambda c: c in {tuple(o) for o in layer.get("open", [])} and not seen(c, False)
+        if covered(want) and want[1] == made[1] + 1:
+            near = next(((x, want[1]) for x in range(want[0] - 1, made[0], -1) if (x, want[1]) in walked - taken and not covered((x, want[1]))), None)
+            if near is None:
+                continue
+            for walk in layer.get("walks", []):      # he stands where his walk would end: beside the reader, no step to take
+                if walk.get("actor") == who and any(tuple(e["from"]) in (here, near) for e in walk.get("ends", [])):
+                    walk["steps"], walk["ends"] = [], [{"from": list(near), "to": list(near)}]
+            cells[ident] = list(near)
+            layer.get("spots", {}).pop(ident, None)
+            moved.append(ident)
+            continue
+        if covered(want):
+            continue
         way = [(x, made[1] + 1) for x in range(made[0], want[0] + 1)]      # from the reader to him
         if want == here or want in taken or want not in walked or not way or any(c not in walked for c in way):
             continue
@@ -591,7 +607,7 @@ def _judge_file(unit):
         under = shut_under(layer, place, zone) if zone.get("source") else []
         paired = pair_signs(layer, place, zone) if zone.get("source") else []
         if zone.get("source") and field and "bytes" in field and place.get("signs"):
-            paired += at_their_machines(layer, place, zone, [(w["actor"], tuple(e)) for w in walks.read(place, field).walks if w["kind"] != "still" for _, e in w["ends"]])
+            paired += at_their_machines(layer, place, zone, [(w["actor"], tuple(e)) for w in walks.read(place, field).walks if w["kind"] != "still" for _, e in w["ends"]], seen)
         changed = changed or bool(paired)
         changed = changed or bool(moved) or bool(shut) or bool(under)
         if under:

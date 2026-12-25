@@ -391,3 +391,20 @@ def test_the_ground_a_step_sounds_on_is_said_in_the_made_place():
     place = dict(PLACE, behaviors=behaviors)
     acts = make.layer(place, make.zone(place, {"floor": "f", "light": "l"}))["acts"]
     assert [(a["cell"], a["behavior"]) for a in acts] == [([2, 2], 33), ([3, 2], 23)]
+
+
+def test_a_place_with_no_way_in_of_its_own_keeps_all_its_cells(tmp_path):
+    """FireRed enters a lift by a script's warp: no door, no join. Its 15 cells were shut as water behind rocks, so no lift worked."""
+    (tmp_path / "zones").mkdir()
+    (tmp_path / "layers").mkdir()
+
+    def write(name, rows, cells):
+        (tmp_path / "zones" / (name + ".json")).write_text(json.dumps({"zone": name, "cells": rows, "joins": []}))
+        (tmp_path / "layers" / (name + ".json")).write_text(json.dumps({"cells": cells}))
+
+    write("lift", ["#####", ".....", ".....", ".....", "#####"], {})
+    write("pond", ["..#~~", "..#~~", "..###"], {"warp:0": [0, 0]})
+    make.behind(str(tmp_path), ["lift", "pond"])
+    shut = lambda name: json.loads((tmp_path / "layers" / (name + ".json")).read_text()).get("blocked", [])
+    assert shut("lift") == []
+    assert sorted(tuple(b["cell"]) for b in shut("pond")) == [(3, 0), (3, 1), (4, 0), (4, 1)], "water behind rocks in a place with a door stays shut"
