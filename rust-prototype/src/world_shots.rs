@@ -414,7 +414,14 @@ fn within_arc(world: &firered_native_prototype::World, shot: Shot) -> (Shot, Opt
 
 fn stand(world: &firered_native_prototype::World, shot: &Shot) -> Result<Shot, String> {
     let map = world.maps.iter().find(|m| m.id == shot.map).ok_or_else(|| format!("{} is no place", shot.map))?;
+    // (a made map's step-on door carries him inside on the step: no player rests there, so no picture stands there; a row that
+    // names a door's own step is of the door, and stays)
+    let door = |c: Cell| !map.heights.is_empty() && map.behavior(c) == firered_native_prototype::world_zone::DOOR_ANY_STEP && map.warps.iter().any(|w| w.at == c);
     if !shot.auto {
+        let at = Cell(shot.x.floor() as i32, shot.z.floor() as i32);
+        if shot.door.is_none() && door(at) {
+            return Err(format!("{}: ({},{}) of {} is a door he is carried through on the step; stand the picture beside it", shot.name, at.0, at.1, shot.map));
+        }
         return Ok(shot.clone());
     }
     let (w, h) = (map.width() as i32, map.height() as i32);
@@ -423,7 +430,7 @@ fn stand(world: &firered_native_prototype::World, shot: &Shot) -> Result<Shot, S
         Some(q) => Cell(i32::from(q % 2) * w / 2 + w / 4, i32::from(q / 2) * h / 2 + h / 4),
         None => map.warps.first().map_or(middle, |d| d.at),
     };
-    let cell = (0..h).flat_map(|y| (0..w).map(move |x| Cell(x, y))).filter(|c| map.terrain_walkable(*c))
+    let cell = (0..h).flat_map(|y| (0..w).map(move |x| Cell(x, y))).filter(|c| map.terrain_walkable(*c) && !door(*c))
         .min_by_key(|c| (c.0 - aim.0).abs() + (c.1 - aim.1).abs())
         .ok_or_else(|| format!("{} has no cell to stand on", shot.map))?;
     let (dx, dz) = (middle.0 - cell.0, middle.1 - cell.1);
@@ -911,6 +918,33 @@ mod tests {
             assert!(map.terrain_walkable(Cell(at.x as i32, at.z as i32)), "{}", at.name);
             assert_eq!((at.x >= w / 2., at.z >= h / 2.), (q % 2 == 1, q / 2 == 1), "{}: {} {}", at.name, at.x, at.z);
         }
+    }
+
+    /// A made place whose one door, at (3,5), is stepped onto, with floor all round it.
+    fn a_door_to_step_on() -> firered_native_prototype::World {
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        world.maps.retain(|m| m.id == "home");
+        let map = &mut world.maps[0];
+        map.tiles = vec![".".repeat(8); 8];
+        (map.cells, map.behaviors, map.heights, map.npcs) = (vec![0; 64], vec![0; 64], vec![0.; 64], Vec::new());
+        map.behaviors[5 * 8 + 3] = firered_native_prototype::world_zone::DOOR_ANY_STEP;
+        map.warps.truncate(1);
+        map.warps[0].at = Cell(3, 5);
+        world
+    }
+
+    #[test]
+    fn a_census_picture_stands_beside_a_door_not_on_it() {
+        let world = a_door_to_step_on();
+        let shot = stand(&world, &parse(r#"[{"map": "home"}]"#).unwrap()[0]).unwrap();
+        assert_eq!((shot.x, shot.z), (3., 4.));
+    }
+
+    #[test]
+    fn a_row_on_a_step_on_door_is_refused_by_name() {
+        let world = a_door_to_step_on();
+        let refused = stand(&world, &parse(r#"[{"name": "gate", "map": "home", "x": 3, "z": 5, "look": 0}]"#).unwrap()[0]).unwrap_err();
+        assert!(refused.contains("(3,5)") && refused.contains("gate"), "{refused}");
     }
 
     /// The wait is logged once per change of what it waits for, never per frame, and an empty wait logs nothing but is remembered (so a later wait logs again).

@@ -1,0 +1,7 @@
+{
+  "id": "mists-cover-by-program",
+  "areas": ["r020d0101", "r020d0102", "r020d0103", "r020d0104_1", "r020d0104_2", "r020d0105_1", "r020d0105_2", "t004d0101", "t004d0102", "t004d0103", "t005r0302", "t005r0303", "t005r0304", "t005r0305", "t005r0306", "t008gym01", "t009r0201", "t009r0202", "t009r0203", "t009r0204", "t010champ02", "t010champ04"],
+  "changes": "A drifting mist covers only where its puffs are, as Let's Go draws it, where each card was a filled square",
+  "gains": "Thin wisps in Pokemon Tower, Seafoam Islands and the League's rooms, where a violet or white veil filled the room",
+  "at": "2.1.6"
+}

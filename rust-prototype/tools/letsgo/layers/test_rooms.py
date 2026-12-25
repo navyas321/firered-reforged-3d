@@ -139,3 +139,13 @@ def test_no_made_way_leads_round_a_step_line():
         if got:
             out.append((layer["firered"], got[:3]))
     assert not out, out
+
+
+def test_a_wall_across_a_gap_stands_in_a_straight_line():
+    rows = ["..####..", "..#...##", "...B..##", "....BB..", "........"]
+    floor = {(x, y) for y, row in enumerate(rows) for x, c in enumerate(row) if c != "#"}
+    corner = {(3, 2), (4, 3), (5, 3)}
+    got = rooms.straight(floor, {(0, 0)}, {(7, 3)}, floor, corner)
+    assert len(got) == 3 and (len({x for x, _ in got}) == 1 or len({y for _, y in got}) == 1)
+    assert not any((0, 0) in p and (7, 3) in p for p in rooms.parts(floor - got))
+    assert rooms.straight(floor, {(0, 0)}, {(7, 3)}, floor - {(x, y) for x in range(8) for y in range(5)} | corner, corner) == corner
