@@ -5006,6 +5006,8 @@ fainted!".into(), id: None },
         let mut p = Player::default();
         p.begin(start_beats_from(&opening_lines(Some("YOUNGSTER BEN"), "Pidgey"), "Charmander", &[]));
         p.light_files = Some(files);
+        // (the cry is of the Pokemon in the box)
+        p.boxes[1] = Some(BoxMon { side: 1, name: "PIDGEY".into(), species: "pidgey".into(), level: 6, hp: 20, max: 20, status: 0, form: None });
         let foe = p.release[p.person_of(1)];
         assert!((p.send_out_secs(1) - (foe + FLIGHT_SECS + 34. / 60.)).abs() < 1e-4, "{}", p.send_out_secs(1));
         let opens = foe + FLIGHT_SECS;
