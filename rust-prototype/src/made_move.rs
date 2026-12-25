@@ -2546,6 +2546,24 @@ mod tests {
         assert!((out(of("", 12.)) - out(of("", 0.))).abs() < 1e-4, "no number, no way out");
     }
 
+    /// CRUNCH's burst: five spikes born in equal parts on a circle that stands upright, facing the target's front.
+    #[test]
+    fn a_lets_go_particle_flies_out_from_its_emitters_axis() {
+        let m = lone(r#"{"count":5,"life":50,"size":[5,5,5],"shape":"equal_circle","radius":[60,10,10],"speed":0.005,"push":0.05,"direction":[0,1,0],"outward":0.15,"draw":"stretched","tilt":[1.5708,0,0]}"#);
+        let ways: Vec<[f32; 3]> = m.sprites(2., anchor).iter().map(|s| s.along.expect("flies")).collect();
+        assert_eq!(ways.len(), 5);
+        // The emitter's axis, up before the tilt, lies along z after it.
+        for w in &ways {
+            assert!(w[2].abs() < 0.35, "{w:?}");
+        }
+        let mut turns: Vec<f32> = ways.iter().map(|w| w[1].atan2(w[0]).to_degrees().rem_euclid(360.)).collect();
+        turns.sort_by(f32::total_cmp);
+        for i in 0..5 {
+            let apart = (turns[(i + 1) % 5] - turns[i]).rem_euclid(360.);
+            assert!((apart - 72.).abs() < 1., "{turns:?}");
+        }
+    }
+
     #[test]
     fn a_particle_keeps_a_share_of_its_speed_and_falls_as_its_emitter_says() {
         let m = Made::parse(

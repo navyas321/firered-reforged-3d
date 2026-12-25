@@ -1135,7 +1135,13 @@ def test_a_scenes_emitter_says_its_speed_outward_and_how_much_of_it_is_chance():
     assert (one['outward'], one['speed_random']) == (6.0, 0.8)
     assert 'outward' not in two and 'speed_random' not in two
     plain = lg_particles.read(data)[0]
-    assert 'outward' not in plain and 'speed_random' not in plain
+    # (the speed out from the axis is every emitter's: the game's own for a burst's spikes; the share by chance stays the scene's)
+    assert plain['outward'] == 6.0 and 'speed_random' not in plain
+
+
+def test_the_speed_out_from_the_axis_is_read():
+    assert lg_particles.emitter('made', block(floats=[(0x97c, 0.15)]))['outward'] == 0.15
+    assert 'outward' not in lg_particles.emitter('made', block())
 
 
 def test_each_picture_of_a_lets_go_emitter_slides_by_its_own_sets_numbers():
