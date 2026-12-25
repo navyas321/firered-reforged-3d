@@ -1101,3 +1101,17 @@ def test_a_bank_cut_over_water_stands_its_sides_down_to_the_water():
         facing = u[1] * v[2] - u[2] * v[1]
         assert facing > 0 if q[0][0] == 1 else facing < 0, 'it looks over the water'
     assert made_ground.cut_faces(flat(1, 0), [], -0.6) == []
+
+
+def test_blank_cells_of_a_cave_are_no_ground_and_its_rock_comes_down_to_them():
+    zone = {'kind': 'cave', 'width': 4, 'height': 3, 'cells': ['....', '.# .', '....'], 'walls': ['    ', ' r  ', '    ']}
+    half = made_ground.surface(zone, {'r': 2.0})
+    cells = {(i // 2, j // 2) for i, j in half}
+    assert len(cells) == 11 and (2, 1) not in cells
+    faces = made_ground.faces(zone, {'r': 2.0})
+    points = {(x, z, y) for quads in faces.values() for quad in quads for x, y, z in quad}
+    # on the rock's line beside the blank it stands no higher than the blank cell; its middle keeps the mass's height
+    assert max(y for x, z, y in points if (x, z) == (2.0, 1.5)) == 0.0
+    assert max(y for x, z, y in points if (x, z) == (1.5, 1.5)) == 2.0
+    # a town's blank cells (the padding under its sea's reach) are ground as before
+    assert (4, 2) in made_ground.surface(dict(zone, kind='town'), {'r': 2.0})
