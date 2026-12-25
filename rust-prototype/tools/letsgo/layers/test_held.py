@@ -492,3 +492,19 @@ def test_no_cut_tree_grows_on_the_sea_or_on_a_bridge():
     held.leaks(maps, zones, [layer], {}, cases)
     close.widen(cases)
     assert not [c for c in layer.get("trees", []) if zones["z"]["floor"][c[1]][c[0]] == "b"], layer.get("trees")
+
+
+def test_a_story_line_keeps_no_cell_its_ways_are_parted_without():
+    """Vermilion (12-25): the ticket was asked for on town ground beside the line. Mt. Moon B2F: fifteen cells down one column."""
+    scene = {"at": [2, 0], "script": "X_EventScript_Rival"}
+    maps = {"a": place("a", ["....."], warps=[{"at": [0, 0], "map": "b"}, {"at": [4, 0], "map": "b"}], coords=[scene])}
+    zones = {"z": zone("z", [".....", ".....", "....."])}
+    layer = {"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "warp:4,0": [4, 0], "trigger:2,0": [2, 0]},
+             "triggers": [{"events": ["trigger:2,0"], "cells": [[2, 0], [2, 1], [2, 2], [3, 1]]}]}
+    close.trim_lines(maps, zones, layer)
+    assert layer["triggers"][0]["cells"] == [[2, 0], [2, 1], [2, 2]], "the cell beside the line comes off; the edge row is not judged"
+    # a line FireRed parts nothing with cannot be judged: it keeps every cell
+    maps["a"]["warps"] = [{"at": [0, 0], "map": "b"}]
+    layer["triggers"][0]["cells"] = [[2, 0], [3, 1]]
+    close.trim_lines(maps, zones, layer)
+    assert layer["triggers"][0]["cells"] == [[2, 0], [3, 1]]

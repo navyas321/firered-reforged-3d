@@ -1,0 +1,19 @@
+{
+  "id": "own-room",
+  "areas": [
+    "r004d0102",
+    "r010d0101",
+    "r010d0102",
+    "r020d0102",
+    "r023d0102",
+    "t003r0101",
+    "t007r0801",
+    "t009r0201",
+    "t009r0202",
+    "t009r0203",
+    "t011r0411"
+  ],
+  "changes": "Each one stands in the room FireRed's own way leads to",
+  "gains": "GIOVANNI is behind the CARD KEY door on Silph's top floor, and nobody waits in the wrong room",
+  "at": "2.1.4"
+}

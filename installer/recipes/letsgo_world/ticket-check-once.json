@@ -1,0 +1,9 @@
+{
+  "id": "ticket-check-once",
+  "areas": [
+    "town006"
+  ],
+  "changes": "Vermilion's ticket check stands at the pier only, not at a second spot west of it with no sailor there",
+  "gains": "Nobody asks for your ticket where no sailor stands",
+  "at": "2.1.4"
+}

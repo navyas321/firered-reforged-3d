@@ -56,6 +56,12 @@ def _parts(floor):
     return parts
 
 
+def _inside(layer, cell):
+    """A zone of two places (FORM.md `also`): each is a map of its own, and its people stand in its own `part` of the zone."""
+    x0, z0, x1, z1 = layer.get("part") or (cell[0], cell[1], cell[0] + 1, cell[1] + 1)
+    return x0 <= cell[0] < x1 and z0 <= cell[1] < z1
+
+
 def _ground(layer, zone, arrivals):
     """(the floor one walks, what of it is walked to from a way into the zone, the cells something already stands on)."""
     rows = zone["cells"]
@@ -67,6 +73,9 @@ def _ground(layer, zone, arrivals):
     if zone.get("joins"):
         wide = max(len(row) for row in rows)
         seeds |= {c for c in walk if c[0] in (0, wide - 1) or c[1] in (0, len(rows) - 1)}
+    if layer.get("part"):
+        walk = {c for c in walk if _inside(layer, c)}
+        seeds &= walk
     taken = {tuple(v) for v in layer.get("cells", {}).values()} | doors | set(arrivals.get(layer["zone"], ()))
     taken |= {tuple(c) for t in layer.get("triggers", []) for c in t["cells"]}
     taken |= {tuple(c) for c in layer.get("trees", [])} | {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
@@ -81,7 +90,7 @@ def _open(ours, seen):
     return all(any((x + dx, y + dy) in free for dx, dy in STEPS) for x, y in ours if (x, y) in seen)
 
 
-def _fits(cells, seen, taken, stood):
+def _fits(cells, seen, taken, stood, firm=frozenset(), water=frozenset()):
     """Every part on free floor one walks to, a free cell beside one of them, and nothing shut off behind them."""
     if any(c not in seen or c in taken or c in stood for c in cells):
         return False
@@ -89,7 +98,13 @@ def _fits(cells, seen, taken, stood):
     beside = {(c[0] + dx, c[1] + dy) for c in mine for dx, dy in STEPS} & (seen - mine - stood)
     if not beside:
         return False
-    return _open(mine | stood, seen) and _parts(seen - mine - stood) <= _parts(seen - stood)
+    ground = seen - firm      # who FireRed stands there for good holds his cell too: a pass is not ours to close beside him
+    # nor the way on by SURF (Route 23's pass ends in water): neither the land nor land with water falls into more parts
+    for x, y in firm:      # and each of them stays talked to from where he was
+        by = {(x + dx, y + dy) for dx, dy in STEPS} & (seen - stood - firm)
+        if by and not by - mine:
+            return False
+    return _open(mine | stood, seen) and all(_parts(g - mine - stood) <= _parts(g - stood) for g in (ground, ground | (water - firm)))
 
 
 def _at_desk(cells, on, desk, seen, used):
@@ -110,7 +125,11 @@ def lay_place(people, place, layer, zone, arrivals):
     """Writes `layer`'s cells for `people` (rows of own-scenes.json on this place). -> {local id: cell} of those it could not stand."""
     known = known_of(place, layer)
     walk, seen, taken = _ground(layer, zone, arrivals)
+    water = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "~" and _inside(layer, (x, z))}
+    water -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
     stood, left, groups = set(), {}, collections.defaultdict(list)
+    firm = {tuple(layer["cells"]["npc:%d" % n["local_id"]]) for n in place.get("npcs", []) if str(n.get("flag", "0")) in ("0", "None")
+            and not str(n.get("graphics", "")).endswith(anchors.THINGS + anchors.OBSTACLES) and "npc:%d" % n["local_id"] in layer.get("cells", {})}
     for p in people:
         key = next((names for names in TOGETHER if p["id"].startswith(names)), None)
         groups[key or p["id"]].append(p)
@@ -128,7 +147,7 @@ def lay_place(people, place, layer, zone, arrivals):
             # one STRENGTH pushes east (the dock's truck) has free floor behind it, where RED stands to push
             behind = [(-1, 0)] if ground else []
             fits = lambda b: (all((b[0] + dx, b[1] + dz) in seen - taken - stood for dx, dz in behind)
-                              and _fits(list({(b[0] + dx, b[1] + dz) for dx, dz in off + ground}), seen, taken, stood))
+                              and _fits(list({(b[0] + dx, b[1] + dz) for dx, dz in off + ground}), seen, taken, stood, firm, water))
         def nearest():
             everywhere = seen | desk | {(x - dx, z - dz) for x, z in desk for dx, dz in off}
             return next((b for b in sorted(everywhere, key=lambda c: (abs(c[0] - start[0]) + abs(c[1] - start[1]), c[1], c[0])) if fits(b)), None)
@@ -136,7 +155,7 @@ def lay_place(people, place, layer, zone, arrivals):
         base = None
         if len(group) == 1 and not any(on) and _on_the_sea(place, first["at"]):      # a swimmer of ours stands on made water, as FireRed's do
             used = taken | stood | {tuple(v) for v in layer.get("cells", {}).values()}
-            water = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "~"} - used
+            water = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "~" and _inside(layer, (x, z))} - used
             base = min(water, key=lambda c: (abs(c[0] - start[0]) + abs(c[1] - start[1]), c[1], c[0]), default=None)
         base = base or nearest()
         if base is None and any(on):  # no two cells of a desk free side by side: ours runs back from the one who sits at it

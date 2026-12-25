@@ -37,6 +37,9 @@ pub struct Effect {
     pub end: u32,
     pub at: [f32; 3],
     pub scale: [f32; 3],
+    /// The frames it has already run when it starts (the slide's and the fade's smoke).
+    #[serde(default)]
+    pub ahead: u32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -100,6 +103,9 @@ pub struct Shot {
     pub far: f32,
 }
 
+/// A camera that goes farther than this between two frames has cut to another shot (within a shot it goes 3 cm at most).
+const CUT: f32 = 1.5;
+
 impl Cell {
     pub fn parse(text: &str) -> Result<Cell, String> {
         let cell: Cell = serde_json::from_str(text).map_err(|e| e.to_string())?;
@@ -128,8 +134,12 @@ impl Cell {
         let c = &self.camera;
         let last = c.position.len() - 1;
         let f = frame.clamp(0., last as f32);
-        let (i, k) = (f as usize, f.fract());
+        let (i, mut k) = (f as usize, f.fract());
         let j = (i + 1).min(last);
+        // A cut is between two frames: nothing is read between two shots (the lens stood out in the room for one frame).
+        if (0..3).map(|n| (c.position[j][n] - c.position[i][n]).powi(2)).sum::<f32>() > CUT * CUT {
+            k = 0.;
+        }
         let pos = std::array::from_fn(|a| c.position[i][a] + (c.position[j][a] - c.position[i][a]) * k);
         // With PIKACHU in the picture the face shot is Let's Go's own.
         let turn = |f: usize| {
@@ -150,11 +160,13 @@ impl Cell {
         let mut steps = Vec::new();
         for (handle, e) in self.effects.iter().enumerate().filter(|(_, e)| self.files.contains_key(&e.name)) {
             let cm = e.at.map(|v| v * 100.);
+            // It starts as far into its life as its record says, and is seen from its own start on.
+            let born = e.start.saturating_sub(e.ahead);
             // An effect's end stops its emitters; the cards in the air live out their own lives (the smoke BILL walks out of).
-            steps.push(serde_json::json!({"at": e.start, "to": self.frames, "do": "particle", "handle": handle, "file": e.name}));
+            steps.push(serde_json::json!({"at": born, "from": e.start, "to": self.frames, "do": "particle", "handle": handle, "file": e.name}));
             steps.push(serde_json::json!({"at": e.end.max(e.start + 1), "to": e.end.max(e.start + 1), "do": "particle_stop", "handle": handle}));
-            steps.push(serde_json::json!({"at": e.start, "to": e.start, "do": "particle_place", "handle": handle, "who": 0, "node": 0, "pos": cm}));
-            steps.push(serde_json::json!({"at": e.start, "to": e.start, "do": "particle_scale", "handle": handle, "scale": e.scale}));
+            steps.push(serde_json::json!({"at": born, "to": born, "do": "particle_place", "handle": handle, "who": 0, "node": 0, "pos": cm}));
+            steps.push(serde_json::json!({"at": born, "to": born, "do": "particle_scale", "handle": handle, "scale": e.scale}));
         }
         let made = serde_json::json!({"format": 1, "move": {"rate": 60, "end": self.frames, "steps": steps}, "files": self.files});
         crate::made_move::Made::parse(&made.to_string())
@@ -215,6 +227,18 @@ mod tests {
               "cues":[[85,"Play_01"],[98,"Play_02"]]}"#,
         )
         .expect("reads")
+    }
+
+    /// A cut is between two frames: read half way between them, the lens stood out in the room for one frame.
+    #[test]
+    fn no_frame_is_drawn_between_two_shots() {
+        let c = Cell::parse(r#"{"frames":4,"camera":{"position":[[1,1,1],[1.02,1,1],[7,1,9],[7,1,9]],"rotation":[[0,0,0,1],[0,0,0,1],[0,1,0,0],[0,1,0,0]],"fov":[0.5,0.5,0.7,0.7],"near":1,"far":9},"effects":[],"clips":[],"cues":[]}"#).expect("reads");
+        // Within a shot: between the two frames.
+        assert!((c.shot(0.5).pos[0] - c.stand([1.01, 1., 1.])[0]).abs() < 1e-5);
+        // Across the cut: the shot's last frame, whole, until the next frame.
+        let cut = c.shot(1.6);
+        assert_eq!((cut.pos, cut.turn, cut.fov), (c.stand([1.02, 1., 1.]), [0., 0., 0., 1.], 0.5));
+        assert_eq!(c.shot(2.).pos, c.stand([7., 1., 9.]));
     }
 
     #[test]
@@ -314,6 +338,21 @@ mod tests {
         let made = c.particles().expect("a made move");
         assert!(!made.sprites(1060., c.anchor()).is_empty(), "the cards born before the end are still there");
         assert!(made.sprites(1500., c.anchor()).is_empty());
+    }
+
+    /// The slide's smoke has already run 280 frames when the sequence starts it: started new, every card of it lay behind RED.
+    #[test]
+    fn an_effect_starts_as_far_into_its_life_as_its_record_says() {
+        let mut c = cell();
+        c.effects[0].start = 834;
+        c.effects[0].end = 1054;
+        c.files = serde_json::from_str(r#"{"ev0330_PClight.ptcl":[{"delay":0,"duration":400,"count":1,"every":100,"life":600,"size":[10,10,10],"colour":[[0,1,1,1]]}]}"#).expect("files");
+        c.frames = 1400;
+        let cards = |c: &Cell, frame: f32| c.particles().expect("a made move").sprites(frame, c.anchor()).len();
+        assert_eq!(cards(&c, 834.), 1);
+        c.effects[0].ahead = 280;
+        // Born at 554, 654 and 754, and none seen before the effect's own start.
+        assert_eq!((cards(&c, 833.), cards(&c, 834.)), (0, 3));
     }
 
     #[test]

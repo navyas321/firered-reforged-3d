@@ -225,6 +225,17 @@ def sight(place, zone, plan, turned, fr_walked, shut):
     return out
 
 
+def stranded(zone, walked):
+    """A one-way drop whose landing opens onto no way out of the zone: FireRed's ledges are laid in none of Let's Go's (D-1580), so a way
+    that leaned on one to come back has to be Let's Go's own."""
+    ledges, out, faults = zone.get("ledges") or {}, {tuple(c) for c in _ways_in(zone)}, []
+    for cell, (dx, dy) in sorted(ledges.items()):
+        landing = (cell[0] + dx, cell[1] + dy)
+        if out and (cell[0] - dx, cell[1] - dy) in walked and landing in walked and not out & set(anchors.distances(walked, landing, ledges)):
+            faults.append("the drop at %s leads to no way out" % (cell,))
+    return faults
+
+
 def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None, triggers=(), beyond=()):
     """`beyond`: the zone's cells walked to from the entrance through the dungeon's other floors (floors.py)."""
     found = anchors.events(place)

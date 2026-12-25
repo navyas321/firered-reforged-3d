@@ -56,10 +56,20 @@ def lead_to(made, world, places):
             _save(os.path.join(folder, file), stands)
 
 
+def whole(made, places):
+    """The zones whose layers a run that writes `places` has to write: every zone of each FireRed place laid on one of them. A place is laid as a
+    whole (its cut, its people, its currents), so half of it written anew is half of it lost."""
+    top = os.path.join(made, 'layers')
+    laid = [(_load(os.path.join(top, n)), n) for n in _layers(made)]
+    theirs = {layer.get('firered') for layer, _ in laid if layer.get('zone') in places} - {None}
+    return places | {layer.get('zone') for layer, _ in laid if layer.get('firered') in theirs}
+
+
 def lay(made, world, names):
     """Lays of `made` into `world` the zones and layers of `names` and of the places their borders touch, and their rows of the index and the
-    lights."""
-    places = touching(made, world, names)
+    lights. -> every zone whose file or layers it wrote: each was read anew, and the run has to make it (the maker's record of
+    it restores it, or it is made again)."""
+    places = whole(made, touching(made, world, names))
     os.makedirs(os.path.join(world, 'zones'), exist_ok=True)
     os.makedirs(os.path.join(world, 'layers'), exist_ok=True)
     lights = set()
@@ -71,11 +81,12 @@ def lay(made, world, names):
         elif os.path.isfile(old):
             os.remove(old)
     lead_to(made, world, places)
+    layered = places
     for name, zone in _layers(world).items():
-        if zone in places:
+        if zone in layered:
             os.remove(os.path.join(world, 'layers', name))
     for name, zone in _layers(made).items():
-        if zone in places:
+        if zone in layered:
             shutil.copy2(os.path.join(made, 'layers', name), os.path.join(world, 'layers', name))
     index, fresh = (_load(os.path.join(folder, 'index.json')) for folder in (world, made))
     if index and fresh:
@@ -89,3 +100,4 @@ def lay(made, world, names):
     if new:
         old.setdefault('sets', {}).update({k: v for k, v in new.get('sets', {}).items() if k in lights or k not in old.get('sets', {})})
         _save(os.path.join(world, 'lights.json'), dict(new, **old))
+    return {n for n in places if os.path.isfile(os.path.join(world, 'zones', n + '.json'))}

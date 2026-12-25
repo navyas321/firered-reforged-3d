@@ -303,7 +303,9 @@ fn picture(name: &str, frames: u32) -> Image {
             px.extend_from_slice(&[255, 255, 255, (a.clamp(0., 1.) * 255.) as u8]);
         }
     }
-    Image::new(Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 }, TextureDimension::D2, px, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default())
+    let mut image = Image::new(Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 }, TextureDimension::D2, px, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
+    image.sampler = bevy::image::ImageSampler::linear();
+    image
 }
 
 /// A picture's opacity at (u, v), both -1 to 1 across it; `frame` varies a sheet's frames.
@@ -519,6 +521,13 @@ pub fn particle(e: &Emitter, k: u32, u: f32, s: &Scene) -> Option<Particle> {
 mod tests {
     use super::*;
     use firered_native_prototype::move_looks::Side;
+
+    #[test]
+    fn the_kits_pictures_are_read_smoothly_when_magnified() {
+        // The game's default sampler is nearest (its pixel pictures): a 64 pixel kit picture across half the screen showed square steps.
+        let picture = picture("duck", 1);
+        assert!(matches!(&picture.sampler, bevy::image::ImageSampler::Descriptor(d) if matches!(d.mag_filter, bevy::image::ImageFilterMode::Linear)));
+    }
 
     fn emitter(count: u32) -> Emitter {
         Emitter {
