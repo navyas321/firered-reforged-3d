@@ -360,6 +360,8 @@ def widen_one(case):
                 continue
             # where only people hold it the gap stays one gap, as few cells as part the ways: things are moved to it, it is not drawn round them
             moved = case["things"].items() if take or held_by_nothing else ()
+            if case.get("lines", set()) & set(layer["cells"]):      # a story line rings no hidden item or sign: that thing is moved to its side
+                moved = [(i, r) for i, r in moved if not i.startswith(("hidden:", "sign:"))]
             for ident, reaching in sorted(moved):  # what FireRed reaches from this side stays on it
                 if not set(members[i]) & reaching or ident in case["people"] or ident in case["lines"] or ident.startswith("warp"):
                     continue
