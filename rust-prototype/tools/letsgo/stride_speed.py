@@ -108,6 +108,11 @@ class Rig:
         return [i for i, n in enumerate(self.names)
                 if any(w in n for w in FOOT_WORDS) and not n.startswith(('Eff', 'loc_', 'Cam')) and not n.endswith(HELPER_SUFFIX) and i in self.parent]
 
+    def hands(self):
+        """The fore paws of a four-legged kind are bones named Hand (air_stretches keeps those that reach the ground)."""
+        return [i for i, n in enumerate(self.names)
+                if 'Hand' in n and not n.startswith(('Eff', 'loc_', 'Cam')) and not n.endswith(HELPER_SUFFIX) and i in self.parent]
+
     def subtree(self, node):
         out, todo = {node}, [node]
         while todo:
@@ -205,7 +210,7 @@ class Rig:
         cache[node] = m
         return m
 
-    def foot_paths(self, clip):
+    def foot_paths(self, clip, bones=None):
         """{point name: positions [N,3] in the model's frame, metres, over one cycle} of the sole points of every foot."""
         dur, tracks = self.clips[clip]
         sk = self.skin_data()
@@ -215,7 +220,7 @@ class Rig:
             return dur, times, out
         joints, ibm, pos, jts, wts = sk
         picks = {}
-        for f in self.feet():
+        for f in (self.feet() if bones is None else bones):
             pts = self.sole_points(f)
             if pts:
                 picks[f] = pts
@@ -626,13 +631,65 @@ def start_phase(paths, dur):
     return round(best * dur / n, 4)
 
 
+# follower-gait (BUG-5e1a7b55): src/gait.rs plays no walking clip more than CYCLES_MAX times a second; where a clip has a flight long
+# enough, the foot down stands and the flight is played slower (a bound).
+CYCLES_MAX = 4.5
+AIR_MIN = 0.10          # the least share of a clip off the ground for the game to bound it
+AIR_STRETCH_MIN = 0.05  # a shorter moment off the ground is not written
+HAND_NEAR_M = 0.03      # a Hand counts as a limb where its sole comes this near the lowest foot
+
+
+def air_stretches(feet_paths, hand_paths):
+    """[[start, end]] (fractions of the clip; end past 1 goes round) in which no limb touches the ground, by height alone: every foot's,
+    and every ground-reaching hand's, sole is more than PLANT_TOL_M above the lowest it gets."""
+    def soles(paths):
+        by = {}
+        for name, p in paths.items():
+            by.setdefault(name.split('#')[0], []).append(p[:, 1])
+        return [np.min(np.array(v), axis=0) for v in by.values()]
+    feet = soles(feet_paths)
+    if not feet:
+        return []
+    ground = min(float(y.min()) for y in feet)
+    limbs = feet + [y for y in soles(hand_paths) if float(y.min()) <= ground + HAND_NEAR_M]
+    air = np.logical_and.reduce([y > y.min() + PLANT_TOL_M for y in limbs])
+    n = len(air)
+    if air.all():
+        return []
+    return [[round(first / n, 4), round((first + length) / n, 4)] for first, length in stance_runs(air) if length >= AIR_STRETCH_MIN * n]
+
+
+def air_share(stretches, knots=None):
+    """The share of the walk's phase the stretches take: through the clip's curve (clip_warp's (phase, fraction) knots) where it has one."""
+    def phase(f):
+        if not knots:
+            return f
+        whole = math.floor(f)
+        return whole + float(np.interp(f - whole, [k[1] for k in knots], [k[0] for k in knots]))
+    return sum(phase(b) - phase(a) for a, b in stretches)
+
+
+def bounds_at(pace, dur, stride, air):
+    """Whether the game bounds a clip of length `dur`, measured stride `stride` and air share `air` at `pace` (src/gait.rs `plan`)."""
+    if not dur or not stride or air < AIR_MIN:
+        return False
+    rate = pace / stride
+    if rate / dur <= CYCLES_MAX + 1e-3 or rate > RATE_TRUE_MAX + 1e-3:
+        return False
+    flight = 1.0 / CYCLES_MAX - (1.0 - air) * dur / rate
+    return flight > 0 and air * dur / flight >= RATE_LO
+
+
 def measure_glb(path, recorded=None):
     """What the importers write into a made model's data: {'stride_speed': [0, walk, run] m/s, 'plant_start_s': [0, walk,
     run], and 'clip_warp' [null, {dur, knots}, {dur, knots}] only for a clip that slides over the bound as it is}. A clip with no planted foot (a flier, a crawler, no clip) has 0: the game then keeps the recorded clip_speed."""
     rig = Rig(path)
     speed, start, warp, edge = [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [None, None, None], [0.0, 0.0, 0.0]
+    length, air, shares = [0.0, 0.0, 0.0], [None, None, None], {}
     measured = {}
     for i, clip in ((1, 'Walk'), (2, 'Run')):
+        if clip in rig.clips:
+            length[i] = round(float(rig.clips[clip][0]), 4)
         if clip in rig.clips and rig.feet():
             dur, _, paths = rig.foot_paths(clip)
             stride, _ = analyse(paths, dur)
@@ -643,10 +700,17 @@ def measure_glb(path, recorded=None):
                 if w:
                     warp[i] = dict(dur=w['dur'], knots=w['knots'])
                 measured[clip] = (dur, paths, stride, gains_of_knots(w['knots']) if w else None)
+                hands = rig.foot_paths(clip, rig.hands())[2] if rig.hands() else {}
+                air[i] = air_stretches(paths, hands)
+                shares[clip] = air_share(air[i], w['knots'] if w else None)
                 if i == 2:   # Run only: its pace is FireRed's own run; a wild Pokemon's Walk pace is its roam speed, which is not known here
                     edge[i] = choose_rate_edge(paths, dur, RUN_CELLS_S, stride) or 0.0
     out = dict(stride_speed=speed, plant_start_s=start)
-    hop = choose_hop_over(measured, edges=edge, recorded=recorded)
+    if any(length):
+        out['clip_s'] = length   # [0, Walk's, Run's] seconds: how many times a second a clip goes round at a rate (gait.rs plan)
+    if measured:
+        out['clip_air'] = air    # [None, Walk's, Run's]: the stretches with every limb off the ground (gait.rs Bound)
+    hop = choose_hop_over(measured, edges=edge, recorded=recorded, airs=shares)
     if hop:
         out['hop_over'] = round(hop, 3)   # the lowest FireRed pace this kind's feet cannot keep: the game hops it there and above (gait.rs hops)
     if any(edge):
@@ -705,7 +769,7 @@ def gait_for(walk, run, pace, edges=None):
     return clip, min(rate, edge_of(clip)), True
 
 
-def choose_hop_over(clips, bound=SLIDE_BOUND_CM, edges=None, slide=None, recorded=None):
+def choose_hop_over(clips, bound=SLIDE_BOUND_CM, edges=None, slide=None, recorded=None, airs=None):
     """The lowest of FireRed's two paces (WALK_CELLS_S, RUN_CELLS_S) at which the clip the game plays is held below its true rate (the cap
     RATE_EDGE, or the written `edges`) and its feet slide over `bound` there: a pace the feet cannot keep. The game then hops the kind on its
     standing clip at that pace and above (gait::hops). None when there is none. `clips` = {'Walk': (dur, paths, stride[, gains]), 'Run': ...}:
@@ -728,7 +792,8 @@ def choose_hop_over(clips, bound=SLIDE_BOUND_CM, edges=None, slide=None, recorde
             s = slide_cm_warped(paths, dur, pace, rate, data[3])
         else:
             s = slide_cm(paths, dur, pace, rate)
-        if s is not None and s > bound:
+        # (a clip the game bounds at this pace stands its foot there: nothing to hop for)
+        if s is not None and s > bound and not bounds_at(pace, dur, _stride, (airs or {}).get('Walk' if clip == 1 else 'Run', 0)):
             return pace
     return None
 
