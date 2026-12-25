@@ -129,6 +129,8 @@ pub(super) struct Character {
     hop: firered_native_prototype::gait::Hopping,
     /// A battler whose status, as the director shows it, is sleep: its eyes are shut, it rests (its sleep motion or a slowed idle) and a Z rises over it.
     pub(super) asleep: bool,
+    /// A battler partway into its ball, or in the ball's light: no blink, as at a faint.
+    pub(super) in_light: bool,
     /// A person on a chair or a stool this frame: drawn with his feet on the floor, playing his chair loop.
     seated: bool,
 }
@@ -3496,6 +3498,7 @@ pub(super) fn update(
                 }
                 previews[i] = true;
                 root.asleep = firered_native_prototype::sleep_look::asleep(director.player.box_of(i).filter(|_| directed).map_or(battle.battle.mons[i].status, |b| b.status));
+                root.in_light = director.player.inside[i] > 0. || director.player.look.as_ref().is_some_and(|l| l.side == i && l.move_id.starts_with("ee"));
                 match &ask {
                     Some(battle_director::Act::Attack { side, class, at_self, move_id }) if *side == i => {
                         // The clip by the move's class (WS-3): physical, special, a status move on itself or at the other
@@ -4299,7 +4302,7 @@ impl Character {
         }
     }
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
+        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, in_light: false, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -4581,7 +4584,7 @@ fn eyes_shut(root: &Character, t: f32, seed: u64) -> bool {
 /// Attacking, hit or fainted: no blink, the eyes are that motion's (a fainted one stays so while its ball takes it in).
 fn at_a_motion(root: &Character) -> bool {
     let busy = |clip: usize| (3..=5).contains(&clip);
-    busy(root.motion) || root.action.is_some_and(|(clip, _)| busy(clip))
+    root.in_light || busy(root.motion) || root.action.is_some_and(|(clip, _)| busy(clip))
 }
 
 /// Every Pokemon with a closed step blinks, each on its own time; a sleeping battler's eyes stay shut and open the moment it wakes.
