@@ -38,7 +38,7 @@ def made(tmp_path, monkeypatch):
 def test_a_test_file_a_helper_nothing_imports_and_an_untracked_file_change_no_key(tmp_path, monkeypatch):
     """A run of a tree with two files of its own beside the layers kept a reading that no other tree could take: 4.5 minutes again."""
     tool, holds, said = made(tmp_path, monkeypatch)
-    for name in ('layers/test_close.py', 'layers/starts.py', 'world/test_read.py', 'layers/conftest.py'):
+    for name in ('layers/test_unused.py', 'layers/unused_helper.py', 'world/test_unused_reader.py', 'conftest.py'):      # made-up names: Setup stages what a test names
         put(tool, name, 'anything\n')
     assert holds('read') and holds('laid'), said
     assert said == ['world: cache: read: used 1 zones, made again 0', 'world: cache: laid: used 1 zones, made again 0']

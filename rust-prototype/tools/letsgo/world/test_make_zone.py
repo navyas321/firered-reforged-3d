@@ -4405,3 +4405,26 @@ def test_a_tanoby_chamber_stands_in_the_pokemon_tower_s_stone_not_a_cave():
     assert entry['floor'] == 'floor01_t005r03_ref' and entry['wall'].endswith('_t005r03')
     assert 'rock' not in entry, 'a cut rock piece has no top: seen from above each free block was a black hole'
     assert make_zone.dress_kind(dict(zone='altering_cave', kind='cave', tileset='rock_tunnel')) == 'cave', 'a natural cave stays one'
+
+
+def test_a_sea_rock_is_one_whole_rock_of_the_sea_s_in_each_block_and_single_cell():
+    """One Island's harbour: the sea rocks were two corners of a side with no back and no top, flat torn shards lying on the water."""
+    class Pieces:
+        def sea_rock(self, zone, material):
+            assert (zone, material) == ('road019', 'searock')
+            return 'pieces/sea.glb', {'pictures/stone.ktx2'}, 2.0, -1.2
+
+    zone = dict(zone='isle', cells=['~~~~~~~', '~##~~#~', '~##~~#~', '~~~~~~~'], searocks=[[1, 1], [2, 1], [1, 2], [2, 2], [5, 1], [5, 2]])
+    dress = dict(edges=dict(w={'from': 'road019', 'material': 'searock', 'top': 0}))
+    rows, files = make_zone.sea_rocks(zone, dress, Pieces(), lambda line: None)
+    assert [(r['at'], r['scale']) for r in rows] == [([2.0, 0.0, 2.0], [1.0] * 3), ([5.5, 0.0, 1.5], [0.5] * 3), ([5.5, 0.0, 2.5], [0.5] * 3)]
+    assert all(r['model'] == 'pieces/sea.glb' and r['dress'] is True for r in rows) and files == {'pieces/sea.glb', 'pictures/stone.ktx2'}
+    assert make_zone.sea_rocks(dict(zone, searocks=[]), dress, Pieces(), print) == ([], set())
+
+
+def test_the_sea_s_whole_rock_is_the_tallest_of_middle_size_by_what_shows_over_the_water():
+    face = lambda x0, x1, top: (0, 0, [0, 1, 2], [[x0, -1.0, 0.0], [x1, 0.0, 0.0], [(x0 + x1) / 2, top, (x1 - x0)]])
+    faces = [face(0, 0.9, 0.1), face(10, 12.4, 0.5), face(20, 22.2, 0.3), face(30, 34.5, 0.9), face(40, 42.4, -0.1)]
+    runs = [{n} for n in range(len(faces))]
+    assert make_zone.whole_rock(faces, runs) == 1
+    assert make_zone.whole_rock(faces[:1], runs[:1]) is None
