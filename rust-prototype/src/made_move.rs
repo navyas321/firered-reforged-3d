@@ -497,6 +497,11 @@ pub struct LitBy {
     /// Added after all.
     #[serde(default)]
     pub last: [f32; 3],
+    /// The gloss's picture, read at the first picture's places, and how sharp it is.
+    #[serde(default)]
+    pub gloss: Option<String>,
+    #[serde(default)]
+    pub gloss_power: f32,
 }
 
 impl Look {
@@ -1335,8 +1340,13 @@ impl Made {
     /// The table pictures its models' looks read, each once: asked for with the rest.
     pub fn tables_drawn(&self) -> Vec<&str> {
         let tables: std::collections::BTreeSet<&str> = self.looks.values().flat_map(HashMap::values).filter_map(|l| l.lit.as_ref())
-            .flat_map(|l| l.shade_table.as_deref().into_iter().chain([l.glint_table.as_str()])).collect();
+            .flat_map(|l| l.shade_table.as_deref().into_iter().chain(l.gloss.as_deref()).chain([l.glint_table.as_str()])).collect();
         tables.into_iter().collect()
+    }
+
+    /// Those of them that are a gloss: pictures of colours.
+    pub fn glosses(&self) -> Vec<&str> {
+        self.looks.values().flat_map(HashMap::values).filter_map(|l| l.lit.as_ref()?.gloss.as_deref()).collect()
     }
 
     /// Whose shadow the move has taken away at a frame: the user's, the target's (`shadow_visible`).

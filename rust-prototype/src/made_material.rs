@@ -245,7 +245,7 @@ pub(super) const GLOW_WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
 #import bevy_pbr::mesh_view_bindings::view
 
-struct Glow { colour: vec4<f32>, rim: vec4<f32>, mode: vec4<f32>, shade: vec4<f32>, glint: vec4<f32>, last: vec4<f32>, light: vec4<f32> };
+struct Glow { colour: vec4<f32>, rim: vec4<f32>, mode: vec4<f32>, shade: vec4<f32>, glint: vec4<f32>, last: vec4<f32>, light: vec4<f32>, gloss: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Glow;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
@@ -253,6 +253,8 @@ struct Glow { colour: vec4<f32>, rim: vec4<f32>, mode: vec4<f32>, shade: vec4<f3
 @group(#{MATERIAL_BIND_GROUP}) @binding(4) var shade_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(5) var glint_table: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(6) var glint_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(7) var gloss_picture: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(8) var gloss_sampler: sampler;
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
@@ -276,7 +278,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let shade = clamp(p.shade.rgb + s * (vec3<f32>(1.0) - p.shade.rgb), vec3<f32>(0.0), vec3<f32>(1.0));
         let g = textureSampleLevel(glint_table, glint_sampler, vec2<f32>(h * p.glint.w, 0.5 / f32(textureDimensions(glint_table).y)), 0.0).r;
         var lit = clamp(colour.rgb * shade + clamp(g * p.glint.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(0.0), vec3<f32>(1.0));
-        let seen = max(dot(n, normalize(view.world_position - in.world_position.xyz)), 0.0);
+        let eye = normalize(view.world_position - in.world_position.xyz);
+        // The gloss (gloss.x its power, gloss.w: it has one): the light mirrored at the surface, met by the eye.
+        if (p.gloss.w > 0.5) {
+            let mirrored = 2.0 * toward * n + p.light.xyz;
+            var at = vec2<f32>(0.0);
+#ifdef VERTEX_UVS_A
+            at = in.uv;
+#endif
+            let t = textureSampleLevel(gloss_picture, gloss_sampler, at, 0.0);
+            lit = clamp(lit + t.rgb * pow(clamp(dot(mirrored, eye), 0.0, 1.0), p.gloss.x) * clamp(toward, 0.0, 1.0) * t.a, vec3<f32>(0.0), vec3<f32>(1.0));
+        }
+        let seen = max(dot(n, eye), 0.0);
         lit += min(p.mode.w * pow(select(1.0 - seen, seen, p.mode.y > 0.5), p.rim.w), 1.0) * p.rim.rgb;
         return vec4<f32>(lit + p.last.rgb, colour.a);
     }
@@ -301,6 +314,8 @@ pub(super) struct Glowing {
     pub last: Vec4,
     /// The way the light travels; w above a half: the part is lit by its tables.
     pub light: Vec4,
+    /// x: the gloss's power; w above a half: it has one.
+    pub gloss: Vec4,
 }
 
 impl Glowing {
@@ -312,8 +327,17 @@ impl Glowing {
         self.glint = Vec3::from(by.glint).extend(by.glint_range);
         self.last = Vec3::from(by.last).extend(0.);
         self.light = way.extend(1.);
+        self.gloss = Vec4::new(by.gloss_power, 0., 0., if by.gloss.is_some() { 1. } else { 0. });
         self
     }
+}
+
+/// The gloss added at a point: the picture times the mirrored light met by the eye, to `power`, times how squarely it faces the light.
+#[cfg(test)]
+pub(super) fn gloss_at(normal: Vec3, light: Vec3, eye: Vec3, power: f32) -> f32 {
+    let toward = normal.dot(-light);
+    let mirrored = 2. * toward * normal + light;
+    mirrored.dot(eye).clamp(0., 1.).powf(power) * toward.clamp(0., 1.)
 }
 
 /// The way the one light of a part with tables travels: the move's own on that model while one is on (its first), else the
@@ -377,6 +401,9 @@ pub(super) struct Glow {
     #[texture(5)]
     #[sampler(6)]
     pub glint_table: Option<Handle<Image>>,
+    #[texture(7)]
+    #[sampler(8)]
+    pub gloss: Option<Handle<Image>>,
     pub alpha: AlphaMode,
 }
 
@@ -514,7 +541,7 @@ mod tests {
 
     #[test]
     fn a_sheet_with_no_depth_test_is_laid_over_everything() {
-        let glow = |through| Glow { through, glowing: Glowing { colour: Vec4::ONE, ..default() }, picture: None, shade_table: None, glint_table: None, alpha: AlphaMode::Blend };
+        let glow = |through| Glow { through, glowing: Glowing { colour: Vec4::ONE, ..default() }, picture: None, shade_table: None, glint_table: None, gloss: None, alpha: AlphaMode::Blend };
         assert!(GlowKey::from(&glow(true)).through && !GlowKey::from(&glow(false)).through);
     }
 
@@ -537,6 +564,14 @@ mod tests {
             assert!((got - want).abs() < 1e-6);
         }
         assert_eq!(lit_colour([0.9; 3], [1.; 3], 1., [0.5; 3], 1.), [1.; 3]);
+    }
+
+    #[test]
+    fn the_gloss_shines_where_the_mirrored_light_meets_the_eye() {
+        // Light straight down, a level surface, the eye straight above: the whole gloss; the eye level with it: none.
+        assert_eq!((gloss_at(Vec3::Y, Vec3::NEG_Y, Vec3::Y, 3.), gloss_at(Vec3::Y, Vec3::NEG_Y, Vec3::X, 3.)), (1., 0.));
+        assert_eq!(gloss_at(Vec3::Y, Vec3::Y, Vec3::Y, 3.), 0., "lit from behind");
+        assert!(GLOW_WGSL.contains("let mirrored = 2.0 * toward * n + p.light.xyz;") && GLOW_WGSL.contains("textureSampleLevel(gloss_picture"));
     }
 
     #[test]

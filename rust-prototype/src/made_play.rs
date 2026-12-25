@@ -186,13 +186,15 @@ pub(super) fn glow(
                 mode: Vec4::new(cut, if look.inner { 1. } else { 0. }, 0., 0.),
                 ..default()
             };
-            let (mut shade_table, mut glint_table) = (None, None);
+            let (mut shade_table, mut glint_table, mut gloss) = (None, None, None);
             if let Some(by) = &look.lit {
                 glowing = glowing.lit_by(by, look.rim_gain.unwrap_or(1.), way_of(root));
                 (shade_table, glint_table) = (by.shade_table.as_deref().map(table), Some(table(&by.glint_table)));
+                // (a picture of colours, not a table: read as one)
+                gloss = by.gloss.as_deref().map(|file| server.load_with_settings(format!("letsgo_effects/{file}"), |s: &mut ImageLoaderSettings| picture_settings(false, s)));
                 c.entity(part).try_insert(ShoneOn(root));
             }
-            let glow = glows.add(Glow { through: look.through, glowing, picture: base.base_color_texture.clone(), shade_table, glint_table, alpha });
+            let glow = glows.add(Glow { through: look.through, glowing, picture: base.base_color_texture.clone(), shade_table, glint_table, gloss, alpha });
             if !look.alpha.is_empty() {
                 c.entity(part).try_insert(Faded(look, own));
             }
