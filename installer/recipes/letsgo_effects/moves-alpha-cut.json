@@ -3,5 +3,5 @@
   "areas": "all",
   "changes": "Effect particles whose files cut their alpha are cut as the file says",
   "gains": "Rings, sparks and clouds in many moves have ragged edges instead of soft round discs",
-  "at": "2.1.4"
+  "at": "2.1.3"
 }
