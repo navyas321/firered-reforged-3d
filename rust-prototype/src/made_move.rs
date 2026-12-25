@@ -816,6 +816,8 @@ pub struct Sprite {
     pub erode: Option<[f32; 2]>,
     /// Drawn with no depth test (`through`).
     pub through: bool,
+    /// Where its particle file stands, where that file holds a stretched mesh: the place its parts are ordered at in the draw.
+    pub file_place: Option<[f32; 3]>,
     /// A mesh's fade by the view angle (`view_fade_at`), done by its program.
     pub view_fade: Option<[f32; 2]>,
     /// A bent part's strength now (`bend_share` of its life).
@@ -1750,6 +1752,12 @@ impl Made {
                 self.emit(frame, s, n, emitters, &origin, last, &mut out);
             }
             out[first..].iter_mut().for_each(|one| one.lens = lens);
+            // A tube aimed at a target has its own place far up the beam, behind the lens in a shot at the target: the parts of its
+            // file are ordered in the draw from where the file stands.
+            if !lens && emitters.iter().any(|e| e.mesh.is_some() && e.draw == "stretched") {
+                let place = self.placed("particle", s.handle, frame, &anchor).0;
+                out[first..].iter_mut().for_each(|one| one.file_place = Some(place));
+            }
             self.reach(s.handle, frame, &anchor, &mut out[first..]);
         }
         out
@@ -2083,7 +2091,7 @@ impl Made {
                 false => placed(&e.places, age, r(30), wraps),
             }
         });
-        let sprite = Sprite { apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| laid(&e.slide, age), |(lie, _)| [lie[0], lie[1]])) };
+        let sprite = Sprite { apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| laid(&e.slide, age), |(lie, _)| [lie[0], lie[1]])) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
@@ -3969,6 +3977,19 @@ mod tests {
             assert!(along[2] > 0.999, "{frame}: {along:?}");
             assert!((s.deep / s.size[0] - 2.).abs() < 1e-3 && s.size[1] / s.size[0] > 3.5, "{frame}: {:?} {}", s.size, s.deep);
         }
+    }
+
+    /// HYPER BEAM's hit tubes stand 9.75 m up their beam from where their file stands: the order of the draw is taken at the file's.
+    #[test]
+    fn the_parts_of_a_file_with_a_stretched_mesh_carry_the_files_place() {
+        let tube = r#"{"count":1,"life":20,"size":[1,1,1],"draw":"stretched","shape":"point","push":975,"direction":[0,0,1],"mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}"#;
+        let card = r#"{"count":1,"life":20,"size":[1,1,1],"shape":"point"}"#;
+        let at = |_: usize, _: u32| Anchor { pos: [1., 2., 3.], yaw: 0. };
+        let sprites = brilliant(&format!("{tube},{card}")).sprites(1., at);
+        assert!(sprites.len() == 2 && sprites.iter().all(|s| s.file_place == Some([1., 2., 3.])), "{:?}", sprites.iter().map(|s| s.file_place).collect::<Vec<_>>());
+        assert!(sprites[0].pos[2] - 3. > 9., "{:?}", sprites[0].pos);
+        // A file with no stretched mesh keeps each part's own place.
+        assert!(brilliant(card).sprites(1., at).iter().all(|s| s.file_place.is_none()));
     }
 
     #[test]

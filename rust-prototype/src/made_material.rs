@@ -316,9 +316,15 @@ pub(super) struct TwoColour {
     /// The scene's depth (`scene_depth`), read by a soft particle alone.
     #[texture(5, sample_type = "depth")]
     pub depth: Handle<Image>,
+    /// Added to the part's view depth where its draw order is taken (`made_play::order_bias`).
+    pub order: f32,
 }
 
 impl Material for TwoColour {
+    fn depth_bias(&self) -> f32 {
+        self.order
+    }
+
     fn fragment_shader() -> ShaderRef {
         SHADER.into()
     }

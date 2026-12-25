@@ -1479,6 +1479,7 @@ class Pieces:
         self.romfs, self.world, self.work, self.made, self.source = romfs, world, work, {}, None
         self.wide = {}      # (name, parts): the made model's widest ground extent, in cells
         self.low = {}       # a part's piece: how high its foot is in the room it is cut from
+        self.tall = {}      # a part's piece: its height in cells
         self.size = {}      # a part's piece: its (x, z) extents in cells
 
     def by_rule(self, kind, length=1):
@@ -1598,6 +1599,7 @@ class Pieces:
         uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
         write(os.path.join(self.world, uri), data)
         self.low[uri] = low[1]
+        self.tall[uri] = high[1] - low[1]
         self.size[uri] = high[0] - low[0], high[2] - low[2]
         return uri, worn(data), footprint(cut), low[1] > 0.5
 
@@ -1837,6 +1839,9 @@ COMPUTER = 'pc01_1|bm_desk02_1'
 
 
 UNDER_COMPUTER = 'under the computer'
+THEIRS = "let's go's own"      # a row's word: a thing of Let's Go's stands there (a statue); shut, nothing drawn over it
+QUIZ_DESK_ROW = 'quiz desk'      # two cells side by side: Let's Go's own quiz desk, low (D-1876, Cinnabar's machines)
+QUIZ_DESK = 'Respondents_seat/seat|Respondents_seat/mount_seat'      # its parts no higher than made_gates.DESK_TOP
 BEHIND_ROCKS = 'water behind the rocks'      # layers/added/make.py's word: shut, nothing drawn
 
 
@@ -1889,7 +1894,7 @@ def asked_of(world, zone):
     shut = [b for each in [layer] + layer.get('also', []) for b in each.get('blocked', [])]
     # A shut cell where FireRed's sign stands is that sign's (Vermilion's gym sign stood as a full fir): Pallet's signboard, nothing else.
     signs = {tuple(cell) for name, cell in layer.get('cells', {}).items() if name.startswith('sign')}
-    boards = {tuple(b['cell']) for b in shut if tuple(b['cell']) in signs}
+    boards = {tuple(b['cell']) for b in shut if tuple(b['cell']) in signs and b['what'] not in (QUIZ_DESK_ROW, THEIRS)}      # (a sign a thing of its own shows)
     answers += [('act', dict(cell=list(cell), behavior=SIGN)) for cell in sorted(boards)]
     shut = [b for b in shut if tuple(b['cell']) not in boards]
     lain = [('stand', b['cell']) for b in shut if b['what'] == LIES_ON]      # the table a thing lies on: made as a stand is
@@ -4150,15 +4155,27 @@ def made_blocked(rows, zone, pieces, log, hops=None):
     wet = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '~'
     dry = lambda x, z: not any(wet(x + dx, z + dz) for dx, dz in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)))
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+    desks = sorted((tuple(r['cell']) for r in rows if r['what'] == QUIZ_DESK_ROW), key=lambda c: (c[1], c[0]))
+    while desks:
+        x, z = desks.pop(0)
+        long = (x + 1, z) in desks
+        if long:
+            desks.remove((x + 1, z))
+        made = pieces.part(zone['zone'], QUIZ_DESK)
+        if made:
+            out.append(dict(model=made[0], at=[x + (1.0 if long else 0.5), round(height(x, z) - pieces.low.get(made[0], 0), 4), z + 0.5], turn=0, scale=[1, 1, 1]))
+            files.update([made[0], *made[1]])
     for row in rows:
         (x, z), what = row['cell'], row['what']
+        if what == QUIZ_DESK_ROW:
+            continue
         if what in ('rock', 'made_rock') and [x, z] in zone.get('hall_over', ()):      # under a neighbour's harbour hall
             continue
         if what == 'tree' and outdoor and 'floor' in zone and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'tile':
             what = 'fence'      # a fir grows out of grass or earth only: paving takes the city's own fence
         if what == BEHIND_ROCKS:      # open sea to the eye: only its collision is shut
             continue
-        if what == UNDER_COMPUTER:      # the computer's desk lies over it (layers/centre.py under): nothing more is drawn
+        if what in (UNDER_COMPUTER, THEIRS):      # the computer's desk lies over it (layers/centre.py under), or Let's Go's own thing: nothing more is drawn
             continue
         if what == 'truck':      # the dock's truck lies over it: Let's Go's own, which the game stands on the object (truck_draw.rs)
             continue
@@ -4264,6 +4281,7 @@ def plain_wall(faces, x, z, floor):
     return wall
 
 
+SMALLEST = 0.4       # of its own size: the least a hung thing is made to fit its wall
 CLEAR_TOP = 1.7      # cells: the highest thing a hung one is lifted over; above that the wall behind a room's shelves and fridge ends
 
 
@@ -4299,11 +4317,37 @@ def hung_place(tris, cells, x, row, foot, taken=(), span=1):
 
 
 def furniture_faces(model, origin):
-    """The corners of the faces of a source model's placed things (its `_obj` parts, not the room's shell)."""
+    """The corners of the faces of a source model's placed things (its `_obj` parts and its glass, `_trans`; not the room's shell)."""
     for group in model['groups']:
-        if '_obj' in made_furniture.furniture.name_of(model['bones'], group['bone']):
+        name = made_furniture.furniture.name_of(model['bones'], group['bone'])
+        if '_obj' in name or '_trans' in name:
             for _, corners, _ in triangles(dict(model, groups=[group]), origin):
                 yield corners
+
+
+def wall_top(model, origin):
+    """How high (cells) the walls of a source model's room reach; None where no part of it is named a wall."""
+    top = None
+    for group in model['groups']:
+        if 'wall' in made_furniture.furniture.name_of(model['bones'], group['bone']):
+            for _, corners, _ in triangles(dict(model, groups=[group]), origin):
+                top = max(top or 0.0, *(c[1] for c in corners))
+    return top
+
+
+def hung_fit(tris, cells, x, row, foot, ceiling, wide, tall, taken=()):
+    """(centre, foot, scale) of a hung thing no column of its wall is free for at its own size: made to fit between what stands before the
+    wall and the wall's top, over as many columns as let it be largest, nearest `x`; None where that leaves under SMALLEST of it."""
+    wall = [c for c in range(len(cells[row - 1]) if row else 0) if cells[row - 1][c] == '#' and c not in taken]
+    best = None
+    for n in range(1, math.ceil(wide - 0.05) + 1):
+        for c in wall:
+            if all(k in wall for k in range(c, c + n)):
+                top = max(foot, *(stands_to(tris, k, row) for k in range(c, c + n)))
+                size = min(1.0, (ceiling - top) / tall, n / wide)
+                found = (round(size, 2), -abs(c + n / 2 - x - 0.5), c + n / 2, round(top, 4), round(size, 4))
+                best = max(best or found, found)
+    return best[2:] if best and best[4] >= SMALLEST else None
 
 
 def before_wall(faces, model, x, z, floor):
@@ -4387,18 +4431,35 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
         scale = min(1, round(1 / wide, 4)) if wide and behavior not in made_furniture.OWN_SIZE else 1
         floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
         floor = round(floor + made_furniture.lift(behavior, (x, z), zone, pieces.low.get(uri, 0) * scale), 4)
+        fitted = None      # where hung_fit() put it: nothing moves it from there
         back = row if dz < 0 else None      # the floor row whose north edge is the thing's wall
         if dz > 0 and not dx and zone['cells'][row][x] == '#' and any([x, row] in f['cells'] for f in zone.get('furniture', ())):
             back = row + 1      # its own cell is the wall's row, under the furniture: the wall is that cell's south face (the Saffron house)
         if back is not None and behavior in made_furniture.acts.HUNG and model:      # hung on the wall behind furniture: above it, not inside it
             foot = floor + pieces.low.get(uri, 0) * scale
             across = max(span, math.ceil(wide - 0.05)) if behavior in made_furniture.OWN_SIZE and wide else span
-            x, raised = hung_place(list(furniture_faces(model, zone['origin'])), zone['cells'], x, back, foot, hung_at, across)
-            hung_at.update(range(x, x + across))
-            floor = round(floor + raised - foot, 4)
+            first = x
+            if behavior in made_furniture.OWN_SIZE and wide > span:      # it spills to both sides of its middle: every column it covers is judged
+                first = math.floor(x + span / 2 - wide / 2 + 0.05)
+                across = math.ceil(x + span / 2 + wide / 2 - 0.05) - first
+            tris = list(furniture_faces(model, zone['origin']))
+            got, raised = hung_place(tris, zone['cells'], first, back, foot, hung_at, across)
+            if behavior in made_furniture.OWN_SIZE and any(k in hung_at or stands_to(tris, k, back) > CLEAR_TOP for k in range(got, got + across)):
+                ceiling, tall = wall_top(model, zone['origin']), pieces.tall.get(uri)
+                fitted = ceiling and tall and hung_fit(tris, zone['cells'], x, back, foot, ceiling, wide, tall, hung_at)
+            if fitted:      # no column is free for it at its own size: smaller, on the wall above what stands there
+                centre, top, scale = fitted
+                wide = wide * scale
+                hung_at.update(range(math.floor(centre - wide / 2 + 0.05), math.ceil(centre + wide / 2 - 0.05)))
+                floor = round(top - pieces.low.get(uri, 0) * scale, 4)
+                x = centre - span / 2
+            else:
+                hung_at.update(range(got, got + across))
+                x += got - first
+                floor = round(floor + raised - foot, 4)
         south = behavior in made_furniture.SIGNS and model and dz > 0 and before_wall(triangles(model, zone['origin']), model, x, row, floor)
         middle = x + span / 2 + dx * edge
-        if behavior in made_furniture.OWN_SIZE and wide > 1:      # wider than its cell: clear of the other hung things on its wall
+        if behavior in made_furniture.OWN_SIZE and wide > 1 and not fitted:      # wider than its cell: clear of the other hung things on its wall
             others = {a['cell'][0] for a in stands if a['behavior'] in made_furniture.acts.HUNG and a['cell'][1] == z and not x <= a['cell'][0] < x + span}
             middle = made_furniture.cleared(middle, wide, others)
         out.append(dict(model=uri, at=[middle, floor, south or row + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
