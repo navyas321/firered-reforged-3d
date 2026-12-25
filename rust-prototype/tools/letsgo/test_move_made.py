@@ -1228,3 +1228,20 @@ def test_a_move_of_two_picture_tails_passes_once_laid_apart(tmp_path):
     assert made.lacks(move, files, {}) == ['a card open at its edge']
     made.apart(files, before, manifest, infos, str(tmp_path))
     assert made.lacks(move, files, {}) == []
+
+
+def test_a_streak_of_a_held_move_is_laid_apart_with_its_card_twin(tmp_path):
+    files, before, manifest, infos = _sky(tmp_path, draw='stretched')
+    del files['f.ptcl'][0]['open_card']                                    # a streak is never marked: another card of the move is
+    files['g.ptcl'] = [{'name': 'held', 'open_card': True}]
+    before['g.ptcl'] = [{'name': 'held'}]
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    e = files['f.ptcl'][0]
+    assert e['draw'] == 'stretched' and e['picture']['second']['file'] == 'pictures/shut.png' and e['places']
+
+
+def test_a_streak_of_a_move_with_nothing_open_stays_as_it_was(tmp_path):
+    files, before, manifest, infos = _sky(tmp_path, draw='stretched')
+    del files['f.ptcl'][0]['open_card']
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    assert 'second' not in files['f.ptcl'][0]['picture'] and 'places' not in files['f.ptcl'][0]
