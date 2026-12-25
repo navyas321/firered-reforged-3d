@@ -1308,17 +1308,29 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
             OVERLAPS_TOO.set(false);
             end
         });
-        let off = judge_walks(id, &on_made, beside.as_ref(), made, firered);
+        let name = shown(id, recipe);
+        let off = judge_walks(&name, &on_made, beside.as_ref(), made, firered);
         let mut v = verdict(&on_made, beside.as_ref());
         let mut said = None;
         if let Some(why) = off.first().filter(|_| v == Verdict::Played) {
             v = Verdict::GameFault;
-            said = Some(line(id, v, &End::Failed(why.clone()), beside.as_ref()));
+            said = Some(line(&name, v, &End::Failed(why.clone()), beside.as_ref()));
         }
-        let said = said.unwrap_or_else(|| line(id, v, &on_made, beside.as_ref()));
+        let said = said.unwrap_or_else(|| line(&name, v, &on_made, beside.as_ref()));
         println!("{said}");
         (v, said)
     }).collect()
+}
+
+/// The scene's name on its lines: the girl's list holds the same ids again, and two lines of one name read as one scene listed twice.
+fn shown(id: &str, recipe: &serde_json::Value) -> String {
+    if recipe["girl"] == true { format!("{id}(girl)") } else { id.to_owned() }
+}
+
+#[test]
+fn the_girl_s_run_of_a_scene_has_a_name_of_its_own() {
+    assert_eq!(shown("a-1", &serde_json::json!({"girl": true})), "a-1(girl)");
+    assert_eq!(shown("a-1", &serde_json::json!({})), "a-1");
 }
 
 /// A door's number is its script's own: Door2 is not looked for as "Door".
