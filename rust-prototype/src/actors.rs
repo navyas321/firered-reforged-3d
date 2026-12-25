@@ -1370,6 +1370,34 @@ fn emote_starts(t: &mut Task, data: &Scripts) -> Result<bool, String> {
 fn seed(map: &str) -> u32 {
     map.bytes().fold(0x9e37_79b9u32, |h, b| h.rotate_left(5) ^ u32::from(b)).max(1)
 }
+/// A zone's way with the delays of FireRed's own movement list (`bytes` from `pc`) kept in it: each of the list's delay actions
+/// (MOVEMENT_ACTION_DELAY_1 to _16) holds the walker after as many of the way's cells as the list had stepped before it, one
+/// entry of no direction a frame. Those who walk out one behind the other, as FireRed's delays set them, do not meet.
+pub fn keep_delays(way: Vec<Cell>, bytes: &[u8], pc: u32) -> Vec<Cell> {
+    let (mut held, mut stepped): (Vec<(usize, usize)>, usize) = (Vec::new(), 0);
+    for &action in bytes.get(pc as usize..).unwrap_or(&[]).iter().take_while(|&&a| a != 0xfe) {
+        match action {
+            0x18..=0x1c => held.push((stepped, 1 << (action - 0x18))),
+            // (a far jump is two cells of the way)
+            0x14..=0x17 => stepped += 2,
+            0x08..=0x13 | 0x1d..=0x20 | 0x35..=0x40 | 0x9b..=0x9e => stepped += 1,
+            _ => {}
+        }
+    }
+    let mut out = Vec::with_capacity(way.len());
+    let mut held = held.into_iter().peekable();
+    for (taken, cell) in way.into_iter().enumerate() {
+        while let Some((_, frames)) = held.next_if(|h| h.0 <= taken) {
+            out.extend(std::iter::repeat(Cell(0, 0)).take(frames));
+        }
+        out.push(cell);
+    }
+    for (_, frames) in held {
+        out.extend(std::iter::repeat(Cell(0, 0)).take(frames));
+    }
+    out
+}
+
 fn step_pace(from: Cell, to: Cell, duration: u16) -> Option<f32> {
     let tiles = ((to.0 - from.0) as f32).hypot((to.1 - from.1) as f32);
     (tiles > 0. && duration > 0).then(|| crate::gait::step_pace(tiles, duration))
@@ -1407,6 +1435,12 @@ fn step(
     // The game's own walk (a trainer walking up): a step at walking pace (MOVEMENT_ACTION_WALK_NORMAL's 16 frames)
     // while steps are left, then done.
     if let Some(n) = t.native {
+        if t.way.front() == Some(&Cell(0, 0)) {
+            // A frame of a delay the list holds: he stands where he is, facing as he does.
+            t.way.pop_front();
+            (t.from, t.to, t.duration, t.jump, t.hop) = (*at, *at, 0, false, false);
+            return Ok(false);
+        }
         if let Some(d) = t.way.pop_front() {
             *face = d;
         } else if n == 0 {
@@ -1604,6 +1638,20 @@ pub fn hop_lift(frame: u16) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    /// FireRed's Rocket2Exit at Icefall Cave: a delay of 16 frames, then left and down. The zone's way keeps the wait before its
+    /// first step, and a delay between two steps stays between them.
+    #[test]
+    fn a_zone_s_way_keeps_the_delays_of_firered_s_walk() {
+        let (west, south, wait) = (Cell(-1, 0), Cell(0, 1), Cell(0, 0));
+        // delay_4, walk_left, delay_2, walk_down, end
+        let list = [0x1a, 0x0a, 0x19, 0x08, 0xfe];
+        let got = keep_delays(vec![west, south], &list, 0);
+        assert_eq!(got, [vec![wait; 4], vec![west], vec![wait; 2], vec![south]].concat());
+        // A longer way than the list's keeps them where the list had them; a shorter one still waits them all.
+        assert_eq!(keep_delays(vec![west], &list, 0), [vec![wait; 4], vec![west], vec![wait; 2]].concat());
+        assert_eq!(keep_delays(vec![south; 3], &[0x08, 0xfe], 0), vec![south; 3]);
+    }
+
 
     /// A world that changed under a save: a person saved on a cell no longer walked is left at his own place, the others are laid.
     #[test]

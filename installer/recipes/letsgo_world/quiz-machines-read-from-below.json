@@ -1,0 +1,9 @@
+{
+ "id": "quiz-machines-read-from-below",
+ "areas": [
+  "t009gym01"
+ ],
+ "changes": "Cinnabar Gym's quiz machines are read from below, as in FireRed, and each trainer walks up from where he stands",
+ "gains": "Zac no longer steps onto the player after a wrong answer",
+ "at": "2.1.3"
+}

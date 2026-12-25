@@ -1,0 +1,14 @@
+{
+  "id": "places-meet-level",
+  "areas": [
+    "bond_bridge",
+    "cape_brink",
+    "green_path",
+    "sevault_canyon",
+    "tanoby_ruins",
+    "three_island"
+  ],
+  "changes": "Two places that join meet at one height",
+  "gains": "No step up through a wall that hides you when walking from one place to the next",
+  "at": "2.1.3"
+}

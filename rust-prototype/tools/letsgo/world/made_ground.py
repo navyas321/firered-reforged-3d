@@ -71,6 +71,7 @@ def closed(zone):
 
 
 COURSE_UP = 0.6      # the most a course's stored normal points up: flatter, the piece writer gives its triangle the ground's picture
+PIER_EDGE = 0.2      # a pier's deck shows this much edge over the wood under it (Vermilion's)
 BANK = 0.5      # cells above the water from which a shut shore cell's bank is face enough
 
 def laid(zone, under=(), taken=(), wells=()):
@@ -297,6 +298,11 @@ def land_over(low, low_role):
     return round(low + BED + added_cells.BANK / UNITS, 4) if low_role == 'bed' else low
 
 
+def cliff_in_water(high, bed):
+    """Whether a wet side's top stands a cliff over its water (BANK or more over the land's level there): no low shore stands under it."""
+    return high - land_over(bed, 'bed') >= BANK - EDGE
+
+
 def runs_of(sides_, slopes, stairs=(), half=()):
     """The sides of a town's or a route's rock that lie on one line, face one way, touch end to end and stand under one flat are a run: it has
     one lean, so its crest is one straight line and its courses one stack. The lean is half its smallest rise, at most LEAN, and at most a
@@ -420,6 +426,8 @@ def shore_strips(sides_, half):
     wet = [s for s in sides_ if s['low_role'] == 'bed' and s['high_role'] not in ('waterfall', 'pit', 'out')]
     goes_on = {(s['turn'], s['line'], s['start']) for s in wet}      # a straight shore's next piece lies there
     for s in wet:
+        if cliff_in_water(s['high'], s['low']):      # its face runs into the water: no strip before it
+            continue
         y = land_over(s['low'], 'bed')
         dx, dz = {0: (0, 1), 90: (1, 0), 180: (0, -1), 270: (-1, 0)}[s['turn']]      # the way the side faces: toward the water
         a, b = s['start'], s['start'] + s['length']
@@ -712,12 +720,17 @@ def faces(zone, tops, row=None):
             if stony:
                 foot = land_over(record['foot'], low[1])
             wet = low[1] == 'bed'
-            if wet:
+            if wet and high[1] == 'plank' and zone.get('kind') in ('town', 'route'):
+                foot = top_      # the pier's own faces stand below, after both ends are read
+            elif wet and zone.get('kind') in ('town', 'route') and cliff_in_water(high[0], low[0]):      # one face, from the bed to the crest
+                line = [wall_point(*v, min(h)), crest]
+            elif wet:
                 bed_y = min(h)
                 land = min(land_over(bed_y, 'bed'), top_)
                 banks.append([wall_point(*v, bed_y), wall_point(*v, land)])
                 foot = land
-            line = [(v[0] / 2, foot, v[1] / 2), crest]
+            if not (wet and zone.get('kind') in ('town', 'route') and cliff_in_water(high[0], low[0])):
+                line = [(v[0] / 2, foot, v[1] / 2), crest]
             if rock and not stony and not wet:      # every height a quarter round the point stands at is a point of the line: no gap between faces
                 mids = sorted({high_of(q, v) for q in quarters(v) if q in half and foot + EDGE < high_of(q, v) < top_ - EDGE})
                 line = [line[0]] + [(v[0] / 2, y, v[1] / 2) for y in mids] + [line[1]]
@@ -726,7 +739,18 @@ def faces(zone, tops, row=None):
             if stony and (crest[0], crest[2]) != (v[0] / 2, v[1] / 2):
                 lower = [land_over(high_of(q, v), half[q][1]) for q in quarters(v) if q in half and q != qh and half[q][1] != 'pit']
                 if lower and min(lower) < foot - EDGE:
-                    hips.append((len(lines) - 1, (v[0] / 2, min(lower), v[1] / 2)))
+                    beds = [high_of(q, v) for q in quarters(v) if q in half and half[q][1] == 'bed']
+                    if beds and zone.get('kind') in ('town', 'route') and cliff_in_water(high_of(qh, v), min(beds)):
+                        under = wall_point(*v, min(beds))      # where the water faces beside start: no ledge to run to
+                    else:
+                        under = (v[0] / 2, min(lower), v[1] / 2)
+                    hips.append((len(lines) - 1, under))
+        if low[1] == 'bed' and high[1] == 'plank' and zone.get('kind') in ('town', 'route'):
+            top_ = max(both[0])
+            edge = round(top_ - PIER_EDGE, 4)      # the deck's edge face at the strip's outer line, the wood under it on the cell's own
+            for bottom, up, out_ in ((edge, top_, True), (min(both[0]), edge, False)):
+                left_, right_ = ([wall_point(*v, y) if out_ else (v[0] / 2, y, v[1] / 2) for y in (bottom, up)] for v in ends)
+                add('pier', left_[0], right_[0], right_[1], left_[1])
         if banks:
             left_bank, right_bank = banks
             if name:
