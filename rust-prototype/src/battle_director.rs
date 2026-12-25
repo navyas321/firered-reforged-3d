@@ -1847,8 +1847,7 @@ impl Player {
         }
     }
     /// The ball takes the Pokemon on `side` in and goes back to its trainer's hand; true when it is over.
-    fn recall(&mut self, side: usize, ball: u16, before: f32) -> bool {
-        self.at(before, 0., Ask::Hook("recall"));
+    fn recall(&mut self, side: usize, ball: u16) -> bool {
         let k = (self.t / RECALL_SECS).min(1.);
         let absorbed = (self.t / RECALL_ABSORB_SECS).min(1.);
         self.ball_side = side;
@@ -2974,7 +2973,10 @@ impl Player {
             }
             // Let's Go's light where Setup made it: its own camera and no ball drawn, the Pokemon in its ball from the file's frame.
             Beat::Recall(side, ball) => match self.light_file("ee610") {
-                None => self.recall(*side, *ball, before),
+                None => {
+                    self.at(before, 0., Ask::Hook("recall"));
+                    self.recall(*side, *ball)
+                }
                 Some(made) => {
                     let side = *side;
                     self.at(before, 0., Ask::Hook("recall"));
@@ -2988,7 +2990,7 @@ impl Player {
                     done
                 }
             },
-            // A wild Pokemon has no ball to go to: it is gone as its fall left it.
+            // A wild Pokemon has no ball to go to: it is gone as its fall left it. No sound of the ball's own: FireRed plays none at a faint.
             Beat::FaintRecall(side) if self.wild && side & 1 == 1 => true,
             // The light began with the fall (`Act::Faint`): the Pokemon is gone when it is over.
             Beat::FaintRecall(side) if self.light_file("ee620").is_some() => {
@@ -3000,7 +3002,7 @@ impl Player {
             }
             Beat::FaintRecall(side) => {
                 let ball = self.balls[*side];
-                self.recall(*side, ball, before)
+                self.recall(*side, ball)
             }
             Beat::SendOut(b, _) => {
                 self.send_out_sounds(b.side, before, self.t);
@@ -5075,11 +5077,12 @@ fainted!".into(), id: None },
             let mut beats = turn_beats(&[ShowEvent::FaintAnimation { side: side as u8 }], false, "", true);
             beats.extend([Beat::Line("fainted!".into()), Beat::Choose]);
             p.chosen(beats);
-            let (mut frames, mut gone_at, mut faints, mut played) = (0, None, 0, false);
+            let (mut frames, mut gone_at, mut faints, mut recalls, mut played) = (0, None, 0, 0, false);
             while frames < 400 && gone_at.is_none() {
                 p.step(dt, false, false);
                 frames += 1;
                 faints += p.sounds.iter().filter(|s| matches!(s, Ask::HookAt("faint", _))).count();
+                recalls += p.sounds.iter().filter(|s| matches!(s, Ask::Hook("recall"))).count();
                 p.sounds.clear();
                 played |= p.look.as_ref().is_some_and(|l| l.move_id == "ee620");
                 if lit && frames == 70 {
@@ -5091,7 +5094,7 @@ fainted!".into(), id: None },
                 }
             }
             let gone_at = gone_at.unwrap_or_else(|| panic!("wild {wild} side {side}: never gone"));
-            assert_eq!((played, faints), (lit, 1), "wild {wild} side {side}");
+            assert_eq!((played, faints, recalls), (lit, 1, 0), "wild {wild} side {side}: FireRed plays no ball sound at a faint");
             assert_eq!(gone_at >= 149, lit, "wild {wild} side {side}: {gone_at}");
         }
     }
@@ -6089,6 +6092,8 @@ RATTATA") } else { name.to_string() };
             p.step(0.01, false, false);
             assert_eq!(p.ball.is_some(), recalled, "wild {wild} side {side}");
             if !recalled {
+                // (a beat that does nothing is over in its own step; the next one is taken up by the next)
+                p.step(0.01, false, false);
                 assert_eq!((p.inside[side], matches!(p.current, Some(Beat::Choose))), (0., true), "wild {wild} side {side}");
                 continue;
             }
