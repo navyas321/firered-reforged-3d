@@ -4689,6 +4689,26 @@ fainted!".into(), id: None },
         assert!(card_away(&d, true, false, 1, 0.), "no card over a trainer's cut");
     }
 
+    /// MISTY's opening with PIKACHU following: it walks in with no ball and no "Go!" line, so nothing marked it as not yet out, and its HP
+    /// card stood over the rings and the fire from the wipe's first frame (BUG-5e1a7b47).
+    #[test]
+    fn a_walking_lead_s_card_stays_away_until_it_walks_in() {
+        let mut d = Director { directing: true, ..Default::default() };
+        d.player.begin(start_beats_entering(&opening_lines(Some("LEADER MISTY"), "Staryu"), "PIKACHU", &[], true, true));
+        assert!(card_away(&d, true, false, 0, 0.), "hidden from the opening's first frame");
+        let mut walked = false;
+        for _ in 0..20_000 {
+            let confirm = d.player.waiting_for_button();
+            d.player.step(1. / 60., confirm, false);
+            walked |= d.player.walking[0];
+            assert!(walked || d.player.unsent[0], "no card ahead of the walk in");
+            if d.player.choosing() {
+                break;
+            }
+        }
+        assert!(walked && d.player.choosing() && !d.player.unsent[0], "out, its card shows");
+    }
+
     /// The card and the ball row of a trainer's Pokemon (owner finds 0.17.1): the foe's card is hidden every frame until its send-out begins; the ball
     /// rows are up only from the opening until the send-outs are over, and again around a later send-out, never in between; a ball is grey only
     /// at or after the faint beat, not while the finishing move's look and the bar's run are still playing.
