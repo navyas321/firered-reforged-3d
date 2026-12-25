@@ -52,6 +52,33 @@ def wear(e, slots):
         e['slide'] = slide
 
 
+def tables(data, r):
+    """{emitter's number: the frame table of its first picture} where that table is not the sheet's cells one after another; a
+    picture of another particle file has its table in this one's emitter (read with a stand-in for that file's picture)."""
+    import lg_particle
+    ids = {i for e in r['emitters'] for _k, i in e.get('unnamed', ())}
+    if ids:
+        r = lg_particle.read(data, {i: ('lent%d' % i, {'w': 1024, 'h': 128}) for i in ids})
+    firsts = ((n, min(e['slots'], key=lambda s: s.get('slot', 0))) for n, e in enumerate(r['emitters']) if e.get('slots'))
+    return {n: slot['table'] for n, slot in firsts if 'table' in slot}
+
+
+def in_step(e, table):
+    """The emitter's sheet shows its cells as the file's table orders them over a particle's life (`frames_at`: a place in the
+    sheet from 0 to 1 by the share of the life gone); the game would otherwise count one cell a step and start over."""
+    picture = e.get('picture')
+    cells = picture and (picture.get('across') or 1) * (picture.get('down') or 1)
+    if not picture or cells != max(table) + 1 or picture.get('frames') != len(table) or any(k in picture for k in ('frames_at', 'play', 'fps')):
+        return
+    keys, start = [], 0
+    for end in range(1, len(table) + 1):
+        if end == len(table) or table[end] != table[start]:
+            at = (table[start] + 0.5) / cells
+            keys += [[round(start / len(table), 4), round(at, 4)], [round(end / len(table) - 0.001, 4), round(at, 4)]]
+            start = end
+    picture['frames_at'] = keys
+
+
 def merge(move, records, manifest):
     """`records` {file name: emitter records}, `manifest` effects.json's `particles` (by path under the particle folder)."""
     by_name = {rel.replace('\\', '/').rsplit('/', 1)[-1]: entry['emitters'] for rel, entry in manifest.items()}
@@ -954,14 +981,16 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
         try:
             with open(os.path.join(waza, 'sequence', 'ew%03d.bseq' % number), 'rb') as f:
                 move = lg.read(f.read(), number)
-            records, infos, lent, further = {}, {}, {}, {}
+            records, infos, lent, further, steps = {}, {}, {}, {}, {}
             for step in move['steps']:
                 if step['do'] == 'particle' and step['file'] not in records:
                     rel = next(r for r in manifest['particles'] if r.replace('\\', '/').rsplit('/', 1)[-1] == step['file'])
                     with open(os.path.join(waza, 'particle', rel), 'rb') as f:
                         data = f.read()
                     records[step['file']] = lg_particles.read(data)
-                    infos[step['file']] = dict(lg_particle.read(data)['pictures'])
+                    reading = lg_particle.read(data)
+                    infos[step['file']] = dict(reading['pictures'])
+                    steps[step['file']] = tables(data, reading)
                     further[step['file']] = {}
                     lent[step['file']] = give_borrowed(waza, data, out_dir, infos[step['file']], further[step['file']])
             points.bake(move, waza)
@@ -971,6 +1000,10 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                     emitters = made['files'].get(file, [])
                     if i < len(emitters) and emitters[i]['name'] == name:
                         emitters[i]['picture'] = dict(picture)
+            for file, ordered in steps.items():
+                for i, table in ordered.items():
+                    if i < len(made['files'].get(file, [])):
+                        in_step(made['files'][file][i], table)
             made['models'] = models_of(move, manifest.get('models', {}))
             made['animated'] = animated_of(made['models'], manifest.get('models', {}))
             made['looks'] = looks_of(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))
