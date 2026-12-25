@@ -4996,3 +4996,13 @@ def test_a_rock_of_the_sea_s_letter_on_a_lawn_is_a_boulder():
     assert [(x, z) for _, x, z, _ in make_zone.boulder_blocks(lawn)] == [(2, 3), (1, 1)]
     shore = dict(kind='town', cells=['.....', '..#~.', '.....'], walls=['     ', '  w  ', '     '])
     assert [(x, z) for _, x, z, _ in make_zone.boulder_blocks(shore)] == [], 'beside water it stays the shore\'s'
+
+
+def test_a_place_made_anew_drops_the_old_second_dress_s_model(tmp_path):
+    """Mt. Ember's two item balls lay under Brilliant Diamond's floor of an earlier make: the model stayed, drawn over the new ground."""
+    models = tmp_path / 'models'
+    models.mkdir()
+    for file in ('mt_ember.glb', 'mt_ember.letsgo.json', 'mt_ember.json', 'mt_ember_summit.glb'):
+        (models / file).write_bytes(b'x')
+    make_zone.forget_kept(str(tmp_path), 'mt_ember')
+    assert sorted(os.listdir(models)) == ['mt_ember.json', 'mt_ember_summit.glb']
