@@ -122,6 +122,28 @@ impl Sight {
     }
 }
 
+/// The search for a view that will do (D-1815, step 3): `first` itself, else turned about its look point 8 degrees at a time to 72
+/// either side, raised 0.4 m at a time to 1.6, drawn in to 0.85 and 0.7 of its distance; the cheapest first (one turn, rise or draw
+/// costs one). None where no place will do.
+pub fn search(first: View, will_do: impl Fn(View) -> bool) -> Option<View> {
+    let mut places = Vec::new();
+    for turn in -9i32..=9 {
+        for rise in 0..5u32 {
+            for (draw, near) in [1., 0.85, 0.7].into_iter().enumerate() {
+                places.push((turn.unsigned_abs() + rise + draw as u32, turn, rise, near));
+            }
+        }
+    }
+    places.sort_by_key(|p| p.0);
+    places.into_iter().map(|(_, turn, rise, near)| {
+        let out = (first.eye - first.look) * near;
+        let (sin, cos) = (turn as f32 * 8.0f32).to_radians().sin_cos();
+        let turned = Vec3::new(out.x * cos + out.z * sin, out.y + rise as f32 * 0.4, out.z * cos - out.x * sin);
+        View { eye: first.look + turned, ..first }
+    })
+    .find(|v| will_do(*v))
+}
+
 /// The ends of the 15 lines through the picture, each `PICTURE_FREE` from the eye.
 fn picture(view: View) -> impl Iterator<Item = Vec3> {
     let ahead = (view.look - view.eye).normalize();
@@ -219,6 +241,18 @@ mod tests {
     fn a_leaf_roof_over_the_row_hides_nothing() {
         let roof = quad(Vec3::new(-8., 3., -8.), Vec3::new(8., 3., -8.), Vec3::new(8., 3., 8.), Vec3::new(-8., 3., 8.)).concat();
         assert!(sees(roof, &[mon(3.9, 1.6), mon(1.6, 0.6), mon(-2.2, 0.7)].map(|mut s| { s.feet.x = if s.feet.z == 3.9 { -0.9 } else { s.feet.z * 0.2 }; s })));
+    }
+
+    #[test]
+    fn a_hidden_view_is_searched_cheapest_first() {
+        let foe = [mon(-2.2, 0.7)];
+        let open = Sight::new(Vec::new(), Vec3::ZERO);
+        let found = search(VIEW, |v| open.clear(v, &foe, &foe, 0.)).unwrap();
+        assert_eq!(found.eye, EYE, "a clear first place stays");
+        let post = Sight::new(block(Vec3::new(-0.3, 0., 3.), Vec3::new(0.3, 3., 3.4)), Vec3::ZERO);
+        let found = search(VIEW, |v| post.clear(v, &foe, &foe, 0.)).unwrap();
+        assert!(found.eye != EYE && post.clear(found, &foe, &foe, 0.) && found.eye.distance(VIEW.look) > 0.69 * EYE.distance(VIEW.look), "{found:?}");
+        assert!(search(VIEW, |_| false).is_none());
     }
 
     #[test]
