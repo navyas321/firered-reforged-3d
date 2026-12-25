@@ -1,10 +1,12 @@
 """The made ground of an added place (made_ground.py), on a made-up place: a mesa of rock, a raised floor behind a ledge, rock stairs and a pond."""
+import json
 import math
 import os
 import struct
 import sys
 
 import made_ground
+import make_zone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import gf2glb  # noqa: E402
@@ -794,3 +796,35 @@ def test_a_made_slope_is_stored_no_flatter_than_a_side():
         assert corner[4] <= 0.6 + 1e-6
         assert math.hypot(*corner[3:6]) == pytest.approx(1.0)
     assert gf2glb.choose('FieldCliffShader01', dict(maps=[('CliffTex01', 0)], values={}), None, sloped_wall()[0][4], 0.0)[0] == 'CliffTex01'
+
+
+def test_a_road_with_no_material_of_its_own_wears_the_floors_soil_layer(monkeypatch):
+    """Sevii's sand paths were plain lawn: dress.json names `soil01_com`, which is the second layer of the floor's material and no material."""
+    model = {'materials': [{'name': 'grass01_com_soil01_com', 'values': {'UV_tex02': 2}}], 'textures': [], 'meshes': []}
+    monkeypatch.setattr(make_zone, 'edge_source', lambda *a: (model, {}, 'tex', None) if a[3]['from'] == 'road001' else None)
+    monkeypatch.setattr(make_zone, 'material_of', lambda m, prefix: 0 if 'grass01_com_soil01_com'.startswith(prefix) else None)
+    monkeypatch.setattr(make_zone, 'worn_of', lambda world, m, s, t, found: (('donor',), found, 1.0))
+    monkeypatch.setattr(make_zone.made_land, 'sample', lambda m, wanted: (0, {3: 'uv', 5: 'band'}))
+    monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [])
+    monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: ({'textures': [], 'materials': []}, {}, 'x'))
+    monkeypatch.setattr(make_zone, 'Pictures', lambda *a: None)
+    got = make_zone.ground_wear('r', 'w', 'k', {'from': 'road001', 'floor': 'grass01_com_soil01_com', 'path': 'soil01_com'}, {})
+    roles = got[0][1]
+    assert roles['ground'][1] == {3: 'uv', 5: 'band'}
+    assert roles['path'][1][3] == 'uv' and roles['path'][1][5] == [(0.0, 0.0, make_zone.made_land.MASK_ALONG / 2), (0.0, 0.0, 1.0 - make_zone.made_land.MASK_SOIL)]
+
+
+def test_a_flower_bed_wears_lets_gos_flowers_on_its_ground():
+    zone = {'zone': 'z', 'cells': ['...'], 'heights': [[0, 31, 0]], 'flowers': [[1, 0]]}
+    got = make_zone.dressed(zone, {'floor': {'ground': 'g'}, 'flower': ('pieces/f.glb', 0.014)}, set(), set(), ground=False)
+    assert [(r['model'], r['at']) for r in got] == [('pieces/f.glb', [1.5, 0.324, 0.5])]
+
+
+def test_memorial_pillar_stands_on_firereds_monument():
+    """It had no pillar: Let's Go has no part for one, so it is made by rule in FireRed's cells (R15)."""
+    courses = make_zone.made_gates.parts('pillar', 1)
+    wide = [b[1] - b[0] for _, b in courses]
+    assert wide == sorted(wide, reverse=True) and wide[0] <= 2.0 and courses[-1][1][3] > 2.0
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        row = json.load(f)['furnished']['memorial_pillar'][0]
+    assert row['cells'] == [8, 41, 2, 3] and row['rule'] == 'pillar'
