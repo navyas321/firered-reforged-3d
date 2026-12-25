@@ -8,6 +8,7 @@ import os
 from collections import deque
 
 import anchors
+import spun
 import checks
 import ledges
 import walks
@@ -951,6 +952,9 @@ def seen_again(layer, place, zone, holders=()):
                                     {i: layer.get("faces", {}).get(i) or spots.get(layer.get("spots", {}).get(i), {}).get("facing") for i in layer["cells"]}):
         layer.setdefault("faces", {})[ident] = way
     for ident in anchors.underfoot_found(place, cells, floor):
+        layer["cells"][ident] = list(cells[ident])
+    for ident in spun.seen_all(place, cells, walked - {tuple(c) for c in held}, zone_form.movers([s for s in zone.get("spots", []) if s.get("kind") == "mover"]).movers,
+                               [c for c in ways if c in walked], {i: layer.get("faces", {}).get(i) or spots.get(layer.get("spots", {}).get(i), {}).get("facing") for i in layer["cells"]}):
         layer["cells"][ident] = list(cells[ident])
     for ident, cell, way in anchors.swimmers(place, {k: tuple(v) for k, v in layer["cells"].items()}, walked, grid,
                                              {i: layer.get("faces", {}).get(i) or spots.get(layer.get("spots", {}).get(i), {}).get("facing") for i in layer["cells"]},
