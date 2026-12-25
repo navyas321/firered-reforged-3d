@@ -614,7 +614,20 @@ fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
     if ((lg.flags & F_T1) != 0u) {
         n2 = textureSampleBias(t1_tex, t1_smp, uv + s3 * t, lg.mip_bias).r;
     }
-    var col = mix(lg.deep.rgb, lg.base.rgb, n1) + vec3<f32>(n1 * lg.scroll_b.z + n2 * lg.scroll_b.w);
+    // The waves (letsgo_material.rs `water_wave`): the normal picture read twice, as Let's Go's program does; its values as the
+    // picture holds them. No picture: a flat sheet.
+    var wave = vec3<f32>(0.3015, 0.9045, -0.3015);
+    if ((lg.flags & F_T4) != 0u) {
+        let s2 = lg.scroll_a.zw;
+        let a = srgb_encode(textureSampleBias(t4_tex, t4_smp, (uv + s1 * t) * 2.0, lg.mip_bias).rgb);
+        let b = srgb_encode(textureSampleBias(t4_tex, t4_smp, uv * 0.5 + s2 * t, lg.mip_bias).rgb);
+        let tilt = normalize((a + b) * 2.0 - vec3<f32>(1.0));
+        wave = vec3<f32>(tilt.x, tilt.z, -tilt.y);
+    }
+    // The deeper blue in a wave's hollow, and a thin white streak on its crest (`water_deep`, `water_glint`).
+    let hollow = saturate((1.0 - dot(wave, vec3<f32>(3.0, 1.0, 5.5)) - 0.938) / (1.0 - 0.938));
+    let glint = 1.0 - saturate((1.0 - dot(wave, vec3<f32>(5.0, 1.0, 9.5)) - 0.757) * 4.118);
+    var col = mix(lg.base.rgb, lg.deep.rgb, hollow) + vec3<f32>(n1 * lg.scroll_b.z + n2 * lg.scroll_b.w);
     if ((lg.flags & F_T2) != 0u) {
         let crest = textureSampleBias(t2_tex, t2_smp, (uv + s1 * t) * 3.0, lg.mip_bias).r * textureSampleBias(t2_tex, t2_smp, (uv + s3 * t) * 2.0, lg.mip_bias).r;
         col = col + lg.rim_color.rgb * crest;
@@ -630,7 +643,7 @@ fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
 #ifdef VERTEX_COLORS
     vc = in.color;
 #endif
-    return vec4<f32>(clamp(col, vec3<f32>(0.0), vec3<f32>(1.0)) * vc.rgb, vc.a);
+    return vec4<f32>(clamp(clamp(col, vec3<f32>(0.0), vec3<f32>(1.0)) * vc.rgb + vec3<f32>(glint), vec3<f32>(0.0), vec3<f32>(1.0)), vc.a);
 }
 
 // S2 (the owner on Route 19's sea): Let's Go's water instead of a flat pale plane. Two of its wave pictures slide across each other at its two scroll

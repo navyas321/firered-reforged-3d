@@ -1813,16 +1813,37 @@ pub(super) fn water_sky_uv(uv: [f32; 2], view_x: f32) -> [f32; 2] {
     [uv[0] * 0.1 - 0.5 * view_x, uv[1] * 0.1]
 }
 
-/// The shader's water colour (`own_water_colour`): the two blues by the first net, each net's colour as light, the two light
-/// pictures' product as white, the sky picture by its share (`water_sky_share`), all times the vertex colour; the see-through is
-/// the vertex's. The two blues are still mixed by the net here; Let's Go's program mixes them by the waves' normal.
+/// The way up of the water's waves in the world, from the normal picture's two reads (values as the picture holds them): Let's Go's
+/// program adds them, times 2 minus 1, on tangent +x, bitangent -z, normal up.
+#[allow(dead_code)]
+pub(super) fn water_wave(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    let t: [f32; 3] = std::array::from_fn(|i| (a[i] + b[i]) * 2. - 1.);
+    let long = (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt().max(1e-4);
+    [t[0] / long, t[2] / long, -t[1] / long]
+}
+
+/// How far the water turns to its deeper blue in a wave's hollow (the program's (3, 1, 5.5) term).
+#[allow(dead_code)]
+pub(super) fn water_deep(n: [f32; 3]) -> f32 {
+    ((1. - (n[0] * 3. + n[1] + n[2] * 5.5) - 0.938) / (1. - 0.938)).clamp(0., 1.)
+}
+
+/// The thin white streak on a wave's crest (the program's (5, 1, 9.5) term).
+#[allow(dead_code)]
+pub(super) fn water_glint(n: [f32; 3]) -> f32 {
+    1. - ((1. - (n[0] * 5. + n[1] + n[2] * 9.5) - 0.757) * 4.118).clamp(0., 1.)
+}
+
+/// The shader's water colour (`own_water_colour`): the lighter blue, the deeper in a wave's hollow (`water_deep`), each net's colour
+/// as light, the two light pictures' product as white, the sky picture by its share (`water_sky_share`), all times the vertex colour;
+/// the glint (`water_glint`) is added after that, so it stays white on any water. The see-through is the vertex's.
 #[allow(dead_code, clippy::too_many_arguments)]
 pub(super) fn water_colour(deep: [f32; 3], base: [f32; 3], nets: [f32; 2], net_colours: [f32; 2], crests: [f32; 2],
-                           light: [f32; 3], sky: [f32; 3], sky_weight: f32, vertex: [f32; 4]) -> [f32; 4] {
+                           light: [f32; 3], sky: [f32; 3], sky_weight: f32, vertex: [f32; 4], hollow: f32, glint: f32) -> [f32; 4] {
     let white = crests[0] * crests[1];
     let lit = |i: usize| {
-        let body = deep[i] + (base[i] - deep[i]) * nets[0] + nets[0] * net_colours[0] + nets[1] * net_colours[1] + white * light[i];
-        (body + (sky[i] - body) * sky_weight).clamp(0., 1.) * vertex[i]
+        let body = base[i] + (deep[i] - base[i]) * hollow + nets[0] * net_colours[0] + nets[1] * net_colours[1] + white * light[i];
+        ((body + (sky[i] - body) * sky_weight).clamp(0., 1.) * vertex[i] + glint).clamp(0., 1.)
     };
     [lit(0), lit(1), lit(2), vertex[3]]
 }
@@ -2937,11 +2958,34 @@ mod tests {
     #[test]
     fn water_is_its_two_blues_and_white_only_where_two_crests_meet() {
         let of = |crests: [f32; 2]| super::water_colour([0., 0.19, 0.899], [0., 0.292, 1.], [0., 0.], [0.871, 0.776], crests,
-                                                         [1.; 3], [0.5; 3], 0., [1.; 4]);
+                                                         [1.; 3], [0.5; 3], 0., [1.; 4], 0., 0.);
         let flat = of([0., 0.]);
         assert!(flat[0] < 0.05 && flat[2] >= 0.85, "{flat:?}");
         assert!(of([1., 1.])[..3].iter().all(|c| *c >= 0.95), "{:?}", of([1., 1.]));
         assert!((of([0.6, 0.5])[0] - 0.3).abs() < 1e-5, "the product itself is the light added: {:?}", of([0.6, 0.5]));
+    }
+
+    #[test]
+    fn the_two_blues_and_the_glint_follow_the_waves() {
+        use super::{water_colour, water_deep, water_glint, water_wave};
+        let at = |green: f32| water_wave([0.5, green, 1.], [0.5, green, 1.]);
+        let flat = at(0.5);
+        assert!(flat.iter().zip([0.3015, 0.9045, -0.3015]).all(|(g, w)| (g - w).abs() < 1e-3), "{flat:?}");
+        assert_eq!((water_deep(flat), water_glint(flat)), (0., 0.), "a flat texel is neither");
+        assert!((water_deep(at(0.515)) - 0.17).abs() < 0.02, "{}", water_deep(at(0.515)));
+        assert_eq!(water_deep(at(0.56)), 1.);
+        assert!((water_glint(at(0.45)) - 0.50).abs() < 0.03, "{}", water_glint(at(0.45)));
+        assert_eq!(water_glint(at(0.42)), 1.);
+        let sea = |hollow: f32| water_colour([0., 0.190, 0.899], [0., 0.292, 1.], [0.; 2], [0.871, 0.776], [0.; 2], [1.; 3], [0.5; 3], 0., [1.; 4], hollow, 0.);
+        assert_eq!(sea(0.), [0., 0.292, 1., 1.]);
+        assert!(sea(1.)[..3].iter().zip([0., 0.190, 0.899]).all(|(g, w)| (g - w).abs() < 1e-6), "{:?}", sea(1.));
+        let teal = [2. / 255., 117. / 255., 145. / 255., 1.];
+        assert_eq!(water_colour([0.; 3], [0.; 3], [0.; 2], [0.; 2], [0.; 2], [1.; 3], [0.; 3], 0., teal, 0., 1.)[..3], [1., 1., 1.], "the glint is not tinted");
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn own_water_colour(").nth(1).expect("own_water_colour").split("\n}\n").next().unwrap();
+        for read in ["textureSampleBias(t4_tex, t4_smp, (uv + s1 * t) * 2.0", "textureSampleBias(t4_tex, t4_smp, uv * 0.5 + s2 * t", "vec3<f32>(3.0, 1.0, 5.5)", "vec3<f32>(5.0, 1.0, 9.5)"] {
+            assert!(body.contains(read), "{read}: {body}");
+        }
     }
 
     // The next three are read from the text of Let's Go's own water program (FieldWaterShader01's fragment program).
@@ -3017,7 +3061,7 @@ mod tests {
     #[test]
     fn the_vertex_colour_tints_the_whole_water() {
         let teal = [2. / 255., 117. / 255., 145. / 255., 0.5];
-        let [r, g, b, a] = super::water_colour([1.; 3], [1.; 3], [0.; 2], [0.; 2], [1., 1.], [1.; 3], [1.; 3], 0.3, teal);
+        let [r, g, b, a] = super::water_colour([1.; 3], [1.; 3], [0.; 2], [0.; 2], [1., 1.], [1.; 3], [1.; 3], 0.3, teal, 0., 0.);
         assert_eq!([r, g, b, a], teal);
     }
 
