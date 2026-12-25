@@ -519,9 +519,10 @@ thread_local! {
 }
 
 /// The ways into `map` from which a player walks to `to`, each named by where it leads (a door's or a pad's place, a joined edge's
-/// neighbour). The ground alone: people, cut trees and rocks give way in play, water is surfed, a ledge goes one way.
-fn ways_in(map: &firered_native_prototype::Map, to: Cell) -> Reached {
-    let walked = |c: Cell| map.in_bounds(c) && (map.terrain_walkable(c) || firered_native_prototype::surfable_behavior(map.behavior(c)));
+/// neighbour). The ground, and the people who `stand` on it: cut trees, rocks and story gates are not asked (they give way in play),
+/// water is surfed, a ledge goes one way.
+fn ways_in(map: &firered_native_prototype::Map, to: Cell, stand: &std::collections::HashSet<(i32, i32)>) -> Reached {
+    let walked = |c: Cell| map.in_bounds(c) && !stand.contains(&(c.0, c.1)) && (map.terrain_walkable(c) || firered_native_prototype::surfable_behavior(map.behavior(c)));
     let mut seeds = std::collections::BTreeMap::<&str, Vec<Cell>>::new();
     for warp in &map.warps {
         seeds.entry(&warp.map).or_default().push(warp.at);
@@ -573,14 +574,18 @@ fn a_start_is_reached_from_a_door() {
     let door = |x: i32, to: &str| serde_json::from_value(serde_json::json!({"at": [x, 2], "map": to, "to": [0, 0], "source_index": 0})).unwrap();
     map.warps = vec![door(0, "town"), door(4, "cellar")];
     map.cells = map.tiles.concat().bytes().map(|b| if b == b'#' { 0x0400 } else { 0 }).collect();
-    let ways = |c: Cell| ways_in(&map, c).ways.into_iter().collect::<Vec<_>>();
+    let nobody = std::collections::HashSet::new();
+    let ways = |c: Cell| ways_in(&map, c, &nobody).ways.into_iter().collect::<Vec<_>>();
     assert_eq!(ways(Cell(1, 0)), ["town"]);
     assert_eq!(ways(Cell(3, 0)), ["cellar"]);
     assert!(ways(Cell(6, 0)).is_empty() && ways(Cell(2, 0)).is_empty(), "walled in, and a wall");
-    assert_eq!(ways_in(&map, Cell(6, 0)).all.len(), 2);
+    assert_eq!(ways_in(&map, Cell(6, 0), &nobody).all.len(), 2);
     let mut open = map.clone();
     open.cells[2] = 0;
-    assert_eq!(ways_lost(&ways_in(&map, Cell(3, 0)), &ways_in(&open, Cell(3, 0))), ["town"], "one way in of FireRed's two is shut");
+    assert_eq!(ways_lost(&ways_in(&map, Cell(3, 0), &nobody), &ways_in(&open, Cell(3, 0), &nobody)), ["town"], "one way in of FireRed's two is shut");
+    // One who stands in that gap shuts it as a wall does.
+    let guard = std::collections::HashSet::from([(2, 0)]);
+    assert_eq!(ways_lost(&ways_in(&open, Cell(3, 0), &guard), &ways_in(&open, Cell(3, 0), &nobody)), ["town"]);
 }
 
 /// The rig's own app with the start `spec`'s world, game and state in it, or why the scene is not judged.
@@ -595,7 +600,7 @@ fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::Test
     if game.surf.is_none() && !map.terrain_walkable(game.position) && !map.warps.iter().any(|w| w.at == game.position) {
         return Err(End::NotJudged(format!("start cell not walked: {} {},{}", game.map, game.position.0, game.position.1)));
     }
-    let reached = ways_in(map, game.position);
+    let reached = ways_in(map, game.position, &Default::default());
     let nowhere = !reached.all.is_empty() && reached.ways.is_empty();
     STOOD.set(reached);
     if nowhere && on.world.laid.is_some() {
@@ -798,6 +803,15 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         entry_walked |= game.map == came.0 && game.position != came.1;
         if n > 4 && quiet(&app) && !battle_on(&app) {
             break;
+        }
+    }
+    // The ways in once more with the scene's standing people on them (one who wanders walks out of the way).
+    {
+        let (sim, field) = (app.world().resource::<Simulation>(), app.world().resource::<Field>());
+        if let Some(map) = sim.world.maps.iter().find(|m| m.id == came.0 && sim.game.map == came.0) {
+            let stand = field.actors.actors.iter().filter(|a| a.present && a.visible && (0x07..=0x0a).contains(&a.object.movement) && a.at != came.1)
+                .map(|a| (a.at.0, a.at.1)).collect();
+            STOOD.set(ways_in(map, came.1, &stand));
         }
     }
     // The map's entry may have moved the person the talk is with: he is talked to where he stands.
