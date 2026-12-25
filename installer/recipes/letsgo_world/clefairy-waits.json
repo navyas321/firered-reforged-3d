@@ -1,0 +1,4 @@
+{"id":"clefairy-waits","areas":["r025r0101"],
+ "changes":"BILL the Pokemon walks into his machine's door and stops in it",
+ "gains":"Sea Cottage: BILL the Pokemon no longer walks one step past the machine's door, into the machine",
+ "at":"2.2.0"}
