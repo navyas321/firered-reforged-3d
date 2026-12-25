@@ -65,7 +65,10 @@ fn shot_pose(shot: Option<Shot>, anchor: impl Fn(usize, u32) -> Anchor, own: (Ve
             let by = |offset| Vec3::from(a.place(offset)) - Vec3::from(a.place([0.; 3]));
             return (own.0 + by(s.eye), own.1 + by(s.look), if s.fov > 0. { s.fov.to_radians() } else { own.2 });
         }
-        (Vec3::from(a.place(s.eye)), Vec3::from(a.place(s.look)), if s.fov > 0. { s.fov.to_radians() } else { GAME_LENS_DEGREES.to_radians() })
+        // A shot's x is one side of the row for both Pokemon, the target's own +x (a reading of Let's Go's files and one picture of
+        // it): the two face each other, so the user's is turned over.
+        let side = |[x, y, z]: [f32; 3]| [if s.who == 0 { -x } else { x }, y, z];
+        (Vec3::from(a.place(side(s.eye))), Vec3::from(a.place(side(s.look))), if s.fov > 0. { s.fov.to_radians() } else { GAME_LENS_DEGREES.to_radians() })
     })
 }
 
