@@ -3117,6 +3117,11 @@ pub(super) fn late_clips(
         }
     }
 }
+/// Whether the people round an arena battle are drawn: not in the versus shot, which holds the two who meet (BUG-5e1a7b4a).
+fn onlooker_shown(battle: bool, view: Option<super::battle_director::View>, film: Option<u32>) -> bool {
+    !battle_stage::in_its_own_set(battle, view, film)
+}
+
 pub(super) fn update(
     mut c: Commands,
     s: Res<Simulation>, p: Res<Preferences>, time: Res<Time>,
@@ -3526,7 +3531,7 @@ pub(super) fn update(
                 };
                 watched.push(id);
                 (transform.translation, transform.rotation) = (*at, *facing);
-                true
+                onlooker_shown(battle.active, director.player.view, battle.film)
             }
             Role::Trainer(side) => {
                 // RED stands behind the player's Pokemon; the person the battle is with behind the foe's, from the battle's
@@ -4634,6 +4639,17 @@ mod crossing_tests {
 
 #[cfg(test)]
 mod tests {
+    /// BUG-5e1a7b4a: three onlookers stood in the versus shot, one without his head in the picture. None is drawn in any of its frames,
+    /// and all are drawn again in the frame after it.
+    #[test]
+    fn no_onlooker_is_drawn_in_the_versus_shot_and_all_are_the_frame_after() {
+        use super::super::battle_director::View;
+        let drawn = |view| (0..3).filter(|_| super::onlooker_shown(true, Some(view), None)).count();
+        let frames = [View::Pose, View::Versus, View::Versus, View::Versus, View::Close];
+        assert_eq!(frames.map(drawn), [3, 0, 0, 0, 3]);
+        assert!(super::onlooker_shown(true, None, None), "a battle with no directed shot");
+    }
+
     /// 2.0.0: the player is drawn by the save's answer. The girl's model where the save is a girl's and it is installed, else RED's.
     #[test]
     fn the_player_is_drawn_by_the_save_s_answer() {
