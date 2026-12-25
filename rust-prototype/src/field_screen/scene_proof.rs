@@ -196,10 +196,12 @@ fn bump_line(map: &str, who: u16, to: Cell, here: &[(u16, Cell)], player: Cell) 
 fn step_stands(graphics: &str, floor: bool) -> bool {
     floor || matches!(graphics, "OBJ_EVENT_GFX_HO_OH" | "OBJ_EVENT_GFX_LUGIA")
 }
-/// A person's step onto a cell that is not floor, or onto somebody.
+/// A scripted step through a cell that is shut (a wall, a counter), or onto a cell somebody stands on: two faults, each with its
+/// own first words, so that a run's count of either is one search. `who` 255 is the player.
 fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> {
-    let why = if !floor { "not floor" } else if others.contains(&to) { "somebody" } else { return None };
-    Some(format!("person {who} stepped onto {why} at {},{}", to.0, to.1))
+    let name = if who == 0xff { "the player".to_owned() } else { format!("person {who}") };
+    let class = if !floor { "through a shut cell" } else if others.contains(&to) { "two on a cell" } else { return None };
+    Some(format!("{class}: {name} stepped to {},{}", to.0, to.1))
 }
 
 /// A line of the QA bot's script (story_bot.rs) that the rig feeds as keys.
@@ -518,7 +520,18 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         }
         {
             let game = &app.world().resource::<Simulation>().game;
-            walked |= was.as_ref().is_some_and(|(map, cell)| *map == game.map && *cell != game.position);
+            let moved = was.as_ref().is_some_and(|(map, cell)| *map == game.map && *cell != game.position);
+            walked |= moved;
+            // The player too, while a script walks him: a door's own cell is floor to him, and water to one who surfs.
+            let scripted = app.world().resource::<Field>().active();
+            if moved && scripted && stepped.is_none() && steps_are_judged(&on.world) && game.mount.is_none() {
+                let sim = app.world().resource::<Simulation>();
+                if let Some(m) = sim.world.maps.iter().find(|m| m.id == game.map) {
+                    let floor = m.terrain_walkable(game.position) || m.warps.iter().any(|w| w.at == game.position);
+                    let others: Vec<Cell> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible).map(|a| a.at).collect();
+                    stepped = bad_step(0xff, game.position, floor, &others);
+                }
+            }
             was = Some((game.map.clone(), game.position));
             if game.map == at {
                 stood_last = Some(game.position);
@@ -1170,16 +1183,16 @@ fn after_a_warp_the_player_is_asked_where_he_left_the_start_s_map() {
 #[test]
 fn a_person_s_step_off_the_floor_or_onto_another_is_told() {
     assert_eq!(bad_step(1, Cell(1, 1), true, &[Cell(2, 2)]), None);
-    assert!(bad_step(1, Cell(1, 1), false, &[]).expect("off the floor").contains("not floor"));
-    assert!(bad_step(1, Cell(2, 2), true, &[Cell(2, 2)]).expect("onto somebody").contains("somebody"));
+    assert!(bad_step(1, Cell(1, 1), false, &[]).expect("off the floor").starts_with("through a shut cell: person 1"));
+    assert!(bad_step(0xff, Cell(2, 2), true, &[Cell(2, 2)]).expect("onto somebody").starts_with("two on a cell: the player"));
 }
 
 #[test]
 fn a_flyer_s_step_off_the_floor_is_right_and_onto_another_is_still_told() {
     let (ho_oh, at) = ("OBJ_EVENT_GFX_HO_OH", Cell(1, 1));
     assert_eq!(bad_step(1, at, step_stands(ho_oh, false), &[]), None);
-    assert!(bad_step(1, at, step_stands("OBJ_EVENT_GFX_BOY", false), &[]).expect("off the floor").contains("not floor"));
-    assert!(bad_step(1, at, step_stands(ho_oh, false), &[at]).expect("onto somebody").contains("somebody"));
+    assert!(bad_step(1, at, step_stands("OBJ_EVENT_GFX_BOY", false), &[]).expect("off the floor").starts_with("through a shut cell"));
+    assert!(bad_step(1, at, step_stands(ho_oh, false), &[at]).expect("onto somebody").starts_with("two on a cell"));
 }
 
 #[test]
