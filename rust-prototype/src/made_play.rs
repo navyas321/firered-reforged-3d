@@ -769,6 +769,8 @@ mod tests {
     /// camera saw a level plate edge on. Rolled about its way, its own z axis points at the eye.
     #[test]
     fn a_stretched_mesh_rolls_to_the_eye_and_a_reaching_card_lies_along_its_way() {
+        use super::{drawn, made_move};
+        use bevy::prelude::{Quat, Vec3};
         // A flat card that was told which way it reaches (the ball's beam) lies along it, not on the floor.
         let m = made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":20,"steps":[{"at":0,"to":20,"do":"particle","handle":1,"file":"f"}]},
             "files":{"f":[{"count":1,"every":100,"duration":1,"life":100,"size":[40,50,70],"draw":"flat","follows":true}]}}"#).expect("reads");
