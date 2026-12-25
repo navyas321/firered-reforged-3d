@@ -49,3 +49,18 @@ def test_no_made_place_has_a_wall_one_cannot_see():
         if left:
             found[name] = len(left)
     assert not found, '%d cells in %d places: %s' % (sum(found.values()), len(found), sorted(found.items(), key=lambda i: -i[1]))
+
+
+def test_the_made_place_s_own_files_are_read(tmp_path):
+    """A shut cell with a placed floor like its neighbour's is found; one with a thing over it is not."""
+    os.makedirs(tmp_path / 'layers')
+    (tmp_path / 'layers' / 'z.json').write_text('{}', encoding='utf-8')
+    zone = dict(cells=['.##'], doors=[])
+    drawn = [dict(model='floor', at=[x, 0, 0]) for x in range(3)]
+    read = lambda path: [('grass', flat(0, 0))]
+    real, unseen.parts = unseen.parts, read
+    try:
+        assert unseen.cells(str(tmp_path), 'z', zone, drawn, [], own=False) == [(1, 0)]
+        assert unseen.cells(str(tmp_path), 'z', zone, drawn, [[1, 0, 100]], own=False) == []
+    finally:
+        unseen.parts = real

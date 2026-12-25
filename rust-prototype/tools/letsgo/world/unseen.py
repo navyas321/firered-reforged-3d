@@ -8,7 +8,7 @@ import struct
 
 import numpy as np
 
-from . import bare
+BACKDROP = 'bm_combg'      # Let's Go's black plane under and over what a room does not show
 
 NEAR = ((1, 0), (-1, 0), (0, 1), (0, -1))
 LEVEL = 0.2         # cells: tops this far apart or farther are a step one sees
@@ -62,12 +62,20 @@ def parts(path):
         off = np.array(node.get('translation', (0, 0, 0)), float)
         for prim in j['meshes'][node['mesh']]['primitives']:
             name = j['materials'][prim['material']].get('name', '') if 'material' in prim else ''
-            if name.startswith(bare.BACKDROP):
+            if name.startswith(BACKDROP):
                 continue
             points = values(prim['attributes']['POSITION']).astype(float) + off
             order = values(prim['indices']).ravel() if 'indices' in prim else np.arange(len(points))
             out.append((name.split('|')[0], points[order[:len(order) // 3 * 3]].reshape(-1, 3, 3)))
     return out
+
+
+def stood(t, row):
+    """`t` as a piece's row stands it: scaled, turned anticlockwise seen from above, moved."""
+    turn = np.radians(row.get('turn', 0))
+    p = t * np.array(row.get('scale', (1, 1, 1)), float)
+    x, z = p[..., 0], p[..., 2]
+    return np.stack([x * np.cos(turn) + z * np.sin(turn), p[..., 1], z * np.cos(turn) - x * np.sin(turn)], -1) + np.array(row['at'], float)
 
 
 def tops(drawn, cells):
@@ -107,8 +115,8 @@ def cells(world, name, zone, rows, solid, own=True):
     if not layers:      # never shown
         return []
     walked, shut = rows_of(zone, layers)
-    stood = {(x, z) for x, z, _ in solid}
-    some = {c for c in shut - stood - held(layers, zone) if any((c[0] + dx, c[1] + dz) in walked for dx, dz in NEAR)}
+    standing = {(x, z) for x, z, _ in solid}
+    some = {c for c in shut - standing - held(layers, zone) if any((c[0] + dx, c[1] + dz) in walked for dx, dz in NEAR)}
     if not some:
         return []
     glb = os.path.join(world, 'models', name + '.glb')
@@ -117,6 +125,6 @@ def cells(world, name, zone, rows, solid, own=True):
     for row in rows:
         if row['model'] not in read:
             read[row['model']] = parts(os.path.join(world, row['model']))
-        drawn += [(material, bare.stood(t, row)) for material, t in read[row['model']]]
+        drawn += [(material, stood(t, row)) for material, t in read[row['model']]]
     near = {(c[0] + dx, c[1] + dz) for c in some for dx, dz in NEAR} & walked
     return sorted(alike(some, walked, tops(drawn, some | near)), key=lambda c: (c[1], c[0]))
