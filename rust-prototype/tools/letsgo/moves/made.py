@@ -563,27 +563,25 @@ def _shown(alpha, across, down, e):
 
 
 def _apart_one(name, e, told, infos, out_dir):
-    """The record of the card `e` (as it was before `lay`) with its two pictures kept apart, as the game draws it, or None where
-    anything of it is not read or not drawn: a third picture, a shift, a turn, times that change or go by chance, a second sheet of
-    cells, a blend the player's material cannot lay, a slot or a wrap not found."""
+    """The record of the card `e` (as it was before `lay`) with its two or three pictures kept apart, as the game draws it, or None
+    where anything of it is not read or not drawn: a shift, a second or third sheet of cells, a blend the player's material cannot
+    lay, a slot or a wrap not found."""
     from PIL import Image
     from . import bd_particles
     slots = {s['slot']: s for s in told.get('slots', ())}
-    words, places = e.get('said'), e.get('places') or [{}, {}]
+    words, places = e.get('said'), e.get('places') or [{}, {}, {}]
     if not e.get('picture') or 'mesh' in e or 'trail' in e or not words or e.get('shifted') or any(bd_particles.holds(n) for n in e.get('unread', ())):
         return None
-    if not slots.get(0, {}).get('file') or not slots.get(1, {}).get('file') or slots.get(2, {}).get('file'):
+    worn = [slots[k] for k in (0, 1, 2) if slots.get(k, {}).get('file')]
+    if len(worn) < 2 or worn[1] is not slots.get(1) or worn[0] is not slots.get(0):
         return None
     if any(k not in slots for k, _picture in told.get('unnamed', ())):
         return None
     if e.get('blend', 'over') not in ('over', 'add', 'screen') or e['picture'].get('drawn'):
         return None
-    if any(key in one for one in places for key in ('turn', 'times_step', 'times_chance')):
+    if any((s.get('across') or 1, s.get('down') or 1) != (1, 1) for s in worn[1:]):
         return None
-    first, second = slots[0], slots[1]
-    if (second.get('across') or 1, second.get('down') or 1) != (1, 1):
-        return None
-    for s, one in zip((first, second), places):
+    for s, one in zip(worn, places):
         if not s.get('wrap') or None in s['wrap']:
             return None
         # (a picture drawn twice is made twice as wide, which is right only while it lies where the file leaves it)
@@ -594,25 +592,30 @@ def _apart_one(name, e, told, infos, out_dir):
     picture = r['picture']
     for key in ('mask', 'shapes', 'tiles'):
         picture.pop(key, None)
-    picture['wrap'] = [first['wrap'], second['wrap']]
-    picture['second'] = {'file': 'pictures/%s.png' % second['file'], 'across': 1, 'down': 1, 'frames': 1}
-    for key, word in (('colour_join', '_ColorTexture1BlendType'), ('join', '_AlphaTexture1BlendType')):
-        blend = words.get(word, 0)
-        if blend > 2:
-            return None
-        if blend:
-            picture['second'][key] = ('add', 'subtract')[blend - 1]
+    picture['wrap'] = [s['wrap'] for s in worn]
+    further = list(zip((1, 2), ('second', 'third'), worn[1:]))
+    for k, key, slot in further:
+        picture[key] = {'file': 'pictures/%s.png' % slot['file'], 'across': 1, 'down': 1, 'frames': 1}
+        for join, word in (('colour_join', '_ColorTexture%dBlendType' % k), ('join', '_AlphaTexture%dBlendType' % k)):
+            blend = words.get(word, 0)
+            if blend > 2:
+                return None
+            if blend:
+                picture[key][join] = ('add', 'subtract')[blend - 1]
     draw_picture(name, r, {k: v for k, v in words.items() if 'BlendType' not in k}, {}, infos, out_dir)
-    worn = picture['second']
-    stem = worn['file'].rsplit('/', 1)[-1][:-len('.png')]
-    info = infos.get(stem.split('-')[0])
-    with Image.open(os.path.join(out_dir, worn['file'])) as img:
-        image = mapped(img, info['map']) if info and info['map'] != SAME and worn['file'].startswith('pictures/') else img.convert('RGBA')
-    ends, image = bd_particles.picture_of(image, words, 1)
-    if ends:
-        worn['file'] = 'made/pictures/%s%s.png' % (stem, ends)
-        os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
-        image.save(os.path.join(out_dir, worn['file']))
+    for k, key, _slot in further:
+        one = picture[key]
+        if key == 'third':      # (`draw_picture` samples the first two)
+            sampled(one, infos, out_dir)
+        stem = one['file'].rsplit('/', 1)[-1][:-len('.png')]
+        info = infos.get(stem.split('-')[0])
+        with Image.open(os.path.join(out_dir, one['file'])) as img:
+            image = mapped(img, info['map']) if info and info['map'] != SAME and one['file'].startswith('pictures/') else img.convert('RGBA')
+        ends, image = bd_particles.picture_of(image, words, k)
+        if ends:
+            one['file'] = 'made/pictures/%s%s.png' % (stem, ends)
+            os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+            image.save(os.path.join(out_dir, one['file']))
     return r
 
 

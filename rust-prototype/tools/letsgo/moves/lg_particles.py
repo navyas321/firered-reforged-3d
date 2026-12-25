@@ -134,12 +134,12 @@ def _slide(block):
 
 
 def places_of(block):
-    """[the first picture's, the second's] place, each read whole from its own set at 0x2c0 + 0x50 k as the programs take it
+    """[the first picture's, the second's, the third's] place, each read whole from its own set at 0x2c0 + 0x50 k as the programs take it
     (only what is not once and still): `times` across and down, `slide` a frame, `at` the start, `chance` (that much either way, each
     particle its own), and what the player does not draw yet: `turn` (a frame, at start, by chance), `times_step`, `times_chance`.
-    None where both lie once and stand."""
+    None where all lie once and stand."""
     out = []
-    for k in range(2):
+    for k in range(3):
         o = 0x2c0 + 0x50 * k
         v = [round(x, 5) + 0.0 for x in struct.unpack_from('<15f', block, o)]
         one = {}

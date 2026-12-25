@@ -160,6 +160,9 @@ pub struct Picture {
     /// Let's Go, a mesh: the picture worn over this one, and both their wraps (`mirror`, `repeat`, `clamp`; across, down).
     #[serde(default)]
     pub second: Option<Box<Picture>>,
+    /// Let's Go, a card laid apart: the picture worn over those two.
+    #[serde(default)]
+    pub third: Option<Box<Picture>>,
     #[serde(default)]
     pub wrap: Vec<[String; 2]>,
     /// The second picture's: `add` or `subtract` where its alpha is not multiplied into the first's.
@@ -187,6 +190,12 @@ impl Picture {
             "subtract" => 2.,
             _ => 0.,
         }
+    }
+
+    /// The third picture's wraps, across and down (`wraps` says the first two).
+    pub fn third_wraps(&self) -> [f32; 2] {
+        let all = Picture { wrap: self.wrap.iter().skip(2).cloned().collect(), ..self.clone() }.wraps();
+        [all[0], all[1]]
     }
 
     /// The two pictures' wraps as the shader counts them, across and down of the first, then of the second: 0 as the sampler
@@ -606,26 +615,39 @@ pub struct Place {
     pub slide: [f32; 2],
     pub at: [f32; 2],
     pub chance: [f32; 2],
+    /// What `times` gains a frame, and by chance.
+    pub times_step: [f32; 2],
+    pub times_chance: [f32; 2],
+    /// Radians: a frame, at start, by chance.
+    pub turn: [f32; 3],
 }
 
 impl Default for Place {
     fn default() -> Self {
-        Place { times: [1.; 2], slide: [0.; 2], at: [0.; 2], chance: [0.; 2] }
+        Place { times: [1.; 2], slide: [0.; 2], at: [0.; 2], chance: [0.; 2], times_step: [0.; 2], times_chance: [0.; 2], turn: [0.; 3] }
     }
 }
 
-/// How the two pictures of `places` lie at `age` frames on a card whose particle drew `chance` (0 to 1), as `laid` tells it:
+/// How the three pictures of `places` lie at `age` frames on a card whose particle drew `chance` (0 to 1), as `laid` tells it, and
+/// how far each is turned:
 /// each about the card's middle, its place taken away. `wraps` (`Picture::wraps`): a mirrored or repeated picture's place is kept
 /// within two pictures, a clamped one's runs out.
-pub fn placed(places: &[Place], age: f32, chance: f32, wraps: [f32; 4]) -> [[f32; 4]; 2] {
-    std::array::from_fn(|k| {
-        let p = places.get(k).copied().unwrap_or_default();
+pub fn placed(places: &[Place], age: f32, chance: f32, wraps: [f32; 6]) -> ([[f32; 4]; 3], [f32; 3]) {
+    let of = |k: usize| places.get(k).copied().unwrap_or_default();
+    let lie = std::array::from_fn(|k| {
+        let p = of(k);
+        let times: [f32; 2] = std::array::from_fn(|a| p.times[a] + p.times_chance[a] * (1. + chance) + p.times_step[a] * age);
         let at: [f32; 2] = std::array::from_fn(|a| {
-            let from = 0.5 - 0.5 * p.times[a] - (p.at[a] + p.chance[a] * (1. - 2. * chance) + p.slide[a] * age);
+            let from = 0.5 - 0.5 * times[a] - (p.at[a] + p.chance[a] * (1. - 2. * chance) + p.slide[a] * age);
             if wraps[2 * k + a] == 1. || wraps[2 * k + a] == 2. { from.rem_euclid(2.) } else { from }
         });
-        [p.times[0], p.times[1], at[0], at[1]]
-    })
+        [times[0], times[1], at[0], at[1]]
+    });
+    let turn = std::array::from_fn(|k| {
+        let [frame, start, by_chance] = of(k).turn;
+        (frame * age + start + by_chance * (1. + chance)).rem_euclid(std::f32::consts::TAU)
+    });
+    (lie, turn)
 }
 
 /// How the first two pictures of `slide` lie at `age` frames: `[times across, times down, slid across, slid down]`, the slide kept
@@ -675,6 +697,8 @@ pub struct Sprite {
     pub strip: Vec<([f32; 3], [f32; 4])>,
     /// A mesh whose pictures are laid more than once or slide: how each lies now (`laid`).
     pub lie: Option<[[f32; 4]; 2]>,
+    /// A card laid apart: how its third picture lies, and how far each of the three is turned (radians).
+    pub apart: Option<([f32; 4], [f32; 3])>,
 }
 
 impl Sprite {
@@ -910,8 +934,8 @@ impl Made {
         let (screen, mut files) = (game == "bdsp", file.files);
         for picture in files.values_mut().flatten().filter_map(|e| e.picture.as_mut()) {
             picture.screen = screen;
-            if let Some(second) = picture.second.as_mut() {
-                second.screen = screen;
+            for worn in [&mut picture.second, &mut picture.third].into_iter().flatten() {
+                worn.screen = screen;
             }
         }
         Ok(Made { screen, rate, end, steps, hits, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None, charge: None })
@@ -1798,10 +1822,14 @@ impl Made {
             rgba[3] *= view_fade_at(fade, 1.);
         }
         let view_fade = e.view_fade.filter(|_| e.mesh.is_some());
-        let sprite = Sprite { view_fade, file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| match e.places.is_empty() {
-            true => laid(&e.slide, age),
-            false => placed(&e.places, age, r(30), e.picture.as_ref().map_or([0.; 4], |p| p.wraps())),
-        }) };
+        let apart = (!e.places.is_empty()).then(|| {
+            let wraps = e.picture.as_ref().map_or([0.; 6], |p| {
+                let ([a, b, c, d], [x, y]) = (p.wraps(), p.third_wraps());
+                [a, b, c, d, x, y]
+            });
+            placed(&e.places, age, r(30), wraps)
+        });
+        let sprite = Sprite { apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.map_or_else(|| laid(&e.slide, age), |(lie, _)| [lie[0], lie[1]])) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
@@ -2305,12 +2333,21 @@ mod tests {
     #[test]
     fn a_picture_is_laid_about_the_cards_middle_and_its_place_and_slide_are_taken_away() {
         let one = Place { times: [2., 2.], slide: [0.1, 0.1], at: [0.25, 0.25], chance: [0.; 2] };
-        let [first, second] = placed(&[one], 3., 0.5, [3.; 4]);
+        let [first, second, _] = placed(&[one], 3., 0.5, [3.; 6]).0;
         let at = -0.5 - 0.55;
         assert!(first.iter().zip([2., 2., at, at]).all(|(a, b)| (a - b).abs() < 1e-5), "{first:?}");
         assert_eq!(second, [1., 1., 0., 0.], "a picture with no place lies once");
         // Mirrored and repeated ones come round; a clamped one runs out.
-        assert!((placed(&[one], 3., 0.5, [1.; 4])[0][2] - (at + 2.)).abs() < 1e-5);
+        assert!((placed(&[one], 3., 0.5, [1.; 6]).0[0][2] - (at + 2.)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_picture_turns_and_its_times_change_with_age() {
+        let one = Place { turn: [0.1, std::f32::consts::FRAC_PI_2, 0.], times_step: [0.5, 0.], ..Default::default() };
+        let (lie, turn) = placed(&[Place::default(), Place::default(), one], 2., 0.5, [3.; 6]);
+        assert!((turn[2] - (std::f32::consts::FRAC_PI_2 + 0.2)).abs() < 1e-5 && turn[0] == 0., "{turn:?}");
+        assert!((lie[2][0] - 2.).abs() < 1e-5 && (lie[2][2] + 0.5).abs() < 1e-5, "{:?}", lie[2]);
+        assert_eq!(lie[0], [1., 1., 0., 0.]);
     }
 
     #[test]

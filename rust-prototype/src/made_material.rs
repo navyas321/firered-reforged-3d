@@ -16,7 +16,7 @@ pub(super) const WGSL: &str = r#"
 #import bevy_pbr::view_transformations::depth_ndc_to_view_z
 #import bevy_pbr::mesh_view_bindings::view
 
-struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32> };
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
@@ -24,6 +24,20 @@ struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: v
 @group(#{MATERIAL_BIND_GROUP}) @binding(4) var worn_sampler: sampler;
 // The scene's depth, copied after the see-through pass and read the frame after (scene_depth.rs).
 @group(#{MATERIAL_BIND_GROUP}) @binding(5) var depth: texture_depth_2d;
+
+// The third picture of a card laid apart.
+@group(#{MATERIAL_BIND_GROUP}) @binding(6) var last: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(7) var last_sampler: sampler;
+
+// The card's corner turned by minus `angle` about its middle, before a picture is laid on it.
+fn turned(uv: vec2<f32>, angle: f32) -> vec2<f32> {
+    if (angle == 0.0) {
+        return uv;
+    }
+    let c = vec2<f32>(uv.x - 0.5, 0.5 - uv.y);
+    let t = vec2<f32>(cos(angle) * c.x + sin(angle) * c.y, cos(angle) * c.y - sin(angle) * c.x);
+    return vec2<f32>(0.5 + t.x, 0.5 - t.y);
+}
 
 // A place in a picture by its wrap: 0 as it is (the sampler's), 1 mirrored, 2 repeated, 3 the edge drawn out.
 fn wrapped(x: f32, mode: f32) -> f32 {
@@ -53,9 +67,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 #else
     let second = in.uv;
 #endif
-    let one = textureSample(picture, picture_sampler, laid(select(in.uv, second, p.join.z > 0.5), p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
+    let one = textureSample(picture, picture_sampler, laid(turned(select(in.uv, second, p.join.z > 0.5), p.turn.x), p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
     // With no second picture the texture is plain white and changes nothing.
-    let two = textureSample(worn, worn_sampler, laid(select(in.uv, second, p.join.w > 0.5), p.over, p.wrap.zw));
+    let two = textureSample(worn, worn_sampler, laid(turned(select(in.uv, second, p.join.w > 0.5), p.turn.y), p.over, p.wrap.zw));
+    // (plain white where there is none)
+    let three = textureSample(last, last_sampler, laid(turned(in.uv, p.turn.z), p.third, p.third_wrap.xy));
     var t = one * two;
     // x: the second picture's alpha is added to the first's (1) or taken from it (2), not multiplied.
     if (p.join.x > 1.5) {
@@ -68,6 +84,22 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         t = vec4<f32>(max(one.rgb - two.rgb, vec3<f32>(0.0)), t.a);
     } else if (p.join.y > 0.5) {
         t = vec4<f32>(min(one.rgb + two.rgb, vec3<f32>(1.0)), t.a);
+    }
+    // The third joins what the two made: z its alpha, w its colour, each multiplied (0), added (1) or taken away (2).
+    let joined = t;
+    if (p.third_wrap.z > 1.5) {
+        t.a = clamp(joined.a - three.a, 0.0, 1.0);
+    } else if (p.third_wrap.z > 0.5) {
+        t.a = min(joined.a + three.a, 1.0);
+    } else {
+        t.a = joined.a * three.a;
+    }
+    if (p.third_wrap.w > 1.5) {
+        t = vec4<f32>(max(joined.rgb - three.rgb, vec3<f32>(0.0)), t.a);
+    } else if (p.third_wrap.w > 0.5) {
+        t = vec4<f32>(min(joined.rgb + three.rgb, vec3<f32>(1.0)), t.a);
+    } else {
+        t = vec4<f32>(joined.rgb * three.rgb, t.a);
     }
     // y: how the two colours meet the picture: 0 mixed by it, 1 the first times it, 2 that plus the second.
     var colour = mix(p.second.rgb, p.first.rgb, t.rgb);
@@ -160,6 +192,11 @@ pub(super) struct Particle {
     /// x: the cells over which the particle thins as the solid scene comes up behind it (0: it does not). y: it lies in the made
     /// world. z, w: its fade by the view angle.
     pub soft: Vec4,
+    /// How the third picture lies; how far each of the three is turned (x, y, z, radians); the third's wraps (x, y) and how its
+    /// alpha (z) and colour (w) join.
+    pub third: Vec4,
+    pub turn: Vec4,
+    pub third_wrap: Vec4,
 }
 
 /// The colour of a laid-over card: a soft card of the made world (`world` 1) holds none over white, as Let's Go's picture
@@ -167,6 +204,26 @@ pub(super) struct Particle {
 #[cfg(test)]
 pub(super) fn world_cut(colour: [f32; 3], soft: f32, world: f32, laid: f32) -> [f32; 3] {
     if soft > 0. && world > 0.5 && !(0.5..=2.5).contains(&laid) { colour.map(|c| c.min(1.)) } else { colour }
+}
+
+/// The shader's `turned`, for the tests: where on the unturned card the place `uv` of a card turned by `angle` reads.
+#[cfg(test)]
+fn turned(uv: [f32; 2], angle: f32) -> [f32; 2] {
+    let c = [uv[0] - 0.5, 0.5 - uv[1]];
+    let t = [angle.cos() * c[0] + angle.sin() * c[1], angle.cos() * c[1] - angle.sin() * c[0]];
+    [0.5 + t[0], 0.5 - t[1]]
+}
+
+#[cfg(test)]
+mod turn_tests {
+    #[test]
+    fn a_quarter_turn_lays_the_pictures_across_along_the_cards_down() {
+        for down in [0.1, 0.5, 0.9] {
+            let [across, _] = super::turned([0.3, down], std::f32::consts::FRAC_PI_2);
+            assert!((across - (1. - down)).abs() < 1e-5, "{down} {across}");
+        }
+        assert_eq!(super::turned([0.3, 0.7], 0.), [0.3, 0.7]);
+    }
 }
 
 /// What `world_cut` takes off a world mist card's colour goes into its cover: cover times the largest channel as the colour
@@ -206,6 +263,9 @@ pub(super) struct TwoColour {
     #[texture(3)]
     #[sampler(4)]
     pub worn: Option<Handle<Image>>,
+    #[texture(6)]
+    #[sampler(7)]
+    pub last: Option<Handle<Image>>,
     /// No depth test.
     pub through: bool,
     /// The scene's depth (`scene_depth`), read by a soft particle alone.

@@ -1178,16 +1178,48 @@ def test_a_move_with_no_open_card_and_one_with_a_stand_in_keep_their_records(tmp
 
 
 def test_a_card_with_something_not_drawn_stays_as_it_was_and_open(tmp_path):
-    for more in ({'shifted': True}, {'places': [{'turn': [0.0, 1.57, 0.0]}, {}]}, {'blend': 'subtract'}):
+    for more in ({'shifted': True}, {'blend': 'subtract'}):
         files, before, manifest, infos = _sky(tmp_path, **more)
         made.apart(files, before, manifest, infos, str(tmp_path))
         e = files['f.ptcl'][0]
         assert e['open_card'] and 'second' not in e['picture'] and 'places' not in e and 'shifted' not in e, more
     files, before, manifest, infos = _sky(tmp_path)
     emitters = manifest['f/f.ptcl']['emitters']
-    emitters[0]['slots'].append({'slot': 2, 'picture': 'third', 'file': 'third', 'wrap': ['clamp', 'clamp'], 'repeat': [1, 1]})
+    emitters[0]['unnamed'] = [(2, 7)]                                      # a third picture that was not found
     made.apart(files, before, manifest, infos, str(tmp_path))
     assert files['f.ptcl'][0]['open_card']
+
+
+def _third(tmp_path, words):
+    """`_sky` with a third picture that lies clamped, its join and channel words `words`."""
+    from PIL import Image
+    files, before, manifest, infos = _sky(tmp_path)
+    Image.new('RGBA', (8, 8), (255, 0, 0, 128)).save(tmp_path / 'pictures' / 'mask.png')
+    before['f.ptcl'][0]['said'].update(words)
+    before['f.ptcl'][0]['pictures'][2] = {'file': 'pictures/mask.png', 'across': 1, 'down': 1}
+    manifest['f/f.ptcl']['emitters'][0]['slots'].append(
+        {'slot': 2, 'picture': 'mask', 'file': 'mask', 'across': 1, 'down': 1, 'cells': 1, 'frames': 1, 'wrap': ['clamp', 'clamp'], 'repeat': [1, 1]})
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    return files['f.ptcl'][0]
+
+
+def test_a_three_picture_card_is_laid_apart_and_not_open(tmp_path):
+    e = _third(tmp_path, {'_AlphaTexture2BlendType': 0, '_ColorTexture2BlendType': 0})
+    assert e['picture']['third']['file'] == 'pictures/mask.png' and len(e['picture']['wrap']) == 3
+    assert e['picture']['wrap'][2] == ['clamp', 'clamp'] and 'open_card' not in e
+
+
+def test_the_alpha_words_2_2_0_leave_the_third_pictures_alpha_alone(tmp_path):
+    from PIL import Image
+    e = _third(tmp_path, {'_AlphaTexture0Channel': 2, '_AlphaTexture1Channel': 2, '_AlphaTexture2Channel': 0})
+    for one, alpha in ((e['picture'], 255), (e['picture']['second'], 255), (e['picture']['third'], 128)):
+        with Image.open(tmp_path / one['file']) as img:
+            assert img.convert('RGBA').getextrema()[3] == (alpha, alpha), one['file']
+
+
+def test_three_pictures_keep_each_its_own_join(tmp_path):
+    e = _third(tmp_path, {'_AlphaTexture1BlendType': 1, '_AlphaTexture2BlendType': 0})    # (p0 + p1) x p2
+    assert e['picture']['second']['join'] == 'add' and 'join' not in e['picture']['third']
 
 
 def test_a_move_of_two_picture_tails_passes_once_laid_apart(tmp_path):
