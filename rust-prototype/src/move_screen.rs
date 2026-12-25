@@ -725,13 +725,17 @@ mod tests {
         assert_eq!(StandardMaterial::default().depth_bias, 0., "a move's own parts are sorted by where they are");
     }
 
-    /// Harden tints its user black at full power: the Pokemon stays a Pokemon, its own colours under the wash.
+    /// Let's Go's Harden turns its user flat black for a moment (its frames: reference harden sheet, frame 34): the file's power 1
+    /// stands for the user's darkening. A wash of light on it, and any wash on the other side, keep the bound.
     #[test]
-    fn a_made_move_s_black_wash_leaves_the_pokemon_its_shading() {
-        let (colour, _) = washed(made_wash([0., 0., 0., 1.]), Color::WHITE);
+    fn a_made_move_darkens_its_user_as_far_as_its_file_says() {
+        let (colour, _, keep) = washed(made_wash([0., 0., 0., 1.], true), Color::WHITE);
         let c = colour.to_linear();
-        assert!(c.red > 0.3 && c.green > 0.3 && c.blue > 0.3, "not one flat black shape: {c:?}");
-        assert_eq!(made_wash([0.2, 0., 0.8, 0.4]), [0.2, 0., 0.8, 0.4], "a wash under the bound is as the file says");
+        assert!(c.red < 1e-6 && c.green < 1e-6 && c.blue < 1e-6 && keep < 1e-6, "flat black: {c:?} {keep}");
+        assert_eq!(made_wash([1., 1., 1., 1.], true)[3], 0.65, "a flash of white keeps the bound");
+        assert_eq!(made_wash([0., 0., 0., 1.], false)[3], 0.65, "the other side keeps it");
+        assert_eq!(made_wash([0.2, 0., 0.8, 0.4], true), [0.2, 0., 0.8, 0.4], "a wash under the bound is as the file says");
+        assert_eq!(washed([0., 0., 0., 0.65], Color::WHITE).2, 1., "up to the bound its own light and shine stay");
     }
 
     #[test]
