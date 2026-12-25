@@ -2681,9 +2681,23 @@ pub(super) fn strip_census_run(p: Res<Preferences>, s: Res<Simulation>, scenery:
     exit.write(AppExit::Success);
 }
 
+/// The A/B of D-1764, to be taken out with its verdict: `FRLG_BATTLE_STAGE=spot` lets a made place's battle stand on its own floor.
+/// Unset, or anything else (`arena`): as before. Read once.
+const STAGE_SWITCH: &str = "FRLG_BATTLE_STAGE";
+fn asks_spot(value: Option<&str>) -> bool {
+    value == Some("spot")
+}
+fn spot_asked() -> bool {
+    static SPOT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SPOT.get_or_init(|| asks_spot(std::env::var(STAGE_SWITCH).ok().as_deref()))
+}
+fn stands_on_field(map: &firered_native_prototype::Map, _spot: bool) -> bool {
+    map.heights.is_empty()
+}
+
 /// Whether a battle may be fought on the field of `map`.
 pub(super) fn on_the_field(map: &firered_native_prototype::Map) -> bool {
-    map.heights.is_empty()
+    stands_on_field(map, spot_asked())
 }
 
 /// The arena a made zone's battle is fought in, None for the far set drawn in the game's own shapes.
@@ -3141,6 +3155,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_stage_switch_lets_a_made_zone_s_battle_stand_on_its_floor() {
+        let mut map = firered_native_prototype::Map::empty("route1", vec![".".into()], firered_native_prototype::Cell(0, 0));
+        assert!(stands_on_field(&map, false) && stands_on_field(&map, true), "an old map's either way");
+        map.heights = vec![0.];
+        assert!(!stands_on_field(&map, false), "unset: the arena");
+        assert!(stands_on_field(&map, true), "spot: on its floor");
+        assert!(asks_spot(Some("spot")) && !asks_spot(Some("arena")) && !asks_spot(None));
+    }
 
     /// The design: battles are fought in Let's Go's own arenas, never on a made zone's floor (its camera looks where nothing was made).
     #[test]
