@@ -1584,10 +1584,12 @@ mod tests {
             app.add_plugins((MinimalPlugins, AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }, ScenePlugin))
                 .init_asset::<Flaky>()
                 .register_asset_loader(Loader { reads: reads.clone(), bad })
-                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(250)))
+                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(20)))
                 .add_systems(Update, retry_failed_zone_files);
             let scene: Handle<Scene> = app.world().resource::<AssetServer>().load("x.flaky#Scene0");
             let root = app.world_mut().spawn((SceneRoot(scene.clone()), ZonePiece(7), Stood("pallet x".into()))).id();
+            // (20 ms of the manual clock an update, so a retry's second is some 50 updates of 5 ms of real sleep: at 250 ms it was 20 ms
+            // of real time, and on a loaded machine a late report of one failure counted as the next try: 3 reads for 4, red twice.)
             // The retries are counted on the manual clock, the reads run on the asset server's own threads: the test waits for
             // what it looks for, however late a loaded machine brings it, then goes on a while to see that nothing more follows.
             let mut after = 0;
