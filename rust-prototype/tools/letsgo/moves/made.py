@@ -201,6 +201,13 @@ def holders(folder, ids):
     return found
 
 
+def own_unnamed(missing, named, pictures):
+    """{id: name} for the one picture id of `missing` that no particle file's table names, where the file that asks for it holds
+    just one picture its own table does not name (`named`), of the `pictures` it holds; else nothing, never a guess."""
+    spare = [name for name in pictures if name not in named]
+    return {next(iter(missing)): spare[0]} if len(missing) == 1 and len(spare) == 1 else {}
+
+
 def give_borrowed(waza, data, out_dir, infos, folder=None, further=None):
     """`borrowed` for the particle file of bytes `data`, its pictures saved under `out_dir`/pictures; what `lay` needs of
     them is added to `infos` {picture name: its row}. `folder`: where the other files lie, else the moves' own."""
@@ -210,7 +217,13 @@ def give_borrowed(waza, data, out_dir, infos, folder=None, further=None):
     if not ids:
         return {}
     held, rows = {}, {}
-    for i, (path, picture) in holders(folder or os.path.join(waza, 'particle'), ids).items():
+    found = holders(folder or os.path.join(waza, 'particle'), ids)
+    table = next((t for t in lg_particle.flatten(lg_particle.walk(data, 0x40)) if t['tag'] == 'GTNT'), None) if ids - set(found) else None
+    if table and own['bntx']:
+        for i, picture in own_unnamed(ids - set(found), list(lg_particle.texture_names(data, table).values()), own['pictures']).items():
+            held[picture] = (data, own)
+            rows[i] = (picture, own['pictures'][picture])
+    for i, (path, picture) in found.items():
         with open(path, 'rb') as f:
             other = f.read()
         reading = lg_particle.read(other)
@@ -621,7 +634,8 @@ def prune(out_dir, game, kept):
     folder = os.path.join(out_dir, 'made')
     for name in os.listdir(folder) if os.path.isdir(folder) else ():
         stem, kind = os.path.splitext(name)
-        if kind == '.json' and stem.isdigit() and int(stem) not in kept:
+        move, status = stem.isdigit(), stem[:2] == 'es' and stem[2:].isdigit()
+        if kind == '.json' and (move and int(stem) not in kept or status and stem not in kept):
             with open(os.path.join(folder, name), encoding='utf-8') as f:
                 mine = json.load(f).get('move', {}).get('game') == game
             if mine:
@@ -700,6 +714,8 @@ STAND_INS = {6: ('glint',),             # PAY DAY
              87: ('open',),             # THUNDER: its background clouds
              125: ('glint',),           # BONE CLUB
              159: ('black', 'glint'),   # SHARPEN
+             # Held by open cards alone; each keeps most of its parts without them (reports/held-moves-causes-1225).
+             **{n: ('open',) for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)},
              231: ('glint',)}           # IRON TAIL
 
 
@@ -1016,19 +1032,22 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
     returns the numbers made. A move whose files do not read is left out (it keeps our look) and said."""
     setups, gated = moves is None, moves is None and SETUP_MOVES == 'gated'
     if setups:
-        moves = of_the_game(sorted(int(k) for k in manifest['moves'])) if gated else MOVES
+        moves = of_the_game(sorted(int(k) for k in manifest['moves'])) if gated else list(MOVES)
+        moves += sorted(manifest.get('statuses', {}))                   # a status's own, named by its sequence (es001)
     done = []
     for number in moves:
+        stem = number if isinstance(number, str) else None
         try:
-            with open(os.path.join(waza, 'sequence', 'ew%03d.bseq' % number), 'rb') as f:
-                move = lg.read(f.read(), number)
+            with open(os.path.join(waza, 'sequence', (stem or 'ew%03d' % number) + '.bseq'), 'rb') as f:
+                move = lg.read(f.read(), int(stem[2:]) if stem else number)
             records, infos, lent, further, steps = {}, {}, {}, {}, {}
             for step in move['steps']:
                 if step['do'] == 'particle' and step['file'] not in records:
                     rel = next(r for r in manifest['particles'] if r.replace('\\', '/').rsplit('/', 1)[-1] == step['file'])
                     with open(os.path.join(waza, 'particle', rel), 'rb') as f:
                         data = f.read()
-                    records[step['file']] = lg_particles.read(data)
+                    # A status's own spin fields are read; a move's are not yet.
+                    records[step['file']] = lg_particles.read(data, spins=True) if stem else lg_particles.read(data)
                     reading = lg_particle.read(data)
                     infos[step['file']] = dict(reading['pictures'])
                     steps[step['file']] = tables(data, reading)
@@ -1083,7 +1102,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             made['looks'] = {f: look for f, look in made['looks'].items() if f not in files}
             made['states'] = {n: s for n, s in made['states'].items() if n not in bare}
         os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
-        with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
+        with open(os.path.join(out_dir, 'made', '%s.json' % number), 'w', encoding='utf-8', newline='\n') as f:
             json.dump(made, f, separators=(',', ':'))
         done.append(number)
     if setups:

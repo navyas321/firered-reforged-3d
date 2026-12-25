@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 
 EVENT, ACTION, SOUND = 4, 3, 2
+SWITCH = 6
 PLAY = 0x0403
 
 
@@ -68,6 +69,27 @@ class Banks:
                 return None
             out.append(struct.unpack_from('<I', sound, 5)[0])
         return out or None
+
+    def voice(self, event):
+        """The wave a Pokemon's voice event plays: it plays a switch container, and the wave most of its sounds hold is the cry
+        itself (a reading: MELTAN's three hold two waves, two of them one). None when the event does not read so."""
+        body = self._of(short_id(event), EVENT)
+        action = body and self._of(struct.unpack_from('<I', body, 1)[0], ACTION)
+        if not action:
+            return None
+        target = self.objects.get(struct.unpack_from('<HI', action)[1])
+        if not target or target[0] != SWITCH:
+            return None
+        data = target[1]
+        for at in range(len(data) - 8):
+            count = struct.unpack_from('<I', data, at)[0]
+            if not 1 <= count <= 16 or at + 4 + 4 * count > len(data):
+                continue
+            sounds = [self._of(k, SOUND) for k in struct.unpack_from('<%dI' % count, data, at + 4)]
+            if all(sounds):
+                held = [struct.unpack_from('<I', s, 5)[0] for s in sounds]
+                return max(held, key=held.count)
+        return None
 
     def wave(self, wid):
         return self.loose(wid) or self.media.get(wid)

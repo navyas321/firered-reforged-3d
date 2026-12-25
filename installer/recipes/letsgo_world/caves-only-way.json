@@ -1,0 +1,12 @@
+{
+  "id": "caves-only-way",
+  "areas": [
+    "road020",
+    "road020_2",
+    "road023",
+    "road023_2"
+  ],
+  "changes": "A cave FireRed makes the only way stays it",
+  "gains": "Seafoam and Victory Road cannot be walked round",
+  "at": "2.1.4"
+}

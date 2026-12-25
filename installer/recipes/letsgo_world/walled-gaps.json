@@ -1,0 +1,4 @@
+{"id":"walled-gaps","areas":["r020d0102","t007r0104","t009r0202"],
+ "changes":"A wall stands across two gaps and one doorway where FireRed has one",
+ "gains":"Rooms that are apart in the original are apart here too",
+ "at":"2.1.4"}

@@ -2933,13 +2933,26 @@ fn scene_ready(
         if field_swimmer && firered_native_prototype::swim::lies(&root.key) {
             c.entity(child).try_insert(bevy::light::NotShadowCaster);
         }
-        // Parts Let's Go shows only in special moves (the importer marks them, D-36) start hidden.
-        if extras.get(child).is_ok_and(|x| x.value.contains("lg_hidden")) {
+        // Parts Let's Go shows only in special moves (the importer marks them, D-36) start hidden, by the standing clip of where the
+        // model stands.
+        if extras.get(child).is_ok_and(|x| part_hidden(&x.value, root.role)) {
             c.entity(child).try_insert(Visibility::Hidden);
         }
     }
     let mode = idle_mode(root.role, &root.key, &catalog);
     root.animated = attach_clips(&mut c, event.entity, &root.key, mode, &children, &catalog, &gltfs, &mut graphs, &mut players, &mut kinds);
+}
+
+/// Whether a part with these extras is not drawn for a model in this role: the mark of its place's standing clip (lg_hidden_field,
+/// lg_hidden_battle) where the made model has one, else its default (lg_hidden).
+fn part_hidden(extras: &str, role: Role) -> bool {
+    let Ok(marks) = serde_json::from_str::<serde_json::Value>(extras) else { return false };
+    let place = match role {
+        Role::Battle(_) | Role::Trainer(_) => Some("lg_hidden_battle"),
+        Role::Sheet | Role::Portrait(_) | Role::Warm => None,
+        _ => Some("lg_hidden_field"),
+    };
+    place.and_then(|key| marks[key].as_bool()).unwrap_or_else(|| marks["lg_hidden"].as_bool() == Some(true))
 }
 
 /// Which idle a model stands with: its battle one (0), a roaming Pokemon's field one (1, D-36), or a trainer's BattleIdle (2).
@@ -3501,7 +3514,7 @@ pub(super) fn update(
                 if stage {
                     // On the stage: real clips only, facing the other side.
                     let pose = if directed { director.player.mon_pose[i] } else { firered_native_prototype::move_tasks::Pose::REST };
-                    transform.translation = layout.battler(i) + if directed { director.player.body[i] + director.player.slide[i] + layout.frame.dir(Vec3::Z * director.player.lunge[i]) } else { Vec3::ZERO } + Vec3::from(pose.offset);
+                    transform.translation = layout.battler(i) + if directed { director.player.body[i] + director.player.slide[i] + layout.frame.dir(Vec3::Z * director.player.lunge[i] + director.player.enter[i]) } else { Vec3::ZERO } + Vec3::from(pose.offset);
                     // The target's answer to a hit (MO-8): its turn and lean on top of the screen tasks' own.
                     let answer = if directed { director.player.answer[i] } else { firered_native_prototype::move_tasks::Pose::REST };
                     transform.rotation = battle_stage::facing(i) * Quat::from_rotation_y(pose.yaw + answer.yaw) * Quat::from_rotation_z(pose.roll + answer.roll) * Quat::from_rotation_x(root.lean);
@@ -5167,6 +5180,16 @@ mod tests {
         let entry = j(r#"{"file": "models/nincada/nincada.glb", "hop_over": 3.733}"#);
         assert_eq!(super::model_from_entry(&entry).hop_over, 3.733, "the catalog holds it");
         assert_eq!(super::model_from_entry(&j(r#"{"file": "models/x/x.glb"}"#)).hop_over, 0., "an import from before it");
+    }
+    /// reports/model-parts-census: Pidgey's folded wings are drawn in a battle and not behind RED; a juggler's balls the other way.
+    #[test]
+    fn a_part_is_hidden_by_the_mark_of_where_its_model_stands() {
+        let (wing, ball) = (r#"{"lg_hidden_field":true}"#, r#"{"lg_hidden":true,"lg_hidden_battle":false}"#);
+        assert!(super::part_hidden(wing, super::Role::Follower) && super::part_hidden(wing, super::Role::Wild(1)));
+        assert!(!super::part_hidden(wing, super::Role::Battle(0)) && !super::part_hidden(wing, super::Role::Portrait(0)));
+        assert!(super::part_hidden(ball, super::Role::Npc(3)) && !super::part_hidden(ball, super::Role::Trainer(1)));
+        assert!(super::part_hidden(r#"{"lg_hidden":true}"#, super::Role::Battle(1)));
+        assert!(!super::part_hidden("{}", super::Role::Follower) && !super::part_hidden("not json", super::Role::Follower));
     }
     use std::collections::HashMap;
     /// BL-3183: a model's stride speeds are the importer's measured ones, the recorded speeds where a clip has none, and

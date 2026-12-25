@@ -978,3 +978,65 @@ def test_one_the_gate_puts_across_is_never_put_into_furniture():
     two = cells(furnished={shelf})
     close.widen([two])
     assert tuple(two["layer"]["cells"]["npc:2"]) not in (shelf, (5, 0)) and two["layer"]["cells"]["npc:2"][0] < 3
+
+
+def test_a_story_line_takes_no_cell_where_a_cut_tree_already_parts_the_ways():
+    """Vermilion (12-25): the yard behind the Gym's tree got a second ticket check of its own."""
+    room = floor(".......",
+                 "###.###",
+                 ".......")
+    ticket = lambda **more: case("ticket", room, {"cells": {"trigger:1,0": [6, 0]}, "triggers": []}, {"warp:0,0": (0, 0), "warp:0,2": (0, 2)}, {},
+                                 lines={"trigger:1,0"}, **more)
+    assert (3, 1) not in close._trees_stand(ticket(cut_trees={(3, 1)}))["floor"]
+    one = ticket(cut_trees={(3, 1)})
+    close.widen([one])
+    assert one["layer"]["triggers"] == []
+    two = ticket()
+    close.widen([two])
+    assert two["layer"]["triggers"], "with no tree the line has to part them"
+
+
+def test_a_story_line_rings_no_hidden_item_with_cells_of_its_own():
+    """Route 23 (12-25): three of the Soul Badge guard's cells shut a hidden item into a pocket with no guard by it."""
+    room = floor(".........",
+                 ".........",
+                 ".........")
+    one = case("badge5", room, {"cells": {"trigger:4,0": [4, 0], "hidden:1,2": [7, 2]}, "triggers": []}, {"warp:0,0": (0, 0), "warp:8,0": (8, 0)},
+               {"hidden:1,2": ["warp:0,0"]}, lines={"trigger:4,0"})
+    close.widen([one])
+    cells = {tuple(c) for t in one["layer"]["triggers"] for c in t["cells"]}
+    at = tuple(one["layer"]["cells"]["hidden:1,2"])
+    assert at[0] < min(x for x, _ in cells) and not all((at[0] + dx, at[1] + dy) in cells or (at[0] + dx, at[1] + dy) not in room for dx, dy in close.STEPS)
+
+
+def test_a_story_line_takes_the_made_way_s_whole_width_and_nothing_more():
+    """FireRed's way is one cell, the made way two: the line covers both, each needed, and no cell beside them."""
+    room = floor("...###...",
+                 ".........",
+                 ".........",
+                 "...###...")
+    room = {c for c in room if not (3 <= c[0] <= 5 and c[1] in (0, 3))}
+    one = case("badge5", room, {"cells": {"trigger:4,1": [4, 1]}, "triggers": []}, {"warp:0,1": (0, 1), "warp:8,1": (8, 1)}, {}, lines={"trigger:4,1"})
+    close.widen([one])
+    cells = {tuple(c) for t in one["layer"]["triggers"] for c in t["cells"]} | {(4, 1)}
+    assert len(cells) == 2 and len({x for x, _ in cells}) == 1 and {z for _, z in cells} == {1, 2}
+
+
+def test_a_bridge_s_line_and_a_diagonal_barrier_lose_no_cell_to_a_later_step():
+    """Route 24 and Cerulean (12-25), in made-up shape: each cell of them is needed on foot, and both stay as they are."""
+    # a barrier stepping down corner to corner, wall to wall: no four-way step passes it, and every cell of it opens a way
+    room = floor("......", "......", "......", "......", "......", "......", "......")
+    stair = [(i, i + 1) for i in range(6)]
+    one = case("ticket", room, {"cells": {}, "gates": [{"cells": [list(c) for c in stair], "shut": True}]}, {"warp:5,0": (5, 0), "warp:0,6": (0, 6)}, {})
+    assert not close._walk(room - set(stair), {(5, 0)}, {(0, 6)}, ())
+    close.prune(one, set(stair))
+    assert [tuple(c) for c in one["layer"]["gates"][0]["cells"]] == stair
+    # a line across a bridge that FireRed parts nothing with (the scene stops whoever crosses): every cell stays
+    scene = {"at": [1, 1], "script": "X_EventScript_RocketTrigger"}
+    maps = {"a": {"id": "a", "tiles": [[0] * 4] * 3, "cells": [0x400, 0, 0, 0x400] * 3, "behaviors": [0] * 12, "terrains": [0] * 12,
+                  "npcs": [], "warps": [{"at": [1, 2], "map": "b"}], "coords": [scene], "signs": []}}
+    zones = {"z": {"zone": "z", "width": 6, "cells": ["#....~", "#....~", "#....~"], "spots": [], "doors": [], "joins": []}}
+    bridge = [[1, 1], [2, 1], [3, 1], [4, 1]]
+    layer = {"zone": "z", "firered": "a", "cells": {"warp:1,2": [1, 2], "trigger:1,1": [1, 1]}, "triggers": [{"events": ["trigger:1,1"], "cells": [list(c) for c in bridge]}]}
+    close.trim_lines(maps, zones, layer)
+    assert layer["triggers"][0]["cells"] == bridge

@@ -1,0 +1,7 @@
+{
+  "id": "effects-bill-scene-smoke-aged",
+  "areas": "all",
+  "changes": "Bill's cell separator scene starts the smoke at Bill's door as old as Let's Go's scene has it",
+  "gains": "Bill steps out of thick smoke, and the Pokemon beside you stays in sight as the machine slides",
+  "at": "2.1.4"
+}
