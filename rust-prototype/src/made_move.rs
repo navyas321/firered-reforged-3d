@@ -1895,6 +1895,25 @@ mod tests {
         assert_eq!(names, ["MOVE_DUAL_WINGBEAT", "MOVE_GROWL", "MOVE_JUMP_KICK"]);
     }
 
+    /// A status condition's own made file, named by its sequence, is played under the name the battle asks by; a sequence
+    /// number with no status is left alone.
+    #[test]
+    fn a_statuss_made_file_is_taken_under_the_statuss_name() {
+        let dir = std::env::temp_dir().join(format!("made-statuses-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        let one = r#"{"format":1,"move":{"rate":60,"end":1,"steps":[]},"files":{}}"#;
+        for n in 1..=8 {
+            std::fs::write(dir.join(format!("letsgo_effects/made/es{n:03}.json")), one).expect("file");
+        }
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        let mut names: Vec<_> = found.keys().copied().collect();
+        names.sort_unstable();
+        let mut want = ["SLP", "PSN", "BRN", "FRZ", "PRZ", "CONFUSION", "INFATUATION"].map(|s| format!("B_ANIM_STATUS_{s}"));
+        want.sort();
+        assert_eq!(names, want);
+    }
+
     /// A move that brings its own sounds gives each at its step's time, by the folder they lie in; one that lacks a wave
     /// for any of them gives none, so that ours plays. A wave is made when its file is in the folder: the files are written
     /// here since the reader began asking for them (before, the names alone did).
