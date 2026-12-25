@@ -8,6 +8,7 @@ import os
 from collections import deque
 
 import anchors
+import gates as gates_of
 import spun
 import checks
 import ledges
@@ -319,6 +320,10 @@ def widen_one(case):
     weight = {c: w + (WATCHED if c in seen_by else 0) for c, w in weight.items()}
     if take and case.get("gate") == case["kind"]:  # doors: where the plan has walls beside them
         weight = {c: w + (0 if in_a_gap(c, case["floor"]) else LOOSE) for c, w in weight.items()}
+    if take and case.get("gate") == case["kind"]:  # no cell that alone would shut a landing in away from its switch
+        had = set(_shut_in(case, set(now)))
+        stay |= {c for c in near - stay if set(_shut_in(case, set(now) | {c})) - had}
+        weight = {c: w for c, w in weight.items() if c not in stay}
     pads = case.get("pads", ())
     through = set()  # walks between ways FireRed joins that the fewest cells would part: no cut takes them
     own = case.get("own", {})
@@ -516,6 +521,12 @@ def widen_one(case):
             layer["cells"][ident] = list(cell)
             taken.add(cell)
     return left
+
+
+def _shut_in(case, gates):
+    """gates.shut_in over the case's floor with `gates` shut."""
+    doors = case.get("doors", [])
+    return gates_of.shut_in(case["floor"] - gates - set().union(set(), *doors), case.get("landings", ()), doors, gates, case.get("switches", set()))
 
 
 def _shut(case, layer):
@@ -732,6 +743,9 @@ def widen(cases):
             # a sign is no way: one side reads it once the gate is open (_orphans holds it to that), while another side reads it now
             read = {i for i, ways in case["things"].items() if (_holders(case) or (0, 0))[1] is None and i.startswith("sign:") and len({w for w in ways if (w, i) not in lost}) > 0}
             lost = {(w, i) for w, i in lost if i not in read}
+            if case.get("gate") == case["kind"]:  # and no gate that now shuts a landing in away from its switch
+                lost |= {("landing", at) for at in set(_shut_in(case, {tuple(c) for g in case["layer"].get("gates", []) for c in g["cells"]}))
+                         - set(_shut_in(case, {tuple(c) for g in before.get("gates", []) for c in g["cells"]}))}
             if not orphaned and not lost and (not first or case["layer"] != before):
                 if case.get("gate") == case["kind"]:
                     old = {tuple(c) for g in before.get("gates", []) for c in g["cells"]}
@@ -1042,6 +1056,7 @@ def lay(world, maps, field=None, hand=None):
         stops = field and case["kind"] == "strength" and case["layer"].get("currents") and walks.stops(field, "%s_OnTransition" % maps[case["place"]].get("source"))
         if stops:
             case["stops"], case["gate"] = stops, case["kind"]
+        case["landings"], case["doors"], case["switches"] = gates_of.rooms_of(zones, case["layer"], maps[case["place"]])
     left = widen(cases)
     for leak in held.story_leaks(maps, zones, layers):
         if not seal(leak, {(x, z) for z, row in enumerate(zones[leak["layer"]["zone"]]["cells"]) for x, c in enumerate(row) if c == "~"}):

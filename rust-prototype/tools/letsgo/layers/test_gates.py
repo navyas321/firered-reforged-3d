@@ -1,6 +1,9 @@
 """Gates on made-up scripts and a made-up zone: FireRed's set-tile commands give the cells, the zone's object spots the piece."""
 import json
+import os
+import pytest
 import gates
+import things
 import walks
 from test_walks import build, place
 
@@ -126,3 +129,23 @@ def test_a_beam_shuts_the_whole_way_it_stands_in():
     rows = ["#######", "#.....#", "#######"]
     got = gates.lay({(3, 1): {1}}, [[3, 1, 3, 1]], {"spots": [], "cells": rows}, {(3, 1)}, ["secondary/vermilion_gym"])
     assert got[0]["cells"] == [[1, 1], [2, 1], [3, 1], [4, 1], [5, 1]]
+
+
+WORLD = os.environ.get("FIRERED_MADE_WORLD")
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_on_every_made_floor_with_a_switch_no_gate_shuts_a_landing_in():
+    """Victory Road 2F (D-1825): the ladder from 1F came down beside a barrier cell whose switch lay beyond it. Every place with a boulder's
+    switch, a statue or a card key door: from each cell one comes down on, another door or a switch is walked to with every gate shut."""
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    stuck = []
+    for layer in layers:
+        shut = {tuple(c) for g in layer.get("gates", []) if g.get("shut") for c in g["cells"]}
+        landings, doors, switches = gates.rooms_of(zones, layer, maps[layer["firered"]])
+        if not shut or not switches:
+            continue
+        ground = {(x, z) for z, row in enumerate(zones[layer["zone"]]["cells"]) for x, c in enumerate(row) if c in ".~"} | {tuple(c) for c in layer.get("open", [])}
+        ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])} | shut | set().union(set(), *doors)
+        stuck += [(layer["firered"], at) for at in gates.shut_in(ground, landings, doors, shut, switches)]
+    assert not stuck, stuck

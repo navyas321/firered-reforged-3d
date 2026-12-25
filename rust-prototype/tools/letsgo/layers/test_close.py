@@ -597,6 +597,20 @@ def test_the_gate_leaves_the_walk_to_the_switch_that_opens_it():
     assert (3, 2) in far and (0, 0) not in far
 
 
+def test_a_widened_gate_never_shuts_a_landing_in_away_from_its_switch():
+    """Victory Road 2F: one comes down off the ladder onto a cell with one way on. The cell nearest the gate parts the two ways and leaves
+    him there, the switch that opens it beyond it: the gate is set where he still walks to the switch."""
+    room = floor(".......",
+                 "#.#####")
+    gate = {"cells": [[1, 1]], "model": None, "make": "rock_barrier", "opens": [{"var": 1, "op": "==", "value": 100}], "shut": True}
+    one = case("strength", room, {"gates": [gate], "cells": {"trigger:2,9": [2, 0]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {},
+               gate="strength", landings={(0, 0)}, doors=[{(-1, 0)}, {(7, 0)}], switches={(2, 0)})
+    assert close.widen([one]) == []
+    shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
+    far = close._flood(room - shut, {(0, 0)})
+    assert (2, 0) in far and (6, 0) not in far
+
+
 def test_what_a_current_keeps_apart_is_shut_until_the_current_stops():
     """Seafoam's lower floor: Let's Go's water is still there, FireRed's current keeps the item from the far stairs until the boulders fall."""
     one = case("strength", ROOM, {"cells": {"hidden:9,9": [1, 1]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {"hidden:9,9": ["warp:0,0"]},

@@ -2,6 +2,7 @@
 gate on the zone's cells, with the zone's own piece that stands there; a gate with no piece says so (`model` None)."""
 import json
 import os
+import re
 
 PIECES = ("door", "wall", "curtain", "gimmick")  # the zone's object models that shut a way
 NEAR = 2
@@ -66,6 +67,38 @@ def starts_shut(opens, shut_cells):
     ops = {"==": lambda v: 0 == v, "!=": lambda v: 0 != v, "<": lambda v: 0 < v, ">=": lambda v: 0 >= v, "<=": lambda v: 0 <= v, ">": lambda v: 0 > v}
     now = lambda o: not o["set"] if "flag" in o else ops[o["op"]](o["value"]) if "var" in o else False
     return not all(now(o) for o in opens)
+
+
+def shut_in(open_, landings, doors, gates, switches):
+    """The landings a gate shuts in: one comes down on the cell, meets a gate, and walks neither to another door nor to a switch. `open_`: the
+    plan's floor, shut gates and door cells not in it; `doors`: each door's cells; `switches`: the cells a gate's switches and signs lie on."""
+    out = []
+    for at in sorted(landings):
+        seen, todo = {at} & open_, list({at} & open_)
+        while todo:
+            x, z = todo.pop()
+            for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if n in open_ and n not in seen:
+                    seen.add(n)
+                    todo.append(n)
+        near = seen | {(x + dx, z + dz) for x, z in seen for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+        if near & gates and sum(bool(cells & near) for cells in doors) < 2 and not near & switches:
+            out.append(at)
+    return out
+
+
+SWITCHES = "Switch|Statue|_Door"  # the scripts that open a set-tile gate: a boulder's switch, a statue, a card key door
+
+
+def rooms_of(zones, layer, place):
+    """(landing cells, each door's cells, switch cells) of the layer's zone, for shut_in: all empty where the place has no switch."""
+    scripts = [s for k in ("coords", "signs") for s in place.get(k, []) if re.search(SWITCHES, str(s.get("script")))]
+    idents = {"%s:%d,%d" % (kind, *s["at"]) for s in scripts for kind in ("trigger", "sign")}
+    switches = {tuple(c) for i, c in layer.get("cells", {}).items() if i in idents}
+    if not switches:
+        return set(), [], set()
+    landings = {tuple(d["arrive"]) for z in zones.values() for d in z.get("doors", []) if d["to"] == layer["zone"]}
+    return landings, [{tuple(c) for c in d["cells"]} for d in zones[layer["zone"]].get("doors", [])], switches
 
 
 def signs_on_doors(layer):
