@@ -525,10 +525,10 @@ def unblocked(place, cells, floor):
     return moved
 
 
-def seeing(place, cells, walked, grid, entrance, held=(), lines=(), keep=()):
+def seeing(place, cells, walked, grid, entrance, held=(), lines=(), keep=(), under=()):
     """A trainer who sees no floor on any way he looks, where FireRed has floor on one, goes to the nearest free cell of his part of the
     room that sees as far as FireRed's on one of those ways (else the nearest that sees any floor). A swimmer stays on water. Where
-    FireRed's ways are all shut too he stays. Moves `cells`; -> the ids moved."""
+    FireRed's ways are all shut too he stays. `under`: the cells furniture stands in, where nobody is put. Moves `cells`; -> the ids moved."""
     rows = place.get("tiles") or []
     if not rows or not place.get("cells"):
         return []
@@ -565,7 +565,7 @@ def seeing(place, cells, walked, grid, entrance, held=(), lines=(), keep=()):
         reached = set(distances(ground - shut - taken, start))
         sees = lambda c: max(min(run(c, way, far, floor), far) for way, far in want.items())
         full = lambda c: any(run(c, way, far, floor) >= far for way, far in want.items())
-        free = [c for c in floor - stepped if c in reached and near.get(c, FAR) <= SIGHT_WAY and sees(c)
+        free = [c for c in floor - stepped - set(under) if c in reached and near.get(c, FAR) <= SIGHT_WAY and sees(c)
                 and (ground is water or len(set(distances(ground - shut - taken - {c}, start))) >= len(reached) - 1)]  # never in a way's one cell
         if free:
             cells[ident] = min(free, key=lambda c: (not full(c), near[c], -sees(c), c[1], c[0]))

@@ -316,7 +316,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     gated = gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field), watched=checks.watched(place, made.cells)), laid.named, walked)
     # a shut gate is a wall to a trainer too: FireRed's own door may lie further from him than the zone's does
     shut = [c for g in gated if g.get("shut") for c in g["cells"]]
-    for ident in anchors.seeing(place, made.cells, zone["walked"], data[zone_id]["cells"], tuple(zone_from), held + shut, triggers):
+    for ident in anchors.seeing(place, made.cells, zone["walked"], data[zone_id]["cells"], tuple(zone_from), held + shut, triggers, under=anchors.furnished(data[zone_id].get("furniture", ()))):
         made.spot_of.pop(ident, None)
     # and no two of them in each other's way where FireRed has none so: one walk would start two battles
     ways_of = {side: way for way, side in checks.SIDE_OF.items()}

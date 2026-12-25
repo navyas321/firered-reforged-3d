@@ -723,3 +723,12 @@ def test_every_person_of_the_world_who_is_on_water_in_firered_stays_on_water():
         assert all(cells[i] in water for i in wet), m["id"]
         seen += len(wet)
     assert seen > 40
+
+
+def test_a_trainer_moved_to_see_is_never_put_into_furniture():
+    """The S.S. Anne's cabins (12-25): a bed's cell saw furthest and took the sailor."""
+    fr, cells, walked, grid = _looking()
+    free = dict(cells)
+    anchors.seeing(fr, free, walked, grid, (0, 5))
+    bed = free["npc:1"]
+    assert anchors.seeing(fr, cells, walked, grid, (0, 5), under={bed}) == ["npc:1"] and cells["npc:1"] != bed
