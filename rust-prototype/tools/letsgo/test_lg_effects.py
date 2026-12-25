@@ -121,6 +121,14 @@ class Records(unittest.TestCase):
         _f, _l, records = T.parse(d, sizes={5: [6], 0: [0]})
         self.assertEqual([r.op for r in records], [5])
 
+    def test_the_ball_sequences_two_records_are_read_at_their_lengths(self):
+        # 0x3d: a particle file put on a trainer's joint (15 words); 0x43: its length stretched to a point (7 words: trg, node,
+        # base length, three axis flags, move). Three words would leave the last four read as a record of their own.
+        place = struct.pack('<IIII', 11, 11, 7, 0x3d << 16) + struct.pack('<I', 4) + b'Waist'.ljust(56, b'\0')
+        stretch = struct.pack('<IIII', 12, 22, 7, 0x43 << 16) + struct.pack('<IIf4I', 0, 15, 50.0, 0, 1, 1, 0)
+        _, _, records = T.parse(timeline([place, stretch, stretch]))
+        self.assertEqual([(r.op, len(r.params)) for r in records], [(0x3d, 60), (0x43, 28), (0x43, 28)])
+
     def test_an_opcode_whose_length_is_not_proved_is_an_error_for_that_timeline_only(self):
         with self.assertRaises(T.TimelineError):
             T.summarize(b'SESD' + struct.pack('<III', 3, 0, 0) + struct.pack('<IIII', 0, 0, 0, 0x1ff << 16) + struct.pack('<I', 0xFFFFFFFF))
@@ -448,7 +456,10 @@ class TheRealFiles(unittest.TestCase):
                 T.parse(data)
             except T.TimelineError:
                 bad.append(name)
-        self.assertEqual(bad, ['ee301.bseq', 'ee610.bseq', 'ee620.bseq'])
+        self.assertEqual(bad, ['ee301.bseq'])
+        read = {n: T.parse(d) for n, d in zip(sorted(os.listdir(seq)), files) if n in ('ee410.bseq', 'ee610.bseq', 'ee620.bseq')}
+        self.assertEqual({n: (len(r[2]), r[1]) for n, r in read.items() if n != 'ee410.bseq'}, {'ee610.bseq': (67, 87), 'ee620.bseq': (71, 150)})
+        self.assertEqual(len(read['ee410.bseq'][2]), 57)
 
     def test_flamethrowers_flash_is_a_quarter_drawn_mirrored_twice_both_ways_and_is_saved_whole(self):
         import tempfile
