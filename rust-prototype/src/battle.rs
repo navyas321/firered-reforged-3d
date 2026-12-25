@@ -7273,6 +7273,15 @@ pub(crate) mod tests {
         let again = b.show_events().iter().filter(|e| matches!(e, crate::show::ShowEvent::Line { text, .. } if text.contains("appeared!"))).count();
         assert_eq!(again, 0, "show events: {:?}", b.show_events());
         assert_eq!(b.log.iter().filter(|l| l.contains("appeared!")).count(), 1, "the plain battle box still has it: {:?}", b.log);
+        // A trainer's battle and a double one have no announce line of their own to say again.
+        let mon = || Mon::create_at_level(&d, 3, 3, [15; 6], [0; 6], 1234).unwrap();
+        let mut trainer = Battle::from_matchup(&d, mon(), mon(), 0x1111);
+        let mut double = Battle::from_double(&d, vec![mon(), mon()], vec![mon(), mon()], 0x1111).unwrap();
+        for b in [&mut trainer, &mut double] {
+            b.begin().unwrap();
+            let said = b.show_events().iter().filter(|e| matches!(e, crate::show::ShowEvent::Line { text, .. } if text.contains("sent out") || text.contains("battle!"))).count();
+            assert_eq!((said, b.log.iter().filter(|l| l.contains("sent out")).count()), (0, 0), "double {}: {:?}", b.double, b.log);
+        }
     }
     /// RM-6 (AI_Roaming, F-77): the roamer flees every turn it can; wrapped or held (MEAN LOOK's escape prevention), or against a
     /// SHADOW TAG, it does not; ARENA TRAP does not hold a flier. Its flight ends the battle as a run does (winner 2), which RM-7 says
