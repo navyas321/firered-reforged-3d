@@ -888,7 +888,7 @@ impl Made {
         Some((n, (end - asked.at) / self.rate))
     }
 
-    /// Whether the move itself shows the target hurt, so the battle's own hurt clip and blink stand down.
+    /// Whether the move itself shows the target hurt, so the battle's own hurt clip stands down.
     pub fn hurts_target(&self, turn: u8) -> bool {
         let (from, to) = self.span(turn);
         self.steps.iter().any(|s| s.who == 1 && s.at >= from && s.at <= to && (s.what == "knock_back" || (s.what == "motion" && s.motion == HURT_MOTION)))
@@ -907,11 +907,22 @@ impl Made {
         far * hits.map(|s| at((frame - s.at) / self.rate)).fold(0., f32::max)
     }
 
-    /// Whether the battle's own hit blink is owed on the target (D-1668 choice 2).
-    pub fn blinks_target(&self, turn: u8) -> bool {
+    /// When the battle's own hit comes (its sound, the blink, then the bar: FireRed's order), seconds into hit `turn`'s look: when
+    /// the hit mark on the target has died. The mark is the last particle of the files that stand on the target by the hit and are
+    /// named for a hit, or, with none so named, of all that stand on it; with no file on it, the hit itself. Never past the move's end.
+    pub fn blink_secs(&self, turn: u8) -> f32 {
         let (from, to) = self.span(turn);
-        let on_it = |what: &str| self.steps.iter().any(|s| s.who == 1 && s.at >= from && s.at <= to && s.what == what);
-        on_it("knock_back") && !on_it("tint") && !on_it("visible")
+        let hit = from + self.hit_secs(turn) * self.rate;
+        let on_target = |handle: u32| self.steps.iter().any(|p| p.what == "particle_place" && p.handle == handle && p.who == 1 && p.at <= hit);
+        let marks: Vec<(bool, f32)> = self
+            .steps
+            .iter()
+            .filter(|s| s.what == "particle" && s.at >= from && s.at <= hit && on_target(s.handle))
+            .filter_map(|s| self.files.get(&s.file).map(|es| (s.file.contains("hit"), s.at + es.iter().map(|e| e.delay + e.duration + e.life).fold(0., f32::max))))
+            .collect();
+        let named = marks.iter().any(|m| m.0);
+        let dead = marks.iter().filter(|m| m.0 || !named).map(|m| m.1).fold(hit, f32::max);
+        (dead.min(to.max(hit)) - from) / self.rate
     }
 
     /// Whether the move's file places the camera anywhere (a `camera_reset` alone places nothing). One that never does is seen
@@ -1965,19 +1976,22 @@ mod tests {
         assert!((0..90).all(|f| far("MOVE_MEGA_KICK", f as f32) == 0.), "MEGA KICK shows no push");
     }
 
-    /// D-1668: the battle's blink shows on a knocked-back target where the file has no flash of its own on it; never both.
+    /// The battle's hit waits for the hit mark, for every move: with a mark, its last particle's end; with other files on the
+    /// target too, the one named for the hit decides (THUNDERBOLT's beams outlive the move); with none, the hit itself.
     #[test]
-    fn a_knock_back_with_no_flash_of_the_files_blinks_its_target() {
-        let owed = |steps: &str| {
-            let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[STEPS]},"files":{}}"#;
-            Made::parse(&text.replace("STEPS", steps)).expect("the made-up move reads").blinks_target(0)
+    fn the_battle_s_hit_comes_when_the_hit_mark_on_the_target_has_died() {
+        let at = |steps: &str| {
+            let text = r#"{"format":1,"move":{"rate":60,"end":90,"steps":[STEPS]},"files":{"a_hit.ptcl":[{"delay":0,"duration":1,"life":8},{"delay":2,"duration":2,"life":24}],"beam.ptcl":[{"delay":0,"duration":100,"life":100}]}}"#;
+            let frames = Made::parse(&text.replace("STEPS", steps)).expect("the made-up move reads").blink_secs(0) * 60.;
+            (frames * 10.).round() / 10.
         };
-        let back = r#"{"at":9,"to":9,"do":"knock_back","who":1}"#;
-        assert!(owed(back), "no flash in the file");
-        assert!(!owed(&format!(r#"{back},{{"at":9,"to":20,"do":"tint","who":1,"colour_from":[1,1,1],"power_from":1,"colour_to":[1,1,1],"power_to":0}}"#)), "the file tints it");
-        assert!(!owed(&format!(r#"{back},{{"at":9,"to":9,"do":"visible","who":1,"visible":0}}"#)), "the file blinks it");
-        assert!(owed(&format!(r#"{back},{{"at":2,"to":20,"do":"tint","who":0,"colour_from":[1,1,1],"power_from":1,"colour_to":[1,1,1],"power_to":0}}"#)), "the user's own tint is not the hit's flash");
-        assert!(!owed(r#"{"at":9,"to":9,"do":"knock_back","who":0}"#) && !owed(""), "no hit on the target");
+        let back = r#"{"at":12,"to":12,"do":"knock_back","who":1}"#;
+        let file = |handle: u32, name: &str, who: u32| format!(r#"{{"at":10,"to":47,"do":"particle","handle":{handle},"file":"{name}"}},{{"at":10,"to":10,"do":"particle_place","handle":{handle},"who":{who},"node":5,"pos":[0,0,0]}}"#);
+        assert_eq!(at(&format!("{back},{}", file(0, "a_hit.ptcl", 1))), 38., "the mark: from frame 10, 28 frames long");
+        assert_eq!(at(&format!("{back},{},{}", file(0, "a_hit.ptcl", 1), file(1, "beam.ptcl", 1))), 38., "a beam on the target is not the mark");
+        assert_eq!(at(&format!("{back},{}", file(1, "beam.ptcl", 1))), 90., "no file named for the hit: what stands on it, never past the move's end");
+        assert_eq!(at(&format!("{back},{}", file(0, "a_hit.ptcl", 0))), 12., "a file on the user is no mark: the hit itself");
+        assert_eq!(at(r#"{"at":30,"to":30,"do":"motion","who":1,"motion":16}"#), 30., "no knock back and no file: the target's hurt is the hit, and it blinks there");
     }
 
     #[test]

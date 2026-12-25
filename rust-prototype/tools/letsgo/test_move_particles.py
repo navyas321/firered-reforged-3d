@@ -34,11 +34,20 @@ def test_the_tables_over_a_life_are_as_long_as_their_counts_say():
     floats = [(0x3c0 + 4 * i, v) for i, v in enumerate((1.0, 0.5, 0.0, 0.0, 0.2, 0.2, 0.2, 1.0))]
     floats += [(0x440 + 4 * i, v) for i, v in enumerate((0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.25))]
     floats += [(0x600 + 4 * i, v) for i, v in enumerate((0.5, 0.5, 0.5, 0.0))]
-    e = lg_particles.emitter('made', block(floats=floats, ints=[(0x60, 2), (0x64, 2), (0x70, 1)]))
+    e = lg_particles.emitter('made', block(floats=floats, ints=[(0x60, 2), (0x64, 2), (0x70, 1)], bytes_=[(0x99e, 2)]))
     assert e['colour'] == [[0.0, 1.0, 0.5, 0.0], [1.0, 0.2, 0.2, 0.2]]
     assert e['alpha'] == [[0.0, 0.0], [0.25, 1.0]]
     assert e['grow'] == [[0.0, 0.5, 0.5, 0.5]]
     assert 'colour_2' not in e and 'alpha_2' not in e
+
+
+def test_an_alpha_the_block_says_is_one_value_is_that_value_whatever_its_table_holds():
+    # HYDRO PUMP's hit star: one value 0.65 at 0x9ac, and a table of one key that says 1
+    floats = [(0x9ac, 0.65), (0x440, 1.0), (0x44c, 0.0)]
+    one = lg_particles.emitter('made', block(floats=floats, ints=[(0x64, 1)]))
+    assert [[t, round(v, 2)] for t, v in one['alpha']] == [[0.0, 0.65]]
+    assert lg_particles.emitter('made', block(floats=floats, ints=[(0x64, 1)], bytes_=[(0x99e, 2)]))['alpha'] == [[0.0, 1.0]], 'the table, where it says so'
+    assert lg_particles.emitter('made', block(floats=[(0x440, 1.0)], ints=[(0x64, 1)]))['alpha'] == [[0.0, 1.0]], 'no one value: as read'
 
 
 def constant(v):
@@ -187,7 +196,7 @@ def test_a_lets_go_emitter_without_colour_keys_has_the_one_colour_and_alpha_writ
     e = lg_particles.emitter('made', block(floats=floats))
     assert e['colour'] == [[0.0, 1.0, 0.5, 0.25]] and e['alpha'] == [[0.0, 0.75]]
     keyed = floats + [(0x3c0 + 4 * i, v) for i, v in enumerate((0.0, 1.0, 0.0, 0.5))] + [(0x440 + 4 * i, v) for i, v in enumerate((0.2, 0.0, 0.0, 0.0))]
-    e = lg_particles.emitter('made', block(floats=keyed, ints=[(0x60, 1), (0x64, 1)]))
+    e = lg_particles.emitter('made', block(floats=keyed, ints=[(0x60, 1), (0x64, 1)], bytes_=[(0x99e, 2)]))
     assert e['colour'] == [[0.5, 0.0, 1.0, 0.0]] and e['alpha'] == [[0.0, 0.2]]
 
 
@@ -282,12 +291,13 @@ def primitive_file(points, uvs, indices, uv=(0x0512, '2e')):
     return bytes(b) + faces + verts
 
 
-def test_an_emitters_primitive_is_read_and_flattened_as_its_size_says():
+def test_an_emitters_primitive_is_read_with_the_depth_its_file_gives():
     data = primitive_file([(100.0, 0.0, 0.0), (0.0, 100.0, 50.0), (0.0, 0.0, 0.0)], [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)], [0, 1, 2])
     mesh, = lg_particles.primitives(data)
     assert mesh == {'pos': [[100.0, 0.0, 0.0], [0.0, 100.0, 50.0], [0.0, 0.0, 0.0]], 'uv': [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
                     'tris': [0, 1, 2]}
-    assert lg_particles.flattened(mesh, [2.0, 2.0, 0.2])['pos'][1] == [0.0, 100.0, 5.0]
+    # The game sizes a mesh each way (its depth by the emitter's third size): the maker takes none of it, or the depth goes twice.
+    assert lg_particles.flattened(mesh, [2.0, 2.0, 0.2])['pos'][1] == [0.0, 100.0, 50.0]
     assert lg_particles.primitives(b'FRES    ' + bytes(20)) == []
 
 

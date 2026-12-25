@@ -8,11 +8,14 @@ import os
 from collections import deque
 
 import anchors
+import checks
 import ledges
 import walks
 
 STEPS = ((0, 1), (0, -1), (1, 0), (-1, 0))
 
+
+WATCHED = 10 ** 6  # the weight of a cell a standing trainer watches: more than any cut of cells outside every sight
 
 def cut(floor, sources, sinks, allowed, pads=()):
     """The smallest set of `allowed` cells of `floor` without which no walk leads from a source to a sink: set() where none does already,
@@ -310,6 +313,8 @@ def widen_one(case):
         weight = {c: 1 if shut_for_good(c) else 1000 for c in near - stay}
     else:
         weight = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in near - stay}  # fewest cells, then nearest the gate
+    seen_by = case.get("watched", set())  # a trainer's sight: a cell in it is taken only where nothing else parts the ways
+    weight = {c: w + (WATCHED if c in seen_by else 0) for c, w in weight.items()}
     if take and case.get("gate") == case["kind"]:  # doors: where the plan has walls beside them
         weight = {c: w + (0 if in_a_gap(c, case["floor"]) else LOOSE) for c, w in weight.items()}
     pads = case.get("pads", ())
@@ -876,6 +881,18 @@ def walked_round(maps, zones, layers, gates):
     return [(place, kind, "%s (%d in all)" % (lines[0], len(lines))) for (place, kind), lines in found.items() if lines]
 
 
+def seen_again(layer, place, zone, holders=()):
+    """A trainer this step's walls and moves left looking into one of them goes to floor he sees (anchors.seeing, which the plan ran
+    before them). `holders`: who holds a way stays."""
+    cells = {k: tuple(v) for k, v in layer["cells"].items()}
+    grid = zone["cells"]
+    walked = {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c in ".~"} | {tuple(c) for c in layer.get("open", [])}
+    held = [tuple(c) for c in layer.get("stands", []) + layer.get("trees", [])] + [tuple(b["cell"]) for b in layer.get("blocked", [])]
+    held += [tuple(c) for g in layer.get("gates", []) if g.get("shut") for c in g["cells"]] + [tuple(d["cell"]) for d in layer.get("doors_made", [])]
+    for ident in anchors.seeing(place, cells, walked, grid, (-1, -1), held, layer.get("triggers", []), set(holders)):
+        layer["cells"][ident] = list(cells[ident])
+
+
 def keep_rowed(layers, table):
     """Who a zone's row says stays does so: the widening takes a holder into its gap, and the way past him is judged without it."""
     for layer in layers:
@@ -944,6 +961,7 @@ def lay(world, maps, field=None, hand=None):
         stand = stands_for(maps[case["place"]], case["layer"])
         case["own"] = {c: {way for way, ground in case.get("fr_ground", {}).items() if stand(c) in ground} for c in case["floor"]}
         case["fr_shut"] = stands_on(maps[case["place"]], case["layer"])
+        case["watched"] = checks.watched(maps[case["place"]], case["layer"]["cells"])
         case["under"] = underfoot(maps[case["place"]], case["layer"], case["people"])
         case["until"] = next((n["until"] for n in maps[case["place"]].get("npcs", []) if n.get("until") and "npc:%d" % n["local_id"] in case["people"]), None)
         # where Let's Go's water has no current FireRed's keeps apart, a gate stands until the flag that stops the current
@@ -982,6 +1000,11 @@ def lay(world, maps, field=None, hand=None):
         if layer != kept and set(walked_round(maps, zones, [layer], gates)) - set(walked_round(maps, zones, [kept], gates)):
             layer.clear()
             layer.update(kept)      # a way round him stays open: he lies where he did
+        kept = copy.deepcopy(layer)
+        seen_again(layer, maps[layer["firered"]], zones[layer["zone"]], holders)
+        if layer != kept and set(walked_round(maps, zones, [layer], gates)) - set(walked_round(maps, zones, [kept], gates)):
+            layer.clear()
+            layer.update(kept)      # he holds something after all
     left += walked_round(maps, zones, layers, gates)
     for name, data in files.items():
         with open(os.path.join(world, "layers", name), "w", encoding="utf-8", newline="\n") as f:

@@ -18,14 +18,14 @@ def firered(name, door_to, npcs=()):
     return {"id": name, "tiles": ["aaaaa"] * 4, "cells": [0x3000] * 20, "behaviors": [0x69 if i == 17 else 0 for i in range(20)], "npcs": list(npcs), "warps": [{"at": [2, 3], "map": door_to}]}
 
 
-def world(tmp_path, arrive=(2, 2), field=None, coords=(), rows=(), extra=(), town_doors=(), house=None, furniture=()):
+def world(tmp_path, arrive=(2, 2), field=None, coords=(), rows=(), extra=(), town_doors=(), house=None, furniture=(), seats=()):
     put(tmp_path / "rows" / "made001.json", {"zone": "made001", "firered": "made_town", "from": "made_house", "rows": []})
     put(tmp_path / "rows" / "made002.json", {"zone": "made002", "firered": "made_house", "from": "made_town", "rows": list(rows)})
     put(tmp_path / "lg" / "zones" / "made001.json", made_zone("made001", "made002", list(arrive), [{"id": "made001:a:0", "kind": "a", "cell": [1, 1]}]))
     if town_doors:
         town = json.loads((tmp_path / "lg" / "zones" / "made001.json").read_text(encoding="utf-8"))
         put(tmp_path / "lg" / "zones" / "made001.json", dict(town, doors=town["doors"] + list(town_doors)))
-    put(tmp_path / "lg" / "zones" / "made002.json", dict(made_zone("made002", "made001", [2, 2]), furniture=list(furniture)))
+    put(tmp_path / "lg" / "zones" / "made002.json", dict(made_zone("made002", "made001", [2, 2], list(seats)), furniture=list(furniture)))
     fr = [firered("made_town", "made_house"), firered("made_house", "made_town", house if isinstance(house, list) else [house or {"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_BOY"}])]
     fr[0]["coords"] = list(coords)
     fr += list(extra)
@@ -460,3 +460,11 @@ def test_a_plan_of_named_zones_lays_them_and_the_other_ends_of_their_ways_as_the
     assert set(whole.places) == {"made_town", "made_house", "made_far"}
     assert set(some.places) == {"made_town", "made_house"}
     assert some.places["made_town"] == whole.places["made_town"] and some.places["made_house"] == whole.places["made_house"]
+
+
+def test_one_a_row_seats_on_let_s_go_s_chair_stays_on_it(tmp_path):
+    """LORELEI: her row puts her on Let's Go's seat, and the furniture rule stood her up again beside it."""
+    got = world(tmp_path, house={"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_LORELEI"},
+                furniture=[{"name": "bm_chair01", "cells": [[2, 1]]}], rows=[{"event": "npc:1", "spot": "made002:person:0", "why": "made"}],
+                seats=[{"id": "made002:person:0", "kind": "person", "cell": [2, 1], "facing": "south", "pose": "chairwait01"}])
+    assert got.places["made_house"].anchored.cells["npc:1"] == (2, 1)

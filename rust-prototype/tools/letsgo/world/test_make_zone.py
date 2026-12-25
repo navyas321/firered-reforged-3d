@@ -1713,6 +1713,21 @@ def test_a_harbour_s_ferry_house_is_a_low_house_as_wide_as_fire_red_s_cells_with
     assert {(5, 4), (6, 4), (7, 4)} <= taken
 
 
+@pytest.mark.parametrize('below', [['~~~~~###~~~~~'] + ['~~~~#####~~~~'] * 2, ['~~~~~###~~~~~']])
+def test_a_ferry_house_keeps_its_full_width_where_the_first_row_s_end_cells_are_walked(below):
+    """Two Island and One Island: FireRed marks the hall's two end cells of the first row walked, water and wall all round them. The width was
+    read from that row's blocked cells alone and the house stood at 0.6 of its size. (One Island's map ends after that row.)"""
+    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~' + below[0][4:9].replace('~', '.') + '~~~~'] + below[1:]
+    zone = dict(zone='isle', kind='town', width=13, height=len(cells), cells=cells, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
+
+    class Houses:
+        def building(self, source, to, *cut):
+            return 'pieces/house.glb', set(), (-2.0, -3.0, 3.0, 1.0), 0.0, None
+    rows, _, _ = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Houses())
+    assert rows[0]['scale'] == [1, 1, 1], 'five cells, a house five wide'
+    assert rows[0]['at'][0] - ((-2.0 + 3.0) / 2 - 0.5) == 6.5, 'its middle over the five'
+
+
 def test_what_is_read_of_one_model_is_let_go_before_the_next_zone_is_made(tmp_path, monkeypatch):
     """gf2glb keeps every mesh it has decoded until it is told to let go. The maker makes every zone of the world in one process: held over
     them all, the stage's memory passed 11 GB."""
@@ -4047,11 +4062,10 @@ def test_no_piece_of_firered_s_furniture_is_shrunk_under_eight_tenths_of_its_siz
 @pytest.mark.parametrize('behavior, span, donor, at', [
     (0x85, 1, 'com_pc_map_01', 1.5), (0x85, 2, 'com_pc_map_01', 2.0),
     (0x93, 2, 'whiteboard', 2.0), (0x8E, 3, 'whiteboard', 2.5),
-    (0x93, 1, 'signboard_keiziban', 1.5)])
+    (0x93, 1, 'whiteboard', 1.5), (0x85, 1, 'com_pc_map_01', 1.5)])
 def test_a_map_and_a_wide_board_hang_at_their_own_size_on_the_middle_of_their_cells(behavior, span, donor, at):
-    """The region map is never shrunk to a cell; a board FireRed draws over two cells or more is Let's Go's whiteboard whole, one cell's is
-    the notice board."""
-    widths = {'com_pc_map_01': 1.52, 'whiteboard': 2.23, 'signboard_keiziban': 0.95}
+    """The region map and the board are never shrunk to a cell, nor traded for a smaller piece (D-1786)."""
+    widths = {'com_pc_map_01': 1.52, 'whiteboard': 2.23}
 
     class Fake:
         low, size, wide = {}, {}, {}
@@ -4063,6 +4077,22 @@ def test_a_map_and_a_wide_board_hang_at_their_own_size_on_the_middle_of_their_ce
     asked = [('act', {'cell': [1 + i, 0], 'behavior': behavior}) for i in range(span)]
     out, _ = make_zone.make_things(asked, zone, None, None, None, Fake(), 'nowhere', print)
     assert [(p['model'], p['at'][0], p['scale']) for p in out] == [(donor, at, [1, 1, 1])]
+
+
+@pytest.mark.parametrize('behavior, wide, beside, at', [
+    (0x93, 2.23, [], 4.5),            # nothing beside: on the middle of its cell, over the wall cells beside it
+    (0x93, 2.23, [3], 5.5),           # a picture west of it: one cell east
+    (0x93, 2.23, [5], 3.5),           # a picture east of it: one cell west
+    (0x85, 1.52, [3], 5.5),
+    (0x93, 2.23, [3, 6], 4.5),        # both sides taken as near: no near place clears it but further off
+])
+def test_a_wide_hung_thing_moves_off_the_hung_thing_beside_it_by_the_fewest_cells(behavior, wide, beside, at):
+    from world import made_furniture
+    got = made_furniture.cleared(4.5, wide, set(beside))
+    if beside == [3, 6]:
+        assert not any(c < got + wide / 2 and c + 1 > got - wide / 2 for c in beside) and abs(got - 4.5) == 3
+    else:
+        assert got == at
 
 
 def test_water_outside_every_zone_s_box_goes_to_the_nearest_zone():
@@ -4415,7 +4445,7 @@ def test_a_sea_rock_is_one_whole_rock_of_the_sea_s_in_each_block_and_single_cell
             return 'pieces/sea.glb', {'pictures/stone.ktx2'}, 2.0, -1.2
 
     zone = dict(zone='isle', cells=['~~~~~~~', '~##~~#~', '~##~~#~', '~~~~~~~'], searocks=[[1, 1], [2, 1], [1, 2], [2, 2], [5, 1], [5, 2]])
-    dress = dict(edges=dict(w={'from': 'road019', 'material': 'searock', 'top': 0}))
+    dress = dict(edges=dict(w=dict(model='pieces/side.glb', length=1, top=0)))      # as kind_dress() makes it: the donor's name is the table's
     rows, files = make_zone.sea_rocks(zone, dress, Pieces(), lambda line: None)
     assert [(r['at'], r['scale']) for r in rows] == [([2.0, 0.0, 2.0], [1.0] * 3), ([5.5, 0.0, 1.5], [0.5] * 3), ([5.5, 0.0, 2.5], [0.5] * 3)]
     assert all(r['model'] == 'pieces/sea.glb' and r['dress'] is True for r in rows) and files == {'pieces/sea.glb', 'pictures/stone.ktx2'}
@@ -4428,3 +4458,104 @@ def test_the_sea_s_whole_rock_is_the_tallest_of_middle_size_by_what_shows_over_t
     runs = [{n} for n in range(len(faces))]
     assert make_zone.whole_rock(faces, runs) == 1
     assert make_zone.whole_rock(faces[:1], runs[:1]) is None
+
+
+def test_a_flooded_cell_under_the_hall_lies_as_low_as_the_sea():
+    """One Island: the cells under the harbour's house were made water but kept the pier's height, and a square of lawn stood in the sea."""
+    heights = [[0, 0, 0, 0], [0, 31, 31, 0], [0, 31, 31, 0]]
+    laid = dict(cells=['~~~~', '~~~~', '~~~~'], heights=heights, floor=['gggg', 'g  g', 'g  g'])
+    got = make_zone.sunk(laid, {(1, 1), (2, 1), (1, 2), (2, 2)})
+    assert got['heights'] == [[0] * 4] * 3 and got['floor'] == ['gggg'] * 3
+    assert heights[1][1] == 31, 'the zone itself is not changed'
+
+
+def test_the_ferry_house_stands_at_the_water_s_height_and_not_at_the_pier_s():
+    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~~###~~~~~'] + ['~~~~~~~~~~~~~'] * 6
+    heights = [[31 if c in '.#' else 0 for c in row] for row in cells]
+    zone = dict(zone='isle', kind='town', width=13, height=11, cells=cells, heights=heights, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
+
+    class Houses:
+        def building(self, source, to, *cut):
+            return 'pieces/house.glb', set(), (-2.0, -3.0, 3.0, 1.0), 0.0, None
+
+        def piece(self, *a, **k):
+            return None
+    rows, _, _ = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Houses())
+    assert rows[0]['at'][1] == 0.0
+
+
+def test_a_run_naming_two_of_four_places_with_rocks_in_the_sea_leaves_nothing_walked_over_nothing(tmp_path, monkeypatch):
+    """The first run of named places after the whole sea rocks: the made dress has no donor's name, so every place with a rock in the sea was
+    refused (KeyError: 'from'), its walked cells stood over nothing and the run changed nothing."""
+    from world import bare
+
+    model, settings, _ = made_up()
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    plain = make_zone.plain_dress
+
+    def dress(world):
+        made, files = plain(world)
+        return dict(made, edges=dict(w=dict(model=made['wall'], length=1, top=0, lift=0.0))), files
+
+    monkeypatch.setattr(make_zone, 'kind_dress', lambda *how: None)
+    monkeypatch.setattr(make_zone, 'plain_dress', dress)
+    monkeypatch.setattr(make_zone.Pieces, 'sea_rock', lambda self, zone, material: (plain(self.world)[0]['wall'], set(), 2.0, 0.0))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    for name in 'abcd':
+        zone = dict(zone=name, kind='town', tileset='t', origin=[0, 0], width=5, height=2, cells=['.....', '.##..'], searocks=[[1, 1], [2, 1]])
+        (world / 'zones' / (name + '.json')).write_text(json.dumps(zone))
+    said = []
+    make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append, only=['a', 'b'])
+    assert not [line for line in said if 'refused' in line], said
+    assert bare.report(str(world), said.append, only=['a', 'b']) == {}
+    assert sorted(f.name for f in (world / 'models').iterdir()) == ['a.json', 'b.json']
+
+def test_a_seated_person_s_spot_is_no_thing_of_the_zone_s_model(tmp_path, monkeypatch):
+    """The stands' people stop no map: the spot says who sits there, under a key nothing makes a piece of."""
+    monkeypatch.syspath_prepend(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from world import spots
+    row = {'at': (100.0, 0.0, 100.0), 'yaw': 90.0, 'scale': (1, 1, 1), 'strings': ['chairwait01'], 'mark': None, 'who': (1, 77)}
+    seats = spots.spots('A', {1: [row]}, (0, 0), 4, 4, models={77: 'tr0065_00_oldf'})
+    assert seats[0]['sits'] == 'tr0065_00_oldf'
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: None, folder(tmp_path / 'tex')))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'A.json').write_text(json.dumps(dict(origin=[0, 0], width=4, height=4, spots=seats)))
+    said = []
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == [], 'no thing is named, so there is nothing to make'
+    assert not any('refused' in line for line in said), said
+
+
+@pytest.mark.parametrize('rock, read', [(dict(top=1.0), True), (dict(top=0, foot=0), False), (dict(), False)])
+def test_a_cave_s_made_ground_reads_the_rows_of_its_rock_s_course(tmp_path, monkeypatch, rock, read):
+    """reports/cave-walls-design-1225.md step 1: four rows from the foot to the crest; a room's wall holds none."""
+    import test_cliff_rule
+    model = test_cliff_rule.made_donor(skirt=0.0)      # (a course that dips under its foot holds no row in its one triangle pair)
+    monkeypatch.setattr(make_zone, 'edge_source', lambda romfs, world, work, asked: (model, {}, None, lambda bone, point, direction=False: point if direction else [c / 100 for c in point]) if asked.get('material') else None)
+    monkeypatch.setattr(make_zone, 'material_of', lambda model, name: 0)
+    monkeypatch.setattr(make_zone, 'worn_of', lambda world, model, settings, texdir, found: ('rock', 0, 0.5))
+    monkeypatch.setattr(make_zone, 'triangles', lambda model, origin: [])
+    monkeypatch.setattr(make_zone, 'top_of', lambda model, name: None)
+    monkeypatch.setattr(make_zone, 'let_go', lambda source: None)
+    monkeypatch.setattr(make_zone.made_land, 'sample', lambda model, wanted: None)
+    monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [])
+    monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: (None, {}, None))
+    monkeypatch.setattr(make_zone, 'Pictures', lambda world, folder: None)
+    entry = dict(rock=dict(material='cliff03_com', **rock), **{'from': 'a', 'floor': 'f'})
+    worn = {role: w for donor, wear in make_zone.ground_wear('r', str(tmp_path), 'w', entry, {}) for role, w in wear.items()}
+    assert ('course_cave' in worn) == read
+    if read:
+        rows = worn['course_cave'][1]['whole']['rows']
+        assert [r['up'] for r in rows] == [0.0, 0.37, 0.9, 1.0]
+        assert rows[0]['back'] == 0.0 and abs(rows[-1]['back'] - 0.5) < 0.02
+
+
+def test_a_cave_with_a_course_stands_no_cut_of_its_rock():
+    zone = dict(zone='z', kind='cave', width=9, height=4, cells=['#' * 9] * 3 + ['.' * 9], heights=[[0] * 9] * 4)
+    edge = dict(model='cliff', length=1, top=1.0, lengths={n: [('cliff%d' % n, 0)] for n in (4, 2, 1)}, heights={})
+    dress = dict(floor={'ground': 'floor'}, wall='wall', edges={'r': edge})
+    stood = lambda ground: [p for p in make_zone.dressed(zone, dict(dress, ground=ground), ground=False) if p['model'].startswith('cliff')]
+    assert stood([]), 'no course read: the cuts stand as before'
+    assert stood([(None, {'course_cave': (None, {}, 1.0)})]) == []

@@ -9,29 +9,12 @@ import os
 import struct
 
 from .zones import CELL
+from .placing import SOUNDS as LIST, sounds as placed, NOT_PLAYED      # noqa: F401  (the reading asks placing.py alone)
 
-LIST = 21
 BANK = 'bin/sound/NX64/wwise/bank/System_Common.bnk'
 ATTENUATION = 14
 VOLUME = 0                  # the id of a sound's own volume among its values, in dB
 # Events no file says what they are: left silent until one does (the box in the Vermilion gym). The fountains' stand at the fountains.
-NOT_PLAYED = frozenset((0x6c281bff,))
-
-
-def placed(rows, origin):
-    """The `sounds` of a zone from the rows of its list 21 (source.rows)."""
-    out = []
-    for row in rows:
-        if not row or 'sound' not in row or row['sound']['event'] in NOT_PLAYED:
-            continue
-        x, y, z = row['at']
-        said = {'event': '%08x' % row['sound']['event'], 'at': [round(x / CELL - origin[0], 3), round(y / CELL, 3), round(z / CELL - origin[1], 3)]}
-        if row['sound']['half']:
-            said['half'] = [round(v / CELL, 3) for v in row['sound']['half']]
-        out.append(said)
-    return out
-
-
 def heard(world):
     """Every event a zone of the made world places, as its number."""
     top, out = os.path.join(world, 'zones'), set()

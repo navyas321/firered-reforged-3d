@@ -1,4 +1,5 @@
 """The walk ends on made-up script bytes and a made-up place."""
+from types import SimpleNamespace
 import json
 import os
 
@@ -342,3 +343,10 @@ def test_a_walk_between_two_cells_of_a_line_is_no_coming_to_the_side_another_lin
     made = anchors.Anchored(cells, {}, [])
     zone = {"walked": {(x, y) for x in range(17) for y in range(13)}, "spots": []}
     assert [w.get("beside") for w in walks.lay(walks.read(fr, build(parts)), fr, zone, made).walks] == [None]
+
+
+def test_a_script_s_cell_is_not_laid_by_a_hidden_item_s_spot():
+    """The hidden item beside it took a spot far off; the person farther from it says where it lies."""
+    events = [{"id": "hidden:5,5", "kind": "item", "at": (5, 5)}, {"id": "npc:1", "kind": "person", "at": (2, 5)}]
+    plan = SimpleNamespace(cells={"hidden:5,5": (40, 0), "npc:1": (2, 5)})
+    assert walks._laid((6, 5), events, plan, {(x, y) for x in range(50) for y in range(10)}) == (6, 5)

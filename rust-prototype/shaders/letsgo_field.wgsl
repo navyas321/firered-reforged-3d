@@ -241,6 +241,11 @@ const SHADOW_SIDE: f32 = 0.45;
 // luminance and 1.33 times the saturation (a 1.55 mix away from grey gives that).
 const DERIVED_DARK: f32 = 0.64;
 const DERIVED_SAT: f32 = 1.55;
+// A Pokemon or person under a tree or a house: Let's Go's own picture (Viridian Forest) has a white shirt at
+// 0.44 of the same shirt in the sun, linear; the shadow colour alone gives 0.64 (DERIVED_DARK).
+const CAST_DIM: f32 = 0.69;
+// How far toward the sun a caster has to be to count as something over the model: nearer is the model itself.
+const SELF_CLEAR: f32 = 1.5;
 // Foliage's shaded side: this bright against its lit side (Let's Go's trees keep their shade light).
 const FOLIAGE_SHADE: f32 = 0.8;
 const FOLIAGE_GAIN: f32 = 1.0;
@@ -310,6 +315,33 @@ fn char_light(pbr_input: PbrInput) -> CharLight {
     return out;
 }
 
+// How much of the sun gets past everything further than SELF_CLEAR toward it (1 all of it): the shadow map read
+// at a point that far up the ray, so a tree or a house counts and the model's own shadow on itself does not.
+fn far_open(pbr_input: PbrInput) -> f32 {
+    let view_z = dot(vec4<f32>(
+        view_bindings::view.view_from_world[0].z,
+        view_bindings::view.view_from_world[1].z,
+        view_bindings::view.view_from_world[2].z,
+        view_bindings::view.view_from_world[3].z
+    ), pbr_input.world_position);
+    var open = 0.0;
+    var weight = 0.0;
+    let n = view_bindings::lights.n_directional_lights;
+    for (var i: u32 = 0u; i < n; i = i + 1u) {
+        let light = &view_bindings::lights.directional_lights[i];
+        let w = max(dot((*light).color.rgb, LUMA), 1e-4);
+        var shadow = 1.0;
+        if ((pbr_input.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u
+                && ((*light).flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
+            let up = vec4<f32>((*light).direction_to_light.xyz * SELF_CLEAR, 0.0);
+            shadow = shadows::fetch_directional_shadow(i, pbr_input.world_position + up, pbr_input.world_normal, view_z);
+        }
+        open += w * shadow;
+        weight += w;
+    }
+    return select(1.0, open / weight, weight > 0.0);
+}
+
 // Classic with coloured shade (BL-2954): the classic colour `c` keeps its brightness (luminance) at
 // every pixel and takes its hue and saturation from the colour texture, richer where the surface turns
 // from the sun.
@@ -329,7 +361,10 @@ fn classic_colour(c: vec3<f32>, in: VertexOutput, pbr_input: PbrInput) -> vec3<f
     if (t < 1e-4) {
         return c;
     }
-    let out = tint * (dot(c, LUMA) / t);
+    // The tint is the texture's own colour: the light's colour (the hour's) is laid on it again, or a Pokemon alone stands as under
+    // white light beside people who are warm at dusk.
+    let light = char_light(pbr_input).full;
+    let out = tint * (dot(c, LUMA) / t) * (light / max(dot(light, LUMA), 1e-4));
     if ((lg.flags & F_POKEMON) != 0u) {
         // A bright, saturated colour must not clip channel by channel (an orange's red past 1.0 while its green keeps
         // rising turns it salmon, a yellow lemon): over 1.0 the whole colour scales down, its hue and saturation kept.
@@ -400,6 +435,10 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
         let at = vec2<f32>(clamp(1.0 - l.turn, 0.002, 0.998), 0.5);
         let high = srgb_encode(textureSampleLevel(t3_tex, t3_smp, at, 0.0).rgb).r;
         seen = col * mix(lg.shadow.rgb, vec3<f32>(1.0), high) * level;
+        // A conifer says a green of its own (GreenColor, in lg.deep): its shade is that, not the picture's navy under Shadow_Color.
+        if (dot(lg.deep.rgb, vec3<f32>(1.0)) > 0.0) {
+            seen = mix(lg.deep.rgb, col, high) * level;
+        }
     }
     if ((lg.flags & F_HEDGE) != 0u) {
         // vp-hedge-cards: a hedge's picture has no baked ramp, so its cards are the dark atlas; the file's own rim colour (yellow-green) is
@@ -532,7 +571,7 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
         shade = w.g;
     }
     let deep = saturate(1.0 - lit - shade);
-    let albedo = col * lit + sdw * shade + sdw * lg.deep.rgb * deep;
+    let albedo = (col * lit + sdw * shade + sdw * lg.deep.rgb * deep) * mix(CAST_DIM, 1.0, far_open(pbr_input));
     // tune.x: the lit side's level against the scene's sun-lit white (lg.light_ref).
     let level = l.full * (lg.tune.x / lg.light_ref);
     // Rim: the surface's own colour times the material's rim colour, at the edge facing away from the

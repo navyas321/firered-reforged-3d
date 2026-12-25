@@ -161,6 +161,12 @@ def emitter(name, block):
     # without keys a colour (and an alpha) is one for the whole life, written beside them
     e.setdefault('colour', [[0.0] + _three(block, 0x9a0)])
     e.setdefault('alpha', [[0.0, _f(block, 0x9ac)]])
+    # The block says which of the two an alpha is, the table over the life (2 or 3) or the one value beside (0, at 0x99e): where it says
+    # the one value, what the table holds is a leftover (the same bytes say it for the colours: 0 at 0x99c is where no colour table is
+    # written, in all 2,595 emitters). HYDRO PUMP's hit: its big star is 0.65 see-through, and its table's one key says 1.
+    # (A one value of 0 is left as read: an emitter that would not be seen at all, not yet read against the game.)
+    if block[0x99e] == 0 and _f(block, 0x9ac) > 0:
+        e['alpha'] = [[0.0, _f(block, 0x9ac)]]
     second = _three(block, 0x9b0)                       # white is the usual, black what an unset block holds
     if second not in ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]):
         e.setdefault('colour_2', [[0.0] + second])
@@ -291,10 +297,9 @@ def primitives(d):
 
 
 def flattened(mesh, size):
-    """`mesh` for an emitter of `size`: the player makes a mesh `size[0]` times as large every way, so its depth takes the
-    emitter's own share of that here."""
-    k = size[2] / size[0] if size[0] else 1.0
-    return dict(mesh, pos=[[x, y, round(z * k, 4) + 0.0] for x, y, z in mesh['pos']])
+    """`mesh` for an emitter of `size`, as its file gives it: the player sizes a mesh each way (its depth by `size[2]`), so none of
+    that is taken here."""
+    return mesh
 
 
 def _meshes(data, flat):

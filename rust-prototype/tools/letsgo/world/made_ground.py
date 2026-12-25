@@ -530,6 +530,48 @@ def banded(left, right, courses, straight=(False, False)):
     return out
 
 
+def slope_sides(corners):
+    """The sides of a course that make one sloped half cell: `corners` its four, round the face that looks up. Each side is (left line,
+    right line), foot to crest, its front the way the half cell's is: a straight slope is one side; else the half cell is folded along a
+    diagonal into two, each a triangle: a hip and a valley share the line between two opposite corners and come to a point, and where the
+    corners stand at three heights or more (two tiers of a cave's mass meet) a line bends at the middle one."""
+    ys = [p[1] for p in corners]
+    low, high = min(ys), max(ys)
+    at_foot = [y - low < EDGE for y in ys]
+    two = all(f or high - y < EDGE for f, y in zip(at_foot, ys))
+    n = at_foot.count(True)
+    if two and n == 2 and at_foot[0] != at_foot[2]:      # two neighbours down
+        k = next(i for i in range(4) if at_foot[i] and not at_foot[i - 1])
+        a, b, c, d = (corners[(k + i) % 4] for i in range(4))
+        return [([a, d], [b, c])]
+    if two:      # through the one that is alone; of two opposite corners down, through both
+        fold = at_foot.index(n != 3) % 2
+    else:
+        middle = sorted(range(4), key=ys.__getitem__)[1:3]
+        fold = 1 if sorted(middle) == [1, 3] else 0
+    out = []
+    for half in (((0, 1, 2), (2, 3, 0)), ((1, 2, 3), (3, 0, 1)))[fold]:
+        tri = [corners[i] for i in half]
+        least, most = min(p[1] for p in tri), max(p[1] for p in tri)
+        if most - least < EDGE:
+            continue
+        down = [p[1] - least < EDGE for p in tri]
+        if down.count(True) == 2:      # one line up each side to the point
+            k = down.index(False)
+            top, a, b = (tri[(k + i) % 3] for i in range(3))
+            out.append(([a, top], [b, top]))
+            continue
+        k = down.index(True)
+        a, b, c = (tri[(k + i) % 3] for i in range(3))
+        if abs(b[1] - c[1]) < EDGE:      # one foot, two at the crest
+            out.append(([a, c], [a, b]))
+        elif c[1] > b[1]:      # the right line bends at the middle corner
+            out.append(([a, c], [a, b, c]))
+        else:
+            out.append(([a, c, b], [a, b]))
+    return out
+
+
 def faces(zone, tops, row=None):
     """{role: [four corners (x, y, z) in cells, round the face, its front the way they turn]}: the ground's roles, 'wall' and 'shore' (a wall
     that stands in water). With `row` (a high side's ground role -> its cliff row), a town's or a route's sides are not walls: they are
@@ -648,8 +690,12 @@ def faces(zone, tops, row=None):
         for q in own:
             corners = [flat_point(q, *v) for v in ring(*q)]
             ys = [p[1] for p in corners]
-            odd = next((n for n in range(4) if len(set(ys[:n] + ys[n + 1:])) == 1 and ys[n] != ys[n - 1]), 0)
             sloped = half[q][1] == 'lid' and max(ys) - min(ys) > EDGE
+            coursed = slope_sides(corners) if sloped and cave and row and row('lid') == 'cave' else None
+            if coursed:      # the slope is the wall (design 12-25, step 2)
+                out.setdefault('course_cave', []).extend(coursed)
+                continue
+            odd = next((n for n in range(4) if len(set(ys[:n] + ys[n + 1:])) == 1 and ys[n] != ys[n - 1]), 0)
             add('wall' if sloped else half[q][1], *(corners[odd:] + corners[:odd]))      # the fold goes through the odd corner
     for role, quad in shore_strips(listed, half):
         add(role, *quad)

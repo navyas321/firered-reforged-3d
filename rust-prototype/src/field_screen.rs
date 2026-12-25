@@ -2159,6 +2159,21 @@ pub(super) fn begin_trainer_battle_from_person_for_smoke(
     Ok(())
 }
 
+/// The foe's member `slot` (0 the one in battle, then the bench in its order) given `status`; false with no such member.
+pub(super) fn set_foe_status_for_smoke(slot: usize, status: u32, field: &mut Field, battle: &mut super::battle_screen::Screen) -> bool {
+    let mon = match slot {
+        0 => battle.battle.mons.get_mut(1),
+        n => field.trainer_bench.get_mut(n - 1),
+    };
+    match mon {
+        Some(m) => {
+            m.status = status;
+            true
+        }
+        None => false,
+    }
+}
+
 /// The battle-flow smoke's double battle (R-2 D-8's pictures): started as the trainerbattle of mode 4 would start it, the left foe on
 /// 1 HP so the first move empties its place.
 pub(super) fn begin_double_battle_for_smoke(
@@ -5477,7 +5492,10 @@ pub(super) fn update(
                             #[cfg(test)]
                             println!("{}", scene_proof::walk_line(u16::from(id as u8), address, field.actors.stands(id, &simulation.game), way.as_deref()));
                             match way {
-                                Some(way) => field.actors.apply_way(id, way, &simulation.game),
+                                Some(way) => {
+                                    let way = firered_native_prototype::actors::keep_delays(way, &field.data.bytes, address);
+                                    field.actors.apply_way(id, way, &simulation.game)
+                                }
                                 None => field.actors.apply(id, address, &simulation.game),
                             }
                         }

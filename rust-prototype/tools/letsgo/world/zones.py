@@ -3,6 +3,7 @@ read and a `walked(x, z)` of the zone's own cells."""
 import math
 
 CELL = 100.0                    # Let's Go units to a cell
+ON_LINE = 0.15                  # cells: a doorway's middle this near a cell line stands on it
 EPS = 0.01                      # cells: a box edge this near a cell line lies on it
 SIDES = {'north': (0, -1), 'south': (0, 1), 'west': (-1, 0), 'east': (1, 0)}
 BACK = {'north': 'south', 'south': 'north', 'west': 'east', 'east': 'west'}
@@ -112,11 +113,12 @@ def arrived(warp, boxes):
     return holders(warp['to'], warp['arrive'], boxes)[0]
 
 
-def door_cells(middle, size, walked, front=None):
+def door_cells(middle, size, walked, front=None, drawn=False):
     """(cells, dir) of a door's trigger, its middle and size [x, z] in the zone's cells. `front` points from the door to where one stands
     before it (the way back sets one down there) and its longer part is the axis one comes by; without it the thin side of the box says.
     All its cells walked: one steps on it (dir None). Partly past the walked ground, or wholly: the walked cells before it, and the
-    direction one walks into it. None when no walked cell is near."""
+    direction one walks into it. None when no walked cell is near. `drawn`: the way has a door's leaf, and one drawn on the line between two
+    cells is walked into from both."""
     if front:
         thin = 0 if abs(front[0]) > abs(front[1]) else 1
     else:
@@ -125,6 +127,9 @@ def door_cells(middle, size, walked, front=None):
     held = _held(middle[wide] - size[wide] / 2, middle[wide] + size[wide] / 2)
     if front and 0.25 <= abs(front[wide]) <= 1 and size[wide] <= 0.7:      # a narrow box off the line one is set down on: it stands at a leaf's hinge
         held = [math.floor(middle[wide] + front[wide])]
+    # the middle of the doorway Let's Go draws is where the way back sets one down: on a cell line it lies half in each cell
+    if drawn and front and abs(front[wide]) <= 1 and abs(middle[wide] + front[wide] - round(middle[wide] + front[wide])) <= ON_LINE:
+        held = [round(middle[wide] + front[wide]) - 1, round(middle[wide] + front[wide])]
     along = _reached(middle[thin] - size[thin] / 2, middle[thin] + size[thin] / 2) or [math.floor(middle[thin])]
 
     def cell(a, w):
@@ -189,7 +194,7 @@ def doors(names, warps, frames, walked, boxes=None, say=None, surfed=None):
             front = back and ((back['arrive'][0] - w['at'][0]) / CELL, (back['arrive'][1] - w['at'][1]) / CELL)
             for host in (holders(name, w['at'], boxes) if boxes else [name]):
                 ox, oz = frames[host]
-                found = door_cells([w['at'][0] / CELL - ox, w['at'][1] / CELL - oz], size, lambda x, z: walked(host, x, z), front)
+                found = door_cells([w['at'][0] / CELL - ox, w['at'][1] / CELL - oz], size, lambda x, z: walked(host, x, z), front, 'leaf' in w)
                 if found:
                     break
             if not found and surfed:                        # a way in the water: a current carries one through it

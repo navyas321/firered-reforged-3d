@@ -1,6 +1,7 @@
 """The cell a door is walked into from, and no FireRed ledge in a zone Let's Go has (D-1580: its own col_jump stay; the lay() rule that moved
 FireRed's onto Let's Go's ground, and its tests, went with it)."""
 import json
+import pathlib
 
 import ledges
 import plan
@@ -29,3 +30,10 @@ def test_a_let_s_go_zone_s_layers_hold_no_ledge_of_firered_s(tmp_path):
     for name in ("made001", "made002"):
         out = json.loads((tmp_path / "lg" / "layers" / (name + ".json")).read_text(encoding="utf-8"))
         assert not [a for a in out.get("acts", []) if 0x38 <= a["behavior"] <= 0x3F] and not out.get("blocked"), name
+
+
+def test_no_row_asks_a_ledge_of_firered_s_in_a_zone():
+    """D-1580: a zone has its own col_jump and no other; a row that keeps a way one way blocks it instead."""
+    asked = [(path.name, row["ledge"]) for path in sorted(pathlib.Path(ledges.__file__).with_name("rows").glob("*.json"))
+             for row in json.loads(path.read_text(encoding="utf-8"))["rows"] if "ledge" in row]
+    assert asked == []

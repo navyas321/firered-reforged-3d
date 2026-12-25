@@ -596,8 +596,52 @@ impl Laid {
             })
         };
         // No way ends on a door's or a pad's cell (the step onto it leaves the map) nor on one somebody stands on: to a free cell
-        // beside it, the nearest to where he is, and onto a door by the last step. Never the list's own steps on a made room.
-        go(to).or_else(|| {
+        // beside it, the nearest to where he is, and onto a door by the last step. Where there is none, the list's own steps are
+        // played, but never onto the player: they stop short of him.
+        let short_of_him = || {
+            let him = him?;
+            let (mut at, mut way) = (from, Vec::new());
+            for s in &walk.steps {
+                let step = match s.as_str() {
+                    "up" => NORTH,
+                    "down" => SOUTH,
+                    "left" => WEST,
+                    "right" => EAST,
+                    _ => return None,
+                };
+                at = at.offset(step);
+                if at == him {
+                    return Some(way);
+                }
+                way.push(step);
+            }
+            None
+        };
+        // FireRed's list comes in by its last straight run (Pewter's guide stops walking east and the player, a step behind, walks in
+        // behind him): the made way comes in by as much of that run as is walked, reached without crossing it, so that the walkers of
+        // one scene follow each other as FireRed's do and neither walks through the other at rest.
+        let by_the_run = || {
+            let last = walk.steps.last().filter(|_| beside.is_none())?;
+            let run = walk.steps.iter().rev().take_while(|s| *s == last).count() as i32;
+            let d = match last.as_str() {
+                "up" => NORTH,
+                "down" => SOUTH,
+                "left" => WEST,
+                "right" => EAST,
+                _ => return None,
+            };
+            let back = |k: i32| Cell(to.0 - d.0 * k, to.1 - d.1 * k);
+            (2..=run).rev().find_map(|k| {
+                if (0..=k).any(|i| !map.terrain_walkable(back(i)) || others.contains(&back(i)) || him == Some(back(i)) || map.warps.iter().any(|w| w.at == back(i))) {
+                    return None;
+                }
+                let shut: Vec<Cell> = people.iter().copied().chain((0..k).map(back)).collect();
+                let mut way = route::route_round(world, &at, place, Some(back(k)), &shut)?;
+                way.extend(std::iter::repeat_n(d, k as usize));
+                Some(way)
+            })
+        };
+        by_the_run().or_else(|| go(to)).or_else(|| {
             let door = map.warps.iter().any(|w| w.at == to);
             let mut sides = [NORTH, SOUTH, WEST, EAST].map(|d| (to.offset(d), d));
             sides.sort_by_key(|(c, _)| (c.0 - from.0).abs() + (c.1 - from.1).abs());
@@ -608,7 +652,7 @@ impl Laid {
                 }
                 Some(way)
             })
-        })
+        }).or_else(short_of_him)
     }
 
     /// `walk`, for one who comes to the player at `him`, among `others` standing on their cells.
@@ -2387,6 +2431,45 @@ mod tests {
         let goes = |movement: u32, him: Cell| laid.walk_to(&world, "town", 1, movement, Cell(0, 1), 3, him, &[]).unwrap_or_default().iter().fold(Cell(0, 1), |at, d| at.offset(*d));
         assert_eq!((goes(40, Cell(3, 1)), goes(40, Cell(4, 2))), (Cell(3, 2), Cell(4, 3)), "beside him, on whichever cell");
         assert_eq!(goes(50, Cell(3, 1)), Cell(2, 3), "a walk that says none goes to its written end");
+    }
+
+    /// pewter-2 and -9: FireRed's list ends walking east, and the walker behind comes in behind; cut straight to its end, the way of
+    /// one walked through the other. The made way comes in by the list's last straight run.
+    #[test]
+    fn a_scripted_walk_comes_in_by_its_list_s_last_straight_run() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 1, "movement": 95, "kind": "turn", "steps": ["up", "right", "right"], "ends": [{"from": [3, 3], "to": [3, 1]}]},
+            {"actor": 1, "movement": 96, "kind": "turn", "steps": ["up"], "ends": [{"from": [3, 3], "to": [3, 1]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let way = |movement: u32| laid.walk(&world, "town", 1, movement, Cell(3, 3), 3).expect("a way");
+        let run = way(95);
+        assert_eq!(run.iter().fold(Cell(3, 3), |at, d| at.offset(*d)), Cell(3, 1), "{run:?}");
+        assert!(run.ends_with(&[EAST, EAST]), "in from the west, as the list comes: {run:?}");
+        assert_eq!(way(96), vec![NORTH, NORTH], "a list with no run is walked as before");
+        // (somebody stands on the run: two cinnabar lists and any blocked run are walked by the shortest way, as before)
+        let held = laid.walk_to(&world, "town", 1, 95, Cell(3, 3), 3, Cell(4, 3), &[Cell(1, 1)]);
+        assert_eq!(held, Some(vec![NORTH, NORTH]), "no way in by the run: the shortest");
+    }
+
+    /// Cinnabar Gym's quiz 6: where no way is found, FireRed's own list is not played onto the player: it stops short of him, as his
+    /// trainer does on FireRed's map.
+    #[test]
+    fn a_scripted_walk_with_no_way_stops_short_of_the_player() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 1, "movement": 90, "kind": "short", "steps": ["right", "right"], "ends": [{"from": [0, 1], "to": [9, 9]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let way = |him: Cell| laid.walk_to(&world, "town", 1, 90, Cell(0, 1), 3, him, &[]);
+        assert_eq!(way(Cell(2, 1)), Some(vec![Cell(1, 0)]), "one step, short of him");
+        assert_eq!(way(Cell(1, 1)), Some(vec![]), "he stands where its first step goes");
+        assert_eq!(way(Cell(4, 3)), None, "nobody on its cells: the list as it is");
     }
 
     /// BUG-57e9ab0a: a person a script walks goes round the player, never through his cell (FireRed's RivalExit lists step aside first).

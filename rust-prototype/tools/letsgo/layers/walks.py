@@ -378,7 +378,8 @@ RANK = {"warp": 0, "sign": 1, "trigger": 2}
 
 def _laid(cell, place_events, plan, walked, limit=NEAR):
     """The zone's cell for a FireRed cell: as far from the nearest anchor's cell as FireRed's cell is from the anchor (a door before a person)."""
-    near = min((e for e in place_events if e["id"] in plan.cells),
+    # no hidden item is an anchor: its spot may stand for another place than its own (anchors.anchor)
+    near = min((e for e in place_events if e["id"] in plan.cells and not e["id"].startswith("hidden:")),
                key=lambda e: (abs(e["at"][0] - cell[0]) + abs(e["at"][1] - cell[1]), RANK.get(e["kind"], 3), e["id"]), default=None)
     if near is None or abs(near["at"][0] - cell[0]) + abs(near["at"][1] - cell[1]) > limit:
         return None
