@@ -717,8 +717,9 @@ mod tests {
     fn a_lit_look_reads_the_models_light() {
         let sun = Vec3::new(1., -1., 0.).normalize();
         assert_eq!(lit_way(Some([[0., -1., 0.], [0.; 3]]), sun), Vec3::NEG_Y);
-        assert_eq!(lit_way(None, sun), sun);
-        assert_eq!(lit_way(Some([[0.; 3]; 2]), sun), sun);
+        // Within a step of the last digit: the sun comes back normalized once more than it went in.
+        assert!(lit_way(None, sun).abs_diff_eq(sun, 1e-6));
+        assert!(lit_way(Some([[0.; 3]; 2]), sun).abs_diff_eq(sun, 1e-6));
         let by = LitBy { shade_range: 1.081, glint_range: 1.226, shade_table: Some("t".into()), ..LitBy::default() };
         let glowing = Glowing::default().lit_by(&by, 53.195, lit_way(Some([[0., -1., 0.], [0.; 3]]), sun));
         assert_eq!((glowing.light, glowing.mode.z, glowing.mode.w, glowing.shade.w, glowing.glint.w), (Vec4::new(0., -1., 0., 1.), 1., 53.195, 1.081, 1.226));
