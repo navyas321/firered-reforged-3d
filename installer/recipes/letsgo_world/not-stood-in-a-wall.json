@@ -1,0 +1,4 @@
+{"id":"not-stood-in-a-wall","areas":["t001r0301","t003gym01","t007gym01","t007r0102","t007r0103","t007r0803","t007r0804","t009r0202","t009r0204","t010champ04","t011r0501"],
+ "changes":"A cell of a room that lies in a wall and hides the player from the camera is not walked",
+ "gains":"The player no longer vanishes behind a wall at the edge of some rooms",
+ "at":"2.1.6"}
