@@ -47,5 +47,7 @@ Signs, bushes and trees standing in shade came out almost black; they keep their
 - In Vermilion City the gym's sign stands where a fir tree stood.
 - Rows of identical firs that stood across open roads (Routes 2, 9, 14 and 16, Cerulean City) are barriers now, so the view beyond is open.
 - On Route 12 no CUT tree stands in the sea or on the bridge.
+- CUT trees stand where Let's Go has its own, turned the same way; on Route 2 the tree no longer grows through the rope fence.
+- Cinnabar Gym: every quiz machine can be reached again.
 - The sleeping SNORLAX lies on its back.
 - In Viridian City the sign by the Pokémon Center stands on the ground, not inside the flower box.
