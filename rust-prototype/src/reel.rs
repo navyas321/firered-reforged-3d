@@ -906,6 +906,17 @@ pub(super) const TAKES: [Shot; 24] = [
     },
 ];
 
+/// What a cells file may also say of a take's view (film only, so that a new path needs no new build): "girl": true films GREEN; "yaw":
+/// [degrees at frame 0, degrees a frame, the frame it starts from]; "boom": cells; "camera": [angle, pitch] in radians.
+#[derive(Clone, Copy, Default)]
+struct FilmView {
+    girl: bool,
+    yaw: Option<(f32, f32, u32)>,
+    boom: Option<f32>,
+}
+
+static FILM_VIEW: std::sync::OnceLock<FilmView> = std::sync::OnceLock::new();
+
 /// `--reel-cells <file>`: the shot's places as the made world's layers hand them in, in the place of the table's: {"<shot>": {"start":
 /// [map, x, y], "waypoints": [[map, x, y]], "stand": [x, y], "face": [x, y], "at": [x, y]}}. Every place the shot has is given.
 fn on_made_cells(shot: &'static Shot, cells: &serde_json::Value) -> Result<&'static Shot, String> {
@@ -920,7 +931,16 @@ fn on_made_cells(shot: &'static Shot, cells: &serde_json::Value) -> Result<&'sta
         let map = v.get(0).and_then(|m| m.as_str()).ok_or_else(|| format!("--reel {name}: {what}: no map in the cells file"))?;
         Ok((&*Box::leak(map.to_owned().into_boxed_str()), cell(v, 1, what)?))
     };
+    let number = |v: &serde_json::Value, i: usize| v.get(i).and_then(|x| x.as_f64()).map(|x| x as f32);
     let mut made = shot.clone();
+    if let (Some(a), Some(p)) = (number(&row["camera"], 0), number(&row["camera"], 1)) {
+        made.camera = Some((a, p));
+    }
+    let _ = FILM_VIEW.set(FilmView {
+        girl: row["girl"].as_bool() == Some(true),
+        yaw: number(&row["yaw"], 0).zip(number(&row["yaw"], 1)).map(|(a, b)| (a, b, number(&row["yaw"], 2).unwrap_or(0.) as u32)),
+        boom: row["boom"].as_f64().map(|b| b as f32),
+    });
     made.start = spot(&row["start"], "start")?;
     let waypoints = row["waypoints"].as_array().filter(|w| w.len() == shot.waypoints.len())
         .ok_or_else(|| format!("--reel {name}: waypoints: the take walks to {} places", shot.waypoints.len()))?;
@@ -1261,6 +1281,17 @@ pub(super) fn drive(
     }
     // His walk ends inside a long cut: from frame 129 the camera goes on round him, so it is still moving when the cut ends.
     if shot.name == "cerulean-night" && rs.asked > 129 { view.yaw = ((rs.asked - 129) as f32 * 0.5).to_radians(); }
+    if let Some(asked) = FILM_VIEW.get().filter(|_| rs.stage != Stage::Setup) {
+        if asked.girl {
+            session.state.girl = true;
+        }
+        if let Some((from, a_frame, after)) = asked.yaw {
+            view.yaw = (from + a_frame * rs.asked.saturating_sub(after) as f32).to_radians();
+        }
+        if asked.boom.is_some() {
+            view.boom = asked.boom;
+        }
+    }
     if shot.name == "cerulean-hero" && rs.stage != Stage::Setup {
         view.boom = Some(5.);
         s.free.yaw = super::world_shots::camera_angle(180.) + std::f32::consts::PI;
