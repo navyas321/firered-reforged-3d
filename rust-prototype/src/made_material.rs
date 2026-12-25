@@ -8,22 +8,40 @@ use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin}
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
 use bevy::shader::{Shader, ShaderRef};
+use firered_native_prototype::made_move::LitBy;
 
 const SHADER: Handle<Shader> = uuid_handle!("2f8a6d51-7c34-4b0e-9d18-5a63c2e91b47");
 
 pub(super) const WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
 #import bevy_pbr::view_transformations::depth_ndc_to_view_z
-#import bevy_pbr::mesh_view_bindings::view
+#import bevy_pbr::mesh_view_bindings::{view, lights}
 
-struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32> };
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(3) var worn: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(4) var worn_sampler: sampler;
+// A lit mesh's own highlight (join.z), by the mesh's own places.
+@group(#{MATERIAL_BIND_GROUP}) @binding(6) var shine: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(7) var shine_sampler: sampler;
 // The scene's depth, copied after the see-through pass and read the frame after (scene_depth.rs).
 @group(#{MATERIAL_BIND_GROUP}) @binding(5) var depth: texture_depth_2d;
+
+// The third picture of a card laid apart.
+@group(#{MATERIAL_BIND_GROUP}) @binding(8) var last: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(9) var last_sampler: sampler;
+
+// The card's corner turned by minus `angle` about its middle, before a picture is laid on it.
+fn turned(uv: vec2<f32>, angle: f32) -> vec2<f32> {
+    if (angle == 0.0) {
+        return uv;
+    }
+    let c = vec2<f32>(uv.x - 0.5, 0.5 - uv.y);
+    let t = vec2<f32>(cos(angle) * c.x + sin(angle) * c.y, cos(angle) * c.y - sin(angle) * c.x);
+    return vec2<f32>(0.5 + t.x, 0.5 - t.y);
+}
 
 // A place in a picture by its wrap: 0 as it is (the sampler's), 1 mirrored, 2 repeated, 3 the edge drawn out.
 fn wrapped(x: f32, mode: f32) -> f32 {
@@ -47,15 +65,35 @@ fn laid(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>) -> vec2<f32> {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    // A shaped part's second places (join.z: the first picture is read at them; join.w: the second).
+    // A shaped part's second places (places.x: the first picture is read at them; places.y: the second).
 #ifdef VERTEX_UVS_B
     let second = in.uv_b;
 #else
     let second = in.uv;
 #endif
-    let one = textureSample(picture, picture_sampler, laid(select(in.uv, second, p.join.z > 0.5), p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
     // With no second picture the texture is plain white and changes nothing.
-    let two = textureSample(worn, worn_sampler, laid(select(in.uv, second, p.join.w > 0.5), p.over, p.wrap.zw));
+    var two = textureSample(worn, worn_sampler, laid(turned(select(in.uv, second, p.places.y > 0.5), p.turn.y), p.over, p.wrap.zw));
+    // shift.z above a half: the worn picture is no layer but a map that shifts where the first is read, by shift.xy.
+    var push = vec2<f32>(0.0);
+    if (p.shift.z > 0.5) {
+        push = (two.rg * 2.0 - 1.0) * p.shift.xy;
+        two = vec4<f32>(1.0);
+    }
+    // y 3: a lit mesh. What it wears is its light tables, read by how its face stands to the sun (1 facing it, 0 turned away),
+    // not a picture laid on it.
+    var table = vec2<f32>(0.0);
+    if (p.added.y > 2.5) {
+        var sun = vec3<f32>(0.0, 1.0, 0.0);
+        if (lights.n_directional_lights > 0u) {
+            sun = lights.directional_lights[0].direction_to_light;
+        }
+        let across = 0.5 + 0.5 * dot(normalize(in.world_normal), sun);
+        table = textureSampleLevel(worn, worn_sampler, vec2<f32>(across, 0.5), 0.0).rg;
+        two = vec4<f32>(1.0);
+    }
+    let one = textureSample(picture, picture_sampler, laid(turned(select(in.uv, second, p.places.x > 0.5), p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy) * p.cell.zw + p.cell.xy);
+    // (plain white where there is none)
+    let three = textureSample(last, last_sampler, laid(turned(in.uv, p.turn.z), p.third, p.third_wrap.xy));
     var t = one * two;
     // x: the second picture's alpha is added to the first's (1) or taken from it (2), not multiplied.
     if (p.join.x > 1.5) {
@@ -69,9 +107,30 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if (p.join.y > 0.5) {
         t = vec4<f32>(min(one.rgb + two.rgb, vec3<f32>(1.0)), t.a);
     }
+    // The third joins what the two made: z its alpha, w its colour, each multiplied (0), added (1) or taken away (2).
+    let joined = t;
+    if (p.third_wrap.z > 1.5) {
+        t.a = clamp(joined.a - three.a, 0.0, 1.0);
+    } else if (p.third_wrap.z > 0.5) {
+        t.a = min(joined.a + three.a, 1.0);
+    } else {
+        t.a = joined.a * three.a;
+    }
+    if (p.third_wrap.w > 1.5) {
+        t = vec4<f32>(max(joined.rgb - three.rgb, vec3<f32>(0.0)), t.a);
+    } else if (p.third_wrap.w > 0.5) {
+        t = vec4<f32>(min(joined.rgb + three.rgb, vec3<f32>(1.0)), t.a);
+    } else {
+        t = vec4<f32>(joined.rgb * three.rgb, t.a);
+    }
     // y: how the two colours meet the picture: 0 mixed by it, 1 the first times it, 2 that plus the second.
     var colour = mix(p.second.rgb, p.first.rgb, t.rgb);
-    if (p.added.y > 1.5) {
+    if (p.added.y > 2.5) {
+        colour = mix(p.second.rgb, p.first.rgb, table.x) * t.rgb + vec3<f32>(table.y);
+        if (p.join.z > 0.5) {
+            colour += vec3<f32>(textureSampleLevel(shine, shine_sampler, in.uv, 0.0).r);
+        }
+    } else if (p.added.y > 1.5) {
         colour = p.first.rgb * t.rgb + p.second.rgb;
     } else if (p.added.y > 0.5) {
         colour = p.first.rgb * t.rgb;
@@ -160,6 +219,15 @@ pub(super) struct Particle {
     /// x: the cells over which the particle thins as the solid scene comes up behind it (0: it does not). y: it lies in the made
     /// world. z, w: its fade by the view angle.
     pub soft: Vec4,
+    /// xy: how far the worn picture shifts where the first is read; z above a half: it does.
+    pub shift: Vec4,
+    /// x, y: the first, the second picture is read at a mesh's second places.
+    pub places: Vec4,
+    /// How the third picture lies; how far each of the three is turned (x, y, z, radians); the third's wraps (x, y) and how its
+    /// alpha (z) and colour (w) join.
+    pub third: Vec4,
+    pub turn: Vec4,
+    pub third_wrap: Vec4,
 }
 
 /// The colour of a laid-over card: a soft card of the made world (`world` 1) holds none over white, as Let's Go's picture
@@ -167,6 +235,26 @@ pub(super) struct Particle {
 #[cfg(test)]
 pub(super) fn world_cut(colour: [f32; 3], soft: f32, world: f32, laid: f32) -> [f32; 3] {
     if soft > 0. && world > 0.5 && !(0.5..=2.5).contains(&laid) { colour.map(|c| c.min(1.)) } else { colour }
+}
+
+/// The shader's `turned`, for the tests: where on the unturned card the place `uv` of a card turned by `angle` reads.
+#[cfg(test)]
+fn turned(uv: [f32; 2], angle: f32) -> [f32; 2] {
+    let c = [uv[0] - 0.5, 0.5 - uv[1]];
+    let t = [angle.cos() * c[0] + angle.sin() * c[1], angle.cos() * c[1] - angle.sin() * c[0]];
+    [0.5 + t[0], 0.5 - t[1]]
+}
+
+#[cfg(test)]
+mod turn_tests {
+    #[test]
+    fn a_quarter_turn_lays_the_pictures_across_along_the_cards_down() {
+        for down in [0.1, 0.5, 0.9] {
+            let [across, _] = super::turned([0.3, down], std::f32::consts::FRAC_PI_2);
+            assert!((across - (1. - down)).abs() < 1e-5, "{down} {across}");
+        }
+        assert_eq!(super::turned([0.3, 0.7], 0.), [0.3, 0.7]);
+    }
 }
 
 /// What `world_cut` takes off a world mist card's colour goes into its cover: cover times the largest channel as the colour
@@ -206,6 +294,13 @@ pub(super) struct TwoColour {
     #[texture(3)]
     #[sampler(4)]
     pub worn: Option<Handle<Image>>,
+    /// A lit mesh's own highlight.
+    #[texture(6)]
+    #[sampler(7)]
+    pub shine: Option<Handle<Image>>,
+    #[texture(8)]
+    #[sampler(9)]
+    pub last: Option<Handle<Image>>,
     /// No depth test.
     pub through: bool,
     /// The scene's depth (`scene_depth`), read by a soft particle alone.
@@ -244,10 +339,16 @@ pub(super) const GLOW_WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
 #import bevy_pbr::mesh_view_bindings::view
 
-struct Glow { colour: vec4<f32>, rim: vec4<f32>, mode: vec4<f32> };
+struct Glow { colour: vec4<f32>, rim: vec4<f32>, mode: vec4<f32>, shade: vec4<f32>, glint: vec4<f32>, last: vec4<f32>, light: vec4<f32>, gloss: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Glow;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(3) var shade_table: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(4) var shade_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(5) var glint_table: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(6) var glint_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(7) var gloss_picture: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(8) var gloss_sampler: sampler;
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
@@ -258,19 +359,111 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (colour.a < p.mode.x) {
         discard;
     }
+    // A part with its own tables (light.w): shade and highlight by how squarely it faces the light, the eye taking no part;
+    // then the edge, held under one; then the last colour. The surface's direction is not turned over for a back face.
+    if (p.light.w > 0.5) {
+        let n = normalize(in.world_normal);
+        let toward = dot(n, -p.light.xyz);
+        let h = clamp(0.5 * toward + 0.5, 0.0, 1.0);
+        var s = clamp(toward, 0.0, 1.0);
+        if (p.mode.z > 0.5) {
+            s = textureSampleLevel(shade_table, shade_sampler, vec2<f32>(h / p.shade.w, 0.5 / f32(textureDimensions(shade_table).y)), 0.0).r;
+        }
+        let shade = clamp(p.shade.rgb + s * (vec3<f32>(1.0) - p.shade.rgb), vec3<f32>(0.0), vec3<f32>(1.0));
+        let g = textureSampleLevel(glint_table, glint_sampler, vec2<f32>(h * p.glint.w, 0.5 / f32(textureDimensions(glint_table).y)), 0.0).r;
+        var lit = clamp(colour.rgb * shade + clamp(g * p.glint.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(0.0), vec3<f32>(1.0));
+        let eye = normalize(view.world_position - in.world_position.xyz);
+        // The gloss (gloss.x its power, gloss.w: it has one): the light mirrored at the surface, met by the eye.
+        if (p.gloss.w > 0.5) {
+            let mirrored = 2.0 * toward * n + p.light.xyz;
+            var at = vec2<f32>(0.0);
+#ifdef VERTEX_UVS_A
+            at = in.uv;
+#endif
+            let t = textureSampleLevel(gloss_picture, gloss_sampler, at, 0.0);
+            lit = clamp(lit + t.rgb * pow(clamp(dot(mirrored, eye), 0.0, 1.0), p.gloss.x) * clamp(toward, 0.0, 1.0) * t.a, vec3<f32>(0.0), vec3<f32>(1.0));
+        }
+        let seen = max(dot(n, eye), 0.0);
+        lit += min(p.mode.w * pow(select(1.0 - seen, seen, p.mode.y > 0.5), p.rim.w), 1.0) * p.rim.rgb;
+        return vec4<f32>(lit + p.last.rgb, colour.a);
+    }
     let facing = abs(dot(normalize(in.world_normal), normalize(view.world_position - in.world_position.xyz)));
     let edge = pow(clamp(select(1.0 - facing, facing, p.mode.y > 0.5), 0.0, 1.0), p.rim.w);
     return vec4<f32>(colour.rgb + p.rim.rgb * edge, colour.a);
 }
 "#;
 
-#[derive(Clone, Debug, ShaderType)]
+#[derive(Clone, Debug, Default, ShaderType)]
 pub(super) struct Glowing {
     pub colour: Vec4,
     /// The colour added at the edge; w: how fast it falls off.
     pub rim: Vec4,
-    /// x: the alpha under which nothing is drawn; y above a half: the rim lights where the surface faces the eye instead.
+    /// x: the alpha under which nothing is drawn; y above a half: the rim lights where the surface faces the eye instead;
+    /// z above a half: it has a shade table; w: the rim's strength, held under one (both for a lit part alone).
     pub mode: Vec4,
+    /// The shade's colour, and the range its table is read by.
+    pub shade: Vec4,
+    /// The highlight's colour, and the range its table is read by.
+    pub glint: Vec4,
+    pub last: Vec4,
+    /// The way the light travels; w above a half: the part is lit by its tables.
+    pub light: Vec4,
+    /// x: the gloss's power; w above a half: it has one.
+    pub gloss: Vec4,
+}
+
+impl Glowing {
+    /// The numbers of a part lit by its tables, under a light that travels `way`.
+    pub(super) fn lit_by(mut self, by: &LitBy, gain: f32, way: Vec3) -> Glowing {
+        self.mode.z = if by.shade_table.is_some() { 1. } else { 0. };
+        self.mode.w = gain;
+        self.shade = Vec3::from(by.shade).extend(by.shade_range);
+        self.glint = Vec3::from(by.glint).extend(by.glint_range);
+        self.last = Vec3::from(by.last).extend(0.);
+        self.light = way.extend(1.);
+        self.gloss = Vec4::new(by.gloss_power, 0., 0., if by.gloss.is_some() { 1. } else { 0. });
+        self
+    }
+}
+
+/// The gloss added at a point: the picture times the mirrored light met by the eye, to `power`, times how squarely it faces the light.
+#[cfg(test)]
+pub(super) fn gloss_at(normal: Vec3, light: Vec3, eye: Vec3, power: f32) -> f32 {
+    let toward = normal.dot(-light);
+    let mirrored = 2. * toward * normal + light;
+    mirrored.dot(eye).clamp(0., 1.).powf(power) * toward.clamp(0., 1.)
+}
+
+/// The way the one light of a part with tables travels: the move's own on that model while one is on (its first), else the
+/// battle's sun, which lights the Pokemon beside it (ours: Let's Go's battle light is not found in its files).
+pub(super) fn lit_way(model: Option<[[f32; 3]; 2]>, sun: Vec3) -> Vec3 {
+    model.map(|[first, _]| Vec3::from(first)).filter(|v| *v != Vec3::ZERO).unwrap_or(sun).normalize_or(Vec3::NEG_Y)
+}
+
+#[cfg(test)]
+pub(super) fn half_light(facing: f32) -> f32 {
+    (0.5 * facing + 0.5).clamp(0., 1.)
+}
+
+/// Where the highlight's table is read (held at its end, as its wrap says).
+#[cfg(test)]
+pub(super) fn glint_at(h: f32, range: f32) -> f32 {
+    (h * range).min(1.)
+}
+
+#[cfg(test)]
+pub(super) fn shade_at(h: f32, range: f32) -> f32 {
+    (h / range).min(1.)
+}
+
+#[cfg(test)]
+pub(super) fn lit_colour(base: [f32; 3], shade: [f32; 3], s: f32, glint: [f32; 3], g: f32) -> [f32; 3] {
+    std::array::from_fn(|i| (base[i] * (shade[i] + s * (1. - shade[i])).clamp(0., 1.) + (g * glint[i]).clamp(0., 1.)).clamp(0., 1.))
+}
+
+#[cfg(test)]
+pub(super) fn rim_share(gain: f32, power: f32, f: f32) -> f32 {
+    (gain * f.powf(power)).min(1.)
 }
 
 /// What a `Glow`'s pipeline depends on: whether it is laid over everything.
@@ -295,6 +488,16 @@ pub(super) struct Glow {
     #[texture(1)]
     #[sampler(2)]
     pub picture: Option<Handle<Image>>,
+    /// The tables of a lit part.
+    #[texture(3)]
+    #[sampler(4)]
+    pub shade_table: Option<Handle<Image>>,
+    #[texture(5)]
+    #[sampler(6)]
+    pub glint_table: Option<Handle<Image>>,
+    #[texture(7)]
+    #[sampler(8)]
+    pub gloss: Option<Handle<Image>>,
     pub alpha: AlphaMode,
 }
 
@@ -319,47 +522,140 @@ impl Material for Glow {
 
 const BEND_SHADER: Handle<Shader> = uuid_handle!("6c1e9b52-04a7-4d3f-8e56-1b9a7f2c4d08");
 
-/// The scene's own colour, taken from a little beside where the particle stands: the offset is the map's red and green about
-/// their middle, fading to nothing at the particle's rim, so no edge of it shows. How far the game's strength reaches is not
-/// known: a share `REACH` of it is taken for the picture's width.
+/// The scene's own colour, taken from beside where the particle stands, by the map's red and green about their middle
+/// (made_move.rs, `bend_shift`, is the same sum).
+/// Let's Go's (`strength.w`, its reach, above 0): the file's own strength over its life, the mask's alpha scaling the shift where
+/// the file says and laid as the particle's alpha, the particle's colour on what is read.
+/// Brilliant Diamond's: fading to nothing at the particle's rim, so no edge of it shows, a quarter of the picture at full strength
+/// (how far its strength reaches is not read).
 pub(super) const BEND_WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
-#import bevy_pbr::mesh_view_bindings::{view, view_transmission_texture, view_transmission_sampler}
+#import bevy_pbr::mesh_view_bindings::view
+#import bevy_pbr::view_transformations::depth_ndc_to_view_z
 
-struct Bend { strength: vec4<f32>, cell: vec4<f32> };
+struct Bend { strength: vec4<f32>, cell: vec4<f32>, colour: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, mode: vec4<f32>, dark: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Bend;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
+// With no mask the texture is plain white.
+@group(#{MATERIAL_BIND_GROUP}) @binding(3) var mask: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(4) var mask_sampler: sampler;
+// What scales the shift where it is masked: the mask itself, or the further pictures' own product.
+@group(#{MATERIAL_BIND_GROUP}) @binding(5) var shifting: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(6) var shifting_sampler: sampler;
+// The scene with everything of it drawn, copied this frame (bend_layer.rs).
+@group(#{MATERIAL_BIND_GROUP}) @binding(7) var scene: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(8) var scene_sampler: sampler;
 
-// A stand-in: no field of the material says how far its strength reaches (the game's shader does, and it is not read).
-const REACH: f32 = 0.25;
+// A place in a picture by its wrap: 0 as it is (the sampler's), 1 mirrored, 2 repeated, 3 the edge drawn out.
+fn wrapped(x: f32, mode: f32) -> f32 {
+    if (mode > 2.5) {
+        return clamp(x, 0.0, 1.0);
+    }
+    if (mode > 1.5) {
+        return fract(x);
+    }
+    if (mode > 0.5) {
+        return 1.0 - abs(fract(x * 0.5) * 2.0 - 1.0);
+    }
+    return x;
+}
+
+fn laid(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>) -> vec2<f32> {
+    let at = uv * lie.xy + lie.zw;
+    return vec2<f32>(wrapped(at.x, wrap.x), wrapped(at.y, wrap.y));
+}
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    let screen = (in.position.xy - view.viewport.xy) / view.viewport.zw;
+    if (p.strength.w > 0.0) {
+        let t = textureSample(picture, picture_sampler, laid(in.uv, p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
+        let worn = textureSample(mask, mask_sampler, laid(in.uv, p.over, p.wrap.zw));
+        let scale = textureSample(shifting, shifting_sampler, laid(in.uv, p.over, p.wrap.zw)).a;
+        let m = worn.a;
+        var push = (t.rg * 2.0 - 1.0) * p.strength.xy * (p.strength.w * p.strength.z * t.a);
+        if (p.mode.x > 0.5) {
+            push *= scale;
+        }
+        let metres = max(-depth_ndc_to_view_z(in.position.z), 0.01);
+        let alpha = clamp(m * p.colour.a, 0.0, 1.0);
+        if (alpha <= 0.0) {
+            discard;
+        }
+        var seen = textureSampleLevel(scene, scene_sampler, screen + push / (metres * 100.0), 0.0).rgb;
+        // Two colours (mode.z): the scene and the picture's colour, from the second colour to the first (`made_move::bend_colour`).
+        if (p.mode.z > 0.5) {
+            seen = p.dark.rgb + (seen + worn.rgb) * (p.colour.rgb - p.dark.rgb);
+        } else {
+            seen *= p.colour.rgb;
+        }
+        // An added one is given multiplied by its own alpha, with none to cover what is behind.
+        if (p.mode.y > 0.5) {
+            return vec4<f32>(seen * alpha, 0.0);
+        }
+        return vec4<f32>(seen, alpha);
+    }
     let t = textureSample(picture, picture_sampler, in.uv * p.cell.zw + p.cell.xy);
     let fade = clamp(1.0 - length(in.uv * 2.0 - 1.0), 0.0, 1.0);
-    let screen = (in.position.xy - view.viewport.xy) / view.viewport.zw;
-    let off = (t.rg - 0.5) * p.strength.xy * p.strength.z * fade * REACH;
-    return vec4<f32>(textureSampleLevel(view_transmission_texture, view_transmission_sampler, screen + off, 0.0).rgb, 1.0);
+    let off = (t.rg - 0.5) * p.strength.xy * p.strength.z * fade * 0.25;
+    return vec4<f32>(textureSampleLevel(scene, scene_sampler, screen + off, 0.0).rgb, 1.0);
 }
 "#;
 
 #[derive(Clone, Debug, ShaderType)]
 pub(super) struct Bending {
-    /// x, y: how strongly across and down; z: how much of the particle is left (its alpha).
+    /// x, y: how strongly across and down; z: the strength now (Brilliant Diamond's: the particle's alpha); w: how far it reaches
+    /// in Let's Go's units (0: Brilliant Diamond's sum).
     pub strength: Vec4,
     /// The cell's corner and size in the picture.
     pub cell: Vec4,
+    /// The particle's colour and alpha.
+    pub colour: Vec4,
+    /// How the map and the mask lie, and their wraps.
+    pub lie: Vec4,
+    pub over: Vec4,
+    pub wrap: Vec4,
+    /// x above a half: the mask scales the shift too; y: added, not laid over; z: two colours.
+    pub mode: Vec4,
+    /// The second colour.
+    pub dark: Vec4,
 }
 
-/// A particle that bends what is behind it (made_move.rs, `bend`): drawn after the solid scene, from a copy of it.
+/// What a bending material's pipeline depends on: whether it is laid over everything.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct BendKey {
+    through: bool,
+}
+
+impl From<&Bend> for BendKey {
+    fn from(m: &Bend) -> Self {
+        BendKey { through: m.through }
+    }
+}
+
+/// A particle that bends what is behind it (made_move.rs, `bend`): drawn after everything else, from a copy of it (bend_layer.rs).
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+#[bind_group_data(BendKey)]
 pub(super) struct Bend {
     #[uniform(0)]
     pub bending: Bending,
     #[texture(1)]
     #[sampler(2)]
     pub map: Handle<Image>,
+    #[texture(3)]
+    #[sampler(4)]
+    pub mask: Option<Handle<Image>>,
+    /// What scales the shift where it is masked (with no picture of its own for it, the mask).
+    #[texture(5)]
+    #[sampler(6)]
+    pub scale: Option<Handle<Image>>,
+    /// The copy of the scene's colour (`bend_layer::SCENE_COLOUR`).
+    #[texture(7)]
+    #[sampler(8)]
+    pub scene: Handle<Image>,
+    /// No depth test.
+    pub through: bool,
 }
 
 impl Material for Bend {
@@ -367,15 +663,22 @@ impl Material for Bend {
         BEND_SHADER.into()
     }
 
-    fn reads_view_transmission_texture(&self) -> bool {
-        true
+    fn alpha_mode(&self) -> AlphaMode {
+        match (self.bending.strength.w > 0., self.bending.mode.y > 0.5) {
+            (false, _) => AlphaMode::Opaque,
+            (true, true) => AlphaMode::Add,
+            (true, false) => AlphaMode::Blend,
+        }
     }
 
-    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         // It hides nothing behind it, and is seen from both sides.
         descriptor.primitive.cull_mode = None;
         if let Some(depth) = descriptor.depth_stencil.as_mut() {
             depth.depth_write_enabled = false;
+            if key.bind_group_data.through {
+                depth.depth_compare = bevy::render::render_resource::CompareFunction::Always;
+            }
         }
         Ok(())
     }
@@ -432,8 +735,63 @@ mod tests {
 
     #[test]
     fn a_sheet_with_no_depth_test_is_laid_over_everything() {
-        let glow = |through| Glow { through, glowing: Glowing { colour: Vec4::ONE, rim: Vec4::ZERO, mode: Vec4::ZERO }, picture: None, alpha: AlphaMode::Blend };
+        let glow = |through| Glow { through, glowing: Glowing { colour: Vec4::ONE, ..default() }, picture: None, shade_table: None, glint_table: None, gloss: None, alpha: AlphaMode::Blend };
         assert!(GlowKey::from(&glow(true)).through && !GlowKey::from(&glow(false)).through);
+    }
+
+    #[test]
+    fn a_lit_part_is_read_by_how_squarely_it_faces_the_light() {
+        assert_eq!([half_light(1.), half_light(0.), half_light(-1.), half_light(0.63)], [1., 0.5, 0., 0.815]);
+        assert_eq!((glint_at(0.816, 1.226), glint_at(0.5, 0.725)), (1., 0.3625));
+        assert!((glint_at(0.5, 1.226) - 0.613).abs() < 1e-6);
+        assert!((shade_at(1., 1.081) - 0.925).abs() < 1e-3);
+        assert_eq!((shade_at(0.5, 0.442), shade_at(0.5, 1.)), (1., 0.5));
+    }
+
+    #[test]
+    fn a_lit_colour_is_the_base_shaded_and_the_highlight_added() {
+        let (base, shade, glint) = ([0.791, 0.191, 0.022], [0.336; 3], [1.0, 0.448, 0.127]);
+        for (got, want) in lit_colour(base, shade, 0., glint, 1.).into_iter().zip([1.0, 0.5122, 0.1344]) {
+            assert!((got - want).abs() < 1e-3, "{got} {want}");
+        }
+        for (got, want) in lit_colour(base, shade, 1., glint, 0.).into_iter().zip(base) {
+            assert!((got - want).abs() < 1e-6);
+        }
+        assert_eq!(lit_colour([0.9; 3], [1.; 3], 1., [0.5; 3], 1.), [1.; 3]);
+    }
+
+    #[test]
+    fn the_gloss_shines_where_the_mirrored_light_meets_the_eye() {
+        // Light straight down, a level surface, the eye straight above: the whole gloss; the eye level with it: none.
+        assert_eq!((gloss_at(Vec3::Y, Vec3::NEG_Y, Vec3::Y, 3.), gloss_at(Vec3::Y, Vec3::NEG_Y, Vec3::X, 3.)), (1., 0.));
+        assert_eq!(gloss_at(Vec3::Y, Vec3::Y, Vec3::Y, 3.), 0., "lit from behind");
+        assert!(GLOW_WGSL.contains("let mirrored = 2.0 * toward * n + p.light.xyz;") && GLOW_WGSL.contains("textureSampleLevel(gloss_picture"));
+    }
+
+    #[test]
+    fn a_lit_parts_edge_is_held_under_one() {
+        assert_eq!((rim_share(53.195, 25.977, 1.), rim_share(1.5, 2., 1.), rim_share(1.5, 2., 0.5)), (1., 1., 0.375));
+    }
+
+    #[test]
+    fn a_lit_look_reads_the_models_light() {
+        let sun = Vec3::new(1., -1., 0.).normalize();
+        assert_eq!(lit_way(Some([[0., -1., 0.], [0.; 3]]), sun), Vec3::NEG_Y);
+        // Within a step of the last digit: the sun comes back normalized once more than it went in.
+        assert!(lit_way(None, sun).abs_diff_eq(sun, 1e-6));
+        assert!(lit_way(Some([[0.; 3]; 2]), sun).abs_diff_eq(sun, 1e-6));
+        let by = LitBy { shade_range: 1.081, glint_range: 1.226, shade_table: Some("t".into()), ..LitBy::default() };
+        let glowing = Glowing::default().lit_by(&by, 53.195, lit_way(Some([[0., -1., 0.], [0.; 3]]), sun));
+        assert_eq!((glowing.light, glowing.mode.z, glowing.mode.w, glowing.shade.w, glowing.glint.w), (Vec4::new(0., -1., 0., 1.), 1., 53.195, 1.081, 1.226));
+    }
+
+    #[test]
+    fn the_shader_reads_both_tables_and_adds_the_highlight_before_the_edge() {
+        let shade = GLOW_WGSL.find("textureSampleLevel(shade_table").expect("the shade's read");
+        let glint = GLOW_WGSL.find("textureSampleLevel(glint_table").expect("the highlight's read");
+        let added = GLOW_WGSL.find("clamp(g * p.glint.rgb").expect("the highlight added");
+        let edge = GLOW_WGSL.find("lit += min(p.mode.w * pow(").expect("the edge");
+        assert!(shade < glint && glint < added && added < edge && edge < GLOW_WGSL.find("lit + p.last.rgb").unwrap());
     }
 
     #[test]

@@ -984,3 +984,13 @@ def test_a_person_stands_in_no_wall_part_named_with_its_zone():
     wall = [{"name": "t001_room/wall_t001", "cells": [[4, 1]]}]
     assert anchors.off_furniture(place, cells, walked, grid, wall, (0, 0)) == ["npc:1"]
     assert cells["npc:1"] == (3, 1)
+
+
+def test_who_stands_at_the_player_s_side_in_a_scene_stands_there_on_the_made_floor():
+    """Oak's lab: FireRed has BLUE at RED's left hand under OAK; ours had him behind a shelf at (9,14) (BUG-5e1a7b80)."""
+    place = {"npcs": [{"local_id": 4, "at": [6, 3]}, {"local_id": 8, "at": [5, 4]}]}
+    found = type("Found", (), {"walks": [{"actor": 255, "steps": ["up"] * 8, "ends": [((6, 12), (6, 4))]}]})()
+    cells = {"npc:4": (13, 13), "npc:8": (9, 14)}
+    walked = {(x, y) for x in range(8, 16) for y in range(10, 19)}
+    assert anchors.at_the_players_side(place, cells, walked, found) == ["npc:8"] and cells["npc:8"] == (12, 14)
+    assert anchors.at_the_players_side(place, cells, walked, found) == []

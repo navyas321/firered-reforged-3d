@@ -1,5 +1,4 @@
 {"zone": "t007r0804", "firered": "rocket_hideout_b4f", "rows": [
- {"block": [[11, 18], [12, 19], [13, 19]], "what": "wall", "why": "the lift's hall and the stairs' side are two rooms in FireRed: the LIFT KEY is on the stairs' side and the lift needs it"},
  {"event": "warp:20,23", "cell": [14, 15], "why": "the lift opens into its own hall, not on the stairs side"},
  {"event": "warp:21,23", "cell": [14, 15], "why": "the lift opens into its own hall, not on the stairs side"},
  {"event": "npc:5", "cell": [11, 15], "why": "a door guard beside the shutter, on the lift's side"},

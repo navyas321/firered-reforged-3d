@@ -1179,6 +1179,7 @@ def lay(world, maps, field=None, hand=None, only=None):
     import rooms
 
     rooms.part(maps, zones, mine)      # rooms FireRed parts are not one floor
+    named = rooms.square_standing(maps, zones, mine)
     for layer in mine if field else ():  # after everyone stands where he stays: a script's seats keep clear of them
         place, rows = maps[layer["firered"]], zones[layer["zone"]]["cells"]
         seats = walks.read(place, field).seats if layer.get("named") else set()
@@ -1192,4 +1193,4 @@ def lay(world, maps, field=None, hand=None, only=None):
             continue
         with open(os.path.join(world, "layers", name), "w", encoding="utf-8", newline="\n") as f:
             json.dump(data, f, separators=(",", ":"))
-    return ["a gate walked round: %s (%s): %s" % one for one in sorted(set(left))]
+    return named + ["a gate walked round: %s (%s): %s" % one for one in sorted(set(left))]

@@ -52,6 +52,7 @@ pub mod actors;
 pub mod added_ids;
 pub mod warp_fx;
 pub mod swim;
+pub mod battle_sea;
 pub mod escape;
 pub mod photo;
 pub mod town_map;
@@ -254,7 +255,6 @@ pub mod people_spacing;
 pub mod floor_geom;
 pub mod cell_kinds;
 pub mod stair_lanes;
-pub mod open_sky;
 pub mod furniture_plan;
 pub mod reach;
 pub mod diploma;
@@ -504,6 +504,10 @@ impl Map {
     /// Whether a counter tile is next to `at` (the person stands behind a counter).
     fn behind_counter(&self, at: Cell) -> bool {
         [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().any(|d| self.behavior(at.offset(*d)) == MB_COUNTER)
+    }
+    /// Whether a counter stands between the person on `at` and a cell a player can talk to them from.
+    pub(crate) fn served_across_a_counter(&self, at: Cell) -> bool {
+        [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().any(|&d| self.behavior(at.offset(d)) == MB_COUNTER && self.terrain_walkable(at.offset(d).offset(d)))
     }
     /// The service a person gives, decided by what they are (their sprite, a counter in front of them),
     /// not by a list of towns, so every nurse and every shop clerk counts (D-41).
@@ -1014,14 +1018,17 @@ pub const MB_STRENGTH_BUTTON: u16 = 0x20;
 /// MB_WATERFALL: surfable, but never fished (CanFish refuses it first).
 pub const MB_WATERFALL: u16 = 0x13;
 
-/// SV-7: the secondary tilesets drawn under the open sky, whatever the map type (tools/letsgo/stand_in.py SKY_TILESETS).
-pub const OPEN_SKY_TILESETS: [&str; 5] = [
-    "secondary/sevii_islands_123",
-    "secondary/sevii_islands_45",
-    "secondary/sevii_islands_67",
-    "secondary/berry_forest",
-    "secondary/viridian_forest",
-];
+/// The one table of the open sky, the maker's too (tools/letsgo/open_sky.py): the secondary tilesets drawn out of doors whatever the
+/// map type, and the tiles of FireRed's that are sky.
+#[derive(serde::Deserialize)]
+struct SkyTable {
+    tilesets: Vec<String>,
+    tiles: Vec<(String, u16)>,
+}
+fn sky_table() -> &'static SkyTable {
+    static TABLE: std::sync::OnceLock<SkyTable> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| serde_json::from_str(include_str!("../tools/letsgo/open_sky.json")).expect("open_sky.json"))
+}
 
 impl Map {
     /// A place with nothing on it: the grid `tiles` with every cell open, no doors, joins or people.
@@ -1083,12 +1090,26 @@ impl Map {
         }
         matches!(self.map_type.as_str(), "MAP_TYPE_ROUTE" | "MAP_TYPE_TOWN" | "MAP_TYPE_UNDERWATER" | "MAP_TYPE_CITY" | "MAP_TYPE_OCEAN_ROUTE")
     }
-    /// SV-7: closed over, with no sky and the light of a room or a cave: a room (FireRed's indoor mark), or a place under the
-    /// ground (MAP_TYPE_UNDERGROUND) on a tileset that is not drawn under the open sky. The sky goes by the tileset, not the map
-    /// type: Mt. Ember's summit is UNDERGROUND on the islands' outdoor tileset and stands under the sky.
+    /// Closed over, with no sky and the light of a room or a cave.
     pub fn closed_over(&self) -> bool {
-        (self.indoor && !self.on_the_sea())
-            || (self.map_type == "MAP_TYPE_UNDERGROUND" && !self.tilesets.get(1).is_some_and(|t| OPEN_SKY_TILESETS.contains(&t.as_str())))
+        !self.open_sky()
+    }
+    /// Under the open sky: out of doors by its type, on the sea, under the ground on a tileset drawn out of doors (Mt. Ember's
+    /// summit), or with the sky for its border (the summit of Navel Rock, the roofs). FireRed's map type does not say it.
+    pub fn open_sky(&self) -> bool {
+        const SECOND: u16 = 640;      // the first metatile of a map's second tileset
+        let table = sky_table();
+        let sky_tile = |&word: &u16| {
+            let tile = word & 0x3FF;
+            self.tilesets.get((tile >= SECOND) as usize).is_some_and(|t| table.tiles.iter().any(|(set, id)| set == t && *id == tile))
+        };
+        let indoors = self.indoor && !self.on_the_sea();
+        let rock = self.map_type == "MAP_TYPE_UNDERGROUND" && !self.tilesets.get(1).is_some_and(|t| table.tilesets.contains(t));
+        self.border.len() == 4 && self.border.iter().all(sky_tile) || !(indoors || rock)
+    }
+    /// A cave by FireRed's type with rock over it: the cave's camera and far battle set.
+    pub fn under_rock(&self) -> bool {
+        self.map_type == "MAP_TYPE_UNDERGROUND" && !self.open_sky()
     }
     /// A dock or a ship's deck: FireRed's map type calls it a room, but it holds the sea, and a gym's pool is not the sea.
     pub fn on_the_sea(&self) -> bool {
@@ -2606,11 +2627,11 @@ mod tests {
         // Out of doors though FireRed's map type calls them a room (docks, the ship's deck, the roofs), or a cave type (Ember's summit).
         let also = ["SSAnne_Exterior", "SSAnne_Deck", "OneIsland_Harbor", "TwoIsland_Harbor", "ThreeIsland_Harbor", "FourIsland_Harbor", "FiveIsland_Harbor",
             "SixIsland_Harbor", "SevenIsland_Harbor", "NavelRock_Harbor", "BirthIsland_Harbor", "CeladonCity_Condominiums_Roof",
-            "CeladonCity_DepartmentStore_Roof", "TrainerTower_Roof", "MtEmber_Summit"];
+            "CeladonCity_DepartmentStore_Roof", "TrainerTower_Roof", "MtEmber_Summit", "NavelRock_Summit"];
         let (mut dark, mut bright) = (Vec::new(), Vec::new());
         for m in &world.maps {
             let want = m.outdoors() || also.contains(&m.source.as_str());
-            let got = !m.closed_over() || crate::open_sky::under_sky(m);
+            let got = m.open_sky();
             if want && !got { dark.push(m.source.clone()); }
             if got && !want { bright.push(m.source.clone()); }
         }
@@ -3001,6 +3022,22 @@ mod tests {
             m.map_type = kind.into();
             assert!(!m.closed_over(), "{kind}");
         }
+    }
+    /// FireRed says a place stands under the open sky by its border block, what it draws past the edge: four sky tiles.
+    #[test]
+    fn a_border_of_sky_tiles_is_the_open_sky() {
+        let at = |second: &str, kind: &str, border: [u16; 4]| {
+            let mut m = Map::test_grid(1, 1, |_| false);
+            m.map_type = kind.into();
+            m.indoor = kind == "MAP_TYPE_INDOOR";
+            m.tilesets = vec!["primary/general".into(), format!("secondary/{second}")];
+            m.border = border.to_vec();
+            m.open_sky()
+        };
+        assert!(at("navel_rock", "MAP_TYPE_UNDERGROUND", [0x2B7; 4]), "Navel Rock's summit");
+        assert!(!at("navel_rock", "MAP_TYPE_UNDERGROUND", [0x2B7, 0x2B7, 0x2B7, 0x30E]), "three sky tiles are not the sky");
+        assert!(!at("mt_ember", "MAP_TYPE_UNDERGROUND", [0x2B7; 4]), "another tileset's tile");
+        assert!(at("trainer_tower", "MAP_TYPE_INDOOR", [0x32F; 4]), "a roof FireRed calls a room");
     }
     /// BattleSetup_GetTerrainId (design BATTLE-B0 section 1): the tile first (tall grass, sand or shallow water),
     /// then the map's type (a cave is CAVE whatever its floor, its water POND; indoor is BUILDING), then deep water

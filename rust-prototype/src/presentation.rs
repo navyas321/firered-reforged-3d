@@ -689,7 +689,7 @@ pub(super) fn setup(
         super::scene_depth::lender(),
         Camera {
             target: RenderTarget::Image(image.clone().into()),
-            order: -1,
+            order: super::bend_layer::SCENE_ORDER,
             ..default()
         },
         Projection::Orthographic(OrthographicProjection {
@@ -703,7 +703,7 @@ pub(super) fn setup(
         bevy::render::view::Hdr,
         Transform::default(),
     ));
-    // Order 1: the feedback's composing camera (feedback.rs) stands between the scene's (-1) and this one.
+    // Order 1: the feedback's composing camera (feedback.rs, 0) stands between the scene's cameras (bend_layer.rs) and this one.
     c.spawn((Camera2d, Camera { order: 1, ..default() }, IsDefaultUiCamera));
     c.spawn((
         ImageNode::new(image),
@@ -4789,7 +4789,7 @@ pub(super) fn effects(
 ) {
     let m = s.world.map(&s.game.map);
     // Whether there is haze is the map's; its colour is the hour's (daynight_scene::haze keeps it).
-    let haze = map_light(m.closed_over() && !firered_native_prototype::open_sky::under_sky(m)).0.map(|_| look.haze());
+    let haze = map_light(m.closed_over()).0.map(|_| look.haze());
     let want = (p.effects, haze.is_some());
     if *state == Some(want) {
         return;
@@ -5443,6 +5443,32 @@ pub(super) fn head_of(scenery: &models::Scenery, letsgo: bool, map: &str, at: [f
 pub(super) fn sighting_goal(red: Vec3, trainer: Vec3) -> Vec3 {
     red.lerp(trainer, 0.5)
 }
+/// Whom the scene camera frames (TS-4): a sighting's trainer from its start (`drawn`: a picture has been drawn to be out of;
+/// `out_of_picture` asks whether he shows in it), kept while his script runs.
+fn next_look(look: (Option<u16>, bool), focus: Option<u16>, drawn: bool, active: bool, walker: Option<u16>, out_of_picture: impl FnOnce(u16) -> bool) -> (Option<u16>, bool) {
+    match focus {
+        Some(id) if look.0 != Some(id) && drawn => (Some(id), out_of_picture(id)),
+        // The talk after the walk-up (the trainer's script runs) is part of the same picture: the trainer stays the one framed until it ends.
+        None if look.0.is_some() && active => look,
+        None => (walker, false),
+        _ => look,
+    }
+}
+/// Whether the one framed is near enough to RED to be framed WITH him.
+fn pair_near(red: [f32; 2], at: [f32; 2]) -> bool {
+    let d = (at[0] - red[0]).hypot(at[1] - red[1]);
+    d > 0.2 && d <= PAIR_RANGE
+}
+/// What the scene camera aims at: a script's own camera object alone; else between RED and the one framed (a point on the drawn
+/// ground's own height, never on FireRed's flat one); else RED.
+fn scene_aim(scripted: Option<Vec3>, other: Option<Vec3>, red: Vec3) -> Vec3 {
+    scripted.unwrap_or_else(|| other.map_or(red, |t| sighting_goal(red, t)))
+}
+/// Whom a talk's camera frames where no sighting began it (BUG-94fa66d0): the one who walked in the running script, once a line is up.
+/// A talk started by RED's own press walks nobody and leaves the camera where it is.
+fn talk_walker(came: Option<u16>, line_up: bool, active: bool) -> Option<u16> {
+    came.filter(|_| line_up && active)
+}
 /// How near a trainer is to RED for the two to be framed as a pair (its walk-up and its talk).
 pub(super) const PAIR_RANGE: f32 = 3.5;
 /// The turn (radians, added to the camera's `angle`) that takes RED and a trainer near him out of one line of sight: when the line between them lies within 50 degrees of the
@@ -5469,6 +5495,133 @@ pub(super) fn pair_turn(angle: f32, red: [f32; 2], trainer: [f32; 2]) -> f32 {
     }
     0.
 }
+/// The least turn to the side of `sign` that leaves the line between RED and `other` 65 degrees or more off the view.
+fn pair_turn_to(angle: f32, red: [f32; 2], other: [f32; 2], sign: f32) -> Option<f32> {
+    let axis = (other[0] - red[0], other[1] - red[1]);
+    let len = axis.0.hypot(axis.1).max(1e-3);
+    let along = |a: f32| ((axis.0 * -a.sin() + axis.1 * -a.cos()) / len).abs();
+    (1..=130).map(|degrees| sign * (degrees as f32).to_radians()).find(|&turn| along(angle + turn) <= 65_f32.to_radians().cos())
+}
+/// `pair_turn`, kept to a view that sees both (`sees(turn)`): its own side where that view does, else the other side's where that one
+/// does, else no turn. Pallet's first scene turned the eye over BLUE's roof and OAK was gone behind it.
+pub(super) fn pair_turn_seen(angle: f32, red: [f32; 2], other: [f32; 2], sees: impl Fn(f32) -> bool) -> f32 {
+    let first = pair_turn(angle, red, other);
+    if first == 0. || sees(first) {
+        return first;
+    }
+    pair_turn_to(angle, red, other, -first.signum()).filter(|&turn| sees(turn)).unwrap_or(0.)
+}
+/// Whether no line from `eye` to one of `heads` runs under the solid height of a cell it crosses (`top`, the camera's own measure,
+/// D-1561): from 0.8 off the head, so his own cell's eave hides nobody. A few hundred look-ups, so it may be asked every frame.
+pub(super) fn heads_seen(top: impl Fn(Cell) -> Option<f32>, eye: Vec3, heads: &[Vec3]) -> bool {
+    heads.iter().all(|&head| {
+        let way = eye - head;
+        let steps = (way.length() * 10.).ceil() as i32;
+        (8..steps).all(|k| {
+            let p = head + way * (k as f32 / steps as f32);
+            top(Cell(p.x.round() as i32, p.z.round() as i32)).is_none_or(|top| p.y >= top)
+        })
+    })
+}
+/// The scene camera for a made-up scene, no window and no assets: RED at cell 0,0 on flat ground, one other person, the game's own
+/// steps in `animate`'s order, held still (no easing, no walls, no camera box).
+#[cfg(test)]
+pub(super) mod scene_rig {
+    use super::*;
+
+    pub(crate) struct Scene {
+        /// The other person's cell from RED's, x east, z south.
+        pub other: [f32; 2],
+        /// The trainer a sighting has just begun with.
+        pub focus: Option<u16>,
+        /// A script runs.
+        pub active: bool,
+    }
+
+    pub(crate) struct Shot {
+        pub eye: Vec3,
+        pub aim: Vec3,
+    }
+
+    pub(crate) const HEAD: f32 = 1.15;
+
+    /// The camera's place and aim, the camera at his own angle `angle` (0: south of him).
+    pub(crate) fn shot(scene: &Scene, angle: f32) -> Shot {
+        let look = next_look((None, false), scene.focus, true, scene.active, None, |_| false);
+        let pair = look.0.filter(|_| scene.focus.is_some() || scene.active).map(|_| scene.other).filter(|at| pair_near([0., 0.], *at));
+        let turn = pair.map_or(0., |at| pair_turn(angle, [0., 0.], at));
+        let aim = scene_aim(None, pair.map(|at| Vec3::new(at[0], HEAD, at[1])), Vec3::new(0., HEAD, 0.));
+        let eye = eye_of(aim, boom_direction(angle + turn, 26f32.to_radians()), 6., |_, _| 0.);
+        Shot { eye, aim }
+    }
+
+    /// Where a point stands on the picture, across and up, in tangents from its middle; none behind the eye.
+    pub(crate) fn on_picture(shot: &Shot, point: Vec3) -> Option<[f32; 2]> {
+        let camera = Transform::from_translation(shot.eye).looking_at(shot.aim, Vec3::Y);
+        let seen = camera.rotation.inverse() * (point - shot.eye);
+        (seen.z < 0.).then(|| [seen.x / -seen.z, seen.y / -seen.z])
+    }
+
+    /// How far apart the two heads stand across the picture (0: one behind the other).
+    pub(crate) fn apart(scene: &Scene, angle: f32) -> f32 {
+        let shot = shot(scene, angle);
+        let red = on_picture(&shot, Vec3::new(0., HEAD, 0.)).expect("RED before the eye");
+        let other = on_picture(&shot, Vec3::new(scene.other[0], HEAD, scene.other[1])).expect("the other before the eye");
+        (red[0] - other[0]).abs()
+    }
+
+    #[test]
+    fn a_trainer_who_saw_him_from_ahead_shows_beside_red_from_every_side() {
+        for (angle, ahead) in [(0., [0., -1.]), (std::f32::consts::PI, [0., 1.]), (std::f32::consts::FRAC_PI_2, [-1., 0.])] {
+            let scene = Scene { other: ahead, focus: Some(1), active: true };
+            assert!(apart(&scene, angle) > 0.08, "angle {angle}: {}", apart(&scene, angle));
+        }
+    }
+
+    /// Pallet's first scene: RED on the trigger (9,0), OAK one south (9,1), the camera at home looking north at 32 degrees from 10.5.
+    /// `pair_turn` swings the eye east, over BLUE's house (cells 12..15 by 3..6, 4.2 high), whose roof covers OAK; the player's own house
+    /// stands the same way to the west.
+    #[test]
+    fn the_pair_is_turned_only_to_a_view_that_sees_both() {
+        let house = |x0: i32, x1: i32| (x0..=x1).flat_map(|x| (3..=6).map(move |z| (Cell(x, z), 4.2f32)));
+        let (red, oak) = ([9., 0.], [9., 1.]);
+        let heads = [Vec3::new(9., HEAD, 0.), Vec3::new(9., HEAD, 1.)];
+        let turned = |standing: &std::collections::HashMap<Cell, f32>| {
+            pair_turn_seen(0., red, oak, |turn| heads_seen(|c| standing.get(&c).copied(), eye_of(sighting_goal(heads[0], heads[1]), boom_direction(turn, 32f32.to_radians()), 10.5, |_, _| 0.), &heads))
+        };
+        let first = pair_turn(0., red, oak);
+        assert!(first > 0., "the eye swings east first: {first}");
+        assert_eq!(turned(&Default::default()), first, "nothing stands there");
+        let blue: std::collections::HashMap<Cell, f32> = house(12, 15).collect();
+        assert!(!heads_seen(|c| blue.get(&c).copied(), eye_of(sighting_goal(heads[0], heads[1]), boom_direction(first, 32f32.to_radians()), 10.5, |_, _| 0.), &heads), "OAK behind BLUE's roof");
+        assert_eq!(turned(&blue), -first, "the other side");
+        let both: std::collections::HashMap<Cell, f32> = house(12, 15).chain(house(4, 7)).collect();
+        assert_eq!(turned(&both), 0., "both sides hide him: no turn");
+    }
+
+    /// The cost, as a count and not a clock: a turn's choice reads the height map once each tenth of a tile along its lines, and it
+    /// has at most four of them (two heads, two sides).
+    #[test]
+    fn the_sight_test_reads_the_height_map_a_bounded_number_of_times() {
+        let heads = [Vec3::new(9., HEAD, 0.), Vec3::new(9., HEAD, 1.)];
+        for standing in [None, Some(100.)] {
+            let reads = std::cell::Cell::new(0);
+            pair_turn_seen(0., [9., 0.], [9., 1.], |turn| {
+                let eye = eye_of(sighting_goal(heads[0], heads[1]), boom_direction(turn, 32f32.to_radians()), 10.5, |_, _| 0.);
+                heads_seen(|_| { reads.set(reads.get() + 1); standing }, eye, &heads)
+            });
+            assert!((1..=4 * 110).contains(&reads.get()), "{standing:?}: {}", reads.get());
+        }
+    }
+
+    #[test]
+    fn with_nobody_framed_the_camera_stays_behind_red() {
+        let scene = Scene { other: [0., -1.], focus: None, active: false };
+        assert!(apart(&scene, 0.) < 0.01);
+        assert_eq!(shot(&scene, 0.).aim, Vec3::new(0., HEAD, 0.));
+    }
+}
+
 /// The camera's own angle is one number, riding::CAMERA_PITCH: a new game's camera and the R key take it from there, so a measured
 /// angle is a change of that one line.
 #[cfg(test)]
@@ -6232,7 +6385,7 @@ pub(super) fn rebuild(
     // FireRed's MAP_TYPE_INDOOR). No outdoor sun colour there, nor under the ground (MC-7).
     // The sun's colour is the hour's, written every frame by daynight_scene::shine (white in a room or under the ground: map_light).
     let open = zone && super::zone_scene::open_sky(&mut Default::default(), zones.as_deref(), &s.world, &s.game.map, s.game.position);
-    clear.0 = super::letsgo_material::outside_at(m.indoor && !open, false, look.sky());
+    clear.0 = super::letsgo_material::outside_at(m.closed_over() && !open, false, look.sky());
     // SW-14: how long making the world took (the commands it queued, not the frame they are applied in).
     let ms = started.elapsed().as_secs_f32() * 1000.;
     if crossing {
@@ -6409,7 +6562,7 @@ pub(super) fn animate(
     // A made zone's camera is Let's Go's, a room's (Some(true)) or the open air's.
     let made = (!s.world.map(&s.game.map).heights.is_empty()).then_some(s.world.map(&s.game.map).indoor);
     // How this place is seen (riding::view_of): its own row where one was measured, else its kind's.
-    let row = firered_native_prototype::riding::view_on(&s.game.map, made, s.world.map(&s.game.map).map_type == "MAP_TYPE_UNDERGROUND");
+    let row = firered_native_prototype::riding::view_on(&s.game.map, made, s.world.map(&s.game.map).under_rock());
     // A made room has one angle of its own, from what stands in it (`room_pitch`): the player's own turn of the pitch stays on top.
     let room = solid.as_deref().filter(|_| made == Some(true)).and_then(|solid| solid.room);
     let pitch = firered_native_prototype::riding::camera_pitch(p.pitch, row) + sky_pitch + room.zip(row).map_or(0., |(room, row)| room - row.pitch);
@@ -6459,7 +6612,10 @@ pub(super) fn animate(
             // A mark stands on the same ground its person's model does (models.rs Role::Npc adds scenery.ground): on a Let's Go
             // scenery map with raised ground (Route 3) it would otherwise be drawn under the hill.
             if part.emote {
-                transform.translation.y += scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]);
+                let ground = scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]);
+                // Over one who treads water the mark is over his head where it now is (swim::feet).
+                let key = field.actors.actors.iter().find(|a| a.object.local_id == part.id).and_then(|a| models::npc_key(&a.object.graphics));
+                transform.translation.y += key.map_or(ground, |key| models::ahead_swim_y(&s.world, &scenery, p.letsgo_scenery, &s.game.map, at[0], at[1], key, &catalog, ground));
             }
             transform.rotation = rotation * Quat::from_rotation_z(part.tilt);
             // A person who wants a rematch waves (vs_seeker.rs wave_pose): the block stand-in lifts with him.
@@ -6511,25 +6667,28 @@ pub(super) fn animate(
         // the camera turns to it while its "!" shows, and comes back to the player as it walks in. The look is decided
         // once, as the sighting starts; a trainer already in the picture changes nothing.
         let focus = field.sighting_focus();
-        match focus {
-            // Before the camera has drawn a frame (a game that starts in a trainer's sight) there is no picture to be out of: not
-            // decided yet. The first frame frames the player, and the look is taken from the next.
-            Some((id, _)) if look.0 != Some(id) && rig.0.is_some() => {
-                let out = field.actors.displayed(id).is_some_and(|(at, _)| !in_picture(&camera.0, head_of(&scenery, p.letsgo_scenery, &s.game.map, at)));
-                *look = (Some(id), out);
-            }
-            // The talk after the walk-up (the trainer's script runs) is part of the same picture: the trainer stays the one framed until it ends.
-            None if look.0.is_some() && field.active() => {}
-            None => *look = (None, false),
-            _ => {}
-        }
+        // Before the camera has drawn a frame (a game that starts in a trainer's sight) there is no picture to be out of: not
+        // decided yet. The first frame frames the player, and the look is taken from the next.
+        // Someone who walked in the script (BLUE on Nugget Bridge) is framed from his first line on, as a sighting's trainer is.
+        let walker = talk_walker(field.came(), s.game.dialogue.is_some(), field.active());
+        *look = next_look(*look, focus.map(|f| f.0), rig.0.is_some(), field.active(), walker, |id| {
+            field.actors.displayed(id).is_some_and(|(at, _)| !in_picture(&camera.0, head_of(&scenery, p.letsgo_scenery, &s.game.map, at)))
+        });
         // The pair: the trainer walking up to RED or talking to him, near him. When the two stand along the camera's line of sight the one nearer hides the other (a trainer who
         // comes straight at him from ahead is behind RED), so the camera is turned about them (Let's Go turns the camera to the pair) and aims between them.
-        let pair = look.0.filter(|_| focus.is_some() || field.active()).and_then(|id| field.actors.displayed(id)).filter(|(at, _)| {
-            let d = (at[0] - s.displayed.x).hypot(at[1] - s.displayed.z);
-            d > 0.2 && d <= PAIR_RANGE
+        let pair = look.0.filter(|_| focus.is_some() || field.active()).and_then(|id| field.actors.displayed(id))
+            .filter(|(at, _)| pair_near([s.displayed.x, s.displayed.z], *at));
+        // (never to a view a piece stands in: both heads are looked for from the turned eye, at the place's own angle and distance)
+        let turn = pair.map_or(0., |(at, _)| {
+            let red = head_of(&scenery, p.letsgo_scenery, &s.game.map, [s.displayed.x, s.displayed.z]);
+            let other = head_of(&scenery, p.letsgo_scenery, &s.game.map, at);
+            pair_turn_seen(p.angle, [s.displayed.x, s.displayed.z], at, |turn| {
+                solid.as_deref().filter(|_| made.is_some()).is_none_or(|solid| {
+                    let eye = eye_of(sighting_goal(red, other), boom_direction(p.angle + turn, pitch), frame_boom, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
+                    heads_seen(|cell| solid.tops.get(&cell).copied(), eye, &[red, other])
+                })
+            })
         });
-        let turn = pair.map_or(0., |(at, _)| pair_turn(p.angle, [s.displayed.x, s.displayed.z], at));
         rig.4 += (turn - rig.4) * (1. - (-4. * time.delta_secs().min(0.1)).exp());
         // Let's Go's own camera of the spot he stands on, where the place has one: our figures give way to it, eased over the step.
         let boxed = made.and_then(|_| firered_native_prototype::riding::camera_in(&s.world.map(&s.game.map).cameras, s.game.position));
@@ -6551,10 +6710,9 @@ pub(super) fn animate(
         // A script's camera object (Bill's scene, SpawnCameraObject) is what the camera looks at while it stands.
         let scripted = field.actors.camera_at().map(|at| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
         let red = s.displayed + Vec3::Y * (frame_height + add_up) + Vec3::Z * add_south;
-        // A sighting shows the trainer WITH RED: the camera aims between them (a point on the drawn ground's own height, never on
-        // FireRed's flat one); a script's camera object is looked at alone.
+        // A sighting shows the trainer WITH RED; a script's camera object is looked at alone.
         let paired = pair.map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
-        let goal = scripted.unwrap_or_else(|| trainer.or(paired).map_or(red, |t| sighting_goal(red, t)));
+        let goal = scene_aim(scripted, trainer.or(paired), red);
         // While it shows a trainer, the camera turns (eased) and never cuts.
         let reset = cut || (!look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.));
         let rate = if look.1 { 4. } else { 14. };
@@ -6970,6 +7128,14 @@ mod tests {
 
     /// The four ways the map tour turns the camera (ride_smoke's VIEWS n, e, s, w: the camera south, east, north and west of RED).
     const TOUR_ANGLES: [(&str, f32); 4] = [("n", 0.), ("e", std::f32::consts::FRAC_PI_2), ("s", std::f32::consts::PI), ("w", 3. * std::f32::consts::FRAC_PI_2)];
+
+    #[test]
+    fn who_walked_up_in_a_script_is_framed_once_he_speaks() {
+        assert_eq!(talk_walker(Some(3), true, true), Some(3), "he walked up and speaks");
+        assert_eq!(talk_walker(None, true, true), None, "a talk by RED's own press");
+        assert_eq!(talk_walker(Some(3), false, true), None, "no line yet");
+        assert_eq!(talk_walker(Some(3), true, false), None, "the script is over");
+    }
 
     /// A trainer who walks up to RED from straight ahead (or comes from behind him) stands in the camera's line of sight and is hidden behind him, through the walk-up and the talk:
     /// the camera is turned about the pair until the line between them is 65 degrees or more off its view; a trainer who already shows beside him changes nothing.
@@ -7531,6 +7697,17 @@ mod room_pitch_tests {
         let unmeasured = firered_native_prototype::riding::view_of("no such place", Some(true)).unwrap();
         assert!((super::ROOM_PITCH_MOST - degrees("room_pitch_most")).abs() < 1e-4, "the steepest a room is raised to");
         assert!((unmeasured.pitch - degrees("room_pitch")).abs() < 1e-4, "a room with no measured camera: {}", unmeasured.pitch.to_degrees());
+        // the maker shuts cells by the same views (dress.json `views`, hidden_feet.py)
+        let views = &dress["views"];
+        let row = |v: &serde_json::Value| (v[0].as_f64().unwrap() as f32, v[1].as_f64().unwrap() as f32);
+        let kinds = [("room", "no such place"), ("house", "x_house1"), ("center", "x_center"), ("lab", "lab"), ("gym", "x_gym")].map(|(key, place)| (place.to_string(), row(&views[key])));
+        let places = views["places"].as_object().unwrap().iter().map(|(key, v)| (if key.ends_with('_') { format!("{key}1f") } else { key.clone() }, row(v)));
+        for (place, (pitch, boom)) in kinds.into_iter().chain(places) {
+            let view = firered_native_prototype::riding::view_of(&place, Some(true)).unwrap();
+            assert!((view.pitch.to_degrees() - pitch).abs() < 1e-3 && (view.boom - boom).abs() < 1e-4, "{place}");
+        }
+        assert!((views["target"].as_f64().unwrap() as f32 - firered_native_prototype::riding::CAMERA_TARGET).abs() < 1e-4);
+        assert_eq!(views["room_pitch_most"], dress["room_pitch_most"]);
     }
 }
 
