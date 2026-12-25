@@ -20,6 +20,14 @@ def _ends(curve):
     return high, _n(1 - low / high) if high else 0.0
 
 
+def _over_life(curve):
+    """[radians a frame, by chance] of a turn over life's curve: the middle of its two ends and the way between them."""
+    if not curve:
+        return [0.0, 0.0]
+    low = curve['minScalar'] if curve['minMaxState'] == 3 else curve['scalar']
+    return [_n((curve['scalar'] + low) / 2 / RATE), _n(abs(curve['scalar'] - low) / RATE)]
+
+
 def _curve(module_curve):
     top = module_curve['scalar']
     keys = module_curve.get('maxCurve', {}).get('m_Curve') or []
@@ -393,6 +401,10 @@ def emitter(name, t, material=None, renderer=None, picture=None):
     spin = t.get('RotationModule') or {}
     if spin.get('enabled') and abs(spin['curve']['scalar']) >= 0.001:
         e['spin'] = _n(spin['curve']['scalar'] / RATE)
+    if spin.get('enabled') and spin.get('separateAxes'):    # about its own x and y too (a mesh's: a band rolling about its axle)
+        across = [_over_life(spin.get(k)) for k in ('x', 'y')]
+        if any(abs(v) >= 0.001 for pair in across for v in pair):
+            e['spin_across'] = across
     size_over = t.get('SizeModule') or {}
     if size_over.get('enabled'):
         keys = _curve(size_over['curve'])
@@ -422,7 +434,7 @@ def emitter(name, t, material=None, renderer=None, picture=None):
     renderer_said(e, renderer or {})
     if start.get('rotation3D') and e.get('draw') == 'mesh':      # Unity's own three, in its order (z, x, y): the player mirrors them
         three = [list(map(_n, _ends(start[k]))) if k in start else [0.0, 0.0] for k in ('startRotationX', 'startRotationY', 'startRotation')]
-        if three[0][0] or three[1][0]:
+        if any(axis[0] for axis in three):      # (about z alone too: without it the mesh is turned about the upright)
             e['turn3'] = three
     motion_said(e, t.get('VelocityModule'))
     sheet = t.get('UVModule') or {}
