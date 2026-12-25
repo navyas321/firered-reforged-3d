@@ -128,6 +128,8 @@ not give, or the reader does not know in that game, is left out.
 | `size`, `size_random` | `[x, y, z]`, and the share each may fall short |
 | `speed` | units a frame outward from its shape |
 | `push`, `direction` | Let's Go: units a frame along `direction` |
+| `parts` | Let's Go: the circle in this many equal parts, a particle to each in turn (said with `outward`) |
+| `outward` | Let's Go: units a frame out from the emitter's upright axis, before its tilt, worn by the drag (a reading) |
 | `fall` | `[x, y, z]` units a frame added to the speed each frame (falling, or rising) |
 | `drag` | Let's Go: the share of its speed a particle keeps each frame |
 | `spin`, `spin_random`, `spin_drag` | Let's Go: radians a frame, the width of the random part about it, the share kept each frame |
@@ -152,7 +154,7 @@ not give, or the reader does not know in that game, is left out.
 | `tint`, `tint_alpha` | Brilliant Diamond: the start colour times the colour over life, over the finished colour (a reading); without custom data the colour over life is `colour` and the tint is the start colour alone |
 | (read, not stored) | Brilliant Diamond's primitive colour set to ONE: the particle's colour is left out of the colour (white), its alpha kept; added (PLUS) where the particle is white: one more on each colour (our reading until a frame of the game agrees) |
 | `colour_low`, `alpha_low`, `colour_2_low`, `alpha_2_low`, `tint_low`, `tint_alpha_low` | Brilliant Diamond: a colour said as two: each particle takes its own share between these and the keys without `_low`, for its whole life |
-| `colour_pick` | Brilliant Diamond: each particle takes one colour of the keys |
+| `colour_pick` | each particle takes one colour of the keys (both games) |
 | `combine` | Brilliant Diamond: `colour` (the first, the picture white), `picture` (the first times the picture), `mix` (that plus the second times one less the picture), `add` (that plus the second) (the shader's own four, by `_ColorTextureExpression`); Let's Go: the block's own word (0x8f8, the same numbers) for a kind that is switched on (`lg_particles.ON`); until then `mix`, set by `made.lay` on a record with no word, a picture and a second colour that differs. A picture's `linear` says how its numbers are stored, nothing about colours |
 | `draw`, `pivot` | when not a billboard (Let's Go: `upright`, `flat`, `stretched` by its own byte; a picture that tiles is shaped by the clamped one laid over it, made into one by `made.lay`): `stretched` (along its flight), `flat` (in the ground plane), `upright` (faces the eye, stays upright), `mesh`, `none` (no sprite); `pivot` the quad moved by these shares of its size |
 | `stretch` | Brilliant Diamond, `stretched`: `[length, speed]`: its length in its own sizes, and the frames of flight added |

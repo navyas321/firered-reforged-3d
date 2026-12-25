@@ -182,6 +182,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         alpha = min(alpha * max(stood, 1.0), 1.0);
         more = alpha / max(was, 0.000001);
     }
+    // 6: nothing, drawn with `floors`: what is behind is left as it is, and nothing of it below zero (a part takes it away first).
+    if (p.added.x > 5.5) {
+        return vec4<f32>(0.0);
+    }
+    // 5: what is behind, less the colour as far as the alpha goes (the pipeline's own blend: `takes_away`).
+    if (p.added.x > 4.5) {
+        return vec4<f32>(colour, alpha);
+    }
     // x: how it is laid on: 0 over, 1 added, 2 solid, 3 over with the colour already carrying its alpha, 4 multiplied
     // (what is behind, times the colour as far as the alpha goes).
     if (p.added.x > 3.5) {
@@ -274,11 +282,13 @@ pub(super) fn soft_fade(behind: f32, distance: f32) -> f32 {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct TwoKey {
     through: bool,
+    takes: bool,
+    floors: bool,
 }
 
 impl From<&TwoColour> for TwoKey {
     fn from(m: &TwoColour) -> Self {
-        TwoKey { through: m.through }
+        TwoKey { through: m.through, takes: m.particle.added.x > 4.5 && m.particle.added.x < 5.5, floors: m.particle.added.x > 5.5 }
     }
 }
 
@@ -323,14 +333,54 @@ impl Material for TwoColour {
         }
     }
 
+    fn depth_bias(&self) -> f32 {
+        // (the one that holds the picture at zero is drawn just after the part that took from it, which lies where it does)
+        if self.particle.added.x > 5.5 { 0.01 } else { 0. }
+    }
+
     fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         // A mesh particle is seen from both sides.
         descriptor.primitive.cull_mode = None;
         if key.bind_group_data.through && let Some(depth) = descriptor.depth_stencil.as_mut() {
             depth.depth_compare = bevy::render::render_resource::CompareFunction::Always;
         }
+        if key.bind_group_data.takes && let Some(fragment) = descriptor.fragment.as_mut() {
+            for target in fragment.targets.iter_mut().flatten() {
+                target.blend = Some(takes_away());
+            }
+        }
+        if key.bind_group_data.floors && let Some(fragment) = descriptor.fragment.as_mut() {
+            for target in fragment.targets.iter_mut().flatten() {
+                target.blend = Some(floors());
+            }
+        }
         Ok(())
     }
+}
+
+/// The blend of a part that takes light away: what is behind, less the colour times the alpha; what covers it is left as it is.
+pub(super) fn takes_away() -> bevy::render::render_resource::BlendState {
+    use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState};
+    BlendState {
+        color: BlendComponent { src_factor: BlendFactor::SrcAlpha, dst_factor: BlendFactor::One, operation: BlendOperation::ReverseSubtract },
+        alpha: BlendComponent { src_factor: BlendFactor::Zero, dst_factor: BlendFactor::One, operation: BlendOperation::Add },
+    }
+}
+
+/// The blend that holds the picture at zero: the larger of what is there and nothing. The picture is a float one (HDR), in which
+/// `takes_away` leaves numbers below zero, and what is added over such a place afterwards would be dimmed by them.
+pub(super) fn floors() -> bevy::render::render_resource::BlendState {
+    use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState};
+    BlendState {
+        color: BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::One, operation: BlendOperation::Max },
+        alpha: BlendComponent { src_factor: BlendFactor::Zero, dst_factor: BlendFactor::One, operation: BlendOperation::Add },
+    }
+}
+
+/// `takes_away` in numbers: what is left of `behind`, none below nothing.
+#[cfg(test)]
+pub(super) fn taken_away(behind: [f32; 3], colour: [f32; 3], alpha: f32) -> [f32; 3] {
+    std::array::from_fn(|i| (behind[i] - colour[i] * alpha).max(0.))
 }
 
 const GLOW_SHADER: Handle<Shader> = uuid_handle!("b3d07c19-5a4e-4f86-a2c1-8e7f04d9a6b2");

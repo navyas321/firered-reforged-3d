@@ -309,6 +309,8 @@ pub struct Emitter {
     pub arc: f32,
     /// The radian the arc starts at, from straight ahead (0: straight ahead).
     pub arc_from: f32,
+    /// Let's Go: a circle in this many equal parts, one particle to each in turn (0: each by chance).
+    pub parts: u32,
     /// A donut: units from its ring to the skin of its tube.
     pub tube: f32,
     /// A cone: radians its sides lean from its axis (+z), units it is filled along the axis, the share of the radius in from
@@ -1836,15 +1838,16 @@ impl Made {
         // Where on the shape, and its speed out of it, turn with the shape.
         let mut start: [f32; 3] = std::array::from_fn(|a| from[a] * e.radius[a] + way[a] * e.length * r(11));
         let mut out_of: [f32; 3] = way.map(|w| w * e.speed);
+        // The way out from the emitter's own axis, level before the tilt: a particle's own direction about it.
+        let wide = (way[0] * way[0] + way[2] * way[2]).sqrt().max(1e-6);
+        let mut outward = [way[0] / wide, 0., way[2] / wide].map(|v| v * e.outward);
         if e.tilt != [0.; 3] {
-            (start, out_of) = (tilted(start, e.tilt), tilted(out_of, e.tilt));
+            (start, out_of, outward) = (tilted(start, e.tilt), tilted(out_of, e.tilt), tilted(outward, e.tilt));
         }
         // The share of its speed this particle keeps, and the way straight out from the emitter.
         let keeps = e.speed_share.map_or(1., |low| low + (1. - low) * r(15));
         let kept = 1. - e.speed_random * r(22);
-        let level = if start[0] == 0. && start[2] == 0. { way } else { start };
-        let wide = (level[0] * level[0] + level[2] * level[2]).sqrt().max(1e-6);
-        let outward = [level[0] / wide, 0., level[2] / wide].map(|v| v * e.outward * kept);
+        let outward = outward.map(|v| v * kept);
         let from_middle = if start == [0.; 3] { way } else { start };
         let far = from_middle.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
         // Unity's axes are mirrored as the game's points are: x turns over, and with it the turns about y and z.
@@ -1934,7 +1937,8 @@ impl Made {
         let living = fired.iter().filter(|(index, born)| frame - born < e.life * (1. - e.life_random * roll(s.handle, n as u32, *index, 0)) * e.stays()).count();
         let share = MOST as f32 / living.max(MOST) as f32;
         for (index, born) in fired {
-            let r = |d: u32| roll(s.handle, n as u32, index, d);
+            // (the second chance is the turn about the shape: in equal parts, each particle takes the next)
+            let r = |d: u32| if d == 2 && e.parts > 0 { (index % e.parts) as f32 / e.parts as f32 } else { roll(s.handle, n as u32, index, d) };
             let life = e.life * (1. - e.life_random * r(0));
             let age = frame - born;
             // A trail that does not go with its particle is seen until its tail reaches the particle's end.
@@ -2650,6 +2654,24 @@ mod tests {
         assert!((out(of("", 12.)) - out(of("", 0.))).abs() < 1e-4, "no number, no way out");
     }
 
+    /// CRUNCH's burst: five spikes born in equal parts on a circle that stands upright, facing the target's front.
+    #[test]
+    fn a_lets_go_particle_flies_out_from_its_emitters_axis() {
+        let m = lone(r#"{"count":5,"life":50,"size":[5,5,5],"shape":"circle","parts":5,"radius":[60,10,10],"speed":0.005,"push":0.05,"direction":[0,1,0],"outward":0.15,"draw":"stretched","tilt":[1.5708,0,0]}"#);
+        let ways: Vec<[f32; 3]> = m.sprites(2., anchor).iter().map(|s| s.along.expect("flies")).collect();
+        assert_eq!(ways.len(), 5);
+        // The emitter's axis, up before the tilt, lies along z after it.
+        for w in &ways {
+            assert!(w[2].abs() < 0.35, "{w:?}");
+        }
+        let mut turns: Vec<f32> = ways.iter().map(|w| w[1].atan2(w[0]).to_degrees().rem_euclid(360.)).collect();
+        turns.sort_by(f32::total_cmp);
+        for i in 0..5 {
+            let apart = (turns[(i + 1) % 5] - turns[i]).rem_euclid(360.);
+            assert!((apart - 72.).abs() < 1., "{turns:?}");
+        }
+    }
+
     #[test]
     fn a_particle_keeps_a_share_of_its_speed_and_falls_as_its_emitter_says() {
         let m = Made::parse(
@@ -2739,6 +2761,18 @@ mod tests {
         assert_ne!(born[0], born[1]);
         assert!(born.iter().all(|a| a.abs() <= 1.), "{born:?}");
         assert_eq!(born, later);
+    }
+
+    /// CRUNCH's upper teeth: one picture twice across, its place half a picture on, mirrored: ten teeth, not five.
+    #[test]
+    fn a_one_picture_card_lies_as_its_set_says() {
+        let m = lone(r#"{"count":1,"life":50,"size":[5,5,5],"places":[{"at":[0.5,0],"times":[2,1]}],"picture":{"file":"p","across":1,"down":1,"frames":1,"wrap":[["mirror","mirror"]]}}"#);
+        let lie = m.sprites(1., anchor)[0].lie.expect("laid")[0];
+        assert_eq!(lie[0], 2.);
+        // The picture read across the card, mirrored: the same value the same distance either side of the middle.
+        let read = |u: f32| 1. - ((u * lie[0] + lie[2]).rem_euclid(2.) - 1.).abs();
+        assert_eq!((read(0.), read(0.5), read(1.)), (1., 0., 1.));
+        assert!((read(0.15) - 0.7).abs() < 0.001 && (read(0.85) - 0.7).abs() < 0.001);
     }
 
     fn lone(emitter: &str) -> Made {
