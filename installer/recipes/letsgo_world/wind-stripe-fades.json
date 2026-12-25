@@ -1,0 +1,4 @@
+{"id":"wind-stripe-fades","areas":["road017"],
+ "changes":"Route 17's wind streaks fade toward their tails",
+ "gains":"Thinner, softer wind lines on the Cycling Road",
+ "at":"2.1.6"}
