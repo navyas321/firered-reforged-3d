@@ -2717,31 +2717,6 @@ pub(super) fn tint_skies(
     }
 }
 
-/// The models sit in the scene's light (`daynight::model_dim`): every person, Pokemon and tree material is drawn that much darker by
-/// the shader (`white.z`), so the floor that holds the models up at night does not make them glow against the ground. Written when the
-/// hour's value changes and onto every model material that does not have it yet.
-pub(super) fn dim_models(look: Res<super::daynight_scene::DayLook>, mut field: ResMut<Assets<FieldMaterial>>, mut seen: Local<(f32, usize)>) {
-    let want = (firered_native_prototype::daynight::model_dim(&look.0).clamp(0., 1.) * 64.).round() / 64.;
-    // Nothing to do while the value and the set of materials are as at the last pass (a new material changes the count).
-    if *seen == (want, field.len()) {
-        return;
-    }
-    let stale: Vec<AssetId<FieldMaterial>> = field
-        .iter()
-        .filter(|(_, m)| {
-            let p = &m.extension.p;
-            (p.kind == KIND_CHAR || p.kind == KIND_TREE || p.flags & F_FOLIAGE != 0) && p.white.z != want
-        })
-        .map(|(id, _)| id)
-        .collect();
-    for id in stale {
-        if let Some(m) = field.get_mut(id) {
-            m.extension.p.white.z = want;
-        }
-    }
-    *seen = (want, field.len());
-}
-
 /// A made place's battle stands on a Let's Go arena with no roof and, under one, no far ring and no sky (battle_stage::stage_scenes):
 /// what is past it is that arena's dark, never the field's sky.
 pub(super) fn open_arena_under_a_roof(closed_over: bool, made: bool, scene_up: bool) -> bool {
@@ -4711,6 +4686,24 @@ mod picture_turn_tests {
         assert_eq!((char_flags(KIND_CHAR, false, &classic), char_flags(KIND_CHAR, true, &classic)), (0, 0), "--char-shading classic");
         let letsgo = CharShading { letsgo: true, classic_colour: false, effects: true };
         assert_eq!((char_flags(KIND_CHAR, false, &letsgo), char_flags(KIND_CHAR, true, &letsgo)), (F_LETSGO_CHAR, F_LETSGO_CHAR));
+    }
+
+    /// BUG-3bfe5ac0 (the owner, 12-24: "green looks like it's shaded with extra grey at night"): people, Pokemon, trees and leaves are lit by
+    /// the scene's own lights, which carry the night, so nothing darkens them a second time: they stand as the ground beside them does.
+    #[test]
+    fn a_model_takes_the_night_once_as_the_ground_beside_it_does() {
+        use firered_native_prototype::daynight::{ground_brightness, look_at, Look, NOON};
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(!shader.contains("1.0 - lg.white.z"), "the shader darkens a lit model again");
+        let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        // What char_light's `full` sums, the one light level people, Pokemon and trees are drawn at: the ambient light and every directional light over pi.
+        let full = |l: &Look| luma(l.ambient_colour) * l.ambient_brightness + luma(l.light_colour) * l.light_illuminance / std::f32::consts::PI;
+        for hour in [0., 3., 19., 20., 22., 23.] {
+            let look = look_at(hour);
+            let model = full(&look) / full(&look_at(NOON));
+            let ratio = model / ground_brightness(&look);
+            assert!((0.8..1.35).contains(&ratio), "{hour}: a model at {model}, the ground at {}", ground_brightness(&look));
+        }
     }
 
     #[test]
