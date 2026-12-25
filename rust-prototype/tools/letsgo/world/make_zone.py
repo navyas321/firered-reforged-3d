@@ -36,6 +36,7 @@ import gfpak  # noqa: E402
 import goes_on  # noqa: E402
 import import_letsgo_pokemon  # noqa: E402
 from import_letsgo_kit import leaf_bone  # noqa: E402
+import hidden_feet  # noqa: E402
 import made_buildings  # noqa: E402
 import made_ice  # noqa: E402
 import made_edges  # noqa: E402
@@ -4943,6 +4944,21 @@ class Maker:
                     if rows != zone['cells']:
                         write(os.path.join(world, 'zones', name + '.json'), json.dumps(dict(zone, cells=rows)).encode())
                         shut_rows = rows
+                if key and zone.get('kind') == 'room' and zone.get('middle_shut'):      # nobody stands in a wall that hides him
+                    path = os.path.join(world, 'layers', name + '.json')
+                    if os.path.isfile(path):
+                        with open(path, encoding='utf-8') as f:
+                            layer = json.load(f)
+                        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dress.json'), encoding='utf-8') as f:
+                            views = json.load(f)['views']
+                        drawn = unseen.parts(os.path.join(world, 'models', name + '.glb'))
+                        drawn += [(m, unseen.stood(t, p)) for p in placed_ for m, t in unseen.parts(os.path.join(world, p['model']))]
+                        here = dict(zone, cells=rows) if rows != zone['cells'] else zone
+                        rows, hid = hidden_feet.cells(here, [layer] + layer.get('also', []), drawn, views)
+                        if hid:
+                            log('world: %s: %d cells in a wall that hides the player are shut: %s' % (name, len(hid), hid))
+                            write(os.path.join(world, 'zones', name + '.json'), json.dumps(dict(here, cells=rows)).encode())
+                            shut_rows = rows
                 # what gf2glb has read of this zone's models is let go: it holds every decoded mesh, and the whole world is one process
                 gf2glb.clear_caches()
                 if goes_on.on():

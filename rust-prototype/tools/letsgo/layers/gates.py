@@ -84,6 +84,22 @@ def signs_on_doors(layer):
     return moved
 
 
+def mark_ours(world):
+    """`ours: true` on every piece a written layer places: a made gate (one with no Let's Go model), a blocked thing, a made door
+    and the PC. A gate that is Let's Go's own piece on its own spot carries none."""
+    folder = os.path.join(world, "layers")
+    for name in sorted(os.listdir(folder)):
+        path = os.path.join(folder, name)
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        for layer in [data] + data.get("also", []):
+            placed = [g for g in layer.get("gates", []) if not g.get("model")] + layer.get("blocked", []) + layer.get("doors_made", [])
+            for piece in placed + ([layer["pc"]] if layer.get("pc") else []):
+                piece["ours"] = True
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, separators=(",", ":"))
+
+
 def signs_on_doors_of(world):
     """signs_on_doors over every written layer of the world. -> how many signs moved."""
     folder, total = os.path.join(world, "layers"), 0

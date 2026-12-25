@@ -188,6 +188,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
         _write(os.path.join(out, 'zones', name + '.json'), {
             'format': 1, 'zone': name, 'area': f['area'], 'kind': kind, 'origin': f['origin'], 'width': f['width'], 'height': f['height'],
             'cells': cells, 'floor_kinds': kinds, 'floor': floor_rows, 'heights': g['heights'],
+            **({'middle_shut': held} if kind == 'room' and (held := [[x, z] for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.' and g['samples'][z * 4 + 1:z * 4 + 3, x * 4 + 1:x * 4 + 3].sum() < 4]) else {}),
             'grass': sorted([list(c) for c in g['grass'] if c in walked[name]]),
             **({'water_kind': water} if (water := water_of(meshes[name][0])) else {}),      # whose arena a battle on its water takes (arenas.py)
             **({'effects': found} if (found := placing.effects(lists.get(name, {}).get(placing.EFFECTS, []), f['origin'])) else {}),
