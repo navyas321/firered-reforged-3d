@@ -2400,12 +2400,49 @@ def furnished(zone, pieces, log):
     return out, files, taken
 
 
+def boulder_blocks(zone):
+    """[(cells, x, z, side)] of the rock ('r') of a town or a route that stands free as one cell or a block of two by two, floor on every side."""
+    cells, walls = zone.get('cells', []), zone.get('walls')
+    if not walls or zone.get('kind') not in ('town', 'route'):
+        return []
+    shut = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#'}
+    walked = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~'
+    found, seen = [], set()
+    for start in sorted(shut, key=lambda c: (c[1], c[0])):
+        if start in seen:
+            continue
+        group, todo = set(), [start]
+        while todo:
+            x, z = todo.pop()
+            if (x, z) in shut and (x, z) not in group:
+                group.add((x, z))
+                todo += [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)]
+        seen |= group
+        x0, z0 = start
+        side = 1 if len(group) == 1 else 2
+        if group != {(x0 + i, z0 + k) for i in range(side) for k in range(side)} or any(walls[z][x] != 'r' for x, z in group):
+            continue
+        if all(n in group or walked(*n) for x, z in group for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))):
+            found.append((group, x0, z0, side))
+    return found
+
+
 def mounds(zone, kind, pieces, log):
     """(pieces, files, shut cells they stand in) for the lone shut cells of a place whose dress names rocks for them (dress.json `lone`:
     Icefall's mounds, Seafoam's rocks): a shut cell with walked floor on all four sides wears one rock, shrunk to the cell, on the floor."""
     with open(DRESS, encoding='utf-8') as f:
         lone = json.load(f)['kinds'].get(kind, {}).get('lone')
     out, files, taken = [], set(), set()
+    for group, x0, z0, side in [] if lone else boulder_blocks(zone):      # outdoors: FireRed's lone boulder is one rock, no mass with a lawn on it
+        made = pieces.boulder(LAND_BOULDER, x0 + z0)
+        if not made:
+            continue
+        uri, used, wide, _ = made
+        scale = round(side / wide, 4) if wide else 1
+        floor = zone['heights'][z0][x0] / 100 if 'heights' in zone else 0.0
+        out.append(dict(model=uri, at=[x0 + side / 2, round(floor - pieces.low.get(uri, 0) * scale, 4), z0 + side / 2], turn=0, scale=[scale, scale, scale]))
+        files |= {uri, *used}
+        taken |= group
     cells = zone.get('cells', []) if lone else []
     open_at = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~'
     for z, row in enumerate(cells):
