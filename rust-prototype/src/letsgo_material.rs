@@ -3380,7 +3380,7 @@ mod tests {
         assert!(app.world().resource::<Assets<Image>>().get(&lost).is_some(), "and there is a picture to draw with");
     }
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        for (map, closed, cap, at) in [("viridian_forest", false, 0.85f32, (10., 10.)), ("mt_moon_1f", true, 1.0f32, (18., 36.))] {
+        for (map, closed, cap, at) in [("viridian_forest", false, 0.85f32, (10., 10.)), ("mt_moon_1f", true, 1.0f32, (18., 36.)), ("navel_rock_summit", false, 0.85f32, (10., 10.))] {
             assert_eq!(world.map(map).closed_over(), closed, "{map}");
             assert!(!world.map(map).indoor, "{map}: the fade acts on it");
             let game = firered_native_prototype::Game::new(&world, map);
