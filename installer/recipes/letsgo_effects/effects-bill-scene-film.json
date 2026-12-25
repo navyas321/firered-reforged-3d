@@ -1,7 +1,7 @@
 {
   "id": "effects-bill-scene-film",
   "areas": "all",
-  "changes": "Bill's cell separator scene moves the cup, lamp, shelf and sofa out of its cameras' way, adds the room's door, windows and shelves with their pictures, and has Pikachu",
-  "gains": "Bill's scene with nothing in front of the camera, the whole room behind you, and Pikachu beside you when it follows",
+  "changes": "Bill's cell separator scene moves the cup, lamp, shelf and sofa out of its cameras' way, adds the room's door, windows and shelves with their pictures, keeps its windows and sparks lit, and has Pikachu",
+  "gains": "Bill's scene with nothing in front of the camera, the whole room behind you, lit machine windows and Pikachu beside you when it follows",
   "at": "2.1.4"
 }
