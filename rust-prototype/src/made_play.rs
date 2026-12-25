@@ -766,6 +766,17 @@ mod tests {
     /// HYPER BEAM's and HYDRO PUMP's beam is a half shell: laid along its flight and no more, its hollow faced the ground and the
     /// camera saw a level plate edge on. Rolled about its way, its own z axis points at the eye.
     #[test]
+    fn a_stretched_mesh_rolls_to_the_eye_and_a_reaching_card_lies_along_its_way() {
+        // A flat card that was told which way it reaches (the ball's beam) lies along it, not on the floor.
+        let m = made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":20,"steps":[{"at":0,"to":20,"do":"particle","handle":1,"file":"f"}]},
+            "files":{"f":[{"count":1,"every":100,"duration":1,"life":100,"size":[40,50,70],"draw":"flat","follows":true}]}}"#).expect("reads");
+        let mut one = m.sprites(0., |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. }).remove(0);
+        one.along = Some([1., 0., 0.]);
+        let t = drawn("flat", [0.; 3], false, &one, Quat::IDENTITY);
+        assert!((t.rotation * Vec3::Y - Vec3::X).length() < 1e-4, "{:?}", t.rotation * Vec3::Y);
+    }
+
+    #[test]
     fn a_stretched_mesh_rolls_to_the_eye() {
         use super::{made_move, mesh_turn};
         use bevy::prelude::{Quat, Vec3};

@@ -1970,6 +1970,81 @@ mod tests {
         assert_eq!(names, ["MOVE_DUAL_WINGBEAT", "MOVE_GROWL", "MOVE_JUMP_KICK"]);
     }
 
+    /// The ball light's five files are played under their own sequence names, and a folder without them gives none.
+    #[test]
+    fn the_ball_lights_files_are_taken_under_their_own_names() {
+        let dir = std::env::temp_dir().join(format!("made-events-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        assert!(read(&dir).is_empty(), "no file, no look");
+        let one = r#"{"format":1,"move":{"rate":60,"end":1,"steps":[]},"files":{}}"#;
+        for name in ["ee410", "ee420", "ee430", "ee610", "ee620", "ee630"] {
+            std::fs::write(dir.join(format!("letsgo_effects/made/{name}.json")), one).expect("file");
+        }
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        let mut names: Vec<_> = found.keys().copied().collect();
+        names.sort_unstable();
+        assert_eq!(names, ["ee410", "ee420", "ee610", "ee620", "ee630"]);
+    }
+
+    /// The recall's light in the numbers of its design: the beam's root stands beside and behind the Pokemon at a trainer's waist,
+    /// the beam reaches its middle (node 15), and the swirl goes from there to the root.
+    fn ball_light() -> Made {
+        Made::parse(
+            r#"{"format":1,"marks":{"unseen":36},"view":{"name":"ee610","fps":60,"avoid":[],"fov":[0.5],"position":[[0,1,5]],"rotation":[[0,0,0,1]]},
+              "move":{"rate":60,"end":87,"steps":[
+                {"at":11,"to":55,"do":"particle","handle":1,"file":"line"},
+                {"at":11,"to":11,"do":"particle_to_point","handle":1,"who":0,"pos":[250,0,-500],"waist":true},
+                {"at":12,"to":22,"do":"particle_length","handle":1,"who":0,"node":15,"base":50},
+                {"at":37,"to":84,"do":"particle","handle":2,"file":"swirl"},
+                {"at":37,"to":37,"do":"particle_place","handle":2,"who":0,"node":15,"pos":[0,0,0]},
+                {"at":39,"to":84,"do":"particle_to_point","handle":2,"who":0,"pos":[250,0,-500],"waist":true},
+                {"at":21,"to":35,"do":"scale","who":0,"scale":[0.01,0.01,0.01]},
+                {"at":36,"to":36,"do":"visible","who":0,"visible":0}]},
+              "files":{"line":[{"count":1,"every":100,"duration":1,"life":100,"size":[40,50,70],"draw":"flat","follows":true}],
+                       "swirl":[{"count":1,"every":100,"duration":1,"life":100,"size":[40,50,70],"follows":true}]}}"#,
+        )
+        .expect("the made-up light reads")
+    }
+
+    fn subject(who: usize, node: u32) -> Anchor {
+        let height = if node == 15 { 0.6 } else { 0. };
+        Anchor { pos: [0., height, if who == 0 { 0. } else { 6. }], yaw: 0. }
+    }
+
+    fn near(a: [f32; 3], b: [f32; 3]) -> bool {
+        (0..3).all(|i| (a[i] - b[i]).abs() < 0.01)
+    }
+
+    #[test]
+    fn the_beam_starts_beside_the_trainer_and_reaches_the_pokemons_middle() {
+        let m = ball_light();
+        let root = |s: &Sprite| -> [f32; 3] { let way = s.along.expect("it points at the Pokemon"); std::array::from_fn(|i| s.pos[i] - way[i] * s.size[1] * 0.5) };
+        let first = m.sprites(11., subject)[0].clone();
+        assert!(near(root(&first), [2.5, 1.2, -5.0]) && (first.size[1] - 0.5).abs() < 0.001, "{first:?}");
+        let full = m.sprites(22., subject)[0].clone();
+        assert!(near(root(&full), [2.5, 1.2, -5.0]) && (full.size[1] - 5.62).abs() < 0.05 && (full.size[0] - 0.4).abs() < 0.001, "{full:?}");
+        assert!(near(std::array::from_fn(|i| full.pos[i] + full.along.expect("way")[i] * full.size[1] * 0.5), [0., 0.6, 0.]), "its end is on the middle: {full:?}");
+    }
+
+    #[test]
+    fn the_swirl_goes_from_the_pokemons_middle_to_the_beams_root() {
+        let m = ball_light();
+        let swirl = |frame: f32| m.sprites(frame, subject).into_iter().find(|s| s.file == "swirl").expect("the swirl lives").pos;
+        assert!(near(swirl(39.), [0., 0.6, 0.]), "{:?}", swirl(39.));
+        assert!(near(swirl(84.), [2.5, 1.2, -5.0]), "{:?}", swirl(84.));
+    }
+
+    #[test]
+    fn the_pokemon_shrinks_and_is_gone_and_the_file_says_its_marks_and_view() {
+        let m = ball_light();
+        let scale = m.stage(28., subject).scale[0][0];
+        assert!(scale > 0.01 && scale < 1., "{scale}");
+        assert!(!m.stage(36., subject).visible[0] && m.stage(20., subject).visible[0]);
+        assert_eq!(m.marks.get("unseen"), Some(&36.));
+        assert_eq!(m.view.as_ref().map(|v| (v.name.as_str(), v.position.len())), Some(("ee610", 1)));
+    }
+
     /// A status condition's own made file, named by its sequence, is played under the name the battle asks by; a sequence
     /// number with no status is left alone.
     #[test]
