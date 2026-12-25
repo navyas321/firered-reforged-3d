@@ -1,4 +1,4 @@
-"""What Setup makes for a move that is played as its own game made it: <letsgo_effects>/made/<number>.json =
+"""What Setup makes for a move that is played as its own game made it: <letsgo_effects>/made/<number>.json (a two-turn move of Let's Go has <number>_charge.json beside it, its first turn) =
 {format, move: the read move (FORM.md), files: {particle file: [emitter record with its picture]}}. The game reads it
 (src/made_move.rs); a move without the file keeps our look."""
 import copy
@@ -598,7 +598,7 @@ def split(numbers, lets_go_has, diamond_has):
 
 
 # What the game's player does with a step (src/made_move.rs, src/made_play.rs), and what the battle's own stands in for.
-PLAYED = frozenset('particle_length particle_to_point model_mode model_speed camera_to camera_reset camera_pos camera_shake particle particle_place particle_move particle_scale particle_turn '
+PLAYED = frozenset('particle_length particle_to_point away model_turn_to model_follow model_speed camera_to camera_reset camera_pos camera_shake particle particle_place particle_move particle_scale particle_turn '
                    'particle_turn_to particle_follow particle_shake particle_stop particle_auto_turn particle_to_model particle_follow_model model model_place model_move model_scale model_turn '
                    'model_visible screen_colour screen_colour_on fade_in fade_out visible visible_others visible_all turn scale tint move_to move_pos feedback feedback_on '
                    'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to cry float blur blur_on background model_light tint_particles shadow_visible glare'.split())
@@ -650,8 +650,9 @@ def prune(out_dir, game, kept):
     folder = os.path.join(out_dir, 'made')
     for name in os.listdir(folder) if os.path.isdir(folder) else ():
         stem, kind = os.path.splitext(name)
-        move, status = stem.isdigit(), stem[:2] == 'es' and stem[2:].isdigit()
-        if kind == '.json' and (move and int(stem) not in kept or status and stem not in kept):
+        number = stem.removesuffix('_charge')              # a two-turn move's first turn goes with its strike
+        move, status = number.isdigit(), stem[:2] == 'es' and stem[2:].isdigit()
+        if kind == '.json' and (move and int(number) not in kept or status and stem not in kept):
             with open(os.path.join(folder, name), encoding='utf-8') as f:
                 mine = json.load(f).get('move', {}).get('game') == game
             if mine:
@@ -1051,16 +1052,25 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
         moves = of_the_game(sorted(int(k) for k in manifest['moves'])) if gated else list(MOVES)
         moves += sorted(manifest.get('statuses', {}))                   # a status's own, named by its sequence (es001)
         moves += sorted(manifest.get('events', {}))                     # the ball's light (events.py), named so too
-    done = []
+    # A two-turn move has two files: `_attack` is its strike (made/<number>.json), the other its first turn (<number>_charge.json).
+    wanted, halved, held = [], set(), set()
     for number in moves:
+        name = number if isinstance(number, str) else 'ew%03d' % number
+        if not isinstance(number, str) and os.path.isfile(os.path.join(waza, 'sequence', name + '_attack.bseq')):
+            halved.add(number)
+            wanted += [(number, name + '_attack', str(number)), (number, name, '%d_charge' % number)]
+        else:
+            wanted.append((number, name, str(number)))
+    done = []
+    for number, sequence, into in wanted:
         stem = number if isinstance(number, str) else None
         try:
-            with open(os.path.join(waza, 'sequence', (stem or 'ew%03d' % number) + '.bseq'), 'rb') as f:
-                sequence = f.read()
-            move = lg.read(sequence, int(stem[2:]) if stem else number)
+            with open(os.path.join(waza, 'sequence', sequence + '.bseq'), 'rb') as f:
+                bytes_ = f.read()
+            move = lg.read(bytes_, int(stem[2:]) if stem else number)
             event = stem if stem in events.EVENTS else None
             if event:
-                move, marks = events.shape(event, move, sequence)
+                move, marks = events.shape(event, move, bytes_)
             records, infos, lent, further, steps = {}, {}, {}, {}, {}
             for step in move['steps']:
                 if step['do'] == 'particle' and step['file'] not in records:
@@ -1098,11 +1108,12 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                 made['marks'] = marks
                 if event in events.RETURNS:
                     import import_letsgo_trade
-                    made['view'] = events.view(event, sequence, waza, import_letsgo_trade.camera)
+                    made['view'] = events.view(event, bytes_, waza, import_letsgo_trade.camera)
             if sounds:
                 wwise.give_waves(move, *sounds, out_dir, 'lg')
         except Exception as e:                          # the move keeps our look; Setup goes on
-            print('  move not made:', number, type(e).__name__, e)
+            print('  move not made:', sequence, type(e).__name__, e)
+            held.add(number)
             continue
         stood = events.STAND_INS.get(number, ()) if stem else STAND_INS.get(number, ())
         made['move']['unread'] = [u for u in made['move']['unread'] if u['code'] not in stood]
@@ -1118,6 +1129,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                            black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
                            unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
                            'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
+            held.add(number)
             continue
         # The rest of the move plays without them.
         bare = bare_models(made['models'], out_dir, manifest.get('models', {}), lambda source: materials_of(waza, source))
@@ -1129,9 +1141,15 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             made['looks'] = {f: look for f, look in made['looks'].items() if f not in files}
             made['states'] = {n: s for n, s in made['states'].items() if n not in bare}
         os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
-        with open(os.path.join(out_dir, 'made', '%s.json' % number), 'w', encoding='utf-8', newline='\n') as f:
+        with open(os.path.join(out_dir, 'made', into + '.json'), 'w', encoding='utf-8', newline='\n') as f:
             json.dump(made, f, separators=(',', ':'))
-        done.append(number)
+        if number not in done:
+            done.append(number)
+    for number in halved & held:                 # one turn alone would play the charge as the hit: neither is kept
+        for name in ('%d.json' % number, '%d_charge.json' % number):
+            if os.path.isfile(os.path.join(out_dir, 'made', name)):
+                os.remove(os.path.join(out_dir, 'made', name))
+    done = [n for n in done if not (n in halved and n in held)]
     if setups:
         prune(out_dir, 'letsgo', set(done))
     return done

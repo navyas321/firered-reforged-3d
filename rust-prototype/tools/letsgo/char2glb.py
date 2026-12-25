@@ -9,6 +9,7 @@ import sys, os, math, struct, json, re
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, gfbmdl, gfbanm, bntx, eye_steps, flame_mask
+import lg_motion
 from gf2glb import GLB, quat_xyz, decode_vertices, tex_name
 
 KIND_CHAR, KIND_FIRE, KIND_GAS = 8, 9, 10
@@ -515,6 +516,36 @@ CURRENT_SLIDE = {}
 CURRENT_FLIP_V = True
 
 
+def written_uv(raw, scale, translate, flip_v):
+    """The picture coordinates written into the glb: raw x scale + translate, V flipped where the pictures' is."""
+    uv = [(u[0] * scale[0] + translate[0], u[1] * scale[1] + translate[1]) for u in raw]
+    return [(u, 1.0 - v) for u, v in uv] if flip_v else uv
+
+
+FACE_NAME = re.compile('eye|mouth', re.I)
+
+
+def lays_faces():
+    """EY-11 is a Pokemon's rule, as the row that makes the sets again is: a person or a prop is written as before (its own translate).
+    No pack named (a rule asked by itself) reads as a Pokemon's."""
+    return CURRENT_PACK is None or CURRENT_PACK.startswith('pm')
+
+
+def laid_translate(translate, scale):
+    """EY-11: along an axis a face sheet is laid more than once, Let's Go adds the translate before the scale, (raw + translate)
+    x scale, as its eye clips' cells and the shut step (eye_steps.shut_step) do; so the written translate is translate x scale."""
+    return translate * scale if scale >= 1.5 and lays_faces() else translate
+
+
+def face_translate(mat):
+    """The translate an eye or a mouth with no rule of its own is written at (EY-11); any other picture's own."""
+    v = mat['values']
+    own = (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0))
+    if not FACE_NAME.search(mat['name']):
+        return own
+    return tuple(laid_translate(t, v.get('ColorUVScale' + a, 1.0)) for t, a in zip(own, 'UV'))
+
+
 def eye_rest_translate(mat, raw_uv):
     """The colour translate an eye rests at (EY-4, MODELS-import-faults-and-fixes.md section 3): per axis, the
     material's ColorUVTranslate, or that plus ColorBase, whichever puts the eye's raw UV range inside one frame of
@@ -524,8 +555,8 @@ def eye_rest_translate(mat, raw_uv):
     A row of the fine-tune table (model_tuning.json, FT-7) for this pack's eye replaces the rule's choice."""
     import model_tuning
     row = model_tuning.find(CURRENT_PACK, mat['name'], 'eye_rest_translate') if CURRENT_PACK else None
-    if row is not None:
-        return tuple(row)
+    if row is not None:      # a row names the translate, as the material would
+        return tuple(laid_translate(t, mat['values'].get('ColorUVScale' + a, 1.0)) for t, a in zip(row, 'UV'))
     return eye_rest_translate_by_rule(mat, raw_uv)
 
 
@@ -538,7 +569,8 @@ def eye_rest_translate_by_rule(mat, raw_uv):
         cells = max(1, int(round(s)))
         lo, hi = min(uv[k] for uv in raw_uv), max(uv[k] for uv in raw_uv)
         inside = lambda tt: math.floor((lo * s + tt) * cells + 1e-6) == math.floor((hi * s + tt) * cells - 1e-6)
-        out.append(t + b if (b and inside(t + b) and not inside(t)) else t)
+        own, based = laid_translate(t, s), laid_translate(t + b, s)
+        out.append(based if (b and inside(based) and not inside(own)) else own)
     return tuple(out)
 
 
@@ -855,10 +887,9 @@ def mirror_mismatch(m, texdir, pair, rests, flip_v):
 
 def rest_of(mat, raw):
     """The colour translate an eye rests at before EY-10: EY-4's for an eye with a layer, else its own translate."""
-    v = mat['values']
     if mat['switches'].get('Layer1Enable'):
         return tuple(eye_rest_translate(mat, raw))
-    return (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0))
+    return face_translate(mat)
 
 
 def frames_read(m, texdir, pair, k, rest, flip_v):
@@ -895,7 +926,7 @@ def two_drawn_eyes(m, pair):
     kl, kr, ax = pair['left'], pair['right'], pair['axis']
     ml, mr = m['materials'][kl], m['materials'][kr]
     keys = (('ColorUVScaleU', 'ColorUVTranslateU'), ('ColorUVScaleV', 'ColorUVTranslateV'))[ax]
-    own = lambda x: (x['values'].get(keys[0], 1.0), x['values'].get(keys[1], 0.0))
+    own = lambda x: (x['values'].get(keys[0], 1.0), face_translate(x)[ax])
     if own(ml) != own(mr):
         return False
     s, t = own(ml)
@@ -1026,7 +1057,7 @@ def material_rules(m, mat, texdir, tn, poly, cols, flip_v, rest=None):
         tu, tv = rest
     else:
         tu, tv = (eye_rest_translate(mat, raw) if 3 in cols and sw.get('Layer1Enable')
-                  else (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0)))
+                  else face_translate(mat))
     # D-284: a material no switch marks is drawn with the clearness of the texels it reads: blended where they are
     # mostly partly clear (SCYTHER's wings), cut out where some are clear (PARAS's eye cover, all clear), never solid
     # over clear texels. Read after the eye bake, so a baked eye is solid.
@@ -1237,7 +1268,7 @@ def rest_as_standing(materials, standing):
     """Sets each eye's and mouth's resting translate to the standing clip's where the material's own differs; returns what changed."""
     changed = []
     for mat in materials:
-        if not re.search('eye|mouth', mat['name'], re.I):
+        if not FACE_NAME.search(mat['name']):
             continue
         for key, value in standing.get(mat['name'], {}).items():
             own = mat['values'].get(key)
@@ -1383,11 +1414,16 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             if ex is None:
                 continue
             step = CURRENT_EYE_STEPS.get(mat['name'])      # a Pokemon's and a person's: the game blinks both
-            if step and ex['kind'] == KIND_CHAR:
-                closed = CURRENT_EYE_CLOSED.get(mat['name'])
-                if closed:
-                    laid = (mat['values'].get('ColorUVScaleU', 1.0), mat['values'].get('ColorUVScaleV', 1.0))
-                    step = eye_steps.shut_step(step, closed, laid, (tu, tv))
+            closed = CURRENT_EYE_CLOSED.get(mat['name'])
+            if closed:      # from where the material was written to the clip's closed cell
+                v = mat['values']
+                own = (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0))
+                sheet = (v.get('ColorUVScaleU', 1.0), v.get('ColorUVScaleV', 1.0))
+                if lays_faces():
+                    step = eye_steps.face_shift(closed, own, sheet)
+                else:       # written unlaid: the cell itself lies at closed x scale
+                    step = tuple(round(c * s - t if s >= 1.5 else c - t, 4) for c, t, s in zip(closed, own, sheet))
+            if step and any(step) and ex['kind'] == KIND_CHAR:
                 # Sleep look: the eye's colour cell moves by the eye clip's closed step. The glTF's v runs down where Let's
                 # Go's translate runs the other way (the UVs below are written 1 - v when flipped).
                 ex['eye_closed'] = [step[0], -step[1] if flip_v else step[1]]
@@ -1441,8 +1477,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             if (su, sv, tu, tv) != (1.0, 1.0, 0.0, 0.0):
                 # Pokemon eyes select an atlas cell with a per-material UV transform (uv * scale + translate)
                 raw = cols.get(3, [(0, 0)] * n)
-                tuv = [(u[0] * su + tu, (u[1] * sv + tv)) for u in raw]
-                tuv = [(u, 1.0 - v if flip_v else v) for u, v in tuv]
+                tuv = written_uv(raw, (su, sv), (tu, tv), flip_v)
                 pa = dict(attrs, TEXCOORD_0=g.acc(tuv, 'VEC2'))
             prims.append(dict(attributes=pa, indices=g.acc(poly['faces'], 'SCALAR', comp=5125, target=34963), material=mid))
         g.j['meshes'].append(dict(name=bones[grp['bone']]['name'], primitives=prims))
@@ -1669,6 +1704,13 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 chans.append(dict(sampler=len(samps) - 1, target=dict(node=target, path=path)))
         written[id(a)] = (chans, samps)
         g.j['animations'].append(dict(name=name, channels=chans, samplers=samps))
+    face_report = None
+    if CURRENT_PACK.startswith('pm') and is_pokemon_model(m):
+        # The motions' own faces, the blink and the expressions, as data beside the model (lg_motion).
+        block, face_report = lg_motion.faces(m['materials'], lg_motion.collect(files, gfpak.name_hashes(pack)),
+                                             {name: a for name, (a, _) in clips.items()}, flip_v)
+        if block:
+            g.j['scenes'][0].setdefault('extras', {})['lg_faces'] = block
     for k in ('textures', 'images'):
         if not g.j[k]: del g.j[k]
     g.save(out)
@@ -1685,7 +1727,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     return dict(throw_release=release, bones=len(bones), meshes=len(g.j['meshes']), clips=list(clips), native_speed=speeds, scale=round(info_scale, 5),
                 native_m=native_m, height=target_height, idle_s=idle_s, lift_m=round(lift, 4), float_m=float_m,
                 check_m=check_m, hidden=sorted(hidden), unraised_m=unraised, walk_low_m=walk_low,
-                walk_touch_m=walk_touch, field_low_m=field_low, ride_low_m=ride_low, ride_top_m=ride_top, portrait=portrait, envelope=envelope, eye_pairs=pair_report, shiny_error=shiny_error)
+                walk_touch_m=walk_touch, field_low_m=field_low, ride_low_m=ride_low, ride_top_m=ride_top, portrait=portrait, envelope=envelope, eye_pairs=pair_report, faces=face_report,
+                shiny_error=shiny_error)
 
 if __name__ == '__main__':
     a = sys.argv[1:]

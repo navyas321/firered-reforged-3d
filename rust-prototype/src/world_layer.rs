@@ -128,6 +128,18 @@ pub enum Current {
     Waterfall,
 }
 
+/// One who sits in a gym's stands (the layer's `audience`, audience.py): drawn and nothing else. No walk, no talk, no sight; the
+/// seat's own shut cell is all that stops a walker.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Seat {
+    /// The seat's own place, in the zone's metres (its height the seat's, not the floor's).
+    pub at: [f32; 3],
+    #[serde(default)]
+    pub facing: Option<Side>,
+    /// Let's Go's model, by its pack's name.
+    pub model: String,
+}
+
 /// What the game reads of `layers/<zone>.json`.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Layer {
@@ -173,6 +185,8 @@ pub struct Layer {
     pub doors_made: Vec<DoorMade>,
     #[serde(default)]
     pub pc: Option<Pc>,
+    #[serde(default)]
+    pub audience: Vec<Seat>,
     /// The zone's cells that are this place's, `[x0, z0, x1, z1]` (x1, z1 out), where the zone holds two places.
     #[serde(default)]
     pub part: Option<[i32; 4]>,
@@ -346,6 +360,11 @@ impl Laid {
     /// Whether `place` is laid.
     pub fn holds(&self, place: &str) -> bool {
         self.layers.iter().any(|l| l.firered == place)
+    }
+
+    /// Those who sit in `place`'s stands.
+    pub fn audience(&self, place: &str) -> impl Iterator<Item = &Seat> {
+        self.layers.iter().filter(move |l| l.firered == place).flat_map(|l| l.audience.iter())
     }
 
     /// The gates of `place`'s layer.
