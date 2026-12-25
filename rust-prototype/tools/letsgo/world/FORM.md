@@ -86,7 +86,7 @@ moving nodes the same way and one animation a file, named by the file's suffix (
 that turns or shifts a joint is carried the same way by `models/<zone>.glb`, as the animation `loop`.
 The game plays `open` as the player walks in or out through the door, as FireRed's door does, and plays it back behind him; a leaf with no animation is taken out of the way for that time.
 The door's cells are walked or water cells inside the grid; one on water is a way taken while surfing (D-1543: Seafoam's lowest floor). With a `dir` it takes one who walks that way ON a door cell (a mat at a
-room's edge); with null it takes whoever steps onto the cell, and out of doors (route, town, wood) the game gives such a door the whole walked run across the way in when that run is 3 cells or less and shut at both ends. `arrive` is a walked or water cell of the zone `to`, and `face` the
+room's edge); with null it takes whoever steps onto the cell. `arrive` is a walked or water cell of the zone `to`, and `face` the
 way one faces on arriving. A mat and a step-on spot are all the kinds there are; a warp pad is a door too.
 
 **A join** (a neighbour met by an edge, same area only): `{"to": "<zone>", "side": <direction>, "offset": [dx, dz]}`.
