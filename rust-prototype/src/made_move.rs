@@ -2553,7 +2553,9 @@ mod tests {
     /// CRUNCH's burst: five spikes born in equal parts on a circle that stands upright, facing the target's front.
     #[test]
     fn a_lets_go_particle_flies_out_from_its_emitters_axis() {
-        let m = lone(r#"{"count":5,"life":50,"size":[5,5,5],"shape":"circle","parts":5,"radius":[60,10,10],"speed":0.005,"push":0.05,"direction":[0,1,0],"outward":0.15,"draw":"stretched","tilt":[1.5708,0,0]}"#);
+        // (the push is told along z: CRUNCH's particle_auto_turn lays its upward push along the way, the circle's axis; this
+        // made-up move has no such step, and a push left upward skews the fan)
+        let m = lone(r#"{"count":5,"life":50,"size":[5,5,5],"shape":"circle","parts":5,"radius":[60,10,10],"speed":0.005,"push":0.05,"direction":[0,0,1],"outward":0.15,"draw":"stretched","tilt":[1.5708,0,0]}"#);
         let ways: Vec<[f32; 3]> = m.sprites(2., anchor).iter().map(|s| s.along.expect("flies")).collect();
         assert_eq!(ways.len(), 5);
         // The emitter's axis, up before the tilt, lies along z after it.
