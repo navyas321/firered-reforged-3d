@@ -1905,20 +1905,6 @@ mod tests {
         assert_eq!(names, ["MOVE_DUAL_WINGBEAT", "MOVE_GROWL", "MOVE_JUMP_KICK"]);
     }
 
-    /// A part drawn in its emitter's own plane stands as its emitter does: where the battle's row is turned in the world (yaw), so
-    /// is the plane. A card carries its own turn in that plane; a mesh turns about the upright.
-    #[test]
-    fn a_part_in_its_emitters_plane_is_turned_with_the_row() {
-        let text = |more: &str| format!(r#"{{"format":1,"move":{{"rate":60,"end":60,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}}]}},"files":{{"f":[
-            {{"count":1,"life":60,"size":[1,1,1],"draw":"own"{more}}}]}}}}"#);
-        let turned = |more: &str, yaw: f32| Made::parse(&text(more)).expect("reads").sprites(10., |_, _| Anchor { pos: [0.; 3], yaw }).remove(0).turn3;
-        let quarter = std::f32::consts::FRAC_PI_2;
-        assert_eq!(turned("", quarter), Some([0., quarter, 0.]), "a card");
-        assert_eq!(turned("", 0.), Some([0.; 3]), "a row that is not turned lays it as before");
-        let mesh = r#","mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}"#;
-        assert_eq!(turned(mesh, quarter), Some([0., quarter, 0.]), "a mesh");
-    }
-
     /// A move that brings its own sounds gives each at its step's time, by the folder they lie in; one that lacks a wave
     /// for any of them gives none, so that ours plays. A wave is made when its file is in the folder: the files are written
     /// here since the reader began asking for them (before, the names alone did).
@@ -3096,13 +3082,28 @@ mod tests {
         Made::parse(&text.replace("EMITTER", emitter)).expect("the made-up move reads")
     }
 
+    /// A part drawn in its emitter's own plane stands as its emitter does: where the battle's row is turned in the world (yaw), so
+    /// is the plane. A card carries its own turn in that plane; a mesh turns about the upright.
+    #[test]
+    fn a_part_in_its_emitters_plane_is_turned_with_the_row() {
+        let text = |more: &str| format!(r#"{{"format":1,"move":{{"rate":60,"end":60,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}}]}},"files":{{"f":[
+            {{"count":1,"life":60,"size":[1,1,1],"draw":"own"{more}}}]}}}}"#);
+        let turned = |more: &str, yaw: f32| Made::parse(&text(more)).expect("reads").sprites(10., |_, _| Anchor { pos: [0.; 3], yaw }).remove(0).turn3;
+        let quarter = std::f32::consts::FRAC_PI_2;
+        assert_eq!(turned("", quarter), Some([0., quarter, 0.]), "a card");
+        assert_eq!(turned("", 0.), Some([0.; 3]), "a row that is not turned lays it as before");
+        let mesh = r#","mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}"#;
+        assert_eq!(turned(mesh, quarter), Some([0., quarter, 0.]), "a mesh");
+    }
+
     #[test]
     fn a_coin_tumbles_about_x_and_y_as_it_flies() {
         // PAY DAY's coin file spins it on all three axes; only z was played, so every coin lay flat.
         let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
             {"count":1,"life":60,"size":[1,1,1],"draw":"own","spin_across":[[0.1,0],[0.05,0]]}]}}"#;
         let made = Made::parse(text).expect("the made-up move reads");
-        let at = |frame| made.sprites(frame, anchor)[0].turn3.expect("a whole turn");
+        // (on a row that is not turned: the row's heading is added about the upright)
+        let at = |frame| made.sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. })[0].turn3.expect("a whole turn");
         assert!((at(20.)[0] - 2.).abs() < 0.15 && (at(20.)[1] + 1.).abs() < 0.1, "{:?}", at(20.));
     }
 
