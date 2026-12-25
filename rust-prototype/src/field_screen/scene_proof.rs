@@ -323,12 +323,15 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         Err(end) => return end,
     };
     let talk = about.contains(" (press A)");
+    let expects = expects_of(about);
+    let mut ran = std::collections::BTreeSet::new();
+    let mut fought = 0usize;
     // A scene that pushes a boulder starts with STRENGTH already used (the recipe's badges and moves let the player; the question
     // at the boulder is not this scene).
     if about.contains("push the boulder") {
         app.world_mut().resource_mut::<Session>().state.events.flag_set(firered_native_prototype::field_move::FLAG_SYS_USE_STRENGTH);
     }
-    let line = !talk && (state_maker::walks_into_line(spec) || about.contains("push the boulder"));
+    let line = !talk && (state_maker::walks_into_line(spec) || about.contains("push the boulder") || about.contains("(walk into sight)"));
     let (mut facing, at) = {
         let game = &app.world().resource::<Simulation>().game;
         (game.facing, game.map.clone())
@@ -418,6 +421,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     let mut since = 0;
     for n in 0..CAP {
         started |= !idle(&app) || battle_on(&app);
+        if !expects.is_empty() && app.world().resource::<Field>().active() {
+            ran.insert(app.world().resource::<Field>().script_label.clone());
+        }
         sailed |= app.world().resource::<Field>().departure.begun();
         // (the HALL OF FAME's record screen is not in the rig: gone through with A, it is put away as the screen itself does)
         if n % 4 == 0 && app.world().resource::<Field>().hall_of_fame != 0 {
@@ -458,6 +464,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             // The battle is not what is proven here (only which Pokemon it is against): the player wins it.
             let foe = &app.world().resource::<super::super::battle_screen::Screen>().battle.mons[1];
             battles.push(format!("{} {}", foe.species, foe.level));
+            fought += 1;
             end_battle(&mut app, 0);
         }
         let asked = asked(&app);
@@ -559,7 +566,14 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let did = Changes { speakers: std::mem::take(&mut speakers), battles: std::mem::take(&mut battles), moved, walked, ..changes((&before.0, &before.1), (&after.0, &after.1)) };
             // A script the game cannot go on with leaves the story where it was, however the flags read.
             let cut = Some(&field.ended_because).filter(|e| !e.is_empty()).map(|e| format!("the script ended early at {}: {e}", field.script_label));
-            if let Some(why) = tagged.or_else(|| stepped.take()).or(cut) {
+            let missed = (!expects.is_empty()).then(|| {
+                let standing: Vec<String> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| a.object.script.clone()).collect();
+                ran.insert(field.script_label.clone());
+                let session = app.world().resource::<Session>();
+                let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing };
+                unmet(&expects, &seen, |f| session.state.events.flag_get(f), |item, n| session.data.ids.get(item).is_some_and(|&id| session.state.bag.has(&session.data, id, n)))
+            }).flatten();
+            if let Some(why) = tagged.or_else(|| stepped.take()).or(cut).or(missed) {
                 return End::Failed(why);
             }
             let left = left_to_ask(facts, sim.game.position, &trail, stood_at.1);
@@ -587,6 +601,40 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
 /// The scripts a recipe's line asks for after its first one (`| THEN: a, b`), in order.
 fn then_of(about: &str) -> Vec<&str> {
     about.split(" | ").find_map(|part| part.strip_prefix("THEN: ")).map(|names| names.split(", ").map(str::trim).collect()).unwrap_or_default()
+}
+
+/// What a scene's line says is so after it (`| EXPECT: flag 0x5a1, battle 1, item ITEM_POTION 1, gone <script>, ran <script>, said`):
+/// a generated scene has no list of where people are seen, only this. One part per thing.
+fn expects_of(about: &str) -> Vec<&str> {
+    let Some((_, rest)) = about.split_once("| EXPECT: ") else { return Vec::new() };
+    rest.split('|').next().unwrap_or("").split(", ").map(str::trim).filter(|e| !e.is_empty()).collect()
+}
+
+/// What was seen of a scene, for its expectations.
+struct Seen<'a> {
+    battles: usize,
+    said: bool,
+    /// The labels of every script that ran.
+    ran: &'a std::collections::BTreeSet<String>,
+    /// The scripts of the people who stand in view at its end.
+    standing: &'a [String],
+}
+
+/// The first expectation that does not hold, said.
+fn unmet(expects: &[&str], seen: &Seen, flag: impl Fn(u16) -> bool, has: impl Fn(&str, u16) -> bool) -> Option<String> {
+    expects.iter().find(|e| {
+        let mut words = e.split_whitespace();
+        let (what, a, b) = (words.next().unwrap_or(""), words.next().unwrap_or(""), words.next().unwrap_or(""));
+        !match what {
+            "flag" => u16::from_str_radix(a.trim_start_matches("0x"), 16).is_ok_and(&flag),
+            "battle" => a.parse() == Ok(seen.battles),
+            "item" => has(a, b.parse().unwrap_or(1)),
+            "gone" => !seen.standing.iter().any(|s| s.ends_with(a)),
+            "ran" => seen.ran.iter().any(|s| s.ends_with(a)),
+            "said" => seen.said,
+            _ => false,
+        }
+    }).map(|e| format!("not so after it: {e}"))
 }
 
 /// The player is set beside the person a talk's recipe names, facing him, where the map's entry left him.
@@ -820,6 +868,20 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         assert_eq!(signs_of(signs(), "X_Quiz"), [4], "the left half");
         assert!(signs_of(signs(), "X_Lever").is_empty());
     }
+
+/// A generated scene's line says what is so after it, and the first thing that is not is the fault.
+#[test]
+fn a_scene_s_expectations_are_read_and_judged() {
+    let about = "m: #3 (walk into sight) | THEN: T | EXPECT: battle 1, flag 0x5a1, item ITEM_POTION 1, gone Ball, ran Sign, said";
+    let expects = expects_of(about);
+    assert_eq!(expects.len(), 6);
+    let ran = ["X_EventScript_Sign".to_string()].into();
+    let standing = ["X_EventScript_Other".to_string()];
+    let seen = Seen { battles: 1, said: true, ran: &ran, standing: &standing };
+    assert_eq!(unmet(&expects, &seen, |f| f == 0x5a1, |i, _| i == "ITEM_POTION"), None);
+    assert_eq!(unmet(&expects, &seen, |_| false, |_, _| true).as_deref(), Some("not so after it: flag 0x5a1"));
+    assert_eq!(unmet(&["battle 1"], &Seen { battles: 2, ..seen }, |_| true, |_, _| true).as_deref(), Some("not so after it: battle 1"));
+}
 
 #[test]
 fn a_recipe_names_what_is_used_after_its_first_script() {

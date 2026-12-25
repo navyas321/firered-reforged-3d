@@ -1124,6 +1124,42 @@ fn clear_arrival(about: &str, session: &Session, game: &mut Game, world: &World)
     }
 }
 
+/// A trainer's scene (`<map>: #<local id> (walk into sight)`) starts one step outside his line of sight, facing into it: at the far
+/// end of the line walking at him, else beside one of its cells walking across it. The step is the scene's first; None where no cell
+/// of the made place lets a player walk into what he sees.
+fn into_sight(at: Cell, way: Cell, sight: u8, walkable: impl Fn(Cell) -> bool, free: impl Fn(Cell) -> bool) -> Option<(Cell, Cell)> {
+    let cell = |k: i32| Cell(at.0 + way.0 * k, at.1 + way.1 * k);
+    // (as far as he sees: a cell that is no floor ends his sight)
+    let seen: Vec<Cell> = (1..=i32::from(sight)).map(cell).take_while(|&c| walkable(c)).collect();
+    let end = seen.len() as i32;
+    let head_on = (end == i32::from(sight) && end > 0).then(|| (cell(end + 1), Cell(-way.0, -way.1)));
+    let sides = [Cell(way.1, way.0), Cell(-way.1, -way.0)];
+    head_on.into_iter()
+        .chain(seen.iter().rev().flat_map(|&c| sides.map(|s| (Cell(c.0 - s.0, c.1 - s.1), s))))
+        .find(|s| free(s.0))
+}
+
+/// The player stands where `into_sight` says, for a recipe that asks it; false where it asks and no cell serves.
+fn sighted(about: &str, session: &mut Session, game: &mut Game, world: &World) -> bool {
+    let Some(id) = about.split_once(" (walk into sight)").and_then(|(head, _)| head.split_once(": #")).and_then(|(_, id)| id.parse::<u16>().ok()) else { return true };
+    let mut data = actors::Data::source();
+    if let Some(laid) = &world.laid {
+        laid.lay_actors(&mut data);
+    }
+    let Some(people) = data.maps.get(&game.map) else { return false };
+    let Some(him) = people.objects.iter().find(|o| o.local_id == id) else { return false };
+    if him.flag != 0 {
+        session.state.events.flag_clear(him.flag);
+    }
+    let map = world.map(&game.map);
+    let seen = watched(people, &session.state, him.at);
+    let free = |c: Cell| map.terrain_walkable(c) && !firered_native_prototype::surfable_behavior(map.behavior(c)) && !seen.contains(&c)
+        && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
+    let Some((at, facing)) = into_sight(him.at, actors::facing(him.movement), him.trainer_sight, |c| map.terrain_walkable(c), free) else { return false };
+    (game.position, game.facing, game.elevation) = (at, facing, map.elevation(at));
+    true
+}
+
 /// The recipe's place is the thing talked to (a notebook on its table): the player stands on a free cell beside it, facing it.
 fn beside_the_thing(game: &mut Game, world: &World) -> bool {
     let map = world.map(&game.map);
@@ -1149,6 +1185,9 @@ pub fn scene(spec: &str, game: &mut Game, world: &World, intro: &Intro) -> Resul
     beside(&recipe.about, &mut session, &mut made, world);
     walked_into(&recipe.about, &session, &mut made, world);
     clear_arrival(&recipe.about, &session, &mut made, world);
+    if !sighted(&recipe.about, &mut session, &mut made, world) {
+        return Err(format!("no cell of {} lets the player walk into what that trainer sees", made.map));
+    }
     // A Trainer Tower floor is stood on by a run that has cleared the floors under it, of the box's own kind.
     if let Some(floor) = made.map.strip_prefix("trainer_tower_").and_then(|f| f.strip_suffix('f')).and_then(|n| n.parse::<u8>().ok()) {
         session.state.tower.stand_on(floor, recipe.about.contains("DoubleBattleTrigger"));
@@ -1252,6 +1291,16 @@ mod tests {
         assert_eq!(clear_start(person, Cell(0, -1), nobody, floor, |c| c == Cell(16, 15), &[]), Some((Cell(16, 15), Cell(-1, 0))));
         assert_eq!(clear_start(person, Cell(0, -1), |c| c == Cell(15, 16), floor, |c| c == Cell(15, 17), &[]), Some((Cell(15, 17), Cell(0, -1))), "over the counter");
         assert_eq!(clear_start(person, Cell(0, -1), nobody, floor, |_| false, &[]), None);
+    }
+
+    /// A trainer is walked into from the far end of what he sees, else across it; a man against a wall sees nothing to walk into.
+    #[test]
+    fn a_trainer_s_scene_starts_a_step_outside_his_sight() {
+        let (him, down, floor) = (Cell(5, 2), Cell(0, 1), |_: Cell| true);
+        assert_eq!(into_sight(him, down, 3, floor, floor), Some((Cell(5, 6), Cell(0, -1))), "walking at him");
+        let shut = |c: Cell| c != Cell(5, 6);
+        assert_eq!(into_sight(him, down, 3, floor, shut), Some((Cell(4, 5), Cell(1, 0))), "across his line");
+        assert_eq!(into_sight(him, down, 3, |c| c != Cell(5, 3), floor), None, "no floor before him");
     }
 
     /// One rule for every scene's start: a cell in a trainer's sight gives way to another side of the same spot; watched is taken
