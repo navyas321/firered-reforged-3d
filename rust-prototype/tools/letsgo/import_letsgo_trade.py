@@ -189,7 +189,7 @@ def aimed(start, position, point, ups):
             q = tuple(-v for v in q)
         out.append(q)
         last = q
-    if all(abs(dot(q, start)) > 1 - 4e-7 for q in out):      # never a tenth of a degree from the file's one turn: its own numbers
+    if all(min(max(abs(a - b) for a, b in zip(q, start)), max(abs(a + b) for a, b in zip(q, start))) < 1e-3 for q in out):      # never a tenth of a degree from the file's one turn: its own numbers
         return [start] * len(position)
     return out
 
