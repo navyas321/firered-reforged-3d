@@ -393,3 +393,27 @@ def test_an_emitter_stands_at_its_own_place_in_its_effect():
     struct.pack_into('<3f', held, len(held) - lg_particles.BLOCK + 0x770, 0.0, 121.0, 0.0)
     assert lg_particles.read(bytes(held), world=True)[0]['path'] == [[0, 0.0, 121.0, 0.0]]
     assert 'path' not in lg_particles.read(one_emitter(), world=True)[0]
+
+
+def test_a_shifted_mist_s_cover_is_the_sheet_times_the_third_picture(tmp_path):
+    """Pokemon Tower's mist: the program reads the first picture only to shift where the sheet of puffs is read, and the card's cover
+    is the puffs times the third picture. The first picture was the cover, a full square, three times as dense as the game's."""
+    from PIL import Image
+    from moves import made
+    out = tmp_path / 'effects'
+    (out / 'pictures').mkdir(parents=True)
+    Image.new('RGBA', (4, 4), (255, 255, 255, 255)).save(out / 'pictures' / 'shift.png')
+    puffs = Image.new('RGBA', (8, 8), (0, 0, 0, 0))
+    for x in range(8):
+        puffs.putpixel((x, 1), (200, 200, 200, 200))
+    puffs.save(out / 'pictures' / 'puffs.png')
+    Image.new('RGBA', (4, 4), (102, 102, 102, 102)).save(out / 'pictures' / 'third.png')
+    slots = [{'picture': 'shift', 'file': 'shift', 'slot': 0, 'cells': 1, 'wrap': ['repeat', 'repeat']},
+             {'picture': 'puffs', 'file': 'puffs', 'slot': 1, 'cells': 4, 'across': 2, 'down': 2, 'frames': 4},
+             {'picture': 'third', 'file': 'third', 'slot': 2, 'cells': 1, 'wrap': ['repeat', 'repeat']}]
+    e = {'name': 'mist', 'draw': None, 'soft': 0.5, 'picture': {'file': 'pictures/shift.png'}}
+    made_effects.grain(made, e, slots, {}, str(out), shift=True)
+    with Image.open(out / e['picture']['file']) as img:
+        a = img.convert('RGBA').getchannel('A')
+        assert a.getpixel((2, 1)) == 80      # the puff (200) times the third picture (102 of 255)
+        assert a.getpixel((2, 3)) == 0       # no puff, no cover
