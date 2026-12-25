@@ -3918,6 +3918,11 @@ def upright_faces(world, name):
     return out
 
 
+# places that keep the set they wear today until a frame of Let's Go's own says what stands there: FireRed's walls one cannot see in KOGA's
+# gym are walls of the maze, and his gym's own wood in every one of them is a look not yet checked
+KEEPS_TODAYS_SET = ('t008gym01',)
+
+
 def own_material(world, name):
     """The material of the zone `name`'s written model that a block of its own wears: its wall's, else its cliff's or rock's, else the one most
     of its upright faces wear (Fuchsia Gym's wood; its floor's tint is commoner), else its commonest (never the black plane, a cave's ceiling,
@@ -4048,7 +4053,7 @@ def made_blocked(rows, zone, pieces, log, hops=None):
             continue
         # a place of Let's Go's wears its own model's wall, a room, a cave or a pier alike: never another place's set (BUG-147b0868,
         # BUG-3a6e2412, BUG-5e1a7b72: Oak's lab's mint wall and Mt. Moon's tan stood where a place had none named)
-        if what != 'tree' and zone.get('source'):
+        if what != 'tree' and zone.get('source') and zone.get('zone') not in KEEPS_TODAYS_SET:
             worn_material = own_material(pieces.world, zone['zone'])
             made = worn_material and pieces.worn_rule('dress_wall', zone['zone'], worn_material)
             if made:

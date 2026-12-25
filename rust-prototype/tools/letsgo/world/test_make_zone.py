@@ -4934,6 +4934,9 @@ def test_a_shut_cell_of_a_place_of_let_s_go_s_wears_that_place_s_own_wall(monkey
             zone = dict(zone=name, kind=kind, cells=['.....', '..#..', '.....'], source=source)
             rows, files = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], zone, Pieces(), print)
             assert [r['model'] for r in rows] == ['pieces/%s-%s.glb' % (name, material)] and 'a.png' in files, name
+    kept = dict(zone='t008gym01', kind='room', cells=['.....', '..#..', '.....'], source=dict(room='t008gym/t008gym01_00'))
+    rows, _ = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], kept, Pieces(), print)
+    assert make_zone.KEEPS_TODAYS_SET == ('t008gym01',) and [r['model'] for r in rows] == ['pieces/room.glb'], 'Fuchsia Gym waits for a frame of Let\'s Go\'s'
     made = dict(zone='path', kind='route', cells=['.....', '..#..', '.....'])
     rows, _ = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], made, Pieces(), print)
     assert [r['model'] for r in rows] == ['pieces/town.glb'], 'in the open the town is hedged: no cave wall'
