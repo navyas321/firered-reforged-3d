@@ -3155,7 +3155,7 @@ def ground_of_place(world, zone, dress, under=()):
     """(the pieces of an added place's made ground, their files); ([], set()) where its kind has none."""
     placed_, files = [], set()
     tops = made_ground.tops_of(dress)
-    zone = made_ground.laid(zone, under)
+    zone = made_ground.laid(made_water.under_rocks(zone), under)
     cliffs = dress.get('cliffs') or {}
 
     def cliff(role):      # the side's row, where its courses and the wall under them were read
@@ -3393,25 +3393,37 @@ def runs(cells):
     return out + [([c], 0) for c in sorted(left, key=lambda c: (c[1], c[0]))]
 
 
+def lengths(cells, slanted=False):
+    """[((x, z) of the middle, turn, length in cells, its cells)] of the pieces along `cells`: the straight runs (runs()), and with `slanted`
+    a piece from middle to middle of two cells that touch by a corner alone, so that a slanted line reads as one."""
+    all_ = {tuple(c) for c in cells}
+    straight = runs(cells)
+    alone_ = {run[0] for run, _ in straight if len(run) == 1}
+    links = [((x, z), (x + dx, z + 1)) for x, z in sorted(all_, key=lambda c: (c[1], c[0])) for dx in (1, -1)
+             if slanted and (x + dx, z + 1) in all_ and (x + dx, z) not in all_ and (x, z + 1) not in all_ and {(x, z), (x + dx, z + 1)} & alone_]
+    linked = {c for link in links for c in link}
+    out = [((sum(c[0] for c in run) / len(run) + 0.5, sum(c[1] for c in run) / len(run) + 0.5), turn, len(run), run)
+           for run, turn in straight if len(run) > 1 or run[0] not in linked]
+    return out + [(((a[0] + b[0]) / 2 + 0.5, (a[1] + b[1]) / 2 + 0.5), 315 if b[0] > a[0] else 45, round(math.sqrt(2), 4), [a, b]) for a, b in links]
+
+
 def made_gate(gate, zone, model, materials, pictures, world):
     """(the pieces, their files) of a gate made by rule (made_gates), each straight run of its cells its own length."""
     out, files = [], set()
-    for run, turn in runs(gate.get('cells', [])):
+    for (x, z), turn, length, run in lengths(gate.get('cells', []), slanted=gate['make'] == 'barrier'):
         worn_ = made_gates.worn_of(model, gate['make'], triangles)
         if worn_:
             index, uv = worn_
-            blocks = [(index, block, uv) for _, block in made_gates.parts(gate['make'], len(run))]
+            blocks = [(index, block, uv) for _, block in made_gates.parts(gate['make'], length)]
             shape, settings, pics = made_gates.built(gate['make'], blocks, model['textures'], model['materials']), materials, pictures
         else:
-            shape, settings, folder = made_gates.own(gate['make'], len(run))
+            shape, settings, folder = made_gates.own(gate['make'], length)
             pics = Pictures(world, folder)
         data, _ = zone_glb(shape, settings, pics, 'piece', {'piece': (0, 0, 1, 1)})
         if not worn_:
             shutil.rmtree(folder, ignore_errors=True)
         uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
         write(os.path.join(world, uri), data)
-        x = sum(c[0] for c in run) / len(run) + 0.5
-        z = sum(c[1] for c in run) / len(run) + 0.5
         floor = zone['heights'][run[0][1]][run[0][0]] / 100 if 'heights' in zone else 0.0
         out.append(dict(model=uri, at=[x, floor, z], turn=turn, scale=[1, 1, 1], gate=[list(c) for c in run]))
         files |= {uri, *worn(data)}
@@ -4311,16 +4323,18 @@ class Maker:
                     cell_pieces, ice_rows, cell_files = cell_things(zone, pieces)
                     placed_, used = of_place + cell_pieces + placed_, used | worn_dress | theirs | cell_files
                 water = None      # every water cell under a sheet, Let's Go's or one made in its form: the game lays none of its own
-                wet = {(x, z) for z, row in enumerate(zone.get('cells', ())) for x, c in enumerate(row) if c == '~'}
+                run = made_water.under_rocks(zone)
+                wet = {(x, z) for z, row in enumerate(run.get('cells', ())) for x, c in enumerate(row) if c == '~'}
                 if wet:
                     missing = wet - (made_water.covered(whole, placed, zone['origin']) if key else set())
-                    piece = water_piece(romfs, world, work, zone, missing, lakes, log) if missing else None
+                    piece = water_piece(romfs, world, work, run, missing, lakes, log) if missing else None
                     if piece:
                         placed_, used = placed_ + [dict(model=piece[0], at=[0, 0, 0], turn=0, scale=[1, 1, 1])], used | piece[1]
                     water = 1 if piece or not missing else None
                 if zone.get('hot'):      # a hot spring: a shallow sheet over floor that is walked in
                     heights = zone.get('heights')
-                    lies = {(x, z): round((heights[z][x] / 100 if heights else 0.0) + SPA_DEPTH, 4) for x, z in zone['hot']}
+                    bath = {tuple(c) for c in zone.get('bath', ())}      # sunk under its rim: the water still lies at the rim
+                    lies = {(x, z): round((heights[z][x] / 100 if heights else 0.0) + SPA_DEPTH + (added_cells.BATH / 100 if (x, z) in bath else 0), 4) for x, z in zone['hot']}
                     piece = water_piece(romfs, world, work, zone, set(lies), lakes, log, lies)
                     if piece:
                         placed_, used = placed_ + [dict(model=piece[0], at=[0, 0, 0], turn=0, scale=[1, 1, 1])], used | piece[1]

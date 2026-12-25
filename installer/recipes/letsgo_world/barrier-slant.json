@@ -1,0 +1,13 @@
+{
+ "id": "barrier-slant",
+ "areas": [
+  "r020d0105_1",
+  "road016_2",
+  "t011r0403",
+  "t011r0407",
+  "town004"
+ ],
+ "changes": "A barrier that runs slantwise is one line",
+ "gains": "No more short pieces in stair steps",
+ "at": "2.1.1"
+}

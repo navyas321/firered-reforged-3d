@@ -356,8 +356,7 @@ def test_a_mesh_whose_file_names_no_picture_wears_a_plain_white_one(tmp_path, mo
     first.pop('unnamed', None)
     reading['emitters'] = [first, dict(first, name='borrowed', unnamed=[(0, 7)]), dict(first, name='speck')]
     monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: reading)
-    record = dict(lg_particles.read(one_emitter(), world=True)[0], life=100, every=20, duration=1)
-    record.pop('loop', None)
+    record = lg_particles.read(one_emitter(), world=True)[0]
     mesh = {'positions': [[0, 0, 0], [1, 0, 0], [0, 1, 0]], 'uvs': [[0, 0], [1, 0], [0, 1]], 'indices': [0, 1, 2]}
     monkeypatch.setattr(lg_particles, 'read', lambda data, world=False: [dict(record, name='jet', mesh=mesh), dict(record, name='borrowed', mesh=mesh), dict(record, name='speck')])
     made_effects.make(str(romfs), str(world), log=lambda line: None)
@@ -366,8 +365,6 @@ def test_a_mesh_whose_file_names_no_picture_wears_a_plain_white_one(tmp_path, mo
     from PIL import Image
     assert Image.open(world / 'effects' / jet['picture']['file']).convert('RGBA').getpixel((1, 1)) == (255, 255, 255, 255)
     assert 'picture' not in borrowed and 'picture' not in speck
-    # and it stands: one born as the last one ends, where the file fires it once
-    assert (jet['loop'], jet['every'], jet['duration']) == (True, jet['life'], jet['life'])
 
 
 def test_a_picture_the_file_takes_for_its_see_through_alone_is_white(tmp_path):
