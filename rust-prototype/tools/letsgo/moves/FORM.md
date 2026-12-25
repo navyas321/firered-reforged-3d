@@ -123,6 +123,8 @@ not give, or the reader does not know in that game, is left out.
 | `size`, `size_random` | `[x, y, z]`, and the share each may fall short |
 | `speed` | units a frame outward from its shape |
 | `push`, `direction` | Let's Go: units a frame along `direction` |
+| `parts` | Let's Go: the circle in this many equal parts, a particle to each in turn (said with `outward`) |
+| `outward` | Let's Go: units a frame out from the emitter's upright axis, before its tilt, worn by the drag (a reading) |
 | `fall` | `[x, y, z]` units a frame added to the speed each frame (falling, or rising) |
 | `drag` | Let's Go: the share of its speed a particle keeps each frame |
 | `spin`, `spin_random`, `spin_drag` | Let's Go: radians a frame, the width of the random part about it, the share kept each frame |

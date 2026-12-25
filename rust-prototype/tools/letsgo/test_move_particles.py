@@ -55,7 +55,8 @@ def constant(v):
 
 
 def system(**over):
-    t = {'lengthInSec': 1.0, 'looping': False, 'startDelay': constant(0.5), 'moveWithTransform': True,
+    t = {'lengthInSec': 1.0, 'looping': False, 'startDelay': constant(0.5), # (Unity's simulation space: 0 local, so the particles go with their system)
+         'moveWithTransform': 0,
          'InitialModule': {'startLifetime': {'minMaxState': 3, 'scalar': 0.2, 'minScalar': 0.4}, 'startSpeed': constant(0.6),
                            'startSize': constant(1.2), 'startSizeY': constant(1.0), 'startSizeZ': constant(0.8), 'size3D': True,
                            'startRotation': constant(0.0), 'gravityModifier': constant(0.0)},
@@ -71,6 +72,40 @@ def test_a_brilliant_diamond_system_gives_the_same_record_in_its_own_frames():
     e = bd_particles.emitter('made', system())
     assert (e['name'], e['delay'], e['duration'], e['count'], e['every'], e['life'], e['life_random']) == ('made', 15, 30, 5.0, 3, 12, 0.5)
     assert e['size'] == [120.0, 100.0, 80.0] and e['speed'] == 2.0 and e['follows'] is True and 'loop' not in e
+
+
+def test_local_space_goes_with_its_system():
+    assert bd_particles.emitter('made', system(moveWithTransform=0))['follows'] is True
+    assert bd_particles.emitter('made', system(moveWithTransform=1))['follows'] is False
+    custom = bd_particles.emitter('made', system(moveWithTransform=2))
+    assert custom['follows'] is False and 'simulation space' in custom['unread']
+
+
+def test_a_shapes_own_place_is_read():
+    # FLAME WHEEL: every system's shape stands 0.15 m up.
+    shape = {'enabled': True, 'radius': {'value': 0.4}, 'm_Scale': {'x': 1, 'y': 1, 'z': 1}, 'm_Position': {'x': 0.0, 'y': 0.15, 'z': 0.0}}
+    assert bd_particles.emitter('made', system(ShapeModule=shape))['path'] == [[0, 0.0, 15.0, 0.0]]
+    shape['m_Position'] = {'x': 0.0, 'y': 0.0, 'z': 0.0}
+    assert 'path' not in bd_particles.emitter('made', system(ShapeModule=shape))
+
+
+def test_a_mesh_stood_up_about_z_alone_says_its_whole_turn():
+    # FLAME WHEEL's glow: a flat disc stood up about z, which was laid flat on its side.
+    t = system()
+    t['InitialModule'].update(rotation3D=True, startRotationX=constant(0.0), startRotationY=constant(0.0), startRotation=constant(-1.5708))
+    e = bd_particles.emitter('made', t, renderer={'m_RenderMode': 4})
+    assert e['draw'] == 'mesh' and e['turn3'] == [[0.0, 0.0], [0.0, 0.0], [-1.5708, 0.0]]
+    t['InitialModule']['startRotation'] = constant(0.0)
+    assert 'turn3' not in bd_particles.emitter('made', t, renderer={'m_RenderMode': 4})
+
+
+def test_a_turn_over_life_about_x_is_read():
+    # FLAME WHEEL's band rolls about its axle: each particle its own speed between the two.
+    fast = {'minMaxState': 3, 'scalar': 3.491, 'minScalar': 2.618}
+    t = system(RotationModule={'enabled': True, 'separateAxes': True, 'curve': constant(0.0), 'x': fast, 'y': constant(0.0)})
+    assert bd_particles.emitter('made', t)['spin_across'] == [[0.1018, 0.0291], [0.0, 0.0]]
+    t['RotationModule']['separateAxes'] = False
+    assert 'spin_across' not in bd_particles.emitter('made', t)
 
 
 def test_gravity_and_a_gradient_are_read_where_the_system_has_them():
@@ -1135,7 +1170,15 @@ def test_a_scenes_emitter_says_its_speed_outward_and_how_much_of_it_is_chance():
     assert (one['outward'], one['speed_random']) == (6.0, 0.8)
     assert 'outward' not in two and 'speed_random' not in two
     plain = lg_particles.read(data)[0]
-    assert 'outward' not in plain and 'speed_random' not in plain
+    # (the speed out from the axis is every emitter's: the game's own for a burst's spikes; the share by chance stays the scene's)
+    assert plain['outward'] == 6.0 and 'speed_random' not in plain
+
+
+def test_the_speed_out_from_the_axis_is_read():
+    assert lg_particles.emitter('made', block(floats=[(0x97c, 0.15)]))['outward'] == 0.15
+    assert 'outward' not in lg_particles.emitter('made', block())
+    circle = lg_particles.emitter('made', block(floats=[(0x97c, 0.15)], ints=[(0x880, 5)], bytes_=[(0x838, 2)]))
+    assert circle['parts'] == 5
 
 
 def test_each_picture_of_a_lets_go_emitter_slides_by_its_own_sets_numbers():
