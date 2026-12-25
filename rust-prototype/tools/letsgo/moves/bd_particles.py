@@ -810,6 +810,8 @@ def read(data, shared=(), images=None, grids=None):
         made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size)
         if grids is not None:
             grid_said(grids, raw, t, renderer)
+            if raw and renderer and renderer.get('m_RenderMode') != 1:
+                made['sheet_of'] = raw          # its picture's name, for a card its own grid leaves open (made.open_cards)
             if raw and 'sheet grid' in made.get('unread', ()) and renderer.get('m_RenderMode') == 1:
                 made['grid_of'] = [raw, t['UVModule']['tilesX'], t['UVModule']['tilesY']]
         if fires(made):
