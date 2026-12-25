@@ -468,3 +468,12 @@ def test_one_a_row_seats_on_let_s_go_s_chair_stays_on_it(tmp_path):
                 furniture=[{"name": "bm_chair01", "cells": [[2, 1]]}], rows=[{"event": "npc:1", "spot": "made002:person:0", "why": "made"}],
                 seats=[{"id": "made002:person:0", "kind": "person", "cell": [2, 1], "facing": "south", "pose": "chairwait01"}])
     assert got.places["made_house"].anchored.cells["npc:1"] == (2, 1)
+
+
+def test_a_named_added_room_has_the_place_its_way_out_leads_to_laid():
+    """A run of one added room by name laid no layer of the town it opens into: its door was left naming FireRed's place, which is no zone,
+    and the game drops such a door: a room with no way out."""
+    maps = {"made_room": {"warps": [{"map": "made_town"}]}, "made_town": {"warps": [{"map": "made_room"}]}, "far": {"warps": []}}
+    zones_of = {"made_town": ["made001"], "far": ["made009"]}
+    assert plan.wanted({"made_room"}, {}, zones_of, maps) >= {"made_town"}
+    assert "far" not in plan.wanted({"made_room"}, {}, zones_of, maps)

@@ -431,11 +431,13 @@ def opened_where_needed(key, place, table, zone_id, data, firered, field, lay=No
 
 def wanted(only, data, zones_of, firered):
     """The FireRed places a run of the zones `only` lays: those on them and on the zones they join, and those a warp of theirs leads to or
-    comes from (a way's two ends take one door: doors.agree)."""
+    comes from (a way's two ends take one door: doors.agree). A zone of `only` that no row names is an added place under its FireRed name:
+    the places its warps lead to are laid too, or its doors are left naming them (added/make.py retarget), and the game drops such a door."""
     near = set(only) | {j["to"] for z in only for j in data.get(z, {}).get("joins", []) if j.get("to")}
     out = {name for name, ids in zones_of.items() if near & set(ids)}
     ends = lambda name: {w["map"] for w in firered.get(name, {}).get("warps", [])}
-    return out | {end for name in out for end in ends(name)} | {name for name in zones_of if ends(name) & out}
+    named = out | set(only)
+    return out | {end for name in named for end in ends(name)} | {name for name in zones_of if ends(name) & named}
 
 
 def run(folder, firered, rows=alias.ROWS, field=None, only=None):
