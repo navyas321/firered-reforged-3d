@@ -1897,7 +1897,7 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             height = heights[max(c[1] for c in foot)][x] / UNITS if heights else 0.0
             rows.append(dict(model=uri, at=[at_x + 0.5, round(height + lift, 4), at_z + 0.5], turn=0, scale=[1, 1, 1], house=door['id']))
             files |= {uri, *pictures}
-            cells |= under
+            cells |= under | foot      # (FireRed's roof there is this hall: no second house for it)
             continue
         height = heights[z][x] / UNITS if heights else 0.0
         ways = {tuple(c) for other in zone.get('doors', []) if other is not door for c in other.get('cells', [])}
