@@ -51,6 +51,7 @@ use std::collections::{HashMap, HashSet};
 pub mod actors;
 pub mod warp_fx;
 pub mod swim;
+pub mod battle_sea;
 pub mod escape;
 pub mod photo;
 pub mod town_map;
