@@ -79,6 +79,8 @@ struct LgParams {
     conifer_rim: vec4<f32>, // rgb rimColor02
     auto_colour: vec4<f32>, // AutoShadow: rgb ShadowColor, w Shadow_Strangth (0: none)
     auto_range: vec4<f32>, // x Shadow_Min, y Shadow_Max
+    glass_top: vec4<f32>, // FieldWindowShader: rgb Color01 - Color02; w 1 marks the material (letsgo_material.rs `glass`)
+    glass_edge: vec4<f32>, // x Min, y Max, z Intensity
 }
 
 // TD-7: a field of stars over the dome, by direction (so they stand still in the world while the camera turns): one possible star
@@ -526,6 +528,27 @@ fn object_lit(l: CharLight) -> f32 {
         lit = srgb_encode(textureSampleLevel(t3_tex, t3_smp, vec2<f32>(clamp(1.0 - l.turn, 0.002, 0.998), 0.5), 0.0).rgb).r;
     }
     return min(lit, l.open);
+}
+
+// Glass by Let's Go's own program for FieldWindowShader (letsgo_material.rs `glass` is its twin): a gradient to the paler Color01, a
+// white sheen from the side and toward the west, then the cast shadow's shade and the hour's level. No light added after them.
+fn window_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
+    let l = char_light(pbr_input);
+    var v = 1.0;
+#ifdef VERTEX_UVS_A
+    // v as Let's Go's file counts it: the game turns the picture of these files (F_V_TURNED), so the mesh holds the file's own.
+    v = select(1.0 - in.uv.y, in.uv.y, (lg.flags & F_V_TURNED) != 0u);
+#endif
+    var vertex = vec3<f32>(1.0);
+#ifdef VERTEX_COLORS
+    vertex = in.color.rgb;
+#endif
+    let eye = normalize(pbr_input.V);
+    let ndv = saturate(abs(dot(normalize(in.world_normal), eye)));
+    let side = saturate((1.0 - ndv - lg.glass_edge.x) / max(max(lg.glass_edge.x, lg.glass_edge.y) - lg.glass_edge.x, 1e-4)) * lg.glass_edge.z;
+    let added = (1.0 - saturate(v)) * lg.glass_top.rgb + vec3<f32>(side + max(sin(eye.x), 0.0));
+    let pane = pbr_input.material.base_color.rgb + added * vertex;
+    return pane * mix(lg.shadow.rgb, vec3<f32>(1.0), l.open) * (l.full / lg.light_ref) * lg.tune.z;
 }
 
 // Let's Go's AutoShadow (letsgo_material.rs `auto_shade` is this rule): the share of ShadowColor a face takes by where it looks.
@@ -1167,6 +1190,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         out.color = vec4<f32>(water.rgb * (char_light(pbr_input).full / lg.light_ref) * lg.tune.z, water.a);
     } else if (lg.conifer_green.w > 0.5) {
         out.color = vec4<f32>(conifer_shading(in, pbr_input), pbr_input.material.base_color.a);
+    } else if (lg.glass_top.w > 0.5) {
+        out.color = vec4<f32>(window_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else if (toon) {
         out.color = vec4<f32>(char_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else if (lg.kind == 0u && lg.rim.w > 1.5) {
@@ -1196,7 +1221,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             }
         }
     }
-    if (lg.kind != KIND_SKY && on && !toon && !own_water && lg.conifer_green.w < 0.5) {
+    if (lg.kind != KIND_SKY && on && !toon && !own_water && lg.conifer_green.w < 0.5 && lg.glass_top.w < 0.5) {
         // A leaf face turned from the eye is an edge, not a face with the whole rim.
         let facing_eye = dot(normalize(pbr_input.N), normalize(pbr_input.V));
         let ndv = saturate(select(facing_eye, abs(facing_eye), (lg.flags & F_FOLIAGE) != 0u));

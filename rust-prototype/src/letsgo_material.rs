@@ -292,6 +292,10 @@ pub(super) struct LgParams {
     /// Shadow_Min and Shadow_Max in x and y.
     auto_colour: Vec4,
     auto_range: Vec4,
+    /// A pane of glass (FieldWindowShader, `glass`): `glass_top` = Color01 less Color02 with w 1 (the mark), `glass_edge` = Min, Max
+    /// and Intensity of its sheen from the side.
+    glass_top: Vec4,
+    glass_edge: Vec4,
 }
 
 /// S-12: the fade's line, in ONE buffer every field material reads (a = eye and strength, b = head and radius): the system
@@ -1390,6 +1394,8 @@ pub(super) fn swap(
                     conifer_rim: conifer_colours(&json).map_or(Vec4::ZERO, |c| Vec3::from(c[2]).extend(0.)),
                     auto_colour: auto_shadow(&json).map_or(Vec4::ZERO, |(colour, [_, _, strength])| Vec3::from(colour).extend(strength)),
                     auto_range: auto_shadow(&json).map_or(Vec4::ZERO, |(_, [min, max, _])| Vec4::new(min, max, 0., 0.)),
+                    glass_top: pane(&json).map_or(Vec4::ZERO, |(top, _)| Vec3::from(top).extend(1.)),
+                    glass_edge: pane(&json).map_or(Vec4::ZERO, |(_, [min, max, intensity])| Vec4::new(min, max, intensity, 0.)),
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
@@ -1487,6 +1493,8 @@ pub(super) fn fade_made_rock(
                             conifer_rim: Vec4::ZERO,
                             auto_colour: Vec4::ZERO,
                             auto_range: Vec4::ZERO,
+                            glass_top: Vec4::ZERO,
+                            glass_edge: Vec4::ZERO,
                         },
                         fade: fade_buffer.0.clone(),
                         ..default()
@@ -1673,6 +1681,8 @@ pub(super) fn pool_water(
                         conifer_rim: Vec4::ZERO,
                         auto_colour: Vec4::ZERO,
                         auto_range: Vec4::ZERO,
+                        glass_top: Vec4::ZERO,
+                        glass_edge: Vec4::ZERO,
                     },
                     t0: None,
                     t1: None,
@@ -1964,6 +1974,30 @@ fn auto_shadow(said: &serde_json::Value) -> Option<([f32; 3], [f32; 3])> {
 pub(super) fn auto_shade(normal: [f32; 3], min: f32, max: f32, strength: f32) -> f32 {
     let toward = -normal[0] + normal[1] + normal[2];
     (((1. - toward).clamp(0., 1.) - min) / (max.max(min) - min).max(1e-4)).clamp(0., 1.) * strength
+}
+
+/// A pane's (FieldWindowShader) Color01 less Color02, then Min, Max and Intensity, as its file says them. The base picture is Color02
+/// and the pane already (make_zone: `glass_picture`), so the program's gradient is the difference laid on it.
+fn pane(said: &serde_json::Value) -> Option<([f32; 3], [f32; 3])> {
+    if !said["lg"]["shader"].as_str().is_some_and(|s| s.starts_with("FieldWindowShader")) {
+        return None;
+    }
+    let world = &said["lg_world"];
+    let either = |part: &str, name: &str| world[part].get(name).or_else(|| world["common"][part].get(name)).cloned();
+    let colour = |name: &str| either("colors", name).map(|c| std::array::from_fn::<f32, 3, _>(|i| c.get(i).and_then(serde_json::Value::as_f64).unwrap_or(0.) as f32));
+    let value = |name: &str| either("values", name).and_then(|v| v.as_f64()).unwrap_or(0.) as f32;
+    let (one, two) = (colour("Color01")?, colour("Color02")?);
+    Some((std::array::from_fn(|i| one[i] - two[i]), [value("Min"), value("Max"), value("Intensity")]))
+}
+
+/// Let's Go's own program for FieldWindowShader, before its shade and the hour (the shader's `window_shading`): `base` is Color02 and
+/// the pane's picture; toward the picture's v = 0 it takes Color01, from the side it whitens by Min, Max and Intensity, and glass
+/// west of the eye (`to_eye_x` over 0) takes the sine of that.
+#[allow(dead_code)]
+pub(super) fn glass(base: [f32; 3], v: f32, v_dot_n: f32, to_eye_x: f32, top: [f32; 3], edge: [f32; 3]) -> [f32; 3] {
+    let [min, max, intensity] = edge;
+    let side = ((1. - v_dot_n - min) / (max.max(min) - min).max(1e-4)).clamp(0., 1.) * intensity;
+    std::array::from_fn(|i| base[i] + (1. - v.clamp(0., 1.)) * top[i] + side + to_eye_x.sin().max(0.))
 }
 
 /// What FieldTreeShader02 draws with, from its material.
@@ -4557,6 +4591,32 @@ mod plain_tree_tests {
             j["lg"]["tex1"] = t.into();
         }
         GltfMaterialExtras { value: j.to_string() }
+    }
+
+    #[test]
+    fn a_pane_is_drawn_by_lets_gos_glass_program() {
+        let (one, two) = ([0.627f32, 0.793, 1.0], [0.373f32, 0.774, 1.0]);
+        let top: [f32; 3] = std::array::from_fn(|i| one[i] - two[i]);
+        let of = |v: f32, ndv: f32, x: f32| super::glass(two, v, ndv, x, top, [0.494, 1., 1.]);
+        let near = |got: [f32; 3], want: [f32; 3]| assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 2e-3), "{got:?}, want {want:?}");
+        near(of(1., 1., 0.), two);
+        near(of(0., 1., 0.), one);
+        near(of(0.5, 1., 0.), [0.5, 0.7835, 1.0]);
+        near(of(1., 0.25, 0.), two.map(|c| c + 0.506));
+        near(of(1., 1., 0.3), two.map(|c| c + 0.2955));
+        near(of(1., 1., -0.3), two);
+    }
+
+    #[test]
+    fn a_pane_takes_its_own_path_in_the_shader() {
+        let said = serde_json::json!({"lg": {"shader": "FieldWindowShader"}, "lg_world": {"colors": {"Color01": [0.627, 0.793, 1.0], "Color02": [0.373, 0.774, 1.0]},
+            "values": {"Min": 0.494, "Max": 1.0, "Intensity": 1.0}}});
+        let (top, edge) = super::pane(&said).expect("a pane");
+        assert!((top[0] - 0.254).abs() < 1e-3 && edge == [0.494, 1., 1.], "{top:?} {edge:?}");
+        assert_eq!(super::pane(&serde_json::json!({"lg": {"shader": "FieldDefaultShader"}})), None);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("} else if (lg.glass_top.w > 0.5) {\n        out.color = vec4<f32>(window_shading(in, pbr_input)"), "not apply_pbr_lighting");
+        assert!(shader.contains("&& lg.glass_top.w < 0.5) {"), "the general edge light adds nothing to glass");
     }
 
     #[test]
