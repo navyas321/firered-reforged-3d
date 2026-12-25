@@ -43,7 +43,7 @@ def sheet_picture():
     light, veins = _streaks()
     sheet = Image.new('RGB', (SIZE, SIZE), (178, 212, 240))
     sheet = Image.composite(Image.new('RGB', sheet.size, (240, 250, 255)), sheet, light)
-    return Image.composite(Image.new('RGB', sheet.size, (112, 156, 200)), sheet, veins).convert('RGBA')
+    return Image.composite(Image.new('RGB', sheet.size, (160, 196, 228)), sheet, veins).convert('RGBA')
 
 
 def glow_picture():
