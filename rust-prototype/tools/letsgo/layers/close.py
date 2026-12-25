@@ -252,6 +252,20 @@ def shuts_a_way(open_, ways, cell):
                for i, a in enumerate(names) for b in names[i + 1:])
 
 
+def _hold(layer, people, held):
+    """Each of the `held` cells gets one of the `people`, one already standing there keeping it: with fewer cells than people, two never
+    come to stand on one."""
+    free, left = list(held), []
+    for ident in people:
+        here = tuple(layer["cells"][ident])
+        if here in free:
+            free.remove(here)
+        else:
+            left.append(ident)
+    for ident, cell in zip(left, free):
+        layer["cells"][ident] = list(cell)
+
+
 def widen_one(case):
     """One gate of one place: the ways FireRed keeps apart are parted on the plan, then each thing stands on its own side.
     -> ["why it is left"]."""
@@ -414,8 +428,7 @@ def widen_one(case):
         if held is None:
             return cannot
         gaps = held + [c for c in gaps if c not in held]
-        for ident, cell in zip(case["people"], gaps):
-            layer["cells"][ident] = list(cell)
+        _hold(layer, case["people"], held)
         # the rest of the gap is shut for good: FireRed's way is as wide as those who hold it, and stays open when they leave
         stood = {c: what or ("wall" if c in gaps[len(case["people"]):] else None) for c, what in stood.items()}
     else:
