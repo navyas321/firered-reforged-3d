@@ -367,10 +367,10 @@ mod tests {
 
     #[test]
     fn the_scene_starts_once_with_the_machines_on_the_made_cottage_only() {
-        assert!(starts(COTTAGE, true, true, true, false));
+        assert!(starts(COTTAGE, true, true, true, false, &[true], 0));
         for (map, made, working, there, played) in [("pallet", true, true, true, false), (COTTAGE, false, true, true, false),
             (COTTAGE, true, false, true, false), (COTTAGE, true, true, false, false), (COTTAGE, true, true, true, true)] {
-            assert!(!starts(map, made, working, there, played), "{map} {made} {working} {there} {played}");
+            assert!(!starts(map, made, working, there, played, &[true], 0), "{map} {made} {working} {there} {played}");
         }
     }
 
@@ -429,15 +429,19 @@ mod tests {
         assert_eq!([shows(10, 0, true), shows(10, 0, false), shows(1053, 1054, true), shows(1054, 1054, true)], [true, false, false, true]);
     }
 
+    /// RED was missing from the first frames: his model was first asked for when the scene started.
     #[test]
-    fn the_scene_waits_for_its_first_models_and_never_for_ever() {
-        let mut waited = 0;
-        assert_eq!(clock(0., 1., false, &mut waited), 0.);
-        assert_eq!(clock(0., 1., true, &mut waited), 1.);
-        // Under way it never stops for a model.
-        assert_eq!(clock(500., 1., false, &mut waited), 501.);
-        let mut waited = WAIT;
-        assert_eq!(clock(0., 1., false, &mut waited), 1.);
+    fn the_scene_starts_only_with_every_model_of_its_first_frame_ready_and_never_waits_for_ever() {
+        let of = |ready: &[bool], waited| starts(COTTAGE, true, true, true, false, ready, waited);
+        assert_eq!([of(&[true; 5], 0), of(&[true, true, true, true, false], 0), of(&[true, false], WAIT)], [true, false, true]);
+    }
+
+    #[test]
+    fn the_models_of_the_whole_scene_are_asked_for_ahead() {
+        let c = Scene::parse(r#"{"frames":9,"camera":{"position":[[0,0,0]],"rotation":[[0,0,0,1]],"fov":1,"near":1,"far":9},"effects":[],"cues":[],
+            "clips":[{"name":"ev0330_tr0001.gfbanmcfg","start":0,"track":23},{"name":"ev0330_tr0002.gfbanmcfg","start":0,"track":23},{"name":"ev0330_tr0006.gfbanmcfg","start":1054,"track":6}]}"#).expect("reads");
+        let names = |frame| wanted(&c, frame, false, Partner::None).iter().map(|w| w.start).collect::<Vec<_>>();
+        assert_eq!((names(0), names(1054)), (vec![0, 1054], vec![0, 1054]));
     }
 
     /// PIKACHU wore a woolly wig: a part the converter marked as not worn was drawn.
