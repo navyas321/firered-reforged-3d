@@ -108,6 +108,7 @@ def colours(e, t):
         got = read(custom[name]) if on and custom.get(name) else None
         if got:
             put(key, got)
+            e['own_colours'] = True
     life = read(over['gradient']) if over.get('enabled') and over.get('gradient') else None
     tints = [read(t['InitialModule']['startColor'])] if t['InitialModule'].get('startColor') else []
     if life and 'colour' not in e:
@@ -168,7 +169,7 @@ def holds(name):
 MODULES = (('SubModule', 'sub-emitter'), ('NoiseModule', 'noise'), ('CollisionModule', 'collision'))
 # (the start of a material number's name, the values that ask nothing, what is said of any other)
 NUMBERS = (('_TexRgbPowRef', (0, 1), 'picture power'), ('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'),
-           ('_ColorPrimitive', (0,), 'primitive colour'), ('_AlphaPrimitive', (0,), 'primitive alpha'),
+           ('_AlphaPrimitive', (0,), 'primitive alpha'),
           ('_SoftParticlesEnabled', (0,), 'soft particle'), ('_FresnelAlphaType', (0,), 'fresnel'))
 
 
@@ -274,6 +275,22 @@ def motion_said(e, velocity):
 # Unity's shape numbers, in the words Let's Go's are told in (FORM.md)
 SHAPES = {0: 'sphere', 2: 'hemisphere', 4: 'cone', 8: 'cone', 5: 'block', 15: 'box', 16: 'box', 10: 'circle', 12: 'line', 18: 'rectangle',
           6: 'mesh', 13: 'mesh', 14: 'mesh', 17: 'donut'}
+
+
+def primitive(e, floats, unread):
+    """The particle's own colour in the shader's sum (`_ColorPrimitiveChannel`, `_ColorPrimitiveExpression`; reading it as the
+    colour handed in with each point is ours, until a frame of the game agrees). RGB times the finished colour is what is drawn
+    already. ONE: white stands in its place, its alpha kept. Read only where the two colours come from the custom data: without
+    it the particle's colour is the colour itself. `own_colours`, set by `colours` and taken away here, says so."""
+    own = e.pop('own_colours', False)
+    one, plus = floats.get('_ColorPrimitiveChannel', 0) == 1, floats.get('_ColorPrimitiveExpression', 0) == 1
+    if not one and not plus and floats.get('_ColorPrimitiveChannel', 0) == 0 and floats.get('_ColorPrimitiveExpression', 0) == 0:
+        return
+    if one and not plus and own:
+        e.pop('tint', None)
+        e.pop('tint_low', None)
+    else:
+        unread.add('primitive colour')
 
 
 def words(e, floats, unread):
@@ -404,6 +421,7 @@ def emitter(name, t, material=None, renderer=None, picture=None):
     colours(e, t)
     second = {k: e[k] for k in ('colour_2', 'colour_2_low') if k in e}       # as the file holds it: a dissolve keeps it
     words(e, material or {}, unread)
+    primitive(e, material or {}, unread)
     # A combiner is not drawn: its stand-in is the first picture whole times the first colour. A dissolve with keys also wears away.
     combiner = combiner_of(material or {})
     if combiner:

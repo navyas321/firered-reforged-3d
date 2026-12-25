@@ -1125,3 +1125,29 @@ def test_a_part_that_fades_with_the_view_angle_says_its_two_numbers():
     assert of(1, 1.0, 0.0) == [1.0, 0.0]
     assert of(2, 1.0, 0.3) == [1.0, 0.3]
     assert of(0, 1.0, 0.0) is None
+
+
+def test_a_primitive_colour_of_one_leaves_the_particles_colour_out_and_keeps_its_alpha():
+    """`_ColorPrimitiveChannel` 1 (`_COLORPRIMITIVECHANNEL_ONE`): white stands where the particle's colour stood (our reading)."""
+    e = {'colour': [[0.0, 0.8, 0.6, 0.4]], 'colour_2': [[0.0, 0.5, 0.5, 0.5]], 'own_colours': True,
+         'tint': [[0.0, 1.0, 0.5, 0.0]], 'tint_alpha': [[0.0, 0.25]], 'tint_low': [[0.0, 0.0, 0.0, 0.0]]}
+    unread = set()
+    bd_particles.primitive(e, {'_ColorPrimitiveChannel': 1.0}, unread)
+    assert unread == set()
+    assert e == {'colour': [[0.0, 0.8, 0.6, 0.4]], 'colour_2': [[0.0, 0.5, 0.5, 0.5]], 'tint_alpha': [[0.0, 0.25]]}
+
+
+def test_a_primitive_colour_is_said_unread_where_the_colour_is_the_particles_own():
+    """With no custom data the colour over life is the particle's colour: what stands in its place under ONE is not read."""
+    e, unread = {'colour': [[0.0, 0.8, 0.6, 0.4]]}, set()
+    bd_particles.primitive(e, {'_ColorPrimitiveChannel': 1.0}, unread)
+    assert unread == {'primitive colour'} and e == {'colour': [[0.0, 0.8, 0.6, 0.4]]}
+    unread = set()
+    bd_particles.primitive(e, {'_ColorPrimitiveChannel': 0.0, '_ColorPrimitiveExpression': 0.0}, unread)
+    assert unread == set()
+
+
+def test_the_reader_reads_a_primitive_colour_of_one():
+    both = custom(color0={'minMaxState': 0, 'maxColor': one_colour(0.8, 0.6, 0.4), 'maxGradient': white_gradient()})
+    e = bd_particles.emitter('made', system(CustomDataModule=both), {'_ColorTextureExpression': 2.0, '_ColorPrimitiveChannel': 1.0})
+    assert 'primitive colour' not in e.get('unread', ()) and 'own_colours' not in e
