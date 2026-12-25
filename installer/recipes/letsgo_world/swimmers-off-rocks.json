@@ -1,4 +1,4 @@
 {"id":"swimmers-off-rocks","areas":["road012","road013","road018_1","road019","road020","road020_2","road021","t006r0301","town006","town009"],
  "changes":"Swimmers stand clear of the rocks in the sea",
  "gains":"Nobody swims half inside a rock",
- "at":"2.1.5"}
+ "at":"2.1.4"}
