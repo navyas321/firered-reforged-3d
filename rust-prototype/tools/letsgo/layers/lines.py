@@ -3,6 +3,7 @@ else the shortest straight run of walked cells that parts them; a line that part
 import anchors
 import checks
 import cut
+import poses
 
 NEAR = (2, 4, 8, 1000)  # a narrowest way is looked for this near FireRed's thing first
 
@@ -64,7 +65,9 @@ def _runs(walked):
 
 def _shut_in_place(place, found, others, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges, hand=()):
     """A cut tree or a boulder shuts what it shut in FireRed: the same anchored things apart with it, joined without it. Where
-    Let's Go's own spot does not, it goes to the nearest one walked cell that does; none: it stays, and the check says so."""
+    Let's Go's own spot does not, it goes to the nearest one walked cell that does; none: it stays, and the check says so.
+    A cut tree first takes a cell of Let's Go's own cut tree that shuts the same: Let's Go laid its gap there (D-1743)."""
+    theirs = {s["id"]: s for s in zone.get("cut_trees", ())}
     for block in (e for e in found if e["kind"] in checks.BLOCKS and e["id"] in plan.cells and e["id"] not in hand):      # a row's blocker stays
         parted = _parted(fr_walked, fr_ledges, {block["at"]}, tuple(fr_entrance), {e["id"]: e["at"] for e in others if e["id"] in plan.cells})
         there = {e["id"]: plan.cells[e["id"]] for e in others if e["id"] in plan.cells}
@@ -73,10 +76,19 @@ def _shut_in_place(place, found, others, zone, plan, fr_walked, fr_entrance, zon
         def parts(cell):
             return _parted(zone["walked"], zone.get("ledges"), {cell}, tuple(zone_entrance), there) == parted
 
-        if parts(here):  # a blocker that shut nothing shuts nothing here either
-            continue
         doors = [tuple(zone_entrance)] + [plan.cells[e["id"]] for e in found if e["kind"] == "warp" and e["id"] in plan.cells]
         taken = set(plan.cells.values()) | set(doors) | {(x + dx, y + dy) for x, y in doors for dx, dy in anchors.STEPS}  # never on a doorstep
+        if block["kind"] == "cut_tree":
+            laid = _on_lets_gos(zone, theirs, parted, there, tuple(zone_entrance), here, (taken - {here}) | set(plan.trees))
+            if laid:
+                theirs.pop(laid[0])
+                if laid[1][0] != here:
+                    plan.spot_of.pop(block["id"], None)
+                plan.cells[block["id"]] = laid[1][0]
+                plan.trees.extend(laid[1][1:])
+                continue
+        if parts(here):  # a blocker that shut nothing shuts nothing here either
+            continue
         def narrow(c):  # the way's own narrow place first, then the nearest
             open_sides = sum((c[0] + dx, c[1] + dy) in zone["walked"] for dx, dy in anchors.STEPS)
             return (open_sides, abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0])
@@ -108,6 +120,23 @@ def _shut_in_place(place, found, others, zone, plan, fr_walked, fr_entrance, zon
             plan.cells[block["id"]] = first
             plan.spot_of.pop(block["id"], None)
             plan.trees.extend(c for c in cells if c != first)
+
+
+def _on_lets_gos(zone, spots, parted, there, start, here, held):
+    """(spot id, cells) where Let's Go's own cut tree shuts what FireRed's shut: its cell, else the cells under it; None: none does. One
+    that shuts nothing takes such a cell only from beside it (it is then that tree's own)."""
+    free = zone["walked"] - zone.get("bare", set()) - held
+    near = sorted(spots.values(), key=lambda s: (abs(s["cell"][0] - here[0]) + abs(s["cell"][1] - here[1]), s["id"]))
+    for s in near:
+        if not parted and abs(s["cell"][0] - here[0]) + abs(s["cell"][1] - here[1]) > 1:
+            continue
+        under = [c for c in poses.footprint(s) if c in free]
+        if under[:1] != [tuple(s["cell"])]:
+            continue
+        for cells in (under[:1], under):
+            if _parted(zone["walked"], zone.get("ledges"), set(cells), start, there) == parted:
+                return s["id"], cells
+    return None
 
 
 def _before_the_door(line, parted, others, plan, walked):

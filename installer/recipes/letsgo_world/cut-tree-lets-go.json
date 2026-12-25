@@ -1,0 +1,21 @@
+{
+  "id": "cut-tree-lets-go",
+  "areas": [
+    "road002_1",
+    "road002_2",
+    "road008",
+    "road009",
+    "road010_2",
+    "road012",
+    "road014",
+    "road025",
+    "t007gym01",
+    "town002",
+    "town003",
+    "town006",
+    "town007"
+  ],
+  "changes": "A Cut tree stands on Let's Go's own Cut tree's cell where that shuts the same way, and beside a fence it is turned and moved off it",
+  "gains": "Route 2's Cut tree no longer grows through the rope fence",
+  "at": "2.1.1"
+}
