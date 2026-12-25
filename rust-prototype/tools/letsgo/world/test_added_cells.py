@@ -124,3 +124,10 @@ def test_a_rock_in_the_sea_stands_in_the_water_by_itself():
     assert got['heights'][1][1] == got['heights'][1][2] < got['heights'][0][1]
     view = __import__('made_water').under_rocks(got)
     assert view['cells'] == ['#.~', '#~~'] and got['cells'] == ['#.~', '##~']
+
+
+def test_a_hot_springs_floor_is_sunk_so_that_bathers_stand_in_it():
+    """Ember Spa: the bathers stood on top of the water with dry shoes."""
+    got = added_cells.applied(place(['...'], {(1, 0): 0x28}), dict(zone(['...']), spots=[{'cell': [1, 0], 'at': [1.5, 0, 0.5]}]))
+    assert got['bath'] == [[1, 0]] and got['heights'] == [[0, -added_cells.BATH, 0]]
+    assert got['spots'][0]['at'][1] == -added_cells.BATH / 100

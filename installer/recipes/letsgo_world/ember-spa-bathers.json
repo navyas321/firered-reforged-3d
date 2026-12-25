@@ -1,0 +1,7 @@
+{
+ "id": "ember-spa-bathers",
+ "areas": ["kindle_road_ember_spa"],
+ "changes": "At Ember Spa the bath is sunk, and the bathers and you stand in the water",
+ "gains": "Nobody stands on top of the hot spring any more",
+ "at": "2.1.1"
+}

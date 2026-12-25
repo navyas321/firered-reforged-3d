@@ -4268,7 +4268,8 @@ class Maker:
                     water = 1 if piece or not missing else None
                 if zone.get('hot'):      # a hot spring: a shallow sheet over floor that is walked in
                     heights = zone.get('heights')
-                    lies = {(x, z): round((heights[z][x] / 100 if heights else 0.0) + SPA_DEPTH, 4) for x, z in zone['hot']}
+                    bath = {tuple(c) for c in zone.get('bath', ())}      # sunk under its rim: the water still lies at the rim
+                    lies = {(x, z): round((heights[z][x] / 100 if heights else 0.0) + SPA_DEPTH + (added_cells.BATH / 100 if (x, z) in bath else 0), 4) for x, z in zone['hot']}
                     piece = water_piece(romfs, world, work, zone, set(lies), lakes, log, lies)
                     if piece:
                         placed_, used = placed_ + [dict(model=piece[0], at=[0, 0, 0], turn=0, scale=[1, 1, 1])], used | piece[1]
