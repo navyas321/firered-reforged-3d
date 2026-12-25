@@ -586,7 +586,7 @@ def test_a_shut_cell_in_a_garden_room_is_a_hedge_not_a_block_of_the_building_s_w
     class Pieces:
         world, made = str(tmp_path), {('dress', 'town'): (dict(edges=dict(b=dict(model='pieces/hedge.glb', length=1))), set())}
 
-        def worn_rule(self, kind, zone, material):
+        def worn_rule(self, kind, zone, material, length=1):
             return 'pieces/roomwall.glb', set()
 
     rows = [dict(cell=[1, 1], what='wall')]
@@ -3012,7 +3012,7 @@ def test_fire_red_s_ice_spikes_stand_as_made_cones_in_seafoam_s_rock(tmp_path, m
     said = []
 
     class Rows(make_zone.Pieces):
-        def worn_rule(self, kind, zone, material):
+        def worn_rule(self, kind, zone, material, length=1):
             self.size['spike'] = [1.0, 1.0]
             return 'spike', set(), 0, True
     cells = ['#' * 30] * 30
@@ -3245,7 +3245,7 @@ def test_a_let_s_go_room_s_shut_cell_wears_that_room_s_own_wall(tmp_path):
     class Pieces:
         world = str(tmp_path)
 
-        def worn_rule(self, kind, zone, material):
+        def worn_rule(self, kind, zone, material, length=1):
             return ('pieces/%s-%s-%s.glb' % (kind, zone, material), set(), 0, True)
 
         def piece(self, *a):
@@ -3253,6 +3253,27 @@ def test_a_let_s_go_room_s_shut_cell_wears_that_room_s_own_wall(tmp_path):
     room = dict(zone='silph', kind='room', source=dict(room='t011r04/t011r0405_00'))
     out, files = make_zone.made_blocked([dict(cell=[1, 1], what='wall')], room, Pieces(), print)
     assert [row['model'] for row in out] == ['pieces/dress_wall-silph-wall03.glb'] and files == {out[0]['model']}, 'the wall with the most faces'
+
+
+def test_wall_cells_side_by_side_are_one_length(tmp_path):
+    """A wall of ours stood one block a cell read as steps (BUG-20759543): four in a row are one piece four long, a turned arm its own."""
+    (tmp_path / 'models').mkdir()
+    materials = [dict(name='wall02')]
+    body = json.dumps(dict(materials=materials, accessors=[dict(count=6)], meshes=[dict(primitives=[dict(indices=0, material=0)])])).encode()
+    (tmp_path / 'models' / 'silph.glb').write_bytes(struct.pack('<4sIIII', b'glTF', 2, 20 + len(body), len(body), 0x4E4F534A) + body)
+
+    class Pieces:
+        world = str(tmp_path)
+
+        def worn_rule(self, kind, zone, material, length=1):
+            return ('pieces/%s-%d.glb' % (kind, length), set(), 0, True)
+
+        def piece(self, *a):
+            return None
+    room = dict(zone='silph', kind='room', source=dict(room='t011r04/t011r0405_00'))
+    rows = [dict(cell=[x, 1], what='wall') for x in range(1, 5)] + [dict(cell=[4, z], what='wall') for z in (2, 3)]
+    out, _ = make_zone.made_blocked(rows, room, Pieces(), print)
+    assert [(r['model'], r['at'], r['turn']) for r in out] == [('pieces/dress_wall-4.glb', [3.0, 0.0, 1.5], 0), ('pieces/dress_wall-2.glb', [4.5, 0.0, 3.0], 90)]
 
 
 def test_a_mesh_s_vertices_stood_at_once_are_the_same_numbers_to_the_last_bit():
@@ -4085,6 +4106,23 @@ def test_a_thing_two_cells_wide_hangs_clear_of_the_furniture_over_both():
     assert make_zone.hung_place(shelf, cells, 3, 2, 0.8, {2}, 2)[0] == 5, "nor on another hung thing"
 
 
+def test_a_map_on_a_wall_row_under_a_bookshelf_moves_as_one_hung_behind_it_does(monkeypatch):
+    """BUG-893e1a13, the Saffron house: the map's own cell is the wall's row under the shelf, so it faced off that cell and stayed behind it."""
+    monkeypatch.setattr(make_zone, 'furniture_faces', lambda model, origin: [[(3, 0.0, 2), (4, 2.3, 2), (4, 2.3, 3)]])
+
+    class Pieces:
+        low = {}
+
+        def part(self, *a, **k):
+            return 'pieces/map.glb', set(), 1.0, True
+
+        by_rule = part
+    zone = dict(zone='z', kind='room', origin=[0, 0], cells=['       ', '#######', '.......'], furniture=[dict(name='shelf', cells=[[3, 1]])])
+    out, _ = make_zone.make_things([('act', dict(cell=[3, 1], behavior=0x85))], zone, dict(groups=[]), None, None, Pieces(), 'w', print)
+    assert [round(r['at'][0], 1) for r in out] != [3.5], out
+    assert len(out) == 1 and out[0]['at'][2] == 2.0, out
+
+
 def test_a_cave_s_corner_cut_is_not_buried_in_the_slope():
     """The corner cut leans from its cell's edges to the middle already: moved back with the straight cuts it lay inside the slope, and a one-cell
     east or west face was the smooth made one."""
@@ -4750,7 +4788,7 @@ def test_a_cave_course_s_crest_wears_the_top_s_own_rim(tmp_path):
 def test_a_thing_made_by_rule_is_held_by_the_cells_it_takes(tmp_path):
     # A part cut from Let's Go says its own size; a thing made by rule says none, and asking it stopped the whole place.
     class Rows(make_zone.Pieces):
-        def worn_rule(self, kind, zone, material):
+        def worn_rule(self, kind, zone, material, length=1):
             return 'spike', set(), 0, True
     solid = {}
     rows, _, _ = make_zone.furnished(dict(zone='icefall_cave_1f', width=30, height=30, cells=['#' * 30] * 30), Rows('', str(tmp_path), str(tmp_path)), print, solid)
@@ -4771,7 +4809,7 @@ def test_a_room_holding_one_of_every_kind_of_thing_is_made_to_its_end(tmp_path, 
             self.low[uri], self.size[uri] = 0.0, (1.0, 1.0)
             return uri, set(), 0, False
 
-        def worn_rule(self, kind, zone, material):
+        def worn_rule(self, kind, zone, material, length=1):
             return plain(self.world)[0]['wall'], set(), 0, True
 
     monkeypatch.setattr(make_zone, 'Pieces', Parts)
@@ -4951,7 +4989,7 @@ def test_a_shut_cell_of_a_place_of_let_s_go_s_wears_that_place_s_own_wall(monkey
         world = work = romfs = None
         made = {('dress', k): (dict(wall='pieces/%s.glb' % k), set()) for k in ('cave', 'room', 'town')}
 
-        def worn_rule(self, kind, zone, material):
+        def worn_rule(self, kind, zone, material, length=1):
             return 'pieces/%s-%s.glb' % (zone, material), {'a.png'}, 1.0, False
 
         def piece(self, what):
@@ -5079,6 +5117,18 @@ def test_no_wall_block_stands_in_a_made_room(tmp_path):
     zone = dict(zone='maze', kind='room', cells=['#######', '#.....#', '#.###.#', '#.###.#', '#.....#', '#######'])
     _, _, walled = make_zone.room_walls(str(tmp_path), zone, dict(room_wall=(donor, 0, 1.0)), zone['cells'])
     assert walled == {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c == '#'}
+
+
+def test_a_made_wall_s_top_is_capped_with_the_top_edge_of_its_picture_not_its_whole_face():
+    """BUG-20759543 (seen wrong 17:07, Hideout B4F): the block's top wore the wall's whole picture, stripe and black skirting."""
+    block = make_zone.made_gates.built('dress_wall', [(0, (-2.0, 2.0, 0, 1.2, -0.5, 0.5), (0.0, 0.0, 2.0, 1.0))], [], [])
+    n, cols = make_zone.gf2glb.decode_vertices(block['meshes'][0])
+    top = [(cols[0][v], cols[3][v]) for v in range(n) if cols[1][v][1] > 0.8]
+    assert len(top) == 4 and all(0.9 <= round(uv[1], 4) <= 1.0 for _, uv in top), top
+    west, east = min(p[0] for p, _ in top), max(p[0] for p, _ in top)
+    assert {round(uv[0], 4) for p, uv in top if p[0] == west} == {0.0} and {round(uv[0], 4) for p, uv in top if p[0] == east} == {2.0}
+    front = [cols[3][v][1] for v in range(n) if cols[1][v][2] > 0.8]
+    assert min(front) == 0.0 and max(front) == 1.0, 'the sides keep the whole picture'
 
 
 def test_a_block_s_top_takes_the_floor_s_tint_not_the_black_under_the_cliff_s_mask():

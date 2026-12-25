@@ -162,6 +162,16 @@ def test_who_walks_up_to_a_sign_s_reader_stands_by_the_made_sign_as_by_firered_s
     assert sight.at_their_machines(layer, place, zone, [(4, (3, 2))]) == []
 
 
+def test_a_machine_s_trainer_never_stands_behind_the_wall_in_a_cell_we_opened():
+    """Cinnabar Gym: the sign at (21,15), FireRed has Ramon three east of it, (24,16), a cut cell the studio's wall covers."""
+    zone = {"cells": ["#" * 30 if y != 16 else "#" * 30 for y in range(20)]}
+    place = {"npcs": [{"local_id": 4, "at": [16, 11]}]}
+    cells = {"sign:13,10": [21, 15], "npc:4": [8, 9]}
+    layer = {"cells": dict(cells), "open": [[x, 16] for x in range(21, 26)] + [[8, 9]]}
+    seen = lambda c, ball: c not in {(23, 16), (24, 16), (25, 16)}
+    assert sight.at_their_machines(layer, place, zone, [(4, (14, 11))], seen) == ["npc:4"] and layer["cells"]["npc:4"] == [22, 16]
+
+
 def test_no_free_cell_leaves_him_named():
     shut = {(x, z) for x in range(10) for z in range(10)} - {(4, 4), (5, 4)}
     zone = zone_of(10, 10, shut)
