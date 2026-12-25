@@ -40,8 +40,9 @@ def ground_over(triangles, x, z, height):
 
 def held(zone, x, z):
     """Whether the maker's floor holds what is laid on (x, z): a walked or swum cell, or one read or talked to from such a cell straight across
-    (a counter's width at most)."""
-    return any(0 <= x + dx * far < zone["width"] and 0 <= z + dz * far < zone["height"] and zone["cells"][z + dz * far][x + dx * far] in ".~"
+    (a counter's width at most). In any layout of the floor: FireRed's script keeps him elsewhere in a layout that walls his cell."""
+    return any(0 <= x + dx * far < zone["width"] and 0 <= z + dz * far < zone["height"] and cells[z + dz * far][x + dx * far] in ".~"
+               for cells in [zone["cells"]] + [form["cells"] for form in zone.get("forms", {}).values()]
                for dx, dz in anchors.STEPS for far in (0, 1, 2))
 
 
@@ -108,6 +109,7 @@ def test_one_on_no_floor_or_under_drawn_ground_is_found():
     layers = [{"cells": {"npc:1": [0, 0], "npc:2": [1, 0], "npc:3": [3, 0], "hidden:1,1": [5, 0], "warp:0,0": [5, 0]}}]
     assert unheld(zone, layers, slab(0.5)) == [("hidden:1,1", (5, 0), "no floor there"), ("npc:2", (1, 0), "under drawn ground")]
     assert unheld(zone, layers, slab(2.0)) == [("hidden:1,1", (5, 0), "no floor there")]
+    assert unheld(dict(zone, forms={"dug_out": {"cells": ["......"]}}), layers, slab(2.0)) == []
 
 
 @pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
