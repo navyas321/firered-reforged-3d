@@ -828,3 +828,21 @@ def test_a_person_moved_to_his_side_never_takes_the_cell_that_shuts_the_road():
     ways = {"the north join": {(0, 0), (1, 0)}, "the south join": {(0, 2), (1, 2)}}
     assert not close.shuts_a_way(bridge, ways, (0, 1)), "one of the two cells stays free"
     assert close.shuts_a_way(bridge - {(0, 1)}, ways, (1, 1)), "the second one stood shuts the road"
+
+
+def test_a_sleeper_lies_where_let_s_go_has_him_and_what_shut_round_him_opens_with_him():
+    """Route 12: FireRed's trees stood north and south of the Snorlax's cell and pushed him a cell east, half over the water. He takes Let's Go's
+    cell, he shuts the bridge's end himself till the flute: the trees, and his old cell, are a gate with no piece until his flag."""
+    layer = {"cells": {"npc:5": [15, 71], "hidden:14,70": [15, 71]}, "blocked": [{"cell": [14, 70], "what": "tree"}, {"cell": [14, 72], "what": "tree"}, {"cell": [3, 3], "what": "tree"}]}
+    place = {"npcs": [{"local_id": 5, "graphics": "OBJ_EVENT_GFX_SNORLAX", "flag": "FLAG_HIDE_ROUTE_12_SNORLAX"}]}
+    zone = {"spots": [{"kind": "person", "cell": [14, 71], "pose": "sleep01"}]}
+    close.sleeper(layer, place, zone)
+    assert layer["cells"] == {"npc:5": [14, 71], "hidden:14,70": [14, 71]}
+    assert layer["blocked"] == [{"cell": [3, 3], "what": "tree"}]
+    assert layer["gates"] == [{"cells": [[14, 70], [14, 72], [15, 71]], "model": None, "make": "none", "opens": [{"flag": 0x54, "set": True}], "shut": True}]
+
+
+def test_a_sleeper_with_no_spot_of_let_s_go_s_stands_as_he_did():
+    layer = {"cells": {"npc:1": [10, 13]}, "blocked": [{"cell": [10, 12], "what": "tree"}]}
+    close.sleeper(layer, {"npcs": [{"local_id": 1, "graphics": "OBJ_EVENT_GFX_SNORLAX", "flag": "FLAG_HIDE_ROUTE_16_SNORLAX"}]}, {"spots": []})
+    assert layer == {"cells": {"npc:1": [10, 13]}, "blocked": [{"cell": [10, 12], "what": "tree"}]}

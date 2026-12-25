@@ -3488,6 +3488,8 @@ def doors_of(straight):
 
 def gate_pieces(gate, zone, pieces, log):
     """(the pieces of one gate, their files): a piece for each straight run of its cells, as wide as the run, naming the cells it shuts."""
+    if gate.get('make') == 'none':      # what stands there is a person asleep (layers/close.py `sleeper`)
+        return [], set()
     name = GATE_PIECES.get(gate.get('make'))
     if name is None:
         shutter = gate.get('make') == 'shutter' and zone.get('zone', '').startswith('t007')
