@@ -48,6 +48,7 @@ import par  # noqa: E402
 import skirt  # noqa: E402
 import make_materials  # noqa: E402
 from world import made_furniture, through  # noqa: E402
+from world.meshes import UNITS, stood_all, triangles  # noqa: E402
 from world import stood  # noqa: E402
 from world import source as source_  # noqa: E402
 import material_anim  # noqa: E402
@@ -72,7 +73,6 @@ def record_of(zone, asked):
     parts = [['rooms', ROOMS]] if ROOMS and added and zone.get('kind') == 'room' else []
     parts += [['added', ADDED]] if ADDED and added else []
     return hashlib.sha256(json.dumps([MADE, zone, asked] + parts, sort_keys=True).encode()).hexdigest()[:16]
-UNITS = 100.0                                   # Let's Go units in one cell
 # pieces that only cast a shadow are not drawn (Viridian Forest's shade card is written, marked to cast alone: `SHADE_CARD`)
 SKIPPED = gf2glb.SKIP_SHADERS
 SHADE_CARD = 'FieldForestShadowShader'      # a cut-out over the trees: its holes are the sun's flecks on the forest's floor
@@ -97,16 +97,6 @@ def owner(boxes, x, z):
 def takes(boxes, name, x, z):
     """Whether `name` has the triangle: it is owner()'s, or a zone of the very same box is (a room copied under another name: both have it all)."""
     return boxes[owner(boxes, x, z)] == boxes[name]
-
-
-def stood_all(bones, bone, vertices, direction=False):
-    """[placed(bones, bone, v[:3], direction)] for a list of vertices, at once: the same arithmetic on columns of numbers, so the same
-    numbers to the last bit."""
-    if not len(vertices):
-        return []
-    columns = np.array([v[:3] for v in vertices], np.float64)
-    x, y, z = placed(bones, bone, (columns[:, 0], columns[:, 1], columns[:, 2]), direction)
-    return list(zip(x.tolist(), y.tolist(), z.tolist()))
 
 
 # (world folder, a source picture's bytes, its sampler) -> the file written for them: the places of one area wear the same pictures, and
@@ -1720,23 +1710,6 @@ def worn(data):
     """The pictures a made model names, as paths in the world folder."""
     n = struct.unpack_from('<I', data, 12)[0]
     return [i['uri'][len('../'):] for i in json.loads(data[20:20 + n]).get('images', []) if 'uri' in i]      # one inside the model is no file
-
-
-def triangles(model, origin):
-    """(material, corners in the zone's cells, first picture coordinates) of every triangle of a source model."""
-    ox, oz = origin
-    for group in model['groups']:
-        mesh = model['meshes'][group['mesh']]
-        _, cols = gf2glb.decoded(mesh)
-        if 0 not in cols or 3 not in cols:
-            continue
-        # each vertex once, a mesh at a time: many triangles share it
-        at = [(x / UNITS - ox, y / UNITS, z / UNITS - oz) for x, y, z in stood_all(model['bones'], group['bone'], cols[0])]
-        for poly in mesh['polys']:
-            f = poly['faces']
-            for t in range(0, len(f) - 2, 3):
-                corners = [at[v] for v in f[t:t + 3]]
-                yield (poly['material'], corners, [cols[3][v][:2] for v in f[t:t + 3]])
 
 
 ONE_THING = 0.25      # cells: a part's triangles no farther apart than this over the ground are one thing

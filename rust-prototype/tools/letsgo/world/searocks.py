@@ -33,7 +33,7 @@ def of_zone(romfs, where, origin, water, heights):
     here = os.path.dirname(os.path.abspath(__file__))      # the maker imports its neighbours by their own names
     if here not in sys.path:
         sys.path.append(here)
-    from .make_zone import triangles
+    from .meshes import triangles
 
     def data(source):
         if 'pack' in source:

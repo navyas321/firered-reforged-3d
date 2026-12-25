@@ -1,6 +1,7 @@
 """One zone's model on a made-up area of two zones: no Let's Go data."""
 import io
 import os
+import sys
 import re
 import json
 import math
@@ -3102,9 +3103,10 @@ def test_a_vertex_many_triangles_share_is_stood_once(monkeypatch):
     bones = [dict(parent=-1, scale=(2.0, 2.0, 2.0), rot=(0.0, 0.0, 0.0), trans=(100.0, 0.0, 0.0))]
     cols = {0: [(0.0, 0.0, 0.0, 1.0), (100.0, 0.0, 0.0, 1.0), (0.0, 0.0, 100.0, 1.0), (100.0, 0.0, 100.0, 1.0)], 3: [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]}
     monkeypatch.setattr(make_zone.gf2glb, 'decoded', lambda mesh: (None, cols))
-    stood, real = [], make_zone.placed
+    meshes = sys.modules[make_zone.triangles.__module__]
+    stood, real = [], meshes.placed
     # (a mesh's vertices are handed over at once, as columns: the points counted are the columns' length)
-    monkeypatch.setattr(make_zone, 'placed', lambda b, bone, p, direction=False: stood.extend(zip(*p)) or real(b, bone, p, direction))
+    monkeypatch.setattr(meshes, 'placed', lambda b, bone, p, direction=False: stood.extend(zip(*p)) or real(b, bone, p, direction))
     model = dict(bones=bones, meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2, 1, 3, 2])])], groups=[dict(bone=0, mesh=0)])
     got = list(make_zone.triangles(model, (0, 0)))
     assert [corners for _, corners, _ in got] == [[(1.0, 0.0, 0.0), (3.0, 0.0, 0.0), (1.0, 0.0, 2.0)], [(3.0, 0.0, 0.0), (3.0, 0.0, 2.0), (1.0, 0.0, 2.0)]]
