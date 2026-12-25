@@ -62,6 +62,7 @@ pub struct Step {
     pub motion: u32,
     pub offset: [f32; 3],
     /// A follow step: where the model's named point stands, a frame a place from the step's start (the last one stays).
+    #[serde(deserialize_with = "points")]
     pub point: Vec<[f32; 3]>,
     /// Per cent of the way a travel goes (0: not said, all of it).
     pub rate: f32,
@@ -99,8 +100,24 @@ pub struct Step {
     pub axis: u32,
     /// `particle_length`: the length its card has as made, in the game's units (the file's 50 is 0.5 m).
     pub base: f32,
-    /// `particle_to_point`: the height is a trainer's waist's, whatever `pos` says.
-    pub waist: bool,
+    /// `particle_to_point`: 1: the height is a trainer's waist's, whatever its point says.
+    pub waist: u32,
+    /// `particle_to_point`: how many frames it takes to get there (0: at once).
+    pub frames: f32,
+}
+
+/// A step's `point`: a follow step's places, one a frame, or the one place a particle is sent to.
+fn points<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<[f32; 3]>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Said {
+        One([f32; 3]),
+        Each(Vec<[f32; 3]>),
+    }
+    Ok(match Said::deserialize(from)? {
+        Said::One(place) => vec![place],
+        Said::Each(places) => places,
+    })
 }
 
 /// The screen's feedback at a frame: `weight` of the last picture over the new one, that picture at `zoom` of its size, turned
@@ -1373,7 +1390,8 @@ impl Made {
                 Some("_to_point") => {
                     let beside = anchor(s.who.min(1), 0);
                     yaw = beside.yaw;
-                    beside.place([s.pos[0], if s.waist { WAIST } else { s.pos[1] }, s.pos[2]])
+                    let Some(&[x, y, z]) = s.point.first() else { continue };
+                    beside.place([x, if s.waist != 0 { WAIST } else { y }, z])
                 }
                 // To a model: where that one stands at this frame (its node is not read).
                 Some("_to_model") => self.placed("model", s.model as u32, s.at, anchor).0,
@@ -1387,7 +1405,9 @@ impl Made {
                 _ => continue,
             };
             let from = now.unwrap_or(to);
-            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            // A particle sent to a point says its own time on the way; any other change runs over its step.
+            let over = if s.what.ends_with("_to_point") { s.frames } else { s.to - s.at };
+            let k = if over > 0. { ((frame - s.at) / over).clamp(0., 1.) } else { 1. };
             now = Some(std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k));
         }
         // A particle that goes with a model stands where that one does at every frame, `offset` beside it, from its step on.
