@@ -1,4 +1,4 @@
 {"id":"seafoam-current-rate","areas":["r020d0105_1","r020d0105_2"],
  "changes":"Seafoam's lowest water carries its current's own speed",
  "gains":"The current runs as it does in Let's Go",
- "at":"2.1.7"}
+ "at":"2.2.0"}
