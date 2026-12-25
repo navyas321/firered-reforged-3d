@@ -175,12 +175,31 @@ pub(super) fn glow(
 }
 
 /// A mesh particle's mesh for the renderer; it is lit by nothing, its normals serve the fade by the view angle.
+/// Every made part's mesh holds the same things by point (place, normal, picture point and colour), so all of them are drawn by
+/// the pipelines a move's first cards have built: Bevy draws nothing of a part until its pipeline stands.
+fn card_mesh() -> Mesh {
+    let mut card = Mesh::from(Rectangle::new(1., 1.)).with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0_f32; 4]; 4]);
+    if let Some(at) = card.attribute(Mesh::ATTRIBUTE_UV_0).cloned() {
+        card.insert_attribute(Mesh::ATTRIBUTE_UV_1, at);
+    }
+    card
+}
+
 fn particle_mesh(data: &made_move::MeshData) -> Mesh {
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, data.pos.clone())
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, data.uv.clone())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, if data.uv2.len() == data.pos.len() { data.uv2.clone() } else { data.uv.clone() })
         .with_inserted_indices(Indices::U32(data.tris.clone()));
     mesh.compute_smooth_normals();
+    // (a file that gives no alpha by point, or not one for every point: whole)
+    let own = data.alpha.len() == data.pos.len();
+    let coloured = data.colour.len() == data.pos.len();
+    let colours: Vec<[f32; 4]> = (0..data.pos.len()).map(|i| {
+        let [r, g, b] = if coloured { data.colour[i] } else { [1.; 3] };
+        [r, g, b, if own { data.alpha[i] } else { 1. }]
+    }).collect();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
     mesh
 }
 
@@ -314,6 +333,12 @@ fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye:
 /// How a second picture joins the first, as the shader reads it (`Particle::join`): x its alpha, y its colour.
 fn joins(second: Option<&made_move::Picture>) -> Vec4 {
     second.map_or(Vec4::ZERO, |p| Vec4::new(p.joined(), p.joined_colour(), 0., 0.))
+}
+
+/// Which pictures are read at a mesh's second places, as the shader reads it (`Particle::join`): z the first, w the second.
+fn at_second(places: &[u32]) -> Vec4 {
+    let read = |slot| f32::from(u8::from(places.contains(&slot)));
+    Vec4::new(0., 0., read(0), read(1))
 }
 
 /// The size and corner of a cell of a picture's sheet, in shares of the picture.
@@ -520,7 +545,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
     // The scene's depth, whether these sprites thin by it, and whether they are the made world's.
     (depth, fades, world): (&Handle<Image>, bool, bool)) {
     let turned = camera.rotation;
-    let quad = made.quad.get_or_insert_with(|| meshes.add(Rectangle::new(1., 1.))).clone();
+    let quad = made.quad.get_or_insert_with(|| meshes.add(card_mesh())).clone();
     for (s, files) in sprites {
         let Some(emitter) = files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
         let Some(picture) = emitter.picture.as_ref() else { continue };
@@ -574,7 +599,10 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let second = s.second.filter(|_| matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         // (a soft particle's thinning is the own material's work too)
         let soft = emitter.soft.filter(|d| fades && *d > 0.).unwrap_or(0.);
-        let own = !strip && (second.is_some() || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || soft > 0. || s.view_fade.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen)
+        // (a part whose program reads a picture at its second places is the own material's work)
+        let places: &[u32] = emitter.mesh.as_ref().map_or(&[][..], |_| &emitter.second_places[..]);
+        let coloured = emitter.mesh.as_ref().is_some_and(|m| !m.colour.is_empty());
+        let own = !strip && (second.is_some() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || soft > 0. || s.view_fade.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen)
             // (a sliding picture is the own material's work whatever it is laid with)
             || s.lie.is_some());
         if own {
@@ -591,7 +619,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             let stands: [i16; 8] = std::array::from_fn(|i| (lie[i / 4][i % 4] * 64.).round() as i16);
             let material = made
                 .two
-                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through) + 16 * u8::from(world), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8), ((soft * 100.).round() as u16, s.view_fade.map(|f| f.map(f32::to_bits)))))
+                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through) + 16 * u8::from(world), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8) + 16 * (at_second(places).z as u8 + 2 * at_second(places).w as u8), ((soft * 100.).round() as u16, s.view_fade.map(|f| f.map(f32::to_bits)))))
                 .or_insert_with(|| {
                     let image = image_of(kit, server, root, picture);
                     let (size, corner) = cell_of(picture, s.cell);
@@ -602,7 +630,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let worn = picture.second.as_deref().filter(|_| s.lie.is_some()).map(|second| image_of(kit, server, root, second));
                     let [one, over] = std::array::from_fn(|k| Vec4::from_array(std::array::from_fn(|i| f32::from(stands[4 * k + i]) / 64.)));
                     let wrap = if s.lie.is_some() { Vec4::from_array(picture.wraps()) } else { Vec4::ZERO };
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| s.lie.is_some())), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])) };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| s.lie.is_some())) + at_second(places), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])) };
                     twos.add(TwoColour { particle, picture: image, worn, through: s.through, depth: depth.clone() })
                 })
                 .clone();
@@ -1024,7 +1052,7 @@ mod lens_tests {
 mod view_fade_tests {
     #[test]
     fn a_particles_mesh_has_a_normal_for_every_point_and_its_program_fades_by_the_view_angle() {
-        let data = super::made_move::MeshData { pos: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], uv: vec![[0., 0.]; 3], tris: vec![0, 1, 2] };
+        let data = super::made_move::MeshData { pos: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], uv: vec![[0., 0.]; 3], uv2: Vec::new(), colour: Vec::new(), tris: vec![0, 1, 2], alpha: Vec::new() };
         let mesh = super::particle_mesh(&data);
         let normals = mesh.attribute(bevy::prelude::Mesh::ATTRIBUTE_NORMAL).map_or(0, |a| a.len());
         assert_eq!(normals, 3);
@@ -1036,5 +1064,70 @@ mod view_fade_tests {
         use super::made_move::Blend;
         let all = [Blend::Over, Blend::Add, Blend::Screen, Blend::Subtract, Blend::Multiply];
         assert_eq!(all.map(|b| super::laid_with(b, false, false)), [0, 1, 1, 0, 4]);
+    }
+
+    fn colours_of(mesh: &bevy::prelude::Mesh) -> Vec<[f32; 4]> {
+        match mesh.attribute(bevy::prelude::Mesh::ATTRIBUTE_COLOR) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x4(colours)) => colours.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Bevy draws nothing of a part until the pipeline for its points' layout stands: a shaped part in a layout of its own was not
+    /// seen for the 1.3 s HYPER BEAM's beam leaves the mouth. The card and every mesh name the same things per point.
+    #[test]
+    fn a_card_and_a_shaped_part_hold_the_same_things_by_point() {
+        let data = super::made_move::MeshData { pos: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], uv: vec![[0., 0.]; 3], uv2: Vec::new(), colour: Vec::new(), tris: vec![0, 1, 2], alpha: Vec::new() };
+        let (card, mesh) = (super::card_mesh(), super::particle_mesh(&data));
+        assert_eq!(colours_of(&card), vec![[1.; 4]; 4]);
+        let names = |m: &bevy::prelude::Mesh| m.attributes().map(|(a, _)| a.name).collect::<Vec<_>>();
+        assert_eq!(names(&card), names(&mesh));
+        assert_eq!(names(&card).len(), 5);
+    }
+
+    #[test]
+    fn a_meshs_second_places_are_its_second_set_and_the_programs_pictures_are_read_there() {
+        let second = |m: &bevy::prelude::Mesh| match m.attribute(bevy::prelude::Mesh::ATTRIBUTE_UV_1) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x2(at)) => at.clone(),
+            _ => Vec::new(),
+        };
+        let two: super::made_move::MeshData = serde_json::from_str(r#"{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"uv2":[[0.5,0.5],[0.25,1],[1,0.25]],"tris":[0,1,2]}"#).unwrap();
+        assert_eq!(second(&super::particle_mesh(&two)), vec![[0.5, 0.5], [0.25, 1.], [1., 0.25]]);
+        // Where the file gives none, the second set is the first, in the same layout.
+        let one = super::made_move::MeshData { uv2: Vec::new(), ..two };
+        assert_eq!(second(&super::particle_mesh(&one)), vec![[0., 0.], [1., 0.], [0., 1.]]);
+        // CONFUSION's ball: the second picture at the second places; FIRE BLAST's flames: both.
+        assert_eq!(super::at_second(&[1]), bevy::prelude::Vec4::new(0., 0., 0., 1.));
+        assert_eq!(super::at_second(&[0, 1]), bevy::prelude::Vec4::new(0., 0., 1., 1.));
+        assert_eq!(super::at_second(&[]), bevy::prelude::Vec4::ZERO);
+        let shader = crate::made_material::WGSL;
+        assert!(shader.contains("laid(select(in.uv, second, p.join.z > 0.5), p.lie, p.wrap.xy)"));
+        assert!(shader.contains("laid(select(in.uv, second, p.join.w > 0.5), p.over, p.wrap.zw)"));
+    }
+
+    #[test]
+    fn a_meshs_own_colour_reaches_its_points_and_the_program_multiplies_by_it() {
+        // HYDRO PUMP's jet: blue at the points its file colours so, over the alpha it already holds.
+        let jet: super::made_move::MeshData = serde_json::from_str(r#"{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"alpha":[1,0.5,0],"colour":[[0.7,0.82,1],[1,1,1],[0.5,0.25,0]],"tris":[0,1,2]}"#).unwrap();
+        assert_eq!(colours_of(&super::particle_mesh(&jet)), vec![[0.7, 0.82, 1., 1.], [1., 1., 1., 0.5], [0.5, 0.25, 0., 0.]]);
+        let shader = crate::made_material::WGSL;
+        let (tinted, lit) = (shader.find("colour *= in.color.rgb;"), shader.find("let stood = max(colour.r"));
+        assert!(tinted.is_some() && tinted < lit, "the colour is multiplied among screen values, before they are made linear");
+    }
+
+    #[test]
+    fn a_meshs_own_alpha_thins_it_point_by_point() {
+        // HYPER BEAM's beam fades to nothing at its end on the target.
+        let pos = vec![[0., 0., -13.], [1., 0., -5.], [0., 1., 5.]];
+        let data = super::made_move::MeshData { pos, uv: vec![[0., 0.]; 3], uv2: Vec::new(), colour: Vec::new(), tris: vec![0, 1, 2], alpha: vec![0., 0.2, 1.] };
+        let mesh = super::particle_mesh(&data);
+        let Some(bevy::mesh::VertexAttributeValues::Float32x4(colours)) = mesh.attribute(bevy::prelude::Mesh::ATTRIBUTE_COLOR) else {
+            panic!("the mesh holds no colour by point");
+        };
+        assert_eq!(colours, &vec![[1., 1., 1., 0.], [1., 1., 1., 0.2], [1., 1., 1., 1.]]);
+        // A mesh whose file gives none holds none.
+        let whole = super::made_move::MeshData { alpha: Vec::new(), ..data };
+        assert_eq!(colours_of(&super::particle_mesh(&whole)), vec![[1.; 4]; 3], "a file that gives none: whole, in the same layout");
+        assert!(crate::made_material::WGSL.contains("alpha *= in.color.a;"));
     }
 }
