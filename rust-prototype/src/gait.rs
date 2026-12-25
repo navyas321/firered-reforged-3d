@@ -350,8 +350,8 @@ impl Mover {
     pub fn advance_edged(&mut self, dt: f32, going: bool, pace: Option<f32>, stride: [f32; 3], edge: [f32; 3]) -> bool {
         self.advance_legs(dt, going, pace, &Legs { stride, edge, ..Legs::default() }, 1.)
     }
-    /// One frame for a model whose clips are known (`plan`). `pace` is the movement's own; `speed` the game's, at which it is all played
-    /// (`dt` is the game's time already).
+    /// One frame for a model whose clips are known (`plan`). `pace` is the movement's own; `speed` the game's, at which it is all seen
+    /// (`dt` is the game's time already). The gait is that of what the eye sees: CYCLES_MAX holds in real time, also at fast forward.
     pub fn advance_legs(&mut self, dt: f32, going: bool, pace: Option<f32>, legs: &Legs, speed: f32) -> bool {
         self.quiet = if going { 0. } else { self.quiet + dt.max(0.) };
         let before = self.clip;
@@ -365,14 +365,16 @@ impl Mover {
             None if self.pace <= 0. => self.pace = TICKS_HZ / 16.,
             None => {}
         }
+        let speed = if speed.is_finite() && speed > 0. { speed } else { 1. };
+        let (seen, dt) = (self.pace * speed, dt / speed);
         let playing = (self.clip != 0).then_some(self.clip);
-        let chosen = keep_or_choose_edged(legs.stride, legs.edge, self.pace, playing);
+        let chosen = keep_or_choose_edged(legs.stride, legs.edge, seen, playing);
         if chosen.clip != before {
             self.phase = legs.start[chosen.clip];
         }
         self.clip = chosen.clip;
         self.bound = None;
-        self.rate = match plan(legs, self.pace, playing) {
+        self.rate = match plan(legs, seen, playing) {
             Plan::Clip { rate, .. } => rate,
             Plan::Bound { clip, ground_rate, air_rate, .. } => {
                 self.bound = legs.air.as_ref().map(|air| Bound::new(&air[clip], legs.dur[clip], ground_rate, air_rate));
@@ -380,7 +382,7 @@ impl Mover {
             }
             // (a hop is the caller's: it stands the model on its idle clip; one that does not plays the clip as before)
             Plan::Hop { .. } => chosen.rate,
-        } * speed;
+        };
         match &self.bound {
             Some(b) => {
                 self.phase = b.advance(self.phase, dt);
@@ -745,6 +747,25 @@ mod tests {
         }
     }
 
+    /// Fast forward: what is seen in a real second still goes round no more than CYCLES_MAX times, for a clip and for a bound.
+    #[test]
+    fn the_cap_holds_in_real_time_at_fast_forward() {
+        let short = legs(0.3333, 1.8881, 0.725, true);
+        for speed in [1., 2., 4.] {
+            let mut m = Mover::default();
+            let (mut rounds, mut was) = (0, 0.);
+            for _ in 0..60 {
+                // a frame of 1/60 real second is `speed` of them in the game
+                m.advance_legs(speed / 60., true, Some(walk_pace()), &short, speed);
+                if m.phase < was {
+                    rounds += 1;
+                }
+                was = m.phase;
+            }
+            assert!(rounds as f32 <= CYCLES_MAX + 0.5, "speed {speed}: {rounds} rounds in a real second");
+            assert!(m.rate / short.dur[m.clip] <= CYCLES_MAX + 0.01, "speed {speed}: the clip goes {} a second", m.rate / short.dur[m.clip]);
+        }
+    }
     /// The extra rise is what gravity asks, never cut: a flight lasts less than 1 / CYCLES_MAX seconds.
     #[test]
     fn the_rise_s_bound_follows_the_cap_and_the_importer_holds_the_same_cap() {

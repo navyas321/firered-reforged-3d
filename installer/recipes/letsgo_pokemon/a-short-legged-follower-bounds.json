@@ -1,7 +1,7 @@
 {
   "id": "a-short-legged-follower-bounds",
   "areas": "all",
-  "changes": "Setup now measures, for each Let's Go Pokémon, how long its walking and running clips are and when in them all its feet are off the ground. A short-legged Pokémon that would have to whirl its legs to keep your pace now leaps instead: its feet hold the ground while they are down and it stays in the air a little longer, no more than four and a half steps a second.",
+  "changes": "Setup now measures, for each Let's Go Pokémon, how long its walking and running clips are and when in them all its feet are off the ground. A short-legged Pokémon that would have to whirl its legs to keep your pace now leaps instead: its feet hold the ground while they are down and it stays in the air a little longer, no more than three steps a second.",
   "gains": "A short-legged Pokémon walking behind you in leaps you can follow, its feet not sliding",
   "at": "2.1.4"
 }

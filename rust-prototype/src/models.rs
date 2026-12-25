@@ -3193,6 +3193,8 @@ pub(super) fn update(
     let still = p.menu || team.open;
     // The game's own seconds for each of the clock's: the game speed setting, and a scripted replay's one tick per frame.
     let game_speed = if replay.enabled { 1. / (firered_native_prototype::TICK_HZ as f32 * time.delta_secs().max(0.001)) } else { f32::from(p.game_speed) };
+    // (what the eye sees of the game's time: a film is played a tick a frame, however long its frames took to make)
+    let seen_speed = if replay.enabled { 1. } else { game_speed.max(0.01) };
     // The person a script is speaking for, while the field's box prints the page they say (field_hud::BoxPrinter, run by the hud; this
     // reads the box as the last frame drew it).
     let talking = firered_native_prototype::talk::talking(s.game.dialogue.as_ref().map(|_| field.spoken_to()), printer.printing());
@@ -3427,9 +3429,9 @@ pub(super) fn update(
                     continue;
                 };
                 // a hop covers as many tiles at this pace as keeps the hops no more than CYCLES_MAX a second, whatever makes the kind hop
-                let tiles = catalog.hop_tiles_at(&root.key, follow.pace);
+                let tiles = catalog.hop_tiles_at(&root.key, follow.pace.map(|v| v * seen_speed));
                 let hops = tiles.is_some() || !matches!(catalog.movement(&root.key), Some(firered_native_prototype::roam::Movement::Walk(_)) | None);
-                let tiles = tiles.unwrap_or_else(|| firered_native_prototype::gait::hop_tiles(follow.pace.unwrap_or(0.)));
+                let tiles = tiles.unwrap_or_else(|| firered_native_prototype::gait::hop_tiles(follow.pace.unwrap_or(0.) * seen_speed));
                 // (a kind that hops at the run alone comes down when he slows: a hop left off is brought down, never dropped in one frame)
                 let hop = root.hop.advance(hops && d.moving, d.gone, tiles, time.delta_secs() * game_speed);
                 transform.translation = Vec3::new(d.at[0], 0.025 + hop + d.lift + scenery.ground(p.letsgo_scenery, &s.game.map, d.at[0], d.at[1]), d.at[1]);
@@ -3666,7 +3668,7 @@ pub(super) fn update(
             },
             // Its walking clip plays while the trail moves, at the player's own pace; a kind with no walking clip hops on its idle.
             Role::Follower => match catalog.movement(&root.key) {
-                Some(firered_native_prototype::roam::Movement::Walk(_)) | None if catalog.hop_tiles_at(&root.key, follow.pace).is_none() => (follow.drawn.is_some_and(|d| d.moving), follow.pace),
+                Some(firered_native_prototype::roam::Movement::Walk(_)) | None if catalog.hop_tiles_at(&root.key, follow.pace.map(|v| v * seen_speed)).is_none() => (follow.drawn.is_some_and(|d| d.moving), follow.pace),
                 // a kind that hops (no walking clip, or feet that cannot keep the pace: `hop_over`) stands on its idle clip and lifts
                 _ => (false, None),
             },
@@ -3675,8 +3677,8 @@ pub(super) fn update(
         let moving = going && enabled && p.character_animation && !still && !held_by_battle(root.role, battle.active);
         let mut mover = std::mem::take(&mut root.mover);
         match catalog.0.get(&root.key) {
-            Some(m) => mover.advance_legs(time.delta_secs() * game_speed, moving, pace, &m.legs, game_speed),
-            None => mover.advance_legs(time.delta_secs() * game_speed, moving, pace, &Default::default(), game_speed),
+            Some(m) => mover.advance_legs(time.delta_secs() * game_speed, moving, pace, &m.legs, seen_speed),
+            None => mover.advance_legs(time.delta_secs() * game_speed, moving, pace, &Default::default(), seen_speed),
         };
         // a bound's longer flight carries the body higher than the clip does (gait::Bound)
         transform.translation.y += mover.lift;
@@ -3828,7 +3830,7 @@ pub(super) fn update(
             eprintln!("[slice-model] {} {}", root.key, MOTIONS[want]);
         }
         // The rate of a walk or run is the movement's pace over the clip's stride speed (gait.rs), so a planted foot stands.
-        let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate }
+        let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate * (game_speed / seen_speed) }
             else if resting && playback.current == 0 { firered_native_prototype::sleep_look::SLOW_IDLE } else { 1. };
         if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(root.pace * if root.swimming && playback.current == 1 { rate * 0.5 } else { rate }); }
         // A clip that slides as it is plays through its curve: the cycle goes round at the rate, the clip is shown where the curve says.
@@ -3836,7 +3838,7 @@ pub(super) fn update(
         if let (Some(w), true) = (warp, (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none()) {
             let moving = p.character_animation && !still && !held_by_battle(root.role, battle.active);
             if moving {
-                playback.phase = w.advance(playback.phase, rate, time.delta_secs() * game_speed);
+                playback.phase = w.advance(playback.phase, rate, time.delta_secs() * game_speed / seen_speed);
             }
             if let Some(active) = player.animation_mut(playback.clips[playback.current]) {
                 active.set_speed(0.);
