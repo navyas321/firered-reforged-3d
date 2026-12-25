@@ -268,6 +268,12 @@ def highlight_tables(m):
     return m['textures'][maps['HighLightTableTex']], m['textures'][maps['LightTableTex']] if shade else None
 
 
+def gloss_picture(m):
+    """The picture's name of a material's gloss (`SpecularEnable`, `SpecularTexture`), else None."""
+    at = next((i for slot, i, *_ in m.get('maps', ()) if slot == 'SpecularTexture'), None)
+    return m['textures'][at] if m.get('switches', {}).get('SpecularEnable') and at is not None else None
+
+
 def table_picture(waza, source, name, out_dir):
     """The table picture `name` beside the effect model `source`, written under `out_dir`/pictures as its values are stored; its
     path there, or None where the model's folder holds no such picture that reads."""
@@ -313,6 +319,9 @@ def look_of(materials, table=lambda name: None):
                        'glint_table': files[0]}
                 if shade:
                     lit['shade_table'] = files[1]
+                gloss = gloss_picture(m)
+                if gloss and table(gloss):
+                    lit['gloss'], lit['gloss_power'] = table(gloss), round(m['values'].get('SpecularPhongPow', 1.0), 4)
                 if m['switches'].get('Last_ConstantColor_Enable'):
                     lit['last'] = colour('LastConstantColor', (0, 0, 0))
         if not lit and (not (m.get('shader') or '').startswith('Fx') or min(m['colors'].get('Shadow_Color', (1, 1, 1))[:3]) < 0.99):
@@ -834,12 +843,15 @@ def unshaded_part(models, held, materials):
 
 def glint_part(models, held, materials, table=lambda source, name: None):
     """Whether one of the move's `models` has a part with a highlight table that is not carried whole: a table picture of it does
-    not export (`table`), or it adds a gloss (`SpecularEnable`), which is not drawn yet."""
+    not export (`table`), its gloss picture among them."""
     for name in models:
         source = held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']
         for m in materials(source):
             tables = highlight_tables(m)
-            if tables and (m.get('switches', {}).get('SpecularEnable') or not all(table(source, t) for t in tables if t)):
+            if not tables:
+                continue
+            gloss = gloss_picture(m)
+            if m.get('switches', {}).get('SpecularEnable') and not gloss or not all(table(source, t) for t in (*tables, gloss) if t):
                 return True
     return False
 
@@ -848,8 +860,7 @@ def glint_part(models, held, materials, table=lambda source, name: None):
 # 'black', the model part that names a black colour and no picture is left out; 'glint', a model part with a highlight table is drawn
 # without it (its picture, colour and edge light); 'open', the flat particles whose cards would show straight edges are left out;
 # '0x..', that timeline command, which has no name, is left out.
-STAND_INS = {6: ('glint',),             # PAY DAY
-             86: ('0x1b',),             # THUNDER WAVE
+STAND_INS = {86: ('0x1b',),             # THUNDER WAVE
              63: ('open',),             # HYPER BEAM: its three screen-blur cards
              87: ('open',),             # THUNDER: its background clouds
              159: ('black',),           # SHARPEN

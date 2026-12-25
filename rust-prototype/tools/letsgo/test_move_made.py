@@ -789,7 +789,7 @@ def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, mon
 
 
 def test_a_stood_in_move_drops_only_what_is_named_for_it():
-    assert {n: made.STAND_INS.get(n) for n in (6, 56, 63, 87, 125)} == {6: ('glint',), 56: None, 63: ('open',), 87: ('open',),
+    assert {n: made.STAND_INS.get(n) for n in (6, 56, 63, 87, 125)} == {6: None, 56: None, 63: ('open',), 87: ('open',),
                                                                        125: None}      # 0x8c is read, and BONE CLUB's highlight too
     # reports/held-moves-causes-1225: the moves one cause alone holds back, drawn with the stand-in of that cause.
     assert {made.STAND_INS[n] for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)} == {('open',)}
@@ -1249,3 +1249,14 @@ def test_a_solid_card_the_lens_carries_is_a_tint_over_the_view(tmp_path):
     solid = {'picture': ringed(tmp_path, 255, 255)}
     made.open_cards({'a': [solid]}, str(tmp_path), lens={'a'})
     assert 'open_card' not in solid and opened(tmp_path, picture=ringed(tmp_path, 255, 255))
+
+
+def test_the_gloss_is_said_and_holds_no_move():
+    coin = lit_part(maps=[('LightTableTex', 0), ('HighLightTableTex', 1), ('SpecularTexture', 2)], textures=['lt', 'ht', 'hlm'],
+                    switches={'SpecularEnable': True}, values={'SpecularPhongPow': 3.0})
+    look = made.look_of([coin], lambda name: name)['m']
+    assert (look['lit']['gloss'], look['lit']['gloss_power']) == ('hlm', 3.0)
+    held = {'glint': {'source': 'a'}}
+    assert not made.glint_part(['x/glint.gfbmdl'], held, lambda _s: [coin], lambda source, name: name)
+    assert made.glint_part(['x/glint.gfbmdl'], held, lambda _s: [coin], lambda source, name: None if name == 'hlm' else name)
+    assert 6 not in made.STAND_INS
