@@ -18,7 +18,7 @@ def lay(world):
     folder, out = os.path.join(world, "layers"), []
     for name in sorted(os.listdir(folder)):
         zone = os.path.join(world, "zones", name)
-        if not name.endswith(".json") or not os.path.exists(zone):
+        if "gym" not in name or not name.endswith(".json") or not os.path.exists(zone):
             continue
         with open(os.path.join(folder, name), encoding="utf-8") as f:
             layer = json.load(f)
