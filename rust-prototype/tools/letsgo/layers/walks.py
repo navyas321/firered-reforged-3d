@@ -144,7 +144,8 @@ def _explore(field, entry, player, talked, templates, grid, walks, named, seen, 
                 walk = walks.setdefault((who, movement), {"kind": kind(moved), "steps": moved, "ends": set()})
                 if moved and who in at:
                     x, z = _after(at[who], moved)
-                    if not (0 <= x < grid[0] and 0 <= z < grid[1]):
+                    inside = lambda c: 0 <= c[0] < grid[0] and 0 <= c[1] < grid[1]  # one a script set past the edge (the boat) sails there
+                    if not inside((x, z)) and inside(at[who]):
                         # No actor walks off his map: this path started him where the script never does. His place is not followed further on it.
                         at = {k: v for k, v in at.items() if k != who}
                     else:
@@ -337,6 +338,17 @@ def read(place, field):
             found = {}
             sweep(templates | {k: v for k, v in moved if k != PLAYER}, found, set())
             fill(found)
+    # one it sets past the edge (the boat) sails in from there, whatever the template's place gives him,
+    if own + "OnTransition" in labels:
+        left = []
+        _explore(field, labels[own + "OnTransition"], (0, 0), None, templates, grid, {}, set(), set(), left)
+        for moved in {tuple(sorted(at.items())) for at in left}:
+            out_there = {k: v for k, v in moved if k != PLAYER and not (0 <= v[0] < grid[0] and 0 <= v[1] < grid[1])}
+            if out_there:
+                found = {}
+                sweep(templates | out_there, found, set())
+                for key, walk in walks.items():
+                    walk["ends"] |= {(s, e) for s, e in found.get(key, {"ends": set()})["ends"] if out_there.get(key[0]) == s}
     # and a trainer who saw the player from afar walked up to him before his script spoke.
     for n in place.get("npcs", []):
         way, sight = FACING.get(n.get("movement")), int(n.get("trainer_sight") or 0)
@@ -445,24 +457,28 @@ def lay(found, place, zone, plan, rows=()):
     events, walked, faults = anchors.events(place), zone["walked"], []
     fr_walked, fr_ledges = zone_form.fr_grid(place)
     currents = {c for c, m in fr_ledges.movers.items() if m[1] == "current"}
+    def past(c):  # a start a script sets past the map's edge (the boat)
+        return "tiles" in place and not (0 <= c[0] < len(place["tiles"][0]) and 0 <= c[1] < len(place["tiles"]))
+
     out = []
     for walk in found.walks:
         ends, label = [], "walk %s (%d)" % (walk["label"], walk["actor"])
         pairs = [(tuple(r["start"]), _after(r["start"], walk["steps"])) for r in rows if r.get("walk") == walk["label"] and r.get("actor") == walk["actor"] and "start" in r] or walk["ends"]
         said = next((tuple(r["to"]) for r in rows if r.get("walk") == walk["label"] and r.get("actor") == walk["actor"] and "to" in r), None)
         if pairs is walk["ends"]:  # the script walks through no wall: a start its steps cannot be walked from is not one it plays from
-            pairs = [(s, e) for s, e in pairs if _walks(s, walk["steps"], fr_walked)] or pairs
+            pairs = [(s, e) for s, e in pairs if past(s) or _walks(s, walk["steps"], fr_walked)] or pairs
         if walk["steps"] and not pairs and walk["actor"] != CAMERA:
             faults.append(label + " has no start: a hand row")
         ground = walked
         if any(_crosses(s, walk["steps"], currents) for s, _ in pairs):  # a ride on a current: over the water
             ground = walked | zone.get("water", set())
         for start, end in pairs:
-            a = _laid(start, events, plan, walked)
+            off = past(start)
+            a = _laid(start, events, plan, walked, 1 << 20 if off else NEAR)
             stays = tuple(end) == tuple(start)  # up and down again (the Day Care man): he stays on his cell, shut or not
             if stays and a is not None:
                 b = a
-            elif walk["kind"] == "short" and a is not None:  # the steps themselves: from where he is laid, not from another anchor
+            elif (off or walk["kind"] == "short") and a is not None:  # the steps themselves: from where he is laid, not from another anchor
                 b = (a[0] + end[0] - start[0], a[1] + end[1] - start[1])
             else:
                 b = _laid(end, events, plan, walked)
@@ -482,9 +498,14 @@ def lay(found, place, zone, plan, rows=()):
         lines_of = {}  # the trigger cells by what they run on: one line's
         for c in place.get("coords", []):
             lines_of.setdefault((c.get("var"), c.get("var_value")), []).append(tuple(c["at"]))
+        shared = sum(w.get("movement", w["label"]) == walk.get("movement", walk["label"]) for w in found.walks) > 1  # one list, several people: not one coming to him
+        of = lambda line: {(e[0] - t[0], e[1] - t[1]) for _, e in pairs for t in line if abs(e[0] - t[0]) + abs(e[1] - t[1]) == 1}
         for triggers in sorted(lines_of.values(), key=len, reverse=True):  # a line before a lone trigger beside it
-            sides = {(e[0] - t[0], e[1] - t[1]) for _, e in pairs for t in triggers if abs(e[0] - t[0]) + abs(e[1] - t[1]) == 1}
-            if walk["actor"] != PLAYER and walk["steps"] and pairs and len(sides) == 1 and all(any(abs(e[0] - t[0]) + abs(e[1] - t[1]) == 1 for t in triggers) for _, e in pairs):
+            sides = of(triggers)
+            # A line as long with him on two sides of it may be the one that plays this walk (Three Island's two rows of five): no side then.
+            if any(len(of(other)) > 1 for other in lines_of.values() if len(other) >= len(triggers)):
+                break
+            if walk["actor"] != PLAYER and not shared and walk["steps"] and pairs and len(sides) == 1 and all(any(abs(e[0] - t[0]) + abs(e[1] - t[1]) == 1 for t in triggers) for _, e in pairs):
                 laid["beside"] = _floor_side(list(sides.pop()), [c for c in (_laid(t, events, plan, walked) for t in triggers) if c], _laid(pairs[0][0], events, plan, walked), walked)  # he comes to the player: his end from the player's cell, wherever on the line that is
                 if not laid["beside"]:
                     del laid["beside"]

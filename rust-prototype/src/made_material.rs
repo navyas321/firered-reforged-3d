@@ -21,7 +21,7 @@ struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: v
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(3) var worn: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(4) var worn_sampler: sampler;
-// The scene's depth, copied ahead of the see-through pass (scene_depth.rs).
+// The scene's depth, copied after the see-through pass and read the frame after (scene_depth.rs).
 @group(#{MATERIAL_BIND_GROUP}) @binding(5) var depth: texture_depth_2d;
 
 // A place in a picture by its wrap: 0 as it is (the sampler's), 1 mirrored, 2 repeated, 3 the edge drawn out.
@@ -69,9 +69,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if (p.added.y > 0.5) {
         colour = p.first.rgb * t.rgb;
     }
+    let stood = max(colour.r, max(colour.g, colour.b));
     // z: the numbers are screen values: made linear light once put together.
     if (p.added.z > 0.5) {
         colour = pow(max(colour, vec3<f32>(0.0)), vec3<f32>(2.2));
+    }
+    // A soft card of the made world, laid over, holds no colour over white: Let's Go's picture cannot.
+    if (p.soft.x > 0.0 && p.soft.y > 0.5 && (p.added.x < 0.5 || p.added.x > 2.5)) {
+        colour = min(colour, vec3<f32>(1.0));
     }
     var alpha = clamp(t.a * p.first.a, 0.0, 1.0);
     // w: the alpha is cut texel by texel: the particle's less twice what the picture's lacks of one.
@@ -89,9 +94,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         fade = clamp(behind / p.soft.x, 0.0, 1.0);
         alpha = alpha * clamp(behind / p.soft.x, 0.0, 1.0);
     }
+    // What was cut off a world mist card's colour goes into its cover, so that the veil is as thick as its file is bright.
+    var more = 1.0;
+    if (p.soft.x > 0.0 && p.soft.y > 0.5 && (p.added.x < 0.5 || p.added.x > 2.5)) {
+        let was = alpha;
+        alpha = min(alpha * max(stood, 1.0), 1.0);
+        more = alpha / max(was, 0.000001);
+    }
     // x: how it is laid on: 0 over, 1 added, 2 solid, 3 over with the colour already carrying its alpha.
     if (p.added.x > 2.5) {
-        return vec4<f32>(colour * p.first.a * fade, alpha);
+        return vec4<f32>(colour * p.first.a * fade * more, alpha);
     }
     if (p.added.x > 1.5) {
         return vec4<f32>(colour, 1.0);
@@ -121,6 +133,20 @@ pub(super) struct Particle {
     pub join: Vec4,
     /// x: the cells over which the particle thins as the solid scene comes up behind it (0: it does not).
     pub soft: Vec4,
+}
+
+/// The colour of a laid-over card: a soft card of the made world (`world` 1) holds none over white, as Let's Go's picture
+/// cannot: its mist's second colour has twice white's blue, and the patches it left were lilac. A move's cards are not touched.
+#[cfg(test)]
+pub(super) fn world_cut(colour: [f32; 3], soft: f32, world: f32, laid: f32) -> [f32; 3] {
+    if soft > 0. && world > 0.5 && !(0.5..=2.5).contains(&laid) { colour.map(|c| c.min(1.)) } else { colour }
+}
+
+/// What `world_cut` takes off a world mist card's colour goes into its cover: cover times the largest channel as the colour
+/// stood, at most 1.
+#[cfg(test)]
+pub(super) fn world_cover(cover: f32, colour: [f32; 3], soft: f32, world: f32, laid: f32) -> f32 {
+    if soft > 0. && world > 0.5 && !(0.5..=2.5).contains(&laid) { (cover * colour.into_iter().fold(1., f32::max)).min(1.) } else { cover }
 }
 
 /// How much of a soft particle is left with the solid scene `behind` cells behind it along the eye's line, `distance` its own.
@@ -353,6 +379,30 @@ mod cut_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_world_mist_card_holds_no_colour_over_white() {
+        let mist = [0.746, 1.022, 2.0];
+        assert_eq!(world_cut(mist, 1., 1., 0.), [0.746, 1.0, 1.0], "a soft card of the world, laid over");
+        assert_eq!(world_cut(mist, 1., 1., 3.), [0.746, 1.0, 1.0], "laid over with its colour carrying its alpha");
+        assert_eq!(world_cut(mist, 1., 0., 0.), mist, "a move's soft card");
+        assert_eq!(world_cut(mist, 0., 1., 0.), mist, "a card that does not thin");
+        assert_eq!(world_cut(mist, 1., 1., 1.), mist, "an added card: it is light");
+        assert!(WGSL.contains("if (p.soft.x > 0.0 && p.soft.y > 0.5 && (p.added.x < 0.5 || p.added.x > 2.5))") && WGSL.contains("colour = min(colour, vec3<f32>(1.0));"));
+    }
+
+    #[test]
+    fn a_world_mist_card_covers_as_much_more_as_its_colour_was_cut() {
+        let mist = [0.75, 1.02, 2.0];
+        assert_eq!(world_cover(0.1, mist, 1., 1., 0.), 0.2, "a soft card of the world, laid over");
+        assert_eq!(world_cover(0.1, mist, 1., 1., 3.), 0.2);
+        assert_eq!(world_cover(0.7, mist, 1., 1., 0.), 1.0, "at most whole");
+        assert_eq!(world_cover(0.4, [0.5, 0.5, 0.5], 1., 1., 0.), 0.4, "nothing was cut: nothing thinner");
+        assert_eq!(world_cover(0.1, mist, 1., 0., 0.), 0.1, "a move's soft card");
+        assert_eq!(world_cover(0.1, mist, 0., 1., 0.), 0.1, "a card that does not thin");
+        assert_eq!(world_cover(0.1, mist, 1., 1., 1.), 0.1, "an added card");
+        assert!(WGSL.contains("let stood = max(colour.r, max(colour.g, colour.b));") && WGSL.contains("alpha = min(alpha * max(stood, 1.0), 1.0);"));
+    }
 
     #[test]
     fn a_card_fades_as_the_scene_comes_up_behind_it() {

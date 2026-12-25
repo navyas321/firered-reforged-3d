@@ -300,3 +300,45 @@ def test_the_made_cottages_rows_lay_firereds_machines_on_lets_gos_doors():
         rows = json.load(f)["rows"]
     assert {tuple(r["named"]): r["to"] for r in rows if "named" in r} == {(3, 3): [6, 4], (10, 3): [10, 4]}
     assert [r["cell"] for r in rows if r.get("event") == "npc:2"] == [[10, 6]]
+
+
+def test_a_walk_from_off_the_map_onto_it_is_followed():
+    """Cinnabar's Seagallop: a script sets the boat past the map's edge and sails it in toward the shore."""
+    parts = {"Made_OnTransition": [("setobjectxyperm", (2, 1), (2, 24), (2, 6)), ("end",)],
+             "Made_EventScript_Scene": [move(1, "Made_Movement_Step"), ("end",)], "Made_Movement_Step": [LEFT, LEFT, LEFT, LEFT, LEFT, 0xFE]}
+    here = wide(npcs=[{"local_id": 1, "at": [8, 6], "script": "0x0"}], warps=[{"at": [3, 1], "map": "made_town"}])
+    assert ends_of(here, parts, 1) == {"Made_Movement_Step": [((8, 6), (3, 6)), ((24, 6), (19, 6))]}
+
+
+def test_a_list_several_people_walk_is_no_coming_to_the_player():
+    """Three Island's bikers step down together: beside him they would all stand on one cell, the one their leader comes to."""
+    parts = {"Made_EventScript_Trigger": [move(1, "Made_Movement_Come"), move(2, "Made_Movement_Come"), ("end",)], "Made_Movement_Come": [DOWN, DOWN, DOWN, 0xFE]}
+    fr = wide(npcs=[{"local_id": 1, "at": [4, 2], "script": "0x0"}, {"local_id": 2, "at": [5, 2], "script": "0x0"}],
+              coords=[{"at": [4, 6], "var": "OAK", "script": "Made_EventScript_Trigger"}])
+    made = anchors.Anchored({"npc:1": (4, 2), "npc:2": (5, 2), "trigger:4,6": (4, 6)}, {}, [])
+    zone = {"walked": {(x, y) for x in range(17) for y in range(13)}, "spots": []}
+    assert [w.get("beside") for w in walks.lay(walks.read(fr, build(parts)), fr, zone, made).walks] == [None, None]
+
+
+def test_the_boats_start_far_past_the_edge_is_laid_and_sails_its_own_steps():
+    """Cinnabar's (30, 12) lay past every anchor's reach: its start was dropped and the boat was routed from elsewhere."""
+    parts = {"Made_OnTransition": [("setobjectxyperm", (2, 1), (2, 40), (2, 6)), ("end",)],
+             "Made_EventScript_Scene": [move(1, "Made_Movement_Step"), ("end",)], "Made_Movement_Step": [LEFT, LEFT, LEFT, LEFT, LEFT, 0xFE]}
+    here = wide(npcs=[{"local_id": 1, "at": [8, 6], "script": "0x0"}], warps=[{"at": [3, 1], "map": "made_town"}])
+    zone = {"walked": {(x, y) for x in range(60) for y in range(13)}, "spots": []}
+    made = anchors.Anchored({"warp:3,1": (3, 1)}, {}, [])
+    laid = walks.lay(walks.read(here, build(parts)), here, zone, made)
+    assert {"from": [40, 6], "to": [35, 6]} in laid.walks[0]["ends"], (laid.walks, laid.faults)
+
+
+def test_a_walk_between_two_cells_of_a_line_is_no_coming_to_the_side_another_line_sees():
+    """Three Island: PAXTON ends between two cells of the lower line; the upper line sees him on one side only, and beside the player
+    that way he walked through him."""
+    parts = {"Made_EventScript_Trigger": [move(1, "Made_Movement_Come"), ("end",)], "Made_Movement_Come": [DOWN, DOWN, RIGHT, RIGHT, 0xFE]}
+    coords = [{"at": [x, 7], "var": "OAK", "var_value": "2", "script": "0x0"} for x in (4, 5, 6)]
+    coords += [{"at": [x, 6], "var": "OAK", "var_value": "3", "script": "Made_EventScript_Trigger"} for x in (5, 6, 7)]
+    fr = wide(npcs=[{"local_id": 1, "at": [4, 4], "script": "0x0"}], coords=coords)
+    cells = dict({"npc:1": (4, 4)}, **{"trigger:%d,%d" % tuple(c["at"]): tuple(c["at"]) for c in coords})
+    made = anchors.Anchored(cells, {}, [])
+    zone = {"walked": {(x, y) for x in range(17) for y in range(13)}, "spots": []}
+    assert [w.get("beside") for w in walks.lay(walks.read(fr, build(parts)), fr, zone, made).walks] == [None]

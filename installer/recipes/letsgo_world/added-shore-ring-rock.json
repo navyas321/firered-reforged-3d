@@ -1,0 +1,12 @@
+{
+  "id": "added-shore-ring-rock",
+  "areas": [
+    "mt_ember_exterior",
+    "ruin_valley",
+    "sevault_canyon",
+    "two_island"
+  ],
+  "changes": "The rock past an added place's edge is one plate a cell with upright faces where heights differ",
+  "gains": "No more stair-stepped slabs and lawn strips hanging behind the Sevii Islands' cliffs",
+  "at": "2.1.1"
+}

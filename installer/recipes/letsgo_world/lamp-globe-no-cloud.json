@@ -1,0 +1,10 @@
+{
+  "id": "lamp-globe-no-cloud",
+  "areas": [
+    "town004",
+    "town007"
+  ],
+  "changes": "A lamp globe that names the light table is no longer shaded by it as by a cloud",
+  "gains": "Celadon and Cerulean street lamps have pale globes by day",
+  "at": "2.1.1"
+}

@@ -232,6 +232,33 @@ def test_a_models_animation_steps_pass_when_they_name_its_own_clip_from_its_star
     assert made.lacks(stray, {}, models) == ['step model_clip']
 
 
+def test_a_move_s_sheet_shows_its_cells_in_the_order_its_table_gives(tmp_path, monkeypatch):
+    """COMET PUNCH's fist: 10 steps over 8 cells, the whole fist held for the first three. Counted one cell a step the fist was
+    a thin outline from a third of its life on, and only the burst was seen."""
+    table = [0, 0, 0, 1, 2, 3, 4, 5, 6, 7]
+    sheet = {'slot': 0, 'file': 'fist', 'across': 4, 'down': 2, 'frames': 10, 'wrap': ['clamp', 'clamp']}
+    monkeypatch.setattr(made.lg, 'read', lambda data, number: {'number': number, 'unread': [], 'steps': [
+        {'do': 'particle', 'at': 0, 'to': 9, 'handle': 1, 'file': 'f.ptcl'}]})
+    monkeypatch.setattr(made.lg_particles, 'read', lambda data: [{'name': 'punch', 'life': 16, 'size': [1.0, 1.0, 1.0]}])
+    monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: {'pictures': {}, 'emitters': [
+        {'name': 'punch', 'slots': [{**sheet, 'table': table}]}]})
+    monkeypatch.setattr(made, 'give_borrowed', lambda *a: {})
+    monkeypatch.setattr(made.points, 'bake', lambda move, waza: None)
+    for step in ('lay', 'square_ends', 'open_cards'):
+        monkeypatch.setattr(made, step, lambda *a: None)
+    waza = tmp_path / 'waza'
+    (waza / 'sequence').mkdir(parents=True)
+    (waza / 'particle' / 'a').mkdir(parents=True)
+    (waza / 'sequence' / 'ew004.bseq').write_bytes(b'')
+    (waza / 'particle' / 'a' / 'f.ptcl').write_bytes(b'')
+    manifest = {'particles': {'a/f.ptcl': {'emitters': [{'name': 'punch', 'slots': [sheet]}]}}, 'models': {}, 'moves': {'4': {}}}
+    out = tmp_path / 'out'
+    assert made.make(str(waza), str(out), manifest, moves=(4,)) == [4]
+    e, = json.loads((out / 'made' / '4.json').read_text())['files']['f.ptcl']
+    # the first cell (the middle of the first of eight) for the first three tenths of the life
+    assert e['picture']['frames_at'][:2] == [[0.0, 0.0625], [0.299, 0.0625]]
+
+
 def test_a_pokemons_cry_is_played_and_leaves_nothing_out():
     assert made.lacks({'steps': [{'do': 'cry', 'at': 5, 'to': 5}], 'unread': []}, {}, {}) == []
 
@@ -977,3 +1004,17 @@ def test_a_model_whose_material_names_pictures_its_file_holds_none_of_is_said(tm
     models = {n + '.gfbmdl': n + '.glb' for n in materials}
     held = {n: {'source': n} for n in materials}
     assert made.bare_models(models, str(tmp_path), held, materials.get) == ['crack.gfbmdl']
+
+
+def test_a_further_picture_that_lies_in_another_file_shapes_the_card_like_one_of_its_own():
+    grain = {'slot': 0, 'picture': 'g', 'file': 'g', 'across': 1, 'down': 1, 'frames': 1, 'wrap': ['repeat', 'repeat']}
+    shape = {'slot': 1, 'picture': 's', 'file': None, 'across': 1, 'down': 1, 'frames': 1, 'wrap': ['clamp', 'clamp']}
+    own = {'emitters': [{'name': 'smoke', 'slots': [grain], 'unnamed': [(1, 7)]}]}
+    again = {'emitters': [{'name': 'smoke', 'slots': [grain, shape]}]}
+    further = made.borrowed_further(own, again, lambda slot: slot['picture'] + '-far')
+    assert further == {(0, 'smoke'): [dict(shape, file='s-far')]}
+    held = {'x/x.ptcl': {'emitters': [{'name': 'smoke', 'slots': [grain]}]}}
+    whole = made.with_further(held, {'x.ptcl': further})
+    out = made.merge({'steps': []}, {'x.ptcl': [{'name': 'smoke'}]}, whole)
+    assert out['files']['x.ptcl'][0]['picture']['mask'] == 's-far'
+    assert held['x/x.ptcl']['emitters'][0]['slots'] == [grain]     # Setup's own list is left as it was

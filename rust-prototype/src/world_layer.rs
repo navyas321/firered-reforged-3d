@@ -194,6 +194,17 @@ pub struct Layer {
     /// own does, on the line between two cells behind a counter. Talked to by the cell.
     #[serde(default)]
     pub off: HashMap<String, [f32; 2]>,
+    /// How the cut tree on a cell stands (FORM.md `poses`, D-1743): Let's Go's own turn and place, or turned from a fence beside it.
+    #[serde(default)]
+    pub poses: Vec<Pose>,
+}
+
+/// A cut tree's turn (degrees about the upright) and how far from its cell's middle it is drawn (`[x, z]` in cells).
+#[derive(Clone, Debug, Deserialize)]
+pub struct Pose {
+    pub cell: Cell,
+    pub turn: f32,
+    pub off: [f32; 2],
 }
 
 /// What a laid world keeps of its layers (`World::laid`).
@@ -485,6 +496,12 @@ impl Laid {
         self.layers.iter().filter(|l| l.firered == place).find_map(|l| l.off.get(&format!("npc:{id}")).copied()).unwrap_or_default()
     }
 
+    /// How the cut tree on `cell` of `place` is drawn: (`[x, z]` off the cell's middle, its turn in radians); nothing where no layer says.
+    pub fn pose(&self, place: &str, cell: Cell) -> ([f32; 2], f32) {
+        let row = self.layers.iter().filter(|l| l.firered == place).find_map(|l| l.poses.iter().find(|p| p.cell == cell));
+        row.map_or(([0., 0.], 0.), |p| (p.off, p.turn.to_radians()))
+    }
+
     /// The place a zone is in this world.
     pub fn place_of<'a>(&'a self, zone: &'a str) -> &'a str {
         self.layers.iter().find(|l| l.zone == zone).map_or(zone, |l| &l.firered)
@@ -544,6 +561,7 @@ impl Laid {
         let beside = him.zip(walk.beside).map(|(him, [x, z])| Cell(him.0 + x, him.1 + z));
         if walk.kind == "short" && beside.is_none() {
             let mut at = from;
+            let player = him.filter(|_| actor != 0xff);
             let free = walk.steps.iter().all(|s| {
                 let step = match s.as_str() {
                     "up" => NORTH,
@@ -554,7 +572,7 @@ impl Laid {
                 };
                 at = at.offset(step);
                 // Nor through one who stands there now: on a made room the list's cells are not FireRed's.
-                map.terrain_walkable(at) && !others.contains(&at)
+                map.terrain_walkable(at) && !others.contains(&at) && player != Some(at)
             });
             if free {
                 return None;
@@ -574,7 +592,7 @@ impl Laid {
             }
             route::route_round(world, &at, place, Some(to), &people).or_else(|| match him {
                 Some(him) => route::route_past(world, &at, place, Some(to), him),
-                None => route::route(world, &at, place, Some(to)),
+                None => route::route_round(world, &at, place, Some(to), &[]),
             })
         };
         // No way ends on a door's or a pad's cell (the step onto it leaves the map) nor on one somebody stands on: to a free cell
@@ -953,6 +971,7 @@ fn shift(layer: &mut Layer, by: Cell) {
     layer.triggers.iter_mut().flat_map(|t| t.cells.iter_mut()).chain(&mut layer.stands).chain(&mut layer.trees).chain(&mut layer.grass).chain(&mut layer.land).chain(&mut layer.open).for_each(|c| moved(c, by));
     layer.currents.iter_mut().chain(&mut layer.currents_stopped).for_each(|c| (c.0, c.1) = (c.0 + by.0, c.1 + by.1));
     layer.blocked.iter_mut().for_each(|b| moved(&mut b.cell, by));
+    layer.poses.iter_mut().for_each(|p| moved(&mut p.cell, by));
     layer.acts.iter_mut().for_each(|a| moved(&mut a.cell, by));
     layer.doors_made.iter_mut().for_each(|d| moved(&mut d.cell, by));
     if let Some(pc) = &mut layer.pc {
@@ -986,6 +1005,7 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
     }
     layer.spots.extend(other.spots);
     layer.off.extend(other.off);
+    layer.poses.extend(other.poses);
     layer.faces.extend(other.faces);
     layer.named.extend(other.named);
     layer.triggers.extend(other.triggers);
@@ -2325,6 +2345,31 @@ mod tests {
         assert!(!round.contains(&Cell(1, 1)) && round.last() == Some(&Cell(2, 1)), "{round:?}");
         let beside = cells(&[Cell(2, 1)]).expect("a way beside");
         assert!(!beside.contains(&Cell(2, 1)), "{beside:?}");
+        // Cinnabar Gym's quiz: the player stands on a cell the list crosses, which is not free either.
+        let past = laid.walk_to(&world, "town", 1, 80, Cell(0, 1), 3, Cell(1, 1), &[]).expect("round the player");
+        assert!(!past.iter().scan(Cell(0, 1), |at, d| { *at = at.offset(*d); Some(*at) }).any(|c| c == Cell(1, 1)), "{past:?}");
+    }
+
+    /// The story proof of 12-24 (the lab, Silph Co., the Sapphire room): the way went into a door and back out, and the walker,
+    /// who takes no door, replayed its steps onto people and off the floor.
+    #[test]
+    fn a_scripted_walker_s_way_takes_no_door() {
+        let mut world = laid_world();
+        // the house's way back sets one down far from its door: in by the town's door and out again is the short way for a player
+        world.maps.iter_mut().find(|m| m.id == "house").unwrap().warps[0].to = Cell(4, 3);
+        let floor: Vec<Cell> = (0..4).flat_map(|z| (0..5).map(move |x| Cell(x, z))).filter(|c| world.map("town").terrain_walkable(*c)).collect();
+        for &from in &floor {
+            for &to in &floor {
+                let at = route::At { map: "town".into(), cell: from, elevation: 3 };
+                let Some(way) = route::route_round(&world, &at, "town", Some(to), &[]) else { continue };
+                let mut on = from;
+                for d in &way {
+                    on = on.offset(*d);
+                    assert!(world.map("town").terrain_walkable(on), "from {from:?} to {to:?} by {way:?} leaves the floor at {on:?}");
+                }
+                assert_eq!(on, to, "from {from:?} by {way:?}");
+            }
+        }
     }
 
     /// FORM.md's `walks[].beside`: the line has more cells than the written ends are for, so one who comes to the player ends beside
@@ -2711,6 +2756,17 @@ mod tests {
         absorb(&mut first, second, Cell(0, 5));
         let laid = Laid { layers: vec![first], ..Default::default() };
         assert_eq!((laid.off("town", 1), laid.off("town", 2), laid.off("mr", 1)), ([-0.5, 0.], [0., 0.], [0., 0.]));
+    }
+
+    /// D-1743: a cut tree stands as Let's Go's does, turned and off its cell's middle, also from a place's second grid.
+    #[test]
+    fn a_cut_tree_s_turn_and_place_are_read_and_move_with_its_grid() {
+        let mut first: Layer = serde_json::from_str(r#"{"zone": "mt", "firered": "town"}"#).unwrap();
+        let second: Layer = serde_json::from_str(r#"{"zone": "mr", "firered": "town", "poses": [{"cell": [20, 15], "turn": 90, "off": [-0.25, -0.5]}]}"#).unwrap();
+        absorb(&mut first, second, Cell(0, 5));
+        let laid = Laid { layers: vec![first], ..Default::default() };
+        assert_eq!(laid.pose("town", Cell(20, 20)), ([-0.25, -0.5], std::f32::consts::FRAC_PI_2));
+        assert_eq!((laid.pose("town", Cell(20, 15)), laid.pose("mr", Cell(20, 20))), (([0., 0.], 0.), ([0., 0.], 0.)), "a tree with no row stands as it did");
     }
 
     #[test]

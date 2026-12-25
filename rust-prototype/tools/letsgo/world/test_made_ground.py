@@ -1,13 +1,16 @@
 """The made ground of an added place (made_ground.py), on a made-up place: a mesa of rock, a raised floor behind a ledge, rock stairs and a pond."""
+import json
 import math
 import os
 import struct
 import sys
 
 import made_ground
+import make_zone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import gf2glb  # noqa: E402
+import pytest  # noqa: E402
 
 # 6 x 4: a mass of rock north, a raised floor with a ledge and stairs down, a pond south. Heights in hundredths, as the cell table writes them.
 ZONE = {'kind': 'route', 'width': 6, 'height': 4,
@@ -710,3 +713,118 @@ def test_a_pool_s_one_row_is_its_water_walls_alone():
     shapes = made_ground.faces(zone, {}, lambda role: role)
     assert shapes['bank_grass'] and 'bank_sand' not in shapes
     assert shapes.get('course_bare') and 'course_grass' not in shapes, sorted(shapes)
+
+
+def test_a_quad_a_lean_draws_to_a_triangle_is_one_triangle_that_looks_up():
+    """Two drops moved two corners of a top onto one point: it was written as two triangles on the same three points, one wound down, and
+    showed as a dark hole (Two Island)."""
+    zone = dict(zone='z', kind='town', width=3, height=3, cells=['###', '###', '~##'], walls=['rrr', 'rrr', ' rr'],
+                heights=[[31, 31, 31], [31, 31, 31], [0, 31, 31]], tops=['   ', '  T', '   '],
+                floor=['   ', '   ', 'g  '], floor_kinds={'g': 'grass'})
+    seen = set()
+    for quads in made_ground.faces(zone, TOPS).values():
+        for q in quads:
+            for n in (1, 2):
+                a, b, c = q[0], q[n], q[n + 1]
+                u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+                normal = [u[i] * v[j] - u[j] * v[i] for i, j in ((1, 2), (2, 0), (0, 1))]
+                if max(map(abs, normal)) <= 1e-6:
+                    continue
+                assert frozenset((a, b, c)) not in seen, 'the same three points twice'
+                seen.add(frozenset((a, b, c)))
+                assert not (a[1] == b[1] == c[1] and normal[1] < 0), 'a flat face wound down'
+
+
+def test_a_leaning_run_s_end_is_closed_where_it_meets_an_upright_run():
+    """The end triangle between a leaning south side and the upright side that goes on from it had no face: a light gap in the ledge."""
+    zone = dict(zone='z', kind='town', width=2, height=3, cells=['##', '##', '.#'], walls=['rr', 'rr', ' h'])
+    want = {(1.0, 0.0, 2.0), (1.0, 0.5, 1.75), (1.0, 0.5, 2.0)}
+    found = [q for quads in made_ground.faces(zone, {'r': 0.5, 'h': 0.5}).values() for q in quads if want <= set(q)]
+    assert len(found) == 1
+
+
+def test_past_an_edge_the_top_is_the_laid_ground_s_not_the_zone_s_as_written():
+    """A building parted the rock's top in two when the ground was laid; the ring read one patch and stood a course and a half over the grid."""
+    import make_zone
+    zone = dict(rock_zone(['#####'], [[31, 31, 31, 31, 181]], ['TTTTT']), width=5, height=1, border='rrrr', zone='t')
+    seen = []
+    keep = make_zone.dressed
+    make_zone.dressed = lambda ring, dress: seen.append(ring) or []
+    try:
+        make_zone.bordered(zone, 'tile', {}, {}, housed={(3, 0)})
+    finally:
+        make_zone.dressed = keep
+    reach = make_zone.skirt.BORDER_REACH
+    assert seen[0]['heights'][reach - 1][reach + 2] == 31
+
+
+def test_past_an_edge_a_rock_cell_wears_one_plate_and_a_face_where_the_heights_differ(monkeypatch):
+    """The ring stood two lawn plates a cell with no sides: the camera looked under the upper ones at the lower."""
+    import make_zone
+    zone = dict(rock_zone(['#####'], [[31, 31, 31, 31, 181]], ['TTTTT']), width=5, height=1, border='rrrr', zone='t')
+    seen = {}
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor: seen.update(shapes) or {})
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='made', at=[0, 0, 0]), set()))
+    dress = dict(floor=dict(grass='lawn'), ground=[((None,), dict(rock=1, wall=2))])
+    monkeypatch.setattr(make_zone, 'dressed', lambda ring, dress: [dict(model='lawn', at=[0.5 + x, 2.31, 0.5 + z]) for z in range(ring['height']) for x in range(ring['width']) if ring['walls'][z][x] == 'r'])
+    pieces, _ = make_zone.bordered(zone, 'tile', {}, dress, housed={(3, 0)}, world='w', files=set())
+    assert [p['model'] for p in pieces] == ['made'], 'no lawn plate over or under a rock cell'
+    steps = [q for q in seen['wall'] if {p[1] for p in q} == {1.31, 2.81}]
+    assert steps and all(len({p[0] for p in q}) == 1 or len({p[2] for p in q}) == 1 for q in steps)
+    cells = [(min(p[0] for p in q), min(p[2] for p in q)) for q in seen['rock']]
+    assert len(cells) == len(set(cells)), 'one plate a cell'
+
+
+def sloped_wall():
+    """The model of one wall quad rising 0.5 over 0.5 back, beside a lid whose rows hold the lip's own third set."""
+    shapes = {'wall': [((0.0, 0.0, 1.0), (1.0, 0.0, 1.0), (1.0, 0.5, 0.5), (0.0, 0.5, 0.5))], 'lid': [((0.0, 0.5, 0.0), (0.0, 0.5, 0.5), (1.0, 0.5, 0.5), (1.0, 0.5, 0.0))]}
+    rows = {3: ((1, 0, 0), (0, 1, 0)), 5: ((1, 0, 0), (0, 1, 0))}
+    mesh = made_ground.model_of(shapes, {'wall': (0, None, 1.0), 'lid': (1, rows, 1.0)}, dict(textures=[], materials=[dict(name='a'), dict(name='b')]))['meshes'][0]
+    size = 4 * (6 + 2 * 2)
+    wall = next(p for p in mesh['polys'] if p['material'] == 0)
+    return [struct.unpack_from('<10f', mesh['data'], v * size) for v in sorted(set(wall['faces']))]
+
+
+def test_a_made_slope_has_no_lip_layer():
+    """The slope's third set ran like its picture, and the piece writer laid the ground's lip over the whole face: bright sheets and dark smears."""
+    assert all(corner[8:10] == pytest.approx((-0.05, 0.0)) for corner in sloped_wall())
+
+
+def test_a_made_slope_is_stored_no_flatter_than_a_side():
+    """A step of 0.5 lay at 45 degrees, up-part 0.71, and the piece writer gave it the ground's picture."""
+    for corner in sloped_wall():
+        assert corner[4] <= 0.6 + 1e-6
+        assert math.hypot(*corner[3:6]) == pytest.approx(1.0)
+    assert gf2glb.choose('FieldCliffShader01', dict(maps=[('CliffTex01', 0)], values={}), None, sloped_wall()[0][4], 0.0)[0] == 'CliffTex01'
+
+
+def test_a_road_with_no_material_of_its_own_wears_the_floors_soil_layer(monkeypatch):
+    """Sevii's sand paths were plain lawn: dress.json names `soil01_com`, which is the second layer of the floor's material and no material."""
+    model = {'materials': [{'name': 'grass01_com_soil01_com', 'values': {'UV_tex02': 2}}], 'textures': [], 'meshes': []}
+    monkeypatch.setattr(make_zone, 'edge_source', lambda *a: (model, {}, 'tex', None) if a[3]['from'] == 'road001' else None)
+    monkeypatch.setattr(make_zone, 'material_of', lambda m, prefix: 0 if 'grass01_com_soil01_com'.startswith(prefix) else None)
+    monkeypatch.setattr(make_zone, 'worn_of', lambda world, m, s, t, found: (('donor',), found, 1.0))
+    monkeypatch.setattr(make_zone.made_land, 'sample', lambda m, wanted: (0, {3: 'uv', 5: 'band'}))
+    monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [])
+    monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: ({'textures': [], 'materials': []}, {}, 'x'))
+    monkeypatch.setattr(make_zone, 'Pictures', lambda *a: None)
+    got = make_zone.ground_wear('r', 'w', 'k', {'from': 'road001', 'floor': 'grass01_com_soil01_com', 'path': 'soil01_com'}, {})
+    roles = got[0][1]
+    assert roles['ground'][1] == {3: 'uv', 5: 'band'}
+    assert roles['path'][1][3] == 'uv' and roles['path'][1][5] == [(0.0, 0.0, make_zone.made_land.MASK_ALONG / 2), (0.0, 0.0, 1.0 - make_zone.made_land.MASK_SOIL)]
+
+
+def test_a_flower_bed_wears_lets_gos_flowers_on_its_ground():
+    zone = {'zone': 'z', 'cells': ['...'], 'heights': [[0, 31, 0]], 'flowers': [[1, 0]]}
+    got = make_zone.dressed(zone, {'floor': {'ground': 'g'}, 'flower': ('pieces/f.glb', 0.014)}, set(), set(), ground=False)
+    assert [(r['model'], r['at']) for r in got] == [('pieces/f.glb', [1.5, 0.324, 0.5])]
+
+
+def test_memorial_pillar_stands_on_firereds_monument():
+    """It had no pillar: Let's Go has no part for one, so it is made by rule in FireRed's cells (R15)."""
+    courses = make_zone.made_gates.parts('pillar', 1)
+    wide = [b[1] - b[0] for _, b in courses]
+    assert wide == sorted(wide, reverse=True) and wide[0] <= 2.0 and courses[-1][1][3] > 2.0
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        row = json.load(f)['furnished']['memorial_pillar'][0]
+    assert row['cells'] == [8, 41, 2, 3] and row['rule'] == 'pillar'

@@ -342,3 +342,84 @@ def test_a_course_s_profile_is_its_rows_by_height():
     assert [r['fringe'] and r['fringe'][0] for r in got['rows']] == [0.5, 0.5, None, 0.5, 0.5, 0.5]      # bare rock between foot and lip
     assert got['rows'][0]['fringe'][1] == 0.95 and got['rows'][0]['colour'] == (46, 123, 110, 255) and got['rows'][2]['colour'] == (255,) * 4
     assert abs(got['rows'][3]['up_value'] - 0.63) < 0.01
+
+
+def test_a_cave_s_length_holds_only_what_looks_out_of_the_wall_from_its_crest_to_its_foot():
+    """A cave donor's wall kept every face by its middle: its flat top behind, its side walls and the facing bank across the passage came with the
+    length and lay as plates over the walked floor."""
+    faces = []
+    def tri(normal, *corners):
+        faces.extend((p, normal) for p in corners)
+    for x in range(4):      # the wall: foot at (y 0, z 5.5), crest at (y 1, z 5.0)
+        tri((0, 0.447, 0.894), (x, 0, 5.5), (x + 1, 0, 5.5), (x + 1, 1, 5.0))
+        tri((0, 0.447, 0.894), (x, 0, 5.5), (x + 1, 1, 5.0), (x, 1, 5.0))
+        tri((0, 1, 0), (x, 1, 5.0), (x + 0.5, 1, 3.5), (x + 1, 1, 5.0))      # its flat top behind
+    tri((0, 1, 0), (0, 0.5, 5.7), (1, 0.5, 6.6), (2, 0.5, 5.7))      # the facing bank's top
+    tri((1, 0, 0), (1, 0, 4.6), (1, 0, 5.4), (1, 1, 4.6))      # a side wall
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3)]
+    mesh = dict(polys=[dict(material=0, faces=list(range(len(faces))))], attrs=attrs,
+                data=b''.join(struct.pack('<6f', *[v * 100 for v in p], *n) for p, n in faces))
+    model = dict(materials=[dict(name='cliff01_com', shader='FieldObjectShader')], bones=[part()], meshes=[mesh], groups=[dict(bone=0, mesh=0)])
+    cut, (mid, level, _) = made_edges.straights(model, at_cells(model), 'cliff0', 2, 1, boxed=True)[0]
+    out = cut['meshes'][0]
+    used = {v for p in out['polys'] for v in p['faces']}
+    points = [at_cells(model)(0, struct.unpack_from('<3f', out['data'], v * 24)) for v in used]
+    assert cut['height'] == 1.0 and level == 0
+    assert all(5.0 - 1e-4 <= z <= 5.6 + 1e-4 for _, _, z in points), 'from the crest s line to 0.1 in front of the foot s'
+    assert abs(max(x for x, _, _ in points) - min(x for x, _, _ in points) - 2) < 1e-4, 'the whole length'
+    normals = [struct.unpack_from('<3f', out['data'], v * 24 + 12) for v in used]
+    assert all(abs(n[0]) < 0.5 for n in normals), 'no side wall'
+
+
+def donor_of(faces):
+    """A made-up donor of the triangles `faces` [(point, its normal)], three a face."""
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3)]
+    mesh = dict(polys=[dict(material=0, faces=list(range(len(faces))))], attrs=attrs,
+                data=b''.join(struct.pack('<6f', *[v * 100 for v in p], *n) for p, n in faces))
+    return dict(materials=[dict(name='cliff01_com', shader='FieldObjectShader')], bones=[part()], meshes=[mesh], groups=[dict(bone=0, mesh=0)])
+
+
+def cut_points(cut):
+    out = cut['meshes'][0]
+    used = {v for p in out['polys'] for v in p['faces']}
+    return [at_cells(None)(0, struct.unpack_from('<3f', out['data'], v * 24)) for v in used]
+
+
+def test_a_cave_s_corner_is_cut_from_the_faces_that_look_out_and_says_its_own_height():
+    """Seafoam's corner is half a course with the wall across the passage 0.3 in front of it: the strip stood on the walk and was read as
+    the corner's height."""
+    faces = []
+    def quad(normal, a, b, c, d):
+        faces.extend((p, normal) for p in (a, b, c, a, c, d))
+    quad((0, 0.447, 0.894), (2, 0, 3.0), (3, 0, 3.0), (3, 0.5, 2.75), (2, 0.5, 2.75))      # the south face, in cell (2, 2)
+    quad((0.894, 0.447, 0), (3.0, 0, 3), (3.0, 0, 2), (2.75, 0.5, 2), (2.75, 0.5, 3))      # the east face
+    quad((-1, 0, 0), (3.2, 0, 2), (3.2, 0, 3.4), (3.2, 1.0, 3.4), (3.2, 1.0, 2))      # the wall across the passage
+    model = donor_of(faces)
+    cut, middle = made_edges.corner(model, at_cells(model), 'cliff0', boxed=True)
+    assert middle == (2.5, 0, 2.5) and cut['height'] == 0.5
+    assert max(x for x, _, _ in cut_points(cut)) <= 3.1 + 1e-4
+
+
+def test_a_run_too_short_for_its_shortest_cut_takes_no_piece_of_a_cave():
+    """A length of 4 was squeezed to an eighth on a pit's half cell side: needles at the ladders."""
+    side = lambda length: [dict(cell=(0, 0), turn=0, line=1.0, start=0.0, length=length, foot=0.0, high=1.0, low_role='grass')]
+    assert made_edges.on_sides(side(0.5), lambda *_: [4], False, whole=True) == []
+    assert [row[2] for row in made_edges.on_sides(side(1.0), lambda *_: [1], False, whole=True)] == [1.0]
+
+
+def test_a_cave_s_length_is_taken_from_a_whole_wall_not_from_the_fullest_tongue():
+    """A tongue of many small faces had the most of them and was cut, though its top band covers half of it: gaps down to the slope."""
+    faces = []
+    def quad(a, b, c, d):
+        faces.extend((p, (0, 0, 1)) for p in (a, b, c, a, c, d))
+    for half in range(4):      # the tongue at x 10..12: its foot band whole, its top band over half of it
+        x = 10 + half / 2
+        quad((x, 0, 5), (x + 0.5, 0, 5), (x + 0.5, 0.5, 5), (x, 0.5, 5))
+    for half in range(2):
+        x = 10 + half / 2
+        quad((x, 0.5, 5), (x + 0.5, 0.5, 5), (x + 0.5, 1, 5), (x, 1, 5))
+    for x in range(2):      # a plain wall at x 0..2, whole, of fewer faces
+        quad((x, 0, 5), (x + 1, 0, 5), (x + 1, 1, 5), (x, 1, 5))
+    model = donor_of(faces)
+    found = made_edges.straights(model, at_cells(model), 'cliff0', 2, 1, boxed=True)
+    assert found and found[0][1][0] == 1.0

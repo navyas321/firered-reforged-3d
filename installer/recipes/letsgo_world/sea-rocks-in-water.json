@@ -1,0 +1,22 @@
+{
+ "id": "sea-rocks-in-water",
+ "areas": [
+  "bond_bridge",
+  "five_island",
+  "five_isle_meadow",
+  "green_path",
+  "kindle_road",
+  "memorial_pillar",
+  "one_island",
+  "outcast_island",
+  "resort_gorgeous",
+  "seven_island_trainer_tower",
+  "tanoby_ruins",
+  "treasure_beach",
+  "water_labyrinth",
+  "water_path"
+ ],
+ "changes": "Rocks in the sea stand in the water by themselves",
+ "gains": "No more squares of lawn round every sea rock",
+ "at": "2.1.1"
+}

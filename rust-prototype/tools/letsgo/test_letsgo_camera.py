@@ -212,10 +212,48 @@ def test_the_cottages_own_room_is_not_written_over_the_made_one_and_a_one_channe
         card.save(os.path.join(out, 'puff.png'))
         return [{'name': 'x', 'slots': [{'file': 'puff', 'slot': 0}]}]
 
-    seen = []
+    def room(root, name, out, *a):     # the made room's own floor again: nothing of it may be drawn
+        doc = json.dumps({'nodes': [{'name': 'mesh_floor_00', 'mesh': 0}]}).encode()
+        doc += b' ' * (-len(doc) % 4)
+        with open(out, 'wb') as f:
+            f.write(struct.pack('<4sII', b'glTF', 2, 20 + len(doc)) + struct.pack('<I4s', len(doc), b'JSON') + doc)
+
     got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, lambda data: [{'name': 'x'}], slots,
-                           lambda *a: seen.append(a), read_infos=lambda data: {'puff': {'map': (2, 2, 2, 2), 'fmt': 0x1d01}})
-    assert got['models'] == [] and seen == []
+                           room, read_infos=lambda data: {'puff': {'map': (2, 2, 2, 2), 'fmt': 0x1d01}})
+    data = (tmp_path / 'out' / 'models' / 'ev0330_BG.glb').read_bytes()
+    assert got['models'] == ['ev0330_BG'] and json.loads(data[20:])['nodes'] == [{'name': 'mesh_floor_00'}]
     picture = got['files']['smoke.ptcl'][0]['picture']['file']
     drawn = Image.open(tmp_path / 'out' / picture).convert('RGBA')
     assert drawn.getpixel((0, 0))[3] == 0 and drawn.getpixel((1, 1))[3] == 200
+
+
+def test_the_cells_room_is_made_with_the_walls_and_things_the_scene_adds_and_nothing_else(tmp_path):
+    def head(start, end, track, op):
+        return struct.pack('<4I', start, end, track, op << 16)
+
+    def text(value):
+        return value.encode() + b'\0' * (4 - len(value) % 4)
+
+    def glb(path, *a):
+        doc = json.dumps({'asset': {'version': '2.0'}, 'meshes': [{}, {}],
+                          'nodes': [{'name': 'mesh_floor_00', 'mesh': 0, 'skin': 0}, {'name': 'mesh_demo_wall_09', 'mesh': 1}]}).encode()
+        doc += b' ' * (-len(doc) % 4)
+        with open(path if str(path).endswith('.glb') else a[1], 'wb') as f:
+            f.write(struct.pack('<4sII', b'glTF', 2, 20 + len(doc) + 12) + struct.pack('<I4s', len(doc), b'JSON') + doc + struct.pack('<I4s', 4, b'BIN\0') + b'body')
+
+    seq = (struct.pack('<4I', 0, 0, 0, 1353)
+           + head(0, 0, 0, 0x35) + text('data:/bin/demo/res/ev/camera/cam_p.gfbcama')
+           + head(0, 1353, 10, 1) + text('data:/bin/demo/res/ev/r025r0101/model/ev_BG.gfbmdl')
+           + head(0, 0, 10, 7) + text('data:/bin/demo/res/ev/r025r0101/anime/ev0330_BG01.gfbanmcfg'))
+    demo = tmp_path / 'romfs' / 'bin' / 'demo'
+    (demo / 'sequence').mkdir(parents=True)
+    (demo / 'sequence' / 'ev0330_masaki.bseq').write_bytes(seq)
+    lens = dict(position=[[1, 2, 3]], rotation=[[0, 0, 0, 1]], fov=0.5, near=0.1, far=100.0)
+    got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens,
+                           convert_model=lambda root, name, out, *a: glb(out))
+    assert got['models'] == ['ev0330_BG01']
+    data = (tmp_path / 'out' / 'models' / 'ev0330_BG01.glb').read_bytes()
+    size = struct.unpack_from('<I', data, 12)[0]
+    nodes = json.loads(data[20:20 + size])['nodes']
+    assert nodes == [{'name': 'mesh_floor_00'}, {'name': 'mesh_demo_wall_09', 'mesh': 1}]
+    assert struct.unpack_from('<I', data, 8)[0] == len(data) and data.endswith(b'body')

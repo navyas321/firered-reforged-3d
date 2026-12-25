@@ -324,3 +324,12 @@ def test_a_hot_spring_s_cells_are_named_so_water_is_laid_over_them():
     z = make.zone(spa, {"floor": "woodenfloor", "light": "room"})
     assert z["hot"] == [[2, 2]] and z["cells"][2][2] == "."
     assert "hot" not in make.zone(PLACE, {"floor": "woodenfloor", "light": "room"})
+
+
+def test_firereds_small_pond_is_a_shallow_sheet_of_water():
+    """Four Island's two ponds were plain lawn: MB_PUDDLE, walked through."""
+    behaviors = list(PLACE["behaviors"])
+    ground = make.zone(PLACE, {"floor": "f", "light": "l"})["cells"]
+    y, x = next((y, x) for y, row in enumerate(ground) for x, c in enumerate(row) if c == ".")
+    behaviors[y * len(ground[0]) + x] = 0x16
+    assert make.zone(dict(PLACE, behaviors=behaviors), {"floor": "f", "light": "l"})["hot"] == [[x, y]]

@@ -28,6 +28,8 @@
   },
   "places": {"pattern_bush": "forest", "berry_forest": "forest", "mt_ember_exterior": "mountain", "rocket_warehouse": "room_hideout", "resort_gorgeous_house": "room_museum", "seven_island_house_room2": "room_gate", "route16_gate_1f": "room_gate", "four_island_lorelei_house": "room_lodge", "two_island_game_corner": "room_corner", "seven_island_house_room1": "room_warden"},
   "furnished": {
+    "memorial_pillar": [
+      {"cells": [8, 41, 2, 3], "rule": "pillar", "of": ["road001", "rockmask01_com"]}],
     "icefall_cave_1f": [
       {"cells": [5, 9, 1, 1], "rule": "ice_spike", "of": ["r020d0101", "cliff002_01_r020d01_grd001"]},
       {"cells": [5, 10, 1, 1], "rule": "ice_spike", "of": ["r020d0101", "cliff002_01_r020d01_grd001"]},
@@ -436,6 +438,7 @@
     "mart": {"from": "town002", "door": "t002fs01"},
     "hall": {"from": "town002", "door": "t002gym01"}
   },
+  "flower": {"from": "road001", "material": "flower01_com"},
   "door": "town008_door03.gfbmdl",
   "props": {"cut_tree": "iaigiri_tree01.gfbmdl", "boulder": "kairiki_rock.gfbmdl"},
   "second": "the 58's Brilliant Diamond dress (layers `dress2`, second-dress-58-1223.md) is not read by this table"

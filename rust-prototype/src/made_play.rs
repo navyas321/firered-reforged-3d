@@ -421,7 +421,7 @@ pub(super) fn draw(
         }
         (s, &m.files)
     });
-    lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", drawn, camera.0.rotation, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), MOVES_FADE));
+    lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", drawn, camera.0.rotation, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), MOVES_FADE, false));
 }
 
 /// What a particle's entity is asked for by the query that moves it again.
@@ -435,8 +435,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
     sprites: impl Iterator<Item = (made_move::Sprite, &'a std::collections::HashMap<String, Vec<made_move::Emitter>>)>, eye: Quat,
     mut entities: impl Iterator<Item = Held<'w, StandardMaterial>>, mut entities_two: impl Iterator<Item = Held<'w, TwoColour>>,
     mut entities_bend: impl Iterator<Item = Held<'w, Bend>>, mark: T,
-    // The scene's depth, and whether these sprites thin by it (a move's do not).
-    (depth, fades): (&Handle<Image>, bool)) {
+    // The scene's depth, whether these sprites thin by it, and whether they are the made world's.
+    (depth, fades, world): (&Handle<Image>, bool, bool)) {
     let turned = eye;
     let quad = made.quad.get_or_insert_with(|| meshes.add(Rectangle::new(1., 1.))).clone();
     for (s, files) in sprites {
@@ -510,7 +510,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             let stands: [i16; 8] = std::array::from_fn(|i| (lie[i / 4][i % 4] * 64.).round() as i16);
             let material = made
                 .two
-                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8), (soft * 100.).round() as u16))
+                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through) + 16 * u8::from(world), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8), (soft * 100.).round() as u16))
                 .or_insert_with(|| {
                     let image = image_of(kit, server, root, picture);
                     let (size, corner) = cell_of(picture, s.cell);
@@ -519,7 +519,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let worn = picture.second.as_deref().filter(|_| s.lie.is_some()).map(|second| image_of(kit, server, root, second));
                     let [one, over] = std::array::from_fn(|k| Vec4::from_array(std::array::from_fn(|i| f32::from(stands[4 * k + i]) / 64.)));
                     let wrap = if s.lie.is_some() { Vec4::from_array(picture.wraps()) } else { Vec4::ZERO };
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| s.lie.is_some())), soft: Vec4::new(soft, 0., 0., 0.) };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| s.lie.is_some())), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), 0., 0.) };
                     twos.add(TwoColour { particle, picture: image, worn, through: s.through, depth: depth.clone() })
                 })
                 .clone();
@@ -689,7 +689,7 @@ mod tests {
     }
 
     /// One mist sprite of an emitter that says `soft`, laid as the made world's effects are (`fades`) or as a move's.
-    fn laid_soft(soft: Option<f32>, fades: bool) -> (f32, bool) {
+    fn laid_soft(soft: Option<f32>, fades: bool, world_s: bool) -> (f32, f32, bool) {
         use bevy::ecs::system::RunSystemOnce;
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()));
@@ -707,19 +707,19 @@ mod tests {
                 second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, lens: false, strip: Vec::new(), lie: None };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), Quat::IDENTITY,
-                std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&lent, fades));
+                std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&lent, fades, world_s));
         }).unwrap();
         let twos = app.world().resource::<Assets<TwoColour>>();
         let (_, material) = twos.iter().next().expect("the sprite wears the own material");
-        (material.particle.soft.x, material.depth == depth)
+        (material.particle.soft.x, material.particle.soft.y, material.depth == depth)
     }
 
     #[test]
     fn a_soft_emitter_s_sprite_wears_the_own_material_with_its_distance() {
-        assert_eq!(laid_soft(Some(1.), true), (1., true));
-        assert_eq!(laid_soft(None, true), (0., true));
-        assert_eq!(laid_soft(Some(1.), false), (0., true));
-        assert_eq!(laid_soft(Some(1.), MOVES_FADE), (1., true), "a move's soft card thins where it meets the ground, as the game's does");
+        assert_eq!(laid_soft(Some(1.), true, true), (1., 1., true), "the world's: thinned, and marked as the world's");
+        assert_eq!(laid_soft(None, true, true), (0., 0., true));
+        assert_eq!(laid_soft(Some(1.), false, false), (0., 0., true));
+        assert_eq!(laid_soft(Some(1.), MOVES_FADE, false), (1., 0., true), "a move's soft card thins where it meets the ground, as the game's does");
     }
 
     #[test]

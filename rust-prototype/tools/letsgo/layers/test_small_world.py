@@ -24,6 +24,7 @@ def _files(folder):
 # 12-23 (card story-people-by-box): Viridian's woman stands by her step box, no longer 28 cells south of it.
 # 12-23: Viridian's cut trees shut the way round on foot at [11,31..33]: a gate from before SURF is judged without the water (held.leaks).
 # 12-23: Viridian's road-block step is the cell the woman beside it fits (anchors.by_boxes): she no longer stands where the player is put.
+# 12-24: a line as wide as the way it stands at spans the zone's way (lines._mouth): Pewter's east line is four cells on the made floor.
 def test_the_kept_small_world_is_what_the_script_writes(tmp_path):
     with open(os.path.join(KEPT, "made-from.json"), encoding="utf-8") as f:
         if json.load(f) != small_world.made_from():

@@ -530,6 +530,10 @@ def faces(zone, tops, row=None):
     out = {}
 
     def add(role, *corners):
+        if len(corners) == 4 and corners[1] == corners[3]:      # a lean drew the quad to a triangle: one triangle, wound up
+            a, b, c = corners[:3]
+            down = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]) < -EDGE
+            corners = (a, c, b, b) if down else (a, b, c, c)
         for n in (1, 2):      # a face a lean has drawn to nothing is no face
             a, b, c = corners[0], corners[n], corners[n + 1]
             u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
@@ -749,6 +753,18 @@ def faces(zone, tops, row=None):
                 look = (step_ if along_x else 0, 0 if along_x else step_)      # toward where the crest has gone
                 way = (look[1], -look[0])
                 face(*sorted(pair, key=lambda line: line[-1][0] * way[0] + line[-1][2] * way[1]))
+        # where an upright run goes on from this end, its face looks at the gap the lean leaves: the end triangle closes it
+        for n, v in enumerate(ends):
+            step_ = 1 if v[not along_x] > ends[1 - n][not along_x] else -1
+            next_low = (ql[0] + step_, ql[1]) if along_x else (ql[0], ql[1] + step_)
+            turned = side_at.get((next_low, ql))
+            crest = lines[n][-1]
+            if not turned or turned['rock'] or abs(high_of(next_low, v) - high_of(qh, v)) > EDGE or (crest[0], crest[2]) == (v[0] / 2, v[1] / 2):
+                continue
+            point, top_edge = lines[n][0], (v[0] / 2, crest[1], v[1] / 2)
+            front = (-step_, 0) if along_x else (0, -step_)
+            way = (front[1], -front[0])
+            face(*sorted(([point, top_edge], [point, crest]), key=lambda line: line[-1][0] * way[0] + line[-1][2] * way[1]))
         # an upright closed end where the low flat has itself dropped away before this side's end; it and its face run half a cell on under
         for n, v in enumerate(ends):
             if low[1] == 'bed' or ql not in half or ql[0] // 2 < 0:
@@ -900,10 +916,16 @@ def model_of(shapes, wear, donor):
             along = 0 if abs(normal[2]) >= abs(normal[0]) else 2      # the picture runs along the side the face looks to
             high = max(p[1] for p in q)
             at = len(data) // (4 * (6 + 2 * len(kinds)))
+            stored = [n / length for n in normal]
+            if role in ('wall', 'pit') and not flat and stored[1] > COURSE_UP:      # flatter, the piece writer gives it the ground's picture
+                level = math.sqrt(1 - COURSE_UP * COURSE_UP) / (math.hypot(stored[0], stored[2]) or 1.0)
+                stored = [stored[0] * level, COURSE_UP, stored[2] * level]
             for p in q:
-                values = [p[0] * UNITS, p[1] * UNITS, p[2] * UNITS, *[n / length for n in normal]]
+                values = [p[0] * UNITS, p[1] * UNITS, p[2] * UNITS, *stored]
                 for kind in kinds:
-                    if not flat:
+                    if not flat and kind == 5:      # no lip layer on a slope: the lip is a band at a crest (zone_glb lays it where u is over it)
+                        values += [-0.05, 0.0]
+                    elif not flat:
                         values += [p[along] * repeat, (high - p[1]) * repeat]
                     elif rows:
                         row = rows.get(kind) or next(iter(rows.values()))

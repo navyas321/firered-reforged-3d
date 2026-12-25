@@ -66,6 +66,11 @@ MASK_GRASS = 0.09      # past its leaf band: the grass whole
 MASK_ALONG = 0.24      # the picture's width a cell takes, as Let's Go lays it
 
 
+def soil_rows(rows):
+    """A floor's picture rows (sample) with its blend read where it is clear: the soil whole, the road of a made ground."""
+    return {**rows, 5: [(0.0, 0.0, MASK_ALONG / 2), (0.0, 0.0, 1.0 - MASK_SOIL)]}
+
+
 def path_tile(material, textures, materials, sides, repeat):
     """A path cell about its middle whose soil opens over the grass along each side of `sides` (PATH_SIDES' bits): four triangles from the
     middle, each side's outer corners past the leaf band where that side meets grass, and in the clear soil where not. Let's Go's own ground

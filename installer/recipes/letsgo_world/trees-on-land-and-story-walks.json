@@ -1,0 +1,7 @@
+{
+ "id": "trees-on-land-and-story-walks",
+ "areas": ["road012", "town009", "three_island"],
+ "changes": "Route 12's Cut trees stand on land; Cinnabar's boat and Three Island's bikers walk to their own places",
+ "gains": "No more trees in the sea on Route 12, and the story walks on Cinnabar and Three Island no longer cross people",
+ "at": "2.1.1"
+}

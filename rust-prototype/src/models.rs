@@ -3228,6 +3228,14 @@ pub(super) fn update(
                         };
                         let at = thing.map_or(at, |t| [at[0] + t.shift.x, at[1] + t.shift.y]);
                         transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::furniture_plan::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
+                        // A cut tree stands as its layer says (D-1743): off its cell's middle, and turned.
+                        let mut posed = 0.;
+                        if let Some(laid) = s.world.laid.as_deref().filter(|_| thing.is_some() && root.key.starts_with("kit_cut_tree")) {
+                            let ([x, z], turn) = laid.pose(&s.game.map, firered_native_prototype::Cell(at[0].round() as i32, at[1].round() as i32));
+                            transform.translation.x += x;
+                            transform.translation.z += z;
+                            posed = turn;
+                        }
                         // A keeper is drawn where her layer says, off her cell's middle; her cell is where she is talked to.
                         if let Some(laid) = s.world.laid.as_deref().filter(|_| thing.is_none()) {
                             let [x, z] = laid.off(&s.game.map, id);
@@ -3260,7 +3268,7 @@ pub(super) fn update(
                         // One who lies asleep never turns to the player (people_models::lies_asleep): as FireRed's map places it, facing down.
                         let facing = if root.asleep { firered_native_prototype::Cell(0, 1) } else { facing };
                         // A turn where FireRed snaps (PA-5), over about the player's own turning time.
-                        let goal = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
+                        let goal = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32) + posed);
                         // Last frame's lean of a wave is taken off before the turn is blended, so it does not pile up.
                         let leaned = Quat::from_rotation_z(-field.actors.wave_pose(id, now - time.delta_secs()).roll)
                             * if root.swimming { Quat::from_rotation_x(-firered_native_prototype::swim::LIE_PITCH) } else { Quat::IDENTITY };

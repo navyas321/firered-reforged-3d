@@ -4,6 +4,7 @@ import anchors
 SIDES = {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
 LEDGES = {"^": "north", "v": "south", ">": "east", "<": "west"}
 KINDS = {"person": "person", "trainer": "trainer", "item": "item", "a": "sign", "step": "trigger", "heal": "heal"}
+# Let's Go's zone files name these with their file endings (iaigiri_tree01.gfbmdl), left unmatched on purpose: read into anchoring they move people and open Vermilion's Cut gate (its trees are read by `cut_trees`).
 MODELS = {"iaigiri_tree": "cut_tree", "kairiki_rock": "boulder"}
 # FireRed: a ledge's metatile behaviour (MB_JUMP_EAST .. MB_JUMP_SOUTH) and a connection's side as world.json names it.
 FR_LEDGES = {0x38: (1, 0), 0x39: (-1, 0), 0x3A: (0, -1), 0x3B: (0, 1)}
@@ -27,6 +28,16 @@ def movers(spots):
     return out
 
 
+# the grounds no cut tree grows on: water, and the decks laid over it
+BARE = frozenset(("sea", "bridge", "bridge02", "waterfall", "poolice", "poolhanada"))
+
+
+def bare(data):
+    """The zone's cells of a ground no tree grows on."""
+    kinds = data.get("floor_kinds", {})
+    return {(x, z) for z, line in enumerate(data.get("floor", ())) for x, c in enumerate(line) if kinds.get(c) in BARE}
+
+
 def zone(data):
     walked, ledges, water = set(), {}, set()
     for z, line in enumerate(data["cells"]):
@@ -48,10 +59,11 @@ def zone(data):
                 spot["facing"] = SIDES[s["facing"]]
             spots.append(spot)
     spots += [{"id": d["id"], "kind": "warp", "cell": tuple(d["cells"][0]), "cells": [tuple(c) for c in d["cells"]], "to": d["to"], "arrive": tuple(d.get("arrive") or d["cells"][0])} for d in data["doors"]]
+    cut_trees = [{"id": s["id"], "cell": tuple(s["cell"]), "at": s["at"], "turn": s.get("turn", 0)} for s in data["spots"] if str(s.get("model", "")).startswith("iaigiri") and "at" in s]  # Let's Go's own (D-1743)
     carried = movers(data["spots"])
     carried.update(ledges)
     ledges = carried
-    return {"id": data["zone"], "width": data["width"], "height": len(data["cells"]), "walked": walked, "water": water, "ledges": ledges, "spots": spots, "joins": data["joins"]}
+    return {"id": data["zone"], "width": data["width"], "height": len(data["cells"]), "walked": walked, "water": water, "ledges": ledges, "spots": spots, "cut_trees": cut_trees, "joins": data["joins"], "bare": bare(data)}
 
 
 def _edge(walked, side):

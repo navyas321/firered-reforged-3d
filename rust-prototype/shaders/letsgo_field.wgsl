@@ -459,9 +459,9 @@ fn object_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     if ((lg.flags & F_T4) != 0u) {
         high = srgb_encode(textureSampleLevel(t4_tex, t4_smp, vec2<f32>(h, 0.5), 0.0).rgb).r;
     }
-    // Let's Go multiplies Shadow_Color into the picture's values as they stand; ours is linear light, so the colour is taken there first.
-    let shade = pow(lg.shadow.rgb, vec3<f32>(2.2));
-    let base = col * mix(shade, vec3<f32>(1.0), object_lit(l));
+    // In light, once, as the ground, the cliffs and the crowns take theirs: to the power 2.2 first it was about laid on twice, and a
+    // sign's board in a tree's shadow came out almost black where Let's Go's stays brown.
+    let base = col * mix(lg.shadow.rgb, vec3<f32>(1.0), object_lit(l));
     return (base + col * lg.deep.rgb * high * l.open) * (l.full / lg.light_ref);
 }
 
@@ -553,6 +553,9 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 // third speeds against itself, passes the band's Min to Max; the sky picture, pushed by the normal map, shows more at a flat view;
 // all times the vertex colour (teal out at sea), at the vertex's alpha. Not lit as a glossy surface: the day's light multiplies it.
 // What the numbers are is read from Let's Go's files; how they are put together is a reading.
+// D-1742: the mirrored sky's repeat in the water, as a part of the sheet's own uv (1 tile per 6 cells): 6/48, one tile per 48 cells. At the sheet's uv
+// its clouds came every 2 to 3 cells in a grid; Let's Go shows one large soft patch ten cells and more across.
+const SKY_SCALE: f32 = 0.125;
 fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
 #ifdef VERTEX_UVS_A
     let uv = in.uv;
@@ -582,7 +585,7 @@ fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
             push = (textureSampleBias(t4_tex, t4_smp, uv + s1 * t, lg.mip_bias).xy * 2.0 - 1.0) * 0.05;
         }
         let ndv = saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
-        col = mix(col, textureSampleBias(t3_tex, t3_smp, uv + push, lg.mip_bias).rgb, 0.5 * (1.0 - ndv));
+        col = mix(col, textureSampleBias(t3_tex, t3_smp, (uv + push) * SKY_SCALE, lg.mip_bias).rgb, 0.5 * (1.0 - ndv));
     }
     var vc = vec4<f32>(1.0);
 #ifdef VERTEX_COLORS

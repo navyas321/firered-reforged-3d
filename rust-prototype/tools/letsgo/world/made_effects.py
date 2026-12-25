@@ -126,8 +126,9 @@ def grain(made, e, slots, infos, out_dir):
         cell = (shape.width // across, shape.height // down)
         with Image.open(os.path.join(out_dir, picture['file'])) as img:
             noise = img.convert('RGBA').resize(cell)
-        # (the grain the file names a second time lies over it too: one grain alone left the floor covered, not wisps on it)
-        if len(slots) > 2 and slots[2].get('file') and slots[2].get('wrap') == tiles and slots[2].get('cells', 1) == 1:
+        # (Where the game draws no depth fade the grain the file names a second time lies over it too: one alone left the floor covered.
+        # A floor mist it does fade wears it once: held still, the second is the first's own square, and the mist was all but invisible.)
+        if not e.get('soft') and len(slots) > 2 and slots[2].get('file') and slots[2].get('wrap') == tiles and slots[2].get('cells', 1) == 1:
             noise = ImageChops.multiply(noise, load(os.path.join('pictures', slots[2]['file'] + '.png'), slots[2]).resize(cell))
         # The puffs stand on the floor, which cuts each card along its middle: Let's Go fades them there by depth, the game draws no
         # depth fade, so the fade is in the picture (whole in the top quarter, nothing from the middle down) and the card stays upright.
@@ -143,6 +144,21 @@ def grain(made, e, slots, infos, out_dir):
             for y in range(down):
                 cover.paste(noise, (x * cell[0], y * cell[1]))
         out = ImageChops.multiply(shape, cover)
+        if e.get('soft'):
+            # A mist the game fades: its cover is the grain over the whole card, faded to nothing over the outer quarter of the way
+            # from the middle (our fade; how Let's Go ends a card is not read). The puffs stay in the colour alone: as the cover,
+            # about 130 cards on the floor lay as white patches where Let's Go lays an even veil.
+            grey = load(e['picture']['file'], first).resize(cell).getchannel('A')
+            def at(i, n):
+                return max(0.0, min(i, n - 1 - i) / n)
+            was = list(grey.getdata())
+            grey.putdata([round(was[y * cell[0] + x] * min(1.0, min(at(x, cell[0]), at(y, cell[1])) / 0.125))
+                          for y in range(cell[1]) for x in range(cell[0])])
+            alpha = Image.new('L', shape.size)
+            for x in range(across):
+                for y in range(down):
+                    alpha.paste(grey, (x * cell[0], y * cell[1]))
+            out.putalpha(alpha)
         over = second['file'] if e.get('draw') == 'flat' or e.get('soft') else second['file'] + '-soft'      # (its own name: the flat card wrote over it)
         picture.update(across=across, down=down, frames=second.get('frames') or 1)
         picture.pop('tiles', None)
@@ -163,31 +179,35 @@ def grain(made, e, slots, infos, out_dir):
     picture['file'] = rel
 
 
-def tables(data, r):
-    """{emitter's number: the frame table of its first picture} where that table is not the sheet's cells one after another; a
-    picture of another particle file has its table in this one's emitter (read with a stand-in for that file's picture)."""
-    import lg_particle
-    ids = {i for e in r['emitters'] for _k, i in e.get('unnamed', ())}
-    if ids:
-        r = lg_particle.read(data, {i: ('lent%d' % i, {'w': 1024, 'h': 128}) for i in ids})
-    firsts = ((n, min(e['slots'], key=lambda s: s.get('slot', 0))) for n, e in enumerate(r['emitters']) if e.get('slots'))
-    return {n: slot['table'] for n, slot in firsts if 'table' in slot}
+def plain(out_dir):
+    """The picture of a mesh whose file names none (a fountain's jet): white, so that it shows the colour and the blend the file
+    gives it. The game draws no emitter without a picture."""
+    from PIL import Image
+    rel = 'made/pictures/plain.png'
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    Image.new('RGBA', (4, 4), (255, 255, 255, 255)).save(os.path.join(out_dir, rel))
+    return {'file': rel, 'across': 1, 'down': 1, 'frames': 1}
 
 
-def in_step(e, table):
-    """The emitter's sheet shows its cells as the file's table orders them over a particle's life (`frames_at`: a place in the
-    sheet from 0 to 1 by the share of the life gone); the game would otherwise count one cell a step and start over."""
+def white(e, out_dir):
+    """`combine` colour: the particle's colour alone, the picture's own taken as white and its see-through kept. The game
+    multiplies the two, so the picture is made white. Only a grey mask of the file's own is (the same number in all four): not one
+    this maker laid together (`-over-`), nor one with no see-through of its own."""
+    from PIL import Image
     picture = e.get('picture')
-    cells = picture and (picture.get('across') or 1) * (picture.get('down') or 1)
-    if not picture or cells != max(table) + 1 or picture.get('frames') != len(table) or any(k in picture for k in ('frames_at', 'play', 'fps')):
+    if e.get('combine') != 'colour' or not picture or '-over-' in picture['file']:
         return
-    keys, start = [], 0
-    for end in range(1, len(table) + 1):
-        if end == len(table) or table[end] != table[start]:
-            at = (table[start] + 0.5) / cells
-            keys += [[round(start / len(table), 4), round(at, 4)], [round(end / len(table) - 0.001, 4), round(at, 4)]]
-            start = end
-    picture['frames_at'] = keys
+    with Image.open(os.path.join(out_dir, picture['file'])) as img:
+        r, g, b, alpha = img.convert('RGBA').split()
+    low, high = alpha.getextrema()
+    if low == 255 or not high or any(c.tobytes() != alpha.tobytes() for c in (r, g, b)):
+        return
+    out = Image.new('RGBA', alpha.size, (255, 255, 255, 255))
+    out.putalpha(alpha)
+    rel = 'made/pictures/%s-white.png' % picture['file'].rsplit('/', 1)[-1][:-len('.png')]
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    out.save(os.path.join(out_dir, rel))
+    picture['file'] = rel
 
 
 def make(romfs, world, log=print):
@@ -235,13 +255,17 @@ def make(romfs, world, log=print):
                         e['soft'] = told[i]['soft']
                     slots = sorted(told[i]['slots'] + [shapes[i]], key=lambda s: s.get('slot', 0)) if i in shapes else told[i]['slots']
                     grain(made, e, slots, {**r['pictures'], **more}, out_dir)
-            steps = tables(data, r)
+            steps = made.tables(data, r)
             for i, e in enumerate(laid[key]):
                 unpack(e, out_dir)
+                white(e, out_dir)
                 if i in steps:
-                    in_step(e, steps[i])
+                    made.in_step(e, steps[i])
             made.square_ends(laid, out_dir)
             made.open_cards(laid, out_dir)
+            for e, said in zip(laid[key], told):
+                if 'mesh' in e and 'picture' not in e and e['name'] == said['name'] and not said['slots'] and not said.get('unnamed'):
+                    e['picture'] = plain(out_dir)
             effects[name] = {'emitters': [dict(e, set=t['set']) for e, t in zip(laid[key], r['emitters'])]}
         except MemoryError:
             raise
