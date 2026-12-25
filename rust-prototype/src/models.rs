@@ -3430,7 +3430,8 @@ pub(super) fn update(
                 let tiles = catalog.hop_tiles_at(&root.key, follow.pace);
                 let hops = tiles.is_some() || !matches!(catalog.movement(&root.key), Some(firered_native_prototype::roam::Movement::Walk(_)) | None);
                 let tiles = tiles.unwrap_or_else(|| firered_native_prototype::gait::hop_tiles(follow.pace.unwrap_or(0.)));
-                let hop = if hops { root.hop.advance(d.moving, d.gone, tiles, time.delta_secs() * game_speed) } else { root.hop = Default::default(); 0. };
+                // (a kind that hops at the run alone comes down when he slows: a hop left off is brought down, never dropped in one frame)
+                let hop = root.hop.advance(hops && d.moving, d.gone, tiles, time.delta_secs() * game_speed);
                 transform.translation = Vec3::new(d.at[0], 0.025 + hop + d.lift + scenery.ground(p.letsgo_scenery, &s.game.map, d.at[0], d.at[1]), d.at[1]);
                 let goal = Quat::from_rotation_y(d.face[0].atan2(d.face[1]));
                 transform.rotation = if root.previous.is_none() { goal } else { transform.rotation.slerp(goal, 1. - (-12. * time.delta_secs()).exp()) };

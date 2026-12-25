@@ -752,6 +752,11 @@ mod tests {
         for turn in 0..40 {
             let (mut m, mut last) = (Mover::default(), 0f32);
             for n in 0..120 {
+                if n == 30 {
+                    // the walk's own clip went round as it played: the bound takes it up where it is
+                    let at = (30. * dt * walk_pace() / 2.5 / 0.5).rem_euclid(1.);
+                    assert!(near(m.phase, at), "{} for {at}", m.phase);
+                }
                 let pace = if (30 + turn..90).contains(&n) { run_pace() } else { walk_pace() };
                 m.advance_legs(dt, true, Some(pace), &long_flight, 1.);
                 assert!((m.lift - last).abs() <= 0.04, "turn {turn}, frame {n}: {last} to {}", m.lift);
@@ -817,10 +822,21 @@ mod tests {
                         assert!(near(ground_rate, pace / legs.stride[clip]), "{key}: the planted foot stands");
                         assert!(air_rate >= AIR_RATE_MIN && ground_rate <= GROUND_RATE_MAX + 1e-3, "{key}: {air_rate} {ground_rate}");
                         let b = Bound::new(&legs.air.as_ref().unwrap()[clip], dur[clip], ground_rate, air_rate);
-                        assert!((0..100).all(|k| b.lift(k as f32 / 100.) <= 0.062), "{key} leaps too high");
+                        assert!((0..100).all(|k| b.lift(k as f32 / 100.) <= RISE_MOST), "{key} leaps too high");
                     }
                     Plan::Hop { tiles } => assert!(pace / tiles as f32 <= CYCLES_MAX + 0.01, "{key} hops too often"),
                 }
+            }
+            // walking, running and walking again: the body (the bound's rise and the hop) never moves 4.5 cm in one frame
+            let dt = 1. / 60.;
+            let (mut m, mut hop, mut gone, mut last) = (Mover::default(), Hopping::default(), 0f32, 0f32);
+            for n in 0..240 {
+                let pace = if (67..150).contains(&n) { run_pace() } else { walk_pace() };
+                gone += pace * dt;
+                m.advance_legs(dt, true, Some(pace), &legs, 1.);
+                let up = m.lift + hop.advance(matches!(plan(&legs, pace, None), Plan::Hop { .. }), gone, hop_tiles(pace), dt);
+                assert!((up - last).abs() <= 0.045, "{key}, frame {n}: {last} to {up}");
+                last = up;
             }
         }
     }
