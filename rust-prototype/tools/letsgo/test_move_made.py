@@ -267,7 +267,8 @@ def test_a_cards_picture_that_lies_in_another_file_reaches_the_card(tmp_path, mo
     away = {**sheet, 'slot': 1, 'file': 'smoke', 'wrap': ['clamp', 'clamp']}
     monkeypatch.setattr(made.lg, 'read', lambda data, number: {'number': number, 'unread': [], 'steps': [
         {'do': 'particle', 'at': 0, 'to': 9, 'handle': 1, 'file': 'f.ptcl'}]})
-    monkeypatch.setattr(made.lg_particles, 'read', lambda data: [{'name': 'cloud', 'life': 16, 'size': [1.0, 1.0, 1.0]}])
+    # (the reader is asked for the pictures' places too)
+    monkeypatch.setattr(made.lg_particles, 'read', lambda data, **_: [{'name': 'cloud', 'life': 16, 'size': [1.0, 1.0, 1.0]}])
     monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: {'pictures': {}, 'emitters': [{'name': 'cloud', 'slots': [sheet]}]})
 
     def lend(waza, data, out_dir, infos, folder=None, further=None):
