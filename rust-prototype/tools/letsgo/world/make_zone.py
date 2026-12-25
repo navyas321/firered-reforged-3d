@@ -1838,6 +1838,9 @@ COMPUTER = 'pc01_1|bm_desk02_1'
 
 
 UNDER_COMPUTER = 'under the computer'
+THEIRS = "let's go's own"      # a row's word: a thing of Let's Go's stands there (a statue); shut, nothing drawn over it
+QUIZ_DESK_ROW = 'quiz desk'      # two cells side by side: Let's Go's own quiz desk, low (D-1876, Cinnabar's machines)
+QUIZ_DESK = 'Respondents_seat/seat|Respondents_seat/mount_seat'      # its parts no higher than made_gates.DESK_TOP
 BEHIND_ROCKS = 'water behind the rocks'      # layers/added/make.py's word: shut, nothing drawn
 
 
@@ -1890,7 +1893,7 @@ def asked_of(world, zone):
     shut = [b for each in [layer] + layer.get('also', []) for b in each.get('blocked', [])]
     # A shut cell where FireRed's sign stands is that sign's (Vermilion's gym sign stood as a full fir): Pallet's signboard, nothing else.
     signs = {tuple(cell) for name, cell in layer.get('cells', {}).items() if name.startswith('sign')}
-    boards = {tuple(b['cell']) for b in shut if tuple(b['cell']) in signs}
+    boards = {tuple(b['cell']) for b in shut if tuple(b['cell']) in signs and b['what'] not in (QUIZ_DESK_ROW, THEIRS)}      # (a sign a thing of its own shows)
     answers += [('act', dict(cell=list(cell), behavior=SIGN)) for cell in sorted(boards)]
     shut = [b for b in shut if tuple(b['cell']) not in boards]
     lain = [('stand', b['cell']) for b in shut if b['what'] == LIES_ON]      # the table a thing lies on: made as a stand is
@@ -4109,15 +4112,27 @@ def made_blocked(rows, zone, pieces, log, hops=None):
     wet = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '~'
     dry = lambda x, z: not any(wet(x + dx, z + dz) for dx, dz in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)))
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+    desks = sorted((tuple(r['cell']) for r in rows if r['what'] == QUIZ_DESK_ROW), key=lambda c: (c[1], c[0]))
+    while desks:
+        x, z = desks.pop(0)
+        long = (x + 1, z) in desks
+        if long:
+            desks.remove((x + 1, z))
+        made = pieces.part(zone['zone'], QUIZ_DESK)
+        if made:
+            out.append(dict(model=made[0], at=[x + (1.0 if long else 0.5), round(height(x, z) - pieces.low.get(made[0], 0), 4), z + 0.5], turn=0, scale=[1, 1, 1]))
+            files.update([made[0], *made[1]])
     for row in rows:
         (x, z), what = row['cell'], row['what']
+        if what == QUIZ_DESK_ROW:
+            continue
         if what in ('rock', 'made_rock') and [x, z] in zone.get('hall_over', ()):      # under a neighbour's harbour hall
             continue
         if what == 'tree' and outdoor and 'floor' in zone and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'tile':
             what = 'fence'      # a fir grows out of grass or earth only: paving takes the city's own fence
         if what == BEHIND_ROCKS:      # open sea to the eye: only its collision is shut
             continue
-        if what == UNDER_COMPUTER:      # the computer's desk lies over it (layers/centre.py under): nothing more is drawn
+        if what in (UNDER_COMPUTER, THEIRS):      # the computer's desk lies over it (layers/centre.py under), or Let's Go's own thing: nothing more is drawn
             continue
         if what == 'truck':      # the dock's truck lies over it: Let's Go's own, which the game stands on the object (truck_draw.rs)
             continue

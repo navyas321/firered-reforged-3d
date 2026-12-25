@@ -3255,6 +3255,24 @@ def test_a_let_s_go_room_s_shut_cell_wears_that_room_s_own_wall(tmp_path):
     assert [row['model'] for row in out] == ['pieces/dress_wall-silph-wall03.glb'] and files == {out[0]['model']}, 'the wall with the most faces'
 
 
+def test_two_quiz_desk_cells_side_by_side_are_one_low_desk_of_let_s_go_s_and_their_own_thing_is_not_drawn_over():
+    """D-1876: Cinnabar's quiz machines stand as Let's Go's own quiz desk, its seat and mount alone, foot on the floor."""
+    class Pieces:
+        world, made, low = '.', {}, {'pieces/desk.glb': 0.37}
+
+        def part(self, zone, word, one=False):
+            assert (zone, word) == ('t009gym01', make_zone.QUIZ_DESK)
+            return 'pieces/desk.glb', {'maps/desk.png'}, 1.72, False
+
+        def piece(self, *a):
+            raise AssertionError(a)
+    room = dict(zone='t009gym01', kind='room', source=dict(room='t009gym/t009gym01_00'))
+    rows = [dict(cell=c, what='quiz desk') for c in ([16, 17], [17, 17], [11, 9], [12, 9])] + [dict(cell=[14, 18], what=make_zone.THEIRS)]
+    out, files = make_zone.made_blocked(rows, room, Pieces(), print)
+    assert [(r['model'], r['at']) for r in out] == [('pieces/desk.glb', [12.0, -0.37, 9.5]), ('pieces/desk.glb', [17.0, -0.37, 17.5])]
+    assert files == {'pieces/desk.glb', 'maps/desk.png'} and make_zone.made_gates.DESK_TOP <= 0.65
+
+
 def test_wall_cells_side_by_side_are_one_length(tmp_path):
     """A wall of ours stood one block a cell read as steps (BUG-20759543): four in a row are one piece four long, a turned arm its own."""
     (tmp_path / 'models').mkdir()
@@ -5212,3 +5230,15 @@ def test_a_map_made_to_fit_stays_where_it_was_fitted_beside_another_hung_thing(m
     [the_map] = [p for p in out if round(p['scale'][0], 2) == 0.88]      # (the picture beside it is scaled to its cell)
     middle, half = the_map['at'][0], 0.75 * the_map['scale'][0]
     assert middle - half >= 2.99 and middle + half <= 5.01, (middle, half, out)
+
+
+def test_a_sign_s_cell_that_a_quiz_desk_or_let_s_go_s_own_thing_shuts_is_no_signboard(tmp_path):
+    """Cinnabar's quiz machines are signs to FireRed: each stood as a town's signboard, and no desk was made."""
+    layer = dict(cells={'sign:22,10': [1, 1], 'sign:23,10': [2, 1], 'sign:3,1': [4, 1], 'sign:9,9': [5, 1]},
+                 blocked=[dict(cell=[1, 1], what=make_zone.QUIZ_DESK_ROW), dict(cell=[2, 1], what=make_zone.QUIZ_DESK_ROW),
+                          dict(cell=[4, 1], what=make_zone.THEIRS), dict(cell=[5, 1], what='tree')])
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(layer))
+    asked = make_zone.asked_of(str(tmp_path), 'z')
+    assert [a['cell'] for what, a in asked if what == 'act'] == [[5, 1]], asked
+    assert [a['cell'] for what, a in asked if what == 'blocked'] == [[1, 1], [2, 1], [4, 1]], asked

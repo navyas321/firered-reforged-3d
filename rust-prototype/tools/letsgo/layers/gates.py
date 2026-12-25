@@ -130,7 +130,7 @@ def off_gates(layer, place, zone):
     at = {"npc:%d" % n["local_id"]: tuple(n["at"]) for n in place.get("npcs", [])}
     at.update({"hidden:%d,%d" % tuple(h["at"]): tuple(h["at"]) for h in place.get("hidden_items", [])})
     cells = {i: tuple(c) for i, c in layer.get("cells", {}).items()}
-    there = [i for i in sorted(cells) if cells[i] in shut and i in at and at[i] not in theirs]
+    there = [i for i in sorted(cells) if cells[i] in shut and i in at and at[i] not in theirs and i not in layer.get("hand", ())]
     if not there:
         return []
     walked = {(x, y) for y, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "."} | {tuple(c) for c in layer.get("open", [])}
@@ -241,9 +241,10 @@ def posts(tiles, named, piece, to, ground, walked):
                 break
 
 
-def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watched=()):
+def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watched=(), said=None):
     """`tiles`: {FireRed cell: the shut bits scripts set there}; `named`: [[FireRed x, y, zone x, z]]; `walked`: FireRed's walked cells.
-    A gate of more than one cell is laid as one, and `named` follows it: the script sets the cells the gate stands on."""
+    A gate of more than one cell is laid as one, and `named` follows it: the script sets the cells the gate stands on.
+    `said`: {a FireRed cell of a door: its row {"cells": the zone cells it stands on, "drawn": false where Let's Go's own piece is it}}."""
     to = {(n[0], n[1]): (n[2], n[3]) for n in named}
     changed = {c for c, bits in tiles.items() if c in to and any(bit in (0, 1) and bool(bit) != (c not in walked) for bit in bits)}
     ground = {(x, z) for z, row in enumerate(zone.get("cells", ())) for x, c in enumerate(row) if c in ".~"}
@@ -257,24 +258,33 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
                 if n in changed:
                     changed.discard(n)
                     piece.append(n)
-        if len(piece) > 1 and not exact:
+        row = next(((said or {})[c] for c in piece if c in (said or {})), None)
+        if row:
+            own = [tuple(c) for c in row["cells"]]
+            for n in named:
+                if (n[0], n[1]) in piece:
+                    n[2], n[3] = own[min(sorted(piece).index((n[0], n[1])), len(own) - 1)]
+            to.update({c: own[min(i, len(own) - 1)] for i, c in enumerate(sorted(piece))})
+        if len(piece) > 1 and not exact and not row:
             moved = together(piece, to, ground, doors, {z for c, z in to.items() if c not in piece}, watched)
             for n in named:
                 if (n[0], n[1]) in moved:
                     n[2], n[3] = moved[(n[0], n[1])]
             to.update(moved)
-        cells = sorted({to[c] for c in piece}, key=lambda c: (c[1], c[0]))
+        cells = sorted({tuple(c) for c in row["cells"]} if row else {to[c] for c in piece}, key=lambda c: (c[1], c[0]))
         near = [(min(abs(s["cell"][0] - x) + abs(s["cell"][1] - z) for x, z in cells), s["id"], s) for s in zone["spots"]
                 if s["kind"] == "object" and any(word in str(s.get("model")) for word in PIECES)]
         gate = {"cells": [list(c) for c in cells], "model": None}
-        if near and min(near)[0] <= NEAR:
+        if row and row.get("drawn") is False:
+            pass
+        elif near and min(near)[0] <= (0 if row else NEAR):
             s = min(near)[2]
             gate.update(model=s["model"], spot=s["id"], at=s.get("at"), turn=s.get("turn", 0))
         else:
             gate["make"] = made(tilesets)
-        if gate.get("make") in ("shutter", "electric_beam") or "door" in str(gate.get("model")):      # a beam shuts the whole way it stands in
+        if not row and (gate.get("make") in ("shutter", "electric_beam") or "door" in str(gate.get("model"))):      # a beam shuts the whole way it stands in
             gate["cells"] = [list(c) for c in across(cells, ground)]
-        if len(piece) > 1:
+        if len(piece) > 1 and not row:
             posts(tiles, named, piece, to, ground, walked)
         opens = []
         for c in sorted(piece):

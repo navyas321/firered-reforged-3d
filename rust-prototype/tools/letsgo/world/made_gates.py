@@ -97,6 +97,7 @@ def faces(x0, x1, y0, y1, z0, z1):
             ((-1, 0, 0), [(x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)])]
 
 
+DESK_TOP = 0.65      # cells: the made quiz desk's height over its floor (make_zone.QUIZ_DESK: Let's Go's seat and mount)
 CAP = 0.1      # of a wall picture's height: the strip its top wears
 
 
