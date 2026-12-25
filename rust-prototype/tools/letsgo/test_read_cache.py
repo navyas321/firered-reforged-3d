@@ -67,3 +67,14 @@ def test_the_reading_is_made_of_no_layer_and_not_of_the_maker():
     theirs = {os.path.relpath(p, read_cache.HERE).replace(os.sep, '/') for p in read_cache._closure(read_cache.READ, read_cache.PLACERS)}
     assert 'world/read.py' in theirs
     assert not [p for p in theirs if p.startswith(('layers/', 'moves/')) or p in ('world/make_zone.py', 'world/made_furniture.py', 'world/made_ground.py')], sorted(theirs)
+
+
+def test_layers_laid_for_some_places_are_taken_for_those_alone(tmp_path, monkeypatch):
+    """A run of named places lays theirs: the next run of other places must not take them for its own."""
+    tool, holds, said = made(tmp_path, monkeypatch)
+    kept = str(tmp_path / 'kept' / 'laid')
+    read_cache.watch()
+    read_cache.keep(kept, str(tmp_path / 'world'), str(tmp_path / 'data'), 'romfs', roots=('layers/lay.py',), places=['a', 'b'])
+    take = lambda places: read_cache.take(kept, str(tmp_path / 'again'), str(tmp_path / 'data'), 'romfs', say=said.append, what='laid', places=places)
+    assert take(['a'])
+    assert not take(['a', 'c']) and not take(None)

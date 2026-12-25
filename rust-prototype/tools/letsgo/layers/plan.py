@@ -408,8 +408,18 @@ def opened_where_needed(key, place, table, zone_id, data, firered, field, lay=No
         opened |= set(needed(got, zone))
 
 
-def run(folder, firered, rows=alias.ROWS, field=None):
-    """`firered`: FireRed place id -> its map of world.json; `field`: field.json, for the scripts' walks."""
+def wanted(only, data, zones_of, firered):
+    """The FireRed places a run of the zones `only` lays: those on them and on the zones they join, and those a warp of theirs leads to or
+    comes from (a way's two ends take one door: doors.agree)."""
+    near = set(only) | {j["to"] for z in only for j in data.get(z, {}).get("joins", []) if j.get("to")}
+    out = {name for name, ids in zones_of.items() if near & set(ids)}
+    ends = lambda name: {w["map"] for w in firered.get(name, {}).get("warps", [])}
+    return out | {end for name in out for end in ends(name)} | {name for name in zones_of if ends(name) & out}
+
+
+def run(folder, firered, rows=alias.ROWS, field=None, only=None):
+    """`only`: zones; the places of these, of the zones they join and of the other ends of their ways alone are laid (`wanted`).
+    `firered`: FireRed place id -> its map of world.json; `field`: field.json, for the scripts' walks."""
     table = alias.read(rows)
     data = {}
     for zone in table.files:
@@ -423,7 +433,10 @@ def run(folder, firered, rows=alias.ROWS, field=None):
             data[zone]["cells"] = ledges.marked(data[zone]["cells"], asked[zone])
     places, not_made, no_way = {}, [], []
     place_of = {zone_id: file["firered"] for zone_id, file in table.files.items()}
+    some = None if only is None else wanted(only, data, table.zones_of, firered)
     for name, zone_ids in table.zones_of.items():
+        if some is not None and name not in some:
+            continue
         if any(z not in data for z in zone_ids):
             not_made += ["%s (%s)" % (name, z) for z in zone_ids]
             continue
