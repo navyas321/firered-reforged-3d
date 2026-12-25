@@ -5164,3 +5164,51 @@ def test_a_block_s_top_takes_the_floor_s_tint_not_the_black_under_the_cliff_s_ma
     source = dict(materials=[dict(name='cliff001_01_grd002_01'), dict(name='cliff001_01_grd004_02'), dict(name='tenjo_01')],
                   groups=[dict(mesh=0)], meshes=[dict(attrs=attrs, data=data, polys=polys)])
     assert make_zone.face_colours(source, 0) == ((126, 151, 167, 255), (41, 72, 107, 255))
+
+
+def test_a_room_s_glass_stands_before_its_wall_as_its_other_things_do():
+    """BUG-893e1a13, Lavender house 2: the glass shelf is a part of the room's `_trans` model, and the town map was hung into it."""
+    model = dict(groups=[dict(bone=0, mesh=0)], bones=[dict(part(), name='room_trans')], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+    assert len(list(make_zone.furniture_faces(model, [0, 0]))) == 1
+
+
+def test_a_map_no_column_of_its_wall_is_free_for_is_made_to_fit_above_what_stands_there(monkeypatch):
+    """BUG-893e1a13, Cerulean house 3: everything before the back wall stands higher than the map is lifted over, so it stayed inside it.
+    It is drawn at the size the wall above the furniture leaves, clear of the furniture and under the wall's top."""
+    across = lambda x0, x1, top: [(x0, 0.0, 2), (x1, top, 2), (x1, top, 3)]
+    monkeypatch.setattr(make_zone, 'furniture_faces', lambda model, origin: [across(0, 3, 2.3), across(3, 4, 1.9), across(4, 7, 2.3)])
+    monkeypatch.setattr(make_zone, 'wall_top', lambda model, origin: 2.6)
+
+    class Pieces:
+        low, tall = {'pieces/map.glb': 0.65}, {'pieces/map.glb': 1.3}
+
+        def part(self, *a, **k):
+            return 'pieces/map.glb', set(), 1.5, True
+
+        by_rule = part
+    zone = dict(zone='z', kind='room', origin=[0, 0], cells=['       ', '#######', '.......'], furniture=[dict(name='shelf', cells=[[5, 1]])])
+    out, _ = make_zone.make_things([('act', dict(cell=[5, 1], behavior=0x85))], zone, dict(groups=[]), None, None, Pieces(), 'w', print)
+    s, (middle, floor, _) = out[0]['scale'][0], out[0]['at']
+    assert floor + 0.65 * s >= 1.89 and floor + (0.65 + 1.3) * s <= 2.61, out
+    assert 3.0 <= middle - 0.75 * s + 0.01 and middle + 0.75 * s <= 4.01, out
+
+
+def test_a_map_made_to_fit_stays_where_it_was_fitted_beside_another_hung_thing(monkeypatch):
+    """Lavender house 2: the fitted map was moved off the column the television has, on into the glass shelf."""
+    across = lambda x0, x1, top: [(x0, 0.0, 2), (x1, top, 2), (x1, top, 3)]
+    monkeypatch.setattr(make_zone, 'furniture_faces', lambda model, origin: [across(0, 3, 2.3), across(3, 5, 1.9), across(5, 7, 2.3)])
+    monkeypatch.setattr(make_zone, 'wall_top', lambda model, origin: 2.6)
+
+    class Pieces:
+        low, tall = {'pieces/map.glb': 0.65}, {'pieces/map.glb': 0.8}
+
+        def part(self, *a, **k):
+            return 'pieces/map.glb', set(), 1.5, True
+
+        by_rule = part
+    zone = dict(zone='z', kind='room', origin=[0, 0], cells=['       ', '#######', '.......'], furniture=[dict(name='shelf', cells=[[5, 1]])])
+    asked = [('act', dict(cell=[5, 1], behavior=0x85)), ('act', dict(cell=[3, 1], behavior=0x96))]
+    out, _ = make_zone.make_things(asked, zone, dict(groups=[]), None, None, Pieces(), 'w', print)
+    [the_map] = [p for p in out if round(p['scale'][0], 2) == 0.88]      # (the picture beside it is scaled to its cell)
+    middle, half = the_map['at'][0], 0.75 * the_map['scale'][0]
+    assert middle - half >= 2.99 and middle + half <= 5.01, (middle, half, out)
