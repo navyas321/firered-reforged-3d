@@ -2328,6 +2328,12 @@ mod tests {
         shown.load(&data, "town", &state, &[]).unwrap();
         shown.remove(5, &mut state);
         assert!(!shown.object(added.local_id).unwrap().present, "CUT on the one takes them all");
+        // And the added tree itself, as CUT's script does it (removeobject of the one in front).
+        let mut state = crate::core::State::new(&core, 42, 1234);
+        let mut cut = actors::Actors::default();
+        cut.load(&data, "town", &state, &[]).unwrap();
+        cut.command(&mut state, "removeobject", added.local_id, &[]).unwrap();
+        assert!(!cut.object(added.local_id).unwrap().present, "the tree the script cuts is gone");
     }
 
     #[test]
