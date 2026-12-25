@@ -40,6 +40,8 @@ struct Walk {
     others: Vec<(u16, Cell)>,
     /// Whether he left the cell he began on: a turn or a step in place is no walk.
     moved: bool,
+    /// How far FireRed's own trainer of that number sees (0: no trainer, or the player).
+    sight: u8,
 }
 
 /// The walks FireRed ends on a door or a warp (`door`: the made world's cell for it, and whether it is a machine's door the
@@ -53,12 +55,19 @@ fn walks_off(made: &[Walk], firered: &[Walk], door: &dyn Fn(&str, Cell) -> Optio
         let same = |w: &&Walk| w.who == f.who && w.map == f.map;
         let Some(i) = made.iter().enumerate().filter(|(_, w)| same(w)).map(|(i, _)| i).nth(firered[..n].iter().filter(same).count()) else { continue };
         let m = &made[i];
-        // One who only turned where he stands walked nowhere: how far off he is, is the line's width, not a walk's end.
-        if !f.moved {
-            continue;
-        }
         // Where the player stands when his own walk beside this one has ended (the guide arrives first, the player a step behind).
         let settled = made[i + 1..].iter().find(|w| w.who == 0xff && w.map == m.map).map_or(m.player, |w| w.end);
+        // One who only turned where he stands walked nowhere: what is judged is how far he speaks from. A challenge starts within
+        // FireRed's distance of the player, its trainer's sight where that is farther, one cell over (cornerwise).
+        if !f.moved {
+            let far = |a: Cell, b: Cell| (a.0 - b.0).abs() + (a.1 - b.1).abs();
+            let (ours, theirs) = (far(m.end, m.player).min(far(m.end, settled)), far(f.end, f.player));
+            judged += 1;
+            if ours > theirs.max(i32::from(f.sight)) + 1 {
+                off.push(format!("to be read: a person speaks from {ours} cells: person {} on {} at {},{}, the player at {},{}, on FireRed's maps {theirs}", f.who, f.map, m.end.0, m.end.1, m.player.0, m.player.1));
+            }
+            continue;
+        }
         let fault = if let Some((to, machine)) = door(&f.map, f.end) {
             let inside = Cell(to.0, to.1 - 1);
             (m.end != inside && (machine || m.end != to)).then(|| format!("not through the door at {},{}", to.0, to.1))
@@ -101,7 +110,7 @@ fn judge_walks(id: &str, made: &[Walk], firered: &[Walk], on: &Ground, theirs: O
 #[test]
 fn a_walk_is_judged_by_where_it_ends() {
     // The Sea Cottage's CLEFAIRY: FireRed walks to (10,4), then into the machine's door at (10,3). The made door is (10,4).
-    let at = |x, y| Walk { who: 2, map: "route25_sea_cottage".to_owned(), end: Cell(x, y), player: Cell(3, 4), others: Vec::new(), moved: true };
+    let at = |x, y| Walk { who: 2, map: "route25_sea_cottage".to_owned(), end: Cell(x, y), player: Cell(3, 4), others: Vec::new(), moved: true, sight: 0 };
     let door = |_: &str, c: Cell| (c == Cell(10, 3)).then_some((Cell(10, 4), true));
     let firered = [at(10, 4), at(10, 3)];
     // As her row lays her (she waits at (10,6)): through the lit doorway, as the scene played shows.
@@ -128,9 +137,15 @@ fn a_walk_is_judged_by_where_it_ends() {
     let fr = [red(Cell(5, 5), vec![(1, Cell(5, 4))])];
     assert_eq!(walks_off(&[red(Cell(7, 8), vec![(1, Cell(7, 7))])], &fr, &door), (1, Vec::new()));
     assert_eq!(walks_off(&[red(Cell(7, 9), vec![(1, Cell(7, 7))])], &fr, &door).1.len(), 1);
-    // One who only turned where he stands walked nowhere (ROUTE 23's badge guard calls from far on both grids).
-    let turned = Walk { moved: false, ..came(Cell(3, 3), Cell(3, 4)) };
-    assert_eq!(walks_off(&[Walk { moved: false, ..came(Cell(8, 6), Cell(8, 13)) }], &[turned], &door), (0, Vec::new()));
+    // One who only turns where he stands: judged by how far he speaks from (CINNABAR's quiz trainer, the TOWER's rival).
+    let turned = |end: Cell, player: Cell, sight: u8| Walk { moved: false, sight, ..came(end, player) };
+    let near = [turned(Cell(3, 3), Cell(3, 4), 0)];
+    assert_eq!(walks_off(&[turned(Cell(8, 7), Cell(9, 8), 0)], &near, &door), (1, Vec::new()), "cornerwise");
+    let off = walks_off(&[turned(Cell(8, 9), Cell(20, 18), 0)], &near, &door).1;
+    assert!(off[0].contains("speaks from 21 cells"), "{off:?}");
+    assert_eq!(walks_off(&[turned(Cell(8, 6), Cell(8, 11), 4)], &[turned(Cell(3, 3), Cell(3, 4), 4)], &door), (1, Vec::new()), "within his sight");
+    // As far as FireRed's own (ROUTE 23's badge guard calls from 8 cells).
+    assert_eq!(walks_off(&[turned(Cell(11, 98), Cell(18, 98), 0)], &[turned(Cell(10, 94), Cell(2, 94), 0)], &door), (1, Vec::new()));
     // The guide is there first: the player's own walk, still going, ends beside him (Pewter).
     let guide = came(Cell(15, 20), Cell(12, 20));
     let late = Walk { who: 0xff, end: Cell(14, 20), player: Cell(14, 20), ..at(0, 0) };
@@ -802,7 +817,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                     going.entry(id).or_insert(a.at);
                 } else if let Some(began) = going.remove(&id) {
                     let others = here.iter().filter(|p| p.0 != id).copied().collect();
-                    WALKED.with_borrow_mut(|w| w.push(Walk { who: id, map: sim.game.map.clone(), end: a.at, player: sim.game.position, others, moved: a.at != began }));
+                    WALKED.with_borrow_mut(|w| w.push(Walk { who: id, map: sim.game.map.clone(), end: a.at, player: sim.game.position, others, moved: a.at != began, sight: a.object.trainer_sight }));
                 }
             }
             // The player's: a walk onto a warp may leave the map in the same tick, so its own map's last cell is the end. A turn is no walk.
@@ -818,7 +833,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 let end = if same { sim.game.position } else { last };
                 if end != began {
                     let others = if same { here.clone() } else { Vec::new() };
-                    WALKED.with_borrow_mut(|w| w.push(Walk { who: 0xff, map, end, player: end, others, moved: true }));
+                    WALKED.with_borrow_mut(|w| w.push(Walk { who: 0xff, map, end, player: end, others, moved: true, sight: 0 }));
                 }
             }
             for &(id, at) in &here { let cells = path.entry(id).or_default(); if cells.last() != Some(&at) { cells.push(at); } }
