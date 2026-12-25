@@ -124,9 +124,14 @@ def unmet_ways(place, zone, layer, arrivals):
     return out
 
 
+# Where one stands to read a thing that FireRed reads facing one way.
+FRONT = {"north": (0, 1), "south": (0, -1), "west": (1, 0), "east": (-1, 0)}
+
+
 def unmet_read(place, zone, layer, arrivals):
     """[(sign or hidden item event, why)]: no walked cell beside it, where FireRed has one. The game reads a sign from any side
-    (lib.rs interact takes the cell ahead), so the side FireRed reads it from is not asked."""
+    (lib.rs interact takes the cell ahead). Where a script walks somebody up to the player (a gym's quiz machines), a thing FireRed
+    reads facing one way has that side walked and nobody on it: the walk counts on the player standing there."""
     walked, _ = _fire_red(place)
     floor, seen, people = _walked(layer, zone, arrivals, place)
     out = []
@@ -137,6 +142,13 @@ def unmet_read(place, zone, layer, arrivals):
                 continue
             if not _side(tuple(layer["cells"][ident]), seen):
                 out.append((ident, "no walked cell beside it to read it from"))
+                continue
+            way = FRONT.get(s.get("facing")) if any("Approach" in w.get("label", "") for w in layer.get("walks", [])) else None
+            if way and (s["at"][0] + way[0], s["at"][1] + way[1]) in walked:
+                x, y = layer["cells"][ident]
+                taken = {tuple(v) for k, v in layer["cells"].items() if k.startswith(("npc:", "sign:"))}
+                if (x + way[0], y + way[1]) not in seen - taken:
+                    out.append((ident, "the cell it is read from is not walked"))
     return out
 
 
@@ -158,6 +170,44 @@ def mend(place, zone, layer, arrivals):
                 break
             layer["cells"][ident] = [x, y]
     return moved
+
+
+def unmet_own(ours, place, zone, layer, arrivals):
+    """[(id, why)] of the game's own people and things (own-scenes.json rows of this place): each has a walked cell beside it."""
+    _, seen, _ = _walked(layer, zone, arrivals, place)
+    out = []
+    for p in ours:
+        at = layer["cells"].get("npc:%d" % p["local_id"]) or own_people.plan_cell(own_people.known_of(place, layer), tuple(p["at"]))
+        if at is None:
+            out.append((p["id"], "not laid"))
+        elif not _side(tuple(at), seen):
+            out.append((p["id"], "no walked cell beside it"))
+    return out
+
+
+def own(folder, data, table=own_people.TABLE):
+    """unmet_own over the world. -> ([(id, map, why)], how many asked)."""
+    with open(os.path.join(data, "world.json"), encoding="utf-8") as f:
+        maps = {m["id"]: m for m in json.load(f)["maps"]}
+    with open(table, encoding="utf-8") as f:
+        rows = [p for p in json.load(f)["people"] if p.get("built", True)]
+    zones, arrivals = _zones(folder)
+    layers = {}
+    for name in sorted(os.listdir(os.path.join(folder, "layers"))):
+        if name.endswith(".json"):
+            with open(os.path.join(folder, "layers", name), encoding="utf-8") as f:
+                got = json.load(f)
+            for x in [got] + got.get("also", []):
+                layers.setdefault(x["firered"], []).append(x)
+    out = []
+    for where in sorted({p["map"] for p in rows}):
+        mine = [p for p in rows if p["map"] == where]
+        found = None
+        for layer in layers.get(where, []):  # a place on two zones: one that fails on every one of them fails
+            got = dict(unmet_own(mine, maps[where], zones[layer["zone"]], layer, arrivals))
+            found = got if found is None else {k: v if v != "not laid" else got.get(k, v) for k, v in found.items() if k in got}
+        out += [(k, where, v) for k, v in (found if found is not None else {p["id"]: "not laid" for p in mine}).items()]
+    return out, len(rows)
 
 
 def mend_read(place, zone, layer, arrivals):
@@ -274,6 +324,10 @@ if __name__ == "__main__":
     for row in others(sys.argv[1], sys.argv[2])[0]:
         print("%s %s made %s: %s" % row)
     print("%d doors, warps, signs and hidden items asked, %d fail" % (others(sys.argv[1], sys.argv[2])[1], len(others(sys.argv[1], sys.argv[2])[0])))
+    mine, many = own(sys.argv[1], sys.argv[2])
+    for row in mine:
+        print("%s on %s: %s" % row)
+    print("%d of the game's own asked, %d cannot be met" % (many, len(mine)))
     found, asked = world(sys.argv[1], sys.argv[2])
     for row in found:
         print("%s %s FireRed %s made %s: %s" % row)

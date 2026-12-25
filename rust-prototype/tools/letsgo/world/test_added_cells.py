@@ -140,3 +140,20 @@ def test_a_cave_s_mouth_wears_the_ground_that_leads_into_it():
     assert got['floor_kinds'][got['floor'][0][1]] == 'sand'
     plain = added_cells.table(place(['...', '...'], {(1, 0): door}), zone(['#.#', '...']))
     assert plain['floor_kinds'][plain['floor'][0][1]] == 'grass', 'on lawn it stays lawn'
+
+
+def test_two_joined_places_meet_level_where_one_walks_across():
+    """Cape Brink stood at 0.31 and Two Island's sand at 1.81 across their seam: one walked up a wall that hid him."""
+    a = {'cells': ['~~~', '#.#'], 'heights': [[0, 0, 0], [31, 31, 31]], 'joins': [{'to': 'b', 'side': 'south', 'offset': [0, 2]}],
+         'spots': [{'cell': [1, 1], 'at': [1.5, 0.31, 1.5]}]}
+    b = {'cells': ['#.#', '#.#'], 'heights': [[181] * 3, [81] * 3], 'joins': [{'to': 'a', 'side': 'north', 'offset': [0, -2]}], 'spots': []}
+    zones = {'a': a, 'b': b}
+    assert added_cells.levelled(zones) == {'a'}
+    assert zones['a']['heights'] == [[0, 0, 0], [181, 181, 181]] and zones['a']['spots'][0]['at'] == [1.5, 1.81, 1.5]
+    assert zones['b'] == b, 'the higher place is as it was'
+    assert added_cells.levelled(zones) == set()
+    pool = {'cells': ['#####', '#~..#', '#####'], 'heights': [[31] * 5, [31, 0, 31, 31, 31], [31] * 5], 'joins': [{'to': 'c', 'side': 'east', 'offset': [5, 0]}], 'spots': []}
+    pool['cells'][1] = '#~...'
+    high = {'cells': ['###', '..#', '###'], 'heights': [[81] * 3] * 3, 'joins': [], 'spots': []}
+    zones = {'p': pool, 'c': high}
+    assert added_cells.levelled(zones) == {'p'} and zones['p']['heights'][1] == [81, 50, 81, 81, 81], 'a pool goes up with its land'

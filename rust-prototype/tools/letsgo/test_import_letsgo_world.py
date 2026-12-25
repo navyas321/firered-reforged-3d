@@ -111,10 +111,10 @@ def test_no_memory_stops_the_run_and_is_no_zone_s_fault(tmp_path, monkeypatch):
 
 
 def test_the_stage_makes_firered_s_added_places_and_then_their_second_dress(tmp_path, monkeypatch):
-    """The two steps run for real on a made-up game: a chamber Let's Go lacks and an upper floor of a Center (which gets nothing)."""
+    """The two steps run for real on a made-up game: a room Let's Go lacks and an upper floor of a Center (which gets nothing)."""
     out = game(tmp_path)
     cells = [0x3400 if y == 0 or x == 0 else 0x3000 for y in range(5) for x in range(6)]
-    place = dict(id='tanoby_ruins_monean_chamber', indoor=True, map_type='MAP_TYPE_UNDERGROUND', tiles=['a' * 6] * 5, cells=cells, behaviors=[0] * 30,
+    place = dict(id='lost_cave_room1', indoor=True, map_type='MAP_TYPE_UNDERGROUND', tiles=['a' * 6] * 5, cells=cells, behaviors=[0] * 30,
                  terrains=[0] * 30, encounter_types=[0] * 30, connections=[], npcs=[], signs=[], hidden_items=[], coords=[],
                  warps=[dict(at=[2, 4], map='made_town', to=[1, 1])])
     upstairs = dict(place, id='made_center_2f')
@@ -141,16 +141,16 @@ def test_the_stage_makes_firered_s_added_places_and_then_their_second_dress(tmp_
         born = json.load(f)
     assert 'cave' in born['floor_kinds'].values() and born['walls'][0] == 'r' * 6      # born with its cell table (world/added_cells.py)
     world = os.path.join(out, 'world')
-    assert sorted(os.listdir(os.path.join(world, 'zones'))) == ['made_meadow.json', 'tanoby_ruins_monean_chamber.json']
+    assert sorted(os.listdir(os.path.join(world, 'zones'))) == ['lost_cave_room1.json', 'made_meadow.json']
     with open(os.path.join(world, 'zones', 'made_meadow.json')) as f:
         open_air = json.load(f)
     assert open_air['border'] == 'tttt' and 'border' not in born      # what FireRed draws past an open-air place's edge
-    with open(os.path.join(world, 'zones', 'tanoby_ruins_monean_chamber.json')) as f:
+    with open(os.path.join(world, 'zones', 'lost_cave_room1.json')) as f:
         zone = json.load(f)
     # caves-in-daylight: an added cave is lit as a cave, not as a room
     assert (zone['kind'], zone['light'], zone['light_level']) == ('cave', 'dungeon', 0.3)
     assert zone['toward'] == dict(directed=[[0, -1, 1]] * 4, shadow=[0, -1, 1])
-    assert ('tanoby_ruins_monean_chamber', 'ruin_room') in dressed
+    assert ('lost_cave_room1', 'turnback') in dressed
 
 
 def test_without_brilliant_diamond_s_files_the_second_dress_is_said_to_be_left_out(tmp_path):

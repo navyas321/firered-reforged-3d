@@ -1,0 +1,15 @@
+{
+ "id": "tanoby-chambers-stone",
+ "areas": [
+  "tanoby_ruins_dilford_chamber",
+  "tanoby_ruins_liptoo_chamber",
+  "tanoby_ruins_monean_chamber",
+  "tanoby_ruins_rixy_chamber",
+  "tanoby_ruins_scufib_chamber",
+  "tanoby_ruins_viapois_chamber",
+  "tanoby_ruins_weepth_chamber"
+ ],
+ "changes": "The seven Tanoby chambers are built of the Pokemon Tower's cut stone on its pale green paving",
+ "gains": "The chambers look like FireRed's stone ruins, not like a dark cave",
+ "at": "2.1.3"
+}

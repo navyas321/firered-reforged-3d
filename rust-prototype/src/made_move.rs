@@ -926,6 +926,25 @@ impl Made {
         on_it("knock_back") && !on_it("tint") && !on_it("visible")
     }
 
+    /// The frame the battle's blink starts at on the target of hit `turn`: the knock back's, or, where files of the move stand on the
+    /// target then, the frame their last particle has died (FireRed's order: the hit mark, then the blink).
+    pub fn blink_from(&self, turn: u8) -> f32 {
+        let (from, to) = self.span(turn);
+        let Some(hit) = self.steps.iter().find(|s| s.who == 1 && s.what == "knock_back" && s.at >= from && s.at <= to).map(|s| s.at) else { return from };
+        let on_target = |handle: u32| self.steps.iter().any(|p| p.what == "particle_place" && p.handle == handle && p.who == 1 && p.at <= hit);
+        self.steps
+            .iter()
+            .filter(|s| s.what == "particle" && s.at <= hit && on_target(s.handle))
+            .filter_map(|s| self.files.get(&s.file).map(|es| s.at + es.iter().map(|e| e.delay + e.duration + e.life).fold(0., f32::max)))
+            .fold(hit, f32::max)
+    }
+
+    /// The blink's frames (60 a second, as FireRed counts them) gone by at `frame` of hit `turn`; None before it starts.
+    pub fn blink_frames(&self, turn: u8, frame: f32) -> Option<u32> {
+        let since = frame - self.blink_from(turn);
+        (since >= 0.).then(|| (since / self.rate * 60.) as u32)
+    }
+
     /// Whether the move's file places the camera anywhere (a `camera_reset` alone places nothing). One that never does is seen
     /// from the battle's home view for its length (D-1725).
     pub fn places_camera(&self) -> bool {
@@ -1996,6 +2015,21 @@ mod tests {
         assert!(!owed(&format!(r#"{back},{{"at":9,"to":9,"do":"visible","who":1,"visible":0}}"#)), "the file blinks it");
         assert!(owed(&format!(r#"{back},{{"at":2,"to":20,"do":"tint","who":0,"colour_from":[1,1,1],"power_from":1,"colour_to":[1,1,1],"power_to":0}}"#)), "the user's own tint is not the hit's flash");
         assert!(!owed(r#"{"at":9,"to":9,"do":"knock_back","who":0}"#) && !owed(""), "no hit on the target");
+    }
+
+    /// The blink waits for the hit mark: it starts when the last particle of the files that stand on the target at its knock back
+    /// has died. From the knock back on, it hid MANKEY for COMET PUNCH's first four frames and half of its fist's.
+    #[test]
+    fn the_blink_starts_when_the_hit_mark_on_the_target_has_died() {
+        let start = |who: u32| {
+            let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":12,"to":12,"do":"knock_back","who":1},
+                {"at":12,"to":47,"do":"particle","handle":0,"file":"mark.ptcl"},
+                {"at":12,"to":12,"do":"particle_place","handle":0,"who":WHO,"node":5,"pos":[0,0,0]}]},
+                "files":{"mark.ptcl":[{"delay":0,"duration":1,"life":8},{"delay":2,"duration":2,"life":24}]}}"#;
+            Made::parse(&text.replace("WHO", &who.to_string())).expect("the made-up move reads").blink_from(0)
+        };
+        assert_eq!(start(1), 40.);
+        assert_eq!(start(0), 12., "a file on the user is no hit mark: the blink stays at the knock back");
     }
 
     #[test]
