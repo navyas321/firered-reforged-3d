@@ -1,0 +1,333 @@
+"""Everyone and every item ball shows from play's camera at his own cell. FireRed looks straight down, so nobody is ever behind anything; this
+camera looks from the south. Judged ONCE, last of all (the pieces stand by then): one who is not seen at least to his middle takes the nearest
+free cell of his own spot where he is; one who cannot is left where he is and named. Writes only the layers."""
+import json
+import os
+import sys
+from collections import deque
+
+import numpy as np
+
+_WORLD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "world")
+if _WORLD not in sys.path:
+    sys.path.append(_WORLD)      # appended: the layers' own modules come first
+
+import anchors      # noqa: E402
+import close        # noqa: E402
+import walks        # noqa: E402
+import hidden_feet  # noqa: E402
+import unseen       # noqa: E402
+
+SEEN, PART, CAP, GONE = "seen", "part", "cap", "gone"
+BALL_TOP = 0.3                  # cells: the top of an item ball over its floor
+LOW_THINGS = ("BOULDER", "CUT_TREE", "ROCK", "FOSSIL", "PAPER", "AMBER", "DEX", "MAP", "CLIPBOARD", "SS_ANNE")  # nobody to be seen
+COUNTER_REASON, NO_CELL, SIGHT_REASON, WALK_REASON = ("sits or is met across a counter", "no free cell of his spot shows him",
+                                                      "a trainer's sight would leave FireRed's way", "a script walks him from his cell")
+
+
+def grade(room, cell, view, ball=False):
+    """How much of one standing on `cell` shows: `room` a hidden_feet.Room, `view` (pitch radians, boom)."""
+    pitch, boom = view[0], view[1]
+    free = lambda up: not room.covered(cell, pitch, boom, up)
+    if ball:
+        return SEEN if free(BALL_TOP) else GONE
+    if free(hidden_feet.MIDDLE_LINE):
+        return SEEN if free(hidden_feet.LOW) and free(hidden_feet.TOP) else PART
+    return CAP if free(hidden_feet.TOP) else GONE
+
+
+def shows(room, cell, view, ball=False):
+    return grade(room, cell, view, ball) in (SEEN, PART)
+
+
+def viewer(zone, place, room, views):
+    """cell -> (pitch, boom): the zone's own camera box where one holds it, else the place's row."""
+    walked = [(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "."]
+    if zone["kind"] in ("room", "gate"):
+        row = hidden_feet.view_of(views, place)
+        row = (hidden_feet.pitch_of(room, walked, row, views), row[1])
+    else:
+        pitch, boom = views["cave" if zone["kind"] == "cave" else "open"]
+        row = (np.radians(pitch), boom)
+    return lambda c: hidden_feet.boxed(zone.get("cameras", []), c[0] + .5, c[1] + .5) or row
+
+
+def _sight(cell, way, far, over):
+    out = 0
+    while out < far and (cell[0] + way[0] * (out + 1), cell[1] + way[1] * (out + 1)) in over:
+        out += 1
+    return out
+
+
+def parts(floor, cell, goals):
+    """Whether somebody standing on `cell` of `floor` parts two of `goals` (each a set of cells: a way out, the ground beside a thing) that
+    are walked between without him: a way, a door's approach or somebody's only side is then shut. A dead end with nothing in it is none."""
+    def marked(open_):
+        label = {}
+        for start in open_:
+            if start not in label:
+                label[start], queue = start, deque([start])
+                while queue:
+                    c = queue.popleft()
+                    for dx, dy in anchors.STEPS:
+                        to = (c[0] + dx, c[1] + dy)
+                        if to in open_ and to not in label:
+                            label[to] = start
+                            queue.append(to)
+        return [{label[c] for c in goal if c in label} for goal in goals]
+
+    before, after = marked(floor), marked(floor - {cell})
+    return any(before[a] & before[b] and not after[a] & after[b] for a in range(len(goals)) for b in range(a + 1, len(goals)))
+
+
+def resolved(layer, place, at):
+    """The cell the game reads for FireRed's cell `at` that has none of its own: the nearest known pair's offset (FORM.md; people first, then
+    the named events by their id, then `named`)."""
+    known = [(tuple(n["at"]), layer["cells"]["npc:%d" % n["local_id"]]) for n in place.get("npcs", []) if "npc:%d" % n["local_id"] in layer["cells"]]
+    for ident in sorted(layer["cells"]):
+        name = ident.split(":")[-1].split(",")
+        if len(name) == 2:
+            known.append(((int(name[0]), int(name[1])), layer["cells"][ident]))
+    known += [((n[0], n[1]), (n[2], n[3])) for n in layer.get("named", [])]
+    if not known:
+        return None
+    a, b = min(known, key=lambda k: abs(k[0][0] - at[0]) + abs(k[0][1] - at[1]))
+    return (b[0] + at[0] - a[0], b[1] + at[1] - a[1])
+
+
+def pinned(layer, place, field):
+    """{FireRed cell: the cell it reads now} of everything that has no cell of its own: signs, hidden items, triggers and the cells scripts name."""
+    cells = {tuple(e["at"]) for k in ("signs", "hidden_items", "coords") for e in place.get(k, [])
+             if not any("%s:%d,%d" % (kind, *e["at"]) in layer["cells"] for kind in ("sign", "hidden", "trigger"))}
+    if field and "bytes" in field:
+        found_ = walks.read(place, field)
+        cells |= {tuple(c) for c in found_.named} | {tuple(c) for c in found_.seats}
+    return {c: resolved(layer, place, c) for c in cells}
+
+
+def keep(layer, place, was):
+    """Writes into `named` each cell of `was` (`pinned`, read before people moved) that now reads elsewhere: a person carries nothing with him."""
+    for _ in range(4):
+        moved = [c for c, to in sorted(was.items()) if to is not None and resolved(layer, place, c) != to]
+        if not moved:
+            return
+        for c in moved:
+            layer["named"] = [n for n in layer.get("named", []) if (n[0], n[1]) != c] + [[c[0], c[1], *was[c]]]
+
+
+def found(layer, place, zone, seen_at, field=None):
+    """Moves in `layer` whoever `seen_at(cell, ball)` does not show to the nearest free cell of his spot that does.
+    -> (the ids moved, [(id, reason)] of those left)."""
+    cells = {k: tuple(v) for k, v in layer.get("cells", {}).items()}
+    grid = zone["cells"]
+    was_read = None
+    walked = {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    water = {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "~"}
+    doors = {tuple(c) for d in zone.get("doors", []) for c in d["cells"]}
+    fronts = {(x - anchors.SIDE_STEPS[d["dir"]][0], y - anchors.SIDE_STEPS[d["dir"]][1])
+              for d in zone.get("doors", []) if d.get("dir") in anchors.SIDE_STEPS for x, y in map(tuple, d["cells"])}
+    blocked = {tuple(b["cell"]) for b in layer.get("blocked", [])}
+    walked |= {tuple(c) for c in layer.get("open", [])} - blocked      # what the layers cut into Let's Go's ground
+    trees = {tuple(c) for c in layer.get("trees", [])} | {tuple(b["cell"]) for b in layer.get("blocked", []) if b.get("what") == "tree"}
+    stands = {tuple(c) for c in layer.get("stands", [])}
+    gates = {tuple(c) for g in layer.get("gates", []) for c in g.get("cells", [])}
+    lines = {tuple(c) for t in layer.get("triggers", []) if isinstance(t, dict) for c in t.get("cells", [])}
+    lines |= {c for k, c in cells.items() if k.startswith("trigger:")}
+    warps = {k: c for k, c in cells.items() if k.startswith("warp:")}
+    open_ = (walked - blocked) | set(warps.values())
+    width_, height_ = len(grid[0]), len(grid)
+    edges = [{c for c in walked if c[0] == 0}, {c for c in walked if c[0] == width_ - 1},
+             {c for c in walked if c[1] == 0}, {c for c in walked if c[1] == height_ - 1}]
+    scene = set()
+    if field and place.get("coords"):
+        scene = {i for who in walks.addressed(place, field).values() for i in who}
+    npcs = {"npc:%d" % n["local_id"]: n for n in place.get("npcs", [])}
+    width = len(place["tiles"][0]) if place.get("tiles") else 0
+    theirs = ({(x, y) for y, row in enumerate(place["tiles"]) for x in range(width) if not (place["cells"][y * width + x] >> 10) & 3}
+              if place.get("cells") else set())
+    moved, left = [], []
+    for ident in sorted((k for k in cells if k.startswith("npc:")), key=lambda k: int(k[4:])):
+        n = npcs.get(ident, {})
+        graphics = str(n.get("graphics", ""))
+        if graphics.endswith("_TRAINER_TOWER_DUDE") and n.get("flag") == "FLAG_TEMP_6":
+            continue      # a floor's script hides him whenever a challenge is on it: he is never in the room as it is made
+        if any(word in graphics for word in LOW_THINGS):
+            continue
+        ball = "ITEM_BALL" in graphics
+        here = cells[ident]
+        if not (0 <= here[1] < len(grid) and 0 <= here[0] < len(grid[0])) or seen_at(here, ball):
+            continue
+        at = tuple(n["at"]) if "at" in n else None
+        if at and place.get("behaviors") and (graphics.endswith(("_CLERK", "_NURSE")) or any(
+                0 <= at[0] + dx < width and 0 <= at[1] + dy < len(place["tiles"])
+                and place["behaviors"][(at[1] + dy) * width + at[0] + dx] == anchors.COUNTER for dx, dy in anchors.STEPS)):
+            left.append((ident, COUNTER_REASON))
+            continue
+        if n.get("local_id") in scene:
+            left.append((ident, WALK_REASON))      # (Let's Go's own place may still take him: below)
+            continue
+        ground = water if here in water else walked
+        stop = blocked | trees | stands | gates | lines | doors | set(warps.values())
+        far = {here: 0}
+        queue = deque([here])
+        while queue:
+            c = queue.popleft()
+            for dx, dy in anchors.STEPS:
+                to = (c[0] + dx, c[1] + dy)
+                if far[c] < anchors.SIGHT_WAY and to not in far and to in ground and to not in stop:
+                    far[to] = far[c] + 1
+                    queue.append(to)
+        others = {c for k, c in cells.items() if k != ident}
+        others |= {tuple(c) for c in (layer.get("things") or []) if isinstance(c, (list, tuple)) and len(c) == 2}
+        nobody = others | doors | fronts | gates | lines | blocked | trees | stands
+        sight = int(n.get("trainer_sight") or 0)
+        want = {}
+        if sight:
+            at_ = tuple(n["at"])
+            for way in anchors.ways(n.get("movement")):
+                reach = min(_sight(at_, way, sight, theirs), _sight(here, way, sight, ground - blocked - others))
+                if reach:
+                    want[way] = reach
+        scripted = {tuple(e[k]) for w in layer.get("walks", []) if w.get("kind") != "still" and w.get("actor") != n.get("local_id")
+                    for e in w.get("ends", []) for k in ("from", "to")}      # others' walks: his own are laid again with him
+        goals = [g for g in edges if g] + [{w} for w in warps.values()]
+        goals += [{(x + dx, y + dy) for dx, dy in anchors.STEPS} for x, y in others if (x, y) not in warps.values()]
+        why = NO_CELL
+        # one who stands beside another in FireRed and near them here stays near them (the boy who hugs his Pokemon)
+        beside = lambda a, b: max(abs(a[0] - b[0]), abs(a[1] - b[1])) <= 1
+        company = [cells[k] for k, m in npcs.items() if k != ident and k in cells and "at" in m and "at" in n and not ball
+                   and not any(w in str(m.get("graphics", "")) for w in LOW_THINGS + ("ITEM_BALL",))
+                   and abs(m["at"][0] - n["at"][0]) + abs(m["at"][1] - n["at"][1]) == 1 and beside(cells[k], here)]
+        for c in sorted(far, key=lambda c: (not all(beside(c, o) for o in company), far[c], c[1] != here[1], c[1], c[0])):
+            if c == here or c in nobody or c in scripted or (c[0], c[1] + 1) in trees | (others - set(warps.values())):
+                continue
+            if not ball and parts(open_ - others, c, goals):
+                continue
+            if not seen_at(c, ball):
+                continue
+            if any(_sight(c, way, reach, ground - blocked - others) < reach for way, reach in want.items()):
+                why = SIGHT_REASON if why == NO_CELL else why
+                continue
+            own = n.get("local_id")
+            walks_from = [w for w in layer.get("walks", []) if w.get("actor") == own and w.get("kind") != "still"
+                          and any(tuple(e["from"]) == here for e in w.get("ends", []))]
+            if walks_from and not close._rewalk(layer, own, here, c, ground - blocked):
+                why = WALK_REASON
+                continue
+            if was_read is None:
+                was_read = pinned(layer, place, field)
+            cells[ident] = c
+            layer["cells"][ident] = list(c)
+            layer.get("spots", {}).pop(ident, None)
+            moved.append(ident)
+            break
+        else:
+            left.append((ident, why))
+    # the fifth branch (D-1856): hidden by Let's Go's own pieces with no cell of his spot to take, he takes Let's Go's own place for a person
+    rows = [s for s in zone.get("spots", []) if s.get("kind") in ("person", "trainer") and "sits" not in s] if zone.get("source") else []
+    for ident, why in list(left):
+        n = npcs.get(ident, {})
+        here = cells[ident]
+        if why not in (NO_CELL, WALK_REASON) or any(w.get("actor") == n.get("local_id") and w.get("kind") != "still"
+                                                    and any(tuple(e["from"]) == here for e in w.get("ends", [])) for w in layer.get("walks", [])):
+            continue      # a script that walks him from his cell holds him there
+        ground = walked | gates
+        reached, queue = set(warps.values()) | doors, deque(sorted(set(warps.values()) | doors))
+        while queue:
+            c = queue.popleft()
+            for dx, dy in anchors.STEPS:
+                to = (c[0] + dx, c[1] + dy)
+                if to not in reached and to in ground and to not in blocked:
+                    reached.add(to)
+                    queue.append(to)
+        leader = str(n.get("script", "")).upper().endswith(anchors.LEADERS)
+        for spot in sorted(rows, key=lambda r: (abs(r["cell"][0] - here[0]) + abs(r["cell"][1] - here[1]), r["cell"][1], r["cell"][0])):
+            c = tuple(spot["cell"])
+            if c == here or c not in walked or not seen_at(c, False):
+                continue
+            if not any((c[0] + dx, c[1] + dy) in reached for dx, dy in anchors.STEPS):
+                continue
+            holders = [k for k, v in cells.items() if k != ident and v == c]
+            aside = None
+            if holders:      # only a gym's leader takes a place somebody has, and only if that one has a cell beside it that shows
+                taken = set(cells.values())
+                aside = leader and len(holders) == 1 and next((to for to in sorted((c[0] + dx, c[1] + dy) for dx, dy in anchors.STEPS)
+                                                               if to in walked and to not in taken | gates | lines | doors and seen_at(to, False)), None)
+                if not aside:
+                    continue
+            if was_read is None:
+                was_read = pinned(layer, place, field)
+            if aside:
+                cells[holders[0]] = aside
+                layer["cells"][holders[0]] = list(aside)
+                layer.get("spots", {}).pop(holders[0], None)
+                moved.append(holders[0])
+            cells[ident] = c
+            layer["cells"][ident] = list(c)
+            layer.setdefault("spots", {})[ident] = spot["id"]
+            moved.append(ident)
+            left.remove((ident, why))
+            break
+    if was_read:
+        keep(layer, place, was_read)
+    return moved, left
+
+
+def cover(world, zone_id, cache):
+    """The drawn faces of a zone in its own cells: Let's Go's model and every placed piece but a gate's (a script opens it)."""
+    if zone_id not in cache:
+        parts = []
+        path = os.path.join(world, "models", "%s.glb" % zone_id)
+        if os.path.isfile(path):
+            parts += unseen.parts(path)
+        path = os.path.join(world, "models", "%s.json" % zone_id)
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                rows = json.load(f)["pieces"]
+            for row in rows:
+                if "gate" not in row:
+                    parts += [(name, unseen.stood(t, row)) for name, t in unseen.parts(os.path.join(world, row["model"]))]
+        cache[zone_id] = [t for name, t in parts if len(t) and not any(k in name.lower() for k in hidden_feet.UNDRAWN)]
+    return cache[zone_id]
+
+
+def judge(world, data, write=True):
+    """Over every written layer of the world (`write` off: only the report). -> [report line]."""
+    with open(os.path.join(_WORLD, "dress.json"), encoding="utf-8") as f:
+        views = json.load(f)["views"]
+    with open(os.path.join(data, "world.json"), encoding="utf-8") as f:
+        maps = {m["id"]: m for m in json.load(f)["maps"]}
+    with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
+        field = json.load(f)
+    folder, out, cache = os.path.join(world, "layers"), [], {}
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            written = json.load(f)
+        changed = False
+        for layer in [written] + written.get("also", []):
+            path = os.path.join(world, "zones", "%s.json" % layer["zone"])
+            place = maps.get(layer.get("firered"))
+            if not os.path.isfile(path) or place is None:
+                continue
+            with open(path, encoding="utf-8") as f:
+                zone = json.load(f)
+            triangles = list(cover(world, layer["zone"], cache))
+            for join in zone.get("joins", []):
+                if os.path.isfile(os.path.join(world, "zones", "%s.json" % join["to"])):
+                    offset = np.array([join["offset"][0], 0, join["offset"][1]], float)
+                    triangles += [t + offset for t in cover(world, join["to"], cache)]
+            if not triangles:
+                continue
+            room = hidden_feet.Room(zone, np.concatenate(triangles), views["target"])
+            view = viewer(zone, layer["firered"], room, views)
+            moved, left = found(layer, place, zone, lambda c, ball: shows(room, c, view(c), ball), field)
+            changed = changed or bool(moved)
+            if moved:
+                out.append("%s: %d moved to where the camera shows them (%s)" % (name[:-5], len(moved), ", ".join("%s %d,%d" % (i, *layer["cells"][i]) for i in moved)))
+            out += ["%s: %s stays hidden at %s: %s" % (layer["firered"], ident, list(layer["cells"][ident]), why) for ident, why in left]
+        if changed and write:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+                json.dump(written, f, separators=(",", ":"))
+    return out

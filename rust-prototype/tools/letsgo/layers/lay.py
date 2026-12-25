@@ -17,6 +17,7 @@ import own_people
 import pads
 import poses
 import plan
+import sight
 
 
 def lay(world, data, read, rows=alias.ROWS, only=None):
@@ -33,7 +34,11 @@ def lay(world, data, read, rows=alias.ROWS, only=None):
     mine = own_people.lay(world, maps)
     mine += pads.keep_rooms_world(world, maps) + met.mend_world(world, data)
     mine += anchors.off_rocks_world(world)      # last: the passes above place people too
-    return "\n".join([plan.report(got)] + left + mine + poses.lay(world, maps) + audience.lay(world))
+    mine += poses.lay(world, maps) + audience.lay(world)
+    gates.mark_ours(world)      # after every pass that places a piece
+    if os.path.isdir(os.path.join(world, "models")) and any(n.endswith(".json") for n in os.listdir(os.path.join(world, "models"))):
+        mine += sight.judge(world, data)      # a world whose pieces stand already (Setup judges after its maker)
+    return "\n".join([plan.report(got)] + left + mine)
 
 
 def _read(world):
