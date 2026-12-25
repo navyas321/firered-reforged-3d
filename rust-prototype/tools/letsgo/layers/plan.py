@@ -11,6 +11,7 @@ import acts
 import boulders
 import alias
 import anchors
+import rooms
 import bands
 import centre
 import doors
@@ -321,6 +322,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
             line["cells"] = got
             for ident, cell in zip(line["events"], got):
                 made.cells[ident] = cell
+    for ident in rooms.own(place, made.cells, zone["walked"] | zone["water"], triggers, held):  # each in the room his own way leads to
+        made.spot_of.pop(ident, None)
     if field:  # again, now that everybody stands where he stays: a walk starts from its actor's own cell
         again = walks.lay(found_walks, place, zone, made, file["rows"])
         laid = walks.Laid(again.walks, laid.named, again.faults)
