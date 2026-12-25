@@ -743,6 +743,10 @@ const FLIGHT_SECS: f32 = 0.45;
 /// How long the follower takes to walk into its place at a battle's start, and how far behind its place it begins, metres.
 const WALK_IN_SECS: f32 = 0.9;
 const WALK_IN_M: f32 = 2.2;
+/// Where a Pokemon walking in still is from its spot, `k` (0 to 1) of the way through.
+fn walk_in_off(_side: usize, k: f32) -> Vec3 {
+    Vec3::Z * (-(1. - k) * WALK_IN_M)
+}
 
 /// Which clip of the ball the stage plays, and (in `Player::ball_clip`) how far into it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1368,6 +1372,8 @@ pub(super) struct Player {
     /// How far each side's Pokemon has stepped (negative: back) toward the other side, in metres: a GHOST dodging a ball.
     /// Apart from `body`, which a move's look owns.
     pub lunge: [f32; 4],
+    /// Where each side's Pokemon still is away from its spot while the follower walks in (stage metres, from `walk_in_off`).
+    pub enter: [Vec3; 4],
     /// Where each side's Pokemon is away from its spot while ALLY SWITCH slides the two allies (world metres, added by the models).
     pub slide: [Vec3; 4],
     /// Each side's Pokemon is walking in (its walking clip plays): the player's own follower coming up to its place.
@@ -2552,7 +2558,7 @@ impl Player {
                 let k = (self.t / WALK_IN_SECS).min(1.);
                 for b in self.out_with(*side).to_vec() {
                     self.inside[b] = 0.;
-                    self.lunge[b] = -(1. - k) * WALK_IN_M;
+                    self.enter[b] = walk_in_off(*side, k);
                     self.walking[b] = k < 1.;
                 }
                 if *side == 0 && self.staged {
@@ -5141,6 +5147,29 @@ fainted!".into(), id: None },
         assert!(secs > 2.0, "a button already down at the start hurries nothing: {secs:.2} s");
     }
 
+    /// The follower walks in from the player's own side (BUG-5e1a7b52: it started 2.2 m toward the foe and slid back, its face to the foe):
+    /// all the way it only comes nearer the foe, and it never passes into RED.
+    #[test]
+    fn a_follower_walks_in_from_reds_side_toward_the_foe_and_clear_of_red() {
+        use super::super::battle_stage::Layout;
+        for double in [false, true] {
+            let layout = Layout { double, ..Layout::default() };
+            let red = layout.person(0);
+            for &(b, side) in if double { &[(0, 0), (2, 0), (1, 1), (3, 1)][..] } else { &[(0, 0), (1, 1)][..] } {
+                let (spot, foe) = (layout.battler(b), layout.battler(1 - side));
+                let mut last = f32::MAX;
+                for step in 0..=60 {
+                    let at = spot + walk_in_off(side, step as f32 / 60.);
+                    let far = (at - foe).xz().length();
+                    assert!(far < last, "double {double}, battler {b}, step {step}: it walks away from the foe ({far:.2} after {last:.2})");
+                    last = far;
+                    assert!(side != 0 || (at - red).xz().length() >= 0.6, "double {double}, battler {b}, step {step}: inside RED");
+                }
+                assert_eq!(walk_in_off(side, 1.), Vec3::ZERO, "it ends on its spot");
+            }
+        }
+    }
+
     /// The follower beside the player that fights first walks into its place: no ball is ever drawn for it, no "Go!" line is said, its
     /// walking clip plays and it ends standing in its place (lunge 0) before the buttons; the others' openings keep their ball.
     #[test]
@@ -5159,7 +5188,7 @@ fainted!".into(), id: None },
             }
         }
         assert!(p.choosing() && !ball && walked && !said_go, "ball {ball} walked {walked} go {said_go}");
-        assert!(p.lunge[0] == 0. && !p.walking[0] && p.inside[0] == 0., "it stands in its place");
+        assert!(p.enter[0] == Vec3::ZERO && p.lunge[0] == 0. && !p.walking[0] && p.inside[0] == 0., "it stands in its place");
         // Not following: the usual throw.
         let mut q = Player::default();
         q.begin(start_beats_entering(&opening, "BULBASAUR", &[], false, false));
