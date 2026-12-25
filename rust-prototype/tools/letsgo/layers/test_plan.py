@@ -429,3 +429,20 @@ def test_a_gate_row_stands_a_barrier_until_its_flag(tmp_path):
     plan.write(got, str(tmp_path / "lg"))
     out = json.loads((tmp_path / "lg" / "layers" / "made002.json").read_text(encoding="utf-8"))
     assert out["gates"] == [{"cells": [[1, 1]], "model": None, "make": "barrier", "opens": [{"flag": 128, "set": True}], "shut": True}]
+
+
+def test_the_walks_are_laid_where_each_person_ends_up(tmp_path, monkeypatch):
+    """Cinnabar Gym: Zac was moved after his walk was laid, and walked from the cell he had left."""
+    import anchors
+    import walks
+    from test_walks import FIELD
+
+    def moved(place, cells, *a):
+        if "npc:1" in cells:
+            cells["npc:1"] = (2, 1)
+        return []
+
+    monkeypatch.setattr(anchors, "workable", moved)
+    monkeypatch.setattr(walks, "lay", lambda found, place, zone, made, rows=(): walks.Laid([{"actor": 1, "seen": made.cells.get("npc:1")}], [], []))
+    got = world(tmp_path, field=FIELD)
+    assert got.places["made_house"].walks == [{"actor": 1, "seen": (2, 1)}]
