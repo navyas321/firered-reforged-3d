@@ -5511,15 +5511,15 @@ pub(super) fn pair_turn_seen(angle: f32, red: [f32; 2], other: [f32; 2], sees: i
     }
     pair_turn_to(angle, red, other, -first.signum()).filter(|&turn| sees(turn)).unwrap_or(0.)
 }
-/// Whether no line from `eye` to one of `heads` runs under the solid height of a cell it crosses (`tops`, the camera's own measure,
+/// Whether no line from `eye` to one of `heads` runs under the solid height of a cell it crosses (`top`, the camera's own measure,
 /// D-1561): from 0.8 off the head, so his own cell's eave hides nobody. A few hundred look-ups, so it may be asked every frame.
-pub(super) fn heads_seen(tops: &std::collections::HashMap<Cell, f32>, eye: Vec3, heads: &[Vec3]) -> bool {
+pub(super) fn heads_seen(top: impl Fn(Cell) -> Option<f32>, eye: Vec3, heads: &[Vec3]) -> bool {
     heads.iter().all(|&head| {
         let way = eye - head;
         let steps = (way.length() * 10.).ceil() as i32;
         (8..steps).all(|k| {
             let p = head + way * (k as f32 / steps as f32);
-            tops.get(&Cell(p.x.round() as i32, p.z.round() as i32)).is_none_or(|&top| p.y >= top)
+            top(Cell(p.x.round() as i32, p.z.round() as i32)).is_none_or(|top| p.y >= top)
         })
     })
 }
@@ -5587,16 +5587,31 @@ pub(super) mod scene_rig {
         let (red, oak) = ([9., 0.], [9., 1.]);
         let heads = [Vec3::new(9., HEAD, 0.), Vec3::new(9., HEAD, 1.)];
         let turned = |standing: &std::collections::HashMap<Cell, f32>| {
-            pair_turn_seen(0., red, oak, |turn| heads_seen(standing, eye_of(sighting_goal(heads[0], heads[1]), boom_direction(turn, 32f32.to_radians()), 10.5, |_, _| 0.), &heads))
+            pair_turn_seen(0., red, oak, |turn| heads_seen(|c| standing.get(&c).copied(), eye_of(sighting_goal(heads[0], heads[1]), boom_direction(turn, 32f32.to_radians()), 10.5, |_, _| 0.), &heads))
         };
         let first = pair_turn(0., red, oak);
         assert!(first > 0., "the eye swings east first: {first}");
         assert_eq!(turned(&Default::default()), first, "nothing stands there");
         let blue: std::collections::HashMap<Cell, f32> = house(12, 15).collect();
-        assert!(!heads_seen(&blue, eye_of(sighting_goal(heads[0], heads[1]), boom_direction(first, 32f32.to_radians()), 10.5, |_, _| 0.), &heads), "OAK behind BLUE's roof");
+        assert!(!heads_seen(|c| blue.get(&c).copied(), eye_of(sighting_goal(heads[0], heads[1]), boom_direction(first, 32f32.to_radians()), 10.5, |_, _| 0.), &heads), "OAK behind BLUE's roof");
         assert_eq!(turned(&blue), -first, "the other side");
         let both: std::collections::HashMap<Cell, f32> = house(12, 15).chain(house(4, 7)).collect();
         assert_eq!(turned(&both), 0., "both sides hide him: no turn");
+    }
+
+    /// The cost, as a count and not a clock: a turn's choice reads the height map once each tenth of a tile along its lines, and it
+    /// has at most four of them (two heads, two sides).
+    #[test]
+    fn the_sight_test_reads_the_height_map_a_bounded_number_of_times() {
+        let heads = [Vec3::new(9., HEAD, 0.), Vec3::new(9., HEAD, 1.)];
+        for standing in [None, Some(100.)] {
+            let reads = std::cell::Cell::new(0);
+            pair_turn_seen(0., [9., 0.], [9., 1.], |turn| {
+                let eye = eye_of(sighting_goal(heads[0], heads[1]), boom_direction(turn, 32f32.to_radians()), 10.5, |_, _| 0.);
+                heads_seen(|_| { reads.set(reads.get() + 1); standing }, eye, &heads)
+            });
+            assert!((1..=4 * 110).contains(&reads.get()), "{standing:?}: {}", reads.get());
+        }
     }
 
     #[test]
@@ -6666,7 +6681,7 @@ pub(super) fn animate(
             pair_turn_seen(p.angle, [s.displayed.x, s.displayed.z], at, |turn| {
                 solid.as_deref().filter(|_| made.is_some()).is_none_or(|solid| {
                     let eye = eye_of(sighting_goal(red, other), boom_direction(p.angle + turn, pitch), frame_boom, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
-                    heads_seen(&solid.tops, eye, &[red, other])
+                    heads_seen(|cell| solid.tops.get(&cell).copied(), eye, &[red, other])
                 })
             })
         });
