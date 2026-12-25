@@ -1145,11 +1145,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
         out.color = vec4<f32>((lit + edge) * lg.tune.z, out.color.a);
     }
-    // The models sit in the scene's light (`white.z`, set from the hour by `letsgo_material::dim_models`): the floor that holds them up
-    // at night is taken off, so a person, a Pokemon or a tree is as dark as the ground beside it.
-    if (lg.kind == KIND_CHAR || lg.kind == KIND_TREE || (lg.flags & F_FOLIAGE) != 0u) {
-        out.color = vec4<f32>(out.color.rgb * (1.0 - lg.white.z), out.color.a);
-    }
     // The evolution scene's white: the lit colour drawn all white (alpha kept).
     if (lg.white.x > 0.0) {
         out.color = vec4<f32>(mix(out.color.rgb, vec3<f32>(1.0), clamp(lg.white.x, 0.0, 1.0)), out.color.a);
