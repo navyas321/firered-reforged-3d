@@ -515,7 +515,10 @@ impl Laid {
 
     /// FireRed's cell `at` of `place` on its zone as it is, walked or not (a floor change, a door); `at` for a place that is not laid.
     pub fn exact(&self, place: &str, at: Cell) -> Cell {
-        self.known.get(place).and_then(|k| plan_cell(k, at)).unwrap_or(at)
+        // FireRed's warp that the maker stood a door for is that door: a lift's ride ends there, not where the nearest anchor would put it.
+        let made = self.layers.iter().filter(|l| l.firered == place && !OWN_PLACES.iter().any(|p| p.0 == place));
+        let door = made.flat_map(|l| &l.doors_made).find(|d| cell_of(&d.event) == Some(at)).map(|d| d.cell);
+        door.or_else(|| self.known.get(place).and_then(|k| plan_cell(k, at))).unwrap_or(at)
     }
 
     /// The way back: FireRed's cell for the zone's cell `at` (what `getplayerxy` hands a script), by the nearest pair on the zone.
