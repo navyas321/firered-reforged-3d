@@ -73,6 +73,9 @@ pub(super) fn sea_out(m: &firered_native_prototype::Map, sides: &[Side]) -> Opti
 /// (scenery_loaded.rs). Its `MapPiece` stays the one of no map, so that every rebuild makes the zones anew.
 #[derive(Component)]
 pub(super) struct ZonePiece(pub u64);
+/// A made zone's own model: its ground, banks and walls, one mesh over wide ground, that no rule for things in a lens may hide.
+#[derive(Component)]
+pub(super) struct ZoneModel;
 
 /// Which of the made world's drawn things a root is (its zone, file and place in the zone, not where the zone lies from the player's):
 /// a redraw keeps the root that is already standing.
@@ -307,6 +310,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let mut root = c.spawn((super::presentation::geo(), ZonePiece(super::presentation::map_tag(&m.id)), Stood(key), SceneRoot(scene), at));
                     if beside {
                         root.insert(Neighbour);
+                    }
+                    if p.file == model {
+                        root.insert(ZoneModel);
                     }
                     if let Some(thing) = thing {
                         root.insert(thing);
