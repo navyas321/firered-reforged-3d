@@ -5169,3 +5169,18 @@ def test_navel_rock_wears_the_cave_s_pieces_under_a_grey_stone_s_picture(tmp_pat
     assert at('grass001_t004d01') == (150, 165, 180, 255)
     assert at('cliff001_01_t004d01') == (10, 20, 60, 255), 'the world has no picture for the cliff here: it stays'
     assert at('kept') == (10, 20, 60, 255)
+
+
+def test_grass_on_bare_stone_lies_in_the_brown_ground_and_stands_its_tufts(monkeypatch):
+    """Mt. Ember (37..39,10): FireRed's three grass cells wore the mountain dress's floor, Victory Road's cave floor, grey with no grass."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        entry = json.load(f)['kinds']['mountain']
+    assert entry['tuft']['from'] == 'road003'
+    monkeypatch.setattr(make_zone, 'edge_source', lambda *a: None)
+    monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [('brown', {'rock': (3, None, 1.0)})])
+    monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: (None, None, 'falls'))
+    worn = make_zone.ground_wear('romfs', 'world', 'work', entry, dict(edges={}))
+    assert [(d, w['grass']) for d, w in worn if 'grass' in w] == [('brown', (3, None, 1.0))]
+    zone = dict(zone='isle', kind='route', cells=['.....'], floor=['rgggr'], floor_kinds={'g': 'grass', 'r': 'rock'})
+    out = make_zone.dressed(zone, dict(floor={'ground': 'g'}, wall='w', tuft=('t', 0.01)), ground=False)
+    assert sorted(int(r['at'][0]) for r in out if r['model'] == 't') == [1, 1, 2, 2, 3, 3]

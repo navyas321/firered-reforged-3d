@@ -2346,6 +2346,12 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
         big = FLOWER_SIZE
         out += [dict(model=uri, at=[x + 0.5, round(height(x, z) + 0.014 + (lift - 0.014) * big, 4), z + 0.5], turn=(x * 3 + z) % 4 * 90, scale=[big] * 3, dress=True)
                 for x, z in zone.get('flowers', ())]
+    if dress.get('tuft'):      # two to a grass cell, apart and turned by the cell
+        uri, lift = dress['tuft']
+        kinds, floor = zone.get('floor_kinds', {}), zone.get('floor', ())
+        out += [dict(model=uri, at=[x + dx, round(height(x, z) + lift, 4), z + dz], turn=(x * 3 + z + n) % 4 * 90, scale=[1, 1, 1], dress=True)
+                for z, row in enumerate(floor) for x, c in enumerate(row) if kinds.get(c) == 'grass' and cells[z][x] not in '#~ '
+                for n, (dx, dz) in enumerate(((0.3, 0.35), (0.7, 0.7)))]
     edges, walls = dress.get('edges', {}), zone.get('walls')
     if not walls and dress.get('rock') and edges:      # a cave: every shut cell is rock
         walls = [''.join('r' if c == '#' else ' ' for c in row) for row in cells]
@@ -3398,6 +3404,11 @@ def kind_dress(romfs, world, work, kind):
         if made:
             extra['litter'] = made
             files |= theirs
+    if 'tuft' in entry:
+        made, theirs = flower_piece(romfs, world, work, entry['tuft'])
+        if made:
+            extra['tuft'] = made
+            files |= theirs
     if not kind.startswith('room') and 'flower' in table:
         made, theirs = flower_piece(romfs, world, work, table['flower'])
         if made:
@@ -3537,7 +3548,10 @@ def ground_wear(romfs, world, work, entry, table):
         let_go(source)
     water, settings, folder_ = made_ice.falls()
     out.append(((water, settings, Pictures(world, folder_)), {'waterfall': (0, None, 0.5)}))
-    return out + kind_ground(romfs, world, work, entry, table)
+    out += kind_ground(romfs, world, work, entry, table)
+    if 'tuft' in entry:      # grass on bare stone: its cells lie in the place's own brown ground, and the tufts stand on them
+        out += [(donor, {'grass': wear['rock']}) for donor, wear in out if 'rock' in wear]
+    return out
 
 
 def room_wear(romfs, world, work, asked):
