@@ -371,8 +371,11 @@
       {"cells": [27, 4, 1, 1], "from": "r025r0101", "part": "chair08_1"},
       {"cells": [18, 4, 1, 1], "from": "r025r0101", "part": "chair08_1"},
       {"cells": [24, 11, 1, 1], "from": "r025r0101", "part": "chair08_1"}],
+    "route16_gate_1f": [
+      {"cells": [10, 15, 2, 3], "from": "t011r0402", "part": "stairsup_1", "turn": 270}],
     "trainer_tower_lobby": [
       {"cells": [10, 1, 2, 2], "from": "t011r0402", "part": "stairsup_1", "turn": 270},
+      {"cells": [10, 3, 2, 1], "rule": "rail"},
       {"cells": [0, 10, 1, 1], "rule": "counter"},
       {"cells": [2, 8, 2, 2], "from": "r025r0101", "part": "machine01"},
       {"cells": [4, 8, 2, 0], "from": "s001r0101", "part": "wall_moniter4", "wall": true},
