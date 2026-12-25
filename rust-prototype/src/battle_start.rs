@@ -1,5 +1,5 @@
 //! A battle's start over the field's picture (BL-3233), as Let's Go starts one (the owner's reference video, 1:18 to 1:22):
-//! three POKe BALL rings stand over the picture, the picture is pulled sideways into streaks, the screen goes to white, and the
+//! three POKe BALL rings stand over the picture in fire colours, the picture is pulled sideways into streaks, the screen goes to white, and the
 //! white is drawn off to the right (or fades). The director (`battle_director::Fx`) says which piece is playing and how far
 //! into it; this is one full-window node over the whole screen, drawn by a small shader that reads the scene's picture the way
 //! the field poison's mosaic does (mosaic.rs), spawned only while a piece plays. It is the game's own drawing, no picture
@@ -21,7 +21,7 @@ pub(crate) const WGSL: &str = r#"
 
 // grow, smear, white, wipe
 @group(1) @binding(0) var<uniform> p: vec4<f32>;
-// on the field's picture (1) or not, the window's aspect, seconds
+// on the field's picture (1) or not, the window's aspect, seconds, how far the field has gone into the fire ramp
 @group(1) @binding(1) var<uniform> f: vec4<f32>;
 @group(1) @binding(2) var<uniform> deep: vec4<f32>;
 @group(1) @binding(3) var<uniform> fire: vec4<f32>;
@@ -59,10 +59,21 @@ fn rings(uv: vec2<f32>) -> f32 {
     return a * smoothstep(0.0, 0.1, p.x);
 }
 
+// The fire ramp of the opening, by how bright the picture is there: deep red, fire red, orange (the versus shot's colours).
+fn fire_ramp(c: vec3<f32>) -> vec3<f32> {
+    let lum = dot(c, vec3<f32>(0.30, 0.59, 0.11));
+    var heat = mix(deep.rgb, fire.rgb, smoothstep(0.0, 0.45, lum));
+    heat = mix(heat, orange.rgb, smoothstep(0.35, 0.8, lum));
+    return heat * (0.55 + 0.75 * lum);
+}
+
+// The picture going from its own colours into the fire ramp (f.w) over the rings' part, one colour language from there on;
+// the rings over it in the ramp's brightest colour from their first frame.
 fn field_with_rings(uv: vec2<f32>) -> vec3<f32> {
-    let base = textureSampleLevel(scene, scene_sampler, clamp(uv, vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).rgb;
-    // Pale warm white with an orange cast, about 55 per cent opaque.
-    let ring = mix(warm.rgb, orange.rgb, 0.25);
+    let own = textureSampleLevel(scene, scene_sampler, clamp(uv, vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).rgb;
+    let base = mix(own, fire_ramp(own), f.w);
+    // About 55 per cent opaque.
+    let ring = fire_ramp(vec3<f32>(1.0));
     return mix(base, ring, rings(uv) * 0.55);
 }
 
@@ -88,15 +99,10 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
         sum = sum + field_with_rings(vec2<f32>(uv.x + k * 2.0 * span, uv.y));
     }
     let avg = sum / f32(taps);
-    // Pulled toward fire red and orange as it streaks, brightening to the warm light before the white.
-    let lum = dot(avg, vec3<f32>(0.30, 0.59, 0.11));
-    var heat = mix(deep.rgb, fire.rgb, smoothstep(0.0, 0.45, lum));
-    heat = mix(heat, orange.rgb, smoothstep(0.35, 0.8, lum));
-    heat = heat * (0.55 + 0.75 * lum);
+    // Fire red and orange already (field_with_rings), brightening to the warm light before the white.
     // (Each row has its own brightness, steady: it never re-rolls, so nothing flickers.)
     let streak = hash(row);
-    let hot = mix(heat, warm.rgb * (0.7 + 0.5 * streak), pow(p.y, 2.5) * (0.35 + 0.65 * streak));
-    var fired = mix(avg, hot, clamp(p.y * 2.5, 0.0, 1.0));
+    var fired = mix(avg, warm.rgb * (0.7 + 0.5 * streak), pow(p.y, 2.5) * (0.35 + 0.65 * streak));
     // A band of cream light grows at 0.56 of the height (the versus shot's band at the challenger's knees), then swells to fill the screen.
     let band = exp(-pow((uv.y - 0.56) / (0.03 + 0.10 * p.y), 2.0) / 2.0);
     fired = mix(fired, cream.rgb, band * smoothstep(0.0, 0.6, p.y) * 0.9);
@@ -157,7 +163,8 @@ impl StartMaterial {
     }
     fn show(&mut self, p: FxParams, aspect: f32, secs: f32) {
         self.params = Vec4::new(p.grow, p.smear, p.white, p.wipe);
-        self.flags = Vec4::new(if p.field { 1. } else { 0. }, aspect, secs, 0.);
+        // (The rings' part runs `grow` from 0 to a half.)
+        self.flags = Vec4::new(if p.field { 1. } else { 0. }, aspect, secs, (p.grow * 2.).clamp(0., 1.));
     }
 }
 
@@ -258,4 +265,39 @@ pub(super) fn update(
         ))
         .id();
     fx.running = Some((node, material));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WGSL;
+
+    /// The body of the shader function `name`.
+    fn body(name: &str) -> &'static str {
+        let from = WGSL.split(&format!("fn {name}(")).nth(1).unwrap_or_else(|| panic!("the shader has no {name}"));
+        from.split("\n}").next().unwrap()
+    }
+
+    // The owner, 12-24: the opening showed two colour languages, sky blue with the balls and then red fire. One: what stands
+    // under the rings goes through the fire ramp of the streaks, from the first frame.
+    // No sudden turn: the field goes from its own colours into the ramp over the rings' part (the director's `grow` 0 to a
+    // half), and is all of it from the smear's first frame on. Wild and trainer openings play the same parts.
+    #[test]
+    fn the_field_goes_into_the_fire_ramp_over_the_rings_part() {
+        let turned = |grow: f32| {
+            let mut m = super::StartMaterial::new(Default::default());
+            m.show(super::FxParams { field: true, grow, smear: 0., white: 0., wipe: -1. }, 16. / 9., 0.);
+            m.flags.w
+        };
+        assert_eq!([turned(0.), turned(0.25), turned(0.5), turned(1.)], [0., 0.5, 1., 1.]);
+    }
+
+    #[test]
+    fn the_rings_stand_over_the_picture_in_the_fire_ramp() {
+        assert!(body("field_with_rings").contains("mix(own, fire_ramp(own), f.w)"), "the picture under the rings keeps its own colours");
+        assert!(body("field_with_rings").contains("fire_ramp(vec3<f32>(1.0))"), "the rings are not drawn in the ramp's colour");
+        let ramp = body("fire_ramp");
+        for colour in ["deep.rgb", "fire.rgb", "orange.rgb"] {
+            assert!(ramp.contains(colour), "{colour} is not on the ramp");
+        }
+    }
 }
