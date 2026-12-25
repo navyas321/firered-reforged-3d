@@ -492,7 +492,8 @@ def turns(place, cells, floor, faced):
         face, here = sides.get(faced.get(ident)), cells.get(ident)
         if face is None or here is None or int(n.get("trainer_sight") or 0) <= 0:
             continue
-        ahead = lambda way: (here[0] + way[0], here[1] + way[1]) in floor
+        taken = {tuple(c) for i, c in cells.items() if i != ident and not i.startswith("trigger:")}      # one who sees somebody's back sees no floor
+        ahead = lambda way: (here[0] + way[0], here[1] + way[1]) in floor - taken
         found = None if ahead(face) else next((way for way in ways(n.get("movement")) if ahead(way)), None)
         if found:
             yield ident, next(name for name, way in sides.items() if way == found)

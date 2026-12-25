@@ -899,3 +899,13 @@ def test_a_trainer_turned_into_a_late_wall_is_turned_to_floor_firered_has():
     open_ = {"cells": {"npc:1": [2, 0]}, "faces": {"npc:1": "west"}}
     close.seen_again(open_, fr, zone)
     assert open_["faces"] == {"npc:1": "west"}, "a turn that sees floor stands"
+
+
+def test_a_trainer_turned_onto_somebody_is_turned_to_floor():
+    """S.S. Anne's Lamar (12-25): turned south, onto the trainer below, with floor to the side FireRed's way has."""
+    fr = {"id": "made", "tiles": [[0] * 5] * 4, "cells": [0] * 20,
+          "npcs": [{"local_id": 1, "at": [2, 1], "movement": "MOVEMENT_TYPE_FACE_RIGHT", "trainer_sight": "2", "graphics": "OBJ_EVENT_GFX_BOY"}]}
+    zone = {"cells": ["....."] * 4, "spots": []}
+    layer = {"cells": {"npc:1": [2, 1], "npc:2": [2, 2]}, "faces": {"npc:1": "south"}}
+    close.seen_again(layer, fr, zone)
+    assert layer["faces"] == {"npc:1": "east"} and layer["cells"]["npc:1"] == [2, 1]
