@@ -2977,27 +2977,15 @@ pub(super) fn hud_style(
     mut hud_hidden: Local<bool>,
     mut last: Local<Option<(bool, bool)>>,
     director: Res<super::battle_director::Director>,
-    mut cards_hidden: Local<(bool, bool)>,
     mut log_vis: Query<&mut Visibility, With<battle_screen::LogBox>>,
-    (cards, parts): (Query<(&battle_screen::MonImage, &ChildOf)>, Query<(Entity, &battle_screen::CardPart)>),
+    parts: Query<(Entity, &battle_screen::CardPart)>,
 ) {
     // No line up in the opening: no box (an empty one showed as a grey bar in the wipe).
-    let empty = screen.active && ((director.opening() && !director.player.showing_line()) || director.player.line_cleared);
+    let empty = screen.active && ((screen.integrated && !director.directing()) || (director.opening() && !director.player.showing_line()) || director.player.line_cleared);
     for mut v in &mut log_vis {
         let want = if empty { Visibility::Hidden } else { Visibility::Inherited };
         if *v != want {
             *v = want;
-        }
-    }
-    // The battle's name cards are not drawn over a trainer's opening shots (the pose, the versus, the close and the mid shot).
-    let cut = screen.active && director.player.view.is_some_and(|v| v.is_cut());
-    // A scripted battle (scripted_battle.rs) has no Pokemon of the player's: its card is not drawn at all.
-    let lesson = screen.active && screen.demo.is_some();
-    if (cut, lesson) != *cards_hidden {
-        *cards_hidden = (cut, lesson);
-        for (image, parent) in &cards {
-            let hide = cut || (lesson && image.0 == 0);
-            c.entity(parent.parent()).try_insert(if hide { Visibility::Hidden } else { Visibility::Inherited });
         }
     }
     let on = enabled(&p, &stages);

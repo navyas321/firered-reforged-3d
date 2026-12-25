@@ -1602,12 +1602,13 @@ impl Player {
         self.tasks_not_ours = not_ours;
         // (A trainer's opening sounds the party balls ahead of its rings; a sound takes no time.)
         self.over_field = matches!(beats.iter().find(|b| !matches!(b, Beat::Sound(..))), Some(Beat::Fx(Fx::Rings)));
-        // A trainer's opening throws its Pokemon out (a wild foe is on the stage from the start): until then its card stays away, and both ball
-        // rows show.
+        // An opening throws its Pokemon out (a wild foe is on the stage from the start): until then their cards stay away, and a trainer battle's
+        // ball rows show.
         for beat in &beats {
             let out: Vec<usize> = match beat {
                 Beat::LineOut(_, side) if *side & 1 == 1 => vec![1, 3],
-                Beat::SendOut(m, _) if m.side & 1 == 1 => vec![m.side],
+                Beat::LineOut(..) => vec![0, 2],
+                Beat::SendOut(m, _) => vec![m.side],
                 _ => continue,
             };
             for side in out {
@@ -3045,9 +3046,17 @@ pub(super) fn setup(mut c: Commands) {
     ));
 }
 
-/// Whether battler `b`'s name card is out of sight this frame, its slide gone `share` of the way.
-pub(super) fn card_away(director: &Director, _integrated: bool, _lesson: bool, b: usize, share: f32) -> bool {
-    share >= 1. || director.player.unsent[b] || director.player.boxes_hidden[b]
+/// Whether battler `b`'s name card is out of sight this frame, its slide gone `share` of the way. The one place that says so (BUG-5e1a7b47: it was
+/// said twice, and this one's answer, written every frame, undid the other's): no card before its Pokemon is out, none while a world battle's
+/// opening has not begun (`integrated`: the frame the battle becomes active is one ahead of the director), none over a trainer's cut shots, and
+/// none of the player's in a scripted battle (`lesson`), which has no Pokemon of the player's.
+pub(super) fn card_away(director: &Director, integrated: bool, lesson: bool, b: usize, share: f32) -> bool {
+    share >= 1.
+        || (integrated && !director.directing())
+        || director.player.view.is_some_and(|v| v.is_cut())
+        || (lesson && b == 0)
+        || director.player.unsent[b]
+        || director.player.boxes_hidden[b]
 }
 
 /// Whether a world battle's directing (its opening over the field's picture) begins now: not while the field poison's pulse is asked for
