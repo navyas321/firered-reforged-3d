@@ -3355,13 +3355,6 @@ mod tests {
         assert!(body.contains("let lit"), "the light lines follow");
     }
 
-    /// D-1017: the cap the fade writes for the shader is 85 percent under an open sky and the whole of it in a cave (a map with no sky), read
-    /// from the bytes `upload_fade` writes, through the real `fade` system on the real maps: Viridian Forest (a route under the sky) and
-    /// Mt. Moon 1F (MAP_TYPE_UNDERGROUND on the cave tileset, not `indoor`, so the fade acts there).
-    #[test]
-    fn the_fade_may_thin_by_85_percent_under_the_sky_and_completely_in_a_cave() {
-        use super::*;
-
     /// BUG-7a1f75ef: a material whose picture never comes is never made ready, so its mesh is never drawn.
     #[test]
     fn a_picture_that_never_comes_still_leaves_something_to_draw_with() {
@@ -3379,6 +3372,14 @@ mod tests {
         assert!(matches!(server.load_state(&lost), bevy::asset::LoadState::Failed(_)), "the file is not there");
         assert!(app.world().resource::<Assets<Image>>().get(&lost).is_some(), "and there is a picture to draw with");
     }
+
+    /// D-1017: the cap the fade writes for the shader is 85 percent under an open sky and the whole of it in a cave (a map with no sky), read
+    /// from the bytes `upload_fade` writes, through the real `fade` system on the real maps: Viridian Forest (a route under the sky) and
+    /// Mt. Moon 1F (MAP_TYPE_UNDERGROUND on the cave tileset, not `indoor`, so the fade acts there).
+    #[test]
+    fn the_fade_may_thin_by_85_percent_under_the_sky_and_completely_in_a_cave() {
+        use super::*;
+
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         for (map, closed, cap, at) in [("viridian_forest", false, 0.85f32, (10., 10.)), ("mt_moon_1f", true, 1.0f32, (18., 36.))] {
             assert_eq!(world.map(map).closed_over(), closed, "{map}");
