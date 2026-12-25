@@ -16,9 +16,9 @@
 //! `--promo <dir>` (receipts 12-06 #21, design PROMO-start S1 to S3, one take): the same scene filmed for the showcase reel. PIKACHU is
 //! in the team and follows RED, Route 25's trainers are beaten (as a player who came along it has them); RED walks on Route 25 to the
 //! cottage's door and in (S1, S2), then up to BILL the CLEFAIRY, to the computer and so on, each spot walked to by the game's own way-finding (route.rs) instead of being set down; the scene plays as above (S3). Every
-//! frame from the first step on Route 25 to the S.S. TICKET's line (and TICKET_TAIL frames after it) is saved as `<dir>/frame-NNNNN.png` (a frame the door's
+//! frame from the first step on Route 25 to BILL the man standing in the room is saved as `<dir>/frame-NNNNN.png` (a frame the door's
 //! fade covers wholly is not: it is black). Run as `--bill-smoke --actor-scenes --promo <dir> --fps 30 --hour 13` (each frame is 1/30 s of
-//! the game, whatever a frame costs to draw and save); the window is PROMO_SIZE, 1920 x 1080 (main.rs). The run ends TICKET_TAIL frames after the ticket's line is pictured, once every frame asked for
+//! the game, whatever a frame costs to draw and save); the window is PROMO_SIZE, 1920 x 1080 (main.rs). The run ends after BILL the man is pictured, once every frame asked for
 //! is on disk; a frame that could not be saved fails it.
 use super::{field_screen, persistence, Simulation};
 use bevy::prelude::*;
@@ -90,8 +90,6 @@ pub(super) struct BillSmoke {
     camera_cells: Vec<[f32; 2]>,
     /// The player was seen on Route 25 before the cottage (the door's warp brought him in).
     via_door: bool,
-    /// The frame the ticket's line was pictured (the take ends TICKET_TAIL after it).
-    ticket_at: Option<u32>,
     /// `--promo <dir>`: the folder the take's frames go to.
     promo: Option<PathBuf>,
     /// The take has begun (Route 25 is drawn): every frame from here is saved.
@@ -135,8 +133,6 @@ pub(super) fn film_dir(args: &[String], needs: &[(&str, &str)]) -> Result<Option
     Ok(Some(PathBuf::from(dir)))
 }
 
-/// Frames the take goes on after the ticket's line is pictured: the reel's cut runs to 45 frames past it.
-const TICKET_TAIL: u32 = 90;
 /// The take's frames: 1920 x 1080 (the window main.rs opens for `--promo`, its scale factor held at 1), the reel's size.
 pub(super) const PROMO_SIZE: (u32, u32) = (1920, 1080);
 /// The take starts this many steps of the game's own way-finding from the cell below the door (about four seconds of walking).
@@ -482,12 +478,16 @@ pub(super) fn drive(
                 sm.check("BILL the man stands at (7, 6)", person(BILL_MAN).is_some_and(|a| a.present && (s.world.laid.is_some() || a.at == Cell(7, 6))), String::new());
                 shot(sm, &mut c, 4);
             }
-            // The take walks to him for the S.S. TICKET; the plain smoke is set down beside him.
-            if sm.promo.is_some() && sm.t == 150 {
-                let by = person(BILL_MAN).filter(|_| s.world.laid.is_some()).map_or(BY_BILL, |a| a.at.offset(SOUTH));
-                sm.approach = Some((by, NORTH));
-                sm.next(Stage::Ticket);
-            } else if sm.t == 150 {
+            // The take ends here (S3: BILL the man stands in the room), once every frame it asked for is on disk.
+            if sm.promo.is_some() && sm.t >= 150 {
+                sm.rolling = false;
+                if sm.saved + sm.unsaved.len() as u32 == sm.asked {
+                    sm.check("every frame of the take is on disk", sm.unsaved.is_empty() && sm.saved > 0, format!("{} saved of {}: {:?}", sm.saved, sm.asked, sm.unsaved));
+                    finish(sm, &path, &session, &mut exit);
+                }
+                return;
+            }
+            if sm.t == 150 {
                 s.place(MAP, BY_BILL, Some(NORTH));
                 sm.next(Stage::Ticket);
             }
@@ -497,22 +497,9 @@ pub(super) fn drive(
             if sm.t < 60 {
                 return;
             }
-            // The take ends here: TICKET_TAIL frames after the ticket's line was pictured, once every frame it asked for is on disk.
-            if sm.promo.is_some() && sm.ticket_at.is_some_and(|at| sm.frames >= at + TICKET_TAIL) {
-                sm.rolling = false;
-                if sm.saved + sm.unsaved.len() as u32 == sm.asked {
-                    sm.check("every frame of the take is on disk", sm.unsaved.is_empty() && sm.saved > 0, format!("{} saved of {}: {:?}", sm.saved, sm.asked, sm.unsaved));
-                    let ticket = session.data.ids.get("ITEM_SS_TICKET").copied();
-                    let held = ticket.is_some_and(|id| session.data.pocket(id).is_some_and(|p| session.state.bag.pockets[p].iter().any(|slot| slot.item == id && slot.quantity == 1)));
-                    sm.check("the S.S. TICKET is in the BAG", held, String::new());
-                    finish(sm, &path, &session, &mut exit);
-                }
-                return;
-            }
             // The ticket's line is held a moment, for its picture, before it is read on.
             if !sm.taken[5] && text.as_deref().is_some_and(|l| l.contains("s.s. ticket") && l.contains("received")) {
                 shot(sm, &mut c, 5);
-                sm.ticket_at = Some(sm.frames);
                 sm.last_press = sm.frames + 40;
             }
             if ready && (reading || (idle && !sm.begun)) {
@@ -522,7 +509,7 @@ pub(super) fn drive(
             if sm.begun && !idle {
                 sm.running = true;
             }
-            if sm.running && idle && sm.promo.is_none() {
+            if sm.running && idle {
                 let ticket = session.data.ids.get("ITEM_SS_TICKET").copied();
                 let in_key_items = ticket.is_some_and(|id| session.data.pocket(id).is_some_and(|p| session.state.bag.pockets[p].iter().any(|slot| slot.item == id && slot.quantity == 1)));
                 sm.check("the S.S. TICKET is in the BAG", in_key_items, String::new());
