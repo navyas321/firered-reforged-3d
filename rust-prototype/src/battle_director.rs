@@ -4978,6 +4978,73 @@ fainted!".into(), id: None },
         assert!(opened >= 1 && cries >= 1);
     }
 
+    /// Made-up returns with the numbers of the recall (ee610: 87 frames, unseen at 36) and of the faint (ee620: 150, unseen at 89).
+    fn returns() -> &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> {
+        let made = |end: u32, unseen: u32| {
+            firered_native_prototype::made_move::Made::parse(&format!(
+                r#"{{"format":1,"marks":{{"unseen":{unseen}}},"move":{{"rate":60,"end":{end},"steps":[{{"at":{unseen},"to":{unseen},"do":"visible","who":0,"visible":0}}]}},"files":{{}}}}"#
+            ))
+            .expect("the made-up return reads")
+        };
+        Box::leak(Box::new([("ee610", made(87, 36)), ("ee620", made(150, 89))].into_iter().collect()))
+    }
+
+    #[test]
+    fn a_recall_with_its_light_lasts_as_long_and_takes_the_pokemon_at_its_frame() {
+        let dt = 1. / 60.;
+        let mut p = Player { light_files: Some(returns()), ..Default::default() };
+        p.balls = [4; 4];
+        p.chosen(vec![Beat::Recall(1, 4), Beat::Choose]);
+        let (mut frames, mut sounds) = (0, 0);
+        while frames < 200 && !matches!(p.current, Some(Beat::Choose)) {
+            p.step(dt, false, false);
+            frames += 1;
+            sounds += p.sounds.iter().filter(|s| matches!(s, Ask::Hook("recall"))).count();
+            p.sounds.clear();
+            assert_eq!(p.ball, None, "no ball is drawn");
+            if frames == 20 {
+                assert_eq!((p.inside[1], p.look.as_ref().map(|l| l.move_id.as_str())), (0., Some("ee610")));
+            }
+            if (38..80).contains(&frames) {
+                assert_eq!(p.inside[1], 1., "in its ball from frame 36: {frames}");
+            }
+        }
+        assert!((86..=89).contains(&frames), "{frames}");
+        assert_eq!((sounds, p.inside[1]), (1, 1.));
+    }
+
+    #[test]
+    fn a_faint_with_its_light_holds_the_line_until_the_light_is_over() {
+        let dt = 1. / 60.;
+        // (wild, side, lit)
+        for (wild, side, lit) in [(false, 1usize, true), (false, 0, true), (true, 1, false)] {
+            let mut p = Player { light_files: Some(returns()), ..Default::default() };
+            p.wild = wild;
+            p.balls = [4; 4];
+            let mut beats = turn_beats(&[ShowEvent::FaintAnimation { side: side as u8 }], false, "", true);
+            beats.extend([Beat::Line("fainted!".into()), Beat::Choose]);
+            p.chosen(beats);
+            let (mut frames, mut gone_at, mut faints, mut played) = (0, None, 0, false);
+            while frames < 400 && gone_at.is_none() {
+                p.step(dt, false, false);
+                frames += 1;
+                faints += p.sounds.iter().filter(|s| matches!(s, Ask::HookAt("faint", _))).count();
+                p.sounds.clear();
+                played |= p.look.as_ref().is_some_and(|l| l.move_id == "ee620");
+                if lit && frames == 70 {
+                    assert!(p.look.as_ref().is_some_and(|l| l.move_id == "ee620"), "the light is playing");
+                }
+                assert!(!matches!(p.current, Some(Beat::Line(_))) || p.gone[side], "the line waits for the Pokemon to be gone");
+                if p.gone[side] {
+                    gone_at = Some(frames);
+                }
+            }
+            let gone_at = gone_at.unwrap_or_else(|| panic!("wild {wild} side {side}: never gone"));
+            assert_eq!((played, faints), (lit, 1), "wild {wild} side {side}");
+            assert_eq!(gone_at >= 149, lit, "wild {wild} side {side}: {gone_at}");
+        }
+    }
+
     /// R-2 D-9: a double's opening sends both Pokemon of a side out together (FireRed's Task_StartSendOutAnim sends both flanks, battle_controller_opponent.c
     /// 1653-1671), through the real path (the opening's beats, the director's steps): the foe's pair, then the player's. Two balls fly at
     /// once from the person's hands (the second foe person throws the right one, else the first), the two Pokemon stand at the same
