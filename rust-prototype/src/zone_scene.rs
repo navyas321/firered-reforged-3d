@@ -230,9 +230,12 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
     let gates: Vec<_> = laid.into_iter().flat_map(|l| l.gates(&m.id)).filter(|g| g.model.is_some())
         .map(|g| (Vec3::from(firered_native_prototype::world_zone::placed(g.at)), g.cells.clone())).collect();
     let shown = shown(m, laid, at);
+    // (card crossing-spans: the files read for each zone, apart from the pieces made of them; one [SLOW] zone_reads line a call)
+    let mut reads = std::time::Duration::ZERO;
     // Two places of one zone are drawn by the same model: once.
     let mut seen = std::collections::HashSet::new();
     for (zone, offset) in shown.into_iter().filter(|s| seen.insert(s.clone())) {
+        let from = std::time::Instant::now();
         match drawing(folder, &zone, offset) {
             Err(e) => error!("zone {zone}: {e}"),
             Ok(placed) => {
@@ -276,6 +279,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                 eprintln!("[zones] {zone}: {model}{missing}, {pieces} pieces placed");
                 let ship = laid.is_some_and(|l| l.place_of(&zone) == "ssanne_exterior")
                     .then(|| firered_native_prototype::world_zone::ship(folder, &zone, offset)).flatten().map(|s| s.file);
+                reads += from.elapsed();
                 for p in placed {
                     let key = format!("{zone} {} {:.3} {:.3} {:.3} {:.3} {:?}", p.file, p.at[0] - offset.0 as f32, p.at[1], p.at[2] - offset.1 as f32, p.turn, p.scale);
                     let gate = barred.iter().chain(&gates).find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01);
@@ -375,6 +379,10 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                 }
             }
         }
+    }
+    let ms = reads.as_secs_f32() * 1000.;
+    if ms > 3. {
+        eprintln!("[SLOW] t={:.3} zone_reads {ms:.1} ms", super::stutter_smoke::seconds());
     }
 }
 
@@ -1576,10 +1584,12 @@ mod tests {
             app.add_plugins((MinimalPlugins, AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }, ScenePlugin))
                 .init_asset::<Flaky>()
                 .register_asset_loader(Loader { reads: reads.clone(), bad })
-                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(250)))
+                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(20)))
                 .add_systems(Update, retry_failed_zone_files);
             let scene: Handle<Scene> = app.world().resource::<AssetServer>().load("x.flaky#Scene0");
             let root = app.world_mut().spawn((SceneRoot(scene.clone()), ZonePiece(7), Stood("pallet x".into()))).id();
+            // (20 ms of the manual clock an update, so a retry's second is some 50 updates of 5 ms of real sleep: at 250 ms it was 20 ms
+            // of real time, and on a loaded machine a late report of one failure counted as the next try: 3 reads for 4, red twice.)
             // The retries are counted on the manual clock, the reads run on the asset server's own threads: the test waits for
             // what it looks for, however late a loaded machine brings it, then goes on a while to see that nothing more follows.
             let mut after = 0;
