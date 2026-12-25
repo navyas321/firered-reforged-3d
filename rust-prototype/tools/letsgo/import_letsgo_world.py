@@ -147,6 +147,7 @@ def added(world, data, say):
             zone['border'] = block      # what FireRed draws past its edge (world/skirt.py past)
         if name not in rooms:      # its ground's kind, its heights and a cave's walls, by FireRed's own cells (world/added_cells.py)
             zone = added_cells.applied(maps[name], zone)
+            zone = wall_kinds.skied(maps[name], zone)      # no rock where FireRed draws the sky (after the cave's walls)
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(zone, f)
     level_seams(world, [n for n in lacking if n not in rooms])
