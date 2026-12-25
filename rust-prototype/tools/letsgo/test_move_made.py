@@ -1118,3 +1118,15 @@ def test_a_picture_no_files_table_names_is_the_one_its_own_file_holds_unnamed():
     assert made.own_unnamed({7, 8}, ['ring'], held) == {}                  # which is which is not said
     assert made.own_unnamed({7}, [], held) == {}                           # nor where two are unnamed
     assert made.own_unnamed(set(), ['ring'], held) == {}
+
+
+def test_an_effect_models_highlight_table_is_read_into_the_made_file():
+    # What the material says of its highlight; how the ramp is looked up is not decided here, and nothing draws it yet.
+    lit = {'name': 'sh_blade', 'shader': 'FxDefault01', 'switches': {'HighLightTableEnable': True}, 'values': {'HighLightRange': 1.225806474685669, 'LightSetNo': 8},
+           'colors': {'HighLight_Color': (0.28904679, 0.13409683, 0.42763159)}, 'maps': [('LightTableTex', 0), ('HighLightTableTex', 1)],
+           'textures': ['fxmt_cmn_lt002_m_lta', 'fxmt_cmn_ht004_m_lta']}
+    off = dict(lit, name='off', switches={'HighLightTableEnable': False})
+    body = dict(lit, name='body', shader='PokeDefault')
+    plain = dict(lit, name='plain', maps=[('LightTableTex', 0)])
+    assert made.highlight_of([lit, off, body, plain]) == {
+        'sh_blade': {'ramp': 'fxmt_cmn_ht004_m_lta', 'colour': [0.289, 0.1341, 0.4276], 'range': 1.2258, 'light_set': 8}}

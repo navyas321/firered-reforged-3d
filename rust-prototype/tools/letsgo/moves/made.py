@@ -252,7 +252,23 @@ def materials_of(waza, source):
     """The materials of the effect model `source`, a path under the game's battle effects' `model` folder."""
     import gfbmdl
     with open(os.path.join(waza, 'model', source), 'rb') as f:
-        return gfbmdl.load(f.read())['materials']
+        model = gfbmdl.load(f.read())
+    for m in model['materials']:
+        m['textures'] = model['textures']            # a map names its picture by its place in this list
+    return model['materials']
+
+
+def highlight_of(materials):
+    """{material name: {'ramp': the highlight table's picture, 'colour', 'range', 'light_set'}} for the effect materials of a model that
+    switch a highlight table on. Read only: which number the ramp is looked up with is not in the material, and nothing draws it."""
+    out = {}
+    for m in materials:
+        table = dict(m.get('maps', ())).get('HighLightTableTex')
+        if table is None or not (m.get('shader') or '').startswith('Fx') or not m.get('switches', {}).get('HighLightTableEnable'):
+            continue
+        out[m['name']] = {'ramp': m['textures'][table], 'colour': [round(c, 4) for c in m['colors'].get('HighLight_Color', (1, 1, 1))[:3]],
+                          'range': round(m['values'].get('HighLightRange', 1.0), 4), 'light_set': int(m['values'].get('LightSetNo', 0))}
+    return out
 
 
 def look_of(materials):
@@ -1100,6 +1116,9 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             made['looks'] = looks_of(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source),
                                      lambda animation: animation_of(waza, animation))
             made['states'] = states_of(made['models'], manifest.get('models', {}))
+            lit = {f: highlight_of(materials_of(waza, manifest['models'][f.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source'])) for f in made['models'].values()}
+            if any(lit.values()):
+                made['highlights'] = {f: h for f, h in lit.items() if h}
             lay(made['files'], infos, out_dir)
             square_ends(made['files'], out_dir)
             stretched = {s['handle'] for s in move['steps'] if s['do'] == 'particle_length'}
