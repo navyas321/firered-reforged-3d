@@ -1,4 +1,4 @@
 {"id":"swimmers-off-rocks-after","areas":["road019","road020_2","road021"],
  "changes":"No swimmer is put back against a rock in the sea",
  "gains":"Nobody swims half inside a rock",
- "at":"2.1.6"}
+ "at":"2.1.5"}
