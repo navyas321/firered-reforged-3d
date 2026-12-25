@@ -2400,6 +2400,21 @@ def furnished(zone, pieces, log):
     return out, files, taken
 
 
+def harbour_feet(zone):
+    """The blocked cells a harbour's hall fills, south of its door (buildings()): FireRed draws its roof over the sea there."""
+    feet = set()
+    for door in zone.get('doors', []):
+        if door.get('dir') == 'south' and door.get('to', '').endswith('_harbor') and door.get('cells'):
+            x, z = door['cells'][0]
+            feet |= block_from(zone.get('cells', []), (x, z + 1))
+    return feet
+
+
+def flooded(cells, wet):
+    """`cells` with the cells `wet` as water, for the ground that is laid."""
+    return [''.join('~' if (x, z) in wet else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
+
+
 def boulder_blocks(zone):
     """[(cells, x, z, side)] of the rock ('r') of a town or a route that stands free as one cell or a block of two by two, floor on every side."""
     cells, walls = zone.get('cells', []), zone.get('walls')
@@ -4292,8 +4307,9 @@ class Maker:
                     busy = busy_of(world, name)
                     walled_in = lift_dress(romfs, world, work, name, zones, dress)
                     def whole(cells):      # the place's pieces over one layout of its cells: the dress's, on the made ground or between the made walls
-                        laid = dict(zone, cells=floored(cells, filled))
-                        base, theirs = ground_of_place(world, laid, dress, under=housed)
+                        wet = harbour_feet(zone)
+                        laid = dict(zone, cells=flooded(floored(cells, filled), wet))
+                        base, theirs = ground_of_place(world, laid, dress, under=housed - wet)
                         walls_, their_walls, walled = room_walls(world, laid, walled_in, laid['cells'])
                         return base + walls_ + dressed(laid, dress, set(taken) | walled, busy, ground=not base, under=housed), theirs | their_walls
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
