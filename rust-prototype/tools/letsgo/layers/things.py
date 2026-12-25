@@ -120,9 +120,9 @@ def kind_of(place, event):
     return KINDS.get(event["kind"], event["kind"])
 
 
-def off_door(place, at, stood):
+def off_door(place, at, stood, zones=None):
     """A sign FireRed has beside a door is not read away from it (anchors' own rule): -> whether the made sign stands more than three cells
-    from its door and, indoors, within two cells of another."""
+    from its door (any cell of the made one) and, indoors, within two cells of another."""
     dist = lambda a, b: abs(a[0] - b[0]) + abs(a[1] - b[1])
     doors = [tuple(w["at"]) for w in place.get("warps", [])]
     least = min((dist(d, at) for d in doors), default=99)
@@ -132,7 +132,9 @@ def off_door(place, at, stood):
     out = []
     for layer, cell in stood:
         made = {d: tuple(layer["cells"]["warp:%d,%d" % d]) for d in doors if "warp:%d,%d" % d in layer["cells"]}
-        own = min((dist(cell, made[d]) for d in mine if d in made), default=None)
+        wide = [[tuple(c) for c in door["cells"]] for door in (zones or {}).get(layer.get("zone"), {}).get("doors", [])]
+        cells_of = lambda c: next((w for w in wide if c in w), [c])
+        own = min((dist(cell, c) for d in mine if d in made for c in cells_of(made[d])), default=None)
         if own is not None:
             out.append(own > 3 and (not place.get("indoor") or any(dist(cell, c) <= 2 and c not in [made[m] for m in mine if m in made] for c in made.values())))
     return bool(out) and all(out)
@@ -175,7 +177,7 @@ def census(maps, zones, layers):
                     got |= had(kind, extra, cell, seen)
             state = CARRIED if got or not theirs_had else UNREACHED
             if state == CARRIED and (any(layer.get("part") and not own_people._inside(layer, cell) for layer, cell in stood) or
-                                     kind == "sign" and off_door(place, event["at"], stood)):
+                                     kind == "sign" and off_door(place, event["at"], stood, zones)):
                 state = OFF
             out.append((kind, name, ident, state))
         for side in place.get("connections", []):

@@ -32,6 +32,14 @@ def test_a_thing_is_counted_where_one_walks_to_it_and_named_where_one_does_not()
                     "sign:4,0": ("sign", "missing")}
 
 
+def test_a_sign_beside_a_door_two_cells_wide_is_measured_from_its_nearer_cell():
+    town = place("town", ["....."], warps=[{"at": [1, 0], "map": "lab"}], indoor=False)
+    layer = {"zone": "z", "cells": {"warp:1,0": [1, 0]}}
+    zones = {"z": {"doors": [{"cells": [[1, 0], [2, 0]]}]}}
+    assert not things.off_door(town, [3, 0], [(layer, (5, 0))], zones)
+    assert things.off_door(town, [3, 0], [(layer, (6, 0))], zones)
+
+
 def test_a_way_is_a_warp_one_steps_on_and_a_made_door_carries_it():
     a = place("a", ["..."], warps=[{"at": [0, 0], "map": "b"}, {"at": [1, 0], "map": "c"}, {"at": [2, 0], "map": "d"}], behaviors=[0x61, 0x69, 0])
     maps = {"a": a, "b": place("b", ["."]), "c": place("c", ["."]), "d": place("d", ["."])}
