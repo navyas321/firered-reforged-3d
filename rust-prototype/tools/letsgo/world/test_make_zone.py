@@ -1692,25 +1692,25 @@ def test_a_room_s_sheet_of_tints_is_multiplied_twice_as_strong(tmp_path, monkeyp
         assert seen(str(tmp_path / (name + '.png'))) is expected, name
 
 
-def test_a_harbour_s_hall_stands_in_fire_red_s_blocked_cells_south_of_its_door(tmp_path):
-    """The Sevii harbours are walked into going south: FireRed's red roof over the water is a building. It was left out as a way through."""
-    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~.###.~~~~', '~~~~#####~~~~', '~~~~#####~~~~', '~~~~~~~~~~~~~']
-    zone = dict(zone='isle', kind='town', width=13, height=8, cells=cells, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
+def test_a_harbour_s_ferry_house_is_a_low_house_as_wide_as_fire_red_s_cells_with_its_front_at_the_door(tmp_path):
+    """The Sevii harbours are walked into going south: FireRed's flat red roof over the water is a low house. It was Cerulean's gym, of which
+    only the glass showed."""
+    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~~###~~~~~'] + ['~~~~~~~~~~~~~'] * 6
+    zone = dict(zone='isle', kind='town', width=13, height=11, cells=cells, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
     asked = []
 
-    class Halls:
+    class Houses:
         def building(self, source, to, *cut):
             asked.append(to)
-            return 'pieces/hall.glb', set(), (-2.0, -2.5, 3.0, 0.5), 0.0, None
-
-        def piece(self, *a, **k):
-            return None
-    rows, _, taken = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Halls())
+            return 'pieces/house.glb', set(), (-2.0, -3.0, 3.0, 1.0), 0.0, None
+    rows, _, taken = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Houses())
     with open(make_zone.DRESS, encoding='utf-8') as f:
-        assert asked == [json.load(f)['buildings']['hall']['door']]
-    assert [row['house'] for row in rows] == ['isle:door:0'] and rows[0]['at'][0] == 6.5 and rows[0]['at'][2] > 4.5
-    walked = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.'}
-    assert taken and not taken & walked, 'the hall stands on the blocked cells and on no walked one'
+        assert asked == [json.load(f)['buildings']['ferry']['door']]
+    row, size = rows[0], 0.6
+    assert len(rows) == 1 and row['house'] == 'isle:door:0' and row['turn'] == 180 and row['scale'] == [size] * 3, 'three cells, a house five wide'
+    # turned half round about its own place: its front edge is at the door's south edge, its middle over the three cells
+    assert row['at'][2] - size * (1.0 - 0.5) == 4 and row['at'][0] - size * ((-2.0 + 3.0) / 2 - 0.5) == 6.5
+    assert {(5, 4), (6, 4), (7, 4)} <= taken
 
 
 def test_what_is_read_of_one_model_is_let_go_before_the_next_zone_is_made(tmp_path, monkeypatch):
@@ -1772,23 +1772,6 @@ def test_a_fire_red_building_with_no_door_is_built_and_no_roof_cell_is_left_bare
     out = make_zone.dressed(zone, dress, taken)
     hedged = {(int(row['at'][0]), int(row['at'][2])) for row in out if row['model'] == 'pieces/hedge.glb'}
     assert roof - taken - hedged == set() and (9, 3) in hedged
-
-
-def test_a_harbour_s_hall_is_full_size_where_its_blocked_cells_are_few(tmp_path):
-    """One Island's hall stood at 0.3 of its size, a toy: a building is never made smaller than Let's Go's. Three blocked cells under the pier's
-    door, water round them: the hall stands there whole, its north edge at the door, on no walked cell. (This test asked for a hall shrunk
-    into the blocked cells before.)"""
-    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~~###~~~~~'] + ['~~~~~~~~~~~~~'] * 6
-    zone = dict(zone='isle', kind='town', width=13, height=11, cells=cells, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
-
-    class Halls:
-        def building(self, source, to, *cut):
-            return 'pieces/hall.glb', set(), (-3.0, -4.0, 4.0, 1.0), 0.0, None
-    rows, _, taken = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Halls())
-    walked = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.'}
-    assert rows[0]['house'] == 'isle:door:0' and rows[0]['scale'] == [1, 1, 1] and not taken & walked
-    assert min(z for _, z in taken) == 4 and {(5, 4), (6, 4), (7, 4)} <= taken, 'it stands on FireRed\'s cells, up to the door'
-
 
 
 def test_a_harbour_s_roof_is_its_hall_s_and_no_second_house_stands_in_the_sea(tmp_path):

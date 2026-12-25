@@ -436,7 +436,7 @@
     "house": {"from": "town001", "door": "t001r0101"},
     "center": {"from": "town002", "door": "t002pc01"},
     "mart": {"from": "town002", "door": "t002fs01"},
-    "hall": {"from": "town002", "door": "t002gym01"}
+    "hall": {"from": "town002", "door": "t002gym01"}, "ferry": {"from": "town001", "door": "t001r0101"}
   },
   "flower": {"from": "road001", "material": "flower01_com"},
   "door": "town008_door03.gfbmdl",
