@@ -573,6 +573,48 @@ def test_as_shipped_a_passing_move_is_made_and_a_held_one_keeps_our_look(tmp_pat
     assert sorted(p.name for p in (out / 'made').glob('*.json')) == ['45.json']
 
 
+def test_a_move_held_by_name_keeps_our_look_though_the_gate_passes_it(tmp_path, monkeypatch):
+    """The hold by name, which SKY ATTACK stood under until its tail card wore its mask."""
+    from test_move_lg import record, timeline
+    assert made.HELD == () and made.AWAITS_A_FRAME == ()
+    waza = tmp_path / 'waza'
+    (waza / 'sequence').mkdir(parents=True)
+    (waza / 'sequence' / 'ew045.bseq').write_bytes(timeline(record(30, 30, 10, 0x14, (0, 41))))
+    monkeypatch.setattr(made, 'HELD', (45,))
+    out = tmp_path / 'out'
+    assert made.make(str(waza), str(out), {'particles': {}, 'models': {}, 'moves': {'45': {}}}) == []
+    assert not list(out.glob('made/*.json'))
+
+
+def test_a_move_neither_game_plays_is_written_as_the_like_moves_file(tmp_path):
+    """RETURN (216) has no effect in either game: Setup writes it as BODY SLAM (34), look and sounds, and keeps it from the pruning."""
+    from test_move_lg import record, timeline
+    waza = tmp_path / 'waza'
+    (waza / 'sequence').mkdir(parents=True)
+    (waza / 'sequence' / 'ew034.bseq').write_bytes(timeline(record(30, 30, 10, 0x14, (0, 41))))
+    out = tmp_path / 'out'
+    assert made.make(str(waza), str(out), {'particles': {}, 'models': {}, 'moves': {'34': {}}}) == [34, 216]
+    assert (out / 'made' / '216.json').read_bytes() == (out / 'made' / '34.json').read_bytes()
+
+
+def test_a_move_whose_like_move_is_not_made_keeps_our_look(tmp_path):
+    (tmp_path / 'made').mkdir()
+    assert made.lend_moves(str(tmp_path), [1, 2]) == [] and not list((tmp_path / 'made').iterdir())
+
+
+def test_brilliant_diamond_does_not_make_a_borrowed_move(tmp_path, monkeypatch):
+    (tmp_path / 'effects.json').write_text(json.dumps({'moves': {}}), encoding='utf-8')
+    folder = tmp_path.joinpath('romfs', *made.SEQUENCES.split('/'))
+    folder.mkdir(parents=True)
+    for name in ('ew172', 'ew216'):
+        (folder / name).write_bytes(b'')
+    asked = []
+    monkeypatch.setattr(made, 'make_bd', lambda sequence, system, out, moves, **kw: asked.extend(moves) or [])
+    monkeypatch.setattr(made, 'SETUP_MOVES', 'gated')
+    made.make_bd_from(str(tmp_path / 'romfs'), str(tmp_path))
+    assert asked == [172]
+
+
 def test_setup_has_a_row_for_each_games_moves():
     """Setup makes a finished install's moves again only where a row says the stage changed."""
     recipes = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'installer', 'recipes')
@@ -580,6 +622,9 @@ def test_setup_has_a_row_for_each_games_moves():
         with open(os.path.join(recipes, group, row + '.json'), encoding='utf-8') as f:
             r = json.load(f)
         assert (r['id'], r['areas'], r['at']) == (row, areas, '2.0.0')
+    with open(os.path.join(recipes, 'letsgo_effects', 'moves-neither-game-plays.json'), encoding='utf-8') as f:
+        r = json.load(f)
+    assert (r['id'], r['areas'], r['at']) == ('moves-neither-game-plays', 'all', '2.2.0')
 
 
 def test_a_picture_that_tiles_is_shaped_by_the_clamped_one_laid_over_it(tmp_path):
@@ -808,13 +853,15 @@ def test_a_move_with_stand_ins_is_drawn_without_its_unread_parts():
     made.leave_out(move, models, ['glint.gfbmdl'])
     assert models == {'a.gfbmdl': 'models/a.glb'}
     assert [(s['do'], s['handle']) for s in move['steps']] == [('model', 1), ('model_scale', 1), ('particle', 2)]
-    assert made.STAND_INS[159] == ('black', 'glint')
+    assert made.STAND_INS[159] == ('black',)    # its highlight is drawn now (design H2): only the black block is left out
     assert made.lacks(move, {'p.ptcl': []}, models) == []
 
 
 def test_setup_makes_sharpen_without_its_black_part_and_holds_any_other_move_with_the_same_parts(tmp_path, monkeypatch):
     # the whole of `make` on a made-up move: the file is written for 159 with the cube alone; 160 with the same models is held
-    part = lambda **said: {'name': 'm', 'shader': 'FxDefault02', 'colors': {}, 'switches': {}, 'values': {}, 'maps': [], **said}
+    part = lambda **said: {'name': 'm', 'shader': 'FxDefault02', 'colors': {}, 'switches': {}, 'values': {}, 'maps': [], 'textures': ['web'], **said}
+    # The cube's highlight table stands (design H2): it holds no move by itself; 160 is held by its black part.
+    monkeypatch.setattr(made, 'table_picture', lambda waza, source, name, out_dir: 'pictures/lit_%s.png' % name)
     materials = {'cube': [part(switches={'Tex01Enable': True}, maps=[('HighLightTableTex', 0)])],
                  'black': [part(colors={'ConstantColor01': (0.0, 0.0, 0.0)})]}
     held = {name: {'file': 'models/%s.glb' % name, 'complete': True, 'source': name} for name in materials}
@@ -865,12 +912,12 @@ def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, mon
 
 
 def test_a_stood_in_move_drops_only_what_is_named_for_it():
-    assert {n: made.STAND_INS.get(n) for n in (6, 56, 63, 87, 125)} == {6: ('glint',), 56: None, 63: None, 87: ('open',),
-                                                                       125: ('glint',)}      # 0x8c is read, and the beam's cards bend
+    assert {n: made.STAND_INS.get(n) for n in (6, 56, 63, 87, 125)} == {6: None, 56: None, 63: None, 87: ('open',),
+                                                                       125: None}      # 0x8c is read, the beam's cards bend, BONE CLUB's highlight is drawn
     # reports/held-moves-causes-1225: the moves one cause alone holds back, drawn with the stand-in of that cause.
     assert {made.STAND_INS[n] for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)} == {('open',)}
     assert not {14, 20, 35, 122, 128, 134} & set(made.STAND_INS), 'highlight tables get no stand-in until their rule is read (D-1730)'
-    assert made.STAND_INS[231] == ('glint',)    # IRON TAIL: the shine of its tail model is all that is not read
+    assert 231 not in made.STAND_INS    # IRON TAIL: the shine of its tail model is read now (design H2)
     assert 152 not in made.STAND_INS    # CRABHAMMER's water names no picture we read: drawn, it is a flat blue slab over the screen
 
 
@@ -912,18 +959,42 @@ def test_a_card_whose_shape_is_in_a_later_picture_is_cut_by_it_and_no_longer_hel
     assert not any('shapes' in e['picture'] for e in files['p'])
 
 
-def test_a_part_with_a_highlight_table_holds_its_move():
-    """D-1668 choice 3: how the highlight table is looked up is in the compiled shader, so a move with such a part keeps our look."""
-    def part(*maps, shader='FxDefault01'):
-        return {'name': 'm', 'shader': shader, 'maps': [(slot, 0) for slot in maps], 'colors': {}, 'switches': {}, 'values': {}}
+def lit_part(**over):
+    """An effect model's material lit by a shade and a highlight table, as reports/moves-gate-design-1225.md 1.5 names it."""
+    m = {'name': 'm', 'shader': 'FxDefault01', 'textures': ['lt', 'ht'], 'maps': [('LightTableTex', 0), ('HighLightTableTex', 1)],
+         'colors': {'Shadow_Color': (0.557, 0.557, 0.557), 'HighLight_Color': (0.289, 0.134, 0.428), 'FresnelColor': (0.742, 0.344, 0.684),
+                    'LastConstantColor': (0.222, 0.216, 0.13)},
+         'values': {'ShadowRange': 1.081, 'HighLightRange': 1.226, 'FresnelStrengthCol': 53.195, 'FresnelPowerCol': 25.977},
+         'switches': {'LightTableEnable': True, 'HighLightTableEnable': True, 'FresnelEnable': True}}
+    for key, value in over.items():
+        m[key] = dict(m[key], **value) if isinstance(value, dict) else value
+    return m
 
+
+def test_a_part_with_a_highlight_table_says_how_it_is_lit():
+    look = made.look_of([lit_part()], lambda name: 'pictures/lit_%s.png' % name)['m']
+    assert look == {'rim': [0.742, 0.344, 0.684], 'power': 25.977, 'rim_gain': 53.195,
+                    'lit': {'shade': [0.557, 0.557, 0.557], 'shade_range': 1.081, 'shade_table': 'pictures/lit_lt.png',
+                            'glint': [0.289, 0.134, 0.428], 'glint_range': 1.226, 'glint_table': 'pictures/lit_ht.png'}}
+    bare = made.look_of([lit_part(maps=[('HighLightTableTex', 1)], colors={'Shadow_Color': (0.0, 0.0, 0.0)},
+                                  switches={'LightTableEnable': False, 'FresnelEnable': False})], lambda name: name)['m']
+    assert 'shade_table' not in bare['lit'] and bare['lit']['shade'] == [0.0, 0.0, 0.0] and bare['rim'] == [0.0, 0.0, 0.0]
+
+
+def test_a_read_highlight_holds_no_move():
     held = {'glint': {'source': 'a'}}
     models = ['x/glint.gfbmdl']
-    assert made.glint_part(models, held, lambda _s: [part('Tex01WRAP', 'HighLightTableTex')])
-    assert not made.glint_part(models, held, lambda _s: [part('Tex01WRAP')])
-    assert not made.glint_part(models, held, lambda _s: [part('HighLightTableTex', shader='PokeDefault')])
-    move = {'unread': [], 'steps': []}
-    assert made.lacks(move, {}, {}, glinting=True) == ['a part whose highlight table is not read']
+    table = lambda source, name: name
+    assert not made.glint_part(models, held, lambda _s: [lit_part()], table)
+    assert made.glint_part(models, held, lambda _s: [lit_part()], lambda source, name: None)     # a table that does not export
+    assert made.glint_part(models, held, lambda _s: [lit_part(switches={'SpecularEnable': True})], table)   # the gloss is not drawn yet
+    assert not made.glint_part(models, held, lambda _s: [lit_part(shader='PokeDefault')], table)
+    assert made.lacks({'unread': [], 'steps': []}, {}, {}, glinting=True) == ['a part whose highlight table is not read']
+
+
+def test_the_last_colour_is_said():
+    look = made.look_of([lit_part(switches={'Last_ConstantColor_Enable': True})], lambda name: name)['m']
+    assert look['lit']['last'] == [0.222, 0.216, 0.13]
 
 
 def test_a_word_the_file_says_is_not_overwritten_by_our_guess_of_two_colours(tmp_path):
@@ -1196,6 +1267,17 @@ def test_a_picture_no_files_table_names_is_the_one_its_own_file_holds_unnamed():
     assert made.own_unnamed({7, 8}, ['ring'], held) == {}                  # which is which is not said
     assert made.own_unnamed({7}, [], held) == {}                           # nor where two are unnamed
     assert made.own_unnamed(set(), ['ring'], held) == {}
+def test_the_gloss_is_said_and_holds_no_move():
+    coin = lit_part(maps=[('LightTableTex', 0), ('HighLightTableTex', 1), ('SpecularTexture', 2)], textures=['lt', 'ht', 'hlm'],
+                    switches={'SpecularEnable': True}, values={'SpecularPhongPow': 3.0})
+    look = made.look_of([coin], lambda name: name)['m']
+    assert (look['lit']['gloss'], look['lit']['gloss_power']) == ('hlm', 3.0)
+    held = {'glint': {'source': 'a'}}
+    assert not made.glint_part(['x/glint.gfbmdl'], held, lambda _s: [coin], lambda source, name: name)
+    assert made.glint_part(['x/glint.gfbmdl'], held, lambda _s: [coin], lambda source, name: None if name == 'hlm' else name)
+    assert 6 not in made.STAND_INS
+
+
 
 
 def _sky(tmp_path, **more):
@@ -1427,3 +1509,108 @@ def test_a_card_whose_second_picture_is_in_the_third_slot_is_laid_apart_by_that_
     e = files['f.ptcl'][0]
     assert e['picture']['second']['file'] == 'pictures/mask.png' and e['picture']['second']['colour_join'] == 'add'
     assert e['places'] == [{'slide': [0.0, -0.036]}, {'at': [0.25, 0.0]}] and 'third' not in e['picture'] and 'open_card' not in e
+
+
+def ringed(tmp_path, border, inside, alpha=255, size=4):
+    """A made-up picture of one colour on its border and another inside, with the alpha everywhere."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures', exist_ok=True)
+    name = 'ring%d_%d_%d.png' % (border, inside, alpha)
+    img = Image.new('RGBA', (size, size), (border, border, border, alpha))
+    img.paste((inside, inside, inside, alpha), (1, 1, size - 1, size - 1))
+    img.save(tmp_path / 'pictures' / name)
+    return {'file': 'pictures/' + name, 'across': 1, 'down': 1}
+
+
+def opened(tmp_path, **emitter):
+    made.open_cards({'a': [emitter]}, str(tmp_path))
+    return bool(emitter.get('open_card'))
+
+
+def test_added_light_with_a_black_second_colour_shows_nothing_at_a_black_border(tmp_path):
+    picture = ringed(tmp_path, 0, 255)
+    said = dict(picture=picture, blend='add', combine='mix')
+    assert not opened(tmp_path, colour_2=[[0, 0, 0, 0]], **said)
+    assert opened(tmp_path, colour_2=[[0, 0.2, 0, 0]], **said)
+
+
+def test_a_screened_card_whose_colour_is_added(tmp_path):
+    assert not opened(tmp_path, picture=ringed(tmp_path, 0, 255), blend='screen', combine='add', colour_2=[[0, 0, 0, 0]])
+
+
+def test_a_multiplying_card_white_at_its_border(tmp_path):
+    assert not opened(tmp_path, picture=ringed(tmp_path, 255, 0), blend='multiply')
+    assert opened(tmp_path, picture=ringed(tmp_path, 128, 0), blend='multiply')
+
+
+def test_a_bending_card_is_not_judged(tmp_path):
+    assert not opened(tmp_path, picture=ringed(tmp_path, 255, 255), distorts=True)
+
+
+def test_a_card_never_drawn_is_not_open(tmp_path):
+    from PIL import Image
+    picture = ringed(tmp_path, 255, 255)
+    assert not opened(tmp_path, picture=picture, alpha=[[0, 0], [1, 0]])
+    # under the cut word the particle's alpha less twice what the picture's lacks of one is what is drawn, as the player draws it
+    low = ringed(tmp_path, 255, 255, alpha=203)
+    assert not opened(tmp_path, picture=low, alpha_cut=True, alpha=[[0, 0.1349]])
+    assert opened(tmp_path, picture=picture, alpha_cut=True, alpha=[[0, 0.1349]])
+
+
+def marks(tmp_path, name, size, boxes):
+    """A clear picture with solid boxes."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures', exist_ok=True)
+    img = Image.new('RGBA', size, (255, 255, 255, 0))
+    for box in boxes:
+        img.paste((255, 255, 255, 255), box)
+    img.save(tmp_path / 'pictures' / name)
+    return 'pictures/' + name
+
+
+def test_a_sheet_takes_the_way_the_others_say(tmp_path):
+    # four marks side by side, in a sheet of 1024 by 256: cut two by two their edges show, four across they do not
+    file = marks(tmp_path, 'four.png', (1024, 256), [(x * 256 + 100, 10, x * 256 + 156, 246) for x in range(4)])
+    def made_card(ways):
+        e = {'picture': {'file': file, 'across': 2, 'down': 2, 'frames': 4}, 'sheet_of': 'four'}
+        made.open_cards({'a': [e]}, str(tmp_path), grids={('four', 4): ways})
+        return e
+    e = made_card({(4, 1), (2, 2)})
+    assert (e['picture']['across'], e['picture']['down'], e['picture']['frames'], 'open_card' in e, 'sheet_of' in e) == (4, 1, 4, False, False)
+    e = made_card({(2, 2)})
+    assert (e['picture']['across'], e['picture']['down'], e.get('open_card')) == (2, 2, True)
+    whole = marks(tmp_path, 'eight.png', (512, 64), [(x * 64 + 20, 10, x * 64 + 44, 54) for x in range(8)])
+    e = {'picture': {'file': whole, 'across': 8, 'down': 1, 'frames': 8}, 'sheet_of': 'eight'}
+    made.open_cards({'a': [e]}, str(tmp_path), grids={('eight', 8): {(8, 1), (4, 2)}})
+    assert (e['picture']['across'], e['picture']['down']) == (8, 1)
+
+
+def test_a_rooted_card_stands_on_its_open_side(tmp_path):
+    lower = marks(tmp_path, 'lower.png', (8, 8), [(2, 3, 6, 8)])
+    two = marks(tmp_path, 'two.png', (8, 8), [(0, 3, 6, 8)])
+    said = lambda file, y: opened(tmp_path, picture={'file': file, 'across': 1, 'down': 1}, pivot=[0, y, 0])
+    assert not said(lower, 0.5)
+    assert said(two, 0.5)
+    assert said(lower, 0.25)
+    assert said(lower, -0.5)
+
+
+def test_a_wisp_is_not_an_edge(tmp_path):
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures', exist_ok=True)
+    def said(name, points, alpha):
+        img = Image.new('RGBA', (128, 128), (255, 255, 255, 0))
+        for x in points:
+            img.putpixel((x, 127), (255, 255, 255, alpha))
+        img.save(tmp_path / 'pictures' / name)
+        return opened(tmp_path, picture={'file': 'pictures/' + name, 'across': 1, 'down': 1})
+    assert not said('wisp.png', range(20, 33), 45)       # 0.0045 of the border
+    assert said('edge.png', range(128), 255)             # the whole lower border
+
+
+def test_a_solid_card_the_lens_carries_is_a_tint_over_the_view(tmp_path):
+    e = {'picture': ringed(tmp_path, 255, 255)}
+    made.open_cards({'a': [dict(e, picture=dict(e['picture']))]}, str(tmp_path), lens={'a'})
+    solid = {'picture': ringed(tmp_path, 255, 255)}
+    made.open_cards({'a': [solid]}, str(tmp_path), lens={'a'})
+    assert 'open_card' not in solid and opened(tmp_path, picture=ringed(tmp_path, 255, 255))

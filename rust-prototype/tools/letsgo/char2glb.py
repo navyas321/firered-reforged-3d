@@ -570,7 +570,9 @@ def eye_rest_translate_by_rule(mat, raw_uv):
         lo, hi = min(uv[k] for uv in raw_uv), max(uv[k] for uv in raw_uv)
         inside = lambda tt: math.floor((lo * s + tt) * cells + 1e-6) == math.floor((hi * s + tt) * cells - 1e-6)
         own, based = laid_translate(t, s), laid_translate(t + b, s)
-        out.append(based if (b and inside(based) and not inside(own)) else own)
+        # A sheet laid more than once rests a whole cell over: half a cell mirrors a pair's eyes into a column each (BUG-5e1a7b7d).
+        half = s >= 1.5 and lays_faces() and abs(own - round(own)) > 1e-6 and abs(based - round(based)) < 1e-6
+        out.append(based if (b and (half or inside(based) and not inside(own))) else own)
     return tuple(out)
 
 

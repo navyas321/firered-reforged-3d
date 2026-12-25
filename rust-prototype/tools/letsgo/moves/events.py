@@ -65,7 +65,7 @@ def shape(stem, move, data):
             step = dict(step, who=0)
         if do == 'particle_to_joint':
             kept = {k: v for k, v in step.items() if k not in ('trainer', 'joint')}
-            step = dict(kept, do='particle_to_point', point=place, waist=True)
+            step = dict(kept, do='particle_to_point', point=place, waist=1)
         steps.append(step)
     unread = [u for u in move['unread'] if u['code'] not in BATTLES | UNNAMED]
     return dict(move, steps=steps, unread=unread), marks

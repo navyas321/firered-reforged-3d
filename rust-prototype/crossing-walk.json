@@ -1,5 +1,7 @@
 [
   {"label": "route to town", "map": "route1", "x": 12, "z": 7, "key": "up", "to": "viridian"},
   {"label": "route to route", "map": "route13", "x": 7, "z": 11, "key": "left", "to": "route14"},
-  {"label": "into a cave", "map": "mt_ember_exterior", "x": 14, "z": 29, "key": "up", "to": "mt_ember_summit_path_1f"}
+  {"label": "into a cave", "map": "mt_ember_exterior", "x": 14, "z": 29, "key": "up", "to": "mt_ember_summit_path_1f"},
+  {"label": "route to town on the bicycle", "map": "route1", "x": 12, "z": 7, "key": "up", "to": "viridian", "bike": true},
+  {"label": "route to route on the bicycle", "map": "route13", "x": 7, "z": 11, "key": "left", "to": "route14", "bike": true}
 ]

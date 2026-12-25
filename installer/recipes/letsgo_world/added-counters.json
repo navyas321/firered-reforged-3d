@@ -1,0 +1,4 @@
+{"id":"added-counters","areas":["celadon_prize_room","route16_gate_1f","safari_center_rest_house","safari_east_rest_house","safari_north_rest_house","safari_west_rest_house","one_island_center","two_island_game_corner","trainer_tower_lobby"],
+ "changes":"People behind a counter in the Prize Room, Route 16's gate and the Safari rest houses answer across it",
+ "gains":"Exchange coins for prizes in Celadon's Prize Room",
+ "at":"2.2.0"}

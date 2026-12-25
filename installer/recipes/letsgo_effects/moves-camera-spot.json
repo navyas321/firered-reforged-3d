@@ -1,0 +1,7 @@
+{
+  "id": "moves-camera-spot",
+  "areas": "all",
+  "changes": "Both games' camera from a standing place is read",
+  "gains": "Light Screen and Reflect seen from in front of the user as in Let's Go",
+  "at": "2.2.1"
+}

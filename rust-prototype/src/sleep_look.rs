@@ -23,6 +23,11 @@ pub const BLINK_EVERY: f32 = 4.;
 
 /// Whether a Pokemon of `seed` has its eyes shut for a blink at `t` seconds.
 pub fn blinking(t: f32, seed: u64) -> bool {
+    blink_since(t, seed).is_some()
+}
+
+/// How far into a blink a Pokemon of `seed` is at `t` seconds; None between two blinks.
+pub fn blink_since(t: f32, seed: u64) -> Option<f32> {
     let turn = (t / BLINK_EVERY).floor();
     // splitmix64 of the seed and the stretch: a number in 0..1.
     let mut x = seed.wrapping_add((turn as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
@@ -30,7 +35,7 @@ pub fn blinking(t: f32, seed: u64) -> bool {
     x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     let at = ((x ^ (x >> 31)) >> 40) as f32 / (1u64 << 24) as f32;
     let since = t - (turn + at * 0.5) * BLINK_EVERY;
-    (0. ..BLINK_SECONDS).contains(&since)
+    (0. ..BLINK_SECONDS).contains(&since).then_some(since)
 }
 
 /// How many Zs are rising at once, and how long one takes to rise and fade (seconds).

@@ -1669,6 +1669,8 @@ fn main() {
         }), base.join("roam-smoke-result.json")))
         .add_systems(PreUpdate, walk_stills::drive.after(gamepad::translate))
         .add_systems(Update, models::swim_rings.after(models::update))
+        .init_resource::<models::SeaStage>()
+        .add_systems(Update, models::sea_rafts.after(models::update))
         .add_systems(Update, models::afloat_casts_no_shadow.after(models::update))
         .add_systems(Update, walk_stills::capture.after(models::update))
         .add_systems(Update, door_panels::animate.after(models::update))
@@ -1880,7 +1882,8 @@ fn main() {
                 firered_native_prototype::crash_log::set_map(&last);
             }
         })
-        .add_systems(Update, (models::eye_scan, models::sleep_eyes, models::sleep_zzz).chain().after(models::update))
+        .init_resource::<models::CryHeard>()
+        .add_systems(Update, (models::eye_scan, models::face_scan, models::cry_listen, models::face_play, models::film_faces, models::sleep_eyes, models::sleep_zzz).chain().after(models::update))
         .init_resource::<follow_field::Follow>()
         .init_resource::<follow_field::DayCareScene>()
         .init_resource::<field_fx_draw::FxState>()

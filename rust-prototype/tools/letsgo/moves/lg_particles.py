@@ -254,15 +254,16 @@ TRAILS = {'EP02': 0x14, 'EP03': 0x18}
 TRAIL_ENDS = {'EP02': 0x1c, 'EP03': 0x20}
 
 
-def trail(e, tag, body):
+def trail(e, tag, body, world=False):
     """Adds the trail a plugin part gives the particles (`trail`, moves/FORM.md): as long as the frames it says, a share of
-    their life; as wide as they are, of their own colour (readings)."""
+    their life; as wide as they are, of their own colour (readings). The alpha at its two ends is the file's, taken for an effect of the
+    `world` (the wind's stripe fades to nothing at its tail); a move's waits for its kind to be on."""
     at = TRAILS.get(tag)
     frames = struct.unpack_from('<f', body, at)[0] if at is not None and len(body) >= at + 4 else 0
     if frames:
         e['trail'] = {'life': round(min(frames / max(e['life'], 1), 1.0), 4), 'width': 1.0, 'colour': [[0.0, 1.0, 1.0, 1.0]],
                       'alpha': [[0.0, 1.0]], 'world': True, 'dies': True, 'inherit': True}
-        if 'trail' in ON and len(body) >= TRAIL_ENDS[tag] + 8:
+        if (world or 'trail' in ON) and len(body) >= TRAIL_ENDS[tag] + 8:
             head, tail = (round(v, 4) for v in struct.unpack_from('<2f', body, TRAIL_ENDS[tag]))
             e['trail']['alpha'] = [[0.0, head], [1.0, tail]]
         e['trail_part'] = tag
@@ -548,7 +549,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
                 path = path_of(data[part['data']:part['at'] + part['size']]) if part['tag'] == 'EAET' else []
                 if path:
                     made['path'] = path
-                trail(made, part['tag'], data[part['data']:part['at'] + part['size']])
+                trail(made, part['tag'], data[part['data']:part['at'] + part['size']], world)
                 if spins and part['tag'] == 'FSPN':
                     spun(made, data[part['data']:part['at'] + part['size']])
             if first_speed and _f(block, 0x98c):

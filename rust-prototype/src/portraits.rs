@@ -318,6 +318,7 @@ impl Portraits {
             let image = images.add(Image::new_target_texture(SIZE, SIZE, TextureFormat::Rgba8UnormSrgb));
             let at = origin(base + i);
             let model = models::spawn(c, catalog, key, Role::Portrait(base + i), at);
+            c.entity(model).try_insert(models::StillPicture);
             mark(c, model);
             let h = catalog.height(key).max(0.3);
             let centre = at + Vec3::Y * (catalog.float_height(key) + h * 0.5);

@@ -429,7 +429,7 @@ impl Real {
         }
         self.actors.boulders_through_holes(&self.world, &mut self.state);
         for _ in 0..crate::actors::BOULDER_FALL_FRAMES {
-            self.actors.advance_falls();
+            self.actors.advance_falls(&mut self.world);
         }
         self.actors.sync(&mut self.world, &self.state);
         settle(&mut self.game, &self.world);

@@ -133,6 +133,16 @@ def our_world(maps, zones, layers, targets, gone=frozenset()):
         key = "warp:%d,%d" % at
         return next(((x["zone"], tuple(x["cells"][key])) for x in by_place.get(place, []) if key in x["cells"]), None)
 
+    for name, data in zones.items():      # Let's Go's joined roads are walked straight across (Route 15's upper path, in from Route 14)
+        rows = data["cells"]
+        for join in data.get("joins", []):
+            to, (ox, oz) = join["to"], join["offset"]
+            for c in floors[name][0] if to in floors else ():
+                for dx, dy in STEPS:
+                    x, y = c[0] + dx, c[1] + dy
+                    if not (0 <= x < len(rows[0]) and 0 <= y < len(rows)) and (x - ox, y - oz) in floors[to][0]:
+                        jumps[name, c].append((to, (x - ox, y - oz)))
+
     lifts = collections.defaultdict(list)
     for name, place in maps.items():
         for w in place.get("warps", []):
@@ -148,6 +158,26 @@ def our_world(maps, zones, layers, targets, gone=frozenset()):
                     starts.append(there)
     ride(jumps, lifts)
     return floors, jumps, starts
+
+
+def doors_shut(maps, zones, layers, field):
+    """[(place, warp, "not reached" or "not laid")] of each door, stair and pad FireRed's walk comes to and the made one does not, every
+    gate open and nobody standing in either (who stands in a way is another test's)."""
+    empty = {name: dict(place, npcs=[]) for name, place in maps.items()}
+    theirs = flood(*their_world(empty, field, set()))
+    ours = flood(*our_world(empty, zones, layers, set()))
+    out = []
+    for name, place in sorted(maps.items()):
+        # (the link rooms and the Centers' upper floors are left out of the game)
+        for at in sorted({tuple(w["at"]) for w in place.get("warps", []) if not (things.LEFT_OUT.search(name) or things.LEFT_OUT.search(str(w.get("map"))))}):
+            if (name, at) not in theirs:
+                continue
+            made = [(x["zone"], tuple(x["cells"]["warp:%d,%d" % at])) for x in layers if x["firered"] == name and "warp:%d,%d" % at in x["cells"]]
+            if not made:
+                out.append((name, at, "not laid"))
+            elif not any(m in ours for m in made):
+                out.append((name, at, "not reached"))
+    return out
 
 
 def talked_from(cell, counter=()):
@@ -184,6 +214,30 @@ def all_of(world, data, gone=frozenset()):
     with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
         field = json.load(f)
     return reach(maps, zones, layers, field, gone)
+
+
+def unreached(maps, zones, layers, field):
+    """-> [(place, local id, FireRed's cell, the made cell)] of every person and ball FireRed's walk comes to and ours does not (a straight
+    wall shut Pokemon Mansion B1F and no count said so)."""
+    targets = {(name, n["local_id"]) for name, place in maps.items() for n in place.get("npcs", [])}
+    fr = flood(*their_world(maps, field, targets))
+    made = flood(*our_world(maps, zones, layers, targets))
+    out = []
+    for layer in layers:
+        name = layer["firered"]
+        place = maps[name]
+        width = len(place["tiles"][0])
+        counter = {(i % width, i // width) for i, b in enumerate(place.get("behaviors", [])) if b == anchors.COUNTER}
+        for n in place.get("npcs", []):
+            cell = layer["cells"].get("npc:%d" % n["local_id"])
+            if not cell:
+                continue
+            two = {(cell[0] + 2 * x, cell[1] + 2 * y) for x, y in STEPS} if counter & talked_from(tuple(n["at"])) else set()
+            if any((layer["zone"], c) in made for c in talked_from(tuple(cell)) | two):
+                continue
+            if any((name, c) in fr for c in talked_from(tuple(n["at"]), counter)):
+                out.append((name, n["local_id"], tuple(n["at"]), tuple(cell)))
+    return out
 
 
 def with_ours(maps, layers):

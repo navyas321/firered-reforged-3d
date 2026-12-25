@@ -1,0 +1,7 @@
+{
+  "id": "two-eyes-rest-on-one-cell",
+  "areas": ["arcanine", "blastoise", "farfetchd", "geodude", "gyarados", "machop", "nidoran_m", "onix", "rhyhorn", "marowak_alola", "meowth_alola", "persian_alola", "rattata_alola"],
+  "changes": "A Pokemon's two eyes rest on one picture of its eye sheet",
+  "gains": "Blastoise, Arcanine, Gyarados and others look straight again, no longer worried or cross",
+  "at": "2.2.0"
+}

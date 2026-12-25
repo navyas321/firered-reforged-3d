@@ -8,6 +8,7 @@ use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin}
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
 use bevy::shader::{Shader, ShaderRef};
+use firered_native_prototype::made_move::LitBy;
 
 const SHADER: Handle<Shader> = uuid_handle!("2f8a6d51-7c34-4b0e-9d18-5a63c2e91b47");
 
@@ -315,9 +316,15 @@ pub(super) struct TwoColour {
     /// The scene's depth (`scene_depth`), read by a soft particle alone.
     #[texture(5, sample_type = "depth")]
     pub depth: Handle<Image>,
+    /// Added to the part's view depth where its draw order is taken (`made_play::order_bias`).
+    pub order: f32,
 }
 
 impl Material for TwoColour {
+    fn depth_bias(&self) -> f32 {
+        self.order
+    }
+
     fn fragment_shader() -> ShaderRef {
         SHADER.into()
     }
@@ -388,10 +395,16 @@ pub(super) const GLOW_WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
 #import bevy_pbr::mesh_view_bindings::view
 
-struct Glow { colour: vec4<f32>, rim: vec4<f32>, mode: vec4<f32> };
+struct Glow { colour: vec4<f32>, rim: vec4<f32>, mode: vec4<f32>, shade: vec4<f32>, glint: vec4<f32>, last: vec4<f32>, light: vec4<f32>, gloss: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Glow;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(3) var shade_table: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(4) var shade_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(5) var glint_table: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(6) var glint_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(7) var gloss_picture: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(8) var gloss_sampler: sampler;
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
@@ -402,19 +415,111 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (colour.a < p.mode.x) {
         discard;
     }
+    // A part with its own tables (light.w): shade and highlight by how squarely it faces the light, the eye taking no part;
+    // then the edge, held under one; then the last colour. The surface's direction is not turned over for a back face.
+    if (p.light.w > 0.5) {
+        let n = normalize(in.world_normal);
+        let toward = dot(n, -p.light.xyz);
+        let h = clamp(0.5 * toward + 0.5, 0.0, 1.0);
+        var s = clamp(toward, 0.0, 1.0);
+        if (p.mode.z > 0.5) {
+            s = textureSampleLevel(shade_table, shade_sampler, vec2<f32>(h / p.shade.w, 0.5 / f32(textureDimensions(shade_table).y)), 0.0).r;
+        }
+        let shade = clamp(p.shade.rgb + s * (vec3<f32>(1.0) - p.shade.rgb), vec3<f32>(0.0), vec3<f32>(1.0));
+        let g = textureSampleLevel(glint_table, glint_sampler, vec2<f32>(h * p.glint.w, 0.5 / f32(textureDimensions(glint_table).y)), 0.0).r;
+        var lit = clamp(colour.rgb * shade + clamp(g * p.glint.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(0.0), vec3<f32>(1.0));
+        let eye = normalize(view.world_position - in.world_position.xyz);
+        // The gloss (gloss.x its power, gloss.w: it has one): the light mirrored at the surface, met by the eye.
+        if (p.gloss.w > 0.5) {
+            let mirrored = 2.0 * toward * n + p.light.xyz;
+            var at = vec2<f32>(0.0);
+#ifdef VERTEX_UVS_A
+            at = in.uv;
+#endif
+            let t = textureSampleLevel(gloss_picture, gloss_sampler, at, 0.0);
+            lit = clamp(lit + t.rgb * pow(clamp(dot(mirrored, eye), 0.0, 1.0), p.gloss.x) * clamp(toward, 0.0, 1.0) * t.a, vec3<f32>(0.0), vec3<f32>(1.0));
+        }
+        let seen = max(dot(n, eye), 0.0);
+        lit += min(p.mode.w * pow(select(1.0 - seen, seen, p.mode.y > 0.5), p.rim.w), 1.0) * p.rim.rgb;
+        return vec4<f32>(lit + p.last.rgb, colour.a);
+    }
     let facing = abs(dot(normalize(in.world_normal), normalize(view.world_position - in.world_position.xyz)));
     let edge = pow(clamp(select(1.0 - facing, facing, p.mode.y > 0.5), 0.0, 1.0), p.rim.w);
     return vec4<f32>(colour.rgb + p.rim.rgb * edge, colour.a);
 }
 "#;
 
-#[derive(Clone, Debug, ShaderType)]
+#[derive(Clone, Debug, Default, ShaderType)]
 pub(super) struct Glowing {
     pub colour: Vec4,
     /// The colour added at the edge; w: how fast it falls off.
     pub rim: Vec4,
-    /// x: the alpha under which nothing is drawn; y above a half: the rim lights where the surface faces the eye instead.
+    /// x: the alpha under which nothing is drawn; y above a half: the rim lights where the surface faces the eye instead;
+    /// z above a half: it has a shade table; w: the rim's strength, held under one (both for a lit part alone).
     pub mode: Vec4,
+    /// The shade's colour, and the range its table is read by.
+    pub shade: Vec4,
+    /// The highlight's colour, and the range its table is read by.
+    pub glint: Vec4,
+    pub last: Vec4,
+    /// The way the light travels; w above a half: the part is lit by its tables.
+    pub light: Vec4,
+    /// x: the gloss's power; w above a half: it has one.
+    pub gloss: Vec4,
+}
+
+impl Glowing {
+    /// The numbers of a part lit by its tables, under a light that travels `way`.
+    pub(super) fn lit_by(mut self, by: &LitBy, gain: f32, way: Vec3) -> Glowing {
+        self.mode.z = if by.shade_table.is_some() { 1. } else { 0. };
+        self.mode.w = gain;
+        self.shade = Vec3::from(by.shade).extend(by.shade_range);
+        self.glint = Vec3::from(by.glint).extend(by.glint_range);
+        self.last = Vec3::from(by.last).extend(0.);
+        self.light = way.extend(1.);
+        self.gloss = Vec4::new(by.gloss_power, 0., 0., if by.gloss.is_some() { 1. } else { 0. });
+        self
+    }
+}
+
+/// The gloss added at a point: the picture times the mirrored light met by the eye, to `power`, times how squarely it faces the light.
+#[cfg(test)]
+pub(super) fn gloss_at(normal: Vec3, light: Vec3, eye: Vec3, power: f32) -> f32 {
+    let toward = normal.dot(-light);
+    let mirrored = 2. * toward * normal + light;
+    mirrored.dot(eye).clamp(0., 1.).powf(power) * toward.clamp(0., 1.)
+}
+
+/// The way the one light of a part with tables travels: the move's own on that model while one is on (its first), else the
+/// battle's sun, which lights the Pokemon beside it (ours: Let's Go's battle light is not found in its files).
+pub(super) fn lit_way(model: Option<[[f32; 3]; 2]>, sun: Vec3) -> Vec3 {
+    model.map(|[first, _]| Vec3::from(first)).filter(|v| *v != Vec3::ZERO).unwrap_or(sun).normalize_or(Vec3::NEG_Y)
+}
+
+#[cfg(test)]
+pub(super) fn half_light(facing: f32) -> f32 {
+    (0.5 * facing + 0.5).clamp(0., 1.)
+}
+
+/// Where the highlight's table is read (held at its end, as its wrap says).
+#[cfg(test)]
+pub(super) fn glint_at(h: f32, range: f32) -> f32 {
+    (h * range).min(1.)
+}
+
+#[cfg(test)]
+pub(super) fn shade_at(h: f32, range: f32) -> f32 {
+    (h / range).min(1.)
+}
+
+#[cfg(test)]
+pub(super) fn lit_colour(base: [f32; 3], shade: [f32; 3], s: f32, glint: [f32; 3], g: f32) -> [f32; 3] {
+    std::array::from_fn(|i| (base[i] * (shade[i] + s * (1. - shade[i])).clamp(0., 1.) + (g * glint[i]).clamp(0., 1.)).clamp(0., 1.))
+}
+
+#[cfg(test)]
+pub(super) fn rim_share(gain: f32, power: f32, f: f32) -> f32 {
+    (gain * f.powf(power)).min(1.)
 }
 
 /// What a `Glow`'s pipeline depends on: whether it is laid over everything.
@@ -439,6 +544,16 @@ pub(super) struct Glow {
     #[texture(1)]
     #[sampler(2)]
     pub picture: Option<Handle<Image>>,
+    /// The tables of a lit part.
+    #[texture(3)]
+    #[sampler(4)]
+    pub shade_table: Option<Handle<Image>>,
+    #[texture(5)]
+    #[sampler(6)]
+    pub glint_table: Option<Handle<Image>>,
+    #[texture(7)]
+    #[sampler(8)]
+    pub gloss: Option<Handle<Image>>,
     pub alpha: AlphaMode,
 }
 
@@ -676,8 +791,63 @@ mod tests {
 
     #[test]
     fn a_sheet_with_no_depth_test_is_laid_over_everything() {
-        let glow = |through| Glow { through, glowing: Glowing { colour: Vec4::ONE, rim: Vec4::ZERO, mode: Vec4::ZERO }, picture: None, alpha: AlphaMode::Blend };
+        let glow = |through| Glow { through, glowing: Glowing { colour: Vec4::ONE, ..default() }, picture: None, shade_table: None, glint_table: None, gloss: None, alpha: AlphaMode::Blend };
         assert!(GlowKey::from(&glow(true)).through && !GlowKey::from(&glow(false)).through);
+    }
+
+    #[test]
+    fn a_lit_part_is_read_by_how_squarely_it_faces_the_light() {
+        assert_eq!([half_light(1.), half_light(0.), half_light(-1.), half_light(0.63)], [1., 0.5, 0., 0.815]);
+        assert_eq!((glint_at(0.816, 1.226), glint_at(0.5, 0.725)), (1., 0.3625));
+        assert!((glint_at(0.5, 1.226) - 0.613).abs() < 1e-6);
+        assert!((shade_at(1., 1.081) - 0.925).abs() < 1e-3);
+        assert_eq!((shade_at(0.5, 0.442), shade_at(0.5, 1.)), (1., 0.5));
+    }
+
+    #[test]
+    fn a_lit_colour_is_the_base_shaded_and_the_highlight_added() {
+        let (base, shade, glint) = ([0.791, 0.191, 0.022], [0.336; 3], [1.0, 0.448, 0.127]);
+        for (got, want) in lit_colour(base, shade, 0., glint, 1.).into_iter().zip([1.0, 0.5122, 0.1344]) {
+            assert!((got - want).abs() < 1e-3, "{got} {want}");
+        }
+        for (got, want) in lit_colour(base, shade, 1., glint, 0.).into_iter().zip(base) {
+            assert!((got - want).abs() < 1e-6);
+        }
+        assert_eq!(lit_colour([0.9; 3], [1.; 3], 1., [0.5; 3], 1.), [1.; 3]);
+    }
+
+    #[test]
+    fn the_gloss_shines_where_the_mirrored_light_meets_the_eye() {
+        // Light straight down, a level surface, the eye straight above: the whole gloss; the eye level with it: none.
+        assert_eq!((gloss_at(Vec3::Y, Vec3::NEG_Y, Vec3::Y, 3.), gloss_at(Vec3::Y, Vec3::NEG_Y, Vec3::X, 3.)), (1., 0.));
+        assert_eq!(gloss_at(Vec3::Y, Vec3::Y, Vec3::Y, 3.), 0., "lit from behind");
+        assert!(GLOW_WGSL.contains("let mirrored = 2.0 * toward * n + p.light.xyz;") && GLOW_WGSL.contains("textureSampleLevel(gloss_picture"));
+    }
+
+    #[test]
+    fn a_lit_parts_edge_is_held_under_one() {
+        assert_eq!((rim_share(53.195, 25.977, 1.), rim_share(1.5, 2., 1.), rim_share(1.5, 2., 0.5)), (1., 1., 0.375));
+    }
+
+    #[test]
+    fn a_lit_look_reads_the_models_light() {
+        let sun = Vec3::new(1., -1., 0.).normalize();
+        assert_eq!(lit_way(Some([[0., -1., 0.], [0.; 3]]), sun), Vec3::NEG_Y);
+        // Within a step of the last digit: the sun comes back normalized once more than it went in.
+        assert!(lit_way(None, sun).abs_diff_eq(sun, 1e-6));
+        assert!(lit_way(Some([[0.; 3]; 2]), sun).abs_diff_eq(sun, 1e-6));
+        let by = LitBy { shade_range: 1.081, glint_range: 1.226, shade_table: Some("t".into()), ..LitBy::default() };
+        let glowing = Glowing::default().lit_by(&by, 53.195, lit_way(Some([[0., -1., 0.], [0.; 3]]), sun));
+        assert_eq!((glowing.light, glowing.mode.z, glowing.mode.w, glowing.shade.w, glowing.glint.w), (Vec4::new(0., -1., 0., 1.), 1., 53.195, 1.081, 1.226));
+    }
+
+    #[test]
+    fn the_shader_reads_both_tables_and_adds_the_highlight_before_the_edge() {
+        let shade = GLOW_WGSL.find("textureSampleLevel(shade_table").expect("the shade's read");
+        let glint = GLOW_WGSL.find("textureSampleLevel(glint_table").expect("the highlight's read");
+        let added = GLOW_WGSL.find("clamp(g * p.glint.rgb").expect("the highlight added");
+        let edge = GLOW_WGSL.find("lit += min(p.mode.w * pow(").expect("the edge");
+        assert!(shade < glint && glint < added && added < edge && edge < GLOW_WGSL.find("lit + p.last.rgb").unwrap());
     }
 
     #[test]

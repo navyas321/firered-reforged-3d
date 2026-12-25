@@ -202,6 +202,13 @@ pub(super) struct Field {
     /// The person the running script last moved or turned (never the player or the camera): a battle it starts is that person's, where
     /// no VAR_LAST_TALKED names one (LADY SELPHY's own scene).
     moved: u16,
+    /// The person the running script last WALKED (an `applymovement` of a person; a turn is not one): who came to RED, for the camera.
+    came: u16,
+    /// Who a script's movement has walked, and the one walking out of view before the script takes them away.
+    walked: Vec<u16>,
+    leaving: Option<u16>,
+    /// A door the script holds open: one who goes through it goes unseen there (CLEFAIRY into BILL's machine).
+    door_open: bool,
     /// A field move chosen in the party card (the object it works on, the party slot of its Pokemon), until the script it starts
     /// has begun.
     pub(super) field_move: Option<(u16, usize)>,
@@ -558,6 +565,10 @@ impl Field {
             title_up: false,
             selected: 0,
             moved: 0,
+            came: 0,
+            walked: Vec::new(),
+            leaving: None,
+            door_open: false,
             hold: Default::default(),
             before_game: None,
             before_actors: None,
@@ -758,6 +769,10 @@ impl Field {
             self.moved = id;
         }
     }
+    /// Who walked in the running script, never RED or the camera (BUG-94fa66d0).
+    pub(super) fn came(&self) -> Option<u16> {
+        Some(self.came).filter(|&id| !matches!(id, 0 | 0x7f | 0xff))
+    }
     /// The foe's own figures on the map, whatever their models: the objects whose script battles `trainer`, and the object whose script
     /// starts this battle: in a script no talk began (LADY SELPHY's own scene) whom the script last moved, since VAR_LAST_TALKED then
     /// still holds the last A press of any map; else VAR_LAST_TALKED (the one talked to, or whom the script names by it).
@@ -862,6 +877,10 @@ impl Field {
         // The object a script belongs to is the script's own: no script, no one selected.
         self.selected = 0;
         self.moved = 0;
+        self.came = 0;
+        self.walked.clear();
+        self.leaving = None;
+        self.door_open = false;
         self.hold = Default::default();
         self.transition = false;
         self.vm = None;
@@ -4682,6 +4701,7 @@ pub(super) fn update(
         let _ = session.state.events.var_set(0x800c, face);
         let _ = session.state.events.var_set(0x800f, field.selected);
         field.moved = 0;
+        field.came = 0;
         // A hidden item pressed: its flag, item and quantity where EventScript_HiddenItemScript reads them.
         if let Some(h) = simulation.game.pending_hidden.take() {
             let Session { data, state, .. } = &mut *session;
@@ -5462,6 +5482,10 @@ pub(super) fn update(
             }
             field.waiting = None;
         }
+        if let Some(id) = field.leaving.take() {
+            field.actors.command(&mut session.state, "removeobject", id, &[])?;
+            simulation.dirty = true;
+        }
         for _ in 0..128 {
             // A person whose hide flag the script just cleared is made again at its template.
             if field.actors.spawn_cleared(&session.state) {
@@ -5528,6 +5552,8 @@ pub(super) fn update(
                         }
                         field.count_bows(id, address);
                         field.moves(id);
+                        field.came = id;
+                        field.walked.push(u16::from(id as u8));
                         if !field.actors.scripted() {
                             // With the story scripts off only service scripts run (a nurse, Mom:
                             // BL-2861 T6, D-41) and the original actors are not loaded: their turns
@@ -5581,6 +5607,21 @@ pub(super) fn update(
                         }
                         if command == "turnobject" {
                             field.moves(id);
+                        }
+                        // FireRed takes a person away only off its screen: one its script walked and who is still in view walks on first.
+                        let gone = u16::from(id as u8);
+                        if command == "removeobject" && field.walked.contains(&gone) && !field.door_open && !field.fade.is_held() {
+                            let from = field.actors.object(gone).filter(|a| a.present && a.visible).map(|a| a.at);
+                            let way = simulation.world.laid.as_ref().zip(from).and_then(|(laid, from)| {
+                                laid.leaving(&simulation.world, &simulation.game.map, from, simulation.game.position, &field.actors.others_standing(gone))
+                            });
+                            if let Some(way) = way {
+                                field.walked.retain(|&w| w != gone);
+                                field.actors.apply_way(gone, way, &simulation.game);
+                                field.leaving = Some(gone);
+                                field.waiting = Some(Host::WaitMovement { id: gone, map });
+                                return Ok(());
+                            }
                         }
                         if id == 0xff && command == "turnobject" {
                             simulation.game.facing =
@@ -5802,6 +5843,7 @@ pub(super) fn update(
                     // The Sea Cottage's teleporter doors slide (field_door.c: SE_SLIDING_DOOR as it opens, 20 frames): the script's
                     // waitdooranim follows at once, so the wait is made here. Every other door is the field's own, as before.
                     Host::Door { open, x, y } => {
+                        field.door_open = open;
                         let cell = on_zone(&simulation.world, &simulation.game.map, x, y);
                         let here = simulation.world.map(&simulation.game.map);
                         if let Some(frames) = field.teleporter.door(open, cell, here) {
