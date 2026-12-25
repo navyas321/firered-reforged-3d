@@ -440,6 +440,30 @@ def shut_under(layer, place, zone):
     return out
 
 
+def pair_signs(layer, place, zone):
+    """Two signs side by side in FireRed lie side by side on the made wall (Cinnabar's quiz machines lay two cells apart, their trainer at
+    one end): one keeps its cell, the other goes beside it, on wall with floor to read it from. -> the signs moved."""
+    walked = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "."} | {tuple(c) for c in layer.get("open", [])}
+    walked -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+    cells, at = layer.get("cells", {}), {tuple(s["at"]) for s in place.get("signs", [])}
+    moved = []
+    for x, y in sorted(at):
+        left, right = "sign:%d,%d" % (x, y), "sign:%d,%d" % (x + 1, y)
+        if (x + 1, y) not in at or left not in cells or right not in cells:
+            continue
+        a, b = tuple(cells[left]), tuple(cells[right])
+        if a[1] == b[1] and b[0] - a[0] == 1 or a not in walked and (a[0], a[1] + 1) not in walked:
+            continue
+        used = {tuple(c) for k, c in cells.items() if k not in (left, right)}
+        for ident, want, kept in ((right, (a[0] + 1, a[1]), a), (left, (b[0] - 1, b[1]), b)):
+            if want not in walked and (want[0], want[1] + 1) in walked and (kept[0], kept[1] + 1) in walked and want not in used:
+                cells[ident] = list(want)
+                layer.get("spots", {}).pop(ident, None)
+                moved.append(ident)
+                break
+    return moved
+
+
 def cover(world, zone_id, cache, form=None):
     """The drawn faces of a zone in its own cells: Let's Go's model and every placed piece but a gate's (a script opens it). A place made for
     this game has a model of its own only from the second dress (world/dressed says that ran): without it a models/<zone>.glb beside the
@@ -541,6 +565,8 @@ def _judge_file(unit):
         moved, left = found(layer, place, zone, seen, field)
         shut = shut_cut(layer, zone, seen) if zone.get("source") and layer.get("open") else []
         under = shut_under(layer, place, zone) if zone.get("source") else []
+        paired = pair_signs(layer, place, zone) if zone.get("source") else []
+        changed = changed or bool(paired)
         changed = changed or bool(moved) or bool(shut) or bool(under)
         if under:
             out.append("%s: %d cells under an item are shut as FireRed has them (%s)" % (name[:-5], len(under), ", ".join("%d,%d" % c for c in under)))

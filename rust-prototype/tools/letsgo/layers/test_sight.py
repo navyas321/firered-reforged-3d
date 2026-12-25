@@ -144,6 +144,15 @@ def test_the_cell_under_an_item_firered_blocks_is_shut_unless_the_floor_parts():
     assert sight.shut_under({"cells": {"npc:1": [4, 4]}}, place, narrow) == []
 
 
+def test_two_signs_side_by_side_in_firered_lie_side_by_side():
+    """Cinnabar's quiz machine: its two halves lay two cells apart on the made wall."""
+    zone = {"kind": "town", "cells": ["#" * 10, "#" * 10] + ["." * 10] * 3}
+    place = {"signs": [{"at": [2, 1]}, {"at": [3, 1]}]}
+    layer = {"cells": {"sign:2,1": [4, 1], "sign:3,1": [7, 1]}, "spots": {"sign:3,1": "s"}}
+    assert sight.pair_signs(layer, place, zone) == ["sign:3,1"] and layer["cells"]["sign:3,1"] == [5, 1] and layer["spots"] == {}
+    assert sight.pair_signs(layer, place, zone) == []
+
+
 def test_no_free_cell_leaves_him_named():
     shut = {(x, z) for x in range(10) for z in range(10)} - {(4, 4), (5, 4)}
     zone = zone_of(10, 10, shut)
