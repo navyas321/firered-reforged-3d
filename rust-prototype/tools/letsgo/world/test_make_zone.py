@@ -5063,3 +5063,20 @@ def test_a_block_of_our_shape_is_tinted_as_the_faces_it_takes_its_wall_from():
     n, cols = make_zone.gf2glb.decode_vertices(block['meshes'][0])
     assert {tuple(cols[7][v]) for v in range(n) if cols[1][v][1] > 0.8} == {top}
     assert {tuple(cols[7][v]) for v in range(n) if cols[1][v][1] < 0.3} == {side}
+
+
+def test_what_hangs_in_a_room_hangs_on_its_walls_south_face():
+    """The Prize Room's poster row: its cells are in the wall, two rows thick there; the thing hung 1.06, inside it."""
+    cells = ['#########', '#########', '#.......#']
+    assert make_zone.south_face(cells, 4, 1) == 2 and make_zone.south_face(cells, 4, 2) == 2
+
+
+def test_no_wall_block_stands_in_a_made_room(tmp_path):
+    """Every shut cell of a room is drawn by the walls' rule, so none is left for a block and a skirt."""
+    model, settings, _ = made_up()
+    (tmp_path / 'pieces').mkdir()
+    donor = (dict(textures=model['textures'], materials=model['materials']), settings, make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', brick=(90, 60, 40, 255))))
+    zone = dict(zone='maze', kind='room', cells=['#######', '#.....#', '#.###.#', '#.###.#', '#.....#', '#######'])
+    _, _, walled = make_zone.room_walls(str(tmp_path), zone, dict(room_wall=(donor, 0, 1.0)), zone['cells'])
+    assert walled == {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c == '#'}
+

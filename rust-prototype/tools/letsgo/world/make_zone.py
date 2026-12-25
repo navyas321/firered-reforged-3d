@@ -67,7 +67,8 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 56
 COUNTER_BEHAVIOUR = 0x80      # FireRed's counter cell (a layer's act)
-ROOMS = 3      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
+ROOM_COUNTER = {'from': 't007r0601', 'material': 'bm_counter02_01'}      # a counter where the room's kind names none: the Game Corner's
+ROOMS = 4      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
 ADDED = 33      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
@@ -2532,6 +2533,14 @@ def flower_piece(romfs, world, work, asked):
 GOODS = {'m': ('t005r0101', 'box01_1'), 'o': ('t004r0101', 'pot_01'), 'n': ('r005r0101', 'plant01_bowl01'), 'i': ('by rule', 'stall_pole')}
 
 
+def south_face(cells, x, z, stood=()):
+    """The line where the wall that a thing hung at cell (x, z) hangs on shows its south face: the first cell at or south of it that is walked,
+    or that a piece of furniture takes (`stood`)."""
+    while z < len(cells) and cells[z][x] not in '.~' and (x, z) not in stood:
+        z += 1
+    return z
+
+
 def furnished(zone, pieces, log, solid=None):
     """(pieces, files, shut cells they stand in) for an added room FireRed furnishes and Let's Go has no copy of (dress.json `furnished`): Let's Go's own things
     of the nearest rooms on FireRed's plan (R15). A row: `cells` [x, z, w, d], the FireRed cells the thing stands on (made no wider or deeper
@@ -2569,7 +2578,8 @@ def furnished(zone, pieces, log, solid=None):
             sx, sz = (w, d) if kind == 'rug' else (1, 1)
         else:
             sx, sz = (min(1, round(have / size, 4)) if size else 1 for have, size in zip(room, pieces.size[uri]))
-        at = [x + w / 2, height(x, z), z + (0.06 if row.get('wall') else d / 2)]
+        face = south_face(cells, x, z, furnished_cells(zone)) if row.get('wall') and zone.get('kind') == 'room' else z
+        at = [x + w / 2, height(x, z), face + 0.06 if row.get('wall') else z + d / 2]
         out.append(dict(model=uri, at=at, turn=turn, scale=[sx, 1, sz]))
         files |= {uri, *used}
         if solid is not None and not (row.get('wall') or row.get('sunk') or row.get('rule') in FLAT):      # what a walker would pass through
@@ -3403,6 +3413,9 @@ def kind_dress(romfs, world, work, kind):
             files |= theirs
     elif 'rock' in entry or 'wall' in entry:      # D-1665: every made room has its full walls, in its wall's material where no cut is named
         extra['room_wall'] = room_wear(romfs, world, work, entry.get('rock') or {'from': entry['from'], 'material': entry['wall']})
+        if 'cap' in entry:      # the top of a low wall; our own colour where the donor has no such material
+            extra['room_cap'] = room_wear(romfs, world, work, {'from': entry['from'], 'material': entry['cap']})
+        extra['room_counter'] = room_wear(romfs, world, work, entry.get('counter', ROOM_COUNTER))
     return dict(floor={'ground': uris['floor'], **({'path': uris['path']} if 'path' in uris else {})}, wall=uris['wall'], **extra), files
 
 
