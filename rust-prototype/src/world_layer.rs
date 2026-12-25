@@ -524,6 +524,11 @@ impl Laid {
         back.and_then(|k| plan_cell(&k, at)).unwrap_or(at)
     }
 
+    /// Where a script's warp to FireRed's cell `at` of `place` lands when a place of the game's own lies on that way.
+    pub fn way_through(&self, _place: &str, _at: Cell) -> Option<(&str, Cell)> {
+        None
+    }
+
     /// The cell `at` of a laid `place` as FireRed's own cell, inside FireRed's map, with that map's size; None for a place not laid.
     pub fn firered_at(&self, place: &str, at: Cell) -> Option<(Cell, usize, usize)> {
         let &(w, h) = self.fr.get(place)?;
@@ -2495,6 +2500,25 @@ mod tests {
         assert_eq!(at, Cell(0, 3), "and still to its end");
     }
 
+    /// The story proof of 12-25 (Mt. Moon's fossils, Cinnabar's quiz, Icefall's back): where the only way leads through the player, the
+    /// walker stops before him.
+    #[test]
+    fn a_scripted_walk_with_no_way_round_the_player_stops_before_him() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 1, "movement": 50, "kind": "turn", "steps": ["right"], "ends": [{"from": [0, 1], "to": [3, 1]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let town = world.maps.iter_mut().find(|m| m.id == "town").unwrap();
+        let width = town.width();
+        for y in (0..town.height()).filter(|y| *y != 1) {
+            town.cells[y * width + 2] |= BLOCKED;
+        }
+        assert_eq!(laid.walk_to(&world, "town", 1, 50, Cell(0, 1), 3, Cell(2, 1), &[]), Some(vec![EAST]));
+    }
+
     /// Wave 0 with the layer on, as far as a library test goes: the real six zones take FireRed's ids and are walked from the bedroom to
     /// Route 1's north end.
     #[test]
@@ -3138,6 +3162,15 @@ mod tests {
         let mut data = actors::Data::source();
         laid.lay_actors(&mut data);
         assert!(data.maps["safari_meadow"].objects.is_empty() && data.maps["safari_meadow"].script.is_empty());
+        // The story proof of 12-25: the meadow carries Center's map number, and a script's warp took whichever the table listed first.
+        for _ in 0..32 {
+            let mut data = actors::Data::source();
+            laid.lay_actors(&mut data);
+            assert_eq!(data.map_id(data.maps["safari_zone_center"].number).unwrap(), "safari_zone_center");
+        }
+        // The gate house's script sends the player to Center's cell: he goes by the meadow, as through the walked door.
+        assert_eq!(laid.way_through("safari_zone_center", Cell(6, 0)), Some(("safari_meadow", Cell(1, 3))));
+        assert_eq!(laid.way_through("safari_zone_center", Cell(1, 0)), None);
     }
 
     /// FORM.md's `forms`: the Trainer Tower's floors take another layout by the script; the zone's form is that layout, by FireRed's name
