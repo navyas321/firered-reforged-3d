@@ -1107,6 +1107,8 @@ def _held(things, cells, holders, faults):
                 faults.append("%s: its point for %s lies too far off" % (name, i))
             else:
                 out[i] = list(p)
+        if all(i in out for i in row):
+            _own_places(row, cells, out)
     return out
 
 
@@ -1142,8 +1144,42 @@ def on_points(place, cells, furniture, faults=None):
         fits = [sorted(found, key=lambda f: (f["at"][0], f["at"][2])) for found in points.values() if len(found) > 1 and all(near(f) for f in found)]
         if fits:
             best = max(fits, key=len)
-            out.update({ident: list(f["at"]) for ident, f in zip(sorted(row, key=lambda i: cells[i]), best)})
+            row = sorted(row, key=lambda i: cells[i])
+            out.update({ident: list(f["at"]) for ident, f in zip(row, best)})
+            if len(best) >= len(row):
+                _own_places(row, cells, out)
     return out
+
+
+APART = 0.75  # cells between things laid closer than a cell, where each is chosen from a cell of its own
+
+
+def _own_places(row, cells, out):
+    """Each of a row chooses its own thing from the cell before it: where a cell's middle lies as near another thing as its own (points
+    closer than a cell, as Oak's table has them), the row's cells move one along and the things are spread APART, so that every cell is
+    nearest its own. Moves `cells` and `out`; nothing where no such row is free."""
+    def own(middles, xs):
+        return all(abs(c - xs[i]) < abs(c - x) for i, c in enumerate(middles) for j, x in enumerate(xs) if i != j)
+
+    at = [out[i][0] for i in row]
+    if own([cells[i][0] + 0.5 for i in row], at):
+        return
+    others = {tuple(c) for i, c in cells.items() if i not in row}
+    mean, found = sum(at) / len(at), []
+    for step in (-1, 1):
+        moved = [(cells[i][0] + step, cells[i][1]) for i in row]
+        if others & set(moved):
+            continue
+        for lean in (0.0, -0.1, 0.1):
+            xs = [round(mean + lean + (n - (len(row) - 1) / 2) * APART, 2) for n in range(len(row))]
+            middles = [x + 0.5 for x, _ in moved]
+            if own(middles, xs):
+                found.append((max(abs(c - x) for c, x in zip(middles, xs)), len(found), moved, xs))
+    if found:
+        _, _, moved, xs = min(found)
+        for ident, cell, x in zip(row, moved, xs):
+            cells[ident] = cell
+            out[ident] = [x, out[ident][1], out[ident][2]]
 
 
 def statues(place, cells, spot_of, spots, furniture=()):
