@@ -464,6 +464,30 @@ def pair_signs(layer, place, zone):
     return moved
 
 
+def at_their_machines(layer, place, zone, walked_ends):
+    """Who walks up to the reader of a sign (Cinnabar's quiz trainers) stands by the made sign as he stands by FireRed's, whatever the
+    camera sees of him there: his walk is the script's. `walked_ends`: [(local id, FireRed's end of one of his walks)]. -> ids moved."""
+    cells, moved = layer.get("cells", {}), []
+    walked = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "."} | {tuple(c) for c in layer.get("open", [])}
+    walked -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+    people = {n["local_id"]: n for n in place.get("npcs", []) if "at" in n}
+    for who, end in walked_ends:
+        sign, n, ident = (end[0] - 1, end[1] - 1), people.get(who), "npc:%d" % who
+        made = cells.get("sign:%d,%d" % sign)
+        if n is None or made is None or ident not in cells or ident in moved:
+            continue
+        want = (made[0] + n["at"][0] - sign[0], made[1] + n["at"][1] - sign[1])
+        here, taken = tuple(cells[ident]), {tuple(c) for k, c in cells.items() if k.startswith("npc:") and k != ident}
+        way = [(x, made[1] + 1) for x in range(made[0], want[0] + 1)]      # from the reader to him
+        if want == here or want in taken or want not in walked or not way or any(c not in walked for c in way):
+            continue
+        if _walks_on(layer, who, here, want, walked):
+            cells[ident] = list(want)
+            layer.get("spots", {}).pop(ident, None)
+            moved.append(ident)
+    return moved
+
+
 def cover(world, zone_id, cache, form=None):
     """The drawn faces of a zone in its own cells: Let's Go's model and every placed piece but a gate's (a script opens it). A place made for
     this game has a model of its own only from the second dress (world/dressed says that ran): without it a models/<zone>.glb beside the
@@ -566,6 +590,8 @@ def _judge_file(unit):
         shut = shut_cut(layer, zone, seen) if zone.get("source") and layer.get("open") else []
         under = shut_under(layer, place, zone) if zone.get("source") else []
         paired = pair_signs(layer, place, zone) if zone.get("source") else []
+        if zone.get("source") and field and "bytes" in field and place.get("signs"):
+            paired += at_their_machines(layer, place, zone, [(w["actor"], tuple(e)) for w in walks.read(place, field).walks if w["kind"] != "still" for _, e in w["ends"]])
         changed = changed or bool(paired)
         changed = changed or bool(moved) or bool(shut) or bool(under)
         if under:

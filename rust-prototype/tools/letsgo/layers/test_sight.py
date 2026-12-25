@@ -153,6 +153,15 @@ def test_two_signs_side_by_side_in_firered_lie_side_by_side():
     assert sight.pair_signs(layer, place, zone) == []
 
 
+def test_who_walks_up_to_a_sign_s_reader_stands_by_the_made_sign_as_by_firered_s():
+    """Cinnabar's Ramon stood across the gym from his quiz machine."""
+    zone = {"kind": "town", "cells": ["#" * 10, "#" * 10] + ["." * 10] * 3}
+    place = {"npcs": [{"local_id": 4, "at": [5, 2]}]}
+    layer = {"cells": {"sign:2,1": [4, 1], "npc:4": [9, 4]}, "spots": {"npc:4": "s"}}
+    assert sight.at_their_machines(layer, place, zone, [(4, (3, 2))]) == ["npc:4"] and layer["cells"]["npc:4"] == [7, 2] and layer["spots"] == {}
+    assert sight.at_their_machines(layer, place, zone, [(4, (3, 2))]) == []
+
+
 def test_no_free_cell_leaves_him_named():
     shut = {(x, z) for x in range(10) for z in range(10)} - {(4, 4), (5, 4)}
     zone = zone_of(10, 10, shut)
