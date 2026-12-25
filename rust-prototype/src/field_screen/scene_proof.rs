@@ -196,10 +196,12 @@ fn bump_line(map: &str, who: u16, to: Cell, here: &[(u16, Cell)], player: Cell) 
 fn step_stands(graphics: &str, floor: bool) -> bool {
     floor || matches!(graphics, "OBJ_EVENT_GFX_HO_OH" | "OBJ_EVENT_GFX_LUGIA")
 }
-/// A person's step onto a cell that is not floor, or onto somebody.
+/// A scripted step through a cell that is shut (a wall, a counter), or onto a cell somebody stands on: two faults, each with its
+/// own first words, so that a run's count of either is one search. `who` 255 is the player.
 fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> {
-    let why = if !floor { "not floor" } else if others.contains(&to) { "somebody" } else { return None };
-    Some(format!("person {who} stepped onto {why} at {},{}", to.0, to.1))
+    let name = if who == 0xff { "the player".to_owned() } else { format!("person {who}") };
+    let class = if !floor { "through a shut cell" } else if others.contains(&to) { "two on a cell" } else { return None };
+    Some(format!("{class}: {name} stepped to {},{}", to.0, to.1))
 }
 
 /// A line of the QA bot's script (story_bot.rs) that the rig feeds as keys.
@@ -219,6 +221,9 @@ enum Line {
     Save,
     /// The map the walk must have reached (`at rock_tunnel_1f`: a door was taken).
     At(String),
+    /// The slot machine the script before it opens: one bet, one spin, and the player leaves it. The rig has not the machine's
+    /// screen, so the keys go to the machine itself, as slot_screen.rs gives them.
+    Spin,
 }
 
 
@@ -518,7 +523,18 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         }
         {
             let game = &app.world().resource::<Simulation>().game;
-            walked |= was.as_ref().is_some_and(|(map, cell)| *map == game.map && *cell != game.position);
+            let moved = was.as_ref().is_some_and(|(map, cell)| *map == game.map && *cell != game.position);
+            walked |= moved;
+            // The player too, while a script walks him: a door's own cell is floor to him, and water to one who surfs.
+            let scripted = app.world().resource::<Field>().active();
+            if moved && scripted && stepped.is_none() && steps_are_judged(&on.world) && game.mount.is_none() {
+                let sim = app.world().resource::<Simulation>();
+                if let Some(m) = sim.world.maps.iter().find(|m| m.id == game.map) {
+                    let floor = m.terrain_walkable(game.position) || m.warps.iter().any(|w| w.at == game.position);
+                    let others: Vec<Cell> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible).map(|a| a.at).collect();
+                    stepped = bad_step(0xff, game.position, floor, &others);
+                }
+            }
             was = Some((game.map.clone(), game.position));
             if game.map == at {
                 stood_last = Some(game.position);
@@ -631,7 +647,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             if let Some(said) = ship_line(&app.world().resource::<Simulation>().game.map, sailed, gone) {
                 println!("{said} {spec}");
             }
-            if !started {
+            if !started && !about.contains("(arrive and stand)") {
                 let (map, from, way) = &stood_at;
                 let ahead = from.offset(*way);
                 let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
@@ -1170,16 +1186,16 @@ fn after_a_warp_the_player_is_asked_where_he_left_the_start_s_map() {
 #[test]
 fn a_person_s_step_off_the_floor_or_onto_another_is_told() {
     assert_eq!(bad_step(1, Cell(1, 1), true, &[Cell(2, 2)]), None);
-    assert!(bad_step(1, Cell(1, 1), false, &[]).expect("off the floor").contains("not floor"));
-    assert!(bad_step(1, Cell(2, 2), true, &[Cell(2, 2)]).expect("onto somebody").contains("somebody"));
+    assert!(bad_step(1, Cell(1, 1), false, &[]).expect("off the floor").starts_with("through a shut cell: person 1"));
+    assert!(bad_step(0xff, Cell(2, 2), true, &[Cell(2, 2)]).expect("onto somebody").starts_with("two on a cell: the player"));
 }
 
 #[test]
 fn a_flyer_s_step_off_the_floor_is_right_and_onto_another_is_still_told() {
     let (ho_oh, at) = ("OBJ_EVENT_GFX_HO_OH", Cell(1, 1));
     assert_eq!(bad_step(1, at, step_stands(ho_oh, false), &[]), None);
-    assert!(bad_step(1, at, step_stands("OBJ_EVENT_GFX_BOY", false), &[]).expect("off the floor").contains("not floor"));
-    assert!(bad_step(1, at, step_stands(ho_oh, false), &[at]).expect("onto somebody").contains("somebody"));
+    assert!(bad_step(1, at, step_stands("OBJ_EVENT_GFX_BOY", false), &[]).expect("off the floor").starts_with("through a shut cell"));
+    assert!(bad_step(1, at, step_stands(ho_oh, false), &[at]).expect("onto somebody").starts_with("two on a cell"));
 }
 
 #[test]
@@ -1246,6 +1262,7 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
             Some("use") => Line::Use(words.get(1).ok_or_else(|| format!("no item: {raw}"))?.to_string()),
             Some("refused") => Line::Refused(words.get(1).ok_or_else(|| format!("no item: {raw}"))?.to_string()),
             Some("save") => Line::Save,
+            Some("spin") => Line::Spin,
             Some("at") => Line::At(words.get(1).ok_or_else(|| format!("no map: {raw}"))?.to_string()),
             Some(_) => return Err(format!("the rig has no such line: {raw}")),
         });
@@ -1274,6 +1291,45 @@ fn holds(app: &App) -> String {
     let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
     format!("waiting on {} (script {}, entry {}, line {}, lock {}, walking {}, sighting {}) at {} {},{}", field.waiting_on(), field.active(), field.entering(),
         sim.game.dialogue.is_some(), sim.game.script_locked, sim.game.motion.is_some(), field.sighting(), sim.game.map, sim.game.position.0, sim.game.position.1)
+}
+
+/// `Line::Spin`: the boxes before the machine are answered, then it is bet on, played once and left.
+fn spin(app: &mut App) -> Result<(), String> {
+    for n in 0..CAP {
+        if app.world().resource::<Field>().slots.is_some() {
+            break;
+        }
+        let asked = asked(app);
+        if let Some(request) = asked.as_ref().filter(|_| n % 4 == 0) {
+            let value = answered(request, 0);
+            app.world_mut().resource_mut::<Field>().answer_choice(value, true);
+        }
+        let press = asked.is_none() && n % 4 == 0 && app.world().resource::<Simulation>().game.dialogue.is_some();
+        key(app, None, false, press);
+    }
+    let Some(mut game) = app.world_mut().resource_mut::<Field>().slots.take() else {
+        return Err(format!("no slot machine opened: {}", holds(app)));
+    };
+    for n in 0..20_000u32 {
+        let mut keys = firered_native_prototype::slots::Keys { quit_yes: true, ..Default::default() };
+        if n % 10 == 0 {
+            match (game.asking_quit, game.played) {
+                (true, _) => keys.a = true,
+                (false, false) if n % 40 == 0 => keys.r = true,
+                (false, true) if n % 40 == 0 => keys.b = true,
+                _ => keys.a = true,
+            }
+        }
+        game.step(keys, &mut app.world_mut().resource_mut::<Session>().state);
+        if game.done {
+            break;
+        }
+    }
+    match (game.played, game.done) {
+        (false, _) => Err("the machine took no bet".into()),
+        (_, false) => Err("the machine was not left".into()),
+        _ => Ok(()),
+    }
 }
 
 /// Until the player stands and the field is quiet, A on what is said. False at the cap.
@@ -1454,6 +1510,14 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                 }
             }
             Line::Wait(frames) => (0..frames.min(CAP)).for_each(|_| key(&mut app, None, false, false)),
+            Line::Spin => {
+                if let Err(why) = spin(&mut app) {
+                    return End::Failed(format!("line {}: {why}", number + 1));
+                }
+                if !settled(&mut app) {
+                    return End::Failed(format!("line {}: the machine was left and the script did not end: {}", number + 1, holds(&app)));
+                }
+            }
             Line::Refused(ref item) => {
                 if used(&mut app, item).is_ok() {
                     return End::Failed(format!("line {}: {item} was not refused", number + 1));
@@ -1699,6 +1763,17 @@ fn played(name: &str, about: &str, rest: &str) -> String {
     }
 }
 
+/// The Game Corner: at a machine's seat the player says yes, bets, stops the reels and leaves it.
+#[test]
+fn a_walk_sits_at_a_slot_machine_spins_once_and_leaves() {
+    let on = ground(None);
+    let list = std::env::temp_dir().join(format!("fr3d-proof-spin-{}.json", std::process::id()));
+    std::fs::write(&list, r#"{"scenes": {"spin": {"about": "a test", "coins": 100, "steps": [{"beat": "the COIN CASE", "flags": [["FLAG_GOT_COIN_CASE", "0x243"]], "items": [["ITEM_COIN_CASE", 1]]}], "place": {"map": "celadon_game_corner", "cell": [1, 9], "facing": [-1, 0]}}}}"#).unwrap();
+    let end = walk(&format!("{}#spin", list.display()), &bot_lines("wait 30\na\nspin\n").unwrap(), &on);
+    std::fs::remove_file(&list).unwrap();
+    assert!(matches!(end, End::Ran(_)), "{end:?}");
+}
+
 /// A trigger whose script says nothing and is over within a frame has still started.
 #[test]
 fn a_step_box_that_only_sets_a_var_has_started() {
@@ -1746,6 +1821,16 @@ fn only_the_made_world_s_steps_are_judged() {
 fn an_arrival_stands_in_its_doorway() {
     let why = played("door", "indigo_plateau: nothing (plays on arrival)", r#""place": {"map": "indigo_plateau", "cell": [11, 6], "facing": [0, 1]}"#);
     assert!(!why.contains("does not load") && !why.contains("not walked"), "{why}");
+}
+
+/// An arrival that only runs the map's own scripts is played though nothing is said and nobody moves.
+#[test]
+fn an_arrival_that_only_stands_needs_nothing_to_start() {
+    let on = ground(None);
+    let pallet = on.world.map("pallet");
+    let at = (5..18).flat_map(|y| (0..24).map(move |x| Cell(x, y))).find(|c| pallet.terrain_walkable(*c) && !pallet.terrain_walkable(c.offset(Cell(0, -1)))
+        && !pallet.warps.iter().any(|w| w.at == *c)).expect("a cell of PALLET TOWN under a wall");
+    assert_eq!(played("stand", "pallet: nothing at all (arrive and stand)", &format!(r#""place": {{"map": "pallet", "cell": [{}, {}], "facing": [0, -1]}}"#, at.0, at.1)), "ran");
 }
 
 /// A scene that starts nothing says where the player stood and what was ahead.
