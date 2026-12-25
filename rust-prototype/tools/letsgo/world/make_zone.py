@@ -2609,6 +2609,12 @@ def flooded(cells, wet):
     return [''.join('~' if (x, z) in wet else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
 
 
+def halls_wet(zone):
+    """`zone` with the cells under a harbour's hall as sea: the water's sheet is made from this, as the ground is (harbour_feet)."""
+    feet = harbour_feet(zone)
+    return sunk(dict(zone, cells=flooded(zone.get('cells', []), feet)), feet) if feet else zone
+
+
 def boulder_blocks(zone):
     """[(cells, x, z, side)] of the rock ('r', with 'w' of the rocky shore) of a town or a route that stands free as one cell or a block of two by
     two, floor or water on every side and floor on one."""
@@ -3913,7 +3919,7 @@ def made_blocked(rows, zone, pieces, log, hops=None):
             files.update(theirs)
         return dresses[kind]
 
-    out, files, lines = [], set(), {}
+    out, files, lines, at_sea = [], set(), {}, []
     outdoor = zone.get('kind') in ('town', 'route')
     cells = zone.get('cells') or ()
     wet = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '~'
@@ -3951,6 +3957,9 @@ def made_blocked(rows, zone, pieces, log, hops=None):
                 out.append(dict(model=uri, at=[x + 0.5, round(height(x, z) - pieces.low.get(uri, 0) * scale, 4), z + 0.5], turn=0, scale=[scale] * 3))
                 files.update([uri, *used])
                 continue
+        if outdoor and what in ('rock', 'made_rock') and wet(x, z):
+            at_sea.append([x, z])
+            continue
         letter = SHUT_EDGES.get(what)
         hedged = what == 'wall' and not outdoor and zone.get('source', {}).get('room') and garden(pieces.world, zone['zone'])
         if letter and (outdoor or what == 'fence' or hedged) and dress('town').get('edges', {}).get(letter, {}).get('model'):
@@ -3973,6 +3982,12 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         worn_dress = dress('town' if outdoor and what == 'tree' else own_dress(zone) or ('cave' if outdoor or zone.get('kind') == 'cave' else dress_kind(zone) or 'room'))
         size = worn_dress.get('wall_scale', 1)
         out.append(dict(model=worn_dress['wall'], at=[x + 0.5, round(height(x, z) + worn_dress.get('wall_lift', 0), 4), z + 0.5], turn=0, scale=[size, size, size]))
+    if at_sea:      # a rock in the water is a whole rock of the sea's: a side piece has no back and no top (One Island's harbour)
+        rocks, theirs = sea_rocks(dict(zone, searocks=at_sea), dress('town'), pieces, log)
+        out += rocks
+        files |= theirs
+        if not rocks:
+            lines.setdefault(SHUT_EDGES['rock'], []).extend((x, z) for x, z in at_sea)
     for letter, cells in sorted(lines.items()):
         edge = dress('town')['edges'][letter]
         for (x, z), turn, scale in made_edges.through(cells, edge['length']):
@@ -4733,7 +4748,7 @@ class Maker:
                     cell_pieces, ice_rows, cell_files = cell_things(zone, pieces)
                     placed_, used = of_place + cell_pieces + placed_, used | worn_dress | theirs | cell_files
                 water = None      # every water cell under a sheet, Let's Go's or one made in its form: the game lays none of its own
-                run = made_water.under_rocks(zone)
+                run = made_water.under_rocks(halls_wet(zone))
                 wet = {(x, z) for z, row in enumerate(run.get('cells', ())) for x, c in enumerate(row) if c == '~'}
                 if wet:
                     missing = wet - (made_water.covered(whole, placed, zone['origin']) if key else set())
