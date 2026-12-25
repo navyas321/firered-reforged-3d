@@ -1013,11 +1013,27 @@ mod lens_tests {
 mod view_fade_tests {
     #[test]
     fn a_particles_mesh_has_a_normal_for_every_point_and_its_program_fades_by_the_view_angle() {
-        let data = super::made_move::MeshData { pos: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], uv: vec![[0., 0.]; 3], tris: vec![0, 1, 2] };
+        let data = super::made_move::MeshData { pos: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], uv: vec![[0., 0.]; 3], tris: vec![0, 1, 2], alpha: Vec::new() };
         let mesh = super::particle_mesh(&data);
         let normals = mesh.attribute(bevy::prelude::Mesh::ATTRIBUTE_NORMAL).map_or(0, |a| a.len());
         assert_eq!(normals, 3);
         let shader = crate::made_material::WGSL;
         assert!(shader.contains("smoothstep(0.0, 1.0, (facing - p.soft.z) / (p.soft.w - p.soft.z))"));
+    }
+
+    #[test]
+    fn a_meshs_own_alpha_thins_it_point_by_point() {
+        // HYPER BEAM's beam fades to nothing at its end on the target.
+        let pos = vec![[0., 0., -13.], [1., 0., -5.], [0., 1., 5.]];
+        let data = super::made_move::MeshData { pos, uv: vec![[0., 0.]; 3], tris: vec![0, 1, 2], alpha: vec![0., 0.2, 1.] };
+        let mesh = super::particle_mesh(&data);
+        let Some(bevy::mesh::VertexAttributeValues::Float32x4(colours)) = mesh.attribute(bevy::prelude::Mesh::ATTRIBUTE_COLOR) else {
+            panic!("the mesh holds no colour by point");
+        };
+        assert_eq!(colours, &vec![[1., 1., 1., 0.], [1., 1., 1., 0.2], [1., 1., 1., 1.]]);
+        // A mesh whose file gives none holds none.
+        let whole = super::made_move::MeshData { alpha: Vec::new(), ..data };
+        assert!(super::particle_mesh(&whole).attribute(bevy::prelude::Mesh::ATTRIBUTE_COLOR).is_none());
+        assert!(crate::made_material::WGSL.contains("alpha *= in.color.a;"));
     }
 }
