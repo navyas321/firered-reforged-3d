@@ -296,11 +296,11 @@ def test_a_row_may_say_where_a_named_cell_lies_on_the_zone():
 
 
 def test_the_made_cottages_rows_lay_firereds_machines_on_lets_gos_doors():
-    """Let's Go's doors have their middles at x 6 and x 10; BILL the Pokemon, two cells under the right one, walks straight into it."""
+    """Let's Go's doors have their middles at x 6 and x 10; BILL the Pokemon, as far under the right one as in FireRed, walks straight into it."""
     with open(os.path.join(os.path.dirname(__file__), "rows", "r025r0101.json"), encoding="utf-8") as f:
         rows = json.load(f)["rows"]
     assert {tuple(r["named"]): r["to"] for r in rows if "named" in r} == {(3, 3): [6, 4], (10, 3): [10, 4]}
-    assert [r["cell"] for r in rows if r.get("event") == "npc:2"] == [[10, 6]]
+    assert [r["from"] for r in rows if r.get("event") == "npc:2"] == [[10, 3]]
 
 
 def test_a_walk_from_off_the_map_onto_it_is_followed():
