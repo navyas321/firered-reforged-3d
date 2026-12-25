@@ -3985,6 +3985,18 @@ mod ride_clock_tests {
     }
 
     #[test]
+    fn a_mood_is_played_once_and_only_while_the_follower_stands_free() {
+        let named = vec![("kw30_hate".to_owned(), AnimationNodeIndex::new(1)), ("kw32_happyA".to_owned(), AnimationNodeIndex::new(2))];
+        let happy: &[&str] = &["kw32_happyB", "kw32_happyA"];
+        let start = Mood::Start("kw32_happyA".to_owned(), AnimationNodeIndex::new(2));
+        assert_eq!(mood_step(happy, &named, None, false, true), start, "the first one the pack has");
+        assert_eq!(mood_step(happy, &named, Some("kw32_happyA"), false, true), Mood::Play);
+        assert_eq!(mood_step(happy, &named, Some("kw32_happyA"), true, true), Mood::Over, "once");
+        assert_eq!(mood_step(happy, &named, Some("kw32_happyA"), false, false), Mood::Over, "it walks off");
+        assert_eq!(mood_step(&["kw34_lonely"], &named, None, false, true), Mood::Over, "a pack without it stands as before");
+    }
+
+    #[test]
     fn the_mount_is_at_the_riders_moment_of_the_clip() {
         let mut world = World::new();
         let rider = playing(&mut world, Role::Player, 2.25);

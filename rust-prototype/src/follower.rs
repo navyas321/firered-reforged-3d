@@ -469,6 +469,18 @@ impl Pop {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_followers_mood_goes_by_how_close_they_are() {
+        let asked = |f| super::mood_clips(f);
+        assert_eq!(asked(0), ["kw30_hate"]);
+        assert_eq!(asked(49), ["kw30_hate"]);
+        assert_eq!(asked(50), ["kw34_lonely"]);
+        assert_eq!(asked(100), ["kw31_question"]);
+        assert_eq!(asked(150), ["kw32_happyB", "kw32_happyA"], "the second happy one where the pack has it");
+        assert_eq!(asked(220), ["kw32_happyA"]);
+        assert_eq!(asked(255), ["kw32_happyA"]);
+    }
+
+    #[test]
     fn set_down_anywhere_it_stands_on_a_free_cell_behind_him_never_on_his_own() {
         let open = |_: i32, _: i32| true;
         assert_eq!(set_down([4., 7.], [0., -1.], open), [4., 8.], "behind him");
