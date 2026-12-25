@@ -914,16 +914,23 @@ impl Made {
         on_it("knock_back") && !on_it("tint") && !on_it("visible")
     }
 
-    /// The frame the battle's blink starts at on the target of hit `turn`.
+    /// The frame the battle's blink starts at on the target of hit `turn`: the knock back's, or, where files of the move stand on the
+    /// target then, the frame their last particle has died (FireRed's order: the hit mark, then the blink).
     pub fn blink_from(&self, turn: u8) -> f32 {
         let (from, to) = self.span(turn);
-        self.steps.iter().find(|s| s.who == 1 && s.what == "knock_back" && s.at >= from && s.at <= to).map_or(from, |s| s.at)
+        let Some(hit) = self.steps.iter().find(|s| s.who == 1 && s.what == "knock_back" && s.at >= from && s.at <= to).map(|s| s.at) else { return from };
+        let on_target = |handle: u32| self.steps.iter().any(|p| p.what == "particle_place" && p.handle == handle && p.who == 1 && p.at <= hit);
+        self.steps
+            .iter()
+            .filter(|s| s.what == "particle" && s.at <= hit && on_target(s.handle))
+            .filter_map(|s| self.files.get(&s.file).map(|es| s.at + es.iter().map(|e| e.delay + e.duration + e.life).fold(0., f32::max)))
+            .fold(hit, f32::max)
     }
 
-    /// The frame the battle's blink starts at on the target of hit `turn`.
-    pub fn blink_from(&self, turn: u8) -> f32 {
-        let (from, to) = self.span(turn);
-        self.steps.iter().find(|s| s.who == 1 && s.what == "knock_back" && s.at >= from && s.at <= to).map_or(from, |s| s.at)
+    /// The blink's frames (60 a second, as FireRed counts them) gone by at `frame` of hit `turn`; None before it starts.
+    pub fn blink_frames(&self, turn: u8, frame: f32) -> Option<u32> {
+        let since = frame - self.blink_from(turn);
+        (since >= 0.).then(|| (since / self.rate * 60.) as u32)
     }
 
     /// Whether the move's file places the camera anywhere (a `camera_reset` alone places nothing). One that never does is seen
