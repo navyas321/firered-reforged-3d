@@ -383,3 +383,11 @@ def test_a_stair_warp_is_said_in_the_made_room():
     behaviors[4 * W + 2] = 0x6C      # MB_UP_RIGHT_STAIR_WARP on the warp's own cell
     place = dict(PLACE, behaviors=behaviors)
     assert make.layer(place, make.zone(place, {"floor": "f", "light": "l"}))["acts"] == [{"cell": [2, 4], "behavior": 108}]
+
+
+def test_the_ground_a_step_sounds_on_is_said_in_the_made_place():
+    behaviors = list(BEHAVIORS)
+    behaviors[2 * W + 2], behaviors[2 * W + 3] = 0x21, 0x17
+    place = dict(PLACE, behaviors=behaviors)
+    acts = make.layer(place, make.zone(place, {"floor": "f", "light": "l"}))["acts"]
+    assert [(a["cell"], a["behavior"]) for a in acts] == [([2, 2], 33), ([3, 2], 23)]
