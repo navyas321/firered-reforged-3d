@@ -2,6 +2,9 @@ import os
 
 import pytest
 
+import anchors
+import zone_form
+
 import things
 
 WORLD = os.environ.get("FIRERED_MADE_WORLD")
@@ -42,3 +45,18 @@ def test_a_way_is_a_warp_one_steps_on_and_a_made_door_carries_it():
 def test_nothing_of_firered_s_is_dropped_from_the_made_world():
     lost = [r for r in things.all_of(WORLD, os.path.join(WORLD, "..", "..", "..", "data")) if r[3] != things.CARRIED]
     assert not lost, "%d of FireRed's things: %s" % (len(lost), lost[:20])
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_nobody_on_the_made_world_cuts_an_arrow_floor():
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    cut = []
+    for layer in layers:
+        data = zones[layer["zone"]]
+        movers = zone_form.movers([s for s in data.get("spots", []) if s.get("kind") == "mover"]).movers
+        walk = {(x, z) for z, row in enumerate(data["cells"]) for x, c in enumerate(row) if c in ".~"} | {tuple(c) for c in layer.get("open", [])}
+        walk -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        ways = [(c[0] + x, c[1] + z) for d in data.get("doors", []) for c in d["cells"] for x, z in anchors.STEPS]
+        cells = {k: tuple(v) for k, v in layer["cells"].items()}
+        cut += [(layer["firered"], who) for who in anchors.off_lanes(maps[layer["firered"]], cells, walk, movers, [c for c in ways if c in walk])]
+    assert not cut, "on an arrow's lane: %s" % cut

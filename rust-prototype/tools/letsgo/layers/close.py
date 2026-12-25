@@ -11,6 +11,7 @@ import anchors
 import checks
 import ledges
 import walks
+import zone_form
 
 STEPS = ((0, 1), (0, -1), (1, 0), (-1, 0))
 
@@ -934,6 +935,11 @@ def seen_again(layer, place, zone, holders=()):
     for ident in anchors.out_of_doors(place, cells, walked, layer.get("gates", []), [c for k, c in layer["cells"].items() if k.startswith("warp:")]):
         layer["cells"][ident] = list(cells[ident])
     for ident in anchors.seeing(place, cells, walked, grid, (-1, -1), held, layer.get("triggers", []), set(holders), anchors.furnished(zone.get("furniture", []))):
+        layer["cells"][ident] = list(cells[ident])
+    cells = {k: tuple(v) for k, v in layer["cells"].items()}
+    ways = [(c[0] + dx, c[1] + dy) for d in zone.get("doors", []) for c in d["cells"] for dx, dy in anchors.STEPS]
+    for ident in anchors.off_lanes(place, cells, walked - {tuple(c) for c in held}, zone_form.movers([s for s in zone.get("spots", []) if s.get("kind") == "mover"]).movers,
+                                   [c for c in ways if c in walked]):
         layer["cells"][ident] = list(cells[ident])
     # who was turned (the layer's face, or Let's Go's spot's) into one of them is turned to floor FireRed's way has
     spots = {s["id"]: s for s in zone.get("spots", [])}
