@@ -58,6 +58,11 @@ def places(d):
     return out
 
 
+# The file says the slide's smoke has run 280 frames at its start. With that it stands before the near Pokemon and hides it, which Let's Go's
+# own stills do not show: where this smoke stands is still with its designer, so until that is read it starts new.
+NEW_AT_ITS_START = 'ev0330_SlideSmoke.ptcl'
+
+
 def ahead(d):
     """The frames each effect has already run when the sequence starts it, {(frame, track): frames}: 260 bytes on from the head of its
     record 0x1d (280 for the slide's smoke, 300 for the fade's, else 0)."""
@@ -79,7 +84,8 @@ def scene(d):
     base = lambda p: p['path'].split('/')[-1]
     return {'effects': [{'name': base(p), 'start': p['start'], 'end': p['end'], 'at': first(p['track'], 'at', [0.0, 0.0, 0.0]),
                          'scale': first(p['track'], 'scale', [1.0, 1.0, 1.0]),
-                         'ahead': run.get((p['start'], p['track']), 0)} for p in named['paths'] if p['path'].endswith('.ptcl')],
+                         'ahead': 0 if base(p) == NEW_AT_ITS_START else run.get((p['start'], p['track']), 0)}
+                        for p in named['paths'] if p['path'].endswith('.ptcl')],
             'clips': [{'name': base(p), 'start': p['start'], 'track': p['track']} for p in named['paths'] if p['path'].endswith('.gfbanmcfg')],
             'cues': [(c['start'], c['name']) for c in named['cues'] if c['name'].startswith('Play_')]}
 
