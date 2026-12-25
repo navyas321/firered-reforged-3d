@@ -105,9 +105,10 @@ fn under_the_people(made: bool) -> bool {
     made
 }
 
-/// The floor sheet's colour, added (premultiplied): the fog at eva/16 of itself over evb/16 of the floor behind it.
-fn floor_tint(blend: w::FogBlend) -> LinearRgba {
-    let eva = f32::from(blend.eva) / 16.;
+/// The floor sheet's colour, added (premultiplied): the fog at eva/16 of itself over evb/16 of the floor behind it. The sheet is unlit, so
+/// its own colour takes the place's light `level` (a cave's is 0.3): unlit at full strength it was a white sheet on the floor.
+fn floor_tint(blend: w::FogBlend, level: f32) -> LinearRgba {
+    let eva = f32::from(blend.eva) / 16. * level;
     LinearRgba::new(eva, eva, eva, 1. - f32::from(blend.evb) / 16.)
 }
 
@@ -331,10 +332,10 @@ fn layer(fog: &w::Fog, displayed: Vec3) -> (Vec4, Vec4) {
 
 /// The sheet on the floor: as wide as the map, the fog picture repeating every 64 of FireRed's pixels (four cells) and scrolling as the
 /// screen's layer does; it lies at the height the player stands at.
-fn lay_sheet(c: &mut Commands, s: &Simulation, server: &AssetServer, weather: &mut Weather, meshes: &mut Assets<Mesh>, sheets: &mut Assets<StandardMaterial>, moved: &mut Query<&mut Transform>) {
+fn lay_sheet(c: &mut Commands, level: f32, s: &Simulation, server: &AssetServer, weather: &mut Weather, meshes: &mut Assets<Mesh>, sheets: &mut Assets<StandardMaterial>, moved: &mut Query<&mut Transform>) {
     let map = s.world.map(&s.game.map);
     let size = Vec2::new(map.width() as f32, map.height() as f32);
-    let tint = floor_tint(weather.fog.blend);
+    let tint = floor_tint(weather.fog.blend, level);
     let slide = -(weather.fog.scroll as f32) / 64.;
     let cells = CELL_PX / 64.;
     let uv = bevy::math::Affine2 { matrix2: bevy::math::Mat2::from_diagonal(size * cells), translation: Vec2::new(slide, 0.) };
@@ -376,6 +377,7 @@ pub(super) fn fog_layer(
     mut materials: ResMut<Assets<WeatherMaterial>>,
     (mut meshes, mut sheets): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     mut moved: Query<&mut Transform>,
+    (zone, indoors): (Option<Res<super::zone_scene::ZoneSun>>, Option<Res<super::daynight_scene::Indoors>>),
 ) {
     let under = under_the_people(weather.made);
     if !weather.fog.shown() || battle.active || !under || weather.sheet.as_ref().is_some_and(|sh| sh.map != s.game.map) {
@@ -390,7 +392,8 @@ pub(super) fn fog_layer(
         if !(weather.fog.shown() && !battle.active) {
             return;
         }
-        lay_sheet(&mut c, &s, &server, &mut weather, &mut meshes, &mut sheets, &mut moved);
+        let level = firered_native_prototype::daynight::place_level(zone.as_ref().and_then(|z| z.2), indoors.is_some_and(|i| i.0), false);
+        lay_sheet(&mut c, level, &s, &server, &mut weather, &mut meshes, &mut sheets, &mut moved);
         return;
     }
     let picture = weather
@@ -442,9 +445,18 @@ pub(super) mod tests {
     fn a_made_places_fog_lies_under_the_people_at_firereds_blend() {
         assert!(!under_the_people(false), "the plain blocks keep the screen's layer");
         assert!(under_the_people(true));
-        let tint = floor_tint(blend_of(12, 8));
+        let tint = floor_tint(blend_of(12, 8), 1.);
         assert_eq!((tint.red, tint.green, tint.blue, tint.alpha), (0.75, 0.75, 0.75, 0.5), "added: fog 12/16, the floor behind 1 - 0.5");
-        assert_eq!(floor_tint(blend_of(0, 16)).alpha, 0., "no fog, the floor as it is");
+        assert_eq!(floor_tint(blend_of(0, 16), 1.).alpha, 0., "no fog, the floor as it is");
+    }
+
+    /// BUG: in the Lost Cave the floor was a white sheet: the sheet is unlit, so it stayed as bright as day in a cave lit at 0.3 of it.
+    /// The fog is as bright as the place it lies in.
+    #[test]
+    fn a_caves_fog_is_as_dim_as_the_cave() {
+        let tint = floor_tint(blend_of(12, 8), 0.3);
+        assert!((tint.red - 0.225).abs() < 1e-6 && (tint.blue - 0.225).abs() < 1e-6, "{tint:?}");
+        assert_eq!(tint.alpha, 0.5, "the floor behind keeps FireRed's half");
     }
 
     /// The test app's part: the weather's resources and its two systems after the field's update, as main.rs has them; the kit's one

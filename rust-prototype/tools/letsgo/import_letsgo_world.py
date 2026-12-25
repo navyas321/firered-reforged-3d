@@ -149,9 +149,26 @@ def added(world, data, say):
             zone = added_cells.applied(maps[name], zone)
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(zone, f)
+    level_seams(world, [n for n in lacking if n not in rooms])
     say('world: %d places Let\'s Go lacks made (%d of them copies of its rooms), %d with a fault' % (len(lacking), len(rooms), len(faults)))
     for name, found in faults.items():
         say('world: %s: %s' % (name, found[0]))
+
+
+def level_seams(world, names):
+    """Added places that join meet at one height where a walk crosses (world/added_cells.py `levelled`)."""
+    from world import added_cells, skirt
+    zones = {}
+    for name in names:
+        path = os.path.join(world, 'zones', name + '.json')
+        if os.path.isfile(path):
+            with open(path, encoding='utf-8') as f:
+                zone = json.load(f)
+            if zone.get('kind') in skirt.OUTDOOR:
+                zones[name] = zone
+    for name in added_cells.levelled(zones):
+        with open(os.path.join(world, 'zones', name + '.json'), 'w', encoding='utf-8') as f:
+            json.dump(zones[name], f)
 
 
 ENVIRONMENTS = 'Data/StreamingAssets/AssetAssistant/Environments'
