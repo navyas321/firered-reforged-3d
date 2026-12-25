@@ -626,6 +626,10 @@ pub struct Sounds {
     pub waits: Vec<FanfareWait>,
     fanfare_held_music: bool,
     cry_left: u32,
+    /// The kind and side of the last cry that had a caller to be seen (not the field's ambient one).
+    cry_of: Option<(u16, i32)>,
+    /// The battler who gave that cry, where the caller knows him.
+    cry_by: Option<usize>,
     ducking: bool,
     /// FadeOutBGM's fall of the song, 1 (full) to 0: set by the game's music (music.rs) while a song fades out.
     music_fade: f32,
@@ -660,6 +664,8 @@ impl Sounds {
             waits: Vec::new(),
             fanfare_held_music: false,
             cry_left: 0,
+            cry_of: None,
+            cry_by: None,
             ducking: false,
             music_fade: 1.0,
             skip: false,
@@ -861,14 +867,17 @@ impl Sounds {
     }
     /// A cry by internal species number and occasion. The music is turned down while it plays (not for DOUBLES).
     pub fn cry(&mut self, species: u16, mode: CryMode, pan: i32) {
+        (self.cry_of, self.cry_by) = (Some((species, pan)), None);
         self.cry_with(species, mode, pan, None, mode.ducks());
     }
     /// The POKeDEX's cry (PlayCry_NormalNoDucking, pokedex_screen.c 1758: CRY_VOLUME_RS, the music not turned down).
     pub fn cry_no_ducking(&mut self, species: u16) {
+        (self.cry_of, self.cry_by) = (Some((species, 0)), None);
         self.cry_with(species, CryMode::Normal, 0, Some(CRY_VOLUME_RS), false);
     }
     /// The ambient cry of the field (PlayCry_NormalNoDucking, overworld.c 1152): from one side, at its own volume.
     pub fn cry_ambient(&mut self, species: u16, pan: i32, volume: u32) {
+        self.cry_of = None;      // from nobody seen
         self.cry_with(species, CryMode::Normal, pan, Some(volume), false);
     }
     fn cry_with(&mut self, species: u16, mode: CryMode, pan: i32, volume: Option<u32>, ducks: bool) {
@@ -898,6 +907,14 @@ impl Sounds {
             release: n.release,
             reverse: n.reverse,
         });
+    }
+    /// Names the battler who gave the cry just asked for.
+    pub fn crier(&mut self, battler: Option<usize>) {
+        self.cry_by = battler;
+    }
+    /// Who is crying, while the sound lasts: the kind, the side it sounds from and the battler where he is known.
+    pub fn crying(&self) -> Option<(u16, i32, Option<usize>)> {
+        self.cry_of.filter(|_| self.cry_left > 0).map(|(species, pan)| (species, pan, self.cry_by))
     }
     /// `waitmoncry`: a script waits while this is true (the cry is still sounding).
     pub fn cry_waiting(&self) -> bool {
