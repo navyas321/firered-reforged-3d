@@ -1,9 +1,13 @@
 """Step triggers (design 2.0.0, section 4, rule 3): a line of FireRed's trigger cells takes the zone's step boxes where those part the same two sides;
 else the shortest straight run of walked cells that parts them; a line that parts nothing stays on the cells it was anchored to."""
+import json
+import os
+
 import anchors
 import checks
 import cut
 import poses
+import zone_form
 
 NEAR = (2, 4, 8, 1000)  # a narrowest way is looked for this near FireRed's thing first
 
@@ -337,3 +341,82 @@ def _apart(out, zone, plan):
                     plan.cells[ident] = cells[min(i, len(cells) - 1)]
             line["cells"] = cells
         taken |= set(cells)
+
+
+def ahead(fr_walked, fr_ledges, walked, ledges, ways, lines, things):
+    """Lines laid ahead of what they come after. `ways`: [(the cells of one of FireRed's ways in, those of the made one)]; `lines`: [(name,
+    FireRed's cells, the made cells)]; `things`: [(name, FireRed's cell, the made cell)]. -> [(line, thing)]: with the line shut FireRed's
+    player still meets the thing, ours no more. A line of FireRed's that parts nothing orders nothing."""
+    def reach(floor, starts, ledge, shut=()):
+        floor, out = floor - set(shut), {}
+        for start in starts:
+            if start in floor and start not in out:
+                for cell, far in anchors.distances(floor, start, ledge).items():
+                    out[cell] = min(far, out.get(cell, far))
+        return out
+
+    def met(far, cell):
+        return anchors._met(far, cell) < anchors.FAR
+
+    out = []
+    for fr_from, made_from in ways:
+        for name, theirs, ours in lines:
+            free, parted = reach(fr_walked, fr_from, fr_ledges), reach(fr_walked, fr_from, fr_ledges, theirs)
+            if set(fr_from) & set(theirs) or set(made_from) & set(ours) or len(parted) == len(free.keys() - set(theirs)):
+                continue
+            made, shut = reach(walked, made_from, ledges), reach(walked, made_from, ledges, ours)
+            for thing, fr_cell, cell in things:
+                if thing != name and cell not in ours and (name, thing) not in out and met(parted, fr_cell) and met(made, cell) and not met(shut, cell):
+                    out.append((name, thing))
+    return out
+
+
+def _openings(walked, side):
+    """The cells of `walked` along its outermost row or column on that side."""
+    axis, pick = {"north": (1, min), "south": (1, max), "west": (0, min), "east": (0, max)}[side]
+    at = pick(c[axis] for c in walked)
+    return sorted(c for c in walked if c[axis] == at)
+
+
+def ahead_world(world, places):
+    """`ahead` over every written layer of a made world: from each of FireRed's doors and joins the place has a made one for. -> ["place:
+    line ahead of thing"]."""
+    out = []
+    folder = os.path.join(world, "layers")
+    for file in sorted(os.listdir(folder)):
+        if not file.endswith(".json"):
+            continue
+        with open(os.path.join(folder, file), encoding="utf-8") as f:
+            data = json.load(f)
+        for layer in [data] + data.get("also", []):
+            place = places.get(layer["firered"])
+            path = os.path.join(world, "zones", "%s.json" % layer["zone"])
+            if not place or not os.path.exists(path):
+                continue
+            with open(path, encoding="utf-8") as f:
+                zone = zone_form.zone(json.load(f))
+            cells = {k: tuple(v) for k, v in layer.get("cells", {}).items()}
+            events = [e for e in anchors.events(place) if e["id"] in cells]
+            run = {i: [tuple(c) for c in t["cells"]] for t in layer.get("triggers", []) for i in t["events"]}      # the whole made line
+            stand = [tuple(e["at"]) for e in anchors.events(place) if e["id"].startswith("npc:")]      # one beside FireRed's line closes it (the Nugget Rocket)
+            closed = lambda line: [tuple(e["at"]) for e in line] + [c for c in stand if any(abs(c[0] - e["at"][0]) + abs(c[1] - e["at"][1]) == 1 for e in line)]
+            made_lines = [(line[0]["id"], closed(line), run.get(line[0]["id"]) or [cells[e["id"]] for e in line])
+                          for line in checks._lines(events) if line[0]["kind"] == "trigger"]
+            if not made_lines:
+                continue
+            things = [(e["id"], tuple(e["at"]), cells[e["id"]]) for e in events if e["kind"] == "trainer"]
+            things += [(name, theirs[0], ours[0]) for name, theirs, ours in made_lines]
+            shut = {tuple(c) for k in ("stands",) for c in layer.get(k, [])} | {tuple(b["cell"]) for b in layer.get("blocked", [])}
+            walked = (zone["walked"] | {tuple(c) for c in layer.get("open", [])}) - shut      # on foot: nobody has SURF where a line first counts
+            fr_walked, fr_ledges = zone_form.fr_grid(place)
+            width = len(place["tiles"][0])
+            fr_walked = {(x, y) for x, y in fr_walked if not place.get("terrains") or place["terrains"][y * width + x] != 2}
+            ways = [([tuple(w["at"])], [cells["warp:%d,%d" % tuple(w["at"])]]) for w in place.get("warps", []) if "warp:%d,%d" % tuple(w["at"]) in cells]
+            for c in place.get("connections", []):
+                side = zone_form.FR_SIDES.get(c["direction"])
+                if side and fr_walked and walked:
+                    ways.append((_openings(fr_walked, side), _openings(walked, side)))
+            out += ["%s: the line of %s lies ahead of %s" % (layer["firered"], line, thing)
+                    for line, thing in ahead(fr_walked, fr_ledges, walked, zone.get("ledges"), ways, made_lines, things)]
+    return out
+
