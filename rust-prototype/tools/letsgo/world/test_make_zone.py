@@ -5169,20 +5169,3 @@ def test_navel_rock_wears_the_cave_s_pieces_under_a_grey_stone_s_picture(tmp_pat
     assert at('grass001_t004d01') == (150, 165, 180, 255)
     assert at('cliff001_01_t004d01') == (10, 20, 60, 255), 'the world has no picture for the cliff here: it stays'
     assert at('kept') == (10, 20, 60, 255)
-
-
-def test_a_grass_cell_on_made_rock_ground_wears_a_lawn_not_the_cave_floor(monkeypatch):
-    """Mt. Ember (37..39,10): FireRed's three grass cells wore the mountain dress's floor, Victory Road's cave floor, grey with no grass."""
-    with open(make_zone.DRESS, encoding='utf-8') as f:
-        table = json.load(f)
-    entry = table['kinds']['mountain']
-    model = dict(materials=[dict(name=entry['grass']['material'])])
-    monkeypatch.setattr(make_zone, 'edge_source', lambda romfs, world, work, asked: (model, [], 'tex', None) if asked.get('from') == entry['grass']['from'] else None)
-    monkeypatch.setattr(make_zone, 'material_of', lambda model, name: 0)
-    monkeypatch.setattr(make_zone, 'worn_of', lambda world, model, settings, texdir, found: ('donor', found, 1.0))
-    monkeypatch.setattr(make_zone.made_land, 'sample', lambda model, want: None)
-    monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [])
-    monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: (None, None, 'falls'))
-    worn = make_zone.ground_wear('romfs', 'world', 'work', entry, dict(table, edges={}))
-    assert [w['grass'] for _, w in worn if 'grass' in w] == [(0, None, 1.0)]
-

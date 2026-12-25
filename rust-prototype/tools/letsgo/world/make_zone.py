@@ -3535,16 +3535,6 @@ def ground_wear(romfs, world, work, entry, table):
                     print('world: no whole cut of the course in %s: the walls of its kind stay as they are' % asked.get('from', entry['from']))
             out.append((donor, roles))
         let_go(source)
-    lawn = entry.get('grass')      # a kind whose floor is bare stone: its grass cells wear a route's lawn, the grass on it
-    source = lawn and edge_source(romfs, world, work, lawn)
-    if source:
-        model, settings, texdir = source[:3]
-        found = material_of(model, lawn['material'])
-        if found is not None:
-            said = made_land.sample(model, lambda m, name=model['materials'][found]['name']: m['name'] == name)
-            donor, material, repeat = worn_of(world, model, settings, texdir, found)
-            out.append((donor, {'grass': (material, said and said[1], repeat)}))
-        let_go(source)
     water, settings, folder_ = made_ice.falls()
     out.append(((water, settings, Pictures(world, folder_)), {'waterfall': (0, None, 0.5)}))
     return out + kind_ground(romfs, world, work, entry, table)
