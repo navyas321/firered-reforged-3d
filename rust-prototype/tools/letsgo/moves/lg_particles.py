@@ -64,7 +64,7 @@ def said(block):
 # made), 'channel' (which channel of each picture), 'join' (how the further pictures join the first), 'trail' (the strip's alpha at its ends)
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`). A kind that is not here is read and changes nothing.
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'channel', 'own', 'join', 'stand'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'channel', 'own', 'join', 'stand', 'fade'))
 
 
 def switched(words):
@@ -136,6 +136,10 @@ def emitter(name, block):
     if block[0x838] == 2:               # the circle in equal parts, their number at 0x880: a burst is one to each (a reading)
         e['count'] *= max(1, _i(block, 0x880))
     e.update(_motion(block))
+    if block[0x995] in (1, 2) and 'fade' in ON:
+        # A part fades by how squarely its face is to the eye: a smooth step from the first number to the second (the file's
+        # own program). Kinds 1 and 2 do the same sum.
+        e['view_fade'] = [_f(block, 0x5c8), _f(block, 0x5cc)]
     slide = _slide(block)
     if slide:
         e['slide'] = slide
@@ -290,12 +294,6 @@ def primitives(d):
         return []
 
 
-def flattened(mesh, size):
-    """`mesh` for an emitter of `size`, as its file gives it: the player sizes a mesh each way (its depth by `size[2]`), so none of
-    that is taken here."""
-    return mesh
-
-
 def _meshes(data, flat):
     """{a primitive's number: its mesh} of a particle file."""
     held = next((s for s in flat if s['tag'] == 'G3PR'), None)
@@ -441,7 +439,7 @@ def read(data, world=False):
                 trail(made, part['tag'], data[part['data']:part['at'] + part['size']])
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
             if mesh:
-                made['mesh'] = flattened(mesh, made['size'])
+                made['mesh'] = mesh
             if parents.get(e['at']) in placed:
                 child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'])
             placed[e['at']] = len(out)
