@@ -1080,6 +1080,9 @@ def lay(world, maps, field=None, hand=None):
         if layer != kept and set(walked_round(maps, zones, [layer], gates)) - set(walked_round(maps, zones, [kept], gates)):
             layer.clear()
             layer.update(kept)      # a gate's own line holds by those cells
+    import parted      # (it cuts with this file's cut)
+
+    parted.keep(maps, zones, layers)      # a cave FireRed makes the only way stays it
     left += walked_round(maps, zones, layers, gates)
     for name, data in files.items():
         with open(os.path.join(world, "layers", name), "w", encoding="utf-8", newline="\n") as f:
