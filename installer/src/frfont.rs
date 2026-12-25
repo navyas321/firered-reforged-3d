@@ -37,6 +37,11 @@ const CHARS: [(char, u8); 141] = [
 const PIXEL: i16 = 64;
 /// The glyph row under the letters: rows 0 to 10 stand above the line, 11 to 13 below it.
 const BASE: i16 = 11;
+/// The line's metrics in font units: as tall as the cell's 14 rows, and split so that a sign from the next font (Poppins: ascent 1.05,
+/// descent 0.35, gap 0.1) stands on the same baseline: egui centres the two faces' heights on each other, so ascent less descent must
+/// be 0.6 of the em here too.
+const ASCENT: i32 = 755;
+const DESCENT: i32 = 141;
 /// The 2-bit value of a glyph's ink; 2 is its shadow, 3 its ground.
 const INK: u16 = 1;
 
@@ -130,7 +135,7 @@ fn font(glyphs: &[u8], widths: &[u8]) -> Vec<u8> {
         be32(&mut loca, &[glyf.len() as u32]);
         be16(&mut hmtx, &[i32::from(width) * i32::from(PIXEL), bearing.into()]);
     }
-    let (p, ascent, descent) = (i32::from(PIXEL), i32::from(BASE * PIXEL), i32::from((14 - BASE) * PIXEL));
+    let (p, ascent, descent) = (i32::from(PIXEL), ASCENT, DESCENT);
     let mut head = Vec::new();
     be32(&mut head, &[0x0001_0000, 0x0001_0000, 0, 0x5F0F_3CF5]);
     be16(&mut head, &[3, 16 * p]);
@@ -203,6 +208,31 @@ pub(crate) mod tests {
     fn the_font_is_found_by_its_widths_and_a_file_without_them_has_none() {
         assert!(from_game(&vec![0u8; 100_000]).is_none());
         assert!(from_game(&made_up(1000, 6)).is_some());
+    }
+
+    /// A sign FireRed lacks, drawn by Poppins inside a FireRed line, stands on the line's own baseline at both sizes (at x2 it stood
+    /// 2 pixels low: 0.05 of the size).
+    #[test]
+    fn a_fallback_sign_stands_on_the_firered_line_s_baseline() {
+        let ttf = from_game(&made_up(64, 6)).unwrap();
+        let ctx = egui::Context::default();
+        let mut fonts = egui::FontDefinitions::default();
+        fonts.font_data.insert("firered".into(), std::sync::Arc::new(egui::FontData::from_owned(ttf)));
+        fonts.font_data.insert("poppins".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../../rust-prototype/fonts/Poppins-Medium.ttf"))));
+        let family = fonts.families.get_mut(&egui::FontFamily::Proportional).unwrap();
+        family.insert(0, "poppins".into());
+        family.insert(0, "firered".into());
+        ctx.set_fonts(fonts);
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for size in [16.0_f32, 32.0] {
+                let galley = ui.painter().layout_no_wrap("A_[]|*\\".into(), egui::FontId::proportional(size), egui::Color32::BLACK);
+                let glyphs = &galley.rows[0].glyphs;
+                for g in &glyphs[1..] {
+                    let off = g.pos.y - glyphs[0].pos.y;
+                    assert!(off.abs() < 0.5, "size {size}: {:?} stands {off} pixels off FireRed's baseline", g.chr);
+                }
+            }
+        });
     }
 
     #[test]
