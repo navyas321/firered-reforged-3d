@@ -109,7 +109,7 @@ def _mark(after):
     return _digest(os.path.join(after, 'manifest.json'), False) if after else None
 
 
-def keep(cache, world, data, romfs, after=None, roots=(), say=None, what=''):
+def keep(cache, world, data, romfs, after=None, roots=(), say=None, what='', places=None):
     """Ends the watch and keeps what the reading steps made in `world` under `cache`; `roots`: the step's entry points (READ, LAID)."""
     global _opened
     before = _before
@@ -142,7 +142,7 @@ def keep(cache, world, data, romfs, after=None, roots=(), say=None, what=''):
             if os.path.isfile(os.path.join(world, name)):
                 shutil.copy2(os.path.join(world, name), os.path.join(new, name))
         with open(os.path.join(new, 'manifest.json'), 'w', encoding='utf-8') as f:
-            json.dump(dict(romfs=romfs, inputs=inputs, after=_mark(after)), f)
+            json.dump(dict(romfs=romfs, inputs=inputs, after=_mark(after), places=places), f)
         if os.path.isdir(cache):
             os.rename(cache, old)
         os.rename(new, cache)
@@ -165,7 +165,7 @@ def _stale(cache, data, romfs):
     return next((rel for root, rel, listed, digest in manifest['inputs'] if _digest(os.path.join(roots[root], rel), listed) != digest), None)
 
 
-def take(cache, world, data, romfs, say=print, after=None, what='the reading'):
+def take(cache, world, data, romfs, say=print, after=None, what='the reading', places=None):
     """Lays what was kept into `world` where all it was made from is as it was (and the keeping `after` it was made of holds too, and is the
     same one); False, with the first difference said, where not."""
     changed = _stale(cache, data, romfs)
@@ -175,6 +175,12 @@ def take(cache, world, data, romfs, say=print, after=None, what='the reading'):
             with open(os.path.join(cache, 'manifest.json'), encoding='utf-8') as f:
                 if json.load(f).get('after') != _mark(after):
                     changed = 'the reading under it'
+    if changed is None:
+        with open(os.path.join(cache, 'manifest.json'), encoding='utf-8') as f:
+            held = json.load(f).get('places')      # None: every place's
+        if held is not None and (places is None or not set(places) <= set(held)):
+            _why[cache] = 'it was laid for other places'
+            return False
     if changed is not None:
         _why[cache] = changed + ' changed' if changed else 'nothing was kept'
         return False

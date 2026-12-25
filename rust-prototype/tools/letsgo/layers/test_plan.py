@@ -446,3 +446,17 @@ def test_the_walks_are_laid_where_each_person_ends_up(tmp_path, monkeypatch):
     monkeypatch.setattr(walks, "lay", lambda found, place, zone, made, rows=(): walks.Laid([{"actor": 1, "seen": made.cells.get("npc:1")}], [], []))
     got = world(tmp_path, field=FIELD)
     assert got.places["made_house"].walks == [{"actor": 1, "seen": (2, 1)}]
+
+
+def test_a_plan_of_named_zones_lays_them_and_the_other_ends_of_their_ways_as_the_whole_plan_does_and_no_other_place(tmp_path):
+    """Every run of a few places laid every place of the world again."""
+    other = firered("made_far", "made_far")
+    put(tmp_path / "rows" / "made003.json", {"zone": "made003", "firered": "made_far", "from": "made_far", "rows": []})
+    put(tmp_path / "lg" / "zones" / "made003.json", made_zone("made003", "made003", [2, 2]))
+    whole = world(tmp_path, extra=(other,))
+    fr = {m["id"]: m for m in (firered("made_town", "made_house"), firered("made_house", "made_town", [{"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_BOY"}]), other)}
+    fr["made_town"]["coords"] = []
+    some = plan.run(str(tmp_path / "lg"), fr, str(tmp_path / "rows"), None, only={"made001"})
+    assert set(whole.places) == {"made_town", "made_house", "made_far"}
+    assert set(some.places) == {"made_town", "made_house"}
+    assert some.places["made_town"] == whole.places["made_town"] and some.places["made_house"] == whole.places["made_house"]

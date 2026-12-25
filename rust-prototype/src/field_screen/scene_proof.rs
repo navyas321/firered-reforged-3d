@@ -182,6 +182,16 @@ fn still_the_player_s<'a>(facts: impl Iterator<Item = &'a Fact>, stood: Cell, wa
 fn of_start_map<'a>(people: &'a [(u16, Cell)], map: &str, start: &str) -> &'a [(u16, Cell)] {
     if map == start { people } else { &[] }
 }
+/// How the player moved in a scene, the same on both grids where the script moves him the same: from where the scene began (the
+/// made grid's own start is not FireRed's), and, where a warp took him to another map, the cell he is on there.
+fn players_move(same_map: bool, now: Cell, began: Cell) -> (i32, i32) {
+    if same_map { (now.0 - began.0, now.1 - began.1) } else { (now.0, now.1) }
+}
+/// The species and level of the Pokemon across the field.
+fn foe(app: &App) -> String {
+    let foe = &app.world().resource::<super::super::battle_screen::Screen>().battle.mons[1];
+    format!("{} {}", foe.species, foe.level)
+}
 /// The player's cell the facts are asked of: they are the start map's, so after a warp it is the last one he stood on there.
 fn players_cell(map: &str, start: &str, now: Cell, last: Option<Cell>) -> Cell {
     if map == start { now } else { last.unwrap_or(now) }
@@ -448,7 +458,10 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     for n in 0..6000u32 {
         let press = waits_for_a_message(&app) && n % 4 == 0;
         run_frame(&mut app, press);
+        // (a start on a trigger's own cell fights its battle here, before the scene's own step: it is that scene's battle too)
         if battle_on(&app) {
+            battles.push(foe(&app));
+            fought += 1;
             end_battle(&mut app, 0);
         }
         // A line said, or the player moved with no input: a script of the map's entry has him (it may say nothing).
@@ -565,8 +578,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         }
         if battle_on(&app) {
             // The battle is not what is proven here (only which Pokemon it is against): the player wins it.
-            let foe = &app.world().resource::<super::super::battle_screen::Screen>().battle.mons[1];
-            battles.push(format!("{} {}", foe.species, foe.level));
+            battles.push(foe(&app));
             fought += 1;
             end_battle(&mut app, 0);
         }
@@ -669,7 +681,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let people: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
             let tagged = speakers.iter().find(|t| bad_tag(t)).map(|t| format!("{TAGGED}{t}"));
             let gone = |at: Cell, was: Cell| (at.0 - was.0, at.1 - was.1);
-            let moved = people.iter().filter_map(|&(id, at)| first.get(&id).map(|&was| (id, gone(at, was)))).chain([(0, gone(sim.game.position, came.1))]).collect();
+            let moved = people.iter().filter_map(|&(id, at)| first.get(&id).map(|&was| (id, gone(at, was)))).chain([(0, players_move(sim.game.map == stood_at.0, sim.game.position, stood_at.1))]).collect();
             let did = Changes { speakers: std::mem::take(&mut speakers), battles: std::mem::take(&mut battles), moved, walked, ..changes((&before.0, &before.1), (&after.0, &after.1)) };
             // A script the game cannot go on with leaves the story where it was, however the flags read.
             let cut = Some(&field.ended_because).filter(|e| !e.is_empty()).map(|e| format!("the script ended early at {}: {e}", field.script_label));
@@ -1054,6 +1066,13 @@ fn a_start_told_by_its_conditions_is_made_a_recipe() {
     assert_eq!(step["vars"], serde_json::json!([["VAR_GAME_MEGA_GIFT_STEP", "0x40BD", 1]]));
     assert_eq!((&step["national_dex"], &step["dex_owned"]), (&serde_json::json!(true), &serde_json::json!(150)));
     assert!(recipe_of(&serde_json::json!({"about": "x", "place": {}, "conditions": [{"rule": "extra_legends", "set": false}]})).is_err(), "a rule a new game has on is not turned off");
+}
+
+#[test]
+fn the_player_s_move_is_counted_from_where_the_scene_began() {
+    // The same two steps north from two different starts are one move; after a warp the cell he is on is what is compared.
+    assert_eq!(players_move(true, Cell(12, 2), Cell(12, 4)), players_move(true, Cell(40, 26), Cell(40, 28)));
+    assert_eq!(players_move(false, Cell(6, 4), Cell(9, 1)), players_move(false, Cell(6, 4), Cell(12, 2)));
 }
 
 #[test]
