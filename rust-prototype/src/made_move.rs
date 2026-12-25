@@ -914,6 +914,12 @@ impl Made {
         on_it("knock_back") && !on_it("tint") && !on_it("visible")
     }
 
+    /// The frame the battle's blink starts at on the target of hit `turn`.
+    pub fn blink_from(&self, turn: u8) -> f32 {
+        let (from, to) = self.span(turn);
+        self.steps.iter().find(|s| s.who == 1 && s.what == "knock_back" && s.at >= from && s.at <= to).map_or(from, |s| s.at)
+    }
+
     /// Whether the move's file places the camera anywhere (a `camera_reset` alone places nothing). One that never does is seen
     /// from the battle's home view for its length (D-1725).
     pub fn places_camera(&self) -> bool {
@@ -1978,6 +1984,21 @@ mod tests {
         assert!(!owed(&format!(r#"{back},{{"at":9,"to":9,"do":"visible","who":1,"visible":0}}"#)), "the file blinks it");
         assert!(owed(&format!(r#"{back},{{"at":2,"to":20,"do":"tint","who":0,"colour_from":[1,1,1],"power_from":1,"colour_to":[1,1,1],"power_to":0}}"#)), "the user's own tint is not the hit's flash");
         assert!(!owed(r#"{"at":9,"to":9,"do":"knock_back","who":0}"#) && !owed(""), "no hit on the target");
+    }
+
+    /// The blink waits for the hit mark: it starts when the last particle of the files that stand on the target at its knock back
+    /// has died. From the knock back on, it hid MANKEY for COMET PUNCH's first four frames and half of its fist's.
+    #[test]
+    fn the_blink_starts_when_the_hit_mark_on_the_target_has_died() {
+        let start = |who: u32| {
+            let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":12,"to":12,"do":"knock_back","who":1},
+                {"at":12,"to":47,"do":"particle","handle":0,"file":"mark.ptcl"},
+                {"at":12,"to":12,"do":"particle_place","handle":0,"who":WHO,"node":5,"pos":[0,0,0]}]},
+                "files":{"mark.ptcl":[{"delay":0,"duration":1,"life":8},{"delay":2,"duration":2,"life":24}]}}"#;
+            Made::parse(&text.replace("WHO", &who.to_string())).expect("the made-up move reads").blink_from(0)
+        };
+        assert_eq!(start(1), 40.);
+        assert_eq!(start(0), 12., "a file on the user is no hit mark: the blink stays at the knock back");
     }
 
     #[test]
