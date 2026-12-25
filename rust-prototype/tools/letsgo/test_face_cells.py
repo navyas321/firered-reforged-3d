@@ -114,3 +114,12 @@ def test_the_shut_eye_is_on_the_same_cell_as_before():
     du, dv = eye_steps.face_shift((1.0, 0.5), (1.0, 0.0), (2.0, 1.0))
     assert (du, dv) == (0.0, 0.5)
     assert cell(mat, raw, written, closed=(du, -dv))[0] == 4
+
+
+def test_a_person_s_face_is_written_as_before(monkeypatch):
+    mat = dict(name='Eye', values=dict(ColorUVScaleU=2.0, ColorUVTranslateU=1.0), switches={})
+    for person in ('tr0022_00_red', 'tr0089_00_blue'):      # RED, and the girl player's model
+        monkeypatch.setattr(char2glb, 'CURRENT_PACK', person)
+        assert char2glb.face_translate(mat) == (1.0, 0.0)
+    monkeypatch.setattr(char2glb, 'CURRENT_PACK', 'pm0025_00')
+    assert char2glb.face_translate(mat) == (2.0, 0.0)

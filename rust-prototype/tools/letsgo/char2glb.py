@@ -525,10 +525,16 @@ def written_uv(raw, scale, translate, flip_v):
 FACE_NAME = re.compile('eye|mouth', re.I)
 
 
+def lays_faces():
+    """EY-11 is a Pokemon's rule, as the row that makes the sets again is: a person or a prop is written as before (its own translate).
+    No pack named (a rule asked by itself) reads as a Pokemon's."""
+    return CURRENT_PACK is None or CURRENT_PACK.startswith('pm')
+
+
 def laid_translate(translate, scale):
     """EY-11: along an axis a face sheet is laid more than once, Let's Go adds the translate before the scale, (raw + translate)
     x scale, as its eye clips' cells and the shut step (eye_steps.shut_step) do; so the written translate is translate x scale."""
-    return translate * scale if scale >= 1.5 else translate
+    return translate * scale if scale >= 1.5 and lays_faces() else translate
 
 
 def face_translate(mat):
@@ -1409,10 +1415,14 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 continue
             step = CURRENT_EYE_STEPS.get(mat['name'])      # a Pokemon's and a person's: the game blinks both
             closed = CURRENT_EYE_CLOSED.get(mat['name'])
-            if closed:      # a Pokemon's: from the material's own resting translate to the clip's closed one
+            if closed:      # from where the material was written to the clip's closed cell
                 v = mat['values']
-                step = eye_steps.face_shift(closed, (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0)),
-                                            (v.get('ColorUVScaleU', 1.0), v.get('ColorUVScaleV', 1.0)))
+                own = (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0))
+                sheet = (v.get('ColorUVScaleU', 1.0), v.get('ColorUVScaleV', 1.0))
+                if lays_faces():
+                    step = eye_steps.face_shift(closed, own, sheet)
+                else:       # written unlaid: the cell itself lies at closed x scale
+                    step = tuple(round(c * s - t if s >= 1.5 else c - t, 4) for c, t, s in zip(closed, own, sheet))
             if step and any(step) and ex['kind'] == KIND_CHAR:
                 # Sleep look: the eye's colour cell moves by the eye clip's closed step. The glTF's v runs down where Let's
                 # Go's translate runs the other way (the UVs below are written 1 - v when flipped).
