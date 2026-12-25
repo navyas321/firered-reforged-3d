@@ -350,6 +350,10 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     say(SCREEN[4] if second or os.environ.get('FR3D_BD_GAME') else UNDRESSED)
     room()
     refused += [name for name in dress_places(second, world, say, **(dict(only=only) if only is not None else {})) if name not in refused]
+    if make_models is maker:      # everyone shows from play's camera: judged once, after every piece stands
+        import sight
+        for line in sight.judge(world, data):
+            say(line)
     from world import bare
     # what is walked over nothing drawn, by place: the collision's checks cannot see it (a run of named places: those it wrote)
     bare.report(world, say, only=None if only is None else named_write.touching(world, world, only))
