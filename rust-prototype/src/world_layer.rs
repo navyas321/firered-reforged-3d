@@ -718,6 +718,12 @@ impl Laid {
     }
 }
 
+/// A person FireRed keeps on a warp's own cell (`at`) is one a script brings out of that door (BLUE on the S.S. ANNE, BLUE and OAK at
+/// the LEAGUE): they stand on the made door, where their walks are written from.
+fn born_at_a_door(layer: &Layer, at: Cell) -> Option<Cell> {
+    layer.cells.get(&event("warp", at)).copied()
+}
+
 /// One place of the actor data; `events` are the known pairs of the place's warps, signs, hidden items and `named` cells.
 fn lay_actors(map: &mut actors::Map, layer: &Layer, events: &[(Cell, Cell)]) {
     let person = |id: u16| layer.cells.get(&format!("npc:{id}")).copied();
@@ -725,7 +731,7 @@ fn lay_actors(map: &mut actors::Map, layer: &Layer, events: &[(Cell, Cell)]) {
     known.extend(map.coords.iter().filter_map(|c| layer.cells.get(&event("trigger", c.at)).map(|to| (c.at, *to))));
     known.extend_from_slice(events);
     for object in &mut map.objects {
-        if let Some(to) = person(object.local_id).or_else(|| plan_cell(&known, object.at)) {
+        if let Some(to) = born_at_a_door(layer, object.at).or_else(|| person(object.local_id)).or_else(|| plan_cell(&known, object.at)) {
             object.at = to;
         }
     }
@@ -1445,7 +1451,7 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         known.extend(layer.named.iter().map(|n| (Cell(n[0], n[1]), Cell(n[2], n[3]))));
         let mut new = place.clone();
         new.npcs = place.npcs.iter().filter_map(|n| {
-            let at = layer.cells.get(&format!("npc:{}", n.local_id)).copied().or_else(|| plan_cell(&known, n.at))?;
+            let at = born_at_a_door(layer, n.at).or_else(|| layer.cells.get(&format!("npc:{}", n.local_id)).copied()).or_else(|| plan_cell(&known, n.at))?;
             map.in_bounds(at).then(|| crate::Npc { at, ..n.clone() })
         }).collect();
         new.signs = place.signs.iter().filter_map(|s| {
@@ -2399,6 +2405,19 @@ mod tests {
         let door = town.warps.last().unwrap();
         assert_eq!((door.at, door.map.as_str(), door.to, town.behavior(door.at)), (Cell(0, 2), "house", Cell(1, 2), 0x64), "the house's own warp cell on its zone");
         assert_eq!(town.door_faces.len(), town.warps.len());
+    }
+
+    /// Story proof 12-25: BLUE came out of nowhere in the middle of the S.S. ANNE's corridor, four cells from his cabin's door.
+    #[test]
+    fn one_firered_keeps_on_a_door_stands_on_the_made_door() {
+        let person = |id: u16, x: i32| json!({"local_id": id, "at": [x, 0], "elevation": 3, "flag": 0, "movement": 8, "graphics": "", "script": "S", "trainer_type": 0, "trainer_sight": 0});
+        let mut data: actors::Data = serde_json::from_value(json!({"revision": "", "inanimate": [], "maps": {"town": {"number": [0, 0], "script": "", "coords": [], "hidden": [],
+            "objects": [person(1, 2), person(2, 3)]}}})).unwrap();
+        let mut laid = Laid::default();
+        laid.layers = serde_json::from_value(json!([{"zone": "mt", "firered": "town", "cells": {"warp:2,0": [3, 3], "npc:1": [1, 1], "npc:2": [4, 2]}}])).unwrap();
+        laid.lay_actors(&mut data);
+        let at: Vec<Cell> = data.maps["town"].objects.iter().map(|o| o.at).collect();
+        assert_eq!(at, [Cell(3, 3), Cell(4, 2)], "the one born at the door, on it; the other where the layer lays him");
     }
 
     #[test]
