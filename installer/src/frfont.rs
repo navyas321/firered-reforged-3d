@@ -1,7 +1,8 @@
 //! Setup's words in FireRed's own lettering (owner 12-25, D-1791): the normal font's glyphs, read from the player's own game file once
 //! it is verified, and made into a font in memory, each lit pixel a square. Nothing of the game's art ships: before the file is read the
 //! window keeps its own font. The six signs a path or file name needs and FireRed has none of (* [ ] \\ _ |) are our own drawing in the
-//! same cell (`OWN`), so no such line mixes two fonts.
+//! same cell (`OWN`). The rarer signs a Windows name may hold
+//! (# $ @ ^ ` { } ~) are drawn by the window's own font.
 
 /// The first widths of `sFontNormalLatinGlyphWidths` (pokefirered src/text.c): how the font is found in a game file of either revision.
 /// Its glyphs lie right before them.

@@ -624,7 +624,6 @@ fn row_todo(ui: &mut egui::Ui, line: &str) {
 }
 
 /// One row: label | file name | Browse | Clear, all left-aligned in fixed columns.
-/// Returns a newly chosen path, and whether Clear was pressed.
 #[cfg(test)]
 std::thread_local! {
     /// The longer title the card may come to carry, laid out by the fit test.
@@ -640,6 +639,7 @@ fn bd_card_title() -> &'static str {
     "Pokémon Brilliant Diamond"
 }
 
+/// Returns a newly chosen path, and whether Clear was pressed.
 fn file_row(ui: &mut egui::Ui, label: &str, current: Option<&Path>, filter: (&str, &[&str]), title: &str) -> (Option<PathBuf>, bool) {
     let mut picked = None;
     let mut cleared = false;
