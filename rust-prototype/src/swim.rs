@@ -11,6 +11,14 @@ pub const BOB: f32 = 0.03;
 pub const BOB_RATE: f32 = std::f32::consts::TAU / 2.7;
 /// A swimmer's sway to each side (2 degrees), at half the rate of the rise and fall.
 pub const SWAY: f32 = 0.035;
+/// How far he leans forward (12 degrees) while he glides to another cell: he never walks in the water.
+pub const LEAN: f32 = 0.21;
+
+/// Where a model's feet go: on a water cell, sunk to the water line under the `surface`; else the `dry` ground. The people's models and
+/// the marks over their heads both stand on it, so a "!" is over the head where the head now is.
+pub fn feet(map: &Map, cell: Cell, height: f32, surface: f32, dry: f32) -> f32 {
+    sink(map, cell, height).map_or(dry, |depth| surface - depth)
+}
 /// A room's pool surface lies this far below its walkways (presentation.rs RC-27).
 pub const POOL_DEPTH: f32 = 0.3;
 
@@ -83,6 +91,18 @@ mod tests {
         // Dry cells are not swum.
         let m = &world.maps[0];
         assert!((0..m.width() as i32).flat_map(|x| (0..8).map(move |z| Cell(x, z))).any(|c| !m.water(c) && sink(m, c, 1.5).is_none()));
+    }
+
+    #[test]
+    fn the_mark_over_a_swimmer_stands_over_where_his_head_is() {
+        let world = World::load(&crate::game_data("world.json")).unwrap();
+        let m = world.map("cerulean_gym");
+        let cells = || (0..m.width() as i32).flat_map(|x| (0..m.height() as i32).map(move |z| Cell(x, z)));
+        let (wet, dry) = (cells().find(|&c| m.water(c)).unwrap(), cells().find(|&c| !m.water(c)).unwrap());
+        // his mark's own offset is `gap` over a head 1.65 m above the feet
+        let gap = 0.2;
+        assert!((feet(m, wet, 1.65, -0.5, -1.9) + 1.65 + gap - (-0.5 + 0.693 + gap)).abs() < 1e-3);
+        assert_eq!(feet(m, dry, 1.65, -0.5, 0.0), 0.0);
     }
 
     #[test]
