@@ -44,7 +44,7 @@ ROWS = {
         mesh('streak', 'start', 'end', 0.22, 0.36, 0.045, alpha=(1, 0.6), jag=0.2, count=6, white=0.7),
         mesh('streak', 'start', 'end', 0.41, 0.55, 0.045, alpha=(1, 0.6), jag=0.16, count=6, white=0.7),
         mesh('streak', 'start', 'end', 0.60, 0.74, 0.045, alpha=(1, 0.6), jag=0.2, count=6, white=0.7),
-        emit('mid', 'mid', 0.0, 0.85, 22, 0.2, 1.2, 180, (0.14, 0.03), 'spark', aim='out', white=0.5, area=0.35),
+        emit('mid', 'mid', 0.0, 0.85, 22, 0.2, 1.2, 180, (0.15, 0.15), 'spark', aim='out', white=0.5, area=0.35),
     ]),
     # Status_Sleep: two letter Z, thirty frames apart, rise from the Pokemon's head.
     'B_ANIM_STATUS_SLP': row('FLYING', 'user.center', 'user.over', 80, 'Status_Sleep: two Z', [
