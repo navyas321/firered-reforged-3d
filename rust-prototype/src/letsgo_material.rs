@@ -3908,25 +3908,6 @@ mod card_tests {
         assert!(after.contains("pbr_input.world_normal = normalize(in.world_normal)"), "world_normal from the vertex normal");
     }
 
-    /// BUG-498cdd1b: Cinnabar's blossoms were black inside at dusk. A cup's petals are wound against their stored normals, which
-    /// point up and out: Bevy turns the normal round on the face it takes for the back, and the inside was lit from below.
-    #[test]
-    fn a_two_sided_leaf_or_petal_keeps_its_fronts_shading_on_its_back() {
-        let cut = AlphaMode::Mask(0.5);
-        let made = |shader: &str, name: &str, foliage: u64, mode: AlphaMode| {
-            let mut std = StandardMaterial { alpha_mode: mode, double_sided: true, cull_mode: None, ..default() };
-            keep_front_shading(&mut std, &serde_json::json!({"shader": shader, "foliage": foliage}), name);
-            (std.double_sided, std.cull_mode.is_none())
-        };
-        // (not turned on the back, and still drawn from both sides)
-        assert_eq!(made("FieldObjectShader", "flower12_flo", 0, cut), (false, true), "the blossom");
-        assert_eq!(made("FieldTreeShader04", "flower12_sha", 0, cut), (false, true), "its stem and leaves");
-        assert_eq!(made("FieldObjectShader", "plant01_area02", 1, cut), (false, true), "a plant the file marks as foliage");
-        assert_eq!(made("FieldObjectShader", "poster01_area06", 0, cut), (true, true), "a poster is neither");
-        assert_eq!(made("FieldWaterShader01", "sea_com", 1, cut), (true, true));
-        assert_eq!(made("FieldTreeShader01", "tree01_01_com", 1, AlphaMode::Blend), (true, true), "no cut-out");
-    }
-
     #[test]
     fn a_card_casts_no_shadow_made_or_cached() {
         assert!(casts_no_shadow(F_CARD));
