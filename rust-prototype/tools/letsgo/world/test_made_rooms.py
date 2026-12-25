@@ -102,3 +102,16 @@ def test_a_wall_two_rows_thick_between_two_passages_does_not_hide_the_one_behind
             assert max(p[1] for p, _ in corners) <= seen(x, z) + 0.01, (cell, kind)
     tall = [max(p[1] for p, _ in c) for cell, kind, c, _ in made_rooms.walls(cells, height, pitch) if cell == (2, 0)]
     assert tall == [height], 'the wall behind a passage stays whole'
+
+
+def test_a_floor_that_reaches_the_grid_s_edge_has_its_wall_there():
+    """Celadon's Prize Room: its floor spans the whole grid below the counter row, no cell is left there for a wall, and the room had
+    black sides. The south stays open."""
+    quads = made_rooms.walls(['#.#', '...', '...'], 2.0, 26.0)
+
+    def along(axis, at, way):
+        return {cell for cell, _, corners, looks in quads if looks == way and all(point[axis] == at for point, _ in corners)}
+
+    assert along(0, 0, (1, 0, 0)) == {(-1, 1), (-1, 2)}
+    assert along(0, 3, (-1, 0, 0)) == {(3, 1), (3, 2)}
+    assert not along(2, 3, (0, 0, -1)), 'no wall across the south edge'
