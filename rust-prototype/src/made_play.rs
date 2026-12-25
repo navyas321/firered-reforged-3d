@@ -777,6 +777,13 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
     }
 }
 
+/// What is added to a part's view depth so that it is drawn in its file's turn: a file that holds a stretched mesh is ordered at the
+/// view depth of the place it stands at, 0.01 m toward the lens for each emitter number (lower numbers first). The tubes' own places
+/// stand far up the beam, behind the lens in a shot at the target, and would draw them over the glow laid on it.
+fn order_bias(_camera: &Transform, _file_place: Option<[f32; 3]>, _emitter: usize, _own: Vec3) -> f32 {
+    0.
+}
+
 /// How large a particle's mesh is made: each of Let's Go's three sizes its own way (a beam grows ten times as long as it grows wide); a file of
 /// Brilliant Diamond's (`screen`) keeps the one size it was looked at with.
 fn mesh_scale(s: &made_move::Sprite) -> Vec3 {
@@ -815,6 +822,24 @@ fn laid_with(blend: Blend, premultiplied: bool, solid: bool) -> u8 {
 
 #[cfg(test)]
 mod tests {
+
+    /// HYPER BEAM's hit shot: the tubes' own places are behind the lens, the glow's on the target; the file's place orders both.
+    #[test]
+    fn the_parts_of_a_stretched_mesh_file_are_drawn_in_the_files_turn() {
+        let camera = Transform::from_xyz(1.2, 0.2, 3.4).looking_at(Vec3::new(0., 0.1, 0.4), Vec3::Y);
+        let depth = |p: Vec3| (camera.rotation.inverse() * (p - camera.translation)).z;
+        let file = Some([0.; 3]);
+        let drawn = |file, n, own: Vec3| depth(own) + super::order_bias(&camera, file, n, own);
+        let (tail, target) = (Vec3::new(0., 0., 9.75), Vec3::ZERO);
+        assert!((drawn(file, 8, tail) + 3.53).abs() < 0.005, "{}", drawn(file, 8, tail));
+        assert!((drawn(file, 12, target) + 3.49).abs() < 0.005, "{}", drawn(file, 12, target));
+        for n in [8, 9] {
+            assert!((drawn(file, n + 1, tail) - drawn(file, n, tail) - 0.01).abs() < 1e-4);
+        }
+        // A file with no stretched mesh keeps each part's own depth.
+        let card = Vec3::new(0., 0., -1.05);
+        assert!((drawn(None, 3, card) + 4.58).abs() < 0.005, "{}", drawn(None, 3, card));
+    }
 
     /// THUNDERBOLT's bolt is a mesh in its emitter's own plane, running from the root 6 m along the effect's +z. PIKACHU on the
     /// player's side faces half a turn from the foe: the bolt runs the way PIKACHU faces, not away behind it.
