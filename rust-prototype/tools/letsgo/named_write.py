@@ -35,6 +35,27 @@ def touching(made, world, names):
     return out
 
 
+def lead_to(made, world, places):
+    """Another place's door into one of `places` takes where it now arrives (made rooms may move their way in); nothing else of that place is
+    written."""
+    folder = os.path.join(world, 'zones')
+    for file in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        name = file[:-5]
+        if not file.endswith('.json') or name in places:
+            continue
+        fresh = {d.get('id'): d for d in _load(os.path.join(made, 'zones', file)).get('doors', []) if d.get('to') in places}
+        if not fresh:
+            continue
+        stands, changed = _load(os.path.join(folder, file)), False
+        for door in stands.get('doors', []):
+            new = fresh.get(door.get('id'))
+            if new and (door.get('to'), door.get('arrive')) != (new.get('to'), new.get('arrive')):
+                door.update(to=new['to'], arrive=new['arrive'])
+                changed = True
+        if changed:
+            _save(os.path.join(folder, file), stands)
+
+
 def lay(made, world, names):
     """Lays of `made` into `world` the zones and layers of `names` and of the places their borders touch, and their rows of the index and the
     lights."""
@@ -49,6 +70,7 @@ def lay(made, world, names):
             lights.add(_load(new).get('light'))
         elif os.path.isfile(old):
             os.remove(old)
+    lead_to(made, world, places)
     for name, zone in _layers(world).items():
         if zone in places:
             os.remove(os.path.join(world, 'layers', name))
