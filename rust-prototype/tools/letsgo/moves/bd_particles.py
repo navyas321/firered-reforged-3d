@@ -699,6 +699,64 @@ def settle(files, grids):
                 del e['unread']
 
 
+def _turned_by(q, v):
+    """`v` turned by the quaternion (x, y, z, w)."""
+    (x, y, z, w), (a, b, c) = q, v
+    i, j, k = y * c - z * b, z * a - x * c, x * b - y * a
+    return (a + 2 * (w * i + y * k - z * j), b + 2 * (w * j + z * i - x * k), c + 2 * (w * k + x * j - y * i))
+
+
+def _joined(q, r):
+    """The turn r then q, as one quaternion (x, y, z, w)."""
+    (a, b, c, d), (x, y, z, w) = q, r
+    return (d * x + a * w + b * z - c * y, d * y - a * z + b * w + c * x, d * z + a * y - b * x + c * w, d * w - a * x - b * y - c * z)
+
+
+def chains(bundles):
+    """{game object's id: (place, turn, scale)} inside its effect: its transform and its parents', the effect's root left out (the move's
+    steps place that one)."""
+    trees = {o.path_id: bundles.typetree(o) for o in bundles.of_type('Transform')}
+    out = {}
+    for tree in trees.values():
+        place, turn, scale, t = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), (1.0, 1.0, 1.0), tree
+        while t and t['m_Father']['m_PathID']:
+            p, q, c = t['m_LocalPosition'], tuple(t['m_LocalRotation'][a] for a in 'xyzw'), [t['m_LocalScale'][a] for a in 'xyz']
+            moved = _turned_by(q, [place[i] * c[i] for i in range(3)])
+            place = tuple(p[a] + moved[i] for i, a in enumerate('xyz'))
+            turn = _joined(q, turn)
+            scale = tuple(scale[i] * c[i] for i in range(3))
+            t = trees.get(t['m_Father']['m_PathID'])
+        out[tree['m_GameObject']['m_PathID']] = place, turn, scale
+    return out
+
+
+def stand(e, chain):
+    """`e` at its own place in its effect and turned and sized as its transforms say (`chains`), in the keys the player plays for
+    Let's Go's emitters (`lg_particles.stand`, `turned`)."""
+    place, turn, scale = chain
+    place = [round(v * UNIT, 4) + 0.0 for v in place]
+    if any(abs(v) > 0.05 for v in place):
+        e['path'] = [[k[0]] + [round(a + b, 4) + 0.0 for a, b in zip(k[1:], place)] for k in e.get('path', [[0, 0.0, 0.0, 0.0]])]
+    if any(abs(v - 1) > 0.001 for v in scale):
+        for key in ('size', 'radius'):
+            if key in e:
+                e[key] = [_n(v * abs(c)) for v, c in zip(e[key], scale)]
+    x, y, z, w = turn
+    if abs(w) > 0.99996:                                    # under a degree
+        return e
+    a = math.asin(max(-1.0, min(1.0, -2 * (y * z - w * x))))       # about z, then x, then y: the player's order and Unity's
+    b = math.atan2(2 * (x * z + w * y), 1 - 2 * (x * x + y * y))
+    c = math.atan2(2 * (x * y + w * z), 1 - 2 * (x * x + z * z))
+    angles = [round(v, 4) + 0.0 for v in (a, b, c)]
+    if 'velocity' in e:
+        e['velocity'] = [_n(round(v, 4)) for v in _turned_by(turn, e['velocity'])]
+    e['tilt'] = [round(v + u, 4) + 0.0 for v, u in zip(e.get('tilt', (0, 0, 0)), angles)]
+    if 'mesh' in e:
+        held = e.get('turn3', [[0.0, 0.0]] * 3)
+        e['turn3'] = [[round(v + u, 4) + 0.0, chance] for (v, chance), u in zip(held, angles)]
+    return e
+
+
 def read(data, shared=(), images=None, grids=None):
     """The emitters of a particle bundle's bytes (the root object that only holds the others is left out). With `images` (a dict),
     each emitter names its main picture in `texture` and `images` gets the pictures by name; `shared` are the bundles its
@@ -761,4 +819,11 @@ def read(data, shared=(), images=None, grids=None):
                 if linear:
                     made['linear'] = True
         out.append((o.path_id, t, made))
-    return children(out)
+    from . import lg_particles                              # (it imports this module)
+    where = chains(bundles) if 'stand' in lg_particles.ON else {}
+    at = {o: t['m_GameObject']['m_PathID'] for o, t, _made in out}
+    fired = children(out)
+    for i, _t, made in out:
+        if at[i] in where and 'born_of' not in made:           # a child is born at its parent's particles
+            stand(made, where[at[i]])
+    return fired
