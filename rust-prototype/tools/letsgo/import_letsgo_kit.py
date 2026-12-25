@@ -326,6 +326,7 @@ def main(romfs, out):
             if d[:4] == b'BNTX': bntx.export(d, texdir)
     # buildmodel pieces reuse area textures too
     area_pictures_beside(field, work, texdir)
+    area = area_tex(field, work, 'area02')      # the trees, the sign, the fence and the ground pictures read it
     wanted = {'enc_grass01': 'grass', 'flower01': 'flower', 'flowers03': 'flowers', 'iaigiri_tree01': 'cut_tree', 'kairiki_rock': 'boulder'}
     for _, d in files:
         if d[:4] != b'\x20\x00\x00\x00':
