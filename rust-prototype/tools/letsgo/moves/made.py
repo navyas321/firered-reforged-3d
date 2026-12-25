@@ -716,8 +716,6 @@ STAND_INS = {6: ('glint',),             # PAY DAY
              159: ('black', 'glint'),   # SHARPEN
              # Held by open cards alone; each keeps most of its parts without them (reports/held-moves-causes-1225).
              **{n: ('open',) for n in (16, 18, 59, 97, 104, 114, 137, 142, 151, 227, 247, 257, 483)},
-             # Held by a highlight table alone, and their models wear a picture of their own.
-             35: ('glint',), 128: ('glint',), 134: ('glint',),
              231: ('glint',)}           # IRON TAIL
 
 
