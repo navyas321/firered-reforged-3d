@@ -572,9 +572,9 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
                 if block[0x908] == 2:
                     made['shifted'] = True
             placed[e['at']] = len(out)
+            picked(made, block)
             if world:
                 stand(made, block)
-                picked(made, block)
                 kept_going(made, block)
             elif 'stand' in ON:
                 turned(stand(made, block), block)
