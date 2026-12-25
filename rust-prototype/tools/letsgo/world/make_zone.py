@@ -2968,7 +2968,7 @@ def kind_dress(romfs, world, work, kind):
         files |= {uris[part], *worn(data)}
     road = index[entry['floor']]
     source = model['materials'][road]
-    if entry.get('path') and (source.get('shader') or '').startswith('FieldGroundShader') and any(m_[0] == 'BlendTex' for m_ in source['maps']) \
+    if 'path' in uris and (source.get('shader') or '').startswith('FieldGroundShader') and any(m_[0] == 'BlendTex' for m_ in source['maps']) \
             and source['values'].get('UV_tex02') == 2:      # the path's edges: the floor's own two layers, the soil opened along each grass side
         k = repeat_of(triangles(model, (0, 0)), road)
         sides = {}

@@ -2125,10 +2125,11 @@ def test_the_route_s_dress_makes_a_path_tile_for_every_set_of_grass_sides(tmp_pa
     dress, files = make_zone.kind_dress('romfs', str(tmp_path), str(tmp_path), 'route')
     assert sorted(dress['path_sides']) == list(range(1, 16)) and len(set(dress['path_sides'].values())) == 15
     assert set(dress['path_sides'].values()) <= files and dress['wall_scale'] == 1
-    # road001 names `soil01_com` only as the floor's second layer: the strips are made all the same, and there is no path block
+    # road001 names `soil01_com` only as the floor's second layer: no strips there. Sevii's sand is a cell or two wide, and strips open to
+    # grass on three sides made each cell a diamond (Memorial Pillar's patch)
     model['materials'] = [floor] + [dict(name=n) for n in ('trunk', 'crown')]
     dress, files = make_zone.kind_dress('romfs', str(tmp_path), str(tmp_path), 'route')
-    assert sorted(dress['path_sides']) == list(range(1, 16)) and 'path' not in dress['floor']
+    assert 'path_sides' not in dress
 
 
 def test_a_way_through_with_no_building_gets_let_s_go_s_doorway_behind_its_cell():
