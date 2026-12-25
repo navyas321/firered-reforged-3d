@@ -4600,3 +4600,24 @@ def test_a_thick_cave_wall_carries_boulders_along_its_middle():
     zone = dict(zone='z', kind='cave', cells=['.' * 14] + ['.' + '#' * 12 + '.'] * 12 + ['.' * 14])
     rows, _ = make_zone.top_rocks(zone, 'cave', Pieces(), {'r': 1.0}, set())
     assert rows and all(3 <= r['at'][0] - 0.5 <= 10 and 3 <= r['at'][2] - 0.5 <= 10 for r in rows)
+
+
+def test_a_cave_course_s_crest_wears_the_top_s_own_rim(tmp_path):
+    """The donor's foot material up to the seam, the upper one above it with the rim at the crest: the piece's rim layer is the upper one's."""
+    names = ('cliff_grd002', 'cliff_grd004')
+    slots = ('CliffTex01', 'GroundTex01', 'BorderTex')
+    pictures = [n + '_' + s for n in names for s in slots]
+    materials = [dict(name=n, shader='FieldCliffShader01', maps=[(s, 3 * i + k) for k, s in enumerate(slots)], switches={}, values={}, colors={})
+                 for i, n in enumerate(names)]
+    settings = [dict(name=n, shader='FieldCliffShader01', switches={}, values={}, colors={}, render={},
+                     maps=[dict(slot=s, picture=n + '_' + s, sampler={}) for s in slots]) for n in names]
+    rows = [dict(up=u, back=u * 0.5, up_value=u, fringe=(1.0, 0.5) if u >= 0.9 else None, colour=(255, 255, 255, 255), material=m)
+            for u, m in ((0.0, 0), (0.37, 0), (0.9, 1), (1.0, 1))]
+    zone = dict(zone='z', kind='cave', cells=['######', '#....#', '######'])
+    shapes = make_zone.made_ground.faces(zone, {'r': 1.0}, lambda role: 'cave')
+    wear = {'course_cave': (None, {'whole': dict(high=1.0, rows=rows, material=0, rate=1.0, donor='d')}, 1.0)}
+    model = make_zone.made_ground.model_of({'course_cave': shapes['course_cave']}, wear, dict(textures=pictures, materials=materials))
+    tex = folder(tmp_path / 'tex', **{p: (90, 90, 90, 255) for p in pictures})
+    j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (-9, -9, 30, 30)})[0])
+    drawn = {j['materials'][p['material']]['name'] for mesh in j['meshes'] for p in mesh['primitives']}
+    assert any(n.startswith('edge_cliff_grd004') for n in drawn) and not any(n.startswith('edge_cliff_grd002') for n in drawn), drawn
