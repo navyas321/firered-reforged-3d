@@ -253,6 +253,18 @@ fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> 
     Some(format!("{class}: {name} stepped to {},{}", to.0, to.1))
 }
 
+#[derive(Debug, PartialEq)]
+enum Goal {
+    /// `goal flag 0x849`.
+    Flag(u16),
+    /// `goal var 0x4064 100`.
+    Var(u16, u16),
+    /// `goal at victory_road_1f 23,20`: the map and the cell.
+    At(String, Cell),
+    /// `goal off victory_road`: on no map whose name begins so.
+    Off(String),
+}
+
 /// A line of the QA bot's script (story_bot.rs) that the rig feeds as keys.
 #[derive(Debug, PartialEq)]
 enum Line {
@@ -270,6 +282,8 @@ enum Line {
     Save,
     /// The map the walk must have reached (`at rock_tunnel_1f`: a door was taken).
     At(String),
+    /// What a puzzle's walk is for, asked at its end: a switch's variable or flag set, or where the player stands.
+    Goal(Goal),
     /// The slot machine the script before it opens: one bet, one spin, and the player leaves it. The rig has not the machine's
     /// screen, so the keys go to the machine itself, as slot_screen.rs gives them.
     Spin,
@@ -523,7 +537,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     if about.contains("push the boulder") {
         app.world_mut().resource_mut::<Session>().state.events.flag_set(firered_native_prototype::field_move::FLAG_SYS_USE_STRENGTH);
     }
-    let mut line = !talk && (state_maker::walks_into_line(spec) || about.contains("push the boulder") || about.contains("(walk into sight)"));
+    let mut line = !talk && turns_to_a_line(about, state_maker::walks_into_line(spec));
     let (mut facing, at) = {
         let game = &app.world().resource::<Simulation>().game;
         (game.facing, game.map.clone())
@@ -801,6 +815,10 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 let session = app.world().resource::<Session>();
                 let on = app.world().resource::<Simulation>().game.map.clone();
                 let turned: Vec<u16> = path.iter().filter(|(_, cells)| turned_back(cells)).map(|(&id, _)| id).collect();
+                // (an 'onward' that fails is read from the cells he walked)
+                for (id, cells) in path.iter().filter(|(id, _)| turned.contains(id) && expects.iter().any(|e| e.starts_with("onward"))) {
+                    println!("PROOF TURNED person {id}: {}", cells.iter().map(|c| format!("{},{}", c.0, c.1)).collect::<Vec<_>>().join(" "));
+                }
                 let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing, map: &on, turned: &turned };
                 unmet(&expects, &seen, |f| session.state.events.flag_get(f), |item, n| session.data.ids.get(item).is_some_and(|&id| session.state.bag.has(&session.data, id, n)))
             }).flatten();
@@ -866,6 +884,12 @@ struct Seen<'a> {
     map: &'a str,
     /// The people who stepped straight back onto the cell they had just left, by local id.
     turned: &'a [u16],
+}
+
+/// A scene that is walked into a line, a boulder's push or a sight is stood before it. One that "plays on arrival" is not: the map's
+/// entry plays it, and a step onto a trigger after its own walk would be a second scene (FireRed fires none on a scripted step).
+fn turns_to_a_line(about: &str, walks: bool) -> bool {
+    !about.contains("(plays on arrival)") && (walks || about.contains("push the boulder") || about.contains("(walk into sight)"))
 }
 
 /// A step straight back: one cell, the next, and the first again.
@@ -1193,6 +1217,8 @@ fn a_thing_behind_a_rock_is_talked_to_from_the_cell_the_rock_stood_on() {
 fn a_person_who_steps_straight_back_is_told() {
     // CLEFAIRY at BILL's machine (owner 12-25): up, up, and one step down.
     assert!(turned_back(&[Cell(10, 6), Cell(10, 5), Cell(10, 4), Cell(10, 5)]));
+    assert!(!turns_to_a_line("safari_zone_entrance: ExitWarpIn (plays on arrival), at the start of leg K11", true));
+    assert!(turns_to_a_line("safari_zone_entrance: EntryTriggerMid (walk into the line)", true) && turns_to_a_line("x: push the boulder", false));
     assert!(!turned_back(&[Cell(10, 6), Cell(11, 6), Cell(11, 5), Cell(11, 4), Cell(10, 4), Cell(10, 3)]));
     let ran = Default::default();
     let seen = Seen { battles: 0, said: false, ran: &ran, standing: &[], map: "m", turned: &[2] };
@@ -1489,18 +1515,23 @@ fn a_made_up_walk_is_fed_to_the_rig_and_a_blocked_way_is_told() {
         (-1, 0) => "left",
         _ => "right",
     };
-    let talked = walk(&spec, &bot_lines(&format!("wait 2\nface {toward}\na\ntalk 5\n")).unwrap(), &on);
+    let talked = walk(&spec, &bot_lines(&format!("wait 2\nface {toward}\na\ntalk 5\ngoal at pallet {},{}\n", beside.0, beside.1)).unwrap(), &on);
+    let short = walk(&spec, &bot_lines("goal var 0x4064 100\n").unwrap(), &on);
+    assert!(matches!(&short, End::Failed(why) if why.starts_with("the goal is not reached: var 0x4064")), "{short:?}");
+    let elsewhere = walk(&spec, &bot_lines("goal at pallet 0,0\n").unwrap(), &on);
+    assert!(matches!(&elsewhere, End::Failed(why) if why.contains("he stands at pallet")), "{elsewhere:?}");
+    assert!(asks_no_goal("puzzle-01", &bot_lines("walk up 1\n").unwrap()) && !asks_no_goal("girl-walk", &[]) && !asks_no_goal("puzzle-01", &bot_lines("goal off x\n").unwrap()));
     assert!(matches!(talked, End::Ran(_)), "{talked:?}");
     // The man stands in the way: a walk into him is told.
     let blocked = walk(&spec, &bot_lines(&format!("walk {toward} 1\n")).unwrap(), &on);
     // Meant as far as the way goes, the same walk ends there and the script goes on.
     let bumped = walk(&spec, &bot_lines(&format!("bump {toward} 2\nwait 1\n")).unwrap(), &on);
     assert!(matches!(bumped, End::Ran(_)), "{bumped:?}");
-    // As the QA bot, which stops at what is in the way and goes on: a script whose last press is answered has reached its goal.
+    // A stop on the way is a fault, however the script's last press is answered.
     let stopped_then_talked = walk(&spec, &bot_lines(&format!("walk {toward} 2\na\ntalk 5\n")).unwrap(), &on);
     std::fs::remove_file(&list).unwrap();
     assert!(matches!(&blocked, End::Failed(why) if why.contains("blocked")), "{blocked:?}");
-    assert!(matches!(stopped_then_talked, End::Ran(_)), "{stopped_then_talked:?}");
+    assert!(matches!(&stopped_then_talked, End::Failed(why) if why.contains("blocked")), "{stopped_then_talked:?}");
 }
 
 /// `capture`, `log` and `camera` show something and change nothing; `end` ends the script.
@@ -1529,6 +1560,20 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
             Some("refused") => Line::Refused(words.get(1).ok_or_else(|| format!("no item: {raw}"))?.to_string()),
             Some("save") => Line::Save,
             Some("spin") => Line::Spin,
+            Some("goal") => {
+                let hex = |w: Option<&&str>| w.and_then(|n| u16::from_str_radix(n.strip_prefix("0x")?, 16).ok()).ok_or_else(|| format!("no 0x number: {raw}"));
+                let name = |w: Option<&&str>| w.map(|n| n.to_string()).ok_or_else(|| format!("no map: {raw}"));
+                Line::Goal(match words.get(1).copied() {
+                    Some("flag") => Goal::Flag(hex(words.get(2))?),
+                    Some("var") => Goal::Var(hex(words.get(2))?, count(words.get(3))? as u16),
+                    Some("off") => Goal::Off(name(words.get(2))?),
+                    Some("at") => {
+                        let cell = words.get(3).and_then(|c| c.split_once(',')).and_then(|(x, y)| Some(Cell(x.parse().ok()?, y.parse().ok()?)));
+                        Goal::At(name(words.get(2))?, cell.ok_or_else(|| format!("no cell: {raw}"))?)
+                    }
+                    _ => return Err(format!("no goal the rig knows: {raw}")),
+                })
+            }
             Some("choose") => Line::Choose(count(words.get(1))? as u16),
             Some("at") => Line::At(words.get(1).ok_or_else(|| format!("no map: {raw}"))?.to_string()),
             Some(_) => return Err(format!("the rig has no such line: {raw}")),
@@ -1782,8 +1827,10 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
         (game.map.clone(), game.position)
     };
     settled(&mut app);
-    // A walk that stops at a wall goes on, as the QA bot's does; it is told only when the script's last press then finds nothing.
-    let (mut stopped_at, mut answered) = (None, false);
+    // A walk that stops at a wall goes on, so that the whole of it is read; the first stop is a fault whatever was answered later
+    // (12-25: seven puzzles stood as PLAYED behind the answered talk about STRENGTH).
+    let mut stopped_at: Option<String> = None;
+    let mut goals = Vec::new();
     for (number, line) in lines.iter().enumerate() {
         match *line {
             Line::Walk(way, steps) | Line::Bump(way, steps) => {
@@ -1856,10 +1903,8 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                 }
             }
             Line::Face(way) => app.world_mut().resource_mut::<Simulation>().game.facing = way,
-            Line::A => {
-                key(&mut app, None, true, false);
-                answered = app.world().resource::<Field>().active() || app.world().resource::<Simulation>().game.dialogue.is_some();
-            }
+            Line::A => key(&mut app, None, true, false),
+            Line::Goal(ref goal) => goals.push(goal),
             Line::Talk => {
                 if !settled(&mut app) {
                     return End::Failed(format!("line {}: the talk did not end: {}", number + 1, holds(&app)));
@@ -1905,10 +1950,22 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     if !settled(&mut app) {
         return End::Failed(format!("did not end: {}", holds(&app)));
     }
-    if let Some(why) = stopped_at.filter(|_| !answered) {
+    if let Some(why) = stopped_at {
         return End::Failed(why);
     }
     let at = place(&app);
+    for goal in goals {
+        let state = &app.world().resource::<Session>().state;
+        let short = match goal {
+            Goal::Flag(f) => (!state.events.flag_get(*f)).then(|| format!("flag 0x{f:x} is not set")),
+            Goal::Var(v, n) => (state.events.var_get(*v) != Ok(*n)).then(|| format!("var 0x{v:x} is {:?}, not {n}", state.events.var_get(*v))),
+            Goal::At(map, cell) => (at.0 != *map || at.1 != *cell).then(|| format!("he stands at {} {},{}, not {map} {},{}", at.0, at.1 .0, at.1 .1, cell.0, cell.1)),
+            Goal::Off(name) => at.0.starts_with(name.as_str()).then(|| format!("he stands still at {} {},{}", at.0, at.1 .0, at.1 .1)),
+        };
+        if let Some(why) = short {
+            return End::Failed(format!("the goal is not reached: {why}"));
+        }
+    }
     println!("PROOF WALK {spec}: ended at {} {},{}", at.0, at.1 .0, at.1 .1);
     let after = events(&app);
     End::Ran(changes((&before.0, &before.1), (&after.0, &after.1)))
@@ -2042,6 +2099,10 @@ fn a_boulder_set_at_its_switch_stands_in_the_way() {
     assert!(sim.world.map("victory_road_1f").npcs.iter().any(|n| n.at == ahead), "nobody stands at {ahead:?}");
 }
 
+fn asks_no_goal(id: &str, lines: &[Line]) -> bool {
+    (id.starts_with("puzzle-") || id.starts_with("victory-road")) && !lines.iter().any(|l| matches!(l, Line::Goal(_)))
+}
+
 /// Every bot script of `folder` (FR3D_PROOF_WALKS) from its start in the folder's scenes.json, on both grids.
 #[test]
 fn the_puzzle_walks_are_fed_to_the_rig() {
@@ -2058,6 +2119,8 @@ fn the_puzzle_walks_are_fed_to_the_rig() {
         }
         let spec = format!("{folder}/scenes.json#{id}");
         let run = |on: &Ground| match bot_lines(&std::fs::read_to_string(&file).unwrap()) {
+            // (a puzzle's walk with nothing asked at its end proves nothing)
+            Ok(lines) if asks_no_goal(&id, &lines) => End::Failed("a puzzle's walk asks for no goal".into()),
             Ok(lines) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| walk(&spec, &lines, on)))
                 .unwrap_or_else(|_| End::Failed("the game panicked".into())),
             Err(why) => End::NotJudged(why),

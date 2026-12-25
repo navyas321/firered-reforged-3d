@@ -328,6 +328,27 @@ def test_a_row_takes_its_holder_s_points_unchanged():
     assert anchors.on_points(fr, cells, furniture, faults) == {"npc:1": points[0], "npc:2": points[1], "npc:3": points[2]} and faults == []
 
 
+def test_a_row_on_points_closer_than_a_cell_is_chosen_from_the_cells_nearest_each():
+    """Oak's table: its stands are two thirds of a cell apart. Set so that a row of cells can each be nearest its own, the choosing
+    cells go there and the balls stay on their stands."""
+    fr, cells, furniture, _ = lab([(15, 11), (16, 11), (17, 11)])
+    stands = [[14.85, 0.52, 11.51], [15.5, 0.52, 11.51], [16.18, 0.52, 11.51]]
+    furniture[0]["points"] = stands
+    out = anchors.on_points(fr, cells, furniture, [])
+    assert out == {"npc:1": stands[0], "npc:2": stands[1], "npc:3": stands[2]}
+    assert [cells["npc:%d" % n] for n in (1, 2, 3)] == [(14, 11), (15, 11), (16, 11)]
+    for n in (1, 2, 3):
+        middle = cells["npc:%d" % n][0] + 0.5
+        assert min(out, key=lambda i: abs(out[i][0] - middle)) == "npc:%d" % n
+
+
+def test_a_row_no_neighbour_cells_put_right_stays():
+    """The table where Let's Go sets it: the middle ball's span holds no cell's middle."""
+    fr, cells, furniture, _ = lab([(15, 11), (16, 11), (17, 11)])
+    anchors.on_points(fr, cells, furniture, [])
+    assert [cells["npc:%d" % n] for n in (1, 2, 3)] == [(15, 11), (16, 11), (17, 11)]
+
+
 def test_fewer_things_take_the_nearest_points_and_more_things_are_named():
     fr, cells, furniture, points = lab([(15, 11), (16, 11)])
     assert anchors.on_points(fr, cells, furniture, []) == {"npc:1": points[0], "npc:2": points[2]}

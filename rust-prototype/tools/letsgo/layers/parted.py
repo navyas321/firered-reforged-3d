@@ -54,8 +54,8 @@ def frame(names, zones):
 
 def side_cells(place, side, floor_of, off, zones, layers):
     """The made cells that step over `side` into the next map's zones."""
-    others = {c.get("map") for c in place.get("connections", []) if SIDES.get(c.get("direction")) == side}
-    there = {l["zone"] for l in layers if l["firered"] in others}
+    # by the made zones' own joins: a run of named places lays no layer of a neighbour it does not name, and its edge is one all the same
+    there = {j["to"] for name in off for j in zones[name].get("joins", []) if j["side"] == side and j["to"] in zones} - set(off)
     dx, dy = WAY[side]
     out = set()
     for name, (ox, oy) in off.items():

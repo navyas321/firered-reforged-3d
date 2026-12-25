@@ -49,12 +49,12 @@ def test_a_pair_is_told_from_the_pack_itself():
 
 
 def test_the_smallest_step_puts_the_pair_on_a_mirror_edge():
-    # GASTLY's numbers: centre 2.25, the nearest mirror edge 2.0, one step of -0.25.
-    m, d, dec = made_up()
+    # Centre 4.25 (translate 1.875, written 3.75): the nearest mirror edge 4.0, one step of -0.25.
+    m, d, dec = made_up(translate=1.875)
     out, rep = run(m, d, dec)
     assert rep[0]['state'] == 'moved' and rep[0]['step'] == -0.25, rep
     assert rep[0]['mismatch_after'] == 0.0
-    assert out == {0: (1.5, 0.0), 1: (1.5, 0.0)}
+    assert out == {0: (3.5, 0.0), 1: (3.5, 0.0)}
 
 
 def test_a_tie_waits_for_its_fine_tune_row():
@@ -68,7 +68,7 @@ def test_a_tie_waits_for_its_fine_tune_row():
     try:
         model_tuning.find = lambda pack, part, fix: 0.5 if (pack, part, fix) == ('made_up', 'EyeL/EyeR', 'eye_pair_step') else None
         out, rep = run(m, d, dec)
-        assert rep[0]['state'] == 'moved by row' and out == {0: (1.5, 0.0), 1: (1.5, 0.0)}, rep
+        assert rep[0]['state'] == 'moved by row' and out == {0: (2.5, 0.0), 1: (2.5, 0.0)}, rep
         model_tuning.find = lambda pack, part, fix: 0.25 if fix == 'eye_pair_step' else None
         try:
             run(m, d, dec)
@@ -118,7 +118,8 @@ def test_gastly_shows_a_pupil_in_both_eyes():
         out = os.path.join(t, 'gastly.glb')
         info = char2glb.convert(pack, out, clips=ilp.clips_for(pack), size_rule=ilp.drawn_height, texdir=os.path.join(t, 'tex'))
         pair = [r for r in info['eye_pairs'] if r['left'] == 'EyeL'][0]
-        assert pair['state'] == 'moved' and pair['step'] == -0.25 and pair['mismatch_after'] == 0.0, pair
+        # (raw + 1.75) x 2 puts GASTLY's two eyes mirrored on the open cell: no step is needed any more.
+        assert pair['state'] == 'equal' and pair['mismatch_before'] == 0.0, pair
         d = open(out, 'rb').read()
         n = struct.unpack_from('<I', d, 12)[0]
         j = json.loads(d[20:20 + n])

@@ -336,7 +336,7 @@ fn arrow(way: Side) -> u16 {
 
 impl Zone {
     /// The zone as a place. A door or a join to a zone that is not among `all` is left out: nothing is there to arrive on.
-    fn map(&self, all: &[Zone]) -> Result<Map, String> {
+    pub fn map(&self, all: &[Zone]) -> Result<Map, String> {
         self.map_noting(all, &mut Vec::new())
     }
 
@@ -989,6 +989,13 @@ pub fn open_air(folder: &Path, zone: &str) -> bool {
     json["kind"].as_str() == Some("room") && json["area"].as_str().is_some_and(|area| area.starts_with("area"))
 }
 
+/// A ship's deck: a room to both games whose stage is Let's Go's deck (`arena`). Nothing of it stands against the sky, so a camera low
+/// enough to look past it (a battle on the spot) must find sky there.
+pub fn on_deck(folder: &Path, zone: &str) -> bool {
+    let Some(json) = kept_json(&folder.join("zones").join(format!("{zone}.json"))).ok() else { return false };
+    json["kind"].as_str() == Some("room") && json["arena"].as_str() == Some("btl_N_deck")
+}
+
 /// Which of the light sets `zones/<zone>.json` names: `default` under the open sky, `room` or `dungeon` under a roof.
 pub fn light(folder: &Path, zone: &str) -> Option<String> {
     let json = kept_json(&folder.join("zones").join(format!("{zone}.json"))).ok()?;
@@ -1339,6 +1346,21 @@ pub fn height_at(map: &Map, x: f32, z: f32) -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
+    /// BUG (the A/B's row 10, 12-25): a battle on the spot on the S.S. ANNE's deck looked past the model into a room's black.
+    #[test]
+    fn a_deck_is_told_by_its_stage() {
+        let dir = std::env::temp_dir().join(format!("fr3d-on-deck-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("zones")).unwrap();
+        for (zone, kind, arena) in [("deck", "room", "btl_N_deck"), ("cabin", "room", "btl_N_room"), ("pier", "town", "btl_N_deck")] {
+            std::fs::write(dir.join("zones").join(format!("{zone}.json")), format!(r#"{{"kind":"{kind}","arena":"{arena}"}}"#)).unwrap();
+        }
+        assert!(on_deck(&dir, "deck"));
+        for zone in ["cabin", "pier", "none"] {
+            assert!(!on_deck(&dir, zone), "{zone}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// A room to both games that lies in a town's own area is out of doors (Let's Go's harbour, the S.S. ANNE beside it): a gym with a
     /// pool, a cave and the town itself say nothing of the kind.
     #[test]
