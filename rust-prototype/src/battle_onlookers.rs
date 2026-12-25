@@ -70,8 +70,7 @@ fn in_reach(people: &[(i32, i32)], red: (i32, i32)) -> Vec<(usize, f32)> {
 /// of the map that are the foe (the one talked to, and those whose script names his trainer); `foe_models`: the models the stage
 /// draws its foe and a second foe with (a script's battle may name no object at all).
 pub(super) fn not_the_foe<'a>(people: Vec<(u16, &'a str, (i32, i32))>, foe_people: &[u16], foe_models: [Option<&str>; 2]) -> Vec<(u16, &'a str, (i32, i32))> {
-    let _ = (foe_people, foe_models);
-    people
+    people.into_iter().filter(|(id, key, _)| !foe_people.contains(id) && !foe_models.contains(&Some(key))).collect()
 }
 
 /// The bearing a person had from RED on the map, from the line towards the foe: `step` is the cell offset from RED, `toward` the way
