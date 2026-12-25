@@ -353,7 +353,10 @@ def emitter(name, t, material=None, renderer=None, picture=None):
     e = {'name': name, 'delay': round(_ends(t['startDelay'])[0] * RATE), 'duration': round(t['lengthInSec'] * RATE),
          'life': round(life * RATE), 'life_random': life_random,
          'size': [_n(s * UNIT) for s, _ in sizes], 'size_random': [r for _, r in sizes],
-         'speed': _n(_ends(start['startSpeed'])[0] * UNIT / RATE), 'follows': bool(t['moveWithTransform']), 'unread': unread}
+         'speed': _n(_ends(start['startSpeed'])[0] * UNIT / RATE), 'follows': t['moveWithTransform'] == 0, 'unread': unread}
+    # (Unity's simulation space: 0 local, born particles go with their system; 1 world, they stay where born; 2 a transform of its own)
+    if t['moveWithTransform'] == 2:
+        unread.add('simulation space')
     bursts = out.get('m_Bursts') or [] if out.get('enabled') else []
     if bursts:
         first = bursts[0]
@@ -454,6 +457,10 @@ def emitter(name, t, material=None, renderer=None, picture=None):
         r = shape['radius']['value'] * UNIT
         e['radius'] = [_n(r * shape['m_Scale'][a]) for a in 'xyz']
         e['position_random'] = _n(shape.get('randomPositionAmount', 0.0) * UNIT)
+        at = shape.get('m_Position') or {}
+        place = [round(at.get(a, 0.0) * UNIT * m, 4) + 0.0 for a, m in zip('xyz', (-1, 1, 1))]     # x mirrored, as every place is
+        if any(abs(v) > 0.05 for v in place):
+            e['path'] = [[0] + place]
         if e['shape'] == 'donut':
             e['tube'] = _n(shape.get('donutRadius', 0.2) * UNIT)
         if e['shape'] == 'cone':
