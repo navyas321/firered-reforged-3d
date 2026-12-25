@@ -152,11 +152,15 @@ mod tests {
     /// A model file as the maker writes it: one part of the material Eye, the block saying its Hurt motion shows the cell 0.75 down
     /// the sheet for the first 16 frames of 21.
     fn model() -> Vec<u8> {
+        model_of("[[0,0.0,-0.75],[16,0.0,0.0]]")
+    }
+
+    fn model_of(keys: &str) -> Vec<u8> {
         let floats: Vec<f32> = vec![0., 0., 0., 1., 0., 0., 0., 1., 0., /* uv */ 0., 0., 0.5, 0., 0., 0.25];
         let bin: Vec<u8> = floats.iter().flat_map(|f| f.to_le_bytes()).collect();
         let json = r#"{"asset":{"version":"2.0"},"scene":0,
           "scenes":[{"nodes":[0],"extras":{"lg_faces":{"version":1,"parts":{"Eye":{"rest":[0,0],"scale":[2,1]}},
-            "clips":{"Hurt":{"frames":21,"fps":30,"tracks":{"Eye":[[0,0.0,-0.75],[16,0.0,0.0]]}}}}}}],
+            "clips":{"Hurt":{"frames":21,"fps":30,"tracks":{"Eye":KEYS}}}}}}],
           "nodes":[{"mesh":0}],
           "meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":0}]}],
           "materials":[{"name":"Eye"}],
@@ -164,7 +168,7 @@ mod tests {
           "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":24}],
           "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
             {"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"}]}"#;
-        let mut json = json.as_bytes().to_vec();
+        let mut json = json.replace("KEYS", keys).into_bytes();
         while json.len() % 4 != 0 {
             json.push(b' ');
         }
@@ -187,12 +191,12 @@ mod tests {
         }
     }
 
-    /// The real path: the file read by the game's own glTF reader, its scene spawned, the two systems run.
-    #[test]
-    fn a_motion_s_face_is_shown_on_a_model_read_from_its_file() {
+    /// `bytes` written to a file and read by the game's own glTF reader into an App that runs the two systems: the app, the model's
+    /// root, its face part, and the file's folder (kept for as long as the app reads it).
+    fn read(bytes: Vec<u8>) -> (App, Entity, Entity, firered_native_prototype::TestPath) {
         let dir = firered_native_prototype::TestPath::new(format!("fr3d-faces-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).expect("the test makes its own folder");
-        std::fs::write(dir.join("m.glb"), model()).expect("the test writes its file");
+        std::fs::write(dir.join("m.glb"), bytes).expect("the test writes its file");
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }, TransformPlugin, bevy::scene::ScenePlugin, bevy::gltf::GltfPlugin::default()))
             .init_asset::<Mesh>()
@@ -233,6 +237,22 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let part = part.expect("the file's eye part is found");
+        (app, root, part, dir)
+    }
+
+    /// Every cell a model's motions show has its copy one frame after the model is ready, before any motion has asked for one.
+    #[test]
+    fn the_copies_are_made_as_the_model_arrives() {
+        let (app, _, part, _dir) = read(model_of("[[0,0.0,-0.75],[5,0.0,-0.5],[10,0.0,-0.25],[16,0.0,0.0]]"));
+        let face = app.world().get::<FacePart>(part).unwrap();
+        assert_eq!(face.cells.len(), 3);
+        assert_eq!(app.world().get::<Mesh3d>(part).unwrap().0, face.open);
+    }
+
+    /// The real path: the file read by the game's own glTF reader, its scene spawned, the two systems run.
+    #[test]
+    fn a_motion_s_face_is_shown_on_a_model_read_from_its_file() {
+        let (mut app, root, part, _dir) = read(model());
         let cells = app.world().get::<FacePart>(part).unwrap().cells.len();
         assert_eq!(cells, 1, "its copy is made before any motion asks for it");
         let open = app.world().get::<Mesh3d>(part).unwrap().0.clone();
