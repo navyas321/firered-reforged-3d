@@ -1258,7 +1258,7 @@ def water_source(romfs, work, kind, lakes):
     return lakes[kind]
 
 
-def water_piece(romfs, world, work, zone, cells, lakes, log, lies=None):
+def water_piece(romfs, world, work, zone, cells, lakes, log, lies=None, rock=None):
     """(piece, its files) of the sheet and band made for the water cells `cells` of `zone` (made_water), in Let's Go's materials for the zone's
     kind of water, or None where they cannot be had (named in a line: the game keeps its own sheet)."""
     kind = zone.get('water_kind') if zone.get('water_kind') in made_water.FROM else 'sea'
@@ -1267,7 +1267,7 @@ def water_piece(romfs, world, work, zone, cells, lakes, log, lies=None):
         sheet, band = made_water.worn(model, made_water.SHEET), made_water.worn(model, made_water.BAND)
         if sheet is None:
             raise ValueError('its model has no water sheet')
-        parts = list(zip(made_water.shapes(zone, cells, lies), (sheet, band)))
+        parts = list(zip(made_water.shapes(zone, cells, lies, rock), (sheet, band)))
         parts = [(corners, at) for corners, at in parts if corners and at is not None]
         shaped, wears = made_water.model_of(parts, (model, settings))
         data, _ = zone_glb(shaped, wears, Pictures(world, texdir), 'piece', {'piece': (0, 0, len(zone['cells'][0]), len(zone['cells']))})
@@ -4550,7 +4550,11 @@ class Maker:
                     heights = zone.get('heights')
                     bath = {tuple(c) for c in zone.get('bath', ())}      # sunk under its rim: the water still lies at the rim
                     lies = {(x, z): round((heights[z][x] / 100 if heights else 0.0) + SPA_DEPTH + (added_cells.BATH / 100 if (x, z) in bath else 0), 4) for x, z in zone['hot']}
-                    piece = water_piece(romfs, world, work, zone, set(lies), lakes, log, lies)
+                    rock = None
+                    if not key and coursed_cave(zone, dress):      # the slope round a made cave's pool: the water runs in under it
+                        surface = made_ground.surface(made_ground.laid(made_water.under_rocks(zone), housed), made_ground.tops_of(dress))
+                        rock = {(i // 2, j // 2): h for (i, j), (h, role) in surface.items() if role == 'lid'}
+                    piece = water_piece(romfs, world, work, zone, set(lies), lakes, log, lies, rock)
                     if piece:
                         placed_, used = placed_ + [dict(model=piece[0], at=[0, 0, 0], turn=0, scale=[1, 1, 1])], used | piece[1]
                 outdoor = zone.get('kind') in skirt.OUTDOOR and zone.get('cells')

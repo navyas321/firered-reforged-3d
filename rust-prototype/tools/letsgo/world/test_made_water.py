@@ -95,3 +95,18 @@ def test_water_that_runs_off_the_zone_at_the_ground_lies_as_water_with_a_shore_d
     step showed the bed as a thin green line across the sea."""
     islet = dict(zone='open', origin=[0, 0], width=3, height=2, cells=['~~~', '~#~'], heights=[[0, 0, 0], [0, 30, 0]])
     assert set(made_water.levels(islet).values()) == {-made_water.SINK} == set(made_water.levels(POND).values())
+
+
+def test_a_hot_spring_s_water_runs_in_under_a_leaning_rock():
+    """Design 12-25 step 5: the sheet's edge and the foam meet the slope where the water's height cuts it: no dry strip."""
+    zone = dict(cells=['###', '#.#', '###'], origin=[0, 0], heights=[[0] * 3, [0, -40, 0], [0] * 3])
+    wet, lies = {(1, 1)}, {(1, 1): 0.08}
+    for top, past in ((1.0, 0.171), (2.0, 0.1), (None, 0.0)):
+        rock = {(0, 1): top} if top else {}
+        sheet, band = made_water.shapes(zone, wet, lies, rock)
+        assert round(1 - min(c[0][0] for c in sheet), 3) == past, top
+        assert round(1 - min(c[0][0] for c in band), 3) == past, top
+        assert max(c[0][0] for c in sheet) == 2
+    sheet, band = made_water.shapes(zone, wet, lies, {(x, z): 1.0 for x in range(3) for z in range(3) if (x, z) != (1, 1)})
+    assert {(round(c[0][0], 3), round(c[0][2], 3)) for c in sheet} == {(x, z) for x in (0.829, 2.171) for z in (0.829, 2.171)}
+    assert round(min(c[0][0] for c in band), 3) == round(min(c[0][2] for c in band), 3) == 0.829

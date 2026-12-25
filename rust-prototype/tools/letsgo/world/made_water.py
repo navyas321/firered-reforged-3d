@@ -78,9 +78,11 @@ def levels(zone):
     return out
 
 
-def shapes(zone, cells, lies=None):
+def shapes(zone, cells, lies=None, rock=None, lean=0.5):
     """(sheet, band) for the water cells `cells` of `zone`: each a list of corners (position in cells, picture coordinates, alpha), three a
-    triangle. The picture coordinates are the area's (the zone's origin added), as Let's Go's are."""
+    triangle. The picture coordinates are the area's (the zone's origin added), as Let's Go's are. `rock` {cell: the height of its top}: shut
+    cells whose side leans back `lean` of a cell from the water's floor to that top; the water and its foam run in to where the water's height
+    cuts the slope."""
     rows, heights = zone['cells'], zone.get('heights')
     ox, oz = zone.get('origin', (0, 0))
     inside = lambda x, z: 0 <= z < len(rows) and 0 <= x < len(rows[z])
@@ -91,9 +93,16 @@ def shapes(zone, cells, lies=None):
         shores = [(dx, dz) for dx, dz in ((0, 1), (1, 0), (0, -1), (-1, 0)) if land(x + dx, z + dz)]
         level = lies[x, z]
 
+        def under(dx, dz, x=x, z=z, level=level):      # how far past its line the side toward (dx, dz) the water reaches
+            top, foot = (rock or {}).get((x + dx, z + dz)), height(x, z)
+            return lean * (level - foot) / (top - foot) if top is not None and foot < level < top else 0.0
+        out_x = lambda cx: -under(-1, 0) if cx == x else under(1, 0)
+        out_z = lambda cz: -under(0, -1) if cz == z else under(0, 1)
+
         def corner(cx, cz):
             rim = any(land(cx + i, cz + j) for i in (-1, 0) for j in (-1, 0))
-            return ((cx, level, cz), ((ox + cx) / PICTURE_CELLS, -(oz + cz) / PICTURE_CELLS), RIM_ALPHA if rim else ALPHA)
+            px, pz = round(cx + out_x(cx), 4), round(cz + out_z(cz), 4)
+            return ((px, level, pz), ((ox + px) / PICTURE_CELLS, -(oz + pz) / PICTURE_CELLS), RIM_ALPHA if rim else ALPHA)
         a, b, c, d = corner(x, z), corner(x, z + 1), corner(x + 1, z + 1), corner(x + 1, z)
         sheet += [a, b, c, a, c, d]
         for dx, dz in shores:
@@ -103,8 +112,12 @@ def shapes(zone, cells, lies=None):
 
             def point(end, row):
                 into, v = BAND_ROWS[row]
-                px, pz = start[0] + end * along[0], start[1] + end * along[1]
+                way = 1 if end else -1      # an end runs on under the rock at its side
+                stretch = way * under(way * along[0], way * along[1])
+                px = start[0] + end * along[0] + stretch * along[0] + under(dx, dz) * dx
+                pz = start[1] + end * along[1] + stretch * along[1] + under(dx, dz) * dz
                 u = BAND_U * ((ox + px) * along[0] + (oz + pz) * along[1])
+                px, pz = round(px, 4), round(pz, 4)
                 return ((px - into * dx, top if row == 2 else round(level + BAND_LIFT, 4), pz - into * dz), (u, v), BAND_ALPHA)
             for row in (0, 1):
                 a, b, c, d = point(0, row), point(1, row), point(1, row + 1), point(0, row + 1)
