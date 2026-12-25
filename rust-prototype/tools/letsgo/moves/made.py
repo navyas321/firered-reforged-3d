@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 
 import lg_particle
 
@@ -16,6 +17,10 @@ FORMAT = 1
 SHARED = ('effect_common', 'fxparticle')      # Brilliant Diamond's bundles of pictures many moves wear
 BD_MOVES = (172,)           # FLAME WHEEL, the third test move: Brilliant Diamond alone has it
 SAME = (2, 3, 4, 5)         # a picture sampled as it is stored
+# The moves neither real game plays (D-1871): each is written as the made file of the like Let's Go move named here, its look and its
+# sounds together. SPIDER WEB from STRING SHOT, RETURN from BODY SLAM, MAGNITUDE from DIG's strike and so on.
+BORROWED_MOVES = {169: 81, 185: 98, 193: 137, 216: 34, 218: 37, 222: 91, 228: 44, 265: 21, 274: 118, 287: 156, 289: 102,
+                  290: 33, 293: 144, 300: 28, 301: 8, 302: 42, 316: 43, 318: 16, 320: 47, 324: 60, 327: 136, 346: 55}
 LG_BANKS = 'bin/sound/NX64/wwise/bank'                              # where each game's sound banks and loose waves lie
 BD_BANKS = 'Data/StreamingAssets/Audio/GeneratedSoundBanks/Switch'
 SEQUENCES = 'Data/StreamingAssets/AssetAssistant/Battle/btlv/waza/sequence'  # Brilliant Diamond's moves, one file each
@@ -1083,6 +1088,17 @@ def not_drawn(e):
     return out
 
 
+def lend_moves(out_dir, done):
+    """Writes each of `BORROWED_MOVES` as the made file of its like move, where that one is among `done`; returns the numbers so
+    written. A move whose like move is not made keeps our look."""
+    folder, lent = os.path.join(out_dir, 'made'), []
+    for number, like in BORROWED_MOVES.items():
+        if like in done and number not in done:
+            shutil.copyfile(os.path.join(folder, '%d.json' % like), os.path.join(folder, '%d.json' % number))
+            lent.append(number)
+    return lent
+
+
 def whole_list(numbers, lets_go_has, diamond_has, read):
     """(Let's Go's, Brilliant Diamond's) moves Setup's list takes once it is widened: each game's own (`split`) that are whole.
     `read(number, game)` gives (move, files, models) and, of a model with more motions than one, `states_of`'s; game 'lgpe' or 'bdsp'; one that does not read keeps our look."""
@@ -1213,6 +1229,7 @@ def make_bd_from(romfs, out_dir, moves=None):
                 return []
             with open(os.path.join(out_dir, 'effects.json'), encoding='utf-8') as f:
                 lets_go = {int(k) for k in json.load(f)['moves']}
+            lets_go |= set(BORROWED_MOVES)               # written from Let's Go's own, not Brilliant Diamond's to make
         folder = os.path.join(romfs, *SEQUENCES.split('/'))
         moves = bd_numbers(os.listdir(folder) if os.path.isdir(folder) else (), lets_go)
     done = make_bd(sequence, system, out_dir, moves, model=model, gated=setups and SETUP_MOVES == 'gated',
@@ -1395,5 +1412,6 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                 os.remove(os.path.join(out_dir, 'made', name))
     done = [n for n in done if not (n in halved and n in held)]
     if setups:
+        done += lend_moves(out_dir, done)
         prune(out_dir, 'letsgo', set(done))
     return done
