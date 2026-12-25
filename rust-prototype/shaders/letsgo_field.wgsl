@@ -1174,11 +1174,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 edge = col * (dot(rim, LUMA) / t);
             }
         }
-        // Every rim but a person's is lit at the place's own level: added whole in a cave lit at 0.3 it drew a bright yellow outline
-        // round every rock, and at night it glows on rocks, walls and trees alike.
-        if (lg.kind != KIND_CHAR) {
-            edge *= min(char_light(pbr_input).full / lg.light_ref, vec3<f32>(1.0));
-        }
+        // Every rim but a person's (inside `char_shading`, which times the level there) is lit at the place's own level: added whole
+        // in a cave lit at 0.3 it drew a bright yellow outline round every rock, and at night it glows on rocks, walls, trees and a
+        // Pokemon alike.
+        edge *= min(char_light(pbr_input).full / lg.light_ref, vec3<f32>(1.0));
         out.color = vec4<f32>((lit + edge) * lg.tune.z, out.color.a);
     }
     // The evolution scene's white: the lit colour drawn all white (alpha kept).
