@@ -28,4 +28,20 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>
+### What's new in <version>: Silph Co.'s locked doors, Saffron Gym's warp pads and nine people you could not reach
+
+Silph Co.'s CARD KEY doors have their signs on the doors, SAFFRON GYM's warp pads keep FireRed's rooms, and seven Trainers and a SUPER POTION that stood where nobody could get to them can be met. The list below is everything that changed since 2.1.2.
+
+**Game**
+- Bill's Cell Separation System no longer washes the room in yellow, and its smoke and lights sit on their machines.
+- PAY DAY's coins are solid gold.
+- Moves from Brilliant Diamond draw their effect parts where that game puts them.
+- The TRAINER TOWER's elevator no longer ends its entry script with an error.
+
+**Maps**
+- Silph Co.: the signs of the CARD KEY doors on floors 2 to 11 lie on their doors.
+- SAFFRON GYM: each warp pad leads to the room FireRed sends it to.
+- Seven Trainers on Routes 9, 10, 12, 17 and 21 and in Silph Co., and the SUPER POTION on the S.S. ANNE, stand where you can reach them.
+- The TANOBY chambers are built of cut stone.
+- Sevii Islands: cliffs at the coast run straight down into the sea.
+- Icefall Cave's ice no longer shows short dark streaks.
