@@ -82,6 +82,12 @@ pub(super) struct ZoneModel;
 #[derive(Component)]
 pub(super) struct Stood(pub String);
 
+/// `Stood`'s key of `p` of the zone `zone` drawn at `offset`: the zone, the file, and where it stands in the zone as the game places it
+/// (world_zone::placed), then its turn and size.
+pub(super) fn stood_key(zone: &str, p: &firered_native_prototype::world_zone::Placed, offset: Cell) -> String {
+    format!("{zone} {} {:.3} {:.3} {:.3} {:.3} {:?}", p.file, p.at[0] - offset.0 as f32, p.at[1], p.at[2] - offset.1 as f32, p.turn, p.scale)
+}
+
 /// The piece that is the room's own model (its walls, beams and ceiling), not one of the things that stand in it.
 #[derive(Component)]
 pub(super) struct ZoneShell;
@@ -277,7 +283,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                 let ship = laid.is_some_and(|l| l.place_of(&zone) == "ssanne_exterior")
                     .then(|| firered_native_prototype::world_zone::ship(folder, &zone, offset)).flatten().map(|s| s.file);
                 for p in placed {
-                    let key = format!("{zone} {} {:.3} {:.3} {:.3} {:.3} {:?}", p.file, p.at[0] - offset.0 as f32, p.at[1], p.at[2] - offset.1 as f32, p.turn, p.scale);
+                    let key = stood_key(&zone, &p, offset);
                     let gate = barred.iter().chain(&gates).find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01);
                     let door = doors.iter().find(|(stand, _)| *stand == p.at);
                     let thing = taken.iter().find(|(stand, _)| p.file != model && Vec3::from(*stand).distance(Vec3::from(p.at)) < 0.01)
