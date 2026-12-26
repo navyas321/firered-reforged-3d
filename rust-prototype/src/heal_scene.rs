@@ -347,7 +347,8 @@ mod tests {
         let (spot, middle) = ([2., 2., 0.], [0., 1., 0.]);
         assert_eq!(card_pose(spot, middle, 0., 0.), (spot, 0.));
         assert_eq!(card_pose(spot, middle, 1., 0.), (spot, 1.));
-        assert_eq!(card_pose(spot, middle, 1., 0.5), ([1., 1.5, 0.], 0.5));
+        // Changed with the card clip read: at its last key a card still has a fifth of its way out left, so half way is 0.4 of it.
+        assert_eq!(card_pose(spot, middle, 1., 0.5), ([1.2, 1.6, 0.], 0.5));
     }
 
     /// Let's Go's ball is 0.44 of the distance from one cup to the next.
