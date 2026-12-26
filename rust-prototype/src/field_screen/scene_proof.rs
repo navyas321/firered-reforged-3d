@@ -73,7 +73,7 @@ fn walks_off(made: &[Walk], firered: &[Walk], door: &dyn Fn(&str, Cell) -> Optio
             let (ours, theirs) = (far(m.end, m.player).min(far(m.end, settled)), far(f.end, f.player));
             judged += 1;
             if ours > theirs.max(i32::from(f.sight)) + 1 {
-                off.push(format!("to be read: a person speaks from {ours} cells: person {} on {} at {},{}, the player at {},{}, on FireRed's maps {theirs}", f.who, f.map, m.end.0, m.end.1, m.player.0, m.player.1));
+                off.push(format!("wider floor: plays (a note, no fault: the made floor is wider than FireRed's): a person speaks from {ours} cells: person {} on {} at {},{}, the player at {},{}, on FireRed's maps {theirs}", f.who, f.map, m.end.0, m.end.1, m.player.0, m.player.1));
             }
             continue;
         }
@@ -167,7 +167,7 @@ fn a_walk_is_judged_by_where_it_ends() {
     let near = [turned(Cell(3, 3), Cell(3, 4), 0)];
     assert_eq!(walks_off(&[turned(Cell(8, 7), Cell(9, 8), 0)], &near, &door), (1, Vec::new()), "cornerwise");
     let off = walks_off(&[turned(Cell(8, 9), Cell(20, 18), 0)], &near, &door).1;
-    assert!(off[0].contains("speaks from 21 cells"), "{off:?}");
+    assert!(off[0].starts_with("wider floor: plays") && off[0].contains("speaks from 21 cells"), "{off:?}");
     assert_eq!(walks_off(&[turned(Cell(8, 6), Cell(8, 11), 4)], &[turned(Cell(3, 3), Cell(3, 4), 4)], &door), (1, Vec::new()), "within his sight");
     // As far as FireRed's own (ROUTE 23's badge guard calls from 8 cells).
     assert_eq!(walks_off(&[turned(Cell(11, 98), Cell(18, 98), 0)], &[turned(Cell(10, 94), Cell(2, 94), 0)], &door), (1, Vec::new()));
