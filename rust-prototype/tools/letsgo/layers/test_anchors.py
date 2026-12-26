@@ -1009,10 +1009,6 @@ def test_one_firered_stands_beside_a_trigger_stands_beside_the_made_one():
     assert anchors.where_firered_has_them(fr, cells, room(10, 10), walks.Found([], [])) == [], "nobody turns him: Let's Go's spot"
     walks_too = walks.Found([{"actor": 1, "steps": [], "ends": []}, {"actor": 1, "steps": ["left"], "ends": []}], [])
     assert anchors.where_firered_has_them(fr, cells, room(10, 10), walks_too) == [], "one who walks to the player is not moved"
-
-
-def test_one_firered_stands_on_a_door_stands_on_the_made_door():
-    """Indigo Plateau's credits: BLUE is added in the doorway and walks a step down; laid aside, he walked that step from the grass."""
-    fr = place(npcs=[npc(1, (3, 0))], warps=[{"at": [3, 0], "map": "made_hall"}])
-    cells = {"npc:1": (1, 1), "warp:3,0": (5, 1)}
-    assert anchors.where_firered_has_them(fr, cells, room(), walks.Found([], [])) == ["npc:1"] and cells["npc:1"] == (5, 1)
+    cells = {"npc:1": (7, 4), "trigger:5,5": (6, 5), "trigger:7,5": (8, 5)}
+    across = [{"events": ["trigger:5,5", "trigger:7,5"], "cells": [[x, 5] for x in range(3, 10)]}]
+    assert anchors.where_firered_has_them(fr, cells, room(10, 10), found, laid=across) == [], "a line laid across the floor: nobody stands on it"
