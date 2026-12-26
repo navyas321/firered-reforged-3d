@@ -2684,7 +2684,10 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
                     Some("var") => Goal::Var(hex(words.get(2))?, count(words.get(3))? as u16),
                     Some("off") => Goal::Off(name(words.get(2))?),
                     Some("battle") => Goal::Battle,
-                    Some("moved") => Goal::Moved(count(words.get(2))?, count(words.get(3))?),
+                    Some("moved") => {
+                        let cells = |w: Option<&&str>| w.and_then(|n| n.parse::<i32>().ok()).ok_or_else(|| format!("no number: {raw}"));
+                        Goal::Moved(cells(words.get(2))?, cells(words.get(3))?)
+                    }
                     Some("beside") => Goal::Beside(name(words.get(2))?, name(words.get(3))?),
                     Some("not") => {
                         let cell = words.get(3).and_then(|c| c.split_once(',')).and_then(|(x, y)| Some(Cell(x.parse().ok()?, y.parse().ok()?)));
