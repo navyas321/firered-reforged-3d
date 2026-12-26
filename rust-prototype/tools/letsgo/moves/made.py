@@ -1079,7 +1079,55 @@ def rooted(name, e, out_dir):
     return abs(up) >= 0.45 and not e['picture'].get('quarter') and sides_shown(name, e, out_dir) == {3 if up > 0 else 2}
 
 
-def open_cards(files, out_dir, stretched=(), grids=None, lens=()):
+# The view of a screen card, metres at the card (made_play `in_view`): half of its 16:9 width and half of its height about the middle.
+VIEW_HALF = (16.0 / 9.0, 1.0)
+
+
+def screen_cards(move):
+    """{particle file: [(place, scale)]}: the screen particles of `move` (draw type 1, or 2 with nothing placing it) and how they can
+    stand in the view: every size a scale step gives (x, y) and every place a move step gives (x, y, centimetres)."""
+    placing = ('particle_place', 'particle_to_model', 'particle_follow_model', 'particle_follow', 'particle_to_point')
+    placed = {s.get('handle') for s in move['steps'] if s['do'] in placing}
+    out = {}
+    for s in move['steps']:
+        if s['do'] != 'particle' or not (s.get('draw_type') == 1 or s.get('draw_type') == 2 and s.get('handle') not in placed):
+            continue
+        own = [t for t in move['steps'] if t.get('handle') == s.get('handle') and s['at'] <= t['at'] <= s['to']]
+        sizes = [tuple(t['scale'][:2]) for t in own if t['do'] == 'particle_scale'] or [(1, 1)]
+        places = [tuple(t['pos'][:2]) for t in own if t['do'] == 'particle_move'] or [(0, 0)]
+        out.setdefault(s['file'], []).extend((place, size) for place in places for size in sizes)
+    return out
+
+
+def screens_of(move):
+    """`open_cards`'s word of the move's screen particles; nothing where it has none."""
+    screens = screen_cards(move)
+    return {'screens': screens} if screens else {}
+
+
+def seen_edge(name, e, out_dir, poses):
+    """Whether a border the picture of the screen card `e` shows at lies inside the view in any of `poses`. A card that turns, or
+    has no size said, is taken to show it (nothing is read of where its borders then lie)."""
+    size = e.get('size')
+    if not size or e.get('turn') or e.get('turn3') or e['picture'].get('quarter'):
+        return True
+    pivot = e.get('pivot') or (0, 0, 0)
+    shown = sides_shown(name, e, out_dir)
+    for (x, y), (sx, sy) in poses:
+        wide, high = abs(size[0] * sx), abs(size[1] * sy)
+        cx, cy = x / 100 + pivot[0] * wide, y / 100 + pivot[1] * high
+        across, up = (cx - wide / 2, cx + wide / 2), (cy - high / 2, cy + high / 2)
+        for side in shown:
+            if side < 2:    # left, right: a line up the card
+                seen = abs(across[side]) < VIEW_HALF[0] - 1e-3 and up[0] < VIEW_HALF[1] and up[1] > -VIEW_HALF[1]
+            else:           # upper, lower
+                seen = abs(up[3 - side]) < VIEW_HALF[1] - 1e-3 and across[0] < VIEW_HALF[0] and across[1] > -VIEW_HALF[0]
+            if seen:
+                return True
+    return False
+
+
+def open_cards(files, out_dir, stretched=(), grids=None, lens=(), screens=None, unity=False):
     """Marks each flat particle of `files` whose picture still shows at the border of a cell: its card's straight edges are seen
     (the shape is another picture's, not read). A mesh has its own shape and a trail its own rule (`square_ends`).
     A sheet drawn twice along an axis is taken to hold half as many cells there where that closes the card (a reading from the
@@ -1088,7 +1136,9 @@ def open_cards(files, out_dir, stretched=(), grids=None, lens=()):
     A file of `stretched` is a card drawn out from its root by a length step: it is meant to touch that one border; so is a card
     whose pivot is on the border it shows at. A card still open whose sheet other emitters of the game say another way (`grids`
     {(picture, cells): {(across, down)}}, its `sheet_of`), and closed that way, takes it. A solid card of a file of `lens` is carried
-    before the camera: a tint over the view, whose edges are not seen."""
+    before the camera: a tint over the view, whose edges are not seen. A card of a file of `screens` (`screen_cards`) is open only
+    where a border it shows at lies inside the view. `unity`: Brilliant Diamond's files, whose world cards are drawn whole (no hidden
+    mask): open only where something of the picture's own component is left unapplied (`unapplied`)."""
     for name, emitters in files.items():
         for e in emitters:
             drawn = e.get('picture', {}).pop('drawn', None)
@@ -1102,6 +1152,13 @@ def open_cards(files, out_dir, stretched=(), grids=None, lens=()):
             # alpha is nothing its whole life is never drawn.
             unseen = e.get('distorts') or (e.get('alpha') and not any(k[1] > 0 for k in e['alpha']))
             sheet = e.pop('sheet_of', None)
+            left = e.pop('unapplied', False)
+            if screens and name in screens:
+                if card(e) and not unseen and shows_at_border(name, e, out_dir) and seen_edge(name, e, out_dir, screens[name]):
+                    e['open_card'] = True
+                continue
+            if unity and not left:
+                continue
             if not (card(e) and not unseen and shows_at_border(name, e, out_dir, lens=name in lens)):
                 continue
             told = e['picture'].get('across', 1), e['picture'].get('down', 1)
@@ -1468,7 +1525,8 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
             bd_particles.settle(files, grids)
         square_ends(files, out_dir)
         carried = {s.get('handle') for s in move['steps'] if s['do'] == 'particle_lens'}
-        open_cards(files, out_dir, grids=grids, lens={s['file'] for s in move['steps'] if s['do'] == 'particle' and s.get('handle') in carried})
+        open_cards(files, out_dir, grids=grids, lens={s['file'] for s in move['steps'] if s['do'] == 'particle' and s.get('handle') in carried},
+                   screens=screen_cards(move), unity=True)
         if gated and lacks(move, files, models):
             continue
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
@@ -1649,7 +1707,8 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             lay(made['files'], infos, out_dir)
             square_ends(made['files'], out_dir)
             stretched = {s['handle'] for s in move['steps'] if s['do'] == 'particle_length'}
-            open_cards(made['files'], out_dir, {s['file'] for s in move['steps'] if s['do'] == 'particle' and s['handle'] in stretched})
+            open_cards(made['files'], out_dir, {s['file'] for s in move['steps'] if s['do'] == 'particle' and s['handle'] in stretched},
+                       **screens_of(move))
             apart(made['files'], before, told, infos, out_dir, events.STAND_INS.get(number, ()) if stem else STAND_INS.get(number, ()) + (('open',) if number in AWAITS_A_FRAME else ()))
             if event:
                 made['marks'] = marks
