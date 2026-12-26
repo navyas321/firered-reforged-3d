@@ -40,3 +40,4 @@ Navel Rock's summit stands under the open sky, swimmers tread water, and more mo
 - Scary Face, Safeguard, Dragon Breath and Focus Punch play with Brilliant Diamond's own effects.
 - Swimmers tread water.
 - In Cinnabar Gym all six quiz machines stand inside Let's Go's TV studio, each a quiz desk you can walk up to, with its gate and its trainer.
+- The Safari Zone's entry question is asked once.
