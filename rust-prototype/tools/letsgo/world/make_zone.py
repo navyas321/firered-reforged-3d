@@ -2323,6 +2323,7 @@ def buildings(zone, zones, pieces, log=print, warps=()):
         if cave:
             # its back stands in the rock, as Let's Go's gate stands in its cliff: only its front two rows are free of it
             stands = {c for c in stands if c[1] >= z - 1}
+            zone.setdefault('mouths', []).append([x, z])      # the rock behind and beside it stands as tall (made_ground)
             dark = pieces.doorway()
             if dark:      # inside it Let's Go's dark: floor, walls and roof, where lawn and the rock's foot showed
                 middle, wide, high, far, near = GATE_MOUTH

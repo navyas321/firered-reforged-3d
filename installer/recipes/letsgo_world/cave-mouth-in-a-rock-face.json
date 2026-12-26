@@ -1,0 +1,18 @@
+{
+  "id": "cave-mouth-in-a-rock-face",
+  "areas": [
+    "four_island",
+    "kindle_road",
+    "mt_ember_exterior",
+    "navel_rock_exterior",
+    "outcast_island",
+    "resort_gorgeous",
+    "ruin_valley",
+    "sevault_canyon",
+    "tanoby_ruins",
+    "three_isle_port"
+  ],
+  "changes": "The rock behind and beside a cave's mouth on the added places stands as tall as its stone gate",
+  "gains": "Three Isle Port's and Kindle Road's cave entrances set in a cliff instead of before a low step",
+  "at": "2.2.3"
+}

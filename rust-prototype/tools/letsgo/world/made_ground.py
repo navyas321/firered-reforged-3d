@@ -11,6 +11,7 @@ import skirt
 UNITS = 100.0
 COURSES = (1, 2, 2, 3)      # D-1665: how many courses a cave's rock stands, by its step from the walk (the fourth and on: three)
 TOP = 1.0      # cells: how far a mass of rock's flat top stands over the highest walk beside it (one whole course)
+GATE_ROCK, GATE_DEEP = 2.4, 4      # cells: how far a cave's gate stands over its walk, and how many rows north of its door it reaches
 KERB = 0.5      # cells: rock with one height all round it and no top stands half a course over that ground
 LEAN = 0.5      # cells: how far back from its foot a cave's wall runs
 PIT = 1.0      # cells: how deep the pit of a ladder down lies
@@ -306,7 +307,31 @@ def rock_field(zone):
             out.update(ring)
             todo -= set(ring)
     filled(tops, out, near)
+    stood_behind_mouths(zone, rock, tops, out)
     return tops, out
+
+
+def stood_behind_mouths(zone, rock, tops, faces):
+    """FireRed draws a cave's mouth as a hole in a rock face. The shut rock of the door's row and the rows behind it (as deep as the gate),
+    as wide as the face beside the door, stands at the gate's height: beside it a low step, the gate stood free before a ledge. A cell
+    with a walked cell close north of it keeps its height: the mass would hide the walk."""
+    cells = zone['cells']
+    heights = zone.get('heights') or [[0] * len(row) for row in cells]
+    walked = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '#~ '
+    for x, z in (tuple(m) for m in zone.get('mouths', ())):
+        high = round(heights[z][x] / 100 + GATE_ROCK, 4)
+        columns = [x]
+        for way in (-1, 1):
+            u = x + way
+            while (u, z) in rock:
+                columns.append(u)
+                u += way
+        for u in columns:
+            for v in range(z, z - GATE_DEEP, -1):
+                if (u, v) not in rock or any(walked(u, v - k) for k in range(1, GATE_DEEP + 1)):
+                    continue
+                tops[u, v] = max(high, tops.get((u, v), faces.get((u, v), (0.0,))[0]))
+                faces.pop((u, v), None)
 
 
 def filled(tops, faces, near):
