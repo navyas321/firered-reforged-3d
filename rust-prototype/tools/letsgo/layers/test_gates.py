@@ -299,7 +299,8 @@ def test_a_statue_s_switch_doors_are_no_key_doors():
             "spots": [{"kind": "object", "model": "t_door01.gfbmdl", "cell": [x, 2], "turn": 0.0, "conditioned": True} for x in (2, 8)],
             "doors": []}
     opened = {(1, 2): {"flag": 620, "set": True}, (7, 2): {"flag": 620, "set": False}}
-    assert gates.by_rooms({"warps": []}, zone, opened, _floor(), {}) == {}
+    said = gates.by_rooms({"warps": []}, zone, opened, _floor(), {})
+    assert {c: r["cells"] for c, r in said.items()} == {(1, 2): [[1, 2]], (7, 2): [[7, 2]]}, "a switch gate takes the doorway of its own side"
     assert gates.by_rooms({"warps": []}, zone, {c: dict(o, flag=o["flag"] + i) for i, (c, o) in enumerate(opened.items())}, _floor(), {}), "two keys' doors are paired"
 
 

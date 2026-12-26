@@ -26,8 +26,9 @@ def test_no_wall_of_ours_stands_beside_a_barrier_s_doorway():
     assert said == []
 
 
-@MADE
-def test_the_secret_key_is_reached_from_the_front_door_with_the_switches():
+def walk():
+    """Every (zone, cell, switch) a walk from the front door comes to on the four real floors, and the states each was come to from.
+    -> maps, floors, door cells of 1F, seen, back."""
     maps, zones, floors = mansion()
     by_zone = {x["zone"]: x for x in floors.values()}
     open_ = lambda g, on: all(bool(on) == o["set"] for o in g.get("opens", ()) if o.get("flag") == FLAG)
@@ -44,9 +45,9 @@ def test_the_secret_key_is_reached_from_the_front_door_with_the_switches():
     signs = {z: {tuple(v) for k, v in x["cells"].items() if k.startswith("sign:")} for z, x in by_zone.items()}
     # in by the front door: the cells of 1F beside a door out of the Mansion
     out = [tuple(c) for d in zones[floors["1f"]["zone"]]["doors"] if d["to"] not in by_zone for c in d["cells"]]
-    seen = {(floors["1f"]["zone"], (x + dx, y + dy), False) for x, y in out for dx, dy in gates.anchors.STEPS
-            if (x + dx, y + dy) in ground[floors["1f"]["zone"], False]}
-    todo = collections.deque(seen)
+    door = {(x + dx, y + dy) for x, y in out for dx, dy in gates.anchors.STEPS}
+    seen = {(floors["1f"]["zone"], c, False) for c in door & ground[floors["1f"]["zone"], False]}
+    todo, back = collections.deque(seen), collections.defaultdict(set)
     while todo:
         zone, (x, y), on = todo.popleft()
         then = []
@@ -59,10 +60,32 @@ def test_the_secret_key_is_reached_from_the_front_door_with_the_switches():
         if (x, y - 1) in signs[zone]:      # a statue is pressed from below
             then.append((zone, (x, y), not on))
         for s in then:
+            back[s].add((zone, (x, y), on))
             if s not in seen:
                 seen.add(s)
                 todo.append(s)
+    return maps, floors, door, seen, back
+
+
+@MADE
+def test_the_secret_key_is_reached_from_the_front_door_with_the_switches():
+    maps, floors, _, seen, _ = walk()
     b1f = floors["b1f"]
     key = next(b1f["cells"]["npc:%d" % n["local_id"]] for n in maps["pokemon_mansion_b1f"]["npcs"] if str(n.get("script", "")).endswith("ItemSecretKey"))
     beside = {(key[0] + dx, key[1] + dy) for dx, dy in gates.anchors.STEPS}
     assert any(z == b1f["zone"] and c in beside for z, c, _ in seen), "no way to the SECRET KEY at %s" % key
+
+
+@MADE
+def test_from_every_state_the_walk_comes_to_the_front_door_is_reached_again():
+    """No press of a statue locks the player in: with the SECRET KEY or without it he can walk out."""
+    _, floors, door, seen, back = walk()
+    one = floors["1f"]["zone"]
+    free = {s for s in seen if s[0] == one and s[1] in door}
+    todo = list(free)
+    for s in todo:
+        for p in back[s]:
+            if p not in free:
+                free.add(p)
+                todo.append(p)
+    assert not seen - free, "%d states locked in: %s" % (len(seen - free), sorted(seen - free)[:6])

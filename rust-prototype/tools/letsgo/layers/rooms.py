@@ -33,8 +33,11 @@ def paired(place, cells, walked, doors=None):
     doors = doors or {}
     shut = {tuple(c) for row in doors.values() for c in row["cells"]}
     theirs, ours = parts(their_floor(place) - set(doors)), parts(set(walked) - shut)
+    made = {tuple(at) for row in doors.values() for at in row.get("made", ())}
     got = {}
     for w in place.get("warps", []):
+        if tuple(w["at"]) in made:
+            continue
         ident = "warp:%d,%d" % tuple(w["at"])
         room, piece = of(tuple(w["at"]), theirs), of(tuple(cells[ident]), ours) if ident in cells else set()
         if len(room) == 1 and len(piece) == 1:
@@ -73,10 +76,11 @@ def own(place, cells, walked, triggers=(), held=(), doors=None):
     wrong = {piece: room for room, piece in pair.items()}
     northward = {"sign:%d,%d" % tuple(s["at"]) for s in place.get("signs", []) if s.get("facing") == "north"}
     out = []
-    warps = [(tuple(w["at"]), "warp:%d,%d" % tuple(w["at"])) for w in place.get("warps", [])]
+    made = {tuple(at) for row in (doors or {}).values() for at in row.get("made", ())}
+    warps = [(tuple(w["at"]), "warp:%d,%d" % tuple(w["at"])) for w in place.get("warps", []) if tuple(w["at"]) not in made]
     for e in sorted(anchors.events(place), key=lambda e: e["id"]):
         ident, at = e["id"], tuple(e["at"])
-        if e["kind"] == "warp" or ident not in cells:
+        if e["kind"] == "warp" and at not in made or ident not in cells:
             continue
         if at in (doors or {}):      # what is on a door is the door's: its card reader is pressed on the made doorway
             made = doors[at]["cells"]
@@ -370,6 +374,16 @@ def part(maps, zones, layers):
             continue
         floor = ground(zone, layer)
         gates = layer.get("gates", [])
+        ways = {}
+        for g in gates:
+            for o in g.get("opens", ()):
+                ways.setdefault(o.get("flag"), set()).add(o.get("set"))
+        # a switch gate's two sides are one walk while it is open: no wall of ours parts them, FireRed's own walls stay
+        switched = {tuple(c) for g in gates for c in g["cells"] if any(len(ways[o.get("flag")]) > 1 for o in g.get("opens", ()) if o.get("flag") is not None)}
+        joined_ = {(n[0], n[1]) for n in layer.get("named", []) if (n[2], n[3]) in switched}
+        if joined_:
+            width = len(place["tiles"][0])
+            place = dict(place, cells=[w & ~0x0C00 if (i % width, i // width) in joined_ else w for i, w in enumerate(place["cells"])])
         gated = {tuple(c) for g in gates for c in g["cells"]}
         start = floor - {tuple(c) for g in gates if g.get("shut") for c in g["cells"]}
         cells = {i: tuple(c) for i, c in layer["cells"].items()}
