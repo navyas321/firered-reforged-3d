@@ -41,9 +41,11 @@ def paired(place, cells, walked, doors=None):
             got.setdefault(min(room), set()).update(piece)
     pair = {r: min(p) for r, p in got.items() if len(p) == 1}
     while True:      # a room behind a key door: the other side of a paired one, FireRed's and the made floor's alike
-        more = {}
-        for c, row in doors.items():
-            sides, mine = of(c, theirs), set().union(*(of(tuple(x), ours) for x in row["cells"]))
+        more, ways = {}, {}
+        for c, row in doors.items():      # a door as a whole: FireRed's may be two cells deep, each touching one side alone
+            ways.setdefault(tuple(tuple(x) for x in row["cells"]), []).append(c)
+        for cells_made, cells_theirs in ways.items():
+            sides, mine = set().union(*(of(c, theirs) for c in cells_theirs)), set().union(*(of(x, ours) for x in cells_made))
             known = [r for r in sides if r in pair and pair[r] in mine]
             if len(sides) == 2 and len(mine) == 2 and len(known) == 1:
                 more[min(sides - set(known))] = min(mine - {pair[known[0]]})
@@ -74,6 +76,14 @@ def own(place, cells, walked, triggers=(), held=(), doors=None):
     for e in sorted(anchors.events(place), key=lambda e: e["id"]):
         ident, at = e["id"], tuple(e["at"])
         if e["kind"] == "warp" or ident not in cells:
+            continue
+        if at in (doors or {}):      # what is on a door is the door's: its card reader is pressed on the made doorway
+            made = doors[at]["cells"]
+            first = min(c[0] for c, row in doors.items() if row["cells"] == made)
+            there = tuple(made[min(len(made) - 1, at[0] - first)])
+            if e["kind"] == "sign" and tuple(cells[ident]) != there:
+                cells[ident] = there
+                out.append(ident)
             continue
         room, piece = of(at, theirs), of(tuple(cells[ident]), ours)
         if len(room) != 1 or min(room) not in pair:
