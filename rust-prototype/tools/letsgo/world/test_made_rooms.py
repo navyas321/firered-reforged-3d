@@ -250,3 +250,11 @@ def test_a_thick_south_wall_is_flat():
     field = made_rooms.field(roof, (), 3.0, 41.0)
     sills = {c: h for c, (kind, h) in field.items() if kind == 'sill'}
     assert len(sills) == 86 and all(len({h for (x, _), h in sills.items() if x == column}) == 1 for column, _ in sills)
+
+
+def test_a_counter_that_ends_at_the_room_s_south_edge_is_closed_there():
+    """Route 16's gate: the counter's arm runs to the south edge, and the camera looked into its open end: a black wedge."""
+    room = ['#...#', '#.#.#', '#.#.#']
+    quads = made_rooms.walls(room, 2.0, 26.0, counters={(2, 1), (2, 2)})
+    end = [corners for cell, kind, corners, way in quads if cell == (2, 2) and way == (0, 0, 1)]
+    assert len(end) == 1 and {y for (_, y, _), _ in end[0]} == {0.0, made_rooms.COUNTER}

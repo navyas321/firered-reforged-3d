@@ -432,7 +432,10 @@ def shut_under(layer, place, zone):
         rest = floor - {cell}
         beside = [(cell[0] + dx, cell[1] + dy) for dx, dy in anchors.STEPS if (cell[0] + dx, cell[1] + dy) in rest]
         lies = [tuple(layer["cells"]["npc:%d" % m["local_id"]]) for m in place["npcs"] if "npc:%d" % m["local_id"] in layer["cells"]]
-        walled = [c for c in out + [cell] if c in lies and all((c[0] + dx, c[1] + dy) not in rest for dx, dy in anchors.STEPS)]
+        # every item that has a side now and would have none: one shut by an earlier judging of this layer as much as one shut by this one
+        around = lambda c: [(c[0] + dx, c[1] + dy) for dx, dy in anchors.STEPS]
+        lies += [tuple(a["cell"]) for a in layer.get("acts", [])]      # and what is read with A (S.S. Anne B1F room 5's cup)
+        walled = [c for c in lies if c not in rest and any(n in floor for n in around(c)) and not any(n in rest for n in around(c))]
         if beside and not walled and not set(beside) - set(anchors.distances(rest, beside[0])):
             floor = rest
             out.append(cell)
