@@ -268,3 +268,24 @@ def test_a_counter_s_top_wears_one_plain_patch_of_its_picture():
         assert {(round(u, 3), round(v, 3)) for _, (u, v) in corners} == {(0.1, 0.5), (0.35, 0.5), (0.35, 0.75), (0.1, 0.75)}
     plain = [q for q in made_rooms.walls(cells, 2.0, 26.0, 0.4, counters=[(2, 2)]) if q[1] == 'counter' and q[3] == (0, 1, 0)]
     assert any(max(u for _, (u, _) in c) > 1 for _, _, c, _ in plain)      # with no patch said, laid as before
+
+
+# Trainer Tower and the rest houses, one design (12-26): tests of it, the pure maker's part.
+def test_only_counter_cells_are_counter():
+    cells = ['#####', '#.#.#', '#.##.', '#...#']
+    got = made_rooms.field(cells, {(2, 2)}, 2.6, 26.0)
+    assert [c for c, (kind, _) in got.items() if kind == 'counter'] == [(2, 2)], 'a shut cell beside a counter is no counter'
+
+
+def test_a_low_top_wears_one_plain_patch():
+    u, v, side = patch = (0.1, 0.2, 0.3)
+    cells = ['#####', '#.#.#', '#.###', '#...#']
+    for _, _, corners, look in made_rooms.walls(cells, 2.6, 26.0, repeat=0.5, patch=patch):
+        if look == (0, 1, 0) and corners[0][0][1] < 2.6:
+            assert all(u - 1e-9 <= a <= u + side + 1e-9 and v - 1e-9 <= b <= v + side + 1e-9 for _, (a, b) in corners), 'never the whole picture repeated'
+
+
+def test_a_roof_is_open():
+    cells = ['#####', '#...#', '#.#.#', '#...#']
+    quads = made_rooms.walls(cells, 2.6, 26.0, sky=True)
+    assert max(p[1] for _, _, corners, _ in quads for p, _ in corners) <= made_rooms.PARTITION, 'no wall ring over the parapet'
