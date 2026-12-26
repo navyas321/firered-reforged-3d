@@ -1349,6 +1349,36 @@ def test_a_card_with_something_not_drawn_stays_as_it_was_and_open(tmp_path):
     assert files['f.ptcl'][0]['open_card']
 
 
+def _one_card(tmp_path, place, **slot):
+    """`_sky` with one picture alone, its own set `place`."""
+    files, before, manifest, infos = _sky(tmp_path, places=[place, {}])
+    for record in (files['f.ptcl'][0], before['f.ptcl'][0]):
+        record.pop('pictures', None), record.pop('open_card', None)
+    manifest['f/f.ptcl']['emitters'][0]['slots'] = [dict(manifest['f/f.ptcl']['emitters'][0]['slots'][0], **slot)]
+    files['f.ptcl'][0]['places'] = [place, {}]
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    return files['f.ptcl'][0]
+
+
+def test_a_one_picture_card_with_times_or_a_place_is_laid_by_its_own_set(tmp_path):
+    # CRUNCH's upper teeth: five teeth on a picture that lies twice across, mirrored.
+    place = {'at': [0.5, 0.0], 'times': [2.0, 1.0]}
+    e = _one_card(tmp_path, place)
+    assert e['places'] == [place] and e['picture']['wrap'] == [['mirror', 'mirror']]
+    assert 'second' not in e['picture']
+
+
+def test_a_one_picture_card_that_only_turns_keeps_its_record(tmp_path):
+    for place in ({'turn': [0.0, 0.0, 1.0]}, {'chance': [1.0, 1.0]}):
+        e = _one_card(tmp_path, place)
+        assert 'places' not in e and 'wrap' not in e['picture'], place
+
+
+def test_a_one_picture_sheet_keeps_its_record(tmp_path):
+    e = _one_card(tmp_path, {'times': [2.0, 1.0]}, across=4)
+    assert 'places' not in e
+
+
 def _third(tmp_path, words):
     """`_sky` with a third picture that lies clamped, its join and channel words `words`."""
     from PIL import Image

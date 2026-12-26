@@ -1018,3 +1018,14 @@ def test_the_cells_under_a_body_are_shut_but_for_what_firered_needs():
     assert anchors.under_body(row, [(1, 0)], set()) == [], "the floor would part"
     nook = {(0, 0), (1, 0), (2, 0), (2, 1)}
     assert anchors.under_body(nook, [(2, 0)], {(2, 1)}) == [], "what lies beyond stays reached"
+
+
+def test_a_person_two_cells_off_is_talked_to_only_across_a_counter():
+    """Three Island's biker stands past the CUT tree, as in FireRed; two cells off with no counter between is not talked to, so the tree
+    closes no way when he stands a cell farther here."""
+    place = {"tiles": ["......."], "cells": [0] * 7, "behaviors": [0] * 7,
+             "npcs": [{"local_id": 9, "at": [3, 0], "graphics": "OBJ_EVENT_GFX_CUT_TREE"}, {"local_id": 10, "at": [4, 0], "graphics": "OBJ_EVENT_GFX_BIKER"}]}
+    walked = {(x, 0) for x in range(7)}
+    cells = {"npc:9": (3, 0), "npc:10": (5, 0)}
+    assert anchors.open_ways(place, cells, walked, (0, 0), walked, (0, 0)) == []
+    assert cells["npc:9"] == (3, 0)
