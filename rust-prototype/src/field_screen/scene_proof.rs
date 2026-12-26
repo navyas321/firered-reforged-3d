@@ -648,38 +648,94 @@ enum WalkedIn {
     Shut,
 }
 
+/// The shortest walk from `from` to `to`, its cells in order; None where there is none. `shunned`: cells walked round.
+fn way_in(map: &firered_native_prototype::Map, from: Cell, to: Cell, stand: &std::collections::HashSet<(i32, i32)>, shunned: &std::collections::HashSet<(i32, i32)>) -> Option<Vec<Cell>> {
+    let mut came = std::collections::HashMap::from([((from.0, from.1), from)]);
+    let mut open = std::collections::VecDeque::from([from]);
+    while let Some(at) = open.pop_front() {
+        if at == to {
+            let mut path = vec![at];
+            while *path.last().unwrap() != from {
+                let back = *path.last().unwrap();
+                path.push(came[&(back.0, back.1)]);
+            }
+            path.reverse();
+            return Some(path);
+        }
+        for d in [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)] {
+            let mut next = at.offset(d);
+            if map.in_bounds(next) && firered_native_prototype::ledge_jump(map.behavior(next), d) {
+                next = next.offset(d);
+            } else if !map.in_bounds(next) || next != to && !(map.terrain_walkable(next) || firered_native_prototype::surfable_behavior(map.behavior(next))) {
+                continue;
+            }
+            let held = next != to && (stand.contains(&(next.0, next.1)) || shunned.contains(&(next.0, next.1)) || map.warps.iter().any(|w| w.at == next));
+            if map.in_bounds(next) && !held && !came.contains_key(&(next.0, next.1)) {
+                came.insert((next.0, next.1), at);
+                open.push_back(next);
+            }
+        }
+    }
+    None
+}
+
+/// The key held for each step of a walk (a ledge's jump is one press).
+fn keys_of(path: &[Cell]) -> Vec<Cell> {
+    path.windows(2).map(|w| Cell((w[1].0 - w[0].0).signum(), (w[1].1 - w[0].1).signum())).collect()
+}
+
+/// Blind spot 7's step 9: the walk in is pressed with the player's own keys, from the door to the scene's start, so the game's rules
+/// of a step (its height, what stands there, what a step starts) have their say. `app` is a second rig of the same start: nothing
+/// done here reaches the scene. -> the cell the keys stopped on, short of the start.
+fn pressed_in(app: &mut App, map: &str, path: &[Cell]) -> Option<Cell> {
+    for _ in 0..600 {
+        if quiet(app) && !battle_on(app) {
+            break;
+        }
+        key(app, None, false, true);
+    }
+    let (&door, keys) = (path.first()?, keys_of(path));
+    {
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
+        // (a start the entry leaves on another map, or in a script's hands, is not walked)
+        if sim.game.map != map {
+            return None;
+        }
+        let level = sim.world.map(map).elevation(door);
+        (sim.game.position, sim.game.facing, sim.game.elevation) = (door, keys.first().copied()?, level);
+        let free = firered_native_prototype::free::Controller::new(&sim.game);
+        sim.free = free;
+    }
+    for (direction, next) in keys.iter().zip(&path[1..]) {
+        // (a cell takes under a second of frames at a walk, a turn one press more; a wild battle on the way is won by `key`)
+        for _ in 0..240 {
+            key(app, Some(*direction), false, false);
+            if !battle_on(app) && (app.world().resource::<Simulation>().game.position == *next || app.world().resource::<Field>().active()) {
+                break;
+            }
+        }
+        let at = app.world().resource::<Simulation>().game.position;
+        if at != *next || app.world().resource::<Field>().active() {
+            return Some(at).filter(|_| at != *path.last().unwrap());
+        }
+    }
+    None
+}
+
+#[test]
+fn a_walk_s_keys_are_the_steps_between_its_cells() {
+    let path = [Cell(1, 1), Cell(2, 1), Cell(2, 2), Cell(2, 4)];
+    assert_eq!(keys_of(&path), [Cell(1, 0), Cell(0, 1), Cell(0, 1)], "a ledge is one press");
+    let map = firered_native_prototype::Map::empty("room", ["...", ".#.", "..."].iter().map(|r| r.to_string()).collect(), Cell(0, 0));
+    let nobody = std::collections::HashSet::new();
+    let way = way_in(&map, Cell(0, 1), Cell(2, 1), &std::collections::HashSet::from([(1, 0)]), &nobody).expect("round below");
+    assert_eq!(way, [Cell(0, 1), Cell(0, 2), Cell(1, 2), Cell(2, 2), Cell(2, 1)]);
+}
+
 /// The walk from the door `from` to the start `to`. Unlike `reach`, another door on the way is not walked through (it takes the
 /// player away), and `acts` are the cells whose step starts something before the scene does; the start itself may be one.
 fn walked_in(map: &firered_native_prototype::Map, from: Cell, to: Cell, stand: &std::collections::HashSet<(i32, i32)>, acts: &std::collections::HashSet<(i32, i32)>) -> WalkedIn {
-    let way = |shunned: &std::collections::HashSet<(i32, i32)>| {
-        let mut came = std::collections::HashMap::from([((from.0, from.1), from)]);
-        let mut open = std::collections::VecDeque::from([from]);
-        while let Some(at) = open.pop_front() {
-            if at == to {
-                let mut path = vec![at];
-                while *path.last().unwrap() != from {
-                    let back = *path.last().unwrap();
-                    path.push(came[&(back.0, back.1)]);
-                }
-                path.reverse();
-                return Some(path);
-            }
-            for d in [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)] {
-                let mut next = at.offset(d);
-                if map.in_bounds(next) && firered_native_prototype::ledge_jump(map.behavior(next), d) {
-                    next = next.offset(d);
-                } else if !map.in_bounds(next) || next != to && !(map.terrain_walkable(next) || firered_native_prototype::surfable_behavior(map.behavior(next))) {
-                    continue;
-                }
-                let held = next != to && (stand.contains(&(next.0, next.1)) || shunned.contains(&(next.0, next.1)) || map.warps.iter().any(|w| w.at == next));
-                if map.in_bounds(next) && !held && !came.contains_key(&(next.0, next.1)) {
-                    came.insert((next.0, next.1), at);
-                    open.push_back(next);
-                }
-            }
-        }
-        None
-    };
+    let way = |shunned: &std::collections::HashSet<(i32, i32)>| way_in(map, from, to, stand, shunned);
     if way(acts).is_some() {
         return WalkedIn::Reached;
     }
@@ -1022,7 +1078,17 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 acts.extend(line.coords.iter().filter(live).map(|c| (c.at.0, c.at.1)));
             }
             reached.stopped = stops_in(map, came.1, &stand, &acts);
+            // (the first door whose way meets nothing that acts is walked with the keys)
+            let walled = |c: Cell| map.terrain_walkable(c) && !stand.contains(&(c.0, c.1));
+            let doors = seeds(map, &walled);
+            let path = reached.ways.iter().filter(|w| !reached.stopped.contains_key(w.as_str()))
+                .find_map(|w| doors.get(w.as_str())?.iter().find_map(|&d| way_in(map, d, came.1, &stand, &acts)).map(|p| (w.clone(), p)));
             STOOD.set(reached);
+            if let Some((from, path)) = path.filter(|p| p.1.len() > 1) {
+                if let Some(at) = self::stand(spec, on).ok().and_then(|(mut other, _)| pressed_in(&mut other, &came.0, &path)) {
+                    println!("PROOF WALK OFF {spec} | to be read: the keys pressed from {from} stop at {},{} before the start", at.0, at.1);
+                }
+            }
         }
     }
     // The map's entry may have moved the person the talk is with: he is talked to where he stands.
