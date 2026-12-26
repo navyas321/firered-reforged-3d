@@ -25,3 +25,11 @@ def test_a_zone_with_a_haze_read_off_a_frame_takes_it_as_its_fog_and_one_without
     assert haze.zone_fog(None, 'wood', 40, 20, empty) is None      # not read yet: no figure of ours
     with open(haze.HAZE, encoding='utf-8') as fh:
         assert 'forest001' in json.load(fh)['zones']
+
+
+def test_viridian_forest_and_the_cerulean_cave_s_floors_hold_the_veil_read_off_their_frames():
+    for zone in ('forest001', 't004d0101', 't004d0102', 't004d0103'):
+        fog = haze.zone_fog(None, zone, 40, 30, haze.rows())
+        assert fog and fog['near'] < fog['far'] and all(0 <= c <= 1 for c in fog['colour']), zone
+    assert haze.rows()['t004d0101']['colour'][2] > haze.rows()['t004d0101']['colour'][0], 'blue violet'
+    assert haze.rows()['forest001']['colour'][1] > haze.rows()['forest001']['colour'][0], 'teal'
