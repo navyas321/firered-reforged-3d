@@ -5469,6 +5469,12 @@ fn scene_aim(scripted: Option<Vec3>, other: Option<Vec3>, red: Vec3) -> Vec3 {
 fn talk_walker(came: Option<u16>, line_up: bool, active: bool) -> Option<u16> {
     came.filter(|_| line_up && active)
 }
+/// `walker`, unless the running script has already shown a view of its own (`framed`, kept in `viewed`): after the Center's
+/// machine the nurse, who only turned to it, is no new one to frame.
+fn walker_after(walker: Option<u16>, viewed: &mut bool, framed: bool, active: bool) -> Option<u16> {
+    *viewed = active && (*viewed || framed);
+    walker.filter(|_| !*viewed)
+}
 /// How near a trainer is to RED for the two to be framed as a pair (its walk-up and its talk).
 pub(super) const PAIR_RANGE: f32 = 3.5;
 /// The turn (radians, added to the camera's `angle`) that takes RED and a trainer near him out of one line of sight: when the line between them lies within 50 degrees of the
@@ -6561,7 +6567,7 @@ pub(super) fn animate(
     mut close: ResMut<CameraClose>,
     mut view: ResMut<super::world_shots::ViewOverride>,
     exhibit: Res<super::exhibit::View>,
-    (catalog, solid): (Res<models::Catalog>, Option<Res<super::zone_scene::ZoneSolid>>),
+    (catalog, solid, mut viewed): (Res<models::Catalog>, Option<Res<super::zone_scene::ZoneSolid>>, Local<bool>),
 ) {
     // A script's turn of the camera (world_shots::ViewOverride::cut): taken this frame, with no easing.
     let cut = std::mem::take(&mut view.cut);
@@ -6659,6 +6665,8 @@ pub(super) fn animate(
             Visibility::Inherited
         };
     }
+    // (noted ahead of the return below, which the view it notes takes)
+    walker_after(None, &mut viewed, exhibit.framed.is_some(), field.active());
     // A close look at a thing (exhibit.rs): the camera frames it while FireRed's script shows its picture, and is the world's own
     // again the frame after (nothing is kept).
     if let Some(look) = exhibit.closeup.or(exhibit.framed) {
@@ -6685,7 +6693,7 @@ pub(super) fn animate(
         // Before the camera has drawn a frame (a game that starts in a trainer's sight) there is no picture to be out of: not
         // decided yet. The first frame frames the player, and the look is taken from the next.
         // Someone who walked in the script (BLUE on Nugget Bridge) is framed from his first line on, as a sighting's trainer is.
-        let walker = talk_walker(field.came(), s.game.dialogue.is_some(), field.active());
+        let walker = walker_after(talk_walker(field.came(), s.game.dialogue.is_some(), field.active()), &mut viewed, false, field.active());
         *look = next_look(*look, focus.map(|f| f.0), rig.0.is_some(), field.active(), walker, |id| {
             field.actors.displayed(id).is_some_and(|(at, _)| !in_picture(&camera.0, head_of(&scenery, p.letsgo_scenery, &s.game.map, at)))
         });
