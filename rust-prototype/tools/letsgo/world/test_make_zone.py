@@ -5949,13 +5949,19 @@ def test_a_cave_gate_stands_in_the_rock_and_is_dark_inside():
     assert 'pictures/dark.ktx2' in files
 
 
-def test_the_doorway_let_s_go_draws_pale_is_made_black():
-    """The piece's first picture is pale grey and Let's Go darkens it with a second we do not lay: at Mt. Ember it stood as a pale slab, and a
-    cave gate would have held a pale box."""
-    colour = struct.pack('<8f', 1, 1, 1, 1, 0.5, 0.25, 1, 0)
-    said = json.dumps(dict(asset=dict(version='2.0'), meshes=[dict(primitives=[dict(attributes=dict(COLOR_0=0))])], bufferViews=[dict(buffer=0, byteOffset=0, byteLength=32)],
-                           accessors=[dict(bufferView=0, componentType=5126, count=2, type='VEC4')])).encode()
+def test_let_s_go_s_doorway_is_shaded_by_its_second_picture(tmp_path):
+    """The piece's first picture is pale grey; its second, on the second coordinates, says where no light reaches. Without it the doorway stood
+    as a pale slab at Mt. Ember, and a cave gate would have held a pale box."""
+    mask = Image.new('L', (4, 1), 0)
+    mask.putpixel((0, 0), 255)      # dark inside at u 0, lit at the opening
+    mask.save(tmp_path / 'doorway02.png')
+    colours, second = struct.pack('<8f', 1, 1, 1, 1, 0.5, 0.25, 1, 0), struct.pack('<4f', 0.05, 1.0, 0.7, 1.0)
+    said = json.dumps(dict(asset=dict(version='2.0'), meshes=[dict(primitives=[dict(attributes=dict(COLOR_0=0, TEXCOORD_1=1), material=0)])],
+                           materials=[dict(extras=dict(lg_world=dict(maps=[dict(slot='LightMask_uv1', name='doorway02')])))],
+                           bufferViews=[dict(buffer=0, byteOffset=0, byteLength=32), dict(buffer=0, byteOffset=32, byteLength=16)],
+                           accessors=[dict(bufferView=0, componentType=5126, count=2, type='VEC4'), dict(bufferView=1, componentType=5126, count=2, type='VEC2')])).encode()
     said += b' ' * (-len(said) % 4)
-    glb = struct.pack('<4sII', b'glTF', 2, 28 + len(said) + len(colour)) + struct.pack('<I4s', len(said), b'JSON') + said + struct.pack('<I4s', len(colour), b'BIN\0') + colour
-    got = make_zone.darkened(glb)
-    assert struct.unpack('<8f', got[-32:]) == (0, 0, 0, 1, 0, 0, 0, 0) and got[:-32] == glb[:-32]
+    body = colours + second
+    glb = struct.pack('<4sII', b'glTF', 2, 28 + len(said) + len(body)) + struct.pack('<I4s', len(said), b'JSON') + said + struct.pack('<I4s', len(body), b'BIN\0') + body
+    got = make_zone.shaded_by_mask(glb, str(tmp_path))
+    assert struct.unpack('<8f', got[-48:-16]) == (0, 0, 0, 1, 0.5, 0.25, 1, 0) and got[:-48] == glb[:-48] and got[-16:] == glb[-16:]

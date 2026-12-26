@@ -1563,20 +1563,35 @@ def read_placed(romfs, work):
 KIND_MODELS = {'iaigiri_tree': 'iaigiri_tree01.gfbmdl', 'kairiki_rock': 'kairiki_rock.gfbmdl'}
 
 
-def darkened(data):
-    """The .glb `data` with every corner's colour black, its alpha kept. Let's Go darkens its doorway with a second picture we do not lay on
-    it: with the first alone it stood as a pale slab."""
+def shaded_by_mask(data, texdir):
+    """The .glb `data` with each corner's colour as dark as Let's Go's doorway is there: its `LightMask_uv1` picture, laid by the second
+    coordinates, is the light that does not reach (gf2glb.light_mask's rule: bright at the opening, dark inside). Without it the piece's first
+    picture alone, pale grey, stood as a slab."""
     out, size = bytearray(data), struct.unpack_from('<I', data, 12)[0]
-    j = json.loads(data[20:20 + size])
+    j, base = json.loads(data[20:20 + size]), 28 + size
+
+    def at(number, n, wide):
+        a = j['accessors'][number]
+        view = j['bufferViews'][a['bufferView']]
+        assert a['componentType'] == 5126, 'numbers that are not floats'
+        step = view.get('byteStride') or wide * 4
+        return base + view.get('byteOffset', 0) + a.get('byteOffset', 0) + n * step
+
     for mesh in j['meshes']:
         for part in mesh['primitives']:
-            colour = j['accessors'][part['attributes']['COLOR_0']]
-            view = j['bufferViews'][colour['bufferView']]
-            assert colour['componentType'] == 5126, 'a colour that is not floats'
-            start = 28 + size + view.get('byteOffset', 0) + colour.get('byteOffset', 0)
-            step = view.get('byteStride') or (16 if colour['type'] == 'VEC4' else 12)
-            for n in range(colour['count']):
-                out[start + n * step:start + n * step + 12] = bytes(12)
+            maps = j['materials'][part['material']]['extras']['lg_world']['maps']
+            mask = next((m for m in maps if m['slot'].startswith('LightMask')), None)
+            if mask is None:
+                continue
+            with Image.open(os.path.join(texdir, mask['name'] + '.png')) as picture:
+                img = picture.convert('L')
+            w, h = img.size
+            colour, second = part['attributes']['COLOR_0'], part['attributes']['TEXCOORD_1']
+            for n in range(j['accessors'][colour]['count']):
+                u, v = struct.unpack_from('<2f', out, at(second, n, 2))
+                lit = 1.0 - img.getpixel((min(int((u % 1.0) * w), w - 1), min(int((v % 1.0) * h), h - 1))) / 255.0
+                start = at(colour, n, 4 if j['accessors'][colour]['type'] == 'VEC4' else 3)
+                struct.pack_into('<3f', out, start, *[c * lit for c in struct.unpack_from('<3f', out, start)])
     return bytes(out)
 
 
@@ -1814,7 +1829,7 @@ class Pieces:
                 if found:
                     cut, (mx, mz), low = found
                     data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': (mx, mz, 1, 1)})
-                    data = darkened(data)
+                    data = shaded_by_mask(data, texdir)
                     uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
                     write(os.path.join(self.world, uri), data)
                     self.made[key] = uri, worn(data), -low
