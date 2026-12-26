@@ -22,7 +22,7 @@
   "trainer_tower_lobby",
   "two_island_center"
  ],
- "changes": "The healing machine's screen keeps the colours its own clip turns",
- "gains": "At a Pokemon Center the machine's ball and rings turn blue with its screen",
+ "changes": "The healing machine's screen keeps the colours its own clip turns and wears its faint pane of dots",
+ "gains": "At a Pokemon Center the machine's ball and rings turn blue with its screen, and the screen shows its dots",
  "at": "2.2.2"
 }
