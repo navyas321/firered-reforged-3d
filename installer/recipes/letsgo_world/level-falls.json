@@ -1,0 +1,1 @@
+{"id": "level-falls", "areas": ["icefall_cave_entrance", "kindle_road_ember_spa"], "changes": "Waterfalls that lay on level ground fall: half a cell for each of their rows", "gains": "The waterfall at Icefall Cave's entrance and the falls at Ember Spa have water falling", "at": "2.2.2"}
