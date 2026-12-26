@@ -552,3 +552,15 @@ def test_the_museum_s_aerodactyl_fossil_lies_on_let_s_go_s_case_in_the_west_room
     with open(os.path.join(os.path.dirname(__file__), "rows", "t003r0101.json"), encoding="utf-8") as f:
         rows = json.load(f)["rows"]
     assert {r["event"]: r["cell"] for r in rows if str(r.get("event", "")).startswith("sign:4,")} == {"sign:4,4": [3, 5], "sign:4,7": [9, 8]}
+
+
+def test_one_who_walks_from_beside_the_player_to_a_thing_keeps_his_own_end():
+    """BILL's cottage: talked to from the cell north of him, he walks round it to his teleporter. His walk ends beside that cell too, and
+    he was laid on FireRed's side of RED: into the wall. One who starts beside RED does not come to him."""
+    parts = {"Made_EventScript_Bill": [move(1, "Made_Movement_Machine"), ("end",)], "Made_Movement_Machine": [LEFT, UP, UP, RIGHT, 0xFE]}
+    fr = wide(npcs=[{"local_id": 1, "at": [3, 4], "script": "Made_EventScript_Bill"}])
+    for x, z in ((4, 4), (3, 5)):      # RED talks to him from the north
+        fr["cells"][z * len(fr["tiles"][0]) + x] = 0x0400
+    made = anchors.Anchored({"npc:1": (9, 4)}, {}, [])
+    zone = {"walked": {(x, y) for x in range(17) for y in range(13)}, "spots": []}
+    assert [w.get("beside") for w in walks.lay(walks.read(fr, build(parts)), fr, zone, made).walks] == [None]
