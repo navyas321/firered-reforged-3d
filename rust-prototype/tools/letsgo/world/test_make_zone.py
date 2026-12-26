@@ -1114,6 +1114,24 @@ def test_an_added_town_s_door_gets_a_let_s_go_building_of_its_kind_and_no_tree_s
     assert trees and not any(4 < x < 8 and 4 < z < 6 for x, z in trees)
 
 
+def test_a_building_cut_at_its_door_takes_the_walls_and_roof_that_stand_mostly_on_it():
+    """Trainer Tower's island: the gym's entrance and windows were cut and its walls and roof, standing a little further back than 0.6 cells
+    behind them, were left in Viridian: a roof strip and window slats round the door with no walls. A part mostly on the house is its own."""
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
+
+    def shape(x0, x1, z0, z1, y):      # a part's footprint x0..x1 by z0..z1, `y` high
+        corners = [(x0, 0, z0), (x1, 0, z0), (x0, y, z1), (x1, 0, z0), (x1, y, z1), (x0, y, z1)]
+        data = b''.join(struct.pack('<3f2f', x, height, z, 0, 0) for x, height, z in corners)
+        return dict(polys=[dict(material=0, faces=list(range(len(corners))))], attrs=attrs, data=data)
+
+    # the door at cell (5, 8): the entrance and the windows stand at it; the walls 0.7 behind them; the next house 1.5 cells off
+    parts = [shape(4, 7, 6.8, 8.1, 2), shape(3, 9, 4.8, 7.8, 3), shape(2.9, 9.1, 4.1, 7.2, 3), shape(10.5, 14, 4.8, 7.8, 3)]
+    model = dict(materials=[dict(name='wall')], meshes=parts, groups=[dict(bone=i, mesh=i) for i in range(4)])
+    house, covers = make_zone.made_buildings.cut(model, lambda bone, point: list(point), (5, 8))
+    assert [g['mesh'] for g in house['groups']] == [0, 1, 2], 'the walls behind are in, the next house is not'
+    assert covers == (-2.1, -3.9, 4.1, 0.1)
+
+
 def test_an_added_route_s_door_into_a_cave_gets_let_s_go_s_cave_gate(tmp_path, monkeypatch):
     """FireRed's cave door (no arrow) in a place Let's Go lacks: Let's Go's own cave gate, its parts alone (not the ground, not a far gate),
     stands about the door cell as it stands about its own; an arrow warp is a way through and gets nothing."""
