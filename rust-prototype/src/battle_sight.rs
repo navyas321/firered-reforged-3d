@@ -71,6 +71,9 @@ pub struct Sight {
     stands: Vec<Vec3>,
 }
 
+/// A refused shot is turned by this many degrees at a time, to nine of them either side.
+const TURN: f32 = 8.;
+
 /// A piece with a face this close to the eye is hidden on the second try (D-1815, step 5).
 const AT_LENS: f32 = 2.5;
 /// The longer ground side of a piece that may be hidden whole.
@@ -236,6 +239,19 @@ impl Sight {
         })
     }
 
+    /// The order a refused shot goes: each of `clips` in turn (the one asked first, then the others allowed of its kind), as it
+    /// stands and then turned about `middle`, the smallest turn first. Which clip and how far turned; None where none passes, and
+    /// then the wide view is shown, which passed when the place was chosen. Nothing untested is ever shown.
+    pub fn choose(&self, clips: &[Vec<View>], middle: Vec3, cast: &[Stand], bodies: &[Stand], floor: f32) -> Option<(usize, f32)> {
+        clips.iter().enumerate().find_map(|(i, clip)| {
+            (0..=9i32)
+                .flat_map(|k| [k, -k].into_iter().take(if k == 0 { 1 } else { 2 }))
+                .map(|k| k as f32 * TURN)
+                .find(|degrees| self.shot(&turned(clip, middle, *degrees), cast, bodies, floor))
+                .map(|degrees| (i, degrees))
+        })
+    }
+
     /// Whether any face that stands over the floor passes `test`.
     fn over_floor(&self, a: Vec3, b: Vec3, by: f32, floor: f32, test: impl Fn(&[Vec3; 3]) -> bool) -> bool {
         self.ids_by(a, b, by).any(|id| {
@@ -303,6 +319,16 @@ pub fn ball_points(spot: Vec3) -> [Vec3; 2] {
 pub fn held_cuts<T: Copy>(found: &[Option<T>], home: T) -> Vec<T> {
     let failed = found.iter().filter(|f| f.is_none()).count();
     found.iter().map(|f| if failed >= 2 { home } else { f.unwrap_or(home) }).collect()
+}
+
+/// `clip` turned about the upright line through `about`.
+pub fn turned(clip: &[View], about: Vec3, degrees: f32) -> Vec<View> {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let turn = |p: Vec3| {
+        let out = p - about;
+        about + Vec3::new(out.x * cos + out.z * sin, out.y, out.z * cos - out.x * sin)
+    };
+    clip.iter().map(|v| View { eye: turn(v.eye), look: turn(v.look), lens: v.lens }).collect()
 }
 
 /// Whether `p` lies inside the picture of `view`.
@@ -487,6 +513,35 @@ mod tests {
         assert!(open.shot(&[VIEW], &red, &red, 0.), "whole from the home view");
         let down = View { look: Vec3::new(0., 0., 4.), ..VIEW };
         assert!(!open.shot(&[down], &red, &red, 0.), "only his feet are in the picture");
+    }
+
+    const MIDDLE: Vec3 = Vec3::new(0., 0., -0.3);
+
+    #[test]
+    fn a_refused_clip_is_turned_by_the_smallest_turn_that_passes() {
+        let cast = [mon(1.6, 0.6), mon(-2.2, 0.7)];
+        let post = Sight::new(block(Vec3::new(-0.15, 0., 3.), Vec3::new(0.15, 3., 3.3)), Vec3::ZERO);
+        let clip = vec![VIEW; 3];
+        let (which, degrees) = post.choose(std::slice::from_ref(&clip), MIDDLE, &cast, &[], 0.).expect("turned far enough, it is clear");
+        assert!(which == 0 && degrees != 0., "the post is before the clip as it stands: {degrees}");
+        assert!(post.shot(&turned(&clip, MIDDLE, degrees), &cast, &[], 0.), "what is chosen passes");
+        for k in 0..(degrees.abs() / TURN) as i32 {
+            for side in [1., -1.] {
+                assert!(!post.shot(&turned(&clip, MIDDLE, k as f32 * TURN * side), &cast, &[], 0.), "a smaller turn passed: {k}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_clip_no_turn_saves_gives_way_to_the_next_and_then_to_none() {
+        let cast = [mon(1.6, 0.6), mon(-2.2, 0.7)];
+        let at = |x: f32, z: f32, y: f32| Vec3::new(x, y, MIDDLE.z + z);
+        let wall = |a: (f32, f32), b: (f32, f32)| quad(at(a.0, a.1, 0.), at(b.0, b.1, 0.), at(b.0, b.1, 3.), at(a.0, a.1, 3.));
+        let ring = Sight::new([wall((-5., -5.), (5., -5.)), wall((5., -5.), (5., 5.)), wall((5., 5.), (-5., 5.)), wall((-5., 5.), (-5., -5.))].concat(), Vec3::ZERO);
+        let far = vec![View { eye: Vec3::new(0., 1.5, 8.), ..VIEW }];
+        let near = vec![View { eye: Vec3::new(0., 1.5, 3.3), look: Vec3::new(0., 0., -0.5), lens: 42. }];
+        assert_eq!(ring.choose(&[far.clone(), near], MIDDLE, &cast, &[], 0.), Some((1, 0.)), "the far clip is outside the walls all round");
+        assert_eq!(ring.choose(&[far], MIDDLE, &cast, &[], 0.), None, "no untested view");
     }
 
     /// Step 5: which pieces may go.
