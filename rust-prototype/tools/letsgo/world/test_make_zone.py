@@ -3621,20 +3621,40 @@ def test_a_rock_a_layer_shuts_on_land_is_a_boulder_and_only_in_water_a_sea_rock(
     assert [p['model'] for p in made if p['at'][0] > 2] == ['searock']
 
 
-def test_a_boulder_field_nobody_sees_stands_up_in_rock_and_takes_no_plant():
+def test_a_boulder_field_nobody_sees_stands_up_in_brown_rock_and_a_cliff_does_not():
     """Kindle Road: FireRed's field of boulders lies level with the walk, so its cells were walls nobody saw and each wore the town's
-    hedge: green shrubs where boulders stand (BUG-5e1a7bbb)."""
+    hedge: green shrubs where boulders stand (BUG-5e1a7bbb). Cape Brink has no boulder: its banks' stone cells are cliff, and took Victory
+    Road's grey rock as slabs along the water."""
+    asked = []
+
     class Pieces:
         made, low = {('dress', 'town'): (dict(wall='tree', edges=dict(b=dict(model='hedge', length=1, top=0))), set())}, {}
 
         def boulder(self, zone, which):
+            asked.append(zone)
             return 'pieces/boulder.glb', set(), 0, True
 
         def piece(self, *a, **k):
             return None
-    zone = dict(zone='z', kind='route', cells=['##..', '....'], walls=['rw  ', '    '], heights=[[31] * 4] * 2)
-    made, _ = make_zone.made_blocked([dict(cell=[0, 0], what='wall'), dict(cell=[1, 0], what='wall')], zone, Pieces(), print)
-    assert [p['model'] for p in made] == ['pieces/boulder.glb'] * 2, made
+
+    def stand(zone, cells):
+        del asked[:]
+        made, _ = make_zone.made_blocked([dict(cell=c, what='wall') for c in cells], zone, Pieces(), lambda line: None)
+        return [p['model'] for p in made if p['model'] == 'pieces/boulder.glb']
+    field = dict(zone='z', kind='route', cells=['##..', '....'], walls=['rr  ', '    '], heights=[[31] * 4] * 2)
+    assert len(stand(field, [[0, 0], [1, 0]])) == 2 and asked == ['r004d0101'] * 2, asked
+    cliff = dict(zone='z', kind='route', cells=['#' * 13, '.' * 13], walls=['r' * 13, ' ' * 13])
+    assert stand(cliff, [[0, 0], [5, 0]]) == [] and asked == [], 'a mass of rock is no field of boulders'
+    hedge = dict(zone='z', kind='route', cells=['##..', '....'], walls=['bb  ', '    '])
+    assert stand(hedge, [[0, 0], [1, 0]]) == [] and asked == [], 'a hedge stays a plant'
+    shore = dict(zone='z', kind='route', cells=['~#..', '....'], walls=[' r  ', '    '])
+    assert len(stand(shore, [[1, 0]])) == 1 and asked == ['r004d0101'], 'a stone on land beside water is the land\'s rock'
+
+
+def test_the_grey_boulder_is_a_cave_s():
+    assert make_zone.land_boulder(dict(kind='cave', walls=['r'])) == 'r023d0101'
+    assert make_zone.land_boulder(dict(kind='route')) == 'r023d0101', 'a place of Let\'s Go\'s keeps its own mountain (Route 23)'
+    assert make_zone.land_boulder(dict(kind='route', walls=['r'])) == 'r004d0101'
 
 
 def test_a_lift_wears_the_wall_of_the_room_behind_its_door_and_another_room_keeps_its_kind_s(monkeypatch):
