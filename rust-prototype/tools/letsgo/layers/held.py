@@ -542,8 +542,12 @@ def gate_faults(maps, zones, layers):
     """One line for each thing the plan reaches in an earlier step of the story than FireRed does: a tree, guard or line walked round. What
     FireRed's own walk never reaches (our own people, scenery) is not asked; nor is a gate that opens by hand (open in both walks)."""
     steps = [s[0] for s in STAGES]
+    # a step's line is where the walk is stopped, not a thing past it; a sign laid on a card key door's cell is read from outside
+    doors = {(l["firered"], "sign:%d,%d" % (x[0], x[1])) for l in layers if gate_needs(l["firered"])
+             for x in l.get("named", []) if [x[2], x[3]] in [c for g in l.get("gates", []) for c in g["cells"]]}
     return ["GAME FAULT gate walked round: %s %s reached at '%s' (FireRed: '%s')" % (place, ident, steps[ours], steps[theirs])
-            for (place, ident), (ours, theirs) in sorted(order(maps, zones, layers)[0].items()) if theirs is not None]
+            for (place, ident), (ours, theirs) in sorted(order(maps, zones, layers)[0].items())
+            if theirs is not None and not ident.startswith("trigger:") and (place, ident) not in doors]
 
 
 if __name__ == "__main__":  # python held.py <world folder> <data folder>
