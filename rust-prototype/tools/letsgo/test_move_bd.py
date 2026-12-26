@@ -476,3 +476,27 @@ def test_the_ice_combiners_four_figures_go_to_the_player_from_a_mesh():
         bd_particles.ice(held, words, unread)
         assert 'ice' not in held and unread == {'combiner ice01'}
     assert 'ice01' in lg_particles.ON
+
+
+def test_a_weathers_stretched_sheet_is_laid_as_its_own_grid_says():
+    """The sun's shafts hold one cell of a sheet two across and three down (`sun`, stretched; no other emitter lays that
+    picture): the tiles are Unity's own, in the picture's space, so the grid is taken as the emitter says it."""
+    import json
+    import tempfile
+    from PIL import Image
+    from moves import lg_particles, made
+
+    def system(stem, images):
+        if stem != 'et004_sunny01':
+            raise FileNotFoundError(stem)
+        images['shaft'] = Image.new('RGBA', (8, 6), (255, 255, 255, 255))
+        return [{'name': 'sun', 'count': 1.0, 'life': 180, 'draw': 'stretched', 'texture': 'shaft', 'sheet': [2, 3], 'play': 'random',
+                 'grid_of': ['shaft', 2, 3], 'unread': ['sheet grid', 'soft particle']}]
+
+    assert 'own_grid' in lg_particles.ON
+    with tempfile.TemporaryDirectory() as tmp:
+        assert made.make_weather(system, tmp) == ['sun']
+        with open(os.path.join(tmp, 'weather.json'), encoding='utf-8') as f:
+            sun = json.load(f)['effects']['sun']['emitters'][0]
+    assert sun['count'] == 1.0 and (sun['picture']['across'], sun['picture']['down']) == (2, 3)
+    assert 'grid_of' not in sun and sun['unread'] == ['soft particle']
