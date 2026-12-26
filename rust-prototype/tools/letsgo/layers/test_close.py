@@ -1,4 +1,5 @@
 """A gate Let's Go's ground is walked round is widened to the gap, and things stand on their own side (close.py); made up."""
+import json
 from types import SimpleNamespace
 
 import boulders
@@ -1151,3 +1152,33 @@ def test_a_trainer_a_pass_after_the_turning_walls_off_is_turned_at_the_end(tmp_p
     close.lay(str(tmp_path), {"made": place})
     layer = json.loads((tmp_path / "layers" / "z.json").read_text())
     assert layer["cells"]["npc:1"] == [2, 1] and layer["faces"] == {"npc:1": "west"}
+
+
+def test_in_rooms_a_walled_gap_beside_a_key_door_shuts_on_that_door_s_flag_and_nothing_is_walled_for_good():
+    room = floor("...#...",
+                 ".......",
+                 ".......")
+    gate = {"cells": [[3, 1]], "model": None, "make": "barrier", "opens": [{"flag": 641, "set": True}], "shut": True}
+    one = case("cardkey", room, {"gates": [gate], "cells": {}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, gate="cardkey", rooms=True,
+               fr_shut=lambda c: "wall")
+    assert close.widen([one]) == []
+    assert sorted(tuple(c) for g in one["layer"]["gates"] for c in g["cells"]) == [(3, 1), (3, 2)]
+    assert all(g["opens"] == [{"flag": 641, "set": True}] for g in one["layer"]["gates"]) and not one["layer"].get("blocked")
+
+
+def test_in_rooms_a_cut_that_no_two_walls_hold_is_left_and_said():
+    room = floor(".......", ".......", ".......", ".......", ".......")
+    gate = {"cells": [[0, 4]], "model": None, "make": "barrier", "opens": [{"flag": 641, "set": True}], "shut": True}
+    one = case("cardkey", room, {"gates": [gate], "cells": {}}, {"warp:0,0": (0, 0), "warp:3,2": (3, 2)}, {}, gate="cardkey", rooms=True)
+    before = json.loads(json.dumps(one["layer"]))
+    left = close.widen([one])
+    assert left and "not walled" in left[0][2] and one["layer"] == before
+
+
+def test_a_tree_a_row_clears_is_taken_back_and_no_other():
+    """Vermilion (checker, 12-25 18:08): the small cut tree grew into a tree of ours that holds no way."""
+    from types import SimpleNamespace
+
+    layer = {"zone": "z", "cells": {}, "trees": [[3, 3], [4, 4]], "blocked": [{"cell": [3, 3], "what": "tree"}, {"cell": [4, 4], "what": "tree"}]}
+    close.keep_rowed([layer], SimpleNamespace(files={"z": {"rows": [{"clear": [[3, 3]], "why": "holds nothing"}]}}))
+    assert layer["trees"] == [[4, 4]] and layer["blocked"] == [{"cell": [4, 4], "what": "tree"}]

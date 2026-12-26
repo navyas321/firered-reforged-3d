@@ -1959,7 +1959,7 @@ def asked_of(world, zone):
     boards = {tuple(b['cell']) for b in shut if tuple(b['cell']) in signs and b['what'] not in (QUIZ_DESK_ROW, THEIRS)}      # (a sign a thing of its own shows)
     answers += [('act', dict(cell=list(cell), behavior=SIGN)) for cell in sorted(boards)]
     shut = [b for b in shut if tuple(b['cell']) not in boards]
-    lain = [('stand', b['cell']) for b in shut if b['what'] == LIES_ON]      # the table a thing lies on: made as a stand is
+    lain = [('stand:' + b['piece'] if b.get('piece') else 'stand', b['cell']) for b in shut if b['what'] == LIES_ON]      # the table a thing lies on
     shut = [('blocked', b) for b in shut if b['what'] != LIES_ON]
     grass = [('grass', c) for each in [layer] + layer.get('also', []) for c in each.get('grass', [])]
     grass += [('land', c) for each in [layer] + layer.get('also', []) for c in each.get('land', [])]
@@ -2217,7 +2217,7 @@ def busy_of(world, zone):
         return set()
     with open(path, encoding='utf-8') as f:
         cells = json.load(f).get('cells', {})
-    return {tuple(c) for c in cells.values()} | {tuple(c) for what, c in asked_of(world, zone) if what == 'stand'}
+    return {tuple(c) for c in cells.values()} | {tuple(c) for what, c in asked_of(world, zone) if what.split(':')[0] == 'stand'}
 
 
 QUAY = 1.22      # a wall block (1.2 high) sunk this far stands under the floor tile's underside
@@ -4211,6 +4211,9 @@ def gate_pieces(gate, zone, pieces, log):
 
 TALL_GRASS = 'enc_grass01.gfbmdl'      # Let's Go's tall grass, for a zone that stands none of its own
 LIES_ON = 'what the thing lies on'      # layers/plan.py's word for it
+# A stand of a named kind (layers/off_table.py KINDS, what FireRed's tile shows under the thing): the (Let's Go zone, part) that is one.
+STANDS = {'round_table': ('r002g0101', 'table_base|table_glass'), 'table': ('t006r0308', 'table05'),
+          'display_stand': ('t009r0103', 'stand1'), 'stone_stand': ('t008r0201', 'stone2')}
 # What FireRed's scripts make appear on a cell (setmetatile) and Let's Go has no part for: zone -> (FireRed cell, our made piece, when it shows,
 # the form of a layer gate's `opens`). Flags: TRAINER_TEAM_ROCKET_ADMIN beaten 1823, FLAG_SYS_CAN_LINK_WITH_RS 2116; var 16502 is One Island
 # Center's scene. A row is written beside `pieces`, in `shown`: the game draws it only when it reads that key.
@@ -4834,6 +4837,14 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
                 continue
             out.append(dict(model=made[0], at=[x + 1.0, floor, z + 0.5], turn=0, scale=[1, 1, 1], heal=pieces.heal()))
             files.update([made[0]], made[1])
+            continue
+        if what.startswith('stand:'):
+            made = pieces.part(*STANDS[what[6:]], one=True)
+            if made is None:      # nothing shuts unseen: the low stone of our own
+                log('world: no %s part for %s: a plinth' % (what[6:], cell))
+                made = pieces.by_rule('plinth')
+            out.append(dict(model=made[0], at=[x + 0.5, floor, z + 0.5], turn=0, scale=[1, 1, 1]))
+            files.update([made[0], *made[1]])
             continue
         if what == 'stand':
             # Where the room's own model already stands under every thing drawn in this cell, no second table is made (Oak's).

@@ -1,0 +1,56 @@
+"""The boats of the made world: Let's Go's one ship (the hull of the S.S. ANNE's leaving), made as two things: the liner the two screens
+show, bow west as FireRed's ship sails, and the SEAGALLOP, half as long, with its bow where a model's front is (+z), so the object that
+moves by script turns as it walks."""
+import math
+import os
+import re
+
+import pytest
+
+import import_letsgo_things as things
+
+# The model's own frame: 200 long on x (the bow at -x), 40 wide on z, off its origin.
+CORNERS = [(100.0, -5.0, 30.0), (300.0, 60.0, 70.0), (100.0, 0.0, 70.0)]
+
+
+def made(monkeypatch, name):
+    seen = {}
+    monkeypatch.setattr(things.gfbmdl, 'load', lambda d: {'meshes': [None], 'groups': []})
+    monkeypatch.setattr(things, 'decode_vertices', lambda mesh: (3, [CORNERS]))
+    monkeypatch.setattr(things.gf2glb, 'convert', lambda src, texdir, out, **kw: seen.update(kw, src=src))
+    length, yaw, sink = next((l, y, s) for n, l, y, s in things.SHIPS if n == name)
+    info = things.ship_model(__file__, 'textures', 'out.glb', length, yaw, sink)
+    return seen, info
+
+
+def world(seen, point):
+    """Where `point` of the model lands: place (turn, then move) inside root (scale), in cells."""
+    (px, py, pz), yaw = seen['place']
+    x, y, z = point
+    tx, tz, scale = seen['root']
+    turned = (x * math.cos(yaw) + z * math.sin(yaw), y, -x * math.sin(yaw) + z * math.cos(yaw))
+    return (tx + scale * (turned[0] + px), scale * (turned[1] + py), tz + scale * (turned[2] + pz))
+
+
+def test_the_ferry_is_four_cells_long_its_bow_at_the_front_and_its_middle_on_its_cell(monkeypatch):
+    seen, info = made(monkeypatch, 'ferry')
+    bow, stern = world(seen, (100.0, 0.0, 50.0)), world(seen, (300.0, 0.0, 50.0))
+    assert bow == pytest.approx((0.0, -0.3, 2.0), abs=1e-6), "the bow at +z, the hull a third of a cell under its own water line"
+    assert stern == pytest.approx((0.0, -0.3, -2.0), abs=1e-6)
+    assert max(info['size']) == pytest.approx(4.0)
+
+
+def test_the_liner_is_eight_cells_long_its_bow_west(monkeypatch):
+    seen, info = made(monkeypatch, 'liner')
+    assert world(seen, (100.0, 0.0, 50.0)) == pytest.approx((-4.0, 0.0, 0.0), abs=1e-6)
+    assert world(seen, (300.0, 0.0, 50.0)) == pytest.approx((4.0, 0.0, 0.0), abs=1e-6)
+    assert max(info['size']) == pytest.approx(8.0)
+
+
+def test_the_game_asks_for_the_models_the_maker_makes():
+    """The two screens' ship and the SEAGALLOP's boat are named by the keys the maker writes them under."""
+    def named(source, name):
+        with open(os.path.join(things.ROOT, 'src', source), encoding='utf-8') as f:
+            return re.search(name + r': &str = "([^"]+)"', f.read()).group(1)
+    assert named('ss_anne_screen.rs', 'LETS_GO_SHIP') == things.model_key('liner')
+    assert named('people_models.rs', 'BOAT_KEY') == things.model_key('ferry')
