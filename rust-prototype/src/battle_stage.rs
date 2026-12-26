@@ -3178,8 +3178,20 @@ impl Outdoor {
             Sighted { eye: frame.from_stage(eye), look: frame.from_stage(eye + Vec3::from(pose.forward)), lens: pose.fov.to_degrees() }
         }).collect();
         let bodies: Vec<Stand> = shown.iter().copied().chain(self.watching.iter().map(|&feet| onlooker(feet))).collect();
-        let may = self.sight.shot_with(&frames, &shown, points, &bodies, self.floor);
-        (played, may)
+        // (a refused clip is first turned about those it keeps, smallest turn first; only then does the next clip take its place)
+        let at: Vec<Vec3> = shown.iter().map(|s| s.feet).chain(points.iter().copied()).collect();
+        let middle = at.iter().sum::<Vec3>() / at.len().max(1) as f32;
+        let Some((_, degrees)) = self.sight.choose_with(std::slice::from_ref(&frames), middle, &shown, points, &bodies, self.floor) else { return (played, false) };
+        if degrees != 0. {
+            let (turn, about) = (Quat::from_rotation_y(degrees.to_radians()), frame.to_stage(middle) - STAGE);
+            for p in &mut played.position {
+                *p = (about + turn * (Vec3::from(*p) - about)).to_array();
+            }
+            for r in &mut played.rotation {
+                *r = (turn * Quat::from_array(*r)).to_array();
+            }
+        }
+        (played, true)
     }
 }
 
@@ -4925,6 +4937,21 @@ mod tests {
         app.world_mut().resource_mut::<StageState>().outdoor = None;
         app.update();
         assert_eq!(shown(&app), [true; 5]);
+    }
+
+    /// A waiting or send-out clip behind something is turned about the one it keeps before another takes its place.
+    #[test]
+    fn a_refused_waiting_clip_is_turned_before_it_is_given_up() {
+        use super::{Frame, Outdoor, Sight, STAGE};
+        use firered_native_prototype::battle_waiting::{Battler, Clip, Lens};
+        let at = |x: f32, y: f32, z: f32| [STAGE.x + x, STAGE.y + y, STAGE.z + z];
+        let wall = [[at(-0.3, 0., 2.), at(0.3, 0., 2.), at(0.3, 4., 2.)], [at(-0.3, 0., 2.), at(0.3, 4., 2.), at(-0.3, 4., 2.)]];
+        let o = Outdoor { tall: [0.7; 2], watching: Vec::new(), sight: Sight::new(wall.to_vec(), STAGE), floor: STAGE.y, seen: Default::default(), cleared: Vec::new() };
+        let clip = Clip { name: "w".into(), fps: 30., fov: Lens::One(0.7), position: vec![[0., 1., 4.]], rotation: vec![[0., 0., 0., 1.]], ..Clip::default() };
+        let one = Battler { at: [0., 0., 0.], yaw: 0., height: 1., own: true, trainer: false };
+        let (played, may) = o.clip(Frame::STAGE, &clip, &[one], &[]);
+        assert!(may, "some turn sees past the wall");
+        assert!(played.position[0] != clip.position[0] && played.rotation[0] != clip.rotation[0], "and the clip that plays is that turn");
     }
 
     /// A move's cut is drawn back and raised after it is chosen: what is tested is where the eye ends.
