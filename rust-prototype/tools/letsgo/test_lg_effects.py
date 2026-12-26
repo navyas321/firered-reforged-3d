@@ -506,3 +506,9 @@ def test_the_manifest_keeps_an_emitters_fade_by_depth():
     smoke = E.manifest_emitter(dict(set='s', name='smoke_out', slots=[], soft=0.5), {})
     assert smoke == dict(set='s', name='smoke_out', slots=[], soft=0.5)
     assert 'soft' not in E.manifest_emitter(dict(set='s', name='flash', slots=[]), {})
+
+
+def test_one_motion_not_named_play_is_recorded_for_the_move_that_asks_for_it():
+    assert E.named_motions(['made_handsmade_clap']) == ['made_handsmade_clap']
+    assert E.named_motions(['Play', 'made_open']) == ['Play', 'made_open']
+    assert E.named_motions(['Play']) == [] and E.named_motions([]) == []

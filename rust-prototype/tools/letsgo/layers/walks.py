@@ -2,6 +2,8 @@
 tied to the nearest anchor and laid from that anchor's cell on the zone. Also the other cells the scripts name. Read from the player's own field.json."""
 from typing import NamedTuple
 
+import json
+import os
 import collections
 
 import anchors
@@ -501,6 +503,40 @@ def together(named):
     return [[x, z, x + out[(x, z)][0], z + out[(x, z)][1]] if (x, z) in out else [x, z, zx, zz] for x, z, zx, zz in named]
 
 
+def ground_ends(world):
+    """A scripted walk's made end is a walked cell, asked once more after the last pass that shuts one (walks are laid ahead of the walls,
+    stands and furniture). A door's or pad's cell is stepped onto; one who ends where he starts stays. -> [report line]."""
+    said = []
+    for name in sorted(os.listdir(os.path.join(world, "layers"))):
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(world, "layers", name)
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        count = len(said)
+        for layer in [data] + data.get("also", []):
+            zone_path = os.path.join(world, "zones", "%s.json" % layer.get("zone"))
+            if not layer.get("walks") or not os.path.exists(zone_path):
+                continue
+            with open(zone_path, encoding="utf-8") as f:
+                rows = json.load(f)["cells"]
+            floor = {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c in ".~"} | {tuple(c) for c in layer.get("open", [])}
+            floor -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+            ways = {tuple(c) for k, c in layer.get("cells", {}).items() if k.startswith("warp:")}
+            for walk in layer["walks"]:
+                for end in walk.get("ends", []) if walk.get("kind") != "still" else []:
+                    a, b = tuple(end["from"]), tuple(end["to"])
+                    if a != b and 0 <= b[1] < len(rows) and 0 <= b[0] < len(rows[b[1]]) and b not in floor and b not in ways:
+                        sides = [s for s in ((b[0], b[1] - 1), (b[0], b[1] + 1), (b[0] - 1, b[1]), (b[0] + 1, b[1])) if s in floor]
+                        # the side the game stops him on: nearest to where he comes from, of equals north, south, west, east
+                        end["to"] = list(min(sides, key=lambda s: abs(s[0] - a[0]) + abs(s[1] - a[1])) if sides else anchors._free(floor, set(), b))
+                        said.append("%s: %s ends on %s, the nearest walked cell to %s" % (layer.get("firered"), walk["label"], tuple(end["to"]), b))
+        if len(said) > count:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+    return said
+
+
 def lay(found, place, zone, plan, rows=()):
     """A row {"walk": the list's label, "actor", "start": FireRed's cell} gives a walk its one start; one with "to" (the zone's
     cell) says where it ends. A row {"named": FireRed's cell, "to": the zone's} says where a cell a script names lies."""
@@ -607,9 +643,12 @@ def lay(found, place, zone, plan, rows=()):
         if "beside" not in laid and walk["actor"] != PLAYER and not shared and walk["steps"] and pairs:
             on_line = {t for line in lines_of.values() for t in line}
             doors = {tuple(w["at"]) for w in place.get("warps", [])}      # a scene run on the way in says nothing of where RED stands
-            met = [(p, [t for t in by.get(p, ()) if t not in doors and abs(p[1][0] - t[0]) + abs(p[1][1] - t[1]) == 1]) for p in pairs if p not in also]
+            near = lambda a, t: abs(a[0] - t[0]) + abs(a[1] - t[1]) == 1
+            met = [(p, [t for t in by.get(p, ()) if t not in doors and near(p[1], t)]) for p in pairs if p not in also]
+            # One who starts beside RED does not come to her: BILL, talked to, walks round her to his teleporter.
+            came = not any(near(p[0], t) for p, ts in met for t in ts)
             sides = {(p[1][0] - t[0], p[1][1] - t[1]) for p, ts in met for t in ts}
-            if met and len(sides) == 1 and all(ts and not on_line & set(by[p]) for p, ts in met):
+            if came and met and len(sides) == 1 and all(ts and not on_line & set(by[p]) for p, ts in met):
                 stood = [c for c in (_laid(t, events, plan, walked) for _, ts in met for t in ts) if c]
                 side = _floor_side(list(sides.pop()), stood, _laid(pairs[0][0], events, plan, walked), walked)
                 if side:

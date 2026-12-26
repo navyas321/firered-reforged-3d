@@ -30,6 +30,7 @@ def _files(folder):
 # 12-25: the walk rules: Pallet's and Pewter's walkers and OAK in his lab take the ends those rules give; only their layers changed.
 # 12-26: OAK's lab rival comes to RED's west beside Bulbasaur and Squirtle, as in FireRed: those two walks of the lab's layer only.
 # 12-26: a line shorter than twice FireRed's gives each event its own row (lines.event_of): Pewter's layer only, its aide's line.
+# 12-26: a walk's end a later pass shut goes where the game stops the walker: OAK's two walks to the lab's desk, that layer only.
 def test_the_kept_small_world_is_what_the_script_writes(tmp_path):
     with open(os.path.join(KEPT, "made-from.json"), encoding="utf-8") as f:
         if json.load(f) != small_world.made_from():
