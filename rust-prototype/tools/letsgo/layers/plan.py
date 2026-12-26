@@ -291,6 +291,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
         made.spot_of.pop(ident, None)
     shown = anchors.on_points(place, made.cells, data[zone_id].get("furniture", ()), unmatched)
     shown.update(anchors.papers(place, made.cells, data[zone_id]["spots"]))
+    shown.update(anchors.on_tables(place, made.cells, data[zone_id].get("furniture", ()), shown))
     # the furniture's end: shut as the table it was, where the thing is drawn on that cell (drawn on a neighbour's, its own is bare floor)
     for cell in sorted({(int(at[0]), int(at[2])) for at in shown.values()} & zone["walked"]):
         blocked.append((cell, "what the thing lies on"))
