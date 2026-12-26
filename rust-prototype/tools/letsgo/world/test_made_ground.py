@@ -1482,6 +1482,14 @@ def test_a_ledge_that_runs_down_a_lawn_s_side_shows_from_play_s_view():
     assert side and all(s['rock'] and s['lean'] >= 0.2 for s in side), side
 
 
+def test_the_corner_of_a_ledge_is_no_pit():
+    """Two Island (18,10): the cell where the ledge turns lay at the lawn below, a square pit in the corner of the lawn above (BUG-5e1a7bc1)."""
+    zone = dict(kind='town', cells=['.#..', '.##.', '....'], walls=[' r  ', ' rr ', '    '], heights=[[31, 81, 81, 81], [31, 31, 81, 81], [31] * 4])
+    assert made_ground.laid(zone)['heights'][1][1] == 81
+    flat = dict(zone, heights=[[31, 181, 181, 181], [31, 31, 181, 181], [31] * 4])
+    assert made_ground.laid(flat)['heights'][1][1] == 31, 'a cliff\'s foot is no ledge\'s corner'
+
+
 def test_the_rock_beside_a_flight_wears_the_ground_of_the_walk_at_its_head():
     """Kindle Road's long stair leaves bare rock: the faces beside it wore the zone's lawn, green shelves cutting across the flight."""
     zone = dict(kind='route', cells=['#.#', '#.#', '#.#', '...'], walls=['r r', 'r r', 'r r', '   '],
