@@ -2575,6 +2575,37 @@ fn a_walk_counts_a_push_as_one_press_and_asks_for_surf_at_the_water() {
     assert!(!at_the_water(1, 1, false) && !at_the_water(3, 3, false) && !at_the_water(3, 1, true));
 }
 #[test]
+fn a_battle_won_by_a_walk_s_own_key_counts_as_fought() {
+    let (mut app, _dir) = super::tower_tests::rig("pokemon_tower_3f", Cell(0, 0), false, &[]);
+    FOUGHT.set(false);
+    app.world_mut().resource_mut::<super::super::battle_screen::Screen>().active = true;
+    key(&mut app, None, false, false);
+    assert!(!battle_on(&app) && FOUGHT.get());
+}
+#[test]
+fn a_cell_a_walk_goes_through_is_one_it_has_got_to() {
+    let (mut app, _dir) = super::tower_tests::rig("pokemon_tower_3f", Cell(0, 0), false, &[]);
+    TROD.with_borrow_mut(|trod| trod.clear());
+    for cell in [Cell(4, 4), Cell(5, 4), Cell(4, 4)] {
+        super::tower_tests::at(&mut app, cell);
+        key(&mut app, None, false, false);
+    }
+    assert!(trodden("pokemon_tower_3f", Cell(5, 4)), "gone through and left again");
+    assert!(!trodden("pokemon_tower_3f", Cell(6, 4)) && !trodden("pallet", Cell(5, 4)));
+}
+#[test]
+fn a_walk_that_sets_the_repel_count_has_used_the_repel_it_holds() {
+    let data = firered_native_prototype::core::Data::source();
+    let mut state = firered_native_prototype::core::State::new(&data, 1, 2);
+    let id = data.ids["ITEM_SUPER_REPEL"];
+    assert!(state.bag.add(&data, &mut state.events, id, 2));
+    repel_of_the_count(&data, &mut state);
+    assert_eq!(state.last_repel, 0, "no count, no REPEL used");
+    state.events.var_set(0x4020, 1).unwrap();
+    repel_of_the_count(&data, &mut state);
+    assert_eq!(state.last_repel, id);
+}
+#[test]
 fn nobody_stops_a_puzzle_walk() {
     let mut events = firered_native_prototype::core::Events::default();
     clear_the_road(&mut events, false);
@@ -2727,13 +2758,35 @@ fn tick(app: &mut App, input: Input) {
     sim.game.tick(&sim.world, input);
 }
 
+thread_local! {
+    /// A battle was won in the walk in hand: one begun and won inside one line is over before the walk looks again.
+    static FOUGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The cells the walk in hand has stood on, by map: `goal not` is asked of every one, not of the last alone.
+    static TROD: std::cell::RefCell<std::collections::HashSet<(String, Cell)>> = std::cell::RefCell::new(Default::default());
+}
+
+fn tread(app: &App) {
+    let game = &app.world().resource::<Simulation>().game;
+    let at = (game.map.clone(), game.position);
+    TROD.with_borrow_mut(|trod| trod.insert(at));
+}
+
+/// The walk in hand has stood on that cell.
+fn trodden(map: &str, cell: Cell) -> bool {
+    TROD.with_borrow(|trod| trod.contains(&(map.to_owned(), cell)))
+}
+
 /// One tick of the player and one frame of the field; a battle that is open is won.
 fn key(app: &mut App, direction: Option<Cell>, interact: bool, press: bool) {
     if battle_on(app) {
+        FOUGHT.set(true);
         end_battle(app, 0);
     }
+    tread(app);
     tick(app, Input { direction, run: false, interact });
+    tread(app);
     run_frame(app, press);
+    tread(app);
 }
 
 /// What holds a scene that does not end, so that the next step is read and not guessed.
@@ -2969,6 +3022,19 @@ fn clear_the_road(events: &mut firered_native_prototype::core::Events, meets_one
         events.flag_set(trainer);
     }
 }
+/// A walk's own beat that sets the REPEL count stands for a REPEL used: the kind used is the one the bag holds, as `use_repel`
+/// leaves it, so that the question for the next one is asked when it wears off.
+fn repel_of_the_count(data: &firered_native_prototype::core::Data, state: &mut firered_native_prototype::core::State) {
+    if state.events.var_get(0x4020).unwrap_or(0) == 0 || state.last_repel != 0 {
+        return;
+    }
+    for name in ["ITEM_REPEL", "ITEM_SUPER_REPEL", "ITEM_MAX_REPEL"] {
+        if let Some(&id) = data.ids.get(name).filter(|&&id| state.bag.has(data, id, 1)) {
+            state.last_repel = id;
+            return;
+        }
+    }
+}
 /// The bot's script `lines` fed to the rig from the start `spec`. A walk ends early where a script takes over, as the bot's does.
 fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     let (mut app, _dir) = match stand(spec, on) {
@@ -2977,7 +3043,14 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     };
     CHOSEN.set(Default::default());
     let meets_one = lines.iter().any(|l| matches!(l, Line::Goal(Goal::Battle)));
-    clear_the_road(&mut app.world_mut().resource_mut::<Session>().state.events, meets_one);
+    {
+        let mut session = app.world_mut().resource_mut::<Session>();
+        let session = &mut *session;
+        repel_of_the_count(&session.data, &mut session.state);
+        clear_the_road(&mut session.state.events, meets_one);
+    }
+    FOUGHT.set(false);
+    TROD.with_borrow_mut(|trod| trod.clear());
     let before = events(&app);
     let place = |app: &App| {
         let game = &app.world().resource::<Simulation>().game;
@@ -3111,6 +3184,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     if !settled(&mut app) {
         return End::Failed(format!("did not end: {}", holds(&app)));
     }
+    fought |= FOUGHT.get();
     if let Some(why) = stopped_at {
         return End::Failed(why);
     }
@@ -3140,7 +3214,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                 }
             }
             Goal::Off(name) => at.0.starts_with(name.as_str()).then(|| format!("he stands still at {} {},{}", at.0, at.1 .0, at.1 .1)),
-            Goal::Not(map, cell) => (at.0 == *map && at.1 == *cell).then(|| format!("he got to {map} {},{}, which is to be shut", cell.0, cell.1)),
+            Goal::Not(map, cell) => trodden(map, *cell).then(|| format!("he got to {map} {},{}, which is to be shut", cell.0, cell.1)),
         };
         if let Some(why) = short {
             return End::Failed(format!("the goal is not reached: {why}"));

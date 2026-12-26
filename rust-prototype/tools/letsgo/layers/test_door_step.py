@@ -99,6 +99,21 @@ def test_one_posted_in_a_doors_only_step_shuts_the_whole_doorway():
     assert anchors.doorway(wide, cells, {6: (1, 1)}, [[1, 1, 5, 6]], ground) == set(), "FireRed's door has a side of its own"
 
 
+def largest(floor):
+    left, best = set(floor), set()
+    while left:
+        part, edge = set(), [left.pop()]
+        while edge:
+            x, y = c = edge.pop()
+            part.add(c)
+            for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if n in left:
+                    left.remove(n)
+                    edge.append(n)
+        best = max(best, part, key=len)
+    return best
+
+
 @pytest.mark.skipif(not MADE, reason="FIRERED_MADE_WORLD names no made world")
 def test_saffrons_rockets_stand_one_to_a_cell_and_the_guard_shuts_silph_alone_till_mr_fuji():
     with open(os.path.join(MADE, "layers", "town011.json"), encoding="utf-8") as f:
@@ -113,11 +128,19 @@ def test_saffrons_rockets_stand_one_to_a_cell_and_the_guard_shuts_silph_alone_ti
     for before in (True, False):
         stand = {i: post if before and i == "npc:6" else cells[i] for i in rockets}
         assert len(set(stand.values())) == len(rockets), stand
+        # A step is a cell a walker can come to: a floor cell walled in behind a standing Rocket and a door (a pocket beside
+        # one of the doors below) leads nobody in, so it is not counted.
+        doors = {cells[w] for w in ("warp:33,30", "warp:22,14", "warp:46,12", "warp:27,21")}
+        walked = largest(ground - set(stand.values()) - doors)
+
+        def steps_to(x, y):
+            return [c for c in ground if abs(c[0] - x) + abs(c[1] - y) == 1 and (c in walked or any(abs(c[0] - a) + abs(c[1] - b) == 1 for a, b in walked))]
+
         door = cells["warp:33,30"]
-        open_steps = [c for c in ground if abs(c[0] - door[0]) + abs(c[1] - door[1]) == 1]
+        open_steps = steps_to(*door)
         taken = {i for i, c in stand.items() if c in open_steps}
         assert open_steps == [post] and taken == ({"npc:6"} if before else set()), (before, open_steps, taken)
         for way, grunt in (("warp:22,14", "npc:1"), ("warp:46,12", "npc:3"), ("warp:27,21", "npc:4")):  # FireRed's own at each, one, till Silph is freed
             x, y = cells[way]
-            steps = [c for c in ground if abs(c[0] - x) + abs(c[1] - y) == 1]
+            steps = steps_to(x, y)
             assert len(steps) == 1 and [i for i, c in stand.items() if c == steps[0]] == [grunt], (before, way, steps, stand)
