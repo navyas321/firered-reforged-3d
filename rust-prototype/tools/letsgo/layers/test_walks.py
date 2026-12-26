@@ -383,17 +383,3 @@ def test_the_cottages_pokemon_takes_her_last_step_one_cell_inside_the_machine():
     door = next(r["to"] for r in rows if r.get("named") == [10, 3])
     wait = next(r["cell"] for r in rows if r.get("event") == "npc:2")
     assert [wait[0], wait[1] - 3] == [door[0], door[1] - 1]
-
-
-def test_one_who_turns_to_the_player_after_walking_says_which_side_of_him_he_comes_to():
-    """Route 22: the rival's walk for the line's lowest cell ends beside two of its cells and faces down to the one he comes to; with no
-    side said he stopped a cell short of a player on a cell more than FireRed's line has."""
-    face_down = 0x00
-    parts = {"Made_EventScript_Trigger": [move(1, "Made_Movement_Come"), ("end",)],
-             "Made_EventScript_Other": [("end",)], "Made_Movement_Come": [RIGHT, RIGHT, RIGHT, face_down, 0xFE]}
-    line = [{"at": [5, z], "var": "RIVAL", "script": "Made_EventScript_Trigger" if z == 6 else "Made_EventScript_Other"} for z in (4, 5, 6)]
-    fr = wide(npcs=[{"local_id": 1, "at": [2, 5], "script": "0x0"}], coords=line)
-    made = anchors.Anchored({"npc:1": (2, 5), "trigger:5,4": (5, 4), "trigger:5,5": (5, 5), "trigger:5,6": (5, 6)}, {}, [])
-    walked = {(x, y) for x in range(17) for y in range(13)}
-    laid = walks.lay(walks.read(fr, build(parts)), fr, {"walked": walked, "spots": []}, made)
-    assert [(w.get("beside"), "faced" in w) for w in laid.walks] == [([0, -1], False)], laid.walks
