@@ -705,7 +705,29 @@ impl Laid {
                 Some(way)
             })
         };
-        by_the_run().or_else(|| go(to)).or_else(|| {
+        // A walk into a door goes in by the list's last step, from the cell that step is taken on. One who stands there goes through the
+        // door ahead of him (BILL, OAK): he is not gone round.
+        let into_the_door = || {
+            let d = match walk.steps.last().filter(|_| beside.is_none() && map.warps.iter().any(|w| w.at == to))?.as_str() {
+                "up" => NORTH,
+                "down" => SOUTH,
+                "left" => WEST,
+                "right" => EAST,
+                _ => return None,
+            };
+            let side = Cell(to.0 - d.0, to.1 - d.1);
+            if !map.terrain_walkable(side) || him == Some(side) {
+                return None;
+            }
+            let mut way = Vec::new();
+            if side != from {
+                let shut: Vec<Cell> = people.iter().copied().filter(|c| *c != side).collect();
+                way = route::route_round(world, &at, place, Some(side), &shut)?;
+            }
+            way.push(d);
+            Some(way)
+        };
+        into_the_door().or_else(by_the_run).or_else(|| go(to)).or_else(|| {
             let door = map.warps.iter().any(|w| w.at == to);
             let mut sides = [NORTH, SOUTH, WEST, EAST].map(|d| (to.offset(d), d));
             sides.sort_by_key(|(c, _)| (c.0 - from.0).abs() + (c.1 - from.1).abs());
