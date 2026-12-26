@@ -1705,6 +1705,7 @@ mod view_fade_tests {
     /// them is laid as the own material, and that material holds what the shader reads.
     #[test]
     fn a_sphere_mapped_and_an_iced_mesh_are_laid_by_the_player_as_their_files_say() {
+        use super::*;
         use bevy::ecs::system::RunSystemOnce;
         let worn_by = |sphere: Vec<u32>, ice: Vec<f32>, apart: bool| {
             let mut app = App::new();
