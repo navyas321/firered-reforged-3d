@@ -222,6 +222,8 @@ pub(super) struct Field {
     moved: u16,
     /// The person the running script last WALKED (an `applymovement` of a person; a turn is not one): who came to RED, for the camera.
     came: u16,
+    /// The way RED turns once one who came up to him on another side than FireRed's has stopped.
+    meet: Option<firered_native_prototype::Cell>,
     /// Who a script's movement has walked, and the one walking out of view before the script takes them away.
     walked: Vec<u16>,
     leaving: Option<u16>,
@@ -585,6 +587,7 @@ impl Field {
             selected: 0,
             moved: 0,
             came: 0,
+            meet: None,
             walked: Vec::new(),
             leaving: None,
             door_open: false,
@@ -4781,6 +4784,7 @@ pub(super) fn update(
         let _ = session.state.events.var_set(0x800f, field.selected);
         field.moved = 0;
         field.came = 0;
+        field.meet = None;
         // A hidden item pressed: its flag, item and quantity where EventScript_HiddenItemScript reads them.
         if let Some(h) = simulation.game.pending_hidden.take() {
             let Session { data, state, .. } = &mut *session;
@@ -5228,8 +5232,11 @@ pub(super) fn update(
             match wait {
                 Host::WaitMovement { id, map } => {
                     field.target(map)?;
-                    if !field.actors.finished(id) {
+                    if !field.actors.finished(id) || field.meet.is_some() && !field.actors.finished(0xff) {
                         return Ok(());
+                    }
+                    if let Some(red) = field.meet.take() {
+                        simulation.game.facing = red;
                     }
                 }
                 Host::WaitMessage | Host::WaitButton => {
@@ -5661,7 +5668,14 @@ pub(super) fn update(
                             scene_proof::hide_due(u16::from(id as u8), firered_native_prototype::actors::ends_hidden(&field.data.bytes, address));
                             match way {
                                 Some(way) => {
-                                    let way = firered_native_prototype::actors::keep_delays(way, &field.data.bytes, address);
+                                    use firered_native_prototype::actors::{keep_delays, list_faces, meet, turned, way_end};
+                                    let mut way = keep_delays(way, &field.data.bytes, address);
+                                    let comes = id != 0xff && simulation.world.laid.as_ref().is_some_and(|l| l.approaches(&simulation.game.map, u16::from(id as u8), address));
+                                    let end = comes.then(|| field.actors.stands(id, &simulation.game)).flatten().map(|from| way_end(from, &way));
+                                    if let Some((action, red)) = end.and_then(|end| meet(end, simulation.game.position, list_faces(&field.data.bytes, address))) {
+                                        way.push(turned(action));
+                                        field.meet = red;
+                                    }
                                     field.actors.apply_way(id, way, &simulation.game)
                                 }
                                 None => field.actors.apply(id, address, &simulation.game),

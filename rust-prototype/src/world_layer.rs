@@ -40,6 +40,8 @@ pub struct Walk {
     pub movement: u32,
     pub kind: String,
     #[serde(default)]
+    pub label: String,
+    #[serde(default)]
     pub steps: Vec<String>,
     #[serde(default)]
     pub ends: Vec<WalkEnd>,
@@ -725,6 +727,12 @@ impl Laid {
         let map = world.map(place);
         let doors: Vec<Cell> = map.warps.iter().map(|w| w.at).collect();
         way_out(|c| map.terrain_walkable(c), &doors, from, him, others)
+    }
+
+    /// Whether the list brings its walker up to the player (FireRed's Approach and Enter lists).
+    pub fn approaches(&self, place: &str, actor: u16, movement: u32) -> bool {
+        let walk = self.layers.iter().find(|l| l.firered == place).and_then(|l| l.walks.iter().find(|w| w.actor == actor && w.movement == movement));
+        walk.is_some_and(|w| w.label.contains("Approach") || w.label.contains("Enter"))
     }
 
     /// `walk`, for one who comes to the player at `him`, among `others` standing on their cells.
