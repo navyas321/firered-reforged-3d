@@ -5903,6 +5903,27 @@ def test_a_third_switch_is_a_copy_of_the_zone_s_own_plate_standing_on_its_floor(
     assert stood['at'][1] + box[2] == pytest.approx(1.0)      # its foot on the cell's floor
 
 
+def test_a_tanoby_chamber_has_fire_red_s_sandy_floor_and_jade_stone(tmp_path, monkeypatch):
+    """BUG-5e1a7bb9: it wore Pokemon Tower's own pictures, a bright green grid and near-black blocks."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    assert table['kinds']['room_tanoby']['skin'] == 'tanoby'
+    rows = {row['over'][0]: row for row in table['skins']['tanoby']}
+    assert set(rows) == {'floor01_t005r03', 'wall01_t005r03'}
+    world, theirs, out = tmp_path / 'world', tmp_path / 'theirs', tmp_path / 'out'
+    for folder in (world / 'zones', theirs, out):
+        folder.mkdir(parents=True)
+    for row in rows.values():
+        (world / 'zones' / (row['from'] + '.json')).write_text(json.dumps(dict(source=dict(pack=row['from']))))
+        Image.new('RGBA', (2, 2), (200, 200, 200, 255)).save(theirs / (row['picture'] + '.png'))
+    for name in rows:
+        Image.new('RGBA', (2, 2), (0, 0, 0, 255)).save(out / (name + '.png'))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (None, None, str(theirs)))
+    make_zone.skinned('romfs', str(world), str(tmp_path), str(out), 'tanoby')
+    assert Image.open(out / 'floor01_t005r03.png').getpixel((0, 0)) == (200, 200, 200, 255)
+    assert Image.open(out / 'wall01_t005r03.png').getpixel((0, 0)) == (160, 156, 156, 255), 'one gain a colour'
+
+
 def test_a_way_out_has_no_plant_on_or_past_it_and_the_path_runs_on_to_it():
     """Bond Bridge's way into Berry Forest: two round bushes across it and the path ending short of it (BUG-5e1a7bc4)."""
     zone = dict(zone='z', kind='route', cells=['####', '....', '....'], walls=['bbbb', '    ', '    '], floor=['    ', 'gggg', 'gppg'],
@@ -5974,6 +5995,7 @@ def test_a_cave_gate_stands_in_the_rock_and_is_dark_inside():
             return None
     rows, files, taken = make_zone.buildings(zone, {'isle': zone, 'isle_cave': dict(kind='cave')}, Gates())
     assert not [c for c in taken if c[1] <= 2] and (4, 3) in taken and (2, 4) in taken      # the rock closes over its back
+    assert zone['mouths'] == [[4, 4]]      # the rock about it stands as tall as the gate
     dark = next(r for r in rows if r['model'] == 'pieces/dark.glb')
     middle, depth = dark['at'][0], dark['scale'][2] * 1.02
     assert middle == pytest.approx(4.0) and 1.6 < dark['scale'][0] < 1.77      # the gate's own mouth, not past its posts
