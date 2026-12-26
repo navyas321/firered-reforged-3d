@@ -5454,11 +5454,6 @@ fn next_look(look: (Option<u16>, bool), focus: Option<u16>, drawn: bool, active:
         _ => look,
     }
 }
-/// Whether the one framed is near enough to RED to be framed WITH him.
-pub(super) fn pair_near(red: [f32; 2], at: [f32; 2]) -> bool {
-    let d = (at[0] - red[0]).hypot(at[1] - red[1]);
-    d > 0.2 && d <= PAIR_RANGE
-}
 /// What the scene camera aims at: a script's own camera object alone; else between RED and the one framed (a point on the drawn
 /// ground's own height, never on FireRed's flat one); else RED.
 fn scene_aim(scripted: Option<Vec3>, other: Option<Vec3>, red: Vec3) -> Vec3 {
@@ -5468,6 +5463,11 @@ fn scene_aim(scripted: Option<Vec3>, other: Option<Vec3>, red: Vec3) -> Vec3 {
 /// A talk started by RED's own press walks nobody and leaves the camera where it is.
 fn talk_walker(came: Option<u16>, line_up: bool, active: bool) -> Option<u16> {
     came.filter(|_| line_up && active)
+}
+/// Who the script speaks for by RED's own press: a person of the map, never a thing (a ball, a boulder) he pressed. `pressed`: the
+/// local id, 0 for none; `people`: the map's local ids and graphics.
+fn pressed_speaker<'a>(pressed: u16, mut people: impl Iterator<Item = (u16, &'a str)>) -> Option<u16> {
+    Some(pressed).filter(|&id| id != 0 && people.any(|(local, graphics)| local == id && !firered_native_prototype::actors::Data::is_inanimate(graphics)))
 }
 /// `walker`, unless the running script has already shown a view of its own (`framed`, kept in `viewed`): after the Center's
 /// machine the nurse, who only turned to it, is no new one to frame.
@@ -5489,8 +5489,6 @@ fn boat_look(held: Option<(u16, bool)>, sailing: Option<u16>, line_up: bool, act
         _ => None,
     }
 }
-/// How near a trainer is to RED for the two to be framed as a pair (its walk-up and its talk).
-pub(super) const PAIR_RANGE: f32 = 3.5;
 /// The turn (radians, added to the camera's `angle`) that takes RED and a trainer near him out of one line of sight: when the line between them lies within 50 degrees of the
 /// camera's view the nearer hides the other, so the camera goes round them by the least turn (at most a quarter circle) that leaves it 65 degrees or more off the line; 0 when
 /// they already show side by side. `red` and `trainer` are ground positions (x, z).
@@ -5609,6 +5607,14 @@ mod talk_view_tests {
     }
 
     #[test]
+    fn a_person_pressed_is_a_speaker_and_a_thing_is_not() {
+        let people = [(1, "OBJ_EVENT_GFX_BOY"), (2, "OBJ_EVENT_GFX_ITEM_BALL")];
+        assert_eq!(pressed_speaker(1, people.into_iter()), Some(1));
+        assert_eq!(pressed_speaker(2, people.into_iter()), None, "a ball");
+        assert_eq!(pressed_speaker(0, people.into_iter()), None, "nobody");
+    }
+
+    #[test]
     fn with_walls_on_both_sides_the_camera_rises() {
         let speaker = Vec3::new(0., HEAD_POINT, -1.);
         let corridor = |c: Cell| (c.0 != 0).then_some(4.);
@@ -5669,7 +5675,7 @@ pub(super) mod scene_rig {
     pub(crate) fn shot(scene: &Scene, angle: f32) -> Shot {
         let walker = talk_walker(scene.came, scene.line_up, scene.active);
         let look = next_look((None, false), scene.focus, true, scene.active, walker, |_| false);
-        let pair = look.0.filter(|_| scene.focus.is_some() || scene.active).map(|_| scene.other).filter(|at| pair_near([0., 0.], *at));
+        let pair = look.0.filter(|_| scene.focus.is_some() || scene.active).map(|_| scene.other);
         let turn = pair.map_or(0., |at| pair_turn(angle, [0., 0.], at));
         let aim = scene_aim(None, pair.map(|at| Vec3::new(at[0], HEAD, at[1])), Vec3::new(0., HEAD, 0.));
         let eye = eye_of(aim, boom_direction(angle + turn, 26f32.to_radians()), 6., |_, _| 0.);
@@ -6817,15 +6823,14 @@ pub(super) fn animate(
         // decided yet. The first frame frames the player, and the look is taken from the next.
         // Someone who walked in the script (BLUE on Nugget Bridge) is framed from his first line on, as a sighting's trainer is.
         // Else the one RED pressed, a person and not a thing: who he talks to is framed as one who walked to him is.
-        let pressed = Some(field.spoken_to()).filter(|&id| s.world.map(&s.game.map).npcs.iter().any(|n| n.local_id == id && !firered_native_prototype::actors::Data::is_inanimate(&n.graphics)));
+        let pressed = pressed_speaker(field.spoken_to(), s.world.map(&s.game.map).npcs.iter().map(|n| (n.local_id, n.graphics.as_str())));
         let walker = walker_after(talk_walker(field.came().or(pressed), s.game.dialogue.is_some(), field.active()), &mut viewed, false, field.active());
         *look = next_look(*look, focus.map(|f| f.0), rig.0.is_some(), field.active(), walker, |id| {
             field.actors.displayed(id).is_some_and(|(at, _)| !in_picture(&camera.0, head_of(&scenery, p.letsgo_scenery, &s.game.map, at)))
         });
         // The pair: the trainer walking up to RED or talking to him, near him. When the two stand along the camera's line of sight the one nearer hides the other (a trainer who
         // comes straight at him from ahead is behind RED), so the camera is turned about them (Let's Go turns the camera to the pair) and aims between them.
-        let pair = look.0.filter(|_| focus.is_some() || field.active()).and_then(|id| field.actors.displayed(id))
-            .filter(|(at, _)| pair_near([s.displayed.x, s.displayed.z], *at));
+        let pair = look.0.filter(|_| focus.is_some() || field.active()).and_then(|id| field.actors.displayed(id));
         // Let's Go's own camera of the spot he stands on, where the place has one: our figures give way to it, eased over the step.
         // (a box of two eyes slides between them as he walks it: by where he is drawn, not by the cell's step)
         let boxed = made.and_then(|_| firered_native_prototype::riding::camera_in(&s.world.map(&s.game.map).cameras, s.game.position)).map(|c| c.seen(s.displayed.z + 0.5));
