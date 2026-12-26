@@ -1,6 +1,6 @@
 """Brilliant Diamond's people for the trainer classes Let's Go has no person of (bd-trainer-classes, D-1322).
 
-FireRed's classes AROMA LADY, CRUSH GIRL, LADY, POKeMON BREEDER, POKeMON RANGER (m and f), PSYCHIC (women), RUIN MANIAC, the boy of SIS AND BRO, TUBER (girl)
+FireRed's classes AROMA LADY, CRUSH GIRL, POKeMON BREEDER, POKeMON RANGER (m and f), PSYCHIC (women), RUIN MANIAC, the boy of SIS AND BRO, TUBER (girl)
 and TWINS have no person in Let's Go. Brilliant Diamond has a trainer of each class; this stage makes each as one model:
 
   - the BODY is the game's battle model (`trNNNN_VV`): real size, 1024 pixel pictures, its nine battle clips. One body for one person, on the map and in a battle
@@ -29,7 +29,6 @@ BD_PREFIX = 'bd_trainer_'
 CLASSES = (
     ('TRAINER_PIC_AROMA_LADY', 'bd_trainer_aroma_lady', 'tr1007_00', 'AROMA_01'),
     ('TRAINER_PIC_CRUSH_GIRL', 'bd_trainer_crush_girl', 'tr1010_00', 'BATTLEG_01'),
-    ('TRAINER_PIC_LADY', 'bd_trainer_lady', 'tr0047_00', 'MADAM_01'),
     ('TRAINER_PIC_POKEMON_BREEDER', 'bd_trainer_breeder', 'tr0043_00', 'BREEDERW_01'),
     ('TRAINER_PIC_POKEMON_RANGER_F', 'bd_trainer_ranger_f', 'tr1040_00', 'RANGERW_01'),
     ('TRAINER_PIC_POKEMON_RANGER_M', 'bd_trainer_ranger_m', 'tr1039_00', 'RANGERM_01'),

@@ -1,0 +1,7 @@
+{
+  "id": "moves-model-delete",
+  "areas": ["moves"],
+  "changes": "A model of a move stands until the move takes it away",
+  "gains": "More moves from Brilliant Diamond are played as that game draws them",
+  "at": "2.2.2"
+}

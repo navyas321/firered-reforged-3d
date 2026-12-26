@@ -43,7 +43,7 @@
     "TRAINER_PIC_GENTLEMAN": {"kind": "person", "pack": "tr0053_00_gentleman"},
     "TRAINER_PIC_HIKER": {"kind": "person", "pack": "tr0032_00_wondervogel"},
     "TRAINER_PIC_JUGGLER": {"kind": "person", "pack": "tr0052_00_juggler", "own": true},
-    "TRAINER_PIC_LADY": {"kind": "person", "pack": "tr0068_00_middlef", "bd": "bd_trainer_lady"},
+    "TRAINER_PIC_LADY": {"kind": "person", "pack": "tr0060_00_youngf"},
     "TRAINER_PIC_LASS": {"kind": "person", "pack": "tr0028_00_miniskirt"},
     "TRAINER_PIC_LEADER_BLAINE": {"kind": "person", "pack": "tr0014_00_fire"},
     "TRAINER_PIC_LEADER_BROCK": {"kind": "person", "pack": "tr0008_00_rock"},
