@@ -142,6 +142,13 @@ def fx_alpha(mat):
     return mat['values'].get('Tex01_Alpha', 1.0)
 
 
+def fx_solid(mat, picture):
+    """Whether an alpha-blended effect part has nothing to blend: alpha one, no `picture` of its own, its edge's alpha not
+    switched on, and it writes depth. It is drawn solid, so that it hides its own far faces (a reading)."""
+    switches = mat.get('switches', {})
+    return fx_alpha(mat) == 1.0 and not picture and bool(switches.get('DepthWrite')) and not switches.get('FresnelAlpha_Enable')
+
+
 def char_extras(g, m, mat, texdir, base_tex):
     """Let's Go character / Pokemon shading for src/letsgo_material.rs (None = skip the primitive)."""
     shader = mat['shader'] or ''
@@ -1504,7 +1511,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 if blend:
                     g.j['materials'][mid]['alphaMode'] = 'BLEND'
                 alpha = fx_alpha(mat)
-                if alpha is not None:
+                if alpha is not None and not fx_solid(mat, 'baseColorTexture' in g.j['materials'][mid]['pbrMetallicRoughness']):
                     blended = g.j['materials'][mid]
                     blended['alphaMode'] = 'BLEND'
                     blended.pop('alphaCutoff', None)
