@@ -1960,3 +1960,37 @@ def test_a_small_third_picture_gives_its_middle_row_to_what_is_added(tmp_path, m
         assert img.convert('RGB').getpixel((10, 0))[1] == 100 and img.convert('RGB').getpixel((250, 0))[1] == 100
     monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'light_third'})
     assert bd_particles.picture_second((white, third))
+
+
+def test_a_second_table_times_nothing_holds_no_emitter(tmp_path):
+    """ROCK SMASH and ROCK TOMB: the key's second number is 0, and the second table is only ever added times it."""
+    from PIL import Image
+    from moves import bd_particles
+    ramp = {'image': Image.new('RGBA', (256, 8)), 'wrap': 'clamp', 'name': 'fxpt_cmn_lt001_m'}
+    own = {'image': Image.new('RGBA', (128, 128), (200, 200, 200, 255)), 'wrap': 'clamp', 'name': 'spot'}
+    assert not bd_particles.picture_second((ramp, own), [0.0, 0.0])
+    emitters = {'x': [{'draw': 'mesh', 'mesh': {}, 'lit': [0.0, 0.0], 'light_tables': (ramp, own)}]}
+    made.bd_pictures(emitters, {}, str(tmp_path))
+    e = emitters['x'][0]
+    assert 'shine' not in e
+    with Image.open(tmp_path / e['light']['file']) as img:
+        assert img.convert('RGB').getpixel((200, 0))[1] == 0
+
+
+def test_a_second_table_that_is_a_picture_is_laid_on_the_mesh_as_lets_gos_is(tmp_path, monkeypatch):
+    """ROCK BLAST (a reading, as Let's Go's lit meshes whose twins hold the same numbers): a second table that is no ramp is
+    added where the mesh's places say, its red times the key's second number, and is not read across as a ramp."""
+    from PIL import Image
+    from moves import bd_particles, lg_particles
+    ramp = {'image': Image.new('RGBA', (256, 8)), 'wrap': 'clamp', 'name': 'fxpt_cmn_lt001_m'}
+    own = {'image': Image.new('RGBA', (32, 32), (200, 0, 0, 255)), 'wrap': 'mirror', 'name': 'spot'}
+    assert not bd_particles.picture_second((ramp, own), [0.3, 0.19])
+    emitters = {'x': [{'draw': 'mesh', 'mesh': {}, 'lit': [0.3, 0.19], 'light_tables': (ramp, own)}]}
+    made.bd_pictures(emitters, {}, str(tmp_path))
+    e = emitters['x'][0]
+    with Image.open(tmp_path / e['shine']['file']) as img:
+        assert img.convert('RGB').getpixel((4, 4)) == (38, 38, 38)
+    with Image.open(tmp_path / e['light']['file']) as img:
+        assert img.convert('RGB').getpixel((200, 0))[1] == 0
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'light_shine'})
+    assert bd_particles.picture_second((ramp, own), [0.3, 0.19])

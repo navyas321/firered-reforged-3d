@@ -275,11 +275,12 @@ def ice(e, floats, unread):
     unread.discard('combiner ice01')
 
 
-def picture_second(tables):
+def picture_second(tables, lit=None):
     """Whether the second table is a picture of its own that no rule reads, so the emitter is held: no 256 wide ramp, and not the
-    small 4 x 4 one (`light_third`, a reading: its middle row is what the light adds)."""
+    small 4 x 4 one (`light_third`, a reading: its middle row is what the light adds). With the key `lit` given: it is only ever
+    added times the second number, so at 0 it is nothing; else it is laid on the mesh (`light_shine`, a reading)."""
     from . import lg_particles
-    if tables[1] is None or tables[1]['image'].width == 256:
+    if tables[1] is None or tables[1]['image'].width == 256 or lit is not None and (not lit[1] or 'light_shine' in lg_particles.ON):
         return False
     return not ('light_third' in lg_particles.ON and tables[1]['image'].size == (4, 4))
 
@@ -1140,7 +1141,7 @@ def read(data, shared=(), images=None, grids=None):
                 made['unapplied'] = True
         if 'lit' in made:
             own_tables = tables.get(t['m_GameObject']['m_PathID'], (None, None))
-            if mesh and picture and not picture_second(own_tables):
+            if mesh and picture and not picture_second(own_tables, made['lit']):
                 made['light_tables'] = own_tables
             else:
                 made['unread'] = sorted({*made.get('unread', ()), 'combiner lightparam01'})

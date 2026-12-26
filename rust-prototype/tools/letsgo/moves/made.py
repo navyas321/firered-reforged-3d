@@ -1617,6 +1617,14 @@ def bd_pictures(files, images, out_dir):
             linear = e.pop('linear', False)
             lit, tables = e.pop('lit', None), e.pop('light_tables', None)
             if lit and tables:
+                own, strength = tables[1], lit[1]
+                if own and own['image'].width != 256 and own['image'].size != (4, 4):      # a picture of its own
+                    if strength:        # `light_shine`: as a Let's Go mesh's own highlight, not read across
+                        rel = 'made/pictures/bd-own_%s.png' % own['name']
+                        os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+                        own['image'].save(os.path.join(out_dir, rel))
+                        e['shine'] = shine_picture({'file': rel}, strength, out_dir)
+                    tables, lit = (tables[0], None), [lit[0], 0.0]
                 e['light'] = bd_light(tables, lit, out_dir)
             apart = e.pop('apart', None)
             cells = {k: e.pop(k) for k in ('quarter', 'reversed', 'play', 'first', 'frames_at', 'first_random', 'fps') if k in e}
