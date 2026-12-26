@@ -1077,6 +1077,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     };
     let before = events(&app);
     let mut stood: std::collections::HashMap<u16, Cell> = Default::default();
+    // (where each of the start's map was last seen on it: a warp's map numbers its own people alike)
+    let mut home: std::collections::HashMap<u16, Cell> = Default::default();
     let mut on_map = String::new();
     let mut stepped = None;
     HIDES.with_borrow_mut(Vec::clear);
@@ -1335,6 +1337,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             stepped = stepped.or(left);
             for &(id, at) in &here {
                 first.entry(id).or_insert(at);
+                if sim.game.map == came.0 {
+                    home.insert(id, at);
+                }
                 if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && (steps_are_judged(&on.world) || OVERLAPS_TOO.get()) {
                     // (FireRed's floor is the measure: only who stands on whom is asked of it)
                     // (a door's own cell is floor to a walker too, and so is the way through a machine's door the script has opened)
@@ -1471,7 +1476,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 for (id, cells) in path.iter().filter(|(id, _)| turned.contains(id) && expects.iter().any(|e| e.starts_with("onward"))) {
                     println!("PROOF TURNED person {id}: {}", cells.iter().map(|c| format!("{},{}", c.0, c.1)).collect::<Vec<_>>().join(" "));
                 }
-                let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing, map: &on, turned: &turned };
+                let wet: Vec<u16> = app.world().resource::<Simulation>().world.maps.iter().find(|m| m.id == came.0)
+                    .map_or_else(Vec::new, |m| home.iter().filter(|p| firered_native_prototype::surfable_behavior(m.behavior(*p.1))).map(|p| *p.0).collect());
+                let seen = Seen { battles: fought, said: !heard.is_empty(), ran: &ran, standing: &standing, map: &on, turned: &turned, last: &home, wet: &wet };
                 unmet(&expects, &seen, |f| session.state.events.flag_get(f), |item, n| session.data.ids.get(item).is_some_and(|&id| session.state.bag.has(&session.data, id, n)))
             }).flatten();
             if let Some(why) = tagged.or_else(|| stepped.take()).or(cut).or(missed) {
@@ -1536,6 +1543,9 @@ struct Seen<'a> {
     map: &'a str,
     /// The people who stepped straight back onto the cell they had just left, by local id.
     turned: &'a [u16],
+    /// Where each person of the start's map was last seen on it, and those of them whose cell there is water.
+    last: &'a std::collections::HashMap<u16, Cell>,
+    wet: &'a [u16],
 }
 
 /// A scene that is walked into a line, a boulder's push or a sight is stood before it. One that "plays on arrival" is not: the map's
@@ -1562,10 +1572,24 @@ fn unmet(expects: &[&str], seen: &Seen, flag: impl Fn(u16) -> bool, has: impl Fn
             "ran" => seen.ran.iter().any(|s| s.ends_with(a)),
             "said" => seen.said,
             "map" => seen.map == a,
+            // (`water 4`: a boat ends on water. `beside 3 4`: one is last seen within two cells of another: he boards it)
+            "water" => a.parse().is_ok_and(|id: u16| seen.wet.contains(&id)),
+            "beside" => a.parse().ok().zip(b.parse().ok()).and_then(|(x, y): (u16, u16)| seen.last.get(&x).zip(seen.last.get(&y))).is_some_and(|(p, q)| (p.0 - q.0).abs() + (p.1 - q.1).abs() <= 2),
             "onward" => a.parse().is_ok_and(|id| !seen.turned.contains(&id)),
             _ => false,
         }
     }).map(|e| format!("not so after it: {e}"))
+}
+
+#[test]
+fn a_boat_is_on_water_and_is_boarded_beside_it() {
+    let (ran, last): (_, std::collections::HashMap<u16, Cell>) = (Default::default(), [(3, Cell(17, 7)), (4, Cell(19, 8))].into());
+    let seen = Seen { battles: 0, said: false, ran: &ran, standing: &[], map: "m", turned: &[], last: &last, wet: &[4] };
+    let no = |e: &str, seen: &Seen| unmet(&[e], seen, |_| false, |_, _| false).is_some();
+    assert!(!no("water 4", &seen) && no("water 3", &seen));
+    assert!(no("beside 3 4", &seen), "three cells off");
+    let near: std::collections::HashMap<u16, Cell> = [(3, Cell(18, 7)), (4, Cell(19, 8))].into();
+    assert!(!no("beside 3 4", &Seen { last: &near, ..seen }));
 }
 
 /// Whether the player moved between two frames on one map (a warp is no walk).
@@ -1987,7 +2011,7 @@ fn a_person_who_steps_straight_back_is_told() {
     assert!(turns_to_a_line("safari_zone_entrance: EntryTriggerMid (walk into the line)", true) && turns_to_a_line("x: push the boulder", false));
     assert!(!turned_back(&[Cell(10, 6), Cell(11, 6), Cell(11, 5), Cell(11, 4), Cell(10, 4), Cell(10, 3)]));
     let ran = Default::default();
-    let seen = Seen { battles: 0, said: false, ran: &ran, standing: &[], map: "m", turned: &[2] };
+    let seen = Seen { battles: 0, said: false, ran: &ran, standing: &[], map: "m", turned: &[2], last: &Default::default(), wet: &[] };
     assert_eq!(unmet(&["onward 2"], &seen, |_| false, |_, _| false).as_deref(), Some("not so after it: onward 2"));
     assert_eq!(unmet(&["onward 1"], &seen, |_| false, |_, _| false), None);
 }
@@ -1999,7 +2023,7 @@ fn a_scene_s_expectations_are_read_and_judged() {
     assert_eq!(expects.len(), 6);
     let ran = ["X_EventScript_Sign".to_string()].into();
     let standing = ["X_EventScript_Other".to_string()];
-    let seen = Seen { battles: 1, said: true, ran: &ran, standing: &standing, map: "silph_co_1f", turned: &[2] };
+    let seen = Seen { battles: 1, said: true, ran: &ran, standing: &standing, map: "silph_co_1f", turned: &[2], last: &Default::default(), wet: &[] };
     assert_eq!(unmet(&expects, &seen, |f| f == 0x5a1, |i, _| i == "ITEM_POTION"), None);
     assert_eq!(unmet(&expects, &seen, |_| false, |_, _| true).as_deref(), Some("not so after it: flag 0x5a1"));
     assert_eq!(unmet(&["battle 1"], &Seen { battles: 2, ..seen }, |_| true, |_, _| true).as_deref(), Some("not so after it: battle 1"));
