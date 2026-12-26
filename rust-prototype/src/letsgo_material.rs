@@ -296,6 +296,10 @@ pub(super) struct LgParams {
     /// and Intensity of its sheen from the side.
     glass_top: Vec4,
     glass_edge: Vec4,
+    /// The healing machine's ball or pane, drawn by its own program's law (`own_law`): x the ball's glow strength, y and z the
+    /// pane's streak level and size (x there 1: the streak's picture read from the top, OUR READING), w 1 the ball, 2 the pane; zero on
+    /// every other material.
+    own_law: Vec4,
 }
 
 /// S-12: the fade's line, in ONE buffer every field material reads (a = eye and strength, b = head and radius): the system
@@ -1367,6 +1371,10 @@ pub(super) fn swap(
         // A made world's water reads Let's Go's own numbers into fields it has no other use for (`water_fields`).
         let [rim_color, rim, scroll_b] = water_fields(kind, lg, [v4(&lg["rim_color"], 1.), v4(&lg["rim"], own_shading_of(lg)), Vec4::new(sc(4), sc(5), sc(6), sc(7))]);
         let light = lights_only(std.alpha_mode);
+        // The ball's glow is its emission as the file has it (the clip moves it so): its strength is the law's own figure.
+        if let Some(e) = ball_emission(lg) {
+            std.emissive = e;
+        }
         let handle = field.add(FieldMaterial {
             base: std,
             extension: LgExt {
@@ -1398,6 +1406,7 @@ pub(super) fn swap(
                     auto_range: auto_shadow(&json).map_or(Vec4::ZERO, |(_, [min, max, _])| Vec4::new(min, max, 0., 0.)),
                     glass_top: pane(&json).map_or(Vec4::ZERO, |(top, _)| Vec3::from(top).extend(1.)),
                     glass_edge: pane(&json).map_or(Vec4::ZERO, |(_, [min, max, intensity])| Vec4::new(min, max, intensity, 0.)),
+                    own_law: own_law(lg),
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
@@ -1497,6 +1506,7 @@ pub(super) fn fade_made_rock(
                             auto_range: Vec4::ZERO,
                             glass_top: Vec4::ZERO,
                             glass_edge: Vec4::ZERO,
+                            own_law: Vec4::ZERO,
                         },
                         fade: fade_buffer.0.clone(),
                         ..default()
@@ -1687,6 +1697,7 @@ pub(super) fn pool_water(
                         auto_range: Vec4::ZERO,
                         glass_top: Vec4::ZERO,
                         glass_edge: Vec4::ZERO,
+                        own_law: Vec4::ZERO,
                     },
                     t0: None,
                     t1: None,
@@ -1959,6 +1970,40 @@ fn shade_says(lg: &serde_json::Value) -> f32 {
 fn gleam_of(lg: &serde_json::Value) -> Vec4 {
     let at = |i: usize| lg["gleam"][i].as_f64().unwrap_or(0.) as f32;
     Vec4::new(at(0), at(1), at(2), at(3))
+}
+
+/// The healing machine's own laws (make_zone: `ball`, `pane`), as `LgParams::own_law` holds them.
+fn own_law(lg: &serde_json::Value) -> Vec4 {
+    let at = |key: &str, i: usize| lg[key][i].as_f64().unwrap_or(0.) as f32;
+    if lg["ball"].is_array() {
+        Vec4::new(at("ball", 0), 0., 0., 1.)
+    } else if lg["pane"].is_array() {
+        Vec4::new(f32::from(u8::from(lg["streak_from_top"].as_u64() == Some(1))), at("pane", 0), at("pane", 1), 2.)
+    } else {
+        Vec4::ZERO
+    }
+}
+
+fn ball_emission(lg: &serde_json::Value) -> Option<LinearRgba> {
+    let at = |i: usize| lg["ball"][i].as_f64().unwrap_or(0.) as f32;
+    lg["ball"].is_array().then(|| LinearRgba::new(at(1), at(2), at(3), 1.))
+}
+
+/// Let's Go's own program for the healing machine's balls (letsgo_field.wgsl `machine_own`): the picture, plus its rim colour where
+/// the face turns from the eye, mixed by the emission's mask toward that times the strength plus the emission. No room light.
+#[allow(dead_code, clippy::too_many_arguments)]
+pub(super) fn ball_glow(picture: [f32; 3], mask: f32, rim_colour: [f32; 3], [min, max, strength]: [f32; 3], v_dot_n: f32, intensity: f32, emission: [f32; 3], glows: f32) -> [f32; 3] {
+    let rim = ((1. - v_dot_n - min) / (max - min).max(1e-4)).clamp(0., 1.) * strength;
+    std::array::from_fn(|i| {
+        let c = picture[i] + mask * rim_colour[i] * rim;
+        c + (intensity * c + emission[i] - c) * glows
+    })
+}
+
+/// Where the screen pane's program reads its streak: by the model's second set, the face's way and the way to the eye.
+#[allow(dead_code)]
+pub(super) fn streak_uv(second: [f32; 2], normal: [f32; 3], eye: [f32; 3], level: f32, size: f32) -> [f32; 2] {
+    [size * second[0] + normal[0] + level * (1. - eye[0]), normal[2] + level * (1. - eye[2]) - size * second[1]]
 }
 
 /// 2.0.0: what `deep.w` says, which no kind reads otherwise: 2 a cliff's edge band (make_zone: `edge`), 1 anything else.
@@ -2334,6 +2379,14 @@ impl Upright {
 }
 
 /// Whether a field material is drawn with its picture turned (`picture_turn`): scene_anim.rs keeps the turn on a moving picture.
+/// A field material's rim colour, and its setting by a scene's clip.
+pub(super) fn rim_of(m: &FieldMaterial) -> Vec3 {
+    m.extension.p.rim_color.truncate()
+}
+pub(super) fn set_rim(m: &mut FieldMaterial, rim: Vec3) {
+    m.extension.p.rim_color = rim.extend(m.extension.p.rim_color.w);
+}
+
 pub(super) fn v_turned(m: &FieldMaterial) -> bool {
     m.extension.p.flags & F_V_TURNED != 0
 }
@@ -3069,6 +3122,34 @@ mod follower_dusk_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_healing_balls_colour_is_its_rimmed_picture_mixed_by_its_glow_over_one() {
+        let got = super::ball_glow([0.2; 3], 1.0, [0.5, 0.4, 0.4], [0.2, 1.0, 2.0], 0.4, 1.1, [0.6, 0.5, 0.5], 1.0);
+        assert!(got.iter().zip([1.37, 1.16, 1.16]).all(|(a, b)| (a - b).abs() < 1e-4), "{got:?}");
+    }
+
+    #[test]
+    fn the_screens_streak_is_laid_by_the_second_set_and_moves_with_the_eye() {
+        let got = super::streak_uv([0.4, 0.3], [0.0, 0.0, 1.0], [0.2, 0.0, 0.98], 1.0, 1.0);
+        assert!((got[0] - 1.2).abs() < 1e-4 && (got[1] - 0.72).abs() < 1e-4, "{got:?}");
+    }
+
+    #[test]
+    fn the_streaks_way_up_is_the_materials_own_word() {
+        let lg = |text: &str| serde_json::from_str::<serde_json::Value>(text).expect("made-up words");
+        assert_eq!(super::own_law(&lg(r#"{"pane":[0.7,1.2],"streak_from_top":1}"#)), bevy::prelude::Vec4::new(1.0, 0.7, 1.2, 2.0));
+    }
+
+    #[test]
+    fn only_a_material_that_says_a_ball_or_a_pane_is_drawn_by_their_laws() {
+        let lg = |text: &str| serde_json::from_str::<serde_json::Value>(text).expect("made-up words");
+        assert_eq!(super::own_law(&lg(r#"{"ball":[1.3,1.0,0.4,0.0]}"#)), bevy::prelude::Vec4::new(1.3, 0.0, 0.0, 1.0));
+        assert_eq!(super::own_law(&lg(r#"{"pane":[0.7,1.2]}"#)), bevy::prelude::Vec4::new(0.0, 0.7, 1.2, 2.0));
+        assert_eq!(super::own_law(&lg("{}")), bevy::prelude::Vec4::ZERO);
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(shader.contains("fn machine_own(") && shader.contains("lg.own_law.w < 0.5"), "drawn by their own law and by nothing on top");
+    }
+
     use super::{CharShading, fire_mix, is_eye_material, keeps_painted_darks, tree_bits, uses_ramp, KIND_CHAR, KIND_TREE};
 
     #[test]

@@ -304,6 +304,26 @@ class Statuses(unittest.TestCase):
             self.assertIn('es006/es006_confusion.ptcl', manifest['particles'])
             self.assertEqual(list(manifest['moves']), ['1'])
 
+    def test_a_stat_changes_two_sequences_are_taken_as_a_statuss_are(self):
+        """Let's Go plays es008 for every stat's rise and es009 for every fall; each is made under its sequence's name."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root, out = os.path.join(tmp, 'romfs'), os.path.join(tmp, 'out')
+            status_romfs(root)
+            waza = os.path.join(root, 'bin', 'battle', 'waza')
+            with open(os.path.join(waza, 'particle', 'es006', 'es006_confusion.ptcl'), 'rb') as f:
+                particles = f.read()
+            for stem, name in (('es008', 'es008_up'), ('es009', 'es009_down')):
+                os.makedirs(os.path.join(waza, 'particle', stem))
+                with open(os.path.join(waza, 'particle', stem, name + '.ptcl'), 'wb') as f:
+                    f.write(particles)
+                with open(os.path.join(waza, 'sequence', stem + '.bseq'), 'wb') as f:
+                    f.write(timeline([particle(0, 61, 0, '%s/%s.ptcl' % (stem, name)), place(0, 0, 1, 5)]))
+            os.makedirs(out)
+            manifest, _seconds, _tl = E.build(root, out)
+            self.assertEqual(list(manifest['statuses']), ['es006', 'es008', 'es009'])
+            self.assertEqual(manifest['statuses']['es009']['parts']['main']['particles'][0]['file'], 'es009/es009_down.ptcl')
+
     def test_a_statuss_made_file_is_written_under_its_sequences_name(self):
         import tempfile
         from moves import made
