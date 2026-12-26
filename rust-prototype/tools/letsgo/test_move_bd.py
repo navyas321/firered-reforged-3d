@@ -397,3 +397,34 @@ def test_a_further_picture_on_the_sphere_map_is_held_apart_and_joined_by_its_own
     assert bd_particles.sphere_apart({'_keywords': ['_SPHEREMAPENABLED_TEX0_ON']}) is None
     assert bd_particles.multiplied(floats, bd_particles.sphere_apart(floats)) == []
     assert made.bd_second('made/pictures/bd-x.png', 2, 0) == {'file': 'made/pictures/bd-x.png', 'across': 1, 'down': 1, 'frames': 1, 'colour_join': 'subtract'}
+
+
+def test_an_object_switched_off_in_its_file_or_under_one_that_is_holds_no_emitter_that_plays():
+    """The sandstorm's second sheet (`sand2`) is switched off in the file, and 24 moves hold such objects: Unity draws neither
+    them nor what hangs under them."""
+    from moves import bd_particles
+
+    class Held:
+        def __init__(self, path_id, tree):
+            self.path_id, self.tree = path_id, tree
+
+    class Files:
+        def __init__(self, **kinds):
+            self.kinds = kinds
+
+        def of_type(self, kind):
+            return self.kinds[kind]
+
+        def typetree(self, o):
+            return o.tree
+
+    def thing(go, on):
+        return Held(go, {'m_Name': str(go), 'm_IsActive': on})
+
+    def place(path_id, go, father):
+        return Held(path_id, {'m_GameObject': {'m_PathID': go}, 'm_Father': {'m_PathID': father}})
+
+    # 1 (on) holds 2 (off), which holds 3 (on); 4 (on) hangs under 1
+    files = Files(GameObject=[thing(1, True), thing(2, False), thing(3, True), thing(4, True)],
+                  Transform=[place(11, 1, 0), place(12, 2, 11), place(13, 3, 12), place(14, 4, 11)])
+    assert bd_particles.switched_off(files) == {2, 3}
