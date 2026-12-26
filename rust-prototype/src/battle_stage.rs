@@ -2161,6 +2161,26 @@ pub(super) fn over_lawn(eye: Vec3, near: f32, on_field: bool) -> Vec3 {
 }
 
 #[test]
+fn a_picture_of_bare_ground_does_not_hold_the_thrower() {
+    let feet = Vec3::new(0., 0., 4.);
+    assert!(holds_body(Vec3::new(0., 1.5, 8.), Vec3::new(0., 0.8, 0.), feet, 1.6), "the view from behind him");
+    assert!(!holds_body(Vec3::new(0., 0.7, 2.), Vec3::new(0.3, 0., 2.4), feet, 1.6), "the lawn before his feet");
+    assert!(!holds_body(Vec3::new(0., 3., 2.), Vec3::new(0., 0., 2.), feet, 1.6), "straight down");
+    assert!(!holds_body(Vec3::new(0., 1.5, 2.), Vec3::new(0., 1.5, -2.), feet, 1.6), "he is behind the eye");
+}
+
+/// Whether the middle of a body standing at `feet`, `height` tall, is in the picture of the eye at `eye` looking at `look`.
+fn holds_body(eye: Vec3, look: Vec3, feet: Vec3, height: f32) -> bool {
+    let ahead = (look - eye).normalize_or(Vec3::NEG_Z);
+    let right = ahead.cross(Vec3::Y).normalize_or(Vec3::X);
+    let up = right.cross(ahead);
+    let half = (FOV_Y_DEGREES.to_radians() / 2.).tan();
+    let to = feet + Vec3::Y * (height / 2.) - eye;
+    let far = to.dot(ahead);
+    far > 0. && to.dot(right).abs() <= far * half * 16. / 9. && to.dot(up).abs() <= far * half
+}
+
+#[test]
 fn no_shot_s_eye_lies_under_the_arena_s_lawn() {
     // The eye the camera log showed after a hit: two hundredths under the floor.
     let low = STAGE + Vec3::new(-1.86, -0.021, 0.73);
@@ -2913,6 +2933,14 @@ pub(super) fn camera(
             boxes.join(" ")
         );
         let _ = out.flush();
+    }
+    // Until the ball opens a send-out's picture holds the one who threw it: a throw's camera that comes to lie on bare ground
+    // (BUG-5e1a7bb6, at a small Pokemon's) gives way to the wide view.
+    if let Some((b, t, _, opens)) = director.player.coming_out() {
+        let person = director.player.person_of(b);
+        if t < opens && !holds_body(eye, look, layout.person(person), trainer_height(heads.0[person])) {
+            (eye, look) = (layout.eye(), layout.aim());
+        }
     }
     *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
     let front = matches!(director.player.view, Some(super::battle_director::View::Front(_)));
