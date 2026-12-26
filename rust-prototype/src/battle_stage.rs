@@ -2114,7 +2114,9 @@ pub(super) fn path_keys(class: battle_camera::Class, layout: Layout, heights: &[
     // At a blow the one struck is in the picture: a shot that would lose it is turned to hold it beside the one who strikes, else
     // by itself, else the wide view stands.
     let struck = [(layout.battler(tgt), heights[tgt])];
-    keys.map(|(e, l)| if fits(e, l, &struck, cards) { (e, l) } else { fit(e, l, &pair(user, tgt)).or_else(|| fit(e, l, &struck)).unwrap_or(main) })
+    // (drawn back along a line that looks up, the eye would sink under the floor: such a shot is none)
+    let over = |k: &(Vec3, Vec3)| k.0.y > 0.3;
+    keys.map(|(e, l)| if fits(e, l, &struck, cards) { (e, l) } else { fit(e, l, &pair(user, tgt)).filter(over).or_else(|| fit(e, l, &struck).filter(over)).unwrap_or(main) })
 }
 
 /// FR3D_CAMERA_LOG: one line for a part of the battle that has ended.
