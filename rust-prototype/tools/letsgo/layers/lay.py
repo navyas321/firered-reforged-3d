@@ -18,6 +18,7 @@ import own_people
 import pads
 import poses
 import unseen_walls
+import walks
 import way
 import plan
 
@@ -42,6 +43,7 @@ def lay(world, data, read, rows=alias.ROWS, only=None):
     mine += way.clear(world, maps)      # before a stand shuts a cell: a ball of a pocket stands in no one-wide way
     mine += off_table.stand_under(world, maps)
     mine += poses.lay(world, maps) + audience.lay(world) + unseen_walls.lay(world, maps)
+    mine += walks.ground_ends(world)      # after the last pass that shuts a cell
     gates.mark_ours(world)      # after every pass that places a piece
     return "\n".join([plan.report(got)] + left + mine)
 

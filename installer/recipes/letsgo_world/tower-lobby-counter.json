@@ -1,0 +1,1 @@
+{"id": "tower-lobby-counter", "areas": ["trainer_tower_lobby"], "changes": "The computer in the Trainer Tower lobby stands on the counter instead of hanging in its gap", "gains": "The Trainer Tower lobby counter has no gap under its computer", "at": "2.2.2"}

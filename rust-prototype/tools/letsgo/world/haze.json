@@ -1,0 +1,49 @@
+{
+ "about": "Let's Go's haze over a whole place, where the files hold no figure for it: read off a frame (haze.py). null: not read yet.",
+ "zones": {
+  "forest001": {
+   "colour": [
+    0.231,
+    0.51,
+    0.459
+   ],
+   "near": 13.5,
+   "far": 23.5,
+   "density": 0.95,
+   "read off a frame": "Viridian Forest, teal toward 59,130,117: nothing at the player's depth, a third at 6 cells behind, two thirds at 8 to 9, nearly whole at 12 to 13"
+  },
+  "t004d0101": {
+   "colour": [
+    0.518,
+    0.537,
+    0.851
+   ],
+   "near": 10.0,
+   "far": 18.8,
+   "density": 0.6,
+   "read off a frame": "Cerulean Cave, blue violet toward 132,137,217, rising from the frame's foot to about 0.6 at its top; cells from play's camera rows, rough"
+  },
+  "t004d0102": {
+   "colour": [
+    0.518,
+    0.537,
+    0.851
+   ],
+   "near": 10.0,
+   "far": 18.8,
+   "density": 0.6,
+   "read off a frame": "Cerulean Cave, blue violet toward 132,137,217, rising from the frame's foot to about 0.6 at its top; cells from play's camera rows, rough"
+  },
+  "t004d0103": {
+   "colour": [
+    0.518,
+    0.537,
+    0.851
+   ],
+   "near": 10.0,
+   "far": 18.8,
+   "density": 0.6,
+   "read off a frame": "Cerulean Cave, blue violet toward 132,137,217, rising from the frame's foot to about 0.6 at its top; cells from play's camera rows, rough"
+  }
+ }
+}

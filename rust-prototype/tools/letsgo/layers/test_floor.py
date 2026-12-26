@@ -84,6 +84,9 @@ def never_in_the_room(world):
                 if str(n.get("graphics", "")).endswith("_TRAINER_TOWER_DUDE") and n.get("flag") == "FLAG_TEMP_6"}
 
 
+FLIES = {("navel_rock_summit", "npc:1")}      # HO-OH: it comes down out of the sky by FireRed's own script, over cells with no floor
+
+
 def made_places(world):
     layers, away = {}, never_in_the_room(world)
     for path in glob.glob(os.path.join(world, "layers", "*.json")):
@@ -114,5 +117,5 @@ def test_one_on_no_floor_or_under_drawn_ground_is_found():
 
 @pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
 def test_nobody_in_a_made_place_stands_where_the_maker_s_floor_does_not_hold_him():
-    lost = [(name, *row) for name, rows in made_places(WORLD) for row in rows]
+    lost = [(name, *row) for name, rows in made_places(WORLD) for row in rows if (name, row[0]) not in FLIES]
     assert not lost, "%d laid with no floor or under it: %s" % (len(lost), lost[:20])
