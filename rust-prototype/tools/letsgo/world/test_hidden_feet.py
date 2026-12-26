@@ -24,3 +24,10 @@ def test_a_named_cell_and_a_way_stay():
     assert hidden_feet.cells(zone, [{'firered': 'x_house1'}], wall(2.0), VIEWS)[1] == []      # the only way
     zone = {'cells': ['...', '...', '...'], 'middle_shut': [[1, 1]], 'doors': [], 'spots': []}
     assert hidden_feet.cells(zone, [{'firered': 'x_house1', 'cells': {'npc:1': [1, 1]}}], wall(2.0), VIEWS)[1] == []
+
+
+def test_the_only_way_left_beside_a_shut_gate_stays():
+    """The Mansion's shutters: with the statue's switch one way they are shut, and a cell in the wall beside them was the way round."""
+    zone = {'cells': ['...', '...', '...'], 'middle_shut': [[1, 1]], 'doors': [], 'spots': []}
+    gate = {'cells': [[0, 1], [2, 1]], 'opens': [{'flag': 620, 'set': True}]}
+    assert hidden_feet.cells(zone, [{'firered': 'x_house1', 'gates': [gate]}], wall(2.0), VIEWS)[1] == []

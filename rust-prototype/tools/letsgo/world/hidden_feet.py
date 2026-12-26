@@ -106,12 +106,14 @@ def cells(zone, layers, drawn, views):
     view = view_of(views, layers[0].get('firered', ''))
     pitch = pitch_of(room, sorted(walked), view, views)
     named = unseen.held(layers, zone) | {tuple(s['cell']) for s in zone.get('spots', [])}
+    gates = [g for layer in layers for g in layer.get('gates', [])]
+    states = [set()] + [{tuple(c) for g in gates if any(o.get('set', on) != on for o in g.get('opens', ())) for c in g['cells']} for on in (False, True)]
     shut = []
     for x, z in asked:
         own = boxed(zone.get('cameras', []), x + .5, z + .5) or (pitch, view[1])
         if (x, z) in named or not all(room.covered((x, z), own[0], own[1], up) for up in (LOW, MIDDLE_LINE, TOP)):
             continue
-        if stood._pieces(walked - {(x, z)}) > stood._pieces(walked):
+        if any(stood._pieces(walked - gone - {(x, z)}) > stood._pieces(walked - gone) for gone in states):      # a way in one of the gates' states
             continue
         walked.discard((x, z))
         rows[z][x] = '#'
