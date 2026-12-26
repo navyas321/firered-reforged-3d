@@ -645,11 +645,25 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
     let quad = made.quad.get_or_insert_with(|| meshes.add(card_mesh())).clone();
     // How many particles of each emitter have been ordered from their file's place.
     let mut ordered: HashMap<(String, usize), usize> = HashMap::new();
+    // Let's Go lays a file's parts in the order it lists them: where the covering cards of each file stand, for the lights listed
+    // after them.
+    let mut covers: HashMap<String, Vec<(usize, f32)>> = HashMap::new();
+    let mut sprites: Vec<_> = sprites.collect();
+    for (s, files) in &mut sprites {
+        let Some(emitter) = files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
+        toward_eye(s, emitter.toward_eye, turned);
+        if !s.screen && s.blend == Blend::Over && emitter.picture.is_some() {
+            let depth = (turned.inverse() * (Vec3::from(s.pos) - camera.translation)).z;
+            covers.entry(s.file.clone()).or_default().push((s.emitter, depth));
+        }
+    }
     for (mut s, files) in sprites {
         let Some(emitter) = files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
         let Some(picture) = emitter.picture.as_ref() else { continue };
-        toward_eye(&mut s, emitter.toward_eye, turned);
         let strip = !s.strip.is_empty();
+        // A card of added light (not a mesh, not flat on the ground, not a trail) listed after a covering part of its file.
+        let added_light = !s.screen && matches!(s.blend, Blend::Add | Blend::Screen) && !strip && emitter.mesh.is_none() && emitter.draw != "flat";
+        let cover = if added_light { nearest_cover(&covers, &s.file, s.emitter) } else { None };
         // A card at the lens melts, where its emitter says how near (BILL's scene).
         let near = emitter.near_fade.map_or(1., |fade| made_move::near_fade_at(fade, camera.translation.distance(Vec3::from(s.pos))));
         let step = [s.rgba[0], s.rgba[1], s.rgba[2], s.rgba[3] * near].map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
@@ -739,7 +753,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let light = emitter.light.as_ref().filter(|_| emitter.mesh.is_some());
         // The shift now, in shares of the picture, where the worn picture only shifts it.
         let push: [f32; 2] = emitter.shift.map_or([0., 0.], |own| own.map(|v| v * s.bend));
-        let own = strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || soft > 0. || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        let own = strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || soft > 0. || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -781,10 +795,10 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     TwoColour { particle, picture: image, worn, shine, last, through: s.through, depth: depth.clone(), order: 0. }
             };
             let mut part = 0;               // an ordered part's number among its file's and emitter's
-            let material = if s.file_place.is_none() {
+            let material = if s.file_place.is_none() && cover.is_none() {
                 made.two.entry(state.clone()).or_insert_with(|| twos.add(build())).clone()
             } else {
-                let order = order_bias(camera, s.file_place, None, s.emitter, place.translation);
+                let order = order_bias(camera, s.file_place, cover, s.emitter, place.translation);
                 // (to the millimetre: a material is rewritten only where it changes)
                 let at = (order * 1000.).round() as i32;
                 let nth = ordered.entry((s.file.clone(), s.emitter)).or_default();
@@ -925,7 +939,8 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
     }
 }
 
-/// What is added to a part's view depth so that it is drawn in its file's turn: a file that holds a stretched mesh is ordered at the
+/// What is added to a part's view depth so that it is drawn in its file's turn. A card of added light listed after a part that
+/// covers (`cover`, `nearest_cover`) is drawn over that part's nearest card, the later listed the nearer. A file that holds a stretched mesh is ordered as a whole, at the
 /// view depth of the place it stands at, 0.01 m toward the lens for each emitter number (lower numbers first). The tubes' own places
 /// stand far up the beam, behind the lens in a shot at the target, and would draw them over the glow laid on it.
 fn order_bias(camera: &Transform, file_place: Option<[f32; 3]>, cover: Option<f32>, emitter: usize, own: Vec3) -> f32 {
@@ -936,8 +951,7 @@ fn order_bias(camera: &Transform, file_place: Option<[f32; 3]>, cover: Option<f3
 
 /// The nearest view depth of the parts a file lists ahead of `emitter` that cover what is behind them; none where it lists none.
 fn nearest_cover(covers: &HashMap<String, Vec<(usize, f32)>>, file: &str, emitter: usize) -> Option<f32> {
-    let _ = (covers, file, emitter);
-    None
+    covers.get(file)?.iter().filter(|(n, _)| *n < emitter).map(|(_, depth)| *depth).reduce(f32::max)
 }
 
 /// How large a particle's mesh is made: each of Let's Go's three sizes its own way (a beam grows ten times as long as it grows wide); a file of
