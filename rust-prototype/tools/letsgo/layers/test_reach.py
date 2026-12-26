@@ -219,3 +219,57 @@ def test_vermilion_s_cut_tree_stands_clear_of_ours_and_no_way_is_opened():
 
 # The Mansion's floors are walked in test_mansion_key.py: Let's Go's own shutters and statues work them (D-1971), so the tests that set our
 # floor against FireRed's switch states here went with FireRed's puzzle.
+
+
+def boxed_doors(zones, layers, hand=()):
+    """[(zone, the door's cells)]: a door walked to from another way into its place that is not once the barriers the lay sets stand: the
+    barrier boxed it (Cerulean's Mart). `zones`: name -> made zone file; `hand`: the cells a rows file's own `gate` stands on."""
+    steps = ((1, 0), (-1, 0), (0, 1), (0, -1))
+    beside = lambda cells: {(c[0] + dx, c[1] + dy) for c in cells for dx, dy in steps} | set(cells)
+    out = []
+    for name, zone in sorted(zones.items()):
+        mine = [x for x in layers if x["zone"] == name]
+        shut = {tuple(c) for x in mine for g in x.get("gates", []) if g.get("shut") and g.get("make") == "barrier" for c in g["cells"]} - set(hand.get(name, ()) if hand else ())
+        if not shut:
+            continue
+        floor = {(x, y) for y, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"} | {tuple(c) for x in mine for c in x.get("open", [])}
+        floor -= {tuple(b["cell"]) for x in mine for b in x.get("blocked", [])}
+        wide = max(len(row) for row in zone["cells"])
+        entries = {c for c in floor if zone.get("joins") and (c[0] in (0, wide - 1) or c[1] in (0, len(zone["cells"]) - 1))}
+        doors = [[tuple(c) for c in d["cells"]] for d in zone.get("doors", []) if d.get("to")]
+        entries |= {tuple(d["arrive"]) for z in zones.values() for d in z.get("doors", []) if d.get("to") == name and d.get("arrive")}
+
+        def walked(ground, starts):
+            got = set(starts) & ground
+            todo = list(got)
+            for x, y in todo:
+                for dx, dy in steps:
+                    n = (x + dx, y + dy)
+                    if n in ground and n not in got:
+                        got.add(n)
+                        todo.append(n)
+            return got
+
+        for door in doors:
+            others = (entries | {c for o in doors if o != door for c in beside(o)}) - beside(beside(door))
+            if walked(floor, beside(door)) & others and not walked(floor - shut, beside(door)) & others:
+                out.append((name, door))
+    return out
+
+
+def test_a_door_a_barrier_boxes_is_told_from_one_it_stands_beyond():
+    zones = {"town": {"cells": [".....", "....."], "joins": [{"side": "east"}], "doors": [{"cells": [[0, 0]], "to": "mart"}]}}
+    gate = lambda *cells: [{"zone": "town", "gates": [{"cells": [list(c) for c in cells], "make": "barrier", "shut": True}]}]
+    assert boxed_doors(zones, gate((2, 0), (2, 1))) == [("town", [(0, 0)])]
+    assert boxed_doors(zones, gate((4, 0))) == [], "the other way out stays"
+    assert boxed_doors(zones, gate((2, 0), (2, 1)), {"town": {(2, 0), (2, 1)}}) == [], "a row's own barrier is meant"
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_no_barrier_of_the_lay_boxes_a_door_of_any_made_town_or_room():
+    import alias
+
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    layers = [part for layer in layers for part in [layer] + layer.get("also", [])]
+    hand = {name: {tuple(c) for r in file["rows"] if "gate" in r for c in r["gate"]} for name, file in alias.read().files.items()}
+    assert boxed_doors(zones, layers, hand) == []

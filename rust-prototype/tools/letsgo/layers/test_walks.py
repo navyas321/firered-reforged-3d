@@ -332,11 +332,13 @@ def test_cinnabar_s_boat_lies_on_the_water_east_of_the_walk_that_boards_it():
     assert set(set_at) == {(30, 8), (30, 12)}, "both places FireRed sets the boat"
     assert len(set(set_at.values())) == 2, "one cell for both: the pass that seats two apart moved one onto the road"
     moored = {(x - 5, z) for x, z in set_at.values()}
+    # BUG-5e1a7b96: the ferry is 4 cells long and lay with its middle one cell off the walk, half its hull on the beach (which ends at x 29),
+    # and at row 13 it was not seen at all. Its middle is 2 cells and a hand off the water's edge (x 30), on the rows south of the pier.
+    assert all(x + 0.5 - 2 >= 30.2 and z in (14, 15) for x, z in moored), moored
     ends = {(r["walk"].split("Movement_")[1], r["actor"]): tuple(r["to"]) for r in rows if "walk" in r}
     boarding = [end for (label, actor), end in ends.items() if "BoardBoat" in label]
     assert len(boarding) == 4
-    for x, z in boarding:
-        assert x == 28 and any(bx == 29 and abs(bz - z) <= 1 for bx, bz in moored), (x, z)
+    assert all(x == 28 and any(abs(bz - z) <= 1 for _, bz in moored) for x, z in boarding), boarding
 
 
 def test_the_made_cottages_rows_lay_firereds_machines_on_lets_gos_doors():

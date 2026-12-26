@@ -4225,7 +4225,7 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
 
 def skinned(romfs, world, work, texdir, name):
     """Lays dress.json `skins[name]` over a donor's decoded pictures: each picture of `over` becomes another zone's `picture`, its tones times
-    `gain`. The donor's shapes and their places on the picture stay. A row whose zone or picture the world lacks changes nothing."""
+    `gain` (one figure, or one a colour). The donor's shapes and their places on the picture stay. A row whose zone or picture the world lacks changes nothing."""
     if not name:
         return
     with open(DRESS, encoding='utf-8') as f:
@@ -4242,7 +4242,8 @@ def skinned(romfs, world, work, texdir, name):
         with Image.open(theirs) as picture:
             picture = picture.convert('RGBA')
         gain = row.get('gain', 1.0)
-        picture = picture.point([min(255, round(v * gain)) for v in range(256)] * 3 + list(range(256)))
+        gains = gain if isinstance(gain, list) else [gain] * 3
+        picture = picture.point([min(255, round(v * g)) for g in gains for v in range(256)] + list(range(256)))
         for over in row['over']:
             target = os.path.join(texdir, over + '.png')
             if os.path.isfile(target):
