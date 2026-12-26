@@ -796,6 +796,16 @@ mod tests {
         }
     }
 
+    /// BUG-5e1a7ba9: the RUBY and the SAPPHIRE lay on their rocks as Poke Balls.
+    #[test]
+    fn the_ruby_and_the_sapphire_ask_for_no_ball() {
+        let ball = model_key("OBJ_EVENT_GFX_ITEM_BALL");
+        assert!(ball.is_some());
+        for gem in ["OBJ_EVENT_GFX_RUBY", "OBJ_EVENT_GFX_SAPPHIRE"] {
+            assert_ne!(model_key(gem), ball, "{gem} is drawn as the ball");
+        }
+    }
+
     /// BL-3184, through the real parts with no window (presence, the world, `Game::interact`, the spawner's own decision): a map with an
     /// item ball spawns a model thing, not a person; a graphic with no row spawns the post; the ball does not walk and does not turn
     /// to the player when it is talked to, as a person does; A on its cell runs its script and the cell blocks; with its flag set the
