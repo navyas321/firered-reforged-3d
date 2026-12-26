@@ -1,6 +1,6 @@
 {
   "id": "moves-sphere-map",
-  "areas": "all",
+  "areas": ["moves"],
   "changes": "Solid shapes whose picture is placed by a sphere map are read and drawn so",
   "gains": "Cross Chop plays as Brilliant Diamond draws it",
   "at": "2.2.2"
