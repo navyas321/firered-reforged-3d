@@ -502,12 +502,15 @@ def test_a_walk_the_script_plays_from_his_own_cell_starts_where_the_layer_has_le
     """Six Island's rival, Silph 7F's, the S.S. Anne's (12-25): a later pass moved them and their rows still started on the old cell."""
     theirs = [{"actor": 2, "movement": 9, "ends": {((5, 5), (5, 6))}},       # from his own cell: one step
               {"actor": 3, "movement": 8, "ends": {((2, 2), (2, 5))}},       # from his own cell: he walks off to a door
-              {"actor": 4, "movement": 7, "ends": {((7, 7), (7, 8))}}]       # a script set him elsewhere first
+              {"actor": 4, "movement": 7, "ends": {((7, 7), (7, 8))}},       # a script set him elsewhere first
+              {"actor": 5, "movement": 6, "ends": {((9, 9), (9, 10))}}]      # he comes out of the door he stands on in FireRed
     laid = [{"actor": 2, "movement": 9, "kind": "short", "ends": [{"from": [5, 9], "to": [5, 10]}]},
             {"actor": 3, "movement": 8, "kind": "turn", "ends": [{"from": [12, 2], "to": [14, 9]}]},
-            {"actor": 4, "movement": 7, "kind": "short", "ends": [{"from": [1, 1], "to": [1, 2]}]}]
+            {"actor": 4, "movement": 7, "kind": "short", "ends": [{"from": [1, 1], "to": [1, 2]}]},
+            {"actor": 5, "movement": 6, "kind": "short", "ends": [{"from": [12, 2], "to": [12, 3]}]}]
     walked = {(x, y) for x in range(20) for y in range(20)}
-    walks.restand(laid, theirs, {"npc:2": [5, 10], "npc:3": [8, 4], "npc:4": [3, 3]}, {2: (5, 5), 3: (2, 2), 4: (6, 6)}, walked)
+    walks.restand(laid, theirs, {"npc:2": [5, 10], "npc:3": [8, 4], "npc:4": [3, 3], "npc:5": [8, 4]}, {2: (5, 5), 3: (2, 2), 4: (6, 6), 5: (9, 9)}, walked, {(9, 9)})
     assert laid[0]["ends"] == [{"from": [5, 10], "to": [5, 11]}]
     assert laid[1]["ends"] == [{"from": [8, 4], "to": [14, 9]}]
     assert laid[2]["ends"] == [{"from": [1, 1], "to": [1, 2]}]
+    assert laid[3]["ends"] == [{"from": [12, 2], "to": [12, 3]}]

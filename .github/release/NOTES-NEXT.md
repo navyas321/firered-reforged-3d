@@ -41,6 +41,12 @@ More moves play Let's Go's and Brilliant Diamond's own effects, swimmers tread w
 - In Cinnabar Gym all six quiz machines stand inside Let's Go's TV studio, each a quiz desk you can walk up to, with its gate and its trainer.
 - The Safari Zone's entry question is asked once.
 - Light Screen, Dynamic Punch, Astonish, Covet, Rain Dance, Recycle and Blaze Kick play their game's own effects, with their camera.
-- Crunch shows its two rows of narrow teeth and a burst standing all round, Flame Wheel's band rolls, and Jump Kick's tint is warm instead of grey, with no straight cut at the floor.
+- Flame Wheel's band rolls, and Jump Kick's tint is warm instead of grey, with no straight cut at the floor.
+- Every battle on grass stands before Let's Go's firs and rocky hills.
+- The clerks at the Game Corner, the Museum, the Safari Zone's entrance and the Prize Room wear Let's Go's apron.
+- Walls across a room are low where you can stand behind them, so you see yourself there.
+- Ladders going down are Let's Go's short ones.
+- The Old Amber lies in its glass case, and clipboards lie on a table.
+- Berry Forest and Pattern Bush have Let's Go's low grass instead of rows of tiny trees.
 - In many moves dust, ice and sparks spread out from their middle as the game sets, and particles with several colours show them instead of all one.
 - The glow and rays where Hyper Beam, Hydro Pump and Solar Beam hit are drawn over the beam instead of being covered by it.
