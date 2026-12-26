@@ -1371,3 +1371,15 @@ def test_an_added_primitive_alpha_of_a_white_particle_makes_it_solid_and_is_unre
     e, unread = {'alpha': [[0.0, 0.5]]}, set()
     bd_particles.words(e, {'_AlphaPrimitiveChannel': 2.0}, unread)
     assert unread == {'primitive alpha'}
+
+
+def test_the_reading_of_a_primitive_alpha_can_be_switched_off():
+    from moves import lg_particles
+    on = lg_particles.ON
+    try:
+        lg_particles.ON = on - {'primitive_alpha'}
+        e, unread = {'own_colours': True}, set()
+        bd_particles.words(e, {'_AlphaPrimitiveChannel': 2.0}, unread)
+        assert unread == {'primitive alpha'}
+    finally:
+        lg_particles.ON = on

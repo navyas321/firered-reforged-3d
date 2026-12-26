@@ -378,7 +378,9 @@ def primitive_alpha(e, floats, unread):
     channel, plus = floats.get('_AlphaPrimitiveChannel', 0), floats.get('_AlphaPrimitiveExpression', 0)
     if not channel and not plus:
         return
-    if not e.get('own_colours') or channel not in (0, 1, 2) or plus not in (0, 1):
+    from . import lg_particles
+    known = 'primitive_alpha' in lg_particles.ON and channel in (0, 1, 2) and plus in (0, 1)
+    if not known or not e.get('own_colours'):
         unread.add('primitive alpha')
     elif not plus:                      # the particle's alpha is left out: one, or its colour's red
         tint, low = e.get('tint'), e.get('tint_low')
