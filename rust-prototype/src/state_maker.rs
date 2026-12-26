@@ -24,7 +24,7 @@ use firered_native_prototype::{
     starter,
 };
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Deserialize)]
@@ -1128,13 +1128,27 @@ fn line_name(about: &str) -> Option<&str> {
     about.split_once(" (walk into the line)").and_then(|(head, _)| head.split_once(": ")).map(|(_, name)| name)
 }
 
-/// The cells of a trigger line a player can step onto from off it, each once: free, with a free side that is not the line's.
-fn enterable(line: &[Cell], free: impl Fn(Cell) -> bool) -> Vec<Cell> {
+/// The cells walked to from `at`, over `open` ones only.
+fn walked_from(at: Cell, open: impl Fn(Cell) -> bool) -> HashSet<Cell> {
+    let (mut reached, mut next) = (HashSet::from([at]), vec![at]);
+    while let Some(c) = next.pop() {
+        for side in [Cell(c.0, c.1 + 1), Cell(c.0, c.1 - 1), Cell(c.0 + 1, c.1), Cell(c.0 - 1, c.1)] {
+            if open(side) && reached.insert(side) {
+                next.push(side);
+            }
+        }
+    }
+    reached
+}
+
+/// The cells of a trigger line a player can step onto from off it, each once: free, with a free side that is not the line's and
+/// that he comes to (`comes`).
+fn enterable(line: &[Cell], free: impl Fn(Cell) -> bool, comes: impl Fn(Cell) -> bool) -> Vec<Cell> {
     let mut cells: Vec<Cell> = Vec::new();
     for &c in line {
         let entered = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().any(|d| {
             let side = Cell(c.0 - d.0, c.1 - d.1);
-            !line.contains(&side) && free(side)
+            !line.contains(&side) && free(side) && comes(side)
         });
         if entered && free(c) && !cells.contains(&c) {
             cells.push(c);
@@ -1156,7 +1170,13 @@ pub(super) fn other_line_cells(spec: &str, about: &str, world: &World, intro: &I
     // (no line cell in the water for one who does not surf: a player cannot be there that early, cerulean-1)
     let free = |c: Cell| map.terrain_walkable(c) && (game.surf.is_some() || !firered_native_prototype::surfable_behavior(map.behavior(c))) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
     let ahead = game.position.offset(game.facing);
-    enterable(&line, free).into_iter().filter(|&c| c != ahead).map(|c| (c.0, c.1)).collect()
+    // (only from the side the start walks to without crossing the line: the other side is past it, vermilion-2)
+    let reached = walked_from(game.position, |c| !line.contains(&c) && free(c));
+    let mut cells = enterable(&line, free, |c| reached.contains(&c));
+    if cells.is_empty() {
+        cells = enterable(&line, free, |_| true);
+    }
+    cells.into_iter().filter(|&c| c != ahead).map(|c| (c.0, c.1)).collect()
 }
 
 /// A scene that walks into a trigger line (`<map>: <trigger's name> (walk into the line)`) starts before the line where this world has
@@ -1173,7 +1193,10 @@ fn walked_into(about: &str, session: &Session, game: &mut Game, world: &World) {
     let event: Vec<Cell> = people.coords.iter().filter(|c| c.script.ends_with(name)).map(|c| c.at).collect();
     let near = |c: &Cell| (c.0 - game.position.0).abs() + (c.1 - game.position.1).abs();
     let asked = ENTER_AT.get().map(|(x, y)| Cell(x, y)).filter(|c| event.contains(c));
-    let cells: Vec<Cell> = asked.or_else(|| event.iter().copied().min_by_key(|c| (map.elevation(*c) == 1, event.first() != Some(c), near(c)))).into_iter().collect();
+    // (a cell stepped onto from the side the start walks to, without crossing the line, goes first: the other side is past it)
+    let walks = walked_from(game.position, |c| !event.contains(&c) && map.terrain_walkable(c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state)));
+    let past = |c: &Cell| ![game.facing, Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().any(|d| walks.contains(&Cell(c.0 - d.0, c.1 - d.1)));
+    let cells: Vec<Cell> = asked.or_else(|| event.iter().copied().min_by_key(|c| (map.elevation(*c) == 1, past(c), event.first() != Some(c), near(c)))).into_iter().collect();
     // (nor on a trigger of another name: a step along its own line fires nothing, ssanne_2f_corridor-3)
     let free = |c: Cell| map.terrain_walkable(c) && !people.coords.iter().any(|t| t.at == c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
     // (before the line on a cell no trainer watches, where there is one; a start that stands there already stays)
@@ -1181,7 +1204,8 @@ fn walked_into(about: &str, session: &Session, game: &mut Game, world: &World) {
     let unseen = |c: Cell| free(c) && !seen.contains(&c);
     // (where no side of that cell is off every line, one steps in from another line's cell, as from FireRed's own road, vermilion-2)
     let from_line = |c: Cell| map.terrain_walkable(c) && !event.contains(&c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
-    if let Some((at, facing)) = before_trigger(&cells, game.position, game.facing, unseen).or_else(|| {
+    let comes = |c: Cell| unseen(c) && walks.contains(&c);
+    if let Some((at, facing)) = before_trigger(&cells, game.position, game.facing, comes).or_else(|| {
         let stays = cells.contains(&game.position.offset(game.facing)) && unseen(game.position);
         (!stays).then(|| before_trigger(&cells, game.position, game.facing, free).or_else(|| before_trigger(&cells, game.position, game.facing, from_line))).flatten()
     }) {
@@ -1428,12 +1452,22 @@ mod tests {
     #[test]
     fn a_trigger_line_is_entered_at_every_cell_a_player_can_step_onto() {
         let row = [Cell(3, 5), Cell(4, 5), Cell(5, 5), Cell(4, 5)];
-        assert_eq!(enterable(&row, |_| true), vec![Cell(3, 5), Cell(4, 5), Cell(5, 5)], "each once");
-        assert_eq!(enterable(&row, |c| c != Cell(5, 5)), vec![Cell(3, 5), Cell(4, 5)], "not a wall's cell");
-        assert_eq!(enterable(&row, |c| row.contains(&c)), vec![], "only the line's own cells are free: nothing to step from");
+        assert_eq!(enterable(&row, |_| true, |_| true), vec![Cell(3, 5), Cell(4, 5), Cell(5, 5)], "each once");
+        assert_eq!(enterable(&row, |c| c != Cell(5, 5), |_| true), vec![Cell(3, 5), Cell(4, 5)], "not a wall's cell");
+        assert_eq!(enterable(&row, |c| row.contains(&c), |_| true), vec![], "only the line's own cells are free: nothing to step from");
         let block: Vec<Cell> = (0..3).flat_map(|x| (0..3).map(move |y| Cell(x, y))).collect();
-        assert_eq!(enterable(&block, |_| true).len(), 8, "the middle is reached only across the line");
+        assert_eq!(enterable(&block, |_| true, |_| true).len(), 8, "the middle is reached only across the line");
         assert_eq!(line_name("vermilion: CheckTicketRight (walk into the line), at the start of leg K03"), Some("CheckTicketRight"));
+    }
+
+    #[test]
+    fn a_line_is_entered_from_the_side_the_start_walks_to() {
+        // (a pier: the line is row 1, somebody stands north of its east end, and south of the line lies what the line shuts off)
+        let line = [Cell(0, 1), Cell(1, 1), Cell(2, 1)];
+        let free = |c: Cell| (0..3).contains(&c.0) && (0..3).contains(&c.1) && c != Cell(2, 0);
+        let walks = walked_from(Cell(0, 0), |c| !line.contains(&c) && free(c));
+        assert_eq!(walks, [Cell(0, 0), Cell(1, 0)].into_iter().collect(), "not across the line");
+        assert_eq!(enterable(&line, free, |c| walks.contains(&c)), vec![Cell(0, 1), Cell(1, 1)], "not the end reached only from past it");
     }
 
     #[test]
