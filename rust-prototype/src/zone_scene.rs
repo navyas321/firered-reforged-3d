@@ -82,6 +82,25 @@ pub(super) struct ZoneModel;
 #[derive(Component)]
 pub(super) struct Stood(pub String);
 
+/// A new piece of a zone that only meets the place stood on, not given its scene yet: its file and whether it is that zone's own model.
+#[derive(Component)]
+pub(super) struct ZoneLater(Handle<Scene>, bool);
+
+/// The pieces one frame gives their scenes; a zone's own model is the only thing in its frame.
+const ROOTS_A_FRAME: usize = 8;
+
+/// The frame's share of the waiting pieces (design crossing-pause, card C): a walk over a border asks no frame for a whole map's scenes.
+/// The zones' own models first (the ground), then what stands nearest him.
+pub(super) fn give_zone_scenes(mut c: Commands, waiting: Query<(Entity, &ZoneLater, &Transform)>, s: Res<Simulation>) {
+    let him = Vec2::new(s.game.position.0 as f32 + 0.5, s.game.position.1 as f32 + 0.5);
+    let mut order: Vec<_> = waiting.iter().map(|(e, later, at)| (!later.1, at.translation.xz().distance(him), e, later)).collect();
+    order.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let share = if order.first().is_some_and(|first| !first.0) { 1 } else { ROOTS_A_FRAME };
+    for (_, _, e, later) in order.into_iter().take(share) {
+        c.entity(e).insert(SceneRoot(later.0.clone())).remove::<ZoneLater>();
+    }
+}
+
 /// The piece that is the room's own model (its walls, beams and ceiling), not one of the things that stand in it.
 #[derive(Component)]
 pub(super) struct ZoneShell;
@@ -322,7 +341,13 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     }
                     let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
                     let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
-                    let mut root = c.spawn((super::presentation::geo(), ZonePiece(super::presentation::map_tag(&m.id)), Stood(key), SceneRoot(scene), at));
+                    let mut root = c.spawn((super::presentation::geo(), ZonePiece(super::presentation::map_tag(&m.id)), Stood(key), at, Visibility::default()));
+                    // What stands on his own place is given at once; a neighbour's waits its turn (`give_zone_scenes`).
+                    if beside {
+                        root.insert(ZoneLater(scene, p.file == model));
+                    } else {
+                        root.insert(SceneRoot(scene));
+                    }
                     if p.file == model {
                         root.insert(ZoneShell);
                     }
@@ -887,7 +912,7 @@ mod tests {
             .init_resource::<fade::Fade>()
             .add_systems(Startup, presentation::setup)
             // the field's own updates stand before the rebuild and ask for a redraw
-            .add_systems(Update, (presentation::keep_scenes, |mut s: ResMut<Simulation>, still: Option<Res<HeldStill>>| s.dirty |= still.is_none(), presentation::rebuild).chain());
+            .add_systems(Update, (presentation::keep_scenes, |mut s: ResMut<Simulation>, still: Option<Res<HeldStill>>| s.dirty |= still.is_none(), presentation::rebuild, give_zone_scenes).chain());
         let server = app.world().resource::<AssetServer>().clone();
         app.insert_resource(models::Catalog::empty(server));
         for _ in 0..5 {
@@ -1782,6 +1807,31 @@ mod tests {
         for (now, was) in after.iter().zip(&before) {
             assert_eq!(now.2 - was.2, Vec3::new(0., 0., 40.), "{}: moved with the origin", now.0);
         }
+    }
+
+    /// A walk over a border asks no frame for a whole map's scenes: a zone's model alone, then a frame's share of pieces, nearest him first.
+    #[test]
+    fn a_frame_gives_no_more_zone_scenes_than_its_share_and_the_nearest_first() {
+        let dir = firered_native_prototype::TestPath::new(format!("zone-share-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(dir.join("world").join("models")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let (mut app, _dir) = five_frames_of(world, "pallet", Default::default(), dir);
+        let him = app.world().resource::<crate::Simulation>().game.position;
+        let at = |far: usize| Transform::from_xyz(him.0 as f32 + 0.5 + far as f32, 0., him.1 as f32 + 0.5);
+        let w = app.world_mut();
+        let pieces: Vec<_> = (0..ROOTS_A_FRAME * 2 + 1).rev().map(|far| w.spawn((ZoneLater(Handle::default(), false), at(far))).id()).collect();
+        let model = w.spawn((ZoneLater(Handle::default(), true), at(500))).id();
+        let given = |app: &App| pieces.iter().filter(|e| app.world().get::<SceneRoot>(**e).is_some()).count();
+        app.update();
+        assert!(app.world().get::<SceneRoot>(model).is_some(), "the ground comes first");
+        assert_eq!(given(&app), 0, "a zone's model is the only thing in its frame");
+        app.update();
+        assert_eq!(given(&app), ROOTS_A_FRAME);
+        assert!(app.world().get::<SceneRoot>(*pieces.last().unwrap()).is_some(), "the piece beside him is among the first");
+        assert!(app.world().get::<SceneRoot>(pieces[0]).is_none(), "the farthest waits");
+        app.update();
+        app.update();
+        assert_eq!(given(&app), pieces.len(), "and all stand in the end");
     }
 
     #[test]
