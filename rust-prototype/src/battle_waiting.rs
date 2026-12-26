@@ -171,6 +171,21 @@ pub struct Pose {
     pub fov: f32,
 }
 
+/// The least height of the eye over the arena's floor, metres (`battle_sight`'s EYE_HEIGHT).
+const OVER_FLOOR: f32 = 0.5;
+
+/// `pose` with its eye no lower than the arena's lawn allows, still aimed through the point `ahead` metres along its own view. Some
+/// of Let's Go's clips stand a hand under the floor, where the grass covers the picture.
+pub fn off_the_floor(pose: Pose, ahead: f32) -> Pose {
+    if pose.eye[1] >= OVER_FLOOR {
+        return pose;
+    }
+    let eye = [pose.eye[0], OVER_FLOOR, pose.eye[2]];
+    let to: [f32; 3] = std::array::from_fn(|a| pose.eye[a] + pose.forward[a] * ahead - eye[a]);
+    let long = to.iter().map(|v| v * v).sum::<f32>().sqrt();
+    Pose { eye, forward: to.map(|v| v / long), fov: pose.fov }
+}
+
 /// The clips of `battle/waiting.json` that can be played, by name; none for a text that is not the table.
 pub fn parse(text: &str) -> Vec<Clip> {
     #[derive(serde::Deserialize)]
@@ -391,6 +406,21 @@ impl Waiting {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_waiting_clip_never_puts_the_eye_under_the_floor() {
+        let low = Pose { eye: [-1.86, -0.021, 0.73], forward: [0.8, 0.15, 0.58], fov: 0.8 };
+        let long = low.forward.iter().map(|v| v * v).sum::<f32>().sqrt();
+        let low = Pose { forward: low.forward.map(|v| v / long), ..low };
+        let up = off_the_floor(low, 8.);
+        assert!(up.eye[1] >= OVER_FLOOR, "the eye at {}", up.eye[1]);
+        assert_eq!((up.eye[0], up.eye[2], up.fov), (low.eye[0], low.eye[2], low.fov));
+        let aim: [f32; 3] = std::array::from_fn(|a| low.eye[a] + low.forward[a] * 8.);
+        let far = (0..3).map(|a| (aim[a] - up.eye[a]).powi(2)).sum::<f32>().sqrt();
+        assert!((0..3).all(|a| (up.eye[a] + up.forward[a] * far - aim[a]).abs() < 0.001), "still aimed at {aim:?}: {up:?}");
+        let high = Pose { eye: [0., 1.2, 3.], ..low };
+        assert_eq!(off_the_floor(high, 8.), high);
+    }
+
     /// Between two frames of a clip the camera has turned part of the way, as it has moved part of the way: 30 degrees between
     /// two frames is 15 half-way, by the shorter arc whichever sign the file's quaternion has.
     #[test]
