@@ -276,3 +276,15 @@ def test_the_other_sides_trainer_can_be_put_out_of_sight_alone():
         assert made.lacks(move, {}, {}) == ['step trainers_other']
     finally:
         made.lg_particles.ON = on
+
+
+def test_a_motion_config_neither_game_holds_holds_no_move_back_and_can_be_switched_off():
+    move = bd.convert([command(32, 'PokemonSetAnimationConfig', trg='0', cfgfile='a.gfbanmcfg', pakfile='a.gfpak')], 291)
+    assert [u['code'] for u in move['unread']] == ['PokemonSetAnimationConfig']
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'animation_config'}
+        assert made.lacks(move, {}, {}) == ['unread PokemonSetAnimationConfig']
+    finally:
+        made.lg_particles.ON = on
