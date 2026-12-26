@@ -27,16 +27,30 @@ def their_floor(place):
     return {(x, y) for y in range(len(place["tiles"])) for x in range(width) if not (place["cells"][y * width + x] >> 10) & 3}
 
 
-def paired(place, cells, walked):
-    """-> (FireRed's rooms, the made floor's pieces, {room: piece}) of each room whose warps all lie in one made piece."""
-    theirs, ours = parts(their_floor(place)), parts(walked)
+def paired(place, cells, walked, doors=None):
+    """-> (FireRed's rooms, the made floor's pieces, {room: piece}) of each room whose warps all lie in one made piece, and, `doors` being the key doors' cells and doorways (gates.by_rooms),
+    of each room on the other side of a door from such a one; every door is shut."""
+    doors = doors or {}
+    shut = {tuple(c) for row in doors.values() for c in row["cells"]}
+    theirs, ours = parts(their_floor(place) - set(doors)), parts(set(walked) - shut)
     got = {}
     for w in place.get("warps", []):
         ident = "warp:%d,%d" % tuple(w["at"])
         room, piece = of(tuple(w["at"]), theirs), of(tuple(cells[ident]), ours) if ident in cells else set()
         if len(room) == 1 and len(piece) == 1:
             got.setdefault(min(room), set()).update(piece)
-    return theirs, ours, {r: min(p) for r, p in got.items() if len(p) == 1}
+    pair = {r: min(p) for r, p in got.items() if len(p) == 1}
+    while True:      # a room behind a key door: the other side of a paired one, FireRed's and the made floor's alike
+        more = {}
+        for c, row in doors.items():
+            sides, mine = of(c, theirs), set().union(*(of(tuple(x), ours) for x in row["cells"]))
+            known = [r for r in sides if r in pair and pair[r] in mine]
+            if len(sides) == 2 and len(mine) == 2 and len(known) == 1:
+                more[min(sides - set(known))] = min(mine - {pair[known[0]]})
+        more = {r: p for r, p in more.items() if r not in pair}
+        if not more:
+            return theirs, ours, pair
+        pair.update(more)
 
 
 def run_together(place, cells, walked):
@@ -48,12 +62,12 @@ def run_together(place, cells, walked):
     return [sorted(rooms) for rooms in by.values() if len(rooms) > 1]
 
 
-def own(place, cells, walked, triggers=(), held=()):
+def own(place, cells, walked, triggers=(), held=(), doors=None):
     """One who lies in another room's piece goes to his own room's, as far from its way as FireRed has him, on the nearest free walked cell
     that shuts nothing off. Moves `cells` and the lines of `triggers`; -> the events moved. Out of doors nobody is parted by warps."""
     if place.get("map_type") in OUTDOORS:
         return []
-    theirs, ours, pair = paired(place, cells, walked)
+    theirs, ours, pair = paired(place, cells, walked, doors)
     wrong = {piece: room for room, piece in pair.items()}
     out = []
     warps = [(tuple(w["at"]), "warp:%d,%d" % tuple(w["at"])) for w in place.get("warps", [])]
@@ -67,8 +81,10 @@ def own(place, cells, walked, triggers=(), held=()):
         room = min(room)
         if pair[room] in piece or not any(wrong.get(p, room) != room for p in piece):
             continue
-        way = min((w for w in warps if w[1] in cells and room in of(w[0], theirs)), key=lambda w: abs(w[0][0] - at[0]) + abs(w[0][1] - at[1]))
-        want = tuple(cells[way[1]][k] + at[k] - way[0][k] for k in (0, 1))
+        ways = [(w, cells[i]) for w, i in warps if i in cells and room in of(w, theirs)]
+        ways += [(c, tuple(row["cells"][0])) for c, row in (doors or {}).items() if room in of(c, theirs)]
+        way = min(ways, key=lambda w: abs(w[0][0] - at[0]) + abs(w[0][1] - at[1]))
+        want = tuple(way[1][k] + at[k] - way[0][k] for k in (0, 1))
         floor = ours[pair[room]]
         taken = {tuple(c) for i, c in cells.items() if i != ident} | {tuple(c) for c in held}
         lines = [t for t in triggers if ident in t["events"]]

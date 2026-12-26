@@ -1,4 +1,5 @@
 {"zone": "t003r0101", "firered": "pewter_museum", "rows": [
  {"block": [[20, 4], [20, 5], [21, 5]], "what": "let's go's own", "why": "the lone case one walked through; (21, 4) stays, the journal sign is read from it"},
- {"event": "npc:4", "cell": [21, 5]}
+ {"event": "npc:4", "cell": [21, 5]},
+ {"line": ["trigger:12,5", "trigger:13,5", "trigger:14,5"], "cells": [[14, 7], [14, 8], [14, 9], [14, 10], [15, 7], [16, 7], [17, 7]], "why": "the ticket is asked on the way past the counter, no wall of ours: inside the front door the scene fired on the first step"}
  ]}
