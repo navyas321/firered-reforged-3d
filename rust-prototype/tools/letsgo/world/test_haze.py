@@ -45,3 +45,10 @@ def test_the_seafoam_floors_hold_the_pale_veil_read_off_their_frames():
         assert fog and fog['near'] < 10 < fog['far'], zone      # nothing on screen is clear of it
         red, green, blue = fog['colour']
         assert red < green <= blue and green > 0.7, 'pale cyan: %s' % zone
+
+
+def test_the_forest_s_veil_adds_no_red():
+    """BUG-06b96b5f: Let's Go's darkest tenth keeps its red with distance (12 near, 11 far) as green and blue are lifted; a red of
+    59 would lift the far darks to about 32."""
+    red = haze.rows()['forest001']['colour'][0]
+    assert red <= 12.5 / 255, red
