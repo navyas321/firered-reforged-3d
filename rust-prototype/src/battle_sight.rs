@@ -465,14 +465,15 @@ mod tests {
     fn a_piece_at_the_lens_goes_only_when_no_place_will_do_with_it() {
         let foe = [mon(-2.2, 0.7)];
         let mut sight = Sight::default();
-        sight.add_piece(block(Vec3::new(-0.3, 0., 3.), Vec3::new(0.3, 3., 3.4)), Vec3::new(0., 0., 3.2), Vec3::ZERO, true);
+        // (2 m before the eye, the design's case: the rule takes pieces within 2.5)
+        sight.add_piece(block(Vec3::new(-0.3, 0., 3.8), Vec3::new(0.3, 3., 4.2)), Vec3::new(0., 0., 4.), Vec3::ZERO, true);
         let (_, off) = search_hiding(&sight, VIEW, |v, off| sight.clear_off(v, &foe, &[], &foe, 0., off)).unwrap();
         assert!(off.is_empty(), "a place beside it is clear: nothing is taken away");
         let (found, off) = search_hiding(&sight, VIEW, |v, off| v.eye == EYE && sight.clear_off(v, &foe, &[], &foe, 0., off)).unwrap();
         assert_eq!((found.eye, off.len()), (EYE, 1), "with no other place it goes");
-        assert_eq!(sight.piece_at(off[0]), Vec3::new(0., 0., 3.2));
+        assert_eq!(sight.piece_at(off[0]), Vec3::new(0., 0., 4.));
         let mut model = Sight::default();
-        model.add_piece(block(Vec3::new(-0.3, 0., 3.), Vec3::new(0.3, 3., 3.4)), Vec3::ZERO, Vec3::ZERO, false);
+        model.add_piece(block(Vec3::new(-0.3, 0., 3.8), Vec3::new(0.3, 3., 4.2)), Vec3::ZERO, Vec3::ZERO, false);
         assert!(model.at_lens(EYE).is_empty(), "a zone's own model never goes");
     }
 

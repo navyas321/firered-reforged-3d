@@ -18136,11 +18136,18 @@ pub(crate) mod tests {
         for (way, said) in [("flinch", "flinched"), ("sleep", "asleep"), ("paralysis", "paralyzed")] {
             // (full paralysis is one turn in four: the first seed that draws it)
             let stopped = (1..200).find_map(|seed| {
-                let (mut b, d2) = engine_battle(&d, &all, seed, &["MOVE_FLY", "MOVE_GROWL"], &["MOVE_GROWL"]);
+                let (mut b, d2) = engine_battle(&d, &all, seed, &["MOVE_FLY", "MOVE_GROWL"], &["MOVE_GROWL", "MOVE_TWISTER"]);
+                b.mons[0].stats[0] = 999;
+                b.mons[0].hp = 999;
+                b.locked_move[1] = Some("MOVE_GROWL".into());
                 b.play(&d2, 0).unwrap();
                 assert_ne!(b.mons[0].status3 & (1 << 6), 0, "{way}: up in the air");
                 match way {
-                    "flinch" => b.mons[0].status2 |= 1 << 3,
+                    // (a flinch is this turn's: a faster foe's TWISTER, which reaches one in the air)
+                    "flinch" => {
+                        b.mons[1].stats[3] = 999;
+                        b.locked_move[1] = Some("MOVE_TWISTER".into());
+                    }
                     "sleep" => b.mons[0].status = 3,
                     _ => b.mons[0].status |= 1 << 6,
                 }
