@@ -37,6 +37,23 @@ def test_the_block_lists_the_clips_that_move_a_face():
     assert bu.face_clips(parts + [dict()]) == 2
 
 
+def test_a_kind_with_no_numbered_mouth_takes_the_mouth_its_roar_holds_longest():
+    """These packs hold no mouth01: the mouth a cry shows is the cell the kind's own roar clip holds longest, away from rest."""
+    roar = Held(7, [0.0] * 5 + [0.0025] * 3 + [0.005] * 10 + [0.0] * 20)
+
+    def part(mouth, roar):
+        v = bdsp_faces.values(ANIM['ColorUVTranslate'], {}, HOLDS, mouth, {}, roar)
+        shifts = {k: ey.closed_step((0.0, 0.0), at) or (0.0, 0.0) for k, at in bdsp_faces.wanted(v).items()}
+        return bdsp_faces.face((0.0, 0.0), (1.0, 1.0), v, shifts)
+    assert part(None, roar)['mouth'] == {'1': [0.0, 0.0], '2': [0.0, -0.5]}
+    assert part(HOLDS, roar)['mouth'] == {'1': [0.0, 0.0], '2': [0.0, -0.25], '3': [0.0, -0.5]}, 'numbered mouths stand'
+    assert part(None, Held(7, [0.0] * 30))['mouth'] == {}, 'a roar that keeps it shut'
+    assert part(None, None)['mouth'] == {}
+    assert part(None, roar)['tracks'] == {}, 'the roar is no motion the game plays'
+    brief = bdsp_faces.values(ANIM['ColorUVTranslate'], {}, None, None, {}, Held(7, [0.0] * 5 + [0.0025] + [0.005] * 10))
+    assert len(bdsp_faces.wanted(brief)) == 2, 'a step of one frame asks no cell of its own'
+
+
 def test_cells_are_stacked_one_row_each():
     pics = [ey.Pic('e', 2, 2, [(n, 0, 0, 255)] * 4, (1, 1), 1) for n in range(3)]
     pic, steps = ey.stack_rows(pics)
