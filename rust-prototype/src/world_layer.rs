@@ -2807,7 +2807,8 @@ mod tests {
         world.laid = Some(Arc::new(laid.clone()));
         let stands: crate::Npc = serde_json::from_value(json!({"at": [2, 3], "name": "x", "lines": [], "script": "", "elevation": 3, "movement": "", "graphics": ""})).unwrap();
         world.maps.iter_mut().find(|m| m.id == "town").unwrap().npcs.push(stands);
-        let way = laid.walk(&world, "town", 255, 31, Cell(2, 2), 3).expect("a way of the layer's");
+        // (as the field asks: the player's own cell, and those who stand there now)
+        let way = laid.walk_to(&world, "town", 255, 31, Cell(2, 2), 3, Cell(2, 2), &[Cell(2, 3)]).expect("a way of the layer's");
         let end = way.iter().fold(Cell(2, 2), |at, d| at.offset(*d));
         assert!(end != Cell(2, 2) && end != Cell(2, 3) && (end.0 - 2).abs() + (end.1 - 3).abs() == 1, "beside the one who stands there, and away from where he was: {end:?}");
     }
