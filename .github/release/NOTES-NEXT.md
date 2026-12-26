@@ -40,7 +40,7 @@ Outdoor battles are back on Let's Go's own field with a calm camera, more moves 
 - The ending's closing lines carry no speaker's name, a speaker's name stays on every page of his talk, and nobody is called WOMAN 2 or ROCKET M any more.
 - The Pokémon you ride or walk with stays in the picture until the battle opens.
 - At the Pokémon Center the healing machine and its screen play as in Let's Go: each Pokémon's own ball goes down and its picture rises on the screen.
-- A stat that rises or falls plays Let's Go's own effect, and rain, sun, hail and sandstorm are drawn over the battle.
+- A stat that rises or falls plays Let's Go's own effect.
 - A Pokémon that is hit no longer blinks out of the picture.
 - About thirty more moves play their games' own effects, Bite, Crunch, Double-Edge, Waterfall, Egg Bomb, Explosion, Leech Life and Powder Snow among them.
 - Moves and thrown Poké Balls sit at the right height on small and big Pokémon.
@@ -61,6 +61,9 @@ Outdoor battles are back on Let's Go's own field with a calm camera, more moves 
 - Sea cliffs end as cliffs, with no flat wall or pale strip across them.
 - Battles in the Tanoby chambers are fought in a cave.
 - Vermilion City's Gym is reached only with Cut.
+- Brilliant Diamond's Pokémon open their mouths when they cry.
+- With MAP SCENES off, the game's own people stand on their maps.
+- A swimmer no longer challenges you from the water while you walk the shore.
 
 **Setup**
 
