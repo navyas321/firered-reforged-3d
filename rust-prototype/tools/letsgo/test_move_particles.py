@@ -1494,3 +1494,23 @@ def test_the_reader_asks_each_meshs_program_which_times_it_reads(monkeypatch):
     monkeypatch.setattr(lg_particles, 'times_read', lambda e, vertex: asked.append(vertex))
     lg_particles.read(vfxb(block(), block()))
     assert asked == [None, None]
+
+
+def test_a_child_born_where_its_parents_particle_hits_the_floor():
+    """EARTHQUAKE's stones meet one plane, lose their whole life there and give three bits of dust at the spot (a sub-emitter at
+    the collision, type 1). The parent's record holds that plane's height as `floor`: its child is born as the particle ends
+    there."""
+    sub = {'emitter': {'m_FileID': 0, 'm_PathID': 2}, 'type': 1, 'properties': 0, 'emitProbability': 1.0}
+    def read(floor):
+        parent = system(SubModule={'enabled': True, 'subEmitters': [sub]},
+                        CollisionModule={'enabled': True, 'type': 0, 'm_EnergyLossOnCollision': constant(1.0)})
+        records = [(i, t, bd_particles.emitter(str(i), t)) for i, t in ((1, parent), (2, system()))]
+        if floor is not None:
+            records[0][2]['floor'] = floor
+        return bd_particles.children(records)
+    stone, dust = read(-50.0)
+    assert 'sub-emitter' not in stone.get('unread', ())
+    assert dust['born_of'] == {'emitter': 0, 'at': 1.0, 'hit': True, 'inherit': []}
+    # with no plane read (a world's collision, or particles that bounce on) the child is still not played
+    stone, dust = read(None)
+    assert 'sub-emitter' in stone['unread'] and 'born_of' not in dust
