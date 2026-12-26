@@ -5805,7 +5805,8 @@ pub(super) fn update(
                             // A cell a script names is FireRed's: on a laid zone it is the zone's (world_layer.rs).
                             let mut values = values;
                             if let (true, Some(laid)) = (command.starts_with("setobjectxy"), &simulation.world.laid) {
-                                let to = laid.cell(simulation.world.map(&simulation.game.map), firered_native_prototype::Cell(values[0] as i16 as i32, values[1] as i16 as i32));
+                                let walker = field.actors.object(id as u8 as u16).is_none_or(|a| firered_native_prototype::actors::Data::is_walker(&a.object.graphics));
+                                let to = laid.object_cell(simulation.world.map(&simulation.game.map), firered_native_prototype::Cell(values[0] as i16 as i32, values[1] as i16 as i32), walker);
                                 (values[0], values[1]) = (to.0 as u16, to.1 as u16);
                             }
                             if !field.actors.command(&mut session.state, &command, id, &values)? {

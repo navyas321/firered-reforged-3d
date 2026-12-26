@@ -6,6 +6,7 @@ import re
 import anchors
 import gates as gates_of
 import ledges as fr_drops
+import lines
 import collections
 
 import boulders
@@ -257,10 +258,10 @@ def plan_world(maps, zones, layers, held):
         grids[name] = (walked - shut, _flow(z["ledges"], by_zone.get(name, []), "waterfall" in held))
     for (place, ident), where in cell_of.items():
         events[(place, ident)] = where
-    for layer in layers:  # the game fires a line's cell k with event k * events // cells (world_layer.rs lay_actors): met on its own share
+    for layer in layers:  # the game fires a line's cell k with lines.event_of's event (world_layer.rs line_event): met on its own share
         for line in layer.get("triggers", []):
             for e, ident in enumerate(line["events"]):
-                mine = frozenset(tuple(c) for k, c in enumerate(line["cells"]) if k * len(line["events"]) // len(line["cells"]) == e)
+                mine = frozenset(tuple(c) for k, c in enumerate(line["cells"]) if lines.event_of(k, len(line["events"]), len(line["cells"])) == e)
                 if mine and (layer["firered"], ident) in events:
                     events[(layer["firered"], ident)] = (layer["zone"], mine)
     for layer in layers:  # a clerk or a nurse is talked to across the counter before them (world_layer.rs `counters`)

@@ -145,6 +145,11 @@ impl Data {
         static SET: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
         SET.get_or_init(|| Self::file_source().inanimate.into_iter().collect()).contains(graphics)
     }
+    /// Whether a script sets this one on a walked cell: a person is; a thing is laid where the map's data lays it.
+    pub fn is_walker(graphics: &str) -> bool {
+        // FireRed calls no boat inanimate, and a boat lies on the water.
+        !Self::is_inanimate(graphics) && !graphics.ends_with("SEAGALLOP") && !graphics.ends_with("SS_ANNE")
+    }
     /// FireRed's own actor data as the file has it, before the game's own scenes' people are merged in.
     pub fn file_source() -> Self {
         serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/actors.json"))).expect("Original actor data")
@@ -1799,6 +1804,15 @@ pub fn hop_lift(frame: u16) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    /// BUG (Cinnabar, 12-26): FireRed does not call its ferry inanimate, so the boat was set on a walked cell and sailed over the lawn.
+    #[test]
+    fn a_boat_is_set_where_the_map_lays_it_and_a_person_on_a_walked_cell() {
+        for thing in ["OBJ_EVENT_GFX_SEAGALLOP", "OBJ_EVENT_GFX_SS_ANNE", "OBJ_EVENT_GFX_ITEM_BALL"] {
+            assert!(!super::Data::is_walker(thing), "{thing}");
+        }
+        assert!(super::Data::is_walker("OBJ_EVENT_GFX_BILL"));
+    }
+
     /// Of FireRed's WORKER_M, the ones who serve across a counter are drawn as the Mart's clerk and every other one stays the engineer.
     // FireRed's list comes to RED from the north and ends walking in place east: BLUE west of him, looking at him. A made row whose
     // side is shut puts BLUE north of RED; both turn to each other.
