@@ -105,6 +105,13 @@ fn stepped_onto<T: PartialEq>(set_down: &mut Option<T>, here: &T) -> bool {
     set_down.is_none()
 }
 
+/// The name on an ordinary trainer's box: class and name, as FireRed's own challenge line has them (YOUNGSTER BEN). The leaders,
+/// the ELITE FOUR, the CHAMPION, the rival and TEAM ROCKET's boss keep the names they are known by.
+fn trainer_tag(trainer: &firered_native_prototype::core::Trainer) -> Option<String> {
+    let known = ["LEADER", "ELITE FOUR", "CHAMPION", "RIVAL", "BOSS"].contains(&trainer.cls.as_str());
+    (!known && !trainer.cls.is_empty() && !trainer.name.is_empty()).then(|| format!("{} {}", trainer.cls, trainer.name))
+}
+
 /// Whom a script names by its command (D-569): the person an `applymovement` moves or a `turnobject` turns; nothing else names anyone.
 fn host_speaker(map: &firered_native_prototype::Map, host: &Host) -> Option<String> {
     match host {
@@ -4751,6 +4758,10 @@ pub(super) fn update(
         field.script_label = script.clone();
         field.name_auto = name == SPEAKER_FROM_SCRIPT;
         field.name = if field.name_auto { person_name(simulation.world.map(&simulation.game.map), field.selected).unwrap_or_default() } else { name };
+        // A trainer whose own battle names him wears that name, talked to or coming up to the player, and keeps it through his script.
+        if let Some(tag) = field.trainer_of(&script).and_then(|t| session.data.trainer(t)).and_then(trainer_tag) {
+            (field.name, field.name_auto) = (tag, false);
+        }
         match Vm::start(&field.data, &script) {
             Ok(mut vm) => {
                 // InitScriptContext clears locals/stack, but preserves comparisonResult.
@@ -9325,6 +9336,23 @@ pub(crate) mod trainer_battle_tests {
             assert!(!line.contains("Original map scene"), "{line}");
         }
     }
+    /// BUG-5e1a7b93: over every person of world.json whose script battles a trainer.
+    #[test]
+    fn an_ordinary_trainer_s_box_names_his_class_and_name() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let field = firered_native_prototype::field::Data::source();
+        let core = firered_native_prototype::core::Data::source();
+        let tags: Vec<String> = world.maps.iter().flat_map(|m| &m.npcs)
+            .filter_map(|n| Vm::start(&field, &n.script).ok().and_then(|vm| vm.peek_trainer(&field)))
+            .filter_map(|t| core.trainer(t)).filter_map(trainer_tag).collect();
+        assert!(tags.len() > 200, "{}", tags.len());
+        for tag in &tags {
+            let last = tag.rsplit(' ').next().unwrap_or("");
+            assert!(tag.contains(' ') && last.len() > 1 && !last.chars().any(|c| c.is_ascii_digit()), "{tag:?}");
+        }
+        assert!(tags.iter().any(|t| t == "YOUNGSTER BEN") && !tags.iter().any(|t| t.starts_with("LEADER ")), "{:?}", &tags[..8]);
+    }
+
     /// D-569 (the owner: "that original map scene as the speaker in a LOT of places"): a scene that starts by itself names who speaks from its own
     /// script, as the game plays it: the Vermilion pier's ticket check gives the SAILOR it turns, a trainer's sighting gives the trainer's class, a
     /// sign (no person in it) gives no tag.
