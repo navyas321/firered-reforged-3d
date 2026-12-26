@@ -161,8 +161,14 @@ pub(super) struct Stages {
     /// Its send-out and entrance tracks (the same file).
     views: Vec<battle_waiting::Clip>,
 }
-/// The weather's standing effect is drawn on the field and its own sequences play (a switch: off, a weather is its lines alone).
-pub(super) const BATTLE_WEATHER: bool = true;
+/// Each weather's standing effect is drawn on the field and its own sequences play: one switch a kind, in the order sun, rain,
+/// hail, sandstorm (`ShowEvent::WeatherChanged`'s 1 to 4). Off, that weather is its lines alone.
+pub(super) const BATTLE_WEATHER: [bool; 4] = [true; 4];
+
+/// Whether weather `kind` is shown under `switches`; none (0) is not.
+pub(super) fn weather_on(kind: u8, switches: [bool; 4]) -> bool {
+    usize::from(kind).checked_sub(1).and_then(|k| switches.get(k)).copied().unwrap_or(false)
+}
 
 #[derive(Component)]
 pub(super) struct StagePart;

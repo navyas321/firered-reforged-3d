@@ -2317,12 +2317,19 @@ const STATUS_FILES: [(&str, &str); 7] = [
 /// (`stat_way`).
 const STAT_FILES: [(&str, &str); 2] = [("es008", "STAT_UP"), ("es009", "STAT_DOWN")];
 
-/// A stat change plays its game's own effect in place of FireRed's stripes (a switch: off, the stripes are back).
-const STAT_CHANGE_OWN: bool = true;
+/// A stat change plays its game's own effect in place of FireRed's stripes: one switch for a rise, one for a fall (off, that
+/// way's stripes are back).
+const STAT_CHANGE_OWN: [bool; 2] = [true; 2];
 
 /// The name of `STAT_FILES` a stat look's id plays; None for any other id.
 fn stat_way(id: &str) -> Option<&'static str> {
-    crate::move_looks::is_stat_look(id).then(|| if id.starts_with("STAT_DOWN") { "STAT_DOWN" } else { "STAT_UP" }).filter(|_| STAT_CHANGE_OWN)
+    stat_way_under(id, STAT_CHANGE_OWN)
+}
+
+/// `stat_way` under the switches `own` (a rise, a fall).
+fn stat_way_under(id: &str, own: [bool; 2]) -> Option<&'static str> {
+    let down = id.starts_with("STAT_DOWN");
+    (crate::move_looks::is_stat_look(id) && own[usize::from(down)]).then_some(if down { "STAT_DOWN" } else { "STAT_UP" })
 }
 
 /// Brilliant Diamond's weather sequences, under the names FireRed asks its turn ends by (and the end's, which FireRed has none

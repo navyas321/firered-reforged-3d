@@ -19,7 +19,7 @@ fn asked(weather: u8, shown: bool) -> Option<&'static str> {
         4 => "sand",
         _ => return None,
     };
-    (shown && battle_stage::BATTLE_WEATHER).then_some(name)
+    (shown && battle_stage::weather_on(weather, battle_stage::BATTLE_WEATHER)).then_some(name)
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]

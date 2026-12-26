@@ -411,6 +411,11 @@ pub(super) fn is_weather_look(id: &str) -> bool {
     (0..5).any(|k| weather_sequence(k) == id)
 }
 
+/// Whether a weather sequence's look is switched off: the kind it names, or for the end's the kind that ended.
+pub(super) fn weather_held(id: &str, ended: u8, switches: [bool; 4]) -> bool {
+    (0..5u8).find(|&k| weather_sequence(k) == id).is_some_and(|k| !crate::battle_stage::weather_on(if k == 0 { ended } else { k }, switches))
+}
+
 /// event_sounds before the side's pan.
 fn plain_event_sounds(e: &ShowEvent) -> Vec<Beat> {
     let hook = |h: &'static str| Beat::Sound(Ask::Hook(h), 0.);
@@ -1387,6 +1392,8 @@ pub(super) struct Player {
     pub second_look: Option<Look>,
     /// The weather's kind the stage shows (`Beat::Weather`).
     pub weather: u8,
+    /// The kind that last ended, which its end's sequence is switched by.
+    pub weather_ended: u8,
     /// How long the next sparkle waits (a send-out with a light says when the Pokemon was first seen).
     sparkle_wait: Option<f32>,
     queue: VecDeque<Beat>,
@@ -2180,7 +2187,7 @@ impl Player {
                 if self.battle_scenes == firered_native_prototype::big_moments::Scenes::Off {
                     return;
                 }
-                if is_weather_look(&move_id) && (!crate::battle_stage::BATTLE_WEATHER || firered_native_prototype::made_move::plays(&move_id, false).is_none()) {
+                if is_weather_look(&move_id) && (weather_held(&move_id, self.weather_ended, crate::battle_stage::BATTLE_WEATHER) || firered_native_prototype::made_move::plays(&move_id, false).is_none()) {
                     return;
                 }
                 // The view the battle had comes back when the look ends or is cut (one rule, at the end of a step).
@@ -2319,7 +2326,12 @@ impl Player {
                     b.max = max;
                 }
             }
-            Beat::Weather(kind) => self.weather = kind,
+            Beat::Weather(kind) => {
+                if kind == 0 {
+                    self.weather_ended = self.weather;
+                }
+                self.weather = kind;
+            }
             Beat::Icons(icons) => {
                 for (side, status, _) in icons {
                     if let Some(b) = self.boxes.get_mut(usize::from(side)).and_then(Option::as_mut) {
