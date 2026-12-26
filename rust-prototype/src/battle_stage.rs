@@ -5004,6 +5004,20 @@ mod tests {
         assert_eq!(shown(&app), [true; 5]);
     }
 
+    /// Without the switch there is no test of the spot's: an arena battle's home view is taken as it is, and a move's cut is drawn
+    /// back, raised and tilted by the move's own figures and nothing else (the figures are today's, written out).
+    #[test]
+    fn an_arena_battle_s_views_are_as_they_were() {
+        use super::{big_cut, home_on_field, Frame, Stand, STAGE};
+        let home = (STAGE + Vec3::new(0.9, 1.5, 5.), STAGE + Vec3::new(-0.1, 0.45, -1.));
+        assert_eq!(home_on_field(None, Frame::STAGE, home, &[(STAGE, 1.)]), home);
+        let asked = (STAGE + Vec3::new(0., 1.5, 4.), STAGE + Vec3::Y * 0.5);
+        let one = Stand { feet: STAGE, height: 1., radius: 0.3 };
+        let (eye, look) = big_cut(None, Frame::STAGE, asked, (0.5, 0.2, 0.1), 2., one, STAGE, home);
+        assert!((eye - (asked.1 + (asked.0 - asked.1) * 1.5 + Vec3::Y * 0.4)).length() < 1e-5, "{eye}");
+        assert!((look - (asked.1 + Vec3::Y * 0.2)).length() < 1e-5, "{look}");
+    }
+
     /// An ease between two good views plays only if its steps pass; with a fir in its way the camera cuts instead.
     #[test]
     fn an_ease_plays_only_if_its_frames_pass_else_a_cut() {
