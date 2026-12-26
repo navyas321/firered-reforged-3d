@@ -10,6 +10,57 @@ PARTICLES = 'bin/field/effect/particle'
 BATTLE_PARTICLES = 'bin/battle/waza/particle'
 
 
+# A waterfall (BUG-5e1a7b92): Let's Go's cave water falls as a sheet of its own with sliding pictures. A zone's fall cells place
+# that effect, its two sheet emitters alone, stretched over the cells.
+FALL = 'ef_env_cave_water_fall'
+FALL_FILE = 'bin/field/effect/particle/ef_env_cave/ef_env_cave_water.ptcl'
+FALL_SHEETS = ('basecolor', 'center')
+SHEET = (0.1062, 0.388, 0.2774)      # the sheet as the file places it, in cells: wide, tall, long (its mesh at the particles' unit)
+
+
+def falls_rows(zone):
+    """The effect rows of a zone's waterfalls: one for each block of its fall cells, at the foot's middle (the sheet's own zero), scaled
+    to the block's width, drop and length. The sheet's top lies north, its foot south, as FireRed's falls run."""
+    import made_ground
+    left = dict(made_ground.flights(zone, 'waterfall')) if zone.get('cells') else {}
+    rows = []
+    while left:
+        block, todo = {}, [min(left, key=lambda c: (c[1], c[0]))]
+        while todo:
+            c = todo.pop()
+            if c in left:
+                block[c] = left.pop(c)
+                todo += [(c[0] + dx, c[1] + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+        xs, zs = [x for x, _ in block], [z for _, z in block]
+        wide, long_ = max(xs) - min(xs) + 1, max(zs) - min(zs) + 1
+        # from the water above (the row north of the block) to the water below (the row south of it)
+        level = lambda x, z, other: zone['heights'][z][x] / 100 if 0 <= z < len(zone['heights']) and 0 <= x < len(zone['heights'][z]) else other
+        top = max(level(x, min(zs) - 1, h + climb / 4) for (x, _), (h, climb) in block.items())
+        foot = min(level(x, max(zs) + 1, h - climb / 4) for (x, _), (h, climb) in block.items())
+        if top <= foot:
+            continue
+        rows.append(dict(name=FALL, file=FALL_FILE, at=[min(xs) + wide / 2, round(foot, 4), min(zs) + long_ / 2], turn=0.0,
+                         scale=[round(have / own, 4) for have, own in zip((wide, top - foot, long_), SHEET)]))
+    return rows
+
+
+def add_falls(world):
+    """Each zone file's falls, placed once: a second run changes nothing."""
+    top = os.path.join(world, 'zones')
+    for f in sorted(os.listdir(top)):
+        if not f.endswith('.json'):
+            continue
+        path = os.path.join(top, f)
+        with open(path, encoding='utf-8') as fh:
+            zone = json.load(fh)
+        had = zone.get('effects', [])
+        now = [e for e in had if e['name'] != FALL] + falls_rows(zone)
+        if now != had:
+            zone['effects'] = now
+            with open(path, 'w', encoding='utf-8', newline='\n') as fh:
+                json.dump(zone, fh, separators=(',', ':'))
+
+
 def named(world):
     """{effect name: its particle file in Let's Go's files} of every zone of the made world."""
     top = os.path.join(world, 'zones')
@@ -226,6 +277,7 @@ def make(romfs, world, log=print):
     out_dir = os.path.join(world, 'effects')
     folder = os.path.join(out_dir, 'pictures')
     effects, seen, saved, not_made = {}, {}, {}, []
+    add_falls(world)
     for name, file in sorted(named(world).items()):
         path = os.path.join(romfs, *file.split('/'))
         if not os.path.isfile(path):
@@ -277,7 +329,8 @@ def make(romfs, world, log=print):
             for e, said in zip(laid[key], told):
                 if 'mesh' in e and 'picture' not in e and e['name'] == said['name'] and not said['slots'] and not said.get('unnamed'):
                     e['picture'] = plain(out_dir)
-            effects[name] = {'emitters': [dict(e, set=t['set']) for e, t in zip(laid[key], r['emitters'])]}
+            effects[name] = {'emitters': [dict(e, set=t['set']) for e, t in zip(laid[key], r['emitters'])
+                                          if name != FALL or e['name'] in FALL_SHEETS]}
         except MemoryError:
             raise
         except Exception as e:      # that effect is not drawn; the world stage goes on
