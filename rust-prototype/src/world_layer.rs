@@ -1859,7 +1859,7 @@ mod tests {
         let floor = "pokemon_mansion_2f";
         // The statue's sign is on the cell the script turns its eyes on.
         let layers: Vec<Layer> = serde_json::from_value(json!([
-            {"zone": "mt", "firered": floor, "cells": {"sign:5,4": [0, 3]}, "named": [[8, 0, 3, 3]]}
+            {"zone": "mt", "firered": floor, "cells": {"sign:2,15": [0, 3]}, "named": [[8, 0, 3, 3]]}
         ])).unwrap();
         present.maps = serde_json::from_value(json!([place(floor, json!([]), json!([]))])).unwrap();
         present.respawns.clear();
