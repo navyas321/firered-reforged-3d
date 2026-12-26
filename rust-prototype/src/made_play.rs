@@ -771,6 +771,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if light.is_some() { 3. } else { f32::from(combine as u8) }, f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| s.lie.is_some() && emitter.shift.is_none())) + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), 0.), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), 0.), places: at_second(places), third, turn, third_wrap };
                     TwoColour { particle, picture: image, worn, shine, last, through: s.through, depth: depth.clone(), order: 0. }
             };
+            let mut part = 0;               // an ordered part's number among its file's and emitter's
             let material = if s.file_place.is_none() {
                 made.two.entry(state.clone()).or_insert_with(|| twos.add(build())).clone()
             } else {
@@ -778,6 +779,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                 // (to the millimetre: a material is rewritten only where it changes)
                 let at = (order * 1000.).round() as i32;
                 let nth = ordered.entry((s.file.clone(), s.emitter)).or_default();
+                part = *nth;
                 let key = (s.file.clone(), s.emitter, *nth);
                 *nth += 1;
                 match made.ordered.get_mut(&key) {
@@ -803,7 +805,24 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                 at.7 |= 128;
                 let mut own = twos.get(&material).cloned().expect("the material just made");
                 own.particle.added.x = 6.;
-                made.two.entry(at).or_insert_with(|| twos.add(own)).clone()
+                if s.file_place.is_none() {
+                    return made.two.entry(at).or_insert_with(|| twos.add(own)).clone();
+                }
+                // An ordered part's floor holds that part's order: its own entry, rewritten as the part's is.
+                let stood = (own.order * 1000.).round() as i32;
+                match made.ordered.entry((s.file.clone(), s.emitter, usize::MAX - part)) {
+                    std::collections::hash_map::Entry::Occupied(mut held) => {
+                        let (was, then, handle) = held.get_mut();
+                        if *was != at || *then != stood {
+                            if let Some(worn) = twos.get_mut(handle.id()) {
+                                *worn = own;
+                            }
+                            (*was, *then) = (at, stood);
+                        }
+                        handle.clone()
+                    }
+                    std::collections::hash_map::Entry::Vacant(new) => new.insert((at, stood, twos.add(own))).2.clone(),
+                }
             });
             for own in [Some(material), floor].into_iter().flatten() {
                 match entities_two.next() {

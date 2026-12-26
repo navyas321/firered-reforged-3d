@@ -328,11 +328,13 @@ pub(super) struct TwoColour {
     pub order: f32,
 }
 
-impl Material for TwoColour {
-    fn depth_bias(&self) -> f32 {
-        self.order
-    }
+/// Where a material's part stands in the draw order: its own `order`; the one that holds the picture at zero (`added.x` 6) just
+/// after the part that took from it, which lies where it does.
+fn drawn_at(order: f32, added: f32) -> f32 {
+    order + if added > 5.5 { 0.01 } else { 0. }
+}
 
+impl Material for TwoColour {
     fn fragment_shader() -> ShaderRef {
         SHADER.into()
     }
@@ -348,8 +350,7 @@ impl Material for TwoColour {
     }
 
     fn depth_bias(&self) -> f32 {
-        // (the one that holds the picture at zero is drawn just after the part that took from it, which lies where it does)
-        if self.particle.added.x > 5.5 { 0.01 } else { 0. }
+        drawn_at(self.order, self.particle.added.x)
     }
 
     fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
@@ -795,6 +796,12 @@ mod cut_tests {
 
 #[cfg(test)]
 mod tests {
+    /// The floor of a part that takes away is drawn just after its part, in whatever order that part stands.
+    #[test]
+    fn the_floor_of_an_ordered_part_stands_just_after_it() {
+        assert_eq!((super::drawn_at(2., 5.), super::drawn_at(2., 6.), super::drawn_at(0., 6.)), (2., 2.01, 0.01));
+    }
+
     use super::*;
 
     #[test]
