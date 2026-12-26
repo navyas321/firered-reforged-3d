@@ -173,3 +173,17 @@ def test_a_pond_walked_through_is_a_hollow_with_its_water_under_the_lawn():
     assert got['spots'][0]['at'][1] == -added_cells.BATH / 100
     assert 'bath' not in got, 'its water lies over the sunk floor, under the lawn, not at the rim'
 
+
+
+def test_a_walk_nothing_comes_to_at_the_edge_takes_the_height_of_the_rock_it_lies_in():
+    """Mt. Ember's way up to MOLTRES: four cells FireRed draws walked at the top edge, joined to nothing, lay at 0 and pulled the rock about
+    them down: the way out stood as an upright slab before open sky."""
+    rows = ['##.##', '#####', '#...#', '#.###', '#...#']
+    fm = place(['XX XX', 'XXXXX', 'X   X', 'X XXX', 'X   X'], {(1, 3): STAIRS})
+    fm['warps'] = [{'at': [1, 4], 'map': 'below'}]
+    got = added_cells.table(fm, zone(rows, 'cave'))
+    upper = got['heights'][2][2]
+    assert upper > got['heights'][4][2] and got['heights'][0] == [upper] * 5 and got['heights'][1] == [upper] * 5
+    # on a side another map joins, the walk goes on there: it keeps its own height
+    fm['connections'] = [{'direction': 'north', 'map': 'beyond'}]
+    assert added_cells.table(fm, zone(rows, 'cave'))['heights'][0][2] == 0

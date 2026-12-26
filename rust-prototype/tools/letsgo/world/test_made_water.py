@@ -153,7 +153,8 @@ def test_a_fall_s_water_runs_on_to_the_rock_faces_at_its_sides():
     sheet, band = made_water.shapes(zone, {(1, 1)})
     xs = {p[0] for p, _, _ in sheet}
     assert xs == {0.5, 2.5}, xs
-    assert {a for _, _, a in sheet} == {made_water.ALPHA} and not band, 'no band lies over a fall: its sides are no thinner than its middle'
+    assert {a for _, _, a in sheet} == {made_water.ALPHA}, 'its sides are no thinner than its middle'
+    assert {p[0] for p, _, _ in band} <= {0.5, 2.5}, 'the foam across it ends at the faces too'
     open_side = dict(zone, cells=['#~.', '#..', '#~.'])
     assert {p[0] for p, _, _ in made_water.shapes(open_side, {(1, 1)})[0]} == {0.5, 2.0}, 'no face there: the water keeps the line'
 
@@ -179,8 +180,8 @@ def test_a_fall_s_picture_runs_down_its_slope_and_the_pool_s_stays():
     assert len(sheet) == 6 * 6 and len(fall) == 6 * 6, 'the fall apart from the pools'
     assert all(uv == (x / 6.0, -z / 6.0) for (x, _, z), uv, _ in sheet)
     length = math.hypot(2.0, 1.0)      # two cells, from 3.0 to 2.0
-    for (x, y, z), (u, v), _ in fall:
-        assert u == x / 6.0 and abs(v - length * (z - 1) / 2 / 6.0) < 1e-6, (x, y, z, v)
+    for (x, y, z), (u, v), _ in fall:      # the net lies four times as often across as along: section 12 of the falls design
+        assert u == 4 * x / 6.0 and abs(v - length * (z - 1) / 2 / 6.0) < 1e-6, (x, y, z, v)
 
 
 def test_a_fall_s_water_wears_the_sheet_with_let_s_go_s_current_s_rate(tmp_path, monkeypatch):
@@ -202,9 +203,44 @@ def test_the_pool_wears_its_shore_band_along_a_fall_s_foot_and_the_fall_none_on_
     low = round(2.0 + made_water.BAND_LIFT, 4)
     along = {x for (x, y, z), _, _ in band if y == low and 2.8 <= z <= 3.2}
     assert along >= {0.0, 1.0, 2.0, 3.0}, along
-    assert not [p for p, _, _ in band if 1.0 < p[2] < 2.9 and p[1] > low + made_water.BAND_UP], 'none on its sides or top'
-    third = [p for p, _, _ in band if p[1] == round(2.0 + made_water.BAND_UP, 4) and p[2] < 3]
-    assert third and all(p[2] >= 2.0 for p in third), 'the third row lies up the fall'
+
+
+def test_a_fall_wears_the_shore_band_across_its_lip_and_every_row_line():
+    zone = dict(zone='isle', kind='town', origin=[0, 0], cells=['~~~', '...', '...', '...', '~~~'], floor=['ggg', 'aaa', 'aaa', 'aaa', 'ggg'],
+                floor_kinds={'g': 'grass', 'a': 'waterfall'}, heights=[[300] * 3, [275] * 3, [250] * 3, [225] * 3, [200] * 3])
+    _, band = made_water.shapes(zone, {(x, z) for z in range(5) for x in range(3)})
+    line = lambda z: [c for c in band if abs(c[0][2] - z) < 0.21 and c[0][2] >= z - 1e-6 and c[2] == made_water.BAND_ALPHA and c[1][1] in (0.15, 0.54, 0.85)
+                      and abs(c[0][1] - (3.0 - (c[0][2] - 1) / 3 - 0.0) - made_water.BAND_LIFT) < 1e-3]
+    for z in (1, 2, 3):
+        got = line(z)
+        assert {round(p[0]) for p, _, _ in got} >= {0, 1, 2, 3}, (z, got)
+        assert all(abs(p[2] - (z + 0.2)) < 1e-6 for p, (_, v), _ in got if v == 0.15), 'the crest lies downhill'
+
+
+def test_the_foot_s_foam_covers_the_fall_s_last_row_at_the_picture_s_whole_alpha():
+    zone, wet = _fall_water()
+    _, band = made_water.shapes(zone, wet)
+    foam = [c for c in band if c[2] == made_water.FOAM_ALPHA]
+    slope_at = lambda z: 3.0 - (z - 1) / 2
+    top = [p for p, (_, v), _ in foam if v == 0.85]
+    assert top and all(p[2] == 2.0 and abs(p[1] - slope_at(2) - made_water.BAND_LIFT) < 1e-3 for p in top), top
+    assert made_water.FOAM_ALPHA == 255 and any(a == made_water.BAND_ALPHA for _, _, a in band), 'a bank s band stays thinned'
+
+
+def test_a_fall_s_net_lies_four_times_as_often_across_as_along():
+    zone, wet = _fall_water()
+    fall = []
+    sheet, _ = made_water.shapes(zone, wet, fall=fall)
+    assert all(abs(u - 4 * x / 6.0) < 1e-9 for (x, _, _), (u, _), _ in fall) and all(abs(u - x / 6.0) < 1e-9 for (x, _, _), (u, _), _ in sheet)
+
+
+def test_the_water_step_with_a_fall_s_bands_goes_on_without_a_band_material(tmp_path, monkeypatch):
+    monkeypatch.setattr(make_zone, 'read_source', lambda *a: sea(tmp_path, [('sea_com2', 'FieldWaterShader01')]))
+    monkeypatch.setattr(make_zone.source_, 'locate', lambda romfs, name: ('f', {'room': 'f/' + name}))
+    zone, said = dict(_fall_zone(), water_kind='poolice'), []
+    cells = {(x, z) for z in range(4) for x in range(3)}
+    made_ = make_zone.water_piece('no romfs', str(tmp_path), str(tmp_path), zone, cells, {}, log=said.append)
+    assert made_ and len([line for line in said if 'no foam' in line]) == 1, said
 
 
 def test_the_water_step_runs_to_its_end_over_a_fall_and_twice_gives_the_same_piece(tmp_path, monkeypatch):
