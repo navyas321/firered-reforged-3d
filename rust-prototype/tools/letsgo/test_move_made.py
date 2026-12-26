@@ -1708,3 +1708,37 @@ def test_a_cards_component_scale_shows_that_share_of_its_picture_about_the_middl
     out = bd_particles.component_picture(img, 0.2, 0.2)
     assert out.size == (2, 2) and out.getpixel((0, 1)) == (255, 0, 0, 255)
     assert bd_particles.component_picture(img, -0.2, 0.2).getpixel((1, 1)) == (255, 0, 0, 255), 'below 0 it is mirrored'
+
+
+def marked(at, size=(4, 4)):
+    """A made-up picture, clear but for one red point at `at`."""
+    from PIL import Image
+    img = Image.new('RGBA', size, (0, 0, 0, 0))
+    img.putpixel(at, (255, 0, 0, 255))
+    return img
+
+
+def reds(img):
+    return sorted((x, y) for x in range(img.width) for y in range(img.height) if img.getpixel((x, y))[3])
+
+
+def test_a_component_scale_above_one_repeats_the_picture_from_its_lower_left_corner():
+    """ZAP CANNON's 2 x 2 and MEAN LOOK's 1.5: the card shows the picture that many times, as Unity lays it (from the lower left)."""
+    from moves import bd_particles
+    assert reds(bd_particles.component_picture(marked((1, 2)), 2, 1)) == [(1, 2), (5, 2)]
+    out = bd_particles.component_picture(marked((0, 3)), 1.5, 2)
+    assert out.size == (6, 8) and reds(out) == [(0, 3), (0, 7), (4, 3), (4, 7)]
+
+
+def test_a_sheets_cells_take_the_component_scale_each_by_itself():
+    from moves import bd_particles
+    img = marked((0, 0), (8, 4))
+    img.putpixel((4, 0), (255, 0, 0, 255))
+    assert reds(bd_particles.component_picture(img, -1, 1, across=2)) == [(3, 0), (7, 0)]
+
+
+def test_stretched_cards_and_meshes_take_the_component_scale_as_cards_do():
+    from moves import bd_particles
+    assert all(bd_particles.component_applies(mode, 0.0, 2.0, 1.0) for mode in (0, 1, 4))
+    assert not bd_particles.component_applies(0, 1.5708, 2.0, 1.0), 'a turn is not read for a card'
+    assert not bd_particles.component_applies(5, 0.0, 2.0, 1.0), 'an emitter that draws nothing has no picture to lay'
