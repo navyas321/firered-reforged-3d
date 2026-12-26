@@ -520,7 +520,7 @@ pub(super) fn draw(
     server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    (mut made, scene_depth, mut held, stage, mut cut): (Local<Made>, Option<Res<super::scene_depth::SceneDepth>>, Local<HeldHead>, Option<Res<battle_stage::StageState>>, Local<Cut<([usize; 2], Option<Shot>, Option<Shot>)>>),
+    (mut made, scene_depth, mut held, standing, mut cut): (Local<Made>, Option<Res<super::scene_depth::SceneDepth>>, Local<HeldHead>, Option<Res<battle_stage::StageState>>, Local<Cut<([usize; 2], Option<Shot>, Option<Shot>)>>),
     mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<MadeModel>)>,
     mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<InWorld>)>,
     // In pairs: a system takes sixteen at most.
@@ -627,7 +627,7 @@ pub(super) fn draw(
         // A shot with a nearer body across it gives way: the file's other camera, the shot turned about whom it is placed by,
         // the battle's own view; each of the first two is also asked of the faces about the battle. Chosen once, at the cut.
         let mut turn = None;
-        if let (Some(stage), Some(shot)) = (stage.as_deref(), at.to.filter(|s| !s.own)) {
+        if let (Some(stage), Some(shot)) = (standing.as_deref(), at.to.filter(|s| !s.own)) {
             let named = if shot.who < 2 { [sides[shot.who]; 2] } else { sides };
             let of = |b: usize| stage.bodies.iter().find(|(n, _)| *n == Some(b)).map(|(_, s)| *s);
             if let (Some(a), Some(b)) = (of(named[0]), of(named[1])) {
