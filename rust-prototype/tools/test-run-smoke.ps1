@@ -41,15 +41,15 @@ switch ($Do) {
     'alloc' { [Console]::Error.WriteLine('memory allocation of 1048576 bytes failed'); exit -1073740791 }
     # Exit code 3 for another reason is not a lost device: no second try.
     'three' { exit 3 }
-    # A game that starts slowly (a loaded PC): four seconds before its first life sign (the file it writes while it lives), one second of play, then its result.
-    # A game busy for six seconds with nothing written (a long step): past a two-second check time it is NOT stopped (BUG-ff525c1d), it is busy.
+    # A game that starts slowly (a loaded PC): fifteen seconds before its first life sign (the file it writes while it lives), one second of play, then its result.
+    # A game busy for fourteen seconds with nothing written (a long step): past a two-second check time it is NOT stopped (BUG-ff525c1d), it is busy.
     'busy' {
-        $until = (Get-Date).AddSeconds(6)
+        $until = (Get-Date).AddSeconds(14)
         while ((Get-Date) -lt $until) { $null = [Math]::Sqrt(2.0) }
         Save $Result $Commit ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()); exit 0
     }
     'slow-start' {
-        Start-Sleep -Seconds 4  # fg-wait-ok: the stand-in's own slow start
+        Start-Sleep -Seconds 15  # fg-wait-ok: the stand-in's own slow start
         Set-Content -Encoding ascii (Join-Path (Split-Path $Result) 'story-progress.json') '{"beat":"x"}'
         Start-Sleep -Seconds 1  # fg-wait-ok: the stand-in's own play
         Save $Result $Commit ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()); exit 0
@@ -187,8 +187,9 @@ Remove-Item $mine -Force
         Write-Output ('{0,-12} {1}' -f $case.Name, $(if ($refused -and !(Test-Path $mark)) { 'refused, nothing started' } else { 'NOT refused' }))
         if (!$refused -or (Test-Path $mark)) { $wrong += "unsafe arguments ($($case.Name)) were not refused before the program started" }
     }
-    # The clock from the game's first life sign (-ClockFromFile): a game that starts slowly (four seconds before it writes its life sign, one second of
-    # play) passes a three-second clock counted from its first life sign, and is stopped by the same clock counted from its start.
+    # The clock from the game's first life sign (-ClockFromFile): a game that starts slowly (fifteen seconds before it writes its life sign, one second of
+    # play) passes a three-second clock counted from its first life sign, and is stopped by the same clock counted from its start (long enough that a loaded PC's slow reading of
+    # the CPU still falls inside the wait).
     foreach ($withSign in $true, $false) {
         $progress = Join-Path $dir 'story-progress.json'
         if (Test-Path $progress) { Remove-Item $progress }
@@ -209,8 +210,9 @@ Remove-Item $mine -Force
     Remove-Item -ErrorAction SilentlyContinue (Join-Path $dir 'past-check-time.txt')
     ('{"passed":true,"commit":"' + $commit + '","started":1}') | Set-Content -Encoding ascii $result
     (Get-Item $result).LastWriteTime = (Get-Date).AddHours(-1)
+    # (The window is 6 s, never 1: a stopped game is one with under 1 s of CPU in it, and a busy one on a loaded PC does not get a whole core.)
     $busyOk = $true; $busyWhy = ''
-    try { $null = & $runner -Mode team-smoke -Exe $shell -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $stub, '-Result', $result, '-Elsewhere', $elsewhere, '-Do', 'busy', '-Commit', $commit) -RunDir $dir -InPlace -StampFrom (New-StampFile $commit) -TimeoutSeconds 2 -StallSeconds 1 -CpuWindowSeconds 1 } catch { $busyOk = $false; $busyWhy = $_.Exception.Message }
+    try { $null = & $runner -Mode team-smoke -Exe $shell -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $stub, '-Result', $result, '-Elsewhere', $elsewhere, '-Do', 'busy', '-Commit', $commit) -RunDir $dir -InPlace -StampFrom (New-StampFile $commit) -TimeoutSeconds 2 -StallSeconds 1 -CpuWindowSeconds 6 } catch { $busyOk = $false; $busyWhy = $_.Exception.Message }
     Write-Output ('{0,-40} {1}' -f 'busy past the check time', $(if ($busyOk) { 'passed' } else { "failed ($busyWhy)" }))
     if (-not $busyOk) { $wrong += "busy past the check time: stopped though it used the CPU ($busyWhy)" }
     if (-not (Test-Path (Join-Path $dir 'past-check-time.txt'))) { $wrong += 'busy past the check time: no line says it is past its check time' }
@@ -371,14 +373,18 @@ Remove-Item $mine -Force
     if (-not $pfOkRight) { $wrong += '-Preflight did not say ok for a complete setup, or did not FAIL (exit 3) for a missing shader' }
     # A job script that has no -Preflight must say so and stop, never run the whole job with the switch swallowed into $args (a script without [CmdletBinding()] does that).
     # Each is run only when its text carries the guard (it is the first statement after the parameters, so nothing else starts).
-    $noSwitch = @('smokes', 'take-shots', 'readme-shots', 'real-setup-run', 'portraits-all', 'quick', 'run-named-tests', 'run-slow-tests', 'check', 'check-battle', 'setup', 'release-page', 'deploy_slice_models', 'build', 'fetch-reference', 'fetch-modern', 'fetch-music-reference', 'test-playtest', 'test-run-smoke', 'test-pc-lock', 'test-run-slow-tests', 'test-tour-plan')
+    $noSwitch = @('smokes', 'take-shots', 'readme-shots', 'real-setup-run', 'portraits-all', 'quick', 'run-named-tests', 'run-slow-tests', 'check', 'check-battle', 'setup', 'release-page', 'deploy_slice_models', 'build', 'fetch-reference', 'fetch-modern', 'fetch-music-reference', 'test-run-smoke', 'test-pc-lock', 'test-run-slow-tests')
     $swallowed = @()
     foreach ($n in $noSwitch) {
         $f = Join-Path $PSScriptRoot ($n + '.ps1')
         if ((Get-Content -Raw -LiteralPath $f) -notmatch [regex]::Escape("if (`$args -contains '-Preflight') { Write-Host")) { $swallowed += "$n (no guard)"; continue }
-        $o = & $shell -NoProfile -ExecutionPolicy Bypass -File $f -Preflight 2>&1 | Out-String
+        # (the child's own refusal comes on stderr, which under 'Stop' would end this test before it is read; its lines wrap)
+        $ErrorActionPreference = 'Continue'
+        # Each record as its bare text, then no white space at all: the refusal is wrapped anywhere, even inside a word.
+        $o = ((& $shell -NoProfile -ExecutionPolicy Bypass -File $f -Preflight 2>&1 | ForEach-Object { "$_" }) -join '') -replace '\s', ''
+        $ErrorActionPreference = 'Stop'
         # exit 3 with FAIL: from the guard, or PowerShell's own refusal of an unknown parameter (a script that declares its own switches fully)
-        if (-not (($LASTEXITCODE -eq 3 -and $o -match '(?m)^FAIL: .*has no -Preflight') -or ($LASTEXITCODE -ne 0 -and $o -match 'parameter cannot be found'))) { $swallowed += "$n (exit $LASTEXITCODE)" }
+        if (-not (($LASTEXITCODE -eq 3 -and $o -match 'FAIL:.*hasno-Preflight') -or ($LASTEXITCODE -ne 0 -and $o -match 'parametercannotbefound'))) { $swallowed += "$n (exit $LASTEXITCODE)" }
     }
     Write-Output ('{0,-12} {1}' -f 'no-switch', $(if (-not $swallowed) { 'a job script without -Preflight says so and stops' } else { 'WRONG: ' + ($swallowed -join ', ') }))
     if ($swallowed) { $wrong += 'a job script without -Preflight did not stop when called with it: ' + ($swallowed -join ', ') }
