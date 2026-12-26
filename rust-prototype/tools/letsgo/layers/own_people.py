@@ -168,7 +168,11 @@ def lay_place(people, place, layer, zone, arrivals):
                               and _fits(list({(b[0] + dx, b[1] + dz) for dx, dz in off + ground}), seen, taken, stood, firm, water, lines))
         def nearest():
             everywhere = seen | desk | {(x - dx, z - dz) for x, z in desk for dx, dz in off}
-            return next((b for b in sorted(everywhere, key=lambda c: (abs(c[0] - start[0]) + abs(c[1] - start[1]), c[1], c[0])) if fits(b)), None)
+            return next((b for b in sorted(everywhere, key=lambda c: (floored(c), abs(c[0] - start[0]) + abs(c[1] - start[1]), c[1], c[0])) if fits(b)), None)
+
+        def floored(b):
+            """How many of our desk's parts this base puts on floor one walks: a part of a piece lies on the piece, not before it."""
+            return sum((b[0] + dx, b[1] + dz) in seen for (dx, dz), d in zip(off, on) if d)
 
         base = None
         if len(group) == 1 and not any(on) and _on_the_sea(place, first["at"]):      # a swimmer of ours stands on made water, as FireRed's do
@@ -180,9 +184,12 @@ def lay_place(people, place, layer, zone, arrivals):
             base = nearest()
             taken = full
         base = base or nearest()
-        if base is None and any(on):  # no two cells of a desk free side by side: ours runs back from the one who sits at it
+        if any(on):  # ours runs back from the one who sits at it where that leaves fewer of its cells on floor, or where no two lie side by side
+            side, held_by, flat = off, base, floored(base) if base else None
             off = [(0, -sum(on[:n + 1]) if d else 0) for n, d in enumerate(on)]
             base = nearest()
+            if held_by and (base is None or floored(base) >= flat):
+                off, base = side, held_by
         for p, (dx, dz) in zip(group, off):
             if base is None:
                 left[p["local_id"]] = start  # keeps the game's own guess
