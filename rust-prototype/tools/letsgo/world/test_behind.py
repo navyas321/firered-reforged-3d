@@ -122,3 +122,22 @@ def test_what_is_read_from_the_south_alone_keeps_the_cell_south_of_it():
     zone = dict(cells=['.....'] * 4, doors=[])
     need = behind.needed(zone, [dict(cells={}, acts=[dict(cell=[2, 1], behavior=0x87), dict(cell=[4, 1], behavior=0x9B)])])
     assert (2, 2) in need and (4, 2) not in need
+
+
+def test_a_hidden_item_with_one_land_side_keeps_it_though_water_lies_beside_it():
+    """Cape Brink's hidden item at FireRed (15,13): its only land side is the cell west of it, and the water north of it is no way to press it."""
+    cells = ['######', '~~~~~#', '....##', '######']
+    assert (2, 2) not in behind.closed(cells, {(2, 2)}, {(3, 2)})
+
+
+@pytest.mark.skipif(not os.environ.get('FIRERED_MADE_WORLD'), reason='no made world named')
+def test_cape_brink_s_hidden_item_keeps_its_land_side():
+    with open(os.path.join(os.environ['FIRERED_MADE_WORLD'], 'zones', 'cape_brink.json'), encoding='utf-8') as f:
+        zone = json.load(f)
+    with open(os.path.join(os.environ['FIRERED_MADE_WORLD'], 'layers', 'cape_brink.json'), encoding='utf-8') as f:
+        layer = json.load(f)
+    layers = [layer] + layer.get('also', [])
+    walked = {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c in '.~'}
+    people = {tuple(c) for l in layers for k, c in l.get('cells', {}).items() if k.startswith('npc:')}
+    assert zone['cells'][13][14] == '.'
+    assert (14, 13) not in behind.closed(zone['cells'], walked, behind.needed(zone, layers), people)
