@@ -851,6 +851,18 @@ mod tests {
         assert!(WGSL.contains("fn sphere_at(") && WGSL.contains("p.places.z > 0.5"));
     }
 
+    /// The ice combiner's colour, from Let's Go's own program: a face seen edge on takes the whole rim of the second colour,
+    /// one seen squarely none; the first picture mixes the second colour (three quarters of it) into the first.
+    #[test]
+    fn the_ice_combiner_adds_a_rim_of_the_second_colour_at_the_faces_edge() {
+        let (white, blue) = (Vec3::ONE, Vec3::new(0., 0., 1.));
+        let ice = [1., 0., 2., 1.];
+        assert_eq!(ice_colour(white, blue.extend(1.), Vec3::ZERO, Vec3::ZERO, 1., ice), blue * 0.75);
+        assert_eq!(ice_colour(white, blue.extend(1.), Vec3::ZERO, Vec3::ZERO, 0., ice), blue * 1.75);
+        assert_eq!(ice_colour(white, blue.extend(0.5), Vec3::ONE, Vec3::ONE, 1., ice), Vec3::splat(1.5));
+        assert!(WGSL.contains("p.added.y > 3.5"));
+    }
+
     /// Which picture the sphere map places, as the shader reads it: none, the first, or the one worn over it.
     #[test]
     fn a_sphere_maps_slot_says_which_picture_it_places() {

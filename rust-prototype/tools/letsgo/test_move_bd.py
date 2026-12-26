@@ -458,3 +458,21 @@ def test_the_four_weathers_standing_effects_are_written_for_the_player():
     assert done == ['rain', 'hail', 'sand'] == list(out)
     drop, ice = out['rain']['emitters']
     assert drop['count'] == 1.0 and 'count' not in ice
+
+
+def test_the_ice_combiners_four_figures_go_to_the_player_from_a_mesh():
+    """`_COMBINER_ICE01` (hail's stones) as Let's Go's twin emitters' program computes it: a rim of the second colour by how
+    squarely the face is to the eye (a smooth step between the two `_FresnelAlphaRef` numbers, to the power of the first key,
+    times the second key), over the two colours mixed by the first picture, plus the second picture. A card, or keys that
+    change over the life, are held."""
+    from moves import bd_particles, lg_particles
+    floats = {'_keywords': ['_COMBINER_ICE01'], '_fresnel': [1.0, 0.0], '_dissolve_keys': [(2.0, 1.0, 2.0, 0.0)] * 8}
+    e, unread = {'draw': 'mesh'}, {'combiner ice01'}
+    bd_particles.ice(e, floats, unread)
+    assert e['ice'] == [1.0, 0.0, 2.0, 1.0] and unread == set()
+    moving = dict(floats, _dissolve_keys=[(2.0, 1.0, 0.0, 0.0)] * 7 + [(3.0, 1.0, 0.0, 0.0)])
+    for held, words in (({'draw': 'billboard'}, floats), ({'draw': 'mesh'}, moving)):
+        unread = {'combiner ice01'}
+        bd_particles.ice(held, words, unread)
+        assert 'ice' not in held and unread == {'combiner ice01'}
+    assert 'ice01' in lg_particles.ON
