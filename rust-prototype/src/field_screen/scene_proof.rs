@@ -105,6 +105,22 @@ fn judge_walks(id: &str, made: &[Walk], firered: &[Walk], on: &Ground, theirs: O
     for why in &off {
         println!("PROOF WALK OFF {id} | {why}");
     }
+    // (beside them, every walk of the scene on each map in the order it ended: a walk that ends off may be the wrong one of two)
+    if !off.is_empty() {
+        println!("PROOF WALKS {id} | made {} | firered {}", walks_said(made), walks_said(firered));
+    }
+}
+
+/// The walks as they ended, in order: who, the map, the cell, and whether one only turned.
+fn walks_said(walks: &[Walk]) -> String {
+    let who = |w: &Walk| if w.who == 0xff { "player".to_owned() } else { w.who.to_string() };
+    walks.iter().map(|w| format!("{} {} {},{}{}", who(w), w.map, w.end.0, w.end.1, if w.moved { "" } else { " (turned)" })).collect::<Vec<_>>().join("; ")
+}
+
+#[test]
+fn the_walks_of_a_scene_are_said_in_the_order_they_ended() {
+    let red = |x, moved| Walk { who: 0xff, map: "pallet".to_owned(), end: Cell(x, 14), player: Cell(x, 14), others: Vec::new(), moved, sight: 0 };
+    assert_eq!(walks_said(&[red(14, true), red(15, false)]), "player pallet 14,14; player pallet 15,14 (turned)");
 }
 
 #[test]
@@ -359,6 +375,17 @@ fn after_the_hall_of_fame_the_player_and_a_person_still_never_share_a_cell() {
 fn step_stands(graphics: &str, floor: bool) -> bool {
     floor || matches!(graphics, "OBJ_EVENT_GFX_HO_OH" | "OBJ_EVENT_GFX_LUGIA" | "OBJ_EVENT_GFX_SEAGALLOP")
 }
+/// Whether the one a script last moved can be who a box's name tag names: the ferry it sails is nobody (BILL's words on the way
+/// were judged on the ship, out on the water).
+fn may_be_the_speaker(graphics: &str) -> bool {
+    graphics != "OBJ_EVENT_GFX_SEAGALLOP"
+}
+
+#[test]
+fn the_ferry_is_nobody_s_speaker() {
+    assert!(may_be_the_speaker("OBJ_EVENT_GFX_BILL") && !may_be_the_speaker("OBJ_EVENT_GFX_SEAGALLOP"));
+}
+
 /// Whether a `water` goal holds of one: on a made place he stands on water; FireRed's own maps are the measure and are not asked
 /// (Cinnabar's ferry lies past its map's edge, where no cell has a behaviour).
 fn stands_wet(made: bool, water: bool) -> bool {
@@ -607,6 +634,8 @@ struct Reached {
     bare: std::collections::BTreeSet<String>,
     /// The ways whose every walk to the start crosses a cell that acts first, with that cell.
     stopped: std::collections::BTreeMap<String, Cell>,
+    /// Where no way reaches the start: the floor round it (`floor_about`), for the page to say what shuts it.
+    floor: String,
 }
 
 thread_local! {
@@ -673,6 +702,9 @@ fn a_shut_start_s_floor_is_drawn() {
 fn ways_in(map: &firered_native_prototype::Map, to: Cell, stand: &std::collections::HashSet<(i32, i32)>) -> Reached {
     let tools: std::collections::HashSet<(i32, i32)> = map.npcs.iter().filter(|n| GIVES_WAY.iter().any(|g| n.graphics.ends_with(g))).map(|n| (n.at.0, n.at.1)).collect();
     let mut reached = reach(map, to, stand);
+    if shut(&reached) {
+        reached.floor = floor_about(map, to, stand);
+    }
     reached.bare = reach(map, to, &stand.union(&tools).copied().collect()).ways;
     reached
 }
@@ -708,6 +740,7 @@ fn a_ball_on_the_way_is_taken_up_and_a_thing_is_pressed_from_the_side_a_door_rea
     let ball = std::collections::HashSet::from([(2, 1)]);
     let at = |c: Cell| ways_in(&map, c, &ball);
     assert!(shut(&at(Cell(2, 2))), "the start FireRed's side gives");
+    assert_eq!(at(Cell(2, 2)).floor, floor_about(&map, Cell(2, 2), &ball), "a shut start says its floor");
     let free = |c: Cell| map.terrain_walkable(c) && !ball.contains(&(c.0, c.1)) && !shut(&at(c));
     let (found, _) = talk_spot(Cell(2, 1), Cell(0, -1), |_| false, |c| map.terrain_walkable(c), free, &[], &[]);
     assert_eq!(found, Some((Cell(2, 0), Cell(0, 1))));
@@ -1405,7 +1438,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                     }
                 }
                 let speaker = sim.game.dialogue.as_ref().map(|d| &d.0).filter(|tag| !tag.is_empty()).zip(field.came().or(Some(field.selected).filter(|&id| id != 0)));
-                if let Some((tag, id)) = speaker.filter(|(tag, id)| looked.insert((tag.to_string(), *id))) {
+                let man = |id: u16| field.actors.actors.iter().find(|a| a.object.local_id == id).is_none_or(|a| may_be_the_speaker(&a.object.graphics));
+                if let Some((tag, id)) = speaker.filter(|(tag, id)| man(*id) && looked.insert((tag.to_string(), *id))) {
                     let folder = std::env::var_os("FR3D_WORLD_ZONES").map(std::path::PathBuf::from);
                     let at = here.iter().find(|p| p.0 == id).map(|p| p.1);
                     if let (Some(folder), Some(at)) = (folder, at) {
@@ -2048,6 +2082,7 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         // (no door reaches our start and one reaches FireRed's: the made world's way is shut. Where FireRed's is shut too it is a gate
         // both have, a quiz door or a card key's, and the scene is judged)
         if shut_only_on_ours(&stood_made, &stood_firered) {
+            println!("PROOF SHUT {spec} | {}", stood_made.floor);
             on_made = End::NotJudged(format!("start not reachable from any door or edge of its place, and FireRed's is: {about}"));
         }
         // A row enters its trigger line at one cell; each other cell a player can step onto is entered too and held to the same.
