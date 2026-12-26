@@ -1450,6 +1450,17 @@ def water_source(romfs, work, kind, lakes):
     return lakes[kind]
 
 
+def water_at_hand(romfs, work, zone, lakes):
+    """Whether the zone's kind of water can be read and has a sheet: where it cannot, a fall keeps its ground (water_piece says why)."""
+    try:
+        model = water_source(romfs, work, zone.get('water_kind') if zone.get('water_kind') in made_water.FROM else 'sea', lakes)[0]
+    except Exception as e:
+        if stopped.not_the_maps(e):
+            raise
+        return False
+    return made_water.worn(model, made_water.SHEET) is not None
+
+
 def water_piece(romfs, world, work, zone, cells, lakes, log, lies=None, rock=None):
     """(piece, its files) of the sheet and band made for the water cells `cells` of `zone` (made_water), in Let's Go's materials for the zone's
     kind of water, or None where they cannot be had (named in a line: the game keeps its own sheet)."""
@@ -3850,14 +3861,13 @@ def made_piece(world, model, donor, zone):
 
 
 def wear_of(chosen, role):
-    """The dress's row a face's `role` wears (`chosen`: {role: row}): its own, a pier's planks, the wall's for a pit, the mass top's rock
-    for the slope under a fall (what falls is drawn over it; a cliff's wall laid level shows its grass), and the floor's for a kind with no
-    row of its own."""
+    """The dress's row a face's `role` wears (`chosen`: {role: row}): its own, a pier's planks, the wall's for a pit, the pool bed's for
+    the ground under a fall, and the floor's for a kind with no row of its own."""
     if chosen.get(role) or role == 'pier' and chosen.get('plank'):
         return chosen.get(role) or chosen.get('plank')
-    if role == 'waterfall' and chosen.get('rock'):
-        return chosen['rock']
-    if role in ('pit', 'waterfall'):
+    if role == 'waterfall':      # a fall's ground is a bed under its water: what the pool's bed wears, never a cliff's rock or wall
+        return wear_of(chosen, 'bed')
+    if role == 'pit':
         return chosen.get('wall')
     return None if role in ('wall', 'lid', 'shore', 'frost') else chosen.get('ground')
 
@@ -5480,6 +5490,7 @@ class Maker:
                     placed_, worn_dress = placed_ + sea, worn_dress | sea_files
                     taken = taken | stairwells(zone)
                     busy = busy_of(world, name)
+                    dry_falls = bool(made_water.falls_of(zone)) and not water_at_hand(romfs, work, zone, lakes)
                     walled_in = lift_dress(romfs, world, work, name, zones, dress)
                     def whole(cells):      # the place's pieces over one layout of its cells: the dress's, on the made ground or between the made walls
                         wet = harbour_feet(zone) - {(x, z) for x, z, _ in zone.get('hall_deck', ())}      # (the hall itself is a deck)
@@ -5493,6 +5504,8 @@ class Maker:
                         if 'heights' in zone:
                             laid['heights'] = boulder_heights(zone)
                         laid = sunk(laid, wet)
+                        if dry_falls:
+                            laid = dict(laid, dry_falls=True)
                         base, theirs = ground_of_place(world, laid, dress, under=housed - wet)
                         walls_, their_walls, walled = room_walls(world, laid, walled_in, laid['cells'], set(taken),
                                                              {tuple(a['cell']) for what, a in asked[name] if what == 'act' and a['behavior'] == COUNTER_BEHAVIOUR})
@@ -5510,6 +5523,7 @@ class Maker:
                 water = None      # every water cell under a sheet, Let's Go's or one made in its form: the game lays none of its own
                 run = made_water.under_rocks(halls_wet(zone))
                 wet = {(x, z) for z, row in enumerate(run.get('cells', ())) for x, c in enumerate(row) if c == '~'}
+                wet |= set(made_water.falls_of(run)) if run.get('cells') else set()      # a fall is the zone's water too
                 if wet:
                     missing = wet - (made_water.covered(whole, placed, zone['origin']) if key else set())
                     piece = water_piece(romfs, world, work, run, missing, lakes, log) if missing else None

@@ -125,6 +125,11 @@ def flights(zone, of='stairs'):
     return {(x, z): (heights[z][x] / 100, FALL_ROW if x in under else stair_rise(zone, stairs, x, z)) for x, z in stairs}
 
 
+def sunk_bed(zone):
+    """How far under its water's line a fall's ground lies: a bed, as under a pool; nothing where no water can be made (`dry_falls`)."""
+    return 0.0 if zone.get('dry_falls') else BED
+
+
 def carried(zone):
     """{(x, z) outside the grid: the edge cell it lies past} where a cave's rock goes on to where the camera stops seeing: past a shut edge
     cell alone."""
@@ -363,7 +368,8 @@ def surface(zone, tops):
             elif (x, z) in stairs or (x, z) in falls:      # the north half higher; the cell's middle height between them
                 quarter = (stairs.get((x, z)) or falls[x, z])[1] / 4
                 role = 'waterfall' if (x, z) in falls else plain      # a flight is a slope of the ground, a fall a slope of water
-                here = [(h + quarter, role), (h - quarter, role)]
+                under = h - sunk_bed(zone) if (x, z) in falls else h      # whose ground is a bed under the water's line
+                here = [(under + quarter, role), (under - quarter, role)]
             else:
                 here = [(h, kind_at(x, z))] * 2
                 if cave and kind_at(x, z) == 'ladder':      # a ladder down stands in a pit in the cell's north half
@@ -723,7 +729,8 @@ def faces(zone, tops, row=None):
                 return
     across, down = len(zone['cells'][0]), len(zone['cells'])
     cave = zone.get('kind') == 'cave'
-    slopes = {**flights(zone), **flights(zone, 'waterfall')}
+    falls = flights(zone, 'waterfall')
+    slopes = {**flights(zone), **{c: (middle - sunk_bed(zone), rise) for c, (middle, rise) in falls.items()}}
     upright = doorways(zone)
     rock = rocks(zone)      # whose sides lean
     blank = {(x, z): zone['heights'][z][x] / 100 if zone.get('heights') else 0.0

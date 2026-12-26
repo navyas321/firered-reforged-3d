@@ -261,9 +261,10 @@ def test_a_fall_is_a_slope_of_water_between_two_levels():
     zone = dict(kind='route', cells=['~', '.', '~'], walls=[' '] * 3, floor=['g', 'a', 'g'], floor_kinds={'g': 'grass', 'a': 'waterfall'},
                 heights=[[300], [150], [0]])
     half = made_ground.surface(zone, {'r': 1.0})
-    assert [half[0, 2], half[0, 3]] == [(2.25, 'waterfall'), (0.75, 'waterfall')]
+    bed = made_ground.BED      # the fall's ground is a bed under the water's line, as a pool's
+    assert [half[0, 2], half[0, 3]] == [(round(2.25 - bed, 4), 'waterfall'), (round(0.75 - bed, 4), 'waterfall')]
     top = [q for q in made_ground.faces(zone, {'r': 1.0})['waterfall'] if len({p[1] for p in q}) == 2 and len({p[2] for p in q}) == 2]
-    assert {p[1] for q in top for p in q} == {3.0, 1.5, 0.0}      # one slope, the upper water's edge to the lower's
+    assert {p[1] for q in top for p in q} == {round(h - bed, 4) for h in (3.0, 1.5, 0.0)}      # one slope, under the water's
     assert not made_ground.flights(zone), 'no stone stair is laid on a fall'
 
 
@@ -1411,3 +1412,11 @@ def test_a_lip_lies_on_a_level_crest_alone():
     uneven = ([(1, 0.0, 2.0), (1, 1.0, 2.0)], [(0, 0.0, 2.0), (0, 0.6, 2.0)])
     mesh = made_ground.model_of({'course_grass': [uneven]}, wear, donor)['meshes'][0]
     assert min(p[2] / 100 for p in struct.iter_unpack('<12f4B', mesh['data'])) >= 2.0 - made_ground.LIP_BAND - 0.01
+
+
+def test_the_ground_under_a_fall_is_a_bed_under_the_water_s_line():
+    zone = dict(kind='town', cells=['...', '...', '...'], floor=['ggg', 'aaa', 'ggg'], floor_kinds={'g': 'grass', 'a': 'waterfall'},
+                heights=[[300] * 3, [275] * 3, [250] * 3])
+    half = made_ground.surface(zone, {})
+    assert half[2, 2] == (round(2.875 - made_ground.BED, 4), 'waterfall')
+    assert half[2, 3] == (round(2.625 - made_ground.BED, 4), 'waterfall')
