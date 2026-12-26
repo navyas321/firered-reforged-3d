@@ -11590,7 +11590,7 @@ pub(crate) mod chooser_tests {
         let people = &app.world().resource::<Simulation>().world.map("celadon_condo_3f").npcs;
         let remaker = people.iter().filter(|n| n.local_id == 742).collect::<Vec<_>>();
         assert_eq!(remaker.len(), 1, "{:?}", people.iter().map(|n| n.local_id).collect::<Vec<_>>());
-        assert_eq!((remaker[0].at, remaker[0].invisible), ([6, 14], false));
+        assert_eq!((remaker[0].at, remaker[0].invisible), (firered_native_prototype::Cell(6, 14), false));
     }
 
     /// Puts the game's own people of the map the player stands on among its people (what the field's actors do each frame with the
