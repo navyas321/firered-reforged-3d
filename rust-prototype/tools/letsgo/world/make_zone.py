@@ -1642,10 +1642,14 @@ class Pieces:
         self.size[uri] = high[0] - low[0], high[2] - low[2]
         return uri, worn(data), footprint(cut), low[1] > 0.5
 
-    def ladder(self, zone):
-        """Let's Go's ladder of a cave's model, as part() gives one: it is a material of the room's one mesh, not a part with a name. None where
-        the world or the model holds none."""
-        key = ('ladder', zone)
+    def way_ladder(self, donor, down):
+        """The ladder of a way down or up: the kind's donor's, else that of a cave that holds one of that kind."""
+        return self.ladder(donor, down) or self.ladder(LADDER_DOWN_FROM if down else LADDER_FROM, down)
+
+    def ladder(self, zone, down=False):
+        """Let's Go's ladder of a cave's model, as part() gives one: it is a material of the room's one mesh, not a part with a name. `down`: the
+        short one Let's Go stands in a hole, else the tall one up a wall. None where the world or the model holds none of that kind."""
+        key = ('ladder', zone, down)
         if key not in self.made:
             source = edge_source(self.romfs, self.world, self.work, {'from': zone})
             self.made[key] = None
@@ -1653,7 +1657,9 @@ class Pieces:
                 model, materials, texdir, here = source
                 found = made_edges.faced(model, here, LADDER)
                 if found:
-                    self.made[key] = self._stands(one_thing(made_edges.only(model, found)), materials, texdir)
+                    got = self._stands(one_thing(made_edges.only(model, found), tall=not down), materials, texdir)
+                    if got and (self.tall[got[0]] <= LADDER_SHORT) == down:
+                        self.made[key] = got
                 let_go(source)
         return self.made[key]
 
@@ -1828,16 +1834,20 @@ def worn(data):
 ONE_THING = 0.25      # cells: a part's triangles no farther apart than this over the ground are one thing
 
 
-def one_thing(model):
+def one_thing(model, tall=None):
     """The biggest thing alone of a part cut by name: the word may name two signs across a town, or one mesh every shelf of a room, and cut
-    together they were many cells wide and shrunk to a speck. The model given is not changed."""
+    together they were many cells wide and shrunk to a speck. With `tall`, the tallest of them (True) or the lowest (False) goes first.
+    The model given is not changed."""
     found = []      # [x0, x1, z0, z1, [(group, poly, face corners)]]
+    ys = {}
     for g, group in enumerate(model['groups']):
         mesh = model['meshes'][group['mesh']]
         _, cols = gf2glb.decoded(mesh)
         if 0 not in cols or 3 not in cols:
             continue
-        at = [(x / UNITS, z / UNITS) for x, _, z in stood_all(model['bones'], group['bone'], cols[0])]
+        stood_ = stood_all(model['bones'], group['bone'], cols[0])
+        at = [(x / UNITS, z / UNITS) for x, _, z in stood_]
+        ys[g] = [y / UNITS for _, y, _ in stood_]
         for k, poly in enumerate(mesh['polys']):
             for t in range(0, len(poly['faces']) - 2, 3):
                 face = poly['faces'][t:t + 3]
@@ -1856,7 +1866,10 @@ def one_thing(model):
     if len(found) < 2:
         return model
     kept = {}
-    for g, k, face in max(found, key=lambda o: len(o[4]))[4]:
+    def high(o):
+        every = [ys[g][v] for g, _, face in o[4] for v in face]
+        return round(max(every) - min(every), 1)
+    for g, k, face in max(found, key=lambda o: (0 if tall is None else high(o) if tall else -high(o), len(o[4])))[4]:
         kept.setdefault(g, {}).setdefault(k, []).extend(face)
     meshes, groups = list(model['meshes']), []
     for g, polys in sorted(kept.items()):
@@ -3727,6 +3740,8 @@ def ground_of_place(world, zone, dress, under=()):
     return placed_, files
 
 
+LADDER_SHORT = 2.0      # cells: a ladder no taller is one Let's Go stands in a hole (1.47; up a wall 3.22)
+LADDER_DOWN_FROM = 'r010d0101'      # Victory Road holds only the tall one
 LADDER, LADDER_FROM = 'ladder001', 'r023d0101'      # D-1665: Let's Go's own ladder; Victory Road's where the kind's donor has none
 
 
@@ -3740,7 +3755,7 @@ def cell_things(zone, pieces):
         """Let's Go's ladder in the cell's north half: down, its foot at the bottom of the pit (made_ground.PIT); up, at the wall's foot."""
         with open(DRESS, encoding='utf-8') as f:
             donor = json.load(f)['kinds'].get(dress_kind(zone), {}).get('from', LADDER_FROM)
-        found = pieces.ladder(donor) or pieces.ladder(LADDER_FROM)
+        found = pieces.way_ladder(donor, down)
         if not found:
             return None
         uri, used = found[:2]
