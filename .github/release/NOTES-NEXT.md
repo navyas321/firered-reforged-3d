@@ -28,25 +28,4 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: More moves play the real effects, and swimmers tread water
-
-More moves play Let's Go's and Brilliant Diamond's own effects, swimmers tread water, and Cinnabar Gym's quizzes stand in Let's Go's studio. The list below is everything that changed.
-
-**Game**
-
-- A wild Pokemon's "appeared!" line is no longer typed a second time.
-- A very tall Pokemon's head is in the picture when a battle opens.
-- Scary Face, Safeguard, Dragon Breath and Focus Punch play with Brilliant Diamond's own effects.
-- Swimmers tread water.
-- In Cinnabar Gym all six quiz machines stand inside Let's Go's TV studio, each a quiz desk you can walk up to, with its gate and its trainer.
-- The Safari Zone's entry question is asked once.
-- Light Screen, Dynamic Punch, Astonish, Covet, Rain Dance, Recycle and Blaze Kick play their game's own effects, with their camera.
-- Flame Wheel's band rolls, and Jump Kick's tint is warm instead of grey, with no straight cut at the floor.
-- Every battle on grass stands before Let's Go's firs and rocky hills.
-- The clerks at the Game Corner, the Museum, the Safari Zone's entrance and the Prize Room wear Let's Go's apron.
-- Walls across a room are low where you can stand behind them, so you see yourself there.
-- Ladders going down are Let's Go's short ones.
-- The Old Amber lies in its glass case, and clipboards lie on a table.
-- Berry Forest and Pattern Bush have Let's Go's low grass instead of rows of tiny trees.
-- In many moves dust, ice and sparks spread out from their middle as the game sets, and particles with several colours show them instead of all one.
-- The glow and rays where Hyper Beam, Hydro Pump and Solar Beam hit are drawn over the beam instead of being covered by it.
+### What's new in <version>
