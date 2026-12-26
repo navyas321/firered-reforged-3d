@@ -8662,6 +8662,67 @@ mod map_load_tests {
         }
     }
 
+    /// The Mew truck pushed with STRENGTH, the field's own steps and no key: in the frame it comes to rest the moved truck and the
+    /// statue with the switch stand, and their cells are shut.
+    #[test]
+    fn the_mew_truck_s_switch_stands_in_the_frame_the_truck_comes_to_rest() {
+        use firered_native_prototype::{core::Rules, mew_truck, Cell, Input, EAST};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut session = Session::new_game(Default::default(), &mut game, &world);
+        session.state.rules = Some(Rules::modern());
+        session.state.events.flag_set(0x840);
+        let mut simulation = Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Input::default(),
+            moving: false,
+            dirty: false,
+        };
+        let mut field = Field::new(0);
+        field.scene(&mut simulation, &mut session, true).unwrap();
+        simulation.place(mew_truck::DOCK, Cell(54, 3), None);
+        // (The dock is taken in, its people made. This test runs no script, so its entry script is set aside and holds nothing.)
+        field.scene(&mut simulation, &mut session, true).unwrap();
+        field.entry.clear();
+        field.entering = false;
+        simulation.game.pending_script = None;
+        simulation.game.script_locked = false;
+        simulation.game.strength = true;
+        simulation.game.facing = EAST;
+        simulation.game.tick(&simulation.world, Input { direction: Some(EAST), run: false, interact: false });
+        let (from, way) = simulation.game.pending_push.take().expect("the push begins");
+        assert!(field.actors.push_boulder(from, way));
+        let stands = |field: &Field, script: &str| field.actors.actors.iter().find(|a| a.present && a.object.script == script).map(|a| a.at);
+        for _ in 0..firered_native_prototype::strength::PUSH_FRAMES + 8 {
+            simulation.game.tick(&simulation.world, Input::default());
+            field.scene(&mut simulation, &mut session, true).unwrap();
+            // (the field moves its people once a frame, then surf_field asks after the truck)
+            let around = firered_native_prototype::actors::Around { world: &simulation.world, frozen: false, selected: 0 };
+            let Field { data, actors, .. } = &mut field;
+            actors.tick(data, &mut simulation.game, &around).unwrap();
+            super::super::surf_field::truck_comes_to_rest(&mut field, &mut simulation, &mut session.state);
+            if session.state.events.flag_get(mew_truck::MOVED_FLAG) {
+                break;
+            }
+        }
+        assert!(session.state.events.flag_get(mew_truck::MOVED_FLAG), "the truck came to rest");
+        assert!(!field.active(), "with no script running");
+        assert_eq!(stands(&field, "OwnScene_MewSwitch"), Some(Cell(55, 3)), "the statue, at once");
+        assert_eq!(stands(&field, "OwnScene_MewTruck_Moved"), Some(Cell(56, 3)), "the moved truck, at once");
+        let npcs = &simulation.world.map(mew_truck::DOCK).npcs;
+        assert!([Cell(55, 3), Cell(56, 3)].iter().all(|c| npcs.iter().any(|n| n.at == *c)), "and their cells are shut");
+    }
+
     /// BL-3199: the field's map load clears the temporary flags and variables FIRST, before the map's people are made and its entry
     /// scripts queued: a temporary value left behind on the map before is gone after the scene's load, in both modes.
     #[test]
