@@ -14,22 +14,23 @@ use super::battle_sight::{ball_points, search as sight_search, Sight, Stand, Vie
 use super::battle_strip::{self, Frame};
 /// The stage GLBs already carry the 0.01 (cm to tile) root scale.
 const LG_SCALE: f32 = 1.0;
-/// A single battle's places (stage-local metres): the player's Pokemon and the foe's. A person stands behind its Pokemon and a
+/// A single battle's places (stage-local metres): the player's Pokemon and the foe's, 5.4 m apart (the middle of nine frames
+/// of Let's Go, 4.0 to 7.3; the player's side keeps its place before the camera). A person stands behind its Pokemon and a
 /// little to its side as Let's Go places it: RED 2.3 behind his and 0.3 to the side, the foe's trainer the same behind the
 /// foe's, on the far side (to the right as the player sees it), facing the player's side.
-const SINGLE_SPOTS: [Vec3; 2] = [Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -2.2)];
-const SINGLE_PEOPLE: [Vec3; 2] = [Vec3::new(-0.3, 0., 3.9), Vec3::new(0.3, 0., -4.5)];
+const SINGLE_SPOTS: [Vec3; 2] = [Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -3.8)];
+const SINGLE_PEOPLE: [Vec3; 2] = [Vec3::new(-0.3, 0., 3.9), Vec3::new(0.3, 0., -6.1)];
 /// A double battle's four, by FireRed's battler number (0 the player's left, 1 the foe's left, 2 the player's right, 3 the foe's
 /// right; R-2 section 4): 2.0 m between partners, the right one of the player's 0.4 m nearer the camera and the foe's right 0.4 m
 /// farther (FireRed draws them lower and higher, sBattlerCoords, battle_anim_mons.c 39-45). The foe's left stands at the screen's
 /// right: the foes face the player, so their left is his right.
-const DOUBLE_SPOTS: [Vec3; 4] = [Vec3::new(-1.0, 0., 1.6), Vec3::new(1.0, 0., -2.2), Vec3::new(1.0, 0., 2.0), Vec3::new(-1.0, 0., -2.6)];
+const DOUBLE_SPOTS: [Vec3; 4] = [Vec3::new(-1.0, 0., 1.6), Vec3::new(1.0, 0., -3.8), Vec3::new(1.0, 0., 2.0), Vec3::new(-1.0, 0., -4.2)];
 /// A double's people: RED 2.3 m behind his row and beside the pair, 1.8 m outside his left Pokemon (BC-30, the lead 12-09: standing behind
 /// it, 0.2 m out, he stood over it in every wide view and no place of the arc cleared him); each foe person 2.3 m behind its own Pokemon and
 /// 0.3 m outward (the single rule, twice): the one talked to behind the foe's left, the other behind its right.
-const DOUBLE_PEOPLE: [Vec3; 3] = [Vec3::new(-2.8, 0., 3.9), Vec3::new(1.3, 0., -4.5), Vec3::new(-1.3, 0., -4.9)];
+const DOUBLE_PEOPLE: [Vec3; 3] = [Vec3::new(-2.8, 0., 3.9), Vec3::new(1.3, 0., -6.1), Vec3::new(-1.3, 0., -6.5)];
 /// A double whose trainer has no second person on the map draws the trainer's picture once, behind the middle of the foe's pair.
-const DOUBLE_LONE_PERSON: Vec3 = Vec3::new(0., 0., -4.7);
+const DOUBLE_LONE_PERSON: Vec3 = Vec3::new(0., 0., -6.3);
 
 /// Where a battle's Pokemon and people stand and where its camera looks from: a single battle's two and two, or a double's four and
 /// three. `pair`: the foe's two people are both on the stage (a double with a second person on the map).
@@ -5566,9 +5567,24 @@ mod tests {
         }
     }
 
+    /// Let's Go's battlers stand 5.4 m apart in the middle of nine frames of the game (4.0 to 7.3). The user's side keeps its
+    /// place before the camera, so it is the foe's that stands farther; the row found in a room or on the field reaches past
+    /// the foe's person, and the shortest one still holds the foe's Pokemon and a metre round it.
+    #[test]
+    fn the_battlers_stand_as_far_apart_as_let_s_go_s() {
+        assert!((SINGLE_SPOTS[0].z - SINGLE_SPOTS[1].z - 5.4).abs() < 1e-3, "{}", SINGLE_SPOTS[0].z - SINGLE_SPOTS[1].z);
+        assert!((SINGLE_SPOTS[0].z - 1.6).abs() < 1e-3, "the user's side keeps its place");
+        for (person, battler) in SINGLE_PEOPLE.iter().zip(SINGLE_SPOTS) {
+            assert!(((person.z - battler.z).abs() - 2.3).abs() < 1e-3, "a person stands 2.3 m behind its Pokemon: {person} {battler}");
+        }
+        let far = SINGLE_PEOPLE[1].z.min(DOUBLE_PEOPLE[2].z).min(DOUBLE_LONE_PERSON.z);
+        assert!(super::super::battle_strip::REACH_FRONT <= far - 0.5, "the row ends before the foe's person at {far}");
+        assert!(super::super::battle_strip::REACH_FRONT_SHORT <= SINGLE_SPOTS[1].z - 1.0, "the shortest row ends before the foe");
+    }
+
     /// The double's places are the design's: partners 2.0 m apart, the player's right one 0.4 m nearer the camera and the foe's right
     /// 0.4 m farther, each foe person 2.3 m behind its Pokemon and 0.3 m outward, RED 2.3 m behind his row; and from the double's eye
-    /// the four stand across the picture in order, none covering another (-0.37, +0.41 and -0.18, +0.19 of the half-width at 16:9).
+    /// the four stand across the picture in order, none covering another (-0.37, +0.41 and -0.15, +0.16 of the half-width at 16:9; the foes stand 5.4 m from the player's, as Let's Go's do, so nearer the middle).
     #[test]
     fn a_doubles_places_are_the_designs_and_no_pokemon_covers_another() {
         let layout = Layout { double: true, pair: true, frame: Frame::STAGE };
@@ -5584,7 +5600,7 @@ mod tests {
         assert!((layout.person(0) - STAGE).z - at(0).z - 2.3 < 2e-3);
         let eye = layout.eye();
         let across: Vec<f32> = (0..4).map(|b| (layout.battler(b).x - eye.x) / ((eye.z - layout.battler(b).z) * 0.683)).collect();
-        assert!((across[0] + 0.37).abs() < 0.01 && (across[2] - 0.41).abs() < 0.01 && (across[1] - 0.19).abs() < 0.01 && (across[3] + 0.18).abs() < 0.01, "{across:?}");
+        assert!((across[0] + 0.37).abs() < 0.01 && (across[2] - 0.41).abs() < 0.01 && (across[1] - 0.156).abs() < 0.01 && (across[3] + 0.149).abs() < 0.01, "{across:?}");
         // Left to right on the screen: 0, 3, 1, 2 (the player's left, the foe's right, the foe's left, the player's right), no two
         // of them closer than 0.05 of the half-width.
         let mut sorted = across.clone();
