@@ -77,6 +77,18 @@ def test_on_a_way_that_bends_with_one_spot_the_order_is_counted_along_the_walk()
     assert spot_of == {"a": "s"}, "the spot goes with its cell"
     assert sorted(cells.values()) == [(0, 0), (3, 0), (5, 1)]
 
+def test_the_walk_s_order_does_not_undo_the_order_the_spots_were_given():
+    """Route 19: the four on Let's Go's spots stood in FireRed's order; dealt again with the two who hold none, they ran backwards."""
+    events = [{"id": i, "kind": "trainer", "at": at} for i, at in (("a", (1, 1)), ("b", (1, 4)), ("c", (1, 7)), ("d", (2, 8)))]
+    here = anchors.distances({(1, y) for y in range(1, 9)} | {(2, 8)}, (1, 1))      # met a, b, c, d
+    there = anchors.distances({(0, y) for y in range(10)}, (0, 9))      # entered at the far end
+    cells = {"a": (0, 1), "b": (0, 3), "c": (0, 5), "d": (0, 0)}      # d holds no spot and stands out of order
+    spot_of = {"a": "s", "b": "t", "c": "u"}
+    anchors.along(events, cells, spot_of, here, there)
+    assert cells == {"a": (0, 1), "b": (0, 3), "c": (0, 5), "d": (0, 0)}
+    assert spot_of == {"a": "s", "b": "t", "c": "u"}
+
+
 def test_a_floor_of_arrows_has_no_way_to_order_its_trainers_along(monkeypatch):
     """Viridian Gym: one is carried about it, nobody walks it in a line, and a trainer dealt another cell stands on a lane."""
     called = []
