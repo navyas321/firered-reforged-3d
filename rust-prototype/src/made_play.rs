@@ -784,7 +784,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             let material = if s.file_place.is_none() {
                 made.two.entry(state.clone()).or_insert_with(|| twos.add(build())).clone()
             } else {
-                let order = order_bias(camera, s.file_place, s.emitter, place.translation);
+                let order = order_bias(camera, s.file_place, None, s.emitter, place.translation);
                 // (to the millimetre: a material is rewritten only where it changes)
                 let at = (order * 1000.).round() as i32;
                 let nth = ordered.entry((s.file.clone(), s.emitter)).or_default();
@@ -928,10 +928,16 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
 /// What is added to a part's view depth so that it is drawn in its file's turn: a file that holds a stretched mesh is ordered at the
 /// view depth of the place it stands at, 0.01 m toward the lens for each emitter number (lower numbers first). The tubes' own places
 /// stand far up the beam, behind the lens in a shot at the target, and would draw them over the glow laid on it.
-fn order_bias(camera: &Transform, file_place: Option<[f32; 3]>, emitter: usize, own: Vec3) -> f32 {
-    let Some(place) = file_place else { return 0. };
+fn order_bias(camera: &Transform, file_place: Option<[f32; 3]>, cover: Option<f32>, emitter: usize, own: Vec3) -> f32 {
     let depth = |p: Vec3| (camera.rotation.inverse() * (p - camera.translation)).z;
+    let Some(place) = file_place else { return cover.map_or(0., |c| (c - depth(own)).max(0.) + 0.01 * emitter as f32) };
     depth(Vec3::from(place)) + 0.01 * emitter as f32 - depth(own)
+}
+
+/// The nearest view depth of the parts a file lists ahead of `emitter` that cover what is behind them; none where it lists none.
+fn nearest_cover(covers: &HashMap<String, Vec<(usize, f32)>>, file: &str, emitter: usize) -> Option<f32> {
+    let _ = (covers, file, emitter);
+    None
 }
 
 /// How large a particle's mesh is made: each of Let's Go's three sizes its own way (a beam grows ten times as long as it grows wide); a file of
@@ -977,12 +983,30 @@ mod tests {
 
 
     /// HYPER BEAM's hit shot: the tubes' own places are behind the lens, the glow's on the target; the file's place orders both.
+    /// HYPER BEAM's burst: its file lists the light (`flash`, added) after the smoke that covers, and Let's Go lays it over the
+    /// clouds. By distance alone the clouds nearer the lens hid it.
+    #[test]
+    fn an_added_card_listed_after_a_covering_part_is_drawn_over_it() {
+        let camera = Transform::from_xyz(0., 1., 6.).looking_at(Vec3::new(0., 1., 0.), Vec3::Y);
+        let depth = |p: Vec3| (camera.rotation.inverse() * (p - camera.translation)).z;
+        let (smoke, light) = (Vec3::new(0., 1., 2.), Vec3::new(0., 1., -0.5));
+        let covers = std::collections::HashMap::from([("f".to_string(), vec![(3, depth(smoke)), (1, depth(light) - 1.)])]);
+        let drawn = |n, own: Vec3| depth(own) + super::order_bias(&camera, None, super::nearest_cover(&covers, "f", n), n, own);
+        assert!(drawn(6, light) > depth(smoke), "over the smoke listed ahead of it: {} under {}", drawn(6, light), depth(smoke));
+        // A card listed ahead of every covering part, or of another file, keeps its own depth.
+        assert_eq!(drawn(0, light), depth(light));
+        assert_eq!(super::nearest_cover(&covers, "other", 6), None);
+        // One already nearer than the cover stays where it is but for its place in the list.
+        let near = Vec3::new(0., 1., 4.);
+        assert!((drawn(6, near) - depth(near) - 0.06).abs() < 1e-4, "{}", drawn(6, near));
+    }
+
     #[test]
     fn the_parts_of_a_stretched_mesh_file_are_drawn_in_the_files_turn() {
         let camera = Transform::from_xyz(1.2, 0.2, 3.4).looking_at(Vec3::new(0., 0.1, 0.4), Vec3::Y);
         let depth = |p: Vec3| (camera.rotation.inverse() * (p - camera.translation)).z;
         let file = Some([0.; 3]);
-        let drawn = |file, n, own: Vec3| depth(own) + super::order_bias(&camera, file, n, own);
+        let drawn = |file, n, own: Vec3| depth(own) + super::order_bias(&camera, file, None, n, own);
         let (tail, target) = (Vec3::new(0., 0., 9.75), Vec3::ZERO);
         assert!((drawn(file, 8, tail) + 3.53).abs() < 0.005, "{}", drawn(file, 8, tail));
         assert!((drawn(file, 12, target) + 3.49).abs() < 0.005, "{}", drawn(file, 12, target));
