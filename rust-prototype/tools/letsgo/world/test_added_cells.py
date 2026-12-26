@@ -157,3 +157,10 @@ def test_two_joined_places_meet_level_where_one_walks_across():
     high = {'cells': ['###', '..#', '###'], 'heights': [[81] * 3] * 3, 'joins': [], 'spots': []}
     zones = {'p': pool, 'c': high}
     assert added_cells.levelled(zones) == {'p'} and zones['p']['heights'][1] == [81, 50, 81, 81, 81], 'a pool goes up with its land'
+
+
+def test_a_shut_pool_lies_at_one_height_a_bank_under_its_lowest_walk(monkeypatch):
+    """A pool's cells are shut, so each took the highest walk beside it, as rock does: one pool at two heights, level with its floor."""
+    monkeypatch.setattr(added_cells, '_walked_heights', lambda *a: {(0, 0): 100, (3, 0): 50})
+    got = added_cells.table(place(['    '], {}), dict(zone(['.##.']), pools=[[1, 0], [2, 0]]))
+    assert got['heights'][0][1:3] == [50 - added_cells.BANK] * 2

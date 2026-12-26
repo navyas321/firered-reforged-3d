@@ -440,3 +440,14 @@ def test_in_no_made_place_does_a_walk_cross_a_cell_shut_as_water_behind_the_rock
                 path_cells = [tuple(end["from"])] + [walks._after(end["from"], walk["steps"][:i + 1]) for i in range(len(walk["steps"]))]
                 lost += [(data["zone"], walk.get("label"), c) for c in path_cells if c in shut]
     assert not lost, "%d: %s" % (len(lost), lost)
+
+
+def test_a_hot_spring_s_shut_cells_are_a_pool_and_not_rock():
+    """Ember Spa's two pools, where its falls land, were rock: the walked spring cells alone were named. The shut ones are FireRed's water too."""
+    ground = make.zone(PLACE, {"floor": "f", "light": "l"})["cells"]
+    y, x = next((y, x) for y, row in enumerate(ground) for x, c in enumerate(row) if c == "#")
+    behaviors = list(PLACE["behaviors"])
+    behaviors[y * len(ground[0]) + x] = 0x28
+    z = make.zone(dict(PLACE, behaviors=behaviors), {"floor": "f", "light": "l"})
+    assert z["pools"] == [[x, y]] and z["cells"][y][x] == "#", "shut to the walker as before"
+    assert "pools" not in make.zone(PLACE, {"floor": "f", "light": "l"})
