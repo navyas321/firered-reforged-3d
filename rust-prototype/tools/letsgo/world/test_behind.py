@@ -1,0 +1,58 @@
+"""behind.py: a walked cell a house we placed hides is closed where FireRed needs no way through it."""
+import numpy as np
+
+import behind
+
+# a wall two high across x 0..5 at z 3, seen from the south: FireRed's open-air camera looks 32 degrees down
+WALL = np.array([[[0, 0, 3], [5, 0, 3], [5, 2.6, 3]], [[0, 0, 3], [5, 2.6, 3], [0, 2.6, 3]]], float)
+
+
+def test_the_cells_close_behind_a_house_are_hidden_and_the_farther_ones_are_not():
+    walked = {(2, z) for z in range(0, 3)} | {(2, 4)}
+    assert behind.hidden([WALL], walked, lambda x, z: 0.0, 32) == {(2, 1), (2, 2)}
+
+
+def test_a_hidden_cell_fire_red_needs_no_way_through_is_closed():
+    cells = ['....', '....', '....']
+    assert behind.closed(cells, {(1, 1), (2, 1)}, set()) == {(1, 1), (2, 1)}
+
+
+def test_the_only_way_and_a_warp_stay_walked():
+    # a passage: closing its middle cuts the two ends apart, which are on the map's edge
+    assert behind.closed(['###', '...', '###'], {(1, 1)}, set()) == set()
+    assert behind.closed(['....', '....', '....'], {(1, 1)}, {(1, 1)}) == set()
+
+
+def test_a_thing_keeps_a_side_to_face_it_from():
+    # the ball at (1, 0) is faced from (1, 1) alone
+    cells = ['#.#', '...', '...']
+    assert (1, 1) not in behind.closed(cells, {(1, 1)}, {(1, 0)})
+
+
+def test_what_the_layers_name_is_needed():
+    zone = dict(cells=['.....'] * 5, doors=[dict(cells=[[2, 2]])])
+    layer = dict(cells={'npc:1': [0, 1]}, stands=[[1, 1]], open=[], named=[[3, 3, 4, 3]], acts=[dict(cell=[4, 0], behavior=1)],
+                 triggers=[dict(cells=[[0, 4]])], walks=[dict(ends=[dict({'from': [1, 4], 'to': [3, 4]})])])
+    need = behind.needed(zone, [layer])
+    assert {(2, 2), (2, 3), (0, 1), (1, 1), (3, 3), (4, 3), (4, 0), (0, 4), (1, 4), (2, 4), (3, 4)} <= need
+
+
+def test_every_door_person_sign_and_hidden_item_stays_reachable_as_it_was():
+    # a town with a pocket, a sign beside a passage and a hidden item behind a house: every walked cell hidden at once
+    cells = ['#..#....#', '#..#.##.#', '.......#.', '#.###..#.', '#...#....', '###.#.##.', '...........'[:9]]
+    walked = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.'}
+    need = {(1, 0), (6, 0), (1, 4), (7, 4)}
+
+    def reach(open_, start):
+        seen, todo = {start}, [start]
+        for x, z in todo:
+            for c in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if c in open_ and c not in seen:
+                    seen.add(c)
+                    todo.append(c)
+        return seen
+
+    shut = behind.closed(cells, set(walked), need)
+    assert shut and not shut & need
+    for thing in need:
+        assert reach(walked, thing) & need == reach(walked - shut, thing) & need
