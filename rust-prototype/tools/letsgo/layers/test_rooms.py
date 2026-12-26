@@ -361,3 +361,14 @@ def test_a_wall_s_sign_is_read_from_the_side_fire_red_reads_it():
     assert rooms.own(fr, cells, walked) == ["sign:5,0"]
     x, y = cells["sign:5,0"]
     assert x >= 5 and y == 0 and (x, y + 1) in walked, "on a wall before its own room's floor"
+
+
+def test_firered_s_rooms_are_read_in_each_switch_state():
+    """A gate FireRed opens when the switch is pressed (the Mansion 3F's) is no wall of its rooms then."""
+    fr = place(["..#.."], [(0, 0), (4, 0)], [])
+    cells = {"warp:0,0": (0, 0), "warp:4,0": (4, 0)}
+    rest = {(x, 0) for x in (0, 1, 3, 4)}
+    pressed, joined = rest | {(2, 0)}, {(x, 0) for x in range(5)}
+    apart = [[[(0, 0)], [(4, 0)]]]
+    assert rooms.run_together(fr, cells, None, [(rest, joined), (pressed, joined)]) == apart
+    assert rooms.run_together(fr, cells, None, [(rest, rest), (pressed, joined)]) == []

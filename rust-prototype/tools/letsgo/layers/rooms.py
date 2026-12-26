@@ -27,12 +27,12 @@ def their_floor(place):
     return {(x, y) for y in range(len(place["tiles"])) for x in range(width) if not (place["cells"][y * width + x] >> 10) & 3}
 
 
-def paired(place, cells, walked, doors=None):
+def paired(place, cells, walked, doors=None, floor=None):
     """-> (FireRed's rooms, the made floor's pieces, {room: piece}) of each room whose warps all lie in one made piece, and, `doors` being the key doors' cells and doorways (gates.by_rooms),
     of each room on the other side of a door from such a one; every door is shut."""
     doors = doors or {}
     shut = {tuple(c) for row in doors.values() for c in row["cells"]}
-    theirs, ours = parts(their_floor(place) - set(doors)), parts(set(walked) - shut)
+    theirs, ours = parts((their_floor(place) if floor is None else set(floor)) - set(doors)), parts(set(walked) - shut)
     made = {tuple(at) for row in doors.values() for at in row.get("made", ())}
     got = {}
     for w in place.get("warps", []):
@@ -58,13 +58,17 @@ def paired(place, cells, walked, doors=None):
         pair.update(more)
 
 
-def run_together(place, cells, walked):
-    """FireRed's rooms that are one piece of the made floor: -> [[FireRed warp, ...] of each room of the piece]."""
-    theirs, _, pair = paired(place, cells, walked)
-    by = {}
-    for room, piece in pair.items():
-        by.setdefault(piece, []).append(sorted(tuple(w["at"]) for w in place["warps"] if room in of(tuple(w["at"]), theirs)))
-    return [sorted(rooms) for rooms in by.values() if len(rooms) > 1]
+def run_together(place, cells, walked, states=None):
+    """FireRed's rooms that are one piece of the made floor: -> [[FireRed warp, ...] of each room of the piece]. `states`: [(FireRed's floor,
+    the made floor)] of each switch state, where the place's gates open and shut: rooms run together in any of them are named."""
+    out = []
+    for floor, made_floor in states or [(None, walked)]:
+        theirs, _, pair = paired(place, cells, made_floor, floor=floor)
+        by = {}
+        for room, piece in pair.items():
+            by.setdefault(piece, []).append(sorted(tuple(w["at"]) for w in place["warps"] if room in of(tuple(w["at"]), theirs)))
+        out += [got for got in (sorted(rooms) for rooms in by.values() if len(rooms) > 1) if got not in out]
+    return out
 
 
 def own(place, cells, walked, triggers=(), held=(), doors=None):
