@@ -105,6 +105,22 @@ fn judge_walks(id: &str, made: &[Walk], firered: &[Walk], on: &Ground, theirs: O
     for why in &off {
         println!("PROOF WALK OFF {id} | {why}");
     }
+    // (beside them, every walk of the scene on each map in the order it ended: a walk that ends off may be the wrong one of two)
+    if !off.is_empty() {
+        println!("PROOF WALKS {id} | made {} | firered {}", walks_said(made), walks_said(firered));
+    }
+}
+
+/// The walks as they ended, in order: who, the map, the cell, and whether one only turned.
+fn walks_said(walks: &[Walk]) -> String {
+    let who = |w: &Walk| if w.who == 0xff { "player".to_owned() } else { w.who.to_string() };
+    walks.iter().map(|w| format!("{} {} {},{}{}", who(w), w.map, w.end.0, w.end.1, if w.moved { "" } else { " (turned)" })).collect::<Vec<_>>().join("; ")
+}
+
+#[test]
+fn the_walks_of_a_scene_are_said_in_the_order_they_ended() {
+    let red = |x, moved| Walk { who: 0xff, map: "pallet".to_owned(), end: Cell(x, 14), player: Cell(x, 14), others: Vec::new(), moved, sight: 0 };
+    assert_eq!(walks_said(&[red(14, true), red(15, false)]), "player pallet 14,14; player pallet 15,14 (turned)");
 }
 
 #[test]
