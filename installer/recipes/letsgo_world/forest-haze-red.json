@@ -1,0 +1,7 @@
+{
+ "id": "forest-haze-red",
+ "areas": ["forest001"],
+ "changes": "The haze over Viridian Forest adds green and blue and no red, as the real frames show",
+ "gains": "The far trees of Viridian Forest stay dark instead of turning brown-grey in the haze",
+ "at": "2.2.3"
+}

@@ -1462,6 +1462,14 @@ def water_at_hand(romfs, work, zone, lakes):
     return made_water.worn(model, made_water.SHEET) is not None
 
 
+def pool_rock(zone, dress, housed):
+    """{cell: the height of its top} of a made cave's rock, for water that meets it, else None."""
+    if not coursed_cave(zone, dress):
+        return None
+    surface = made_ground.surface(made_ground.laid(made_water.under_rocks(zone), housed), made_ground.tops_of(dress))
+    return {(i // 2, j // 2): h for (i, j), (h, role) in surface.items() if role == 'lid'}
+
+
 def water_piece(romfs, world, work, zone, cells, lakes, log, lies=None, rock=None):
     """(piece, its files) of the sheet and band made for the water cells `cells` of `zone` (made_water), in Let's Go's materials for the zone's
     kind of water, or None where they cannot be had (named in a line: the game keeps its own sheet)."""
@@ -1599,6 +1607,34 @@ class Pieces:
                     uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
                     write(os.path.join(self.world, uri), data)
                     self.made[key] = uri, worn(data), 0, True
+        return self.made[key]
+
+    def plate(self, zone):
+        """One of Let's Go's own switch plates cut from the zone's model (the faces of its `switch` materials that stand together), as part()
+        gives one, its foot's height in `low`; None where the world or the model holds none. (BUG-5e1a7ba8: a block of ours in the plate's
+        picture showed the whole sheet of it, a flat grey square.)"""
+        key = ('plate', zone)
+        if key not in self.made:
+            self.made[key] = None
+            path = os.path.join(self.world, 'zones', zone + '.json')
+            source = None
+            if os.path.isfile(path):
+                with open(path, encoding='utf-8') as f:
+                    source = json.load(f).get('source')
+            if source:
+                model, materials, texdir = read_source(self.romfs, source, self.work)
+                own = {i for i, m in enumerate(model['materials']) if m['name'].startswith(plates.PLATE)}
+                only = dict(model, meshes=[dict(m, polys=[p for p in m['polys'] if p['material'] in own]) for m in model['meshes']])
+                faces, runs = runs_of(only, [g for g in only['groups'] if only['meshes'][g['mesh']]['polys']])
+                if runs:
+                    middle = lambda run: [sum(p[i] for n in run for p in faces[n][3]) / (3 * len(run)) for i in (0, 2)]
+                    at = middle(runs[0])      # the runs within a cell of the first are one plate: its rim and its top
+                    cut, (mx, mz), low = alone(only, faces, set().union(*[r for r in runs if max(abs(a - b) for a, b in zip(middle(r), at)) < 0.6]))
+                    data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': (mx, mz, 1, 1)})
+                    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+                    write(os.path.join(self.world, uri), data)
+                    self.made[key] = uri, worn(data), 0, False
+                    self.low[uri] = low
         return self.made[key]
 
     def boulder(self, zone, which, skin=None):
@@ -4886,8 +4922,8 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
         if behavior in THIN_ICE:      # an act of the floor: cell_things() lays the ice
             continue
         if behavior in made_furniture.MADE_BY_RULE:
-            kind = made_furniture.MADE_BY_RULE[behavior]      # a switch of ours wears the picture of Let's Go's own plate
-            made = kind == 'floor_switch' and pieces.worn_rule(kind, zone['zone'], 'switch01') or pieces.by_rule(kind)
+            kind = made_furniture.MADE_BY_RULE[behavior]      # a switch where Let's Go has no plate is a copy of the zone's own plate
+            made = kind == 'floor_switch' and pieces.plate(zone['zone']) or pieces.by_rule(kind)
         else:
             source = made_furniture.source(behavior, (x, z), zone, furnished)
             if source is None and behavior == made_furniture.acts.COMPUTER:
@@ -4911,6 +4947,8 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
         scale = min(1, round(1 / wide, 4)) if wide and behavior not in made_furniture.OWN_SIZE else 1
         floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
         floor = round(floor + made_furniture.lift(behavior, (x, z), zone, pieces.low.get(uri, 0) * scale), 4)
+        if behavior in made_furniture.MADE_BY_RULE:      # a plate cut from another cell: its foot on this floor
+            floor = round(floor - pieces.low.get(uri, 0) * scale, 4)
         fitted = None      # where hung_fit() put it: nothing moves it from there
         back = row if dz < 0 else None      # the floor row whose north edge is the thing's wall
         if dz > 0 and not dx and zone['cells'][row][x] == '#' and any([x, row] in f['cells'] for f in zone.get('furniture', ())):
@@ -5612,7 +5650,7 @@ class Maker:
                 wet |= set(made_water.falls_of(run)) if run.get('cells') else set()      # a fall is the zone's water too
                 if wet:
                     missing = wet - (made_water.covered(whole, placed, zone['origin']) if key else set())
-                    piece = water_piece(romfs, world, work, run, missing, lakes, log) if missing else None
+                    piece = water_piece(romfs, world, work, run, missing, lakes, log, rock=pool_rock(run, dress, housed) if not key and made_water.falls_of(run) else None) if missing else None
                     if piece:
                         placed_, used = placed_ + [dict(model=piece[0], at=[0, 0, 0], turn=0, scale=[1, 1, 1])], used | piece[1]
                     water = 1 if piece or not missing else None
@@ -5620,10 +5658,7 @@ class Maker:
                     heights = zone.get('heights')
                     bath = {tuple(c) for c in zone.get('bath', ())}      # sunk under its rim: the water still lies at the rim
                     lies = {(x, z): round((heights[z][x] / 100 if heights else 0.0) + SPA_DEPTH + (added_cells.BATH / 100 if (x, z) in bath else 0), 4) for x, z in zone['hot']}
-                    rock = None
-                    if not key and coursed_cave(zone, dress):      # the slope round a made cave's pool: the water runs in under it
-                        surface = made_ground.surface(made_ground.laid(made_water.under_rocks(zone), housed), made_ground.tops_of(dress))
-                        rock = {(i // 2, j // 2): h for (i, j), (h, role) in surface.items() if role == 'lid'}
+                    rock = None if key else pool_rock(zone, dress, housed)
                     piece = water_piece(romfs, world, work, zone, set(lies), lakes, log, lies, rock)
                     if piece:
                         placed_, used = placed_ + [dict(model=piece[0], at=[0, 0, 0], turn=0, scale=[1, 1, 1])], used | piece[1]
