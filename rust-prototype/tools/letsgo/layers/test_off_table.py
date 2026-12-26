@@ -1,5 +1,6 @@
 """A thing FireRed has on something (its cell shut, floor beside it: a table, a desk) stands on a made part that holds a thing."""
 import json
+import os
 
 import pytest
 
@@ -56,3 +57,29 @@ def test_a_stand_never_shuts_the_only_cell_a_thing_is_read_from(tmp_path, read):
     (tmp_path / "layers" / "z.json").write_text(json.dumps(layer))
     maps = {"m": {"tiles": [".....", ".XXX.", "....."], "npcs": [{"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_CLIPBOARD"}]}}
     assert off_table.stand_under(str(tmp_path), maps) == []
+
+
+@pytest.mark.skipif(not os.environ.get("FIRERED_MADE_WORLD"), reason="FIRERED_MADE_WORLD names no made world")
+def test_no_thing_of_a_made_place_takes_the_only_cell_something_is_read_from():
+    """Vermilion house 3 (checker, 12-25 22:48): the clipboard lay on (9, 3), the one cell the town map above it is read from."""
+    import glob
+    world = os.environ["FIRERED_MADE_WORLD"]
+    with open(os.path.join(world, "..", "..", "..", "data", "world.json"), encoding="utf-8") as f:
+        maps = {m["id"]: m for m in json.load(f)["maps"]}
+    taken = []
+    for path in glob.glob(os.path.join(world, "layers", "*.json")):
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        for layer in [data] + data.get("also", []):
+            zone, place = os.path.join(world, "zones", "%s.json" % layer.get("zone")), maps.get(layer.get("firered"))
+            if not place or not os.path.exists(zone):
+                continue
+            with open(zone, encoding="utf-8") as f:
+                walked = {(x, z) for z, row in enumerate(json.load(f)["cells"]) for x, c in enumerate(row) if c == "."}
+            things = {tuple(layer["cells"]["npc:%d" % n["local_id"]]) for n in place.get("npcs", [])
+                      if str(n.get("graphics", "")).endswith(off_table.THINGS[1:]) and "npc:%d" % n["local_id"] in layer["cells"]}      # (a ball is picked up: its cell comes free)
+            for read in off_table._read_from(layer):
+                free = walked.intersection(read)
+                if len(free) == 1 and free <= things:
+                    taken.append((layer["firered"], sorted(free)))
+    assert not taken, taken

@@ -1,5 +1,6 @@
 """Let's Go's environment effects (cave drips, mists, torch fires, a fountain's jet): where its placement list 9 sets them down, as a zone file
 writes them (`effects`), and their particle files read by the reader the moves' effects use, as world/effects.json and world/effects/pictures."""
+import copy
 import json
 import os
 
@@ -141,7 +142,8 @@ def grain(made, e, slots, infos, out_dir, shift=False):
     """A card of two pictures, one a shape and one a tiling grain, is drawn as the one laid over the other. Where the first is a shape
     drawn once (the forest's light shafts) the grain lies over it; where the first tiles and the second is a sheet of several shapes
     (Pokemon Tower's mist) the sheet's cells are what is drawn, each broken by the grain. One picture alone is a solid beam with cut
-    ends, or a slab with straight edges. How Let's Go slides the grain is not read: the grain lies still. `shift`: the emitter's program
+    ends, or a slab with straight edges. A grain laid here lies still: a shape drawn once
+    whose further pictures have their own scale or slide is kept apart instead (`laid_apart`). `shift`: the emitter's program
     reads the first picture only to shift where the sheet is read, and the card's cover is the sheet times the third picture.
     The shafts' own program (read): the colour is the shape times the grain plus the third picture, and the cover is the shape's
     alone."""
@@ -229,6 +231,48 @@ def grain(made, e, slots, infos, out_dir, shift=False):
     picture['file'] = rel
 
 
+def laid_apart(made, name, e, read, slots, infos, out_dir):
+    """The record of a card of two or three pictures, one of which slides, with the pictures kept apart, each by the file's own
+    scale and speed (moves/FORM.md, `places`); so is a shape drawn once under a grain the file lays at its own scale. `read` is the
+    emitter as `lg_particles.read(places=True)` gives it. None where nothing slides (one still picture says the same) or where the
+    pictures cannot be kept apart: that card is laid as one still picture (`grain`)."""
+    places = read.get('places') or []
+    by_slot = {s.get('slot'): s for s in slots if s.get('file')}
+    if 'mesh' in e or 'trail' in e or len(by_slot) < 2 or 0 not in by_slot:
+        return None
+    of = lambda k: places[k] if k < len(places) else {}
+    slides = any('slide' in of(k) for k in by_slot)
+    if 'shift' in read:
+        return _apart_shifted(made, name, e, read, by_slot, [of(1), of(0), of(2)], infos, out_dir) if slides else None
+    shape = (by_slot[0].get('wrap') == ['clamp', 'clamp'] and by_slot.get(1, {}).get('wrap') == ['repeat', 'repeat']
+             and any('times' in of(k) for k in (1, 2)))
+    if not (slides or shape):
+        return None
+    told = dict(name=e.get('name'), slots=slots, unnamed=[])
+    return made._apart_one(name, {**e, 'said': read.get('said'), 'places': places}, told, infos, out_dir)
+
+
+def _apart_shifted(made, name, e, read, by_slot, places, infos, out_dir):
+    """A card whose program reads its first picture only to shift where the second is read: the second is the card's picture, the
+    first and third are worn by the player, and `places` are in that order. Where the sheet lies in another field effect's file the
+    moves' maker left the card one picture: it is built here the same way. A picture drawn twice under a shift is left as it was."""
+    first, seen = by_slot[0], by_slot.get(1)
+    if not seen or any(list(s.get('repeat') or [1, 1]) != [1, 1] for s in (first, seen)):
+        return None
+    r = copy.deepcopy(e)
+    # Built anew with the file's own words: they say how the third joins (added for a flame, not multiplied) and which channel
+    # is its see-through; the effect's records are read without them.
+    r.update(shift=read['shift'], bend_over=read.get('bend_over'), said=read.get('said'))
+    made.shifted(r, seen, first, [by_slot[k] for k in sorted(by_slot)], [])
+    if r.get('unmasked'):
+        return None
+    made.lay({name: [r]}, {name: infos}, out_dir)
+    r.pop('said', None)
+    r.pop('mask', None)
+    r['places'] = places
+    return r
+
+
 def bare(e):
     """A world effect's stripe is drawn alone: the card at its head is the picture the stripe takes, and Let's Go shows no head (the
     Cycling Road's wind: one thin line a streak)."""
@@ -301,6 +345,7 @@ def make(romfs, world, log=print):
             # The moves' own words for joining an emitter's pictures (`said`) are a move's: a field effect keeps its pictures as
             # they are, shaped by the grain or sheet laid over them.
             records = [{k: v for k, v in e.items() if k != 'said'} for e in lg_particles.read(data, world=True)]
+            own = None      # each picture's own place, read only for a card that may be kept apart
             laid = made.merge(0, {key: records}, {key: {'emitters': told}})['files']
             for (i, emitter), picture in lent.items():
                 if i < len(laid[key]) and laid[key][i]['name'] == emitter:
@@ -316,7 +361,14 @@ def make(romfs, world, log=print):
                     slots = sorted(told[i]['slots'] + [shapes[i]], key=lambda s: s.get('slot', 0)) if i in shapes else told[i]['slots']
                     if i in thirds and slots and slots[0].get('wrap') == ['clamp', 'clamp']:      # a shape drawn once
                         slots = slots + [thirds[i]]
-                    grain(made, e, slots, {**r['pictures'], **more}, out_dir, shift=bool(told[i].get('first_shifts')))
+                    apart = None
+                    if len(slots) > 1:
+                        own = own or lg_particles.read(data, world=True, places=True)
+                        apart = laid_apart(made, key, e, own[i], slots, {**r['pictures'], **more}, out_dir)
+                    if apart is None:
+                        grain(made, e, slots, {**r['pictures'], **more}, out_dir, shift=bool(told[i].get('first_shifts')))
+                    else:
+                        laid[key][i] = apart
             steps = made.tables(data, r)
             for i, e in enumerate(laid[key]):
                 unpack(e, out_dir)

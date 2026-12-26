@@ -64,3 +64,16 @@ def test_every_harbour_s_boat_lies_on_water_and_is_boarded_from_beside_it():
                               if not any(abs(end["to"][0] - x) == 1 and abs(end["to"][1] - z) <= 1 for x, z in lies)]
     assert len(harbours) == 10, sorted(harbours)
     assert not wrong, "\n".join(sorted(set(wrong)))
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_bill_waits_a_cell_ahead_of_red_at_cinnabar_s_center():
+    """FireRed sets BILL at (15, 12), one right of where RED steps out of the Center, and both walk right: BILL a cell ahead, RED into the
+    cells he leaves. Laid a cell lower, BILL's way went up through RED's next step."""
+    layer = next(x for x in (lambda f: [f] + f.get("also", []))(read(WORLD, "layers", "town009.json")) if x["firered"] == "cinnabar_island")
+    door = layer["cells"]["warp:14,11"]
+    bill = next(n[2:] for n in layer["named"] if n[:2] == [15, 12])
+    assert bill == [door[0] + 1, door[1]]
+    walk = next(w for w in layer["walks"] if w["actor"] == 3 and w["label"] == "CinnabarIsland_Movement_ApproachShore")
+    assert bill in [e["from"] for e in walk["ends"]]
+
