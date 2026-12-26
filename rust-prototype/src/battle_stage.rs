@@ -2035,12 +2035,15 @@ pub(super) struct PathWho {
     pub lunge: f32,
 }
 
+/// How near a battle's camera sees, metres: no eye stands less than this over the floor, or the floor is cut out of the picture.
+pub(super) const BATTLE_NEAR: f32 = 0.05;
+
 /// The least height of any battle shot's eye over the arena's lawn, metres (a hand): from under it the grass covers the picture.
 const OVER_LAWN: f32 = 0.2;
 
 /// Where the camera stands for a shot whose eye is `eye`: on the arena no lower than the lawn allows (the aim stays). On the
 /// field the ground is the place's own, held elsewhere.
-pub(super) fn over_lawn(eye: Vec3, on_field: bool) -> Vec3 {
+fn over_lawn(eye: Vec3, on_field: bool) -> Vec3 {
     if on_field {
         eye
     } else {
@@ -2321,7 +2324,7 @@ pub(super) fn camera(
             (shot.eye, shot.look) = o.view(frame, (shot.eye, shot.look), shot.fov.to_degrees(), &shown, &[], &[]).unwrap_or(home);
         }
         *camera.0 = Transform::from_translation(world(over_lawn(shot.eye, battle_strip::in_world()))).looking_at(world(shot.look), Vec3::Y);
-        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: shot.fov, near: 0.05, far: 600., ..default() });
+        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: shot.fov, near: BATTLE_NEAR, far: 600., ..default() });
         return;
     }
     // Each Pokemon's own height (the drawn size the import gave it), so every view keeps the subject whole.
@@ -2426,7 +2429,7 @@ pub(super) fn camera(
         let keep = to_keep(eye, look, &mons);
         let (eye, look) = kept_held(&mut state.kept, time.delta_secs(), eye, look, &drawn, &keep, kept_cards.as_ref());
         *camera.0 = Transform::from_translation(world(over_lawn(eye, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
-        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: 0.05, far: 600., ..default() });
+        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: BATTLE_NEAR, far: 600., ..default() });
         return;
     }
     // Between moves the arena plays Let's Go's own waiting clips, where Setup made them (D-1564 is the decision; our arc stands in without
@@ -2748,7 +2751,7 @@ pub(super) fn camera(
     let front = matches!(director.player.view, Some(super::battle_director::View::Front(_)));
     let away = if front { 1. } else { state.side_k.max(state.path.move_k).max(big.0) };
     let fov = battle_waiting::lens(clip.map(|p| p.fov), FOV_Y_DEGREES.to_radians(), away);
-    *camera.1 = Projection::Perspective(PerspectiveProjection { fov, near: 0.05, far: 600., ..default() });
+    *camera.1 = Projection::Perspective(PerspectiveProjection { fov, near: BATTLE_NEAR, far: 600., ..default() });
 }
 
 /// Settles where the battle stands (BS-1, BS-2) at its first frame and keeps the frame in use up to date every frame: outdoors the

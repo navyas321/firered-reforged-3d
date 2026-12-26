@@ -108,21 +108,22 @@ fn shot_pose(shot: Option<Shot>, anchor: impl Fn(usize, u32) -> Anchor, own: (Ve
     })
 }
 
-/// The camera a move's own shot places: its eye no lower than the arena's lawn allows, its aim as the file says.
-fn move_view(eye: Vec3, look: Vec3, on_field: bool) -> Transform {
-    Transform::from_translation(battle_stage::over_lawn(eye, on_field)).looking_at(look, Vec3::Y)
+/// The camera a move's own shot places: on the arena its eye stands over the floor by at least what the camera sees near (`near`,
+/// read from the battle's camera as it was made), else the floor is cut out of the picture; its aim is as the file says.
+fn move_view(eye: Vec3, look: Vec3, near: f32, on_field: bool) -> Transform {
+    let eye = if on_field { eye } else { eye.with_y(eye.y.max(battle_strip::STAGE.y + near)) };
+    Transform::from_translation(eye).looking_at(look, Vec3::Y)
 }
 
 #[test]
 fn a_move_camera_s_last_key_under_the_floor_is_drawn_over_it() {
-    let floor = super::battle_strip::STAGE.y;
+    let (floor, near) = (super::battle_strip::STAGE.y, super::battle_stage::BATTLE_NEAR);
     // The eye the camera log showed after GIGA IMPACT: under the ground.
     let (low, look) = (super::battle_strip::STAGE + Vec3::new(-1.86, -0.024, 0.73), super::battle_strip::STAGE + Vec3::Y);
-    let drawn = move_view(low, look, false);
-    // (the battle's cameras see from 0.05 m)
-    assert!(drawn.translation.y >= floor + 0.05, "the eye at {}", drawn.translation.y - floor);
+    let drawn = move_view(low, look, near, false);
+    assert!(drawn.translation.y >= floor + near, "the eye at {}", drawn.translation.y - floor);
     assert!(drawn.forward().dot((look - drawn.translation).normalize()) > 0.999, "still aimed where the file says");
-    assert_eq!(move_view(low, look, true).translation, low, "out of doors the ground is the place's own");
+    assert_eq!(move_view(low, look, near, true).translation, low, "out of doors the ground is the place's own");
 }
 
 #[derive(Component)]
@@ -603,7 +604,11 @@ pub(super) fn draw(
         let middle = |who: usize| still(who, 5).pos;
         let sees = made_move::aimed_look(sees, at.aim_from.map(middle), at.aim_to.map(middle), k);
         // (this is written over the battle's own camera of the frame: it keeps the arena's floor as that one does)
-        *camera.0 = move_view(Vec3::from(stood) + shake, Vec3::from(sees) + shake, battle_strip::in_world());
+        let near = match &*camera.1 {
+            Projection::Perspective(p) => p.near,
+            _ => battle_stage::BATTLE_NEAR,
+        };
+        *camera.0 = move_view(Vec3::from(stood) + shake, Vec3::from(sees) + shake, near, battle_strip::in_world());
         if let Projection::Perspective(p) = &mut *camera.1 {
             p.fov = from.2 + (to.2 - from.2) * k;
         }
