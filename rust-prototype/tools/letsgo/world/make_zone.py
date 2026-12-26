@@ -2451,7 +2451,9 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
                 for x, z in sorted(open_) if any((x + dx, z + dz) in wet and height(x + dx, z + dz) < height(x, z) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))]
     around = globals()['outline'](cells) if zone.get('kind') == 'room' else None      # a room's shut cells inside it stand, whatever is beside them
     wood = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if 'wall_big' in dress and walls and c == '#' and walls[z][x] == 't'} - set(worn_as) - taken
-    firs, saplings = forest_rooms(wood, max(map(len, cells), default=0), len(cells))
+    # a forest's cover (design 12-25): the camera looks down from the south, and Let's Go's own forest keeps its trees back from that side of a path
+    low = {(x, z) for x, z in wood if dress.get('cover') and any((x + dx, z - k) in open_ for dx in (-1, 0, 1) for k in range(1, TREES_BACK + 1))}
+    firs, saplings = forest_rooms(wood, max(map(len, cells), default=0), len(cells), low)
     timber = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if walls and c == '#' and walls[z][x] == 't' and 'wall_scale' in dress and zone.get('zone')} - wood - set(worn_as) - taken      # (the ring past an edge keeps its own)
     blocks, fours = tree_blocks(timber), set()
     feet = tree_feet(timber, blocks)
@@ -2465,6 +2467,9 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
                 if (x, z) in firs or (x, z) in saplings:
                     size, lift = (dress['wall_big']['scale'], dress['wall_big']['lift']) if (x, z) in firs else (dress['wall_scale'], dress.get('wall_lift', 0))
                     out.append(dict(model=dress['wall'], at=[x + 0.5, round(height(x, z) + lift, 4), z + 0.5], turn=0, scale=[size, size, size], dress=True))
+                if (x, z) in low:
+                    out += [dict(model=uri, at=[x + 0.5, round(height(x, z) + up, 4), z + 0.5], turn=(x * 3 + z + n) % 4 * 90, scale=[1, 1, 1], dress=True)
+                            for n, (uri, up) in enumerate(dress['cover'])]
                 continue
             deep = 'wall_scale' in dress and walls and walls[z][x] == 't'      # a wood: a tree on every cell of it, not only its edge
             deep = deep or around is not None and c == '#' and (x, z) not in around
@@ -3113,18 +3118,21 @@ def whole_tree(faces):
     return None
 
 
-def forest_rooms(wood, wide, deep):
+TREES_BACK = 4      # cells south of a walked cell that stand no tree, only the forest's cover
+
+
+def forest_rooms(wood, wide, deep, low=frozenset()):
     """(the cells of a wood that stand a big tree, those that stand a small one). A cell's room is the steps (a diagonal counts one) to the nearest
     cell that is no tree cell; the grid's edge is none. Big trees stand where the room is 2 or more, never beside each other; every other tree cell with no big trunk within
-    one cell stands a small one."""
+    one cell stands a small one. No tree stands on a cell of `low`."""
     around = lambda x, z, reach: ((x + dx, z + dz) for dx in range(-reach, reach + 1) for dz in range(-reach, reach + 1))
-    roomy = [c for c in sorted(wood, key=lambda c: (c[1], c[0])) if all(n in wood for n in around(*c, 1) if 0 <= n[0] < wide and 0 <= n[1] < deep)]
+    roomy = [c for c in sorted(wood - low, key=lambda c: (c[1], c[0])) if all(n in wood for n in around(*c, 1) if 0 <= n[0] < wide and 0 <= n[1] < deep)]
     big = set()
     for reach in (2, 1):
         for c in roomy:
             if not any(n in big for n in around(*c, reach)):
                 big.add(c)
-    return big, {c for c in wood if not any(n in big for n in around(*c, 1))}
+    return big, {c for c in wood - low if not any(n in big for n in around(*c, 1))}
 
 
 def commonest_cluster(faces):
@@ -3429,6 +3437,10 @@ def kind_dress(romfs, world, work, kind):
         if made:
             extra['litter'] = made
             files |= theirs
+    if 'cover' in entry:
+        found = [flower_piece(romfs, world, work, asked) for asked in entry['cover']]
+        extra['cover'] = [made for made, _ in found if made]
+        files |= {uri for _, theirs in found for uri in theirs}
     if 'tuft' in entry:
         made, theirs = flower_piece(romfs, world, work, entry['tuft'])
         if made:
