@@ -1896,3 +1896,25 @@ def test_times_about_the_middle():
     assert e['slide_at'] == [[-0.1, -0.05], [0.0, 0.0]] and 'middle' not in e
     for other in (_fin([1, 2], 'fin-1m'), _fin([1, 1], 'fin', middle=[True, False], cells=4)):
         assert 'slide_at' not in other and 'middle' not in other
+
+
+def _doubled_slot(k, stem):
+    return {'slot': k, 'file': stem, 'across': 1, 'down': 1, 'cells': 1, 'frames': 1, 'wrap': ['mirror', 'mirror'], 'repeat': [1, 2]}
+
+
+def test_a_bent_card_keeps_a_doubled_pictures_times():
+    slots = [_doubled_slot(0, 'flow-1m'), _doubled_slot(1, 'disc-1m')]
+    e = {'slide': [[1.2, 1.2, 0.0, 0.0], [1.0, 1.5, 0.0, 0.0]]}
+    made.bent(e, slots[0], slots)
+    assert [k[:2] for k in e['slide']] == [[1.2, 1.2], [1.0, 1.5]]
+    assert e['picture']['wrap'] == [['mirror', 'repeat'], ['mirror', 'repeat']]
+
+
+def test_a_shifted_card_keeps_a_doubled_pictures_times():
+    """The first picture only shifts the second: the two change places, and each doubled one keeps its times."""
+    slots = [_doubled_slot(0, 'flow-1m'), dict(_doubled_slot(1, 'smoke'), repeat=[2, 1])]
+    e = {'slide': [[1.2, 1.2, 0.0, 0.0], [1.0, 1.5, 0.0, 0.0]]}
+    made.shifted(e, slots[1], slots[0], slots)
+    # (the second is not the doubled export: its repeat still multiplies)
+    assert [k[:2] for k in e['slide']] == [[2.0, 1.5], [1.2, 1.2]]
+    assert e['picture']['wrap'] == [['mirror', 'mirror'], ['mirror', 'repeat']]
