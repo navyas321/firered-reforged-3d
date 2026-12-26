@@ -2638,7 +2638,6 @@ pub(super) fn sync(
             let eye = Layout::of(&screen).eye();
             o.taken.push((eye, o.home_off.clone()));
         }
-        state.world = world_frame(&p, &s, &scenery, &screen, &field, zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path()));
         let surface = state.world.and(sea_level());
         if let Some(sea) = sea.as_mut() {
             let map = s.world.maps.iter().find(|m| m.id == s.game.map);
@@ -2809,7 +2808,7 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
         let mons = vec![0.7; if double { 4 } else { 2 }];
         let found = outdoor_row(red, way, double, person.is_some(), &mons, &sight, &walkable, &ground);
         // (what was hooked comes up in the water, or there is no row)
-        let found = found.filter(|row| !shore || on_cell(*row, double, 1, &water));
+        let found = found.filter(|row| !shore || on_cell(row, double, 1, &water));
         *SEA_LEVEL.write().unwrap_or_else(std::sync::PoisonError::into_inner) = surface.filter(|_| found.is_some());
         eprintln!("[battle-strip] {} ({}): outdoor row {:?}", map.id, map.map_type, found);
         let off = found.as_ref().map_or_else(Vec::new, |row| row.off.iter().map(|id| sight.piece_at(*id)).collect());
@@ -2855,7 +2854,7 @@ fn cell_under(frame: Frame, aside: f32, double: bool, b: usize) -> (i32, i32) {
     let w = frame.world(at + Vec3::X * aside);
     (w.x.round() as i32, w.z.round() as i32)
 }
-fn on_cell(row: Row, double: bool, b: usize, water: &dyn Fn(i32, i32) -> bool) -> bool {
+fn on_cell(row: &Row, double: bool, b: usize, water: &dyn Fn(i32, i32) -> bool) -> bool {
     let (x, z) = cell_under(row.frame, row.aside[b], double, b);
     water(x, z)
 }
@@ -3892,8 +3891,8 @@ mod tests {
         let sight = Sight::new(Vec::new(), Vec3::ZERO);
         let ground = |_: f32, z: f32| if z.round() < 0. { -0.2 } else { 0. };
         let row = outdoor_row(Vec3::ZERO, Vec2::new(0., -1.), false, false, &[0.7, 0.7], &sight, &|_, _| true, &ground).expect("an open shore has a row");
-        assert!(on_cell(row, false, 1, &water), "the foe is in the water: {:?}", cell_under(row.frame, row.aside[1], false, 1));
-        assert!(!on_cell(row, false, 0, &water), "and his own Pokemon on the bank");
+        assert!(on_cell(&row, false, 1, &water), "the foe is in the water: {:?}", cell_under(row.frame, row.aside[1], false, 1));
+        assert!(!on_cell(&row, false, 0, &water), "and his own Pokemon on the bank");
     }
 
     /// Step 1 of the outdoor camera (D-1815): every made zone by its own kind. A town, route or wood stands on the spot; every cave, room
