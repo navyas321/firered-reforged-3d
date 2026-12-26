@@ -1045,6 +1045,12 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             elif colours:
                 attributes['COLOR_0'] = acc([(*colours[v][:3], max(0.0, min(1.0, colours[v][0])) if soil else colours[v][3]) for v in order], 4,
                                             target=34962)
+            # A pane the game blends, faint at every corner (the Center's screen's dots, three tenths there), is all under the cut: blended.
+            worn_ = j['materials'][material(index, first)]
+            if (colours and worn_.get('alphaMode') == 'MASK' and worn_['extras']['lg'].get('blend5') and (model['materials'][index]['shader'] or '').startswith('FieldObjectShader')
+                    and all(colours[v][3] < worn_['alphaCutoff'] for v in order)):
+                worn_['alphaMode'] = 'BLEND'
+                del worn_['alphaCutoff']
             if card(index) and first == card(index)[0]:
                 attributes['TEXCOORD_0'] = attributes['TEXCOORD_1']
             source = model['materials'][index]
