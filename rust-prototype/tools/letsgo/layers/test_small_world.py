@@ -27,6 +27,7 @@ def _files(folder):
 # 12-24: a line as wide as the way it stands at spans the zone's way (lines._mouth): Pewter's east line is four cells on the made floor.
 # 12-25: the layers mark the doors and gates that are ours ("ours": true); nothing else of the kept world changed.
 # 12-25: a step beside somebody keeps FireRed's cells around him (lines._by_its_person): Pewter's east line is its own four cells again.
+# 12-25: the walk rules: Pallet's and Pewter's walkers and OAK in his lab take the ends those rules give; only their layers changed.
 def test_the_kept_small_world_is_what_the_script_writes(tmp_path):
     with open(os.path.join(KEPT, "made-from.json"), encoding="utf-8") as f:
         if json.load(f) != small_world.made_from():

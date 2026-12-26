@@ -38,6 +38,10 @@ struct Walk {
     end: Cell,
     player: Cell,
     others: Vec<(u16, Cell)>,
+    /// Whether he left the cell he began on: a turn or a step in place is no walk.
+    moved: bool,
+    /// How far FireRed's own trainer of that number sees (0: no trainer, or the player).
+    sight: u8,
 }
 
 /// The walks FireRed ends on a door or a warp (`door`: the made world's cell for it, and whether it is a machine's door the
@@ -49,12 +53,26 @@ fn walks_off(made: &[Walk], firered: &[Walk], door: &dyn Fn(&str, Cell) -> Optio
     let (mut judged, mut off) = (0, Vec::new());
     for (n, f) in firered.iter().enumerate() {
         let same = |w: &&Walk| w.who == f.who && w.map == f.map;
-        let Some(m) = made.iter().filter(same).nth(firered[..n].iter().filter(same).count()) else { continue };
+        let Some(i) = made.iter().enumerate().filter(|(_, w)| same(w)).map(|(i, _)| i).nth(firered[..n].iter().filter(same).count()) else { continue };
+        let m = &made[i];
+        // Where the player stands when his own walk beside this one has ended (the guide arrives first, the player a step behind).
+        let settled = made[i + 1..].iter().find(|w| w.who == 0xff && w.map == m.map).map_or(m.player, |w| w.end);
+        // One who only turned where he stands walked nowhere: what is judged is how far he speaks from. A challenge starts within
+        // FireRed's distance of the player, its trainer's sight where that is farther, one cell over (cornerwise).
+        if !f.moved {
+            let far = |a: Cell, b: Cell| (a.0 - b.0).abs() + (a.1 - b.1).abs();
+            let (ours, theirs) = (far(m.end, m.player).min(far(m.end, settled)), far(f.end, f.player));
+            judged += 1;
+            if ours > theirs.max(i32::from(f.sight)) + 1 {
+                off.push(format!("to be read: a person speaks from {ours} cells: person {} on {} at {},{}, the player at {},{}, on FireRed's maps {theirs}", f.who, f.map, m.end.0, m.end.1, m.player.0, m.player.1));
+            }
+            continue;
+        }
         let fault = if let Some((to, machine)) = door(&f.map, f.end) {
             let inside = Cell(to.0, to.1 - 1);
             (m.end != inside && (machine || m.end != to)).then(|| format!("not through the door at {},{}", to.0, to.1))
         } else if beside(f.end, f.player) {
-            (!beside(m.end, m.player)).then(|| format!("not beside the player at {},{}", m.player.0, m.player.1))
+            (!beside(m.end, m.player) && !beside(m.end, settled)).then(|| format!("not beside the player at {},{}", m.player.0, m.player.1))
         } else if let Some(&(id, at)) = f.others.iter().find(|o| beside(f.end, o.1)).and_then(|o| m.others.iter().find(|p| p.0 == o.0)) {
             (!beside(m.end, at)).then(|| format!("not beside person {id} at {},{}", at.0, at.1))
         } else {
@@ -92,7 +110,7 @@ fn judge_walks(id: &str, made: &[Walk], firered: &[Walk], on: &Ground, theirs: O
 #[test]
 fn a_walk_is_judged_by_where_it_ends() {
     // The Sea Cottage's CLEFAIRY: FireRed walks to (10,4), then into the machine's door at (10,3). The made door is (10,4).
-    let at = |x, y| Walk { who: 2, map: "route25_sea_cottage".to_owned(), end: Cell(x, y), player: Cell(3, 4), others: Vec::new() };
+    let at = |x, y| Walk { who: 2, map: "route25_sea_cottage".to_owned(), end: Cell(x, y), player: Cell(3, 4), others: Vec::new(), moved: true, sight: 0 };
     let door = |_: &str, c: Cell| (c == Cell(10, 3)).then_some((Cell(10, 4), true));
     let firered = [at(10, 4), at(10, 3)];
     // As her row lays her (she waits at (10,6)): through the lit doorway, as the scene played shows.
@@ -119,6 +137,20 @@ fn a_walk_is_judged_by_where_it_ends() {
     let fr = [red(Cell(5, 5), vec![(1, Cell(5, 4))])];
     assert_eq!(walks_off(&[red(Cell(7, 8), vec![(1, Cell(7, 7))])], &fr, &door), (1, Vec::new()));
     assert_eq!(walks_off(&[red(Cell(7, 9), vec![(1, Cell(7, 7))])], &fr, &door).1.len(), 1);
+    // One who only turns where he stands: judged by how far he speaks from (CINNABAR's quiz trainer, the TOWER's rival).
+    let turned = |end: Cell, player: Cell, sight: u8| Walk { moved: false, sight, ..came(end, player) };
+    let near = [turned(Cell(3, 3), Cell(3, 4), 0)];
+    assert_eq!(walks_off(&[turned(Cell(8, 7), Cell(9, 8), 0)], &near, &door), (1, Vec::new()), "cornerwise");
+    let off = walks_off(&[turned(Cell(8, 9), Cell(20, 18), 0)], &near, &door).1;
+    assert!(off[0].contains("speaks from 21 cells"), "{off:?}");
+    assert_eq!(walks_off(&[turned(Cell(8, 6), Cell(8, 11), 4)], &[turned(Cell(3, 3), Cell(3, 4), 4)], &door), (1, Vec::new()), "within his sight");
+    // As far as FireRed's own (ROUTE 23's badge guard calls from 8 cells).
+    assert_eq!(walks_off(&[turned(Cell(11, 98), Cell(18, 98), 0)], &[turned(Cell(10, 94), Cell(2, 94), 0)], &door), (1, Vec::new()));
+    // The guide is there first: the player's own walk, still going, ends beside him (Pewter).
+    let guide = came(Cell(15, 20), Cell(12, 20));
+    let late = Walk { who: 0xff, end: Cell(14, 20), player: Cell(14, 20), ..at(0, 0) };
+    let fr = [came(Cell(3, 3), Cell(3, 4))];
+    assert_eq!(walks_off(&[guide, late], &fr, &door), (1, Vec::new()));
 }
 
 /// Where the list says one of a scene's people (None is the player) is seen after it: any of the cells, or beside the player.
@@ -158,6 +190,8 @@ fn verdict(made: &End, firered: Option<&End>) -> Verdict {
         (End::NotJudged(_), _) => Verdict::NotJudged,
         (End::Failed(why), _) if why.starts_with(TAGGED) => Verdict::GameFault,
         (End::Failed(m), Some(End::Failed(f))) if firereds_own_overlap(m, f) => Verdict::Played,
+        // Two on a cell that FireRed does not have on that step, though its run stops on another pair: the made world's own.
+        (End::Failed(m), Some(End::Failed(f))) if m.starts_with(OVERLAP) && f.starts_with(OVERLAP) => Verdict::GameFault,
         (End::Failed(_), Some(End::Ran(_)) | None) => Verdict::GameFault,
         (End::Failed(_), Some(_)) => Verdict::Both,
         (End::Unlisted { who, did, .. }, Some(End::Ran(f))) if differs(did, f).is_none() && who.iter().all(|n| did.moved.get(n).is_some_and(|by| f.moved.get(n) == Some(by))) => Verdict::Played,
@@ -311,6 +345,41 @@ pub(super) fn hide_due(who: u16, hides: bool) {
             due.push(who);
         }
     });
+}
+
+/// Whether the one who speaks is behind something in play's own view (the game's shot: the camera at home, a pair near him framed and
+/// turned to by the game's rule, and its own sight test on the drawn place's solid heights). `red` and `other`: ground position and
+/// the ground's height there; `view`: the place's pitch and boom.
+fn speaker_hidden(top: impl Fn(Cell) -> Option<f32>, red: ([f32; 2], f32), other: ([f32; 2], f32), view: (f32, f32)) -> bool {
+    use crate::presentation::{boom_direction, eye_of, heads_seen, pair_near, pair_turn_seen, sighting_goal};
+    let head = |(at, ground): ([f32; 2], f32)| Vec3::new(at[0], ground + 1.15, at[1]);
+    let (r, o) = (head(red), head(other));
+    let near = pair_near(red.0, other.0);
+    let aim = if near { sighting_goal(r, o) } else { r };
+    let eye = |turn: f32| eye_of(aim, boom_direction(turn, view.0), view.1, |_, _| 0.);
+    let turn = if near { pair_turn_seen(0., red.0, other.0, |turn| heads_seen(&top, eye(turn), &[r, o])) } else { 0. };
+    !heads_seen(&top, eye(turn), &[o])
+}
+
+#[test]
+fn a_speaker_behind_a_wall_is_to_be_read() {
+    let view = (32f32.to_radians(), 10.5);
+    let (red, other) = (([9., 0.], 0.), ([9., 5.], 0.));
+    assert!(speaker_hidden(|c| (c == Cell(9, 6)).then_some(4.2), red, other, view), "behind the wall south of him");
+    assert!(!speaker_hidden(|_| None, red, other, view), "nothing stands there");
+}
+
+/// Those a script has taken away while play's view held them: shown the frame before, gone from the field now, within 10 cells of
+/// `player` and not on a door's cell (one who goes through a door is gone there).
+fn gone_in_view(before: &[(u16, Cell)], still: &[u16], player: Cell, doors: &[Cell]) -> Vec<(u16, Cell)> {
+    let near = |c: Cell| (c.0 - player.0).abs().max((c.1 - player.1).abs()) < 10;
+    before.iter().filter(|(id, at)| !still.contains(id) && near(*at) && !doors.contains(at)).copied().collect()
+}
+
+#[test]
+fn a_person_taken_away_in_view_is_said() {
+    let before = [(1, Cell(3, 3)), (2, Cell(20, 0)), (3, Cell(2, 0)), (4, Cell(1, 1))];
+    assert_eq!(gone_in_view(&before, &[4], Cell(0, 0), &[Cell(2, 0)]), [(1, Cell(3, 3))], "not the far one, the one in a door, or the one still there");
 }
 
 /// The first of `due` whose walk has ended (not `moving`) and who is still `seen`; every ended one leaves the list.
@@ -474,6 +543,373 @@ fn hear(app: &App, heard: &mut String, speakers: &mut std::collections::BTreeSet
     }
 }
 
+/// Where a scene starts, by the ways a player gets there: the map, the ways in that reach the start, and all the map has.
+#[derive(Debug, Default)]
+struct Reached {
+    map: String,
+    ways: std::collections::BTreeSet<String>,
+    all: std::collections::BTreeSet<String>,
+    /// The ways that reach the start with every cut tree and rock still standing.
+    bare: std::collections::BTreeSet<String>,
+    /// The ways whose every walk to the start crosses a cell that acts first, with that cell.
+    stopped: std::collections::BTreeMap<String, Cell>,
+}
+
+thread_local! {
+    /// The last start stood on, as it is reached.
+    static STOOD: std::cell::RefCell<Reached> = std::cell::RefCell::new(Reached::default());
+}
+
+/// `map` as the walks judge it, as reach.py walks (545023bff33): the layer's gates stand open; with `arrivals`, a cell another map
+/// sends the player to (a fall, a hole) is a way in, named by that map.
+fn ground_walked_in(world: &World, map: &firered_native_prototype::Map, arrivals: bool) -> firered_native_prototype::Map {
+    let gates: Vec<Cell> = world.laid.as_deref().map_or_else(Vec::new, |laid| laid.gates(&map.id).flat_map(|g| g.cells.iter().copied()).collect());
+    let from_elsewhere = world.maps.iter().filter(|m| arrivals && m.id != map.id).flat_map(|m| {
+        m.warps.iter().filter(|w| w.map == map.id && !map.warps.iter().any(|own| own.at == w.to))
+            .map(|w| firered_native_prototype::Warp { at: w.to, map: m.id.clone(), ..w.clone() })
+    });
+    opened(map, &gates, from_elsewhere.collect())
+}
+
+fn opened(map: &firered_native_prototype::Map, gates: &[Cell], arrivals: Vec<firered_native_prototype::Warp>) -> firered_native_prototype::Map {
+    let mut open = map.clone();
+    let wide = map.width();
+    for &gate in gates.iter().filter(|&&c| map.in_bounds(c)) {
+        if let Some(cell) = open.cells.get_mut(gate.1 as usize * wide + gate.0 as usize) {
+            *cell &= !0x0c00;
+        }
+    }
+    open.warps.extend(arrivals);
+    open
+}
+
+#[test]
+fn a_shut_gate_is_walked_and_a_fall_is_a_way_in() {
+    let mut map = firered_native_prototype::Map::empty("room", ["..#..", "..#..", "..#.."].iter().map(|r| r.to_string()).collect(), Cell(0, 0));
+    map.cells = map.tiles.concat().bytes().map(|b| if b == b'#' { 0x0400 } else { 0 }).collect();
+    map.warps = vec![serde_json::from_value(serde_json::json!({"at": [0, 0], "map": "town", "to": [0, 0], "source_index": 0})).unwrap()];
+    let nobody = std::collections::HashSet::new();
+    assert!(reach(&map, Cell(4, 1), &nobody).ways.is_empty(), "the wall");
+    assert_eq!(reach(&opened(&map, &[Cell(2, 1)], Vec::new()), Cell(4, 1), &nobody).ways.len(), 1, "the gate opened");
+    let fall = serde_json::from_value(serde_json::json!({"at": [4, 2], "map": "upstairs", "to": [0, 0], "source_index": 0})).unwrap();
+    assert!(reach(&opened(&map, &[], vec![fall]), Cell(4, 1), &nobody).ways.contains("upstairs"));
+}
+
+/// The ways into `map` from which a player walks to `to`, each named by where it leads (a door's or a pad's place, a joined edge's
+/// neighbour). The ground, and the people who `stand` on it: story gates are not asked (they give way in play); cut trees and rocks
+/// are not asked for `ways` and are for `bare`,
+/// water is surfed, a ledge goes one way.
+fn ways_in(map: &firered_native_prototype::Map, to: Cell, stand: &std::collections::HashSet<(i32, i32)>) -> Reached {
+    let tools: std::collections::HashSet<(i32, i32)> = map.npcs.iter().filter(|n| GIVES_WAY.iter().any(|g| n.graphics.ends_with(g))).map(|n| (n.at.0, n.at.1)).collect();
+    let mut reached = reach(map, to, stand);
+    reached.bare = reach(map, to, &stand.union(&tools).copied().collect()).ways;
+    reached
+}
+
+/// What a move of the party takes out of the way.
+const GIVES_WAY: [&str; 3] = ["CUT_TREE", "ROCK_SMASH_ROCK", "PUSHABLE_BOULDER"];
+
+/// No way at all reaches our start while one reaches FireRed's.
+fn shut_only_on_ours(made: &Reached, firered: &Reached) -> bool {
+    made.map == firered.map && !made.all.is_empty() && made.ways.is_empty() && !firered.ways.is_empty()
+}
+
+#[test]
+fn a_start_shut_on_both_is_judged_and_one_shut_only_on_ours_is_not() {
+    let shut = |ways: &[&str]| Reached { map: "room".to_owned(), all: ["town".to_owned()].into(), ways: ways.iter().map(|w| w.to_string()).collect(), ..Reached::default() };
+    assert!(shut_only_on_ours(&shut(&[]), &shut(&["town"])));
+    assert!(!shut_only_on_ours(&shut(&[]), &shut(&[])), "a gate both have");
+    assert!(!shut_only_on_ours(&shut(&["town"]), &shut(&["town"])));
+}
+
+/// The ways FireRed's start is reached by without a cut tree or a rock, where ours is reached that way only past one.
+fn ways_behind(made: &Reached, firered: &Reached) -> Vec<String> {
+    if made.map != firered.map {
+        return Vec::new();
+    }
+    firered.bare.iter().filter(|w| made.ways.contains(*w) && !made.bare.contains(*w)).cloned().collect()
+}
+
+#[test]
+fn a_way_that_needs_a_tree_cut_only_on_ours_is_named() {
+    // A wall with one gap: FireRed's gap is open, ours has the tree in it.
+    let mut map = firered_native_prototype::Map::empty("room", ["..#..", ".....", "..#.."].iter().map(|s| s.to_string()).collect(), Cell(0, 0));
+    map.warps = vec![serde_json::from_value(serde_json::json!({"at": [0, 2], "map": "town", "to": [0, 0], "source_index": 0})).unwrap()];
+    map.cells = map.tiles.concat().bytes().map(|b| if b == b'#' { 0x0400 } else { 0 }).collect();
+    let (nobody, tree) = (std::collections::HashSet::new(), std::collections::HashSet::from([(2, 1)]));
+    let open = reach(&map, Cell(4, 0), &nobody);
+    let made = Reached { bare: reach(&map, Cell(4, 0), &tree).ways, ..reach(&map, Cell(4, 0), &nobody) };
+    let firered = Reached { bare: open.ways.clone(), ..open };
+    assert_eq!(ways_behind(&made, &firered), ["town"]);
+    assert!(ways_behind(&firered, &firered).is_empty(), "open on both");
+}
+
+/// Where a player comes into `map`, by where each way leads: its doors and pads, and the walked cells of a joined edge.
+fn seeds<'a>(map: &'a firered_native_prototype::Map, walked: &dyn Fn(Cell) -> bool) -> std::collections::BTreeMap<&'a str, Vec<Cell>> {
+    let mut seeds = std::collections::BTreeMap::<&str, Vec<Cell>>::new();
+    for warp in &map.warps {
+        seeds.entry(&warp.map).or_default().push(warp.at);
+    }
+    let (w, h) = (map.width() as i32, map.height() as i32);
+    for joined in &map.connections {
+        let edge = (0..w).flat_map(|x| [Cell(x, 0), Cell(x, h - 1)]).chain((0..h).flat_map(|y| [Cell(0, y), Cell(w - 1, y)]));
+        seeds.entry(&joined.map).or_default().extend(edge.filter(|&c| walked(c)));
+    }
+    seeds
+}
+
+fn reach(map: &firered_native_prototype::Map, to: Cell, stand: &std::collections::HashSet<(i32, i32)>) -> Reached {
+    let walked = |c: Cell| map.in_bounds(c) && !stand.contains(&(c.0, c.1)) && (map.terrain_walkable(c) || firered_native_prototype::surfable_behavior(map.behavior(c)));
+    let seeds = seeds(map, &walked);
+    let mut reached = Reached { map: map.id.clone(), ..Reached::default() };
+    for (name, from) in seeds {
+        reached.all.insert(name.to_owned());
+        let mut seen: std::collections::HashSet<(i32, i32)> = from.iter().map(|c| (c.0, c.1)).collect();
+        let mut open = from;
+        while let Some(at) = open.pop() {
+            if at == to {
+                reached.ways.insert(name.to_owned());
+                break;
+            }
+            for d in [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)] {
+                let mut next = at.offset(d);
+                if map.in_bounds(next) && firered_native_prototype::ledge_jump(map.behavior(next), d) {
+                    next = next.offset(d);
+                } else if !walked(next) && next != to {
+                    continue;
+                }
+                // (a start on a cell that is no floor, an arrival's doorway, is stepped onto only from floor)
+                if map.in_bounds(next) && (walked(next) || map.warps.iter().any(|w| w.at == next)) && seen.insert((next.0, next.1)) {
+                    open.push(next);
+                }
+            }
+        }
+    }
+    reached
+}
+
+/// A trigger of the scene's own line: its cells are named apart by their place in it (BattleBikersTriggerLeft, ...MidRight).
+fn own_line(about: &str, script: &str) -> bool {
+    let stem = |name: &str| {
+        let mut name = name.rsplit("_EventScript_").next().unwrap_or(name);
+        while let Some(shorter) = ["Left", "Mid", "Right", "Top", "Bottom"].iter().find_map(|side| name.strip_suffix(side)) {
+            name = shorter;
+        }
+        name.to_owned()
+    };
+    let scene = about.split_once(": ").map(|(_, rest)| rest.split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or(""));
+    scene.is_some_and(|scene| !scene.is_empty() && stem(scene) == stem(script))
+}
+
+#[test]
+fn a_scene_s_own_trigger_line_is_not_in_its_way() {
+    let about = "three_island: BattleBikersTriggerLeft (walk into the line), at the start of leg";
+    assert!(own_line(about, "ThreeIsland_EventScript_BattleBikersTriggerMidRight"));
+    assert!(!own_line(about, "ThreeIsland_EventScript_BikerBossIntroTrigger"));
+}
+
+/// What a player walking in from a door meets on the way to a scene's start.
+#[derive(Debug, PartialEq)]
+enum WalkedIn {
+    Reached,
+    /// Every way there crosses a cell that acts (a trigger, a trainer's sight): the first of them on the shortest way.
+    Stopped(Cell),
+    /// No way but through a wall, a person or another door.
+    Shut,
+}
+
+/// The shortest walk from `from` to `to`, its cells in order; None where there is none. `shunned`: cells walked round.
+fn way_in(map: &firered_native_prototype::Map, from: Cell, to: Cell, stand: &std::collections::HashSet<(i32, i32)>, shunned: &std::collections::HashSet<(i32, i32)>) -> Option<Vec<Cell>> {
+    let mut came = std::collections::HashMap::from([((from.0, from.1), from)]);
+    let mut open = std::collections::VecDeque::from([from]);
+    while let Some(at) = open.pop_front() {
+        if at == to {
+            let mut path = vec![at];
+            while *path.last().unwrap() != from {
+                let back = *path.last().unwrap();
+                path.push(came[&(back.0, back.1)]);
+            }
+            path.reverse();
+            return Some(path);
+        }
+        for d in [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)] {
+            let mut next = at.offset(d);
+            if map.in_bounds(next) && firered_native_prototype::ledge_jump(map.behavior(next), d) {
+                next = next.offset(d);
+            } else if !map.in_bounds(next) || next != to && !(map.terrain_walkable(next) || firered_native_prototype::surfable_behavior(map.behavior(next))) {
+                continue;
+            }
+            let held = next != to && (stand.contains(&(next.0, next.1)) || shunned.contains(&(next.0, next.1)) || map.warps.iter().any(|w| w.at == next));
+            if map.in_bounds(next) && !held && !came.contains_key(&(next.0, next.1)) {
+                came.insert((next.0, next.1), at);
+                open.push_back(next);
+            }
+        }
+    }
+    None
+}
+
+/// The key held for each step of a walk (a ledge's jump is one press).
+fn keys_of(path: &[Cell]) -> Vec<Cell> {
+    path.windows(2).map(|w| Cell((w[1].0 - w[0].0).signum(), (w[1].1 - w[0].1).signum())).collect()
+}
+
+/// Blind spot 7's step 9: the walk in is pressed with the player's own keys, from the door to the scene's start, so the game's rules
+/// of a step (its height, what stands there, what a step starts) have their say. `app` is a second rig of the same start: nothing
+/// done here reaches the scene. -> the cell the keys stopped on, short of the start.
+fn pressed_in(app: &mut App, map: &str, path: &[Cell]) -> Option<Cell> {
+    for _ in 0..600 {
+        if quiet(app) && !battle_on(app) {
+            break;
+        }
+        key(app, None, false, true);
+    }
+    let (&door, keys) = (path.first()?, keys_of(path));
+    {
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
+        // (a start the entry leaves on another map, or in a script's hands, is not walked)
+        if sim.game.map != map {
+            return None;
+        }
+        let level = sim.world.map(map).elevation(door);
+        (sim.game.position, sim.game.facing, sim.game.elevation) = (door, keys.first().copied()?, level);
+        let free = firered_native_prototype::free::Controller::new(&sim.game);
+        sim.free = free;
+    }
+    for (direction, next) in keys.iter().zip(&path[1..]) {
+        // (a cell takes under a second of frames at a walk, a turn one press more; a wild battle on the way is won by `key`)
+        for _ in 0..240 {
+            key(app, Some(*direction), false, false);
+            if !battle_on(app) && (app.world().resource::<Simulation>().game.position == *next || app.world().resource::<Field>().active()) {
+                break;
+            }
+        }
+        let at = app.world().resource::<Simulation>().game.position;
+        if at != *next || app.world().resource::<Field>().active() {
+            return Some(at).filter(|_| at != *path.last().unwrap());
+        }
+    }
+    None
+}
+
+#[test]
+fn a_walk_s_keys_are_the_steps_between_its_cells() {
+    let path = [Cell(1, 1), Cell(2, 1), Cell(2, 2), Cell(2, 4)];
+    assert_eq!(keys_of(&path), [Cell(1, 0), Cell(0, 1), Cell(0, 1)], "a ledge is one press");
+    let mut map = firered_native_prototype::Map::empty("room", ["...", ".#.", "..."].iter().map(|r| r.to_string()).collect(), Cell(0, 0));
+    map.cells = map.tiles.concat().bytes().map(|b| if b == b'#' { 0x0400 } else { 0 }).collect();
+    let nobody = std::collections::HashSet::new();
+    let way = way_in(&map, Cell(0, 1), Cell(2, 1), &std::collections::HashSet::from([(1, 0)]), &nobody).expect("round below");
+    assert_eq!(way, [Cell(0, 1), Cell(0, 2), Cell(1, 2), Cell(2, 2), Cell(2, 1)]);
+}
+
+/// The walk from the door `from` to the start `to`. Unlike `reach`, another door on the way is not walked through (it takes the
+/// player away), and `acts` are the cells whose step starts something before the scene does; the start itself may be one.
+fn walked_in(map: &firered_native_prototype::Map, from: Cell, to: Cell, stand: &std::collections::HashSet<(i32, i32)>, acts: &std::collections::HashSet<(i32, i32)>) -> WalkedIn {
+    let way = |shunned: &std::collections::HashSet<(i32, i32)>| way_in(map, from, to, stand, shunned);
+    if way(acts).is_some() {
+        return WalkedIn::Reached;
+    }
+    match way(&Default::default()) {
+        Some(path) => path.into_iter().find(|c| *c != to && acts.contains(&(c.0, c.1))).map_or(WalkedIn::Reached, WalkedIn::Stopped),
+        None => WalkedIn::Shut,
+    }
+}
+
+#[test]
+fn a_walk_in_stops_at_what_acts_and_never_goes_through_another_door() {
+    // A wall with one gap between the door at the left and the start at the right.
+    let mut map = firered_native_prototype::Map::empty("room", ["..#..", ".....", "..#.."].iter().map(|s| s.to_string()).collect(), Cell(0, 0));
+    map.cells = map.tiles.concat().bytes().map(|b| if b == b'#' { 0x0400 } else { 0 }).collect();
+    let door = |x: i32, y: i32, to: &str| serde_json::from_value(serde_json::json!({"at": [x, y], "map": to, "to": [0, 0], "source_index": 0})).unwrap();
+    map.warps = vec![door(0, 1, "town")];
+    let (nobody, gap) = (std::collections::HashSet::new(), std::collections::HashSet::from([(2, 1)]));
+    let walk = |map: &firered_native_prototype::Map, acts: &std::collections::HashSet<(i32, i32)>| walked_in(map, Cell(0, 1), Cell(4, 1), &nobody, acts);
+    assert_eq!(walk(&map, &nobody), WalkedIn::Reached);
+    assert_eq!(walk(&map, &gap), WalkedIn::Stopped(Cell(2, 1)), "the trigger in the only way");
+    let mut wide = map.clone();
+    wide.cells[2] = 0;
+    assert_eq!(walk(&wide, &gap), WalkedIn::Reached, "a way round it");
+    map.warps.push(door(2, 1, "cellar"));
+    assert_eq!(walk(&map, &nobody), WalkedIn::Shut, "the second door takes the player away");
+}
+
+/// The ways in from which no walk gets to `to` before something acts, each with the first acting cell on the way.
+fn stops_in(map: &firered_native_prototype::Map, to: Cell, stand: &std::collections::HashSet<(i32, i32)>, acts: &std::collections::HashSet<(i32, i32)>) -> std::collections::BTreeMap<String, Cell> {
+    let walked = |c: Cell| map.in_bounds(c) && !stand.contains(&(c.0, c.1)) && (map.terrain_walkable(c) || firered_native_prototype::surfable_behavior(map.behavior(c)));
+    let mut out = std::collections::BTreeMap::new();
+    for (name, from) in seeds(map, &walked) {
+        let mut first = None;
+        let through = from.iter().any(|&f| match walked_in(map, f, to, stand, acts) {
+            WalkedIn::Reached => true,
+            WalkedIn::Stopped(at) => {
+                first.get_or_insert(at);
+                false
+            }
+            WalkedIn::Shut => false,
+        });
+        if let (false, Some(at)) = (through, first) {
+            out.insert(name.to_owned(), at);
+        }
+    }
+    out
+}
+
+/// The ways our walk in is stopped from and FireRed's gets through, where both starts are of one map.
+fn ways_stopped(made: &Reached, firered: &Reached) -> Vec<(String, Cell)> {
+    if made.map != firered.map {
+        return Vec::new();
+    }
+    made.stopped.iter().filter(|(w, _)| firered.ways.contains(*w) && !firered.stopped.contains_key(*w)).map(|(w, at)| (w.clone(), *at)).collect()
+}
+
+#[test]
+fn a_walk_in_stopped_only_on_ours_is_named_by_its_way() {
+    // Two doors: the town's way to the start crosses the one gap, the cellar's lies on the start's side of the wall.
+    let mut map = firered_native_prototype::Map::empty("room", ["..#..", ".....", "..#.."].iter().map(|s| s.to_string()).collect(), Cell(0, 0));
+    map.cells = map.tiles.concat().bytes().map(|b| if b == b'#' { 0x0400 } else { 0 }).collect();
+    let door = |x: i32, y: i32, to: &str| serde_json::from_value(serde_json::json!({"at": [x, y], "map": to, "to": [0, 0], "source_index": 0})).unwrap();
+    map.warps = vec![door(0, 1, "town"), door(4, 0, "cellar")];
+    let (nobody, gap) = (std::collections::HashSet::new(), std::collections::HashSet::from([(2, 1)]));
+    let at = |acts: &std::collections::HashSet<(i32, i32)>| {
+        let mut r = reach(&map, Cell(4, 1), &nobody);
+        r.stopped = stops_in(&map, Cell(4, 1), &nobody, acts);
+        r
+    };
+    let (made, firered) = (at(&gap), at(&nobody));
+    assert_eq!(ways_stopped(&made, &firered), [("town".to_owned(), Cell(2, 1))]);
+    assert!(ways_stopped(&made, &made).is_empty(), "FireRed stops it too");
+}
+
+/// The ways FireRed's start is reached by that ours is not (ways our map has at all), where both starts are of one map.
+fn ways_lost(made: &Reached, firered: &Reached) -> Vec<String> {
+    if made.map != firered.map {
+        return Vec::new();
+    }
+    firered.ways.iter().filter(|w| made.all.contains(*w) && !made.ways.contains(*w)).cloned().collect()
+}
+
+#[test]
+fn a_start_is_reached_from_a_door() {
+    // A room with two doors, a wall across it: the way between them shut (the MANSION), and a cell walled in (behind a counter).
+    let mut map = firered_native_prototype::Map::empty("room", ["..#..#.", "..#..#.", "..#..##"].iter().map(|s| s.to_string()).collect(), Cell(0, 0));
+    let door = |x: i32, to: &str| serde_json::from_value(serde_json::json!({"at": [x, 2], "map": to, "to": [0, 0], "source_index": 0})).unwrap();
+    map.warps = vec![door(0, "town"), door(4, "cellar")];
+    map.cells = map.tiles.concat().bytes().map(|b| if b == b'#' { 0x0400 } else { 0 }).collect();
+    let nobody = std::collections::HashSet::new();
+    let ways = |c: Cell| ways_in(&map, c, &nobody).ways.into_iter().collect::<Vec<_>>();
+    assert_eq!(ways(Cell(1, 0)), ["town"]);
+    assert_eq!(ways(Cell(3, 0)), ["cellar"]);
+    assert!(ways(Cell(6, 0)).is_empty() && ways(Cell(2, 0)).is_empty(), "walled in, and a wall");
+    assert_eq!(ways_in(&map, Cell(6, 0), &nobody).all.len(), 2);
+    let mut open = map.clone();
+    open.cells[2] = 0;
+    assert_eq!(ways_lost(&ways_in(&map, Cell(3, 0), &nobody), &ways_in(&open, Cell(3, 0), &nobody)), ["town"], "one way in of FireRed's two is shut");
+    // One who stands in that gap shuts it as a wall does.
+    let guard = std::collections::HashSet::from([(2, 0)]);
+    assert_eq!(ways_lost(&ways_in(&open, Cell(3, 0), &guard), &ways_in(&open, Cell(3, 0), &nobody)), ["town"]);
+}
+
 /// The rig's own app with the start `spec`'s world, game and state in it, or why the scene is not judged.
 fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::TestPath), End> {
     let mut game = Game::new_game(&on.world, &on.intro);
@@ -486,6 +922,8 @@ fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::Test
     if game.surf.is_none() && !map.terrain_walkable(game.position) && !map.warps.iter().any(|w| w.at == game.position) {
         return Err(End::NotJudged(format!("start cell not walked: {} {},{}", game.map, game.position.0, game.position.1)));
     }
+    let reached = ways_in(&ground_walked_in(&on.world, map, true), game.position, &Default::default());
+    STOOD.set(reached);
     // (an egg waiting at the Day Care, check C04: the party's first two are left there and the egg's number drawn, as the game keeps it)
     if egg_waits(spec) {
         let data = &session.data;
@@ -614,6 +1052,10 @@ fn events(app: &App) -> (Vec<u8>, Vec<u16>) {
 
 /// The start of `spec` played to its end on `on`. `about` is the recipe's own line.
 fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
+    // (a thing whose made cell has no side to press from: named for the made world, never stood inside to pass)
+    if about.contains(" (no free side") {
+        return End::NotJudged(format!("NOT PLAYED: {about}"));
+    }
     let (mut app, _dir) = match stand(spec, on) {
         Ok(stood) => stood,
         Err(end) => return end,
@@ -648,7 +1090,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     let mut heard = String::new();
     let mut battles = Vec::new();
     // (who is walking, and the walks that have ended)
-    let mut going = std::collections::BTreeSet::<u16>::new();
+    let mut going = std::collections::BTreeMap::<u16, Cell>::new();
     WALKED.with_borrow_mut(Vec::clear);
     // (the player's walk in hand: its map, the cell it began on and the last one seen on that map)
     let mut red = None::<(String, Cell, Cell)>;
@@ -665,6 +1107,11 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     // (the entry's own script may walk him before the scene's step is looked at: the Safari's way out. It is a walk of the scene's
     // on either grid: a second ask on one of them only was read as a walk the other lacks, safari_zone_entrance-4)
     let mut entry_walked = false;
+    let mut entry_was = came.clone();
+    // The state the scene is given, for what acts on a walk in (the entry's own run may move its variables on).
+    let given = (app.world().resource::<Session>().state.clone(), app.world().resource::<Simulation>().game.elevation);
+    // Who the frame before showed (for one taken away in view), and the speakers already looked for from play's view.
+    let (mut shown, mut looked) = (Vec::<(u16, Cell)>::new(), std::collections::BTreeSet::<(String, u16)>::new());
     for n in 0..6000u32 {
         let press = waits_for_a_message(&app) && n % 4 == 0;
         // (a start on a trigger's own cell plays its whole scene here: what is said is the scene's, on this grid as on the other)
@@ -680,14 +1127,59 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         // A line said, or the player moved with no input: a script of the map's entry has him (it may say nothing).
         let game = &app.world().resource::<Simulation>().game;
         started |= said(&app).is_some() || (game.map.clone(), game.position) != came;
-        entry_walked |= game.map == came.0 && game.position != came.1;
+        // (on any map the entry's script takes him to: the harbour's arrival plays to its end here on one grid and past it on the other)
+        let now = (game.map.clone(), game.position);
+        entry_walked |= stepped_on_a_map(&entry_was, &now);
+        entry_was = now;
         if n > 4 && quiet(&app) && !battle_on(&app) {
             break;
+        }
+    }
+    // The ways in once more with the scene's standing people on them (one who wanders walks out of the way).
+    {
+        let (sim, field) = (app.world().resource::<Simulation>(), app.world().resource::<Field>());
+        if let Some(map) = sim.world.maps.iter().find(|m| m.id == came.0 && sim.game.map == came.0) {
+            let stand = field.actors.actors.iter().filter(|a| a.present && a.visible && (0x07..=0x0a).contains(&a.object.movement) && a.at != came.1)
+                .map(|a| (a.at.0, a.at.1)).collect();
+            // (what the story opens stands open for the walks: a gate, a quiz door, a card's; a fall arrives where no door is)
+            let shut = map;
+            let map = &ground_walked_in(&sim.world, shut, false);
+            let mut reached = ways_in(&ground_walked_in(&sim.world, shut, true), came.1, &stand);
+            let mut acts: std::collections::HashSet<(i32, i32)> = field.actors.actors.iter().filter(|a| a.present && a.visible && a.object.trainer_type != 0)
+                .flat_map(|a| (1..=i32::from(a.object.trainer_sight)).map(|k| (a.at.0 + a.facing.0 * k, a.at.1 + a.facing.1 * k))).collect();
+            if let Some(line) = field.line_map(&came.0) {
+                let live = |c: &&firered_native_prototype::actors::Coord| matches!(line.coord_at(c.at, if c.elevation == 0 { given.1 } else { c.elevation }, &given.0), Ok(Some(_)));
+                acts.extend(line.coords.iter().filter(live).filter(|c| !own_line(about, &c.script)).map(|c| (c.at.0, c.at.1)));
+            }
+            reached.stopped = stops_in(map, came.1, &stand, &acts);
+            // (the first door whose way meets nothing that acts is walked with the keys)
+            let walled = |c: Cell| map.terrain_walkable(c) && !stand.contains(&(c.0, c.1));
+            let doors = seeds(map, &walled);
+            let path = reached.ways.iter().filter(|w| !reached.stopped.contains_key(w.as_str()))
+                .find_map(|w| doors.get(w.as_str())?.iter().find_map(|&d| way_in(map, d, came.1, &stand, &acts)).map(|p| (w.clone(), p)));
+            // (the keys meet a gate the scene's own state has shut: such a walk is not pressed)
+            let open_now = |c: &Cell| shut.terrain_walkable(*c) || firered_native_prototype::surfable_behavior(shut.behavior(*c));
+            if let Some((from, path)) = path.filter(|p| p.1.len() > 1 && p.1[1..].iter().all(open_now)) {
+                if let Some(at) = self::stand(spec, on).ok().and_then(|(mut other, _)| pressed_in(&mut other, &came.0, &path)) {
+                    println!("PROOF WALK OFF {spec} | to be read: the keys pressed from {from} stop at {},{} before the start", at.0, at.1);
+                }
+            }
+            // (after the second rig, whose standing recorded its own)
+            STOOD.set(reached);
         }
     }
     // The map's entry may have moved the person the talk is with: he is talked to where he stands.
     if talk {
         go_to_the_person(&mut app, about);
+    }
+    // (a hidden item underfoot: USE on the ITEMFINDER, standing on it, as the Bag's Use starts it; the rig runs the search's own system)
+    if about.contains(" (use the Itemfinder)") && quiet(&app) {
+        use super::super::itemfinder_scene::{drive, ItemfinderScene};
+        app.init_resource::<ItemfinderScene>().add_systems(Update, drive);
+        app.world_mut().resource_mut::<ItemfinderScene>().begin();
+        for _ in 0..4 {
+            run_frame(&mut app, false);
+        }
     }
     let switch = if talk { None } else { set_at_the_switch(&mut app, about) };
     if let Some(way) = switch {
@@ -760,6 +1252,11 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                     let floor = m.terrain_walkable(game.position) || m.warps.iter().any(|w| w.at == game.position);
                     let others: Vec<Cell> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible).map(|a| a.at).collect();
                     stepped = bad_step(0xff, game.position, floor, &others);
+                    if stepped.is_some() {
+                        // (the player's too: the map and who stood there, without which a fault on each map cannot be told apart)
+                        let here: Vec<(u16, Cell)> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
+                        println!("{}", bump_line(&game.map, 0xff, game.position, &here, game.position));
+                    }
                 }
             }
             was = Some((game.map.clone(), game.position));
@@ -772,6 +1269,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             if on_map != sim.game.map {
                 HIDES.with_borrow_mut(Vec::clear);
                 stood.clear();
+                shown.clear();
                 first.clear();
                 trail.clear();
                 path.clear();
@@ -780,13 +1278,40 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             }
             let here: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
             for p in &here { if !trail.contains(p) { trail.push(*p); } }
+            // On the made world, two things a player would see that the walks and words do not tell (to be read, not verdicts).
+            if on.world.laid.is_some() {
+                let map = sim.world.map(&sim.game.map);
+                let player = sim.game.position;
+                if field.active() && !field.fade.is_held() {
+                    let still: Vec<u16> = field.actors.actors.iter().filter(|a| a.present).map(|a| a.object.local_id).collect();
+                    let doors: Vec<Cell> = map.warps.iter().map(|w| w.at).collect();
+                    for (id, at) in gone_in_view(&shown, &still, player, &doors) {
+                        println!("PROOF TO BE READ {spec} | person {id} is taken away in view at {},{} (RED at {},{})", at.0, at.1, player.0, player.1);
+                    }
+                }
+                let speaker = sim.game.dialogue.as_ref().map(|d| &d.0).filter(|tag| !tag.is_empty()).zip(field.came().or(Some(field.selected).filter(|&id| id != 0)));
+                if let Some((tag, id)) = speaker.filter(|(tag, id)| looked.insert((tag.to_string(), *id))) {
+                    let folder = std::env::var_os("FR3D_WORLD_ZONES").map(std::path::PathBuf::from);
+                    let at = here.iter().find(|p| p.0 == id).map(|p| p.1);
+                    if let (Some(folder), Some(at)) = (folder, at) {
+                        let drawn = sim.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.about(&map.id, player, &[], (0, 0)));
+                        let tops = world_zone::solid(&folder, &drawn, map.layout_showing());
+                        let ground = |c: Cell| ([c.0 as f32, c.1 as f32], map.heights.get(c.1.max(0) as usize * map.width() + c.0.max(0) as usize).copied().unwrap_or(0.));
+                        let view = firered_native_prototype::riding::view_of(&map.id, Some(true)).map(|v| (v.pitch, v.boom));
+                        if view.is_some_and(|view| speaker_hidden(|c| tops.get(&c).copied(), ground(player), ground(at), view)) {
+                            println!("PROOF TO BE READ {spec} | {tag} speaks hidden (person {id} at {},{}, RED at {},{})", at.0, at.1, player.0, player.1);
+                        }
+                    }
+                }
+            }
+            shown = here.clone();
             for a in &field.actors.actors {
                 let id = a.object.local_id;
                 if field.active() && a.present && field.actors.moving(id) {
-                    going.insert(id);
-                } else if going.remove(&id) {
+                    going.entry(id).or_insert(a.at);
+                } else if let Some(began) = going.remove(&id) {
                     let others = here.iter().filter(|p| p.0 != id).copied().collect();
-                    WALKED.with_borrow_mut(|w| w.push(Walk { who: id, map: sim.game.map.clone(), end: a.at, player: sim.game.position, others }));
+                    WALKED.with_borrow_mut(|w| w.push(Walk { who: id, map: sim.game.map.clone(), end: a.at, player: sim.game.position, others, moved: a.at != began, sight: a.object.trainer_sight }));
                 }
             }
             // The player's: a walk onto a warp may leave the map in the same tick, so its own map's last cell is the end. A turn is no walk.
@@ -802,7 +1327,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 let end = if same { sim.game.position } else { last };
                 if end != began {
                     let others = if same { here.clone() } else { Vec::new() };
-                    WALKED.with_borrow_mut(|w| w.push(Walk { who: 0xff, map, end, player: end, others }));
+                    WALKED.with_borrow_mut(|w| w.push(Walk { who: 0xff, map, end, player: end, others, moved: true, sight: 0 }));
                 }
             }
             for &(id, at) in &here { let cells = path.entry(id).or_default(); if cells.last() != Some(&at) { cells.push(at); } }
@@ -1043,10 +1568,28 @@ fn unmet(expects: &[&str], seen: &Seen, flag: impl Fn(u16) -> bool, has: impl Fn
     }).map(|e| format!("not so after it: {e}"))
 }
 
+/// Whether the player moved between two frames on one map (a warp is no walk).
+fn stepped_on_a_map(was: &(String, Cell), now: &(String, Cell)) -> bool {
+    was.0 == now.0 && was.1 != now.1
+}
+
+#[test]
+fn a_walk_on_the_map_a_scene_warps_to_is_a_walk_and_the_warp_is_not() {
+    let at = |map: &str, x| (map.to_owned(), Cell(x, 7));
+    assert!(stepped_on_a_map(&at("center", 9), &at("center", 10)), "walked, on a map that is not the start's");
+    assert!(!stepped_on_a_map(&at("harbour", 8), &at("center", 14)), "set down there by the warp");
+    assert!(!stepped_on_a_map(&at("center", 9), &at("center", 9)));
+}
+
 /// The player is set beside the person a talk's recipe names, facing him, where the map's entry left him.
 fn go_to_the_person(app: &mut App, about: &str) {
     let Some(name) = about.split_once(" (press A)").and_then(|(head, _)| head.split_once(": ")).map(|(_, name)| name) else { return };
-    let people: Vec<(String, Cell)> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.script.clone(), a.at)).collect();
+    // (" [#3]": the third of several who hold the script)
+    let (name, one) = match name.split_once(" [#") {
+        Some((name, id)) => (name, id.trim_end_matches(']').parse::<u16>().ok()),
+        None => (name, None),
+    };
+    let people: Vec<(String, Cell)> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible && one.is_none_or(|id| a.object.local_id == id)).map(|a| (a.object.script.clone(), a.at)).collect();
     let Some(there) = people.iter().find(|p| p.0.ends_with(name)).map(|p| p.1) else { return go_to_the_sign(app, name) };
     // (not where a trainer looks on: his battle would come before the talk)
     let watched: Vec<Cell> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible && a.object.trainer_type != 0 && a.at != there)
@@ -1300,8 +1843,9 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         let (spec, about) = (format!("{list}#{id}"), recipe["about"].as_str().unwrap_or(""));
         // (the list's cells are the made world's own; FireRed's grid is asked only what the script changed)
         println!("PROOF RUN made {spec}"); // (the WALK lines below are this run's)
-        let on_made = tried(&spec, about, seen.get(id).map_or(&[], Vec::as_slice), made);
+        let mut on_made = tried(&spec, about, seen.get(id).map_or(&[], Vec::as_slice), made);
         let walked_made = WALKED.take();
+        let stood_made = STOOD.take();
         let beside = firered.filter(|_| !matches!(on_made, End::NotJudged(_))).map(|g| {
             println!("PROOF RUN firered {spec}");
             OVERLAPS_TOO.set(matches!(&on_made, End::Failed(why) if why.starts_with(OVERLAP)));
@@ -1312,6 +1856,39 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         let name = shown(id, recipe);
         let walked_firered = if beside.is_some() { WALKED.take() } else { Vec::new() };
         judge_walks(&name, &walked_made, &walked_firered, made, firered);
+        let stood_firered = STOOD.take();
+        // (no door reaches our start and one reaches FireRed's: the made world's way is shut. Where FireRed's is shut too it is a gate
+        // both have, a quiz door or a card key's, and the scene is judged)
+        if shut_only_on_ours(&stood_made, &stood_firered) {
+            on_made = End::NotJudged(format!("start not reachable from any door or edge of its place, and FireRed's is: {about}"));
+        }
+        // A row enters its trigger line at one cell; each other cell a player can step onto is entered too and held to the same.
+        if let (Some(theirs), false) = (&beside, matches!(on_made, End::NotJudged(_))) {
+            for (x, y) in state_maker::other_line_cells(&spec, about, &made.world, &made.intro) {
+                let cell = format!("{name}@{x},{y}");
+                println!("PROOF RUN made {spec} entered at {x},{y}");
+                state_maker::ENTER_AT.set(Some((x, y)));
+                let end = tried(&spec, about, &[], made);
+                state_maker::ENTER_AT.set(None);
+                let tally = WALKS.get();
+                judge_walks(&cell, &WALKED.take(), &walked_firered, made, firered);
+                WALKS.set(tally);
+                STOOD.take();
+                let v = verdict(&end, Some(theirs));
+                if v == Verdict::GameFault {
+                    println!("PROOF LINE CELL {}", line(&cell, v, &end, Some(theirs)));
+                }
+            }
+        }
+        for to in ways_behind(&stood_made, &stood_firered) {
+            println!("PROOF WALK OFF {name} | to be read: the start on {} is reached from the way to {to} only past a cut tree or a rock, and on FireRed's maps without", stood_made.map);
+        }
+        for to in ways_lost(&stood_made, &stood_firered) {
+            println!("PROOF WALK OFF {name} | to be read: the start on {} is not reached from the way to {to}, which reaches it on FireRed's maps", stood_made.map);
+        }
+        for (to, at) in ways_stopped(&stood_made, &stood_firered) {
+            println!("PROOF WALK OFF {name} | to be read: the walk in from {to} stops at {},{} on {} before the scene's start, and not on FireRed's maps", at.0, at.1, stood_made.map);
+        }
         let v = verdict(&on_made, beside.as_ref());
         let said = line(&name, v, &on_made, beside.as_ref());
         println!("{said}");
@@ -1511,7 +2088,8 @@ fn a_scene_s_verdict_is_told_from_both_grids() {
     assert_eq!(verdict(&failed, Some(&failed)), Verdict::Both);
     let onto = |who: &str, x: u8| End::Failed(format!("two on a cell: {who} stepped to {x},22"));
     assert_eq!(verdict(&onto("person 2", 12), Some(&onto("person 2", 9))), Verdict::Played, "FireRed's lists do it too");
-    assert_eq!(verdict(&onto("person 2", 12), Some(&onto("person 1", 12))), Verdict::Both);
+    // (was BOTH: FireRed stopping on another pair says nothing of this one; the credits' step onto RED at the Plateau passed so)
+    assert_eq!(verdict(&onto("person 2", 12), Some(&onto("person 1", 12))), Verdict::GameFault);
     assert_eq!(verdict(&onto("person 2", 12), Some(&ran)), Verdict::GameFault);
     // The list's cells are the made world's: where FireRed's own run moves the same ones the same way, the cell is what is old:
     // the scene does what FireRed's does, so it is played, and its line still says the list wants a new cell.

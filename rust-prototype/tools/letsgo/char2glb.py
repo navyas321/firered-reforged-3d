@@ -10,6 +10,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, gfbmdl, gfbanm, bntx, eye_steps, flame_mask
 import lg_motion
+import lg_iris
 from gf2glb import GLB, quat_xyz, decode_vertices, tex_name
 
 KIND_CHAR, KIND_FIRE, KIND_GAS = 8, 9, 10
@@ -1378,6 +1379,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     known = measured if measured is not None and measured['shape'] == shape else None
     # EY-10: a Pokemon's left and right eye pair shows one frame, mirrored (a Pokemon-only rule, MR-8).
     pair_rests, pair_report = eye_pair_rests(m, texdir, flip_v) if is_pokemon_model(m) else ({}, [])
+    iris_written, iris_raws = {}, {}
     for grp in m['groups']:
         mesh = m['meshes'][grp['mesh']]
         n, cols = decode_vertices(mesh)
@@ -1476,6 +1478,9 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                     pbr['baseColorTexture']['index'] = g.wrapped(pbr['baseColorTexture']['index'], wrap)
             pa = attrs
             su, sv = mat['values'].get('ColorUVScaleU', 1.0), mat['values'].get('ColorUVScaleV', 1.0)
+            # (what a sliding iris is composed by: the translate written and the eye's own coordinates)
+            iris_written[mat['name']] = (tu, tv)
+            iris_raws.setdefault(mat['name'], []).extend(cols[3][vx] for vx in set(poly['faces']) if 3 in cols)
             if (su, sv, tu, tv) != (1.0, 1.0, 0.0, 0.0):
                 # Pokemon eyes select an atlas cell with a per-material UV transform (uv * scale + translate)
                 raw = cols.get(3, [(0, 0)] * n)
@@ -1713,6 +1718,12 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                                              {name: a for name, (a, _) in clips.items()}, flip_v)
         if block:
             g.j['scenes'][0].setdefault('extras', {})['lg_faces'] = block
+
+            def picture_path(mm, sampler):
+                t = tex_name(m, mm, sampler)
+                path = t and not t.startswith('dummy') and os.path.join(texdir, t + '.png')
+                return path if path and os.path.exists(path) else None
+            lg_iris.attach(g, m['materials'], {name: a for name, (a, _) in clips.items()}, picture_path, iris_written, iris_raws, flip_v)
     for k in ('textures', 'images'):
         if not g.j[k]: del g.j[k]
     g.save(out)

@@ -153,6 +153,7 @@ not give, or the reader does not know in that game, is left out.
 | `alpha`, `alpha_2` | `[[time, a], ...]` |
 | `grow` | `[[time, x, y, z], ...]`: the size's share over a life |
 | `tint`, `tint_alpha` | Brilliant Diamond: the start colour times the colour over life, over the finished colour (a reading); without custom data the colour over life is `colour` and the tint is the start colour alone |
+| (read, not stored) | Brilliant Diamond's primitive colour set to ONE: the particle's colour is left out of the colour (white), its alpha kept; added (PLUS) where the particle is white: one more on each colour (our reading until a frame of the game agrees) |
 | `colour_low`, `alpha_low`, `colour_2_low`, `alpha_2_low`, `tint_low`, `tint_alpha_low` | Brilliant Diamond: a colour said as two: each particle takes its own share between these and the keys without `_low`, for its whole life |
 | `colour_pick` | each particle takes one colour of the keys (both games) |
 | `combine` | Brilliant Diamond: `colour` (the first, the picture white), `picture` (the first times the picture), `mix` (that plus the second times one less the picture), `add` (that plus the second) (the shader's own four, by `_ColorTextureExpression`); Let's Go: the block's own word (0x8f8, the same numbers) for a kind that is switched on (`lg_particles.ON`); until then `mix`, set by `made.lay` on a record with no word, a picture and a second colour that differs. A picture's `linear` says how its numbers are stored, nothing about colours |

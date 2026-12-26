@@ -199,7 +199,7 @@ def _crossed(zone, walked):
 def faces(place, zone, plan, fr_walked):
     """The trainers who must be turned: {event: side}. Let's Go's facing, or FireRed's, is kept where it looks along as many walked cells
     as FireRed's trainer does; else he is turned to the walked run a player must cross."""
-    out, walked = {}, zone["walked"] - zone.get("water", set())      # the rail: water is past it
+    out, walked = {}, zone["walked"] - zone.get("water", set()) - set(plan.trees)      # the rail: water is past it; nor over a laid tree
     crossed = None
     for n in place.get("npcs", []):
         ident, own = "npc:%d" % n["local_id"], FACES.get(n.get("movement"))

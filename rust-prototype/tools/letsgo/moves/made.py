@@ -374,6 +374,20 @@ def table_picture(waza, source, name, out_dir):
     return out.replace(os.sep, '/')
 
 
+def shade_table_alone(m):
+    """The shade table's picture name of an effect material that switches one on with no highlight table beside it and a shadow
+    colour that darkens, else None."""
+    maps = {slot: i for slot, i, *_ in m.get('maps', ())}
+    switches = m.get('switches', {})
+    if not (m.get('shader') or '').startswith('Fx') or 'LightTableTex' not in maps or switches.get('LightTableEnable') is False:
+        return None
+    if 'HighLightTableTex' in maps and switches.get('HighLightTableEnable') is not False:
+        return None
+    if min(m.get('colors', {}).get('Shadow_Color', (1, 1, 1))[:3]) >= 0.99:
+        return None
+    return m['textures'][maps['LightTableTex']]
+
+
 def look_of(materials, table=lambda name: None):
     """{material name: how it is drawn} for the materials of an effect model (gfbmdl.load's `materials`) that are drawn unshaded or
     by their own tables. A white shadow colour: nothing darkens them, and `FresnelColor` times `FresnelStrengthCol` lights their edge
@@ -385,12 +399,19 @@ def look_of(materials, table=lambda name: None):
     out = {}
     for m in materials:
         # A stripe down the middle: the picture is half white at 0.22 and 0.78 of its width, as 0.83 to the fourth is a half.
+        facing = None
         if char2glb.by_facing(m):
             one, two = m['colors'].get('ConstantColor01', (1, 1, 1)), m['colors']['ConstantColor02']
-            out[m['name']] = {'rim': [round(a - b, 4) for a, b in zip(one[:3], two[:3])], 'power': 4.0, 'inner': True}
-            continue
+            facing = {'rim': [round(a - b, 4) for a, b in zip(one[:3], two[:3])], 'power': 4.0, 'inner': True}
         tables = highlight_tables(m)
+        shading = shade_table_alone(m)
         lit = None
+        if shading:
+            # A shade table and no highlight table: the same shade, and a black glint.
+            file = table(shading)
+            if file:
+                lit = {'shade': [round(c, 4) for c in m['colors']['Shadow_Color'][:3]], 'shade_range': round(m['values'].get('ShadowRange', 1.0), 4),
+                       'glint': [0.0, 0.0, 0.0], 'glint_range': 1.0, 'glint_table': file, 'shade_table': file}
         if tables:
             glint, shade = tables
             files = table(glint), table(shade) if shade else None
@@ -406,6 +427,9 @@ def look_of(materials, table=lambda name: None):
                     lit['gloss'], lit['gloss_power'] = table(gloss), round(m['values'].get('SpecularPhongPow', 1.0), 4)
                 if m['switches'].get('Last_ConstantColor_Enable'):
                     lit['last'] = colour('LastConstantColor', (0, 0, 0))
+        if facing:
+            out[m['name']] = dict(facing, lit=lit) if lit else facing
+            continue
         if not lit and (not (m.get('shader') or '').startswith('Fx') or min(m['colors'].get('Shadow_Color', (1, 1, 1))[:3]) < 0.99):
             continue
         look = {'rim': [0.0, 0.0, 0.0], 'power': 1.0}

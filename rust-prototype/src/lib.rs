@@ -686,6 +686,9 @@ pub struct Map {
     /// taken sounds as a door (world_layer.rs).
     #[serde(skip)]
     pub warp_doors: Vec<Cell>,
+    /// A laid place keeps FireRed's answer to [`Map::open_sky`]: nothing of the border and tilesets that say it is left on the made ground.
+    #[serde(skip)]
+    pub laid_sky: Option<bool>,
     pub source: String,
     /// One height a cell, row by row, in tiles: a zone of the world (world_zone.rs). Empty for a place of world.json.
     #[serde(default)]
@@ -1063,6 +1066,7 @@ impl Map {
             metatile_attributes: None,
             dynamic_warps: Vec::new(),
             warp_doors: Vec::new(),
+            laid_sky: None,
             source: String::new(),
             heights: Vec::new(),
             cameras: Vec::new(),
@@ -1097,6 +1101,9 @@ impl Map {
     /// Under the open sky: out of doors by its type, on the sea, under the ground on a tileset drawn out of doors (Mt. Ember's
     /// summit), or with the sky for its border (the summit of Navel Rock, the roofs). FireRed's map type does not say it.
     pub fn open_sky(&self) -> bool {
+        if let Some(kept) = self.laid_sky {
+            return kept;
+        }
         const SECOND: u16 = 640;      // the first metatile of a map's second tileset
         let table = sky_table();
         let sky_tile = |&word: &u16| {
@@ -1500,6 +1507,7 @@ impl Map {
             first_layout: None,
             dynamic_warps: Vec::new(),
             warp_doors: Vec::new(),
+            laid_sky: None,
         }
     }
 }
@@ -1761,6 +1769,8 @@ pub struct Game {
     pub door_hidden: bool,
     /// The door sequence of an arrival under way (a way out through a door that has a record in `door_cells`).
     pub door_exit: Option<DoorExit>,
+    /// The doors a script holds open (`opendoor` until `closedoor`), each by its map and its door's own cell.
+    pub script_doors: Vec<(String, Cell)>,
     /// The sounds the door sequences asked for since the field last took them (PlaySE of Task_DoorWarp and Task_ExitDoor).
     pub door_sounds: Vec<door_anim::DoorSound>,
     /// The screen is dark while the new place is built: the arrival's door sequence does not count its frames then (FireRed's map is loaded
@@ -1893,6 +1903,7 @@ impl Game {
             door_warp: None,
             door_hidden: false,
             door_exit: None,
+            script_doors: Vec::new(),
             door_sounds: Vec::new(),
             step_sounds: Vec::new(),
             bump_after: 0,
@@ -1995,8 +2006,22 @@ impl Game {
         match (&self.door_warp, &self.door_exit) {
             (Some(w), _) if has(w.cell) => w.entering.door,
             (_, Some(x)) if x.map == self.map && has(x.cell) => x.exiting.door,
+            _ if self.script_doors.iter().any(|(map, c)| *map == self.map && has(*c)) => door_anim::Door::Open,
             _ => door_anim::Door::Closed,
         }
+    }
+    /// A script's `opendoor` / `closedoor` at `cell`: true where the made place has a door there (its warp, or the arrow warp on the
+    /// cell before it), whose leaf then stands open until the close.
+    pub fn script_door(&mut self, world: &World, open: bool, cell: Cell) -> bool {
+        let m = world.map(&self.map);
+        let door = m.warp_doors.contains(&cell.offset(SOUTH)) || m.warps.iter().any(|w| w.at == cell);
+        if door {
+            self.script_doors.retain(|(map, c)| (map, *c) != (&self.map, cell));
+            if open {
+                self.script_doors.push((self.map.clone(), cell));
+            }
+        }
+        door
     }
     /// Task_DoorWarp on a laid zone's door: its arrow warp stands on the cell before the door (`Map::warp_doors`), so north from
     /// there opens the door tile ahead and walks him into it, as FireRed does from the same cell.
@@ -5926,6 +5951,25 @@ mod door_moving_tests {
         exiting.door = door_anim::Door::Opening(3);
         g.door_exit = Some(DoorExit { map: g.map.clone(), cell: door, out: Cell(3, 5), exiting });
         assert_eq!(g.door_moving(&has), door_anim::Door::Opening(3), "walking out");
+    }
+
+    /// The ending at Indigo Plateau, and Oak's lab: a script opens a door the player is not walking through.
+    #[test]
+    fn a_door_a_script_opens_stands_open_until_it_is_shut() {
+        let mut world = World::load(&game_data("world.json")).unwrap();
+        let mut g = Game::new(&world, "pallet");
+        let (door, elsewhere) = (Cell(3, 4), Cell(9, 9));
+        let has = |c: Cell| c == door;
+        let town = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        town.warps.clear();
+        town.warp_doors = [door.offset(SOUTH)].into_iter().collect();
+        g.position = elsewhere;
+        assert!(!g.script_door(&world, true, elsewhere), "no door there");
+        assert!(g.script_door(&world, true, door));
+        assert_eq!(g.door_moving(&has), door_anim::Door::Open);
+        assert_eq!(g.door_moving(&|_| false), door_anim::Door::Closed, "another door");
+        assert!(g.script_door(&world, false, door));
+        assert_eq!(g.door_moving(&has), door_anim::Door::Closed);
     }
 
     /// A laid zone has its door as an arrow warp on the cell before it: the same two sequences run there, the door tile north of him.

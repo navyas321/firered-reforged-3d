@@ -112,6 +112,16 @@ def test_a_trainer_lets_gos_facing_turns_to_a_wall_faces_as_in_firered():
     assert checks.faces(fr, z, plan, room()) == {}, "Let's Go's own facing sees something: kept"
 
 
+def test_a_trainer_does_not_face_a_cut_tree_laid_beside_the_one_firered_has():
+    """Route 12's camper faced the trees laid to shut a way FireRed shuts with one."""
+    z = zone([])
+    fr = place(npcs=[dict(npc(1, (2, 3), trainer=True), movement="MOVEMENT_TYPE_FACE_DOWN", trainer_sight="1")])
+    plan = made({"npc:1": (2, 3)})
+    assert checks.faces(fr, z, plan, room()) == {}
+    plan.trees.append((2, 4))
+    assert checks.faces(fr, z, plan, room())["npc:1"] != "south"
+
+
 def test_where_one_only_lands_need_not_be_walked_to():
     fr = place(warps=[{"at": [6, 1], "map": "made_above"}], tiles=["a" * 8] * 8, behaviors=[0] * 64)
     two = {c for c in room() if c[0] != 3}

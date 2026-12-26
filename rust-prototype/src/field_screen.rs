@@ -96,6 +96,15 @@ fn trade_sent(field: &Field, session: &Session, slot: usize) -> Option<firered_n
     trade_sent_in(field.trade_from, &session.data, &session.state, slot)
 }
 
+/// Whether the player came onto `here` by his own step: not while he stands where a script set him down (`set_down`, forgotten once he
+/// has left).
+fn stepped_onto<T: PartialEq>(set_down: &mut Option<T>, here: &T) -> bool {
+    if set_down.as_ref().is_some_and(|cell| cell != here) {
+        *set_down = None;
+    }
+    set_down.is_none()
+}
+
 /// Whom a script names by its command (D-569): the person an `applymovement` moves or a `turnobject` turns; nothing else names anyone.
 fn host_speaker(map: &firered_native_prototype::Map, host: &Host) -> Option<String> {
     match host {
@@ -196,6 +205,8 @@ pub(super) struct Field {
     pub after_whiteout: Option<String>,
     blocked: std::collections::HashSet<String>,
     coord_cell: Option<(String, firered_native_prototype::Cell)>,
+    /// The cell a script left the player on (its walk or its warp): no coordinate trigger fires there until he has left it.
+    set_down: Option<(String, firered_native_prototype::Cell)>,
     /// The title is over the game (`Preferences::title`): the game behind it is nobody's, and no trainer sees it.
     title_up: bool,
     selected: u16,
@@ -562,6 +573,7 @@ impl Field {
             after_whiteout: None,
             blocked: Default::default(),
             coord_cell: None,
+            set_down: None,
             title_up: false,
             selected: 0,
             moved: 0,
@@ -972,6 +984,8 @@ impl Field {
         enabled: bool,
     ) -> Result<(), String> {
         if self.active() {
+            // (the last of these frames leaves where the script put him)
+            self.set_down = Some((simulation.game.map.clone(), simulation.game.position));
             return Ok(());
         }
         // A warp taken since the last load is a map load too, also onto the same map (FireRed's LoadMapFromWarp).
@@ -1140,7 +1154,9 @@ impl Field {
         if address.is_none() {
             address = self.actor_data.table(&self.data, &map, 2, &session.state)?;
         }
-        if fresh && address.is_none() {
+        // FireRed runs a step's script only after the player's own step (field_control_avatar.c ProcessPlayerFieldInput, `tookStep`).
+        let own = stepped_onto(&mut self.set_down, &cell);
+        if fresh && own && address.is_none() {
             self.coord_cell = Some(cell);
             // A made zone has no FireRed people or triggers of its own.
             let here = self.actor_data.maps.get(&map).map(|m| m.coord_at(simulation.game.position, simulation.game.elevation, &session.state)).transpose()?.flatten();
@@ -2532,6 +2548,7 @@ fn warp_by_script(field: &mut Field, simulation: &mut Simulation, session: &mut 
     field.entry = std::collections::VecDeque::from([3, 1, 4, 5]);
     field.blocked.clear();
     field.coord_cell = None;
+    field.set_down = Some((simulation.game.map.clone(), simulation.game.position));
     field.entering = true;
     simulation.game.script_locked = true;
     simulation.game.dialogue = None;
@@ -5854,6 +5871,17 @@ pub(super) fn update(
                             field.waiting = Some(Host::Delay(frames as u16));
                             return Ok(());
                         }
+                        // Any other door of a made place: its leaf moves, with the door's sound, and the script waits its frames.
+                        let sim = &mut *simulation;
+                        if sim.world.laid.is_some() && sim.game.script_door(&sim.world, open, cell) {
+                            if open {
+                                sound.sounds.effect("SE_DOOR");
+                            }
+                            let frames = firered_native_prototype::door_anim::ANIMATION_FRAMES;
+                            field.remaining = f64::from(frames) / firered_native_prototype::TICK_HZ;
+                            field.waiting = Some(Host::Delay(frames as u16));
+                            return Ok(());
+                        }
                     }
                     Host::ShowMonPic { species, .. } => {
                         field.mon_pic = Some(species);
@@ -8316,6 +8344,51 @@ fn begin_map_load(session: &mut Session, world: &firered_native_prototype::World
 #[cfg(test)]
 mod map_load_tests {
     use super::*;
+    /// A script that walks him onto a trigger's cell does not run it: FireRed runs a step's script only after his own step. (On the game
+    /// before this rule OAK's trigger fires here at once.)
+    #[test]
+    fn a_trigger_does_not_fire_where_a_script_set_him_down() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut session = Session::new_game(Default::default(), &mut game, &world);
+        let mut simulation = Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        };
+        let mut field = Field::new(0);
+        // The map is taken in, with its entry scripts behind him.
+        field.scene(&mut simulation, &mut session, true).unwrap();
+        field.entry.clear();
+        field.entering = false;
+        simulation.game.pending_script = None;
+        // A script runs and walks him onto the cell of OAK's trigger (Pallet's north way).
+        let trigger = firered_native_prototype::Cell(12, 1);
+        field.vm = Some(Vm::start(&field.data, "PalletTown_EventScript_OakTriggerLeft").unwrap());
+        simulation.game.position = trigger;
+        field.scene(&mut simulation, &mut session, true).unwrap();
+        field.vm = None;
+        field.scene(&mut simulation, &mut session, true).unwrap();
+        assert_eq!(simulation.game.pending_script, None, "a script set him there: nothing fires");
+        // His own step off it and back: it fires.
+        simulation.game.position = firered_native_prototype::Cell(12, 2);
+        field.scene(&mut simulation, &mut session, true).unwrap();
+        simulation.game.position = trigger;
+        field.scene(&mut simulation, &mut session, true).unwrap();
+        assert!(simulation.game.pending_script.is_some(), "his own step onto it");
+    }
+
 
     /// BL-3200 (the owner: "red teleports if talking to someone / something while being a little off center from a cell"):
     /// in free movement a script that does not move the player leaves him exactly where he stood, facing what it left him

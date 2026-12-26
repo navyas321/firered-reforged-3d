@@ -33,9 +33,9 @@ def of_kind(behavior, spots, furniture):
     return {tuple(c) for name, cells in placed if words & set(re.findall("[a-z]+", name.lower().split(".")[0])) for c in cells}
 
 
-def holders(furniture):
-    """The cells under a part that holds a small thing."""
-    return {tuple(c) for f in furniture if HOLDERS & set(re.findall("[a-z]+", f["name"].lower().split("/")[-1])) for c in f["cells"]}
+def holders(furniture, more=()):
+    """The cells under a part that holds a small thing (`more`: further words that count)."""
+    return {tuple(c) for f in furniture if (HOLDERS | set(more)) & set(re.findall("[a-z]+", f["name"].lower().split("/")[-1])) for c in f["cells"]}
 
 
 def _own(place, cells):

@@ -84,3 +84,25 @@ def test_a_wall_firered_does_not_draw_takes_no_block(tmp_path):
         assert unseen.cells(str(tmp_path), 'z', dict(cells=['.##'], doors=[]), drawn, [], own=False) == []
     finally:
         unseen.parts = real
+
+
+def test_the_rim_of_a_ledge_is_seen_by_the_drop_beside_it():
+    """BUG-5e1a7b72, Seafoam B4F: Let's Go's ledge rim, floored as the walk on it and dropping to the walk beside it, took a block
+    that stuck up over the floor with a white slit beside the ledge's end."""
+    floor = lambda y: ('ice', y)
+    walked, shut = {(0, 0), (2, 0)}, {(1, 0)}
+    assert unseen.alike(sorted(shut), walked, {(0, 0): floor(1.0), (1, 0): floor(1.0), (2, 0): floor(0.25)}) == []
+    assert unseen.alike(sorted(shut), walked, {(0, 0): floor(1.0), (1, 0): floor(1.0), (2, 0): floor(1.0)}) == [(1, 0)]
+
+
+def test_a_rim_of_let_s_go_s_own_ledge_over_water_is_seen_by_its_drop(tmp_path, monkeypatch):
+    """A block stood there read as a slab on the ledge (BUG-5e1a7b72, Seafoam B4F (14,18))."""
+    (tmp_path / 'models').mkdir()
+    (tmp_path / 'models' / 'cave.glb').write_bytes(b'')
+    own = [('cliff', np.concatenate([flat(0, 0, 1.0), flat(2, 0, 1.0), flat(4, 0, -0.5)])), ('water', flat(1, 0, -0.5))]
+    monkeypatch.setattr(unseen, 'parts', lambda path: own)
+    zone = dict(kind='cave', cells=['#~#.#~'], heights=[[100, -50, 100, 100, -50, -50]])
+    cells = [(0, 0), (2, 0), (4, 0)]
+    assert unseen.rims(str(tmp_path), 'cave', zone, cells) == {(0, 0), (2, 0)}, '(4, 0) lies level with its water'
+    assert unseen.rims(str(tmp_path), 'cave', dict(zone, kind='town'), cells) == set(), 'out of doors the shore keeps its hedge'
+    assert unseen.rims(str(tmp_path), 'none', zone, cells) == set(), 'a place with no model of its own has no ledge of its own'
