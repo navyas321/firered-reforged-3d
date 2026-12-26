@@ -33,7 +33,7 @@ pub struct Stand {
 
 impl Stand {
     /// Whether the line from `a` to `b` passes through this one's upright body.
-    fn crosses(&self, a: Vec3, b: Vec3) -> bool {
+    pub fn crosses(&self, a: Vec3, b: Vec3) -> bool {
         let (d, from) = (b - a, a - self.feet);
         let (flat, out) = (d.x * d.x + d.z * d.z, from.x * d.x + from.z * d.z);
         let beyond = from.x * from.x + from.z * from.z - self.radius * self.radius;

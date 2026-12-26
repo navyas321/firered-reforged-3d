@@ -139,7 +139,7 @@ pub(super) struct Heads(pub [Option<f32>; 3]);
 /// The head's top is a little above its bone (the bone is where the neck meets it).
 const HEAD_TOP: f32 = 0.14;
 /// A trainer whose model has not shown its head yet stands this tall for the shots (a grown person's).
-const FALLBACK_HEIGHT: f32 = 1.6;
+pub(super) const FALLBACK_HEIGHT: f32 = 1.6;
 /// How far a person's body reaches from their feet, sideways.
 pub(super) const PERSON_RADIUS: f32 = 0.35;
 

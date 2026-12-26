@@ -5531,6 +5531,96 @@ pub(super) fn pair_turn_seen(angle: f32, red: [f32; 2], other: [f32; 2], sees: i
     }
     pair_turn_to(angle, red, other, -first.signum()).filter(|&turn| sees(turn)).unwrap_or(0.)
 }
+/// How far over its ground a person's head point lies (`head_of`).
+const HEAD_POINT: f32 = 1.15;
+/// Whether a talk's view shows both (reports of hidden speakers: a short one straight ahead of RED): the speaker's head and chest
+/// and RED's head are each inside the picture above the text box, under no solid top, and not behind the other's body. `heads`:
+/// RED's head point, the speaker's. The chest is half the head point's height over the ground, our figure: no file gives one.
+pub(super) fn both_seen(top: impl Fn(Cell) -> Option<f32>, view: super::battle_sight::View, heads: [Vec3; 2]) -> bool {
+    let body = |head: Vec3| super::battle_sight::Stand { feet: head - Vec3::Y * HEAD_POINT, height: super::battle_stage::FALLBACK_HEIGHT, radius: super::battle_stage::PERSON_RADIUS };
+    let ahead = (view.look - view.eye).normalize();
+    let right = ahead.cross(Vec3::Y).normalize();
+    let up = right.cross(ahead);
+    let half = (view.lens.to_radians() / 2.).tan();
+    // (the text box's top, as a height in the picture: -1 its foot, 1 its top)
+    let text_box = -1. + 2. * (super::ui_tokens::TEXT_BOX_BOTTOM + super::ui_tokens::TEXT_BOX_H) / 720.;
+    let in_picture = |p: Vec3| {
+        let v = p - view.eye;
+        let far = v.dot(ahead) * half;
+        far > 0. && v.dot(right).abs() <= far * 16. / 9. && v.dot(up) <= far && v.dot(up) >= far * text_box
+    };
+    let [red, speaker] = heads;
+    let chest = speaker - Vec3::Y * HEAD_POINT * 0.5;
+    [(red, speaker), (speaker, red), (chest, red)]
+        .iter()
+        .all(|&(point, other)| in_picture(point) && !body(other).crosses(view.eye, point) && heads_seen(&top, view.eye, &[point]))
+}
+/// The view a talk is held in (design of the talk camera, 12-26): the first that shows both, `sees(turn, pitch, boom)`, in this
+/// order. Play's own; a turn of 1 to 90 degrees, the side `first` turns to ahead of the other; a rise at play's angle in 14 steps
+/// to the steepest; a turn with the camera drawn in to what stands clear (`clear(turn)`), never under the shortest boom; the other
+/// end, risen as far as needed; else the steepest at play's angle, never play's own unchanged. -> (turn, pitch, boom).
+pub(super) fn talk_view(pitch: f32, boom: f32, first: f32, clear: impl Fn(f32) -> f32, sees: impl Fn(f32, f32, f32) -> bool) -> (f32, f32, f32) {
+    if sees(0., pitch, boom) {
+        return (0., pitch, boom);
+    }
+    let side = if first < 0. { -1. } else { 1. };
+    let turns = move || (1..=90).flat_map(move |d| [side, -side].map(|s| s * (d as f32).to_radians()));
+    let rises = move || (0..=14).map(move |k| pitch + (PITCH_MOST - pitch).max(0.) * k as f32 / 14.);
+    if let Some(turn) = turns().find(|&t| sees(t, pitch, boom)) {
+        return (turn, pitch, boom);
+    }
+    if let Some(up) = rises().skip(1).find(|&up| sees(0., up, boom)) {
+        return (0., up, boom);
+    }
+    let near = |t: f32| clear(t).clamp(MIN_BOOM.min(boom), boom);
+    if let Some(turn) = turns().find(|&t| sees(t, pitch, near(t))) {
+        return (turn, pitch, near(turn));
+    }
+    let back = std::f32::consts::PI;
+    if let Some(up) = rises().find(|&up| sees(back, up, boom)) {
+        return (back, up, boom);
+    }
+    (0., pitch.max(PITCH_MOST), boom)
+}
+#[cfg(test)]
+mod talk_view_tests {
+    use super::*;
+
+    const PLAY: (f32, f32) = (0.66, 10.);
+    /// RED on cell 0,0, the speaker one cell `ahead` (z), flat ground; the eye of a view of the pair, and whether it sees both.
+    fn sees(speaker: Vec3, turn: f32, pitch: f32, boom: f32, top: impl Fn(Cell) -> Option<f32>) -> bool {
+        let red = Vec3::Y * HEAD_POINT;
+        let aim = sighting_goal(red, speaker);
+        let eye = aim + boom_direction(turn, pitch) * boom;
+        both_seen(top, super::super::battle_sight::View { eye, look: aim, lens: 42. }, [red, speaker])
+    }
+
+    #[test]
+    fn a_speaker_straight_ahead_behind_red_is_not_seen_and_the_least_turn_shows_him() {
+        let speaker = Vec3::new(0., HEAD_POINT, -1.);
+        let open = |_| None;
+        let eye = sighting_goal(Vec3::Y * HEAD_POINT, speaker) + boom_direction(0., PLAY.0) * PLAY.1;
+        assert!(heads_seen(open, eye, &[speaker]), "the old test saw him: RED's body was never asked");
+        assert!(!sees(speaker, 0., PLAY.0, PLAY.1, open), "his chest is behind RED");
+        let (turn, pitch, boom) = talk_view(PLAY.0, PLAY.1, 1., |_| PLAY.1, |t, p, b| sees(speaker, t, p, b, open));
+        assert!(turn != 0. && turn.abs() < std::f32::consts::FRAC_PI_2 && (pitch, boom) == PLAY, "{turn} {pitch} {boom}");
+        let beside = Vec3::new(1., HEAD_POINT, 0.);
+        assert_eq!(talk_view(PLAY.0, PLAY.1, 1., |_| PLAY.1, |t, p, b| sees(beside, t, p, b, open)), (0., PLAY.0, PLAY.1), "play's view stays");
+    }
+
+    #[test]
+    fn with_walls_on_both_sides_the_camera_rises() {
+        let speaker = Vec3::new(0., HEAD_POINT, -1.);
+        let corridor = |c: Cell| (c.0 != 0).then_some(4.);
+        let (turn, pitch, _) = talk_view(PLAY.0, PLAY.1, 1., |_| PLAY.1, |t, p, b| sees(speaker, t, p, b, corridor));
+        assert!(turn == 0. && pitch > PLAY.0, "{turn} {pitch}");
+    }
+
+    #[test]
+    fn a_view_nothing_passes_is_never_play_s_own_unchanged() {
+        assert_eq!(talk_view(PLAY.0, PLAY.1, -1., |_| 0., |_, _, _| false), (0., PITCH_MOST, PLAY.1));
+    }
+}
 /// Where the eye of a turned view of the pair stands as it is drawn: `adds`, the camera box's own (`box_adds`: pitch, distance,
 /// lens, the aim's lift and its way south, angle), on top of the place's `angle`, `pitch` and `boom`. The sight test takes this eye.
 pub(super) fn drawn_eye(heads: [Vec3; 2], angle: f32, pitch: f32, boom: f32, adds: [f32; 6], ground_at: impl Fn(f32, f32) -> f32) -> Vec3 {
