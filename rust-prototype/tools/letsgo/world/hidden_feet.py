@@ -1,14 +1,17 @@
 """A walked cell of a room whose middle lies in Let's Go's collision AND where play's camera shows nothing of the player is shut: Let's Go
 lets nobody stand at its middle, and RED standing there is gone behind the wall. The camera is the game's (dress.json `views`, which a test
 of the game's holds to its constants). A cell a door, a spot or a layer names, or one a way needs, stays."""
+import json
 import math
+from pathlib import Path
 
 import numpy as np
 
 import stood
 import unseen
 
-LOW, MIDDLE_LINE, TOP = 0.6, 1.15, 1.47      # over the floor: what a line is drawn from to the eye (his middle, the point looked at, his cap)
+# over the floor: what a line is drawn from to the eye (his middle, the point looked at, his cap); sight.py reads these names
+LOW, MIDDLE_LINE, TOP = json.loads((Path(__file__).parent / 'dress.json').read_text(encoding='utf-8'))['views']['lines']
 UNDRAWN = ('water', 'light', 'shadow', 'effect', 'mist')
 
 

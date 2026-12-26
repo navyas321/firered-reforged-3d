@@ -2061,7 +2061,8 @@ def behind_houses(world, name, zone, rows):
     with open(DRESS, encoding='utf-8') as f:
         pitch = json.load(f)['views']['open'][0]
     hid = behind.hidden(houses, walked, lambda x, z: heights[z][x] / 100 if heights else 0.0, pitch)
-    return behind.closed(zone['cells'], hid, behind.needed(zone, layers))
+    people = {tuple(c) for layer in layers for k, c in layer.get('cells', {}).items() if k.startswith('npc:')}
+    return behind.closed(zone['cells'], hid, behind.needed(zone, layers), people)
 
 
 def buildings(zone, zones, pieces, log=print, warps=()):
@@ -4150,11 +4151,27 @@ def upright_faces(world, name):
 BESIDE = 5      # cells about a wall of ours whose upright faces say what it wears
 
 
+def blended(world, name):
+    """The materials of the zone `name`'s written model that are a cliff's or a rock's blend: their look lives in Let's Go's mesh, and a
+    box of ours that wears one draws a flat tone."""
+    path = os.path.join(world or '', 'models', name + '.glb')
+    if not os.path.isfile(path):
+        return set()
+    with open(path, 'rb') as f:
+        data = f.read()
+    if len(data) < 20:
+        return set()
+    j = json.loads(data[20:20 + struct.unpack_from('<I', data, 12)[0]])
+    return {m['name'].split('|')[0] for m in j.get('materials', [])
+            if m.get('extras', {}).get('lg', {}).get('shader', '').startswith(('FieldCliffShader', 'FieldRockShader'))}
+
+
 def own_material(world, name):
     """The material of the zone `name`'s written model that a block of its own wears: its wall's, else its cliff's or rock's, else the one most
     of its upright faces wear (Fuchsia Gym's wood; its floor's tint is commoner), else its commonest (never the black plane, a cave's ceiling,
     a light or the far view); None where it has no model."""
-    faces = {m: n for m, n in material_faces(world, name).items() if not m.startswith(('bm_combg', 'tenjo', 'light', 'background'))}
+    blends = blended(world, name)
+    faces = {m: n for m, n in material_faces(world, name).items() if not m.startswith(('bm_combg', 'tenjo', 'light', 'background')) and m not in blends}
     for word in ('wall', 'cliff', 'rock'):
         named = {m: n for m, n in faces.items() if m.startswith(word)}
         if named:
@@ -4168,10 +4185,10 @@ def beside_material(world, name, cells, level):
     near them at wall height, a wall's, a roof's, a cliff's, a rock's or a fence's before anything else's. None where nothing stands there."""
     path = os.path.join(world or '', 'models', name + '.glb')
     xs, zs = [c[0] for c in cells], [c[1] for c in cells]
-    near = {}
+    near, blends = {}, blended(world, name)
     for worn_, t in unseen.parts(path) if os.path.isfile(path) else ():
         worn_ = worn_.split('|')[0]
-        if not len(t) or worn_.startswith(('bm_combg', 'tenjo', 'light', 'background')):
+        if not len(t) or worn_ in blends or worn_.startswith(('bm_combg', 'tenjo', 'light', 'background')):
             continue
         n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
         size, mid = np.linalg.norm(n, axis=1), t.mean(axis=1)
@@ -4261,10 +4278,27 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         if made:
             out.append(dict(model=made[0], at=[x + (1.0 if long else 0.5), round(height(x, z) - pieces.low.get(made[0], 0), 4), z + 0.5], turn=0, scale=[1, 1, 1]))
             files.update([made[0], *made[1]])
+    # A wall of ours in a cave is no box: Let's Go's own boulders, the family's of this cave's area (dress.json `lone`), one a cell.
+    cave_lone = None
+    if zone.get('kind') == 'cave' and zone.get('source') and any(r['what'] == 'wall' for r in rows):
+        with open(DRESS, encoding='utf-8') as f:
+            kinds = json.load(f)['kinds']
+        area = (zone.get('zone') or '')[:7]
+        cave_lone = next((k['lone'] for k in kinds.values() if 'lone' in k and k['lone']['from'][:7] == area), kinds['cave']['lone'])
     for row in rows:
         (x, z), what = row['cell'], row['what']
         if what == QUIZ_DESK_ROW:
             continue
+        if what == 'wall' and cave_lone:
+            lone = cave_lone
+            made = (pieces.boulder(lone['from'], x + z, *([lone['skin']] if 'skin' in lone else [])) if lone.get('boulder')
+                    else pieces.part(lone['from'], lone['parts'][(x + z) % len(lone['parts'])]))
+            if made:
+                uri, used, wide, _ = made
+                scale = min(1, round(1 / wide, 4)) if wide else 1
+                out.append(dict(model=uri, at=[x + 0.5, round(height(x, z) - pieces.low.get(uri, 0) * scale, 4), z + 0.5], turn=(x + z) % 4 * 90, scale=[scale] * 3))
+                files.update([uri, *used])
+                continue
         if what in ('rock', 'made_rock') and [x, z] in zone.get('hall_over', ()):      # under a neighbour's harbour hall
             continue
         if what == 'tree' and outdoor and 'floor' in zone and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'tile':
@@ -5234,6 +5268,19 @@ class Maker:
                     under_crowns.clear_layers(world, name, zone, placed_, own=bool(key))
                 shown, theirs = shown_pieces(zone, world, pieces)
                 shown, used = by_our_rule(shown) + ice_rows, used | theirs
+                path = os.path.join(world, 'layers', name + '.json')
+                if zone.get('cells') and os.path.isfile(path):      # a thing on a shut cell stands on a placed piece as on the model's part
+                    with open(path, encoding='utf-8') as f:
+                        said = json.load(f)
+                    layers = [said] + said.get('also', [])
+                    named = {tuple(c) for layer in layers for ident, c in layer.get('cells', {}).items() if ident.startswith('npc:')}
+                    blocked = {tuple(b['cell']) for layer in layers for b in layer.get('blocked', [])}
+                    grid = [''.join('#' if (x, z) in blocked else c for x, c in enumerate(row)) for z, row in enumerate(zone['cells'])]
+                    if any(grid[z][x] == '#' for x, z in named if 0 <= z < len(grid) and 0 <= x < len(grid[z])):
+                        glb = os.path.join(world, 'models', name + '.glb')
+                        stood_parts = unseen.parts(glb) if key and os.path.isfile(glb) else []
+                        stood_parts += [(m, unseen.stood(t, p)) for p in placed_ for m, t in unseen.parts(os.path.join(world, p['model']))]
+                        tops = stand.raised(tops, stood_parts, named, grid, zone.get('heights'))
                 if placed_ or tops or sea or solid or water or shown:
                     write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}), **({'sea': sea} if sea else {}),
                                                                                         **({'solid': solid} if solid else {}), **({'water': water} if water else {}),

@@ -245,20 +245,32 @@ fn particle_mesh(data: &made_move::MeshData) -> Mesh {
     mesh
 }
 
-/// A trail's strip about its first point, each cross-piece its width wide and turned to the eye (`back`: toward it).
-fn strip_mesh(s: &made_move::Sprite, back: Vec3) -> Mesh {
+/// Which way a ribbon's cross-piece runs, for the way it flies and the way the eye looks.
+fn ribbon_side(way: Vec3, eye: Vec3) -> Vec3 {
+    // Let's Go's stripe program: n the vector each point carries (up: a reading, the file does not say it), and two angles to the eye.
+    let (d, e, n) = (way.normalize_or_zero(), eye.normalize_or_zero(), Vec3::Y);
+    let (p, q) = (d.cross(n), d.cross(e));
+    let turns = |dot: f32| dot.abs().min(1.).acos() * std::f32::consts::FRAC_2_PI;
+    let (a, b) = (turns(p.dot(q)), turns(d.dot(e)));
+    (n * (a + b) + p * (2. - a - b)).normalize_or_zero()
+}
+
+/// A trail's strip about its first point, each cross-piece its width wide: a ribbon by its own formula, any other turned to the eye
+/// (`back`: toward it). `across`: the picture's u runs from side to side and its v from head to tail.
+fn strip_mesh(s: &made_move::Sprite, back: Vec3, across: bool, ribbon: bool) -> Mesh {
     let head = Vec3::from(s.pos);
     let points: Vec<Vec3> = s.strip.iter().map(|p| Vec3::from(p.0) - head).collect();
     let (mut at, mut uv, mut colours, mut tris) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for (i, point) in points.iter().enumerate() {
         let way = points[(i + 1).min(points.len() - 1)] - points[i.saturating_sub(1)];
-        let side = way.cross(back).normalize_or_zero() * (s.size[0] / 2.);
+        // `way` runs head to tail; a ribbon's formula takes the way it flies, and the way the eye looks.
+        let side = if ribbon { ribbon_side(-way, -back) } else { way.cross(back).normalize_or_zero() } * (s.size[0] / 2.);
         let along = i as f32 / (points.len().max(2) - 1) as f32;
         let [r, g, b, a] = s.strip[i].1;
         let lit = |v: f32| if s.screen { v.powf(2.2) } else { v };
         for (edge, v) in [(*point + side, 0.), (*point - side, 1.)] {
             at.push(edge.to_array());
-            uv.push([along, v]);
+            uv.push(if across { [v, along] } else { [along, v] });
             colours.push([lit(r), lit(g), lit(b), a.min(1.)]);
         }
         if i + 1 < points.len() {
@@ -404,6 +416,19 @@ fn node_height(node: u32) -> f32 {
         0 => 0.,
         2 => 0.65,
         _ => 0.5,
+    }
+}
+
+/// The sprite drawn `units` nearer the eye of a camera turned as `camera` is, along its line of view.
+fn toward_eye(s: &mut made_move::Sprite, units: f32, camera: Quat) {
+    if units == 0. {
+        return;
+    }
+    let by = camera * Vec3::Z * (units * made_move::UNIT);
+    let moved = |p: [f32; 3]| (Vec3::from(p) + by).to_array();
+    s.pos = moved(s.pos);
+    for point in &mut s.strip {
+        point.0 = moved(point.0);
     }
 }
 
@@ -611,9 +636,10 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
     let quad = made.quad.get_or_insert_with(|| meshes.add(card_mesh())).clone();
     // How many particles of each emitter have been ordered from their file's place.
     let mut ordered: HashMap<(String, usize), usize> = HashMap::new();
-    for (s, files) in sprites {
+    for (mut s, files) in sprites {
         let Some(emitter) = files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
         let Some(picture) = emitter.picture.as_ref() else { continue };
+        toward_eye(&mut s, emitter.toward_eye, turned);
         let strip = !s.strip.is_empty();
         // A card at the lens melts, where its emitter says how near (BILL's scene).
         let near = emitter.near_fade.map_or(1., |fade| made_move::near_fade_at(fade, camera.translation.distance(Vec3::from(s.pos))));
@@ -624,7 +650,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         // A mesh lies as it was made and turns about the upright, or as its whole start turn says; a sprite stands as its
         // emitter says (`drawn`).
         let (shape, place) = match &emitter.mesh {
-            _ if strip => (meshes.add(strip_mesh(&s, turned * Vec3::Z)), Transform::from_translation(Vec3::from(s.pos))),
+            _ if strip => (meshes.add(strip_mesh(&s, turned * Vec3::Z, emitter.trail.as_ref().is_some_and(|t| t.lay == "across"), emitter.trail.as_ref().is_some_and(|t| t.facing == "ribbon"))), Transform::from_translation(Vec3::from(s.pos))),
             Some(data) => {
                 let rotation = mesh_turn(&emitter.draw, &s, turned, camera.translation - Vec3::from(s.pos));
                 (
@@ -704,7 +730,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let light = emitter.light.as_ref().filter(|_| emitter.mesh.is_some());
         // The shift now, in shares of the picture, where the worn picture only shifts it.
         let push: [f32; 2] = emitter.shift.map_or([0., 0.], |own| own.map(|v| v * s.bend));
-        let own = !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || soft > 0. || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        let own = strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || soft > 0. || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -1169,6 +1195,64 @@ mod tests {
         assert!(a.angle_between(b) < 1e-4, "it turned with the eye: {a:?} {b:?}");
         // With no whole turn of the emitter's it lies in the emitter's frame, turned about its own normal.
         assert!(a.angle_between(Quat::from_rotation_z(0.5)) < 1e-4, "{a:?}");
+    }
+
+    fn strip_of(tail: [f32; 3]) -> super::made_move::Sprite {
+        use super::made_move;
+        made_move::Sprite {
+            file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 1.], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: made_move::Blend::Over,
+            second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
+            lens: false, strip: vec![([0.; 3], [1.; 4]), (tail, [1.; 4])], lie: None, apart: None, bend: 1., file_place: None,
+        }
+    }
+
+    fn points(mesh: &bevy::prelude::Mesh) -> (Vec<[f32; 2]>, Vec<bevy::prelude::Vec3>) {
+        use bevy::mesh::VertexAttributeValues as V;
+        use bevy::prelude::{Mesh, Vec3};
+        let Some(V::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else { panic!("uv") };
+        let Some(V::Float32x3(at)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!("positions") };
+        (uv.clone(), at.iter().map(|p| Vec3::from(*p)).collect())
+    }
+
+    /// A trail said to lie across has its picture's u from side to side and v from head to tail (Let's Go's own program); with no
+    /// word it lies as it did.
+    #[test]
+    fn a_trail_said_to_lie_across_has_the_pictures_long_way_along_it() {
+        use bevy::prelude::Vec3;
+        let s = strip_of([-1., 0., 0.]);
+        assert_eq!(points(&super::strip_mesh(&s, Vec3::Z, true, false)).0, [[0., 0.], [1., 0.], [0., 1.], [1., 1.]]);
+        assert_eq!(points(&super::strip_mesh(&s, Vec3::Z, false, false)).0, [[0., 0.], [0., 1.], [1., 0.], [1., 1.]]);
+    }
+
+    /// A ribbon turns by its program's formula (up for the vector the file does not say): flying east, seen 48 degrees down, its
+    /// cross-piece stands nearly upright and shows 0.38 of its width.
+    #[test]
+    fn a_ribbon_turns_by_its_programs_formula_not_flat_to_the_eye() {
+        use bevy::prelude::Vec3;
+        let s = strip_of([-1.8, 0., 0.]);
+        let at = points(&super::strip_mesh(&s, Vec3::new(0., 0.743, 0.669), true, true)).1;
+        for pair in at.chunks(2) {
+            let cross = (pair[0] - pair[1]).normalize();
+            assert!(cross.dot(Vec3::new(0., 0.940, 0.342)).abs() > 0.999, "{cross}");
+        }
+    }
+
+    #[test]
+    fn a_part_that_is_drawn_nearer_the_eye_moves_along_the_view_by_its_own_number() {
+        // VINE WHIP's hit spark, 30 units nearer the eye than the foe's middle where it is placed.
+        let mut s = made_move::Sprite {
+            file_place: None,
+            file: "f".into(), emitter: 0, pos: [0., 1., -3.], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: made_move::Blend::Over,
+            second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
+            lens: false, strip: vec![([0., 0., 0.], [1.; 4])], lie: None, apart: None, bend: 1.,
+        };
+        super::toward_eye(&mut s, 30., Quat::IDENTITY);
+        assert!((s.pos[2] + 2.7).abs() < 1e-5 && (s.strip[0].0[2] - 0.3).abs() < 1e-5, "{:?}", s.pos);
+        // an eye that looks the other way
+        super::toward_eye(&mut s, 30., Quat::from_rotation_y(std::f32::consts::PI));
+        assert!((s.pos[2] + 3.).abs() < 1e-5, "{:?}", s.pos);
+        super::toward_eye(&mut s, 0., Quat::IDENTITY);
+        assert!((s.pos[2] + 3.).abs() < 1e-5);
     }
 
     /// A stretched card's long side is its way, rolled about it to the eye: HYPER BEAM's streaks, flown along nearly toward the

@@ -208,7 +208,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
     zone_form.join_warps(place, zone, made, table.zones_of)
     for ident in acts.afloat(place, made.cells, data[zone_id]["cells"], zone["walked"]):
         made.spot_of.pop(ident, None)
-    for ident, cell in anchors.on_furniture(place, made.cells, walked, data[zone_id]["cells"], {r.get("event") for r in file["rows"]}).items():
+    for ident, cell in anchors.on_furniture(place, made.cells, walked, data[zone_id]["cells"], {r.get("event") for r in file["rows"]},
+                                            acts.holders(data[zone_id].get("furniture", ()), ("showcase",))).items():
         made.cells[ident] = cell
         made.spot_of.pop(ident, None)
     made.trees.extend(c for c in trees if c not in made.trees)
@@ -345,6 +346,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
             for ident, cell in zip(line["events"], got):
                 made.cells[ident] = cell
     for ident in rooms.own(place, made.cells, zone["walked"] | zone["water"], triggers, held):  # each in the room his own way leads to
+        made.spot_of.pop(ident, None)
+    for ident in rooms.keep_apart(place, made.cells, zone["walked"] | zone["water"], held):  # two rooms on one made floor: apart
         made.spot_of.pop(ident, None)
     for ident in anchors.at_the_players_side(place, made.cells, zone["walked"], found_walks, held):      # the scene's picture
         made.spot_of.pop(ident, None)

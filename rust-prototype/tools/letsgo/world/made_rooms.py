@@ -76,6 +76,8 @@ def walls(cells, height, pitch, repeat=1.0, stood=(), shown=(), counters=()):
                 if off and near in water:      # a harbour's hall stands open to the sea: no wall at its water's edge
                     continue
                 low = 0.0
+            elif kind in ('counter', 'partition') and near == (x, rows):      # its end at the room's open south
+                low = 0.0
             else:
                 continue      # past the ring, or the open south
             if low >= high:

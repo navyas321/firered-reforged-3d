@@ -1014,6 +1014,30 @@ def test_one_firered_stands_beside_a_trigger_stands_beside_the_made_one():
     assert anchors.where_firered_has_them(fr, cells, room(10, 10), found, laid=across) == [], "a line laid across the floor: nobody stands on it"
 
 
+def test_a_thing_firered_has_on_something_goes_on_a_part_that_holds_it():
+    """A lab's Pokedex set on a chair, a museum's amber on the bare floor."""
+    cells = [".....", ".#.#.", "....."]
+    place = {"npcs": [{"local_id": 1, "at": [9, 9], "graphics": "OBJ_EVENT_GFX_POKEDEX"},
+                      {"local_id": 2, "at": [8, 9], "graphics": "OBJ_EVENT_GFX_OLD_AMBER"}]}
+    got = anchors.on_furniture(place, {"npc:1": (1, 1), "npc:2": (2, 2)}, set(), cells, holders={(3, 1)})
+    assert got == {"npc:1": (3, 1)}, "off the chair onto the table; one thing to a cell"
+    got = anchors.on_furniture(place, {"npc:2": (2, 2)}, set(), cells, holders={(3, 1)})
+    assert got == {"npc:2": (3, 1)}, "off the floor onto the table ahead of the nearer chair"
+    place["npcs"] = [{"local_id": 3, "at": [9, 9], "graphics": "OBJ_EVENT_GFX_CLIPBOARD"}, {"local_id": 4, "at": [8, 9], "graphics": "OBJ_EVENT_GFX_SS_ANNE"}]
+    got = anchors.on_furniture(place, {"npc:3": (2, 2), "npc:4": (0, 2)}, set(), cells, holders={(3, 1)})
+    assert got == {"npc:3": (3, 1)}, "a paper lies as a ball does; a ship is no thing to lay down"
+
+
+def test_the_cells_under_a_body_are_shut_but_for_what_firered_needs():
+    floor = {(x, z) for x in range(4) for z in range(3)}
+    assert anchors.under_body(floor, [(1, 1), (2, 1)], set()) == [(1, 1), (2, 1)]
+    assert anchors.under_body(floor, [(1, 1), (2, 1)], {(2, 1)}) == [(1, 1)], "somebody stands there"
+    row = {(x, 0) for x in range(4)}
+    assert anchors.under_body(row, [(1, 0)], set()) == [], "the floor would part"
+    nook = {(0, 0), (1, 0), (2, 0), (2, 1)}
+    assert anchors.under_body(nook, [(2, 0)], {(2, 1)}) == [], "what lies beyond stays reached"
+
+
 def test_a_person_two_cells_off_is_talked_to_only_across_a_counter():
     """Three Island's biker stands past the CUT tree, as in FireRed; two cells off with no counter between is not talked to, so the tree
     closes no way when he stands a cell farther here."""

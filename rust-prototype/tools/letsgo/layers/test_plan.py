@@ -477,3 +477,14 @@ def test_a_named_added_room_has_the_place_its_way_out_leads_to_laid():
     zones_of = {"made_town": ["made001"], "far": ["made009"]}
     assert plan.wanted({"made_room"}, {}, zones_of, maps) >= {"made_town"}
     assert "far" not in plan.wanted({"made_room"}, {}, zones_of, maps)
+
+
+def test_the_plan_keeps_two_rooms_things_apart_on_one_made_floor(tmp_path, monkeypatch):
+    """Cerulean Cave 2F: people of five FireRed rooms lay side by side on one made floor."""
+    def moved(place, cells, walked, held=()):
+        if place["id"] != "made_house":
+            return []
+        cells["npc:1"] = (2, 1)
+        return ["npc:1"]
+    monkeypatch.setattr(plan.rooms, "keep_apart", moved)
+    assert world(tmp_path).places["made_house"].anchored.cells["npc:1"] == (2, 1)

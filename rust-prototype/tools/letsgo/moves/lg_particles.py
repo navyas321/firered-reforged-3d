@@ -179,6 +179,8 @@ def emitter(name, block):
         e['outward'] = _f(block, 0x97c)
         if block[0x838] == 2 and _i(block, 0x880) > 1:      # in equal parts about the circle, so a burst's spikes fan evenly
             e['parts'] = _i(block, 0x880)
+    if _f(block, 0xd8):         # the particle is drawn this far (game units) toward the eye: its program adds it to the view depth
+        e['toward_eye'] = round(_f(block, 0xd8), 3)
     if block[0x899] == 0:       # no depth test (the render state from 0x898: blend on, depth test, its way, depth write): a reading
         e['through'] = True
     # The turn a particle is born with, three angles from 0x700. Only the half turn about the line of sight is read (the lower jaw
@@ -267,6 +269,13 @@ def trail(e, tag, body, world=False):
             head, tail = (round(v, 4) for v in struct.unpack_from('<2f', body, TRAIL_ENDS[tag]))
             e['trail']['alpha'] = [[0.0, head], [1.0, tail]]
         e['trail_part'] = tag
+        # EP03's first word: with 0 and 3 the file's own program runs the picture's u across the strip and its v from head to tail,
+        # and with 3 it turns the strip by a formula of its own. The other words' and EP02's lines are not traced.
+        word = struct.unpack_from('<I', body)[0]
+        if world and tag == 'EP03' and word in (0, 3):
+            e['trail']['lay'] = 'across'
+            if word == 3:
+                e['trail']['facing'] = 'ribbon'
 
 
 def child(e, block, parent, life):

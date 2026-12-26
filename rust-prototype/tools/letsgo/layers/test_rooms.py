@@ -203,6 +203,17 @@ def test_no_made_wall_of_any_place_parts_two_ways_firered_walks_between():
     assert not found, found
 
 
+def test_two_rooms_on_one_made_floor_keep_their_things_apart():
+    """Cerulean Cave 2F: people of five FireRed rooms lay side by side on one floor, so no wall could go between them."""
+    fr = place(["....#....", "....#....", "....#...."], [(0, 1), (8, 1)], [(1, (2, 1)), (2, (6, 1))])
+    walked = {(x, y) for x in range(12) for y in range(3)}
+    cells = {"warp:0,1": (0, 1), "warp:8,1": (11, 1), "npc:1": (6, 1), "npc:2": (5, 1)}
+    assert rooms.walls(fr, cells, walked) == set()
+    assert rooms.keep_apart(fr, cells, walked) == ["npc:1", "npc:2"]
+    assert cells["npc:1"][0] <= 4 and cells["npc:2"][0] >= 7
+    assert rooms.walls(fr, cells, walked) and rooms.keep_apart(fr, cells, walked) == []
+
+
 def floor_of(rows):
     return {(x, y) for y, row in enumerate(rows) for x, c in enumerate(row) if c != "#"}
 
