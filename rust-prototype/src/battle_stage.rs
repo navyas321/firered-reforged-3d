@@ -213,6 +213,8 @@ pub(super) struct StageState {
     /// What each drawn model has taken past its feet of late (sideways, up), battlers first, then people: eased down slowly, so a
     /// clip's swing does not move the camera to and fro.
     drawn_hold: Vec<(f32, f32)>,
+    /// The place the camera chose in place of a view a body spoils.
+    kept: Held,
 }
 
 /// One look's camera path: key 0 and key 1 as (eye, look) in the stage's frame, fitted once when the look began (BC-16).
@@ -1427,11 +1429,29 @@ impl Drawn {
 /// No battle view has its eye within a hand of a drawn body: the view itself when its eye is free, else the nearest free one that
 /// shows `keep` whole, turned about the point looked at, raised, drawn back; with no such place, straight up over what holds it.
 pub(super) fn kept_out(eye: Vec3, look: Vec3, drawn: &[Drawn], keep: &[(Vec3, f32)], cards: Option<&CardColumns>) -> (Vec3, Vec3) {
-    let free = |e: Vec3| drawn.iter().all(|d| !d.spoils(e, keep));
-    if free(eye) {
+    if drawn.iter().all(|d| !d.spoils(eye, keep)) {
         return (eye, look);
     }
-    let mut tries: Vec<(f32, f32, f32)> = Vec::new();
+    search(eye, look, drawn, keep, cards).map_or_else(|| over(eye, look, drawn), |(_, view)| view)
+}
+
+/// A free place near a spoiled view: turned about the point looked at (degrees), raised, drawn back (times).
+type Turned = (f32, f32, f32);
+
+/// The view from the place `t`, where its eye is free and it shows `keep` whole.
+fn placed((degrees, rise, back): Turned, eye: Vec3, look: Vec3, drawn: &[Drawn], keep: &[(Vec3, f32)], cards: Option<&CardColumns>) -> Option<(Vec3, Vec3)> {
+    let free = |e: Vec3| drawn.iter().all(|d| !d.spoils(e, keep));
+    let from = look + Quat::from_rotation_y(degrees.to_radians()) * (eye - look) * back + Vec3::Y * rise;
+    if !free(from) {
+        return None;
+    }
+    let (e, l) = main_view(from, look, keep, cards);
+    (e.is_finite() && l.is_finite() && free(e) && fits(e, l, keep, cards)).then_some((e, l))
+}
+
+/// The nearest such place.
+fn search(eye: Vec3, look: Vec3, drawn: &[Drawn], keep: &[(Vec3, f32)], cards: Option<&CardColumns>) -> Option<(Turned, (Vec3, Vec3))> {
+    let mut tries: Vec<Turned> = Vec::new();
     for turn in 0..=18 {
         for side in [1_f32, -1.] {
             for rise in 0..=4 {
@@ -1441,42 +1461,98 @@ pub(super) fn kept_out(eye: Vec3, look: Vec3, drawn: &[Drawn], keep: &[(Vec3, f3
             }
         }
     }
-    let cost = |t: &(f32, f32, f32)| t.0.abs() / 10. + t.1 / 0.4 + (t.2 - 1.) * 4.;
+    let cost = |t: &Turned| t.0.abs() / 10. + t.1 / 0.4 + (t.2 - 1.) * 4.;
     tries.sort_by(|a, b| cost(a).total_cmp(&cost(b)));
-    for (degrees, rise, back) in tries {
-        let from = look + Quat::from_rotation_y(degrees.to_radians()) * (eye - look) * back + Vec3::Y * rise;
-        if !free(from) {
-            continue;
-        }
-        let (e, l) = main_view(from, look, keep, cards);
-        if e.is_finite() && l.is_finite() && free(e) && fits(e, l, keep, cards) {
-            return (e, l);
-        }
-    }
-    let over = drawn
+    tries.into_iter().find_map(|t| placed(t, eye, look, drawn, keep, cards).map(|view| (t, view)))
+}
+
+/// With no free place: straight up over what holds the eye.
+fn over(eye: Vec3, look: Vec3, drawn: &[Drawn]) -> (Vec3, Vec3) {
+    let up = drawn
         .iter()
         .filter(|d| Vec2::new(eye.x - d.feet.x, eye.z - d.feet.z).length() < d.reach + HAND)
         .fold(eye.y, |y, d| y.max(d.feet.y + d.top + HAND + 0.05));
-    (Vec3::new(eye.x, over, eye.z), look)
+    (Vec3::new(eye.x, up, eye.z), look)
+}
+
+/// How long the view asked for must have been free before the camera leaves the place it chose, in seconds.
+const BACK_AFTER: f32 = 1.;
+/// The view asked for has cut to another when its eye moves farther than this between two frames, in metres.
+const CUT: f32 = 0.5;
+
+/// The place the camera chose instead of a spoiled view, and for how long that view has been free again.
+#[derive(Default)]
+pub(super) struct Held {
+    place: Option<Turned>,
+    clear: f32,
+    asked: Option<Vec3>,
+}
+
+/// `kept_out` from frame to frame: the place once chosen is kept while it stays free, so that a body at the edge of the view does
+/// not throw the camera to and fro a picture at a time. It is left when it is free no more, when the view asked for has been free
+/// for `BACK_AFTER`, or when that view cuts to another.
+pub(super) fn kept_held(held: &mut Held, dt: f32, eye: Vec3, look: Vec3, drawn: &[Drawn], keep: &[(Vec3, f32)], cards: Option<&CardColumns>) -> (Vec3, Vec3) {
+    if held.asked.is_some_and(|was| was.distance(eye) > CUT) {
+        held.place = None;
+    }
+    held.asked = Some(eye);
+    let free = drawn.iter().all(|d| !d.spoils(eye, keep));
+    held.clear = if free { held.clear + dt } else { 0. };
+    if free && held.clear >= BACK_AFTER {
+        held.place = None;
+    }
+    if let Some(view) = held.place.and_then(|t| placed(t, eye, look, drawn, keep, cards)) {
+        return view;
+    }
+    held.place = None;
+    if free {
+        return (eye, look);
+    }
+    match search(eye, look, drawn, keep, cards) {
+        Some((t, view)) => {
+            held.place = Some(t);
+            view
+        }
+        None => over(eye, look, drawn),
+    }
 }
 
 /// `kept_out` for a view as it stands: what it shows whole now is what the moved one must show, else the subject nearest the point
 /// looked at.
-fn kept_of(eye: Vec3, look: Vec3, drawn: &[Drawn], subjects: &[(Vec3, f32)], cards: Option<&CardColumns>) -> (Vec3, Vec3) {
+fn to_keep(eye: Vec3, look: Vec3, subjects: &[(Vec3, f32)]) -> Vec<(Vec3, f32)> {
     let mut keep: Vec<(Vec3, f32)> = subjects.iter().copied().filter(|s| fits(eye, look, &[*s], None)).collect();
     if keep.is_empty() {
         let off = |s: &(Vec3, f32)| (s.0 + Vec3::Y * 0.5 * s.1 - look).length_squared();
         keep.extend(subjects.iter().copied().min_by(|a, b| off(a).total_cmp(&off(b))));
     }
-    kept_out(eye, look, drawn, &keep, cards)      // the view itself where nobody spoils it
+    keep
 }
 
-/// How far a model's surface is taken to lie past its outermost bone.
+fn kept_of(eye: Vec3, look: Vec3, drawn: &[Drawn], subjects: &[(Vec3, f32)], cards: Option<&CardColumns>) -> (Vec3, Vec3) {
+    kept_out(eye, look, drawn, &to_keep(eye, look, subjects), cards) // the view itself where nobody spoils it
+}
+
+/// How far a surface is taken to lie past its outermost bone where the model carries no measure of its own.
 const SKIN: f32 = 0.25;
 
-/// What each model drawn now takes past its feet, by its bones as its clip has posed them: the farthest sideways and the highest.
-/// A Pokemon or person belongs to the place it stands nearest; whatever else wears bones (scenery) is not asked.
-fn posed(feet: &[Vec3], frame: Frame, models: &DrawnModels) -> Vec<(f32, f32)> {
+/// What one posed body takes past `at`: the farthest sideways and the highest. `measured` is the model's own radius and height (the
+/// import's turning envelope): what of them lies past its bones is carried with the bones wherever its clip takes them, so a round
+/// body that leaps or lunges is as large there as at home.
+fn body_of(bones: &[Vec3], at: Vec3, measured: Option<(f32, f32)>) -> (f32, f32) {
+    if bones.is_empty() {
+        return (0., 0.);
+    }
+    let flat = |a: Vec3, b: Vec3| Vec2::new(a.x - b.x, a.z - b.z).length();
+    let centre = bones.iter().copied().sum::<Vec3>() / bones.len() as f32;
+    let spread = bones.iter().map(|b| flat(*b, centre)).fold(0., f32::max);
+    let (low, high) = bones.iter().fold((f32::MAX, f32::MIN), |(l, h), b| (l.min(b.y), h.max(b.y)));
+    let (side, above) = measured.map_or((SKIN, SKIN), |(radius, height)| ((radius - spread).max(0.), (height - (high - low)).max(0.)));
+    (bones.iter().map(|b| flat(*b, at)).fold(0., f32::max) + side, high - at.y + above)
+}
+
+/// What each model drawn now takes past its feet, by its bones as its clip has posed them (`body_of`, with `measured` for each
+/// place). A Pokemon or person belongs to the place it stands nearest; whatever else wears bones (scenery) is not asked.
+fn posed(feet: &[Vec3], measured: &[Option<(f32, f32)>], frame: Frame, models: &DrawnModels) -> Vec<(f32, f32)> {
     let (characters, children, skins, joints) = models;
     let flat = |a: Vec3, b: Vec3| Vec2::new(a.x - b.x, a.z - b.z).length();
     let mut out = vec![(0_f32, 0_f32); feet.len()];
@@ -1489,11 +1565,10 @@ fn posed(feet: &[Vec3], frame: Frame, models: &DrawnModels) -> Vec<(f32, f32)> {
         if flat(root, at) > 3. {
             continue;
         }
-        for skin in children.iter_descendants(entity).filter_map(|child| skins.get(child).ok()) {
-            for bone in skin.joints.iter().filter_map(|&j| joints.get(j).ok()).map(|g| frame.to_stage(g.translation())) {
-                out[i] = (out[i].0.max(flat(bone, at) + SKIN), out[i].1.max(bone.y - at.y + SKIN));
-            }
-        }
+        let bones: Vec<Vec3> = children.iter_descendants(entity).filter_map(|child| skins.get(child).ok())
+            .flat_map(|skin| skin.joints.iter().filter_map(|&j| joints.get(j).ok()).map(|g| frame.to_stage(g.translation()))).collect();
+        let (reach, top) = body_of(&bones, at, measured.get(i).copied().flatten());
+        out[i] = (out[i].0.max(reach), out[i].1.max(top));
     }
     out
 }
@@ -2097,7 +2172,11 @@ pub(super) fn camera(
     // What the drawn Pokemon and people take this frame, for the eye: by the import's reach and by the bones as they are posed.
     let people_here = if layout.pair { 3 } else { 2 };
     let spots: Vec<Vec3> = (0..layout.count()).map(|b| frame.to_stage(real.battler(b))).chain((0..people_here).map(|i| frame.to_stage(real.person(i)))).collect();
-    let now = posed(&spots, frame, &models_drawn);
+    let measured: Vec<Option<(f32, f32)>> = (0..layout.count()).map(|b| {
+        let key = director.player.kind_on(b, director.directing(), &screen.battle);
+        catalog.turn_envelope(&key).map(|e| (e.0 / frame.scale, (e.2 - e.1) / frame.scale))
+    }).collect();
+    let now = posed(&spots, &measured, frame, &models_drawn);
     let ease = time.delta_secs().min(0.1) * 0.5;
     state.drawn_hold.resize(spots.len(), (0., 0.));
     for (held, now) in state.drawn_hold.iter_mut().zip(&now) {
@@ -2310,7 +2389,8 @@ pub(super) fn camera(
     let held = director.player.look.as_ref().filter(|l| l.delay <= 0.).and_then(|l| firered_native_prototype::made_move::plays(&l.move_id, l.charging).map(|m| m.seen_by(l.side)));
     if held.is_some_and(|m| !m.places_camera() && m.view.is_none()) {
         let (eye, look) = arc_view(&state.arc.table, layout, 0., 0., &subjects);
-        let (eye, look) = kept_of(eye, look, &drawn, &mons, kept_cards.as_ref());
+        let keep = to_keep(eye, look, &mons);
+        let (eye, look) = kept_held(&mut state.kept, time.delta_secs(), eye, look, &drawn, &keep, kept_cards.as_ref());
         *camera.0 = Transform::from_translation(world(eye)).looking_at(world(look), Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: 0.05, far: 600., ..default() });
         return;
@@ -2589,7 +2669,8 @@ pub(super) fn camera(
     let shake = director.player.screen_fx.camera;
     eye += right * shake[0] + up * shake[1] - forward * shake[2];
     // Last of all, whatever view it is: the eye stands in nobody's drawn body.
-    let (eye, look) = kept_of(eye, look, &drawn, &mons, kept_cards.as_ref());
+    let keep = to_keep(eye, look, &mons);
+    let (eye, look) = kept_held(&mut state.kept, time.delta_secs(), eye, look, &drawn, &keep, kept_cards.as_ref());
     // BC-28: `--battle-camera-log <file>` writes one line a frame for the checker (hidden runs).
     let sink = log.get_or_insert_with(|| {
         let args: Vec<String> = std::env::args().collect();
@@ -3762,6 +3843,40 @@ mod tests {
             }
         }
         assert!(held > 0, "no view stood in a body to begin with: the test holds nothing");
+    }
+
+    /// COMET PUNCH: a body at the edge of the view threw the camera to another place and back, a picture at a time.
+    #[test]
+    fn a_moved_view_keeps_its_place_while_it_stays_free() {
+        use super::{kept_held, Drawn, Held};
+        let (eye, look, subject) = (Vec3::new(0., 1., 6.), Vec3::new(0., 0.8, 0.), (Vec3::ZERO, 1.6));
+        let body = |z: f32| [Drawn { feet: Vec3::new(0., 0., z), reach: 0.6, top: 1.7, stands_by: false }];
+        let mut held = Held::default();
+        let dt = 1. / 60.;
+        let moved = kept_held(&mut held, dt, eye, look, &body(6.), &[subject], None);
+        assert_ne!(moved.0, eye, "a body holds the eye");
+        for z in [3., 6., 3., 6., 3.] {
+            assert_eq!(kept_held(&mut held, dt, eye, look, &body(z), &[subject], None), moved, "the body at {z}");
+        }
+        for _ in 0..61 {
+            kept_held(&mut held, dt, eye, look, &body(3.), &[subject], None);
+        }
+        assert_eq!(kept_held(&mut held, dt, eye, look, &body(3.), &[subject], None), (eye, look), "long free: back");
+        assert_ne!(kept_held(&mut held, dt, eye, look, &body(6.), &[subject], None).0, eye);
+        let cut = Vec3::new(4., 1., 4.);
+        assert_eq!(kept_held(&mut held, dt, cut, look, &body(3.), &[subject], None), (cut, look), "another view is taken as it is");
+    }
+
+    /// CLEFAIRY and SNORLAX: the surface lies far past the bones, and a quarter metre did not reach it.
+    #[test]
+    fn a_body_is_measured_by_its_model_not_by_a_fixed_skin() {
+        use super::{body_of, SKIN};
+        let bones = |x: f32| [Vec3::new(x - 0.1, 0.3, 0.), Vec3::new(x + 0.1, 0.8, 0.)];
+        let (reach, top) = body_of(&bones(0.), Vec3::ZERO, Some((0.7, 1.2)));
+        assert!((reach - 0.7).abs() < 0.001 && (top - 1.5).abs() < 0.001, "{reach} {top}");
+        let (leapt, _) = body_of(&bones(0.8), Vec3::ZERO, Some((0.7, 1.2)));
+        assert!((leapt - 1.5).abs() < 0.001, "carried with its bones: {leapt}");
+        assert_eq!(body_of(&bones(0.), Vec3::ZERO, None), (0.1 + SKIN, 0.8 + SKIN));
     }
 
     /// Three Island's Bikers: the camera stood behind two of the onlookers, their backs across the picture.
