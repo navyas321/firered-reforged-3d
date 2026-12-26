@@ -14,6 +14,8 @@ STEPS = {"down": (0, 1), "up": (0, -1), "left": (-1, 0), "right": (1, 0)}
 MOVES = {first + i: (way, cells) for first, cells in ((0x08, 1), (0x0C, 1), (0x10, 1), (0x14, 2), (0x1D, 1), (0x31, 1), (0x35, 1), (0x39, 1), (0x3D, 1), (0x41, 1),
                                                       (0x46, 1), (0x4E, 1)) for i, way in enumerate(("down", "up", "left", "right"))}
 STEP_END = 0xFE
+TURNS = frozenset([*range(0x00, 0x08), *range(0x21, 0x31), 0x4A, 0x4B, 0x5A])  # face, walk in place, face the player or as before
+DELAYS = frozenset(range(0x18, 0x1D))
 TRAINER_POINTERS = {0: 2, 1: 3, 2: 3, 3: 1, 4: 3, 5: 2, 6: 4, 7: 3, 8: 4, 9: 2}
 TRAINER_GOES_ON = (1, 2, 6, 8)  # these modes' last pointer is a script
 SIZES = {
@@ -154,6 +156,12 @@ def _explore(field, entry, player, talked, templates, grid, walks, named, seen, 
                 movement = arg(2, 4)
                 moved = steps(data, movement)
                 walk = walks.setdefault((who, movement), {"kind": kind(moved), "steps": moved, "ends": set()})
+                # one turned where he stands beside the player: the two stand beside each other in the made room too
+                if not moved and who != PLAYER and who in at and abs(at[who][0] - player[0]) + abs(at[who][1] - player[1]) == 1:
+                    walk.setdefault("faces", set()).add((at[who], player))
+                    codes = set(data[movement:data.index(STEP_END, movement)])
+                    if codes & TURNS and codes <= TURNS | DELAYS:  # a list the game can swap for a step: no jump, no mark over his head
+                        walk["turns"] = True
                 if moved and who in at:
                     x, z = _after(at[who], moved)
                     inside = lambda c: 0 <= c[0] < grid[0] and 0 <= c[1] < grid[1]  # one a script set past the edge (the boat) sails there
@@ -162,6 +170,7 @@ def _explore(field, entry, player, talked, templates, grid, walks, named, seen, 
                         at = {k: v for k, v in at.items() if k != who}
                     else:
                         walk["ends"].add((at[who], (x, z)))
+                        walk.setdefault("by", {}).setdefault((at[who], (x, z)), set()).add(player)      # the cell its script ran for
                         if who != PLAYER:  # the walk of this run that brought him where this one starts (known[-1 - who])
                             if -1 - who in known:
                                 walk.setdefault("after", set()).add((at[who],) + known[-1 - who])
@@ -354,17 +363,24 @@ def read(place, field):
             found = {}
             sweep(templates | {k: v for k, v in moved if k != PLAYER}, found, set())
             fill(found)
-    # one it sets past the edge (the boat) sails in from there, whatever the template's place gives him,
+    # one it puts elsewhere starts there too (BILL a cell lower for the scene he walks out in; the boat past the edge),
     if own + "OnTransition" in labels:
         left = []
         _explore(field, labels[own + "OnTransition"], (0, 0), None, templates, grid, {}, set(), set(), left)
         for moved in {tuple(sorted(at.items())) for at in left}:
-            out_there = {k: v for k, v in moved if k != PLAYER and not (0 <= v[0] < grid[0] and 0 <= v[1] < grid[1])}
+            out_there = {k: v for k, v in moved if k != PLAYER and v != templates.get(k)}
             if out_there:
                 found = {}
                 sweep(templates | out_there, found, set())
                 for key, walk in walks.items():
-                    walk["ends"] |= {(s, e) for s, e in found.get(key, {"ends": set()})["ends"] if out_there.get(key[0]) == s}
+                    more = found.get(key, {"ends": set()})
+                    new = {(s, e) for s, e in more["ends"] if out_there.get(key[0]) == s} - walk["ends"]
+                    walk["ends"] |= new
+                    if new:
+                        walk.setdefault("also", set()).update(new)      # they say no side of the player: the template's do
+                    walk.setdefault("faces", set()).update(f for f in more.get("faces", ()) if out_there.get(key[0]) == f[0])
+                    if more.get("turns"):
+                        walk["turns"] = True
     # and a trainer who saw the player from afar walked up to him before his script spoke.
     for n in place.get("npcs", []):
         way, sight = FACING.get(n.get("movement")), int(n.get("trainer_sight") or 0)
@@ -380,7 +396,7 @@ def read(place, field):
                     walks[key]["approach"] = True
     _came(field, [(c.get("script"), tuple(c["at"])) for c in place.get("coords", []) if c.get("script") in labels], templates, grid, walks, named)
     by_offset = {offset: label for label, offset in labels.items()}
-    out = [{"actor": who, "movement": movement, "label": by_offset.get(movement, ""), "kind": w["kind"], "steps": w["steps"], "ends": sorted(w["ends"]), **({"after": sorted(w["after"])} if w.get("after") else {})} for (who, movement), w in sorted(walks.items())]
+    out = [{"actor": who, "movement": movement, "label": by_offset.get(movement, ""), "kind": w["kind"], "steps": w["steps"], "ends": sorted(w["ends"]), **{k: w[k] for k in ("by", "also", "faces", "turns") if w.get(k)}, **({"after": sorted(w["after"])} if w.get("after") else {})} for (who, movement), w in sorted(walks.items())]
     tiles = {}  # every script of the map, the ones only loading it plays too
     for label, offset in sorted(labels.items(), key=lambda item: item[1]):
         first = label[len(own):].split("_")[0] if label.startswith(own) else ""
@@ -477,6 +493,13 @@ def lay(found, place, zone, plan, rows=()):
     def past(c):  # a start a script sets past the map's edge (the boat)
         return "tiles" in place and not (0 <= c[0] < len(place["tiles"][0]) and 0 <= c[1] < len(place["tiles"]))
 
+    # One a script sets beside the player and turns to him is laid from the player's cell, not from whatever lies as near him.
+    wants = {}
+    for cell, player in {f for w in found.walks for f in w.get("faces", ()) if f[0] in found.seats}:
+        him = _laid(player, events, plan, walked)
+        wants.setdefault(cell, set()).add(him and (him[0] + cell[0] - player[0], him[1] + cell[1] - player[1]))
+    # Where the lines that turn him want two cells (Viridian's tutorial, triggers on both sides of the man), he stays where he lies.
+    faced = {cell: want for cell, (want, *more) in wants.items() if not more and want in walked}
     reached = {}  # (actor, movement, FireRed's start) -> the made cell that walk ends on: where its script's next walk of him starts
     out = {}
     waiting, order = list(range(len(found.walks))), []
@@ -507,7 +530,7 @@ def lay(found, place, zone, plan, rows=()):
         for start, end in pairs:
             stood = stands.get(tuple(start))
             off = past(start)
-            a = stood or _laid(start, events, plan, walked, 1 << 20 if off else NEAR)
+            a = stood or faced.get(tuple(start)) or _laid(start, events, plan, walked, 1 << 20 if off else NEAR)
             stays = tuple(end) == tuple(start)  # up and down again (the Day Care man): he stays on his cell, shut or not
             if stays and a is not None:
                 b = a
@@ -517,7 +540,9 @@ def lay(found, place, zone, plan, rows=()):
                 b = _laid(end, events, plan, walked)
             if b is None and a is not None and walk["kind"] == "straight":  # he walks off: the steps, from where he is laid
                 b = (a[0] + end[0] - start[0], a[1] + end[1] - start[1])
-            b = said or b
+            # FireRed walks him into a door: the made door, wherever the steps from his start would lead (the Safari gate).
+            door = plan.cells.get("warp:%d,%d" % tuple(end)) if who == PLAYER else None
+            b = said or door or b
             if b is not None and b not in ground and not stays:
                 b = anchors._free(ground, set(), b)  # a walk ends where one can stand (an anchor may be a thing on a table)
             if a is None or b is None:
@@ -533,19 +558,32 @@ def lay(found, place, zone, plan, rows=()):
         for c in place.get("coords", []):
             lines_of.setdefault((c.get("var"), c.get("var_value")), []).append(tuple(c["at"]))
         shared = sum(w.get("movement", w["label"]) == walk.get("movement", walk["label"]) for w in found.walks) > 1  # one list, several people: not one coming to him
-        of = lambda line: {(e[0] - t[0], e[1] - t[1]) for _, e in pairs for t in line if abs(e[0] - t[0]) + abs(e[1] - t[1]) == 1}
-        for triggers in sorted(lines_of.values(), key=len, reverse=True):  # a line before a lone trigger beside it
-            sides = of(triggers)
-            # A line as long with him on two sides of it may be the one that plays this walk (Three Island's two rows of five): no side then.
-            if any(len(of(other)) > 1 for other in lines_of.values() if len(other) >= len(triggers)):
+        # Every end against every cell of a line; where no side comes of that, each end against the cells its own script ran for (the
+        # middle one of three is beside its two neighbours too). An end from where the entering script stands him says no side.
+        by, also = walk.get("by", {}), walk.get("also", ())
+        all_cells = lambda line: [(p[1], line) for p in pairs if p not in also]
+        own_cells = lambda line: [(p[1], ts) for p in pairs if p not in also for ts in [[t for t in line if t in by[p]] if p in by else line] if ts]
+        for ran in (all_cells, own_cells):
+            of = lambda line: {(e[0] - t[0], e[1] - t[1]) for e, ts in ran(line) for t in ts if abs(e[0] - t[0]) + abs(e[1] - t[1]) == 1}
+            for triggers in sorted(lines_of.values(), key=len, reverse=True):  # a line before a lone trigger beside it
+                sides = of(triggers)
+                # A line as long with him on two sides of it may be the one that plays this walk (Three Island's two rows of five): no side then.
+                if any(len(of(other)) > 1 for other in lines_of.values() if len(other) >= len(triggers)):
+                    break
+                if walk["actor"] != PLAYER and not shared and walk["steps"] and pairs and len(sides) == 1 and all(any(abs(e[0] - t[0]) + abs(e[1] - t[1]) == 1 for t in ts) for e, ts in ran(triggers)):
+                    laid["beside"] = _floor_side(list(sides.pop()), [c for c in (_laid(t, events, plan, walked) for t in triggers) if c], _laid(pairs[0][0], events, plan, walked), walked)  # he comes to the player: his end from the player's cel
+                    if not laid["beside"]:
+                        del laid["beside"]
+                    break
+            if "beside" in laid:
                 break
-            if walk["actor"] != PLAYER and not shared and walk["steps"] and pairs and len(sides) == 1 and all(any(abs(e[0] - t[0]) + abs(e[1] - t[1]) == 1 for t in triggers) for _, e in pairs):
-                laid["beside"] = _floor_side(list(sides.pop()), [c for c in (_laid(t, events, plan, walked) for t in triggers) if c], _laid(pairs[0][0], events, plan, walked), walked)  # he comes to the player: his end from the player's cell, wherever on the line that is
-                if not laid["beside"]:
-                    del laid["beside"]
-                break
-        laid.pop("after", None)
+        for k in ("after", "by", "also", "faces", "turns"):
+            laid.pop(k, None)
         out[index] = laid
     by_row = {tuple(r["named"]): tuple(r["to"]) for r in rows if "named" in r}
-    named = together([[c[0], c[1], *z] for c in sorted(set(found.named) | cracking(place)) for z in [by_row.get(c) or _laid(c, events, plan, walked, 1 << 20)] if z is not None])
+    # He cannot then be laid beside both: the walk says so, and the game closes the one cell left between them.
+    for index, walk in enumerate(found.walks):
+        if walk.get("turns") and any(len(wants.get(cell, ())) > 1 for cell, _ in walk.get("faces", ())):
+            out[index]["turned_beside"] = True
+    named = together([[c[0], c[1], *z] for c in sorted(set(found.named) | cracking(place)) for z in [by_row.get(c) or faced.get(c) or _laid(c, events, plan, walked, 1 << 20)] if z is not None])
     return Laid([out[i] for i in sorted(out)], named, sorted(set(faults)))
