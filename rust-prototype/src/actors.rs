@@ -1466,6 +1466,12 @@ fn turn(action: u8, face: &mut Cell, at: Cell, original: Cell, player: Cell) {
 /// set_invisible and set_visible are kept the same way (`HIDE`, `SHOW`: cinnabar_center-1, BILL gone at the door), and what
 /// stands after the list's last step stays after the way's last.
 
+/// Whether the movement list at `pc` takes a step: a walk, run, slide or jump to another cell (never a face, a delay, an emote or a
+/// walk or jump in place).
+pub fn takes_a_step(bytes: &[u8], pc: u32) -> bool {
+    bytes.get(pc as usize..).unwrap_or(&[]).iter().take_while(|&&a| a != 0xfe).any(|a| matches!(a, 0x08..=0x17 | 0x1d..=0x20 | 0x35..=0x40 | 0x9b..=0x9e))
+}
+
 pub fn keep_delays(way: Vec<Cell>, bytes: &[u8], pc: u32) -> Vec<Cell> {
     let (mut held, mut stepped): (Vec<(usize, Cell, usize)>, usize) = (Vec::new(), 0);
     let mut last_turn = None;

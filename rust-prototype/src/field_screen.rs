@@ -2516,10 +2516,14 @@ fn on_zone(world: &firered_native_prototype::World, map: &str, x: u16, y: u16) -
     world.laid.as_ref().map_or(at, |laid| laid.exact(map, at))
 }
 
-/// Whether the script's next command, at `pc`, is a movement of the player's own (applymovement LOCALID_PLAYER).
+/// Whether the script's next command, at `pc`, walks the player away: applymovement LOCALID_PLAYER with a list that takes a step.
+/// BUG-5e1a7b9a: a turn on the spot leaves no cell (Silph Co. 11F, RED faces GIOVANNI), so nobody may walk into his.
 fn player_walks_next(handlers: &[String], bytes: &[u8], pc: Option<u32>) -> bool {
-    let next = pc.and_then(|at| bytes.get(at as usize..at as usize + 3));
-    next.is_some_and(|b| handlers.get(usize::from(b[0])).is_some_and(|h| h == "ScrCmd_applymovement") && u16::from_le_bytes([b[1], b[2]]) == 0xff)
+    let next = pc.and_then(|at| bytes.get(at as usize..at as usize + 7));
+    next.is_some_and(|b| {
+        handlers.get(usize::from(b[0])).is_some_and(|h| h == "ScrCmd_applymovement") && u16::from_le_bytes([b[1], b[2]]) == 0xff
+            && firered_native_prototype::actors::takes_a_step(bytes, u32::from_le_bytes([b[3], b[4], b[5], b[6]]))
+    })
 }
 
 /// BUG-5e1a7b8a: the credits on the Plateau order BLUE out of the door and RED out of his way in two commands, one after the other.
@@ -2536,6 +2540,21 @@ fn a_walk_of_red_s_that_comes_next_is_seen_ahead_of_it() {
     assert!(!next(first + 14), "after RED's, the wait");
     assert!(!next(first), "a person's is none of his");
     assert!(!player_walks_next(&scripts.handlers, &scripts.bytes, None));
+}
+
+/// BUG-5e1a7b9a, over every command of the player's own that is read: a turn on the spot is no walking away.
+#[cfg(test)]
+#[test]
+fn a_turn_on_the_spot_is_no_walk_of_red_s() {
+    let scripts = firered_native_prototype::field::Data::source();
+    let op = scripts.handlers.iter().position(|h| h == "ScrCmd_applymovement").expect("FireRed has applymovement") as u8;
+    let list = scripts.label("SilphCo_11F_Movement_PlayerFaceGiovanni").expect("RED's turn to GIOVANNI");
+    let want: Vec<u8> = [op, 0xff, 0].into_iter().chain(list.to_le_bytes()).collect();
+    let sites: Vec<usize> = scripts.bytes.windows(want.len()).enumerate().filter(|(_, w)| *w == want.as_slice()).map(|(at, _)| at).collect();
+    assert!(!sites.is_empty(), "the command is in FireRed's scripts");
+    for at in sites {
+        assert!(!player_walks_next(&scripts.handlers, &scripts.bytes, Some(at as u32)), "a turn leaves no cell (at {at:#x})");
+    }
 }
 
 fn warp_by_script(field: &mut Field, simulation: &mut Simulation, session: &mut Session, number: [u8; 2], x: u16, y: u16) -> Result<(), String> {
