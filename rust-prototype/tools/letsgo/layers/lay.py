@@ -46,6 +46,7 @@ def lay(world, data, read, rows=alias.ROWS, only=None):
     mine += poses.lay(world, maps) + audience.lay(world) + unseen_walls.lay(world, maps) + bed_row.lay(world) + close.turned_world(world, maps)
     mine += anchors.walk_ends_world(world, maps, lambda place: walks.read(place, field).walks)      # the last to move a person
     mine += walks.ground_ends(world)      # after the last pass that shuts a cell
+    mine += gates.ways_shut_of(world, maps, field)      # after every pass that moves a gate
     gates.mark_ours(world)      # after every pass that places a piece
     return "\n".join([plan.report(got)] + left + mine)
 
