@@ -155,6 +155,15 @@ def test_judging_a_layer_again_strands_no_item_beside_one_already_shut():
     assert sight.shut_under(layer, place, zone) == []
 
 
+def test_shutting_under_an_item_leaves_what_is_read_with_a_its_side():
+    """S.S. Anne B1F room 5: the cup on its table was read from the one cell that the item beside it took."""
+    zone = {"kind": "room", "cells": ["###", "#..", "###"]}
+    place = place_of(3, 3, [dict(npc(1, (1, 1)), graphics="OBJ_EVENT_GFX_ITEM_BALL")])
+    place["cells"][1 * 3 + 1] = 0x400
+    layer = {"cells": {"npc:1": [1, 1]}, "acts": [{"cell": [0, 1], "behavior": 155}]}
+    assert sight.shut_under(layer, place, zone) == []
+
+
 def test_two_signs_side_by_side_in_firered_lie_side_by_side():
     """Cinnabar's quiz machine: its two halves lay two cells apart on the made wall."""
     zone = {"kind": "town", "cells": ["#" * 10, "#" * 10] + ["." * 10] * 3}
