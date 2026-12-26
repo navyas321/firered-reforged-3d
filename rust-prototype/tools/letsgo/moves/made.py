@@ -1408,6 +1408,9 @@ def bare_models(models, out_dir, held, materials):
 def lacks(move, files, models, states=None, black=False, unshaded=False, glinting=False):
     """What the player would leave out of a read `move` with its particle `files` and made `models`; empty: the move is whole."""
     out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING and NOTHING_READ.get(u['code']) not in lg_particles.ON}
+    # The order a body's turns are applied in says nothing where all of them are about one axis.
+    if 'one_axis_order' in lg_particles.ON and len({i for s in move['steps'] if s['do'] == 'turn' for i, v in enumerate(s.get('rot', ())) if v}) <= 1:
+        out.discard('unread PokemonRotateOrder')
     if 'particle_spot' not in lg_particles.ON and any(s['do'] == 'particle_spot' for s in move['steps']):
         out.add('step particle_spot')
     if 'model_spot' not in lg_particles.ON and any(s['do'] == 'model_spot' for s in move['steps']):
