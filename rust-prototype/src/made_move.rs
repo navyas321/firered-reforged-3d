@@ -3971,6 +3971,21 @@ mod tests {
     }
 
     #[test]
+    fn a_motion_by_its_slot_starts_that_bodys_attack_or_special_clip_at_its_frame() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":90,"steps":[
+                {"at":12,"to":12,"do":"clip_slot","who":0,"index":5},{"at":39,"to":39,"do":"clip_slot","who":1,"index":8}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        assert!((m.attack_secs(0) - 12. / 30.).abs() < 1e-5);
+        assert_eq!(m.slot_clip(0, 0).map(|(_, clip)| clip), Some(3));
+        let (secs, clip) = m.slot_clip(0, 1).expect("the target's");
+        assert!((secs - 39. / 30.).abs() < 1e-5 && clip == 6, "{secs} {clip}");
+        let plain = Made::parse(r#"{"format":1,"move":{"rate":30,"end":90,"steps":[]},"files":{}}"#).expect("reads");
+        assert!(plain.slot_clip(0, 0).is_none());
+    }
+
+    #[test]
     fn each_hit_of_a_chain_attack_plays_its_own_window() {
         let m = Made::parse(
             r#"{"format":1,"move":{"rate":30,"end":90,"hits":[[0,39],[40,69]],"steps":[

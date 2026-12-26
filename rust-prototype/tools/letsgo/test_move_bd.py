@@ -193,3 +193,21 @@ def test_the_scaling_of_a_blur_we_do_not_draw_holds_no_move_back_and_can_be_swit
         assert made.lacks(move, {}, {}) == ['unread DprSetDOFSensorScale']
     finally:
         made.lg_particles.ON = on
+
+
+def test_a_motion_by_its_slot_in_the_models_clip_list_is_the_attack_or_the_special_clip():
+    # A Brilliant Diamond Pokemon's animation player holds its clips in fixed slots: 5 is ba20_buturi01, 8 is ba21_tokusyu01.
+    move = bd.convert([command(12, 'DprPokemonMotionIndex', trg='0', index='5', startTime='0.000000', duration='0.000000'),
+                       command(38, 'DprPokemonMotionIndex', trg='1', index='8', startTime='0.000000', duration='0.000000')], 7)
+    assert [(s['do'], s['who'], s['index']) for s in move['steps']] == [('clip_slot', 0, 5), ('clip_slot', 1, 8)]
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'clip_slot'}
+        assert made.lacks(move, {}, {}) == ['step clip_slot']
+    finally:
+        made.lg_particles.ON = on
+    other = bd.convert([command(12, 'DprPokemonMotionIndex', trg='0', index='24', startTime='0.000000', duration='0.000000')], 7)
+    assert made.lacks(other, {}, {}) == ['step clip_slot']           # a slot whose clip is not one of the two
+    late = bd.convert([command(12, 'DprPokemonMotionIndex', trg='0', index='5', startTime='0.500000', duration='0.000000')], 7)
+    assert made.lacks(late, {}, {}) == ['step clip_slot']            # a clip begun part way through is not played
