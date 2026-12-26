@@ -477,7 +477,7 @@ fn plain_event_sounds(e: &ShowEvent) -> Vec<Beat> {
 impl Beat {
     /// Takes no time: the player applies it and goes on to the next at once.
     fn instant(&self) -> bool {
-        matches!(self, Beat::Act(_) | Beat::Moment(_) | Beat::MoveLook { .. } | Beat::Away { .. } | Beat::View(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. })
+        matches!(self, Beat::Act(_) | Beat::Moment(_) | Beat::MoveLook { .. } | Beat::Away { .. } | Beat::View(_) | Beat::Weather(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. })
     }
 }
 
@@ -1098,7 +1098,13 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
         }
         if matches!(e, ShowEvent::Line { .. }) {
             if let Some(kind) = weather.take() {
-                beats.extend([Beat::Weather(kind), weather_look(weather_sequence(kind)), Beat::UntilLookEnd]);
+                beats.push(Beat::Weather(kind));
+                // An ability's weather has its sequence from its own command after this line: it plays there, once.
+                let own = kind != 0 && events[i + 1..].iter().take_while(|next| !matches!(next, ShowEvent::Line { .. }))
+                    .any(|next| matches!(next, ShowEvent::PlayAnimation { anim, .. } if anim == weather_sequence(kind)));
+                if !own {
+                    beats.extend([weather_look(weather_sequence(kind)), Beat::UntilLookEnd]);
+                }
             }
         }
         match e {
@@ -4023,7 +4029,8 @@ fainted!".into(), id: None },
                 let what = format!("{holder} vs {foe_ability:?}, {}: {beats:?}", if coming_in { "coming in" } else { "at the start" });
                 let said = lines(&beats);
                 let at = said.iter().position(|l| l.contains(word)).unwrap_or_else(|| panic!("its line, {word}, is played: {what}"));
-                let look = beats.iter().position(|b| matches!(b, Beat::MoveLook { .. }));
+                // (a weather ability's own sequence, FireRed's playanimation, is no stat's arrows)
+                let look = beats.iter().position(|b| matches!(b, Beat::MoveLook { move_id, .. } if !is_weather_look(move_id)));
                 // A TRACEd INTIMIDATE acts at the battle's start (INTIMIDATE1 then TRACE, then it is marked and acts after the next action); one that
                 // traces it coming in only copies it (battle_util.c 1791-1797: the copied ability acts at HandleFaintedMonActions).
                 let arrows = arrows && !(coming_in && holder == "TRACE");

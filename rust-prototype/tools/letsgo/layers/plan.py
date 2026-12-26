@@ -379,7 +379,10 @@ def _lay(key, place, table, zone_id, data, firered, field):
         made.spot_of.pop(ident, None)
     for ident in anchors.off_rocks(made.cells, zone.get("water", set()), data[zone_id].get("rocks", ()), held):  # a swimmer clear of the model's rocks
         made.spot_of.pop(ident, None)
-    anchors.statues(place, made.cells, made.spot_of, data[zone_id]["spots"], data[zone_id].get("furniture", ()))
+    anchors.statues(place, made.cells, made.spot_of, data[zone_id]["spots"], data[zone_id].get("furniture", ()), shut=(statues := []))
+    for cell in sorted(set(statues) - {c for c, _ in blocked}):  # one presses a statue from before it and never stands in it
+        blocked.append((cell, "let's go's own"))
+        zone["walked"] -= {cell}
     anchors.computers(place, made.cells, made.spot_of, data[zone_id].get("furniture", ()))
     hand_placed = final_rows(file, made.cells, made.spot_of)
     things = ["npc:%d" % n["local_id"] for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith(anchors.THINGS + anchors.OBSTACLES)]

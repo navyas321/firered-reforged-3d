@@ -1,0 +1,1 @@
+{"id": "statue-switches", "areas": ["t002gym01", "t003gym01", "t004gym01", "t006gym01", "t007gym01", "t008gym01", "t009r0201", "t009r0202", "t009r0203", "t009r0204", "t011gym01", "t011r0501"], "changes": "A statue is pressed from the cell before it, and cannot be walked through", "gains": "The Pokemon Mansion's switches answer, so the way to the SECRET KEY opens", "at": "2.2.2"}

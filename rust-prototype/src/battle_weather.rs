@@ -37,9 +37,9 @@ pub(super) fn draw(
     mut state: Local<(Option<&'static str>, f32)>,
     mut ended: Local<Option<(made_move::Made, f32, f32)>>,
     camera: Single<&Transform, (With<SceneCamera>, Without<InWorld>)>,
-    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, With<Weathered>)>,
-    mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, With<Weathered>)>,
-    mut live_bend: Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, With<Weathered>)>,
+    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, With<Weathered>, Without<SceneCamera>)>,
+    mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, With<Weathered>, Without<SceneCamera>)>,
+    mut live_bend: Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, With<Weathered>, Without<SceneCamera>)>,
 ) {
     let shown = screen.active && director.player.battle_scenes != firered_native_prototype::big_moments::Scenes::Off;
     let mut name = asked(director.player.weather, shown);
@@ -101,6 +101,11 @@ mod tests {
         assert_eq!(looks(&[ShowEvent::WeatherChanged { kind: 2 }, line("It started to rain!")]), ["B_ANIM_RAIN_CONTINUES"]);
         assert_eq!(looks(&[line("The sandstorm rages."), ShowEvent::PlayAnimation { side: 0, anim: "B_ANIM_SANDSTORM_CONTINUES".into(), arg: 0 }]), ["B_ANIM_SANDSTORM_CONTINUES"]);
         assert_eq!(looks(&[ShowEvent::WeatherChanged { kind: 0 }, line("The rain stopped.")]), ["B_ANIM_WEATHER_END"]);
+        // An ability's weather plays its sequence by its own command after the line (BattleScript_DrizzleActivates): once.
+        let rain = || ShowEvent::PlayAnimation { side: 0, anim: "B_ANIM_RAIN_CONTINUES".into(), arg: 0 };
+        assert_eq!(looks(&[ShowEvent::WeatherChanged { kind: 2 }, line("EKANS's DRIZZLE made it rain!"), rain()]), ["B_ANIM_RAIN_CONTINUES"]);
+        // A turn's end later in the same events is its own: the start still plays.
+        assert_eq!(looks(&[ShowEvent::WeatherChanged { kind: 2 }, line("It started to rain!"), line("Rain continues to fall."), rain()]).len(), 2);
     }
 
     /// At its end a standing effect bears no more, and what is in the air lives out its life.

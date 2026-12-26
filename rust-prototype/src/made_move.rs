@@ -2688,7 +2688,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("made-statuses-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
         let one = r#"{"format":1,"move":{"rate":60,"end":1,"steps":[]},"files":{}}"#;
-        for n in 1..=8 {
+        // (es008 and es009 are a stat's rise and fall: es010 is the number with no status)
+        for n in (1..=7).chain([10]) {
             std::fs::write(dir.join(format!("letsgo_effects/made/es{n:03}.json")), one).expect("file");
         }
         let found = read(&dir);
