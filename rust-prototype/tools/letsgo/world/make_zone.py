@@ -3784,8 +3784,6 @@ def ground_wear(romfs, world, work, entry, table):
                     print('world: no whole cut of the course in %s: the walls of its kind stay as they are' % asked.get('from', entry['from']))
             out.append((donor, roles))
         let_go(source)
-    water, settings, folder_ = made_ice.falls()
-    out.append(((water, settings, Pictures(world, folder_)), {'waterfall': (0, None, 0.5)}))
     out += kind_ground(romfs, world, work, entry, table)
     if 'lawn' in entry:      # FireRed draws these grass cells as lawn, not bare stone: Let's Go's lawn, and the tufts stand on it
         source = edge_source(romfs, world, work, entry['lawn'])
@@ -3848,6 +3846,16 @@ def made_piece(world, model, donor, zone):
     return dict(model=uri, at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress=True), {uri, *worn(data)}
 
 
+def wear_of(chosen, role):
+    """The dress's row a face's `role` wears (`chosen`: {role: row}): its own, a pier's planks, the wall's for a pit and for the slope
+    under a fall (rock: what falls is drawn over it), and the floor's for a kind with no row of its own."""
+    if chosen.get(role) or role == 'pier' and chosen.get('plank'):
+        return chosen.get(role) or chosen.get('plank')
+    if role in ('pit', 'waterfall'):
+        return chosen.get('wall')
+    return None if role in ('wall', 'lid', 'shore', 'frost') else chosen.get('ground')
+
+
 def ground_of_place(world, zone, dress, under=()):
     """(the pieces of an added place's made ground, their files); ([], set()) where its kind has none."""
     placed_, files = [], set()
@@ -3869,10 +3877,9 @@ def ground_of_place(world, zone, dress, under=()):
     chosen = {}      # role -> (donor, how it is worn): a later row of the dress says more than an earlier one
     for donor, wear in dress.get('ground') or ():
         chosen.update({role: (donor, worn_) for role, worn_ in wear.items()})
-    plain = chosen.get('ground')
     by_donor = {}
     for role in shapes:
-        found = chosen.get(role) or (chosen.get('plank') if role == 'pier' else None) or (plain if role not in ('wall', 'lid', 'shore', 'frost', 'waterfall', 'pit') else chosen.get('wall') if role == 'pit' else None)      # a kind with no row of its own wears the floor
+        found = wear_of(chosen, role)
         if found:
             by_donor.setdefault(id(found[0]), (found[0], {}))[1][role] = found[1]
     for donor, wear in by_donor.values():

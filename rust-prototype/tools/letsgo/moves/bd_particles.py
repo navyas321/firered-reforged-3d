@@ -1151,3 +1151,23 @@ def read(data, shared=(), images=None, grids=None):
         if at[i] in where and 'born_of' not in made:           # a child is born at its parent's particles
             stand(made, where[at[i]])
     return fired
+
+
+def field(data, shared=(), images=None):
+    """A field effect's parts (`prefab/field`, a fall's sheet, lip and foam): each emitter as `read` says it, with `at`, its place in the
+    prefab in cells, and `scroll`, its material controller's two scroll lists as the file holds them ([[u, v] per picture] each), where it
+    has one. What the two lists are to each other is not read here."""
+    import bdsp_unity
+    out = read(data, shared, images)
+    bundles = bdsp_unity.Bundles([data, *shared])
+    names = {o.path_id: bundles.typetree(o)['m_Name'] for o in bundles.of_type('GameObject')}
+    places = {names.get(g): [round(v, 4) + 0.0 for v in place] for g, (place, _turn, _scale) in chains(bundles).items()}
+    scrolls = {}
+    for o in bundles.of_type('MonoBehaviour'):
+        try:
+            t = bundles.typetree(o)
+        except Exception:       # (a component whose own script's fields the bundle does not carry)
+            continue
+        if t.get('_UvScroll0') and t.get('_UvScroll1'):
+            scrolls[names.get(t['m_GameObject']['m_PathID'])] = [[[round(k['x'], 4) + 0.0, round(k['y'], 4) + 0.0] for k in t[key]] for key in ('_UvScroll0', '_UvScroll1')]
+    return [dict(e, at=places.get(e['name'], [0.0, 0.0, 0.0]), **({'scroll': scrolls[e['name']]} if e['name'] in scrolls else {})) for e in out]
