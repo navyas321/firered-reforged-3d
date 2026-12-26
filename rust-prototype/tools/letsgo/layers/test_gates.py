@@ -1,4 +1,5 @@
 """Gates on made-up scripts and a made-up zone: FireRed's set-tile commands give the cells, the zone's object spots the piece."""
+import glob
 import json
 import os
 import pytest
@@ -348,3 +349,21 @@ def test_only_a_room_s_shutter_no_gate_wears_is_lifted():
     zone = {"kind": "room", "spots": [shutter("z:object:3", (15, 8)), door, town]}
     assert gates.lifted(zone, [{"spot": "z:object:3"}]) == ["z:object:4"]
     assert gates.lifted(dict(zone, kind="town"), []) == []
+
+
+@pytest.mark.skipif(not os.environ.get("FIRERED_MADE_WORLD"), reason="FIRERED_MADE_WORLD names no made world")
+def test_in_every_made_place_a_gate_that_wears_a_shutter_has_its_doorway():
+    world = os.environ["FIRERED_MADE_WORLD"]
+    bad = []
+    for path in glob.glob(os.path.join(world, "layers", "*.json")):
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        with open(os.path.join(world, "zones", "%s.json" % data.get("zone")), encoding="utf-8") as f:
+            zone = json.load(f)
+        ground = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"}
+        spots = {s["id"]: s for s in zone.get("spots", []) if s["kind"] == "object" and "door01" in str(s.get("model")) and s.get("conditioned")}
+        for g in data.get("gates", []):
+            door = {c for way in gates.doorways([spots[g["spot"]]], ground) for c in way} if g.get("spot") in spots else set()
+            if door and {tuple(c) for c in g["cells"]} != door:
+                bad.append((data.get("firered"), g["spot"], g["cells"]))
+    assert not bad, "%d: %s" % (len(bad), bad)
