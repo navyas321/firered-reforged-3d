@@ -5091,3 +5091,21 @@ mod by_size_tests {
         assert!((at[1] - 1.).abs() < 1e-4 && (at[2] - 6.).abs() < 1e-4, "{at:?}");
     }
 }
+
+#[cfg(test)]
+mod probe_payday {
+    #[test]
+    fn probe_payday_sprites() {
+        let Ok(path) = std::env::var("PROBE_MADE") else { return };
+        let made = super::Made::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for frame in [60., 90., 120., 150., 180.] {
+            let all = made.sprites(frame, |_, _| super::Anchor { pos: [0.; 3], yaw: 0. });
+            let mut seen = std::collections::BTreeSet::new();
+            for s in all.iter().filter(|s| s.file.contains("koban")) {
+                if seen.insert(s.emitter) {
+                    println!("frame {frame} emitter {} rgba {:?} second {:?} blend {:?} combine {:?} screen {} size {:?} deep {} cell {} lie {:?}", s.emitter, s.rgba, s.second, s.blend, s.combine, s.screen, s.size, s.deep, s.cell, s.lie);
+                }
+            }
+        }
+    }
+}
