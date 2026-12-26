@@ -431,6 +431,18 @@ fn a_walker_left_in_view_after_a_hiding_is_said() {
     assert_eq!(still_in_view(&mut due, |_| false, |_| false), None);
 }
 
+/// A walker seen to leap: more than the two cells of FireRed's longest hop between one frame and the next.
+fn leapt(who: u16, was: Cell, at: Cell) -> Option<String> {
+    ((was.0 - at.0).abs() + (was.1 - at.1).abs() > 2).then(|| format!("leapt: person {who} from {},{} to {},{} in one step", was.0, was.1, at.0, at.1))
+}
+
+#[test]
+fn a_walker_who_leaps_is_told_and_a_step_or_a_hop_is_not() {
+    assert_eq!(leapt(1, Cell(31, 7), Cell(31, 8)), None);
+    assert_eq!(leapt(1, Cell(3, 3), Cell(3, 5)), None);
+    assert!(leapt(1, Cell(31, 7), Cell(35, 4)).expect("told").starts_with("leapt: person 1 from 31,7"));
+}
+
 /// A scripted step through a cell that is shut (a wall, a counter), or onto a cell somebody stands on: two faults, each with its
 /// own first words, so that a run's count of either is one search. `who` 255 is the player.
 fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> {
@@ -1425,7 +1437,11 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 if sim.game.map == came.0 {
                     home.insert(id, at);
                 }
-                if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && (steps_are_judged(&on.world) || OVERLAPS_TOO.get()) {
+                let was = stood.insert(id, at);
+                if stepped.is_none() && steps_are_judged(&on.world) && field.actors.moving(id) {
+                    stepped = was.and_then(|was| leapt(id, was, at));
+                }
+                if was.is_some_and(|was| was != at) && stepped.is_none() && (steps_are_judged(&on.world) || OVERLAPS_TOO.get()) {
                     // (FireRed's floor is the measure: only who stands on whom is asked of it)
                     // (a door's own cell is floor to a walker too, and so is the way through a machine's door the script has opened)
                     let floor = !steps_are_judged(&on.world) || through_opened(|c| field.teleporter.opened(c), at) || sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at) || m.warps.iter().any(|w| w.at == at));
