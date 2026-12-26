@@ -3600,6 +3600,32 @@ def ground_wear(romfs, world, work, entry, table):
     return out
 
 
+def plain_patch(picture, side):
+    """(u, v) of the corner of the plainest square of `picture`, `side` of it wide: where its colours vary least."""
+    a = np.asarray(picture.convert('RGB'), dtype=float)
+    high, wide = a.shape[:2]
+    across, down, step = max(1, round(wide * side)), max(1, round(high * side)), max(1, wide // 32)
+    _, v, u = min((a[y:y + down, x:x + across].std(axis=(0, 1)).sum(), y, x)
+                  for y in range(0, high - down + 1, step) for x in range(0, wide - across + 1, step))
+    return u / wide, v / high
+
+
+def counter_patch(worn):
+    """(u, v, side) of the part of a counter's picture its made top wears, or None where its picture cannot be read. Let's Go paints the
+    shadows of what stood on its own counter into that picture; ours stands bare."""
+    if not worn:
+        return None
+    (_, settings, pictures), number, repeat = worn
+    maps = [m for m in settings[number].get('maps', ()) if m.get('picture')]
+    name = next((m['picture'] for m in maps if m['slot'] == 'Col0Tex'), maps[0]['picture'] if maps else None)
+    path = name and os.path.join(pictures.texdir, name + '.png')
+    if not (path and os.path.isfile(path)):
+        return None
+    side = min(repeat, 0.25)
+    with Image.open(path) as picture:
+        return (*plain_patch(picture, side), side)
+
+
 def room_wear(romfs, world, work, asked):
     """(donor, material, repeat) of the donor room's wall, or None."""
     source = edge_source(romfs, world, work, asked)
@@ -3743,7 +3769,8 @@ def room_walls(world, zone, dress, cells, stood=(), counters=()):
     with open(DRESS, encoding='utf-8') as f:
         pitch = json.load(f)['room_pitch']
     quads = {}
-    for quad in made_rooms.walls(rows, height, pitch, repeat, stood, shown=stood_of(world, zone.get('zone')), counters=counters):
+    for quad in made_rooms.walls(rows, height, pitch, repeat, stood, shown=stood_of(world, zone.get('zone')), counters=counters,
+                                 patch=counter_patch(dress.get('room_counter'))):
         quads.setdefault(quad[1], []).append(quad)
     out, files = [], set()
 

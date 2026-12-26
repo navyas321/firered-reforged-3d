@@ -5395,3 +5395,13 @@ def test_a_wall_of_ours_in_a_cave_is_the_cave_s_own_boulders():
     out, _ = make_zone.made_blocked(rows, zone, Pieces(), print)
     assert [(r['model'], r['at'][0], r['at'][2], r['scale'][0], r['turn']) for r in out] == [
         ('b.glb', 2.5, 1.5, 1, 270), ('a.glb', 2.5, 2.5, 0.7143, 0), ('b.glb', 2.5, 3.5, 1, 90), ('a.glb', 2.5, 4.5, 0.7143, 180)]
+
+
+def test_the_plain_patch_of_a_picture_holds_none_of_the_spot_painted_on_it():
+    picture = Image.new('RGB', (64, 64), (80, 180, 170))
+    for x in range(64):
+        for y in range(64):
+            if (x - 20) ** 2 + (y - 20) ** 2 < 100 or (x - 48) ** 2 + (y - 52) ** 2 < 100:
+                picture.putpixel((x, y), (90, 215, 150))
+    u, v = make_zone.plain_patch(picture, 0.25)
+    assert picture.crop((round(u * 64), round(v * 64), round(u * 64) + 16, round(v * 64) + 16)).getcolors() == [(256, (80, 180, 170))]
