@@ -901,12 +901,22 @@ def apart_of(bundles, material, tree, floats, k):
             getattr(held, 'm_ColorSpace', 1) == 0)
 
 
-def mesh_of(pos, uv, tris):
+def mesh_of(pos, uv, tris, colours=()):
     """A mesh particle's mesh as the made file holds it, from Unity's own values: in our right-handed space, the picture's
-    points from its top, `tris` in one list."""
+    points from its top, `tris` in one list; `colours`: the points' own, r g b a each (bytes or shares of one), which the
+    particle's colour is multiplied by (the sun's dome fades its rim so). A mesh whole everywhere says neither."""
     import bdsp_reader as br
-    return {'pos': [[_n(c) for c in br.convert_vertex(p)] for p in pos], 'uv': [[_n(u[0]), _n(1.0 - u[1])] for u in uv],
+    mesh = {'pos': [[_n(c) for c in br.convert_vertex(p)] for p in pos], 'uv': [[_n(u[0]), _n(1.0 - u[1])] for u in uv],
             'tris': [i for t in br.convert_triangles(tris) for i in t]}
+    if colours is not None and len(colours) == len(mesh['pos']) and len(colours):
+        whole = 255.0 if max(max(c) for c in colours) > 1.5 else 1.0
+        alpha = [round(c[3] / whole, 4) + 0.0 for c in colours]
+        rgb = [[round(c[k] / whole, 4) + 0.0 for k in range(3)] for c in colours]
+        if min(alpha) < 1.0:
+            mesh['alpha'] = alpha
+        if min(map(min, rgb)) < 0.98:
+            mesh['colour'] = rgb
+    return mesh
 
 
 def born_points(shape, vertices, normals):
@@ -953,7 +963,7 @@ def renderer_mesh(bundles, renderer, t):
         first = sm.firstByte // step
         indices = [h.m_IndexBuffer[first + k] + sm.baseVertex for k in range(sm.indexCount)]
         tris += [(indices[k], indices[k + 1], indices[k + 2]) for k in range(0, len(indices) - 2, 3)]
-    return mesh_of(h.m_Vertices, [(u[0], u[1]) for u in h.m_UV0], tris)
+    return mesh_of(h.m_Vertices, [(u[0], u[1]) for u in h.m_UV0], tris, h.m_Colors)
 
 
 def fires(e):

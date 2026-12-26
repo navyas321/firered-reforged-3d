@@ -1,0 +1,7 @@
+{
+  "id": "moves-mesh-point-colours",
+  "areas": ["moves"],
+  "changes": "The points of Brilliant Diamond's solid move shapes keep their own colour and thinning",
+  "gains": "The sun's dome of light fades at its rim instead of ending in a hard line",
+  "at": "2.2.3"
+}

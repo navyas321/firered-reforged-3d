@@ -43,3 +43,17 @@ def test_a_picture_power_among_the_materials_colours_is_read():
 
 def test_a_scroll_among_the_materials_colours_is_said():
     assert 'picture scroll' in _part(material=bd_particles.numbers_of(_material(_UvScroll1=(0.5, 0.0, 0.0, 0.0))))['unread']
+
+
+def test_a_mesh_particle_keeps_its_points_colours():
+    pos, uv, tris = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)], [(0.0, 0.0), (1.0, 0.0), (0.5, 1.0)], [(0, 1, 2)]
+    # the sun's dome: white points, its rim's alpha nothing (Unity keeps them in bytes)
+    mesh = bd_particles.mesh_of(pos, uv, tris, [(255, 255, 255, 0), (255, 255, 255, 255), (255, 0, 0, 51)])
+    assert mesh['alpha'] == [0.0, 1.0, 0.2]
+    assert mesh['colour'] == [[1.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 0.0, 0.0]]
+    # shares of one, as some files keep them
+    assert bd_particles.mesh_of(pos, uv, tris, [(1.0, 1.0, 1.0, 0.5)] * 3)['alpha'] == [0.5] * 3
+    # whole everywhere, or no colours at all: the made mesh says neither
+    for none in ([(255, 255, 255, 255)] * 3, None, []):
+        got = bd_particles.mesh_of(pos, uv, tris, none)
+        assert 'alpha' not in got and 'colour' not in got
