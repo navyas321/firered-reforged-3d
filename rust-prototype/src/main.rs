@@ -1,4 +1,4 @@
-#![windows_subsystem = "windows"]
+#![cfg_attr(not(test), windows_subsystem = "windows")]
 /// Every line the game prints also goes into the memory of its last lines that a report of a problem carries (RP-4, report.rs): the
 /// game's one `eprintln!` is the base package's (app-base), which stands in for std's in every module of this program.
 #[macro_use]
@@ -3715,5 +3715,18 @@ mod scene_order_tests {
         let src = include_str!("main.rs");
         let line = src.lines().find(|l| l.contains(".add_systems(Update, letsgo_material::plain_broadleaf_trees")).expect("main() adds plain_broadleaf_trees to the schedule");
         assert!(line.contains("plain_broadleaf_trees.after(letsgo_material::swap)"), "plain_broadleaf_trees must follow swap, as side_uv_cliffs does: {line}");
+    }
+}
+
+// The tests' program holds a console, so that the helpers the tests start open no window of their own; the game holds none.
+#[cfg(all(test, windows))]
+mod window_tests {
+    #[test]
+    fn the_test_program_is_no_window_program() {
+        let exe = std::fs::read(std::env::current_exe().expect("this program")).expect("read");
+        let header = u32::from_le_bytes(exe[0x3c..0x40].try_into().expect("four")) as usize;
+        // The optional header's Subsystem: 2 a window program, 3 a console one.
+        assert_eq!(u16::from_le_bytes(exe[header + 92..header + 94].try_into().expect("two")), 3);
+        assert!(include_str!("main.rs").starts_with("#![cfg_attr(not(test), windows_subsystem = \"windows\")]"), "the game stays a window program");
     }
 }
