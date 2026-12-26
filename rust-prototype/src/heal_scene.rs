@@ -341,14 +341,26 @@ mod tests {
         assert!(near(turned[0].0[2], 1.12) && turned[0].0[0] > 0.);
     }
 
+    /// Each card ends where its own clip's last key has it, by shares of the file's column spread (187.6) and row spread (86.1):
+    /// the two rows end at different heights.
+    #[test]
+    fn each_card_ends_where_its_own_clip_has_it() {
+        let g = Glass { lo: [-2., 1., 0.], hi: [2., 3., 0.] };
+        let (from, ends) = (card_boxes(&g, [0., 1.], 6), card_ends(&g, [0., 1.], 6));
+        assert_eq!(ends.len(), 6);
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        assert!(near(ends[0][0], -0.2182) && near(ends[0][1], 1.8164), "{:?}", ends[0]);
+        assert!(near(ends[3][1], 1.5129) && near(ends[0][1] - ends[3][1], 0.3035), "{:?}", ends[3]);
+        assert!(near(ends[1][0], from[1].0[0] - 0.017) && near(ends[2][0], from[2].0[0] - 0.9528) && ends[0][2] == from[0].0[2]);
+    }
+
     /// A picture grows at its place as it comes, and at the end draws to the middle and grows small: nothing fades.
     #[test]
     fn a_picture_comes_and_goes_by_its_size_alone() {
-        let (spot, middle) = ([2., 2., 0.], [0., 1., 0.]);
+        let (spot, middle) = ([2., 2., 0.], [0., 1., 0.]);    // `middle`: where this card ends
         assert_eq!(card_pose(spot, middle, 0., 0.), (spot, 0.));
         assert_eq!(card_pose(spot, middle, 1., 0.), (spot, 1.));
-        // Changed with the card clip read: at its last key a card still has a fifth of its way out left, so half way is 0.4 of it.
-        assert_eq!(card_pose(spot, middle, 1., 0.5), ([1.2, 1.6, 0.], 0.5));
+        assert_eq!(card_pose(spot, middle, 1., 0.5), ([1., 1.5, 0.], 0.5), "half way to its own end");
     }
 
     /// Let's Go's ball is 0.44 of the distance from one cup to the next.
