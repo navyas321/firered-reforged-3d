@@ -18,6 +18,7 @@ import gf2glb
 import make_zone
 import made_land
 import made_gates
+import made_tiled
 from door_motion_made import clip as door_clip, fixed_trans, rot_track, trans_track
 from test_material_anim import build, clip, track
 from test_make_materials import Table, flatbuffer
@@ -1912,8 +1913,9 @@ def test_an_added_room_s_low_wall_wears_the_wall_s_skirting_and_top_on_the_sides
 def test_an_added_room_wears_the_wall_of_let_s_go_s_room_of_its_own_kind():
     """A Center, a Mart, a gym, a cave room and a home all wore one house's wall: FireRed's second tileset says which room it is."""
     of = lambda tileset, kind='room', name='x': make_zone.dress_kind(dict(zone=name, kind=kind, **({'tileset': tileset} if tileset else {})))
+    # (the Trainer Tower wears its own kind since its one design: the gym's room with the Center's counter)
     assert [of('pokemon_center'), of('mart'), of('department_store'), of('trainer_tower'), of('pewter_gym'), of('cave'), of('generic_building_2'), of(None)] == [
-        'room_center', 'room_mart', 'room_mart', 'room_gym', 'room_gym', 'cave', 'room', 'room']
+        'room_center', 'room_mart', 'room_mart', 'room_tower', 'room_gym', 'cave', 'room', 'room']
     # the Seven Island house is the one room with the Seafoam pictures (FireRed's shut door): a home, not a cave
     assert of('seafoam_islands', name='seven_island_house_room1') == 'room_warden'      # the warden's home: the nearest Let's Go room
     assert of('mart', kind='cave') == 'cave' and of('cave', kind='town') == 'town' and of(None, kind='route', name='safari_center') == 'safari'
@@ -2857,19 +2859,22 @@ def test_a_light_patch_on_black_is_added_to_the_room_and_a_dark_framed_screen_is
 
 
 def test_every_added_room_of_fire_red_s_furniture_is_furnished_and_what_let_s_go_lacks_is_made(tmp_path):
-    """The thirty added rooms (harbours, lifts, houses, the Trainer Tower, the warehouse, the prize room): dress.json's own rows run through the
-    maker. A kind Let's Go has a part of is cut from it (stood in for here: it needs the game's files); the rest is made by rule."""
+    """The twenty added rooms with rows (harbours, lifts, houses, the warehouse, the prize room): dress.json's own rows run through the
+    maker. (The Trainer Tower's ten floors have none: their things are read from their tiles, test_one_maker_a_thing.py.) A kind Let's Go has a part of is cut from it (stood in for here: it needs the game's files); the rest is made by rule."""
     class Pieces(make_zone.Pieces):
         def part(self, zone, word):
             uri = 'pieces/%s.glb' % str(word)[-12:]
             self.size[uri] = [1.0, 1.0]
             return uri, set(), 1.0, False
+
+        def worn_rule(self, kind, zone, material, length=1):      # the Tower's lift's panel and rail, in the Center's counter material
+            return self.by_rule(kind, length)
     pieces = Pieces('', str(tmp_path), str(tmp_path))
     rooms = ['%s_island_harbor' % n for n in 'one two three four five six seven'.split()] + ['navel_rock_harbor', 'birth_island_harbor',
              'celadon_dept_store_elevator', 'silph_co_elevator', 'rocket_hideout_elevator', 'trainer_tower_elevator', 'three_island_house1',
              'four_island_lorelei_house', 'resort_gorgeous_house', 'seven_island_house_room1', 'seven_island_house_room2', 'celadon_prize_room',
-             'rocket_warehouse', 'trainer_tower_lobby', 'trainer_tower_roof'] + ['trainer_tower_%df' % n for n in range(1, 9)]
-    assert len(rooms) == 30
+             'rocket_warehouse']
+    assert len(rooms) == 20
     said, made = [], {}
     for room in rooms:
         rows, _, _ = make_zone.furnished(dict(zone=room, width=40, height=40, cells=['.' * 40] * 40), pieces, said.append)
@@ -2882,36 +2887,45 @@ def test_every_added_room_of_fire_red_s_furniture_is_furnished_and_what_let_s_go
     assert any(r['model'] == uri('handrail', 3) for r in made['silph_co_elevator'])
     rug = next(r for r in made['resort_gorgeous_house'] if r['model'] == uri('rug'))
     assert rug['scale'] == [6, 1, 4] and rug['at'] == [6.0, 0.0, 5.0]
-    # the floors' six were a made square pillar (BUG-5e1a7b85): Let's Go has a statue of its own there
-    assert sum(r['model'] == pieces.part('t011r0501', 'statue01_02')[0] for r in made['trainer_tower_5f']) == 6
     assert any(r['model'] == uri('floor_arrow') and r['turn'] == 270 for r in made['rocket_warehouse'])
     for kind in ('doll', 'curtain', 'statue', 'lift_panel'):
         assert uri(kind), kind
 
 
+def tiled(*things, wide=19, deep=17, tileset='trainer_tower'):
+    """The rows made_tiled reads off a made-up layout: floor, with each (tile, cells)."""
+    tiles = [[0x281] * wide for _ in range(deep)]
+    for tile, cells in things:
+        for x, z in cells:
+            tiles[z][x] = tile
+    return made_tiled.of_tiles(tiles, tileset)['rows']
+
+
+def block(x, z, w=2, d=2):
+    return [(cx, cz) for cx in range(x, x + w) for cz in range(z, z + d)]
+
+
 def test_the_trainer_tower_s_stairs_stand_where_fire_red_s_do_and_a_stair_down_has_an_open_well():
     """FireRed's stair warps of the Tower (lobby, eight floors, roof) had no stairs drawn (R15): Let's Go's stair pieces in the shut cells beside
-    the warp; under a stair that goes down no floor and no wall."""
+    the warp; under a stair that goes down no floor and no wall. (The cells are read from the stairs' own tiles, no row names them.)"""
     class Pieces:
         size = {}
 
         def part(self, zone, word):
             self.size['pieces/%s.glb' % word] = [3.0, 6.0]
             return 'pieces/%s.glb' % word, set(), 3.0, False
-
-        def by_rule(self, kind, length=1):
-            self.size['pieces/%s.glb' % kind] = [1.0, 1.0]
-            return 'pieces/%s.glb' % kind, set(), 0, True
     cells = ['#' * 19] * 17
-    of = lambda room: make_zone.furnished(dict(zone=room, width=19, height=17, cells=cells), Pieces(), print)
+    of = lambda rows: make_zone.furnished(dict(zone='trainer_tower_x', width=19, height=17, cells=cells, tiled_rows=rows), Pieces(), print)
     stair = lambda rows, name: [(r['at'][0], r['at'][2], r['turn']) for r in rows if r['model'] == 'pieces/%s.glb' % name]
-    rows, _, taken = of('trainer_tower_4f')
+    floor = tiled((0x303, block(13, 6)), (0x30D, block(2, 6)))
+    rows, _, taken = of(floor)
     assert stair(rows, 'floor_stairs') == [(3.0, 7.0, 90)] and stair(rows, 'stairs_01_02_002') == [(14.0, 7.0, 90)]
-    wells = make_zone.stairwells(dict(zone='trainer_tower_4f'))
+    wells = make_zone.stairwells(dict(zone='trainer_tower_x', tiled_rows=floor))
     assert wells == {(x, z) for x in (2, 3) for z in (6, 7)} and not wells & taken and (13, 6) in taken
-    assert stair(of('trainer_tower_lobby')[0], 'stairs_01_02_002') == [(11.0, 2.0, 270)]
-    assert stair(of('trainer_tower_roof')[0], 'floor_stairs') == [(3.0, 7.0, 90)]
-    assert make_zone.stairwells(dict(zone='trainer_tower_lobby')) == set()
+    lobby = tiled((0x2E1, block(10, 1)))
+    assert stair(of(lobby)[0], 'stairs_01_02_002') == [(11.0, 2.0, 270)]
+    assert stair(of(tiled((0x363, block(2, 6))))[0], 'floor_stairs') == [(3.0, 7.0, 90)]
+    assert make_zone.stairwells(dict(zone='trainer_tower_x', tiled_rows=lobby)) == set()
 
 
 def test_a_rail_closes_the_shut_cells_under_the_trainer_tower_lobby_s_stairs():
@@ -2919,15 +2933,12 @@ def test_a_rail_closes_the_shut_cells_under_the_trainer_tower_lobby_s_stairs():
     class Pieces:
         size = {}
 
-        def part(self, zone, word):
-            self.size['pieces/%s.glb' % word] = [3.0, 6.0]
-            return 'pieces/%s.glb' % word, set(), 3.0, False
-
-        def by_rule(self, kind, length=1):
+        def worn_rule(self, kind, zone, material, length=1):
             self.size['pieces/%s.glb' % kind] = [float(length), 1.0]
             return 'pieces/%s.glb' % kind, set(), 0, True
-    rows, _, taken = make_zone.furnished(dict(zone='trainer_tower_lobby', width=19, height=17, cells=['#' * 19] * 17), Pieces(), print)
-    assert [(r['at'][0], r['at'][2]) for r in rows if r['model'] == 'pieces/rail.glb' and r['at'][0] == 11.0] == [(11.0, 3.5)]
+    rows, _, taken = make_zone.furnished(dict(zone='trainer_tower_lobby', width=19, height=17, cells=['#' * 19] * 17,
+                                              tiled_rows=tiled((0x2E6, [(10, 3)]), (0x2E7, [(11, 3)]))), Pieces(), print)
+    assert [(r['at'][0], r['at'][2]) for r in rows if r['model'] == 'pieces/rail.glb'] == [(11.0, 3.5)]
     assert {(10, 3), (11, 3)} <= taken
 
 
@@ -3024,6 +3035,7 @@ def test_a_tree_alone_is_cut_where_its_crown_stands():
 
 
 def test_the_safari_houses_have_fire_red_s_furniture():
+    """The rest houses' plants, stools and boxes are read from their tiles (no rows of theirs); the secret house keeps its rows."""
     class Pieces:
         size = {}
 
@@ -3036,11 +3048,12 @@ def test_the_safari_houses_have_fire_red_s_furniture():
             return kind, set(), 0, True
     cells = ['#' * 13] * 11
     said = []
-    of = lambda room: make_zone.furnished(dict(zone=room, width=13, height=11, cells=cells), Pieces(), said.append)
-    for side in ('center', 'east', 'north', 'west'):
-        rows, _, taken = of('safari_%s_rest_house' % side)
-        assert sum(r['model'] == 'plant01' for r in rows) == 4 and sum(r['model'] == 'chair08_1' for r in rows) == 4
-        assert {(x, 6) for x in range(8, 13)} | {(8, z) for z in (7, 8, 9)} | {(10, 8), (11, 7), (12, 9)} <= taken
+    of = lambda room, **more: make_zone.furnished(dict(zone=room, width=13, height=11, cells=cells, **more), Pieces(), said.append)
+    boxes = [(x, 7) for x in (11, 12)] + [(x, 8) for x in (10, 11, 12)] + [(x, 9) for x in (10, 11, 12)]
+    rows, _, taken = of('safari_center_rest_house', tiled_rows=tiled((0x296, [(0, 2), (1, 2), (7, 2), (8, 2)]), (0x291, [(2, 4), (5, 4), (2, 7), (5, 7)]),
+                                                                     (0x2AF, boxes), wide=13, deep=11, tileset='safari_zone_building'))
+    assert sum(r['model'] == 'plant01' for r in rows) == 4 and sum(r['model'] == 'chair08_1' for r in rows) == 4
+    assert set(boxes) <= taken
     rows, _, taken = of('safari_secret_house')
     assert sum(r['model'] == 'pc01_' for r in rows) == 2 and {(3, 5), (9, 5), (0, 9), (12, 5)} <= taken and not said
 
@@ -3606,6 +3619,22 @@ def test_a_rock_a_layer_shuts_on_land_is_a_boulder_and_only_in_water_a_sea_rock(
     made, files = make_zone.made_blocked(rows, zone, Pieces(), print)
     assert [(p['model'], p['at']) for p in made if p['at'][0] < 2] == [('pieces/boulder.glb', [0.5, 0.0, 1.5])] and 'pieces/boulder.glb' in files
     assert [p['model'] for p in made if p['at'][0] > 2] == ['searock']
+
+
+def test_a_boulder_field_nobody_sees_stands_up_in_rock_and_takes_no_plant():
+    """Kindle Road: FireRed's field of boulders lies level with the walk, so its cells were walls nobody saw and each wore the town's
+    hedge: green shrubs where boulders stand (BUG-5e1a7bbb)."""
+    class Pieces:
+        made, low = {('dress', 'town'): (dict(wall='tree', edges=dict(b=dict(model='hedge', length=1, top=0))), set())}, {}
+
+        def boulder(self, zone, which):
+            return 'pieces/boulder.glb', set(), 0, True
+
+        def piece(self, *a, **k):
+            return None
+    zone = dict(zone='z', kind='route', cells=['##..', '....'], walls=['rw  ', '    '], heights=[[31] * 4] * 2)
+    made, _ = make_zone.made_blocked([dict(cell=[0, 0], what='wall'), dict(cell=[1, 0], what='wall')], zone, Pieces(), print)
+    assert [p['model'] for p in made] == ['pieces/boulder.glb'] * 2, made
 
 
 def test_a_lift_wears_the_wall_of_the_room_behind_its_door_and_another_room_keeps_its_kind_s(monkeypatch):
@@ -5414,7 +5443,8 @@ def test_the_tower_s_floor_is_a_floor_and_the_counters_are_let_s_go_s():
         table = json.load(f)
     assert table['kinds']['room_gym']['floor'] == 'floor01_01_t009gym'
     # the Game Corner's long counters were pressed to a fifth: the Mart's own stand in lengths (test_furnished_sizes.py)
-    for room, counters in (('safari_center_rest_house', 3), ('celadon_prize_room', 5)):
+    # (a rest house's counter is made_rooms' own since its counter cells are read one by one: no row)
+    for room, counters in (('celadon_prize_room', 5),):
         rows = table['furnished'][room]
         assert not [r for r in rows if r.get('rule') == 'counter'], room
         assert sum(r.get('part') == 'counter_01' for r in rows) == counters, room
@@ -5583,8 +5613,9 @@ def test_the_tower_lobby_s_statues_are_let_s_go_s_own():
     with open(os.path.join(os.path.dirname(__file__), 'dress.json'), encoding='utf-8') as f:
         furnished = json.load(f)['furnished']
     assert not [z for z, rows in furnished.items() if isinstance(rows, list) and any(r.get('rule') == 'statue' for r in rows)]
-    lobby = [r for r in furnished['trainer_tower_lobby'] if 'statue' in str(r.get('part'))]
-    assert [(r['cells'], r['from']) for r in lobby] == [([7, 8, 1, 2], 't011r0501'), ([10, 8, 1, 2], 't011r0501'), ([15, 9, 1, 1], 't011r0501')]
+    # two, on the counter (FireRed's third at (15,9) is a white post: its one design), read from their tiles
+    lobby = [r for r in tiled((0x2A8, [(7, 8)]), (0x2AA, [(10, 8)]), (0x2B9, [(15, 9)])) if 'statue' in str(r.get('part'))]
+    assert [(r['cells'], r['from']) for r in lobby] == [([7, 8, 2, 1], 't011r0501'), ([10, 8, 2, 1], 't011r0501')]
 
 
 def test_a_harbour_hall_is_fire_red_s_whole_shut_block_followed_over_the_south_join():
@@ -5669,14 +5700,17 @@ def test_a_hung_thing_does_not_go_over_a_picture_that_is_on_the_wall_itself():
     assert make_zone.hung_place(low, cells, 6, 2, 1.2) == (6, 1.2)
 
 
-def test_the_tower_floors_statues_are_let_s_go_s_own():
-    """The six on each floor were our square pillar: three plain boxes on each other where Let's Go has a statue of its own."""
+def test_the_tower_floors_posts_are_one_a_cell_and_no_column_of_three_boxes():
+    """The six on each floor were our square pillar, then one statue for three cells: FireRed draws 18 short posts, one a cell."""
     with open(os.path.join(os.path.dirname(__file__), 'dress.json'), encoding='utf-8') as f:
         furnished = json.load(f)['furnished']
-    rows = furnished['trainer_tower_1f']
-    assert not [r for r in rows if r.get('rule') == 'column']
-    assert [(r['cells'][0], r['cells'][1], r['from']) for r in rows if r.get('part') == 'statue01_02'] == [(x, z, 't011r0501') for x in (3, 9, 15) for z in (10, 14)]
-    assert [furnished['trainer_tower_%df' % n] for n in range(2, 9)] == ['trainer_tower_1f'] * 7
+    assert not [z for z, rows in furnished.items() if isinstance(rows, list) and any(r.get('rule') == 'column' for r in rows) and z.startswith('trainer_tower')]
+    tiles = [[0x281] * 18 for _ in range(17)]
+    cells = [(x, z) for x in (3, 9, 15) for z in (10, 11, 12, 14, 15, 16)]
+    for x, z in cells:
+        tiles[z][x] = 0x388
+    got = made_tiled.of_tiles(tiles, 'trainer_tower')
+    assert sorted((x, z) for x, z, _, _ in got['posts']) == sorted(cells) and not got['rows']
 
 
 def test_no_room_hangs_the_game_corner_s_torn_poster():
@@ -5780,21 +5814,12 @@ def test_reading_the_panes_streak_from_the_top_is_said_by_a_switch_of_its_own(tm
 
 
 def test_the_trainer_tower_s_computers_stand_on_a_counter():
-    """A thing that FireRed sets on its counter has a counter under it: the lobby's two counter parts stop short of the gap's computer."""
-    with open(os.path.join(os.path.dirname(__file__), 'dress.json'), encoding='utf-8') as fh:
-        rows = json.load(fh)['furnished']['trainer_tower_lobby']
-    def cells(row):
-        x, z, w, d = row['cells']
-        return {(cx, cz) for cx in range(x, x + w) for cz in range(z, z + max(d, 1))}
-    counter = set()
-    for row in rows:
-        if row.get('rule') == 'counter' or str(row.get('part', '')).startswith('bm_counter'):
-            counter |= cells(row)
-    for row in rows:
-        if row.get('part') == 'pc01_':
-            assert cells(row) <= counter, row
-    # FireRed's counter is shut from end to end of the row the computer stands in (cells 7, 8 and 11 of row 10 too).
-    assert {(x, 10) for x in (7, 8, 11)} <= counter
+    """A thing that FireRed sets on its counter has a counter under it: the records console's cell, and the one west of it, are counter."""
+    tiles = [[0x281] * 19 for _ in range(17)]
+    tiles[10][8] = 0x2F0
+    got = made_tiled.of_tiles(tiles, 'trainer_tower')
+    assert [(r['part'], r['cells'], r['on']) for r in got['rows']] == [('pc01_', [8, 10, 1, 1], 'counter')]
+    assert {(7, 10), (8, 10)} <= got['counters']
 
 
 def test_no_fir_grows_out_of_a_harbour_hall_s_deck():

@@ -240,3 +240,22 @@ def test_in_a_cave_a_fall_s_water_hardly_runs_into_the_rock_beside_it():
     fall = []
     made_water.shapes(dict(zone, kind='route'), {(1, 1), (1, 2)}, lies={(1, 1): 1.75, (1, 2): 1.25}, fall=fall)
     assert {round(p[0], 3) for p, _, _ in fall} == {0.5, 2.5}, 'outdoors it runs on to the leaning face as before'
+
+
+def test_a_pond_s_outer_corners_are_round_and_the_sea_s_stay():
+    """A pond of a few cells ran into the lawn with square corners (ponds-flat-panes)."""
+    zone = dict(cells=['....', '.~~.', '.~~.', '....'], heights=[[0] * 4 for _ in range(4)], origin=[0, 0])
+    pond = {(1, 1), (2, 1), (1, 2), (2, 2)}
+    sheet, band = made_water.shapes(zone, pond, lies={c: 0.1 for c in pond})
+    at = {(p[0], p[2]) for p, _, _ in sheet}
+    assert not at & {(1.0, 1.0), (3.0, 1.0), (1.0, 3.0), (3.0, 3.0)}, 'the four outer corners are cut'
+    assert {(2.0, 1.0), (1.0, 2.0), (2.0, 2.0)} <= at, 'where its cells meet it is as it was'
+    area = sum(abs((b[0][0] - a[0][0]) * (c[0][2] - a[0][2]) - (c[0][0] - a[0][0]) * (b[0][2] - a[0][2])) / 2
+               for a, b, c in zip(sheet[0::3], sheet[1::3], sheet[2::3]))
+    assert 3.8 < area < 3.95, area
+    assert not [p for p, _, _ in band if (round(p[0]) in (1, 3) and abs(p[0] - round(p[0])) < 0.2) and (round(p[2]) in (1, 3) and abs(p[2] - round(p[2])) < 0.2)], 'no foam over a cut corner'
+    wide = dict(cells=['~' * 4] * 4, heights=[[0] * 4 for _ in range(4)], origin=[0, 0])
+    wide['cells'] = ['....', '.~~~', '.~~~', '.~~~']
+    sea = {(x, z) for z in range(1, 4) for x in range(1, 4)}
+    sheet, _ = made_water.shapes(wide, sea, lies={c: 0.1 for c in sea})
+    assert (1.0, 1.0) in {(p[0], p[2]) for p, _, _ in sheet}, 'a larger water keeps its corners'

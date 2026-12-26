@@ -16,6 +16,7 @@ FALL_SHEET = '_fall'
 FALL_RATE = [0, -0.25, 0, -0.125, 0, -0.225]
 POND = 6      # cells: a body of water no larger keeps its full colour up to the bank
 ROCK_IN = 0.1      # cells: how far a fall runs into the rock beside it in a made cave, whose face rises from the fall's own bed
+ROUND = 0.35      # cells: how far a pond's outer corner is rounded off
 PICTURE_CELLS = 6.0
 BAND_ROWS = ((0.20, 0.15), (0.03, 0.54), (0.0, 0.85))      # (how far into the water, the picture's v)
 BAND_LIFT, BAND_UP, BAND_U = 0.02, 0.19, 0.7
@@ -149,8 +150,22 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
             down = math.hypot(pz - from_, high - y) if falling else None
             uv = ((ox + px) / PICTURE_CELLS, down / PICTURE_CELLS if falling else -(oz + pz) / PICTURE_CELLS)
             return ((px, y, pz), uv, RIM_ALPHA if rim and not falling and (x, z) not in pond else ALPHA)      # a fall has no band over its rim
-        a, b, c, d = corner(x, z), corner(x, z + 1), corner(x + 1, z + 1), corner(x + 1, z)
-        (sheet if fall is None or not falling else fall).extend([a, b, c, a, c, d])
+        # a pond's outer corner: no other cell of the water touches it, and no rock leans over it
+        round_at = lambda cx, cz: (x, z) in pond and not falling and not (rock and any((cx + i, cz + j) in rock for i in (-1, 0) for j in (-1, 0))) and sum((cx + i, cz + j) in wet for i in (-1, 0) for j in (-1, 0)) == 1
+        ring = []
+        for n, (cx, cz) in enumerate(((x, z), (x, z + 1), (x + 1, z + 1), (x + 1, z))):
+            at = corner(cx, cz)
+            if not round_at(cx, cz):
+                ring.append(at)
+                continue
+            (px, y, pz), sx, sz = at[0], 1 if cx == x else -1, 1 if cz == z else -1
+            turns = (0, 30, 60, 90) if n % 2 else (90, 60, 30, 0)      # from the side the ring comes by to the side it leaves by
+            for t in turns:
+                qx = round(px + sx * ROUND * (1 - math.cos(math.radians(t))), 4)
+                qz = round(pz + sz * ROUND * (1 - math.sin(math.radians(t))), 4)
+                ring.append(((qx, y, qz), ((ox + qx) / PICTURE_CELLS, -(oz + qz) / PICTURE_CELLS), ALPHA))
+        for b, c in zip(ring[1:], ring[2:]):
+            (sheet if fall is None or not falling else fall).extend([ring[0], b, c])
         for dx, dz in shores:
             top = round(min(height(x + dx, z + dz), level + BAND_UP), 4)
             up_fall = 0.0      # how far up a fall's slope the strip's third row lies
@@ -162,10 +177,15 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
             along = (dz, -dx)      # the edge, walked so that the strip's face is up
             start = (x + 0.5 + 0.5 * dx - 0.5 * along[0], z + 0.5 + 0.5 * dz - 0.5 * along[1])
 
+            # (the foam stops where a pond's corner turns away from it)
+            cut = [round_at(int(start[0] + k * along[0]), int(start[1] + k * along[1])) for k in (0, 1)]
+            ends = (ROUND if cut[0] else 0, 1 - ROUND if cut[1] else 1)
+
             def point(end, row):
                 into, v = BAND_ROWS[row]
                 way = 1 if end else -1      # an end runs on under the rock at its side
-                stretch = way * under(way * along[0], way * along[1])
+                stretch = 0.0 if cut[end] else way * under(way * along[0], way * along[1])
+                end = ends[end]
                 px = start[0] + end * along[0] + stretch * along[0] + under(dx, dz) * dx
                 pz = start[1] + end * along[1] + stretch * along[1] + under(dx, dz) * dz
                 u = BAND_U * ((ox + px) * along[0] + (oz + pz) * along[1])
