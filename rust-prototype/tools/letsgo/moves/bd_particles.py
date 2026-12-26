@@ -151,8 +151,12 @@ DRAWS = {0: 'billboard', 1: 'stretched', 2: 'flat', 3: 'upright', 4: 'mesh', 5: 
 # (`_SrcColor`, `_DestColor`, `_BlendOpColor`), Unity's numbers (0 zero, 1 one, 3 source colour, 4 one less what is behind, 5 source
 # alpha, 10 one less source alpha; op 0 add, 2 what is behind less the picture): the word, and what else the player is to do. (1, 0)
 # is drawn solid, its picture not cut by its alpha (a reading); (1, 1) adds with the alpha taken for 1 (a reading).
+# The particle shader's pass takes its blend from these numbers, so two more are said by what they do: (3, 10, 0) the colour
+# times itself over what is behind ("squared"), (5, 10, 2) the picture taken from what is behind ("reverse"). (5, 0, 0), nothing
+# of what is behind, stays unread: its material also asks for the alpha test, which is not read.
 BLENDS = {(5, 1, 0): ('add', None), (5, 10, 0): ('over', None), (5, 1, 2): ('subtract', None), (0, 3, 0): ('multiply', None),
-          (4, 1, 0): ('screen', None), (1, 0, 0): ('over', 'solid'), (1, 10, 0): ('over', 'premultiplied'), (1, 1, 0): ('add', 'solid')}
+          (4, 1, 0): ('screen', None), (1, 0, 0): ('over', 'solid'), (1, 10, 0): ('over', 'premultiplied'), (1, 1, 0): ('add', 'solid'),
+          (3, 10, 0): ('squared', None), (5, 10, 2): ('reverse', None)}
 # What the reader does not read, by name. HOLDS: the move keeps our look (moves/made.py `lacks`). Every other name is only said.
 HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sheet time', 'sub-emitter', 'trail', 'primitive colour',
          'primitive alpha', 'alpha expression', 'fresnel', 'starting half turn', 'picture channel')
@@ -439,11 +443,16 @@ def primitive(e, floats, unread):
     one, plus = floats.get('_ColorPrimitiveChannel', 0) == 1, floats.get('_ColorPrimitiveExpression', 0) == 1
     if not one and not plus and floats.get('_ColorPrimitiveChannel', 0) == 0 and floats.get('_ColorPrimitiveExpression', 0) == 0:
         return
-    added = plus and not one and own and 'tint' not in e and 'tint_low' not in e and (
+    white = all(v == 1.0 for low in ('tint', 'tint_low') for k in e.get(low, ()) for v in k[1:])     # a tint of white is none
+    added = plus and not one and own and white and (
         e.get('combine') in ('mix', 'colour') or e.get('combine') == 'picture' and e.get('bright', 1.0) >= 1.0)
     if one and not plus and own:
         e.pop('tint', None)
         e.pop('tint_low', None)
+    elif floats.get('_ColorPrimitiveChannel', 0) == 3 and not plus and own:     # ALPHA: the particle's alpha stands for its colour
+        for low in ('', '_low'):
+            if 'tint_alpha' + low in e:
+                e['tint' + low] = [[k[0], k[1], k[1], k[1]] for k in e['tint_alpha' + low]]
     elif added:                         # the particle's colour is white: one more on each colour, before the colour's gain
         for key in ('colour', 'colour_low', 'colour_2', 'colour_2_low'):
             if key in e:
