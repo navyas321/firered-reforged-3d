@@ -10,6 +10,7 @@ SHEET, BAND = 'FieldWaterShader01', 'FieldWaterShader02'
 # Let's Go's sheet: vertex alpha 229, 127 at its rim; one picture is 6 cells. Its band: three rows 0.20 wide, the first two lying 0.02 over the
 # sheet, the third up the bank by no more than 0.19; 0.7 of a picture a cell along the shore; alpha 153.
 ALPHA, RIM_ALPHA, BAND_ALPHA = 229, 127, 153
+RIM_WIDE = 0.2      # of a cell: from the low alpha at a bank to the sheet's own, as Let's Go's water has it (BUG-5e1a7b92's panes)
 # A fall's cells wear a copy of the sheet that runs one way: all three pictures along v at Let's Go's own current's pace (Seafoam,
 # r020d0105_1 `sea_com2`), where the still sea's three cross each other on a diagonal and ran up the slope.
 FALL_SHEET = '_fall'
@@ -155,6 +156,24 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
             return ((px, y, pz), uv, RIM_ALPHA if rim and not falling and (x, z) not in pond else ALPHA)      # a fall has no band over its rim
         # a pond's outer corner: no other cell of the water touches it, and no rock leans over it
         round_at = lambda cx, cz: (x, z) in pond and not falling and not (rock and any((cx + i, cz + j) in rock for i in (-1, 0) for j in (-1, 0))) and sum((cx + i, cz + j) in wet for i in (-1, 0) for j in (-1, 0)) == 1
+        rimmed = lambda cx, cz: corner(cx, cz)[2] == RIM_ALPHA
+        if not falling and any(rimmed(cx, cz) for cx in (x, x + 1) for cz in (z, z + 1)):
+            # a cell at a bank: cut where the rim ends, so the ramp is RIM_WIDE and not the whole cell
+            cut = lambda low, high: [0.0] + ([RIM_WIDE] if low else []) + ([1 - RIM_WIDE] if high else []) + [1.0]
+            xs = cut(rimmed(x, z) or rimmed(x, z + 1), rimmed(x + 1, z) or rimmed(x + 1, z + 1))
+            zs = cut(rimmed(x, z) or rimmed(x + 1, z), rimmed(x, z + 1) or rimmed(x + 1, z + 1))
+
+            def inner(i, k):
+                if i in (0.0, 1.0) and k in (0.0, 1.0):
+                    return corner(x + int(i), z + int(k))
+                px = round(x + i + (out_x(x + int(i)) if i in (0.0, 1.0) else 0), 4)
+                pz = round(z + k + (out_z(z + int(k)) if k in (0.0, 1.0) else 0), 4)
+                edge = (i == 0.0 and land(x - 1, z)) or (i == 1.0 and land(x + 1, z)) or (k == 0.0 and land(x, z - 1)) or (k == 1.0 and land(x, z + 1))
+                return ((px, level, pz), ((ox + px) / PICTURE_CELLS, -(oz + pz) / PICTURE_CELLS), RIM_ALPHA if edge else ALPHA)
+            for i, j in zip(xs, xs[1:]):
+                for k, m in zip(zs, zs[1:]):
+                    four = [inner(i, k), inner(i, m), inner(j, m), inner(j, k)]
+                    sheet.extend([four[0], four[1], four[2], four[0], four[2], four[3]])
         ring = []
         for n, (cx, cz) in enumerate(((x, z), (x, z + 1), (x + 1, z + 1), (x + 1, z))):
             at = corner(cx, cz)
@@ -167,6 +186,8 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
                 qx = round(px + sx * ROUND * (1 - math.cos(math.radians(t))), 4)
                 qz = round(pz + sz * ROUND * (1 - math.sin(math.radians(t))), 4)
                 ring.append(((qx, y, qz), ((ox + qx) / PICTURE_CELLS, -(oz + qz) / PICTURE_CELLS), ALPHA))
+        if not falling and any(rimmed(cx, cz) for cx in (x, x + 1) for cz in (z, z + 1)):
+            ring = []
         for b, c in zip(ring[1:], ring[2:]):
             (sheet if fall is None or not falling else fall).extend([ring[0], b, c])
         if falling:      # white across the flow, its crest downhill, on the line of each of the fall's cells: its lip and its rows
