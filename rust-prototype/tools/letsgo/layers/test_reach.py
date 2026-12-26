@@ -92,6 +92,7 @@ def test_a_join_of_zones_that_lie_over_one_another_is_crossed_at_a_blank():
     maps = {"road": place("road", ["....."], npcs=[man], warps=way, map_type="MAP_TYPE_INDOOR"), "town": town}
     layers = [{"firered": "road", "zone": "one", "cells": {"warp:0,0": [0, 0]}}, {"firered": "road", "zone": "two", "cells": {"npc:1": [1, 0]}},
               {"firered": "town", "zone": "t", "cells": {"warp:0,0": [0, 0]}}]
+    doorways(maps)
     # "two" begins one column inside "one"'s own array, whose cells there are blank
     zones = {"one": {"zone": "one", "width": 3, "cells": [".  "], "doors": [], "spots": [], "joins": [{"to": "two", "offset": [1, 0]}]},
              "two": {"zone": "two", "width": 3, "cells": ["..."], "doors": [], "spots": [], "joins": [{"to": "one", "offset": [-1, 0]}]},
