@@ -2,6 +2,8 @@ import json
 import math
 import struct
 
+import pytest
+
 import gf2glb
 import make_zone
 import made_water
@@ -13,7 +15,7 @@ WET = {(x, z) for z in (1, 2, 3) for x in (1, 2, 3, 4)}
 
 def test_a_water_cell_with_no_sheet_gets_one_in_let_s_go_s_form():
     sheet, _ = made_water.shapes(POND, WET)
-    assert len(sheet) == 6 * len(WET), 'two triangles a cell'
+    assert len(sheet) > 6 * len(WET), 'a cell at the bank is cut where its rim ends'
     for (x, y, z), uv, alpha in sheet:
         assert y == -0.12 and uv == ((6 + x) / 6.0, -z / 6.0)
         assert alpha == (127 if x in (1, 5) or z in (1, 4) else 229), (x, z)
@@ -259,3 +261,17 @@ def test_a_pond_s_outer_corners_are_round_and_the_sea_s_stay():
     sea = {(x, z) for z in range(1, 4) for x in range(1, 4)}
     sheet, _ = made_water.shapes(wide, sea, lies={c: 0.1 for c in sea})
     assert (1.0, 1.0) in {(p[0], p[2]) for p, _, _ in sheet}, 'a larger water keeps its corners'
+
+
+def test_a_pool_s_rim_is_two_tenths_of_a_cell_wide_at_every_bank():
+    """Let's Go's own water (read in 33 sea zones): the low alpha lies on every bank, cliffs too, and the ramp to the sheet's own is 0.2 of a
+    cell. A whole cell's ramp stood as a pale straight-edged pane along Cape Brink's pool."""
+    sheet, _ = made_water.shapes(POND, WET)
+    corners = {(x, z): a for (x, _, z), _, a in sheet}
+    assert corners[1.0, 2.0] == 127 and corners[1.2, 2.0] == 229, 'clear at the bank, whole 0.2 of a cell out'
+    assert corners[3.0, 1.0] == 127 and corners[3.0, 1.2] == 229
+    assert corners[1.2, 1.2] == 229 and corners[4.8, 3.8] == 229      # the pool's own inner corners
+    assert all(a == 229 for (x, z), a in corners.items() if 1.2 <= x <= 4.8 and 1.2 <= z <= 3.8)
+    area = sum(abs((b[0][0] - a[0][0]) * (c[0][2] - a[0][2]) - (c[0][0] - a[0][0]) * (b[0][2] - a[0][2])) / 2
+               for a, b, c in zip(sheet[0::3], sheet[1::3], sheet[2::3]))
+    assert area == pytest.approx(len(WET)), 'the whole water, no hole and nothing laid twice'

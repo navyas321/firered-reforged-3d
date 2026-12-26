@@ -78,6 +78,27 @@ def test_a_way_firered_only_drops_down_is_gated_until_the_holder_s_flag():
     assert "gates" not in bare["layer"], "nobody posted until a flag: no gate"
 
 
+def test_no_door_of_the_town_is_boxed_by_the_barrier():
+    """Cerulean's Mart: parting the far way at a one-wide neck and boxing the door was the fewer cells, and nobody got in or out of it."""
+    floor_ = floor("##.######",
+                   "##.######",
+                   "##.######",
+                   ".........",
+                   ".........",
+                   ".........",
+                   ".........")
+    one = case("ticket", floor_, {}, {"warp:0,0": (4, 4), "the west join": (2, 0), "the south join": (0, 6)}, {},
+               # as the plan has it: a door walks out to the town's way, and no way ever "reaches" a door's shut cell
+               connected={"warp:0,0": {"warp:0,0", "the west join"}, "the west join": {"the west join", "a house"}, "the south join": {"the south join", "the west join"}},
+               until=0x234)
+    one["layer"]["cells"] = {}
+    one["ways"]["the south join"] = {(x, 6) for x in range(9)}
+    close._drop_gate(one)
+    shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
+    assert close._walk(floor_ - shut, {(2, 0)}, {(4, 4)}, ()), "the door is walked to from the town's way"
+    assert not close._walk(floor_ - shut, {(2, 0), (4, 4)}, {(x, 6) for x in range(9)}, ()), "and the far way is still shut"
+
+
 def test_the_whole_far_side_is_gated_the_join_the_town_never_reaches_too():
     """FireRed numbers one open south side as two joins and walks nowhere from the second; on the zone it is the same way out."""
     floor_ = floor(".......",
