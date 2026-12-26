@@ -1,0 +1,7 @@
+{
+  "id": "moves-blur-not-drawn",
+  "areas": ["moves"],
+  "changes": "A move that changes the background blur of its own game is no longer held back for that",
+  "gains": "More moves from Brilliant Diamond are played as that game draws them",
+  "at": "2.2.1"
+}
