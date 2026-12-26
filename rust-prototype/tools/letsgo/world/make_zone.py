@@ -4776,7 +4776,8 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
         if behavior in THIN_ICE:      # an act of the floor: cell_things() lays the ice
             continue
         if behavior in made_furniture.MADE_BY_RULE:
-            made = pieces.by_rule(made_furniture.MADE_BY_RULE[behavior])
+            kind = made_furniture.MADE_BY_RULE[behavior]      # a switch of ours wears the picture of Let's Go's own plate
+            made = kind == 'floor_switch' and pieces.worn_rule(kind, zone['zone'], 'switch01') or pieces.by_rule(kind)
         else:
             source = made_furniture.source(behavior, (x, z), zone, furnished)
             if source is None and behavior == made_furniture.acts.COMPUTER:
