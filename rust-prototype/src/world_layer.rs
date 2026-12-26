@@ -2624,7 +2624,7 @@ mod tests {
         let walks: Vec<Walk> = serde_json::from_value(json!([
             {"actor": 1, "movement": 10, "kind": "still", "steps": [], "ends": []},
             // (its end is where its one step goes: an end the step does not reach is walked to, the next test)
-            {"actor": 1, "movement": 20, "kind": "short", "steps": ["right"], "ends": [{"from": [0, 1], "to": [1, 1]}]},
+            {"actor": 1, "movement": 20, "kind": "short", "steps": ["right"], "ends": [{"from": [0, 1], "to": [1, 1]}, {"from": [4, 1], "to": [0, 3]}]},
             {"actor": 1, "movement": 30, "kind": "turn", "steps": ["up", "left"], "ends": [{"from": [0, 1], "to": [2, 3]}, {"from": [3, 3], "to": [3, 1]}]}
         ])).unwrap();
         let mut laid = (**world.laid.as_ref().unwrap()).clone();
