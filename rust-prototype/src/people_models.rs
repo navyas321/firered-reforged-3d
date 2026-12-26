@@ -418,6 +418,15 @@ mod seat_tests {
     }
 }
 
+/// The catalog key of the SEAGALLOP (people-models.json's `ferry` object).
+pub const BOAT_KEY: &str = "thing_ferry";
+
+/// Which way the SEAGALLOP's bow points: the way it sails; standing, or facing up or down (FireRed's picture is a side view), west, so
+/// that its long side lies east to west beside the pier.
+pub fn boat_heading(facing: (i32, i32)) -> (i32, i32) {
+    if facing.0 == 0 { (-1, 0) } else { facing }
+}
+
 /// How a thing or a Pokemon placed as an object is drawn: the decision, apart from the drawing (presentation.rs carries it out).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Plan {
@@ -619,6 +628,25 @@ mod tests {
     /// Test 1 (PM-1): no placed object on the game's maps is drawn as the stand-in, given every model the table
     /// names. The count per map is printed (cargo test -- --nocapture); it is zero for all of them, so it can
     /// only stay there.
+    /// The boats of the made world: the SEAGALLOP's object is drawn by the ferry's model (Let's Go's ship, import_letsgo_things.py), and every row
+    /// that leaves its drawing to the place is one something else in the game draws.
+    #[test]
+    fn the_seagallop_is_drawn_and_only_what_something_draws_is_left_to_its_place() {
+        assert!(matches!(table().drawn("OBJ_EVENT_GFX_SEAGALLOP"), Drawn::Model(key) if key == BOAT_KEY));
+        let file: serde_json::Value = serde_json::from_str(include_str!("../people-models.json")).unwrap();
+        let mut left: Vec<&str> = file["kinds"].as_object().unwrap().iter().filter(|(_, r)| r.get("with").is_some()).map(|(k, _)| k.as_str()).collect();
+        left.sort_unstable();
+        // (ss_anne_screen.rs, truck_draw.rs, desk_egg.rs, legend_look.rs)
+        assert_eq!(left, ["METEORITE", "MEW_GATE", "MEW_SWITCH", "MEW_TRUCK", "MEW_TRUCK_TAIL", "REMAKER_DESK", "SS_ANNE"]);
+    }
+
+    #[test]
+    fn a_boat_keeps_its_long_side_east_to_west_and_turns_with_its_sailing() {
+        assert_eq!(boat_heading((0, 1)), (-1, 0), "a harbour's boat faces down in FireRed's map");
+        assert_eq!(boat_heading((-1, 0)), (-1, 0));
+        assert_eq!(boat_heading((1, 0)), (1, 0), "leaving east, bow first");
+    }
+
     #[test]
     fn no_placed_object_is_the_stand_in() {
         let t = table();

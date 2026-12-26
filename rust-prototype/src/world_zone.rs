@@ -1369,8 +1369,36 @@ pub fn height_at(map: &Map, x: f32, z: f32) -> Option<f32> {
     Some(row(z0) * (1. - fz) + row(z1) * fz)
 }
 
+/// Where a boat floats at `x`, `z` of a zone: the water's own height on a water cell, else (past the zone's edge, where the boat of
+/// Cinnabar lies) the sea's, the lowest water of the zone. None for a place with no heights or no water.
+pub fn float_level(map: &Map, x: f32, z: f32) -> Option<f32> {
+    if map.heights.is_empty() {
+        return None;
+    }
+    let at = crate::Cell(x.round() as i32, z.round() as i32);
+    if map.water(at) {
+        return height_at(map, x, z);
+    }
+    let cells = (0..map.height() as i32).flat_map(|y| (0..map.width() as i32).map(move |x| crate::Cell(x, y)));
+    cells.filter(|c| map.water(*c)).filter_map(|c| height_at(map, c.0 as f32, c.1 as f32)).reduce(f32::min)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_boat_past_the_zone_s_edge_floats_on_its_sea() {
+        // Three cells: land at 0, the sea at -0.5, a pond at 1.
+        let mut map = crate::Map::empty("z", vec!["...".into()], crate::Cell(0, 0));
+        map.heights = vec![0., -0.5, 1.];
+        map.behaviors = vec![0, 0x15, 0x10];
+        assert_eq!(super::float_level(&map, 1., 0.), Some(-0.5), "on the water");
+        assert_eq!(super::float_level(&map, 2., 0.), Some(1.), "on a pond");
+        assert_eq!(super::float_level(&map, 7., 0.), Some(-0.5), "past the edge: the sea, not the edge's ground");
+        assert_eq!(super::float_level(&map, 0., 0.), Some(-0.5), "a shore cell");
+        map.heights = Vec::new();
+        assert_eq!(super::float_level(&map, 1., 0.), None);
+    }
+
     /// BUG (the A/B's row 10, 12-25): a battle on the spot on the S.S. ANNE's deck looked past the model into a room's black.
     #[test]
     fn a_deck_is_told_by_its_stage() {
