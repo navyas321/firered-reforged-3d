@@ -1829,3 +1829,23 @@ def test_a_light_table_read_past_its_end_is_wrapped_as_its_slot_says(tmp_path):
     assert read('mirror') == [253, 253, 253, 0, 0]
     assert read('clamp') == read(None) == [253, 253, 253, 253, 253]
     assert read('repeat') == [253, 253, 0, 253, 253]
+
+
+def test_the_sounds_companion_record_draws_nothing():
+    # 0x79 stands only beside a sound's cue, on its frame and track (18 of 18 in Let's Go's timelines): no picture, no place.
+    move = {'steps': [{'do': 'sound', 'waves': ['made/sounds/lg-1.wav']}], 'unread': [{'code': '0x79', 'count': 1, 'frames': [58]}]}
+    assert made.lacks(move, {}, {}) == []
+    # It is a reading, so it is a kind of its own that can be switched off: then the move is held again.
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'sound_companion'}
+        assert made.lacks(move, {}, {}) == ['unread 0x79']
+    finally:
+        made.lg_particles.ON = on
+
+
+def test_a_models_config_starts_its_own_motion_where_the_state_names_it_at_that_frame():
+    steps = [{'do': 'model', 'at': 25, 'to': 90, 'handle': 4, 'file': 'made_cap.gfbmdl'},
+             {'do': 'model_clip', 'at': 44, 'to': 44, 'handle': 4, 'file': 'made_cap.gfbanmcfg'},
+             {'do': 'model_state', 'at': 44, 'to': 44, 'handle': 4, 'state': 'made_cap'}]
+    assert made.lacks({'steps': steps, 'unread': []}, {}, {'made_cap.gfbmdl': 'made/models/made_cap.glb'}) == []
