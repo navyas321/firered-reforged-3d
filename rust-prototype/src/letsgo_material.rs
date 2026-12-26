@@ -297,7 +297,8 @@ pub(super) struct LgParams {
     glass_top: Vec4,
     glass_edge: Vec4,
     /// The healing machine's ball or pane, drawn by its own program's law (`own_law`): x the ball's glow strength, y and z the
-    /// pane's streak level and size, w 1 the ball, 2 the pane; zero on every other material.
+    /// pane's streak level and size (x there 1: the streak's picture read from the top, OUR READING), w 1 the ball, 2 the pane; zero on
+    /// every other material.
     own_law: Vec4,
 }
 
@@ -1965,7 +1966,7 @@ fn own_law(lg: &serde_json::Value) -> Vec4 {
     if lg["ball"].is_array() {
         Vec4::new(at("ball", 0), 0., 0., 1.)
     } else if lg["pane"].is_array() {
-        Vec4::new(0., at("pane", 0), at("pane", 1), 2.)
+        Vec4::new(f32::from(u8::from(lg["streak_from_top"].as_u64() == Some(1))), at("pane", 0), at("pane", 1), 2.)
     } else {
         Vec4::ZERO
     }

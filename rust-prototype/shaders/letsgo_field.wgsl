@@ -590,8 +590,8 @@ fn shade_tinted(seen: vec3<f32>, pbr_input: PbrInput) -> vec3<f32> {
 
 // The healing machine's ball and screen pane, by their own programs (letsgo_material.rs `ball_glow`, `streak_uv`): unlit, at the
 // scene's white, and what is over 1 stays for the camera's bloom. The ball's rim mask and glow mask are one picture (slot 5); the
-// pane's streak (slot 1) is shown where that mask is, and tinted by the corners. The streak's picture is read from the top (1 - v),
-// as the first set is: a reading.
+// pane's streak (slot 1) is shown where that mask is, and tinted by the corners. OUR READING, not the file's: the streak's picture
+// is read from the top (1 - v), as the first set is, where the material says so (make_zone `STREAK_FROM_TOP`: own_law.x).
 fn machine_own(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
     let base = pbr_input.material.base_color;
     let eye = normalize(pbr_input.V);
@@ -612,7 +612,7 @@ fn machine_own(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
 #ifdef VERTEX_COLORS
         tint = in.color.rgb;
 #endif
-        colour = base.rgb + mask * textureSampleBias(t1_tex, t1_smp, vec2<f32>(at.x, 1.0 - at.y), lg.mip_bias).rgb * tint;
+        colour = base.rgb + mask * textureSampleBias(t1_tex, t1_smp, vec2<f32>(at.x, select(at.y, 1.0 - at.y, lg.own_law.x > 0.5)), lg.mip_bias).rgb * tint;
 #endif
     }
     return vec4<f32>(colour * lg.light_ref, base.a);

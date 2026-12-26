@@ -357,6 +357,8 @@ def game_blends(lg, made):
 
 # The healing machine's screen pane, by its material's name.
 PANE = 'disp_sha'
+# OUR READING, not the file's: the pane's streak picture is read from the top (1 - v), as the first set is. False takes it back.
+STREAK_FROM_TOP = True
 BALL = 'ball_sha'      # and its balls' material, whose program adds a rim to the picture and mixes that by its emission
 
 # What makes ground; how near its cell's height a face is the ground walked on, and how far above it one hides the player. Cells.
@@ -829,6 +831,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             lg['tex'][1] = texture(own['Reflection_tex']['picture'], wraps_of(own['Reflection_tex']['sampler']))
             lg['tex'][5] = texture(own['HighlightMap']['picture'], wraps_of(own['HighlightMap']['sampler']))
             lg['pane'] = [round(values.get('Reflection_Level', 1.0), 4), round(values.get('Reflection_tex_size', 1.0), 4)]
+            if STREAK_FROM_TOP:      # our reading (above)
+                lg['streak_from_top'] = 1
         if values.get('MipMapBias'):      # how much sharper the material's pictures are read (the game: `mip_bias`)
             lg['mip_bias'] = values['MipMapBias']
         pbr = dict(metallicFactor=0.0, roughnessFactor=1.0)
