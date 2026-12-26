@@ -56,6 +56,8 @@ Outdoor battles are back on Let's Go's own field with a calm camera, more moves 
 - Counters, windows, stairs and statues in the added rooms keep their own shape, and posters are whole.
 - The leaves of trees and hedges have Let's Go's bright edge, and the S.S. ANNE leaves with her own smoke.
 - A cave's mist no longer hides you.
+- Outdoor waterfalls are seen falling, as water running down the slope.
+- The two pools under Ember Spa's falls are water.
 - Sea cliffs end as cliffs, with no flat wall or pale strip across them.
 - Battles in the Tanoby chambers are fought in a cave.
 - Vermilion City's Gym is reached only with Cut.

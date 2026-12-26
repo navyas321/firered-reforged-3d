@@ -43,11 +43,18 @@ def covered(model, placed, origin):
 
 
 def under_rocks(zone):
-    """`zone` with the water running under its rocks (`searocks`): the cells its ground and sheet are made by. The walking keeps its own."""
-    rocks = {(x, z) for x, z in zone.get('searocks', ())}
+    """`zone` with the water running under its rocks (`searocks`) and lying in its shut pools (`pools`): the cells its ground and sheet are
+    made by. The walking keeps its own."""
+    rocks = {(x, z) for key in ('searocks', 'pools') for x, z in zone.get(key, ())}
     if not rocks:
         return zone
     return dict(zone, cells=[''.join('~' if (x, z) in rocks else c for x, c in enumerate(row)) for z, row in enumerate(zone['cells'])])
+
+
+def falls_of(zone):
+    """{(x, z) of a fall's cell, open or `fall_shut`: (its middle's height, what it climbs)}: a fall's cells are the zone's water on a slope."""
+    import made_ground
+    return made_ground.flights(zone, 'waterfall') if zone.get('floor') or zone.get('fall_shut') else {}
 
 
 def levels(zone):
@@ -56,6 +63,7 @@ def levels(zone):
     rows, heights = zone['cells'], zone.get('heights')
     height = lambda c: heights[c[1]][c[0]] / 100 if heights else 0.0
     wet = {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == '~'}
+    falls = falls_of(zone)      # water above and below a fall meets it, it is no shore
     around = lambda c: ((c[0] + dx, c[1] + dz) for dx, dz in ((0, 1), (1, 0), (0, -1), (-1, 0)))
     out = {}
     for first in sorted(wet):
@@ -68,7 +76,7 @@ def levels(zone):
                     if n not in body:
                         body.add(n)
                         left.append(n)
-                elif n not in wet and 0 <= n[1] < len(rows) and 0 <= n[0] < len(rows[n[1]]):
+                elif n not in wet and n not in falls and 0 <= n[1] < len(rows) and 0 <= n[0] < len(rows[n[1]]):
                     shore.append(height(n) - SINK)
         # water that runs off the zone at the ground is one sheet with the next zone's: as far under as water with a shore
         if height(first) == 0 and any(x in (0, len(rows[z]) - 1) or z in (0, len(rows) - 1) for x, z in body):
@@ -82,18 +90,32 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5):
     """(sheet, band) for the water cells `cells` of `zone`: each a list of corners (position in cells, picture coordinates, alpha), three a
     triangle. The picture coordinates are the area's (the zone's origin added), as Let's Go's are. `rock` {cell: the height of its top}: shut
     cells whose side leans back `lean` of a cell from the water's floor to that top; the water and its foam run in to where the water's height
-    cuts the slope."""
+    cuts the slope. A fall's cells among `cells` slope from the water above to the water below, with no shore band of their own."""
     rows, heights = zone['cells'], zone.get('heights')
     ox, oz = zone.get('origin', (0, 0))
     inside = lambda x, z: 0 <= z < len(rows) and 0 <= x < len(rows[z])
     land = lambda x, z: inside(x, z) and rows[z][x] != '~' and (x, z) not in cells      # a hot spring's cells are floor under water
     height = lambda x, z: heights[z][x] / 100 if heights else 0.0
     sheet, band, lies = [], [], lies or levels(zone)
+    falls = {c: v for c, v in falls_of(zone).items() if c in cells}
+
+    def slope(x, z):      # the water's height at the north and south edge of a fall's cell, from the head's to the foot's
+        z0 = z1 = z
+        while (x, z0 - 1) in falls:
+            z0 -= 1
+        while (x, z1 + 1) in falls:
+            z1 += 1
+        top = lies.get((x, z0 - 1), height(x, z0) + falls[x, z0][1] / 2)
+        foot = lies.get((x, z1 + 1), height(x, z1) - falls[x, z1][1] / 2)
+        return tuple(round(top - (top - foot) * (edge - z0) / (z1 + 1 - z0), 4) for edge in (z, z + 1))
     for x, z in sorted(cells, key=lambda c: (c[1], c[0])):
-        shores = [(dx, dz) for dx, dz in ((0, 1), (1, 0), (0, -1), (-1, 0)) if land(x + dx, z + dz)]
-        level = lies[x, z]
+        sides = [(dx, dz) for dx, dz in ((0, 1), (1, 0), (0, -1), (-1, 0)) if land(x + dx, z + dz)]
+        falling = slope(x, z) if (x, z) in falls else None
+        shores, level = ([], None) if falling else (sides, lies[x, z])
 
         def under(dx, dz, x=x, z=z, level=level):      # how far past its line the side toward (dx, dz) the water reaches
+            if level is None:
+                return 0.0
             top, foot = (rock or {}).get((x + dx, z + dz)), height(x, z)
             return lean * (level - foot) / (top - foot) if top is not None and foot < level < top else 0.0
         out_x = lambda cx: -under(-1, 0) if cx == x else under(1, 0)
@@ -102,7 +124,7 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5):
         def corner(cx, cz):
             rim = any(land(cx + i, cz + j) for i in (-1, 0) for j in (-1, 0))
             px, pz = round(cx + out_x(cx), 4), round(cz + out_z(cz), 4)
-            return ((px, level, pz), ((ox + px) / PICTURE_CELLS, -(oz + pz) / PICTURE_CELLS), RIM_ALPHA if rim else ALPHA)
+            return ((px, falling[cz - z] if falling else level, pz), ((ox + px) / PICTURE_CELLS, -(oz + pz) / PICTURE_CELLS), RIM_ALPHA if rim else ALPHA)
         a, b, c, d = corner(x, z), corner(x, z + 1), corner(x + 1, z + 1), corner(x + 1, z)
         sheet += [a, b, c, a, c, d]
         for dx, dz in shores:

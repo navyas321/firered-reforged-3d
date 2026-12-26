@@ -243,10 +243,15 @@ def table(place, zone):
             if (x, z0 - 1) in wet and (x, z1 + 1) in wet:
                 upper, lower = heights[x, z0 - 1], heights[x, z1 + 1]
                 heights.update({(x, z): round(lower + (upper - lower) * (z1 - z + 0.5) / (z1 - z0 + 1)) for z in range(z0, z1 + 1)})
+    pools = {tuple(c) for c in zone.get('pools', ())}
+    falling = {c for c in walked if kinds[c] == 'waterfall'}
+    for body in _bodies(pools):      # a shut pool lies as one water, a bank under its lowest walk (else each cell took a walk's height)
+        shore = [heights[n] for c in body for n in _around(c) if n in heights and n not in pools and n not in falling]
+        heights.update({c: max(min(shore) - BANK, 0) if shore else 0 for c in body})
     under_rock = _lift_falls(place, zone, heights, _fall_blocks(place, width, height))
     walls = zone.get('walls')
     # outwards, a ring at a time: first from the walked cells through the shut ones, then from the water what no walk reaches (a rock in the sea)
-    for ring, reaches in ((set(heights) - wet, lambda c: not (walls and walls[c[1]][c[0]] == 'w')), (None, lambda c: True)):
+    for ring, reaches in ((set(heights) - wet - pools, lambda c: not (walls and walls[c[1]][c[0]] == 'w')), (None, lambda c: True)):
         ring = set(heights) if ring is None else ring
         while ring:
             found = {}
