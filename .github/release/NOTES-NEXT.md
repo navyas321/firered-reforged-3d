@@ -31,4 +31,4 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 ### What's new in <version>
 
 - The waterfall at Icefall Cave's entrance and the falls at Ember Spa fall.
-- The slope under an outdoor waterfall is rock, not lawn.
+- Outdoor waterfalls are seen falling, over rock rather than lawn.
