@@ -3100,6 +3100,27 @@ mod tests {
     }
 
     #[test]
+    fn a_shaken_effect_model_goes_from_side_to_side_by_the_files_amplitude_over_its_frames() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":60,"steps":[
+                {"at":0,"to":60,"do":"model","handle":3,"file":"made.gfbmdl"},
+                {"at":0,"to":0,"do":"model_place","handle":3,"who":1,"node":5,"pos":[0,0,0]},
+                {"at":10,"to":20,"do":"model_shake","handle":3,"srate":100,"erate":100,"axis":0},
+                {"at":10,"to":20,"do":"model_shake","handle":3,"srate":50,"erate":50,"axis":1}]},
+              "files":{},"models":{"made.gfbmdl":"models/made.glb"}}"#,
+        )
+        .expect("the made-up move reads");
+        let at = |frame: f32| m.models(frame, anchor)[0].pos;
+        let still = at(9.);
+        // Both at once: 1 m to one side (axis 0) and half a metre up (axis 1), turned over every two frames, then back in place.
+        let off = |p: [f32; 3]| [p[0] - still[0], p[1] - still[1], p[2] - still[2]];
+        let (first, next) = (off(at(10.)), off(at(12.)));
+        assert!((first[0].abs() - 1.).abs() < 1e-4 && (first[1] - 0.5).abs() < 1e-4, "{first:?}");
+        assert!((next[0] + first[0]).abs() < 1e-4 && (next[1] + 0.5).abs() < 1e-4, "{next:?}");
+        assert!(off(at(20.)).iter().all(|v| v.abs() < 1e-4), "{:?}", off(at(20.)));
+    }
+
+    #[test]
     fn an_effect_model_stands_where_its_steps_place_it_grows_turns_and_goes() {
         let m = Made::parse(
             r#"{"format":1,"move":{"rate":60,"end":90,"steps":[

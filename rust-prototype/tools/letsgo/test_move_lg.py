@@ -226,3 +226,8 @@ def test_a_follow_record_names_its_pokemon():
     step = lg.read(timeline(record(10, 10, 12, 0x45, (1, 1, 15, f(0), f(0), f(5), 0, 1))), 7)['steps'][0]
     assert (step['do'], step['whom'], step['node'], step['offset']) == ('particle_follow', 1, 15, [0.0, 0.0, 5.0])
 
+
+def test_record_0x6e_shakes_a_model():
+    move = lg.read(timeline(record(24, 39, 10, 0x6e, (f(150), f(150), f(0), f(0.5), 1))), 7)
+    assert move['steps'] == [{'at': 24, 'to': 39, 'do': 'model_shake', 'handle': 10, 'srate': 150.0, 'erate': 150.0, 'sdec': 0.0,
+                              'edec': 0.5, 'axis': 1}]
