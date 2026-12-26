@@ -1,3 +1,4 @@
+import things
 """The anchors on made-up places: a FireRed place in world.json's shape and a zone of spots. No game data."""
 import json
 import os
@@ -1028,6 +1029,15 @@ def test_the_two_cells_that_flank_a_person_in_firered_flank_him_on_the_made_floo
     assert anchors.where_firered_has_them(fr, cells, room(10, 10), found, laid=long_) == [], "a line across the floor shuts a way: not moved"
 
 
+def test_a_trigger_a_row_places_is_not_laid_over_by_the_flank():
+    """Cerulean's grunt (12-26): rows lay the two steps beside him, the flank drew them back and one fell under his feet."""
+    place = {"npcs": [{"local_id": 1, "at": [5, 5]}], "coords": [{"at": [5, 4]}, {"at": [5, 6]}]}
+    cells = {"npc:1": (5, 5), "trigger:5,4": (4, 5), "trigger:5,6": (5, 6)}
+    walked = {(x, y) for x in range(10) for y in range(10)}
+    assert anchors._flanked(place, dict(cells), walked, "npc:1", set(), [], {"trigger:5,4"}) == []
+    assert anchors._flanked(place, dict(cells), walked, "npc:1", set(), []) == ["trigger:5,4"]
+
+
 def test_the_flanked_cells_are_laid_again_after_every_pass_that_moves_a_person(tmp_path):
     """The Dojo again: the plan had him flanked, a later pass moved him a cell north and its line with him, and both cells lay at one side."""
     world = tmp_path
@@ -1089,3 +1099,34 @@ def test_a_trainer_before_a_tree_turns_to_the_floor_a_hidden_item_lies_under():
     cells = {'npc:7': (1, 0), 'hidden:0,0': (0, 0)}
     floor = {(0, 0), (1, 0)}        # (1, 1) below him holds a tree
     assert list(anchors.turns(HIDDEN_PLACE, cells, floor, {})) == [('npc:7', 'west')]
+
+
+def trodden(place, layer):
+    """[(person, trigger, cell)] of the layer's step triggers laid on a cell a person of FireRed's stands on, where FireRed has them apart:
+    no one can step there and the scene never starts (Cerulean's grunt, 12-26)."""
+    at = {"npc:%d" % n["local_id"]: tuple(n["at"]) for n in place.get("npcs", []) if "at" in n}
+    cells = layer.get("cells", {})
+    stand = {tuple(cells[i]): i for i in at if i in cells}
+    out = []
+    for name in sorted({e for t in layer.get("triggers", []) for e in t["events"]} | {k for k in cells if k.startswith("trigger:")}):
+        fr = tuple(map(int, name.split(":")[1].split(",")))
+        rows = [t["cells"] for t in layer.get("triggers", []) if name in t["events"]]
+        made = [tuple(c) for row in rows for c in row] or [tuple(cells[name])]
+        if all(stand.get(c) and at[stand[c]] != fr for c in made):      # a line with a free cell is still stepped
+            out.append((stand[made[0]], name, made[0]))
+    return out
+
+
+def test_a_trigger_laid_on_a_person_is_named():
+    place = {"npcs": [{"local_id": 2, "at": [33, 6]}]}
+    layer = {"cells": {"npc:2": [41, 10], "trigger:33,5": [41, 10]}, "triggers": []}
+    assert trodden(place, layer) == [("npc:2", "trigger:33,5", (41, 10))]
+    assert trodden(place, dict(layer, cells=dict(layer["cells"], **{"trigger:33,5": [41, 9]}))) == []
+
+
+@pytest.mark.skipif(not os.environ.get("FIRERED_MADE_WORLD"), reason="FIRERED_MADE_WORLD names no made world")
+def test_no_step_trigger_of_a_made_place_lies_under_a_person():
+    world = os.environ["FIRERED_MADE_WORLD"]
+    _, maps, _, layers = things.read(world, os.path.join(world, "..", "..", "..", "data"))
+    bad = ["%s: %s %s under %s %s" % (x["firered"], x["zone"], n, who, c) for x in layers for who, n, c in trodden(maps[x["firered"]], x)]
+    assert not bad, "%d: %s" % (len(bad), bad)
