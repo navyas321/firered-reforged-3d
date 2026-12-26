@@ -1425,3 +1425,18 @@ def test_the_program_says_about_the_middle():
     assert lg_program.about_middle(middle) and not lg_program.about_middle(corner)
     assert not lg_program.about_middle(None) and not lg_program.about_middle(middle.replace('736', '720'))
     assert not lg_program.about_middle(middle, 816)
+
+
+def test_mesh_parts_born_together_say_whose_chance_turn_is_theirs(monkeypatch):
+    """Mesh parts of one file with the same birth numbers and the same turn by chance: each after the first says the first
+    (the grouping is this game's reading; no seed word of the file's was found)."""
+    part = lambda **more: dict({'mesh': {}, 'count': 1.0, 'every': 4, 'delay': 0, 'duration': 20, 'life': 5}, **more)
+    turned = block(floats=[(0x718, 6.283)])
+    still = block()
+    out = [part(), part(), part(life=6), {k: v for k, v in part().items() if k != 'mesh'}, part()]
+    lg_particles.born_together(out, [turned, turned, turned, turned, still])
+    assert [e.get('turns_with') for e in out] == [None, 0, None, None, None]
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'born_together'})
+    out = [part(), part()]
+    lg_particles.born_together(out, [turned, turned])
+    assert [e.get('turns_with') for e in out] == [None, None]

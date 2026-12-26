@@ -3085,6 +3085,34 @@ mod tests {
     }
 
     #[test]
+    fn the_added_fins_alpha_falls_from_core_to_rim() {
+        // A picture doubled down the fin and laid 1.2 times about its middle: the core is read near the doubled picture's
+        // middle, the rim past its end. (The ramp is made up: brightest in the middle, gone toward the ends.)
+        let [first, _] = laid_from(&[[1.2, 1.2, 0., 0.]], &[[-0.1, -0.05]], 0.);
+        let alpha = |t: f32| (1.2 - 3.2 * (t.rem_euclid(1.) - 0.5).abs()).clamp(0., 1.);
+        let read = |v: f32| alpha(v * first[1] + first[3]);
+        assert!(read(0.5) > 0.8 && read(1.) < 0.1, "{} {}", read(0.5), read(1.));
+        // and a particle of an emitter that says so lies from there
+        let m = lone(r#"{"count":1,"life":50,"size":[5,5,5],"slide":[[1.2,1.2,0,0]],"slide_at":[[-0.1,-0.05],[0,0]]}"#);
+        let lie = m.sprites(1., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).remove(0).lie.expect("a lie");
+        assert!((lie[0][2] - 1.9).abs() < 1e-4 && (lie[0][3] - 1.95).abs() < 1e-4, "{lie:?}");
+    }
+
+    #[test]
+    fn parts_born_together_turn_together() {
+        let part = |more: &str| format!(r#"{{"count":3,"life":50,"size":[5,5,5],"turn_random":6.2832{more}}}"#);
+        let turns = |more: &str| {
+            let m = lone(&format!("{},{}", part(""), part(more)));
+            let of = m.sprites(1., |_, _| Anchor { pos: [0.; 3], yaw: 0. });
+            [0, 1].map(|n| of.iter().filter(|s| s.emitter == n).map(|s| s.turn).collect::<Vec<f32>>())
+        };
+        let [first, second] = turns(r#","turns_with":0"#);
+        assert_eq!((first.len(), &first), (3, &second));
+        let [first, second] = turns("");
+        assert_ne!(first, second);
+    }
+
+    #[test]
     fn an_arc_starts_where_its_file_says_on_both_sides_of_ahead() {
         // BILL's smoke (sita): a quarter circle about straight ahead, 45 degrees to each side.
         let m = lone(r#"{"count":200,"life":50,"size":[5,5,5],"shape":"circle","radius":[100,100,100],"arc":1.5708,"arc_from":-0.7854,"follows":true}"#);
