@@ -199,15 +199,25 @@ def component_applies(mode, turn, sx, sy):
     return mode in (0, 1, 4) and not turn and sx != 0 and sy != 0
 
 
+# Keywords the game's shader holds no variant of (`no_variant`): the material says them and nothing is drawn differently.
+NO_VARIANT = frozenset(('_COMBINER_ZOFFSET_WATER_ALPHA',))
+
+
+def said_words(words):
+    """The keywords of `words` that can change what is drawn."""
+    from . import lg_particles
+    return [w for w in words if w not in NO_VARIANT or 'no_variant' not in lg_particles.ON]
+
+
 def unknown_keywords(words):
     """What is said of the keywords the reader has no row for: a combiner by its name, any other as a keyword."""
     return {'combiner ' + w[len('_COMBINER_'):].lower() if w.startswith('_COMBINER_') else 'keyword ' + w.lstrip('_').lower()
-            for w in words if w not in KEYWORDS and not w.startswith(KEYWORD_STARTS)}
+            for w in said_words(words) if w not in KEYWORDS and not w.startswith(KEYWORD_STARTS)}
 
 
 def combiner_of(floats):
     """The name of the combiner a material's keywords ask for (`_COMBINER_...`), or None."""
-    return next((w[len('_COMBINER_'):].lower() for w in sorted(floats.get('_keywords', ())) if w.startswith('_COMBINER_')), None)
+    return next((w[len('_COMBINER_'):].lower() for w in sorted(said_words(floats.get('_keywords', ()))) if w.startswith('_COMBINER_')), None)
 
 
 def holds(name):
