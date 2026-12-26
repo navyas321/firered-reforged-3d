@@ -1208,10 +1208,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Let's Go's water program has no light term: in a place with no sky, drawn dim, water keeps its own colours and only the
         // light's tint (letsgo_material.rs `water_light`).
         var light = char_light(pbr_input).full / lg.light_ref;
+        var level = lg.tune.z;
         if (fade_data.f.x >= 1.0) {
             light = light / max(max(light.r, max(light.g, light.b)), 1e-4);
+            level = 1.0;
         }
-        out.color = vec4<f32>(water.rgb * light * lg.tune.z, water.a);
+        out.color = vec4<f32>(water.rgb * light * level, water.a);
     } else if (lg.conifer_green.w > 0.5) {
         out.color = vec4<f32>(conifer_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else if (lg.glass_top.w > 0.5) {
