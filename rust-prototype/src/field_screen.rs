@@ -5651,6 +5651,9 @@ pub(super) fn update(
             if field.actors.spawn_cleared(&session.state) {
                 simulation.dirty = true;
             }
+            if let Some(vm) = field.vm.as_mut() {
+                vm.switch_flag = simulation.world.laid.as_ref().and_then(|laid| laid.switch_flag(&simulation.game.map));
+            }
             let Field { data, vm, .. } = &mut *field;
             let Session {
                 data: core, state, ..
