@@ -234,6 +234,11 @@ def light_bd(e, floats, unread, second):
     unread.discard('combiner lightparam01')
 
 
+def picture_second(tables):
+    """Whether the second table is a picture of its own (no 256 wide ramp): how it is read is not decided, so the emitter is held."""
+    return tables[1] is not None and tables[1]['image'].width != 256
+
+
 def tables_of(bundles, material, tree):
     """The two light tables of a `lightparam01` material, Texture1's and Texture2's, as {image, wrap, name}; None where a slot is
     unbound (the game reads it white)."""
@@ -1030,8 +1035,9 @@ def read(data, shared=(), images=None, grids=None):
             else:
                 made['unapplied'] = True
         if 'lit' in made:
-            if mesh and picture:
-                made['light_tables'] = tables.get(t['m_GameObject']['m_PathID'], (None, None))
+            own_tables = tables.get(t['m_GameObject']['m_PathID'], (None, None))
+            if mesh and picture and not picture_second(own_tables):
+                made['light_tables'] = own_tables
             else:
                 made['unread'] = sorted({*made.get('unread', ()), 'combiner lightparam01'})
                 del made['lit']

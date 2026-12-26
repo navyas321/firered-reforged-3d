@@ -355,3 +355,12 @@ def test_the_two_tables_make_the_one_light_picture_and_a_table_not_bound_is_whit
     both = made.bd_light((None, None), [0.0, 1.0], str(tmp_path))
     with Image.open(str(tmp_path / both['file'])) as img:
         assert img.getpixel((0, 0)) == (255, 255, 0)
+
+
+def test_a_second_table_that_is_a_picture_of_its_own_holds_the_emitter():
+    """ROCK SMASH's and ROCK BLAST's second table is no ramp: whether the light or the mesh's places read it is not decided."""
+    from PIL import Image
+    from moves import bd_particles
+    ramp = {'image': Image.new('RGBA', (256, 8)), 'wrap': 'clamp', 'name': 'a'}
+    own = {'image': Image.new('RGBA', (32, 32)), 'wrap': 'mirror', 'name': 'b'}
+    assert [bd_particles.picture_second(t) for t in ((ramp, ramp), (ramp, None), (None, None), (ramp, own))] == [False, False, False, True]
