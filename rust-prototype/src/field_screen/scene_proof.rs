@@ -2576,6 +2576,10 @@ fn nobody_stops_a_puzzle_walk() {
     clear_the_road(&mut events);
     assert_eq!(events.var_get(0x4020).ok(), Some(9999));
     assert!(events.flag_get(0x500) && events.flag_get(0x7FF) && !events.flag_get(0x800));
+    // (a walk that sets the count itself keeps it: one step left, so that its REPEL wears off on the walk's first)
+    events.var_set(0x4020, 1).unwrap();
+    clear_the_road(&mut events);
+    assert_eq!(events.var_get(0x4020).ok(), Some(1));
 }
 #[test]
 fn after_a_warp_the_player_is_asked_where_he_left_the_start_s_map() {
@@ -2922,9 +2926,11 @@ fn at_the_water(here: u8, ahead: u8, mounted: bool) -> bool {
 }
 /// Nobody stops a puzzle walk on its way: FireRed's REPEL count for the whole of it (VAR_REPEL_STEP_COUNT, the party's lead above every
 /// wild one) and every trainer beaten (their flags, 0x500 to 0x7FF). A battle met on a step ended the walk's line, its other presses were
-/// dropped and every later line began short.
+/// dropped and every later line began short. A count the walk's own beat set stands (a REPEL wearing off is what it walks for).
 fn clear_the_road(events: &mut firered_native_prototype::core::Events) {
-    events.var_set(0x4020, 9999).unwrap();
+    if events.var_get(0x4020).unwrap_or(0) == 0 {
+        events.var_set(0x4020, 9999).unwrap();
+    }
     for trainer in 0x500..0x800 {
         events.flag_set(trainer);
     }
