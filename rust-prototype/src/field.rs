@@ -2108,7 +2108,9 @@ pub(crate) mod tests {
         for _ in 0..200 {
             match vm.run(data, &core, state, 64).unwrap_or_else(|e| panic!("{statue}: {e}")) {
                 Step::Host(Host::SetMetatile { x, y, .. }) => cells.push(crate::Cell(i32::from(x), i32::from(y))),
-                Step::Host(_) => state.events.var_set(0x800d, 1).unwrap(),
+                Step::Host(_) => {
+                    state.events.var_set(0x800d, 1).unwrap();
+                }
                 Step::End => return cells,
                 Step::Budget => {}
             }
