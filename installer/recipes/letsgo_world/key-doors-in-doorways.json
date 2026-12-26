@@ -1,0 +1,7 @@
+{
+  "id": "key-doors-in-doorways",
+  "areas": ["t006r0326", "t007r0105", "t007r0801", "t009r0204", "t011r0402", "t011r0403", "t011r0404", "t011r0405", "t011r0406", "t011r0407", "t011r0408", "t011r0409", "t011r0410", "t011r0411"],
+  "changes": "Silph Co.'s card key doors stand in the rooms' own doorways; things on tables are drawn on them",
+  "gains": "No lone wall in Silph Co., each key room is shut by its own door, and balls on desks sit on the desks",
+  "at": "2.2.1"
+}
