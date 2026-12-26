@@ -2430,7 +2430,7 @@ pub(super) fn camera(
                         let eye = Vec3::from(p.eye);
                         Sighted { eye: frame.from_stage(eye), look: frame.from_stage(eye + Vec3::from(p.forward)), lens: p.fov.to_degrees() }
                     }).collect();
-                    if !o.sight.shot_with(&frames, &[], &ball_points(spot).map(|p| frame.from_stage(p)), &[], o.floor) {
+                    if !o.sight.shot_with(&frames, &[], &ball_points(spot).map(|p| frame.from_stage(p)), &[], &[], o.floor) {
                         return None;
                     }
                 }
@@ -3392,7 +3392,7 @@ impl Outdoor {
         let middle = at.iter().sum::<Vec3>() / at.len().max(1) as f32;
         let passes = |degrees: f32| {
             let turned = super::battle_sight::turned(&frames, middle, degrees);
-            self.sight.shot_with(&turned, &shown, points, &bodies, self.floor) && trainer.is_none_or(|(one, until)| self.sight.shot_with(&turned[..until], &[one], &[], &bodies, self.floor))
+            self.sight.shot_with(&turned, &shown, points, trainer.map(|t| t.0).as_slice(), &bodies, self.floor) && trainer.is_none_or(|(one, until)| self.sight.shot_with(&turned[..until], &[one], &[], &shown, &bodies, self.floor))
         };
         let Some(degrees) = super::battle_sight::turns().find(|d| passes(*d)) else { return (played, false) };
         if degrees != 0. {
