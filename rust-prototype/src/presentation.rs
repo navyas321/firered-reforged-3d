@@ -6816,7 +6816,9 @@ pub(super) fn animate(
         // Before the camera has drawn a frame (a game that starts in a trainer's sight) there is no picture to be out of: not
         // decided yet. The first frame frames the player, and the look is taken from the next.
         // Someone who walked in the script (BLUE on Nugget Bridge) is framed from his first line on, as a sighting's trainer is.
-        let walker = walker_after(talk_walker(field.came(), s.game.dialogue.is_some(), field.active()), &mut viewed, false, field.active());
+        // Else the one RED pressed, a person and not a thing: who he talks to is framed as one who walked to him is.
+        let pressed = Some(field.spoken_to()).filter(|&id| s.world.map(&s.game.map).npcs.iter().any(|n| n.local_id == id && !firered_native_prototype::actors::Data::is_inanimate(&n.graphics)));
+        let walker = walker_after(talk_walker(field.came().or(pressed), s.game.dialogue.is_some(), field.active()), &mut viewed, false, field.active());
         *look = next_look(*look, focus.map(|f| f.0), rig.0.is_some(), field.active(), walker, |id| {
             field.actors.displayed(id).is_some_and(|(at, _)| !in_picture(&camera.0, head_of(&scenery, p.letsgo_scenery, &s.game.map, at)))
         });
@@ -6828,22 +6830,31 @@ pub(super) fn animate(
         // (a box of two eyes slides between them as he walks it: by where he is drawn, not by the cell's step)
         let boxed = made.and_then(|_| firered_native_prototype::riding::camera_in(&s.world.map(&s.game.map).cameras, s.game.position)).map(|c| c.seen(s.displayed.z + 0.5));
         let wanted = boxed.zip(row).map_or([0.; 6], |(c, row)| box_adds(&c, row, pitch - firered_native_prototype::riding::camera_pitch(p.pitch, Some(row)) - sky_pitch));
-        // (never to a view a piece stands in: both heads are looked for from the turned eye as it is drawn, the box's additions in)
-        let turn = pair.map_or(0., |(at, _)| {
+        // The view both are seen in (talk_view), asked of the eye as it will be drawn, the camera box's own additions in.
+        let (turn, rise, nearer) = pair.map_or((0., 0., 0.), |(at, _)| {
             let red = head_of(&scenery, p.letsgo_scenery, &s.game.map, [s.displayed.x, s.displayed.z]);
             let other = head_of(&scenery, p.letsgo_scenery, &s.game.map, at);
-            pair_turn_seen(p.angle + wanted[5], [s.displayed.x, s.displayed.z], at, |turn| {
-                solid.as_deref().filter(|_| made.is_some()).is_none_or(|solid| {
-                    let eye = drawn_eye([red, other], p.angle + turn, pitch, frame_boom, wanted, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
-                    heads_seen(|cell| solid.tops.get(&cell).copied(), eye, &[red, other])
-                })
-            })
+            let tops = solid.as_deref().filter(|_| made.is_some());
+            let [add_pitch, add_boom, add_fov, add_up, add_south, add_angle] = wanted;
+            let aim = sighting_goal(red + Vec3::new(0., add_up, add_south), other);
+            let lens = firered_native_prototype::riding::camera_fov(row) + add_fov;
+            let (turn, up, boom) = talk_view(pitch, frame_boom, pair_turn(p.angle + wanted[5], [s.displayed.x, s.displayed.z], at), |turn| {
+                clear_boom_up_to(&s.world, &s.game.map, &scenery, p.letsgo_scenery && !scenery.scenes.is_empty(), aim, boom_direction(p.angle + turn + add_angle, pitch + add_pitch), frame_boom + add_boom) - add_boom
+            }, |turn, up, boom| {
+                let eye = drawn_eye([red, other], p.angle + turn, up, boom, wanted, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
+                both_seen(|cell| tops.and_then(|solid| solid.tops.get(&cell).copied()), super::battle_sight::View { eye, look: aim, lens }, [red, other])
+            });
+            (turn, up - pitch, boom - frame_boom)
         });
         rig.4 += (turn - rig.4) * (1. - (-4. * time.delta_secs().min(0.1)).exp());
         // (walking over a join is no cut: the camera eases from one box to the next)
         let snap = cut || rig.0.is_none() || rig.2 != s.game.map && !(shift.is_changed() && shift.0 != Vec3::ZERO);
         let part = if snap { 1. } else { 1. - (-8. * time.delta_secs().min(0.1)).exp() };
-        for (held, wanted) in rig.5.iter_mut().zip(wanted) {
+        // (a talk's rise and drawing in ease in with the box's figures, and out again when the talk ends)
+        let mut framed = wanted;
+        framed[0] += rise;
+        framed[1] += nearer;
+        for (held, wanted) in rig.5.iter_mut().zip(framed) {
             *held += (wanted - *held) * part;
         }
         let [add_pitch, add_boom, add_fov, add_up, add_south, add_angle] = rig.5;
