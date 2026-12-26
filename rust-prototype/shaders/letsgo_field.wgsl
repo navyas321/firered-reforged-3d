@@ -594,7 +594,9 @@ fn object_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     }
     // In light, once, as the ground, the cliffs and the crowns take theirs: to the power 2.2 first it was about laid on twice, and a
     // sign's board in a tree's shadow came out almost black where Let's Go's stays brown.
-    let base = col * mix(lg.shadow.rgb, vec3<f32>(1.0), object_lit(l));
+    // One shade, not two (`one_shade`): a face AutoShadow has taken toward its ShadowColor is not taken again by the light's shade colour.
+    let taken = select(0.0, auto_shade(normalize(in.world_normal)), fade_data.f.x < 1.0);
+    let base = col * mix(lg.shadow.rgb, vec3<f32>(1.0), max(object_lit(l), taken));
     return (base + col * lg.deep.rgb * high * l.open) * (l.full / lg.light_ref);
 }
 
