@@ -437,10 +437,15 @@ def test_one_turned_from_both_sides_of_him_says_that_firered_has_them_side_by_si
     parts = {"Made_OnTransition": [("setobjectxyperm", (2, 1), (2, 4), (2, 5)), ("end",)],
              "Made_EventScript_West": [move(1, "Made_Movement_Turn"), ("end",)],
              "Made_EventScript_East": [move(1, "Made_Movement_Turn"), ("end",)],
-             "Made_Movement_Turn": [0x01, 0x62, 0xFE]}
+             "Made_Movement_Turn": [0x30, 0xFE]}
     fr = wide(npcs=[{"local_id": 1, "at": [8, 8], "script": "0x0"}],
               coords=[{"at": [3, 5], "script": "Made_EventScript_West"}, {"at": [5, 5], "script": "Made_EventScript_East"}])
     made = anchors.Anchored({"npc:1": (14, 10), "trigger:3,5": (8, 5), "trigger:5,5": (12, 5)}, {}, [])
     walked = {(x, y) for x in range(17) for y in range(13)}
     laid = walks.lay(walks.read(fr, build(parts)), fr, {"walked": walked, "spots": []}, made)
     assert [w.get("turned_beside") for w in laid.walks if w["actor"] == 1] == [True]
+    # (a list that only waits, or puts a mark over his head, is never swapped for a step)
+    for other in ([0x1A, 0xFE], [0x62, 0xFE]):
+        parts["Made_Movement_Turn"] = other
+        laid = walks.lay(walks.read(fr, build(parts)), fr, {"walked": walked, "spots": []}, made)
+        assert not any("turned_beside" in w for w in laid.walks), other
