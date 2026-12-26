@@ -558,6 +558,7 @@ def lay(files, infos, out_dir):
                 e.pop('lit', None)
                 continue
             words, further = e.pop('said', None), e.pop('pictures', {})
+            squared = e.pop('squared', False)
             if 'shift' in e:
                 sampled(e['picture'], infos.get(name, {}), out_dir)
                 sampled(e['picture']['second'], infos.get(name, {}), out_dir)
@@ -580,13 +581,13 @@ def lay(files, infos, out_dir):
                 continue
             apart = {k: v for k, v in (words or {}).items() if 'BlendType' not in k}
             if apart == (words or {}):
-                draw_picture(name, e, words, further, infos.get(name, {}), out_dir)
+                draw_picture(name, e, words, further, infos.get(name, {}), out_dir, squared)
                 continue
             # D-1713: a card the joined pictures would leave with a straight edge keeps its picture as without the join.
             kept = copy.deepcopy(e)
-            draw_picture(name, e, words, further, infos.get(name, {}), out_dir)
+            draw_picture(name, e, words, further, infos.get(name, {}), out_dir, squared)
             if card(e) and shows_at_border(name, e, out_dir):
-                draw_picture(name, kept, apart, further, infos.get(name, {}), out_dir)
+                draw_picture(name, kept, apart, further, infos.get(name, {}), out_dir, squared)
                 if not shows_at_border(name, kept, out_dir):
                     e.clear()
                     e.update(kept)
@@ -646,7 +647,19 @@ def bend_join(e, words, further, infos, out_dir):
         picture['scale'] = saved(Image.merge('RGBA', (*[grey(product)] * 3, grey(product))), name + '-scale')
 
 
-def draw_picture(name, e, words, further, infos, out_dir):
+def _squared(picture, out_dir):
+    """The picture `picture` with every channel times itself, in its own copy under made/pictures."""
+    from PIL import Image
+    stem = picture['file'].rsplit('/', 1)[-1][:-len('.png')]
+    rel = 'made/pictures/%s-squared.png' % stem
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    with Image.open(os.path.join(out_dir, picture['file'])) as img:
+        channels = img.convert('RGBA').split()
+    Image.merge('RGBA', [c.point([round(v * v / 255) for v in range(256)]) for c in channels]).save(os.path.join(out_dir, rel))
+    picture.update(file=rel, linear=True)
+
+
+def draw_picture(name, e, words, further, infos, out_dir, squared=False):
     """The picture of one emitter `e` of the particle file `name`, as its block's `words` say (`lay`)."""
     picture = e['picture']
     if two_colours(e):      # a record with no word of its own
@@ -657,6 +670,8 @@ def draw_picture(name, e, words, further, infos, out_dir):
     for one in (picture, picture.get('second')):
         if one:
             sampled(one, infos, out_dir, mixed)
+    if squared:      # its program takes the picture times itself (lg_program.squares)
+        _squared(picture, out_dir)
     if words:
         if any('BlendType' in k for k in words):      # the file says how its pictures join: none is picked for it
             mask, shapes = None, ()
