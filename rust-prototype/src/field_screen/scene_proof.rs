@@ -359,6 +359,17 @@ fn after_the_hall_of_fame_the_player_and_a_person_still_never_share_a_cell() {
 fn step_stands(graphics: &str, floor: bool) -> bool {
     floor || matches!(graphics, "OBJ_EVENT_GFX_HO_OH" | "OBJ_EVENT_GFX_LUGIA" | "OBJ_EVENT_GFX_SEAGALLOP")
 }
+/// Whether the one a script last moved can be who a box's name tag names: the ferry it sails is nobody (BILL's words on the way
+/// were judged on the ship, out on the water).
+fn may_be_the_speaker(graphics: &str) -> bool {
+    graphics != "OBJ_EVENT_GFX_SEAGALLOP"
+}
+
+#[test]
+fn the_ferry_is_nobody_s_speaker() {
+    assert!(may_be_the_speaker("OBJ_EVENT_GFX_BILL") && !may_be_the_speaker("OBJ_EVENT_GFX_SEAGALLOP"));
+}
+
 /// Whether a `water` goal holds of one: on a made place he stands on water; FireRed's own maps are the measure and are not asked
 /// (Cinnabar's ferry lies past its map's edge, where no cell has a behaviour).
 fn stands_wet(made: bool, water: bool) -> bool {
@@ -1411,7 +1422,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                     }
                 }
                 let speaker = sim.game.dialogue.as_ref().map(|d| &d.0).filter(|tag| !tag.is_empty()).zip(field.came().or(Some(field.selected).filter(|&id| id != 0)));
-                if let Some((tag, id)) = speaker.filter(|(tag, id)| looked.insert((tag.to_string(), *id))) {
+                let man = |id: u16| field.actors.actors.iter().find(|a| a.object.local_id == id).is_none_or(|a| may_be_the_speaker(&a.object.graphics));
+                if let Some((tag, id)) = speaker.filter(|(tag, id)| man(*id) && looked.insert((tag.to_string(), *id))) {
                     let folder = std::env::var_os("FR3D_WORLD_ZONES").map(std::path::PathBuf::from);
                     let at = here.iter().find(|p| p.0 == id).map(|p| p.1);
                     if let (Some(folder), Some(at)) = (folder, at) {
