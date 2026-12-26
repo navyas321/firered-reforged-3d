@@ -3615,6 +3615,11 @@ pub(super) fn update(
                         };
                         let at = thing.map_or(at, |t| [at[0] + t.shift.x, at[1] + t.shift.y]);
                         transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::furniture_plan::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
+                        // The boat floats: its water line (in the model) is the water's surface, not the sea's bed.
+                        if root.key == firered_native_prototype::people_models::BOAT_KEY {
+                            let sea = scenery.zones.get(&s.game.map).and_then(|m| firered_native_prototype::world_zone::float_level(m, at[0], at[1]));
+                            transform.translation.y = sea.unwrap_or_else(|| scenery.surface(p.letsgo_scenery, &s.game.map, at[0], at[1]));
+                        }
                         // A cut tree stands as its layer says (D-1743): off its cell's middle, and turned.
                         let mut posed = 0.;
                         if let Some(laid) = s.world.laid.as_deref().filter(|_| thing.is_some() && root.key.starts_with("kit_cut_tree")) {
@@ -3667,6 +3672,12 @@ pub(super) fn update(
                         }
                         // One who lies asleep never turns to the player (people_models::lies_asleep): as FireRed's map places it, facing down.
                         let facing = if root.asleep { firered_native_prototype::Cell(0, 1) } else { facing };
+                        let facing = if root.key == firered_native_prototype::people_models::BOAT_KEY {
+                            let (x, z) = firered_native_prototype::people_models::boat_heading((facing.0, facing.1));
+                            firered_native_prototype::Cell(x, z)
+                        } else {
+                            facing
+                        };
                         // A turn where FireRed snaps (PA-5), over about the player's own turning time.
                         let goal = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32) + posed);
                         // Last frame's lean of a wave is taken off before the turn is blended, so it does not pile up.
