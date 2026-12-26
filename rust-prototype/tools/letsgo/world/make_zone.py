@@ -4299,6 +4299,9 @@ def ruled_trees(rows, zone):
     return sorted(row), [r for r in rows if r['what'] != 'tree' or tuple(r['cell']) not in row]
 
 
+WALL_HIGH = 1.2      # cells: the height of made_gates' dress_wall block
+
+
 def made_blocked(rows, zone, pieces, log, hops=None):
     """(pieces, files) for the layers' `blocked` rows: nothing blocks unseen. In a town or on a route a tree is the town's tree and a fence, rock,
     bush or wall Let's Go's own length of it, joined in runs; in a room or a cave each is that kind's wall block (a fence keeps its own length).
@@ -4320,6 +4323,18 @@ def made_blocked(rows, zone, pieces, log, hops=None):
     wet = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '~'
     dry = lambda x, z: not any(wet(x + dx, z + dz) for dx, dz in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)))
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+    # A room's wall with floor someone walks north of it is stood as a wall across a room (made_rooms.PARTITION): a taller one hid him.
+    made_shut = {tuple(r['cell']) for r in rows}
+    seen_over = {(x, z) for x, z in made_shut if zone.get('kind') == 'room' and 0 < z <= len(cells) and x < len(cells[z - 1])
+                 and cells[z - 1][x] in '.~' and (x, z - 1) not in made_shut}
+    # the whole wall with it: two heights in one wall read as steps (BUG-20759543)
+    walls_of_ours, todo = {tuple(r['cell']) for r in rows if r['what'] == 'wall'}, list(seen_over)
+    while todo:
+        x, z = todo.pop()
+        for near in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+            if near in walls_of_ours and near not in seen_over:
+                seen_over.add(near)
+                todo.append(near)
     desks = sorted((tuple(r['cell']) for r in rows if r['what'] == QUIZ_DESK_ROW), key=lambda c: (c[1], c[0]))
     while desks:
         x, z = desks.pop(0)
@@ -4406,7 +4421,7 @@ def made_blocked(rows, zone, pieces, log, hops=None):
                 worn_material = beside_material(pieces.world, zone['zone'], [(x, z)], height(x, z)) or worn_material
             made = worn_material and pieces.worn_rule('dress_wall', zone['zone'], worn_material)
             if made and what == 'wall' and not outdoor:      # a wall of ours is one piece a straight run, not a block a cell (BUG-20759543)
-                walls.setdefault(round(height(x, z), 2), []).append((x, z))
+                walls.setdefault((round(height(x, z), 2), (x, z) in seen_over), []).append((x, z))
                 continue
             if made:
                 out.append(dict(model=made[0], at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1]))
@@ -4427,12 +4442,12 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         for (x, z), turn, scale in made_edges.through(cells, edge['length']):
             h = height(min(int(x), len(zone['cells'][0]) - 1) if 'heights' in zone else 0, min(int(z), len(zone['cells']) - 1) if 'heights' in zone else 0)
             out.append(dict(model=edge['model'], at=[x, round(h + edge.get('lift', 0), 4), z], turn=turn, scale=[scale, 1, 1]))
-    for level, cells_ in sorted(walls.items()):      # a run breaks where the floor's height changes
+    for (level, low), cells_ in sorted(walls.items()):      # a run breaks where the floor's height or the wall's changes
         for run, turn in runs(cells_):
             worn_material = beside_material(pieces.world, zone['zone'], run, level) or own_material(pieces.world, zone['zone'])
             made = pieces.worn_rule('dress_wall', zone['zone'], worn_material, len(run))
             out.append(dict(model=made[0], at=[sum(c[0] for c in run) / len(run) + 0.5, level, sum(c[1] for c in run) / len(run) + 0.5],
-                            turn=turn, scale=[1, 1, 1]))
+                            turn=turn, scale=[1, round(made_rooms.PARTITION / WALL_HIGH, 4) if low else 1, 1]))
             files.update([made[0], *made[1]])
     return out, files
 
@@ -4729,8 +4744,10 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
                 beside = [stand.surface(triangles(model, zone['origin']), x + dx + 0.5, z + dz + 0.5, floor + 0.2, floor + 1.5)
                           for dx, dz in ((-1, 0), (1, 0), (0, -1), (0, 1))]
                 found = max((b for b in beside if b), key=lambda b: b[2], default=None)
-            if not found:
-                log('world: nothing beside %s to make a stand of' % (cell,))
+            if not found:      # nothing to copy: a low stone block of our own
+                made = pieces.by_rule('plinth')
+                out.append(dict(model=made[0], at=[x + 0.5, floor, z + 0.5], turn=0, scale=[1, 1, 1]))
+                files.update([made[0], *made[1]])
                 continue
             data, _ = zone_glb(stand.stand(model, found[0], found[1], found[2] - floor), materials, pictures, 'piece', {'piece': (0, 0, 1, 1)})
             uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]

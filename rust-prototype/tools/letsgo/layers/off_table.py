@@ -30,6 +30,64 @@ def off(place, layer, zone):
     return out
 
 
+LIES_ON = 'what the thing lies on'      # layers/plan.py's word for a cell the maker stands a table in (make_zone.LIES_ON)
+STEPS = ((1, 0), (-1, 0), (0, 1), (0, -1))
+
+
+def _whole(floor, cell):
+    """Whether the floor without `cell` stays joined among the cells beside it."""
+    rest = floor - {cell}
+    beside = [(cell[0] + dx, cell[1] + dy) for dx, dy in STEPS if (cell[0] + dx, cell[1] + dy) in rest]
+    if not beside:
+        return False
+    reached, todo = {beside[0]}, [beside[0]]
+    while todo:
+        x, y = todo.pop()
+        for dx, dy in STEPS:
+            to = (x + dx, y + dy)
+            if to in rest and to not in reached:
+                reached.add(to)
+                todo.append(to)
+    return set(beside) <= reached
+
+
+def stand_under(world, maps):
+    """A thing off() names that would lie on the made floor: its cell is shut and the maker stands a table there, unless the floor would part.
+    (On a shut cell it is drawn on the top of what stands there.) -> [report line]."""
+    said = []
+    for name in sorted(os.listdir(os.path.join(world, 'layers'))):
+        path = os.path.join(world, 'layers', name)
+        if not name.endswith('.json'):
+            continue
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+        count = len(said)
+        for layer in [data] + data.get('also', []):
+            zone_path = os.path.join(world, 'zones', '%s.json' % layer.get('zone'))
+            place = maps.get(layer.get('firered'))
+            if not place or not place.get('tiles') or not os.path.exists(zone_path):
+                continue
+            with open(zone_path, encoding='utf-8') as f:
+                zone = json.load(f)
+            walked = {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c == '.'}
+            stood = []
+            for ident, _, cell in off(place, layer, zone):
+                rows = layer.setdefault('blocked', [])
+                here = [b for b in rows if tuple(b['cell']) == cell]
+                if cell not in walked or any(b['what'] not in ('under',) for b in here):
+                    continue
+                if not here and not _whole(walked - {tuple(b['cell']) for b in rows}, cell):
+                    continue
+                layer['blocked'] = [b for b in rows if tuple(b['cell']) != cell] + [{'cell': list(cell), 'what': LIES_ON}]
+                stood.append('npc:%d' % ident)
+            if stood:
+                said.append('%s: a stand is made under %s' % (layer['firered'], ', '.join(stood)))
+        if len(said) > count:
+            with open(path, 'w', encoding='utf-8', newline='\n') as f:
+                json.dump(data, f, separators=(',', ':'))
+    return said
+
+
 def main(folder):
     made = os.path.join(folder, 'assets', 'letsgo', 'world')
     with open(os.path.join(folder, 'data', 'world.json'), encoding='utf-8') as f:

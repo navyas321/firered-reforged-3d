@@ -13,6 +13,7 @@ import audience
 import close
 import gates
 import met
+import off_table
 import own_people
 import pads
 import poses
@@ -37,6 +38,7 @@ def lay(world, data, read, rows=alias.ROWS, only=None):
     mine += anchors.off_rocks_world(world)      # last: the passes above place people too
     mine += gates.off_gates_of(world, maps) + gates.apart_of(world)
     mine += anchors.flanked_world(world, maps)      # after the passes that move a person
+    mine += off_table.stand_under(world, maps)
     mine += poses.lay(world, maps) + audience.lay(world) + unseen_walls.lay(world, maps)
     gates.mark_ours(world)      # after every pass that places a piece
     return "\n".join([plan.report(got)] + left + mine)
