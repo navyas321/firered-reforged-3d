@@ -32,6 +32,14 @@ pub fn smoke_effect(funnel: [f32; 3]) -> crate::world_effects::Placed {
     crate::world_effects::Placed { name: SMOKE_EFFECT.to_owned(), at: funnel, turn: 0., scale: [1.; 3] }
 }
 
+/// Let's Go's own water at her side and behind her in that scene.
+pub const WAKE_EFFECT: &str = "ev0440_WaterSplash";
+
+/// That water at her model's own place.
+pub fn wake_effect(ship: [f32; 3]) -> crate::world_effects::Placed {
+    crate::world_effects::Placed { name: WAKE_EFFECT.to_owned(), at: ship, turn: 0., scale: [1.; 3] }
+}
+
 /// Task_SSAnneFinish's wait, in frames.
 pub const FINISH_FRAMES: u32 = 40;
 /// The boat has gone when its x on the screen is below this (pixels).
@@ -207,6 +215,13 @@ mod tests {
     fn she_smokes_with_let_s_go_s_effect_at_her_funnel() {
         let smoke = smoke_effect([3., 8., 25.]);
         assert_eq!((smoke.name.as_str(), smoke.at, smoke.turn, smoke.scale), ("ev0440_ShipSmoke", [3., 8., 25.], 0., [1.; 3]));
+    }
+
+    /// Her wake is Let's Go's own effect of her leaving scene, at her model's place: no flat box of ours.
+    #[test]
+    fn her_wake_is_let_s_go_s_effect_at_her_model() {
+        let wake = wake_effect([3., 0., 25.]);
+        assert_eq!((wake.name.as_str(), wake.at, wake.turn, wake.scale), ("ev0440_WaterSplash", [3., 0., 25.], 0., [1.; 3]));
     }
 
     /// A camera on the player puts a boat on the player's own tile at the screen's middle and each tile to its right 16 pixels on.
