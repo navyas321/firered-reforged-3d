@@ -5317,17 +5317,25 @@ def test_navel_rock_wears_the_cave_s_pieces_under_a_grey_stone_s_picture(tmp_pat
     assert at('kept') == (10, 20, 60, 255)
 
 
-def test_grass_on_bare_stone_lies_in_the_brown_ground_and_stands_its_tufts(monkeypatch):
-    """Mt. Ember (37..39,10): FireRed's three grass cells wore the mountain dress's floor, Victory Road's cave floor, grey with no grass."""
+def test_grass_on_a_mountain_lies_on_let_s_go_s_lawn_and_stands_its_tufts(monkeypatch):
+    """Mt. Ember: FireRed's grass cells wore the mountain dress's floor (grey cave stone); then, on the reading that they are grass on bare stone,
+    the place's brown ground, and the tufts stood on bare earth. FireRed's own tiles draw them as green lawn (only its paths are bare): they wear
+    the routes' lawn."""
     with open(make_zone.DRESS, encoding='utf-8') as f:
-        entry = json.load(f)['kinds']['mountain']
+        table = json.load(f)
+    entry = table['kinds']['mountain']
     assert entry['tuft']['from'] == 'road003'
-    assert entry['tuft']['material'] == 'grass08_3_com'      # a material of road003's own: any other name stands no tuft and says nothing
-    monkeypatch.setattr(make_zone, 'edge_source', lambda *a: None)
+    assert entry['lawn'] == dict(zip(('from', 'material'), (table['kinds']['route']['from'], table['kinds']['route']['floor'])))
+    lawn = dict(materials=[dict(name='grass01_com_soil01_com')])
+    monkeypatch.setattr(make_zone, 'edge_source', lambda r, w, k, asked: (lawn, 'settings', 'textures') if asked.get('material') == entry['lawn']['material'] else None)
     monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [('brown', {'rock': (3, None, 1.0)})])
     monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: (None, None, 'falls'))
+    monkeypatch.setattr(make_zone, 'material_of', lambda model, name: 0 if model is lawn and name == entry['lawn']['material'] else None)
+    monkeypatch.setattr(make_zone, 'worn_of', lambda world, model, settings, texdir, found: ('green', 7, 0.5))
+    monkeypatch.setattr(make_zone, 'let_go', lambda source: None)
+    monkeypatch.setattr(make_zone.made_land, 'sample', lambda model, wanted: ('uv', 'rows'))
     worn = make_zone.ground_wear('romfs', 'world', 'work', entry, dict(edges={}))
-    assert [(d, w['grass']) for d, w in worn if 'grass' in w] == [('brown', (3, None, 1.0))]
+    assert [(d, w['grass']) for d, w in worn if 'grass' in w] == [('green', (7, 'rows', 0.5))]
     zone = dict(zone='isle', kind='route', cells=['.....'], floor=['rgggr'], floor_kinds={'g': 'grass', 'r': 'rock'})
     out = make_zone.dressed(zone, dict(floor={'ground': 'g'}, wall='w', tuft=('t', 0.01)), ground=False)
     assert sorted(int(r['at'][0]) for r in out if r['model'] == 't') == [1, 1, 2, 2, 3, 3]
