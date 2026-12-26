@@ -1205,6 +1205,20 @@ def test_a_primitive_colour_is_said_unread_where_the_colour_is_the_particles_own
     assert unread == set()
 
 
+def test_a_primitive_colour_of_the_alpha_dims_by_the_particles_own_alpha():
+    # the shader's own name for channel 3 is ALPHA (`_COLORPRIMITIVECHANNEL_ALPHA`): the particle's alpha stands where its colour would
+    e, unread = {'own_colours': True, 'tint': [[0.0, 1.0, 0.2, 0.2]], 'tint_alpha': [[0.0, 0.5], [1.0, 0.0]]}, set()
+    bd_particles.primitive(e, {'_ColorPrimitiveChannel': 3.0}, unread)
+    assert not unread and e['tint'] == [[0.0, 0.5, 0.5, 0.5], [1.0, 0.0, 0.0, 0.0]] and e['tint_alpha'] == [[0.0, 0.5], [1.0, 0.0]]
+    plain, unread = {'own_colours': True}, set()
+    bd_particles.primitive(plain, {'_ColorPrimitiveChannel': 3.0}, unread)
+    assert not unread and 'tint' not in plain
+    for floats in ({'_ColorPrimitiveChannel': 3.0, '_ColorPrimitiveExpression': 1.0}, {'_ColorPrimitiveChannel': 3.0}):
+        other, unread = {} if floats.get('_ColorPrimitiveExpression') is None else {'own_colours': True}, set()
+        bd_particles.primitive(other, floats, unread)
+        assert unread == {'primitive colour'}, floats
+
+
 def test_the_reader_reads_a_primitive_colour_of_one():
     both = custom(color0={'minMaxState': 0, 'maxColor': one_colour(0.8, 0.6, 0.4), 'maxGradient': white_gradient()})
     e = bd_particles.emitter('made', system(CustomDataModule=both), {'_ColorTextureExpression': 2.0, '_ColorPrimitiveChannel': 1.0})
