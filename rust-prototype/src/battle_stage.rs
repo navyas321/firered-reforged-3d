@@ -2871,8 +2871,18 @@ fn outdoor_arc(o: &Outdoor, screen: &battle_screen::Screen, frame: Frame) -> f32
     let subjects: Vec<(Vec3, f32)> = places.iter().map(|&(at, _, height)| (at, height)).collect();
     let cards = local.double.then(|| card_columns_for(window_size().0, window_size().1));
     let range = arc_range(local);
+    // (asked of the eye as it will be drawn: the wide view's own table of distances, made with the arc's whole range open; the
+    // caller sets the room to what this answers)
+    battle_strip::set_arc_room(range);
+    let people: Vec<Body> = places.iter().skip(local.count()).map(|&(at, _, height)| Body::new(at, height, Some(PERSON_RADIUS))).collect();
+    let table = arc_table(local, &subjects[..local.count()], &people, cards.as_ref());
     let view = |degrees: f32| {
-        let (eye, look) = main_view(arc_eye(local, degrees, range), local.aim(), &subjects, cards.as_ref());
+        let along = degrees - table.near;
+        let (eye, look) = if (0. ..=table.far).contains(&along) {
+            arc_view(&table, local, along, 0., &subjects[..local.count()])
+        } else {
+            main_view(arc_eye(local, degrees, range), local.aim(), &subjects, cards.as_ref())
+        };
         Sighted { eye: frame.from_stage(eye), look: frame.from_stage(look), lens: local.lens() }
     };
     // (the arc is one shot: each step is asked with the step it comes from, so no face stands between them either)
