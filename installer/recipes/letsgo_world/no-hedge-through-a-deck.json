@@ -1,0 +1,7 @@
+{
+  "id": "no-hedge-through-a-deck",
+  "areas": "all",
+  "changes": "No hedge stands in the cells under a harbour house and its plank deck",
+  "gains": "No bush grows through the deck behind a ferry house",
+  "at": "2.2.3"
+}

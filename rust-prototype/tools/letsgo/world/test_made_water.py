@@ -160,3 +160,11 @@ def test_a_cave_s_rock_is_no_low_shore_of_a_fall_s_pool():
     # under its own bed, and the fall's water ran into the ground half way down.
     zone = dict(kind='cave', cells=['##~#', '##~#'], heights=[[0, 100, 69, 0], [0, 100, 69, 0]])
     assert made_water.levels(zone) == {(2, 0): 0.69, (2, 1): 0.69}
+
+
+def test_a_pond_of_a_few_cells_is_solid_up_to_its_bank():
+    """Every corner of a small pond touches land, so all of it faded to the grass under it (BUG-5e1a7bba)."""
+    zone = dict(cells=['....', '.~~.', '.~~.', '....'], heights=[[0] * 4 for _ in range(4)], origin=[0, 0])
+    sheet, _ = made_water.shapes(zone, {(1, 1), (2, 1), (1, 2), (2, 2)}, lies={c: 0.1 for c in ((1, 1), (2, 1), (1, 2), (2, 2))})
+    assert {a for _, _, a in sheet} == {made_water.ALPHA}
+
