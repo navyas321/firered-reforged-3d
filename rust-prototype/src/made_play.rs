@@ -359,6 +359,21 @@ pub(super) fn image_of(kit: &mut Kit, server: &AssetServer, root: &str, picture:
         .clone()
 }
 
+/// How far ahead of the lens Brilliant Diamond's screen cards stand: nearer than any Pokemon.
+const SCREEN_DEPTH: f32 = 0.3;
+
+/// A card of the screen view (200 cm tall, x right, y up, the middle at 0) as one `depth` metres ahead of a lens of `fov` radians:
+/// it fills the same share of the picture at any lens. On a window wider than 16:9 (`aspect`) it grows with the window, so the
+/// 16:9 box always covers it.
+fn in_view(s: &mut made_move::Sprite, fov: f32, aspect: f32, depth: f32) {
+    let by = depth * (fov * 0.5).tan() * (aspect * 9. / 16.).max(1.);
+    let place = |p: [f32; 3]| [p[0] * by, p[1] * by, depth];
+    s.pos = place(s.pos);
+    s.size = s.size.map(|v| v * by);
+    s.deep *= by;
+    s.strip.iter_mut().for_each(|point| point.0 = place(point.0));
+}
+
 /// How a particle's quad stands: facing the eye (`eye`: the camera's turn) and turned by its own turn; `flat` in the ground
 /// plane; `upright` facing the eye and staying upright; `stretched` with its long side along its flight, rolled about it to the eye (still: up).
 /// `pivot` moves it by shares of its size; `quarter` turns the picture's across to run along its length.
@@ -613,7 +628,21 @@ pub(super) fn draw(
     }
 
     // The particles, on the entities of the frame before as far as they go.
+    let (fov, aspect) = match &*camera.1 {
+        Projection::Perspective(p) => (p.fov, p.aspect_ratio),
+        _ => (42_f32.to_radians(), 16. / 9.),
+    };
+    // Behind the Pokemon: just before the plane the back colour lies on.
+    let behind = {
+        let (eye, forward) = (camera.0.translation, *camera.0.forward());
+        let battlers = [0, 1].map(|who| ((layout.battler(sides[who]) - eye).dot(forward), heights[who]));
+        super::move_screen::tint_distance(true, &battlers, super::battle_strip::back_room()) - 0.01
+    };
     let drawn = m.sprites(frame, anchor).into_iter().map(|mut s| {
+        if s.view {
+            let depth = if s.behind { behind } else { SCREEN_DEPTH };
+            in_view(&mut s, fov, aspect, depth);
+        }
         if s.lens {
             through_lens(&mut s.pos, &mut s.along, &mut s.strip, &camera.0);
         }
@@ -647,11 +676,25 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
     let quad = made.quad.get_or_insert_with(|| meshes.add(card_mesh())).clone();
     // How many particles of each emitter have been ordered from their file's place.
     let mut ordered: HashMap<(String, usize), usize> = HashMap::new();
+    // Let's Go lays a file's parts in the order it lists them: where the covering cards of each file stand, for the lights listed
+    // after them.
+    let mut covers: HashMap<String, Vec<(usize, f32)>> = HashMap::new();
+    let mut sprites: Vec<_> = sprites.collect();
+    for (s, files) in &mut sprites {
+        let Some(emitter) = files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
+        toward_eye(s, emitter.toward_eye, turned);
+        if !s.screen && s.blend == Blend::Over && emitter.picture.is_some() {
+            let depth = (turned.inverse() * (Vec3::from(s.pos) - camera.translation)).z;
+            covers.entry(s.file.clone()).or_default().push((s.emitter, depth));
+        }
+    }
     for (mut s, files) in sprites {
         let Some(emitter) = files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
         let Some(picture) = emitter.picture.as_ref() else { continue };
-        toward_eye(&mut s, emitter.toward_eye, turned);
         let strip = !s.strip.is_empty();
+        // A card of added light (not a mesh, not flat on the ground, not a trail) listed after a covering part of its file.
+        let added_light = !s.screen && matches!(s.blend, Blend::Add | Blend::Screen) && !strip && emitter.mesh.is_none() && emitter.draw != "flat";
+        let cover = if added_light { nearest_cover(&covers, &s.file, s.emitter) } else { None };
         // A card at the lens melts, where its emitter says how near (BILL's scene).
         let near = emitter.near_fade.map_or(1., |fade| made_move::near_fade_at(fade, camera.translation.distance(Vec3::from(s.pos))));
         let step = [s.rgba[0], s.rgba[1], s.rgba[2], s.rgba[3] * near].map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
@@ -741,7 +784,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let light = emitter.light.as_ref().filter(|_| emitter.mesh.is_some());
         // The shift now, in shares of the picture, where the worn picture only shifts it.
         let push: [f32; 2] = emitter.shift.map_or([0., 0.], |own| own.map(|v| v * s.bend));
-        let own = strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || soft > 0. || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        let own = strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || soft > 0. || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -783,10 +826,10 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     TwoColour { particle, picture: image, worn, shine, last, through: s.through, depth: depth.clone(), order: 0. }
             };
             let mut part = 0;               // an ordered part's number among its file's and emitter's
-            let material = if s.file_place.is_none() {
+            let material = if s.file_place.is_none() && cover.is_none() {
                 made.two.entry(state.clone()).or_insert_with(|| twos.add(build())).clone()
             } else {
-                let order = order_bias(camera, s.file_place, s.emitter, place.translation);
+                let order = order_bias(camera, s.file_place, cover, s.emitter, place.translation);
                 // (to the millimetre: a material is rewritten only where it changes)
                 let at = (order * 1000.).round() as i32;
                 let nth = ordered.entry((s.file.clone(), s.emitter)).or_default();
@@ -927,13 +970,19 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
     }
 }
 
-/// What is added to a part's view depth so that it is drawn in its file's turn: a file that holds a stretched mesh is ordered at the
+/// What is added to a part's view depth so that it is drawn in its file's turn. A card of added light listed after a part that
+/// covers (`cover`, `nearest_cover`) is drawn over that part's nearest card, the later listed the nearer. A file that holds a stretched mesh is ordered as a whole, at the
 /// view depth of the place it stands at, 0.01 m toward the lens for each emitter number (lower numbers first). The tubes' own places
 /// stand far up the beam, behind the lens in a shot at the target, and would draw them over the glow laid on it.
-fn order_bias(camera: &Transform, file_place: Option<[f32; 3]>, emitter: usize, own: Vec3) -> f32 {
-    let Some(place) = file_place else { return 0. };
+fn order_bias(camera: &Transform, file_place: Option<[f32; 3]>, cover: Option<f32>, emitter: usize, own: Vec3) -> f32 {
     let depth = |p: Vec3| (camera.rotation.inverse() * (p - camera.translation)).z;
+    let Some(place) = file_place else { return cover.map_or(0., |c| (c - depth(own)).max(0.) + 0.01 * emitter as f32) };
     depth(Vec3::from(place)) + 0.01 * emitter as f32 - depth(own)
+}
+
+/// The nearest view depth of the parts a file lists ahead of `emitter` that cover what is behind them; none where it lists none.
+fn nearest_cover(covers: &HashMap<String, Vec<(usize, f32)>>, file: &str, emitter: usize) -> Option<f32> {
+    covers.get(file)?.iter().filter(|(n, _)| *n < emitter).map(|(_, depth)| *depth).reduce(f32::max)
 }
 
 /// How large a particle's mesh is made: each of Let's Go's three sizes its own way (a beam grows ten times as long as it grows wide); a file of
@@ -979,12 +1028,30 @@ mod tests {
 
 
     /// HYPER BEAM's hit shot: the tubes' own places are behind the lens, the glow's on the target; the file's place orders both.
+    /// HYPER BEAM's burst: its file lists the light (`flash`, added) after the smoke that covers, and Let's Go lays it over the
+    /// clouds. By distance alone the clouds nearer the lens hid it.
+    #[test]
+    fn an_added_card_listed_after_a_covering_part_is_drawn_over_it() {
+        let camera = Transform::from_xyz(0., 1., 6.).looking_at(Vec3::new(0., 1., 0.), Vec3::Y);
+        let depth = |p: Vec3| (camera.rotation.inverse() * (p - camera.translation)).z;
+        let (smoke, light) = (Vec3::new(0., 1., 2.), Vec3::new(0., 1., -0.5));
+        let covers = std::collections::HashMap::from([("f".to_string(), vec![(3, depth(smoke)), (1, depth(light) - 1.)])]);
+        let drawn = |n, own: Vec3| depth(own) + super::order_bias(&camera, None, super::nearest_cover(&covers, "f", n), n, own);
+        assert!(drawn(6, light) > depth(smoke), "over the smoke listed ahead of it: {} under {}", drawn(6, light), depth(smoke));
+        // A card listed ahead of every covering part, or of another file, keeps its own depth.
+        assert_eq!(drawn(0, light), depth(light));
+        assert_eq!(super::nearest_cover(&covers, "other", 6), None);
+        // One already nearer than the cover stays where it is but for its place in the list.
+        let near = Vec3::new(0., 1., 4.);
+        assert!((drawn(6, near) - depth(near) - 0.06).abs() < 1e-4, "{}", drawn(6, near));
+    }
+
     #[test]
     fn the_parts_of_a_stretched_mesh_file_are_drawn_in_the_files_turn() {
         let camera = Transform::from_xyz(1.2, 0.2, 3.4).looking_at(Vec3::new(0., 0.1, 0.4), Vec3::Y);
         let depth = |p: Vec3| (camera.rotation.inverse() * (p - camera.translation)).z;
         let file = Some([0.; 3]);
-        let drawn = |file, n, own: Vec3| depth(own) + super::order_bias(&camera, file, n, own);
+        let drawn = |file, n, own: Vec3| depth(own) + super::order_bias(&camera, file, None, n, own);
         let (tail, target) = (Vec3::new(0., 0., 9.75), Vec3::ZERO);
         assert!((drawn(file, 8, tail) + 3.53).abs() < 0.005, "{}", drawn(file, 8, tail));
         assert!((drawn(file, 12, target) + 3.49).abs() < 0.005, "{}", drawn(file, 12, target));
@@ -1199,7 +1266,7 @@ mod tests {
             file_place: None,
             file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 1.], deep: 1., rgba: [1.; 4], cell: 0, turn: 0.5, blend: made_move::Blend::Over,
             second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
-            lens: false, strip: Vec::new(), lie: None, apart: None, bend: 1.,
+            lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1.,
         };
         let eyes = [Quat::IDENTITY, Quat::from_rotation_y(1.2)];
         let [a, b] = eyes.map(|eye| drawn("own", [0.; 3], false, &s, eye).rotation);
@@ -1213,7 +1280,7 @@ mod tests {
         made_move::Sprite {
             file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 1.], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: made_move::Blend::Over,
             second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
-            lens: false, strip: vec![([0.; 3], [1.; 4]), (tail, [1.; 4])], lie: None, apart: None, bend: 1., file_place: None,
+            lens: false, view: false, behind: false, strip: vec![([0.; 3], [1.; 4]), (tail, [1.; 4])], lie: None, apart: None, bend: 1., file_place: None,
         }
     }
 
@@ -1274,7 +1341,7 @@ mod tests {
             file_place: None,
             file: "f".into(), emitter: 0, pos: [0., 1., -3.], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: made_move::Blend::Over,
             second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
-            lens: false, strip: vec![([0., 0., 0.], [1.; 4])], lie: None, apart: None, bend: 1.,
+            lens: false, view: false, behind: false, strip: vec![([0., 0., 0.], [1.; 4])], lie: None, apart: None, bend: 1.,
         };
         super::toward_eye(&mut s, 30., Quat::IDENTITY);
         assert!((s.pos[2] + 2.7).abs() < 1e-5 && (s.strip[0].0[2] - 0.3).abs() < 1e-5, "{:?}", s.pos);
@@ -1293,7 +1360,7 @@ mod tests {
             file_place: None,
             file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 5.], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: made_move::Blend::Over,
             second: None, combine: made_move::Combine::Product, screen: false, along: Some([0., 0., -1.]), turn3: None, cut: false, erode: None, through: false, view_fade: None,
-            lens: false, strip: Vec::new(), lie: None, apart: None, bend: 1.,
+            lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1.,
         };
         let back = Vec3::new(0.335, 0.084, 0.938).normalize();
         let eye = Quat::from_rotation_arc(Vec3::Z, back);
@@ -1330,7 +1397,7 @@ mod tests {
                 made_move::Emitter { picture: Some(picture()), ..Default::default() },
                 made_move::Emitter { picture: Some(picture()), bend: Some([0.1, 0.1]), ..Default::default() }])]);
             let sprite = |emitter| made_move::Sprite { file_place: None, file: "f".into(), emitter, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
-                second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: true, view_fade: None, lens: false, strip: Vec::new(), lie: None, apart: None, bend: 1. };
+                second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: true, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1. };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite(0), &files), (sprite(1), &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), held_two.iter_mut(), held_bend.iter_mut(), (), (&depth, false, false));
@@ -1365,7 +1432,7 @@ mod tests {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
             let files = std::collections::HashMap::from([("mist".to_string(), vec![made_move::Emitter { picture: Some(picture), soft, ..Default::default() }])]);
             let sprite = made_move::Sprite { file_place: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend,
-                second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, strip: Vec::new(), lie: None, apart: None, bend: 1. };
+                second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1. };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&lent, fades, world_s));
@@ -1426,7 +1493,7 @@ mod tests {
             let files = std::collections::HashMap::from([("f".to_string(), vec![made_move::Emitter { picture: Some(picture), bend: Some([2., 2.]), bend_reach: 25., mesh: shape, ..Default::default() }])]);
             let line = if strip { vec![([0.; 3], [1.; 4]), ([0., 1., 0.], [1.; 4])] } else { Vec::new() };
             let sprite = made_move::Sprite { file_place: None, file: "f".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
-                second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, strip: line, lie: None, apart: None, bend: 1. };
+                second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: line, lie: None, apart: None, bend: 1. };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
@@ -1458,6 +1525,18 @@ mod tests {
     fn an_emitter_s_soft_distance_is_read_from_its_file() {
         let e: made_move::Emitter = serde_json::from_str(r#"{"soft":1.0}"#).unwrap();
         assert_eq!((e.soft, made_move::Emitter::default().soft), (Some(1.), None));
+    }
+
+    #[test]
+    fn a_screen_card_fills_the_same_share_of_the_picture_at_any_lens_and_window() {
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        for (aspect, size, up) in [(16. / 9., [1.0718, 0.5359], 0.2679), (21. / 9., [1.4067, 0.7034], 0.3517)] {
+            let mut s = strip_of([0.; 3]);
+            (s.pos, s.size) = ([0., 1., 0.], [4., 2.]);
+            super::in_view(&mut s, 30_f32.to_radians(), aspect, 1.);
+            assert!(near(s.size[0], size[0]) && near(s.size[1], size[1]), "{:?}", s.size);
+            assert!(near(s.pos[0], 0.) && near(s.pos[1], up) && near(s.pos[2], 1.), "{:?}", s.pos);
+        }
     }
 
     #[test]
