@@ -313,12 +313,17 @@ const STRIP: usize = 12;
 pub struct BornOf {
     pub emitter: usize,
     pub at: f32,
+    /// Born only where its parent's particle ends on the parent's floor (`Emitter::floor`), at that moment.
+    #[serde(default)]
+    pub hit: bool,
     pub inherit: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct Emitter {
+    /// The height (record units, from its effect's root) of the level plane a particle ends on; none: it flies its whole life.
+    pub floor: Option<f32>,
     pub delay: f32,
     pub duration: f32,
     pub count: f32,
@@ -483,6 +488,8 @@ pub struct Emitter {
     pub stretch: [f32; 2],
     /// Brilliant Diamond, a mesh: its start turn as (radians, share it may fall short) about x, y and z, Unity's values.
     pub turn3: Option<[[f32; 2]; 3]>,
+    /// Brilliant Diamond: `drag` (the share of its speed kept a frame) is of what is laid on over its life too.
+    pub damps_all: bool,
     /// Brilliant Diamond: units a frame along the emitter's axes and out from it, radians a frame about its axes, Unity's
     /// values; and the low end of the share of its speed a particle keeps.
     pub velocity: [f32; 3],
@@ -2102,11 +2109,13 @@ impl Made {
         // Unity's axes are mirrored as the game's points are: x turns over, and with it the turns about y and z.
         let (velocity, orbit) = ([-e.velocity[0], e.velocity[1], e.velocity[2]], [e.orbit[0], -e.orbit[1], -e.orbit[2]]);
         let (run, fell) = travel(e.drag, age);
+        // (a speed limit takes its share off what is laid on over the life as well)
+        let laid = if e.damps_all { run } else { age };
         // Where the emitter itself has moved to: by the particle's birth, or by now where the particle goes with it.
         let moved = along_path(&e.path, if follows { when } else { born } - s.at - e.delay);
         let mut own: [f32; 3] = std::array::from_fn(|a| {
             let speed = (out_of[a] * keeps + e.direction[a] * e.push) * kept + outward[a];
-            start[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + velocity[a] * keeps * age + from_middle[a] / far * e.radial * age
+            start[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + velocity[a] * keeps * laid + from_middle[a] / far * e.radial * laid
         });
         if orbit != [0.; 3] {
             own = tilted(own, orbit.map(|v| v * age));
@@ -2160,13 +2169,37 @@ impl Made {
         }
     }
 
+    /// The age at which a particle of `e` born at `born` comes down on its floor, if it does within its life: the first frame it
+    /// is at or under the plane after being over it.
+    #[allow(clippy::too_many_arguments)]
+    fn lands(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, frame: f32, life: f32) -> Option<f32> {
+        let (height, follows) = (e.floor?, self.goes_with(s, e, frame));
+        let mut over = false;
+        for k in 0..=life.ceil() as u32 {
+            let age = (k as f32).min(life);
+            // (the particle's own place about its emitter, and the floor as large as that is made then)
+            let floor = height * self.emitter_scale(s, if follows { born + age } else { born }, frame)[1];
+            let y = self.flown(s, e, r, born, born + age, frame)[1];
+            if over && y <= floor {
+                return Some(age);
+            }
+            over |= y > floor;
+        }
+        None
+    }
+
     /// The particles of emitter `n` born from the parent's particles `held`, which fly from `origin`.
     #[allow(clippy::too_many_arguments)]
     fn bear(&self, frame: f32, s: &Step, n: usize, e: &Emitter, of: &BornOf, parent: &Emitter, held: Vec<(u32, f32)>, origin: &dyn Fn(f32) -> ([f32; 3], f32), alive: &mut usize, out: &mut Vec<Sprite>) {
         for (index, born) in held {
             let pr = |d: u32| roll(s.handle, of.emitter as u32, index, d);
             let life = parent.life * (1. - parent.life_random * pr(0));
-            let (start, end) = (born + life * of.at + e.delay, born + life);
+            let hit = self.lands(s, parent, &pr, born, frame, life);
+            if of.hit && hit.is_none() {
+                continue;
+            }
+            let gone = hit.unwrap_or(life);
+            let (start, end) = (born + gone * of.at + e.delay, born + gone);
             if life <= 0. || start > frame {
                 continue;
             }
@@ -2228,6 +2261,10 @@ impl Made {
             let age = frame - born;
             // A trail that does not go with its particle is seen until its tail reaches the particle's end.
             if life <= 0. || age >= life * e.stays() || *alive >= most || (share < 1. && r(15) >= share) {
+                continue;
+            }
+            // (a particle that came down on its floor is gone; its colour and size over life stay counted by its whole life)
+            if self.lands(s, e, &r, born, frame, life).is_some_and(|hit| age >= hit) {
                 continue;
             }
             *alive += 1;
@@ -4489,6 +4526,32 @@ mod tests {
         let mut at: Vec<f32> = m.sprites(15., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().filter(|s| s.emitter == 2).map(|s| (s.pos[0] * 100.).round() / 100.).collect();
         at.sort_by(f32::total_cmp);
         assert_eq!(at, [0., 0.5, 1., 1.5]);
+    }
+
+    #[test]
+    fn a_damped_particle_loses_its_share_of_the_speed_laid_on_over_its_life_too() {
+        let at = |damped: &str| {
+            let m = lone(&format!(r#"{{"count":1,"life":50,"size":[1,1,1],"velocity":[0,10,0],"drag":0.5{damped}}}"#));
+            m.sprites(3., anchor)[0].pos[1]
+        };
+        // (the user stands 1 up: the rest is how far it has gone)
+        assert!((at("") - 1.3).abs() < 1e-4, "{}", at(""));
+        assert!((at(r#","damps_all":true"#) - 1.175).abs() < 1e-4, "{}", at(r#","damps_all":true"#));
+    }
+
+    #[test]
+    fn a_particle_that_comes_down_on_its_floor_is_gone_and_its_child_is_born_there() {
+        let text = r#"{"format":1,"move":{"rate":60,"end":90,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+            {"count":1,"life":20,"push":10,"direction":[0,-1,0],"floor":-50,"size":[1,1,1],"colour":[[0,1,0,0]]},
+            {"born_of":{"emitter":0,"at":1,"hit":true},"count":1,"every":50,"duration":20,"life":30,"size":[1,1,1]}]}}"#;
+        let m = Made::parse(text).expect("the made-up move reads");
+        let of = |frame: f32, n: usize| -> Vec<f32> {
+            m.sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().filter(|s| s.emitter == n).map(|s| (s.pos[1] * 100.).round() / 100.).collect()
+        };
+        assert_eq!(of(4., 0), [-0.4]);
+        assert!(of(6., 0).is_empty(), "gone at the floor");
+        assert!(of(4., 1).is_empty(), "no child before the hit");
+        assert_eq!(of(8., 1), [-0.5]);
     }
 
     #[test]
