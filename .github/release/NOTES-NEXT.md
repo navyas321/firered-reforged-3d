@@ -28,44 +28,13 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: Battles outdoors settle down, and more of the story plays as it should
+### What's new in <version>: The dock's truck and the Day Care man stay where they belong
 
-Outdoor battles are back on Let's Go's own field with a calm camera, more moves play their games' own effects, and many scenes and places from Pewter City to Mt. Ember were put right. The list below is everything that changed.
+Scenes and people that stood in the wrong place are put right. The list below is everything that changed.
 
 **Game**
 
-- Battles outdoors are fought on Let's Go's field again: no more jumping camera, and both Pokémon are in the picture.
-- In battle the camera no longer dips under the floor, and a blow stays in the picture.
-- A tall trainer's head is no longer cut off when he challenges you.
-- The ending's closing lines carry no speaker's name, a speaker's name stays on every page of his talk, and nobody is called WOMAN 2 or ROCKET M any more.
-- The Pokémon you ride or walk with stays in the picture until the battle opens.
-- At the Pokémon Center the healing machine and its screen play as in Let's Go: each Pokémon's own ball goes down and its picture rises on the screen.
-- A stat that rises or falls plays Let's Go's own effect.
-- A Pokémon that is hit no longer blinks out of the picture.
-- About thirty more moves play their games' own effects, Bite, Crunch, Double-Edge, Waterfall, Egg Bomb, Explosion, Leech Life and Powder Snow among them.
-- Moves and thrown Poké Balls sit at the right height on small and big Pokémon.
-- GIOVANNI no longer steps onto you at Silph Co., its last floor can be finished, and each key room is shut by its own door.
-- BILL walks into his teleporter, his boat waits at Cinnabar's shore, and the crossing to the Sevii Islands is shown.
-- In the Pokémon Mansion the way to the SECRET KEY is open again, and its statues, like those in the gyms, answer when you stand right in front of them.
-- The RUBY and the SAPPHIRE lie in their rooms as a red and a blue gem instead of Poké Balls.
-- In Cerulean City the thief with TM28 can be reached.
-- Pewter's runner walks up to you wherever you cross his way, and the Museum sells its ticket at the counter.
-- People who walk up to you in a scene stop beside you and turn to face you.
-- Victory Road's switches open when the boulder rests on the plate.
-- You no longer walk through hedges in Celadon Gym or the counter in Cinnabar's Lab.
-- Counters, windows, stairs and statues in the added rooms keep their own shape, and posters are whole.
-- The leaves of trees and hedges have Let's Go's bright edge, and the S.S. ANNE leaves with her own smoke.
-- A cave's mist no longer hides you.
-- Outdoor waterfalls are seen falling, as water running down the slope.
-- The two pools under Ember Spa's falls are water.
-- Sea cliffs end as cliffs, with no flat wall or pale strip across them.
-- Battles in the Tanoby chambers are fought in a cave.
-- Vermilion City's Gym is reached only with Cut.
-- Brilliant Diamond's Pokémon open their mouths when they cry.
-- With MAP SCENES off, the game's own people stand on their maps.
-- A swimmer no longer challenges you from the water while you walk the shore.
-
-**Setup**
-
-- Setup asks for about 10 GB of free space instead of 13.
-- Updating from an earlier version no longer stops while building the world.
+- The Day Care man comes back to his own spot after you hand him a Pokémon.
+- The truck you push at Vermilion's dock stays in sight, and what lay under it shows at once.
+- On Route 20 the swimmers and trainers stand on the side of the rocks where you can reach them.
+- Trainers no longer stand with their faces to a wall.
