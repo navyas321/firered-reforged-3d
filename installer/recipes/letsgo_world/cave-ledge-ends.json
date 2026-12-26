@@ -1,0 +1,1 @@
+{"id": "cave-ledge-ends", "areas": ["r004d0103","r020d0101","r020d0102","r020d0103","r020d0104_1","r020d0104_2","r020d0105_1","r020d0105_2","r023d0101","r023d0102","t004d0101","t004d0103"], "changes": "No white point stands at the end of a cave ledge", "gains": "Cave ledges end cleanly at their openings", "at": "2.2.1"}

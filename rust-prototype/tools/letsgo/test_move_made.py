@@ -176,8 +176,8 @@ def test_only_a_whole_move_goes_on_the_widened_list():
            ('sound', {'waves': ['made/sounds/lg-1.wav']})]
     files = {'a': [{'shape': 'cone'}, {'travels': True, 'per_unit': 0.1}]}
     assert made.lacks(move(*hit, unread=['0x78', 'EffStencilBufferEnable']), files, {}) == []
-    assert made.lacks(move(('turn_to', {}), ('camera_twist', {}), ('motion', {'motion': 7}), ('model', {'file': 'm'}), unread=['0x37x']), {}, {}) == [
-        'a model not made', 'step camera_twist', 'step motion', 'unread 0x37x']
+    assert made.lacks(move(('turn_to', {}), ('camera_file', {}), ('motion', {'motion': 7}), ('model', {'file': 'm'}), unread=['0x37x']), {}, {}) == [
+        'a model not made', 'step camera_file', 'step motion', 'unread 0x37x']
     assert made.lacks(move(('particle', {'file': 'b'}), ('particle', {'file': 'c'})), {'c': [{'shape': 'mesh'}, {'travels': True}]}, {}) == [
         'a particle system does not read', 'born on a mesh', 'fires as it travels, spacing unknown']
     # A model the game names a locator is a point for particles to go with: nothing of it is drawn, so none has to be made.
@@ -1247,7 +1247,7 @@ def test_a_two_turn_move_is_made_from_both_its_files_or_not_at_all(tmp_path, mon
     assert cries == {'19.json': 2, '19_charge.json': 1}
     made.prune(str(out), 'letsgo', set())                  # a move no longer made leaves neither file
     assert list((out / 'made').glob('*.json')) == []
-    assert 'away' in made.PLAYED
+    assert 'away' in made.PLAYED and 'camera_twist' in made.PLAYED
 
 
 def test_thunder_wave_is_made_without_its_unnamed_command():
