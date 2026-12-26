@@ -191,7 +191,7 @@ fn catch_battle(app: &mut App) {
         {
             let Session { data, state, .. } = &mut *session;
             let firered_native_prototype::core::State { bag, events, .. } = &mut *state;
-            assert!(bag.add(data, events, ball, 1).is_ok(), "no room in the BAG for the ball");
+            assert!(bag.add(data, events, ball, 1), "no room in the BAG for the ball");
         }
         session.state.selected_ball = ball;
         screen.act(super::super::battle_screen::Action::Catch, session);
