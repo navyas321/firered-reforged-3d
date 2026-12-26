@@ -57,7 +57,7 @@ def _sides(doors, ground, warps):
     return [[what for room, what in told if beside(room, d)] for d in doors]
 
 
-def pair_doors(flags, walked, warps, own, ground, own_warps):
+def pair_doors(flags, walked, warps, own, ground, own_warps, some=False):
     """A key door stands in the room's own doorway. `flags`: {FireRed cell: the flag that opens it}; `walked` and `warps` ([(cell, the
     place it leads to)]) are FireRed's; `own` (doorways()), `ground` and `own_warps` the zone's. Each FireRed door takes the doorway whose two rooms read as its own (where their ways lead, how many doors they
     have), rooms that read alike by where the door lies in its own floor's span (FireRed's cells and the zone's differ in count).
@@ -65,7 +65,7 @@ def pair_doors(flags, walked, warps, own, ground, own_warps):
     doors = []
     for flag in sorted(set(flags.values())):
         doors += sorted(_joined(c for c, f in flags.items() if f == flag), key=min)
-    if not doors or len(doors) != len(own):
+    if not doors or not own or len(doors) != len(own) and not some:
         return {}
     theirs, ours = _sides(doors, walked, warps), _sides(own, ground, own_warps)
 
@@ -80,9 +80,15 @@ def pair_doors(flags, walked, warps, own, ground, own_warps):
     def far(d, o):
         return sum(abs(a - b) for a, b in zip(at(d, walked), at(o, ground)))
 
-    best = min(itertools.permutations(range(len(own))),
-               key=lambda p: (sum(apart_by(theirs[i], ours[j]) for i, j in enumerate(p)), sum(far(doors[i], own[j]) for i, j in enumerate(p))))
-    return {c: {"cells": [list(x) for x in sorted(own[best[i]], key=lambda x: (x[1], x[0]))]} for i, d in enumerate(doors) for c in d}
+    # each door one doorway and each doorway one door; with `some`, those over stay unpaired
+    fits = ([(i, j) for i, j in enumerate(p)] for p in itertools.permutations(range(len(own)), len(doors))) if len(doors) <= len(own) else \
+        ([(i, j) for j, i in enumerate(p)] for p in itertools.permutations(range(len(doors)), len(own)))
+    best = min(fits, key=lambda pairs: (sum(apart_by(theirs[i], ours[j]) for i, j in pairs), sum(far(doors[i], own[j]) for i, j in pairs)))
+    out = {}
+    for i, j in best:
+        row = {"cells": [list(x) for x in sorted(own[j], key=lambda x: (x[1], x[0]))]}
+        out.update({c: row for c in doors[i]})
+    return out
 
 
 def by_rooms(place, zone, opened, walked, zones_of):
@@ -95,8 +101,16 @@ def by_rooms(place, zone, opened, walked, zones_of):
     ground = {(x, z) for z, row in enumerate(zone.get("cells", ())) for x, c in enumerate(row) if c in ".~"}
     named_by = {z: m for m, zones in zones_of.items() for z in zones}
     own_warps = [(tuple(c), named_by.get(d["to"], d["to"])) for d in zone.get("doors", ()) for c in d["cells"]]
-    return pair_doors(flags, walked, [(tuple(w["at"]), w["map"]) for w in place.get("warps", ())], doorways(zone.get("spots", ()), ground),
-                      ground, own_warps)
+    warps = [(tuple(w["at"]), w["map"]) for w in place.get("warps", ())]
+    shutters = doorways(zone.get("spots", ()), ground)
+    got = pair_doors(flags, walked, warps, shutters, ground, own_warps)
+    switch = {c: (o["flag"], o.get("set")) for c, o in opened.items() if "flag" in o and len(sides[o["flag"]]) > 1}
+    if switch:      # a switch gate is the door between two rooms: Let's Go's shutter between the same two wears it
+        theirs = {to for _, to in own_warps}
+        made = [at for at, to in warps if to not in theirs]      # a landing or door of ours says nothing of its room
+        rows = pair_doors(switch, walked, warps, shutters, ground, own_warps, some=True)
+        got.update({c: dict(row, made=made) for c, row in rows.items()})
+    return got
 
 
 def together(piece, to, ground, pieces, taken, watched=()):
@@ -119,6 +133,53 @@ def together(piece, to, ground, pieces, taken, watched=()):
 
     best = min(tries, key=score)
     return {c: (c[0] + best[0], c[1] + best[1]) for c in piece}
+
+
+def passage(piece, to, ground, taken, span):
+    """A switch gate Let's Go has no shutter for: it fills a gap of our floor no wider than itself, wall to wall, whose shutting parts the floor;
+    where walls already part it, it stands against such a wall and parts nothing. -> {FireRed cell: zone cell} or None (none such)."""
+    wide, tall = len({x for x, _ in piece}), len({y for _, y in piece})
+    long_ = max(wide, tall)
+    mid = [sum(to[c][i] for c in piece) / len(piece) for i in (0, 1)]
+    near = lambda run: (abs(sum(c[0] for c in run) / len(run) - mid[0]) + abs(sum(c[1] for c in run) / len(run) - mid[1]), sorted(run))
+    pieces = _joined(ground)
+    wide_, tall_ = span
+
+    def onto(run):      # each cell of FireRed's gate to the run's cell in its own column (or row): a gate two deep shuts one row
+        along = 0 if len({x for x, _ in run}) > 1 or len(run) == 1 else 1
+        order = sorted({c[along] for c in piece})
+        return {c: run[min(order.index(c[along]), len(run) - 1)] for c in piece}
+    steps = ((1, 0), (0, 1))
+    gaps = []
+    for x, y in ground:
+        for dx, dy in steps:
+            if (x - dx, y - dy) in ground:
+                continue
+            run = []
+            while (x + dx * len(run), y + dy * len(run)) in ground:
+                run.append((x + dx * len(run), y + dy * len(run)))
+            ends = [(x - dx, y - dy), (x + dx * len(run), y + dy * len(run))]      # between two walls of the floor, not the grid's edge
+            if not all(0 <= a < wide_ and 0 <= b < tall_ for a, b in ends):
+                continue
+            if len(run) <= long_ and not set(run) & taken and len(_joined(ground - set(run))) > len(pieces):
+                gaps.append(run)
+    if gaps:
+        return onto(sorted(min(gaps, key=lambda r: (len(r),) + near(r))))
+    other = {c: i for i, p in enumerate(pieces) for c in p}
+    walls = []      # runs along a wall that has another piece of the floor past it
+    for x, y in ground:
+        for dx, dy in steps:
+            run = [(x + dx * i, y + dy * i) for i in range(long_)]
+            if not all(c in ground and c not in taken for c in run):
+                continue
+            for side in ((dy, dx), (-dy, -dx)):
+                past = [(a + 2 * side[0], b + 2 * side[1]) for a, b in run]
+                if all((a + side[0], b + side[1]) not in ground for a, b in run) and all(other.get(c, other[run[0]]) != other[run[0]] for c in past):
+                    if len(_joined(ground - set(run))) == len(pieces):
+                        walls.append(run)
+    if walls:
+        return onto(sorted(min(walls, key=near)))
+    return None
 
 
 def across(cells, ground):
@@ -359,6 +420,10 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
     ground = {(x, z) for z, row in enumerate(zone.get("cells", ())) for x, c in enumerate(row) if c in ".~"}
     doors = [tuple(s["cell"]) for s in zone["spots"] if s["kind"] == "object" and any(word in str(s.get("model")) for word in PIECES)]
     out, worn = [], set()
+    ways = {}
+    for o in (when or {}).values():
+        ways.setdefault(o.get("flag"), set()).add(o.get("set"))
+    switch = {c for c, o in (when or {}).items() if o.get("flag") is not None and len(ways[o["flag"]]) > 1}
     while changed:
         piece = [min(changed)]
         changed.discard(piece[0])
@@ -374,7 +439,16 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
                 if (n[0], n[1]) in piece:
                     n[2], n[3] = own[min(sorted(piece).index((n[0], n[1])), len(own) - 1)]
             to.update({c: own[min(i, len(own) - 1)] for i, c in enumerate(sorted(piece))})
-        if len(piece) > 1 and not exact and not row:
+        lone = not row and set(piece) <= switch      # no shutter of Let's Go's: its own piece, in the gap, borrowing none
+        rows_ = zone.get("cells") or [""]
+        gap = passage(piece, to, ground, {z for c, z in to.items() if c not in piece} | {z for at, z in kept if at not in piece},
+                      (len(rows_[0]), len(rows_))) if lone else None
+        if gap:
+            for n in named:
+                if (n[0], n[1]) in gap:
+                    n[2], n[3] = gap[(n[0], n[1])]
+            to.update(gap)
+        elif len(piece) > 1 and not exact and not row:
             moved = together(piece, to, ground, doors, {z for c, z in to.items() if c not in piece} | {z for at, z in kept if at not in piece}, watched)
             for n in named:
                 if (n[0], n[1]) in moved:
@@ -386,7 +460,7 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
         gate = {"cells": [list(c) for c in cells], "model": None}
         if row and row.get("drawn") is False:
             pass
-        elif near and min(near)[0] <= (0 if row else NEAR):
+        elif near and not lone and min(near)[0] <= (0 if row else NEAR):
             s = min(near)[2]
             gate.update(model=s["model"], spot=s["id"], at=s.get("at"), turn=s.get("turn", 0))
             door = [c for way in doorways([s], ground) for c in way]
@@ -400,7 +474,7 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
                         to[n[0], n[1]] = (n[2], n[3])
         else:
             gate["make"] = made(tilesets)
-        if not row and gate.get("spot") not in worn and (gate.get("make") in ("shutter", "electric_beam") or "door" in str(gate.get("model"))):      # a beam shuts the whole way it stands in
+        if not row and not gap and gate.get("spot") not in worn and (gate.get("make") in ("shutter", "electric_beam") or "door" in str(gate.get("model"))):      # a beam shuts the whole way it stands in
             gate["cells"] = [list(c) for c in across(cells, ground)]
         if len(piece) > 1 and not row:
             posts(tiles, named, piece, to, ground, walked)

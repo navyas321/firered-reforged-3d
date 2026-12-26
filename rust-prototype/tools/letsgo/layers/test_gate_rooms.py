@@ -35,7 +35,7 @@ def laid(fr, z, when, named):
     walked = {(x, y) for y in range(len(fr["tiles"])) for x in range(len(fr["tiles"][0])) if not fr["cells"][y * len(fr["tiles"][0]) + x] & 0x400}
     said = gates.by_rooms(fr, z, when, walked, {"up": ["z_up"], "out": ["z_out"]})
     rows = [[x, y, *named[(x, y)]] for x, y in sorted(named)]
-    out = gates.lay({c: {1} for c in when}, rows, z, walked, ["gTileset_pokemon_mansion"], when, said=said)
+    out = gates.lay({c: {1} for c in when}, rows, z, walked, ["secondary/pokemon_mansion"], when, said=said)
     return out, said, walked
 
 
@@ -99,13 +99,14 @@ def test_a_landing_we_make_follows_its_room_and_names_none():
 
 
 GATE32 = opens({(x, y): False for x in (2, 3, 4) for y in (2, 3)})      # three wide, two deep
+GATE32[(6, 0)] = {"flag": FLAG, "set": True}      # the flag opens the other way too: a switch's
 
 
 def test_a_made_gate_fills_the_gap_between_its_two_rooms():
     fr = place((".......", ".......", "##...##", "##...##", ".......", "......."), [((0, 0), "up")])
     ours = (".......", ".......", "##...##", ".......", ".......", ".......", ".......")
     z = zone(ours, (), [((0, 0), "z_up")])
-    rows, _, _ = laid(fr, z, GATE32, {c: (c[0], c[1] + 2) for c in GATE32})      # the shift lands in the hall
+    rows, _, _ = laid(fr, z, GATE32, {c: (c[0], c[1] + 2) for c in GATE32 if c != (6, 0)})      # the shift lands in the hall
     cells = {tuple(c) for g in rows for c in g["cells"]}
     assert cells == {(2, 2), (3, 2), (4, 2)}
     assert len(rooms.parts(grid(*ours) - cells)) == 2
@@ -115,7 +116,7 @@ def test_a_gate_let_s_go_walls_apart_stands_against_that_wall():
     fr = place((".......", ".......", "##...##", "##...##", ".......", "......."), [((0, 0), "up")])
     ours = (".......", ".......", "#######", ".......", ".......", ".......")
     z = zone(ours, (), [((0, 0), "z_up"), ((0, 5), "z_out")])
-    rows, _, _ = laid(fr, z, GATE32, {c: (c[0], c[1] + 2) for c in GATE32})
+    rows, _, _ = laid(fr, z, GATE32, {c: (c[0], c[1] + 2) for c in GATE32 if c != (6, 0)})
     cells = {tuple(c) for g in rows for c in g["cells"]}
     assert cells and all(y in (1, 3) for _, y in cells), "against the wall that parts the rooms"
     things = {"a": (0, 0), "b": (6, 0), "c": (0, 5), "d": (6, 5)}
