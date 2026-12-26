@@ -1505,3 +1505,33 @@ def test_a_speed_limit_of_nothing_takes_the_files_share_off_every_step():
     assert e['drag'] == 0.88 and e['damps_all'] is True
     for other in (limited(dampen=0.0), limited(limit=2.0), limited(separate=True), limited(drag=0.5), system()):
         assert 'damps_all' not in bd_particles.emitter('x', other)
+
+
+def test_a_child_born_where_its_parents_particle_hits_the_floor():
+    """EARTHQUAKE's stones meet one plane, lose their whole life there and give three bits of dust at the spot (a sub-emitter at
+    the collision, type 1). The parent's record holds that plane's height as `floor`: its child is born as the particle ends
+    there."""
+    sub = {'emitter': {'m_FileID': 0, 'm_PathID': 2}, 'type': 1, 'properties': 0, 'emitProbability': 1.0}
+    def read(floor):
+        parent = system(SubModule={'enabled': True, 'subEmitters': [sub]},
+                        CollisionModule={'enabled': True, 'type': 0, 'm_EnergyLossOnCollision': constant(1.0)})
+        records = [(i, t, bd_particles.emitter(str(i), t)) for i, t in ((1, parent), (2, system()))]
+        if floor is not None:
+            records[0][2]['floor'] = floor
+        return bd_particles.children(records)
+    stone, dust = read(-50.0)
+    assert 'sub-emitter' not in stone.get('unread', ())
+    assert dust['born_of'] == {'emitter': 0, 'at': 1.0, 'hit': True, 'inherit': []}
+    # with no plane read (a world's collision, or particles that bounce on) the child is still not played
+    stone, dust = read(None)
+    assert 'sub-emitter' in stone['unread'] and 'born_of' not in dust
+
+
+def test_one_level_plane_that_takes_a_particles_whole_life_is_its_floor():
+    def module(loss=1.0, kind=0, planes=(7,)):
+        return dict({'enabled': True, 'type': kind, 'm_EnergyLossOnCollision': constant(loss)},
+                    **{'plane%d' % k: {'m_PathID': p} for k, p in enumerate(planes)})
+    level = {7: ([0.0, -0.5, 0.0], [0.0, 0.0, 0.0, 1.0], [1.0, 1.0, 1.0]), 8: ([0.0] * 3, [0.7071, 0.0, 0.0, 0.7071], [1.0] * 3)}
+    assert bd_particles.floor_of(module(), level) == -50.0
+    for other in (module(loss=0.5), module(kind=1), module(planes=(8,)), module(planes=(7, 8)), module(planes=())):
+        assert bd_particles.floor_of(other, level) is None

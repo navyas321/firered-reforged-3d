@@ -1,0 +1,7 @@
+{
+  "id": "moves-floor-stones",
+  "areas": ["moves"],
+  "changes": "A thrown stone is gone where it lands and raises its dust there",
+  "gains": "EARTHQUAKE's stones stop at the floor with a bit of dust at the spot, as Brilliant Diamond's files have it",
+  "at": "2.2.3"
+}
