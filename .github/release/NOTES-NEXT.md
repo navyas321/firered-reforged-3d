@@ -28,4 +28,16 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>
+### What's new in <version>: Navel Rock gets its sky, and more moves play the real effects
+
+Navel Rock's summit stands under the open sky, swimmers tread water, and more moves play Let's Go's and Brilliant Diamond's own effects. The list below is everything that changed.
+
+**Game**
+
+- The sky stands over Navel Rock's summit, by day and by night.
+- A wild Pokemon's "appeared!" line is no longer typed a second time.
+- A very tall Pokemon's head is in the picture when a battle opens.
+- Scary Face, Safeguard, Dragon Breath and Focus Punch play with Brilliant Diamond's own effects.
+- Swimmers tread water.
+- In Cinnabar Gym all six quiz machines stand inside Let's Go's TV studio, each a quiz desk you can walk up to, with its gate and its trainer.
+- The Safari Zone's entry question is asked once.
