@@ -798,6 +798,15 @@ mod cut_tests {
 mod tests {
     /// The floor of a part that takes away is drawn just after its part, in whatever order that part stands.
     #[test]
+    fn a_sphere_maps_picture_is_read_where_the_surface_mirrors_the_eyes_ray() {
+        let at = sphere_at(Vec3::new(0.6, 0., 0.8), Vec3::new(0., 0., -1.));
+        assert!((at.x - 0.8).abs() < 1e-5 && (at.y - 0.5).abs() < 1e-5, "{at:?}");
+        // A face turned away is taken as one seen nearly edge on: the normal's depth is held at 0.2.
+        assert_eq!(sphere_at(Vec3::new(0.6, 0., -0.5), Vec3::new(0., 0., -1.)), sphere_at(Vec3::new(0.6, 0., 0.2), Vec3::new(0., 0., -1.)));
+        assert!(WGSL.contains("fn sphere_at(") && WGSL.contains("p.places.z > 0.5"));
+    }
+
+    #[test]
     fn the_floor_of_an_ordered_part_stands_just_after_it() {
         assert_eq!((super::drawn_at(2., 5.), super::drawn_at(2., 6.), super::drawn_at(0., 6.)), (2., 2.01, 0.01));
     }

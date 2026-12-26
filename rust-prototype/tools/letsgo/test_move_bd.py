@@ -364,3 +364,21 @@ def test_a_second_table_that_is_a_picture_of_its_own_holds_the_emitter():
     ramp = {'image': Image.new('RGBA', (256, 8)), 'wrap': 'clamp', 'name': 'a'}
     own = {'image': Image.new('RGBA', (32, 32)), 'wrap': 'mirror', 'name': 'b'}
     assert [bd_particles.picture_second(t) for t in ((ramp, ramp), (ramp, None), (None, None), (ramp, own))] == [False, False, False, True]
+
+
+def test_a_meshs_first_picture_on_the_sphere_map_is_said_and_a_card_is_held(monkeypatch):
+    """`_SPHEREMAPENABLED_TEX0_ON` on a mesh: the player places the first picture by the surface. A card, or a sphere map on another
+    slot, is not read; the switch takes it back."""
+    floats = {'_keywords': ['_SPHEREMAPENABLED_TEX0_ON']}
+    said = 'keyword spheremapenabled_tex0_on'
+    e, unread = {'draw': 'mesh'}, {said}
+    bd_particles.sphere(e, floats, unread)
+    assert e['sphere'] == [0] and unread == set()
+    for held, words in (({'draw': 'billboard'}, floats), ({'draw': 'mesh'}, {'_keywords': ['_SPHEREMAPENABLED_TEX0_ON', '_SPHEREMAPENABLED_TEX1_ON']})):
+        unread = {said}
+        bd_particles.sphere(held, words, unread)
+        assert 'sphere' not in held and unread == {said}
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'sphere'})
+    e, unread = {'draw': 'mesh'}, {said}
+    bd_particles.sphere(e, floats, unread)
+    assert 'sphere' not in e and unread == {said}
