@@ -69,3 +69,36 @@ def test_a_renderer_says_how_its_mesh_stands():
     # in the world or by its own transform: as before. A billboard faces the view by itself.
     assert said(m_RenderAlignment=1) is None and said(m_RenderAlignment=2) is None and said() is None
     assert said(m_RenderMode=0, m_RenderAlignment=0) is None
+
+
+def test_a_mesh_part_shaped_by_a_flow_map_or_a_mask_is_left_out_with_a_line(monkeypatch, capsys):
+    """Such pictures only shape each other, and a mesh here is drawn with one: a mask drawn as the colour lays black teeth on the fall."""
+    from types import SimpleNamespace
+    import bdsp_unity
+    go = lambda n: {'m_PathID': n}
+    envs = [['_Texture%d' % i, dict(m_Texture=dict(m_PathID=i + 1, name=n))] for i, n in enumerate(('x_n', 'y_mask_01', 'z_m'))]
+    obj = lambda i, tree: SimpleNamespace(path_id=i, tree=tree)
+    held = {'GameObject': [obj(2, dict(m_Name='base')), obj(3, dict(m_Name='splash'))], 'Transform': [],
+            'ParticleSystemRenderer': [obj(12, dict(m_GameObject=go(2), m_RenderMode=4, m_Materials=['worn'])), obj(13, dict(m_GameObject=go(3), m_RenderMode=0, m_Materials=[]))],
+            'ParticleSystem': [obj(22, dict(m_GameObject=go(2))), obj(23, dict(m_GameObject=go(3)))]}
+    worn = obj(30, dict(m_SavedProperties=dict(m_TexEnvs=envs)))
+
+    class Bundles:
+        def __init__(self, files):
+            pass
+
+        def of_type(self, kind):
+            return held.get(kind, [])
+
+        def typetree(self, o):
+            return o.tree
+
+        def ref(self, holder, pointer):
+            return worn if pointer == 'worn' else SimpleNamespace(read=lambda: SimpleNamespace(m_Name=pointer['name']))
+
+    monkeypatch.setattr(bdsp_unity, 'Bundles', Bundles)
+    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *rest: {'name': name})
+    monkeypatch.setattr(bd_particles, 'fires', lambda made: True)
+    monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
+    assert [e['name'] for e in bd_particles.field(b'prefab')] == ['splash']
+    assert capsys.readouterr().out == 'world: the fall part base is shaped by a flow map or a mask: left out\n'

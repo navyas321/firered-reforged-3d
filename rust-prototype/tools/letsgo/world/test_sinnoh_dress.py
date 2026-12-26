@@ -7,6 +7,7 @@ import sys
 from PIL import Image
 
 import made_ground
+import made_tiled
 import make_zone
 import sinnoh_dress
 from test_make_zone import box_of
@@ -173,10 +174,12 @@ def test_the_second_dress_draws_nothing_over_a_stair_that_goes_down():
     over = lambda zone: {(int(sum(p[0] for p in m[1][i:i + 4]) / 4), int(sum(p[2] for p in m[1][i:i + 4]) / 4))
                          for m in sinnoh_dress.tiled(dict(zone, cells=cells), pieces, MESHES.__getitem__) for i in range(0, len(m[1]), 4)}
     assert (1, 2) not in over(dict(zone='c')) and (1, 1) in over(dict(zone='c'))
-    with open(make_zone.DRESS, encoding='utf-8') as f:
-        sunk = [row['cells'] for row in json.load(f)['furnished']['trainer_tower_1f'] if row.get('sunk')]
-    x, z = sunk[0][0], sunk[0][1]
-    tower = dict(zone='trainer_tower_1f', cells=['.' * 18] * 12)
+    # the Tower's stair down is read from its tiles (its one design), no row names it
+    tiles = [[0x281] * 18 for _ in range(12)]
+    for x, z in ((2, 6), (3, 6), (2, 7), (3, 7)):
+        tiles[z][x] = 0x30D
+    x, z = 2, 6
+    tower = dict(zone='trainer_tower_1f', cells=['.' * 18] * 12, tiled_rows=made_tiled.of_tiles(tiles, 'trainer_tower')['rows'])
     got = {(int(sum(p[0] for p in m[1][i:i + 4]) / 4), int(sum(p[2] for p in m[1][i:i + 4]) / 4))
            for m in sinnoh_dress.tiled(tower, pieces, MESHES.__getitem__) for i in range(0, len(m[1]), 4)}
     assert (x, z) not in got and (x - 1, z) in got

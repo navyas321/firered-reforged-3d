@@ -751,6 +751,12 @@ def colour_env(material, name_of, part, log=print):
     return None
 
 
+def shaped(material, name_of):
+    """Whether a material binds a flow map (`_n`) or a mask (`mask` in its name): its pictures then only shape each other."""
+    names = [name_of(e) for _, e in material['m_SavedProperties']['m_TexEnvs'] if e['m_Texture']['m_PathID']]
+    return any(n.endswith('_n') or 'mask' in n for n in names)
+
+
 def main_texture(material):
     """The pointer of a material's main picture, or None."""
     env = main_env(material)
@@ -1127,7 +1133,8 @@ def switched_off(bundles):
 def read(data, shared=(), images=None, grids=None, colour=False, standing=False):
     """The emitters of a particle bundle's bytes (the root object that only holds the others is left out). With `images` (a dict),
     each emitter names its main picture in `texture` and `images` gets the pictures by name; `shared` are the bundles its
-    materials and pictures may lie in (effect_common, fxparticle). With `colour`, a flow map is no part's picture (colour_env). A
+    materials and pictures may lie in (effect_common, fxparticle). With `colour` (a field effect), a flow map is no part's picture
+    (colour_env), and a mesh whose pictures shape each other (`shaped`) is left out, a mesh here being drawn with one. A
     `standing` effect keeps its root's turn and scale (`chains`)."""
     import bdsp_unity
     bundles = bdsp_unity.Bundles([data, *shared])
@@ -1135,13 +1142,19 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
     tables = {}      # a lit material's two light tables, by its game object
     aparts = {}      # a picture held apart from the first (the sphere map's), by its game object
     worn = {}                                           # a game object's first material: its numbers and its picture's name
-    flow_only = set()                                   # game objects left out: nothing to colour them with
+    flow_only = set()                                   # game objects left out: nothing of ours can colour them
     for o in bundles.of_type('ParticleSystemRenderer'):
         t = bundles.typetree(o)
         material = next((m for m in (bundles.ref(o, p) for p in t['m_Materials']) if m), None)
         if not material:
             continue
         tree, picture, linear, raw = bundles.typetree(material), None, False, None
+        if colour and t.get('m_RenderMode') == 4 and shaped(tree, lambda env: bundles.ref(material, env['m_Texture']).read().m_Name):
+            go = t['m_GameObject']['m_PathID']
+            print('world: the fall part %s is shaped by a flow map or a mask: left out'
+                  % (bundles.typetree(names[go])['m_Name'] if go in names else go))
+            flow_only.add(go)
+            continue
         floats = numbers_of(tree)
         floats['_keywords'] = set(tree.get('m_ValidKeywords') or (tree.get('m_ShaderKeywords') or '').split())
         anim = dict(tree['m_SavedProperties'].get('m_Colors') or ())
