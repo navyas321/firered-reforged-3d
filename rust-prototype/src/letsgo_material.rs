@@ -5312,7 +5312,7 @@ mod picture_turn_tests {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let crown = shader.split("fn foliage_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
         let (before_shade, _) = crown.split_once("let sdw = col * tint * FOLIAGE_SHADE;").expect("the shade");
-        assert!(before_shade.contains("col = col + lg.rim_color.rgb * band;"), "added plain, ahead of the shade: {before_shade}");
+        assert!(before_shade.contains("var added = lg.rim_color.rgb * band;") && before_shade.contains("col = col + added;"), "added plain (a hedge's times its vertex colour), ahead of the shade: {before_shade}");
         assert!(shader.contains("edge = vec3<f32>(0.0);      // this crown's rim is in its own colour"), "and not a second time");
     }
 
