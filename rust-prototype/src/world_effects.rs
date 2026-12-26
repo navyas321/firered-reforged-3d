@@ -55,8 +55,10 @@ pub fn read(text: &str) -> (HashMap<String, Made>, Vec<(String, String)>) {
         Ok(file) => file,
         Err(e) => return (players, vec![("effects.json".to_owned(), e.to_string())]),
     };
+    // (Brilliant Diamond's weathers say their own count of frames a second)
+    let rate = file["rate"].as_f64().unwrap_or(f64::from(RATE));
     for (name, effect) in file["effects"].as_object().into_iter().flatten() {
-        let made = json!({"format": 1, "move": {"rate": RATE, "end": 1e9, "steps": [{"at": 0, "to": 1e9, "do": "particle", "handle": 1, "file": name}]},
+        let made = json!({"format": 1, "move": {"rate": rate, "end": 1e9, "steps": [{"at": 0, "to": 1e9, "do": "particle", "handle": 1, "file": name}]},
             "files": {name.as_str(): effect["emitters"]}});
         match Made::parse(&made.to_string()) {
             Ok(player) => {
@@ -84,7 +86,7 @@ pub fn sprites(made: &Made, secs: f32, place: &Placed) -> Vec<Sprite> {
         let way = turned(std::array::from_fn(|a| p[a] * place.scale[a]), place.turn);
         std::array::from_fn(|a| place.at[a] + way[a])
     };
-    let mut out = made.sprites(secs * RATE, |_, _| Anchor { pos: [0.; 3], yaw: 0. });
+    let mut out = made.sprites(secs * made.rate, |_, _| Anchor { pos: [0.; 3], yaw: 0. });
     for s in &mut out {
         s.pos = stand(s.pos);
         // A mesh is a shape in the world: it takes the row's three scales. A card faces the eye and takes one.
@@ -161,6 +163,15 @@ mod tests {
             assert_eq!(out[0].pos, [5., 2., 7.]);
             assert!((out[0].size[0] - 1.).abs() < 1e-4, "50 centimetres at twice the size");
         }
+    }
+
+    /// Brilliant Diamond counts its frames thirty a second and says so in its file; a file that says nothing is Let's Go's sixty.
+    #[test]
+    fn a_standing_effect_plays_at_its_files_rate() {
+        let made = parse(r#"{"rate":30,"effects":{"a":{"emitters":[{"count":1,"every":1000,"duration":1,"life":60,"size":[1,1,1]}]}}}"#);
+        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3] };
+        assert_eq!(sprites(&made["a"], 1.5, &place).len(), 1, "half way through its two seconds");
+        assert!(sprites(&made["a"], 2.1, &place).is_empty(), "and gone after them");
     }
 
     #[test]
