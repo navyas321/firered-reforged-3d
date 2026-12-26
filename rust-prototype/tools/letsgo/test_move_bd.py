@@ -223,3 +223,17 @@ def test_a_model_at_a_standing_spot_is_read_as_a_particle_set_there_is():
         assert made.lacks(move, {}, {}) == ['step model_spot']
     finally:
         made.lg_particles.ON = on
+
+
+def test_a_model_made_in_one_frame_stands_until_it_is_deleted():
+    move = bd.convert([command(9, 'ModelCreate', group=50, file='cmn_locator/cmn_locator.gfbmdl', drawType='0'),
+                       command(106, 'ModelDelete', group=50)], 7)
+    model = [s for s in move['steps'] if s['do'] == 'model']
+    assert [(s['at'], s['to'], s['handle']) for s in model] == [(9, 106, 50)]
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'model_delete'}
+        assert made.lacks(move, {}, {}) == ['step model_delete']
+    finally:
+        made.lg_particles.ON = on
