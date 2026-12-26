@@ -974,6 +974,26 @@ def test_a_lit_part_whose_shade_table_is_not_read_holds_its_move():
     assert made.lacks(move, {}, {}, unshaded=True) == ['a lit part whose shade table is not read']
 
 
+def test_a_bare_part_drawn_by_its_shade_table_holds_no_move(tmp_path):
+    # Celebrate's box since the converter draws a bare part by its own table: the made model carries the table's bands, so
+    # nothing of it is unread. A part with a picture of its own does not take the table, and is still held.
+    import json
+    import struct
+    def glb(base):
+        material = {'name': 'm', 'pbrMetallicRoughness': {'baseColorTexture': {'index': 0}} if base else {}}
+        text = json.dumps({'images': [{'uri': 'table-bands.png'}], 'materials': [material]}).encode()
+        text += b' ' * (-len(text) % 4)
+        with open(tmp_path / 'box.glb', 'wb') as f:
+            f.write(struct.pack('<4sIIII', b'glTF', 2, 20 + len(text), len(text), 0x4E4F534A) + text)
+    part = {'name': 'm', 'shader': 'FxDefault02', 'maps': [('ShadowToonTable', 0)], 'textures': ['table']}
+    held = {'box': {'source': 'box/box.gfbmdl'}}
+    shaded = lambda: made.unshaded_part({'box.gfbmdl': 'box.glb'}, held, lambda source: [part], str(tmp_path))
+    glb(base=False)
+    assert not shaded()
+    glb(base=True)
+    assert shaded()
+
+
 def test_a_card_whose_shape_is_in_a_later_picture_is_cut_by_it_and_no_longer_held(tmp_path):
     """moves-held-kinds (68 moves, 34 by this alone): the first picture shows at its card's border and a later picture of the same
     emitter, clamped, of one cell and clear at its border, is the shape. One that is solid at its border is no shape."""
