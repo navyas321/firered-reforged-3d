@@ -2129,8 +2129,19 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
                 state_maker::ENTER_AT.set(Some((x, y)));
                 let end = tried(&spec, about, &[], made);
                 state_maker::ENTER_AT.set(None);
+                let walked = WALKED.take();
                 let tally = WALKS.get();
-                judge_walks(&cell, &WALKED.take(), &walked_firered, made, firered);
+                // FireRed's walks from its own cell of this line, where it has one: from another cell of the line it ends its walkers
+                // otherwise (ICEFALL CAVE: cornerwise of one from the third cell).
+                let place = recipe["place"]["map"].as_str().unwrap_or("");
+                let there = made.world.laid.as_ref().zip(firered).map(|(laid, ground)| (laid.firered_cell(place, Cell(x, y)), ground));
+                let walked_there = there.map(|(c, ground)| {
+                    state_maker::ENTER_AT.set(Some((c.0, c.1)));
+                    tried(&spec, about, &[], ground);
+                    state_maker::ENTER_AT.set(None);
+                    WALKED.take()
+                });
+                judge_walks(&cell, &walked, walked_there.as_deref().unwrap_or(&walked_firered), made, firered);
                 WALKS.set(tally);
                 STOOD.take();
                 let v = verdict(&end, Some(theirs));
