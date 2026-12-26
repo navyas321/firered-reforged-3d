@@ -1,4 +1,5 @@
 import json
+import math
 import struct
 
 import gf2glb
@@ -162,9 +163,85 @@ def test_a_cave_s_rock_is_no_low_shore_of_a_fall_s_pool():
     assert made_water.levels(zone) == {(2, 0): 0.69, (2, 1): 0.69}
 
 
+def _fall_water():
+    zone = _fall_zone()
+    wet = {(x, z) for z in range(4) for x in range(3)}
+    return zone, wet
+
+
+def test_a_fall_s_picture_runs_down_its_slope_and_the_pool_s_stays():
+    """Cape Brink: one net ran up the fall (falls design, section 8)."""
+    zone, wet = _fall_water()
+    fall = []
+    sheet, _ = made_water.shapes(zone, wet, fall=fall)
+    assert len(sheet) == 6 * 6 and len(fall) == 6 * 6, 'the fall apart from the pools'
+    assert all(uv == (x / 6.0, -z / 6.0) for (x, _, z), uv, _ in sheet)
+    length = math.hypot(2.0, 1.0)      # two cells, from 3.0 to 2.0
+    for (x, y, z), (u, v), _ in fall:
+        assert u == x / 6.0 and abs(v - length * (z - 1) / 2 / 6.0) < 1e-6, (x, y, z, v)
+
+
+def test_a_fall_s_water_wears_the_sheet_with_let_s_go_s_current_s_rate(tmp_path, monkeypatch):
+    zone = dict(_fall_zone(), water_kind='poolice', width=3, height=4)
+    water = sea(tmp_path, [('sea_com2', 'FieldWaterShader01'), ('wave_com', 'FieldWaterShader02')])
+    said, _ = made(tmp_path, monkeypatch, zone, {json.dumps({'room': 'f/r020d0104_1'}, sort_keys=True): water})
+    worn = {}
+    for row in said['pieces']:
+        j, _ = read((tmp_path / row['model']).read_bytes())
+        worn.update({m['name']: m.get('extras', {}).get('lg', {}) for m in j['materials']})
+    pool, fall = worn['sea_com2'], worn['sea_com2' + made_water.FALL_SHEET]
+    assert fall.pop('rate') == [0, -0.25, 0, -0.125, 0, -0.225] and 'rate' not in pool
+    assert fall == pool, 'every other key as the pool s'
+
+
+def test_the_pool_wears_its_shore_band_along_a_fall_s_foot_and_the_fall_none_on_its_sides():
+    zone, wet = _fall_water()
+    _, band = made_water.shapes(zone, wet)
+    low = round(2.0 + made_water.BAND_LIFT, 4)
+    along = {x for (x, y, z), _, _ in band if y == low and 2.8 <= z <= 3.2}
+    assert along >= {0.0, 1.0, 2.0, 3.0}, along
+    assert not [p for p, _, _ in band if 1.0 < p[2] < 2.9 and p[1] > low + made_water.BAND_UP], 'none on its sides or top'
+    third = [p for p, _, _ in band if p[1] == round(2.0 + made_water.BAND_UP, 4) and p[2] < 3]
+    assert third and all(p[2] >= 2.0 for p in third), 'the third row lies up the fall'
+
+
+def test_the_water_step_runs_to_its_end_over_a_fall_and_twice_gives_the_same_piece(tmp_path, monkeypatch):
+    water = sea(tmp_path, [('sea_com2', 'FieldWaterShader01'), ('wave_com', 'FieldWaterShader02')])
+    monkeypatch.setattr(make_zone, 'read_source', lambda *a: water)
+    monkeypatch.setattr(make_zone.source_, 'locate', lambda romfs, name: ('f', {'room': 'f/' + name}))
+    lifted = dict(_fall_zone(), water_kind='poolice')
+    rock = dict(zone='cave', kind='cave', water_kind='poolice', origin=[0, 0], cells=['###', '###', '###', '...'], floor=['   ', '   ', '   ', 'ggg'],
+                floor_kinds={'g': 'ground'}, fall_shut=[[1, 1], [1, 2]], heights=[[200] * 3, [175] * 3, [125] * 3, [100] * 3])
+    for zone, cells in ((lifted, {(x, z) for z in range(4) for x in range(3)}), (rock, {(1, 1), (1, 2)})):
+        first = make_zone.water_piece('no romfs', str(tmp_path), str(tmp_path), zone, cells, {}, log=print)
+        again = make_zone.water_piece('no romfs', str(tmp_path), str(tmp_path), zone, cells, {}, log=print)
+        assert first and first == again
+        j, _ = read((tmp_path / first[0]).read_bytes())
+        assert 'sea_com2' + made_water.FALL_SHEET in {m['name'] for m in j['materials']}
+
+
 def test_a_pond_of_a_few_cells_is_solid_up_to_its_bank():
     """Every corner of a small pond touches land, so all of it faded to the grass under it (BUG-5e1a7bba)."""
     zone = dict(cells=['....', '.~~.', '.~~.', '....'], heights=[[0] * 4 for _ in range(4)], origin=[0, 0])
     sheet, _ = made_water.shapes(zone, {(1, 1), (2, 1), (1, 2), (2, 2)}, lies={c: 0.1 for c in ((1, 1), (2, 1), (1, 2), (2, 2))})
     assert {a for _, _, a in sheet} == {made_water.ALPHA}
 
+
+
+def test_a_pond_s_outer_corners_are_round_and_the_sea_s_stay():
+    """A pond of a few cells ran into the lawn with square corners (ponds-flat-panes)."""
+    zone = dict(cells=['....', '.~~.', '.~~.', '....'], heights=[[0] * 4 for _ in range(4)], origin=[0, 0])
+    pond = {(1, 1), (2, 1), (1, 2), (2, 2)}
+    sheet, band = made_water.shapes(zone, pond, lies={c: 0.1 for c in pond})
+    at = {(p[0], p[2]) for p, _, _ in sheet}
+    assert not at & {(1.0, 1.0), (3.0, 1.0), (1.0, 3.0), (3.0, 3.0)}, 'the four outer corners are cut'
+    assert {(2.0, 1.0), (1.0, 2.0), (2.0, 2.0)} <= at, 'where its cells meet it is as it was'
+    area = sum(abs((b[0][0] - a[0][0]) * (c[0][2] - a[0][2]) - (c[0][0] - a[0][0]) * (b[0][2] - a[0][2])) / 2
+               for a, b, c in zip(sheet[0::3], sheet[1::3], sheet[2::3]))
+    assert 3.8 < area < 3.95, area
+    assert not [p for p, _, _ in band if (round(p[0]) in (1, 3) and abs(p[0] - round(p[0])) < 0.2) and (round(p[2]) in (1, 3) and abs(p[2] - round(p[2])) < 0.2)], 'no foam over a cut corner'
+    wide = dict(cells=['~' * 4] * 4, heights=[[0] * 4 for _ in range(4)], origin=[0, 0])
+    wide['cells'] = ['....', '.~~~', '.~~~', '.~~~']
+    sea = {(x, z) for z in range(1, 4) for x in range(1, 4)}
+    sheet, _ = made_water.shapes(wide, sea, lies={c: 0.1 for c in sea})
+    assert (1.0, 1.0) in {(p[0], p[2]) for p, _, _ in sheet}, 'a larger water keeps its corners'

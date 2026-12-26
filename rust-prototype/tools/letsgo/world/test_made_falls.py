@@ -284,3 +284,51 @@ def test_the_fall_step_runs_to_its_end_and_a_zone_with_no_water_material_keeps_i
     assert 'water' not in json.loads((tmp_path / 'models' / 'dry.json').read_text())
     assert len([line for line in said if 'the water of dry is not made' in line]) == 1, said
     assert json.loads((tmp_path / 'zones' / 'rocked.json').read_text())['effects'], 'the effect step ran too'
+
+
+def test_diamond_s_cards_stand_at_their_own_place_across_and_over_the_foot():
+    part = dict(name='splash', at=[1.2, 0.3, -0.5])
+    for wide, across in ((3, 1.0), (4, 4 / 3)):
+        got, = made_effects.diamond_over([part], wide, 1.5, 3)
+        assert got['path'] == [[0, round(120 * across, 4), 30.0, 150 + 50.0]]
+
+
+def test_the_fall_step_with_diamond_ends_with_cards_alone_over_the_running_water(tmp_path, monkeypatch, capsys):
+    """Through `falls`, the function the maker calls, over made-up bundles: two masked meshes and two cards."""
+    from types import SimpleNamespace
+    obj = lambda i, tree: SimpleNamespace(path_id=i, tree=tree)
+    names = ('base', 'edge', 'splash', 'mist')
+    envs = [['_Texture0', dict(m_Texture=dict(m_PathID=1, name='ef_wavemask_05'))]]
+    held = {'GameObject': [obj(i, dict(m_Name=n)) for i, n in enumerate(names, 2)], 'Transform': [],
+            'ParticleSystemRenderer': [obj(10 + i, dict(m_GameObject={'m_PathID': i}, m_RenderMode=4 if i < 4 else 0, m_Materials=['worn'] if i < 4 else []))
+                                       for i in range(2, 6)],
+            'ParticleSystem': [obj(20 + i, dict(m_GameObject={'m_PathID': i})) for i in range(2, 6)]}
+    worn = obj(30, dict(m_SavedProperties=dict(m_TexEnvs=envs)))
+
+    class Bundles:
+        def __init__(self, files):
+            pass
+
+        def of_type(self, kind):
+            return held.get(kind, [])
+
+        def typetree(self, o):
+            return o.tree
+
+        def ref(self, holder, pointer):
+            return worn if pointer == 'worn' else SimpleNamespace(read=lambda: SimpleNamespace(m_Name=pointer['name']))
+
+    monkeypatch.setattr(bdsp_unity, 'Bundles', Bundles)
+    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *rest: {'name': name})
+    monkeypatch.setattr(bd_particles, 'fires', lambda made: True)
+    monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
+    (tmp_path / 'effects.json').write_text(json.dumps(dict(effects=_world(tmp_path), not_made=[])))
+    made_effects.falls(str(tmp_path), (b'prefab', []))
+    name = 'ef_f_bg_waterfall_01_3_1.5_3'
+    assert [r['name'] for r in _rows(tmp_path)] == [name]
+    effects = json.loads((tmp_path / 'effects.json').read_text())['effects']
+    assert list(effects) == [name] and [e['name'] for e in effects[name]['emitters']] == ['splash', 'mist']
+    assert capsys.readouterr().out.count('left out') == 2
+    before = {p: p.read_bytes() for p in (tmp_path / 'effects.json', tmp_path / 'zones' / 'isle.json')}
+    made_effects.falls(str(tmp_path), (b'prefab', []))
+    assert {p: p.read_bytes() for p in before} == before

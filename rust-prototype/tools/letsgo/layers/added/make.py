@@ -310,6 +310,25 @@ def behind(folder, names):
                 json.dump(layers[name], f)
 
 
+TILED = ("trainer_tower", "safari_zone_building")      # the second tilesets whose things the maker reads from their tiles (world/made_tiled.py)
+MACHINE = 0x2C5      # the west cell of the Trainer Tower's healing machine
+
+
+def tiles_of(place):
+    """(FireRed's tile number on every cell, {form: the same of each other layout}) of a place the maker reads tiles in; ([], {}) elsewhere."""
+    sets = place.get("tilesets") or ()
+    if len(sets) < 2 or sets[1].split("/")[-1] not in TILED:
+        return [], {}
+    w = len(place["tiles"][0])
+    rows = lambda cells: [[c & 0x3FF for c in cells[y * w:(y + 1) * w]] for y in range(len(place["tiles"]))]
+    return rows(place["cells"]), {a["name"]: rows(a["cells"]) for a in place.get("alt_layouts") or () if len(a["cells"]) == len(place["cells"])}
+
+
+def machine_of(tiles):
+    """The cell of FireRed's healing machine where the tiles name one, else None."""
+    return next(([x, z] for z, row in enumerate(tiles) for x, tile in enumerate(row) if tile == MACHINE), None)
+
+
 def layer(place, made, field=None):
     """The zone's layers file: nothing to match, the grid being FireRed's."""
     plan, (laid, shut) = _plan(place, made), _scripted(place, made, field)
@@ -323,8 +342,9 @@ def layer(place, made, field=None):
     flows = acts.currents(place, made["cells"], own=True)      # a fall is floor to FireRed's collision: only this shuts it
     rocks = shut_rows(place, made["cells"])
     second = dress2.of(place)
-    healer = centre.healer(place, seen["spots"], plan.cells, seen["walked"])
-    return {**({"dress2": second} if second else {}), **({"acts": answers} if answers else {}), **({"currents": flows} if flows else {}), **({"gates": shut} if shut else {}), **({"blocked": rocks} if rocks else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
+    tiles, forms = tiles_of(place)
+    healer = machine_of(tiles) or centre.healer(place, seen["spots"], plan.cells, seen["walked"])
+    return {**({"tiles": tiles} if tiles else {}), **({"tiles_forms": forms} if forms else {}), **({"dress2": second} if second else {}), **({"acts": answers} if answers else {}), **({"currents": flows} if flows else {}), **({"gates": shut} if shut else {}), **({"blocked": rocks} if rocks else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
             "unplaced": [], "triggers": [], "walks": laid.walks, "named": laid.named, "stands": [], "trees": [], "faces": checks.faces(place, zone_form.zone(made), plan, zone_form.fr_grid(place)[0]), "doors_made": [], "pc": None, **({"healer": healer} if healer else {})}
 
 
