@@ -95,26 +95,6 @@ pub fn cells_under(cast: &[Stand]) -> Vec<(i32, i32)> {
 /// A refused shot is turned by this many degrees at a time, to nine of them either side.
 const TURN: f32 = 8.;
 
-/// A piece with a face this close to the eye is hidden on the second try (D-1815, step 5).
-const AT_LENS: f32 = 2.5;
-/// The longer ground side of a piece that may be hidden whole.
-const SMALL: f32 = 4.0;
-
-/// Whether a standing piece may be hidden for a view: its box at most `SMALL` on the longer ground side, the cell it stands on
-/// (`at`) not walked, no door's cell under its box. A tree, a sign, a fence length: yes; a fence row, a house, an arch over the way: no.
-pub fn may_hide(faces: &[[[f32; 3]; 3]], at: Vec3, walked: &dyn Fn(i32, i32) -> bool, doors: &[(i32, i32)]) -> bool {
-    if faces.is_empty() {
-        return false;
-    }
-    let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
-    for v in faces.iter().flatten().map(|v| Vec3::from_array(*v)) {
-        (low, high) = (low.min(v), high.max(v));
-    }
-    (high.x - low.x).max(high.z - low.z) <= SMALL
-        && !walked(at.x.round() as i32, at.z.round() as i32)
-        && !doors.iter().any(|d| (low.x..=high.x).contains(&(d.0 as f32)) && (low.z..=high.z).contains(&(d.1 as f32)))
-}
-
 impl Sight {
     pub fn new(faces: impl IntoIterator<Item = [[f32; 3]; 3]>, about: Vec3) -> Self {
         let mut sight = Sight::default();
@@ -122,15 +102,9 @@ impl Sight {
         sight
     }
 
-    /// The faces of one standing piece at `at`; `hideable` (`may_hide`) lets it be taken away for a view.
-    pub fn add_piece(&mut self, faces: impl IntoIterator<Item = [[f32; 3]; 3]>, at: Vec3, about: Vec3, hideable: bool) {
-        let id = if hideable {
-            self.stands.push(at);
-            self.stands.len() as u32
-        } else {
-            0
-        };
-        self.add(faces, about, id);
+    /// More faces that stand (a piece's).
+    pub fn add_faces(&mut self, faces: impl IntoIterator<Item = [[f32; 3]; 3]>, about: Vec3) {
+        self.add(faces, about, 0);
     }
 
     /// A piece of tall grass at `at`: one solid block over its cell, from its foot to its tuft top, which is not there for a cast
@@ -163,18 +137,9 @@ impl Sight {
         self.blocks_on(cells).into_iter().map(|id| self.piece_at(id)).collect()
     }
 
-    /// Where the piece `id` (as `at_lens` names it) stands.
+    /// Where the grass piece `id` stands.
     pub fn piece_at(&self, id: u32) -> Vec3 {
         self.stands[id as usize - 1]
-    }
-
-    /// The hideable pieces with a face within `AT_LENS` of `eye`.
-    pub fn at_lens(&self, eye: Vec3) -> Vec<u32> {
-        let grass: HashSet<u32> = self.grass.values().flatten().copied().collect();
-        let mut found: Vec<u32> = self.ids_by(eye, eye, AT_LENS).filter(|id| self.of[*id as usize] != 0 && !grass.contains(&self.of[*id as usize]) && nearest(eye, &self.faces[*id as usize]).distance(eye) <= AT_LENS).map(|id| self.of[id as usize]).collect();
-        found.sort_unstable();
-        found.dedup();
-        found
     }
 
     fn add(&mut self, faces: impl IntoIterator<Item = [[f32; 3]; 3]>, about: Vec3, piece: u32) {
@@ -285,12 +250,18 @@ impl Sight {
     /// the eye has room, ground under it and no face between it and the last frame's eye; its lines to each of `cast` pass every
     /// face and every other of `bodies`; and nothing stands close in the picture.
     pub fn shot(&self, frames: &[View], cast: &[Stand], bodies: &[Stand], floor: f32) -> bool {
+        self.shot_with(frames, cast, &[], bodies, floor)
+    }
+
+    /// `shot`, with `points` that are in the picture and seen as well (a ball has no height to take three of).
+    pub fn shot_with(&self, frames: &[View], cast: &[Stand], points: &[Vec3], bodies: &[Stand], floor: f32) -> bool {
         let off = self.blocks_on(&cells_under(cast));
         frames.iter().enumerate().all(|(i, v)| {
             cast.iter().all(|one| PARTS.iter().all(|k| in_picture(*v, one.feet + Vec3::Y * one.height * *k)))
+                && points.iter().all(|p| in_picture(*v, *p))
                 && self.lens_stands(v.eye, floor, &off)
                 && (i == 0 || !self.crosses_off(frames[i - 1].eye, v.eye, &off))
-                && self.sees_past(v.eye, cast, &[], bodies, &off)
+                && self.sees_past(v.eye, cast, points, bodies, &off)
                 && self.picture_free_over(*v, floor, &off)
         })
     }
@@ -299,11 +270,16 @@ impl Sight {
     /// stands and then turned about `middle`, the smallest turn first. Which clip and how far turned; None where none passes, and
     /// then the wide view is shown, which passed when the place was chosen. Nothing untested is ever shown.
     pub fn choose(&self, clips: &[Vec<View>], middle: Vec3, cast: &[Stand], bodies: &[Stand], floor: f32) -> Option<(usize, f32)> {
+        self.choose_with(clips, middle, cast, &[], bodies, floor)
+    }
+
+    /// `choose`, with `points` as `shot_with` takes them.
+    pub fn choose_with(&self, clips: &[Vec<View>], middle: Vec3, cast: &[Stand], points: &[Vec3], bodies: &[Stand], floor: f32) -> Option<(usize, f32)> {
         clips.iter().enumerate().find_map(|(i, clip)| {
             (0..=9i32)
                 .flat_map(|k| [k, -k].into_iter().take(if k == 0 { 1 } else { 2 }))
                 .map(|k| k as f32 * TURN)
-                .find(|degrees| self.shot(&turned(clip, middle, *degrees), cast, bodies, floor))
+                .find(|degrees| self.shot_with(&turned(clip, middle, *degrees), cast, points, bodies, floor))
                 .map(|degrees| (i, degrees))
         })
     }
@@ -352,29 +328,9 @@ pub fn search(first: View, will_do: impl Fn(View) -> bool) -> Option<View> {
     .find(|v| will_do(*v))
 }
 
-/// `search` over `will_do(view, pieces taken away)`: first with nothing taken away; only where no place will do, again with each
-/// place's pieces at the lens (`Sight::at_lens`) taken away. The view and what is taken away for it.
-pub fn search_hiding(sight: &Sight, first: View, will_do: impl Fn(View, &[u32]) -> bool) -> Option<(View, Vec<u32>)> {
-    if let Some(found) = search(first, |v| will_do(v, &[])) {
-        return Some((found, Vec::new()));
-    }
-    let found = search(first, |v| {
-        let off = sight.at_lens(v.eye);
-        !off.is_empty() && will_do(v, &off)
-    })?;
-    Some((found, sight.at_lens(found.eye)))
-}
-
 /// The two points of a ball resting on ground at `spot`: its middle, and 0.3 m over that, where it jumps when it shakes or opens.
 pub fn ball_points(spot: Vec3) -> [Vec3; 2] {
     [spot + Vec3::Y * 0.1, spot + Vec3::Y * 0.4]
-}
-
-/// A move's cuts, each its own view or none that is clear: one that fails is shown from `home` alone; when two or more fail the whole
-/// move is (one view held is better than cutting in and out of it).
-pub fn held_cuts<T: Copy>(found: &[Option<T>], home: T) -> Vec<T> {
-    let failed = found.iter().filter(|f| f.is_none()).count();
-    found.iter().map(|f| if failed >= 2 { home } else { f.unwrap_or(home) }).collect()
 }
 
 /// `clip` turned about the upright line through `about`.
@@ -547,13 +503,6 @@ mod tests {
     }
 
     #[test]
-    fn one_failing_cut_is_replaced_alone_and_two_put_the_move_on_the_home_view() {
-        assert_eq!(held_cuts(&[Some(1), None, Some(3)], 0), [1, 0, 3]);
-        assert_eq!(held_cuts(&[Some(1), None, None], 0), [0, 0, 0]);
-        assert_eq!(held_cuts(&[Some(1), Some(2), Some(3)], 0), [1, 2, 3]);
-    }
-
-    #[test]
     fn a_clip_whose_frame_3_lies_inside_a_fir_is_not_shown() {
         let cast = [mon(1.6, 0.6), mon(-2.2, 0.7)];
         let frames: Vec<View> = (0..13).map(|i| View { eye: EYE + Vec3::X * 0.5 * i as f32, ..VIEW }).collect();
@@ -635,37 +584,6 @@ mod tests {
         assert!(!patch.crosses(Vec3::new(3., 0.6, 0.3), Vec3::new(-1., 0.6, 0.3)), "over the tuft top");
     }
 
-    /// Step 5: which pieces may go.
-    #[test]
-    fn only_small_standing_pieces_may_be_hidden() {
-        let walked = |x: i32, z: i32| (x, z) == (0, 0);
-        let sized = |w: f32, d: f32, x: f32| block(Vec3::new(x - w / 2., 0., 5. - d / 2.), Vec3::new(x + w / 2., 3., 5. + d / 2.));
-        let at = |x: f32| Vec3::new(x, 0., 5.);
-        assert!(may_hide(&sized(1.2, 0.2, 4.), at(4.), &walked, &[]), "a sign");
-        assert!(may_hide(&sized(3.5, 3.5, 4.), at(4.), &walked, &[]), "a tree");
-        assert!(!may_hide(&sized(8., 0.3, 8.), at(8.), &walked, &[]), "a fence row");
-        assert!(!may_hide(&sized(4., 4., 8.), at(8.), &walked, &[(8, 5)]), "a house with a door");
-        assert!(!may_hide(&block(Vec3::new(-1.5, 2., -0.5), Vec3::new(1.5, 3., 0.5)), Vec3::ZERO, &walked, &[]), "an arch over the way");
-    }
-
-    /// Step 5: a piece at the lens is taken away only where no place will do with it there.
-    #[test]
-    fn a_piece_at_the_lens_goes_only_when_no_place_will_do_with_it() {
-        let foe = [mon(-2.2, 0.7)];
-        let mut sight = Sight::default();
-        // (2 m before the eye, the design's case: the rule takes pieces within 2.5)
-        sight.add_piece(block(Vec3::new(-0.3, 0., 3.8), Vec3::new(0.3, 3., 4.2)), Vec3::new(0., 0., 4.), Vec3::ZERO, true);
-        let (_, off) = search_hiding(&sight, VIEW, |v, off| sight.clear_off(v, &foe, &[], &foe, 0., off)).unwrap();
-        assert!(off.is_empty(), "a place beside it is clear: nothing is taken away");
-        let (found, off) = search_hiding(&sight, VIEW, |v, off| v.eye == EYE && sight.clear_off(v, &foe, &[], &foe, 0., off)).unwrap();
-        assert_eq!((found.eye, off.len()), (EYE, 1), "with no other place it goes");
-        assert_eq!(sight.piece_at(off[0]), Vec3::new(0., 0., 4.));
-        let mut model = Sight::default();
-        model.add_piece(block(Vec3::new(-0.3, 0., 3.8), Vec3::new(0.3, 3., 4.2)), Vec3::ZERO, Vec3::ZERO, false);
-        assert!(model.at_lens(EYE).is_empty(), "a zone's own model never goes");
-    }
-
-    /// Step 6's numbers (the designer's, from Let's Go's files; metres from the stage's middle): three waiting slides on open flat
     /// ground, then with a wall 3 m high at x = 6 from z -6 to 10.
     #[test]
     fn a_slide_behind_a_wall_is_not_played_and_those_before_it_are() {

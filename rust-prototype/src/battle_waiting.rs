@@ -375,6 +375,8 @@ pub fn holds_head(pose: Pose, feet: [f32; 3], height: f32) -> Pose {
 pub struct Waiting {
     pub now: Option<usize>,
     pub t: f32,
+    /// Out of doors on the spot: no clip plays after itself, and a battle opens only with the foe whole. The arena is as it was.
+    pub spot: bool,
 }
 
 impl Waiting {
@@ -392,12 +394,13 @@ impl Waiting {
     /// camera: without a table, with fewer than two clips that may (one alone would play after itself), or where none may open.
     pub fn pose(&mut self, clips: &[Clip], ok: &[bool], dt: f32) -> Option<Pose> {
         let may = |i: usize| i < clips.len() && ok.get(i) == Some(&true);
-        if (0..clips.len()).filter(|&i| may(i)).nth(1).is_none() {
-            *self = Waiting::default();
+        if self.spot && (0..clips.len()).filter(|&i| may(i)).nth(1).is_none() {
+            *self = Waiting { spot: true, ..Waiting::default() };
             return None;
         }
         // A battle opens only on a view with the foe whole.
-        let opens = |i: usize| may(i) && !clips[i].hides_foe;
+        let spot = self.spot;
+        let opens = |i: usize| may(i) && !(spot && clips[i].hides_foe);
         let first = || clips.iter().position(|c| c.name == FIRST).filter(|&i| opens(i)).or_else(|| (0..clips.len()).find(|&i| opens(i) && !clips[i].cuts_head));
         let mut now = match self.now {
             Some(i) if may(i) => i,
@@ -412,7 +415,7 @@ impl Waiting {
         // (One clip a call at the most: a long pause is not played through.)
         if self.t >= long(&clips[now]) {
             self.t = (self.t - long(&clips[now])).min(dt.max(0.)).min(0.1);
-            now = after(clips, ok, now)?;
+            now = after(clips, ok, now).or((!self.spot).then_some(now))?;
             self.now = Some(now);
         }
         Some(at(&clips[now], self.t * clips[now].fps))
