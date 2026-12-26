@@ -1,0 +1,28 @@
+{
+ "id": "heal-screen-colours",
+ "areas": [
+  "five_island_center",
+  "four_island_center",
+  "one_island_center",
+  "r003pc01",
+  "r009pc01",
+  "seven_island_center",
+  "six_island_center",
+  "t002pc01",
+  "t003pc01",
+  "t004pc01",
+  "t005pc01",
+  "t006pc01",
+  "t007pc01",
+  "t008pc01",
+  "t009pc01",
+  "t010champ01",
+  "t011pc01",
+  "three_island_center",
+  "trainer_tower_lobby",
+  "two_island_center"
+ ],
+ "changes": "The healing machine's screen keeps the colours its own clip turns and wears its faint pane of dots",
+ "gains": "At a Pokemon Center the machine's ball and rings turn blue with its screen, and the screen shows its dots",
+ "at": "2.2.2"
+}

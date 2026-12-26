@@ -199,15 +199,98 @@ def component_applies(mode, turn, sx, sy):
     return mode in (0, 1, 4) and not turn and sx != 0 and sy != 0
 
 
+# Keywords the game's shader holds no variant of (`no_variant`): the material says them and nothing is drawn differently.
+NO_VARIANT = frozenset(('_COMBINER_ZOFFSET_WATER_ALPHA',))
+
+
+def said_words(words):
+    """The keywords of `words` that can change what is drawn."""
+    from . import lg_particles
+    return [w for w in words if w not in NO_VARIANT or 'no_variant' not in lg_particles.ON]
+
+
 def unknown_keywords(words):
     """What is said of the keywords the reader has no row for: a combiner by its name, any other as a keyword."""
     return {'combiner ' + w[len('_COMBINER_'):].lower() if w.startswith('_COMBINER_') else 'keyword ' + w.lstrip('_').lower()
-            for w in words if w not in KEYWORDS and not w.startswith(KEYWORD_STARTS)}
+            for w in said_words(words) if w not in KEYWORDS and not w.startswith(KEYWORD_STARTS)}
 
 
 def combiner_of(floats):
     """The name of the combiner a material's keywords ask for (`_COMBINER_...`), or None."""
-    return next((w[len('_COMBINER_'):].lower() for w in sorted(floats.get('_keywords', ())) if w.startswith('_COMBINER_')), None)
+    return next((w[len('_COMBINER_'):].lower() for w in sorted(said_words(floats.get('_keywords', ()))) if w.startswith('_COMBINER_')), None)
+
+
+def light_bd(e, floats, unread, second):
+    """`_COMBINER_LIGHTPARAM01` on a mesh (`light_bd`): as Let's Go's lit meshes, whose twins hold the same numbers, the first light
+    table is read `x` further on and `y` of the second is added, `x`, `y` of the first key `_CombinerAnim0_0`. The second colour is
+    kept. Keys that differ over the life, or an emitter that is no mesh, are not read."""
+    from . import lg_particles
+    keys = floats.get('_dissolve_keys') or ()
+    if (combiner_of(floats) != 'lightparam01' or 'light_bd' not in lg_particles.ON or e.get('draw') != 'mesh' or not keys
+            or len({(round(k[0], 4), round(k[1], 4)) for k in keys}) != 1):
+        return
+    e['lit'] = [_n(keys[0][0]), _n(keys[0][1])]
+    e.update(second)
+    unread.discard('combiner lightparam01')
+
+
+def sphere_slots(floats):
+    """Which pictures the material's words place by the sphere map."""
+    return sorted(int(w[len('_SPHEREMAPENABLED_TEX')]) for w in floats.get('_keywords', ()) if w.startswith('_SPHEREMAPENABLED_TEX') and w.endswith('_ON'))
+
+
+def sphere_apart(floats):
+    """The further picture the sphere map places, None else: it is read at another place than the first, so it is not joined
+    into it (`apart_of`)."""
+    from . import lg_particles
+    slots = sphere_slots(floats)
+    return slots[0] if len(slots) == 1 and slots[0] in (1, 2) and 'sphere' in lg_particles.ON else None
+
+
+def sphere(e, floats, unread):
+    """A mesh's picture on the sphere map (`sphere`, the slot): the player places it by how the surface mirrors the eye's ray (the formula
+    of Let's Go's bubbles, whose twins say the same word; taken as Brilliant Diamond's: a reading). A card, or two slots, is held."""
+    from . import lg_particles
+    slots = sphere_slots(floats)
+    if len(slots) != 1 or e.get('draw') != 'mesh' or 'sphere' not in lg_particles.ON:
+        return
+    e['sphere'] = slots
+    unread.discard('keyword spheremapenabled_tex%d_on' % slots[0])
+
+
+def ice(e, floats, unread):
+    """`_COMBINER_ICE01` on a mesh: the four figures of Let's Go's program for it (its twins carry it as text): the two
+    `_FresnelAlphaRef` numbers the rim steps between, its power and its share (the first key's x and y). A card, or keys
+    that change over the life, is held."""
+    from . import lg_particles
+    keys, edge = floats.get('_dissolve_keys') or [], floats.get('_fresnel')
+    if (combiner_of(floats) != 'ice01' or 'ice01' not in lg_particles.ON or e.get('draw') != 'mesh' or not keys or not edge
+            or len({tuple(k[:2]) for k in keys}) != 1):
+        return
+    e['ice'] = [_n(edge[0]), _n(edge[1]), _n(keys[0][0]), _n(keys[0][1])]
+    unread.discard('combiner ice01')
+
+
+def picture_second(tables):
+    """Whether the second table is a picture of its own (no 256 wide ramp): how it is read is not decided, so the emitter is held."""
+    return tables[1] is not None and tables[1]['image'].width != 256
+
+
+def tables_of(bundles, material, tree):
+    """The two light tables of a `lightparam01` material, Texture1's and Texture2's, as {image, wrap, name}; None where a slot is
+    unbound (the game reads it white)."""
+    envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
+    out = []
+    for name in ('_Texture1', '_Texture2'):
+        env = envs.get(name)
+        texture = bundles.ref(material, env['m_Texture']) if env and env['m_Texture']['m_PathID'] else None
+        if not texture:
+            out.append(None)
+            continue
+        held = texture.read()
+        wrap = {0: 'repeat', 1: 'clamp', 2: 'mirror'}.get(placing(env, held)[2][0], 'clamp')
+        out.append({'image': picture_held(held).convert('RGBA'), 'wrap': wrap, 'name': held.m_Name})
+    return tuple(out)
 
 
 def holds(name):
@@ -562,6 +645,9 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
                 if 'colour_2' in e:
                     e['combine'], e['mix'] = 'mix', True
     renderer_said(e, renderer or {})
+    light_bd(e, material or {}, unread, second)
+    sphere(e, material or {}, unread)
+    ice(e, material or {}, unread)
     if start.get('rotation3D') and e.get('draw') == 'mesh':      # Unity's own three, in its order (z, x, y): the player mirrors them
         three = [list(map(_n, _ends(start[k]))) if k in start else [0.0, 0.0] for k in ('startRotationX', 'startRotationY', 'startRotation')]
         if any(axis[0] for axis in three):      # (about z alone too: without it the mesh is turned about the upright)
@@ -693,14 +779,14 @@ def picture_of(image, floats, k=0):
     return ALPHA_CHANNELS[alpha] + COLOUR_CHANNELS[colour], Image.merge('RGBA', (*rgb, own))
 
 
-def multiplied(floats):
+def multiplied(floats, apart=None):
     """The further pictures the material's mode counts (`_MultiTextureMode`: Tex1 0 and 1, one picture; Tex2 2 to 5, two; Tex3 6 to
     13, three). One bound past the count is left over from the effect tool and is not drawn. None where a combiner keyword is in
-    force: its pictures are not layers."""
+    force: its pictures are not layers. Without `apart`, which is read at a place of its own."""
     if combiner_of(floats):
         return []
     mode = int(floats.get('_MultiTextureMode', 0))
-    return ['_Texture%d' % k for k in range(1, 1 if mode < 2 else 2 if mode < 6 else 3)]
+    return ['_Texture%d' % k for k in range(1, 1 if mode < 2 else 2 if mode < 6 else 3) if k != apart]
 
 
 def combined(image, layers):
@@ -723,12 +809,12 @@ def combined(image, layers):
     return out
 
 
-def layers_of(bundles, material, tree, floats):
+def layers_of(bundles, material, tree, floats, apart=None):
     """(what the picture's name is followed by, the layers `combined` joins to it) of a material."""
     import hashlib
     envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
     layers, said = [], []
-    for name in multiplied(floats):
+    for name in multiplied(floats, apart):
         env = envs.get(name)
         texture = bundles.ref(material, env['m_Texture']) if env and env['m_Texture']['m_PathID'] else None
         if texture:
@@ -743,6 +829,28 @@ def layers_of(bundles, material, tree, floats):
             layers.append((image, (1, 1) if moved else scale, *blends))
             said.append('%s%s:%g:%g:%d%d%s' % (held.m_Name, channels, *scale, *blends, moved))
     return ('-x' + hashlib.sha1('|'.join(said).encode()).hexdigest()[:6] if said else ''), layers
+
+
+def apart_of(bundles, material, tree, floats, k):
+    """(name, picture, colour join, alpha join, linear) of the material's picture `k` where it is held apart from the first,
+    laid its own times over the mesh; None where none is bound or counted."""
+    from PIL import Image
+    env = dict(tree['m_SavedProperties']['m_TexEnvs']).get('_Texture%d' % k)
+    if '_Texture%d' % k not in multiplied(floats) and combiner_of(floats) != 'ice01' or not env or not env['m_Texture']['m_PathID']:
+        return None
+    texture = bundles.ref(material, env['m_Texture'])
+    if not texture:
+        return None
+    held = texture.read()
+    scale, offset, wrap = placing(env, held)
+    channels, image = picture_of(picture_held(held), floats, k)
+    said = held.m_Name + channels
+    if scale != (1, 1) or offset != (0, 0):
+        image = image.convert('RGBA')
+        image = combined(Image.new('RGBA', image.size, (255, 255, 255, 255)), [(image, scale)])
+        said += '-t%g,%g' % scale
+    return (said, image, int(floats.get('_ColorTexture%dBlendType' % k, 0)), int(floats.get('_AlphaTexture%dBlendType' % k, 0)),
+            getattr(held, 'm_ColorSpace', 1) == 0)
 
 
 def mesh_of(pos, uv, tris):
@@ -904,6 +1012,23 @@ def stand(e, chain):
     return e
 
 
+def switched_off(bundles):
+    """The game objects that are switched off (`m_IsActive`), themselves or by one they hang under."""
+    on = {o.path_id: bundles.typetree(o).get('m_IsActive', True) for o in bundles.of_type('GameObject')}
+    places = {o.path_id: bundles.typetree(o) for o in bundles.of_type('Transform')}
+    over = {t['m_GameObject']['m_PathID']: places[t['m_Father']['m_PathID']]['m_GameObject']['m_PathID']
+            for t in places.values() if t['m_Father']['m_PathID'] in places}
+
+    def off(go):
+        while go is not None:
+            if not on.get(go, True):
+                return True
+            go = over.get(go)
+        return False
+
+    return {go for go in on if off(go)}
+
+
 def read(data, shared=(), images=None, grids=None):
     """The emitters of a particle bundle's bytes (the root object that only holds the others is left out). With `images` (a dict),
     each emitter names its main picture in `texture` and `images` gets the pictures by name; `shared` are the bundles its
@@ -911,6 +1036,8 @@ def read(data, shared=(), images=None, grids=None):
     import bdsp_unity
     bundles = bdsp_unity.Bundles([data, *shared])
     names = {o.path_id: o for o in bundles.of_type('GameObject')}
+    tables = {}      # a lit material's two light tables, by its game object
+    aparts = {}      # a picture held apart from the first (the sphere map's), by its game object
     worn = {}                                           # a game object's first material: its numbers and its picture's name
     for o in bundles.of_type('ParticleSystemRenderer'):
         t = bundles.typetree(o)
@@ -945,13 +1072,21 @@ def read(data, shared=(), images=None, grids=None):
             if moved:
                 image = placed(image, scale, offset, wrap)
                 suffix += '-st%g,%g,%g,%g,%d%d' % (*scale, *offset, *wrap)
-            more, layers = layers_of(bundles, material, tree, floats)
+            apart = (1 if combiner_of(floats) == 'ice01' else sphere_apart(floats)) if t.get('m_RenderMode') == 4 else None
+            held_apart = apart and apart_of(bundles, material, tree, floats, apart)
+            if held_apart:
+                name, sheet, *joins = held_apart
+                images.setdefault(name, sheet)
+                aparts[t['m_GameObject']['m_PathID']] = [name, *joins]
+            more, layers = layers_of(bundles, material, tree, floats, apart)
             if layers:
                 image = combined(image, layers)
             picture = held.m_Name + suffix + more
             linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
             images.setdefault(picture, image)
         worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size, raw
+        if images is not None and combiner_of(floats) == 'lightparam01':
+            tables[t['m_GameObject']['m_PathID']] = tables_of(bundles, material, tree)
     turns = {}                  # a game object's `MaterialController`: its first picture's turn and scale
     for o in bundles.of_type('MonoBehaviour'):
         try:
@@ -960,9 +1095,11 @@ def read(data, shared=(), images=None, grids=None):
             continue
         if t.get('_UvRotation') and t.get('_UvScale0'):
             turns[t['m_GameObject']['m_PathID']] = t['_UvRotation'][0]['x'], t['_UvScale0'][0]['x'], t['_UvScale0'][0]['y']
-    out = []
+    out, off = [], switched_off(bundles)
     for o in bundles.of_type('ParticleSystem'):
         t = bundles.typetree(o)
+        if t['m_GameObject']['m_PathID'] in off:            # Unity draws nothing of a switched-off object
+            continue
         go = names.get(t['m_GameObject']['m_PathID'])
         floats, picture, linear, mesh, renderer, size, raw = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None, None, None, None))
         made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size, turns.get(t['m_GameObject']['m_PathID']))
@@ -984,11 +1121,20 @@ def read(data, shared=(), images=None, grids=None):
                     picture = worn_as
             else:
                 made['unapplied'] = True
+        if 'lit' in made:
+            own_tables = tables.get(t['m_GameObject']['m_PathID'], (None, None))
+            if mesh and picture and not picture_second(own_tables):
+                made['light_tables'] = own_tables
+            else:
+                made['unread'] = sorted({*made.get('unread', ()), 'combiner lightparam01'})
+                del made['lit']
         if fires(made):
             if mesh:
                 made['mesh'] = mesh
             if picture:
                 made['texture'] = picture
+                if t['m_GameObject']['m_PathID'] in aparts:
+                    made['apart'] = aparts[t['m_GameObject']['m_PathID']]
                 if linear:
                     made['linear'] = True
         out.append((o.path_id, t, made))
