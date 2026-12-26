@@ -14,11 +14,13 @@ def gate(cells, sense):
     return {"cells": [list(c) for c in cells], "make": "mansion_gate", "opens": [{"flag": FLAG, "set": sense}]}
 
 
-def lay(fr_rows, fr_gates, rows, things, gates_, doors=()):
+def lay(fr_rows, fr_gates, rows, things, gates_, doors=(), spot=None):
     """`fr_gates`: [(FireRed cell, sense)]; `things`: {id: (FireRed cell, made cell)}; `gates_`: [(made cells, FireRed cells, sense)]."""
     theirs = [grid(*fr_rows) - {c for c, s in fr_gates if s != on} for on in (False, True)]
     layer = {"cells": {i: list(m) for i, (_, m) in things.items()},
              "gates": [gate(made, s) for made, _, s in gates_], "named": [[*f, *made[min(i, len(made) - 1)]] for made, fr, _ in gates_ for i, f in enumerate(fr)]}
+    if spot:
+        layer["gates"][0]["spot"] = spot      # one of Let's Go's own shutters: it never moves
     place = {"npcs": [{"local_id": int(i.split(":")[1]), "at": list(f)} for i, (f, _) in things.items() if i.startswith("npc:")]}
     for i, (f, _) in things.items():
         assert i.startswith("npc:") or tuple(map(int, i.split(":")[1].split(","))) == tuple(f)
@@ -124,3 +126,12 @@ def test_a_door_firered_takes_the_player_from_never_moves():
     things = {"warp:0,0": ((0, 0), (0, 0)), "warp:4,0": ((4, 0), (1, 0))}
     layer, _, _ = lay(["....."], [((2, 0), True)], ["......"], things, [([(3, 0)], [(2, 0)], True)], doors=[(0, 0), (4, 0)])
     assert layer["cells"]["warp:4,0"] == [1, 0]
+
+
+def test_a_doorway_two_cells_wide_beside_a_shutter_takes_a_barrier_in_the_other():
+    """The Mansion's 2F: Let's Go's shutter stands in one cell, and the cell under it was a way round it."""
+    things = {"npc:1": ((0, 0), (0, 1)), "npc:2": ((4, 0), (4, 1))}
+    rows = ["..#..", ".....", ".....", "..#.."]
+    layer, zone, theirs = lay(["....."], [((2, 0), True)], rows, things, [([(2, 1)], [(2, 0)], True)], spot="s")
+    assert {tuple(c) for g in layer["gates"] for c in g["cells"]} == {(2, 1), (2, 2)}
+    same_as_fire_red(layer, zone, theirs, things)

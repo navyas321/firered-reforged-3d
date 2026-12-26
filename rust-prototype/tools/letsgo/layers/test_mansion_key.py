@@ -12,7 +12,6 @@ import things
 
 MADE = pytest.mark.skipif(not os.environ.get("FIRERED_MADE_WORLD"), reason="FIRERED_MADE_WORLD names no made world")
 FLAG = 620
-FIRERED_PRESSES = 3      # FireRed's own walk: 3F's statue, then B1F's two (test_the_secret_key_takes_firered_s_presses counts it from FireRed's maps)
 
 
 def statues(place):
@@ -124,6 +123,10 @@ def test_the_story_s_walk_the_solver_cuts_takes_the_secret_key_in_firered_s_pres
                         assert len(goals) == 2, "line %d: out before the walk is done" % n
                         goals.append("out")
                         continue
+                    here = by_zone[zone]
+                    landed = [here["cells"].get("warp:%d,%d" % tuple(w["at"])) for w in maps[here["firered"]].get("warps", [])
+                              if not gates.anchors.fires(maps[here["firered"]], w)]
+                    assert list(c) not in landed, "line %d: up from a landing at %s" % (n, c)
                     zone, (x, y) = door["to"], door["arrive"]
                     continue
                 layer, rows = by_zone[zone], zones[zone]["cells"]
@@ -143,7 +146,8 @@ def test_the_story_s_walk_the_solver_cuts_takes_the_secret_key_in_firered_s_pres
             assert (zone, [x, y]) == (floor["zone"], [int(v) for v in words[3].split(",")]), "line %d: %s" % (n, words)
             goals.append(words[2])
     assert goals == ["pokemon_mansion_b1f", "pokemon_mansion_1f", "out"], goals
-    assert presses == FIRERED_PRESSES, "the walk presses %d statues" % presses
+    theirs = key_presses()[0]
+    assert presses == theirs, "the walk presses %d statues, FireRed's %d" % (presses, theirs)
 
 
 def both():
@@ -209,8 +213,8 @@ def presses(floor_of, jumps, statues, starts, goal):
     return None
 
 
-@MADE
-def test_the_secret_key_takes_firered_s_presses():
+def key_presses():
+    """The fewest statue presses to the SECRET KEY: [on FireRed's own maps, on ours]."""
     maps, floors, states, things_ = both()
     ids = {"pokemon_mansion_" + n: n for n in floors}
     ball = next("npc:%d" % n["local_id"] for n in maps["pokemon_mansion_b1f"]["npcs"] if str(n.get("script", "")).endswith("ItemSecretKey"))
@@ -233,9 +237,13 @@ def test_the_secret_key_takes_firered_s_presses():
         key_at = things_["b1f"][ball][side]
         goal = {("b1f", (key_at[0] + dx, key_at[1] + dy)) for dx, dy in gates.anchors.STEPS}
         got.append(presses(floor_of, jumps, posts, starts, goal))
+    return got
+
+
+@MADE
+def test_the_secret_key_takes_firered_s_presses():
+    got = key_presses()
     assert got[0] is not None and got[1] == got[0], "FireRed's %s, ours %s" % tuple(got)
-    pressed = sum(line == "a" for line in mansion_walk.solve(os.environ["FIRERED_MADE_WORLD"]) or []) - 1      # (the last `a` takes the key)
-    assert pressed >= got[0], "the walk presses %d" % pressed
 
 
 @MADE

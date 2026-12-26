@@ -385,7 +385,8 @@ def settle(layer, place, zone, theirs):
     switched = [g for g in gates_ if g.get("opens")]
     if not switched:
         return []
-    runs = _runs(walked, max([3] + [len(g["cells"]) for g in switched]), things)
+    long_ = max([3] + [len(g["cells"]) for g in switched])
+    runs = _runs(walked, long_, things)
     back = {}
     for row in layer.get("named", []):
         back.setdefault((row[2], row[3]), []).append(row)
@@ -432,8 +433,11 @@ def settle(layer, place, zone, theirs):
     while True:      # a way between the two rooms still open: the same FireRed gate takes a barrier more
         score = wrong(gates_)
         senses = list({json.dumps(g["opens"], sort_keys=True): g for g in switched}.values())      # the shutter's gate too takes barriers
-        more = [(wrong(gates_ + [dict(g, cells=[list(c) for c in r])]), len(r), r, i) for i, g in enumerate(senses) for r, shuts in runs
-                if shuts and not set(r) & {tuple(c) for h in gates_ for c in h["cells"]}]
+        more = []
+        for i, g in enumerate(senses):      # a gate of the same switch is a wall as this one shuts: a run may end on it
+            same = {tuple(c) for h in gates_ if h.get("opens") == g["opens"] for c in h["cells"]}
+            more += [(wrong(gates_ + [dict(g, cells=[list(c) for c in r])]), len(r), r, i)
+                     for r, shuts in _runs(walked - same, long_, things) if shuts and not set(r) & {tuple(c) for h in gates_ for c in h["cells"]}]
         best = min(more, default=None)
         if not best or best[0] >= score:
             break
