@@ -17,6 +17,9 @@ BATTLE_PARTICLES = 'bin/battle/waza/particle'
 FALL = 'ef_env_cave_water_fall'
 FALL_FILE = 'bin/field/effect/particle/ef_env_cave/ef_env_cave_water.ptcl'
 SHEET = (0.1062, 0.388, 0.2774)      # its sheet as the file places it, in cells: wide, tall, long (its mesh at the particles' unit)
+# The made slope under a fall runs on the very plane from the top line to the foot line, and the shore beside the foot stands over its
+# water: a fall on that plane was drawn inside the ground and not seen. Our own figure, cells.
+LIFT = 0.15
 
 
 def falls_rows(zone, log=print):
@@ -35,13 +38,20 @@ def falls_rows(zone, log=print):
                 todo += [(c[0] + dx, c[1] + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))]
         xs, zs = [x for x, _ in block], [z for _, z in block]
         wide, long_ = max(xs) - min(xs) + 1, max(zs) - min(zs) + 1
-        # from the water above (the row north of the block) to the water below (the row south of it)
-        level = lambda x, z, other: zone['heights'][z][x] / 100 if 0 <= z < len(zone['heights']) and 0 <= x < len(zone['heights'][z]) else other
-        top = max(level(x, min(zs) - 1, h + climb / 4) for (x, _), (h, climb) in block.items())
-        foot = min(level(x, max(zs) + 1, h - climb / 4) for (x, _), (h, climb) in block.items())
+        # from the water above (the row north of the block) to the water below (the row south of it); where rock stands there instead,
+        # the block's own edge (a fall out of the rock)
+        def level(x, z, other, edge):
+            if not (0 <= z < len(zone['heights']) and 0 <= x < len(zone['heights'][z])):
+                return other
+            if 0 <= z < len(zone['cells']) and x < len(zone['cells'][z]) and zone['cells'][z][x] == '#' and (x, z) not in block:
+                return edge
+            return zone['heights'][z][x] / 100
+        top = max(level(x, min(zs) - 1, h + climb / 4, h + climb / 2) for (x, z), (h, climb) in block.items() if z == min(zs))
+        foot = min(level(x, max(zs) + 1, h - climb / 4, h - climb / 2) for (x, z), (h, climb) in block.items() if z == max(zs))
         if top <= foot:
             log('world: %s: the fall cells at (%d, %d) lie level: no falling water there' % (zone.get('zone'), min(xs), min(zs)))
             continue
+        top, foot = round(top + LIFT, 4), round(foot + LIFT, 4)
         rows.append(dict(name=FALL, file=FALL_FILE, at=[min(xs) + wide / 2, round(foot, 4), min(zs) + long_ / 2], turn=0.0, scale=[1, 1, 1],
                          top=[round(top, 4), float(min(zs))], foot=[round(foot, 4), float(max(zs) + 1)], wide=wide))
     return rows

@@ -1,5 +1,7 @@
 {"zone": "town006", "firered": "vermilion", "rows": [
-  {"event": "sign:10,24", "cell": [38, 28], "why": "the gym sign is read from both sides of the cut tree: in the yard's mouth, so CUT shuts the gym"},
+  {"event": "sign:10,24", "cell": [36, 28], "why": "the gym sign is the board by the gym's door, inside the yard CUT shuts: else another sign of the town takes that board"},
+  {"event": "sign:45,17", "cell": [55, 17], "why": "SNORLAX's notice stands by the east way, where FireRed has it"},
+  {"event": "sign:34,18", "cell": [40, 26], "why": "the harbour sign, outside the gym's yard, on the way south"},
   {"clear": [[39, 28]], "why": "a tree of ours diagonal of the cut tree grew into it, and no way is opened without it"},
   {"line": ["trigger:22,32", "trigger:23,32"], "cells": [[43, 31], [44, 31], [45, 31], [46, 31], [47, 31], [48, 31], [49, 31], [50, 31], [51, 31], [52, 31], [53, 31], [54, 31], [55, 31], [56, 31], [57, 31]],
    "why": "the step just inland of the ticket check, along the whole of its line: laid by nothing it fell streets away"}
