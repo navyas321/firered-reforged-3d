@@ -1064,7 +1064,7 @@ def apart(files, before, manifest, infos, out_dir, stood=()):
         for i, e in enumerate(emitters):
             r = None
             # (a card whose pictures the file gives their own places is laid so in any move: baked into one they were lost)
-            placed = 'places' in lg_particles.ON and e.get('draw') != 'stretched' and any(e.get('places') or ())
+            placed = 'places' in lg_particles.ON and any(e.get('places') or ())
             if (held or placed) and i < len(told) and told[i]['name'] == e.get('name'):
                 r = _apart_one(name, before[name][i], told[i], infos.get(name, {}), out_dir)
             if r is not None:
