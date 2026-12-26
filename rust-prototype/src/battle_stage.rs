@@ -2040,7 +2040,7 @@ const OVER_LAWN: f32 = 0.2;
 
 /// Where the camera stands for a shot whose eye is `eye`: on the arena no lower than the lawn allows (the aim stays). On the
 /// field the ground is the place's own, held elsewhere.
-fn over_lawn(eye: Vec3, on_field: bool) -> Vec3 {
+pub(super) fn over_lawn(eye: Vec3, on_field: bool) -> Vec3 {
     if on_field {
         eye
     } else {
