@@ -45,6 +45,32 @@ def test_a_scroll_among_the_materials_colours_is_said():
     assert 'picture scroll' in _part(material=bd_particles.numbers_of(_material(_UvScroll1=(0.5, 0.0, 0.0, 0.0))))['unread']
 
 
+def test_a_mesh_particle_keeps_its_points_colours():
+    pos, uv, tris = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)], [(0.0, 0.0), (1.0, 0.0), (0.5, 1.0)], [(0, 1, 2)]
+    # the sun's dome: white points, its rim's alpha nothing (Unity keeps them in bytes)
+    mesh = bd_particles.mesh_of(pos, uv, tris, [(255, 255, 255, 0), (255, 255, 255, 255), (255, 0, 0, 51)])
+    assert mesh['alpha'] == [0.0, 1.0, 0.2]
+    assert mesh['colour'] == [[1.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 0.0, 0.0]]
+    # shares of one, as some files keep them
+    assert bd_particles.mesh_of(pos, uv, tris, [(1.0, 1.0, 1.0, 0.5)] * 3)['alpha'] == [0.5] * 3
+    # whole everywhere, or no colours at all: the made mesh says neither
+    for none in ([(255, 255, 255, 255)] * 3, None, []):
+        got = bd_particles.mesh_of(pos, uv, tris, none)
+        assert 'alpha' not in got and 'colour' not in got
+
+
+def test_a_renderer_says_how_its_mesh_stands():
+    def said(**renderer):
+        e = {'unread': set()}
+        bd_particles.renderer_said(e, dict({'m_RenderMode': 4}, **renderer))
+        return e.get('stands')
+
+    assert said(m_RenderAlignment=0) == 'view'
+    # in the world or by its own transform: as before. A billboard faces the view by itself.
+    assert said(m_RenderAlignment=1) is None and said(m_RenderAlignment=2) is None and said() is None
+    assert said(m_RenderMode=0, m_RenderAlignment=0) is None
+
+
 def test_a_mesh_part_shaped_by_a_flow_map_or_a_mask_is_left_out_with_a_line(monkeypatch, capsys):
     """Such pictures only shape each other, and a mesh here is drawn with one: a mask drawn as the colour lays black teeth on the fall."""
     from types import SimpleNamespace

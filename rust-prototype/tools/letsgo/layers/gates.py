@@ -8,6 +8,7 @@ import re
 import anchors
 import close
 import walks
+import zone_form
 
 PIECES = ("door", "wall", "curtain", "gimmick")  # the zone's object models that shut a way
 NEAR = 2
@@ -262,6 +263,54 @@ def unwritten_of(world, maps, field):
             with open(os.path.join(folder, name), "w", encoding="utf-8", newline=chr(10)) as f:
                 json.dump(data, f, separators=(",", ":"))
             lines.append("%s: %d cells a script writes solid are laid nowhere (open floor off a gate)" % (name[:-5], len(out)))
+    return lines
+
+
+def ways_shut(layer, place, zone, bits):
+    """A warp of FireRed's that stands shut until a script opens it: every made cell of its way onward is shut with its gate, never open
+    floor in front of it (BUG-5e1a7bbe: the Elite Four walked past unbeaten). Those cells are a gate of their own with the same opening
+    and no piece: no script names them, so the save's flag opens them, and the shutter's gate keeps its doorway. `bits`: {FireRed cell:
+    the shut bits scripts write there}. -> the cells shut; changes layer."""
+    ground = zone_form.fr_grid(place)[0]
+    taken = {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
+    added = []
+    for warp in place.get("warps", []):
+        at = tuple(warp["at"])
+        cell = layer.get("cells", {}).get("warp:%d,%d" % at)
+        if at in ground or 0 not in bits.get(at, ()) or not cell:
+            continue
+        near = {(n[2], n[3]) for n in layer.get("named", []) if abs(n[0] - at[0]) + abs(n[1] - at[1]) <= 1}
+        gate = next((g for g in layer.get("gates", []) if near & {tuple(c) for c in g["cells"]}), None)
+        if not gate or not gate.get("opens"):
+            continue
+        way = [c for d in zone.get("doors", []) if list(cell) in d["cells"] for c in d["cells"]] or [list(cell)]
+        cells = [(x, y) for x, y in way if (x, y) not in taken and zone["cells"][y][x] == "."]
+        if cells:
+            layer["gates"] = layer["gates"] + [{"cells": [list(c) for c in cells], "model": None, "opens": gate["opens"], "shut": True}]
+            taken.update(cells)
+            added += cells
+    return added
+
+
+def ways_shut_of(world, maps, field):
+    """`ways_shut` over every written layer of the world. -> report lines."""
+    folder, lines = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            data = json.load(f)
+        added = []
+        for layer in [data] + data.get("also", []):
+            path = os.path.join(world, "zones", "%s.json" % layer.get("zone"))
+            if layer.get("firered") not in maps or not layer.get("gates") or not os.path.isfile(path):
+                continue
+            with open(path, encoding="utf-8") as f:
+                added += ways_shut(layer, maps[layer["firered"]], json.load(f), walks.read(maps[layer["firered"]], field).tiles)
+        if added:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline=chr(10)) as f:
+                json.dump(data, f, separators=(",", ":"))
+            lines.append("%s: a shut way onward lies on its gate %s" % (name[:-5], added))
     return lines
 
 

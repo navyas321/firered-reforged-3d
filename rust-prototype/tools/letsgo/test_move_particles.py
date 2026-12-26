@@ -1496,3 +1496,17 @@ def test_the_reader_asks_each_meshs_program_which_times_it_reads(monkeypatch):
     monkeypatch.setattr(lg_particles, 'times_read', lambda e, vertex: asked.append(vertex))
     lg_particles.read(vfxb(block(), block()))
     assert asked == [None, None]
+
+
+def test_a_cone_volumes_length_is_scaled_with_its_shape():
+    # SANDSTORM: a shape scaled by 0.01 says radius 1200 and length 400: 12 m across and 4 m long, not 400 m.
+    shape = {'enabled': True, 'type': 8, 'radius': {'value': 1200.0}, 'length': 400.0, 'angle': 0.0, 'm_Scale': {'x': 0.01, 'y': 0.01, 'z': 0.01}}
+    e = bd_particles.emitter('made', system(ShapeModule=shape))
+    assert e['length'] == 400.0 and e['radius'] == [1200.0, 1200.0, 1200.0]
+
+
+def test_a_box_is_its_shapes_scale_across_whatever_its_radius_says():
+    # Unity's box is a cube of one unit laid out by the shape's scale; its radius is no part of it (SWIFT's kind: radius 14.29).
+    for radius in (0.0, 1.0, 14.29):
+        shape = {'enabled': True, 'type': 5, 'radius': {'value': radius}, 'm_Scale': {'x': 1.0, 'y': 0.2, 'z': 0.5}}
+        assert bd_particles.emitter('made', system(ShapeModule=shape))['radius'] == [50.0, 10.0, 25.0], radius
