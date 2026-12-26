@@ -2671,7 +2671,8 @@ mod tests {
         let mut laid = (**world.laid.as_ref().unwrap()).clone();
         laid.layers[0].walks = walks;
         world.laid = Some(Arc::new(laid.clone()));
-        let him = Cell(4, 3);
+        // (not Cell(4, 3): the town's first person stands north of it in the map's own data, and a way goes round him)
+        let him = Cell(1, 3);
         let way = laid.walk_to(&world, "town", 1, 60, Cell(0, 1), 3, him, &[]).expect("a way to him");
         let end = way.iter().fold(Cell(0, 1), |at, d| at.offset(*d));
         assert_eq!((end.0 - him.0).abs() + (end.1 - him.1).abs(), 1, "{way:?}");
