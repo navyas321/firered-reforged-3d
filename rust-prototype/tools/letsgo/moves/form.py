@@ -127,6 +127,8 @@ KINDS = [
     K('model_place', 0x51, 'ModelMoveRelativePoke', placed(), True),
     K('model_move', 0x50, 'ModelMovePosition', moved('pos')),
     K('model_scale', 0x54, 'ModelScale', scaled()),
+    # A model at a standing spot, as a particle set is put at one (`particle_spot`).
+    K('model_spot', None, 'ModelMoveSpecialPos', [('spot', 'i', None, 'pos'), ('pos', '3', None, 'ofs'), ease(None)]),
     K('model_shake', 0x6e, 'ModelSpMoveShake', shaken()),
     K('model_turn', 0x55, 'ModelRotate', turned()),
     # The twin of 0x40 by place and length, with the very values of Brilliant Diamond's command in the same moves: the model turns to
