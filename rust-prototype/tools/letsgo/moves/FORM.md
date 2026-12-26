@@ -88,6 +88,7 @@ A reader passes over keys and kinds it does not know.
 | `model_turn_to` | handle, `toward`, `node`, `degrees`, `vertical`, `ease` | the model turns to face that Pokemon's point from where it stands at this step, plus `degrees`; `vertical` 1: it tips up or down to it too. The turn is taken once and kept (a reading). Brilliant Diamond's `ModelRotatePoke` |
 | `model_light` | handle, `dir` | the direction a model is lit from |
 | `model_config` | handle, file | which animation settings the model uses; its own, named as the model is made, is what its .glb does already |
+| `model_shake` | handle, srate, erate, sdec, edec, axis | the model goes from side to side of its place as a shaken particle does: the swing's size at start and end, the files' units; `axis` 0 sideways, 1 up and down (Brilliant Diamond's `ModelSpMoveShake`) |
 | `model_state`, `model_clip` | handle, file or state or index | which animation it plays; a state is a motion named after the model, held in its .glb (`states`: model to motions, in the .glb's order) |
 | `cry` | who | the Pokemon's voice, its cry (Let's Go's 0x74, likely) |
 | `model_light` | handle, dir | the way the light on that effect model travels, in the move's own frame; two of one frame: the main one and a second (a reading); all nothing: the scene's own light again |

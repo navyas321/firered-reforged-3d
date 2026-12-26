@@ -1636,7 +1636,13 @@ impl Made {
                     (clip, began) = (index, p.at);
                 }
             }
-            let (pos, mut yaw) = self.placed("model", s.handle, frame, &anchor);
+            let (mut pos, mut yaw) = self.placed("model", s.handle, frame, &anchor);
+            // A shaken model goes from side to side of its place, as a shaken particle does.
+            for q in self.steps.iter().filter(|q| q.what == "model_shake" && q.handle == s.handle && q.at <= frame && frame < q.to) {
+                let k = (frame - q.at) / (q.to - q.at).max(1.);
+                let size = (q.srate + (q.erate - q.srate) * k) * if (frame / 2.) as u32 % 2 == 0 { 1. } else { -1. };
+                pos = Anchor { pos, yaw }.place(swing(q.axis, size, [1., 0., 0.]));
+            }
             // Turned to face a Pokemon: the way is taken once, from where the model stood at that step, and stands in place of
             // the facing of its place.
             let mut tip = 0.;
