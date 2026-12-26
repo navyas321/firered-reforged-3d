@@ -5837,3 +5837,29 @@ def test_a_folder_with_no_clips_says_the_heals_screen_slides_nothing(tmp_path, c
     (tmp_path / 'bin' / 'field' / 'model' / 'anm').mkdir(parents=True)
     assert make_zone.screen_tracks(str(tmp_path)) is None
     assert capsys.readouterr().out == ''
+
+
+def test_a_third_switch_is_a_copy_of_the_zone_s_own_plate_standing_on_its_floor(tmp_path, monkeypatch):
+    """Victory Road 2F (21,25) has no plate of Let's Go's near: a block of ours wearing the plate's picture showed the whole sheet, a flat
+    grey square (BUG-5e1a7ba8). The plate itself is cut from the zone's model, its foot on the switch's floor."""
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'z.json').write_text(json.dumps(dict(source={'pack': 'x'})))
+    tex = folder(tmp_path / 'tex', steel=(120, 130, 140, 255))
+    named = lambda name: dict(name=name, shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})
+    plate = mesh(((100, 100), (150, 100), (100, 150)))
+    plate['polys'][0]['material'] = 1
+    far = mesh(((900, 900), (950, 900), (900, 950)))
+    far['polys'][0]['material'] = 1
+    model = dict(textures=['steel'], materials=[named('wall'), named('switch01_a')], bones=[part((0, 200, 0))],
+                 groups=[dict(bone=0, mesh=0), dict(bone=0, mesh=1), dict(bone=0, mesh=2)], meshes=[mesh(((0, 0), (900, 0), (0, 900))), plate, far])
+    settings = [dict(name=n, shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='steel', sampler={})])
+                for n in ('wall', 'switch01_a')]
+    monkeypatch.setattr(make_zone, 'read_source', lambda *a: (model, settings, tex))
+    pieces = make_zone.Pieces('', str(tmp_path), str(tmp_path))
+    made = pieces.plate('z')
+    box, names = box_of(tmp_path / made[0])
+    assert names == ['switch01_a'] and box[1] - box[0] == pytest.approx(0.5)      # one plate, its own size: not the far one, not a cell's sheet
+    zone = dict(zone='z', origin=[0, 0], width=4, height=3, cells=['####', '#..#', '####'], heights=[[0] * 4, [0, 100, 0, 0], [0] * 4])
+    out, _ = make_zone.make_things([('act', dict(cell=[1, 1], behavior=0x20))], zone, None, [], None, pieces, str(tmp_path), lambda *a: None)
+    stood = next(p for p in out if p['model'] == made[0])
+    assert stood['at'][1] + box[2] == pytest.approx(1.0)      # its foot on the cell's floor
