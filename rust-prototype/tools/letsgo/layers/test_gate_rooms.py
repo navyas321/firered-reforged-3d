@@ -161,3 +161,15 @@ def test_in_every_switch_state_every_door_is_reached_from_some_door():
             theirs = doors_reached(lambda f: walked - fire_red_shut(TWO, f), doors, statue, at, flag)
             ours = doors_reached(lambda f: grid(*OURS) - shut_cells(rows, f), doors, statue, at, flag)
             assert theirs <= ours, "from %s with the switch %s" % (name, flag)
+
+
+def test_a_made_gate_takes_no_gap_that_parts_what_firered_s_does_not():
+    """1F's gate over an empty hall parts nothing in FireRed, and a narrow way near it cut 77 cells off."""
+    ground = grid(".....", ".....", "##.##", ".....", ".....", ".....")
+    piece = [(1, 3), (2, 3)]
+    fr_walked = grid(".....", ".....", ".....", ".....", ".....", ".....")      # FireRed's parts nothing: the floor is open round it
+    to = {c: c for c in piece}
+    marks = [((0, 0), (0, 0)), ((4, 5), (4, 5))]
+    run = gates.passage(piece, to, ground, set(), (5, 6), marks, fr_walked)
+    floor = ground - set(run.values())
+    assert rooms.of((0, 0), rooms.parts(floor)) & rooms.of((4, 5), rooms.parts(floor)), run

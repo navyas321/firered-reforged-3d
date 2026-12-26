@@ -135,7 +135,7 @@ def together(piece, to, ground, pieces, taken, watched=()):
     return {c: (c[0] + best[0], c[1] + best[1]) for c in piece}
 
 
-def passage(piece, to, ground, taken, span):
+def passage(piece, to, ground, taken, span, marks=(), walked=frozenset()):
     """A switch gate Let's Go has no shutter for: it fills a gap of our floor no wider than itself, wall to wall, whose shutting parts the floor;
     where walls already part it, it stands against such a wall and parts nothing. -> {FireRed cell: zone cell} or None (none such)."""
     wide, tall = len({x for x, _ in piece}), len({y for _, y in piece})
@@ -163,7 +163,17 @@ def passage(piece, to, ground, taken, span):
                 continue
             if len(run) <= long_ and not set(run) & taken and len(_joined(ground - set(run))) > len(pieces):
                 gaps.append(run)
-    if gaps:
+    # it parts what FireRed's parts and nothing else: `marks` [(FireRed's cell, ours)] of everything laid
+    def apart(floor, cells):
+        parts_ = _joined(floor)
+        return [{i for i, p in enumerate(parts_) for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)) if (x + dx, y + dy) in p} for x, y in cells]
+
+    def parted(floor, shut, cells):
+        was, now = apart(floor, cells), apart(floor - shut, cells)
+        return {(i, j) for i in range(len(cells)) for j in range(i) if was[i] & was[j] and not now[i] & now[j]}
+    theirs = parted(set(walked) | set(piece), set(piece), [f for f, _ in marks]) if marks else set()
+    wrong = lambda run: len(theirs ^ parted(set(ground), set(run), [m for _, m in marks])) if marks else 0
+    if gaps and not marks:
         return onto(sorted(min(gaps, key=lambda r: (len(r),) + near(r))))
     other = {c: i for i, p in enumerate(pieces) for c in p}
     walls = []      # runs along a wall that has another piece of the floor past it
@@ -174,12 +184,27 @@ def passage(piece, to, ground, taken, span):
                 continue
             for side in ((dy, dx), (-dy, -dx)):
                 past = [(a + 2 * side[0], b + 2 * side[1]) for a, b in run]
-                if all((a + side[0], b + side[1]) not in ground for a, b in run) and all(other.get(c, other[run[0]]) != other[run[0]] for c in past):
+                if all((a + side[0], b + side[1]) not in ground for a, b in run) and (marks or all(other.get(c, other[run[0]]) != other[run[0]] for c in past)):
                     if len(_joined(ground - set(run))) == len(pieces):
                         walls.append(run)
+    if marks:      # fewest things parted otherwise than FireRed's, then a gap before a stretch of wall
+        both = [(0, r) for r in gaps] + [(1, r) for r in walls]
+        return onto(sorted(min(both, key=lambda t: (wrong(t[1]), t[0], len(t[1])) + near(t[1]))[1])) if both else None
     if walls:
         return onto(sorted(min(walls, key=near)))
     return None
+
+
+def marks(place, cells):
+    """[(FireRed's cell, ours)] of every laid event, for passage()."""
+    at = {"npc:%d" % n["local_id"]: tuple(n["at"]) for n in place.get("npcs", [])}
+    out = []
+    for ident, made_ in cells.items():
+        kind, _, rest = ident.partition(":")
+        fr = at.get(ident) if kind == "npc" else tuple(map(int, rest.split(","))) if kind in ("sign", "hidden", "warp") else None
+        if fr:
+            out.append((fr, tuple(made_)))
+    return out
 
 
 def across(cells, ground):
@@ -410,7 +435,7 @@ def seen_and_shut(layer, zone):
     return sorted(set(out), key=str)
 
 
-def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watched=(), said=None, kept=()):
+def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watched=(), said=None, kept=(), marks=()):
     """`tiles`: {FireRed cell: the shut bits scripts set there}; `named`: [[FireRed x, y, zone x, z]]; `walked`: FireRed's walked cells.
     `kept`: [(FireRed cell, zone cell)] of doors and stairs: a gate lies over one only if the cell is its own in FireRed.
     A gate of more than one cell is laid as one, and `named` follows it: the script sets the cells the gate stands on.
@@ -442,7 +467,7 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
         lone = not row and set(piece) <= switch      # no shutter of Let's Go's: its own piece, in the gap, borrowing none
         rows_ = zone.get("cells") or [""]
         gap = passage(piece, to, ground, {z for c, z in to.items() if c not in piece} | {z for at, z in kept if at not in piece},
-                      (len(rows_[0]), len(rows_))) if lone else None
+                      (len(rows_[0]), len(rows_)), marks, walked) if lone else None
         if gap:
             for n in named:
                 if (n[0], n[1]) in gap:
