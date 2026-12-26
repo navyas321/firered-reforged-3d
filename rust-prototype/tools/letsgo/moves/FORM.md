@@ -136,6 +136,8 @@ not give, or the reader does not know in that game, is left out.
 | `travels`, `per_unit` | it fires by the distance it goes; particles a unit (Brilliant Diamond alone gives the spacing) |
 | `more_bursts` | Brilliant Diamond: `[[frame, count], ...]` after the first |
 | `loop` | Brilliant Diamond: it starts over |
+| `prewarm` | Brilliant Diamond: a looping system starts as if it had played a loop |
+| `most` | Brilliant Diamond: the system's own limit of particles alive (none said: 200) |
 | `life`, `life_random` | frames a particle lives, and the share a particle may live shorter |
 | `size`, `size_random` | `[x, y, z]`, and the share each may fall short |
 | `speed` | units a frame outward from its shape |
@@ -150,7 +152,7 @@ not give, or the reader does not know in that game, is left out.
 | `bright` | the colour is multiplied by this (Let's Go: likely) |
 | `order` | Brilliant Diamond: the renderer's sorting number; of one file's parts the lower one is drawn over; left out at 0 |
 | `picture_power` | Brilliant Diamond: the picture's colour is raised to this before the two colours meet (`_TexRgbPowRef`, a reading from the name) |
-| `shape`, `arc` | born in a `point`, on a `circle`, in a `disc`, on a `sphere`, in a `ball`, on a `cylinder`, in a `drum`, on a `box`, in a `block`, on a `line` or `rectangle` (Brilliant Diamond also `hemisphere`, `cone`, `donut`), a `mesh`, at its `points`; `arc` radians of the round ones, when not the whole way, and `arc_from` the angle it starts at (none: straight ahead) |
+| `shape`, `arc` | born in a `point`, on a `circle`, in a `disc`, on a `sphere`, in a `ball`, on a `cylinder`, in a `drum`, on a `box`, in a `block`, on a `line` (`line_z`: Let's Go's, along the emitter's z) or `rectangle` (Brilliant Diamond also `hemisphere`, `cone`, `donut`), a `mesh`, at its `points`; `arc` radians of the round ones, when not the whole way, and `arc_from` the angle it starts at (none: straight ahead) |
 | `points` | Brilliant Diamond's shape mesh, born at its vertices: each [x, y, z, nx, ny, nz], units from the emitter and the way it flies (radius 1); each particle takes one by chance |
 | `angle`, `length`, `hollow`, `tilt` | Brilliant Diamond's `cone`: radians its sides lean from its axis (+z), units it is filled along the axis, the share of the radius in from the edge that is empty, the shape's own turn in radians (z, then x, then y). Let's Go: `tilt` is a move emitter's own turn (0x788), its `direction` turned with it |
 | `rotation`, `rotation_random`, `spin` | Brilliant Diamond: radians at birth, the share it may fall short, radians a frame |
@@ -160,7 +162,8 @@ not give, or the reader does not know in that game, is left out.
 | `distorts`, `bend` | Brilliant Diamond: the material bends what is behind it (`_Distortion` 1): its picture is an offset map, `bend` its strength across and down. Let's Go (byte 0x908 = 1) says `bend` too, the emitter's own strength, with the three keys below; its `picture` is the map and `picture.second` the mask, both as stored. Where the block joins further pictures, `second`'s alpha is their join over 1, its colour the first further picture's, and `picture.scale` the product of their alphas, which scales the shift where it is masked |
 | `shift` | Let's Go (byte 0x908 = 2): `picture` is what is seen (the block's second picture) and `picture.second` the map that shifts where it is read, by this strength (shares of the picture read, across and down) times the keys of `bend_over` |
 | `bend_over`, `bend_reach`, `bend_masked` | Let's Go: the strength over a life as keys [share, value]; how far the shift reaches (units of the game's world, divided by the part's distance); whether the mask scales the shift as well as being the alpha |
-| `mesh` | Brilliant Diamond: each particle is drawn as this mesh (`pos`, `uv`, `tris`), `size` times, lying as the game made it, turned about the upright |
+| `mesh` | Brilliant Diamond: each particle is drawn as this mesh (`pos`, `uv`, `tris`), `size` times, lying as the game made it, turned about the upright; its points' own `alpha` and `colour`, where not whole, multiply the particle's |
+| `stands` | Brilliant Diamond: `view` where the renderer turns the mesh with the camera; else it stands as made, in the world |
 | `path` | Let's Go: the emitter moves of itself, `[frame, x, y, z]` keys from its start (its `EAET` part). A move's or a placed effect's emitter that says a place of its own (0x770) has it added to every key |
 | `mix` | Brilliant Diamond: the material mixes `colour` and `colour_2` by the picture (`_ColorTextureExpression` 2: the first times the picture plus the second times one less it) |
 | `colour`, `colour_2` | `[[time, r, g, b], ...]` over a life (time 0 to 1); values may pass 1 (Let's Go: an emitter without keys has its one `colour` and `alpha` here, at time 0) |

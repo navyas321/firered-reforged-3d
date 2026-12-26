@@ -1,0 +1,7 @@
+{
+  "id": "moves-line-births",
+  "areas": "all",
+  "changes": "A move's line of births lies where Let's Go keeps its length, and a ring that faces the eye keeps level",
+  "gains": "The stat rise's rings stand at different heights and lie level",
+  "at": "2.2.3"
+}
