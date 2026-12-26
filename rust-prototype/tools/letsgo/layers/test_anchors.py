@@ -1184,3 +1184,23 @@ def test_an_outdoor_sign_on_let_s_go_s_own_sign_cell_is_shut_with_floor_to_read_
     talk.discard(at[2])                                   # nothing of Let's Go's stands there
     got = anchors.posts_shut(there, laid, walked, talk, {at[4]})
     assert got == [at[0], at[1], at[5], at[6]], "no talk point; a door or gate; a cell that would cut a passage"
+
+
+def test_an_item_fire_red_keeps_behind_water_lies_on_water_where_let_s_go_s_ground_joins_it_to_a_door():
+    """The S.S. Anne's LAVA COOKIE: FireRed reaches it by SURF alone; on Let's Go's dock it was picked up on foot."""
+    w, h = 9, 5
+    tiles = ["........."] * h
+    cells = [1 << 10] * (w * h)
+    for x, y in ((1, 2), (2, 2), (3, 2), (6, 2), (7, 2)):
+        cells[y * w + x] = 0
+    terrains = [0] * (w * h)
+    for x in (4, 5):
+        terrains[2 * w + x] = 2
+        cells[2 * w + x] = 0
+    there = dict(place(), tiles=tiles, cells=cells, terrains=terrains, warps=[{"at": [1, 2]}],
+                 hidden_items=[{"at": [7, 2]}, {"at": [3, 2]}])
+    laid = {"warp:1,2": (1, 1), "hidden:7,2": (5, 1), "hidden:3,2": (3, 1)}
+    walked, water = {(x, 1) for x in range(1, 6)}, {(6, 0), (6, 1), (6, 2)}
+    assert anchors.behind_water(there, laid, walked, water) == ["hidden:7,2"]
+    assert laid == {"warp:1,2": (1, 1), "hidden:7,2": (6, 1), "hidden:3,2": (3, 1)}, "the item on FireRed's dry side stays"
+    assert anchors.behind_water(there, {"warp:1,2": (1, 1), "hidden:7,2": (5, 1)}, walked, set()) == [], "no water here: as it is"

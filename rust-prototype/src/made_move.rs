@@ -391,6 +391,12 @@ pub struct Emitter {
     pub mesh: Option<MeshData>,
     /// Let's Go, a mesh: which of its pictures (0 the first, 1 the second) its own program reads at the mesh's second places.
     pub second_places: Vec<u32>,
+    /// Brilliant Diamond, a mesh: which of its pictures are placed by the sphere map (0: the first).
+    #[serde(default)]
+    pub sphere: Vec<u32>,
+    /// Brilliant Diamond, a mesh under the ice combiner: the rim's two edges, its power and its share (empty: none).
+    #[serde(default)]
+    pub ice: Vec<f32>,
     /// Brilliant Diamond: the picture is no colour but an offset map, and the particle bends what is behind it, this strongly
     /// across and down.
     pub bend: Option<[f32; 2]>,
@@ -1840,6 +1846,19 @@ impl Made {
         self.lens_step(s.handle, frame).is_some() || self.on_screen(s) || s.file.contains("_cam") && self.unplaced(s)
     }
 
+    /// The effect with its emitters stopped from `frame` on: nothing is born after it, what was born lives out.
+    pub fn stopped_at(&self, frame: f32) -> Made {
+        let mut out = self.clone();
+        let stops: Vec<Step> = out.steps.iter().filter(|s| s.what == "particle").map(|s| Step { what: "particle_stop".into(), handle: s.handle, at: frame, to: frame, ..Step::default() }).collect();
+        out.steps.extend(stops);
+        out
+    }
+
+    /// The frame from which the move's weather stands (`weather` step), if it says one.
+    pub fn weather_at(&self) -> Option<f32> {
+        self.steps.iter().find(|s| s.what == "weather").map(|s| s.at)
+    }
+
     /// Every particle alive at a frame. `anchor` gives a Pokemon's point (the user 0, the target 1; the game's node number).
     pub fn sprites(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Sprite> {
         let mut out = Vec::new();
@@ -2307,6 +2326,35 @@ const STATUS_FILES: [(&str, &str); 7] = [
     ("es007", "B_ANIM_STATUS_INFATUATION"),
 ];
 
+/// Let's Go's own effects of a stat's change, one each for every stat, under the name every stat look of that way plays
+/// (`stat_way`).
+const STAT_FILES: [(&str, &str); 2] = [("es008", "STAT_UP"), ("es009", "STAT_DOWN")];
+
+/// A stat change plays its game's own effect in place of FireRed's stripes: one switch for a rise, one for a fall (off, that
+/// way's stripes are back).
+const STAT_CHANGE_OWN: [bool; 2] = [true; 2];
+
+/// The name of `STAT_FILES` a stat look's id plays; None for any other id.
+fn stat_way(id: &str) -> Option<&'static str> {
+    stat_way_under(id, STAT_CHANGE_OWN)
+}
+
+/// `stat_way` under the switches `own` (a rise, a fall).
+fn stat_way_under(id: &str, own: [bool; 2]) -> Option<&'static str> {
+    let down = id.starts_with("STAT_DOWN");
+    (crate::move_looks::is_stat_look(id) && own[usize::from(down)]).then_some(if down { "STAT_DOWN" } else { "STAT_UP" })
+}
+
+/// Brilliant Diamond's weather sequences, under the names FireRed asks its turn ends by (and the end's, which FireRed has none
+/// for).
+const WEATHER_FILES: [(&str, &str); 5] = [
+    ("et000", "B_ANIM_WEATHER_END"),
+    ("et001", "B_ANIM_RAIN_CONTINUES"),
+    ("et002", "B_ANIM_HAIL_CONTINUES"),
+    ("et003", "B_ANIM_SANDSTORM_CONTINUES"),
+    ("et004", "B_ANIM_SUN_CONTINUES"),
+];
+
 /// Let's Go's own sequences of the ball's light: the two send-outs at a battle's start, the one in mid battle, the recall at a
 /// switch and the return at a faint. Each is played under its own name.
 const EVENT_FILES: [&str; 5] = ["ee410", "ee420", "ee630", "ee610", "ee620"];
@@ -2318,6 +2366,8 @@ fn made_files(made: &std::path::Path) -> Vec<(&'static str, String)> {
     let Ok(entries) = std::fs::read_dir(made) else { return Vec::new() };
     let stems: Vec<String> = entries.filter_map(|e| Some(e.ok()?.file_name().to_str()?.strip_suffix(".json")?.to_string())).collect();
     let mut out: Vec<(&'static str, String)> = STATUS_FILES.iter().filter(|(stem, _)| stems.iter().any(|s| s == stem)).map(|&(stem, name)| (name, stem.to_string())).collect();
+    out.extend(STAT_FILES.iter().filter(|(stem, _)| stems.iter().any(|s| s == stem)).map(|&(stem, name)| (name, stem.to_string())));
+    out.extend(WEATHER_FILES.iter().filter(|(stem, _)| stems.iter().any(|s| s == stem)).map(|&(stem, name)| (name, stem.to_string())));
     out.extend(EVENT_FILES.iter().filter(|name| stems.iter().any(|s| s == *name)).map(|&name| (name, name.to_string())));
     let numbers: Vec<u32> = stems.iter().filter_map(|s| s.parse().ok()).collect();
     if !numbers.is_empty() {
@@ -2327,6 +2377,14 @@ fn made_files(made: &std::path::Path) -> Vec<(&'static str, String)> {
         out.extend(numbers.into_iter().filter_map(|n| Some((*names.get(&n)?, n.to_string()))));
     }
     out
+}
+
+/// The standing effect of each weather, by its name (weather.json).
+static WEATHER: std::sync::OnceLock<HashMap<String, Made>> = std::sync::OnceLock::new();
+
+/// The weather's standing effect, if Setup made it.
+pub fn weather(name: &str) -> Option<&'static Made> {
+    WEATHER.get().and_then(|w| w.get(name))
 }
 
 static MADE: std::sync::OnceLock<HashMap<&'static str, Made>> = std::sync::OnceLock::new();
@@ -2365,6 +2423,7 @@ fn read_one(assets: &std::path::Path, name: &str, stem: &str) -> Option<Made> {
 
 /// Takes the folder's made moves for the run (main, before anything draws).
 pub fn install(assets: &std::path::Path) {
+    let _ = WEATHER.set(std::fs::read_to_string(assets.join("letsgo_effects/weather.json")).map(|t| crate::world_effects::parse(&t)).unwrap_or_default());
     let _ = MADE.set(read(assets));
 }
 
@@ -2376,6 +2435,9 @@ pub fn plays(move_id: &str, charging: bool) -> Option<&'static Made> {
 /// The made file `move_id` plays of `made`: its own, else the one of the move its look is borrowed from (an added move that
 /// Setup made no file for).
 fn made_for<'a>(made: &'a HashMap<&'static str, Made>, move_id: &str) -> Option<&'a Made> {
+    if let Some(way) = stat_way(move_id) {
+        return made.get(way);
+    }
     made.get(move_id).or_else(|| made.get(crate::move_looks::looks().moves.get(move_id)?.like.as_str()))
 }
 
@@ -2623,7 +2685,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("made-statuses-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
         let one = r#"{"format":1,"move":{"rate":60,"end":1,"steps":[]},"files":{}}"#;
-        for n in 1..=8 {
+        // (es008 and es009 are a stat's rise and fall: es010 is the number with no status)
+        for n in (1..=7).chain([10]) {
             std::fs::write(dir.join(format!("letsgo_effects/made/es{n:03}.json")), one).expect("file");
         }
         let found = read(&dir);
@@ -2633,6 +2696,45 @@ mod tests {
         let mut want = ["SLP", "PSN", "BRN", "FRZ", "PRZ", "CONFUSION", "INFATUATION"].map(|s| format!("B_ANIM_STATUS_{s}"));
         want.sort();
         assert_eq!(names, want);
+    }
+
+    /// Let's Go's own effects of a stat's change, es008 (a rise) and es009 (a fall), are one each for every stat: every stat
+    /// look of that way plays it, one stage or two, and a folder without them leaves the look ours.
+    #[test]
+    fn a_stat_changes_own_effect_is_taken_for_every_stat_of_its_way() {
+        assert_eq!([stat_way_under("STAT_UP_ATK", [false, true]), stat_way_under("STAT_DOWN_ATK", [false, true])], [None, Some("STAT_DOWN")], "rises off alone");
+        assert_eq!([stat_way_under("STAT_UP_ATK", [true, false]), stat_way_under("STAT_DOWN2_DEF", [true, false])], [Some("STAT_UP"), None], "falls off alone");
+        let dir = std::env::temp_dir().join(format!("made-stats-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        let one = |end: u32| format!(r#"{{"format":1,"move":{{"rate":60,"end":{end},"steps":[]}},"files":{{}}}}"#);
+        let none = read(&dir);
+        std::fs::write(dir.join("letsgo_effects/made/es008.json"), one(61)).expect("file");
+        std::fs::write(dir.join("letsgo_effects/made/es009.json"), one(91)).expect("file");
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        let end = |id: &str| made_for(&found, id).map(|m| m.secs(0));
+        assert_eq!(end("STAT_UP_ATK"), Some(61. / 60.), "a rise");
+        assert_eq!(end("STAT_UP2_SPE"), end("STAT_UP_ATK"));
+        assert_eq!(end("STAT_UP_ALL"), end("STAT_UP_ATK"));
+        assert_eq!(end("STAT_DOWN_EVA"), Some(91. / 60.), "a fall");
+        assert_eq!(end("STAT_DOWN2_DEF"), end("STAT_DOWN_EVA"));
+        assert!(made_for(&none, "STAT_DOWN_EVA").is_none());
+    }
+
+    /// Brilliant Diamond's weather sequences are played under the names the battle asks by.
+    #[test]
+    fn a_weathers_made_file_is_taken_under_the_name_the_battle_asks_by() {
+        let dir = std::env::temp_dir().join(format!("made-weathers-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        let one = r#"{"format":1,"move":{"rate":60,"end":1,"steps":[]},"files":{}}"#;
+        for n in 0..5 {
+            std::fs::write(dir.join(format!("letsgo_effects/made/et{n:03}.json")), one).expect("file");
+        }
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        let mut names: Vec<_> = found.keys().copied().collect();
+        names.sort_unstable();
+        assert_eq!(names, ["B_ANIM_HAIL_CONTINUES", "B_ANIM_RAIN_CONTINUES", "B_ANIM_SANDSTORM_CONTINUES", "B_ANIM_SUN_CONTINUES", "B_ANIM_WEATHER_END"]);
     }
 
     /// A move that brings its own sounds gives each at its step's time, by the folder they lie in; one that lacks a wave

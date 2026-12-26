@@ -86,6 +86,20 @@ def _ground(layer, zone, arrivals):
     return walk, _flood(walk, seeds or walk), taken | under
 
 
+def _before(place, layer):
+    """The cells the place's trainers look along: one of ours standing there is all a trainer then sees."""
+    out, sides = set(), {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        cell, sight = layer.get("cells", {}).get(ident), int(n.get("trainer_sight") or 0)
+        if not cell or sight <= 0:
+            continue
+        face = layer.get("faces", {}).get(ident)
+        for dx, dz in list(anchors.ways(n.get("movement"))) + ([sides[face]] if face in sides else []):
+            out |= {(cell[0] + dx * k, cell[1] + dz * k) for k in range(1, sight + 1)}
+    return out
+
+
 def _open(ours, seen):
     """Each of ours keeps a free cell beside it: a later one never boxes an earlier one in."""
     free = seen - ours
@@ -136,6 +150,7 @@ def lay_place(people, place, layer, zone, arrivals):
     for p in people:
         key = next((names for names in TOGETHER if p["id"].startswith(names)), None)
         groups[key or p["id"]].append(p)
+    before, full = _before(place, layer), taken
     for group in groups.values():
         first = group[0]
         start = plan_cell(known, tuple(first["at"])) or min(seen or {(0, 0)})
@@ -160,6 +175,10 @@ def lay_place(people, place, layer, zone, arrivals):
             used = taken | stood | {tuple(v) for v in layer.get("cells", {}).values()}
             water = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "~" and _inside(layer, (x, z))} - used
             base = min(water, key=lambda c: (abs(c[0] - start[0]) + abs(c[1] - start[1]), c[1], c[0]), default=None)
+        if not base:      # out of the trainers' lines where the floor has room for that
+            taken = full | before
+            base = nearest()
+            taken = full
         base = base or nearest()
         if base is None and any(on):  # no two cells of a desk free side by side: ours runs back from the one who sits at it
             off = [(0, -sum(on[:n + 1]) if d else 0) for n, d in enumerate(on)]

@@ -392,6 +392,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
                                    {tuple(c) for g in gated for c in g["cells"]} | {tuple(v) for k, v in made.cells.items() if k.startswith("warp:")}):
         blocked.append((cell, "let's go's own"))      # its board is drawn: the maker stands none over it
         zone["walked"] -= {cell}
+    for ident in anchors.behind_water(place, made.cells, zone["walked"], zone["water"]):
+        made.spot_of.pop(ident, None)
     hand_placed = final_rows(file, made.cells, made.spot_of)
     things = ["npc:%d" % n["local_id"] for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith(anchors.THINGS + anchors.OBSTACLES)]
     lines.near_its_person(triggers, place, made, zone["walked"])

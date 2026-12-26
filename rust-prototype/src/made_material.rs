@@ -34,6 +34,15 @@ struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: v
 @group(#{MATERIAL_BIND_GROUP}) @binding(8) var last: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(9) var last_sampler: sampler;
 
+// Where a sphere map is read (made_material.rs `sphere_at`): by the normal and the eye's ray in the view's space, the normal's depth
+// held between 0.2 and 1.
+fn sphere_at(n: vec3<f32>, e: vec3<f32>) -> vec2<f32> {
+    let h = vec3<f32>(n.x, n.y, clamp(n.z, 0.2, 1.0));
+    let r = e - 2.0 * dot(h, e) * h;
+    let m = 2.0 * length(r + vec3<f32>(0.0, 0.0, 1.0));
+    return vec2<f32>(0.5 + r.x / m, 0.5 - r.y / m);
+}
+
 // The card's corner turned by minus `angle` about its middle, before a picture is laid on it.
 fn turned(uv: vec2<f32>, angle: f32) -> vec2<f32> {
     if (angle == 0.0) {
@@ -73,7 +82,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let second = in.uv;
 #endif
     // With no second picture the texture is plain white and changes nothing.
-    var two = textureSample(worn, worn_sampler, laid(turned(select(in.uv, second, p.places.y > 0.5), p.turn.y), p.over, p.wrap.zw));
+    // Where the sphere map reads: z 1 places the first picture by it, z 2 the one worn over it.
+    var ball = vec2<f32>(0.0);
+    if (p.places.z > 0.5) {
+        let n = normalize((view.view_from_world * vec4<f32>(normalize(in.world_normal), 0.0)).xyz);
+        ball = sphere_at(n, normalize((view.view_from_world * vec4<f32>(in.world_position.xyz, 1.0)).xyz));
+    }
+    var own = select(in.uv, second, p.places.y > 0.5);
+    if (p.places.z > 1.5) {
+        own = ball;
+    }
+    var two = textureSample(worn, worn_sampler, laid(turned(own, p.turn.y), p.over, p.wrap.zw));
     // shift.z above a half: the worn picture is no layer but a map that shifts where the first is read, by shift.xy.
     var push = vec2<f32>(0.0);
     if (p.shift.z > 0.5) {
@@ -83,7 +102,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // y 3: a lit mesh. What it wears is its light tables, read by how its face stands to the sun (1 facing it, 0 turned away),
     // not a picture laid on it.
     var table = vec2<f32>(0.0);
-    if (p.added.y > 2.5) {
+    if (p.added.y > 2.5 && p.added.y < 3.5) {
         var sun = vec3<f32>(0.0, 1.0, 0.0);
         if (lights.n_directional_lights > 0u) {
             sun = lights.directional_lights[0].direction_to_light;
@@ -92,7 +111,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         table = textureSampleLevel(worn, worn_sampler, vec2<f32>(across, 0.5), 0.0).rg;
         two = vec4<f32>(1.0);
     }
-    let one = textureSample(picture, picture_sampler, laid(turned(select(in.uv, second, p.places.x > 0.5), p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy) * p.cell.zw + p.cell.xy);
+    // z 1: the first picture is placed by the sphere map (`ball`), then laid by its own numbers as any other.
+    var first = select(in.uv, second, p.places.x > 0.5);
+    if (p.places.z > 0.5 && p.places.z < 1.5) {
+        first = ball;
+    }
+    let one = textureSample(picture, picture_sampler, laid(turned(first, p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy) * p.cell.zw + p.cell.xy);
     // (plain white where there is none)
     let three = textureSample(last, last_sampler, laid(turned(in.uv, p.turn.z), p.third, p.third_wrap.xy));
     var t = one * two;
@@ -126,7 +150,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     // y: how the two colours meet the picture: 0 mixed by it, 1 the first times it, 2 that plus the second.
     var colour = mix(p.second.rgb, p.first.rgb, t.rgb);
-    if (p.added.y > 2.5) {
+    if (p.added.y > 3.5) {
+        // y 4: the ice combiner (`ice_colour`): third holds the rim's edges, its power and its share; the second picture is
+        // added by the second colour's alpha, and only the first picture's alpha counts.
+        let facing = abs(dot(normalize(in.world_normal), normalize(view.world_position - in.world_position.xyz)));
+        let step = clamp((facing - p.third.x) / (p.third.y - p.third.x), 0.0, 1.0);
+        let rim = pow(step * step * (3.0 - 2.0 * step), p.third.z) * p.third.w;
+        colour = mix(p.second.rgb * 0.75, p.first.rgb, one.rgb) + two.rgb * p.second.a + p.second.rgb * rim;
+        t.a = one.a;
+    } else if (p.added.y > 2.5) {
         colour = mix(p.second.rgb, p.first.rgb, table.x) * t.rgb + vec3<f32>(table.y);
         if (p.join.z > 0.5) {
             colour += vec3<f32>(textureSampleLevel(shine, shine_sampler, in.uv, 0.0).r);
@@ -476,6 +508,37 @@ impl Glowing {
     }
 }
 
+/// The ice combiner's colour: the two colours mixed by the first picture (the second at three quarters), the second picture
+/// added by the second colour's alpha, and the second colour added as a rim by how squarely the face is to the eye (`facing`):
+/// a smooth step from `ice[0]` to `ice[1]`, to the power `ice[2]`, times `ice[3]`.
+pub(super) fn ice_colour(first: Vec3, second: Vec4, one: Vec3, two: Vec3, facing: f32, ice: [f32; 4]) -> Vec3 {
+    let step = ((facing - ice[0]) / (ice[1] - ice[0])).clamp(0., 1.);
+    let rim = (step * step * (3. - 2. * step)).powf(ice[2]) * ice[3];
+    let under = second.truncate();
+    (under * 0.75) * (Vec3::ONE - one) + first * one + two * second.w + under * rim
+}
+
+/// Where a sphere map is read, by the normal and the eye's ray in the view's space (the shader's `sphere_at`).
+#[allow(dead_code)]
+pub(super) fn sphere_at(n: Vec3, e: Vec3) -> Vec2 {
+    let h = Vec3::new(n.x, n.y, n.z.clamp(0.2, 1.));
+    let r = e - 2. * h.dot(e) * h;
+    let m = 2. * (r + Vec3::Z).length();
+    Vec2::new(0.5 + r.x / m, 0.5 - r.y / m)
+}
+
+/// Which picture a mesh's sphere map places, as the shader reads it (`Particle::places.z`): 0 none, 1 the first, 2 the one
+/// worn over it.
+pub(super) fn sphere_place(slots: &[u32]) -> f32 {
+    if slots.contains(&0) {
+        1.
+    } else if slots.is_empty() {
+        0.
+    } else {
+        2.
+    }
+}
+
 /// The gloss added at a point: the picture times the mirrored light met by the eye, to `power`, times how squarely it faces the light.
 #[cfg(test)]
 pub(super) fn gloss_at(normal: Vec3, light: Vec3, eye: Vec3, power: f32) -> f32 {
@@ -782,6 +845,34 @@ mod cut_tests {
 #[cfg(test)]
 mod tests {
     /// The floor of a part that takes away is drawn just after its part, in whatever order that part stands.
+    #[test]
+    fn a_sphere_maps_picture_is_read_where_the_surface_mirrors_the_eyes_ray() {
+        let at = sphere_at(Vec3::new(0.6, 0., 0.8), Vec3::new(0., 0., -1.));
+        assert!((at.x - 0.8).abs() < 1e-5 && (at.y - 0.5).abs() < 1e-5, "{at:?}");
+        // A face turned away is taken as one seen nearly edge on: the normal's depth is held at 0.2.
+        assert_eq!(sphere_at(Vec3::new(0.6, 0., -0.5), Vec3::new(0., 0., -1.)), sphere_at(Vec3::new(0.6, 0., 0.2), Vec3::new(0., 0., -1.)));
+        assert!(WGSL.contains("fn sphere_at(") && WGSL.contains("p.places.z > 0.5"));
+    }
+
+    /// The ice combiner's colour, from Let's Go's own program: a face seen edge on takes the whole rim of the second colour,
+    /// one seen squarely none; the first picture mixes the second colour (three quarters of it) into the first.
+    #[test]
+    fn the_ice_combiner_adds_a_rim_of_the_second_colour_at_the_faces_edge() {
+        let (white, blue) = (Vec3::ONE, Vec3::new(0., 0., 1.));
+        let ice = [1., 0., 2., 1.];
+        assert_eq!(ice_colour(white, blue.extend(1.), Vec3::ZERO, Vec3::ZERO, 1., ice), blue * 0.75);
+        assert_eq!(ice_colour(white, blue.extend(1.), Vec3::ZERO, Vec3::ZERO, 0., ice), blue * 1.75);
+        assert_eq!(ice_colour(white, blue.extend(0.5), Vec3::ONE, Vec3::ONE, 1., ice), Vec3::splat(1.5));
+        assert!(WGSL.contains("p.added.y > 3.5"));
+    }
+
+    /// Which picture the sphere map places, as the shader reads it: none, the first, or the one worn over it.
+    #[test]
+    fn a_sphere_maps_slot_says_which_picture_it_places() {
+        assert_eq!([sphere_place(&[]), sphere_place(&[0]), sphere_place(&[1]), sphere_place(&[2])], [0., 1., 2., 2.]);
+        assert!(WGSL.contains("p.places.z > 1.5"));
+    }
+
     #[test]
     fn the_floor_of_an_ordered_part_stands_just_after_it() {
         assert_eq!((super::drawn_at(2., 5.), super::drawn_at(2., 6.), super::drawn_at(0., 6.)), (2., 2.01, 0.01));
