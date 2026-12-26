@@ -99,6 +99,33 @@ def tops(places):
     return {key for key, n in seen.items() if n >= TOP_CELLS and 100 * beside[key] <= TOP_BESIDE * n}
 
 
+def south_walls(places):
+    """{(tileset, metatile)}: the tiles FireRed draws a mass of rock's south wall with, told as tops() tells a top: of 20 or more cells, half
+    or more have a walked or water cell south of them and at most 2 in 100 one north of them."""
+    seen, south, north = {}, {}, {}
+    for place in places:
+        tiles, cells = place.get('tiles'), place.get('cells')
+        if not (tiles and cells):
+            continue
+        w, h = len(tiles[0]), len(tiles)
+        behaviors = place.get('behaviors') or [0] * len(cells)
+        open_ = lambda x, z: 0 <= x < w and 0 <= z < h and ((cells[z * w + x] >> 10) & 3 == 0 or behaviors[z * w + x] in WET_BEHAVIOURS)
+        for z in range(h):
+            for x in range(w):
+                key = _rock(place, z * w + x)
+                if key is None or open_(x, z):
+                    continue
+                seen[key] = seen.get(key, 0) + 1
+                south[key] = south.get(key, 0) + open_(x, z + 1)
+                north[key] = north.get(key, 0) + open_(x, z - 1)
+    return {key for key, n in seen.items() if n >= TOP_CELLS and 2 * south[key] >= n and 100 * north[key] <= TOP_BESIDE * n}
+
+
+def south_rows(place, cells, found):
+    """Rows like the zone's `cells`: 'S' on a shut cell of one of the south-wall tiles `found`, else ' '."""
+    return [row.replace('T', 'S') for row in top_rows(place, cells, found)]
+
+
 def top_rows(place, cells, found):
     """Rows like the zone's `cells`: 'T' on a shut cell of one of the top tiles `found`, else ' '."""
     width = len(cells[0])

@@ -143,6 +143,7 @@ def added(world, data, say):
                 if json.load(f)['kind'] in ('town', 'route'):
                     open_air.append(maps[name])
     topped = wall_kinds.tops(open_air)      # the tiles of a mass of rock's flat top, by these places' own cells
+    southed = wall_kinds.south_walls(open_air)      # and of its south wall
     for name in lacking:      # each added place: the light of its kind, and what FireRed draws on each blocked cell of an open-air one (the maker's edges)
         path = os.path.join(world, 'zones', name + '.json')
         if not os.path.isfile(path):
@@ -153,6 +154,11 @@ def added(world, data, say):
         if name not in rooms and zone['kind'] in ('town', 'route'):
             zone['walls'] = wall_kinds.of(maps[name], zone['cells'])
             zone['tops'] = wall_kinds.top_rows(maps[name], zone['cells'], topped)
+            rows = wall_kinds.south_rows(maps[name], zone['cells'], southed)
+            if any('S' in row for row in rows):      # where the tiles split: the tops stand in their order (made_ground.tiered)
+                zone['south_walls'] = rows
+            elif any('T' in row for row in zone['tops']):
+                print('world: %s: FireRed draws no south wall of its own here: its tops stand as they are' % name)
         if name not in rooms and zone['kind'] in skirt.OUTDOOR and (block := wall_kinds.border(maps[name], game['metatile_attributes'])):
             zone['border'] = block      # what FireRed draws past its edge (world/skirt.py past)
         if name not in rooms:      # its ground's kind, its heights and a cave's walls, by FireRed's own cells (world/added_cells.py)
