@@ -5720,3 +5720,11 @@ def test_the_trainer_tower_s_computers_stand_on_a_counter():
             assert cells(row) <= counter, row
     # FireRed's counter is shut from end to end of the row the computer stands in (cells 7, 8 and 11 of row 10 too).
     assert {(x, 10) for x in (7, 8, 11)} <= counter
+
+
+def test_no_fir_grows_out_of_a_harbour_hall_s_deck():
+    """The hall's shut cells lose FireRed's wall letter (they are the pier), and a shut cell with no letter took the place's own wall
+    piece: five firs through One Island's ferry house, in Treasure Beach."""
+    beach = dict(zone='beach', kind='route', cells=['#####', '~~~~~'], walls=['     ', '     '], hall_deck=[[x, 0, 0] for x in (1, 2, 3)])
+    out = make_zone.dressed(beach, dict(floor={'grass': 'g.glb'}, wall='fir.glb'))
+    assert sorted(int(p['at'][0]) for p in out if p['model'] == 'fir.glb') == [0, 4], out
