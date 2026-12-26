@@ -4,6 +4,7 @@ import os
 import sys
 import re
 import json
+from pathlib import Path
 import math
 import struct
 import shutil
@@ -5605,3 +5606,23 @@ def test_the_tower_floors_statues_are_let_s_go_s_own():
     assert not [r for r in rows if r.get('rule') == 'column']
     assert [(r['cells'][0], r['cells'][1], r['from']) for r in rows if r.get('part') == 'statue01'] == [(x, z, 't009r0201') for x in (3, 9, 15) for z in (10, 14)]
     assert [furnished['trainer_tower_%df' % n] for n in range(2, 9)] == ['trainer_tower_1f'] * 7
+
+
+def test_no_room_hangs_the_game_corner_s_torn_poster():
+    """The Game Corner's poster_03 and poster_04 are a poster torn to white scraps (their picture's cell is mostly clear): a room of ours takes
+    one of the whole ones."""
+    rooms = json.loads((Path(make_zone.__file__).parent / 'dress.json').read_text(encoding='utf-8'))
+    hung = []
+
+    def walk(node, at):
+        if isinstance(node, dict):
+            if node.get('from') == 't007r0601' and str(node.get('part', '')).startswith('poster_'):
+                hung.append((at, node['part']))
+            for key, value in node.items():
+                walk(value, key)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value, at)
+
+    walk(rooms, '')
+    assert hung and not [h for h in hung if h[1] in ('poster_03', 'poster_04')], hung
