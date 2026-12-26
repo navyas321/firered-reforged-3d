@@ -46,6 +46,9 @@ pub struct Walk {
     /// On a walk of somebody who comes to the player: it ends on his cell plus this.
     #[serde(default)]
     pub beside: Option<[i32; 2]>,
+    /// On a list with no step: FireRed plays it with him right beside the player, turned to him.
+    #[serde(default)]
+    pub turned_beside: bool,
 }
 
 /// The Center's PC on a zone: the machine's cell (blocked) and where one stands to use it, facing north.
@@ -596,10 +599,17 @@ impl Laid {
     #[allow(clippy::too_many_arguments)]
     fn path(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8, him: Option<Cell>, others: &[Cell]) -> Option<Vec<Cell>> {
         let walk = self.layers.iter().find(|l| l.firered == place)?.walks.iter().find(|w| w.actor == actor && w.movement == movement)?;
-        if walk.kind == "still" {
-            return None;
-        }
         let map = world.map(place);
+        if walk.kind == "still" {
+            // He speaks from beside the player: laid with one cell between them (Viridian's tutorial man, whose triggers lie on both
+            // sides of him), he steps onto it first.
+            let him = him.filter(|_| walk.turned_beside && actor != 0xff)?;
+            let apart = Cell(him.0 - from.0, him.1 - from.1);
+            let step = Cell(apart.0 / 2, apart.1 / 2);
+            let between = from.offset(step);
+            let two = (apart.0.abs(), apart.1.abs()) == (2, 0) || (apart.0.abs(), apart.1.abs()) == (0, 2);
+            return (two && map.terrain_walkable(between) && !others.contains(&between)).then(|| vec![step]);
+        }
         // One who comes to the player ends beside him, on whichever cell of the line he stands (`beside`).
         let beside = him.zip(walk.beside).map(|(him, [x, z])| Cell(him.0 + x, him.1 + z));
         // Where that side of him is shut (S.S. ANNE: north of RED is the corridor's wall), the free side of him nearest the walker.
@@ -1583,6 +1593,10 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
             }
         }
         counters(&mut new);
+        // The made room's own counters dress who stands behind them (actors.rs `counter_dress`): its people are drawn from the moment the
+        // place is laid, ahead of any script's sync.
+        let dressed: Vec<String> = new.npcs.iter().map(|n| crate::actors::counter_dress(&new, n.at, n.graphics.clone())).collect();
+        new.npcs.iter_mut().zip(dressed).for_each(|(n, graphics)| n.graphics = graphics);
         floors_meet(&mut new, place);
         cycling_slope(&mut new, place);
         new.warp_doors = new.warps.iter().filter(|w| place.warps.iter().any(|f| f.map == w.map && door_in(place, f.at))).map(|w| w.at).collect();
@@ -2561,6 +2575,25 @@ mod tests {
         assert_eq!(walk(99, Cell(0, 1)), None, "a list the layer does not name");
     }
 
+    /// Viridian's tutorial man (12-25): FireRed turns him beside RED; laid one cell further off, he spoke across the gap.
+    #[test]
+    fn one_who_is_turned_to_the_player_from_two_cells_off_steps_up_to_him() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 1, "movement": 11, "kind": "still", "steps": [], "ends": [], "turned_beside": true},
+            {"actor": 1, "movement": 12, "kind": "still", "steps": [], "ends": []}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let goes = |movement: u32, him: Cell, others: &[Cell]| laid.walk_to(&world, "town", 1, movement, Cell(0, 1), 3, him, others);
+        assert_eq!(goes(11, Cell(2, 1), &[]), Some(vec![Cell(1, 0)]), "one step to him");
+        assert_eq!(goes(11, Cell(0, 3), &[]), Some(vec![Cell(0, 1)]), "up and down too");
+        assert_eq!((goes(11, Cell(1, 1), &[]), goes(11, Cell(3, 1), &[]), goes(11, Cell(1, 2), &[])), (None, None, None), "beside him, further off or aslant: the list as it is");
+        assert_eq!(goes(11, Cell(2, 1), &[Cell(1, 1)]), None, "somebody stands between them");
+        assert_eq!(goes(12, Cell(2, 1), &[]), None, "a list FireRed plays from anywhere stays where it is");
+    }
+
     /// The new game's first scene (story proof 12-25): RED walks up to OAK from one made door that stands for FireRed's three mats, and
     /// took the left mat's end, four cells short of OAK.
     #[test]
@@ -3369,6 +3402,32 @@ mod tests {
             }
         }
         assert!(clerks > 0, "the made world has no clerk");
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+    /// The counter clerks FireRed draws as workmen (12-25: three helmets behind the Prize Room's counter), in the four made rooms, as the
+    /// place holds them when it is laid, so that the first frame the room is drawn has them: no script run.
+    #[test]
+    fn the_made_worlds_counter_workers_are_dressed_as_clerks() {
+        if crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)).is_none() {
+            return;
+        }
+        let (_, world, _) = made_laid();
+        let table = crate::people_models::table();
+        let clerk = table.row("OBJ_EVENT_GFX_CLERK").and_then(|r| r.key());
+        let mut faults = Vec::new();
+        for (place, ids) in [("celadon_prize_room", &[3, 4, 5][..]), ("celadon_game_corner", &[2]), ("safari_zone_entrance", &[1, 2]), ("pewter_museum", &[1])] {
+            let map = world.maps.iter().find(|m| m.id == place).expect("the room is made");
+            let behind: Vec<&crate::Npc> = map.npcs.iter().filter(|n| n.graphics.starts_with("OBJ_EVENT_GFX_WORKER_M")).collect();
+            if behind.len() < ids.len() {
+                faults.push(format!("{place}: {} of its {} counter workers stand in it", behind.len(), ids.len()));
+            }
+            for n in behind {
+                if table.row(&n.graphics).and_then(|r| r.key()) != clerk {
+                    faults.push(format!("{place}: the worker {} at {:?} is not dressed as a clerk", n.local_id, n.at));
+                }
+            }
+        }
         assert!(faults.is_empty(), "{}", faults.join("\n"));
     }
 
