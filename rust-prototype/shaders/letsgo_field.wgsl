@@ -81,6 +81,7 @@ struct LgParams {
     auto_range: vec4<f32>, // x Shadow_Min, y Shadow_Max
     glass_top: vec4<f32>, // FieldWindowShader: rgb Color01 - Color02; w 1 marks the material (letsgo_material.rs `glass`)
     glass_edge: vec4<f32>, // x Min, y Max, z Intensity
+    own_law: vec4<f32>, // the healing machine's ball (w 1: x glow strength) or screen pane (w 2: y streak level, z size)
 }
 
 // TD-7: a field of stars over the dome, by direction (so they stand still in the world while the camera turns): one possible star
@@ -585,6 +586,36 @@ fn shade_tinted(seen: vec3<f32>, pbr_input: PbrInput) -> vec3<f32> {
     let lit = min(smoothstep(0.35, 0.65, 1.0 - l.turn), l.open);
     let hue = lg.shadow.rgb / max(dot(lg.shadow.rgb, LUMA), 1e-4);
     return seen * mix(hue, vec3<f32>(1.0), lit);
+}
+
+// The healing machine's ball and screen pane, by their own programs (letsgo_material.rs `ball_glow`, `streak_uv`): unlit, at the
+// scene's white, and what is over 1 stays for the camera's bloom. The ball's rim mask and glow mask are one picture (slot 5); the
+// pane's streak (slot 1) is shown where that mask is, and tinted by the corners. OUR READING, not the file's: the streak's picture
+// is read from the top (1 - v), as the first set is, where the material says so (make_zone `STREAK_FROM_TOP`: own_law.x).
+fn machine_own(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
+    let base = pbr_input.material.base_color;
+    let eye = normalize(pbr_input.V);
+    let n = normalize(in.world_normal);
+    var mask = 1.0;
+#ifdef VERTEX_UVS_A
+    mask = textureSampleBias(t5_tex, t5_smp, in.uv, lg.mip_bias).r;
+#endif
+    var colour = base.rgb;
+    if (lg.own_law.w < 1.5) {
+        let rim = saturate((1.0 - saturate(dot(n, eye)) - lg.rim.x) / max(lg.rim.y - lg.rim.x, 1e-4)) * lg.rim.z;
+        let c = base.rgb + mask * lg.rim_color.rgb * rim;
+        colour = mix(c, lg.own_law.x * c + pbr_input.material.emissive.rgb, mask);
+    } else {
+#ifdef VERTEX_UVS_B
+        let at = vec2<f32>(lg.own_law.z * in.uv_b.x + n.x + lg.own_law.y * (1.0 - eye.x), n.z + lg.own_law.y * (1.0 - eye.z) - lg.own_law.z * in.uv_b.y);
+        var tint = vec3<f32>(1.0);
+#ifdef VERTEX_COLORS
+        tint = in.color.rgb;
+#endif
+        colour = base.rgb + mask * textureSampleBias(t1_tex, t1_smp, vec2<f32>(at.x, select(at.y, 1.0 - at.y, lg.own_law.x > 0.5)), lg.mip_bias).rgb * tint;
+#endif
+    }
+    return vec4<f32>(colour * lg.light_ref, base.a);
 }
 
 // Let's Go's highlight picture (HighlightMap, HightlightMap: slot 3 on a cliff or a rock, else 5): grey, laid as the surface's own picture;
@@ -1192,7 +1223,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         out.color = vec4<f32>(f, f, f, 1.0);
         return out;
     }
-    if (lg.kind == KIND_SKY) {
+    if (lg.own_law.w > 0.5) {
+        out.color = machine_own(in, pbr_input);
+    } else if (lg.kind == KIND_SKY) {
         // Sky dome: unlit texture, scaled to the scene's sun-lit white level.
         out.color = vec4<f32>(pbr_input.material.base_color.rgb * lg.light_ref, 1.0);
         if (lg.white.y > 0.0) {
@@ -1247,7 +1280,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             }
         }
     }
-    if (lg.kind != KIND_SKY && on && !toon && !own_water && lg.conifer_green.w < 0.5 && lg.glass_top.w < 0.5) {
+    if (lg.kind != KIND_SKY && on && !toon && !own_water && lg.conifer_green.w < 0.5 && lg.glass_top.w < 0.5 && lg.own_law.w < 0.5) {
         // A leaf face turned from the eye is an edge, not a face with the whole rim.
         let facing_eye = dot(normalize(pbr_input.N), normalize(pbr_input.V));
         let ndv = saturate(select(facing_eye, abs(facing_eye), (lg.flags & F_FOLIAGE) != 0u));

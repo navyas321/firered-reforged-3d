@@ -14,6 +14,7 @@ use firered_native_prototype::{Cell, Service};
 /// across); the machine's cups take it as it is. No second number: the places are fractions of the machine's own rectangle
 /// (`heal_scene::places`), so nothing of the machine asks the ball to be larger; the glow and the pulse scale with the radius.
 use super::battle_stage::{BALL_RADIUS, BALL_SCALE};
+use super::letsgo_material::FieldMaterial;
 /// How far from the nurse a made machine is still hers, in cells.
 const HEAL_REACH: f32 = 6.;
 
@@ -76,18 +77,6 @@ pub(super) fn seat(top: f32, at: [f32; 2]) -> Vec3 {
     Vec3::new(at[0], top + LIFT, at[1])
 }
 
-/// BL-3269: how the machine's glow pad lies on its top: tilted along the slope of the surface (the tray falls toward the machine's front),
-/// and the height of its middle. A flat pad at `top` where the surface is not known.
-fn pad_lie(machine: &heal_scene::Machine, tops: Option<&firered_native_prototype::furniture_plan::Tops>, top: f32) -> (Quat, f32) {
-    let Some(t) = tops else { return (Quat::IDENTITY, top) };
-    let f = machine.front.step();
-    let [w, d] = machine.rect.size();
-    let deep = (f.0 as f32).abs() * w + (f.1 as f32).abs() * d;
-    let slope = (t.at(0.5, 0.85) - t.at(0.5, 0.15)) / (0.7 * deep.max(1e-3));
-    let normal = Vec3::new(-slope * f.0 as f32, 1., -slope * f.1 as f32).normalize();
-    (Quat::from_rotation_arc(Vec3::Y, normal), t.at(0.5, 0.5))
-}
-
 /// The model of each ball the team was caught in, by the ball's item number: Let's Go's for the kinds that have one, the
 /// POKe BALL's for any other kind (a model of its own is brought for the kind where there is one), None when not even
 /// that is in the game (a plain ball is drawn).
@@ -105,6 +94,42 @@ pub(super) fn ball_models(balls: &[u16], has: &dyn Fn(&str) -> bool) -> Vec<Opti
 fn card_picture(has: &dyn Fn(&str) -> bool, kind: &str) -> Option<String> {
     let file = super::portraits::icon_path(kind);
     has(&file).then_some(file)
+}
+
+/// The screen's shell of the machine whose piece is `piece` (its part named `box`): the box around it in the world, its mesh and
+/// its material, which the screen's clip slides.
+fn shell_of(piece: Entity, children: &Query<&Children>, names: &Query<&Name>, meshes: &Query<(&Aabb, &GlobalTransform)>,
+    drawn: &Query<(&Mesh3d, &MeshMaterial3d<FieldMaterial>)>) -> Option<(heal_scene::Glass, Handle<Mesh>, Handle<FieldMaterial>)> {
+    let node = children.iter_descendants(piece).find(|e| names.get(*e).is_ok_and(|n| n.as_str() == "box"))?;
+    let part = std::iter::once(node).chain(children.iter_descendants(node)).find(|e| drawn.get(*e).is_ok() && meshes.get(*e).is_ok())?;
+    let (aabb, place) = meshes.get(part).ok()?;
+    let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
+    for k in 0..8 {
+        let side = Vec3::new(if k & 1 == 0 { -1. } else { 1. }, if k & 2 == 0 { -1. } else { 1. }, if k & 4 == 0 { -1. } else { 1. });
+        let corner = place.transform_point(Vec3::from(aabb.center) + Vec3::from(aabb.half_extents) * side);
+        (lo, hi) = (lo.min(corner), hi.max(corner));
+    }
+    let (mesh, material) = drawn.get(part).ok()?;
+    Some((heal_scene::Glass { lo: lo.to_array(), hi: hi.to_array() }, mesh.0.clone(), material.0.clone()))
+}
+
+/// The shell's floor as a mesh: the flat box `flat` in the world, drawn from both sides, with the shell's own first normal, picture
+/// place and colour (the shell samples one place of its picture all over), so that it reads as one with the walls.
+fn floor_mesh(shell: &Mesh, flat: &heal_scene::Glass) -> Option<Mesh> {
+    use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues as V};
+    let (lo, hi) = (flat.lo, flat.hi);
+    let at = vec![[lo[0], lo[1], lo[2]], [hi[0], lo[1], lo[2]], [hi[0], lo[1], hi[2]], [lo[0], lo[1], hi[2]]];
+    let mut out = Mesh::new(PrimitiveTopology::TriangleList, default());
+    out.insert_attribute(Mesh::ATTRIBUTE_POSITION, at);
+    let normal = match shell.attribute(Mesh::ATTRIBUTE_NORMAL)? { V::Float32x3(n) => *n.first()?, _ => return None };
+    out.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![normal; 4]);
+    let uv = match shell.attribute(Mesh::ATTRIBUTE_UV_0)? { V::Float32x2(u) => *u.first()?, _ => return None };
+    out.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![uv; 4]);
+    if let Some(V::Float32x4(c)) = shell.attribute(Mesh::ATTRIBUTE_COLOR) {
+        out.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![*c.first()?; 4]);
+    }
+    out.insert_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3, 2, 1, 0, 3, 2, 0]));
+    Some(out)
 }
 
 /// How a picture is drawn on the glass: the upper of the icon's two frames, square, and never faded.
@@ -137,6 +162,7 @@ pub(super) fn card_kinds(data: &firered_native_prototype::core::Data, team: &[fi
 struct Card {
     root: Entity,
     spot: Vec3,
+    material: Handle<StandardMaterial>,
 }
 
 #[derive(Component)]
@@ -146,8 +172,6 @@ struct Ball {
     /// Drawn as a plain sphere: no model of any ball is in the game.
     plain: bool,
     root: Entity,
-    halo: Entity,
-    halo_material: Handle<StandardMaterial>,
 }
 
 struct Show {
@@ -167,8 +191,8 @@ struct Show {
     middle: Vec3,
     /// What the balls' model (8.5 cm) is drawn by, so that it fills Let's Go's share of the cups.
     fit: f32,
-    pad: Entity,
-    pad_material: Handle<StandardMaterial>,
+    /// The floor that closes the screen's shell while the eye is above it.
+    floor: Option<Entity>,
     light: Entity,
 }
 
@@ -182,9 +206,8 @@ pub(super) struct Seen {
     pub top: f32,
     /// The middle of the machine's top (map x, z).
     pub centre: [f32; 2],
-    /// The strongest glow of a ball and of the machine's pad.
+    /// The strongest glow of a ball.
     pub glow: f32,
-    pub pad: f32,
     /// Her model is in the game, she was turned to the machine, and how many bows were drawn.
     pub person: bool,
     pub turned: bool,
@@ -205,10 +228,6 @@ pub(super) struct Heal {
     ran: Option<String>,
 }
 
-fn glow_material(materials: &mut Assets<StandardMaterial>) -> Handle<StandardMaterial> {
-    materials.add(StandardMaterial { base_color: Color::srgba(WARM[0], WARM[1], WARM[2], 0.), unlit: true, alpha_mode: AlphaMode::Add, double_sided: true, cull_mode: None, ..default() })
-}
-
 /// The nurse the player talks to: the one talked to, else the first of the map's healers.
 fn nurse_of(map: &firered_native_prototype::Map, selected: u16) -> Option<&firered_native_prototype::Npc> {
     map.npcs.iter().find(|n| n.local_id == selected && map.service(n) == Some(Service::Heal)).or_else(|| map.npcs.iter().find(|n| map.service(n) == Some(Service::Heal)))
@@ -227,7 +246,7 @@ pub(super) fn update(
     mut lights: Query<&mut PointLight, With<HealPart>>,
     mut people: Query<(&models::Character, &mut Transform), Without<HealPart>>,
     (server, mut screens): (Res<AssetServer>, Query<(Entity, &ZoneHeal, Option<&mut SceneAnimRoot>)>),
-    (children, names, drawn_meshes): (Query<&Children>, Query<&Name>, Query<(&Aabb, &GlobalTransform)>),
+    (children, names, drawn_meshes, shells): (Query<&Children>, Query<&Name>, Query<(&Aabb, &GlobalTransform)>, Query<(&Mesh3d, &MeshMaterial3d<FieldMaterial>)>),
     (mut view, windows): (ResMut<exhibit::View>, Query<&Window, With<bevy::window::PrimaryWindow>>),
 ) {
     let heal = &mut *heal;
@@ -251,12 +270,13 @@ pub(super) fn update(
         if let Some(sc) = heal.scene.take() {
             for b in &sc.balls {
                 c.entity(b.root).despawn();
-                c.entity(b.halo).despawn();
             }
             for card in &sc.cards {
                 c.entity(card.root).despawn();
             }
-            c.entity(sc.pad).despawn();
+            if let Some(floor) = sc.floor {
+                c.entity(floor).despawn();
+            }
             c.entity(sc.light).despawn();
         }
     }
@@ -278,7 +298,6 @@ pub(super) fn update(
                 let [w, d] = machine.rect.size();
                 let hidden = || (Visibility::Hidden, NotShadowCaster, NotShadowReceiver, HealPart);
                 let fit = heal_scene::ball_width(&said.balls).map_or(1., |w| w / (2. * BALL_RADIUS));
-                let halo_mesh = meshes.add(Sphere::new(BALL_RADIUS * 1.5).mesh().build());
                 let plain = meshes.add(Sphere::new(BALL_RADIUS).mesh().build());
                 let plain_material = materials.add(StandardMaterial { base_color: Color::srgb(0.9, 0.15, 0.12), perceptual_roughness: 0.4, ..default() });
                 let mut balls = Vec::new();
@@ -289,9 +308,7 @@ pub(super) fn update(
                         Some(key) => c.spawn((SceneRoot(catalog.scene(key)), Transform::from_translation(base).with_scale(Vec3::ZERO), hidden())).id(),
                         None => c.spawn((Mesh3d(plain.clone()), MeshMaterial3d(plain_material.clone()), Transform::from_translation(middle).with_scale(Vec3::ZERO), hidden())).id(),
                     };
-                    let halo_material = glow_material(&mut materials);
-                    let halo = c.spawn((Mesh3d(halo_mesh.clone()), MeshMaterial3d(halo_material.clone()), Transform::from_translation(middle).with_scale(Vec3::splat(fit)), hidden())).id();
-                    balls.push(Ball { plain: keys.get(k).copied().flatten().is_none(), root, halo, halo_material });
+                    balls.push(Ball { plain: keys.get(k).copied().flatten().is_none(), root });
                 }
                 // The pictures lie on the machine's own glass, seen from the side its places are on; a machine whose glass is not
                 // there shows none.
@@ -308,15 +325,19 @@ pub(super) fn update(
                         let material = materials.add(card_material(server.load(file)));
                         let spot = Vec3::from(spot);
                         let place = Transform::from_translation(spot).with_rotation(Quat::from_rotation_y(front.x.atan2(front.y))).with_scale(Vec3::ZERO);
-                        let root = c.spawn((Mesh3d(meshes.add(Rectangle::new(side, side))), MeshMaterial3d(material), place, hidden())).id();
-                        cards.push(Card { root, spot });
+                        let root = c.spawn((Mesh3d(meshes.add(Rectangle::new(side, side))), MeshMaterial3d(material.clone()), place, hidden())).id();
+                        cards.push(Card { root, spot, material });
                     }
                     let centre = heal_scene::card_boxes(&g, front.to_array(), 2)[1].0;
                     Vec3::new(centre[0], (g.lo[1] + g.hi[1]) / 2., centre[2])
                 });
-                let pad_material = glow_material(&mut materials);
-                let (tilt, pad_at) = pad_lie(&machine, None, top);
-                let pad = c.spawn((Mesh3d(meshes.add(Cuboid::new(1., 1., 1.))), MeshMaterial3d(pad_material.clone()), Transform::from_xyz(cx, pad_at + 0.006, cz).with_rotation(tilt).with_scale(Vec3::new(w * 0.92, 0.012, d * 0.92)), hidden())).id();
+                let floor = piece.zip(glass).and_then(|(e, g)| {
+                    let (shell, mesh, material) = shell_of(e, &children, &names, &drawn_meshes, &shells)?;
+                    let flat = heal_scene::shell_floor(&shell, &g);
+                    let mesh = meshes.get(&mesh)?;
+                    let made = floor_mesh(mesh, &flat)?;
+                    Some(c.spawn((Mesh3d(meshes.add(made)), MeshMaterial3d(material), Transform::IDENTITY, NotShadowCaster, NotShadowReceiver, HealPart)).id())
+                });
                 let light = c
                     .spawn((
                         PointLight { color: Color::srgb(WARM[0], WARM[1], WARM[2]), intensity: 0., range: 4., shadows_enabled: false, ..default() },
@@ -325,7 +346,7 @@ pub(super) fn update(
                     ))
                     .id();
                 let [nx, nz] = [nurse.at.0 as f32, nurse.at.1 as f32];
-                heal.scene = Some(Show { timeline, map: s.game.map.clone(), nurse: nurse.local_id, face: heal_scene::facing_toward([nx, nz], [cx, cz]), machine, middle, fit, stood: (Vec3::from(said.at), said.balls.clone()), cards, top, spots, balls, pad, pad_material, light });
+                heal.scene = Some(Show { timeline, map: s.game.map.clone(), nurse: nurse.local_id, face: heal_scene::facing_toward([nx, nz], [cx, cz]), machine, middle, fit, stood: (Vec3::from(said.at), said.balls.clone()), cards, top, spots, balls, floor, light });
             }
         }
     }
@@ -367,14 +388,8 @@ pub(super) fn update(
                 t.scale = Vec3::splat(if ball.plain { size } else { BALL_SCALE * size } * fit);
             }
             let glow = if on { sc.timeline.glow(f, k) } else { 0. };
-            if let Ok((_, mut v)) = placed.get_mut(ball.halo) {
-                *v = if shown && glow > 0.01 { Visibility::Inherited } else { Visibility::Hidden };
-                if shown {
-                    drawn_glow = drawn_glow.max(glow);
-                }
-            }
-            if let Some(m) = materials.get_mut(&ball.halo_material) {
-                m.base_color = Color::srgba(WARM[0], WARM[1], WARM[2], glow * 0.55);
+            if shown {
+                drawn_glow = drawn_glow.max(glow);
             }
         }
         for (k, card) in sc.cards.iter().enumerate() {
@@ -384,7 +399,10 @@ pub(super) fn update(
                 if let Some((rise, together)) = shown {
                     let (at, size) = heal_scene::card_pose(card.spot.to_array(), sc.middle.to_array(), rise, together);
                     t.translation = Vec3::from(at);
-                    t.scale = Vec3::splat(size);
+                    t.scale = Vec3::splat(size * f.checked_sub(sc.timeline.light_from()).map_or(1., heal_scene::card_bounce));
+                    if let Some(m) = materials.get_mut(&card.material) {
+                        m.base_color = Color::WHITE.with_alpha(heal_scene::card_alpha(together));
+                    }
                 }
             }
         }
@@ -392,16 +410,6 @@ pub(super) fn update(
         heal.seen.glow = heal.seen.glow.max(drawn_glow);
         let lit: f32 = if on { (0..sc.balls.len()).map(|k| sc.timeline.glow(f, k)).sum::<f32>() / sc.balls.len().max(1) as f32 } else { 0. };
         let pulse = sc.timeline.monitor(f);
-        let pad = (pulse * 0.55 + lit * 0.2).min(0.8);
-        if let Ok((_, mut v)) = placed.get_mut(sc.pad) {
-            *v = if pad > 0.01 { Visibility::Inherited } else { Visibility::Hidden };
-            if pad > 0.01 {
-                heal.seen.pad = heal.seen.pad.max(pad);
-            }
-        }
-        if let Some(m) = materials.get_mut(&sc.pad_material) {
-            m.base_color = Color::srgba(WARM[0], WARM[1], WARM[2], pad);
-        }
         if let Ok(mut l) = lights.get_mut(sc.light) {
             l.intensity = 260_000. * (pulse * 0.6 + lit * 0.5).min(1.);
         }
