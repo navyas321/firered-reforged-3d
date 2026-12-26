@@ -4273,7 +4273,9 @@ mod tests {
         assert!(matches!(of("bdsp", 2, "ew000_hit.ptcl", "particle_place"), (false, false, _)));
         assert!(matches!(of("bdsp", 0, "ew000_hit.ptcl", "particle_move"), (false, false, _)));
         // Let's Go's own places are the lens's centimetres: before the lens, and no view of 200.
-        assert_eq!(of("letsgo", 1, "ew153_gamen_bom.ptcl", "particle_move"), (true, false, [0., 0., 0.2]));
+        let (lens, view, pos) = of("letsgo", 1, "ew153_gamen_bom.ptcl", "particle_move");
+        // (centimetres to metres leaves the last bit of the 0.2)
+        assert!(lens && !view && (Vec3::from(pos) - Vec3::new(0., 0., 0.2)).length() < 1e-6, "{pos:?}");
     }
 
     /// While the stencil is on a screen card is behind the Pokemon, and over them again once it is off.
