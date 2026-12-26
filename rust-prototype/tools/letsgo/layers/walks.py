@@ -607,3 +607,23 @@ def lay(found, place, zone, plan, rows=()):
             out[index]["turned_beside"] = True
     named = together([[c[0], c[1], *z] for c in sorted(set(found.named) | cracking(place)) for z in [by_row.get(c) or faced.get(c) or _laid(c, events, plan, walked, 1 << 20)] if z is not None])
     return Laid([out[i] for i in sorted(out)], named, sorted(set(faults)))
+
+
+def restand(laid, theirs, cells, templates, walked):
+    """A list the script plays from where FireRed's object stands starts on the cell the walker holds here, whatever pass moved him
+    after the walks were laid (`theirs`: the scripts' walks, FireRed's cells). Changes `laid`."""
+    for walk in laid:
+        who, own = walk["actor"], templates.get(walk["actor"])
+        cell = cells.get("npc:%d" % who)
+        if who in (PLAYER, CAMERA) or cell is None or len(walk.get("ends", ())) != 1:
+            continue
+        pairs = [p for w in theirs if w["actor"] == who and w.get("movement") == walk.get("movement") for p in w["ends"]]
+        end = walk["ends"][0]
+        if {tuple(s) for s, _ in pairs} != {own} or end["from"] == list(cell):
+            continue
+        to = end["to"]
+        step = [b - a for a, b in zip(*pairs[0])] if len(set(pairs)) == 1 else None
+        near = step and (cell[0] + step[0], cell[1] + step[1])
+        if step and (walk.get("kind") == "short" or step == [0, 0]) and (step == [0, 0] or near in walked):
+            to = list(near)
+        walk["ends"] = [{"from": list(cell), "to": to}]
