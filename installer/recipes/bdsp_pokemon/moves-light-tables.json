@@ -1,0 +1,7 @@
+{
+  "id": "moves-light-tables",
+  "areas": ["moves"],
+  "changes": "Solid shapes a move lights with two tables are read by them",
+  "gains": "Whirlpool, Hydro Cannon, Spikes, Rollout and Aromatherapy are played as Brilliant Diamond draws them",
+  "at": "2.2.2"
+}
