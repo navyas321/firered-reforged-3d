@@ -109,6 +109,20 @@ def tops(drawn, cells):
     return out
 
 
+def rims(world, name, zone, cells):
+    """Those of a cave's `cells` where Let's Go's own model of the zone `name` stands LEVEL or more above a water cell beside: a ledge's rim,
+    seen by its drop (Seafoam B4F (14, 18))."""
+    glb = os.path.join(world, 'models', name + '.glb')
+    if zone.get('kind') != 'cave' or not os.path.isfile(glb):      # out of doors the shore's hedge stands
+        return set()
+    wet = {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c == '~'}
+    beside = {c: [n for n in ((c[0] + dx, c[1] + dz) for dx, dz in NEAR) if n in wet] for c in cells}
+    near = {n for ns in beside.values() for n in ns}
+    own = tops(parts(glb), set(cells) | near)
+    level = {n: own[n][1] if n in own else zone['heights'][n[1]][n[0]] / 100 for n in near}      # water the game draws has no face of the model
+    return {c for c, ns in beside.items() if c in own and any(own[c][1] - level[n] >= LEVEL for n in ns)}
+
+
 def cells(world, name, zone, rows, solid, own=True):
     """The unseen shut cells of the zone `name`, in reading order: `rows` its placed pieces, `solid` its stand.solids, `own` whether it has a
     model of its own (models/<name>.glb)."""
