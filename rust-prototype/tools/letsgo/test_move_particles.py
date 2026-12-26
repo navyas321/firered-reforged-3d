@@ -1465,7 +1465,7 @@ def test_times_a_parts_own_program_never_reads_are_not_applied():
 
 def test_the_reader_asks_each_meshs_program_which_times_it_reads(monkeypatch):
     asked = []
-    monkeypatch.setattr(lg_particles, '_meshes', lambda data, flat: {0: {}})
+    monkeypatch.setattr(lg_particles, '_meshes', lambda data, flat: {0: {'uv': []}})
     monkeypatch.setattr(lg_particles, 'times_read', lambda e, vertex: asked.append(vertex))
     lg_particles.read(vfxb(block(), block()))
     assert asked == [None, None]

@@ -45,6 +45,11 @@ HALF_OFF = re.compile(r'(?:MAD|ADD)\.F32 [^\n]*\{-0\.5, 0, 0, 0\}')
 HALF_ON = re.compile(r'ADD\.F32 [^\n]*\{0\.5, 0, 0, 0\}')
 
 
+def reads_times(vertex, at=736):
+    """Whether an emitter's vertex program takes a picture's times (two numbers at byte `at` of the emitter's numbers)."""
+    return any('buf6[%d]' % (at + k) in (vertex or '') for k in (0, 4))
+
+
 def about_middle(vertex, at=736):
     """Whether an emitter's vertex program lays a picture about its middle: after it takes that picture's times (at byte `at` of
     the emitter's numbers, the next picture's 80 on) it takes half off the place, and puts half on after. Else from the corner."""

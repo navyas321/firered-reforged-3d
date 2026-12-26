@@ -541,6 +541,14 @@ def spun(e, raw):
         e['orbit'] = [round(turn, 5) if k == axis else 0.0 for k in range(3)]
 
 
+def times_read(e, vertex):
+    """A picture's times that the mesh's own program never takes are not applied: that picture lies once. No program read: the
+    file's numbers as they stand."""
+    for slide, at in zip(e.get('slide') or (), (736, 816)):
+        if vertex and not lg_program.reads_times(vertex, at):
+            slide[0] = slide[1] = 1.0
+
+
 def born_together(emitters, blocks):
     """Mesh parts of one file born alike (as many, as often, when and as long) with the same turn by chance (the block's twelve
     bytes from 0x710): each after the first says the first's place (`turns_with`), whose chance turns are then its own. The
@@ -598,6 +606,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
                 at_second_places(made, block, programs)
                 own_colour(made, block, programs)
                 vertex = programs[number][0] if number < len(programs) else None
+                times_read(made, vertex)
                 middle = [lg_program.about_middle(vertex), lg_program.about_middle(vertex, 816)]
                 if any(middle):     # its first two pictures lie about their middles (`made.wear`)
                     made['middle'] = middle
