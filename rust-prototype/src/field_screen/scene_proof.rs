@@ -3261,7 +3261,7 @@ fn a_walk_picks_the_pokemon_a_chooser_asks_for() {
 "steps": [{{"beat": "a party of two", "flags": [["FLAG_SYS_POKEMON_GET", "0x828"]]}}],
 "place": {{"map": "route5_daycare", "cell": [{}, {}], "facing": [{}, {}]}}}}}}}}"#, from.0, from.1, way.0, way.1)).unwrap();
     let spec = format!("{}#care", list.display());
-    let picked = walk(&spec, &bot_lines("choose 1\na\ntalk 30\ngoal var 0x8004 1\ngoal beside route5_daycare npc:1\n").unwrap(), &on);
+    let picked = walk(&spec, &bot_lines("choose 1\na\ntalk 30\ngoal var 0x8004 1\n").unwrap(), &on);
     let left = walk(&spec, &bot_lines("a\ntalk 30\ngoal var 0x8004 1\n").unwrap(), &on);
     match picked {
         End::Ran(_) => {}
@@ -3277,8 +3277,14 @@ fn a_walk_picks_the_pokemon_a_chooser_asks_for() {
     let still = |goal: &str| walk(&format!("{}#still", list.display()), &bot_lines(&format!("wait 2\n{goal}\n")).unwrap(), &on);
     let (stayed, gone) = (still("goal moved 0 0"), still("goal moved 1 0"));
     let nobody = still("goal beside pallet npc:99");
+    // (beside a thing that stands still: the Day Care's man walks about after his talk, so the thing is a sign)
+    let pallet = on.world.map("pallet");
+    let (sign, by) = pallet.signs.iter().find_map(|s| [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().map(|d| s.at.offset(d)).find(|c| pallet.terrain_walkable(*c)).map(|c| (s, c))).expect("a sign with floor beside it");
+    std::fs::write(&list, format!(r#"{{"scenes": {{"still": {{"about": "a test", "steps": [], "place": {{"map": "pallet", "cell": [{}, {}], "facing": [0, 1]}}}}}}}}"#, by.0, by.1)).unwrap();
+    let beside = walk(&format!("{}#still", list.display()), &bot_lines(&format!("wait 2\ngoal beside pallet {}\n", sign.script)).unwrap(), &on);
     std::fs::remove_file(&list).unwrap();
     assert!(matches!(stayed, End::Ran(_)), "{stayed:?}");
+    assert!(matches!(beside, End::Ran(_)), "{beside:?}");
     assert!(matches!(&gone, End::Failed(why) if why.contains("went from")), "{gone:?}");
     assert!(matches!(&nobody, End::Failed(why) if why.contains("no npc:99")), "{nobody:?}");
 }
