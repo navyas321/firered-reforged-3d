@@ -2070,7 +2070,7 @@ pub(super) fn path_keys(class: battle_camera::Class, layout: Layout, heights: &[
         let (e, l) = main_view(eye, look, need, cards);
         (e.is_finite() && l.is_finite() && fits(e, l, need, cards) && clear(e)).then_some((e, l))
     };
-    match class {
+    let keys = match class {
         Class::Contact | Class::Travel | Class::SelfView => {
             let k0 = side_pose;
             let k1 = match class {
@@ -2107,7 +2107,14 @@ pub(super) fn path_keys(class: battle_camera::Class, layout: Layout, heights: &[
             });
             [main, found.unwrap_or(main)]
         }
+    };
+    if class == Class::SelfView {
+        return keys;
     }
+    // At a blow the one struck is in the picture: a shot that would lose it is turned to hold it beside the one who strikes, else
+    // by itself, else the wide view stands.
+    let struck = [(layout.battler(tgt), heights[tgt])];
+    keys.map(|(e, l)| if fits(e, l, &struck, cards) { (e, l) } else { fit(e, l, &pair(user, tgt)).or_else(|| fit(e, l, &struck)).unwrap_or(main) })
 }
 
 /// FR3D_CAMERA_LOG: one line for a part of the battle that has ended.
@@ -2525,6 +2532,11 @@ pub(super) fn camera(
                         };
                         let who = PathWho { user, target: tgt, lunge: lung };
                         state.path.keys = path_keys(class, layout, &heights, who, main, side_pose, &others, cards.as_ref());
+                        // Out of doors the key the blow is seen from passes the sight test as the waiting shots do.
+                        if let (Some(o), false) = (state.outdoor.as_mut(), class == battle_camera::Class::SelfView) {
+                            let both = [(real.battler(user), hu), (real.battler(tgt), heights[tgt])];
+                            state.path.keys = state.path.keys.map(|key| o.view(frame, key, FOV_Y_DEGREES, &both, &[], &[]).unwrap_or(main));
+                        }
                     }
                 }
             }
@@ -4750,6 +4762,49 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{} runs turn too fast; first ones: {:#?}", bad.len(), &bad[..bad.len().min(6)]);
+    }
+
+    /// COMET PUNCH's blows landed out of the picture: at the hit of every class of path that strikes another, the one struck is in
+    /// view, for every pair of the sizes, either way round, singly and doubly.
+    #[test]
+    fn at_a_blow_every_class_path_holds_the_one_struck() {
+        use battle_camera::Class;
+        let (w, h) = window_size();
+        let cards = card_columns_for(w, h);
+        let mut cases: Vec<(Layout, Vec<(f32, Option<f32>)>, usize, usize)> = Vec::new();
+        for a in SIZES {
+            for b in SIZES {
+                for (user, target) in [(0, 1), (1, 0)] {
+                    cases.push((Layout::SINGLE.local(), vec![a, b], user, target));
+                }
+            }
+        }
+        for sizes in [[SIZES[0], SIZES[2], SIZES[1], SIZES[3]], [SIZES[5]; 4], [SIZES[6], SIZES[5], SIZES[0], SIZES[5]]] {
+            for (user, target) in [(0, 1), (1, 0), (0, 3), (2, 1), (3, 2)] {
+                cases.push((Layout { double: true, pair: false, frame: Frame::STAGE }, sizes.to_vec(), user, target));
+            }
+        }
+        let mut lost: Vec<String> = Vec::new();
+        for (layout, sizes, user, target) in cases {
+            let heights: Vec<f32> = sizes.iter().map(|s| s.0).collect();
+            let subjects: Vec<(Vec3, f32)> = heights.iter().enumerate().map(|(b, h)| (layout.battler(b), *h)).collect();
+            let cards = layout.double.then_some(cards);
+            let people: Vec<Body> = (0..2).map(|i| Body::new(layout.person(i), [1.7, 1.7][i], Some(PERSON_RADIUS))).collect();
+            let table = arc_table(layout, &subjects, &people, cards.as_ref());
+            let main = arc_view(&table, layout, 0., 0., &subjects);
+            let others: Vec<Body> = (0..layout.count()).filter(|b| *b != user).map(|b| Body::new(layout.battler(b), heights[b], sizes[b].1)).chain(people.iter().copied()).collect();
+            let side = if layout.double { side_view(Body::new(layout.battler(user), heights[user], sizes[user].1), layout.battler(target), &others, cards.as_ref()) } else { close_view(layout.battler(user), layout.battler(target), heights[user]) };
+            for class in [Class::Contact, Class::Travel, Class::Target, Class::Stream, Class::Field] {
+                let keys = path_keys(class, layout, &heights, PathWho { user, target, lunge: 1.0 }, main, side, &others, cards.as_ref());
+                // (the hit a second into a look of three, as the path's own run has it)
+                let weight = battle_camera::weight(class, 1., 1., 3.).unwrap_or_else(|| super::super::move_look::lunge_k(1. / 3., 0.33, false));
+                let (eye, look) = (keys[0].0.lerp(keys[1].0, weight), keys[0].1.lerp(keys[1].1, weight));
+                if !fits(eye, look, &[(layout.battler(target), heights[target])], cards.as_ref()) {
+                    lost.push(format!("{class:?} {sizes:?} {user} to {target} double {}: eye {eye:?} look {look:?}", layout.double));
+                }
+            }
+        }
+        assert!(lost.is_empty(), "{} blows out of the picture; first ones: {:#?}", lost.len(), &lost[..lost.len().min(6)]);
     }
 
     /// A side view of battler N has nothing between the eye and N and the eye starts inside no one's bounds (a Pokemon's or a person's),
