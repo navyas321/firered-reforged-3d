@@ -1,0 +1,28 @@
+{
+ "id": "key-doors-in-doorways",
+ "areas": [
+  "t006r0326",
+  "t007r0105",
+  "t007r0801",
+  "t009r0204",
+  "t011r0402",
+  "t011r0403",
+  "t011r0404",
+  "t011r0405",
+  "t011r0406",
+  "t011r0407",
+  "t011r0408",
+  "t011r0409",
+  "t011r0410",
+  "t011r0411",
+  "t003r0101",
+  "r003pc01",
+  "t006r0501",
+  "t011r0301",
+  "mt_ember_ruby_path_b5f",
+  "dotted_hole_sapphire_room"
+ ],
+ "changes": "Silph Co.'s card key doors stand in the rooms' own doorways; things FireRed has on a table or stand get one",
+ "gains": "No lone wall in Silph Co., each key room is shut by its own door, and the amber, the gems, the clipboards and the balls on desks are drawn on what FireRed stands them on",
+ "at": "2.2.2"
+}

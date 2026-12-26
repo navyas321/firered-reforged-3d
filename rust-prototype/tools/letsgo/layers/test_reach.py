@@ -179,7 +179,9 @@ def test_every_way_from_the_museum_s_door_to_its_exhibits_crosses_the_ticket_lin
         if (x, y) in floor - line - seen:
             seen.add((x, y))
             todo += [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]
-    assert (15, 10) in seen and seen <= {(x, y) for x in (14, 15, 16) for y in range(8, 12)}, sorted(seen)
+    # The exhibits lie west of the line and north of the counter's row. A line keeps only the cells that part a way (close.trim_lines), so
+    # the two dead ends of the row's run beside the counter, (15, 7) and (17, 7), are walked and lead nowhere.
+    assert (15, 10) in seen and all(x >= 15 and y >= 7 for x, y in seen), sorted(seen)
     walks = [w for w in layer["walks"] if "ApproachCounter" in w["label"] and w["ends"]]
     people = {tuple(c) for k, c in layer["cells"].items() if k.startswith("npc:")}
     ends = [tuple(e["to"]) for w in walks for e in w["ends"]]

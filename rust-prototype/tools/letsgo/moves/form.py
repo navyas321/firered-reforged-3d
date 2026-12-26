@@ -89,7 +89,7 @@ KINDS = [
     K('fade_in', 0x85, 'EffSpFadeIn', [('type', 'i', 0, 'type')], True),
     K('fade_out', 0x86, 'EffSpFadeOut', [('colour', '3', 0, 'col'), ('alpha', 'f', 3, 'alpha')], True),
     K('background', 0x84, 'EffDispBg', [('visible', 'i', 0, 'isDisp')], True),
-    K('particle', 0x36, 'ParticleCreate', []),
+    K('particle', 0x36, 'ParticleCreate', [('draw_type', 'i', 66, 'drawType')]),     # 1: on the screen (FORM.md)
     K('particle_place', 0x3a, 'ParticleMoveRelativePoke', placed()),
     K('particle_stop', 0x37, 'ParticleStop', [], True),                   # a reading for Let's Go: no words; on the track of a running particle
     K('particle_move', 0x39, 'ParticleMovePosition', moved('pos')),       # Let's Go's opcode by its layout (that of 0x50)
@@ -104,6 +104,7 @@ KINDS = [
     K('trainer_place', 0xa2, 'TrainerMoveRelativePoke', [('trainer', 'i', 0, 'trainer'), who(1, 'trg'), ('node', 'i', 2, 'node'),
                                                        ('pos', '3', 3, 'pos'), ('rate', 'i', 6, 'rate')], True),
     # Brilliant Diamond's lens command (a reading): the particle of its group stands before the camera (FORM.md).
+    K('stencil', None, 'EffStencilBufferEnable', [('on', 'i', None, None)]),      # screen cards behind the Pokemon while on
     K('particle_lens', None, 'ParticlCameraAutoRotate', [('length', 'f', None, 'length'), ('ofs', '3', None, 'ofs')]),
     K('particle_to_point', None, 'MadeParticleToPoint', [('point', '3', None, 'point'), ('waist', 'i', None, 'waist'),
                                                          ('frames', 'i', None, 'frames')]),

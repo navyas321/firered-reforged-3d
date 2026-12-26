@@ -5469,6 +5469,13 @@ fn scene_aim(scripted: Option<Vec3>, other: Option<Vec3>, red: Vec3) -> Vec3 {
 fn talk_walker(came: Option<u16>, line_up: bool, active: bool) -> Option<u16> {
     came.filter(|_| line_up && active)
 }
+/// `walker`, unless the running script has already shown a view of its own (`framed`, kept in `viewed`): after the Center's
+/// machine the nurse, who only turned to it, is no new one to frame.
+fn walker_after(walker: Option<u16>, viewed: &mut bool, framed: bool, active: bool) -> Option<u16> {
+    *viewed = active && (*viewed || framed);
+    walker.filter(|_| !*viewed)
+}
+
 /// The boat a script's camera holds: `(id, its line was up)`. A boat a script moves is looked at from its first step until the message
 /// that follows it closes (Cinnabar: BILL speaks of the boat, which lies out of the picture); a script's end lets go of it too.
 /// `sailing`: the boat walking now.
@@ -6576,7 +6583,7 @@ pub(super) fn animate(
     mut close: ResMut<CameraClose>,
     mut view: ResMut<super::world_shots::ViewOverride>,
     exhibit: Res<super::exhibit::View>,
-    (catalog, solid): (Res<models::Catalog>, Option<Res<super::zone_scene::ZoneSolid>>),
+    (catalog, solid, mut viewed): (Res<models::Catalog>, Option<Res<super::zone_scene::ZoneSolid>>, Local<bool>),
 ) {
     // A script's turn of the camera (world_shots::ViewOverride::cut): taken this frame, with no easing.
     let cut = std::mem::take(&mut view.cut);
@@ -6674,6 +6681,8 @@ pub(super) fn animate(
             Visibility::Inherited
         };
     }
+    // (noted ahead of the return below, which the view it notes takes)
+    walker_after(None, &mut viewed, exhibit.framed.is_some(), field.active());
     // A close look at a thing (exhibit.rs): the camera frames it while FireRed's script shows its picture, and is the world's own
     // again the frame after (nothing is kept).
     if let Some(look) = exhibit.closeup.or(exhibit.framed) {
@@ -6700,7 +6709,7 @@ pub(super) fn animate(
         // Before the camera has drawn a frame (a game that starts in a trainer's sight) there is no picture to be out of: not
         // decided yet. The first frame frames the player, and the look is taken from the next.
         // Someone who walked in the script (BLUE on Nugget Bridge) is framed from his first line on, as a sighting's trainer is.
-        let walker = talk_walker(field.came(), s.game.dialogue.is_some(), field.active());
+        let walker = walker_after(talk_walker(field.came(), s.game.dialogue.is_some(), field.active()), &mut viewed, false, field.active());
         *look = next_look(*look, focus.map(|f| f.0), rig.0.is_some(), field.active(), walker, |id| {
             field.actors.displayed(id).is_some_and(|(at, _)| !in_picture(&camera.0, head_of(&scenery, p.letsgo_scenery, &s.game.map, at)))
         });
@@ -7163,6 +7172,18 @@ mod tests {
 
     /// The four ways the map tour turns the camera (ride_smoke's VIEWS n, e, s, w: the camera south, east, north and west of RED).
     const TOUR_ANGLES: [(&str, f32); 4] = [("n", 0.), ("e", std::f32::consts::FRAC_PI_2), ("s", std::f32::consts::PI), ("w", 3. * std::f32::consts::FRAC_PI_2)];
+
+    /// After a view the script framed for itself (the Center's machine), nobody who only moved in it is framed anew: the camera
+    /// is the one held when it began. The next script frames as ever.
+    #[test]
+    fn no_new_look_begins_after_a_framed_view_in_the_same_script() {
+        let mut viewed = false;
+        assert_eq!(walker_after(None, &mut viewed, false, true), None, "her words before it: nobody walked");
+        assert_eq!(walker_after(Some(1), &mut viewed, true, true), None, "the framed view");
+        assert_eq!(walker_after(Some(1), &mut viewed, false, true), None, "she speaks on: the held camera stays");
+        assert_eq!(walker_after(None, &mut viewed, false, false), None);
+        assert_eq!(walker_after(Some(3), &mut viewed, false, true), Some(3), "another script");
+    }
 
     #[test]
     fn a_boat_a_script_moves_is_looked_at_until_the_line_after_it_closes() {

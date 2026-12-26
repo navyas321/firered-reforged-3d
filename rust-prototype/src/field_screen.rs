@@ -5733,10 +5733,8 @@ pub(super) fn update(
                     // fanfare; the nurse's script waits for it. Every other effect is read and left.
                     Host::DoFieldEffect(FLDEFF_POKECENTER_HEAL) => {
                         sound.sounds.heal_effect(session.state.party.len().max(1));
-                        // FireRed's script closes no message before the effect: the line said last stays in the box through it.
-                        if !field.last_page.is_empty() {
-                            simulation.game.dialogue = Some((field.speaker.clone(), vec![field.last_page.clone()], 0));
-                        }
+                        // As Let's Go: no box while the machine works (FireRed leaves her last line in it).
+                        simulation.game.dialogue = None;
                     }
                     Host::WaitFieldEffect(effect @ (FLDEFF_POKECENTER_HEAL | FLDEFF_HALL_OF_FAME_RECORD)) => {
                         if sound.sounds.heal_effect_waiting() {
@@ -14023,6 +14021,9 @@ mod safari_tests;
 
 #[cfg(test)]
 mod lift_tests;
+#[cfg(test)]
+#[path = "field_screen/heal_tests.rs"]
+mod heal_tests;
 
 #[cfg(test)]
 mod puzzle_cells;

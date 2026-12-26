@@ -1,0 +1,7 @@
+{
+  "id": "moves-screen-cards",
+  "areas": ["moves"],
+  "changes": "A screen card is held by its edge only where the view shows it, and a card wears the share of its picture its own component says",
+  "gains": "Powder Snow, Detect and Sweet Kiss play with their own effects",
+  "at": "2.2.2"
+}

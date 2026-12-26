@@ -445,6 +445,18 @@ fn a_walker_left_in_view_after_a_hiding_is_said() {
     assert_eq!(still_in_view(&mut due, |_| false, |_| false), None);
 }
 
+/// A walker seen to leap: more than the two cells of FireRed's longest hop between one frame and the next.
+fn leapt(who: u16, was: Cell, at: Cell) -> Option<String> {
+    ((was.0 - at.0).abs() + (was.1 - at.1).abs() > 2).then(|| format!("leapt: person {who} from {},{} to {},{} in one step", was.0, was.1, at.0, at.1))
+}
+
+#[test]
+fn a_walker_who_leaps_is_told_and_a_step_or_a_hop_is_not() {
+    assert_eq!(leapt(1, Cell(31, 7), Cell(31, 8)), None);
+    assert_eq!(leapt(1, Cell(3, 3), Cell(3, 5)), None);
+    assert!(leapt(1, Cell(31, 7), Cell(35, 4)).expect("told").starts_with("leapt: person 1 from 31,7"));
+}
+
 /// A scripted step through a cell that is shut (a wall, a counter), or onto a cell somebody stands on: two faults, each with its
 /// own first words, so that a run's count of either is one search. `who` 255 is the player.
 fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> {
@@ -1169,6 +1181,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     };
     let before = events(&app);
     let mut stood: std::collections::HashMap<u16, Cell> = Default::default();
+    let mut striding: std::collections::HashMap<u16, Cell> = Default::default(); // (who was in a walk a frame ago, and where)
     // (where each of the start's map was last seen on it: a warp's map numbers its own people alike)
     let mut home: std::collections::HashMap<u16, Cell> = Default::default();
     let mut on_map = String::new();
@@ -1370,6 +1383,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             if on_map != sim.game.map {
                 HIDES.with_borrow_mut(Vec::clear);
                 stood.clear();
+                striding.clear();
                 shown.clear();
                 first.clear();
                 trail.clear();
@@ -1434,12 +1448,19 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             for &(id, at) in &here { let cells = path.entry(id).or_default(); if cells.last() != Some(&at) { cells.push(at); } }
             let left = HIDES.with_borrow_mut(|due| still_in_view(due, |id| field.actors.moving(id), |id| here.iter().any(|p| p.0 == id)));
             stepped = stepped.or(left);
+            // (only a walk that was on a frame ago: a person set down elsewhere, added again or gone through a way in stands, he does
+            // not walk, when it happens)
+            let walked_last = std::mem::replace(&mut striding, here.iter().copied().filter(|p| field.actors.moving(p.0)).collect());
             for &(id, at) in &here {
                 first.entry(id).or_insert(at);
                 if sim.game.map == came.0 {
                     home.insert(id, at);
                 }
-                if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && (steps_are_judged(&on.world) || OVERLAPS_TOO.get()) {
+                let was = stood.insert(id, at);
+                if stepped.is_none() && steps_are_judged(&on.world) && field.actors.moving(id) {
+                    stepped = walked_last.get(&id).and_then(|&was| leapt(id, was, at));
+                }
+                if was.is_some_and(|was| was != at) && stepped.is_none() && (steps_are_judged(&on.world) || OVERLAPS_TOO.get()) {
                     // (FireRed's floor is the measure: only who stands on whom is asked of it)
                     // (a door's own cell is floor to a walker too, and so is the way through a machine's door the script has opened)
                     let floor = !steps_are_judged(&on.world) || through_opened(|c| field.teleporter.opened(c), at) || sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at) || m.warps.iter().any(|w| w.at == at));
@@ -2195,6 +2216,23 @@ fn a_recipe_names_what_is_used_after_its_first_script() {
     assert!(then_of("m: Bill (press A) | SEE: person 2 to [11,5]").is_empty());
 }
 
+/// Why the game's frame cannot be put in order, if it cannot: the game then stops at its first frame (12-25, a system ordered against
+/// its own place in the chain), and the scenes here, which call the game's rules and never build that schedule, would all still play.
+fn unordered(systems: bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem>) -> Option<String> {
+    let mut frame = bevy::ecs::schedule::Schedule::new(bevy::app::Update);
+    frame.add_systems(systems);
+    frame.initialize(&mut bevy::ecs::world::World::new()).err().map(|e| format!("{e:?}"))
+}
+
+#[test]
+fn a_frame_that_cannot_be_put_in_order_is_told() {
+    use bevy::ecs::schedule::IntoScheduleConfigs;
+    fn first() {}
+    fn second() {}
+    assert!(unordered((first, second.before(first)).chain()).is_some());
+    assert_eq!(unordered(crate::frame_chain()), None);
+}
+
 #[test]
 fn the_story_is_played_scene_by_scene() {
     let Ok(lists) = std::env::var("FR3D_PROOF") else { return };
@@ -2205,6 +2243,10 @@ fn the_story_is_played_scene_by_scene() {
     let only = std::env::var("FR3D_PROOF_ONLY").ok().map(|f| std::fs::read_to_string(f).unwrap().split_whitespace().map(str::to_owned).collect());
     let seen = std::env::var("FR3D_PROOF_SEEN").ok().map(|f| seen_after(&std::fs::read_to_string(f).unwrap())).unwrap_or_default();
     let mut counts = [0usize; 4];
+    if let Some(why) = unordered(crate::frame_chain()) {
+        println!("PROOF GAME FAULT game-start | made: the game does not start, its frame cannot be put in order: {}", why.replace('\n', " "));
+        counts[Verdict::GameFault as usize] += 1;
+    }
     for list in lists.split(';').filter(|l| !l.is_empty()) {
         for (v, _) in prove(list, only.as_ref(), &seen, &made, firered.as_ref()) {
             counts[v as usize] += 1;
