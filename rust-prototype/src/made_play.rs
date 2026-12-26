@@ -8,7 +8,7 @@ use super::made_material::{lit_way, Bend, Bending, Glow, Glowing, Particle, TwoC
 use bevy::gltf::GltfMaterialName;
 use super::move_kit::Kit;
 use super::*;
-use super::{battle_director, battle_screen, battle_stage, models};
+use super::{battle_director, battle_screen, battle_stage, battle_strip, models};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageLoaderSettings;
 use bevy::math::Affine2;
@@ -106,6 +106,24 @@ fn shot_pose(shot: Option<Shot>, anchor: impl Fn(usize, u32) -> Anchor, own: (Ve
         let side = |[x, y, z]: [f32; 3]| [if s.who == 0 { -x } else { x }, y, z];
         (Vec3::from(a.place(side(s.eye))), Vec3::from(a.place(side(s.look))), if s.fov > 0. { s.fov.to_radians() } else { GAME_LENS_DEGREES.to_radians() })
     })
+}
+
+/// The camera a move's own shot places: on the arena its eye stands over the floor by at least what the camera sees near (`near`,
+/// read from the battle's camera as it was made), else the floor is cut out of the picture; its aim is as the file says.
+fn move_view(eye: Vec3, look: Vec3, near: f32, on_field: bool) -> Transform {
+    let eye = if on_field { eye } else { eye.with_y(eye.y.max(battle_strip::STAGE.y + near)) };
+    Transform::from_translation(eye).looking_at(look, Vec3::Y)
+}
+
+#[test]
+fn a_move_camera_s_last_key_under_the_floor_is_drawn_over_it() {
+    let (floor, near) = (super::battle_strip::STAGE.y, super::battle_stage::BATTLE_NEAR);
+    // The eye the camera log showed after GIGA IMPACT: under the ground.
+    let (low, look) = (super::battle_strip::STAGE + Vec3::new(-1.86, -0.024, 0.73), super::battle_strip::STAGE + Vec3::Y);
+    let drawn = move_view(low, look, near, false);
+    assert!(drawn.translation.y >= floor + near, "the eye at {}", drawn.translation.y - floor);
+    assert!(drawn.forward().dot((look - drawn.translation).normalize()) > 0.999, "still aimed where the file says");
+    assert_eq!(move_view(low, look, near, true).translation, low, "out of doors the ground is the place's own");
 }
 
 #[derive(Component)]
@@ -585,7 +603,12 @@ pub(super) fn draw(
         // (the Pokemon's middle: the point the game calls its centre)
         let middle = |who: usize| still(who, 5).pos;
         let sees = made_move::aimed_look(sees, at.aim_from.map(middle), at.aim_to.map(middle), k);
-        *camera.0 = Transform::from_translation(Vec3::from(stood) + shake).looking_at(Vec3::from(sees) + shake, Vec3::Y);
+        // (this is written over the battle's own camera of the frame: it keeps the arena's floor as that one does)
+        let near = match &*camera.1 {
+            Projection::Perspective(p) => p.near,
+            _ => battle_stage::BATTLE_NEAR,
+        };
+        *camera.0 = move_view(Vec3::from(stood) + shake, Vec3::from(sees) + shake, near, battle_strip::in_world());
         if let Projection::Perspective(p) = &mut *camera.1 {
             p.fov = from.2 + (to.2 - from.2) * k;
         }

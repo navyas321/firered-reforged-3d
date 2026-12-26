@@ -38,3 +38,10 @@ def test_under_the_sheet_the_slope_is_plain_water():
     _, _, folder = made_ice.falls()
     with Image.open(os.path.join(folder, 'falls.png')) as img:
         assert img.convert('RGB').getcolors(4) is not None and len(img.convert('RGB').getcolors(4)) == 1
+
+
+def test_the_made_fall_holds_every_emitter_of_let_s_go_s_file():
+    """The sheets, the foam, the floating rings and the ripple: the maker keeps what the file has."""
+    names = ['basecolor', 'center', 'waterfall', 'float_tubu', 'hamon']
+    got = made_effects.effect_of(made_effects.FALL, [dict(name=n) for n in names], [dict(set='ef_env_cave_water')] * len(names))
+    assert [e['name'] for e in got['emitters']] == names and all(e['set'] == 'ef_env_cave_water' for e in got['emitters'])

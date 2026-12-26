@@ -79,6 +79,8 @@ def _ground(layer, zone, arrivals):
     taken = {tuple(v) for v in layer.get("cells", {}).values()} | doors | set(arrivals.get(layer["zone"], ()))
     taken |= {tuple(c) for t in layer.get("triggers", []) for c in t["cells"]}
     taken |= {tuple(c) for c in layer.get("trees", [])} | {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
+    # where a script walks the player to (the Museum's way back out from the counter)
+    taken |= {tuple(e["to"]) for w in layer.get("walks", []) if w["actor"] == 255 for e in w.get("ends", [])}
     # as FireRed's own (anchors.off_furniture): nobody in the furniture, a seat is for one who sits
     under = anchors.furnished(zone.get("furniture", [])) | {tuple(s["cell"]) for s in zone.get("spots", []) if str(s.get("pose", "")).startswith("chair")}
     return walk, _flood(walk, seeds or walk), taken | under
@@ -90,7 +92,7 @@ def _open(ours, seen):
     return all(any((x + dx, y + dy) in free for dx, dy in STEPS) for x, y in ours if (x, y) in seen)
 
 
-def _fits(cells, seen, taken, stood, firm=frozenset(), water=frozenset()):
+def _fits(cells, seen, taken, stood, firm=frozenset(), water=frozenset(), lines=frozenset()):
     """Every part on free floor one walks to, a free cell beside one of them, and nothing shut off behind them."""
     if any(c not in seen or c in taken or c in stood for c in cells):
         return False
@@ -104,7 +106,7 @@ def _fits(cells, seen, taken, stood, firm=frozenset(), water=frozenset()):
         by = {(x + dx, y + dy) for dx, dy in STEPS} & (seen - stood - firm)
         if by and not by - mine:
             return False
-    return _open(mine | stood, seen) and all(_parts(g - mine - stood) <= _parts(g - stood) for g in (ground, ground | (water - firm)))
+    return _open(mine | stood, seen) and all(_parts(g - mine - stood) <= _parts(g - stood) for g in (ground, ground - lines, ground | (water - firm)))
 
 
 def _at_desk(cells, on, desk, seen, used):
@@ -127,6 +129,7 @@ def lay_place(people, place, layer, zone, arrivals):
     walk, seen, taken = _ground(layer, zone, arrivals)
     water = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "~" and _inside(layer, (x, z))}
     water -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+    lines = {tuple(c) for t in layer.get("triggers", []) for c in t["cells"]}      # shut till their scene has played
     stood, left, groups = set(), {}, collections.defaultdict(list)
     firm = {tuple(layer["cells"]["npc:%d" % n["local_id"]]) for n in place.get("npcs", []) if str(n.get("flag", "0")) in ("0", "None")
             and not str(n.get("graphics", "")).endswith(anchors.THINGS + anchors.OBSTACLES) and "npc:%d" % n["local_id"] in layer.get("cells", {})}
@@ -147,7 +150,7 @@ def lay_place(people, place, layer, zone, arrivals):
             # one STRENGTH pushes east (the dock's truck) has free floor behind it, where RED stands to push
             behind = [(-1, 0)] if ground else []
             fits = lambda b: (all((b[0] + dx, b[1] + dz) in seen - taken - stood for dx, dz in behind)
-                              and _fits(list({(b[0] + dx, b[1] + dz) for dx, dz in off + ground}), seen, taken, stood, firm, water))
+                              and _fits(list({(b[0] + dx, b[1] + dz) for dx, dz in off + ground}), seen, taken, stood, firm, water, lines))
         def nearest():
             everywhere = seen | desk | {(x - dx, z - dz) for x, z in desk for dx, dz in off}
             return next((b for b in sorted(everywhere, key=lambda c: (abs(c[0] - start[0]) + abs(c[1] - start[1]), c[1], c[0])) if fits(b)), None)

@@ -169,3 +169,19 @@ def test_ours_shut_nobody_of_firereds_into_a_corner():
     own_people.lay_place([person("X", 200, (2, 1))], place, layer, room, {"z": {(4, 1)}})
     floor = {(x, y) for y, r in enumerate(room["cells"]) for x, c in enumerate(r) if c == "."} - {tuple(layer["cells"]["npc:200"])}
     assert own_people._flood(floor, [(4, 1)]) & {(1, 1), (1, 2)}, layer["cells"]
+
+
+def test_none_of_ours_stands_where_a_scripted_walk_of_the_player_ends():
+    """The Pewter Museum (12-26): the AERODACTYL scientist stood where the player is walked out from the counter."""
+    layer = {"zone": "z", "cells": {}, "named": [[3, 1, 3, 1]], "walks": [{"actor": 255, "kind": "short", "ends": [{"from": [3, 2], "to": [3, 1]}]}]}
+    room = zone(["#######", "#.....#", "#.....#", "#######"])
+    assert own_people.lay_place([person("X", 200, (3, 1))], {"npcs": []}, layer, room, {}) == {}
+    assert layer["cells"]["npc:200"] != [3, 1]
+
+
+def test_none_of_ours_shuts_a_cell_off_behind_a_story_line():
+    """The Pewter Museum (12-26): the scientist stood in the one way to the AERODACTYL case that does not cross the ticket line."""
+    layer = {"zone": "z", "cells": {}, "named": [[2, 2, 2, 2]], "triggers": [{"events": ["trigger:0,0"], "cells": [[1, 1]]}]}
+    room = zone(["#####", "#..##", "#..##", "#...#", "#####"], [{"cells": [[3, 4]], "arrive": [0, 0], "to": "z"}])
+    assert own_people.lay_place([person("X", 200, (2, 2))], {"npcs": []}, layer, room, {}) == {}
+    assert layer["cells"]["npc:200"] != [2, 2]
