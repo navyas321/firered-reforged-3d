@@ -1194,6 +1194,8 @@ struct Run {
     stat: (u8, i8),
     /// gBattleScripting.animArg1 (Cmd_setgraphicalstatchangevalues): the argument of the next animation that asks for it.
     anim_arg1: u8,
+    /// The animation gBattleScripting.animArg1 names, for a script that plays the variable (playanimation_var).
+    anim_named: Option<&'static str>,
     /// gBattleTextBuff1 and 2 (the stat's name; "fell!", "harshly fell!", "rose!" or "sharply rose!").
     buff1: String,
     buff2: String,
@@ -3531,6 +3533,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         recoil_share: None,
         stat: (0, 0),
         anim_arg1: 0,
+        anim_named: None,
         buff1: String::new(),
         buff2: String::new(),
         scr: actor,
@@ -5544,7 +5547,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let side = who(&r, arg(0));
                 let anim_arg = if arg(2) == "sB_ANIM_ARG1" { r.anim_arg1 } else { 0 };
                 // B_ANIM_TURN_TRAP plays the trapping move's own look (General_TurnTrap reads gBattleStruct->wrappedMove).
-                let anim = match (arg(1), b.wrapped_move[side].as_ref()) {
+                let named = match arg(1) {
+                    "sB_ANIM_ARG1" => r.anim_named.unwrap_or("sB_ANIM_ARG1"),
+                    a => a,
+                };
+                let anim = match (named, b.wrapped_move[side].as_ref()) {
                     ("B_ANIM_TURN_TRAP", Some(m)) => format!("B_ANIM_TURN_TRAP:{m}"),
                     (a, _) => a.to_owned(),
                 };
@@ -8226,6 +8233,7 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
         };
         let mut r = script_run(data, label, order[0], 0)?;
         r.chooser = 0; // B_MSG_SANDSTORM
+        r.anim_named = Some("B_ANIM_SANDSTORM_CONTINUES"); // battle_util.c 667
         r.turn_order = order.clone();
         interpret(b, data, r, 0)?;
     }
@@ -8247,6 +8255,7 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
         };
         let mut r = script_run(data, label, order[0], 0)?;
         r.chooser = 1; // B_MSG_HAIL
+        r.anim_named = Some("B_ANIM_HAIL_CONTINUES"); // battle_util.c 705
         r.turn_order = order.clone();
         interpret(b, data, r, 0)?;
     }
