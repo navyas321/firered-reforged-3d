@@ -19,7 +19,9 @@ BLOCKED_SIDE = {0x30: (1, 0), 0x31: (-1, 0), 0x32: (0, -1), 0x33: (0, 1)}      #
 # FireRed's metatiles by tileset: the Sevii piers' planks, the sand it draws with no sand behaviour, a mountain's bare rock.
 PLANKS = {'primary/general': frozenset((0x1BD, 0x1BE, 0x1BF, 0x1C5, 0x1C6, 0x1C7)), 'secondary/sevii_islands_123': frozenset((692, 693, 694)),
           'secondary/sevii_islands_45': frozenset((760, 761, 762)), 'secondary/sevii_islands_67': frozenset((739, 740, 741))}
-SAND_TILES = {'primary/general': frozenset((0xD9,))}
+# 0x1E5 to 0x1E7 are its edges between sand and lawn: an edge tile takes one of the two grounds it joins, never a third (laid as path they
+# were hard brown squares in Treasure Beach's lawn, BUG-5e1a7bc6)
+SAND_TILES = {'primary/general': frozenset((0xD9, 0x1E5, 0x1E6, 0x1E7))}
 BARE_ROCK = {'secondary/sevii_islands_123': frozenset((0x334, 0x335, 0x336, 0x337, 0x33C, 0x33D, 0x33E, 0x33F, 0x351, 0x353, 0x355, 0x357, 0x359,
                                                        0x35B, 0x35C, 0x35D, 0x35E, 0x36B, 0x36C, 0x370, 0x371, 0x372))}
 METATILE = 0x3FF
@@ -165,6 +167,23 @@ def _walked_heights(place, zone, walked, ledges, stairs):
     return out
 
 
+def _dead_ends(place, zone, walked, wet):
+    """The walked cells nothing comes to (no warp, no thing, on no side another map joins) that lie at the edge: FireRed's picture goes on
+    there. Their walk has no level of its own and lay at 0, and the rock about it took that: a stair stood upright before open sky."""
+    width, height = zone['width'], zone['height']
+    joined = {c['direction'] for c in place.get('connections', ())}
+    reached = {tuple(w['at']) for w in place.get('warps', ())} | {tuple(s['cell']) for s in zone.get('spots', ()) if s.get('cell')}
+    bodies = list(_bodies(walked | wet))
+    if not any(reached.intersection(body) for body in bodies):
+        return set()      # a place with no way in or thing of its own says nothing of which walk is reached
+    out = set()
+    for body in bodies:
+        sides = {side for x, z in body for side, at in (('west', x == 0), ('east', x == width - 1), ('north', z == 0), ('south', z == height - 1)) if at}
+        if sides and not sides & joined and not reached.intersection(body) and not wet.intersection(body):
+            out |= set(body)
+    return out
+
+
 def _bodies(wet):
     left = set(wet)
     while left:
@@ -252,6 +271,8 @@ def table(place, zone):
     under_rock = _lift_falls(place, zone, heights, _fall_blocks(place, width, height))
     walls = zone.get('walls')
     # outwards, a ring at a time: first from the walked cells through the shut ones, then from the water what no walk reaches (a rock in the sea)
+    for c in _dead_ends(place, zone, walked, wet):      # they take the height of the mass they lie in
+        heights.pop(c, None)
     for ring, reaches in ((set(heights) - wet - pools, lambda c: not (walls and walls[c[1]][c[0]] == 'w')), (None, lambda c: True)):
         ring = set(heights) if ring is None else ring
         while ring:

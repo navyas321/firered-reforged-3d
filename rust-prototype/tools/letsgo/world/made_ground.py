@@ -11,6 +11,7 @@ import skirt
 UNITS = 100.0
 COURSES = (1, 2, 2, 3)      # D-1665: how many courses a cave's rock stands, by its step from the walk (the fourth and on: three)
 TOP = 1.0      # cells: how far a mass of rock's flat top stands over the highest walk beside it (one whole course)
+GATE_ROCK, GATE_DEEP = 2.4, 4      # cells: how far a cave's gate stands over its walk, and how many rows north of its door it reaches
 KERB = 0.5      # cells: rock with one height all round it and no top stands half a course over that ground
 LEAN = 0.5      # cells: how far back from its foot a cave's wall runs
 PIT = 1.0      # cells: how deep the pit of a ladder down lies
@@ -29,9 +30,23 @@ def stair_rise(zone, stairs, x, z):
         z1 += 1
     high = lambda zz: zone['heights'][zz][x] / 100 if 'heights' in zone and 0 <= zz < len(zone['cells']) and zone['cells'][zz][x] != '#' else None
     north, south = high(z0 - 1), high(z1 + 1)
-    if north is None or south is None:
-        return 1.0
-    return (north - south) / (z1 - z0 + 1)
+    if north is not None and south is not None:
+        return (north - south) / (z1 - z0 + 1)
+    # an end is shut (a sign stone at the head): the column beside it in the same flight says the climb, or one flight had two heights
+    for way in (-1, 1):
+        n = x + way
+        while (n, z) in stairs:
+            a, b = z, z
+            while (n, a - 1) in stairs:
+                a -= 1
+            while (n, b + 1) in stairs:
+                b += 1
+            top = zone['heights'][a - 1][n] if 'heights' in zone and a > 0 and zone['cells'][a - 1][n] != '#' else None
+            foot = zone['heights'][b + 1][n] if 'heights' in zone and b + 1 < len(zone['cells']) and zone['cells'][b + 1][n] != '#' else None
+            if top is not None and foot is not None:
+                return (top - foot) / 100 / (b - a + 1)
+            n += way
+    return 1.0
 
 
 FALL_ROW = added_cells.OPEN_STEP / 100
@@ -277,7 +292,12 @@ def rock_field(zone):
             top = heights[z][x] / 100 + abs(stairs[x, z][1]) / 2
             # its middle is written in hundredths: beside the walk at its head, that walk's height is the flight's top
             head = [heights[n][x] / 100 for n in (z - 1, z + 1) if 0 <= n < len(cells) and cells[n][x] not in '#~ ' and (x, n) not in stairs]
-            return round(next((h for h in head if abs(h - top) < 0.02), top), 4), plain
+            # and wears the ground of the walk at its head: lawn beside a flight that leaves rock was green shelves across it
+            z0 = z
+            while (x, z0 - 1) in stairs:
+                z0 -= 1
+            led = z0 - 1 >= 0 and floor and cells[z0 - 1][x] not in '#~ '
+            return round(next((h for h in head if abs(h - top) < 0.02), top), 4), kinds.get(floor[z0 - 1][x], plain) if led else plain
         return round(heights[z][x] / 100, 4), plain if not floor else kinds.get(floor[z][x], plain)
 
     def water(x, z):      # the height of the water's land beside, which keeps a patch from being a lump of one height
@@ -306,7 +326,31 @@ def rock_field(zone):
             out.update(ring)
             todo -= set(ring)
     filled(tops, out, near)
+    stood_behind_mouths(zone, rock, tops, out)
     return tops, out
+
+
+def stood_behind_mouths(zone, rock, tops, faces):
+    """FireRed draws a cave's mouth as a hole in a rock face. The shut rock of the door's row and the rows behind it (as deep as the gate),
+    as wide as the face beside the door, stands at the gate's height: beside it a low step, the gate stood free before a ledge. A cell
+    with a walked cell close north of it keeps its height: the mass would hide the walk."""
+    cells = zone['cells']
+    heights = zone.get('heights') or [[0] * len(row) for row in cells]
+    walked = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '#~ '
+    for x, z in (tuple(m) for m in zone.get('mouths', ())):
+        high = round(heights[z][x] / 100 + GATE_ROCK, 4)
+        columns = [x]
+        for way in (-1, 1):
+            u = x + way
+            while (u, z) in rock:
+                columns.append(u)
+                u += way
+        for u in columns:
+            for v in range(z, z - GATE_DEEP, -1):
+                if (u, v) not in rock or any(walked(u, v - k) for k in range(1, GATE_DEEP + 1)):
+                    continue
+                tops[u, v] = max(high, tops.get((u, v), faces.get((u, v), (0.0,))[0]))
+                faces.pop((u, v), None)
 
 
 def filled(tops, faces, near):
@@ -348,6 +392,9 @@ def rocks(zone):
     if not walls or zone.get('kind') not in ('town', 'route'):
         return set()
     return {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c == '#' and walls[z][x] == 'r'}
+
+
+LEDGE = 0.5      # cells: the rise of a walk's own bank
 
 
 def lean_of(high, low, low_role):
@@ -523,6 +570,13 @@ def runs_of(sides_, slopes, stairs=(), half=()):
         for s in members[1:] + [None]:
             if s is not None and s['start'] - run[-1]['start'] - run[-1]['length'] < EDGE:
                 run.append(s)
+                continue
+            # half a course of rock that wears the lawn is the lawn's edge: it stands as the walk's own bank beside it does, or the
+            # edge is torn where a leaning piece meets an upright one (BUG-5e1a7bc1)
+            if not any((m['lo'][0] // 2, m['lo'][1] // 2) in slopes for m in run) and all(m.get('high_role') == 'grass' and m.get('low_role') != 'bed' and m['high'] - m['low'] <= LEDGE + EDGE for m in run):
+                for m in run:
+                    m['rock'] = False
+                run = [s]
                 continue
             cell = lambda m: (m['lo'][0] // 2, m['lo'][1] // 2)
             foot = min(land_over(m['low'], m['low_role']) for m in run)
