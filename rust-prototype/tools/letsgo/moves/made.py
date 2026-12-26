@@ -78,7 +78,8 @@ def wear(e, slots):
     at = [[0.0, 0.0], [0.0, 0.0]]
     for i, (k, s, about) in enumerate(zip(slide, two, middle or ())):
         copies = doubled(s)
-        if about and s.get('cells', 1) == 1 and (copies != [1, 1] or list(s.get('repeat') or [1, 1]) == [1, 1]):
+        # (a sheet's too, in one cell's measure: its program adds the cell after)
+        if about and (copies != [1, 1] or list(s.get('repeat') or [1, 1]) == [1, 1]):
             at[i] = [round((1 - k[n]) / (2 * copies[n]), 4) + 0.0 for n in range(2)]
     if at != [[0.0, 0.0], [0.0, 0.0]]:
         e['slide_at'] = at
