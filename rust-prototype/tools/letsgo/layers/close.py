@@ -759,6 +759,14 @@ def _drop_gate(case):
     if sources & sinks or not _walk(floor, sources, sinks, (), pads):
         return
     cells = cut(floor, sources, sinks, floor - stay - sources - sinks, pads)
+    # a door of the town is not boxed by itself where that is the fewer cells (Cerulean's Mart): its way from the town joins what stays open
+    for _ in range(len(doors)):
+        lost = [d for d in sorted(doors) if cells and _walk(floor, on(near), on({d}), (), pads) and not _walk(floor - cells, on(near), on({d}), (), pads)]
+        if not lost:
+            break
+        for d in lost:
+            sources |= _walk(floor - sinks, on(near), on({d}), (), pads)
+        cells = cut(floor, sources, sinks, floor - stay - sources - sinks, pads)
     # what FireRed walks both ways stays walked before the flag too (behind the gate nobody is before it)
     walked = [(p, q) for p, q in pairs if q in both(p) and not (p in far and q in far) and _walk(floor, on({p}), on({q}), (), pads)]
     if cells and all(_walk(floor - cells, on({p}), on({q}), (), pads) for p, q in walked):

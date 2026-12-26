@@ -1481,6 +1481,8 @@ def water_piece(romfs, world, work, zone, cells, lakes, log, lies=None, rock=Non
             raise ValueError('its model has no water sheet')
         falling = []
         pools, bank = made_water.shapes(zone, cells, lies, rock, fall=falling)
+        if falling and band is None:
+            log('world: the fall of %s wears no foam: its water s model has no %s' % (zone.get('zone'), made_water.BAND))
         parts = [(pools, sheet), (bank, band)]
         if falling:      # a fall's own sheet: the zone's, at the current's pace
             named = settings[sheet]['name'] + made_water.FALL_SHEET
@@ -1773,6 +1775,10 @@ class Pieces:
                         leaf = leaf['model'], [leaf['at'][0] - x - 0.5, leaf['at'][1] - ground, leaf['at'][2] - z - 0.5], leaf['turn']
                     self.made[key] = uri, worn(data), covers, -ground, leaf
         return self.made[key]
+
+    def triangles(self, uri):
+        """The triangles, in cells, of the piece `uri` of this world."""
+        return [t for _, t in unseen.parts(os.path.join(self.world, uri))]
 
     def doorway(self, zone='road002_2', material='doorway01_com'):
         """(the piece of one of Let's Go's dark doorways, its pictures, the lift that stands its foot on the ground): open to the south as it
@@ -2192,6 +2198,11 @@ def behind_houses(world, name, zone, rows):
     return behind.closed(zone['cells'], hid, behind.needed(zone, layers), people)
 
 
+# Inside Let's Go's cave gate, cells about its middle as it stands: (its middle across, the width, the height, from how far in, to how near)
+GATE_MOUTH = (-0.5, 1.74, 1.76, -1.3, 0.15)
+DARK_TALL, DARK_DEEP = 1.8, 1.02      # cells: Let's Go's dark doorway, one wide
+
+
 def buildings(zone, zones, pieces, log=print, warps=()):
     """(the piece rows of the added town's or route's buildings, their files, the cells they cover): one for each door that leads into a room,
     of the kind the room is (made_buildings.kind_of, dress.json's `buildings`). `warps`: the cells of FireRed's warps (the layers'); one in a
@@ -2200,8 +2211,30 @@ def buildings(zone, zones, pieces, log=print, warps=()):
     if zone.get('kind') not in ('town', 'route'):
         return rows, files, cells
     with open(DRESS, encoding='utf-8') as f:
-        table = json.load(f).get('buildings', {})
+        said = json.load(f)
+    table, pitch = said.get('buildings', {}), said['views']['open'][0]
     heights = zone.get('heights')
+    # the doors of this place's buildings: no house south of one may hide it from play's camera
+    entries = {door['id']: tuple(door['cells'][0]) for door in zone.get('doors', []) if door.get('cells') and door.get('dir') in (None, 'north') and
+               (made_buildings.kind_of(door.get('to', ''), zones.get(door.get('to'))) or zones.get(door.get('to'), {}).get('kind') == 'cave')}
+
+    def hides(uri, row, own=None):
+        """The doors, but `own`, that the piece `uri` stood as `row` hides."""
+        others = {c for name, c in entries.items() if name != own}
+        if not others or 'house_low' not in table:
+            return set()
+        return behind.hidden([unseen.stood(t, row) for t in pieces.triangles(uri)], others,
+                             lambda x, z: heights[z][x] / UNITS if heights else 0.0, pitch)
+
+    def low_house(uri, row, own=None):
+        """Let's Go's one-storey house where `uri` stood as `row` is a house that hides a door, else None."""
+        hidden = hides(uri, row, own)
+        return pieces.building(table['house_low']['from'], table['house_low']['door']) if hidden else None
+
+    def still(uri, row, own=None):
+        for x, z in sorted(hides(uri, row, own)):
+            log('world: %s: the one-storey house still hides the door at %d, %d: that place wants a design' % (zone['zone'], x, z))
+
     for door in zone.get('doors', []):
         dest = zones.get(door.get('to'))
         kind = door.get('dir') in (None, 'north') and door.get('cells') and made_buildings.kind_of(door.get('to', ''), dest)
@@ -2242,10 +2275,28 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             continue
         height = heights[z][x] / UNITS if heights else 0.0
         ways = {tuple(c) for other in zone.get('doors', []) if other is not door for c in other.get('cells', [])}
-        size, south = made_buildings.fit(zone.get('cells', []), (x, z), covers, leaf[1][2] if leaf else -0.5, cells | ways)
-        rows.append(dict(model=uri, at=[x + 0.5, round(height + lift * size, 4), round(z + 0.5 + south, 4)], turn=0, scale=[size, size, size], house=door['id']))
+
+        def stood_at(covers, lift, leaf, uri):
+            size, south = made_buildings.fit(zone.get('cells', []), (x, z), covers, leaf[1][2] if leaf else -0.5, cells | ways)
+            return size, south, dict(model=uri, at=[x + 0.5, round(height + lift * size, 4), round(z + 0.5 + south, 4)], turn=0, scale=[size, size, size], house=door['id'])
+        size, south, row = stood_at(covers, lift, leaf, uri)
+        low = kind == 'house' and low_house(uri, row, door['id'])
+        if low:      # the same plot and door cell, a storey less
+            uri, pictures, covers, lift, leaf = low
+            size, south, row = stood_at(covers, lift, leaf, uri)
+        rows.append(row)
         files |= {uri, *pictures}
-        cells |= made_buildings.covered((x, z + south), [v * size for v in covers])
+        stands = made_buildings.covered((x, z + south), [v * size for v in covers])
+        if cave:
+            # its back stands in the rock, as Let's Go's gate stands in its cliff: only its front two rows are free of it
+            stands = {c for c in stands if c[1] >= z - 1}
+            dark = pieces.doorway()
+            if dark:      # inside it Let's Go's dark: floor, walls and roof, where lawn and the rock's foot showed
+                middle, wide, high, far, near = GATE_MOUTH
+                rows.append(dict(model=dark[0], at=[round(x + 0.5 + middle * size, 4), round(height + (dark[2] * high / DARK_TALL + 0.02) * size, 4), round(z + 0.5 + south + (far + near) / 2 * size, 4)],
+                                 turn=0, scale=[round(wide * size, 4), round(high / DARK_TALL * size, 4), round((near - far) / DARK_DEEP * size, 4)], way=door['id']))
+                files |= {dark[0], *dark[1]}
+        cells |= stands
         made = leaf and pieces.piece(leaf[0], opens=True)
         if made:
             at = [round(x + 0.5 + leaf[1][0] * size, 4), round(height + leaf[1][1] * size, 4), round(z + 0.5 + south + leaf[1][2] * size, 4)]
@@ -2292,6 +2343,17 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             continue
         uri, pictures, covers, lift, leaf = found
         way = next((c for c in map(tuple, warps) if c in group and leaf), None)
+        if kind == 'house':
+            if way:
+                size, south = made_buildings.fit(zone.get('cells', []), way, covers, leaf[1][2], cells)
+                at = [way[0] + 0.5, round((heights[way[1]][way[0]] / UNITS if heights else 0.0) + lift * size, 4), round(way[1] + 0.5 + south, 4)]
+            else:
+                (at_x, at_z), _, _ = free_place(zone.get('cells', []), covers, group, cells)
+                size, at = 1, [at_x + 0.5, round((heights[zs[-1]][xs[0]] / UNITS if heights else 0.0) + lift, 4), at_z + 0.5]
+            low = low_house(uri, dict(at=at, scale=[size, size, size]))
+            if low:
+                uri, pictures, covers, lift, leaf = low
+                way = way if leaf else None
         if way:
             size, south = made_buildings.fit(zone.get('cells', []), way, covers, leaf[1][2], cells)
             height = heights[way[1]][way[0]] / UNITS if heights else 0.0
@@ -2311,6 +2373,10 @@ def buildings(zone, zones, pieces, log=print, warps=()):
         rows.append(dict(model=uri, at=[at_x + 0.5, round(height + lift, 4), at_z + 0.5], turn=0, scale=[1, 1, 1]))
         files |= {uri, *pictures}
         cells |= under
+    small = 'house_low' in table and entries and pieces.building(table['house_low']['from'], table['house_low']['door'])
+    for row in rows:
+        if small and row['model'] == small[0]:
+            still(row['model'], row, row.get('house'))
     return rows, files, cells
 
 

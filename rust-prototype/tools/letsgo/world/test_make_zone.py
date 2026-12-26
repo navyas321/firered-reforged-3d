@@ -5897,3 +5897,67 @@ def test_a_way_out_has_no_plant_on_or_past_it_and_the_path_runs_on_to_it():
     stood = make_zone.dressed(zone, dress, ground=False)
     plants = sorted(int(p['at'][0]) for p in stood if p['model'] in ('pieces/bush.glb', 'pieces/block.glb'))
     assert plants and set(plants) == {0, 3}, (plants, stood)
+
+
+@pytest.mark.parametrize('south, stands', [(3, 'low'), (8, 'tall')])
+def test_a_house_that_hides_a_door_south_of_it_is_let_s_go_s_one_storey_house(tmp_path, south, stands):
+    """Seven Island: the two-storey house 3 cells south of the Center's door hid the door and the Center's lower half from play's camera, and the
+    Center read as sunk into the ground. One 8 cells south hides nothing of it."""
+    import numpy as np
+
+    def box(tall):      # a house's north wall, top and south wall, cells about its door cell's middle: z from -3.5 to 0
+        quad = lambda a, b, c, d: [[a, b, c], [a, c, d]]
+        return np.array(quad([-2.6, 0, -3.5], [2.6, 0, -3.5], [2.6, tall, -3.5], [-2.6, tall, -3.5]) +
+                        quad([-2.6, tall, -3.5], [2.6, tall, -3.5], [2.6, tall, 0], [-2.6, tall, 0]) +
+                        quad([-2.6, 0, 0], [2.6, 0, 0], [2.6, tall, 0], [-2.6, tall, 0]), float)
+
+    class Houses:
+        def building(self, source, to, *cut):
+            with open(make_zone.DRESS, encoding='utf-8') as f:
+                low = json.load(f)['buildings']['house_low']
+            name = 'low' if (source, to) == (low['from'], low['door']) else 'tall'
+            return 'pieces/%s.glb' % name, set(), (-2.5, -3.0, 2.5, 0.5), 0.0, None
+
+        def triangles(self, uri):
+            return [box(4.2 if 'tall' in uri else 2.4)]
+
+        def piece(self, *a, **k):
+            return None
+
+        def doorway(self, *a):
+            return None
+    door_z = 2
+    house_z = door_z + south + 4      # the house's door cell: its north wall `south` cells from the other door
+    cells = ['#' * 9] * (house_z + 2)      # nothing walked: the house keeps its full size
+    zone = dict(zone='isle', kind='town', width=9, height=len(cells), cells=cells,
+                doors=[dict(id='isle:door:0', cells=[[4, house_z]], to='isle_house'), dict(id='isle:door:1', cells=[[4, door_z]], to='isle_pc01')])
+    zones = {'isle': zone, 'isle_house': dict(kind='room'), 'isle_pc01': dict(kind='room')}
+    rows, _, _ = make_zone.buildings(zone, zones, Houses())
+    house = next(row for row in rows if row.get('house') == 'isle:door:0')
+    assert house['model'] == 'pieces/%s.glb' % stands
+    assert house['at'][0] == 4.5      # its own door cell and plot
+
+
+def test_a_cave_gate_stands_in_the_rock_and_is_dark_inside():
+    """Three Isle Port and Kindle Road: the grey gate stood free before the rock, lawn ran on inside it and a ledge's end showed in the dark.
+    Let's Go's own gate stands with its back in the cliff; FireRed draws a hole in the rock face."""
+    cells = ['#' * 9] * 4 + ['####.####'] + ['.' * 9] * 2
+    zone = dict(zone='isle', kind='route', width=9, height=7, cells=cells, walls=['r' * 9] * 4 + ['rrrr rrrr'] + [' ' * 9] * 2,
+                doors=[dict(id='isle:door:0', cells=[[4, 4]], to='isle_cave')])
+
+    class Gates:
+        def building(self, source, to, *cut):
+            return 'pieces/gate.glb', set(), (-2.16, -3.16, 2.16, 0.72), 0.0, None
+
+        def doorway(self, *a):
+            return 'pieces/dark.glb', {'pictures/dark.ktx2'}, -1.05
+
+        def piece(self, *a, **k):
+            return None
+    rows, files, taken = make_zone.buildings(zone, {'isle': zone, 'isle_cave': dict(kind='cave')}, Gates())
+    assert not [c for c in taken if c[1] <= 2] and (4, 3) in taken and (2, 4) in taken      # the rock closes over its back
+    dark = next(r for r in rows if r['model'] == 'pieces/dark.glb')
+    middle, depth = dark['at'][0], dark['scale'][2] * 1.02
+    assert middle == pytest.approx(4.0) and 1.6 < dark['scale'][0] < 1.77      # the gate's own mouth, not past its posts
+    assert 3.0 <= dark['at'][2] - depth / 2 < 3.5 and 4.5 < dark['at'][2] + depth / 2 < 4.72      # from the rock's face to the gate's front
+    assert 'pictures/dark.ktx2' in files

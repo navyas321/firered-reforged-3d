@@ -1,1 +1,1 @@
-{"id": "fall-water", "areas": ["cape_brink", "icefall_cave_entrance", "kindle_road_ember_spa"], "changes": "A waterfall is the water of its pools running down the slope", "gains": "Waterfalls are water", "at": "2.2.3"}
+{"id": "fall-water", "areas": ["cape_brink", "icefall_cave_entrance", "kindle_road_ember_spa"], "changes": "A waterfall is the water of its pools running down the slope, with rows of white foam across it", "gains": "Waterfalls are water and read as falling", "at": "2.2.3"}
