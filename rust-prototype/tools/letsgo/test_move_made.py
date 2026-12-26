@@ -1382,8 +1382,9 @@ def test_a_second_picture_from_another_file_is_laid_apart_too(tmp_path):
 
 
 def test_a_move_with_no_open_card_and_one_with_a_stand_in_keep_their_records(tmp_path):
+    # (where the blocks say nothing of a picture's place: a card that says one is laid apart in any move, below)
     for stood, marked in (((), False), (('open',), True)):
-        files, before, manifest, infos = _sky(tmp_path)
+        files, before, manifest, infos = _sky(tmp_path, places=[{}, {}, {}])
         if not marked:
             del files['f.ptcl'][0]['open_card']
         was = copy.deepcopy(files)
@@ -1391,6 +1392,17 @@ def test_a_move_with_no_open_card_and_one_with_a_stand_in_keep_their_records(tmp
             e.pop('places')
         made.apart(files, before, manifest, infos, str(tmp_path), stood)
         assert files == was, (stood, marked)
+
+
+def test_every_two_picture_card_that_says_a_place_is_laid_by_each_pictures_own(tmp_path):
+    # BITE's teeth: two pictures, the move passing. Baked into one, each picture's start and size were lost.
+    places = [{'at': [0.5, 0.0], 'times': [2.0, 1.0]}, {'slide': [0.0, 0.3], 'at': [0.0, -0.488], 'times': [0.2, 1.0]}, {}]
+    for stood in ((), ('open',)):
+        files, before, manifest, infos = _sky(tmp_path, places=places)
+        del files['f.ptcl'][0]['open_card']
+        made.apart(files, before, manifest, infos, str(tmp_path), stood)
+        e = files['f.ptcl'][0]
+        assert e['places'] == places[:2] and e['picture']['second']['file'] == 'pictures/shut.png', stood
 
 
 def test_a_card_with_something_not_drawn_stays_as_it_was_and_open(tmp_path):
