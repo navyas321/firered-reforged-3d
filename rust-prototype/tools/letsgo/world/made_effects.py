@@ -168,7 +168,8 @@ def diamond_over(parts, wide, drop, long_):
                 if speed:
                     e['slide'] = [[1.0, 1.0, 0.0, round(speed / FRAMES, 4)]]
             else:
-                e['path'] = [[0, middle + 0.0, 0.0, round(foot - part['at'][2] * 100, 4) + 0.0]]
+                x, y, z = part['at']
+                e['path'] = [[0, round(middle + x * across * 100, 4) + 0.0, round(y * 100, 4) + 0.0, round(foot - z * 100, 4) + 0.0]]
             out.append(e)
     return out
 

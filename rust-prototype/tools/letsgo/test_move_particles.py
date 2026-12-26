@@ -1081,8 +1081,9 @@ def test_a_card_whose_standing_is_not_known_says_so(monkeypatch):
 def test_a_lets_go_mesh_turns_at_birth_about_its_own_axes():
     """A mesh's random turn about z is a turn about its own length, not about the upright (Thunderbolt's bolts, made along z, swung
     round and crossed the eye): the player is given the whole start turn (`turn3`). The emitter's own turn (0x788, by chance
-    0x794) lies about x and y with the particle's (0x700, by chance 0x710)."""
-    own = lambda floats, **e: lg_particles.own_turn({'mesh': {}, **e}, block(floats=floats))
+    0x794) lies about x and y with the particle's (0x700, by chance 0x710) where the mesh is kept in the emitter's frame (stand byte
+    3 to 6; here 3: a mesh that faces the eye takes none, test_lg_particles)."""
+    own = lambda floats, stand=3, **e: lg_particles.own_turn({'mesh': {}, **e}, block(floats=floats, bytes_=[(0x8aa, stand)]))
     assert own([(0x718, 6.2832)], turn_random=6.2832)['turn3'] == [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]
     lying = own([(0x788, 0.2618), (0x798, 3.1416)])['turn3']
     assert lying[0] == [0.2618, 0.0] and lying[1] == [3.1416, 2.0], 'any way round the upright, tipped as the emitter is'
@@ -1496,3 +1497,78 @@ def test_the_reader_asks_each_meshs_program_which_times_it_reads(monkeypatch):
     monkeypatch.setattr(lg_particles, 'times_read', lambda e, vertex: asked.append(vertex))
     lg_particles.read(vfxb(block(), block()))
     assert asked == [None, None]
+
+
+def test_a_speed_limit_of_nothing_takes_the_files_share_off_every_step():
+    def limited(dampen=0.12, limit=0.0, separate=False, drag=0.0):
+        return system(ClampVelocityModule={'enabled': True, 'separateAxis': separate, 'magnitude': constant(limit), 'dampen': dampen, 'drag': constant(drag)})
+    e = bd_particles.emitter('splash', limited())
+    assert e['drag'] == 0.88 and e['damps_all'] is True
+    for other in (limited(dampen=0.0), limited(limit=2.0), limited(separate=True), limited(drag=0.5), system()):
+        assert 'damps_all' not in bd_particles.emitter('x', other)
+
+
+def test_a_child_born_where_its_parents_particle_hits_the_floor():
+    """EARTHQUAKE's stones meet one plane, lose their whole life there and give three bits of dust at the spot (a sub-emitter at
+    the collision, type 1). The parent's record holds that plane's height as `floor`: its child is born as the particle ends
+    there."""
+    sub = {'emitter': {'m_FileID': 0, 'm_PathID': 2}, 'type': 1, 'properties': 0, 'emitProbability': 1.0}
+    def read(floor):
+        parent = system(SubModule={'enabled': True, 'subEmitters': [sub]},
+                        CollisionModule={'enabled': True, 'type': 0, 'm_EnergyLossOnCollision': constant(1.0)})
+        records = [(i, t, bd_particles.emitter(str(i), t)) for i, t in ((1, parent), (2, system()))]
+        if floor is not None:
+            records[0][2]['floor'] = floor
+        return bd_particles.children(records)
+    stone, dust = read(-50.0)
+    assert 'sub-emitter' not in stone.get('unread', ())
+    assert dust['born_of'] == {'emitter': 0, 'at': 1.0, 'hit': True, 'inherit': []}
+    # with no plane read (a world's collision, or particles that bounce on) the child is still not played
+    stone, dust = read(None)
+    assert 'sub-emitter' in stone['unread'] and 'born_of' not in dust
+
+
+def test_one_level_plane_that_takes_a_particles_whole_life_is_its_floor():
+    def module(loss=1.0, kind=0, planes=(7,)):
+        return dict({'enabled': True, 'type': kind, 'm_EnergyLossOnCollision': constant(loss)},
+                    **{'plane%d' % k: {'m_PathID': p} for k, p in enumerate(planes)})
+    level = {7: ([0.0, -0.5, 0.0], [0.0, 0.0, 0.0, 1.0], [1.0, 1.0, 1.0]), 8: ([0.0] * 3, [0.7071, 0.0, 0.0, 0.7071], [1.0] * 3)}
+    assert bd_particles.floor_of(module(), level) == -50.0
+    for other in (module(loss=0.5), module(kind=1), module(planes=(8,)), module(planes=(7, 8)), module(planes=())):
+        assert bd_particles.floor_of(other, level) is None
+
+
+def test_a_mesh_that_faces_the_eye_takes_no_turn_of_its_emitter():
+    """The stat rise's rings (stand byte 7) stood upright: the emitter's quarter turn places their births and does not turn them."""
+    floats = [(0x788, -1.5708), (0x710, 0.349), (0x714, 6.283), (0x718, 0.524)]
+    for stand in (0, 2, 7):
+        got = lg_particles.own_turn({'mesh': {}, 'tilt': [-1.5708, 0.0, 0.0]}, block(floats=floats, bytes_=[(0x8aa, stand)]))
+        assert got['turn3'][0] == [0.349, 1.0] and got['tilt'] == [-1.5708, 0.0, 0.0], stand
+
+
+def test_a_mesh_in_its_emitters_plane_keeps_the_emitters_turn():
+    floats = [(0x788, -1.5708), (0x710, 0.349)]
+    for stand in (3, 4, 5, 6):
+        got = lg_particles.own_turn({'mesh': {}}, block(floats=floats, bytes_=[(0x8aa, stand)]))
+        assert got['turn3'][0][0] == round(-1.5708 + 0.349, 4), stand
+
+
+def test_a_line_of_births_says_its_length_along_the_emitters_z():
+    """Let's Go keeps a line's length on z (the stat rise's: 1, 1, 354); laid on x it was a line 1 long, and every ring at one place."""
+    e = lg_particles.emitter('made', block(bytes_=[(0x838, 12)], floats=[(0x85c, 1.0), (0x860, 1.0), (0x864, 354.0)]))
+    assert e['shape'] == 'line_z' and e['radius'] == [1.0, 1.0, 354.0]
+    assert lg_particles.emitter('made', block(bytes_=[(0x838, 13)]))['shape'] == 'line_z'
+
+
+def test_a_cone_volumes_length_is_scaled_with_its_shape():
+    # SANDSTORM: a shape scaled by 0.01 says radius 1200 and length 400: 12 m across and 4 m long, not 400 m.
+    shape = {'enabled': True, 'type': 8, 'radius': {'value': 1200.0}, 'length': 400.0, 'angle': 0.0, 'm_Scale': {'x': 0.01, 'y': 0.01, 'z': 0.01}}
+    e = bd_particles.emitter('made', system(ShapeModule=shape))
+    assert e['length'] == 400.0 and e['radius'] == [1200.0, 1200.0, 1200.0]
+
+
+def test_a_box_is_its_shapes_scale_across_whatever_its_radius_says():
+    # Unity's box is a cube of one unit laid out by the shape's scale; its radius is no part of it (SWIFT's kind: radius 14.29).
+    for radius in (0.0, 1.0, 14.29):
+        shape = {'enabled': True, 'type': 5, 'radius': {'value': radius}, 'm_Scale': {'x': 1.0, 'y': 0.2, 'z': 0.5}}
+        assert bd_particles.emitter('made', system(ShapeModule=shape))['radius'] == [50.0, 10.0, 25.0], radius

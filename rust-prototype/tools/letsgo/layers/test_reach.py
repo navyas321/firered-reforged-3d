@@ -5,8 +5,6 @@ import pytest
 
 import reach
 import things
-import walks
-import zone_form
 from test_things import place, zone
 
 WORLD = os.environ.get("FIRERED_MADE_WORLD")
@@ -219,105 +217,59 @@ def test_vermilion_s_cut_tree_stands_clear_of_ours_and_no_way_is_opened():
     assert not {k: v[:3] for k, v in found.items() if v}
 
 
-MANSION = ("pokemon_mansion_1f", "pokemon_mansion_2f", "pokemon_mansion_3f", "pokemon_mansion_b1f")
+# The Mansion's floors are walked in test_mansion_key.py: Let's Go's own shutters and statues work them (D-1971), so the tests that set our
+# floor against FireRed's switch states here went with FireRed's puzzle.
 
 
-def by_statues(maps, zones, layers, targets):
-    """reach.our_world() twice over, the statues' flag clear and set: a gate stands in the state that does not open it, and pressing a
-    statue from beside it goes over to the other. -> {(zone, cell)} come to in either."""
-    floors, jumps, starts = reach.our_world(maps, zones, layers, targets)
-    both, ways = {}, {}
-    for flag in (False, True):
-        shut = {(x["zone"], tuple(c)) for x in layers for g in x.get("gates", [])
-                if any(o.get("set", flag) != flag for o in g.get("opens", ())) or (g.get("shut") and not g.get("opens")) for c in g["cells"]}
-        for name, (cells, ledges) in floors.items():
-            both[flag, name] = ({c for c in cells if (name, c) not in shut}, ledges)
-        for (name, cell), out in jumps.items():
-            ways.setdefault(((flag, name), cell), []).extend(((flag, n), c) for n, c in out)
-        for x in layers:
-            for sign in maps[x["firered"]].get("signs", []):
-                cell = x["cells"].get("sign:%d,%d" % tuple(sign["at"]))
-                if cell and str(sign.get("script", "")).endswith("_EventScript_Statue"):
-                    for dx, dy in reach.STEPS:
-                        beside = (cell[0] + dx, cell[1] + dy)
-                        ways.setdefault(((flag, x["zone"]), beside), []).append(((not flag, x["zone"]), beside))
-    return {(name, cell) for (_, name), cell in reach.flood(both, ways, [((False, n), c) for n, c in starts])}
+def boxed_doors(zones, layers, hand=()):
+    """[(zone, the door's cells)]: a door walked to from another way into its place that is not once the barriers the lay sets stand: the
+    barrier boxed it (Cerulean's Mart). `zones`: name -> made zone file; `hand`: the cells a rows file's own `gate` stands on."""
+    steps = ((1, 0), (-1, 0), (0, 1), (0, -1))
+    beside = lambda cells: {(c[0] + dx, c[1] + dy) for c in cells for dx, dy in steps} | set(cells)
+    out = []
+    for name, zone in sorted(zones.items()):
+        mine = [x for x in layers if x["zone"] == name]
+        shut = {tuple(c) for x in mine for g in x.get("gates", []) if g.get("shut") and g.get("make") == "barrier" for c in g["cells"]} - set(hand.get(name, ()) if hand else ())
+        if not shut:
+            continue
+        floor = {(x, y) for y, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"} | {tuple(c) for x in mine for c in x.get("open", [])}
+        floor -= {tuple(b["cell"]) for x in mine for b in x.get("blocked", [])}
+        wide = max(len(row) for row in zone["cells"])
+        entries = {c for c in floor if zone.get("joins") and (c[0] in (0, wide - 1) or c[1] in (0, len(zone["cells"]) - 1))}
+        doors = [[tuple(c) for c in d["cells"]] for d in zone.get("doors", []) if d.get("to")]
+        entries |= {tuple(d["arrive"]) for z in zones.values() for d in z.get("doors", []) if d.get("to") == name and d.get("arrive")}
 
+        def walked(ground, starts):
+            got = set(starts) & ground
+            todo = list(got)
+            for x, y in todo:
+                for dx, dy in steps:
+                    n = (x + dx, y + dy)
+                    if n in ground and n not in got:
+                        got.add(n)
+                        todo.append(n)
+            return got
 
-@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
-def test_by_the_statues_switches_the_mansion_s_secret_key_and_everyone_and_every_way_is_reached():
-    data = os.path.join(WORLD, "..", "..", "..", "data")
-    _, maps, zones, layers = things.read(WORLD, data)
-    with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
-        field = json.load(f)
-    targets = {(m, n["local_id"]) for m in MANSION for n in maps[m]["npcs"]}
-    theirs = reach.flood(*reach.their_world(maps, field, targets))
-    got = by_statues(maps, zones, layers, targets)
-    lost = []
-    for x in (x for x in layers if x["firered"] in MANSION):
-        for ident, cell in x["cells"].items():
-            kind, _, rest = ident.partition(":")
-            if kind not in ("npc", "warp"):
-                continue
-            if kind == "npc":
-                at = next((tuple(n["at"]) for n in maps[x["firered"]]["npcs"] if n["local_id"] == int(rest)), None)
-                if at is None:
-                    continue      # one of our own people
-                near = reach.talked_from(tuple(cell))
-            else:
-                at, near = tuple(map(int, rest.split(","))), [tuple(cell)]
-            if any((x["firered"], c) in theirs for c in reach.talked_from(at)) and not any((x["zone"], c) in got for c in near):
-                lost.append((x["firered"], ident, at, tuple(cell)))
-    key = next(n["local_id"] for n in maps["pokemon_mansion_b1f"]["npcs"] if tuple(n["at"]) == (5, 7))      # the SECRET KEY's ball
-    assert ("pokemon_mansion_b1f", "npc:%d" % key) not in {(m, i) for m, i, _, _ in lost}, "the SECRET KEY"
-    assert not lost
-
-
-def mansion_states(maps, field):
-    """{(flag, floor): FireRed's cells shut in that state}: at rest the layout's own, pressed what each floor's switch sets."""
-    out = {}
-    for name, script in zip(MANSION, ("1F", "2F", "3F", "B1F")):
-        place, tiles = maps[name], {}
-        size = len(place["tiles"][0]), len(place["tiles"])
-        walks._explore(field, field["labels"]["PokemonMansion_EventScript_PressSwitch_" + script], (0, 0), None, {}, size, {}, set(), set(), tiles=tiles)
-        ground = zone_form.fr_grid(place)[0]
-        out[False, name] = {c for c in tiles if c not in ground}
-        out[True, name] = {c for c, bits in tiles.items() if (1 in bits) or (0 not in bits and c not in ground)}
+        for door in doors:
+            others = (entries | {c for o in doors if o != door for c in beside(o)}) - beside(beside(door))
+            if walked(floor, beside(door)) & others and not walked(floor - shut, beside(door)) & others:
+                out.append((name, door))
     return out
 
 
+def test_a_door_a_barrier_boxes_is_told_from_one_it_stands_beyond():
+    zones = {"town": {"cells": [".....", "....."], "joins": [{"side": "east"}], "doors": [{"cells": [[0, 0]], "to": "mart"}]}}
+    gate = lambda *cells: [{"zone": "town", "gates": [{"cells": [list(c) for c in cells], "make": "barrier", "shut": True}]}]
+    assert boxed_doors(zones, gate((2, 0), (2, 1))) == [("town", [(0, 0)])]
+    assert boxed_doors(zones, gate((4, 0))) == [], "the other way out stays"
+    assert boxed_doors(zones, gate((2, 0), (2, 1)), {"town": {(2, 0), (2, 1)}}) == [], "a row's own barrier is meant"
+
+
 @pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
-@pytest.mark.parametrize("pressed", (False, True))
-def test_in_each_state_of_the_switches_alone_all_fire_red_reaches_in_the_mansion_is_reached(pressed):
-    """The statue test floods both states together, so a way one state cuts (1F's gate over the west stairs) went unseen."""
-    data = os.path.join(WORLD, "..", "..", "..", "data")
-    _, maps, zones, layers = things.read(WORLD, data)
-    with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
-        field = json.load(f)
-    targets = {(m, n["local_id"]) for m in MANSION for n in maps[m]["npcs"]}
-    shut = mansion_states(maps, field)
-    floors, jumps, starts = reach.their_world(maps, field, targets)
-    for name in MANSION:
-        floors[name] = (floors[name][0] - shut[pressed, name], floors[name][1])
-    theirs = reach.flood(floors, jumps, starts)
-    floors, jumps, starts = reach.our_world(maps, zones, layers, targets)
-    closed = {(x["zone"], tuple(c)) for x in layers for g in x.get("gates", [])
-              if any(o.get("set", pressed) != pressed for o in g.get("opens", ())) or (g.get("shut") and not g.get("opens")) for c in g["cells"]}
-    ours = reach.flood({n: ({c for c in cells if (n, c) not in closed}, ledges) for n, (cells, ledges) in floors.items()}, jumps, starts)
-    lost = []
-    for x in (x for x in layers if x["firered"] in MANSION):
-        for ident, cell in x["cells"].items():
-            kind, _, rest = ident.partition(":")
-            if kind == "npc":
-                at = next((tuple(n["at"]) for n in maps[x["firered"]]["npcs"] if n["local_id"] == int(rest)), None)
-                if at is None:
-                    continue      # one of our own people
-            elif kind in ("warp", "sign"):
-                at = tuple(map(int, rest.split(",")))
-            else:
-                continue
-            there = [at] if kind == "warp" else reach.talked_from(at)
-            here = [tuple(cell)] if kind == "warp" else reach.talked_from(tuple(cell))
-            if any((x["firered"], c) in theirs for c in there) and not any((x["zone"], c) in ours for c in here):
-                lost.append((x["firered"], ident, tuple(cell)))
-    assert not lost, "%d: %s" % (len(lost), lost)
+def test_no_barrier_of_the_lay_boxes_a_door_of_any_made_town_or_room():
+    import alias
+
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    layers = [part for layer in layers for part in [layer] + layer.get("also", [])]
+    hand = {name: {tuple(c) for r in file["rows"] if "gate" in r for c in r["gate"]} for name, file in alias.read().files.items()}
+    assert boxed_doors(zones, layers, hand) == []

@@ -476,7 +476,7 @@ pub(super) fn drive(
                 sm.lines.clear();
                 let (pages, problem) = {
                     let persistence::Session { data, state, .. } = &mut *session;
-                    field_screen::white_out(&mut *s, state, data, &mut *field)
+                    field_screen::white_out(&mut *s, state, data, &mut *field, field_screen::Lost::Wild)
                 };
                 s.game.dialogue = Some(("Whiteout".into(), pages, 0));
                 sm.check("the whiteout heals without a problem", problem.is_none(), format!("{problem:?}"));

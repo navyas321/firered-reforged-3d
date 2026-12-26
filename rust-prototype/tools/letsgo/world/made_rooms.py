@@ -7,6 +7,7 @@ import struct
 UNITS = 100      # as gfbmdl gives positions
 TALL = 3.0      # D-1665: how high a made wall stands where its donor's cuts say none
 UNDER = -0.3      # how far under the floor the black lies south of a room
+DOWN = 6.0      # how far a tower's wall goes down under its roof's south edge
 
 
 def sill(pitch):
@@ -33,7 +34,7 @@ def floors(cells, shown=()):
     return {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c in '.~'} | set(shown)
 
 
-def field(cells, counters, height, pitch, shown=()):
+def field(cells, counters, height, pitch, shown=(), sky=False, beside=True):
     """{shut cell: ('wall' | 'counter' | 'partition' | 'sill', how high it stands)} of the room and of the ring of wall past its north, west
     and east edges. `counters`: the cells of FireRed's counter behaviour."""
     floor, counters = floors(cells, shown), set(counters)
@@ -45,10 +46,14 @@ def field(cells, counters, height, pitch, shown=()):
                 continue
             off = not (0 <= z < rows and 0 <= x < len(cells[z]))
             north = any(a == x and b < z for a, b in floor)
-            if off or not north:
-                out[(x, z)] = ('wall', height)
-            elif (x, z) in counters or any((x + dx, z + dz) in counters for dx, dz in NEAR):
+            # `beside`: the cells beside a counter are its ends (the gate houses); not where the room's counter cells are read one by one
+            if (x, z) in counters or beside and any((x + dx, z + dz) in counters for dx, dz in NEAR):
                 out[(x, z)] = ('counter', COUNTER)
+            elif sky:      # a roof: no wall ring, a low parapet round the floor; past it south nothing stands (the tower's wall goes down)
+                if z <= max((b for _, b in floor), default=-1) + 1 and (off or not north or (x, z - 1) in floor or any(a == x and b > z for a, b in floor)):
+                    out[(x, z)] = ('partition', PARTITION)
+            elif off or not north:
+                out[(x, z)] = ('wall', height)
             elif any(a == x and b > z for a, b in floor):
                 out[(x, z)] = ('partition', PARTITION)
             elif out.get((x, z - 1), ('',))[0] == 'sill':
@@ -58,14 +63,51 @@ def field(cells, counters, height, pitch, shown=()):
     return out
 
 
-def walls(cells, height, pitch, repeat=1.0, stood=(), shown=(), counters=(), patch=None):
+def posts(found, repeat=1.0, patch=None):
+    """walls()'s rows of the round posts made by rule: `found` [(x, z, radius, height)], one on the middle of its cell, eight sides and a
+    top, in the cap's material (`patch` as walls())."""
+    out = []
+    for x, z, radius, high in found:
+        ring = [(x + 0.5 + radius * math.cos(math.radians(45 * i + 22.5)), z + 0.5 - radius * math.sin(math.radians(45 * i + 22.5))) for i in range(8)]
+        for i in range(8):
+            a, b = ring[i], ring[(i + 1) % 8]
+            look = (math.cos(math.radians(45 * i + 45)), 0, -math.sin(math.radians(45 * i + 45)))
+            u, v, side = patch or (0.0, 0.0, repeat)
+            out.append(((x, z), 'cap', [((a[0], 0.0, a[1]), (u, v)), ((b[0], 0.0, b[1]), (u + side, v)),
+                                        ((b[0], high, b[1]), (u + side, v + side)), ((a[0], high, a[1]), (u, v + side))], look))
+        for i in range(1, 7, 2):      # the top, as three quads of the eight corners
+            four = [ring[0], ring[i], ring[i + 1], ring[(i + 2) % 8]]
+            u, v, side = patch or (0.0, 0.0, repeat)
+            out.append(((x, z), 'cap', [((px, high, pz), (u + (px - x) * side, v + (pz - z) * side)) for px, pz in four], (0, 1, 0)))
+    return out
+
+
+def wells(cells, depth):
+    """walls()'s rows closing the well of a stair that goes down: a face up from `depth` under the floor on every side the well has no more
+    of itself, and a bottom."""
+    cells, out = set(cells), []
+    for x, z in sorted(cells):
+        for dx, dz in NEAR:
+            if (x + dx, z + dz) in cells:
+                continue
+            cx, cz = x + 0.5 + dx / 2, z + 0.5 + dz / 2
+            ax, az = -dz / 2, dx / 2      # seen from inside the well
+            ends = ((cx - ax, cz - az), (cx + ax, cz + az))
+            out.append(((x, z), 'wall', [((ends[0][0], -depth, ends[0][1]), (0.0, 0.0)), ((ends[1][0], -depth, ends[1][1]), (1.0, 0.0)),
+                                         ((ends[1][0], 0.0, ends[1][1]), (1.0, depth)), ((ends[0][0], 0.0, ends[0][1]), (0.0, depth))], (-dx, 0, -dz)))
+        out.append(((x, z), 'black', [((x, -depth, z + 1), (0.0, 1.0)), ((x + 1, -depth, z + 1), (1.0, 1.0)), ((x + 1, -depth, z), (1.0, 0.0)),
+                                      ((x, -depth, z), (0.0, 0.0))], (0, 1, 0)))
+    return out
+
+
+def walls(cells, height, pitch, repeat=1.0, stood=(), shown=(), counters=(), patch=None, cap_patch=None, sky=False, beside=True):
     """[(shut cell, 'wall' | 'cap' | 'counter' | 'black', [(point, picture point)] x 4, the way it looks)] of a room whose rows are `cells`:
     '.' floor, '~' water (floor too, but with no wall at the grid's edge), any other shut. `stood`, `shown`: shut cells a thing takes, or
     somebody or a ball stands on: nothing is drawn over them. The second item is the picture a quad wears. `patch` (u, v, side): the part
-    of its picture every counter's top wears, a cell each."""
+    of its picture every counter's top wears, a cell each, and every other low top too unless `cap_patch` says theirs. `sky`: a roof."""
     rows, wide = len(cells), max((len(row) for row in cells), default=0)
     water = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
-    heights = field(cells, counters, height, pitch, set(stood) | set(shown))
+    heights = field(cells, counters, height, pitch, set(stood) | set(shown), sky, beside)
     out = []
     for (x, z), (kind, high) in heights.items():
         off = not (0 <= z < rows and 0 <= x < len(cells[z]))
@@ -97,11 +139,15 @@ def walls(cells, height, pitch, repeat=1.0, stood=(), shown=(), counters=(), pat
             else:
                 wears = 'cap'
             top = [(x, z + 1), (x + 1, z + 1), (x + 1, z), (x, z)]
-            if wears == 'counter' and patch:
-                laid = [(patch[0] + (px - x) * patch[2], patch[1] + (pz - z) * patch[2]) for px, pz in top]
+            own = patch if wears == 'counter' else cap_patch or patch
+            if own:
+                laid = [(own[0] + (px - x) * own[2], own[1] + (pz - z) * own[2]) for px, pz in top]
             else:
                 laid = [(px * repeat, pz * repeat) for px, pz in top]
             out.append(((x, z), wears, [((px, high, pz), uv) for (px, pz), uv in zip(top, laid)], (0, 1, 0)))
+        if sky and (x, z - 1) in floors(cells, set(stood) | set(shown)) and not any(a == x and b > z for a, b in floors(cells, shown)):
+            out.append(((x, z), 'wall', [((x, -DOWN, z + 1), (0.0, 0.0)), ((x + 1, -DOWN, z + 1), (repeat, 0.0)),
+                                         ((x + 1, 0.0, z + 1), (repeat, DOWN * repeat)), ((x, 0.0, z + 1), (0.0, DOWN * repeat))], (0, 0, 1)))
     return out
 
 

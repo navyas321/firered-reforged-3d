@@ -1,5 +1,6 @@
 """The water Let's Go has no sheet for, made in its form (the water design's W5): where no water of the place's own model or its area's packs
 lies over a water cell, a sheet of two triangles and, along every edge it shares with land, the white band, wearing Let's Go's own materials."""
+import math
 import struct
 
 import gf2glb
@@ -9,10 +10,19 @@ SHEET, BAND = 'FieldWaterShader01', 'FieldWaterShader02'
 # Let's Go's sheet: vertex alpha 229, 127 at its rim; one picture is 6 cells. Its band: three rows 0.20 wide, the first two lying 0.02 over the
 # sheet, the third up the bank by no more than 0.19; 0.7 of a picture a cell along the shore; alpha 153.
 ALPHA, RIM_ALPHA, BAND_ALPHA = 229, 127, 153
+RIM_WIDE = 0.2      # of a cell: from the low alpha at a bank to the sheet's own, as Let's Go's water has it (BUG-5e1a7b92's panes)
+# A fall's cells wear a copy of the sheet that runs one way: all three pictures along v at Let's Go's own current's pace (Seafoam,
+# r020d0105_1 `sea_com2`), where the still sea's three cross each other on a diagonal and ran up the slope.
+FALL_SHEET = '_fall'
+FALL_RATE = [0, -0.25, 0, -0.125, 0, -0.225]
 POND = 6      # cells: a body of water no larger keeps its full colour up to the bank
+ROCK_IN = 0.1      # cells: how far a fall runs into the rock beside it in a made cave, whose face rises from the fall's own bed
+ROUND = 0.35      # cells: how far a pond's outer corner is rounded off
 PICTURE_CELLS = 6.0
 BAND_ROWS = ((0.20, 0.15), (0.03, 0.54), (0.0, 0.85))      # (how far into the water, the picture's v)
 BAND_LIFT, BAND_UP, BAND_U = 0.02, 0.19, 0.7
+FOAM_ALPHA = 255      # the foot of a fall: the picture's own alpha whole
+FALL_NET = 4      # how often the fall's net lies across for once along (Diamond's own foam net on its fall)
 SINK = 0.12      # a sheet level with its land lies this far under it (the game's own pond sink)
 # Where Let's Go keeps the water of each kind of place: {water_kind: a zone, or a pack of an area}
 FROM = {'sea': dict(pack='area02/sea_00'), 'poolice': 'r020d0104_1', 'poolhanada': 't004d0101'}
@@ -89,11 +99,14 @@ def levels(zone):
     return out
 
 
-def shapes(zone, cells, lies=None, rock=None, lean=0.5):
+def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
     """(sheet, band) for the water cells `cells` of `zone`: each a list of corners (position in cells, picture coordinates, alpha), three a
     triangle. The picture coordinates are the area's (the zone's origin added), as Let's Go's are. `rock` {cell: the height of its top}: shut
     cells whose side leans back `lean` of a cell from the water's floor to that top; the water and its foam run in to where the water's height
-    cuts the slope. A fall's cells among `cells` slope from the water above to the water below, with no shore band of their own."""
+    cuts the slope. A fall's cells among `cells` slope from the water above to the water below, with no shore band at their sides; the
+    band lies across them along their top line and every row line, and the pool under their foot wears it up to the last row. Their
+    pictures run down the slope (v: the length along it from the block's top line), and their corners go to the list `fall` where one is
+    given. The pool under a fall's foot wears its shore band along it."""
     rows, heights = zone['cells'], zone.get('heights')
     ox, oz = zone.get('origin', (0, 0))
     inside = lambda x, z: 0 <= z < len(rows) and 0 <= x < len(rows[z])
@@ -114,16 +127,21 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5):
             z1 += 1
         top = lies.get((x, z0 - 1), height(x, z0) + falls[x, z0][1] / 2)
         foot = lies.get((x, z1 + 1), height(x, z1) - falls[x, z1][1] / 2)
-        return tuple(round(top - (top - foot) * (edge - z0) / (z1 + 1 - z0), 4) for edge in (z, z + 1))
+        return tuple(round(top - (top - foot) * (edge - z0) / (z1 + 1 - z0), 4) for edge in (z, z + 1)), z0, top
     for x, z in sorted(cells, key=lambda c: (c[1], c[0])):
         sides = [(dx, dz) for dx, dz in ((0, 1), (1, 0), (0, -1), (-1, 0)) if land(x + dx, z + dz)]
-        falling = slope(x, z) if (x, z) in falls else None
+        falling, from_, high = slope(x, z) if (x, z) in falls else (None, 0, 0)
         shores, level = ([], None) if falling else (sides, lies[x, z])
+        if not falling and (x, z - 1) in falls:      # the foot's foam
+            shores = shores + [(0, -1)]
 
         def under(dx, dz, x=x, z=z, level=level):      # how far past its line the side toward (dx, dz) the water reaches
             if level is None:      # a fall: at its sides the water runs on to the rock's face, as its bed does (a strip of lawn lay open
                 nx, nz = x + dx, z + dz      # half a cell wide beside the Cape Brink fall, seen through the water's edge)
-                return lean if dz == 0 and inside(nx, nz) and rows[nz][nx] == '#' and (nx, nz) not in falls else 0.0
+                if not (dz == 0 and inside(nx, nz) and rows[nz][nx] == '#' and (nx, nz) not in falls):
+                    return 0.0
+                # half a cell into a cave's rock, which steps from cell to cell, cut the sheet's edge into stairs
+                return ROCK_IN if zone.get('kind') == 'cave' and rock else lean
             top, foot = (rock or {}).get((x + dx, z + dz)), height(x, z)
             return lean * (level - foot) / (top - foot) if top is not None and foot < level < top else 0.0
         out_x = lambda cx: -under(-1, 0) if cx == x else under(1, 0)
@@ -132,23 +150,80 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5):
         def corner(cx, cz):
             rim = any(land(cx + i, cz + j) for i in (-1, 0) for j in (-1, 0))
             px, pz = round(cx + out_x(cx), 4), round(cz + out_z(cz), 4)
-            return ((px, falling[cz - z] if falling else level, pz), ((ox + px) / PICTURE_CELLS, -(oz + pz) / PICTURE_CELLS), RIM_ALPHA if rim and not falling and (x, z) not in pond else ALPHA)      # a fall has no band over its rim
-        a, b, c, d = corner(x, z), corner(x, z + 1), corner(x + 1, z + 1), corner(x + 1, z)
-        sheet += [a, b, c, a, c, d]
+            y = falling[cz - z] if falling else level
+            down = math.hypot(pz - from_, high - y) if falling else None
+            uv = ((ox + px) * (FALL_NET if falling else 1) / PICTURE_CELLS, down / PICTURE_CELLS if falling else -(oz + pz) / PICTURE_CELLS)
+            return ((px, y, pz), uv, RIM_ALPHA if rim and not falling and (x, z) not in pond else ALPHA)      # a fall has no band over its rim
+        # a pond's outer corner: no other cell of the water touches it, and no rock leans over it
+        round_at = lambda cx, cz: (x, z) in pond and not falling and not (rock and any((cx + i, cz + j) in rock for i in (-1, 0) for j in (-1, 0))) and sum((cx + i, cz + j) in wet for i in (-1, 0) for j in (-1, 0)) == 1
+        rimmed = lambda cx, cz: corner(cx, cz)[2] == RIM_ALPHA
+        if not falling and any(rimmed(cx, cz) for cx in (x, x + 1) for cz in (z, z + 1)):
+            # a cell at a bank: cut where the rim ends, so the ramp is RIM_WIDE and not the whole cell
+            cut = lambda low, high: [0.0] + ([RIM_WIDE] if low else []) + ([1 - RIM_WIDE] if high else []) + [1.0]
+            xs = cut(rimmed(x, z) or rimmed(x, z + 1), rimmed(x + 1, z) or rimmed(x + 1, z + 1))
+            zs = cut(rimmed(x, z) or rimmed(x + 1, z), rimmed(x, z + 1) or rimmed(x + 1, z + 1))
+
+            def inner(i, k):
+                if i in (0.0, 1.0) and k in (0.0, 1.0):
+                    return corner(x + int(i), z + int(k))
+                px = round(x + i + (out_x(x + int(i)) if i in (0.0, 1.0) else 0), 4)
+                pz = round(z + k + (out_z(z + int(k)) if k in (0.0, 1.0) else 0), 4)
+                edge = (i == 0.0 and land(x - 1, z)) or (i == 1.0 and land(x + 1, z)) or (k == 0.0 and land(x, z - 1)) or (k == 1.0 and land(x, z + 1))
+                return ((px, level, pz), ((ox + px) / PICTURE_CELLS, -(oz + pz) / PICTURE_CELLS), RIM_ALPHA if edge else ALPHA)
+            for i, j in zip(xs, xs[1:]):
+                for k, m in zip(zs, zs[1:]):
+                    four = [inner(i, k), inner(i, m), inner(j, m), inner(j, k)]
+                    sheet.extend([four[0], four[1], four[2], four[0], four[2], four[3]])
+        ring = []
+        for n, (cx, cz) in enumerate(((x, z), (x, z + 1), (x + 1, z + 1), (x + 1, z))):
+            at = corner(cx, cz)
+            if not round_at(cx, cz):
+                ring.append(at)
+                continue
+            (px, y, pz), sx, sz = at[0], 1 if cx == x else -1, 1 if cz == z else -1
+            turns = (0, 30, 60, 90) if n % 2 else (90, 60, 30, 0)      # from the side the ring comes by to the side it leaves by
+            for t in turns:
+                qx = round(px + sx * ROUND * (1 - math.cos(math.radians(t))), 4)
+                qz = round(pz + sz * ROUND * (1 - math.sin(math.radians(t))), 4)
+                ring.append(((qx, y, qz), ((ox + qx) / PICTURE_CELLS, -(oz + qz) / PICTURE_CELLS), ALPHA))
+        if not falling and any(rimmed(cx, cz) for cx in (x, x + 1) for cz in (z, z + 1)):
+            ring = []
+        for b, c in zip(ring[1:], ring[2:]):
+            (sheet if fall is None or not falling else fall).extend([ring[0], b, c])
+        if falling:      # white across the flow, its crest downhill, on the line of each of the fall's cells: its lip and its rows
+            ends_x = (x + 1 + under(1, 0), x - under(-1, 0))      # east, then west: the face up
+
+            def across(end, row):
+                into, v = BAND_ROWS[row]
+                px = round(ends_x[end], 4)
+                return ((px, round(falling[0] + (falling[1] - falling[0]) * into + BAND_LIFT, 4), round(z + into, 4)), (-BAND_U * (ox + px), v), BAND_ALPHA)
+            for row in (0, 1):
+                a, b, c, d = across(0, row), across(1, row), across(1, row + 1), across(0, row + 1)
+                band += [a, c, b, a, d, c]
         for dx, dz in shores:
             top = round(min(height(x + dx, z + dz), level + BAND_UP), 4)
+            foot = (x + dx, z + dz) in falls
+            if foot:      # the fall's whole last row: up to its north edge, on the slope
+                top = round(slope(x + dx, z + dz)[0][0] + BAND_LIFT, 4)
             along = (dz, -dx)      # the edge, walked so that the strip's face is up
             start = (x + 0.5 + 0.5 * dx - 0.5 * along[0], z + 0.5 + 0.5 * dz - 0.5 * along[1])
+
+            # (the foam stops where a pond's corner turns away from it)
+            cut = [round_at(int(start[0] + k * along[0]), int(start[1] + k * along[1])) for k in (0, 1)]
+            ends = (ROUND if cut[0] else 0, 1 - ROUND if cut[1] else 1)
 
             def point(end, row):
                 into, v = BAND_ROWS[row]
                 way = 1 if end else -1      # an end runs on under the rock at its side
-                stretch = way * under(way * along[0], way * along[1])
+                stretch = 0.0 if cut[end] else way * under(way * along[0], way * along[1])
+                end = ends[end]
                 px = start[0] + end * along[0] + stretch * along[0] + under(dx, dz) * dx
                 pz = start[1] + end * along[1] + stretch * along[1] + under(dx, dz) * dz
                 u = BAND_U * ((ox + px) * along[0] + (oz + pz) * along[1])
+                if row == 2 and foot:
+                    px, pz = px + dx, pz + dz
                 px, pz = round(px, 4), round(pz, 4)
-                return ((px - into * dx, top if row == 2 else round(level + BAND_LIFT, 4), pz - into * dz), (u, v), BAND_ALPHA)
+                return ((px - into * dx, top if row == 2 else round(level + BAND_LIFT, 4), pz - into * dz), (u, v), FOAM_ALPHA if foot else BAND_ALPHA)
             for row in (0, 1):
                 a, b, c, d = point(0, row), point(1, row), point(1, row + 1), point(0, row + 1)
                 band += [a, c, b, a, d, c]
