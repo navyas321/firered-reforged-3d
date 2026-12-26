@@ -78,12 +78,34 @@ def laid(zone, under=(), taken=(), wells=()):
     """`zone` as its ground and its rock are laid: closed(), and floor under the cells `under` a building stands on, so no mass shows inside its
     arch (a hall may reach over water or past the zone: its shut cells alone), and under the cells `taken` by furniture; no face at all over the
     cells `wells` (a stair down)."""
-    zone = closed(zone)
+    zone = decked(closed(zone))
     cells = zone.get('cells', [])
     shut = {(x, z) for x, z in (*under, *taken) if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#'}
     if shut:
         zone = dict(zone, cells=[''.join('.' if (x, z) in shut else c for x, c in enumerate(row)) for z, row in enumerate(cells)])
     return dict(zone, wells=sorted(wells)) if wells else zone
+
+
+def decked(zone):
+    """`zone` with the cells of a harbour's hall (`hall_deck` [[x, z, height]]) as pier: walked, planks, at that height, no rock on them.
+    FireRed's roof there is Let's Go's house; without a floor it stood in the sea."""
+    deck = zone.get('hall_deck')
+    if not deck:
+        return zone
+    kinds = zone.get('floor_kinds', {})
+    letter = next((k for k, v in kinds.items() if v == 'plank'), 'Y')
+    cells = [list(row) for row in zone['cells']]
+    floor = [list(row) for row in zone.get('floor') or ['.' * len(row) for row in zone['cells']]]
+    heights = [list(row) for row in zone.get('heights') or [[0] * len(row) for row in zone['cells']]]
+    walls = [list(row) for row in zone['walls']] if zone.get('walls') else None
+    for x, z, h in deck:
+        cells[z][x], floor[z][x], heights[z][x] = '.', letter, h
+        if walls:
+            walls[z][x] = ' '
+    out = dict(zone, cells=[''.join(r) for r in cells], floor=[''.join(r) for r in floor], heights=heights, floor_kinds=dict(kinds, **{letter: 'plank'}))
+    if walls:
+        out['walls'] = [''.join(r) for r in walls]
+    return out
 
 
 def flights(zone, of='stairs'):

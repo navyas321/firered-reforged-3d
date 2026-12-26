@@ -1689,7 +1689,7 @@ def test_a_room_s_sheet_of_tints_is_multiplied_twice_as_strong(tmp_path, monkeyp
 def test_a_harbour_s_ferry_house_is_a_low_house_as_wide_as_fire_red_s_cells_with_its_front_at_the_door(tmp_path):
     """The Sevii harbours are walked into going south: FireRed's flat red roof over the water is a low house. It was Cerulean's gym, of which
     only the glass showed."""
-    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~~###~~~~~'] + ['~~~~~~~~~~~~~'] * 6
+    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~~###~~~~~'] * 3 + ['~~~~~~~~~~~~~'] * 4
     zone = dict(zone='isle', kind='town', width=13, height=11, cells=cells, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
     asked = []
 
@@ -1701,9 +1701,10 @@ def test_a_harbour_s_ferry_house_is_a_low_house_as_wide_as_fire_red_s_cells_with
     with open(make_zone.DRESS, encoding='utf-8') as f:
         assert asked == [json.load(f)['buildings']['ferry']['door']]
     row, size = rows[0], 0.6
-    assert len(rows) == 1 and row['house'] == 'isle:door:0' and row['turn'] == 180 and row['scale'] == [size] * 3, 'three cells, a house five wide'
+    deep = 0.75      # FireRed's three rows, a house four deep
+    assert len(rows) == 1 and row['house'] == 'isle:door:0' and row['turn'] == 180 and row['scale'] == [size, size, deep], 'three cells, a house five wide'
     # turned half round about its own place: its front edge is at the door's south edge, its middle over the three cells
-    assert row['at'][2] - size * (1.0 - 0.5) == 4 and row['at'][0] - size * ((-2.0 + 3.0) / 2 - 0.5) == 6.5
+    assert row['at'][2] - deep * (1.0 - 0.5) == 4 and row['at'][2] + deep * (3.0 + 0.5) == 7 and row['at'][0] - size * ((-2.0 + 3.0) / 2 - 0.5) == 6.5
     assert {(5, 4), (6, 4), (7, 4)} <= taken
     # its roof alone stands over the sea: a house at its full height south of the door stood between the camera and RED
     assert row['at'][1] == round(-make_zone.FERRY_SINK * size, 4)
@@ -1720,7 +1721,7 @@ def test_a_ferry_house_keeps_its_full_width_where_the_first_row_s_end_cells_are_
         def building(self, source, to, *cut):
             return 'pieces/house.glb', set(), (-2.0, -3.0, 3.0, 1.0), 0.0, None
     rows, _, _ = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Houses())
-    assert rows[0]['scale'] == [1, 1, 1], 'five cells, a house five wide'
+    assert rows[0]['scale'] == [1, 1, 0.75 if len(below) > 1 else 0.25], 'five cells, a house five wide, as deep as FireRed\'s rows'
     assert rows[0]['at'][0] - ((-2.0 + 3.0) / 2 - 0.5) == 6.5, 'its middle over the five'
 
 
@@ -5051,7 +5052,10 @@ def test_the_sea_under_a_harbour_hall_reaches_into_the_next_place_south():
     make_zone.hall_over(zones)
     under = {tuple(c) for c in zones['beach']['hall_over']}
     assert under == {(x, z) for x in range(3, 8) for z in range(0, 3)}, under
-    assert under <= make_zone.harbour_feet(zones['beach']) and zones['isle'] is town
+    assert under <= make_zone.harbour_feet(zones['beach'])
+    # the hall's own cells in both places are a deck at the door's height (0 where no place says heights)
+    assert zones['isle']['hall_deck'] == [[x, 2, 0] for x in (4, 5, 6)]
+    assert sorted(map(tuple, zones['beach']['hall_deck'])) == [(x, z, 0) for x in (4, 5, 6) for z in (0, 1, 2)]
 
     class Pieces:
         def sea_rock(self, zone, material):
@@ -5510,6 +5514,27 @@ def test_a_wall_on_a_ledge_s_rim_over_water_is_a_rock_or_nothing_never_a_block(t
     assert [r['model'] for r in out] == ['pieces/rock.glb'], 'the rock stays'
     out, files = make_zone.made_blocked(row, dict(cave, source={}), Pieces(), print)
     assert out == [] and not files
+
+
+def test_a_harbour_hall_is_fire_red_s_whole_shut_block_followed_over_the_south_join():
+    """One Island: one row of the hall lies in the town and two in Treasure Beach: together 5 by 3, and no rock beside them is the hall's."""
+    town = dict(zone='isle', width=9, height=3, cells=['~~~~.~~~~', '~~~~.~~~~', '~~.###.~~'],
+                doors=[dict(cells=[[4, 1]], to='isle_harbor', dir='south')], joins=[dict(to='beach', side='south', offset=[0, 3])])
+    beach = dict(zone='beach', width=9, height=4, cells=['#~#####~~', '~~#####~~', '~~~~~~~~~', '~~#~~~~~~'], joins=[])
+    got = make_zone.hall_block(dict(isle=town, beach=beach), town, town['doors'][0])
+    assert got == dict(isle={(x, 2) for x in range(2, 7)}, beach={(x, z) for x in range(2, 7) for z in (0, 1)})
+    lone = dict(town, joins=[])
+    assert make_zone.hall_block(dict(isle=lone), lone, lone['doors'][0]) == dict(isle={(x, 2) for x in range(2, 7)})
+
+
+def test_no_rock_or_wall_piece_stands_on_a_harbour_hall_s_deck():
+    """The deck is planks: no sea rock comes up through it and no wall letter of FireRed's hall stays for a piece to stand by."""
+    town = dict(zone='isle', kind='town', width=9, height=3, cells=['~~~~.~~~~', '~~~~.~~~~', '~~~~###~~'], walls=['         '] * 2 + ['    www  '],
+                searocks=[[5, 2], [8, 0]], doors=[dict(cells=[[4, 1]], to='isle_harbor', dir='south')], joins=[])
+    zones = dict(isle=town)
+    make_zone.hall_over(zones)
+    assert zones['isle']['searocks'] == [[8, 0]] and zones['isle']['walls'][2] == '         '
+    assert town['walls'][2] == '    www  ', 'the zone read is not changed'
 
 
 def test_a_way_down_takes_let_s_go_s_short_ladder_and_a_way_up_its_tall_one(tmp_path, monkeypatch):

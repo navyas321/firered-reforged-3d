@@ -2122,14 +2122,17 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             row = [c[0] for c in foot | ends]
             size = max(FERRY_LEAST, min(1, round((max(row) + 1 - min(row)) / (covers[2] - covers[0]), 4)))
             at_x = (min(row) + max(row) + 1) / 2 + size * ((covers[0] + covers[2]) / 2 - 0.5)
-            at_z = z + 1 + size * (covers[3] - 0.5)
+            south = {j['to']: j['offset'][1] for j in zone.get('joins', []) if j['side'] == 'south'}      # in the hall's other map, rows count from there
+            rows_of = {v + south.get(name, 0) for name, block in hall_block(zones, zone, door).items() for _, v in block}
+            deep = round(len(rows_of) / (covers[3] - covers[1]), 4)      # both ways FireRed's cells: its depth too
+            at_z = z + 1 + deep * (covers[3] - 0.5)
             # on the water, not at the pier's height: the cells under it are water (sunk)
             height = heights[max(c[1] for c in foot)][x] / UNITS if heights else 0.0
             # two cells round, as rocks and the pier's end cells can lie between the hall and the water (One Island)
             sea = [heights[v][u] for a, b in foot for u, v in ((a + i, b + j) for i in range(-2, 3) for j in range(0, 3))
                    if 0 <= v < len(zone.get('cells', [])) and 0 <= u < len(zone['cells'][v]) and zone['cells'][v][u] == '~'] if heights else []
             height = min(sea) / UNITS if sea else height
-            rows.append(dict(model=uri, at=[round(at_x, 4), round(height + (lift - FERRY_SINK) * size, 4), round(at_z, 4)], turn=180, scale=[size, size, size], house=door['id']))
+            rows.append(dict(model=uri, at=[round(at_x, 4), round(height + (lift - FERRY_SINK) * size, 4), round(at_z, 4)], turn=180, scale=[size, size, deep], house=door['id']))
             files |= {uri, *pictures}
             cells |= foot      # (FireRed's roof there is this house: no second one for it)
             continue
@@ -2740,6 +2743,33 @@ def hall_cells(cells, x, z):
                   and all(at(u + du, v + dv) in '#~' for du, dv in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
 
 
+def hall_block(zones, zone, door):
+    """{zone's name: cells}: FireRed's whole shut block of the hall below the harbour door `door` of `zone`, with its end cells, followed
+    down its own columns over the south join into the next place's shut cells (One Island: two of its three rows lie in Treasure Beach)."""
+    foot, ends = hall_cells(zone.get('cells', []), *door['cells'][0])
+    out = {zone['zone']: foot | ends}
+    if not foot:
+        return out
+    top = min(z for _, z in foot)
+    for join in zone.get('joins', []):
+        other = zones.get(join['to'])
+        if join['side'] != 'south' or not other:
+            continue
+        ox, oz = join['offset']
+        more = set()
+        for x in sorted({x for x, _ in foot | ends}):
+            if (x, zone['height'] - 1) not in foot | ends:
+                continue
+            for z in range(zone['height'], top + HALL_DEEP):
+                u, v = x - ox, z - oz
+                if not (0 <= v < len(other['cells']) and 0 <= u < len(other['cells'][v]) and other['cells'][v][u] == '#'):
+                    break
+                more.add((u, v))
+        if more:
+            out[join['to']] = more
+    return out
+
+
 def harbour_feet(zone):
     """The cells a harbour's hall fills, south of its door (buildings()): FireRed draws its roof over the sea there. The walked cells beside it
     that nobody can reach were lawn at the pier's corners."""
@@ -2763,6 +2793,14 @@ def hall_over(zones):
             foot, _ = hall_cells(zone.get('cells', []), *door['cells'][0])
             if not foot:
                 continue
+            x, z = door['cells'][0]
+            high = zone['heights'][z][x] if 'heights' in zone else 0      # FireRed's hall is a deck at the door's height, in both places
+            for name, block in hall_block(zones, zone, door).items():
+                zones[name] = dict(zones[name], hall_deck=[[u, v, high] for u, v in sorted(block, key=lambda c: (c[1], c[0]))])
+                if 'walls' in zones[name]:      # planks alone: no rock or wall piece of FireRed's shut cells stands on the deck
+                    zones[name]['walls'] = [''.join(' ' if (u, v) in block else c for u, c in enumerate(row)) for v, row in enumerate(zones[name]['walls'])]
+                if 'searocks' in zones[name]:
+                    zones[name]['searocks'] = [c for c in zones[name]['searocks'] if tuple(c) not in block]
             across, top = [x for x, _ in foot], min(z for _, z in foot)
             for join in zone.get('joins', []):
                 other = zones.get(join['to'])
@@ -5267,7 +5305,7 @@ class Maker:
                     busy = busy_of(world, name)
                     walled_in = lift_dress(romfs, world, work, name, zones, dress)
                     def whole(cells):      # the place's pieces over one layout of its cells: the dress's, on the made ground or between the made walls
-                        wet = harbour_feet(zone)
+                        wet = harbour_feet(zone) - {(x, z) for x, z, _ in zone.get('hall_deck', ())}      # (the hall itself is a deck)
                         cells = made_water.under_rocks(dict(zone, cells=cells))['cells'] if sea else cells      # a whole rock: no side under it
                         laid = dict(zone, cells=flooded(floored(cells, filled), wet))
                         if zone.get('hall_over') and 'walls' in laid:      # no side or rock of FireRed's shut cells under the hall
