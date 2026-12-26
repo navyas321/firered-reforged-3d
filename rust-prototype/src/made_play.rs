@@ -1805,7 +1805,8 @@ mod view_fade_tests {
         let jet: super::made_move::MeshData = serde_json::from_str(r#"{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"alpha":[1,0.5,0],"colour":[[0.7,0.82,1],[1,1,1],[0.5,0.25,0]],"tris":[0,1,2]}"#).unwrap();
         assert_eq!(colours_of(&super::particle_mesh(&jet)), vec![[0.7, 0.82, 1., 1.], [1., 1., 1., 0.5], [0.5, 0.25, 0., 0.]]);
         let shader = crate::made_material::WGSL;
-        let (tinted, lit) = (shader.find("colour *= in.color.rgb;"), shader.find("let stood = max(colour.r"));
+        // The marker of "made linear" is the step that does it (a gain on a mist card's cover, which stood ahead of it, is gone).
+        let (tinted, lit) = (shader.find("colour *= in.color.rgb;"), shader.find("colour = pow(max(colour, vec3<f32>(0.0)), vec3<f32>(2.2));"));
         assert!(tinted.is_some() && tinted < lit, "the colour is multiplied among screen values, before they are made linear");
     }
 

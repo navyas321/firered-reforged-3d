@@ -320,8 +320,9 @@ def posts(tiles, named, piece, to, ground, walked):
                 break
 
 
-def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watched=(), said=None):
+def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watched=(), said=None, kept=()):
     """`tiles`: {FireRed cell: the shut bits scripts set there}; `named`: [[FireRed x, y, zone x, z]]; `walked`: FireRed's walked cells.
+    `kept`: [(FireRed cell, zone cell)] of doors and stairs: a gate lies over one only if the cell is its own in FireRed.
     A gate of more than one cell is laid as one, and `named` follows it: the script sets the cells the gate stands on.
     `said`: {a FireRed cell of a door: its row {"cells": the zone cells it stands on, "drawn": false where Let's Go's own piece is it}}."""
     to = {(n[0], n[1]): (n[2], n[3]) for n in named}
@@ -345,7 +346,7 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
                     n[2], n[3] = own[min(sorted(piece).index((n[0], n[1])), len(own) - 1)]
             to.update({c: own[min(i, len(own) - 1)] for i, c in enumerate(sorted(piece))})
         if len(piece) > 1 and not exact and not row:
-            moved = together(piece, to, ground, doors, {z for c, z in to.items() if c not in piece}, watched)
+            moved = together(piece, to, ground, doors, {z for c, z in to.items() if c not in piece} | {z for at, z in kept if at not in piece}, watched)
             for n in named:
                 if (n[0], n[1]) in moved:
                     n[2], n[3] = moved[(n[0], n[1])]

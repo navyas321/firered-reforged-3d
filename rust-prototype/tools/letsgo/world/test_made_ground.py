@@ -837,7 +837,6 @@ def test_a_road_with_no_material_of_its_own_wears_the_floors_soil_layer(monkeypa
     monkeypatch.setattr(make_zone, 'worn_of', lambda world, m, s, t, found: (('donor',), found, 1.0))
     monkeypatch.setattr(make_zone.made_land, 'sample', lambda m, wanted: (0, {3: 'uv', 5: 'band'}))
     monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [])
-    monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: ({'textures': [], 'materials': []}, {}, 'x'))
     monkeypatch.setattr(make_zone, 'Pictures', lambda *a: None)
     got = make_zone.ground_wear('r', 'w', 'k', {'from': 'road001', 'floor': 'grass01_com_soil01_com', 'path': 'soil01_com'}, {})
     roles = got[0][1]

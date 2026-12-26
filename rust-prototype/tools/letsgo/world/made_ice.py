@@ -155,14 +155,6 @@ def step_edge():
     return model, settings, saved(dict(step_edge=Image.new('RGBA', (8, 8), (78, 54, 36, 255))))
 
 
-def falls():
-    """(model, settings, texture folder) of the water under a waterfall (made_ground's `waterfall`): one blue. What falls is Let's Go's
-    sheet over it (made_effects.falls_rows)."""
-    sheet = Image.new('RGBA', (8, 8), (74, 150, 222, 255))
-    model, settings = _model([_entry('falls', [('Texture01', 'falls')])])
-    return model, settings, saved(dict(falls=sheet))
-
-
 def own(kind):
     """(model, settings, texture folder) of `ice_cracked`: one face over the cell, a hair over the sheet."""
     import made_ground

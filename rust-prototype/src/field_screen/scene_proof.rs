@@ -53,18 +53,27 @@ fn walks_off(made: &[Walk], firered: &[Walk], door: &dyn Fn(&str, Cell) -> Optio
     let (mut judged, mut off) = (0, Vec::new());
     for (n, f) in firered.iter().enumerate() {
         let same = |w: &&Walk| w.who == f.who && w.map == f.map;
-        let Some(i) = made.iter().enumerate().filter(|(_, w)| same(w)).map(|(i, _)| i).nth(firered[..n].iter().filter(same).count()) else { continue };
+        // A walk into a way in that is FireRed's last for this one there is paired with ours' last: he is gone after it, and two
+        // walks of ours can be one of FireRed's (no frame stands between them there).
+        let mut ours = made.iter().enumerate().filter(|(_, w)| same(w)).map(|(i, _)| i);
+        let into = door(&f.map, f.end).is_some() && !firered[n + 1..].iter().any(|w| same(&w));
+        let found = if into { ours.next_back() } else { ours.nth(firered[..n].iter().filter(same).count()) };
+        let Some(i) = found else { continue };
         let m = &made[i];
         // Where the player stands when his own walk beside this one has ended (the guide arrives first, the player a step behind).
         let settled = made[i + 1..].iter().find(|w| w.who == 0xff && w.map == m.map).map_or(m.player, |w| w.end);
         // One who only turned where he stands walked nowhere: what is judged is how far he speaks from. A challenge starts within
         // FireRed's distance of the player, its trainer's sight where that is farther, one cell over (cornerwise).
         if !f.moved {
+            // (his next one there takes him somewhere: he speaks from its end, which is judged on its own)
+            if firered[n + 1..].iter().find(|w| same(w)).is_some_and(|w| w.moved) {
+                continue;
+            }
             let far = |a: Cell, b: Cell| (a.0 - b.0).abs() + (a.1 - b.1).abs();
             let (ours, theirs) = (far(m.end, m.player).min(far(m.end, settled)), far(f.end, f.player));
             judged += 1;
             if ours > theirs.max(i32::from(f.sight)) + 1 {
-                off.push(format!("to be read: a person speaks from {ours} cells: person {} on {} at {},{}, the player at {},{}, on FireRed's maps {theirs}", f.who, f.map, m.end.0, m.end.1, m.player.0, m.player.1));
+                off.push(format!("wider floor: plays (a note, no fault: the made floor is wider than FireRed's): a person speaks from {ours} cells: person {} on {} at {},{}, the player at {},{}, on FireRed's maps {theirs}", f.who, f.map, m.end.0, m.end.1, m.player.0, m.player.1));
             }
             continue;
         }
@@ -158,7 +167,7 @@ fn a_walk_is_judged_by_where_it_ends() {
     let near = [turned(Cell(3, 3), Cell(3, 4), 0)];
     assert_eq!(walks_off(&[turned(Cell(8, 7), Cell(9, 8), 0)], &near, &door), (1, Vec::new()), "cornerwise");
     let off = walks_off(&[turned(Cell(8, 9), Cell(20, 18), 0)], &near, &door).1;
-    assert!(off[0].contains("speaks from 21 cells"), "{off:?}");
+    assert!(off[0].starts_with("wider floor: plays") && off[0].contains("speaks from 21 cells"), "{off:?}");
     assert_eq!(walks_off(&[turned(Cell(8, 6), Cell(8, 11), 4)], &[turned(Cell(3, 3), Cell(3, 4), 4)], &door), (1, Vec::new()), "within his sight");
     // As far as FireRed's own (ROUTE 23's badge guard calls from 8 cells).
     assert_eq!(walks_off(&[turned(Cell(11, 98), Cell(18, 98), 0)], &[turned(Cell(10, 94), Cell(2, 94), 0)], &door), (1, Vec::new()));
@@ -167,6 +176,12 @@ fn a_walk_is_judged_by_where_it_ends() {
     let late = Walk { who: 0xff, end: Cell(14, 20), player: Cell(14, 20), ..at(0, 0) };
     let fr = [came(Cell(3, 3), Cell(3, 4))];
     assert_eq!(walks_off(&[guide, late], &fr, &door), (1, Vec::new()));
+    // A step in place ahead of his walk up says nothing yet (S.S. ANNE: BLUE in the far door, then comes): the walk is judged.
+    let fr = [turned(Cell(3, 3), Cell(3, 4), 0), came(Cell(3, 3), Cell(3, 4))];
+    assert_eq!(walks_off(&[turned(Cell(35, 3), Cell(28, 11), 0), came(Cell(8, 7), Cell(8, 8))], &fr, &door), (1, Vec::new()));
+    // Two walks here that FireRed's run sees as one (Pallet: up to the lab's door, then in): the walk into the door is the last.
+    let two = [red(Cell(10, 6), Vec::new()), red(Cell(10, 4), Vec::new())];
+    assert_eq!(walks_off(&two, &[red(Cell(10, 3), Vec::new())], &warp), (1, Vec::new()));
 }
 
 /// Where the list says one of a scene's people (None is the player) is seen after it: any of the cells, or beside the player.
@@ -198,13 +213,50 @@ enum Verdict {
 
 const TAGGED: &str = "a box is tagged ";
 
+/// The reason of a scene whose start only the made world shuts: the game's fault (the layers'), whatever FireRed's run of it did.
+const SHUT: &str = "shut: ";
+
+/// The reasons of a press at a sign or a thing whose made cell is not as FireRed has it: the game's fault, whatever the runs did.
+const ON_FLOOR: &str = "sign on open floor";
+const THROUGH: &str = "walked through";
+
+/// A player presses A at a thing from the cell before it, with the thing's own cell shut. `theirs` and `ours` are the cells of
+/// the signs of one script on FireRed's map and the made one; `own` is where FireRed's cell goes on the made map. Where
+/// FireRed shuts every one of them, a made sign on open floor is a fault (the thing is walked up to and gives no answer), and
+/// so is a sign moved one cell off a cell of its own that is left open.
+fn sign_fault(theirs: &[Cell], their_floor: impl Fn(Cell) -> bool, ours: &[Cell], floor: impl Fn(Cell) -> bool, own: impl Fn(Cell) -> Cell) -> Option<String> {
+    if theirs.is_empty() || theirs.iter().any(|c| their_floor(*c)) {
+        return None;
+    }
+    if let Some(c) = ours.iter().find(|c| floor(**c)) {
+        return Some(format!("{ON_FLOOR}: the sign lies on {},{}, which is walked, and FireRed's cell is shut", c.0, c.1));
+    }
+    theirs.iter().map(|c| own(*c)).find(|c| floor(*c) && !ours.contains(c) && ours.iter().any(|o| (o.0 - c.0).abs() + (o.1 - c.1).abs() == 1))
+        .map(|c| format!("{THROUGH}: the thing's own cell {},{} is open beside its sign, and FireRed's is shut", c.0, c.1))
+}
+
+#[test]
+fn a_sign_on_open_floor_or_a_thing_walked_through_is_the_game_s_fault() {
+    let wall = |_: Cell| false;
+    // (the Mansion's statue: FireRed's sign on the statue's shut cell; ours laid one south, on floor, the statue's cell floor too)
+    let floor = |c: Cell| c == Cell(5, 17) || c == Cell(5, 18);
+    let why = sign_fault(&[Cell(2, 3)], wall, &[Cell(5, 18)], floor, |_| Cell(5, 17)).expect("on open floor");
+    assert!(why.starts_with(ON_FLOOR), "{why}");
+    let why = sign_fault(&[Cell(2, 3)], wall, &[Cell(5, 18)], |c| c == Cell(5, 17), |_| Cell(5, 17)).expect("walked through");
+    assert!(why.starts_with(THROUGH), "{why}");
+    assert_eq!(sign_fault(&[Cell(2, 3)], wall, &[Cell(5, 17)], |c| c == Cell(5, 18), |_| Cell(5, 17)), None, "the sign on the shut thing");
+    assert_eq!(sign_fault(&[Cell(2, 3)], |_| true, &[Cell(5, 18)], floor, |_| Cell(5, 17)), None, "FireRed's own sign is walked on");
+    let end = End::Failed(format!("{ON_FLOOR}: x"));
+    assert_eq!(verdict(&end, Some(&End::Failed("y".into()))), Verdict::GameFault);
+}
+
 /// `firered` is the same scene on FireRed's own maps, where it was played.
 fn verdict(made: &End, firered: Option<&End>) -> Verdict {
     match (made, firered) {
         (End::Ran(m), Some(End::Ran(f))) if differs(m, f).is_some() => Verdict::GameFault,
         (End::Ran(_), _) => Verdict::Played,
         (End::NotJudged(_), _) => Verdict::NotJudged,
-        (End::Failed(why), _) if why.starts_with(TAGGED) => Verdict::GameFault,
+        (End::Failed(why), _) if [TAGGED, SHUT, ON_FLOOR, THROUGH].iter().any(|r| why.starts_with(r)) => Verdict::GameFault,
         (End::Failed(m), Some(End::Failed(f))) if firereds_own_overlap(m, f) => Verdict::Played,
         // Two on a cell that FireRed does not have on that step, though its run stops on another pair: the made world's own.
         (End::Failed(m), Some(End::Failed(f))) if m.starts_with(OVERLAP) && f.starts_with(OVERLAP) => Verdict::GameFault,
@@ -749,6 +801,22 @@ fn a_ball_on_the_way_is_taken_up_and_a_thing_is_pressed_from_the_side_a_door_rea
 /// No way at all reaches our start while one reaches FireRed's.
 fn shut_only_on_ours(made: &Reached, firered: &Reached) -> bool {
     made.map == firered.map && !made.all.is_empty() && made.ways.is_empty() && !firered.ways.is_empty()
+}
+
+/// The end of a scene whose start the made world shuts while FireRed's own map reaches it.
+fn shut_end(made: &Reached, firered: &Reached, about: &str) -> Option<End> {
+    shut_only_on_ours(made, firered).then(|| End::Failed(format!("{SHUT}no door or edge of its place reaches the start, and FireRed's is reached: {about}")))
+}
+
+#[test]
+fn a_ball_firered_reaches_and_the_made_map_walls_off_is_the_games_fault() {
+    let room = |ways: &[&str]| Reached { map: "room".to_owned(), all: ["town".to_owned()].into(), ways: ways.iter().map(|w| w.to_string()).collect(), ..Reached::default() };
+    let end = shut_end(&room(&[]), &room(&["town"]), "the ball").expect("walled on ours alone");
+    for theirs in [End::Ran(Changes::default()), End::Failed("x".into())] {
+        assert_eq!(verdict(&end, Some(&theirs)), Verdict::GameFault);
+    }
+    assert!(line("ball", Verdict::GameFault, &end, None).starts_with("PROOF GAME FAULT ball | made: shut: "));
+    assert_eq!(shut_end(&room(&[]), &room(&[]), "the ball"), None, "a gate both have");
 }
 
 #[test]
@@ -1717,6 +1785,7 @@ fn unmet(expects: &[&str], seen: &Seen, flag: impl Fn(u16) -> bool, has: impl Fn
     expects.iter().find(|e| {
         let mut words = e.split_whitespace();
         let (what, a, b) = (words.next().unwrap_or(""), words.next().unwrap_or(""), words.next().unwrap_or(""));
+        let reach: i32 = words.next().and_then(|w| w.parse().ok()).unwrap_or(2);
         !match what {
             "flag" => u16::from_str_radix(a.trim_start_matches("0x"), 16).is_ok_and(&flag),
             "battle" => a.parse() == Ok(seen.battles),
@@ -1725,13 +1794,19 @@ fn unmet(expects: &[&str], seen: &Seen, flag: impl Fn(u16) -> bool, has: impl Fn
             "ran" => seen.ran.iter().any(|s| s.ends_with(a)),
             "said" => seen.said,
             "map" => seen.map == a,
-            // (`water 4`: a boat ends on water. `beside 3 4`: one is last seen within two cells of another: he boards it)
+            // (`water 4`: a boat ends on water. `beside 3 4`: one is last seen within two cells of another, or within a third
+            // number: he boards it. FireRed's own BILL ends three cells from where his ferry lies.)
             "water" => a.parse().is_ok_and(|id: u16| seen.wet.contains(&id)),
-            "beside" => a.parse().ok().zip(b.parse().ok()).and_then(|(x, y): (u16, u16)| seen.last.get(&x).zip(seen.last.get(&y))).is_some_and(|(p, q)| (p.0 - q.0).abs() + (p.1 - q.1).abs() <= 2),
+            "beside" => a.parse().ok().zip(b.parse().ok()).and_then(|(x, y): (u16, u16)| seen.last.get(&x).zip(seen.last.get(&y))).is_some_and(|(p, q)| (p.0 - q.0).abs() + (p.1 - q.1).abs() <= reach),
             "onward" => a.parse().is_ok_and(|id| !seen.turned.contains(&id)),
             _ => false,
         }
-    }).map(|e| format!("not so after it: {e}"))
+    }).map(|e| {
+        // (the cells an expectation read, so that a wrong figure and a wrong end are told apart)
+        let cells: Vec<String> = e.split_whitespace().skip(1).filter_map(|id| id.parse().ok()).filter_map(|id: u16| seen.last.get(&id).map(|c| format!("{id} at {},{}", c.0, c.1))).collect();
+        let cells = if e.starts_with("beside") || e.starts_with("water") { format!(" ({})", cells.join(", ")) } else { String::new() };
+        format!("not so after it: {e}{cells}")
+    })
 }
 
 #[test]
@@ -1741,6 +1816,7 @@ fn a_boat_is_on_water_and_is_boarded_beside_it() {
     let no = |e: &str, seen: &Seen| unmet(&[e], seen, |_| false, |_, _| false).is_some();
     assert!(!no("water 4", &seen) && no("water 3", &seen));
     assert!(no("beside 3 4", &seen), "three cells off");
+    assert!(!no("beside 3 4 3", &seen), "the reach the row names");
     let near: std::collections::HashMap<u16, Cell> = [(3, Cell(18, 7)), (4, Cell(19, 8))].into();
     assert!(!no("beside 3 4", &Seen { last: &near, ..seen }));
 }
@@ -1868,6 +1944,18 @@ fn steps_are_judged(world: &World) -> bool {
     world.laid.is_some()
 }
 
+/// `sign_fault` of the sign a talk's recipe names, on the two grids; None for a talk with a person.
+fn sign_as_laid(about: &str, place: &str, made: &World, firered: &World) -> Option<String> {
+    let name = about.split_once(" (press A)")?.0.split_once(": ")?.1;
+    let name = name.split_once(" [#").map_or(name, |n| n.0);
+    let (ours, theirs) = (made.maps.iter().find(|m| m.id == place)?, firered.maps.iter().find(|m| m.id == place)?);
+    if ours.npcs.iter().any(|n| n.script.ends_with(name)) {
+        return None;
+    }
+    let cells = |m: &firered_native_prototype::Map| signs_of(m.signs.iter().map(|s| (s.script.as_str(), s.at)), name);
+    sign_fault(&cells(theirs), |c| theirs.terrain_walkable(c), &cells(ours), |c| ours.terrain_walkable(c), |c| made.zone_cell(place, c))
+}
+
 /// The player is set before the sign (or thing of the map's header) a talk's recipe names, facing it from the side FireRed asks.
 fn go_to_the_sign(app: &mut App, name: &str) {
     let actors = &app.world().resource::<Field>().actors.actors;
@@ -1949,13 +2037,16 @@ fn tried(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     })
 }
 
-/// One walk a script gave: who, which movement, from where, and the end of the way the zone's layer gave in its place.
+/// One walk a script gave: who, which movement, from where, and the end of the way (steps) the zone's layer gave in its place.
 pub(super) fn walk_line(who: u16, movement: u32, from: Option<Cell>, way: Option<&[Cell]>) -> String {
     let who = if who == 0xff { "the player".to_owned() } else { format!("person {who}") };
     let cell = |c: Cell| format!("{},{}", c.0, c.1);
-    let from = from.map_or_else(|| "nowhere".to_owned(), cell);
-    let how = way.and_then(|w| w.last()).map_or_else(|| "as FireRed steps it".to_owned(), |&end| format!("on the layer's way to {}", cell(end)));
-    format!("WALK {who} movement {movement:#x} from {from} {how}")
+    let (start, from) = (from, from.map_or_else(|| "nowhere".to_owned(), cell));
+    let how = way.map(|w| match start {
+        Some(at) => format!("on the layer's way to {}", cell(w.iter().filter(|d| d.0 != i32::MIN).fold(at, |at, d| at.offset(*d)))),
+        None => "on the layer's way".to_owned(),
+    });
+    format!("WALK {who} movement {movement:#x} from {from} {}", how.unwrap_or_else(|| "as FireRed steps it".to_owned()))
 }
 
 /// The S.S. Anne after a scene that could move it: whether it sailed and whether her object is gone; None for a scene elsewhere.
@@ -2043,7 +2134,9 @@ fn recipe_of(start: &serde_json::Value) -> Result<serde_json::Value, String> {
         step["dex_owned"] = json!(n);
     }
     Ok(json!({"about": start["about"], "place": start["place"], "starter": "CHARMANDER", "money": 50000,
-        "party": [{"species": "SPECIES_CHARIZARD", "level": 70}], "steps": [step]}))
+        "party": [{"species": "SPECIES_CHARIZARD", "level": 70}],
+        // (the start's own steps stand after the conditions': the masters' list beats a dojo's trainers so)
+        "steps": std::iter::once(step).chain(start["steps"].as_array().into_iter().flatten().cloned()).collect::<Vec<_>>()}))
 }
 
 /// Every scene of `list` on the two grids: its id and verdict line.
@@ -2081,20 +2174,39 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         let stood_firered = STOOD.take();
         // (no door reaches our start and one reaches FireRed's: the made world's way is shut. Where FireRed's is shut too it is a gate
         // both have, a quiz door or a card key's, and the scene is judged)
-        if shut_only_on_ours(&stood_made, &stood_firered) {
+        let shut = shut_end(&stood_made, &stood_firered, about);
+        let walled = shut.is_some();
+        if let Some(end) = shut {
             println!("PROOF SHUT {spec} | {}", stood_made.floor);
-            on_made = End::NotJudged(format!("start not reachable from any door or edge of its place, and FireRed's is: {about}"));
+            on_made = end;
+        }
+        // (a press at a thing is played from before it as FireRed's map has it: the thing's own cell shut)
+        let place = recipe["place"]["map"].as_str().unwrap_or("");
+        let laid_off = firered.and_then(|g| sign_as_laid(about, place, &made.world, &g.world));
+        if let Some(why) = laid_off {
+            on_made = End::Failed(why);
         }
         // A row enters its trigger line at one cell; each other cell a player can step onto is entered too and held to the same.
-        if let (Some(theirs), false) = (&beside, matches!(on_made, End::NotJudged(_))) {
+        if let (Some(theirs), false) = (&beside, walled || matches!(on_made, End::NotJudged(_))) {
             for (x, y) in state_maker::other_line_cells(&spec, about, &made.world, &made.intro) {
                 let cell = format!("{name}@{x},{y}");
                 println!("PROOF RUN made {spec} entered at {x},{y}");
                 state_maker::ENTER_AT.set(Some((x, y)));
                 let end = tried(&spec, about, &[], made);
                 state_maker::ENTER_AT.set(None);
+                let walked = WALKED.take();
                 let tally = WALKS.get();
-                judge_walks(&cell, &WALKED.take(), &walked_firered, made, firered);
+                // FireRed's walks from its own cell of this line, where it has one: from another cell of the line it ends its walkers
+                // otherwise (ICEFALL CAVE: cornerwise of one from the third cell).
+                let place = recipe["place"]["map"].as_str().unwrap_or("");
+                let there = made.world.laid.as_ref().zip(firered).map(|(laid, ground)| (laid.firered_cell(place, Cell(x, y)), ground));
+                let walked_there = there.map(|(c, ground)| {
+                    state_maker::ENTER_AT.set(Some((c.0, c.1)));
+                    tried(&spec, about, &[], ground);
+                    state_maker::ENTER_AT.set(None);
+                    WALKED.take()
+                });
+                judge_walks(&cell, &walked, walked_there.as_deref().unwrap_or(&walked_firered), made, firered);
                 WALKS.set(tally);
                 STOOD.take();
                 let v = verdict(&end, Some(theirs));
@@ -2300,6 +2412,8 @@ fn the_story_is_played_scene_by_scene() {
 /// The game's own scenes are played from the conditions their people stand under, each kind of condition set as the game keeps it.
 #[test]
 fn a_start_told_by_its_conditions_is_made_a_recipe() {
+    let own = recipe_of(&serde_json::json!({"about": "a", "place": {}, "conditions": [], "steps": [{"beat": "beaten", "trainers": ["TRAINER_BLACK_BELT_HITOSHI"]}]})).unwrap();
+    assert_eq!(own["steps"][1]["trainers"][0], "TRAINER_BLACK_BELT_HITOSHI", "the start's own steps are kept: {own}");
     let start = serde_json::json!({"about": "a: OwnScene_A (press A)", "place": {"map": "pallet", "cell": [1, 1], "facing": [0, -1]}, "conditions": [
         {"flag": "FLAG_SYS_NATIONAL_DEX", "set": true}, {"flag": "FLAG_GAME_LEGEND_MEW", "set": false},
         {"var": "VAR_GAME_MEGA_GIFT_STEP", "op": "ge", "value": 1}, {"var": "VAR_GAME_MEGA_GIFT_STEP", "op": "lt", "value": 5},
@@ -3378,7 +3492,7 @@ fn the_hall_of_fame_is_gone_through() {
 
 #[test]
 fn a_walk_and_the_ship_are_said_in_a_line() {
-    let way = [Cell(2, 3), Cell(2, 4)];
+    let way = [Cell(1, 0), Cell(0, 1)];
     assert_eq!(walk_line(4, 9, Some(Cell(1, 3)), Some(&way)), "WALK person 4 movement 0x9 from 1,3 on the layer's way to 2,4");
     assert_eq!(walk_line(255, 9, None, None), "WALK the player movement 0x9 from nowhere as FireRed steps it");
     assert_eq!(ship_line("ssanne_exterior", true, Some(true)).as_deref(), Some("SHIP sailed, her object gone"));
