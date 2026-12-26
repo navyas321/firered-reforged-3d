@@ -2,6 +2,7 @@
 import json
 import os
 
+import pytest
 from PIL import Image
 
 from world import made_effects
@@ -237,3 +238,26 @@ def test_diamond_s_fall_is_read_from_the_unpacked_files_where_the_player_has_the
     (at / 'fxparticle').write_bytes(b'common')
     assert import_letsgo_world.diamond_fall(str(tmp_path), str(tmp_path / 'work'), print) == (b'prefab', [b'common'])
     assert import_letsgo_world.diamond_fall(str(tmp_path / 'none'), str(tmp_path / 'work'), print) is None
+
+
+def test_a_level_fall_block_is_said_and_every_zone_s_falls_are_still_written(tmp_path):
+    """The step Setup runs, to its end: the level place first by name, so the places after it are reached only if it goes on."""
+    (tmp_path / 'zones').mkdir()
+    flat = dict(_zone(), zone='a_flat', heights=[[150] * 5 for _ in range(5)])
+    for zone in (flat, dict(_zone(), zone='b_fall')):
+        (tmp_path / 'zones' / (zone['zone'] + '.json')).write_text(json.dumps(zone))
+    said = []
+    made_effects.add_falls(str(tmp_path), said.append)
+    read = lambda name: json.loads((tmp_path / 'zones' / (name + '.json')).read_text()).get('effects', [])
+    assert read('a_flat') == [] and [r['name'] for r in read('b_fall')] == [made_effects.FALL]
+    assert len(said) == 1 and 'a_flat' in said[0] and '(1, 1)' in said[0], said
+
+
+@pytest.mark.skipif(not os.environ.get('FIRERED_MADE_WORLD'), reason='set FIRERED_MADE_WORLD to a made world')
+def test_no_made_zone_stops_the_maker_at_its_falls():
+    top = os.path.join(os.environ['FIRERED_MADE_WORLD'], 'zones')
+    names = [f for f in sorted(os.listdir(top)) if f.endswith('.json')]
+    assert names
+    for f in names:
+        with open(os.path.join(top, f), encoding='utf-8') as fh:
+            made_effects.falls_rows(json.load(fh), lambda line: None)
