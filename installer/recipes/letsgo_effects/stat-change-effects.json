@@ -1,0 +1,7 @@
+{
+  "id": "stat-change-effects",
+  "areas": "all",
+  "changes": "Let's Go's own effects of a stat rising and falling are made",
+  "gains": "A Pokemon whose stat rises or falls shows Let's Go's arrows of light, not FireRed's stripes",
+  "at": "2.2.2"
+}

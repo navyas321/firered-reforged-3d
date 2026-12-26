@@ -1849,3 +1849,23 @@ def test_a_models_config_starts_its_own_motion_where_the_state_names_it_at_that_
              {'do': 'model_clip', 'at': 44, 'to': 44, 'handle': 4, 'file': 'made_cap.gfbanmcfg'},
              {'do': 'model_state', 'at': 44, 'to': 44, 'handle': 4, 'state': 'made_cap'}]
     assert made.lacks({'steps': steps, 'unread': []}, {}, {'made_cap.gfbmdl': 'made/models/made_cap.glb'}) == []
+
+
+def test_a_picture_the_emitters_program_squares_is_made_squared(tmp_path):
+    """Let's Go's smoke programs take the picture times itself for both the colour mix and the alpha: a puff a fifth of the way in is
+    a twenty-fifth. The one the shared picture's other wearers have stays as it was."""
+    from PIL import Image
+    from moves import lg_particles, lg_program
+    text = ('TEX.F R1.xyz, fragment.attrib[2], handle(D0.x), 2D;\nADD.F32 R0.xyz, fragment.attrib[0], -fragment.attrib[1];\n'
+            'MUL.F32 R2.xyz, R1, R1;\nMAD.F32 R1.xyz, R2, R0, fragment.attrib[1];\n')
+    assert lg_program.squares(text)
+    assert not lg_program.squares(text.replace('MUL.F32 R2.xyz, R1, R1;', 'MUL.F32 R2.xyz, R1, R0;'))
+    assert not lg_program.squares(None) and 'squared' in lg_particles.ON
+    os.makedirs(tmp_path / 'pictures')
+    Image.new('RGBA', (2, 1), (128, 128, 128, 128)).save(tmp_path / 'pictures' / 'puff.png')
+    puff = {'file': 'pictures/puff.png', 'across': 1, 'down': 1, 'frames': 1}
+    files = {'f.ptcl': [{'name': 'a', 'squared': True, 'picture': dict(puff)}, {'name': 'b', 'picture': dict(puff)}]}
+    made.lay(files, {}, str(tmp_path))
+    a, b = files['f.ptcl']
+    assert 'squared' not in a and b['picture']['file'] == 'pictures/puff.png'
+    assert Image.open(tmp_path / a['picture']['file']).getpixel((0, 0)) == (64, 64, 64, 64)

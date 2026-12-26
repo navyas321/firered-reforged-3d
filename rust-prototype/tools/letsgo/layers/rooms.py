@@ -71,6 +71,7 @@ def own(place, cells, walked, triggers=(), held=(), doors=None):
         return []
     theirs, ours, pair = paired(place, cells, walked, doors)
     wrong = {piece: room for room, piece in pair.items()}
+    northward = {"sign:%d,%d" % tuple(s["at"]) for s in place.get("signs", []) if s.get("facing") == "north"}
     out = []
     warps = [(tuple(w["at"]), "warp:%d,%d" % tuple(w["at"])) for w in place.get("warps", [])]
     for e in sorted(anchors.events(place), key=lambda e: e["id"]):
@@ -85,7 +86,19 @@ def own(place, cells, walked, triggers=(), held=(), doors=None):
                 cells[ident] = there
                 out.append(ident)
             continue
-        room, piece = of(at, theirs), of(tuple(cells[ident]), ours)
+        here = tuple(cells[ident])
+        wall_read = ident in northward and here not in walked      # read from its south side alone
+        if wall_read:
+            room, piece = of((at[0], at[1] + 1), theirs), {n for n, p in enumerate(ours) if (here[0], here[1] + 1) in p}
+            if len(room) == 1 and min(room) in pair and piece and pair[min(room)] not in piece:
+                way = min(((w, cells[i]) for w, i in warps if i in cells and min(room) in of(w, theirs)), key=lambda w: abs(w[0][0] - at[0]) + abs(w[0][1] - at[1]), default=None)
+                want = way and tuple(way[1][k] + at[k] - way[0][k] for k in (0, 1))
+                shut = {(a, b - 1) for a, b in ours[pair[min(room)]]} - set(walked) - {tuple(c) for i, c in cells.items() if i != ident}
+                if want and shut:
+                    cells[ident] = min(shut, key=lambda c: (abs(c[0] - want[0]) + abs(c[1] - want[1]), c[1], c[0]))
+                    out.append(ident)
+            continue
+        room, piece = of(at, theirs), of(here, ours)
         if len(room) != 1 or min(room) not in pair:
             continue
         room = min(room)
