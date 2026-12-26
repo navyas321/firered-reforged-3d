@@ -4598,9 +4598,13 @@ mod tests {
             let main = arc_view(&table, layout, 0., 0., &subjects);
             let others: Vec<Body> = (0..layout.count()).filter(|b| *b != user).map(|b| Body::new(layout.battler(b), heights[b], sizes[b].1)).chain(people.iter().copied()).collect();
             let side = if layout.double { side_view(Body::new(layout.battler(user), heights[user], sizes[user].1), layout.battler(target), &others, cards.as_ref()) } else { close_view(layout.battler(user), layout.battler(target), heights[user]) };
-            for class in classes {
-                let what = format!("{class:?} {sizes:?} {user} to {target} double {}", layout.double);
-                let keys = path_keys(class, layout, &heights, PathWho { user, target, lunge: 1.0 }, main, side, &others, cards.as_ref());
+            // The lunge's two ends (move_look::body_offsets): none (a move that only steps, casts or stands), and the whole way to
+            // striking distance by both models' sizes. It moves Contact's second key.
+            let apart = layout.battler(target) - layout.battler(user);
+            let whole = (apart.x.hypot(apart.z) - (0.35 * heights[user] + 0.35 * heights[target] + 0.25)).max(0.);
+            for (class, lunge) in classes.into_iter().flat_map(|c| if c == Class::Contact { vec![(c, 0.), (c, whole)] } else { vec![(c, 1.)] }) {
+                let what = format!("{class:?} {sizes:?} {user} to {target} double {} lunge {lunge}", layout.double);
+                let keys = path_keys(class, layout, &heights, PathWho { user, target, lunge }, main, side, &others, cards.as_ref());
                 for k in keys {
                     assert!(k.0.is_finite() && k.1.is_finite(), "{what}: a key is not finite");
                 }
