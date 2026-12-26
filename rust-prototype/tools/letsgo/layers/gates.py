@@ -7,13 +7,9 @@ import re
 
 import anchors
 import close
-import things
-import walks
-import zone_form
 
 PIECES = ("door", "wall", "curtain", "gimmick")  # the zone's object models that shut a way
 NEAR = 2
-MANSION = ("pokemon_mansion_1f", "pokemon_mansion_2f", "pokemon_mansion_3f", "pokemon_mansion_b1f")
 REACH = 4  # cells round the matched ones a gate is set in
 # What FireRed shows where Let's Go has no piece, by the place's second tileset: seat 2 makes it (nothing shuts unseen, nothing dropped).
 MAKES = {"cave": "rock_barrier", "mart": "counter", "vermilion_gym": "electric_beam", "silph_co": "shutter",
@@ -61,7 +57,7 @@ def _sides(doors, ground, warps):
     return [[what for room, what in told if beside(room, d)] for d in doors]
 
 
-def pair_doors(flags, walked, warps, own, ground, own_warps, some=False):
+def pair_doors(flags, walked, warps, own, ground, own_warps):
     """A key door stands in the room's own doorway. `flags`: {FireRed cell: the flag that opens it}; `walked` and `warps` ([(cell, the
     place it leads to)]) are FireRed's; `own` (doorways()), `ground` and `own_warps` the zone's. Each FireRed door takes the doorway whose two rooms read as its own (where their ways lead, how many doors they
     have), rooms that read alike by where the door lies in its own floor's span (FireRed's cells and the zone's differ in count).
@@ -69,7 +65,7 @@ def pair_doors(flags, walked, warps, own, ground, own_warps, some=False):
     doors = []
     for flag in sorted(set(flags.values())):
         doors += sorted(_joined(c for c, f in flags.items() if f == flag), key=min)
-    if not doors or not own or len(doors) != len(own) and not some:
+    if not doors or len(doors) != len(own):
         return {}
     theirs, ours = _sides(doors, walked, warps), _sides(own, ground, own_warps)
 
@@ -84,15 +80,9 @@ def pair_doors(flags, walked, warps, own, ground, own_warps, some=False):
     def far(d, o):
         return sum(abs(a - b) for a, b in zip(at(d, walked), at(o, ground)))
 
-    # each door one doorway and each doorway one door; with `some`, those over stay unpaired
-    fits = ([(i, j) for i, j in enumerate(p)] for p in itertools.permutations(range(len(own)), len(doors))) if len(doors) <= len(own) else \
-        ([(i, j) for j, i in enumerate(p)] for p in itertools.permutations(range(len(doors)), len(own)))
-    best = min(fits, key=lambda pairs: (sum(apart_by(theirs[i], ours[j]) for i, j in pairs), sum(far(doors[i], own[j]) for i, j in pairs)))
-    out = {}
-    for i, j in best:
-        row = {"cells": [list(x) for x in sorted(own[j], key=lambda x: (x[1], x[0]))]}
-        out.update({c: row for c in doors[i]})
-    return out
+    best = min(itertools.permutations(range(len(own))),
+               key=lambda p: (sum(apart_by(theirs[i], ours[j]) for i, j in enumerate(p)), sum(far(doors[i], own[j]) for i, j in enumerate(p))))
+    return {c: {"cells": [list(x) for x in sorted(own[best[i]], key=lambda x: (x[1], x[0]))]} for i, d in enumerate(doors) for c in d}
 
 
 def by_rooms(place, zone, opened, walked, zones_of):
@@ -105,16 +95,8 @@ def by_rooms(place, zone, opened, walked, zones_of):
     ground = {(x, z) for z, row in enumerate(zone.get("cells", ())) for x, c in enumerate(row) if c in ".~"}
     named_by = {z: m for m, zones in zones_of.items() for z in zones}
     own_warps = [(tuple(c), named_by.get(d["to"], d["to"])) for d in zone.get("doors", ()) for c in d["cells"]]
-    warps = [(tuple(w["at"]), w["map"]) for w in place.get("warps", ())]
-    shutters = doorways(zone.get("spots", ()), ground)
-    got = pair_doors(flags, walked, warps, shutters, ground, own_warps)
-    switch = {c: (o["flag"], o.get("set")) for c, o in opened.items() if "flag" in o and len(sides[o["flag"]]) > 1}
-    if switch:      # a switch gate is the door between two rooms: Let's Go's shutter between the same two wears it
-        theirs = {to for _, to in own_warps}
-        made = [at for at, to in warps if to not in theirs]      # a landing or door of ours says nothing of its room
-        rows = pair_doors(switch, walked, warps, shutters, ground, own_warps, some=True)
-        got.update({c: dict(row, made=made) for c, row in rows.items()})
-    return got
+    return pair_doors(flags, walked, [(tuple(w["at"]), w["map"]) for w in place.get("warps", ())], doorways(zone.get("spots", ()), ground),
+                      ground, own_warps)
 
 
 def together(piece, to, ground, pieces, taken, watched=()):
@@ -137,78 +119,6 @@ def together(piece, to, ground, pieces, taken, watched=()):
 
     best = min(tries, key=score)
     return {c: (c[0] + best[0], c[1] + best[1]) for c in piece}
-
-
-def passage(piece, to, ground, taken, span, marks=(), walked=frozenset()):
-    """A switch gate Let's Go has no shutter for: it fills a gap of our floor no wider than itself, wall to wall, whose shutting parts the floor;
-    where walls already part it, it stands against such a wall and parts nothing. -> {FireRed cell: zone cell} or None (none such)."""
-    wide, tall = len({x for x, _ in piece}), len({y for _, y in piece})
-    long_ = max(wide, tall)
-    mid = [sum(to[c][i] for c in piece) / len(piece) for i in (0, 1)]
-    near = lambda run: (abs(sum(c[0] for c in run) / len(run) - mid[0]) + abs(sum(c[1] for c in run) / len(run) - mid[1]), sorted(run))
-    pieces = _joined(ground)
-    wide_, tall_ = span
-
-    def onto(run):      # each cell of FireRed's gate to the run's cell in its own column (or row): a gate two deep shuts one row
-        along = 0 if len({x for x, _ in run}) > 1 or len(run) == 1 else 1
-        order = sorted({c[along] for c in piece})
-        return {c: run[min(order.index(c[along]), len(run) - 1)] for c in piece}
-    steps = ((1, 0), (0, 1))
-    gaps = []
-    for x, y in ground:
-        for dx, dy in steps:
-            if (x - dx, y - dy) in ground:
-                continue
-            run = []
-            while (x + dx * len(run), y + dy * len(run)) in ground:
-                run.append((x + dx * len(run), y + dy * len(run)))
-            ends = [(x - dx, y - dy), (x + dx * len(run), y + dy * len(run))]      # between two walls of the floor, not the grid's edge
-            if not all(0 <= a < wide_ and 0 <= b < tall_ for a, b in ends):
-                continue
-            if len(run) <= long_ and not set(run) & taken and len(_joined(ground - set(run))) > len(pieces):
-                gaps.append(run)
-    # it parts what FireRed's parts and nothing else: `marks` [(FireRed's cell, ours)] of everything laid
-    def apart(floor, cells):
-        parts_ = _joined(floor)
-        return [{i for i, p in enumerate(parts_) for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)) if (x + dx, y + dy) in p} for x, y in cells]
-
-    def parted(floor, shut, cells):
-        was, now = apart(floor, cells), apart(floor - shut, cells)
-        return {(i, j) for i in range(len(cells)) for j in range(i) if was[i] & was[j] and not now[i] & now[j]}
-    theirs = parted(set(walked) | set(piece), set(piece), [f for f, _ in marks]) if marks else set()
-    wrong = lambda run: len(theirs ^ parted(set(ground), set(run), [m for _, m in marks])) if marks else 0
-    if gaps and not marks:
-        return onto(sorted(min(gaps, key=lambda r: (len(r),) + near(r))))
-    other = {c: i for i, p in enumerate(pieces) for c in p}
-    walls = []      # runs along a wall that has another piece of the floor past it
-    for x, y in ground:
-        for dx, dy in steps:
-            run = [(x + dx * i, y + dy * i) for i in range(long_)]
-            if not all(c in ground and c not in taken for c in run):
-                continue
-            for side in ((dy, dx), (-dy, -dx)):
-                past = [(a + 2 * side[0], b + 2 * side[1]) for a, b in run]
-                if all((a + side[0], b + side[1]) not in ground for a, b in run) and (marks or all(other.get(c, other[run[0]]) != other[run[0]] for c in past)):
-                    if len(_joined(ground - set(run))) == len(pieces):
-                        walls.append(run)
-    if marks:      # fewest things parted otherwise than FireRed's, then a gap before a stretch of wall
-        both = [(0, r) for r in gaps] + [(1, r) for r in walls]
-        return onto(sorted(min(both, key=lambda t: (wrong(t[1]), t[0], len(t[1])) + near(t[1]))[1])) if both else None
-    if walls:
-        return onto(sorted(min(walls, key=near)))
-    return None
-
-
-def marks(place, cells):
-    """[(FireRed's cell, ours)] of every laid event, for passage()."""
-    at = {"npc:%d" % n["local_id"]: tuple(n["at"]) for n in place.get("npcs", [])}
-    out = []
-    for ident, made_ in cells.items():
-        kind, _, rest = ident.partition(":")
-        fr = at.get(ident) if kind == "npc" else tuple(map(int, rest.split(","))) if kind in ("sign", "hidden", "warp") else None
-        if fr:
-            out.append((fr, tuple(made_)))
-    return out
 
 
 def across(cells, ground):
@@ -318,96 +228,6 @@ def off_gates(layer, place, zone):
                 layer.get("spots", {}).pop(ident, None)
                 break
     return moved
-
-
-def mansion_shut(maps, field):
-    """{(pressed, floor): FireRed's cells shut in that state} of the Pokemon Mansion: at rest the layout's own, pressed what each floor's
-    switch sets."""
-    out = {}
-    for name, script in zip(MANSION, ("1F", "2F", "3F", "B1F")):
-        place, tiles = maps[name], {}
-        size = len(place["tiles"][0]), len(place["tiles"])
-        walks._explore(field, field["labels"]["PokemonMansion_EventScript_PressSwitch_" + script], (0, 0), None, {}, size, {}, set(), set(), tiles=tiles)
-        ground = zone_form.fr_grid(place)[0]
-        out[False, name] = {c for c in tiles if c not in ground}
-        out[True, name] = {c for c, bits in tiles.items() if (1 in bits) or (0 not in bits and c not in ground)}
-    return out
-
-
-def freed(layer, zone, ident, wanted):
-    """`ident` takes the nearest free floor that is walked to in every state FireRed reaches it (`wanted`: [our reached cells] of each), one
-    cell beside it or on it, shutting no way. -> (id, from, to), or None; changes layer["cells"]."""
-    cells = {i: tuple(c) for i, c in layer["cells"].items()}
-    shut = {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
-    walked = {(x, y) for y, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "."} | {tuple(c) for c in layer.get("open", [])}
-    walked -= {tuple(b["cell"]) for b in layer.get("blocked", [])} | shut
-    talk = lambda c: {(c[0] + dx, c[1] + dy) for dx, dy in anchors.STEPS}
-    others = {c for i, c in cells.items() if i != ident}
-    goals = {i: {c} if i.startswith("warp:") else talk(c) for i, c in cells.items() if i != ident}
-    floor = walked - {c for i, c in cells.items() if i != ident and i.startswith("npc:")}
-    x, y = cells[ident]
-    for c in sorted(walked - others, key=lambda c: (abs(c[0] - x) + abs(c[1] - y), c[1], c[0])):
-        if all(c in got and talk(c) & got for got in wanted) and not close.shuts_a_way(floor, goals, c):
-            old, layer["cells"][ident] = list(cells[ident]), list(c)
-            layer.get("spots", {}).pop(ident, None)
-            return ident, old, list(c)
-    return None
-
-
-def freed_of(world, maps, field, data):
-    """What FireRed reaches of the Mansion in a state of its switches, the made floors reach in that state: a ball or a sign that a gate of
-    ours (Let's Go's own shutter among them) shuts off where FireRed's leaves it free is moved to the side that is walked to. -> report
-    lines."""
-    import reach
-    if not all(n in maps for n in MANSION):
-        return []
-    _, _, zones, layers = things.read(world, data)
-    mine = [x for x in layers if x["firered"] in MANSION]
-    if not mine:
-        return []
-    targets = {(m, n["local_id"]) for m in MANSION for n in maps[m].get("npcs", [])}
-    cut = mansion_shut(maps, field)
-    states = []
-    for pressed in (False, True):
-        floors, jumps, starts = reach.their_world(maps, field, targets)
-        for n in MANSION:
-            floors[n] = (floors[n][0] - cut[pressed, n], floors[n][1])
-        theirs = reach.flood(floors, jumps, starts)
-        floors, jumps, starts = reach.our_world(maps, zones, layers, targets)
-        closed = {(x["zone"], tuple(c)) for x in layers for g in x.get("gates", [])
-                  if any(o.get("set", pressed) != pressed for o in g.get("opens", ())) or (g.get("shut") and not g.get("opens")) for c in g["cells"]}
-        ours = reach.flood({n: ({c for c in cells if (n, c) not in closed}, ledges) for n, (cells, ledges) in floors.items()}, jumps, starts)
-        states.append((theirs, ours))
-    out = []
-    for layer in mine:
-        name, zone = layer["firered"], layer["zone"]
-        npcs = {n["local_id"]: tuple(n["at"]) for n in maps[name].get("npcs", [])}
-        moved = []
-        for ident, cell in sorted(layer["cells"].items()):
-            kind, _, rest = ident.partition(":")
-            at = npcs.get(int(rest)) if kind == "npc" else tuple(map(int, rest.split(","))) if kind in ("sign", "hidden") else None
-            if at is None:
-                continue
-            here = reach.talked_from(tuple(cell))
-            wanted = [ours for theirs, ours in states if any((name, c) in theirs for c in reach.talked_from(at))]
-            if all(any((zone, c) in ours for c in here) for ours in wanted):
-                continue
-            got = freed(layer, zones[zone], ident, [{c for z, c in ours if z == zone} for ours in wanted])
-            if got:
-                moved.append(got)
-        if moved:
-            path = os.path.join(world, "layers", "%s.json" % zone)
-            with open(path, encoding="utf-8") as f:
-                raw = json.load(f)
-            for one in [raw] + raw.get("also", []):
-                if one.get("firered") == name:
-                    for ident, _, to in moved:
-                        one["cells"][ident] = to
-                        one.get("spots", {}).pop(ident, None)
-            with open(path, "w", encoding="utf-8", newline=chr(10)) as f:
-                json.dump(raw, f, separators=(",", ":"))
-            out += ["%s: %s reached again %s -> %s" % (zone, i, a, b) for i, a, b in moved]
-    return out
 
 
 def off_gates_of(world, maps):
@@ -529,7 +349,7 @@ def seen_and_shut(layer, zone):
     return sorted(set(out), key=str)
 
 
-def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watched=(), said=None, kept=(), marks=()):
+def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watched=(), said=None, kept=()):
     """`tiles`: {FireRed cell: the shut bits scripts set there}; `named`: [[FireRed x, y, zone x, z]]; `walked`: FireRed's walked cells.
     `kept`: [(FireRed cell, zone cell)] of doors and stairs: a gate lies over one only if the cell is its own in FireRed.
     A gate of more than one cell is laid as one, and `named` follows it: the script sets the cells the gate stands on.
@@ -539,10 +359,6 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
     ground = {(x, z) for z, row in enumerate(zone.get("cells", ())) for x, c in enumerate(row) if c in ".~"}
     doors = [tuple(s["cell"]) for s in zone["spots"] if s["kind"] == "object" and any(word in str(s.get("model")) for word in PIECES)]
     out, worn = [], set()
-    ways = {}
-    for o in (when or {}).values():
-        ways.setdefault(o.get("flag"), set()).add(o.get("set"))
-    switch = {c for c, o in (when or {}).items() if o.get("flag") is not None and len(ways[o["flag"]]) > 1}
     while changed:
         piece = [min(changed)]
         changed.discard(piece[0])
@@ -558,16 +374,7 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
                 if (n[0], n[1]) in piece:
                     n[2], n[3] = own[min(sorted(piece).index((n[0], n[1])), len(own) - 1)]
             to.update({c: own[min(i, len(own) - 1)] for i, c in enumerate(sorted(piece))})
-        lone = not row and set(piece) <= switch      # no shutter of Let's Go's: its own piece, in the gap, borrowing none
-        rows_ = zone.get("cells") or [""]
-        gap = passage(piece, to, ground, {z for c, z in to.items() if c not in piece} | {z for at, z in kept if at not in piece},
-                      (len(rows_[0]), len(rows_)), marks, walked) if lone else None
-        if gap:
-            for n in named:
-                if (n[0], n[1]) in gap:
-                    n[2], n[3] = gap[(n[0], n[1])]
-            to.update(gap)
-        elif len(piece) > 1 and not exact and not row:
+        if len(piece) > 1 and not exact and not row:
             moved = together(piece, to, ground, doors, {z for c, z in to.items() if c not in piece} | {z for at, z in kept if at not in piece}, watched)
             for n in named:
                 if (n[0], n[1]) in moved:
@@ -579,7 +386,7 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
         gate = {"cells": [list(c) for c in cells], "model": None}
         if row and row.get("drawn") is False:
             pass
-        elif near and not lone and min(near)[0] <= (0 if row else NEAR):
+        elif near and min(near)[0] <= (0 if row else NEAR):
             s = min(near)[2]
             gate.update(model=s["model"], spot=s["id"], at=s.get("at"), turn=s.get("turn", 0))
             door = [c for way in doorways([s], ground) for c in way]
@@ -593,7 +400,7 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
                         to[n[0], n[1]] = (n[2], n[3])
         else:
             gate["make"] = made(tilesets)
-        if not row and not gap and gate.get("spot") not in worn and (gate.get("make") in ("shutter", "electric_beam") or "door" in str(gate.get("model"))):      # a beam shuts the whole way it stands in
+        if not row and gate.get("spot") not in worn and (gate.get("make") in ("shutter", "electric_beam") or "door" in str(gate.get("model"))):      # a beam shuts the whole way it stands in
             gate["cells"] = [list(c) for c in across(cells, ground)]
         if len(piece) > 1 and not row:
             posts(tiles, named, piece, to, ground, walked)
