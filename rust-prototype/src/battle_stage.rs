@@ -5584,7 +5584,7 @@ mod tests {
 
     /// The double's places are the design's: partners 2.0 m apart, the player's right one 0.4 m nearer the camera and the foe's right
     /// 0.4 m farther, each foe person 2.3 m behind its Pokemon and 0.3 m outward, RED 2.3 m behind his row; and from the double's eye
-    /// the four stand across the picture in order, none covering another (-0.37, +0.41 and -0.18, +0.19 of the half-width at 16:9).
+    /// the four stand across the picture in order, none covering another (-0.37, +0.41 and -0.15, +0.16 of the half-width at 16:9; the foes stand 5.4 m from the player's, as Let's Go's do, so nearer the middle).
     #[test]
     fn a_doubles_places_are_the_designs_and_no_pokemon_covers_another() {
         let layout = Layout { double: true, pair: true, frame: Frame::STAGE };
@@ -5600,7 +5600,7 @@ mod tests {
         assert!((layout.person(0) - STAGE).z - at(0).z - 2.3 < 2e-3);
         let eye = layout.eye();
         let across: Vec<f32> = (0..4).map(|b| (layout.battler(b).x - eye.x) / ((eye.z - layout.battler(b).z) * 0.683)).collect();
-        assert!((across[0] + 0.37).abs() < 0.01 && (across[2] - 0.41).abs() < 0.01 && (across[1] - 0.19).abs() < 0.01 && (across[3] + 0.18).abs() < 0.01, "{across:?}");
+        assert!((across[0] + 0.37).abs() < 0.01 && (across[2] - 0.41).abs() < 0.01 && (across[1] - 0.156).abs() < 0.01 && (across[3] + 0.149).abs() < 0.01, "{across:?}");
         // Left to right on the screen: 0, 3, 1, 2 (the player's left, the foe's right, the foe's left, the player's right), no two
         // of them closer than 0.05 of the half-width.
         let mut sorted = across.clone();
