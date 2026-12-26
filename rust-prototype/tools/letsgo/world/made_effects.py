@@ -90,6 +90,44 @@ def foot_rows(row):
     return [dict(name=FALL_FOOT, file=FALL_FILE, at=[x + i + 0.5, foot_y, foot_z], turn=0.0, scale=[1, 1, 1]) for i in range(row['wide'])]
 
 
+# Where Diamond's files are at hand, its own outdoor fall (`ef_f_bg_waterfall_01`, read by moves/bd_particles.field): every part at its
+# own size, only the sheet laid from the foot line to the top line.
+SHEET_WIDE, SHEET_HIGH = 3.0, 4.75      # its sheet, in cells
+FRAMES = 30      # Diamond's frames a second (moves/FORM.md `rate`)
+
+
+def diamond_over(parts, wide, drop, long_):
+    """Diamond's parts over a block `wide` by `long_` cells that drops `drop`, about the block's middle at the foot's height, in the
+    particles' units. Sheet (`base*`): upright in the file, laid on the slope from the foot line (south) to the top line (north); the lip
+    (`edge`) hangs on the top line, the wave lies level from the foot line, the rest stands at the foot, as far in front of it as the file
+    stands it behind its root. A wider fall takes the whole set again, round(wide / 3) times, each scaled across to fit.
+    A READING OF OURS: a part's picture runs toward the foot at the fastest of its controller's scrolls down the picture (the file has two
+    lists for each picture, taken as where it starts and how fast it moves)."""
+    copies = max(1, round(wide / SHEET_WIDE))
+    across = wide / (SHEET_WIDE * copies)
+    foot, top = long_ * 50, -long_ * 50
+    out = []
+    for i in range(copies):
+        middle = (-wide / 2 + wide * (i + 0.5) / copies) * 100
+        for part in parts:
+            e = {k: v for k, v in part.items() if k not in ('at', 'scroll')}
+            if 'mesh' in part:
+                if part['name'].startswith('base'):
+                    up = lambda y: (y / 100 + SHEET_HIGH / 2) / SHEET_HIGH      # 0 at its foot, 1 at its top
+                    pos = [[x * across + middle, up(y) * drop * 100, foot - up(y) * long_ * 100] for x, y, _ in part['mesh']['pos']]
+                else:
+                    y0, z0 = (drop * 100, top) if part['name'] == 'edge' else (0.0, foot)
+                    pos = [[x * across + middle, y + y0, z + z0] for x, y, z in part['mesh']['pos']]
+                e['mesh'] = dict(part['mesh'], pos=[[round(c, 4) + 0.0 for c in p] for p in pos])
+                speed = max((abs(v) for _u, v in part.get('scroll', [[], []])[1]), default=0.0)
+                if speed:
+                    e['slide'] = [[1.0, 1.0, 0.0, round(speed / FRAMES, 4)]]
+            else:
+                e['path'] = [[0, middle + 0.0, 0.0, round(foot - part['at'][2] * 100, 4) + 0.0]]
+            out.append(e)
+    return out
+
+
 def add_falls(world):
     """Each zone file's falls, placed once: a second run changes nothing."""
     top = os.path.join(world, 'zones')

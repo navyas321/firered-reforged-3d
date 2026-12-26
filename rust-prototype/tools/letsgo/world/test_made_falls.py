@@ -126,3 +126,37 @@ def test_a_field_prefab_s_parts_say_their_mesh_their_place_their_blend_and_their
     assert [(min(c), max(c)) for c in zip(*base['mesh']['pos'])] == [(-1.5, 1.5), (-2.375, 2.375), (0.0, 0.0)]
     assert base['scroll'] == [[[0.0, 1.5], [0.0, -0.5]], [[0.1, 0.0], [0.0, -3.0]]]
     assert splash['at'] == [0.0, 0.0, -0.4] and 'scroll' not in splash
+
+
+def _diamond():
+    """Diamond's parts in small, as `bd_particles.field` says them (mesh units: a hundredth of a cell; its sheet stands upright)."""
+    quad = lambda x0, x1, y0, y1, z0, z1: dict(pos=[[x0, y0, z0], [x1, y0, z0], [x0, y1, z1], [x1, y1, z1]], uv=[[0, 0]] * 4, tris=[0, 1, 2, 1, 3, 2], alpha=[1.0] * 4)
+    scroll = [[[0.0, 0.0], [0.0, 1.5]], [[0.0, 0.1], [0.0, -3.0]]]
+    return [dict(name='base', draw='mesh', at=[0, 0, 0], scroll=scroll, mesh=quad(-150, 150, -237.5, 237.5, 0, 0)),
+            dict(name='edge', draw='mesh', at=[0, 0, 0], mesh=quad(-150, 150, -58, 0, 0, 68)),
+            dict(name='wave', draw='mesh', at=[0, 0, 0], mesh=quad(-150, 150, 0, 0, 0, 227)),
+            dict(name='splash', at=[0, 0, -0.4]), dict(name='mist', at=[0, 0, 0])]
+
+
+def _box(e):
+    return [(min(c), max(c)) for c in zip(*e['mesh']['pos'])]
+
+
+def test_diamond_s_sheet_is_laid_from_the_top_line_to_the_foot_line_and_runs_down():
+    base = made_effects.diamond_over(_diamond(), 3, 1.5, 3)[0]
+    assert _box(base) == [(-150.0, 150.0), (0.0, 150.0), (-150.0, 150.0)]
+    assert {(round(y), round(z)) for _, y, z in base['mesh']['pos']} == {(0, 150), (150, -150)}
+    (across, down, u, v), = base['slide']
+    assert (across, down, u) == (1.0, 1.0, 0.0) and v == round(3.0 / 30, 4), 'the fastest of its scrolls, toward the foot'
+
+
+def test_diamond_s_lip_and_foot_wave_keep_their_own_size_and_go_to_their_lines():
+    got = {e['name']: e for e in made_effects.diamond_over(_diamond(), 3, 1.5, 3)}
+    assert _box(got['edge']) == [(-150.0, 150.0), (92.0, 150.0), (-150.0, -82.0)], 'on the top line, unscaled'
+    assert _box(got['wave']) == [(-150.0, 150.0), (0.0, 0.0), (150.0, 377.0)], 'level on the lower water from the foot line'
+    assert got['splash']['path'] == [[0, 0.0, 0.0, 190.0]] and got['mist']['path'] == [[0, 0.0, 0.0, 150.0]]
+
+
+def test_a_wider_fall_is_diamond_s_sheet_more_than_once():
+    got = [e for e in made_effects.diamond_over(_diamond(), 7, 1.5, 3) if e['name'] == 'base']
+    assert [_box(e)[0] for e in got] == [(-350.0, 0.0), (0.0, 350.0)]
