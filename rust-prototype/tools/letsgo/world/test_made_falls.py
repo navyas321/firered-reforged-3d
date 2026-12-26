@@ -22,8 +22,8 @@ def _zone():
 def test_a_fall_s_row_says_where_it_tops_and_lands():
     """The block's two lines, from the water above (north edge) to the water below (south edge); nothing of the file is stretched."""
     rows = made_effects.falls_rows(_zone())
-    assert [(r['name'], r['file'], r['at'], r['turn']) for r in rows] == [(made_effects.FALL, made_effects.FALL_FILE, [2.5, 1.5, 2.5], 0.0)]
-    assert (rows[0]['top'], rows[0]['foot'], rows[0]['wide'], rows[0]['scale']) == ([3.0, 1.0], [1.5, 4.0], 3, [1, 1, 1])
+    assert [(r['name'], r['file'], r['at'], r['turn']) for r in rows] == [(made_effects.FALL, made_effects.FALL_FILE, [2.5, round(1.5 + made_effects.LIFT, 4), 2.5], 0.0)]
+    assert (rows[0]['top'], rows[0]['foot'], rows[0]['wide'], rows[0]['scale']) == ([round(3.0 + made_effects.LIFT, 4), 1.0], [round(1.5 + made_effects.LIFT, 4), 4.0], 3, [1, 1, 1])
     assert made_effects.falls_rows(dict(_zone(), floor=['ggggg'] * 5)) == []
 
 
@@ -85,7 +85,7 @@ def test_let_s_go_s_sheets_lie_on_a_flat_face_over_the_fall_cells_and_nowhere_el
 def test_the_cave_fall_s_three_foot_emitters_stand_once_per_foot_cell():
     row = made_effects.falls_rows(_zone())[0]
     got = made_effects.foot_rows(row)
-    assert [r['at'] for r in got] == [[1.5, 1.5, 4.0], [2.5, 1.5, 4.0], [3.5, 1.5, 4.0]]
+    assert [r['at'] for r in got] == [[x, round(1.5 + made_effects.LIFT, 4), 4.0] for x in (1.5, 2.5, 3.5)]
     assert {(r['name'], r['file']) for r in got} == {(made_effects.FALL_FOOT, made_effects.FALL_FILE)}
     records = [_sheet('basecolor'), dict(name='waterfall'), dict(name='float_tubu'), dict(name='hamon')]
     assert [e['name'] for e in made_effects.foot_of(records)] == ['waterfall', 'float_tubu', 'hamon']

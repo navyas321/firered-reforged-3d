@@ -16,7 +16,7 @@ def rock_fall():
 
 def test_a_fall_out_of_the_rock_tops_and_lands_on_its_own_edges():
     rows = made_effects.falls_rows(rock_fall())
-    assert len(rows) == 1 and (rows[0]['top'][0], rows[0]['foot'][0]) == (1.5, 0.0), rows
+    assert len(rows) == 1 and (rows[0]['top'][0], rows[0]['foot'][0]) == (round(1.5 + made_effects.LIFT, 4), made_effects.LIFT), rows
 
 
 def test_the_fall_step_runs_to_its_end_over_a_lifted_fall_a_rock_fall_and_one_it_cannot_serve(tmp_path):

@@ -17,6 +17,9 @@ BATTLE_PARTICLES = 'bin/battle/waza/particle'
 FALL = 'ef_env_cave_water_fall'
 FALL_FILE = 'bin/field/effect/particle/ef_env_cave/ef_env_cave_water.ptcl'
 SHEET = (0.1062, 0.388, 0.2774)      # its sheet as the file places it, in cells: wide, tall, long (its mesh at the particles' unit)
+# The made slope under a fall runs on the very plane from the top line to the foot line, and the shore beside the foot stands over its
+# water: a fall on that plane was drawn inside the ground and not seen. Our own figure, cells.
+LIFT = 0.15
 
 
 def falls_rows(zone, log=print):
@@ -48,6 +51,7 @@ def falls_rows(zone, log=print):
         if top <= foot:
             log('world: %s: the fall cells at (%d, %d) lie level: no falling water there' % (zone.get('zone'), min(xs), min(zs)))
             continue
+        top, foot = round(top + LIFT, 4), round(foot + LIFT, 4)
         rows.append(dict(name=FALL, file=FALL_FILE, at=[min(xs) + wide / 2, round(foot, 4), min(zs) + long_ / 2], turn=0.0, scale=[1, 1, 1],
                          top=[round(top, 4), float(min(zs))], foot=[round(foot, 4), float(max(zs) + 1)], wide=wide))
     return rows

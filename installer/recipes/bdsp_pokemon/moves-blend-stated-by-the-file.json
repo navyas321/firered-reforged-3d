@@ -1,0 +1,7 @@
+{
+  "id": "moves-blend-stated-by-the-file",
+  "areas": ["moves"],
+  "changes": "Some parts of Brilliant Diamond's effects name a blend of their own, which was not read, so their whole move kept the plain look. Two such blends are now read and laid as the files' shader states them: the picture taken away from what is behind it, and the colour times itself. DOOM DESIRE is made through this.",
+  "gains": "DOOM DESIRE drawn as Brilliant Diamond draws it",
+  "at": "2.2.2"
+}

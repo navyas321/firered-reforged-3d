@@ -81,6 +81,46 @@ mod tests {
     use crate::battle_director::{self, Beat, Player};
     use firered_native_prototype::show::ShowEvent;
 
+    /// The drawing itself, a battle's frames: with rain set the standing effect's drops are born at the field's middle, on
+    /// entities of the weather's own; with no weather, or battle scenes off, none. (The made file is a made-up one; the game
+    /// takes a folder's made files once, and no other test takes any.)
+    #[test]
+    fn rain_set_in_a_battle_is_drawn_at_the_fields_middle() {
+        use crate::made_material::{Bend, TwoColour};
+        use firered_native_prototype::big_moments::Scenes;
+        let dir = std::env::temp_dir().join(format!("weather-drawn-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects")).expect("folder");
+        std::fs::write(dir.join("letsgo_effects/weather.json"), r#"{"effects":{"rain":{"emitters":[{"name":"drop","count":1.0,"every":1,"duration":1000,"life":30,"loop":true,"blend":"over","picture":{"file":"a.png","across":1,"down":1,"frames":1}}]}}}"#).expect("file");
+        made_move::install(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        let drops = |kind: u8, scenes: Scenes| {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(500)));
+            app.init_asset::<Image>().init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<TwoColour>().init_asset::<Bend>();
+            let world = app.world_mut();
+            let kit = world.resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| world.resource_scope(|_, mut images: Mut<Assets<Image>>| crate::move_kit::Kit::new(&mut meshes, &mut images)));
+            world.insert_resource(kit);
+            let mut director = battle_director::Director::default();
+            (director.player.weather, director.player.battle_scenes) = (kind, scenes);
+            let mut screen = battle_screen::Screen::new(true);
+            screen.active = true;
+            let layout = battle_stage::Layout::of(&screen);
+            let middle = (layout.battler(0) + layout.battler(1)) * 0.5;
+            app.insert_resource(director).insert_resource(screen).add_systems(Update, draw);
+            app.world_mut().spawn((crate::SceneCamera, Transform::from_xyz(0., 5., 10.)));
+            for _ in 0..3 {
+                app.update();
+            }
+            let mut born = app.world_mut().query_filtered::<&Transform, With<Weathered>>();
+            born.iter(app.world()).map(|t| t.translation.distance(middle)).collect::<Vec<_>>()
+        };
+        let rain = drops(2, Scenes::Full);
+        assert!(!rain.is_empty() && rain.iter().all(|far| *far < 1.), "drops at the field's middle: {rain:?}");
+        assert!(drops(0, Scenes::Full).is_empty(), "no weather");
+        assert!(drops(2, Scenes::Off).is_empty(), "battle scenes off");
+    }
+
     #[test]
     fn one_weathers_switch_turns_off_that_weather_alone() {
         use battle_director::weather_held;

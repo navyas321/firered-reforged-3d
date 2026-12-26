@@ -493,7 +493,7 @@ def test_the_material_says_how_the_two_colours_and_the_picture_combine():
         e = bd_particles.emitter('made', system(CustomDataModule=custom()), {'_ColorTextureExpression': float(expression)})
         assert (e['combine'], 'colour_2' in e) == (word, second)
     assert 'combine' in bd_particles.emitter('made', system(), {'_ColorTextureExpression': 4.0})['unread']
-    assert 'blend pair' in bd_particles.emitter('made', system(), {'_SrcColor': 3.0, '_DestColor': 10.0})['unread']  # (1, 1) is read since the design's section 8
+    assert 'blend pair' in bd_particles.emitter('made', system(), {'_SrcColor': 2.0, '_DestColor': 6.0})['unread']  # a pair no word names: (3, 10) is read since the shader's pass states it
 
 
 def test_a_mesh_particles_whole_start_turn_and_the_velocity_module_are_read():
@@ -514,7 +514,11 @@ def test_a_blend_is_read_from_its_pair_and_its_op():
     assert (of(1, 0)['blend'], of(1, 0)['solid']) == ('over', True)
     assert (of(1, 10)['blend'], of(1, 10)['premultiplied']) == ('over', True)
     assert (of(1, 1)['blend'], of(1, 1)['solid']) == ('add', True)
-    assert 'blend pair' in of(3, 10)['unread'] and 'blend pair' in of(5, 10, 2)['unread']
+    # the particle shader's pass takes its blend from these three numbers: two pairs more, said by name
+    for pair, word in (((3, 10), 'squared'), ((5, 10, 2), 'reverse')):
+        e = of(*pair)
+        assert (e['blend'], 'unread' in e) == (word, False), pair
+    assert 'blend pair' in of(2, 6)['unread'] and 'blend pair' in of(5, 0)['unread']      # asks an alpha test too
 
 
 def test_a_grid_that_is_not_stretched_is_as_said_whatever_its_cells_shape():
@@ -564,6 +568,23 @@ def test_a_lets_go_child_emitter_says_whose_it_is_when_it_starts_and_what_it_tak
     assert two['born_of'] == {'emitter': 0, 'at': 0.6, 'inherit': ['rotation', 'colour']} and (two['every'], two['duration']) == (5, 20)
     plain = lg_particles.read(vfxb(parent, block(ints=[(0x7f8, 100)])))[1]
     assert plain['born_of'] == {'emitter': 0, 'at': 1.0, 'inherit': []}
+
+
+def test_a_lets_go_child_that_takes_its_parents_size_is_that_large(monkeypatch):
+    """The byte at 0x7d9 (between the velocity's and the turn's): the child is as large as its parent's particle, times the rate at
+    0x7ec, and grows with it from there; its own size is not read (CONFUSION's ring at the hit, one unit across of its own, is the
+    ball's; LEECH SEED's glint, a hundred of its own, is its grain's)."""
+    parent = block(floats=[(0x9c0, 40.0), (0x9c4, 30.0), (0x9c8, 40.0)], ints=[(0x8b8, 20)])
+    takes = lambda own: block(floats=[(0x9c0, own), (0x9c4, own), (0x9c8, own), (0x7ec, 0.5)], ints=[(0x7f8, 60)], bytes_=[(0x7d9, 1)])
+    for own in (1.0, 100.0):
+        two = lg_particles.read(vfxb(parent, takes(own)))[1]
+        assert two['size'] == [20.0, 15.0, 20.0] and two['born_of']['inherit'] == ['size'], own
+    without = block(floats=[(0x9c0, 1.0), (0x9c4, 1.0), (0x9c8, 1.0), (0x7ec, 0.5)], ints=[(0x7f8, 60)])
+    two = lg_particles.read(vfxb(parent, without))[1]
+    assert two['size'] == [1.0, 1.0, 1.0] and two['born_of']['inherit'] == []
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'child_size'})
+    two = lg_particles.read(vfxb(parent, takes(100.0)))[1]
+    assert two['size'] == [100.0, 100.0, 100.0] and two['born_of']['inherit'] == []
 
 
 def test_a_sub_emitters_child_says_whose_particles_it_is_born_of():
@@ -1205,6 +1226,20 @@ def test_a_primitive_colour_is_said_unread_where_the_colour_is_the_particles_own
     assert unread == set()
 
 
+def test_a_primitive_colour_of_the_alpha_dims_by_the_particles_own_alpha():
+    # the shader's own name for channel 3 is ALPHA (`_COLORPRIMITIVECHANNEL_ALPHA`): the particle's alpha stands where its colour would
+    e, unread = {'own_colours': True, 'tint': [[0.0, 1.0, 0.2, 0.2]], 'tint_alpha': [[0.0, 0.5], [1.0, 0.0]]}, set()
+    bd_particles.primitive(e, {'_ColorPrimitiveChannel': 3.0}, unread)
+    assert not unread and e['tint'] == [[0.0, 0.5, 0.5, 0.5], [1.0, 0.0, 0.0, 0.0]] and e['tint_alpha'] == [[0.0, 0.5], [1.0, 0.0]]
+    plain, unread = {'own_colours': True}, set()
+    bd_particles.primitive(plain, {'_ColorPrimitiveChannel': 3.0}, unread)
+    assert not unread and 'tint' not in plain
+    for floats in ({'_ColorPrimitiveChannel': 3.0, '_ColorPrimitiveExpression': 1.0}, {'_ColorPrimitiveChannel': 3.0}):
+        other, unread = {} if floats.get('_ColorPrimitiveExpression') is None else {'own_colours': True}, set()
+        bd_particles.primitive(other, floats, unread)
+        assert unread == {'primitive colour'}, floats
+
+
 def test_the_reader_reads_a_primitive_colour_of_one():
     both = custom(color0={'minMaxState': 0, 'maxColor': one_colour(0.8, 0.6, 0.4), 'maxGradient': white_gradient()})
     e = bd_particles.emitter('made', system(CustomDataModule=both), {'_ColorTextureExpression': 2.0, '_ColorPrimitiveChannel': 1.0})
@@ -1227,6 +1262,15 @@ def test_an_added_primitive_colour_takes_the_pictures_colour_away_and_holds_wher
         e, unread = dict({'colour': [[0.0, 1.0, 1.0, 1.0]], 'own_colours': True}, **other), set()
         bd_particles.primitive(e, {'_ColorPrimitiveExpression': 1.0}, unread)
         assert unread == {'primitive colour'} and e['colour'] == [[0.0, 1.0, 1.0, 1.0]], other
+
+
+def test_a_white_tint_is_no_tint_to_an_added_primitive_colour():
+    """A colour over life that only fades the alpha is written as a tint of white: the particle's colour is white, and one is added."""
+    e = {'colour': [[0.0, 1.0, 0.5, 0.0]], 'combine': 'mix', 'own_colours': True,
+         'tint': [[0.0, 1.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0]], 'tint_low': [[0.0, 1.0, 1.0, 1.0]]}
+    unread = set()
+    bd_particles.primitive(e, {'_ColorPrimitiveExpression': 1.0}, unread)
+    assert unread == set() and e['colour'] == [[0.0, 2.0, 1.5, 1.0]]
 
 
 def test_a_scenes_emitter_says_its_speed_outward_and_how_much_of_it_is_chance():
@@ -1392,3 +1436,57 @@ def test_a_cards_hang_is_half_the_offset_word_and_can_be_switched_off(monkeypatc
     assert 'pivot' not in lg_particles.emitter('made', block())
     monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'card_hang'})
     assert 'pivot' not in lg_particles.emitter('made', b)
+
+
+def test_the_program_says_about_the_middle():
+    """The vertex program takes half a picture off the place before the file's times and puts it back after; another only multiplies."""
+    head = 'LDC.F32X4 R3, buf6[736];\n'
+    middle = head + 'MAD.F32 R0.y, R4, R0, {-0.5, 0, 0, 0}.x;\nMAD.F32 R0.y, R0, R0.w, -R2;\nADD.F32 result.attrib[2].y, R0, {0.5, 0, 0, 0}.x;\n'
+    corner = head + 'MUL.F32 R0.y, R4, R0;\nMAD.F32 result.attrib[2].y, R0, R0.w, -R2;\n'
+    assert lg_program.about_middle(middle) and not lg_program.about_middle(corner)
+    assert not lg_program.about_middle(None) and not lg_program.about_middle(middle.replace('736', '720'))
+    assert not lg_program.about_middle(middle, 816)
+
+
+def test_mesh_parts_born_together_say_whose_chance_turn_is_theirs(monkeypatch):
+    """Mesh parts of one file with the same birth numbers and the same turn by chance: each after the first says the first
+    (the grouping is this game's reading; no seed word of the file's was found)."""
+    part = lambda **more: dict({'mesh': {}, 'count': 1.0, 'every': 4, 'delay': 0, 'duration': 20, 'life': 5}, **more)
+    turned = block(floats=[(0x718, 6.283)])
+    still = block()
+    out = [part(), part(), part(life=6), {k: v for k, v in part().items() if k != 'mesh'}, part()]
+    lg_particles.born_together(out, [turned, turned, turned, turned, still])
+    assert [e.get('turns_with') for e in out] == [None, 0, None, None, None]
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'born_together'})
+    out = [part(), part()]
+    lg_particles.born_together(out, [turned, turned])
+    assert [e.get('turns_with') for e in out] == [None, None]
+
+
+def test_the_reader_asks_which_parts_are_born_together(monkeypatch):
+    asked = []
+    monkeypatch.setattr(lg_particles, 'born_together', lambda out, blocks: asked.append((len(out), [len(b) for b in blocks])))
+    lg_particles.read(vfxb(block(), block()))
+    assert asked == [(2, [lg_particles.BLOCK] * 2)]
+
+
+def test_times_a_parts_own_program_never_reads_are_not_applied():
+    """A mesh's program takes each picture's times from that picture's own set; a set it never takes lays its picture once."""
+    slide = lambda: {'slide': [[2.0, 1.0, 0.0, 0.0], [3.0, 2.0, 0.25, 0.0]]}
+    second = 'LDC.F32X4 R0, buf6[768];\nLDC.F32X4 R4, buf6[816];\n'
+    first = 'LDC.F32 R4.y, buf6[740];\n'
+    assert [lg_program.reads_times(second, at) for at in (736, 816)] == [False, True]
+    assert lg_program.reads_times(first) and not lg_program.reads_times(first, 816)
+    for vertex, left in ((second, [[1.0, 1.0, 0.0, 0.0], [3.0, 2.0, 0.25, 0.0]]), (first, [[2.0, 1.0, 0.0, 0.0], [1.0, 1.0, 0.25, 0.0]]),
+                         (None, slide()['slide'])):     # no program read: the file's numbers as they stand
+        e = slide()
+        lg_particles.times_read(e, vertex)
+        assert e['slide'] == left, vertex
+
+
+def test_the_reader_asks_each_meshs_program_which_times_it_reads(monkeypatch):
+    asked = []
+    monkeypatch.setattr(lg_particles, '_meshes', lambda data, flat: {0: {'uv': []}})
+    monkeypatch.setattr(lg_particles, 'times_read', lambda e, vertex: asked.append(vertex))
+    lg_particles.read(vfxb(block(), block()))
+    assert asked == [None, None]
