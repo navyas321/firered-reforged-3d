@@ -360,7 +360,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     posts = walks.posted(field, "%s_OnTransition" % place.get("source")) if field else {}
     for ident in anchors.aside(place, made.cells, posts, laid.named, zone["walked"], held):
         made.spot_of.pop(ident, None)
-    gated = gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field), watched=checks.watched(place, made.cells), said={tuple(r["door"]): r for r in file["rows"] if "door" in r}), laid.named, walked)
+    gated = gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field), watched=checks.watched(place, made.cells), said={**gates.by_rooms(place, data[zone_id], opened_of(place, field), walked, table.zones_of), **{tuple(r["door"]): r for r in file["rows"] if "door" in r}}), laid.named, walked)
     # a shut gate is a wall to a trainer too: FireRed's own door may lie further from him than the zone's does
     shut = [c for g in gated if g.get("shut") for c in g["cells"]]
     for ident in anchors.seeing(place, made.cells, zone["walked"], data[zone_id]["cells"], tuple(zone_from), held + shut, triggers, under=anchors.furnished(data[zone_id].get("furniture", ()))):
