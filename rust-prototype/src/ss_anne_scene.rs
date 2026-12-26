@@ -24,6 +24,14 @@ pub const SE_SS_ANNE_HORN: u16 = 249;
 pub const INIT_FRAMES: u32 = 50;
 /// A smoke sprite is made this often (frames).
 pub const SMOKE_EVERY: u32 = 70;
+/// Let's Go's own funnel smoke of her leaving scene (`ev0440`), as the world's maker writes it into `effects.json`.
+pub const SMOKE_EFFECT: &str = "ev0440_ShipSmoke";
+
+/// That smoke at her funnel, as the made world's effects are played.
+pub fn smoke_effect(funnel: [f32; 3]) -> crate::world_effects::Placed {
+    crate::world_effects::Placed { name: SMOKE_EFFECT.to_owned(), at: funnel, turn: 0., scale: [1.; 3] }
+}
+
 /// Task_SSAnneFinish's wait, in frames.
 pub const FINISH_FRAMES: u32 = 40;
 /// The boat has gone when its x on the screen is below this (pixels).
@@ -193,6 +201,13 @@ fn wake_x2(w: Wake) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// She smokes with Let's Go's own effect of her leaving scene, at her funnel: no ball of ours.
+    #[test]
+    fn she_smokes_with_let_s_go_s_effect_at_her_funnel() {
+        let smoke = smoke_effect([3., 8., 25.]);
+        assert_eq!((smoke.name.as_str(), smoke.at, smoke.turn, smoke.scale), ("ev0440_ShipSmoke", [3., 8., 25.], 0., [1.; 3]));
+    }
 
     /// A camera on the player puts a boat on the player's own tile at the screen's middle and each tile to its right 16 pixels on.
     #[test]
