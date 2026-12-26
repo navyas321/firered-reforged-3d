@@ -68,6 +68,8 @@ def convert(commands, number):
         # Its point on the model, by a number that is not read; 0 is taken for the model's own place.
         if kind.do == 'particle_follow_model' and values.get('nodeIndex', ['0'])[0] != '0' and base.get('model', -1) >= 0:
             base['point_of'] = '#' + values['nodeIndex'][0]
+        if base.get('draw_type') == 0:          # the world's, as a particle with no word is
+            del base['draw_type']
         if name in ALSO:
             base.update(more)
             if 'trg' in values:

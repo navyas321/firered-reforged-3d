@@ -143,3 +143,9 @@ def test_the_cameras_pan_and_orbit_are_read():
     assert move['unread'] == []
     assert [(s['do'], s['at'], s['to'], s['angle'], s['ease']) for s in move['steps']] == [('camera_pan', 41, 59, 7.0, 6), ('camera_orbit', 70, 70, -80.0, 2)]
     assert made.lacks({'steps': move['steps'], 'unread': []}, {}, {}) == []
+
+
+def test_a_particle_started_on_the_screen_says_so():
+    of = lambda kind: bd.convert([command(1, 'ParticleCreate', group=3, end=9, file='made_screen.ptcl', drawType=kind)], 7)['steps'][0]
+    assert of('1')['draw_type'] == 1 and of('2')['draw_type'] == 2
+    assert 'draw_type' not in of('0')
