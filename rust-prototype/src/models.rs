@@ -4676,6 +4676,10 @@ impl Character {
             _ => None,
         }
     }
+    /// One of the map's people who stands round an arena's battle and watches.
+    pub(super) fn stands_by(&self) -> bool {
+        matches!(self.role, Role::Onlooker(_))
+    }
     /// What this model was stood for, and the person's local id where it is a person of the field (the drawn log).
     pub(super) fn stood_for(&self) -> (&'static str, Option<u16>) {
         match self.role {
