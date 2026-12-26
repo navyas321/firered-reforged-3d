@@ -26,7 +26,7 @@ impl Kit<'_> {
         BackgroundGradient::from(LinearGradient::new(t::SELECT_ANGLE.to_radians(), vec![ColorStop::new(from, percent(0.)), ColorStop::new(to, percent(100.))]))
     }
     /// Text on an accent's fill.
-    fn on_fill(&self, a: Accent) -> Color {
+    pub fn on_fill(&self, a: Accent) -> Color {
         if self.mock { t::ON_ACCENT } else { a.text() }
     }
 }
