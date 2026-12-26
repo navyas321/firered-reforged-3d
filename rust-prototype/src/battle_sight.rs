@@ -111,15 +111,20 @@ pub enum Taken {
 
 /// The order a move's cut goes: the file's shot, the other camera of its pair, the shot turned about `about` (smallest turn
 /// first; the file's distance, height and lens kept), the home view. Each is asked by the same `passes`.
-pub fn taken(shot: &[View], pair: Option<&[View]>, about: Vec3, passes: impl Fn(View) -> bool) -> Taken {
-    let all = |clip: &[View]| clip.iter().all(|v| passes(*v));
-    if all(shot) {
+pub fn taken(shot: &[View], pair: Option<&[View]>, about: Vec3, stands: impl Fn(&[View]) -> bool, other: impl Fn(&[View]) -> bool) -> Taken {
+    if stands(shot) {
         return Taken::Stands;
     }
-    if pair.is_some_and(&all) {
+    if pair.is_some_and(&other) {
         return Taken::Pair;
     }
-    turns().filter(|d| *d != 0.).find(|d| all(&turned(shot, about, *d))).map_or(Taken::Home, Taken::Turned)
+    turns().filter(|d| *d != 0.).find(|d| other(&turned(shot, about, *d))).map_or(Taken::Home, Taken::Turned)
+}
+
+/// Whether `view` has the whole of `one` in its picture (a close-up need not: then nothing is asked of another view that
+/// the file's own did not give).
+pub fn holds_whole(view: View, one: Stand) -> bool {
+    PARTS.iter().all(|k| in_picture(view, one.feet + Vec3::Y * one.height * *k))
 }
 
 /// What was taken for the cut in hand: decided once, when the cut is made, and kept whatever moves after it.
@@ -550,7 +555,8 @@ mod tests {
         let user = stand(1.6, 1.83, 1.49);
         assert!(share(view, user.feet, user.radius, user.height) > CROWD);
         assert!(!open.shot_by(&[view], target, &[user], 0.));
-        let other = taken(&[view], None, target.feet + Vec3::Y * 1.05, |v| open.shot_by(&[v], target, &[user], 0.));
+        let clear = |clip: &[View]| open.shot_by(clip, target, &[user], 0.);
+        let other = taken(&[view], None, target.feet + Vec3::Y * 1.05, clear, clear);
         assert!(matches!(other, Taken::Turned(_)), "turned about the target until the user is out of it: {other:?}");
     }
 
@@ -562,7 +568,8 @@ mod tests {
         let view = View { eye: Vec3::new(2.2, 1.1, -5.7), look: Vec3::new(-0.8, 0.6, 0.8), lens: 34.5 };
         let open = Sight::new(Vec::new(), Vec3::ZERO);
         assert!(share(view, target.feet, target.radius, target.height) > CROWD, "it is large on purpose");
-        assert_eq!(taken(&[view], None, target.feet + Vec3::Y * 0.8, |v| open.shot_by(&[v], target, &[user], 0.)), Taken::Stands);
+        let clear = |clip: &[View]| open.shot_by(clip, target, &[user], 0.);
+        assert_eq!(taken(&[view], None, target.feet + Vec3::Y * 0.8, clear, clear), Taken::Stands);
         assert!(!open.shot_by(&[view], user, &[target], 0.), "were it not the one the shot is placed by");
     }
 
@@ -578,10 +585,11 @@ mod tests {
     fn a_crowded_cut_goes_to_its_pair_then_turns_then_the_home_view() {
         let shot = View { eye: Vec3::new(0., 1., 5.), look: Vec3::new(0., 0.5, 0.), lens: 42. };
         let other = View { eye: Vec3::new(3., 1., 4.), ..shot };
-        assert_eq!(taken(&[shot], Some(&[other]), Vec3::ZERO, |_| true), Taken::Stands);
-        assert_eq!(taken(&[shot], Some(&[other]), Vec3::ZERO, |v| v.eye != shot.eye), Taken::Pair);
-        assert_eq!(taken(&[shot], None, Vec3::ZERO, |v| v.eye.x.abs() > 1.), Taken::Turned(16.));
-        assert_eq!(taken(&[shot], None, Vec3::ZERO, |_| false), Taken::Home);
+        let (yes, no) = (|_: &[View]| true, |_: &[View]| false);
+        assert_eq!(taken(&[shot], Some(&[other]), Vec3::ZERO, yes, no), Taken::Stands, "the file's own is not asked about walls");
+        assert_eq!(taken(&[shot], Some(&[other]), Vec3::ZERO, no, |c| c[0].eye != shot.eye), Taken::Pair);
+        assert_eq!(taken(&[shot], None, Vec3::ZERO, no, |c| c[0].eye.x.abs() > 1.), Taken::Turned(16.));
+        assert_eq!(taken(&[shot], Some(&[other]), Vec3::ZERO, no, no), Taken::Home);
     }
 
     #[test]

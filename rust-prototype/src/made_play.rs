@@ -625,7 +625,7 @@ pub(super) fn draw(
     if m.holds_camera(frame) {
         let (mut from, mut to) = (pose(at.from), pose(at.to));
         // A shot with a nearer body across it gives way: the file's other camera, the shot turned about whom it is placed by,
-        // the battle's own view. Chosen once, when the cut is made.
+        // the battle's own view; each of the first two is also asked of the faces about the battle. Chosen once, at the cut.
         let mut turn = None;
         if let (Some(stage), Some(shot)) = (stage.as_deref(), at.to.filter(|s| !s.own)) {
             let named = if shot.who < 2 { [sides[shot.who]; 2] } else { sides };
@@ -633,12 +633,19 @@ pub(super) fn draw(
             if let (Some(a), Some(b)) = (of(named[0]), of(named[1])) {
                 let own = Stand { feet: (a.feet + b.feet) / 2., height: a.height.max(b.height), radius: a.radius.max(b.radius) };
                 let about = own.feet + Vec3::Y * own.height / 2.;
-                let view = |(eye, look, lens): (Vec3, Vec3, f32)| View { eye: layout.frame.to_stage(eye), look: layout.frame.to_stage(look), lens: lens.to_degrees() };
+                let view = |(eye, look, lens): (Vec3, Vec3, f32)| View { eye, look, lens: lens.to_degrees() };
                 let other = |s: Option<Shot>| s.and_then(|s| m.cuts().into_iter().find(|(c, _)| *c == s).and_then(|(_, o)| o));
                 let taken = cut.hold((sides, at.from, at.to), || {
                     let others: Vec<Stand> = stage.bodies.iter().filter(|(n, _)| n.is_none_or(|n| !named.contains(&n))).map(|(_, s)| *s).collect();
+                    let bodies: Vec<Stand> = stage.bodies.iter().map(|(_, s)| *s).collect();
+                    let clip = [view(from), view(to)];
                     let pair = other(at.to).map(|o| [view(pose(other(at.from).or(Some(o)))), view(pose(Some(o)))]);
-                    battle_sight::taken(&[view(from), view(to)], pair.as_ref().map(|p| &p[..]), about, |v| !battle_sight::crowded(v, own, &others, battle_sight::CROWD))
+                    // (whom the file's own view has whole, another view must have whole and unhidden too)
+                    let cast: Vec<Stand> = [a, b].into_iter().filter(|one| clip.iter().all(|v| battle_sight::holds_whole(*v, *one))).collect();
+                    let open = battle_sight::Sight::default();
+                    let (sight, floor) = stage.faces().unwrap_or((&open, own.feet.y));
+                    let clear = |clip: &[View]| clip.iter().all(|v| !battle_sight::crowded(*v, own, &others, battle_sight::CROWD));
+                    battle_sight::taken(&clip, pair.as_ref().map(|p| &p[..]), about, clear, |c| clear(c) && sight.shot(c, &cast, &bodies, floor))
                 });
                 match taken {
                     Taken::Stands => {}
@@ -666,9 +673,8 @@ pub(super) fn draw(
         let sees = made_move::aimed_look(sees, at.aim_from.map(middle), at.aim_to.map(middle), k);
         let (stood, sees) = match turn {
             Some((degrees, about)) => {
-                let here = |p: [f32; 3]| layout.frame.to_stage(Vec3::from(p));
-                let v = battle_sight::turned(&[View { eye: here(stood), look: here(sees), lens: 0. }], about, degrees)[0];
-                (layout.frame.from_stage(v.eye).into(), layout.frame.from_stage(v.look).into())
+                let v = battle_sight::turned(&[View { eye: stood.into(), look: sees.into(), lens: 0. }], about, degrees)[0];
+                (v.eye.into(), v.look.into())
             }
             None => (stood, sees),
         };
@@ -1171,7 +1177,8 @@ mod tests {
                             }
                             let pair = other.map(view);
                             let about = own.feet + Vec3::Y * own.height * 0.5;
-                            count[match taken(&[view(shot)], pair.as_ref().map(std::slice::from_ref), about, |v| !crowded(v, own, &others, crowd)) {
+                            let clear = |clip: &[View]| clip.iter().all(|v| !crowded(*v, own, &others, crowd));
+                            count[match taken(&[view(shot)], pair.as_ref().map(std::slice::from_ref), about, clear, clear) {
                                 Taken::Stands => 0,
                                 Taken::Pair => 1,
                                 Taken::Turned(_) => 2,

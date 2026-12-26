@@ -215,8 +215,10 @@ pub(super) struct StageState {
     drawn_hold: Vec<(f32, f32)>,
     /// The place the camera chose in place of a view a body spoils.
     kept: Held,
-    /// The bodies drawn this frame, in the stage's frame, each with the battler it is: what a move's own shot is asked about.
+    /// The bodies drawn this frame, in the world, each with the battler it is: what a move's own shot is asked about.
     pub(super) bodies: Vec<(Option<usize>, Stand)>,
+    /// The arena's faces, for a view that takes the place of a move's own.
+    arena_sight: Option<Sight>,
 }
 
 /// One look's camera path: key 0 and key 1 as (eye, look) in the stage's frame, fitted once when the look began (BC-16).
@@ -234,6 +236,11 @@ struct PathState {
 }
 
 impl StageState {
+    /// The faces the battle stands among and the floor under it: the field's, else the arena's; None on the far set.
+    pub(super) fn faces(&self) -> Option<(&Sight, f32)> {
+        self.outdoor.as_ref().map(|o| (&o.sight, o.floor)).or_else(|| self.arena_sight.as_ref().map(|s| (s, STAGE.y)))
+    }
+
     /// This battle stands in an arena (the far stage), not on the world.
     pub(super) fn in_arena(&self) -> bool {
         self.decided && self.world.is_none()
@@ -980,6 +987,8 @@ pub(super) fn update(
         };
         let arena = arena_named(screen.film.is_some(), arena);
         state.wait_walls = arena.as_ref().filter(|_| state.world.is_none()).and_then(|name| stages.files.get(name)).map_or_else(Vec::new, |file| firered_native_prototype::world_zone::model_faces(&super::models::asset_root().join(file)));
+        let walls = state.wait_walls.iter().map(|t| t.map(|v| (Vec3::from(v) + STAGE).to_array()));
+        state.arena_sight = (!state.wait_walls.is_empty()).then(|| Sight::new(walls, STAGE));
         if state.world.is_none() && arena.is_none() {
             spawn_far_set(&mut c, &mut meshes, &mut materials, set);
         } else if let (None, Some(name)) = (state.world, arena) {
@@ -2290,7 +2299,7 @@ pub(super) fn camera(
         }
     }
     let battlers = (0..layout.count()).filter(|b| !director.player.gone[*b]).map(Some).chain(std::iter::repeat(None));
-    state.bodies = battlers.zip(&drawn).map(|(b, d)| (b, Stand { feet: d.feet, height: d.top, radius: d.reach })).collect();
+    state.bodies = battlers.zip(&drawn).map(|(b, d)| (b, Stand { feet: frame.from_stage(d.feet), height: d.top, radius: d.reach * frame.scale })).collect();
     let kept_cards = layout.double.then(|| card_columns_for(window_size().0, window_size().1));
     // The intro film's own shots; at its end the eye goes half the way in on the two.
     if let Some(frame) = screen.film {
