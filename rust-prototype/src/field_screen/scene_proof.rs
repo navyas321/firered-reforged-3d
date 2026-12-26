@@ -728,7 +728,8 @@ fn pressed_in(app: &mut App, map: &str, path: &[Cell]) -> Option<Cell> {
 fn a_walk_s_keys_are_the_steps_between_its_cells() {
     let path = [Cell(1, 1), Cell(2, 1), Cell(2, 2), Cell(2, 4)];
     assert_eq!(keys_of(&path), [Cell(1, 0), Cell(0, 1), Cell(0, 1)], "a ledge is one press");
-    let map = firered_native_prototype::Map::empty("room", ["...", ".#.", "..."].iter().map(|r| r.to_string()).collect(), Cell(0, 0));
+    let mut map = firered_native_prototype::Map::empty("room", ["...", ".#.", "..."].iter().map(|r| r.to_string()).collect(), Cell(0, 0));
+    map.cells = map.tiles.concat().bytes().map(|b| if b == b'#' { 0x0400 } else { 0 }).collect();
     let nobody = std::collections::HashSet::new();
     let way = way_in(&map, Cell(0, 1), Cell(2, 1), &std::collections::HashSet::from([(1, 0)]), &nobody).expect("round below");
     assert_eq!(way, [Cell(0, 1), Cell(0, 2), Cell(1, 2), Cell(2, 2), Cell(2, 1)]);
