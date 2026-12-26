@@ -183,6 +183,16 @@ pub struct Place {
     /// `layers/starts.py`): FireRed's `cell` is then not laid by rule.
     #[serde(default)]
     pub made: Option<[i32; 2]>,
+    /// The way he faces on the made world, where no side of the thing is floor on both maps (a hidden item's): FireRed's `cell` and
+    /// `facing` are then its own, `made` and this the made world's.
+    #[serde(default)]
+    pub made_facing: Option<[i32; 2]>,
+}
+
+/// Which way a recipe's player faces: on a made world `made_facing` where it names one, else `facing`.
+fn start_facing(place: &Place, on_made: bool) -> Cell {
+    let [x, y] = place.made_facing.filter(|_| on_made).unwrap_or(place.facing);
+    Cell(x, y)
 }
 
 /// Where a recipe's player stands: on a made world (`laid` is FireRed's cell as the world lays it) the made cell it names, else that.
@@ -329,7 +339,7 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
     // The leg ends where its play would have left the player: the map's own spawn (the cell the game puts him on arriving).
     if let Some(map) = place {
         let m = world.maps.iter().find(|m| m.id == map).ok_or_else(|| format!("{map} is no map"))?;
-        recipe.place = Some(Place { map, cell: [m.spawn.0, m.spawn.1], facing: [0, 1], made: None });
+        recipe.place = Some(Place { map, cell: [m.spawn.0, m.spawn.1], facing: [0, 1], made: None, made_facing: None });
     }
     Ok(recipe)
 }
@@ -955,7 +965,7 @@ fn apply(recipe: &Recipe, fast: Option<&FastPlan>, session: &mut Session, game: 
         }
         game.map = place.map.clone();
         game.position = cell;
-        game.facing = Cell(place.facing[0], place.facing[1]);
+        game.facing = start_facing(place, world.laid.is_some());
         game.elevation = world.map(&game.map).elevation(cell);
         game.mount = None;
         game.sky = None;
@@ -1304,6 +1314,10 @@ mod tests {
         place.made = Some([7, 8]);
         assert_eq!(start_cell(&place, Some(Cell(5, 6))), Cell(7, 8));
         assert_eq!(start_cell(&place, None), Cell(1, 2), "no made world: FireRed's");
+        let sided: Place = serde_json::from_str(r#"{"map": "a", "cell": [1, 2], "facing": [0, -1], "made": [7, 8], "made_facing": [1, 0]}"#).unwrap();
+        assert_eq!(start_facing(&sided, true), Cell(1, 0), "the made world's own side of the thing");
+        assert_eq!(start_facing(&sided, false), Cell(0, -1), "FireRed's map keeps FireRed's");
+        assert_eq!(start_facing(&place, true), Cell(0, -1), "none named: the one facing");
     }
 
     #[test]
