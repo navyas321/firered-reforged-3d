@@ -3542,10 +3542,23 @@ pub(super) fn update(
         let cells: Vec<(i32, i32)> = people.iter().map(|p| p.2).collect();
         let stage_local = layout.local();
         let battlers: Vec<Vec3> = (0..stage_local.count()).map(|b| stage_local.battler(b)).chain((0..if layout.double { 3 } else { 2 }).map(|i| stage_local.person(i))).collect();
-        let view = battle_onlookers::View { middle: Vec3::new(0., 0., -0.3), eye: stage_local.eye(), aim: stage_local.aim(), lens: stage_local.lens(), battlers: &battlers };
+        // Those who watch yield to the moves' own shots, for every size the two parties have (D-1931).
+        let tall = |key: String| if catalog.has(&key) { battle_stage::subject_height(catalog.height(&key), catalog.float_height(&key)) } else { 0.7 };
+        let sizes = |mut all: Vec<f32>| {
+            all.iter_mut().for_each(|h| *h = (*h * 10.).ceil() / 10.);
+            all.sort_by(f32::total_cmp);
+            all.dedup();
+            all
+        };
+        let mine = sizes(session.iter().flat_map(|s| s.state.party.iter().filter(|m| m.species != 0).map(|m| tall(mon_key(&s.data, m)))).collect());
+        let theirs = sizes(battle.battle.mons.iter().skip(1).step_by(2).chain(&battle.battle.foe_bench)
+            .map(|m| tall(m.form_key().map_or_else(|| m.kind_key(), |form| drawn_key(&form, &m.kind_key())))).collect());
+        let shots = battle_stage::shot_views(layout, [&mine, &theirs]);
+        let body = (battle_stage::PERSON_RADIUS / layout.frame.scale, battle_stage::trainer_height(None));
+        let view = battle_onlookers::View { middle: Vec3::new(0., 0., -0.3), eye: stage_local.eye(), aim: stage_local.aim(), lens: stage_local.lens(), battlers: &battlers, shots: &shots, body };
         // Turned so that the foe the map shows lies ahead, as in the arena; else the way RED faces.
         let foe = talked.and_then(|id| field.actors.actors.iter().find(|a| a.object.local_id == id && a.present)).map(|a| (a.at.0 - red.0, a.at.1 - red.1)).filter(|w| *w != (0, 0));
-        battle_onlookers::ring(&cells, red, foe.unwrap_or((s.game.facing.0 as i32, s.game.facing.1 as i32)), &view)
+        battle_onlookers::ring_held(&cells, red, foe.unwrap_or((s.game.facing.0 as i32, s.game.facing.1 as i32)), &view)
             .into_iter()
             .map(|o| (people[o.who].0, people[o.who].1.to_string(), layout.frame.world(o.at), layout.frame.rot() * o.facing))
             .collect()
