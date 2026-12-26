@@ -75,6 +75,8 @@ def pair_doors(flags, walked, warps, own, ground, own_warps, some=False):
 
     def apart_by(a, b):
         one = lambda x, y: len(x[0] ^ y[0]) + abs(x[1] - y[1])
+        if some and len(b) < len(a):      # the floor goes round this shutter (a cell the maker shuts later): its one room tells nothing
+            return 100 * (len(a) - len(b))
         return min(sum(map(one, a, order)) for order in (b, b[::-1])) + 100 * abs(len(a) - len(b))
 
     def at(cells, floor):

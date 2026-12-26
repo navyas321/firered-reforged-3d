@@ -1,9 +1,17 @@
 """A switch gate is the door between two rooms (D-1948, the Mansion): the Let's Go shutter between the same two rooms wears it, FireRed's
 things follow their room, and a gate with no shutter fills the gap between its rooms. Every test lays a made-up floor the way plan.py does:
 gates.by_rooms, then gates.lay with what it said, then rooms.own with it."""
+import json
+import os
+
+import pytest
+
 import anchors
 import gates
+import plan
 import rooms
+import things
+import zone_form
 
 FLAG = 620
 STEPS = ((1, 0), (-1, 0), (0, 1), (0, -1))
@@ -193,3 +201,41 @@ def test_what_a_gate_shuts_off_takes_the_nearest_floor_walked_to_in_each_state_f
     near = {(x, y) for x in range(3) for y in (0, 1)}
     assert gates.freed(layer, zone_, "npc:2", [near, near | {(6, 0)}]) == ("npc:2", [5, 0], [2, 0])
     assert layer["cells"]["npc:2"] == [2, 0]
+
+
+def test_a_switch_shutter_the_floor_goes_round_says_nothing_of_its_rooms(monkeypatch):
+    """The world's run lays gates on a floor where cells hidden by a wall are not yet shut, so a shutter can have one room on both sides.
+    What that one room leads to must not choose its gate: where it lies does (the Mansion's 2F, whose two shutters swapped)."""
+    one, two = frozenset("a"), frozenset("c")
+    theirs = [[(one, 1), (frozenset("b"), 2)], [(frozenset("b"), 2), (two, 1)]]
+    ours = [[(two, 2)], [(frozenset(), 1), (frozenset(), 1)]]
+    tables = iter([theirs, ours])
+    monkeypatch.setattr(gates, "_sides", lambda *a: next(tables))
+    walked = {(x, 0) for x in range(11)}
+    flags = {(3, 0): FLAG, (7, 0): FLAG + 1}
+    got = gates.pair_doors(flags, walked, [], [{(3, 0)}, {(7, 0)}], walked, [], some=True)
+    assert got[3, 0]["cells"] == [[3, 0]] and got[7, 0]["cells"] == [[7, 0]], got
+
+
+@pytest.mark.skipif(not os.environ.get("FIRERED_MADE_WORLD"), reason="FIRERED_MADE_WORLD names no made world")
+def test_the_mansion_s_shutters_are_paired_alike_on_the_floor_as_the_world_s_run_lays_it():
+    """The run lays the gates while the cells hidden by a wall are still walked and shuts them afterwards: a lay on the finished floor
+    must pair every shutter as the run does."""
+    world = os.environ["FIRERED_MADE_WORLD"]
+    data = os.path.join(world, "..", "..", "..", "data")
+    _, maps, zones, layers = things.read(world, data)
+    with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
+        field = json.load(f)
+    zones_of = {}
+    for layer in layers:
+        zones_of.setdefault(layer["firered"], []).append(layer["zone"])
+    place = maps["pokemon_mansion_2f"]
+    hidden = [(14, 12), (15, 9), (39, 20)]      # world: t009r0202, the cells in a wall that hides the player
+    pairs = []
+    for walked_ in (".", "#"):
+        zone_ = dict(zones["t009r0202"], cells=list(zones["t009r0202"]["cells"]))
+        for x, y in hidden:
+            zone_["cells"][y] = zone_["cells"][y][:x] + walked_ + zone_["cells"][y][x + 1:]
+        got = gates.by_rooms(place, zone_, plan.opened_of(place, field), zone_form.fr_grid(place)[0], zones_of)
+        pairs.append({c: row["cells"] for c, row in got.items()})
+    assert pairs[0] == pairs[1]
