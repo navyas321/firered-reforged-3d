@@ -607,6 +607,8 @@ struct Reached {
     bare: std::collections::BTreeSet<String>,
     /// The ways whose every walk to the start crosses a cell that acts first, with that cell.
     stopped: std::collections::BTreeMap<String, Cell>,
+    /// Where no way reaches the start: the floor round it (`floor_about`), for the page to say what shuts it.
+    floor: String,
 }
 
 thread_local! {
@@ -673,6 +675,9 @@ fn a_shut_start_s_floor_is_drawn() {
 fn ways_in(map: &firered_native_prototype::Map, to: Cell, stand: &std::collections::HashSet<(i32, i32)>) -> Reached {
     let tools: std::collections::HashSet<(i32, i32)> = map.npcs.iter().filter(|n| GIVES_WAY.iter().any(|g| n.graphics.ends_with(g))).map(|n| (n.at.0, n.at.1)).collect();
     let mut reached = reach(map, to, stand);
+    if shut(&reached) {
+        reached.floor = floor_about(map, to, stand);
+    }
     reached.bare = reach(map, to, &stand.union(&tools).copied().collect()).ways;
     reached
 }
@@ -708,6 +713,7 @@ fn a_ball_on_the_way_is_taken_up_and_a_thing_is_pressed_from_the_side_a_door_rea
     let ball = std::collections::HashSet::from([(2, 1)]);
     let at = |c: Cell| ways_in(&map, c, &ball);
     assert!(shut(&at(Cell(2, 2))), "the start FireRed's side gives");
+    assert_eq!(at(Cell(2, 2)).floor, floor_about(&map, Cell(2, 2), &ball), "a shut start says its floor");
     let free = |c: Cell| map.terrain_walkable(c) && !ball.contains(&(c.0, c.1)) && !shut(&at(c));
     let (found, _) = talk_spot(Cell(2, 1), Cell(0, -1), |_| false, |c| map.terrain_walkable(c), free, &[], &[]);
     assert_eq!(found, Some((Cell(2, 0), Cell(0, 1))));
@@ -2048,6 +2054,7 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         // (no door reaches our start and one reaches FireRed's: the made world's way is shut. Where FireRed's is shut too it is a gate
         // both have, a quiz door or a card key's, and the scene is judged)
         if shut_only_on_ours(&stood_made, &stood_firered) {
+            println!("PROOF SHUT {spec} | {}", stood_made.floor);
             on_made = End::NotJudged(format!("start not reachable from any door or edge of its place, and FireRed's is: {about}"));
         }
         // A row enters its trigger line at one cell; each other cell a player can step onto is entered too and held to the same.
