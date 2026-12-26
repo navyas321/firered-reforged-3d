@@ -3848,11 +3848,7 @@ pub(super) fn update(
                     }
                     // The battle's own blink comes with every hit; a made move's own hurt clip stands in for ours.
                     Some(battle_director::Act::Hit { side }) if *side == i => {
-                        if !director.player.made_hurt[i] {
-                            root.action = Some((4, now + HURT_SECS));
-                            root.acting = true;
-                        }
-                        root.hit_at = Some(now);
+                        struck(&mut root, director.player.made_hurt[i], now);
                     }
                     Some(battle_director::Act::Faint { side }) if *side == i => {
                         root.action = Some((5, f32::MAX));
@@ -3991,14 +3987,7 @@ pub(super) fn update(
         };
         // (a person made ahead of a border stays hidden until the crossing: `presentation::AheadPerson`)
         // FireRed's hit blink (DoHitAnimBlinkSpriteEffect): hidden and shown every 4 frames for 32, from the frame of the hit sound.
-        let blinking = root.hit_at.is_some_and(|at| {
-            let frames = ((now - at).max(0.) * 60. * game_speed) as u32;
-            frames < battle_director::HIT_BLINK_FRAMES && battle_director::hit_blink_hidden(frames)
-        });
-        if root.hit_at.is_some_and(|at| ((now - at).max(0.) * 60. * game_speed) as u32 >= battle_director::HIT_BLINK_FRAMES) {
-            root.hit_at = None;
-        }
-        *visibility = if enabled && root.ready && !root.veiled && !held.contains(entity) && !blinking { Visibility::Inherited } else { Visibility::Hidden };
+        *visibility = body_visibility(&mut root, enabled, held.contains(entity), now, game_speed);
         let distance = root.previous.map_or(0., |at| {
             let delta = transform.translation - at;
             Vec2::new(delta.x, delta.z).length()
@@ -4981,6 +4970,41 @@ pub(super) fn eye_scan(mut c: Commands, parts: Query<(Entity, &bevy::gltf::GltfM
     }
 }
 
+/// A battler was hit: it is asked for its hurt clip, unless the move's own look asks for one.
+fn struck(root: &mut Character, made_hurt: bool, now: f32) {
+    if !made_hurt {
+        root.action = Some((4, now + HURT_SECS));
+        root.acting = true;
+    }
+    root.hit_at = Some(now);
+}
+
+/// Whether a model's body is drawn this picture.
+fn body_visibility(root: &mut Character, enabled: bool, held: bool, now: f32, game_speed: f32) -> Visibility {
+    // FireRed's hit blink (DoHitAnimBlinkSpriteEffect): hidden and shown every 4 frames for 32, from the frame of the hit sound.
+    let blinking = root.hit_at.is_some_and(|at| {
+        let frames = ((now - at).max(0.) * 60. * game_speed) as u32;
+        frames < battle_director::HIT_BLINK_FRAMES && battle_director::hit_blink_hidden(frames)
+    });
+    if root.hit_at.is_some_and(|at| ((now - at).max(0.) * 60. * game_speed) as u32 >= battle_director::HIT_BLINK_FRAMES) {
+        root.hit_at = None;
+    }
+    if enabled && root.ready && !root.veiled && !held && !blinking { Visibility::Inherited } else { Visibility::Hidden }
+}
+
+/// BUG-5e1a7baa: after every hit the struck Pokemon was gone four times for four pictures.
+#[test]
+fn a_struck_pokemon_is_drawn_at_every_picture_and_asked_for_its_hurt_clip() {
+    let mut root = Character::new("snorlax", Role::Battle(1));
+    root.ready = true;
+    struck(&mut root, false, 10.);
+    assert!(matches!(root.action, Some((4, _))) && root.acting, "its hurt clip");
+    for picture in 0..40 {
+        let now = 10. + picture as f32 / 60.;
+        assert_eq!(body_visibility(&mut root, true, false, now, 1.), Visibility::Inherited, "picture {picture} after the hit");
+    }
+}
+
 /// Whether a Pokemon's eyes are shut this moment: a sleeping battler's are; an awake one's for the length of a blink, never while it lies
 /// asleep, or attacks, is hurt or faints (those clips may hold their own eyes).
 fn eyes_shut(root: &Character, t: f32, seed: u64) -> bool {
@@ -5436,6 +5460,13 @@ mod tests {
         app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(firered_native_prototype::sleep_look::BLINK_SECONDS + 0.01));
         app.update();
         assert_eq!(shown(&mut app), open, "and the blink is over");
+        // Struck, it screws up its face: its eyes are shut for as long as it is hurt (BUG-5e1a7baa).
+        app.world_mut().get_mut::<Character>(root).unwrap().motion = 4;
+        app.update();
+        assert_eq!(shown(&mut app), shut, "hurt");
+        app.world_mut().get_mut::<Character>(root).unwrap().motion = 0;
+        app.update();
+        assert_eq!(shown(&mut app), open);
         // The SNORLAX FireRed places asleep is asleep from the moment it is made, and rests as a sleeping battler does; a follower,
         // a wild one or another placed Pokemon is not (people_models::lies_asleep).
         assert!(Character::new("snorlax", Role::Npc(10)).asleep, "the sleeping SNORLAX of Routes 12 and 16");
