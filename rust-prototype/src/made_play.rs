@@ -1701,6 +1701,45 @@ mod view_fade_tests {
         }
     }
 
+    /// The sphere map's pictures and the ice combiner reach a battle through the player: an emitter of a made file that says
+    /// them is laid as the own material, and that material holds what the shader reads.
+    #[test]
+    fn a_sphere_mapped_and_an_iced_mesh_are_laid_by_the_player_as_their_files_say() {
+        use bevy::ecs::system::RunSystemOnce;
+        let worn_by = |sphere: Vec<u32>, ice: Vec<f32>, apart: bool| {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+            app.init_asset::<Image>().init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<TwoColour>().init_asset::<Bend>();
+            let world = app.world_mut();
+            let kit = world.resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| world.resource_scope(|_, mut images: Mut<Assets<Image>>| Kit::new(&mut meshes, &mut images)));
+            world.insert_resource(kit);
+            let depth = world.resource_mut::<Assets<Image>>().add(Image::default());
+            world.run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+                mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
+                let picture = || -> made_move::Picture { serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap() };
+                let mesh: made_move::MeshData = serde_json::from_str(r#"{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}"#).unwrap();
+                let mut drawn = picture();
+                drawn.second = Some(Box::new(picture()));
+                drawn.third = apart.then(|| Box::new(picture()));
+                let emitter = made_move::Emitter { picture: Some(drawn), mesh: Some(mesh), sphere: sphere.clone(), ice: ice.clone(), ..Default::default() };
+                let files = std::collections::HashMap::from([("mist".to_string(), vec![emitter])]);
+                let sprite = made_move::Sprite { file_place: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
+                    second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: apart.then_some(([2., 2., 0.5, 0.25], [0.; 3])), bend: 1. };
+                let mut made = Made::default();
+                lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
+                    std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
+            }).unwrap();
+            let worn = app.world().resource::<Assets<TwoColour>>().iter().map(|(_, m)| (m.particle.added.y, m.particle.places.z, m.particle.third, m.last.is_some())).collect::<Vec<_>>();
+            assert_eq!(worn.len(), 1, "one own material");
+            worn[0]
+        };
+        assert_eq!(worn_by(vec![0], Vec::new(), false).1, 1., "the sphere map places the first picture");
+        let (combine, _, third, _) = worn_by(Vec::new(), vec![1., 0., 2., 1.], false);
+        assert_eq!((combine, third), (4., Vec4::new(1., 0., 2., 1.)), "the ice combiner and its numbers");
+        let (_, _, third, last) = worn_by(vec![2], Vec::new(), true);
+        assert_eq!((third, last), (Vec4::new(2., 2., 0.5, 0.25), true), "a further picture held apart, with where it lies");
+    }
+
     #[test]
     fn each_blend_of_a_sliding_mesh_is_laid_on_its_own_way() {
         use super::made_move::Blend;
