@@ -1243,6 +1243,15 @@ def test_an_added_primitive_colour_takes_the_pictures_colour_away_and_holds_wher
         assert unread == {'primitive colour'} and e['colour'] == [[0.0, 1.0, 1.0, 1.0]], other
 
 
+def test_a_white_tint_is_no_tint_to_an_added_primitive_colour():
+    """A colour over life that only fades the alpha is written as a tint of white: the particle's colour is white, and one is added."""
+    e = {'colour': [[0.0, 1.0, 0.5, 0.0]], 'combine': 'mix', 'own_colours': True,
+         'tint': [[0.0, 1.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0]], 'tint_low': [[0.0, 1.0, 1.0, 1.0]]}
+    unread = set()
+    bd_particles.primitive(e, {'_ColorPrimitiveExpression': 1.0}, unread)
+    assert unread == set() and e['colour'] == [[0.0, 2.0, 1.5, 1.0]]
+
+
 def test_a_scenes_emitter_says_its_speed_outward_and_how_much_of_it_is_chance():
     """BILL's scene: a speed out from the emitter's upright axis at 0x97c, and at 0x98c the share of its first speed, in
     hundredths, that a card may lose by chance. Both only where the scene's own reading asks."""
