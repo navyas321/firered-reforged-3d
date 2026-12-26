@@ -47,7 +47,8 @@ def test_every_effect_a_zone_places_is_read_once(tmp_path):
     made_effects.make(str(romfs), str(world), log=said.append)
     out = json.loads((world / 'effects.json').read_text())
     assert list(out['effects']) == ['ef_a'] and [(e['set'], e['name']) for e in out['effects']['ef_a']['emitters']] == [('fire', 'ring')]
-    assert out['not_made'] == ['ef_b'] and len(said) == 1
+    # the scenes' own effects (made_effects.SCENES) are read too: this made-up folder holds no file of theirs, so each is named
+    assert out['not_made'] == ['ef_b', *made_effects.SCENES] and len(said) == 1 + len(made_effects.SCENES)
 
 
 def test_each_emitter_holds_what_the_player_bears_particles_by_and_its_picture(tmp_path, monkeypatch):

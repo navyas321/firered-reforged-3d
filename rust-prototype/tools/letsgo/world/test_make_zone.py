@@ -2692,7 +2692,7 @@ def test_the_two_rooms_door_and_escalator_have_their_let_s_go_piece_on_fire_red_
     with open(make_zone.DRESS, encoding='utf-8') as f:
         rows = json.load(f)['furnished']
     assert [(r['from'], r['cells'], r.get('turn')) for r in rows['two_island_game_corner'] if r['part'] == 'door01_t007r0401'] == [('t007r0401', [5, 1, 1, 0], 270)]
-    assert [(r['from'], r['cells']) for r in rows['one_island_center'] if r['part'] == 'stairsup_1'] == [('t011r0402', [0, 4, 2, 3])]
+    assert [(r['from'], r['cells']) for r in rows['one_island_center'] if r['part'] == 'stairs_01_02_002'] == [('t007r0801', [0, 4, 2, 3])]
 
 
 def test_a_sheet_s_long_triangle_is_cut_at_the_zone_s_box_and_not_taken_or_left_whole(tmp_path):
@@ -2867,7 +2867,7 @@ def test_every_added_room_of_fire_red_s_furniture_is_furnished_and_what_let_s_go
     rug = next(r for r in made['resort_gorgeous_house'] if r['model'] == uri('rug'))
     assert rug['scale'] == [6, 1, 4] and rug['at'] == [6.0, 0.0, 5.0]
     # the floors' six were a made square pillar (BUG-5e1a7b85): Let's Go has a statue of its own there
-    assert sum(r['model'] == pieces.part('t009r0201', 'statue01')[0] for r in made['trainer_tower_5f']) == 6
+    assert sum(r['model'] == pieces.part('t011r0501', 'statue01_02')[0] for r in made['trainer_tower_5f']) == 6
     assert any(r['model'] == uri('floor_arrow') and r['turn'] == 270 for r in made['rocket_warehouse'])
     for kind in ('doll', 'curtain', 'statue', 'lift_panel'):
         assert uri(kind), kind
@@ -2890,11 +2890,11 @@ def test_the_trainer_tower_s_stairs_stand_where_fire_red_s_do_and_a_stair_down_h
     of = lambda room: make_zone.furnished(dict(zone=room, width=19, height=17, cells=cells), Pieces(), print)
     stair = lambda rows, name: [(r['at'][0], r['at'][2], r['turn']) for r in rows if r['model'] == 'pieces/%s.glb' % name]
     rows, _, taken = of('trainer_tower_4f')
-    assert stair(rows, 'stairsdown_1') == [(3.0, 7.0, 90)] and stair(rows, 'stairsup_1') == [(14.0, 7.0, 90)]
+    assert stair(rows, 'floor_stairs') == [(3.0, 7.0, 90)] and stair(rows, 'stairs_01_02_002') == [(14.0, 7.0, 90)]
     wells = make_zone.stairwells(dict(zone='trainer_tower_4f'))
     assert wells == {(x, z) for x in (2, 3) for z in (6, 7)} and not wells & taken and (13, 6) in taken
-    assert stair(of('trainer_tower_lobby')[0], 'stairsup_1') == [(11.0, 2.0, 270)]
-    assert stair(of('trainer_tower_roof')[0], 'stairsdown_1') == [(3.0, 7.0, 90)]
+    assert stair(of('trainer_tower_lobby')[0], 'stairs_01_02_002') == [(11.0, 2.0, 270)]
+    assert stair(of('trainer_tower_roof')[0], 'floor_stairs') == [(3.0, 7.0, 90)]
     assert make_zone.stairwells(dict(zone='trainer_tower_lobby')) == set()
 
 
@@ -4106,7 +4106,6 @@ def test_a_cave_s_made_ground_wears_the_course_s_own_top_and_its_pit(tmp_path, m
     monkeypatch.setattr(make_zone.made_land, 'sample', lambda model, wanted: (0, 'its rows') if wanted(model['materials'][0]) else None)
     monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [])
     monkeypatch.setattr(make_zone.made_ice, 'step_edge', lambda: (None, {}, None))
-    monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: (None, {}, None))
     monkeypatch.setattr(make_zone, 'Pictures', lambda world, folder: None)
     worn = {role: w for donor, wear in make_zone.ground_wear('r', str(tmp_path), 'w', dict(rock=dict(material='cliff001_01'), **{'from': 'a', 'floor': 'f'}), {}) for role, w in wear.items()}
     assert worn['lid'] == (7, 'its rows', 0.5) and worn['wall'] == (7, None, 0.5) and worn['pit'] == (7, None, 0.5)
@@ -4124,7 +4123,6 @@ def test_a_cave_s_lid_wears_the_course_s_upper_ground_not_its_foot_s(tmp_path, m
     monkeypatch.setattr(make_zone.made_land, 'sample', lambda model, wanted: next((None, m['name']) for m in model['materials'] if wanted(m)))
     monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [])
     monkeypatch.setattr(make_zone.made_ice, 'step_edge', lambda: (None, {}, None))
-    monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: (None, {}, None))
     monkeypatch.setattr(make_zone, 'worn_of', lambda world, model, settings, texdir, found: ('rock', found, 0.5))
     monkeypatch.setattr(make_zone, 'repeat_of', lambda triangles, material: 0.25)
     monkeypatch.setattr(make_zone, 'Pictures', lambda world, folder: None)
@@ -4805,7 +4803,6 @@ def test_a_cave_s_made_ground_reads_the_rows_of_its_rock_s_course(tmp_path, monk
     monkeypatch.setattr(make_zone, 'let_go', lambda source: None)
     monkeypatch.setattr(make_zone.made_land, 'sample', lambda model, wanted: None)
     monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [])
-    monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: (None, {}, None))
     monkeypatch.setattr(make_zone, 'Pictures', lambda world, folder: None)
     entry = dict(rock=dict(material='cliff03_com', **rock), **{'from': 'a', 'floor': 'f'})
     worn = {role: w for donor, wear in make_zone.ground_wear('r', str(tmp_path), 'w', entry, {}) for role, w in wear.items()}
@@ -5368,7 +5365,6 @@ def test_grass_on_a_mountain_lies_on_let_s_go_s_lawn_and_stands_its_tufts(monkey
     lawn = dict(materials=[dict(name='grass01_com_soil01_com')])
     monkeypatch.setattr(make_zone, 'edge_source', lambda r, w, k, asked: (lawn, 'settings', 'textures') if asked.get('material') == entry['lawn']['material'] else None)
     monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [('brown', {'rock': (3, None, 1.0)})])
-    monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: (None, None, 'falls'))
     monkeypatch.setattr(make_zone, 'material_of', lambda model, name: 0 if model is lawn and name == entry['lawn']['material'] else None)
     monkeypatch.setattr(make_zone, 'worn_of', lambda world, model, settings, texdir, found: ('green', 7, 0.5))
     monkeypatch.setattr(make_zone, 'let_go', lambda source: None)
@@ -5401,10 +5397,11 @@ def test_the_tower_s_floor_is_a_floor_and_the_counters_are_let_s_go_s():
     with open(make_zone.DRESS, encoding='utf-8') as f:
         table = json.load(f)
     assert table['kinds']['room_gym']['floor'] == 'floor01_01_t009gym'
-    for room, counters in (('safari_center_rest_house', 2), ('celadon_prize_room', 2)):
+    # the Game Corner's long counters were pressed to a fifth: the Mart's own stand in lengths (test_furnished_sizes.py)
+    for room, counters in (('safari_center_rest_house', 3), ('celadon_prize_room', 5)):
         rows = table['furnished'][room]
         assert not [r for r in rows if r.get('rule') == 'counter'], room
-        assert sum(r.get('part') == 'bm_counter01_1' for r in rows) == counters, room
+        assert sum(r.get('part') == 'counter_01' for r in rows) == counters, room
 
 
 def test_the_secret_house_s_computers_stand_on_desks():
@@ -5566,12 +5563,12 @@ def test_a_wall_on_a_ledge_s_rim_over_water_is_a_rock_or_nothing_never_a_block(t
 
 
 def test_the_tower_lobby_s_statues_are_let_s_go_s_own():
-    """Three plain stone boxes stood where Let's Go has a statue of its own (its gyms' t009r02_statue01): no row lays our box figure."""
+    """Three plain stone boxes stood where Let's Go has a statue of its own (its room of t011r0501; Silph's holds none): no row lays our box figure."""
     with open(os.path.join(os.path.dirname(__file__), 'dress.json'), encoding='utf-8') as f:
         furnished = json.load(f)['furnished']
     assert not [z for z, rows in furnished.items() if isinstance(rows, list) and any(r.get('rule') == 'statue' for r in rows)]
     lobby = [r for r in furnished['trainer_tower_lobby'] if 'statue' in str(r.get('part'))]
-    assert [(r['cells'], r['from']) for r in lobby] == [([7, 8, 1, 2], 't009r0201'), ([10, 8, 1, 2], 't009r0201'), ([15, 9, 1, 1], 't009r0201')]
+    assert [(r['cells'], r['from']) for r in lobby] == [([7, 8, 1, 2], 't011r0501'), ([10, 8, 1, 2], 't011r0501'), ([15, 9, 1, 1], 't011r0501')]
 
 
 def test_a_harbour_hall_is_fire_red_s_whole_shut_block_followed_over_the_south_join():
@@ -5662,7 +5659,7 @@ def test_the_tower_floors_statues_are_let_s_go_s_own():
         furnished = json.load(f)['furnished']
     rows = furnished['trainer_tower_1f']
     assert not [r for r in rows if r.get('rule') == 'column']
-    assert [(r['cells'][0], r['cells'][1], r['from']) for r in rows if r.get('part') == 'statue01'] == [(x, z, 't009r0201') for x in (3, 9, 15) for z in (10, 14)]
+    assert [(r['cells'][0], r['cells'][1], r['from']) for r in rows if r.get('part') == 'statue01_02'] == [(x, z, 't011r0501') for x in (3, 9, 15) for z in (10, 14)]
     assert [furnished['trainer_tower_%df' % n] for n in range(2, 9)] == ['trainer_tower_1f'] * 7
 
 

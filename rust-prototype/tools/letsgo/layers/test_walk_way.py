@@ -68,3 +68,34 @@ def test_no_walk_of_a_made_place_runs_into_a_wall_or_furniture():
            for row in no_way(layer, zones[layer["zone"]])]
     bad = [b for b in bad if b not in FIRERED_OWN]
     assert not bad, "%d walks with no way: %s" % (len(bad), bad)
+
+
+def beside_off(layer, zone):
+    """[(walk, FireRed's made end, what is shut)] of the walks the game ends beside RED (`beside`): the laid end, and the cell RED
+    stands on where the end is that one (the end less the side), are both walked. It does not tell whom a walk is meant for."""
+    floor = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"}
+    floor |= {tuple(c) for c in layer.get("open", [])}
+    floor -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+    out = []
+    for walk in layer.get("walks", []):
+        for end in walk.get("ends", []) if walk.get("beside") else []:
+            to = tuple(end["to"])
+            him = (to[0] - walk["beside"][0], to[1] - walk["beside"][1])
+            if to not in floor or him not in floor:
+                out.append((walk["label"], walk["actor"], to, "end" if to not in floor else "RED's cell"))
+    return out
+
+
+def test_an_end_beside_red_whose_red_has_no_floor_is_found():
+    zone = {"cells": ["..#"]}
+    walk = {"actor": 1, "label": "M", "beside": [-1, 0], "ends": [{"from": [0, 0], "to": [1, 0]}]}
+    assert beside_off({"walks": [walk]}, zone) == [("M", 1, (1, 0), "RED's cell")]
+    assert beside_off({"walks": [dict(walk, beside=[1, 0])]}, zone) == []
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_every_walk_that_ends_beside_red_ends_on_a_floor_with_room_for_him():
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    bad = ["%s: %s (%d) %s %s" % ((layer["firered"],) + row) for layer in layers if layer["zone"] in zones
+           for row in beside_off(layer, zones[layer["zone"]])]
+    assert not bad, "%d: %s" % (len(bad), bad)

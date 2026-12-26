@@ -93,3 +93,14 @@ def test_a_hole_its_own_boulder_reaches_opens_no_wall():
     cells, bad = boulders.place_goals(ground, [(1, 0), (8, 0)], {"a": None, "b": None}, {"a", "b"}, {"a": (2, 0), "b": (7, 0)}, [(0, 0), (9, 0)],
                                       opened=opened, blank={(4, 0), (5, 0)})
     assert (cells, bad, opened) == ({"a": (2, 0), "b": (7, 0)}, [], [])
+
+
+def test_the_plan_s_switch_goes_onto_let_s_go_s_plate_one_cell_off():
+    """Victory Road 2F: our switch lay a cell north of the steel plate, and the boulder on the plate opened nothing."""
+    ground = {(x, y) for x in range(7) for y in range(5)}
+    stones, starts = [(2, 2)], [(0, 2)]
+    assert boulders.onto_plates(ground, stones, {"trigger:1,1": (4, 1)}, {(4, 2)}, starts) == {"trigger:1,1": (4, 2)}
+    assert boulders.onto_plates(ground, stones, {"trigger:1,1": (4, 0)}, {(4, 2)}, starts) == {"trigger:1,1": (4, 0)}      # two cells off
+    assert boulders.onto_plates(ground, stones, {"hole:1,1": (4, 1)}, {(4, 2)}, starts) == {"hole:1,1": (4, 1)}
+    corridor = {(x, 1) for x in range(7)} | {(4, 0)}
+    assert boulders.onto_plates(corridor, [(2, 1)], {"trigger:1,1": (5, 1)}, {(4, 0)}, [(0, 1)]) == {"trigger:1,1": (5, 1)}      # no push reaches it

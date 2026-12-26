@@ -43,7 +43,7 @@ def _passing(name):
 
 
 # The reading's entry point: what it imports, however deep, is what it is made of (nothing else under this folder is).
-READ = ('world/read.py',)
+READ = ('world/read.py', 'world/plates.py')
 _why = {}      # the keepings' folder -> why none was taken
 
 

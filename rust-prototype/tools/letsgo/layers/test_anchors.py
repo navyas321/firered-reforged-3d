@@ -879,13 +879,21 @@ def test_a_swimmer_beside_a_sea_rock_takes_clear_water():
     assert cells["npc:1"] == (4, 1) and cells["npc:2"] == (8, 1)
 
 
-def test_a_statue_one_presses_is_read_before_the_statue_the_zone_draws():
+def test_a_statue_one_presses_is_read_on_the_statue_the_zone_draws():
+    """FireRed reads the switch on the statue's own cell, which is shut; read on the floor before it, the player walked through the statue,
+    stood under it and pressed nothing (the Mansion's five)."""
     signs = [{"at": [2, 16], "script": "Mansion_EventScript_Statue"}, {"at": [6, 31], "script": "Mansion_EventScript_Diary"}]
-    cells, spot_of = {"sign:2,16": (29, 3), "sign:6,31": (5, 18)}, {"sign:2,16": "a:0", "sign:6,31": "a:2"}
+    cells, spot_of = {"sign:2,16": (29, 3), "sign:6,31": (5, 17)}, {"sign:2,16": "a:0", "sign:6,31": "a:2"}
     spots = [{"kind": "object", "cell": [5, 17], "model": "t009r02_statue01.gfbmdl"}, {"kind": "object", "cell": [9, 9], "model": "t009r02_door01.gfbmdl"}]
-    assert anchors.statues(place(signs=signs), cells, spot_of, spots) == ["sign:2,16"]
-    assert cells == {"sign:2,16": (5, 18), "sign:6,31": (29, 3)} and spot_of == {}, "what held the cell takes the old one"
-    assert anchors.statues(place(signs=signs), cells, spot_of, []) == []
+    shut = []
+    assert anchors.statues(place(signs=signs), cells, spot_of, spots, shut=shut) == ["sign:2,16"]
+    assert cells == {"sign:2,16": (5, 17), "sign:6,31": (29, 3)} and spot_of == {}, "what held the cell takes the old one"
+    assert shut == [(5, 17)]
+    # the layer as made: the sign was already under the statue
+    cells = {"sign:2,16": (5, 18)}
+    anchors.statues(place(signs=signs), cells, {}, spots, shut=(shut := []))
+    assert cells == {"sign:2,16": (5, 17)} and shut == [(5, 17)]
+    assert anchors.statues(place(signs=signs), cells, spot_of, [], shut=(shut := [])) == [] and shut == []
 
 
 def test_a_trainer_keeps_floor_in_the_cell_he_faces():
@@ -907,12 +915,12 @@ def test_a_gym_s_statue_sign_is_read_at_the_statue_the_zone_draws_as_a_piece_of_
     signs = [{"at": [x, 17], "script": "Gym_EventScript_GymStatue"} for x in (6, 10)]
     furniture = [{"name": "alp/statue_A", "cells": [[12, 19]]}, {"name": "alp/statue_B", "cells": [[12, 19]]}, {"name": "alp/statue_C", "cells": [[16, 19]]}]
     cells = {"sign:6,17": (12, 20), "sign:10,17": (15, 21)}
-    assert anchors.statues(place(signs=signs), cells, {}, [], furniture) == ["sign:10,17"]
-    assert cells == {"sign:6,17": (12, 20), "sign:10,17": (16, 20)}
+    anchors.statues(place(signs=signs), cells, {}, [], furniture, shut=(shut := []))
+    assert cells == {"sign:6,17": (12, 19), "sign:10,17": (16, 19)} and sorted(shut) == [(12, 19), (16, 19)]
     wide = [{"name": "statue_set", "cells": [[29, 57], [30, 57], [33, 57], [34, 57]]}]
     cells = {"sign:6,17": (31, 55), "sign:10,17": (34, 55)}
     anchors.statues(place(signs=signs), cells, {}, [], wide)
-    assert cells == {"sign:6,17": (30, 58), "sign:10,17": (34, 58)}
+    assert cells == {"sign:6,17": (30, 57), "sign:10,17": (34, 57)}
 
 
 def test_a_computer_read_at_bare_floor_is_read_at_the_zone_s_own_computer():
