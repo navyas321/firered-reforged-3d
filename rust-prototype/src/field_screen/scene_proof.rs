@@ -2577,13 +2577,16 @@ fn a_walk_counts_a_push_as_one_press_and_asks_for_surf_at_the_water() {
 #[test]
 fn nobody_stops_a_puzzle_walk() {
     let mut events = firered_native_prototype::core::Events::default();
-    clear_the_road(&mut events);
+    clear_the_road(&mut events, false);
     assert_eq!(events.var_get(0x4020).ok(), Some(9999));
     assert!(events.flag_get(0x500) && events.flag_get(0x7FF) && !events.flag_get(0x800));
     // (a walk that sets the count itself keeps it: one step left, so that its REPEL wears off on the walk's first)
     events.var_set(0x4020, 1).unwrap();
-    clear_the_road(&mut events);
+    clear_the_road(&mut events, false);
     assert_eq!(events.var_get(0x4020).ok(), Some(1));
+    let mut meeting = firered_native_prototype::core::Events::default();
+    clear_the_road(&mut meeting, true);
+    assert!(!meeting.flag_get(0x500) && !meeting.flag_get(0x7FF), "a walk to a trainer's battle finds him unbeaten");
 }
 #[test]
 fn after_a_warp_the_player_is_asked_where_he_left_the_start_s_map() {
@@ -2956,12 +2959,13 @@ fn at_the_water(here: u8, ahead: u8, mounted: bool) -> bool {
 }
 /// Nobody stops a puzzle walk on its way: FireRed's REPEL count for the whole of it (VAR_REPEL_STEP_COUNT, the party's lead above every
 /// wild one) and every trainer beaten (their flags, 0x500 to 0x7FF). A battle met on a step ended the walk's line, its other presses were
-/// dropped and every later line began short. A count the walk's own beat set stands (a REPEL wearing off is what it walks for).
-fn clear_the_road(events: &mut firered_native_prototype::core::Events) {
+/// dropped and every later line began short. A count the walk's own beat set stands (a REPEL wearing off is what it walks for), and a walk that is to meet a battle
+/// (`meets_one`) finds its trainers unbeaten.
+fn clear_the_road(events: &mut firered_native_prototype::core::Events, meets_one: bool) {
     if events.var_get(0x4020).unwrap_or(0) == 0 {
         events.var_set(0x4020, 9999).unwrap();
     }
-    for trainer in 0x500..0x800 {
+    for trainer in (0x500..0x800).filter(|_| !meets_one) {
         events.flag_set(trainer);
     }
 }
@@ -2972,7 +2976,8 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
         Err(end) => return end,
     };
     CHOSEN.set(Default::default());
-    clear_the_road(&mut app.world_mut().resource_mut::<Session>().state.events);
+    let meets_one = lines.iter().any(|l| matches!(l, Line::Goal(Goal::Battle)));
+    clear_the_road(&mut app.world_mut().resource_mut::<Session>().state.events, meets_one);
     let before = events(&app);
     let place = |app: &App| {
         let game = &app.world().resource::<Simulation>().game;
