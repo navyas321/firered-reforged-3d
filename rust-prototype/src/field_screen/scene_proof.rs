@@ -567,6 +567,12 @@ enum Goal {
     Var(u16, u16),
     /// `goal at victory_road_1f 23,20`: the map and the cell.
     At(String, Cell),
+    /// `goal battle`: a battle was fought on the way.
+    Battle,
+    /// `goal moved 3 0`: on the map he began on, that many cells from where he began (a remade room moves both).
+    Moved(i32, i32),
+    /// `goal beside viridian npc:4` (or a sign's script): next to that thing, wherever tonight's room has it.
+    Beside(String, String),
     /// `goal off victory_road`: on no map whose name begins so.
     Off(String),
     /// `goal not pewter_museum 11,6`: not on that cell, one the walk must not get to (the way there is to be shut).
@@ -1627,10 +1633,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         if n % 4 == 2 && app.world().resource::<super::super::shop_screen::ShopScreen>().shop.open {
             app.world_mut().resource_mut::<super::super::shop_screen::ShopScreen>().shop.open = false;
         }
-        // (a script's chooser is the team screen's, which the rig has not: it is left with B, a player who picks nobody, on both grids)
-        if n % 4 == 2 && app.world().resource::<super::super::team_screen::Team>().open {
-            app.world_mut().resource_mut::<super::super::team_screen::Team>().open = false;
-            super::super::team_screen::answer_choice(&mut app.world_mut().resource_mut::<Session>().state, &super::super::team_screen::Effect::Cancelled);
+        if n % 4 == 2 {
+            answer_team(&mut app);
         }
         // (a walk the script gave the player is moved by the game's own ticks)
         if app.world().resource::<Simulation>().game.motion.is_some() {
@@ -2571,11 +2575,49 @@ fn a_walk_counts_a_push_as_one_press_and_asks_for_surf_at_the_water() {
     assert!(!at_the_water(1, 1, false) && !at_the_water(3, 3, false) && !at_the_water(3, 1, true));
 }
 #[test]
+fn a_battle_won_by_a_walk_s_own_key_counts_as_fought() {
+    let (mut app, _dir) = super::tower_tests::rig("pokemon_tower_3f", Cell(0, 0), false, &[]);
+    FOUGHT.set(false);
+    app.world_mut().resource_mut::<super::super::battle_screen::Screen>().active = true;
+    key(&mut app, None, false, false);
+    assert!(!battle_on(&app) && FOUGHT.get());
+}
+#[test]
+fn a_cell_a_walk_goes_through_is_one_it_has_got_to() {
+    let (mut app, _dir) = super::tower_tests::rig("pokemon_tower_3f", Cell(0, 0), false, &[]);
+    TROD.with_borrow_mut(|trod| trod.clear());
+    for cell in [Cell(4, 4), Cell(5, 4), Cell(4, 4)] {
+        super::tower_tests::at(&mut app, cell);
+        key(&mut app, None, false, false);
+    }
+    assert!(trodden("pokemon_tower_3f", Cell(5, 4)), "gone through and left again");
+    assert!(!trodden("pokemon_tower_3f", Cell(6, 4)) && !trodden("pallet", Cell(5, 4)));
+}
+#[test]
+fn a_walk_that_sets_the_repel_count_has_used_the_repel_it_holds() {
+    let data = firered_native_prototype::core::Data::source();
+    let mut state = firered_native_prototype::core::State::new(&data, 1, 2);
+    let id = data.ids["ITEM_SUPER_REPEL"];
+    assert!(state.bag.add(&data, &mut state.events, id, 2));
+    repel_of_the_count(&data, &mut state);
+    assert_eq!(state.last_repel, 0, "no count, no REPEL used");
+    state.events.var_set(0x4020, 1).unwrap();
+    repel_of_the_count(&data, &mut state);
+    assert_eq!(state.last_repel, id);
+}
+#[test]
 fn nobody_stops_a_puzzle_walk() {
     let mut events = firered_native_prototype::core::Events::default();
-    clear_the_road(&mut events);
+    clear_the_road(&mut events, false);
     assert_eq!(events.var_get(0x4020).ok(), Some(9999));
     assert!(events.flag_get(0x500) && events.flag_get(0x7FF) && !events.flag_get(0x800));
+    // (a walk that sets the count itself keeps it: one step left, so that its REPEL wears off on the walk's first)
+    events.var_set(0x4020, 1).unwrap();
+    clear_the_road(&mut events, false);
+    assert_eq!(events.var_get(0x4020).ok(), Some(1));
+    let mut meeting = firered_native_prototype::core::Events::default();
+    clear_the_road(&mut meeting, true);
+    assert!(!meeting.flag_get(0x500) && !meeting.flag_get(0x7FF), "a walk to a trainer's battle finds him unbeaten");
 }
 #[test]
 fn after_a_warp_the_player_is_asked_where_he_left_the_start_s_map() {
@@ -2679,6 +2721,12 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
                     Some("flag") => Goal::Flag(hex(words.get(2))?),
                     Some("var") => Goal::Var(hex(words.get(2))?, count(words.get(3))? as u16),
                     Some("off") => Goal::Off(name(words.get(2))?),
+                    Some("battle") => Goal::Battle,
+                    Some("moved") => {
+                        let cells = |w: Option<&&str>| w.and_then(|n| n.parse::<i32>().ok()).ok_or_else(|| format!("no number: {raw}"));
+                        Goal::Moved(cells(words.get(2))?, cells(words.get(3))?)
+                    }
+                    Some("beside") => Goal::Beside(name(words.get(2))?, name(words.get(3))?),
                     Some("not") => {
                         let cell = words.get(3).and_then(|c| c.split_once(',')).and_then(|(x, y)| Some(Cell(x.parse().ok()?, y.parse().ok()?)));
                         Goal::Not(name(words.get(2))?, cell.ok_or_else(|| format!("no cell: {raw}"))?)
@@ -2710,13 +2758,35 @@ fn tick(app: &mut App, input: Input) {
     sim.game.tick(&sim.world, input);
 }
 
+thread_local! {
+    /// A battle was won in the walk in hand: one begun and won inside one line is over before the walk looks again.
+    static FOUGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The cells the walk in hand has stood on, by map: `goal not` is asked of every one, not of the last alone.
+    static TROD: std::cell::RefCell<std::collections::HashSet<(String, Cell)>> = std::cell::RefCell::new(Default::default());
+}
+
+fn tread(app: &App) {
+    let game = &app.world().resource::<Simulation>().game;
+    let at = (game.map.clone(), game.position);
+    TROD.with_borrow_mut(|trod| trod.insert(at));
+}
+
+/// The walk in hand has stood on that cell.
+fn trodden(map: &str, cell: Cell) -> bool {
+    TROD.with_borrow(|trod| trod.contains(&(map.to_owned(), cell)))
+}
+
 /// One tick of the player and one frame of the field; a battle that is open is won.
 fn key(app: &mut App, direction: Option<Cell>, interact: bool, press: bool) {
     if battle_on(app) {
+        FOUGHT.set(true);
         end_battle(app, 0);
     }
+    tread(app);
     tick(app, Input { direction, run: false, interact });
+    tread(app);
     run_frame(app, press);
+    tread(app);
 }
 
 /// What holds a scene that does not end, so that the next step is read and not guessed.
@@ -2765,6 +2835,23 @@ fn spin(app: &mut App) -> Result<(), String> {
     }
 }
 
+/// A script's chooser (the Day Care's, a trade's) is the team screen, which the rig does not draw. A row the scene named (`choose`
+/// in a walk, `| CHOOSE:` in a scene) answers it: that slot of the party, in its order. With none, or one past the party (CANCEL),
+/// it is left with B, a player who picks nobody.
+fn answer_team(app: &mut App) {
+    use super::super::team_screen::{answer_choice, Effect, Team};
+    if !app.world().resource::<Team>().open {
+        return;
+    }
+    app.world_mut().resource_mut::<Team>().open = false;
+    let party = app.world().resource::<Session>().state.party.len();
+    let effect = match CHOSEN.with_borrow_mut(|rows| rows.pop_front()) {
+        Some(row) if usize::from(row) < party => Effect::Chosen(usize::from(row)),
+        _ => Effect::Cancelled,
+    };
+    answer_choice(&mut app.world_mut().resource_mut::<Session>().state, &effect);
+}
+
 /// Until the player stands and the field is quiet, A on what is said. False at the cap.
 fn settled(app: &mut App) -> bool {
     let mut boxes = 0;
@@ -2778,6 +2865,9 @@ fn settled(app: &mut App) -> bool {
             boxes += 1;
             let value = chosen(request, boxes - 1);
             app.world_mut().resource_mut::<Field>().answer_choice(value, true);
+        }
+        if n % 4 == 2 {
+            answer_team(app);
         }
         let screen = matches!(app.world().resource::<Field>().waiting, Some(Host::WaitState));
         let press = asked.is_none() && n % 4 == 0 && (screen || app.world().resource::<Simulation>().game.dialogue.is_some());
@@ -2922,11 +3012,27 @@ fn at_the_water(here: u8, ahead: u8, mounted: bool) -> bool {
 }
 /// Nobody stops a puzzle walk on its way: FireRed's REPEL count for the whole of it (VAR_REPEL_STEP_COUNT, the party's lead above every
 /// wild one) and every trainer beaten (their flags, 0x500 to 0x7FF). A battle met on a step ended the walk's line, its other presses were
-/// dropped and every later line began short.
-fn clear_the_road(events: &mut firered_native_prototype::core::Events) {
-    events.var_set(0x4020, 9999).unwrap();
-    for trainer in 0x500..0x800 {
+/// dropped and every later line began short. A count the walk's own beat set stands (a REPEL wearing off is what it walks for), and a walk that is to meet a battle
+/// (`meets_one`) finds its trainers unbeaten.
+fn clear_the_road(events: &mut firered_native_prototype::core::Events, meets_one: bool) {
+    if events.var_get(0x4020).unwrap_or(0) == 0 {
+        events.var_set(0x4020, 9999).unwrap();
+    }
+    for trainer in (0x500..0x800).filter(|_| !meets_one) {
         events.flag_set(trainer);
+    }
+}
+/// A walk's own beat that sets the REPEL count stands for a REPEL used: the kind used is the one the bag holds, as `use_repel`
+/// leaves it, so that the question for the next one is asked when it wears off.
+fn repel_of_the_count(data: &firered_native_prototype::core::Data, state: &mut firered_native_prototype::core::State) {
+    if state.events.var_get(0x4020).unwrap_or(0) == 0 || state.last_repel != 0 {
+        return;
+    }
+    for name in ["ITEM_REPEL", "ITEM_SUPER_REPEL", "ITEM_MAX_REPEL"] {
+        if let Some(&id) = data.ids.get(name).filter(|&&id| state.bag.has(data, id, 1)) {
+            state.last_repel = id;
+            return;
+        }
     }
 }
 /// The bot's script `lines` fed to the rig from the start `spec`. A walk ends early where a script takes over, as the bot's does.
@@ -2936,7 +3042,15 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
         Err(end) => return end,
     };
     CHOSEN.set(Default::default());
-    clear_the_road(&mut app.world_mut().resource_mut::<Session>().state.events);
+    let meets_one = lines.iter().any(|l| matches!(l, Line::Goal(Goal::Battle)));
+    {
+        let mut session = app.world_mut().resource_mut::<Session>();
+        let session = &mut *session;
+        repel_of_the_count(&session.data, &mut session.state);
+        clear_the_road(&mut session.state.events, meets_one);
+    }
+    FOUGHT.set(false);
+    TROD.with_borrow_mut(|trod| trod.clear());
     let before = events(&app);
     let place = |app: &App| {
         let game = &app.world().resource::<Simulation>().game;
@@ -2947,7 +3061,10 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     // (12-25: seven puzzles stood as PLAYED behind the answered talk about STRENGTH).
     let mut stopped_at: Option<String> = None;
     let mut goals = Vec::new();
+    let mut fought = false;
+    let start = place(&app);
     for (number, line) in lines.iter().enumerate() {
+        fought |= battle_on(&app);
         match *line {
             Line::Walk(way, steps) | Line::Bump(way, steps) => {
                 for _ in 0..steps {
@@ -3063,9 +3180,11 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
             }
         }
     }
+    fought |= battle_on(&app);
     if !settled(&mut app) {
         return End::Failed(format!("did not end: {}", holds(&app)));
     }
+    fought |= FOUGHT.get();
     if let Some(why) = stopped_at {
         return End::Failed(why);
     }
@@ -3076,8 +3195,26 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
             Goal::Flag(f) => (!state.events.flag_get(*f)).then(|| format!("flag 0x{f:x} is not set")),
             Goal::Var(v, n) => (state.events.var_get(*v) != Ok(*n)).then(|| format!("var 0x{v:x} is {:?}, not {n}", state.events.var_get(*v))),
             Goal::At(map, cell) => (at.0 != *map || at.1 != *cell).then(|| format!("he stands at {} {},{}, not {map} {},{}", at.0, at.1 .0, at.1 .1, cell.0, cell.1)),
+            Goal::Battle => (!fought).then(|| "no battle was fought".to_owned()),
+            Goal::Moved(x, y) => (at.0 != start.0 || (at.1 .0 - start.1 .0, at.1 .1 - start.1 .1) != (*x, *y))
+                .then(|| format!("he went from {} {},{} to {} {},{}, not {x},{y} on", start.0, start.1 .0, start.1 .1, at.0, at.1 .0, at.1 .1)),
+            Goal::Beside(map, thing) => {
+                let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
+                let cell = match thing.strip_prefix("npc:") {
+                    Some(id) => {
+                        let id = id.parse().ok();
+                        field.actors.actors.iter().find(|a| a.present && Some(a.object.local_id) == id).map(|a| a.at)
+                    }
+                    None => sim.world.map(&at.0).signs.iter().find(|s| &s.script == thing).map(|s| s.at),
+                };
+                match cell {
+                    Some(c) if at.0 == *map && (at.1 .0 - c.0).abs() + (at.1 .1 - c.1).abs() == 1 => None,
+                    Some(c) => Some(format!("he stands at {} {},{}, not beside {map} {thing} at {},{}", at.0, at.1 .0, at.1 .1, c.0, c.1)),
+                    None => Some(format!("no {thing} stands on {}", at.0)),
+                }
+            }
             Goal::Off(name) => at.0.starts_with(name.as_str()).then(|| format!("he stands still at {} {},{}", at.0, at.1 .0, at.1 .1)),
-            Goal::Not(map, cell) => (at.0 == *map && at.1 == *cell).then(|| format!("he got to {map} {},{}, which is to be shut", cell.0, cell.1)),
+            Goal::Not(map, cell) => trodden(map, *cell).then(|| format!("he got to {map} {},{}, which is to be shut", cell.0, cell.1)),
         };
         if let Some(why) = short {
             return End::Failed(format!("the goal is not reached: {why}"));
@@ -3192,6 +3329,49 @@ fn a_walk_into_a_boulder_pushes_it_and_goes_on() {
         End::Ran(_) => {}
         End::Failed(why) | End::NotJudged(why) | End::Unlisted { why, .. } => panic!("{why}"),
     }
+}
+
+/// The Day Care's man takes the Pokemon a walk names on the team screen (his `special ChooseSendDaycareMon`); unnamed, nobody is
+/// picked, as before.
+#[test]
+fn a_walk_picks_the_pokemon_a_chooser_asks_for() {
+    let on = ground(None);
+    let map = on.world.map("route5_daycare");
+    let man = Cell(4, 4);
+    let way = [Cell(0, -1), Cell(0, 1), Cell(1, 0), Cell(-1, 0)].into_iter().find(|d| map.terrain_walkable(man.offset(Cell(-d.0, -d.1)))).expect("a floor cell beside the man");
+    let from = man.offset(Cell(-way.0, -way.1));
+    let list = std::env::temp_dir().join(format!("fr3d-proof-chooser-{}.json", std::process::id()));
+    std::fs::write(&list, format!(
+        r#"{{"scenes": {{"care": {{"about": "a test", "money": 3000, "party": [{{"species": "SPECIES_CHARIZARD", "level": 40}}, {{"species": "SPECIES_LAPRAS", "level": 40}}],
+"steps": [{{"beat": "a party of two", "flags": [["FLAG_SYS_POKEMON_GET", "0x828"]]}}],
+"place": {{"map": "route5_daycare", "cell": [{}, {}], "facing": [{}, {}]}}}}}}}}"#, from.0, from.1, way.0, way.1)).unwrap();
+    let spec = format!("{}#care", list.display());
+    let picked = walk(&spec, &bot_lines("choose 1\na\ntalk 30\ngoal var 0x8004 1\n").unwrap(), &on);
+    let left = walk(&spec, &bot_lines("a\ntalk 30\ngoal var 0x8004 1\n").unwrap(), &on);
+    match picked {
+        End::Ran(_) => {}
+        End::Failed(why) | End::NotJudged(why) | End::Unlisted { why, .. } => panic!("{why}"),
+    }
+    assert!(matches!(&left, End::Failed(why) if why.contains("0x8004")), "{left:?}");
+    // `goal battle`: a walk that met none says so.
+    std::fs::write(&list, r#"{"scenes": {"still": {"about": "a test", "steps": [], "place": {"map": "pallet", "cell": [10, 8], "facing": [0, 1]}}}}"#).unwrap();
+    let quiet = walk(&format!("{}#still", list.display()), &bot_lines("wait 2\ngoal battle\n").unwrap(), &on);
+    assert!(matches!(&quiet, End::Failed(why) if why.contains("no battle")), "{quiet:?}");
+    // (west and north of where he began are fewer cells: the figures are signed)
+    assert!(bot_lines("goal moved -3 -1\n").is_ok(), "a walk that went west and north names its goal");
+    let still = |goal: &str| walk(&format!("{}#still", list.display()), &bot_lines(&format!("wait 2\n{goal}\n")).unwrap(), &on);
+    let (stayed, gone) = (still("goal moved 0 0"), still("goal moved 1 0"));
+    let nobody = still("goal beside pallet npc:99");
+    // (beside a thing that stands still: the Day Care's man walks about after his talk, so the thing is a sign)
+    let pallet = on.world.map("pallet");
+    let (sign, by) = pallet.signs.iter().find_map(|s| [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().map(|d| s.at.offset(d)).find(|c| pallet.terrain_walkable(*c)).map(|c| (s, c))).expect("a sign with floor beside it");
+    std::fs::write(&list, format!(r#"{{"scenes": {{"still": {{"about": "a test", "steps": [], "place": {{"map": "pallet", "cell": [{}, {}], "facing": [0, 1]}}}}}}}}"#, by.0, by.1)).unwrap();
+    let beside = walk(&format!("{}#still", list.display()), &bot_lines(&format!("wait 2\ngoal beside pallet {}\n", sign.script)).unwrap(), &on);
+    std::fs::remove_file(&list).unwrap();
+    assert!(matches!(stayed, End::Ran(_)), "{stayed:?}");
+    assert!(matches!(beside, End::Ran(_)), "{beside:?}");
+    assert!(matches!(&gone, End::Failed(why) if why.contains("went from")), "{gone:?}");
+    assert!(matches!(&nobody, End::Failed(why) if why.contains("no npc:99")), "{nobody:?}");
 }
 
 /// The story proof of 12-25 (17 scenes of Tanoby Key and Victory Road): the boulder brought to its switch was not in the player's way.

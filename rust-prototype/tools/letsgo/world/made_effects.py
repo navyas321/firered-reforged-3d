@@ -101,9 +101,9 @@ SHEETS = ('basecolor', 'center')
 
 def sheets_over(records, wide, drop, long_):
     """The cave fall's two sheets on a flat face over a block `wide` by `long_` cells that drops `drop`: from the top line (north, up) to
-    the foot line (south), about the block's middle at the foot's height. The picture repeats at the size the file's own sheet shows it
-    (clamped across, so a strip for each repeat), in the particles' units (a hundredth of a cell)."""
-    n = max(1, round(wide / SHEET[0]))
+    the foot line (south), about the block's middle at the foot's height. One thread in each cell's middle, the file's own width, its
+    picture once across and repeated along the slope at the file's length: streaks on the water (tiled across it was a faint film), in
+    the particles' units (a hundredth of a cell)."""
     out = []
     for e in records:
         if e['name'] not in SHEETS:
@@ -115,8 +115,8 @@ def sheets_over(records, wide, drop, long_):
         v_foot = had['uv'][high.index(min(high))][1]
         v_end = v_top + (v_foot - v_top) * math.hypot(drop, long_) / math.hypot(SHEET[1], SHEET[2])
         pos, uv, tris = [], [], []
-        for i in range(n):
-            x0, x1 = (-wide / 2 + wide * j / n for j in (i, i + 1))
+        for i in range(max(1, round(wide))):
+            x0, x1 = (-wide / 2 + i + 0.5 + side * SHEET[0] / 2 for side in (-1, 1))
             at = len(pos)
             for x, u in ((x0, min(us)), (x1, max(us))):
                 pos += [[x * 100, drop * 100, -long_ * 50], [x * 100, 0.0, long_ * 50]]
@@ -254,8 +254,8 @@ def named(world):
     return out
 
 
-# Effects a scene plays, which no zone places. The S.S. Anne's funnel smoke is her leaving demo's own (ev0440).
-SCENES = {'ev0440_ShipSmoke': 'bin/demo/res/effect/ev0440_ship/particle/ev0440_ShipSmoke.ptcl'}
+# Effects a scene plays, which no zone places. The S.S. Anne's funnel smoke and water are her leaving demo's own (ev0440).
+SCENES = {name: 'bin/demo/res/effect/ev0440_ship/particle/%s.ptcl' % name for name in ('ev0440_ShipSmoke', 'ev0440_WaterSplash')}
 
 
 def all_effects(world):

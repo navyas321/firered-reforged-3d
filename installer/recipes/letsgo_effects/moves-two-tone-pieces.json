@@ -1,0 +1,7 @@
+{
+  "id": "moves-two-tone-pieces",
+  "areas": "all",
+  "changes": "Pieces of a move whose picture picks between two colours, such as LEECH SEED's leaves, wear both",
+  "gains": "veins and darker rims on the leaves and like pieces of moves",
+  "at": "2.2.2"
+}

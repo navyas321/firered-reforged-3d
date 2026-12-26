@@ -729,6 +729,8 @@ def bd_light(tables, lit, out_dir):
     os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
     for i, one in enumerate(tables):
         name = one['name'] if one else 'white'
+        if i == 1 and one and one['image'].size == (4, 4):      # `light_third`: its middle row, as a ramp
+            one, name = dict(one, image=one['image'].crop((0, 2, 4, 3)).resize((256, 1))), name + '_row'
         rel = 'made/pictures/bd-lt_%d_%s.png' % (i, name)
         (one['image'] if one else Image.new('RGBA', (256, 1), (255, 255, 255, 255))).save(os.path.join(out_dir, rel))
         # (the second's name says whether it is a shared ramp: a bound one is added as it is)
@@ -1395,14 +1397,31 @@ def black_part(models, held, materials):
     return False
 
 
-def unshaded_part(models, held, materials):
-    """Whether one of the move's `models` has a part shaded by a table of its own (`ShadowToonTable`), which is not read: its
-    picture is drawn flat, and a white one is lost in the light the move puts behind it."""
-    for name in models:
-        for m in materials(held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']):
-            if (m.get('shader') or '').startswith('Fx') and any(slot == 'ShadowToonTable' for slot, *_ in m.get('maps', ())):
-                return True
+def unshaded_part(models, held, materials, out_dir=None):
+    """Whether one of the move's `models` has a part shaded by a table of its own (`ShadowToonTable`) that is not read: its
+    picture is drawn flat, and a white one is lost in the light the move puts behind it. A part with no picture of its own is
+    read: the made model under `out_dir` then carries the table's bands."""
+    for name, file in models.items():
+        shaded = [m for m in materials(held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source'])
+                  if (m.get('shader') or '').startswith('Fx') and any(slot == 'ShadowToonTable' for slot, *_ in m.get('maps', ()))]
+        if shaded and not all(drawn_by_table(out_dir, file, m) for m in shaded):
+            return True
     return False
+
+
+def drawn_by_table(out_dir, file, material):
+    """Whether the made model `file` draws `material` by its shade table: the table's bands are among its pictures and the
+    material wears no picture of its own."""
+    import struct
+    if out_dir is None or not os.path.isfile(os.path.join(out_dir, file)):
+        return False
+    with open(os.path.join(out_dir, file), 'rb') as f:
+        made = json.loads(f.read(struct.unpack_from('<I', f.read(20), 12)[0]))
+    table = next(material['textures'][i] for slot, i, *_ in material['maps'] if slot == 'ShadowToonTable')
+    if not any(table + '-bands' in (i.get('uri') or i.get('name') or '') for i in made.get('images', [])):
+        return False
+    worn = [m for m in made.get('materials', []) if m.get('name') == material.get('name')]
+    return bool(worn) and not any('baseColorTexture' in m.get('pbrMetallicRoughness', {}) for m in worn)
 
 
 def glint_part(models, held, materials, table=lambda source, name: None):
@@ -1697,6 +1716,8 @@ def bd_second(file, colour, alpha):
 
 # Brilliant Diamond's looping effect of each weather, by the name the player asks by (design: the field's middle, until it ends).
 WEATHERS = (('rain', 'et001_rain01'), ('sun', 'et004_sunny01'), ('hail', 'et002_hail01'), ('sand', 'et003_sandstorm01'))
+# The sequences that start a weather, show it and end it; Setup's lists name these and the effects above.
+WEATHER_SEQUENCES = ('et000', 'et001', 'et002', 'et003', 'et004')
 
 
 def make_weather(system, out_dir):
@@ -1710,6 +1731,7 @@ def make_weather(system, out_dir):
         try:
             emitters = system(stem, images)
         except FileNotFoundError:
+            print('  weather %s not made: the game holds no %s' % (weather, stem))
             continue
         files = {weather: [dict(e) for e in emitters]}
         for e in files[weather]:
@@ -1735,10 +1757,11 @@ def make_weather_moves(sequence, out_dir, sounds=None):
     stems written."""
     os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
     done = []
-    for stem in ('et000', 'et001', 'et002', 'et003', 'et004'):
+    for stem in WEATHER_SEQUENCES:
         try:
             commands = sequence(stem)
         except FileNotFoundError:
+            print('  sequence %s not made: the game holds no file of that name' % stem)
             continue
         move = bd.convert(commands, stem)
         if sounds:
@@ -1816,10 +1839,22 @@ def needed_bd(game):
         stem = 'ew%03d' % number
         want += [p for p in game.list(SEQUENCES + '/' + stem) if p.endswith(stem)]
         want += [p for p in game.list(assets + 'Effects/effect/prefab/battle/') if p.rsplit('/', 1)[-1].startswith(stem + '_')]
+    want += [p for stem in WEATHER_SEQUENCES for p in game.list(SEQUENCES + '/' + stem) if p.endswith(stem)]
+    standing = {stem for _, stem in WEATHERS}
+    want += [p for p in game.list(assets + 'Effects/effect/prefab/battle/') if p.rsplit('/', 1)[-1] in standing]
     want += game.list(assets + 'Effects/effmodel/')     # a move may wear another's model or a common one, and the folder is small
     if wwise.program():                                 # the sound banks; their waves follow once the banks say which
         want += [p for p in game.list(BD_BANKS + '/') if p.endswith('.bnk')]
     return want
+
+
+def sequence_of(romfs):
+    """Reads a sequence under `romfs`: a move's by its number, a weather's by its name."""
+    def commands(number):
+        path = SEQUENCES + '/' + number if isinstance(number, str) else bd.path(number)
+        with open(os.path.join(romfs, *path.split('/')), 'rb') as f:
+            return bd.load(f.read())
+    return commands
 
 
 def needed_bd_worn(game, romfs, commands=None):
@@ -1828,11 +1863,9 @@ def needed_bd_worn(game, romfs, commands=None):
     folder = 'Data/StreamingAssets/AssetAssistant/Effects/effect/prefab/battle/'
     there = {p.rsplit('/', 1)[-1].lower(): p for p in game.list(folder)}
     if commands is None:
-        def commands(number):
-            with open(os.path.join(romfs, bd.path(number)), 'rb') as f:
-                return bd.load(f.read())
+        commands = sequence_of(romfs)
     want = set()
-    for number in listed(game):
+    for number in list(listed(game)) + [n for n in WEATHER_SEQUENCES if SEQUENCES + '/' + n in game.files]:
         try:
             steps = bd.convert(commands(number), number)['steps']
         except Exception:                               # the move is said and left when it is made
@@ -1840,7 +1873,7 @@ def needed_bd_worn(game, romfs, commands=None):
         for step in steps:
             if step['do'] == 'particle':
                 stem = step['file'].rsplit('.', 1)[0].lower()
-                if not stem.startswith('ew%03d_' % number):     # its own are read by `needed_bd`
+                if isinstance(number, str) or not stem.startswith('ew%03d_' % number):     # a move's own are read by `needed_bd`
                     want.add(there.get(stem))
     return sorted(want - {None})
 
@@ -1852,12 +1885,10 @@ def needed_bd_waves(game, romfs, commands=None):
     if not sounds:
         return []
     if commands is None:
-        def commands(number):
-            with open(os.path.join(romfs, bd.path(number)), 'rb') as f:
-                return bd.load(f.read())
+        commands = sequence_of(romfs)
     there = {p.rsplit('/', 1)[-1]: p for p in game.list(BD_BANKS + '/')}
     want = set()
-    for number in listed(game):
+    for number in list(listed(game)) + [n for n in WEATHER_SEQUENCES if SEQUENCES + '/' + n in game.files]:
         try:
             steps = bd.convert(commands(number), number)['steps']
         except Exception:                               # the move is said and left when it is made
@@ -1958,7 +1989,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                                                      if black_part({n: made['models'][n]}, manifest.get('models', {}), lambda source: materials_of(waza, source))])
         if gated and (number in HELD or lacks(made['move'], made['files'], made['models'], made['states'],
                            black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
-                           unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
+                           unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source), out_dir),
                            'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source),
                                                                lambda source, name: table_picture(waza, source, name, out_dir)))):
             held.add(number)
