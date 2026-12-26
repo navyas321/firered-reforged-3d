@@ -1569,8 +1569,17 @@ impl Made {
 
     /// What every particle's colour and alpha are multiplied by at a frame (`tint_particles`; all ones: nothing).
     fn particle_tint(&self, frame: f32) -> [f32; 4] {
+        self.multiplied("tint_particles", None, frame)
+    }
+
+    /// What one set's particles are multiplied by at `frame`.
+    pub fn set_colour(&self, handle: u32, frame: f32) -> [f32; 4] {
+        self.multiplied("particle_colour", Some(handle), frame)
+    }
+
+    fn multiplied(&self, what: &str, handle: Option<u32>, frame: f32) -> [f32; 4] {
         let mut now = [1.; 4];
-        for s in self.steps.iter().filter(|s| s.what == "tint_particles" && s.at <= frame) {
+        for s in self.steps.iter().filter(|s| s.what == what && handle.is_none_or(|h| s.handle == h) && s.at <= frame) {
             let to = if s.reset != 0 { [1.; 4] } else { [s.colour[0], s.colour[1], s.colour[2], s.alpha] };
             let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
             now = std::array::from_fn(|i| now[i] + (to[i] - now[i]) * k);
@@ -2160,7 +2169,8 @@ impl Made {
                 .filter(|c: &[f32; 3]| if combine == Combine::Add { c.iter().any(|a| *a > 0.02) } else { c.iter().zip(&rgba).any(|(a, b)| (a - b).abs() > 0.02) });
             // Nothing to add, or nothing that differs, leaves the first colour times the picture, or the mix of one colour.
             let combine = if combine == Combine::Add && second.is_none() { Combine::Product } else { combine };
-        let tint = self.particle_tint(frame);
+        let (all, set) = (self.particle_tint(frame), self.set_colour(s.handle, frame));
+        let tint: [f32; 4] = std::array::from_fn(|i| all[i] * set[i]);
         let rgba = std::array::from_fn(|i| rgba[i] * tint[i]);
         let second = second.map(|c| std::array::from_fn(|i| c[i] * tint[i]));
         if e.draw == "none" && e.trail.is_none() {

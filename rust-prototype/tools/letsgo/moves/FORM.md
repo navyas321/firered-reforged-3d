@@ -89,6 +89,7 @@ A reader passes over keys and kinds it does not know.
 | `model_turn_to` | handle, `toward`, `node`, `degrees`, `vertical`, `ease` | the model turns to face that Pokemon's point from where it stands at this step, plus `degrees`; `vertical` 1: it tips up or down to it too. The turn is taken once and kept (a reading). Brilliant Diamond's `ModelRotatePoke` |
 | `model_light` | handle, `dir` | the direction a model is lit from |
 | `model_config` | handle, file | which animation settings the model uses; its own, named as the model is made, is what its .glb does already |
+| `particle_colour` | handle, colour, alpha, reset | that set's particles are multiplied by the colour, over the step's frames; `reset` brings back their own. Brilliant Diamond's `ParticleColorChange` |
 | `model_delete` | handle | the end of a model made in one frame: its `model` step stands until here. Brilliant Diamond's `ModelDelete` |
 | `model_spot` | handle, `spot`, pos, ease | the model stands at a spot as `particle_spot`'s. Brilliant Diamond's `ModelMoveSpecialPos` |
 | `clip_slot` | who, index, clip_start, clip_frames | a body plays the clip in that slot of its model's animation player: 5 the attack, 8 the special attack; other slots and a clip begun part way are not played (Brilliant Diamond's `DprPokemonMotionIndex`) |
