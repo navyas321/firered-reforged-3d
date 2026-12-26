@@ -25,6 +25,7 @@ import meadow
 import split
 import walks
 import zone_form
+from world import plates
 
 
 class Place(NamedTuple):
@@ -300,7 +301,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
     blank = {(x, z) for z, row in enumerate(data[zone_id]["cells"]) for x, c in enumerate(row) if c == " " and (part is None or inside((x, z)))}
     pushed = []  # walls of the zone that are walked here: a boulder's push way (D-1546)
     goals, set_on, unsolved, holes = boulders.lay(place, zone["walked"], made.cells, laid.named, field, walls, pushed, blank,
-                                                  functools.partial(joins_levels, data[zone_id]))
+                                                  functools.partial(joins_levels, data[zone_id]),
+                                                  {tuple(c) for c in data[zone_id].get("plates", ())})
     zone["walked"] |= set(pushed)
     opened += pushed
     for ident, cell in set_on.items():
@@ -511,6 +513,7 @@ def run(folder, firered, rows=alias.ROWS, field=None, only=None):
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 data[zone] = json.load(f)
+            data[zone]["plates"] = sorted(plates.of(folder, zone))
     asked = {zone: [{"cell": r["ledge"], "way": r["way"]} for r in file["rows"] if "ledge" in r] for zone, file in table.files.items()}
     for zone in data:
         if asked[zone]:
