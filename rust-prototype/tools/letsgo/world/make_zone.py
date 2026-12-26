@@ -3741,8 +3741,16 @@ def ground_wear(romfs, world, work, entry, table):
     water, settings, folder_ = made_ice.falls()
     out.append(((water, settings, Pictures(world, folder_)), {'waterfall': (0, None, 0.5)}))
     out += kind_ground(romfs, world, work, entry, table)
-    if 'tuft' in entry:      # grass on bare stone: its cells lie in the place's own brown ground, and the tufts stand on them
-        out += [(donor, {'grass': wear['rock']}) for donor, wear in out if 'rock' in wear]
+    if 'lawn' in entry:      # FireRed draws these grass cells as lawn, not bare stone: Let's Go's lawn, and the tufts stand on it
+        source = edge_source(romfs, world, work, entry['lawn'])
+        if source:
+            model, settings, texdir = source[:3]
+            found = material_of(model, entry['lawn']['material'])
+            if found is not None:
+                said = made_land.sample(model, lambda m, name=model['materials'][found]['name']: m['name'] == name)
+                donor, material, repeat = worn_of(world, model, settings, texdir, found)
+                out.append((donor, {'grass': (material, said and said[1], repeat)}))
+            let_go(source)
     return out
 
 
@@ -4631,6 +4639,31 @@ def furniture_faces(model, origin):
                 yield corners
 
 
+SMALL_HALF = 0.12      # half the width of a small thing (a cup), cells
+
+
+def small_stand(tris, x, z, foot):
+    """(dx, dz) from the middle of cell (x, z) to the nearest spot, the middle itself first, where a placed thing's flat top lies at `foot` under
+    the whole of a small thing with nothing on it: a desk's box takes in cells its top does not reach (the chair's). None where there is none
+    within a cell."""
+    def over(c, px, pz):
+        s = [(c[(i + 1) % 3][0] - c[i][0]) * (pz - c[i][2]) - (c[(i + 1) % 3][2] - c[i][2]) * (px - c[i][0]) for i in range(3)]
+        return all(v >= 0 for v in s) or all(v <= 0 for v in s)
+
+    flat = [(sum(p[1] for p in c) / 3, c) for c in tris if max(p[1] for p in c) - min(p[1] for p in c) < 0.05]
+    steps = [k / 4 for k in range(-4, 5)]
+    for dx, dz in sorted(((dx, dz) for dx in steps for dz in steps), key=lambda d: (d[0] * d[0] + d[1] * d[1], abs(d[1]), d)):
+        cx, cz = x + 0.5 + dx, z + 0.5 + dz
+        for px, pz in ((cx, cz), (cx - SMALL_HALF, cz), (cx + SMALL_HALF, cz), (cx, cz - SMALL_HALF), (cx, cz + SMALL_HALF)):
+            heights = [h for h, c in flat if over(c, px, pz)]
+            top = [h for h in heights if abs(h - foot) <= 0.1]
+            if not top or any(max(top) + 0.04 < h < max(top) + 0.5 for h in heights):
+                break
+        else:
+            return dx, dz
+    return None
+
+
 def wall_top(model, origin):
     """How high (cells) the walls of a source model's room reach; None where no part of it is named a wall."""
     top = None
@@ -4768,7 +4801,12 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
         if behavior in made_furniture.OWN_SIZE and wide > 1 and not fitted:      # wider than its cell: clear of the other hung things on its wall
             others = {a['cell'][0] for a in stands if a['behavior'] in made_furniture.acts.HUNG and a['cell'][1] == z and not x <= a['cell'][0] < x + span}
             middle = made_furniture.cleared(middle, wide, others)
-        out.append(dict(model=uri, at=[middle, floor, south or row + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
+        deep = south or row + 0.5 + dz * edge
+        if behavior in made_furniture.acts.SMALL and model and tuple((x, z)) in made_furniture.acts.holders(zone.get('furniture', ())):
+            on_top = small_stand(list(furniture_faces(model, zone['origin'])), x, z, floor + pieces.low.get(uri, 0) * scale)
+            if on_top:      # held by a holder whose top is not under its own cell: on the top beside it
+                middle, deep = middle + on_top[0], deep + on_top[1]
+        out.append(dict(model=uri, at=[middle, floor, deep], turn=turn, scale=[scale, scale, scale]))
         files.update([uri], used)
     made_ledges = [row for what, row in asked if what == 'ledge']      # a made ledge wears the lip a hop wears
     barred, shut_rows = ruled_trees([row for what, row in asked if what == 'blocked'], zone)
@@ -5213,7 +5251,10 @@ class Maker:
 
     def __init__(self, romfs, world, work, asked, held, only, zones=None):
         self.romfs, self.world, self.work, self.asked, self.held, self.only = romfs, world, work, asked, held, only
-        self.zones = zones_of(world) if zones is None else zones
+        if zones is None:      # a worker reads its own: with the harbour halls marked, as the run that started it marked them
+            zones = zones_of(world)
+            hall_over(zones)
+        self.zones = zones
         self.pieces, self.dresses, self.waters, self.lakes = Pieces(romfs, world, work), {}, {}, {}
 
     def source(self, key, boxes, log, count):

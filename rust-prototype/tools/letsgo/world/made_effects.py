@@ -12,11 +12,10 @@ BATTLE_PARTICLES = 'bin/battle/waza/particle'
 
 
 # A waterfall (BUG-5e1a7b92): Let's Go's cave water falls as a sheet of its own with sliding pictures. A zone's fall cells place
-# that effect, its two sheet emitters alone, stretched over the cells.
+# that effect, whole (its sheets, foam and ripple), stretched over the cells.
 FALL = 'ef_env_cave_water_fall'
 FALL_FILE = 'bin/field/effect/particle/ef_env_cave/ef_env_cave_water.ptcl'
-FALL_SHEETS = ('basecolor', 'center')
-SHEET = (0.1062, 0.388, 0.2774)      # the sheet as the file places it, in cells: wide, tall, long (its mesh at the particles' unit)
+SHEET = (0.1062, 0.388, 0.2774)      # its sheet as the file places it, in cells: wide, tall, long (its mesh at the particles' unit)
 
 
 def falls_rows(zone):
@@ -311,6 +310,11 @@ def white(e, out_dir):
     picture['file'] = rel
 
 
+def effect_of(name, records, read):
+    """The made effect's table row: its records, each with its set's name as the file says it (`read`)."""
+    return {'emitters': [dict(e, set=t['set']) for e, t in zip(records, read)]}
+
+
 def make(romfs, world, log=print):
     """world/effects.json: {"effects": {name: {"emitters": the made moves' form of a particle file (moves/FORM.md, "Particle files"),
     each with its set's name}}, "not_made": [names]}, for every effect a zone places; their pictures under world/effects, which an
@@ -381,8 +385,7 @@ def make(romfs, world, log=print):
             for e, said in zip(laid[key], told):
                 if 'mesh' in e and 'picture' not in e and e['name'] == said['name'] and not said['slots'] and not said.get('unnamed'):
                     e['picture'] = plain(out_dir)
-            effects[name] = {'emitters': [dict(e, set=t['set']) for e, t in zip(laid[key], r['emitters'])
-                                          if name != FALL or e['name'] in FALL_SHEETS]}
+            effects[name] = effect_of(name, laid[key], r['emitters'])
         except MemoryError:
             raise
         except Exception as e:      # that effect is not drawn; the world stage goes on
