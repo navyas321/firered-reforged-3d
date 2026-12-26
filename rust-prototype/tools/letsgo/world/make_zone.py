@@ -1563,6 +1563,23 @@ def read_placed(romfs, work):
 KIND_MODELS = {'iaigiri_tree': 'iaigiri_tree01.gfbmdl', 'kairiki_rock': 'kairiki_rock.gfbmdl'}
 
 
+def darkened(data):
+    """The .glb `data` with every corner's colour black, its alpha kept. Let's Go darkens its doorway with a second picture we do not lay on
+    it: with the first alone it stood as a pale slab."""
+    out, size = bytearray(data), struct.unpack_from('<I', data, 12)[0]
+    j = json.loads(data[20:20 + size])
+    for mesh in j['meshes']:
+        for part in mesh['primitives']:
+            colour = j['accessors'][part['attributes']['COLOR_0']]
+            view = j['bufferViews'][colour['bufferView']]
+            assert colour['componentType'] == 5126, 'a colour that is not floats'
+            start = 28 + size + view.get('byteOffset', 0) + colour.get('byteOffset', 0)
+            step = view.get('byteStride') or (16 if colour['type'] == 'VEC4' else 12)
+            for n in range(colour['count']):
+                out[start + n * step:start + n * step + 12] = bytes(12)
+    return bytes(out)
+
+
 class Pieces:
     """Every placed object's model once, as pieces/<its content>.glb: its own frame, in cells, its pictures in the folder all models share."""
 
@@ -1797,6 +1814,7 @@ class Pieces:
                 if found:
                     cut, (mx, mz), low = found
                     data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': (mx, mz, 1, 1)})
+                    data = darkened(data)
                     uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
                     write(os.path.join(self.world, uri), data)
                     self.made[key] = uri, worn(data), -low

@@ -5947,3 +5947,15 @@ def test_a_cave_gate_stands_in_the_rock_and_is_dark_inside():
     assert middle == pytest.approx(4.0) and 1.6 < dark['scale'][0] < 1.77      # the gate's own mouth, not past its posts
     assert 3.0 <= dark['at'][2] - depth / 2 < 3.5 and 4.5 < dark['at'][2] + depth / 2 < 4.72      # from the rock's face to the gate's front
     assert 'pictures/dark.ktx2' in files
+
+
+def test_the_doorway_let_s_go_draws_pale_is_made_black():
+    """The piece's first picture is pale grey and Let's Go darkens it with a second we do not lay: at Mt. Ember it stood as a pale slab, and a
+    cave gate would have held a pale box."""
+    colour = struct.pack('<8f', 1, 1, 1, 1, 0.5, 0.25, 1, 0)
+    said = json.dumps(dict(asset=dict(version='2.0'), meshes=[dict(primitives=[dict(attributes=dict(COLOR_0=0))])], bufferViews=[dict(buffer=0, byteOffset=0, byteLength=32)],
+                           accessors=[dict(bufferView=0, componentType=5126, count=2, type='VEC4')])).encode()
+    said += b' ' * (-len(said) % 4)
+    glb = struct.pack('<4sII', b'glTF', 2, 28 + len(said) + len(colour)) + struct.pack('<I4s', len(said), b'JSON') + said + struct.pack('<I4s', len(colour), b'BIN\0') + colour
+    got = make_zone.darkened(glb)
+    assert struct.unpack('<8f', got[-32:]) == (0, 0, 0, 1, 0, 0, 0, 0) and got[:-32] == glb[:-32]
