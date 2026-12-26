@@ -45,6 +45,7 @@ def lay(world, data, read, rows=alias.ROWS, only=None):
     mine += off_table.stand_under(world, maps)
     mine += poses.lay(world, maps) + audience.lay(world) + unseen_walls.lay(world, maps)
     mine += walks.ground_ends(world)      # after the last pass that shuts a cell
+    mine += gates.settle_of(world, maps, field, data)      # the Mansion's one rule, after every other mover
     gates.mark_ours(world)      # after every pass that places a piece
     return "\n".join([plan.report(got)] + left + mine)
 

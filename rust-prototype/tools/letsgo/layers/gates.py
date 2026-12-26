@@ -479,6 +479,110 @@ def settle(layer, place, zone, theirs):
     return moved
 
 
+def freed(layer, zone, ident, wanted):
+    """`ident` takes the nearest free floor that is walked to in every state FireRed reaches it (`wanted`: [our reached cells] of each), one
+    cell beside it or on it, shutting no way. -> (id, from, to), or None; changes layer["cells"]."""
+    cells = {i: tuple(c) for i, c in layer["cells"].items()}
+    shut = {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
+    walked = {(x, y) for y, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "."} | {tuple(c) for c in layer.get("open", [])}
+    walked -= {tuple(b["cell"]) for b in layer.get("blocked", [])} | shut
+    talk = lambda c: {(c[0] + dx, c[1] + dy) for dx, dy in anchors.STEPS}
+    others = {c for i, c in cells.items() if i != ident}
+    goals = {i: {c} if i.startswith("warp:") else talk(c) for i, c in cells.items() if i != ident}
+    floor = walked - {c for i, c in cells.items() if i != ident and i.startswith("npc:")}
+    x, y = cells[ident]
+    for c in sorted(walked - others, key=lambda c: (abs(c[0] - x) + abs(c[1] - y), c[1], c[0])):
+        if all(c in got and talk(c) & got for got in wanted) and not close.shuts_a_way(floor, goals, c):
+            old, layer["cells"][ident] = list(cells[ident]), list(c)
+            layer.get("spots", {}).pop(ident, None)
+            return ident, old, list(c)
+    return None
+
+
+def freed_of(world, maps, field, data):
+    """What FireRed reaches of the Mansion in a state of its switches, the made floors reach in that state: a ball or a sign that a gate of
+    ours (Let's Go's own shutter among them) shuts off where FireRed's leaves it free is moved to the side that is walked to. -> report
+    lines."""
+    import reach
+    if not all(n in maps for n in MANSION):
+        return []
+    _, _, zones, layers = things.read(world, data)
+    mine = [x for x in layers if x["firered"] in MANSION]
+    if not mine:
+        return []
+    targets = {(m, n["local_id"]) for m in MANSION for n in maps[m].get("npcs", [])}
+    cut = mansion_shut(maps, field)
+    states = []
+    for pressed in (False, True):
+        floors, jumps, starts = reach.their_world(maps, field, targets)
+        for n in MANSION:
+            floors[n] = (floors[n][0] - cut[pressed, n], floors[n][1])
+        theirs = reach.flood(floors, jumps, starts)
+        floors, jumps, starts = reach.our_world(maps, zones, layers, targets)
+        closed = {(x["zone"], tuple(c)) for x in layers for g in x.get("gates", [])
+                  if any(o.get("set", pressed) != pressed for o in g.get("opens", ())) or (g.get("shut") and not g.get("opens")) for c in g["cells"]}
+        ours = reach.flood({n: ({c for c in cells if (n, c) not in closed}, ledges) for n, (cells, ledges) in floors.items()}, jumps, starts)
+        states.append((theirs, ours))
+    out = []
+    for layer in mine:
+        name, zone = layer["firered"], layer["zone"]
+        npcs = {n["local_id"]: tuple(n["at"]) for n in maps[name].get("npcs", [])}
+        moved = []
+        for ident, cell in sorted(layer["cells"].items()):
+            kind, _, rest = ident.partition(":")
+            at = npcs.get(int(rest)) if kind == "npc" else tuple(map(int, rest.split(","))) if kind in ("sign", "hidden") else None
+            if at is None:
+                continue
+            here = reach.talked_from(tuple(cell))
+            wanted = [ours for theirs, ours in states if any((name, c) in theirs for c in reach.talked_from(at))]
+            if all(any((zone, c) in ours for c in here) for ours in wanted):
+                continue
+            got = freed(layer, zones[zone], ident, [{c for z, c in ours if z == zone} for ours in wanted])
+            if got:
+                moved.append(got)
+        if moved:
+            path = os.path.join(world, "layers", "%s.json" % zone)
+            with open(path, encoding="utf-8") as f:
+                raw = json.load(f)
+            for one in [raw] + raw.get("also", []):
+                if one.get("firered") == name:
+                    for ident, _, to in moved:
+                        one["cells"][ident] = to
+                        one.get("spots", {}).pop(ident, None)
+            with open(path, "w", encoding="utf-8", newline=chr(10)) as f:
+                json.dump(raw, f, separators=(",", ":"))
+            out += ["%s: %s reached again %s -> %s" % (zone, i, a, b) for i, a, b in moved]
+    return out
+
+
+def settle_of(world, maps, field, data):
+    """`settle` over the Mansion's made floors, after every other mover. -> report lines."""
+    if not all(n in maps for n in MANSION):
+        return []
+    _, _, zones, layers = things.read(world, data)
+    cut, out = mansion_shut(maps, field), []
+    for layer in layers:
+        name, zone = layer["firered"], layer["zone"]
+        if name not in MANSION:
+            continue
+        floor = zone_form.fr_grid(maps[name])[0] | cut[False, name] | cut[True, name]
+        moved = settle(layer, maps[name], zones[zone], [floor - cut[False, name], floor - cut[True, name]])
+        if not moved:
+            continue
+        path = os.path.join(world, "layers", "%s.json" % zone)
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+        for one in [raw] + raw.get("also", []):
+            if one.get("firered") == name:
+                one["cells"], one["gates"], one["named"] = layer["cells"], layer.get("gates", []), layer.get("named", [])
+                for ident, _, _ in moved:
+                    one.get("spots", {}).pop(ident, None)
+        with open(path, "w", encoding="utf-8", newline=chr(10)) as f:
+            json.dump(raw, f, separators=(",", ":"))
+        out += ["%s: %s to its FireRed room %s -> %s" % (zone, i, a, b) for i, a, b in moved]
+    return out
+
+
 def off_gates_of(world, maps):
     """off_gates over every written layer of the world. -> report lines."""
     folder, out = os.path.join(world, "layers"), []

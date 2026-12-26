@@ -132,3 +132,111 @@ def test_the_story_s_walk_to_the_secret_key_walks_the_made_floors():
                 on = not on
         elif words[:2] == ["goal", "at"]:
             assert (words[2], [x, y]) == ("pokemon_mansion_b1f", [int(v) for v in words[3].split(",")]) and zone == floors["b1f"]["zone"]
+
+
+def both():
+    """For each floor, both ways of the switch: FireRed's walked cells and ours, and {id: (FireRed cell, made cell)} of its things.
+    -> maps, floors, {floor: [(theirs, ours) off, on]}, {floor: things}."""
+    maps, zones, floors = mansion()
+    world = os.environ["FIRERED_MADE_WORLD"]
+    with open(os.path.join(world, "..", "..", "..", "data", "field.json"), encoding="utf-8") as f:
+        cut = gates.mansion_shut(maps, json.load(f))
+    states, things_ = {}, {}
+    for name, layer in floors.items():
+        place, rows = maps["pokemon_mansion_" + name], zones[layer["zone"]]["cells"]
+        ground = gates.zone_form.fr_grid(place)[0] | cut[False, place["id"]] | cut[True, place["id"]]
+        ours = {(x, y) for y, row in enumerate(rows) for x, c in enumerate(row) if c == "."} | {tuple(c) for c in layer.get("open", [])}
+        ours -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        states[name] = [(ground - cut[on, place["id"]], ours - {tuple(c) for g in layer.get("gates", []) for o in g.get("opens", ())
+                                                                if o["set"] != on for c in g["cells"]}) for on in (False, True)]
+        at = {"npc:%d" % n["local_id"]: tuple(n["at"]) for n in place.get("npcs", [])}
+        at.update({k: tuple(map(int, k.split(":")[1].split(","))) for k in layer["cells"] if k.split(":")[0] in ("warp", "sign", "hidden")})
+        things_[name] = {k: (at[k], tuple(v)) for k, v in layer["cells"].items() if k in at}
+    return maps, floors, states, things_
+
+
+def meets(floor, a, b):
+    return bool(gates.rooms.of(a, gates.rooms.parts(floor)) & gates.rooms.of(b, gates.rooms.parts(floor)))
+
+
+def apart(name, on, states, things_, a, b):
+    """Whether our floor joins the two things otherwise than FireRed's does."""
+    theirs, ours = states[name][on]
+    return meets(ours, things_[name][a][1], things_[name][b][1]) != meets(theirs, things_[name][a][0], things_[name][b][0])
+
+
+@MADE
+def test_in_each_switch_state_the_mansion_s_things_are_joined_and_parted_as_firered_s():
+    _, _, states, things_ = both()
+    wrong = [(name, on, a, b) for name in states for on in (False, True) for i, a in enumerate(sorted(things_[name]))
+             for b in sorted(things_[name])[:i] if apart(name, on, states, things_, a, b)]
+    assert not wrong, "%d pairs: %s" % (len(wrong), wrong[:12])
+
+
+def presses(floor_of, jumps, statues, starts, goal):
+    """The fewest presses of a statue to stand on a cell of `goal`; None when no walk comes there. A statue is pressed from below."""
+    best = {s: 0 for s in starts}
+    todo = collections.deque(starts)
+    while todo:
+        zone, (x, y), on = state = todo.popleft()
+        if (zone, (x, y)) in goal:
+            return best[state]
+        then = []
+        for dx, dy in gates.anchors.STEPS:
+            n = (x + dx, y + dy)
+            if (zone, n) in jumps:
+                then.append(((*jumps[zone, n], on), 0))
+            elif n in floor_of(zone, on):
+                then.append(((zone, n, on), 0))
+        if (zone, (x, y - 1)) in statues:
+            then.append(((zone, (x, y), not on), 1))
+        for new, cost in then:
+            if best[state] + cost < best.get(new, 1e9):
+                best[new] = best[state] + cost
+                (todo.append if cost else todo.appendleft)(new)
+    return None
+
+
+@MADE
+def test_the_secret_key_takes_firered_s_presses():
+    maps, floors, states, things_ = both()
+    ids = {"pokemon_mansion_" + n: n for n in floors}
+    ball = next("npc:%d" % n["local_id"] for n in maps["pokemon_mansion_b1f"]["npcs"] if str(n.get("script", "")).endswith("ItemSecretKey"))
+    got = []
+    for side in (0, 1):
+        jumps, statues, front = {}, set(), set()
+        for name, things in things_.items():
+            place = maps["pokemon_mansion_" + name]
+            statues |= {(name, c[side]) for k, c in things.items() if k.startswith("sign:")}
+            for w in place["warps"]:
+                key = "warp:%d,%d" % tuple(w["at"])
+                there = ids.get(w.get("map"))
+                if w.get("map") not in ids and name == "1f" and key in things:
+                    front.add(things[key][side])      # a door out of the Mansion
+                to = "warp:%d,%d" % tuple(w["to"]) if w.get("to") else None
+                if there and key in things and to in things_[there] and gates.anchors.fires(place, w):
+                    jumps[name, things[key][side]] = (there, things_[there][to][side])
+        floor_of = lambda z, on: states[z][on][side]
+        starts = [("1f", c, False) for c in {(x + dx, y + dy) for x, y in front for dx, dy in gates.anchors.STEPS} if c in floor_of("1f", False)]
+        key_at = things_["b1f"][ball][side]
+        goal = {("b1f", (key_at[0] + dx, key_at[1] + dy)) for dx, dy in gates.anchors.STEPS}
+        got.append(presses(floor_of, jumps, statues, starts, goal))
+    assert got[0] is not None and got[1] == got[0], "FireRed's %s, ours %s" % tuple(got)
+
+
+@MADE
+def test_the_2f_calcium_is_walk_joined_to_the_stairs_firered_joins_it_with():
+    maps, _, states, things_ = both()
+    calcium = next("npc:%d" % n["local_id"] for n in maps["pokemon_mansion_2f"]["npcs"] if str(n.get("script", "")).endswith("ItemCalcium"))
+    stairs = [k for k in ("warp:6,14", "warp:9,14", "warp:9,3") if k in things_["2f"]]
+    assert stairs
+    assert not [(k, on) for k in stairs for on in (False, True) if apart("2f", on, states, things_, calcium, k)]
+
+
+@MADE
+def test_3f_s_8_3_meets_the_row_18_stairs_exactly_when_firered_s_do():
+    _, _, states, things_ = both()
+    low = [k for k in things_["3f"] if k.startswith("warp:") and k.endswith(",18")]
+    high = next(k for k in things_["3f"] if k.endswith(":8,3"))
+    assert low
+    assert not [(k, on) for k in low for on in (False, True) if apart("3f", on, states, things_, high, k)]
