@@ -206,13 +206,16 @@ enum Verdict {
 
 const TAGGED: &str = "a box is tagged ";
 
+/// The reason of a scene whose start only the made world shuts: the game's fault (the layers'), whatever FireRed's run of it did.
+const SHUT: &str = "shut: ";
+
 /// `firered` is the same scene on FireRed's own maps, where it was played.
 fn verdict(made: &End, firered: Option<&End>) -> Verdict {
     match (made, firered) {
         (End::Ran(m), Some(End::Ran(f))) if differs(m, f).is_some() => Verdict::GameFault,
         (End::Ran(_), _) => Verdict::Played,
         (End::NotJudged(_), _) => Verdict::NotJudged,
-        (End::Failed(why), _) if why.starts_with(TAGGED) => Verdict::GameFault,
+        (End::Failed(why), _) if why.starts_with(TAGGED) || why.starts_with(SHUT) => Verdict::GameFault,
         (End::Failed(m), Some(End::Failed(f))) if firereds_own_overlap(m, f) => Verdict::Played,
         // Two on a cell that FireRed does not have on that step, though its run stops on another pair: the made world's own.
         (End::Failed(m), Some(End::Failed(f))) if m.starts_with(OVERLAP) && f.starts_with(OVERLAP) => Verdict::GameFault,
@@ -757,6 +760,22 @@ fn a_ball_on_the_way_is_taken_up_and_a_thing_is_pressed_from_the_side_a_door_rea
 /// No way at all reaches our start while one reaches FireRed's.
 fn shut_only_on_ours(made: &Reached, firered: &Reached) -> bool {
     made.map == firered.map && !made.all.is_empty() && made.ways.is_empty() && !firered.ways.is_empty()
+}
+
+/// The end of a scene whose start the made world shuts while FireRed's own map reaches it.
+fn shut_end(made: &Reached, firered: &Reached, about: &str) -> Option<End> {
+    shut_only_on_ours(made, firered).then(|| End::Failed(format!("{SHUT}no door or edge of its place reaches the start, and FireRed's is reached: {about}")))
+}
+
+#[test]
+fn a_ball_firered_reaches_and_the_made_map_walls_off_is_the_games_fault() {
+    let room = |ways: &[&str]| Reached { map: "room".to_owned(), all: ["town".to_owned()].into(), ways: ways.iter().map(|w| w.to_string()).collect(), ..Reached::default() };
+    let end = shut_end(&room(&[]), &room(&["town"]), "the ball").expect("walled on ours alone");
+    for theirs in [End::Ran(Changes::default()), End::Failed("x".into())] {
+        assert_eq!(verdict(&end, Some(&theirs)), Verdict::GameFault);
+    }
+    assert!(line("ball", Verdict::GameFault, &end, None).starts_with("PROOF GAME FAULT ball | made: shut: "));
+    assert_eq!(shut_end(&room(&[]), &room(&[]), "the ball"), None, "a gate both have");
 }
 
 #[test]
@@ -2089,12 +2108,14 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         let stood_firered = STOOD.take();
         // (no door reaches our start and one reaches FireRed's: the made world's way is shut. Where FireRed's is shut too it is a gate
         // both have, a quiz door or a card key's, and the scene is judged)
-        if shut_only_on_ours(&stood_made, &stood_firered) {
+        let shut = shut_end(&stood_made, &stood_firered, about);
+        let walled = shut.is_some();
+        if let Some(end) = shut {
             println!("PROOF SHUT {spec} | {}", stood_made.floor);
-            on_made = End::NotJudged(format!("start not reachable from any door or edge of its place, and FireRed's is: {about}"));
+            on_made = end;
         }
         // A row enters its trigger line at one cell; each other cell a player can step onto is entered too and held to the same.
-        if let (Some(theirs), false) = (&beside, matches!(on_made, End::NotJudged(_))) {
+        if let (Some(theirs), false) = (&beside, walled || matches!(on_made, End::NotJudged(_))) {
             for (x, y) in state_maker::other_line_cells(&spec, about, &made.world, &made.intro) {
                 let cell = format!("{name}@{x},{y}");
                 println!("PROOF RUN made {spec} entered at {x},{y}");
