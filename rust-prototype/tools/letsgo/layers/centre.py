@@ -30,14 +30,14 @@ def lay(place, zone, plan):
 
 
 def healer(place, spots, cells, walked):
-    """Where Let's Go's healing machine is to be stood for a nurse whose zone has none: the two cells on her left (the nurse's script turns her
-    left, to the machine; the game's own rule for such a room), as their west cell; None with no nurse, with a machine in the zone, or where
-    one walks."""
+    """Where Let's Go's healing machine is to be stood for a nurse whose zone has none: on her left (the nurse's script turns her left, to the
+    machine), as the west cell of its two; None with no nurse, with a machine in the zone, or where one walks. Its screen is 4.2 cells wide at
+    head height, so the two stand one cell off her: nearer, she stood in it (One Island's Center)."""
     nurse = next(("npc:%d" % n["local_id"] for n in place.get("npcs", []) if n.get("graphics") == "OBJ_EVENT_GFX_NURSE"), None)
     if nurse not in cells or any(s.get("model") == "pc_machine.gfbmdl" for s in spots):
         return None
     x, z = cells[nurse]
-    return None if (x - 1, z) in walked or (x - 2, z) in walked else [x - 2, z]
+    return None if any((x - k, z) in walked for k in (1, 2, 3)) else [x - 3, z]
 
 
 def under(pc, walked, held, faced):

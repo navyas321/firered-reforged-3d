@@ -241,8 +241,24 @@ pub struct PlaceCamera {
     pub eye: [f32; 3],
     pub look: [f32; 2],
     pub fov: f32,
+    /// The eye and the point looked at from there at the box's north end, where Let's Go slides between two (its kind 2 box).
+    #[serde(default)]
+    pub north: Option<CameraEnd>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+pub struct CameraEnd {
+    pub eye: [f32; 3],
+    pub look: [f32; 2],
 }
 impl PlaceCamera {
+    /// The camera at the height `z` of the map (cells, southward): a box of two eyes gives its own at the south end, the second at the
+    /// north end and between them what lies between.
+    pub fn seen(&self, z: f32) -> PlaceCamera {
+        let Some(north) = self.north else { return *self };
+        let part = ((self.area[3] - z) / (self.area[3] - self.area[1]).max(f32::EPSILON)).clamp(0., 1.);
+        let mix = |a: f32, b: f32| a + (b - a) * part;
+        PlaceCamera { eye: std::array::from_fn(|i| mix(self.eye[i], north.eye[i])), look: std::array::from_fn(|i| mix(self.look[i], north.look[i])), ..*self }
+    }
     pub fn view(&self) -> View {
         // The file's eye is measured from the player's feet, as `look` is: from the point looked at it is nearer by that much.
         let [x, y, z] = self.eye;
@@ -316,6 +332,9 @@ pub fn turn_beside_edges<'a>(angle: f32, joined: impl Iterator<Item = &'a str>, 
 }
 /// The camera's look-at point above the player's feet on foot (presentation.rs), metres.
 pub const CAMERA_TARGET: f32 = 1.15;
+/// The heights over the floor a line to the eye is drawn from to say how much of RED shows: his middle, the point looked at, his
+/// cap's top. The maker reads the same three (dress.json `views.lines`).
+pub const RED_LINES: [f32; 3] = [0.6, CAMERA_TARGET, 1.47];
 /// RED's head clears the mount's top by this much (metres), and a point must be inside this share of the half view (the margin).
 pub const HEAD_ABOVE_TOP_M: f32 = 0.3;
 pub const VIEW_SHARE: f32 = 0.9;
@@ -354,7 +373,7 @@ mod tests {
         for (eye, look, pitch, boom) in [([0.0f32, 7.95, 8.3], [1.4f32, 0.], 38.3f32, 10.57f32), ([0., 3.506, 6.469], [0.395, -3.803], 16.9, 10.73),
             ([0., 6.42, 3.012], [-5.136, -3.556], 60.4, 13.29)]
         {
-            let view = super::PlaceCamera { area: [0.; 4], eye, look, fov: 35. }.view();
+            let view = super::PlaceCamera { area: [0.; 4], eye, look, fov: 35., north: None }.view();
             assert!((view.pitch.to_degrees() - pitch).abs() < 0.1 && (view.boom - boom).abs() < 0.01, "{eye:?} {look:?}: {} {}", view.pitch.to_degrees(), view.boom);
             // (the eye, from the feet, up and south: where the file puts it)
             let at = (look[0] + view.boom * view.pitch.sin(), look[1] + view.boom * view.pitch.cos());
@@ -373,6 +392,15 @@ mod tests {
     }
 
     use super::*;
+
+    /// The summit of Navel Rock is a cave to FireRed's map type and open to the sky: seen as out of doors.
+    #[test]
+    fn a_summit_under_the_sky_is_seen_as_out_of_doors() {
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
+        let row = view_on("navel_rock_summit", Some(false), world.map("navel_rock_summit").under_rock());
+        assert_eq!(row, view_of("navel_rock_summit", Some(false)));
+        assert!(world.map("mt_moon_1f").under_rock(), "a cave stays a cave");
+    }
 
     #[test]
     fn the_speed_line_sorts_kinds_into_firered_s_two_speeds() {

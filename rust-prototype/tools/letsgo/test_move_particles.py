@@ -55,7 +55,8 @@ def constant(v):
 
 
 def system(**over):
-    t = {'lengthInSec': 1.0, 'looping': False, 'startDelay': constant(0.5), 'moveWithTransform': True,
+    t = {'lengthInSec': 1.0, 'looping': False, 'startDelay': constant(0.5), # (Unity's simulation space: 0 local, so the particles go with their system)
+         'moveWithTransform': 0,
          'InitialModule': {'startLifetime': {'minMaxState': 3, 'scalar': 0.2, 'minScalar': 0.4}, 'startSpeed': constant(0.6),
                            'startSize': constant(1.2), 'startSizeY': constant(1.0), 'startSizeZ': constant(0.8), 'size3D': True,
                            'startRotation': constant(0.0), 'gravityModifier': constant(0.0)},
@@ -71,6 +72,40 @@ def test_a_brilliant_diamond_system_gives_the_same_record_in_its_own_frames():
     e = bd_particles.emitter('made', system())
     assert (e['name'], e['delay'], e['duration'], e['count'], e['every'], e['life'], e['life_random']) == ('made', 15, 30, 5.0, 3, 12, 0.5)
     assert e['size'] == [120.0, 100.0, 80.0] and e['speed'] == 2.0 and e['follows'] is True and 'loop' not in e
+
+
+def test_local_space_goes_with_its_system():
+    assert bd_particles.emitter('made', system(moveWithTransform=0))['follows'] is True
+    assert bd_particles.emitter('made', system(moveWithTransform=1))['follows'] is False
+    custom = bd_particles.emitter('made', system(moveWithTransform=2))
+    assert custom['follows'] is False and 'simulation space' in custom['unread']
+
+
+def test_a_shapes_own_place_is_read():
+    # FLAME WHEEL: every system's shape stands 0.15 m up.
+    shape = {'enabled': True, 'radius': {'value': 0.4}, 'm_Scale': {'x': 1, 'y': 1, 'z': 1}, 'm_Position': {'x': 0.0, 'y': 0.15, 'z': 0.0}}
+    assert bd_particles.emitter('made', system(ShapeModule=shape))['path'] == [[0, 0.0, 15.0, 0.0]]
+    shape['m_Position'] = {'x': 0.0, 'y': 0.0, 'z': 0.0}
+    assert 'path' not in bd_particles.emitter('made', system(ShapeModule=shape))
+
+
+def test_a_mesh_stood_up_about_z_alone_says_its_whole_turn():
+    # FLAME WHEEL's glow: a flat disc stood up about z, which was laid flat on its side.
+    t = system()
+    t['InitialModule'].update(rotation3D=True, startRotationX=constant(0.0), startRotationY=constant(0.0), startRotation=constant(-1.5708))
+    e = bd_particles.emitter('made', t, renderer={'m_RenderMode': 4})
+    assert e['draw'] == 'mesh' and e['turn3'] == [[0.0, 0.0], [0.0, 0.0], [-1.5708, 0.0]]
+    t['InitialModule']['startRotation'] = constant(0.0)
+    assert 'turn3' not in bd_particles.emitter('made', t, renderer={'m_RenderMode': 4})
+
+
+def test_a_turn_over_life_about_x_is_read():
+    # FLAME WHEEL's band rolls about its axle: each particle its own speed between the two.
+    fast = {'minMaxState': 3, 'scalar': 3.491, 'minScalar': 2.618}
+    t = system(RotationModule={'enabled': True, 'separateAxes': True, 'curve': constant(0.0), 'x': fast, 'y': constant(0.0)})
+    assert bd_particles.emitter('made', t)['spin_across'] == [[0.1018, 0.0291], [0.0, 0.0]]
+    t['RotationModule']['separateAxes'] = False
+    assert 'spin_across' not in bd_particles.emitter('made', t)
 
 
 def test_gravity_and_a_gradient_are_read_where_the_system_has_them():
@@ -793,6 +828,14 @@ def test_a_colour_table_of_the_third_kind_gives_each_particle_one_colour_whole()
     assert 'colour_pick' not in lg_particles.picked(lg_particles.emitter('made', plain), plain)
 
 
+def test_a_moves_own_emitter_takes_one_colour_of_that_table_for_each_particle_too():
+    """The byte was asked for world effects only: a move's particles all took the last key's colour (JUMP KICK's rays white, not orange)."""
+    keys = [(0x3c0 + 4 * i, v) for i, v in enumerate((1.0, 1.0, 1.0, 0.0, 0.0, 0.25, 1.0, 0.0))]
+    held = block(floats=keys, ints=[(0x60, 2), (0x7f8, 100)], bytes_=[(0x99c, 3)])
+    e = lg_particles.read(vfxb(held, block(ints=[(0x7f8, 100)])))[0]
+    assert e.get('colour_pick') is True and len(e['colour']) == 4
+
+
 def test_a_lets_go_emitters_byte_says_how_its_cards_stand():
     draw = lambda kind: lg_particles.emitter('made', block(bytes_=[(0x8aa, kind)], floats=[(0x9c0, 1.0), (0x9c4, 8.0)])).get('draw')      # a long card
     assert [draw(k) for k in (0, 2, 4, 5)] == [None, 'upright', 'flat', 'stretched']      # 5: its long side lies along its flight
@@ -863,6 +906,14 @@ def test_a_material_that_fades_by_how_it_faces_the_eye_holds_its_move():
     assert 'fresnel' not in bd_particles.emitter('made', system(), {'_FresnelAlphaType': 0.0}).get('unread', ())
 
 
+def test_a_fragment_fresnel_fades_the_part_between_its_two_numbers_by_the_view_angle():
+    # `_FresnelAlphaRef` with type 1: the two numbers of the fade by how squarely the surface faces the eye, what the game draws as `view_fade`.
+    e = bd_particles.emitter('made', system(), {'_FresnelAlphaType': 1.0, '_fresnel': [0.01, 0.3]})
+    assert e['view_fade'] == [0.01, 0.3] and 'fresnel' not in e.get('unread', ())
+    other = bd_particles.emitter('made', system(), {'_FresnelAlphaType': 2.0, '_fresnel': [0.0, 1.0]})
+    assert 'view_fade' not in other and 'fresnel' in other['unread']
+
+
 def test_a_pictures_repeat_and_slide_are_read_for_its_first_two_pictures():
     # Tail Whip, Sand Attack, String Shot, Confusion: a mesh wears a picture laid several times over it, sliding, and the second
     # picture moves on its own. Per picture: times across and down, then how far across and down it slides a frame.
@@ -880,6 +931,13 @@ def test_an_emitter_without_depth_test_says_so():
     # Flash's glow (148) and Crunch's teeth (242) are laid over whatever stands before them; the byte at 0x899 is the depth test.
     assert lg_particles.emitter('made', block())['through'] is True
     assert 'through' not in lg_particles.emitter('made', block(bytes_=[(0x899, 1)]))
+
+
+def test_an_emitter_says_how_far_toward_the_eye_it_is_drawn():
+    # VINE WHIP's hit spark (30): placed at the foe's middle, its program draws it that far nearer the eye (0x0d8).
+    assert lg_particles.emitter('made', block(floats=[(0xd8, 30.0)]))['toward_eye'] == 30.0
+    assert lg_particles.emitter('made', block(floats=[(0xd8, -80.0)]))['toward_eye'] == -80.0
+    assert 'toward_eye' not in lg_particles.emitter('made', block())
 
 
 def test_a_half_turn_at_birth_turns_the_card_half_way_round():
@@ -1127,6 +1185,50 @@ def test_a_part_that_fades_with_the_view_angle_says_its_two_numbers():
     assert of(0, 1.0, 0.0) is None
 
 
+def test_a_primitive_colour_of_one_leaves_the_particles_colour_out_and_keeps_its_alpha():
+    """`_ColorPrimitiveChannel` 1 (`_COLORPRIMITIVECHANNEL_ONE`): white stands where the particle's colour stood (our reading)."""
+    e = {'colour': [[0.0, 0.8, 0.6, 0.4]], 'colour_2': [[0.0, 0.5, 0.5, 0.5]], 'own_colours': True,
+         'tint': [[0.0, 1.0, 0.5, 0.0]], 'tint_alpha': [[0.0, 0.25]], 'tint_low': [[0.0, 0.0, 0.0, 0.0]]}
+    unread = set()
+    bd_particles.primitive(e, {'_ColorPrimitiveChannel': 1.0}, unread)
+    assert unread == set()
+    assert e == {'colour': [[0.0, 0.8, 0.6, 0.4]], 'colour_2': [[0.0, 0.5, 0.5, 0.5]], 'tint_alpha': [[0.0, 0.25]]}
+
+
+def test_a_primitive_colour_is_said_unread_where_the_colour_is_the_particles_own():
+    """With no custom data the colour over life is the particle's colour: what stands in its place under ONE is not read."""
+    e, unread = {'colour': [[0.0, 0.8, 0.6, 0.4]]}, set()
+    bd_particles.primitive(e, {'_ColorPrimitiveChannel': 1.0}, unread)
+    assert unread == {'primitive colour'} and e == {'colour': [[0.0, 0.8, 0.6, 0.4]]}
+    unread = set()
+    bd_particles.primitive(e, {'_ColorPrimitiveChannel': 0.0, '_ColorPrimitiveExpression': 0.0}, unread)
+    assert unread == set()
+
+
+def test_the_reader_reads_a_primitive_colour_of_one():
+    both = custom(color0={'minMaxState': 0, 'maxColor': one_colour(0.8, 0.6, 0.4), 'maxGradient': white_gradient()})
+    e = bd_particles.emitter('made', system(CustomDataModule=both), {'_ColorTextureExpression': 2.0, '_ColorPrimitiveChannel': 1.0})
+    assert 'primitive colour' not in e.get('unread', ()) and 'own_colours' not in e
+
+
+def test_a_primitive_colour_that_is_added_is_added_to_both_colours():
+    """`_ColorPrimitiveExpression` 1 (`_COLORPRIMITIVEEXPRESSION_PLUS`): where the particle's colour is white, one is added to each."""
+    e, unread = {'colour': [[0.0, 1.0, 0.5, 0.0]], 'colour_2': [[0.0, 0.25, 0.5, 0.0]], 'combine': 'mix', 'own_colours': True}, set()
+    bd_particles.primitive(e, {'_ColorPrimitiveExpression': 1.0}, unread)
+    assert unread == set()
+    assert (e['colour'], e['colour_2']) == ([[0.0, 2.0, 1.5, 1.0]], [[0.0, 1.25, 1.5, 1.0]])
+
+
+def test_an_added_primitive_colour_takes_the_pictures_colour_away_and_holds_where_it_cannot_be_said():
+    e, unread = {'colour': [[0.0, 1.0, 1.0, 1.0]], 'combine': 'picture', 'own_colours': True}, set()
+    bd_particles.primitive(e, {'_ColorPrimitiveExpression': 1.0}, unread)
+    assert unread == set() and (e['colour'], e['combine']) == ([[0.0, 2.0, 2.0, 2.0]], 'colour')
+    for other in ({'combine': 'picture', 'bright': 0.5}, {'combine': 'add'}, {'combine': 'mix', 'tint': [[0.0, 1.0, 0.0, 0.0]]}):
+        e, unread = dict({'colour': [[0.0, 1.0, 1.0, 1.0]], 'own_colours': True}, **other), set()
+        bd_particles.primitive(e, {'_ColorPrimitiveExpression': 1.0}, unread)
+        assert unread == {'primitive colour'} and e['colour'] == [[0.0, 1.0, 1.0, 1.0]], other
+
+
 def test_a_scenes_emitter_says_its_speed_outward_and_how_much_of_it_is_chance():
     """BILL's scene: a speed out from the emitter's upright axis at 0x97c, and at 0x98c the share of its first speed, in
     hundredths, that a card may lose by chance. Both only where the scene's own reading asks."""
@@ -1135,7 +1237,15 @@ def test_a_scenes_emitter_says_its_speed_outward_and_how_much_of_it_is_chance():
     assert (one['outward'], one['speed_random']) == (6.0, 0.8)
     assert 'outward' not in two and 'speed_random' not in two
     plain = lg_particles.read(data)[0]
-    assert 'outward' not in plain and 'speed_random' not in plain
+    # (the speed out from the axis is every emitter's: the game's own for a burst's spikes; the share by chance stays the scene's)
+    assert plain['outward'] == 6.0 and 'speed_random' not in plain
+
+
+def test_the_speed_out_from_the_axis_is_read():
+    assert lg_particles.emitter('made', block(floats=[(0x97c, 0.15)]))['outward'] == 0.15
+    assert 'outward' not in lg_particles.emitter('made', block())
+    circle = lg_particles.emitter('made', block(floats=[(0x97c, 0.15)], ints=[(0x880, 5)], bytes_=[(0x838, 2)]))
+    assert circle['parts'] == 5
 
 
 def test_each_picture_of_a_lets_go_emitter_slides_by_its_own_sets_numbers():
@@ -1162,3 +1272,76 @@ def test_the_third_pictures_set_is_read_at_0x360():
 def test_pictures_that_lie_once_and_stand_are_given_no_place():
     assert lg_particles.places_of(block(floats=[(0x2e0, 1.0), (0x2e4, 1.0), (0x330, 1.0), (0x334, 1.0)])) is None
     assert lg_particles.places_of(block()) is None
+
+
+def striped(expression, colour_0, colour_1, custom_data=None, **over):
+    """A system whose material says stripe, with the material's two colours."""
+    t = system(CustomDataModule=custom_data or {'enabled': False}, **over)
+    words = {'_ColorTextureExpression': float(expression), '_keywords': {'_STRIPEENABLED_ON'}, '_stripe': [colour_0, colour_1]}
+    return bd_particles.emitter('made', t, words)
+
+
+def one_key(r, g, b, a=1.0):
+    return {'minMaxState': 0, 'maxColor': one_colour(r, g, b, a)}
+
+
+def test_a_stripe_switch_is_no_unread_keyword():
+    assert bd_particles.unknown_keywords({'_STRIPEENABLED_ON'}) == set()
+
+
+def test_a_striped_material_takes_its_own_two_colours_not_the_custom_data():
+    data = {'enabled': True, 'color0': one_key(1.0, 0.9524, 0.702), 'color1': one_key(1.0, 0.7094, 0.298)}
+    e = striped(2, (1.0, 1.0, 1.0, 1.0), (1.0, 0.6053, 0.0433, 1.0), data)
+    assert e['colour'] == [[0.0, 1.0, 1.0, 1.0]] and e['alpha'] == [[0.0, 1.0]]
+    assert e['colour_2'] == [[0.0, 1.0, 0.6053, 0.0433]] and e['combine'] == 'mix' and e['mix'] is True
+    assert not e.get('unread')
+
+
+def test_a_striped_meshs_colour_over_life_is_counted_once():
+    keys = {'m_NumColorKeys': 1, 'm_NumAlphaKeys': 2, 'key0': one_colour(0.7605, 0.7233, 0.6878, 1.0),
+            'key1': one_colour(0.7605, 0.7233, 0.6878, 0.0), 'ctime0': 0, 'atime0': int(0.33 * 65535), 'atime1': 65535}
+    data = {'enabled': True, 'color0': {'minMaxState': 1, 'maxGradient': keys}}
+    e = striped(1, (1.0, 1.0, 1.0, 1.0), (0.0, 0.0, 0.0, 1.0), data,
+                ColorModule={'enabled': True, 'gradient': {'minMaxState': 1, 'maxGradient': keys}})
+    assert e['colour'] == [[0.0, 1.0, 1.0, 1.0]] and e['alpha'] == [[0.0, 1.0]] and 'colour_2' not in e
+    assert e['tint'] == [[0.0, 0.7605, 0.7233, 0.6878]]
+    assert e['tint_alpha'] == [[0.0, 1.0], [0.33, 1.0], [1.0, 0.0]]                 # (held from the start to its first key)
+
+
+def test_the_first_stripe_colours_alpha_is_the_alpha():
+    e = striped(2, (1.0, 1.0, 1.0, 0.2), (0.0, 0.0, 0.0, 1.0))
+    assert e['alpha'] == [[0.0, 0.2]]
+
+
+def trail_of(more=None, turned=None):
+    trail = {'enabled': True, 'mode': 0, 'ratio': 1.0, 'lifetime': constant(0.5), 'widthOverTrail': constant(1.0), **(more or {})}
+    return bd_particles.emitter('made', system(TrailModule=trail), turned=turned)
+
+
+def four_keys(colours, colour_times, alphas, alpha_times):
+    keys = {'key%d' % k: one_colour(*colours[k], a=alphas[k]) for k in range(4)}
+    times = {'ctime%d' % k: int(colour_times[k] * 65535) for k in range(4)}
+    times.update({'atime%d' % k: int(alpha_times[k] * 65535) for k in range(4)})
+    return {'minMaxState': 1, 'maxGradient': {'m_NumColorKeys': 4, 'm_NumAlphaKeys': 4, **keys, **times}}
+
+
+def test_a_trails_colour_over_its_particles_life_is_read():
+    aging = four_keys([(0.0, 0.0, 0.0), (0.2846, 0.0, 1.0), (1.0, 0.0, 0.6998), (0.0, 0.0, 0.0)], [0.0, 0.12, 0.28, 0.5],
+                      [0.0, 0.2647, 1.0, 0.0], [0.0, 0.21, 0.68, 1.0])
+    got = trail_of({'colorOverLifetime': aging})['trail']['over_life']
+    assert [k[1:] for k in got['colour']] == [[0.0, 0.0, 0.0], [0.2846, 0.0, 1.0], [1.0, 0.0, 0.6998], [0.0, 0.0, 0.0]]
+    assert [round(k[0], 2) for k in got['alpha']] == [0.0, 0.21, 0.68, 1.0] and [k[1] for k in got['alpha']] == [0.0, 0.2647, 1.0, 0.0]
+    white = {'minMaxState': 0, 'maxColor': one_colour(1.0, 1.0, 1.0)}
+    assert 'over_life' not in trail_of({'colorOverLifetime': white})['trail'] and 'over_life' not in trail_of()['trail']
+
+
+def test_a_trails_picture_lies_and_starts_as_its_component_turns_it():
+    quarter = 1.570796
+    for turned, lay, first in (((quarter, 1.0, -1.0), 'across', 'tail'), ((-quarter, 1.0, 1.0), 'across', 'tail'),
+                               ((quarter, 1.0, 1.0), 'across', None), ((-quarter, 1.0, -1.0), 'across', None),
+                               ((0.0, 1.0, 1.0), None, None), (None, None, None)):
+        trail = trail_of(turned=turned)['trail']
+        assert (trail.get('lay'), trail.get('first')) == (lay, first), turned
+    scaled = trail_of(turned=(quarter, 1.0, -0.94))
+    assert scaled['trail']['scale'] == [1.0, 0.94] and not scaled.get('unread')
+    assert 'scale' not in trail_of(turned=(quarter, 1.0, -1.0))['trail']

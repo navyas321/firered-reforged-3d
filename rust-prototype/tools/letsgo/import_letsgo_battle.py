@@ -21,6 +21,10 @@ STAGES = {
     'btl_sky': [],
 }
 
+# The far ring that is not the one of the arena's own name: behind the grass arena Let's Go's picture of Route 22's battle has firs and rocky
+# hills, which are the mountain ring's. (Which ring goes with which arena is in no table read so far.)
+FAR = {'btl_N_grass': 'btl_F_mountain'}
+
 def convert_stage(romfs, name, dst):
     src = os.path.join(romfs, 'bin', 'archive', 'background')
     work = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work')
@@ -62,8 +66,11 @@ def main(romfs, out, only=()):
             continue
         manifest[name] = dict(path='letsgo/battle/%s.glb' % name, maps=maps,
                               sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info)
-        ring = name.replace('btl_N_', 'btl_F_')
-        if ring != name and os.path.isfile(os.path.join(romfs, 'bin', 'archive', 'background', ring + '.gfpak')):
+        there = lambda ring: ring != name and os.path.isfile(os.path.join(romfs, 'bin', 'archive', 'background', ring + '.gfpak'))
+        ring = FAR.get(name, '')
+        if not (ring and there(ring)):
+            ring = name.replace('btl_N_', 'btl_F_')
+        if there(ring):
             try:
                 convert_stage(romfs, ring, os.path.join(dst_dir, ring + '.glb'))
                 manifest[name]['far'] = 'letsgo/battle/%s.glb' % ring

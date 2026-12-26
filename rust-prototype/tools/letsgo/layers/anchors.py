@@ -340,6 +340,10 @@ def along(events_, cells, spot_of, here, there):
 
 
 THINGS = ("TOWN_MAP", "ITEM_BALL", "POKEDEX")  # the graphics of what lies, not stands: on furniture where FireRed has it so
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "people-models.json"), encoding="utf-8") as _f:
+    # what lies, not stands: FireRed's own object pictures the game draws as a thing of one model or flat picture (no way blocker, no ship)
+    LYING = tuple(n for n, r in json.load(_f)["kinds"].items() if r["kind"] == "thing" and not {"kit", "with"} & set(r))
+HOLDING = 4  # cells: how far a thing set on a part that holds nothing is taken to one that does
 
 
 def _furniture(cells):
@@ -360,21 +364,44 @@ def _furniture(cells):
     return out
 
 
-def on_furniture(place, at, fr_walked, cells, kept=()):
+def on_furniture(place, at, fr_walked, cells, kept=(), holders=()):
     """{event: cell}: the things FireRed has on furniture that were anchored to the floor, each on the zone's nearest free furniture cell
-    that can be stood beside. `at`: the anchored cells; `kept`: events a hand row placed."""
+    that can be stood beside, a part that holds things (`holders`) first; one set on a shut cell of another part goes to a holding one
+    near by. `at`: the anchored cells; `kept`: events a hand row placed."""
     floor = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == "."}
     free = [c for c in _furniture(cells) if any((c[0] + dx, c[1] + dz) in floor for dx, dz in STEPS)]
+    tables = {c for c in holders if cells[c[1]][c[0]] == "#" and any((c[0] + dx, c[1] + dz) in floor for dx, dz in STEPS)}
     out = {}
     for n in place.get("npcs", []):
         ident, fr = "npc:%d" % n["local_id"], tuple(n["at"])
         here = at.get(ident)
-        if ident in kept or here not in floor or fr in fr_walked or not str(n.get("graphics", "")).endswith(THINGS):
+        if ident in kept or here is None or fr in fr_walked or str(n.get("graphics", "")).split("GFX_")[-1] not in LYING:
+            continue
+        if here not in floor and (here in holders or not tables):
             continue
         taken = set(at.values()) | set(out.values())
-        near = sorted((c for c in free if c not in taken), key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
+        away = lambda c: abs(c[0] - here[0]) + abs(c[1] - here[1])
+        pool = {c for c in tables if away(c) <= HOLDING} | (set(free) if here in floor else set())
+        near = sorted((c for c in pool if c not in taken), key=lambda c: (c not in tables, away(c), c[1], c[0]))
         if near:
             out[ident] = near[0]
+    return out
+
+
+def under_body(floor, body, used):
+    """The cells of a body of Let's Go's that one walked through and that are shut (D-1886): none that holds a person, sign, trigger, item or
+    door (`used`), and after each the floor stays one piece with a cell beside every one of those."""
+    around = lambda c: [(c[0] + dx, c[1] + dy) for dx, dy in STEPS]
+    floor, out = set(floor), []
+    for c in sorted(body, key=lambda c: (c[1], c[0])):
+        if c not in floor or c in used:
+            continue
+        rest = floor - {c}
+        beside = [n for n in around(c) if n in rest]
+        if (beside and not set(beside) - set(distances(rest, beside[0]))
+                and all(u in rest or any(n in rest for n in around(u)) for u in used if u in floor or any(n in floor for n in around(u)))):
+            out.append(c)
+            floor = rest
     return out
 
 
@@ -511,19 +538,24 @@ def open_ways(place, cells, walked, entrance, fr_walked, fr_from, held=(), trees
     asked = [("npc:%d" % n["local_id"], tuple(n["at"])) for n in place.get("npcs", []) if "npc:%d" % n["local_id"] not in obstacles]
     asked += [("warp:%d,%d" % tuple(w["at"]), tuple(w["at"])) for w in place.get("warps", [])]
     near = [(0, 0)] + [(a * k, b * k) for a, b in STEPS for k in (1, 2)]  # beside, or across a counter
+    # across a counter only where FireRed has one: else a person two cells off counts as talked to (Three Island's biker past the CUT tree)
+    width = len(place["tiles"][0]) if place.get("tiles") else 0
+    counters = {(i % width, i // width) for i, b in enumerate(place.get("behaviors", [])) if b == COUNTER}
+    across = {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if any((n["at"][0] + dx, n["at"][1] + dy) in counters for dx, dy in STEPS)}
+    reach = lambda i: near if i in across else [(0, 0), *STEPS]
     with_none = set(distances(fr_walked, tuple(fr_from)))
-    beside = lambda at, where: any((at[0] + dx, at[1] + dy) in where for dx, dy in near)
+    beside = lambda i, at, where: any((at[0] + dx, at[1] + dy) in where for dx, dy in reach(i))
     by_it = lambda at, where: any((at[0] + dx, at[1] + dy) in where for dx, dy in ((0, 0), *STEPS))
     # both ways: what FireRed shuts until the obstacle is gone stays shut here
     closed = [i for i, at in asked if i in cells and by_it(at, with_none) and not by_it(at, theirs)]
-    asked = [i for i, at in asked if i in cells and beside(at, theirs)]
+    asked = [i for i, at in asked if i in cells and beside(i, at, theirs)]
     fixed = {tuple(c) for c in trees}
 
     def lost():
         shut = {tuple(cells[i]) for i in moving} | fixed
         far = set(distances(walked - shut, entrance))
         free = set(distances(walked, entrance))
-        met = lambda i, where: any((cells[i][0] + dx, cells[i][1] + dy) in where for dx, dy in near)
+        met = lambda i, where: any((cells[i][0] + dx, cells[i][1] + dy) in where for dx, dy in reach(i))
         return [i for i in asked if met(i, free) and not met(i, far)]
 
     def opened():
@@ -757,7 +789,7 @@ def turns(place, cells, floor, faced):
         face = face or (looks[0] if len(looks) == 1 else None)
         if face is None or here is None or sight <= 0:
             continue
-        free = floor - {tuple(c) for i, c in cells.items() if i != ident and not i.startswith("trigger:")}   # one who sees somebody's back sees no floor
+        free = floor - {tuple(c) for i, c in cells.items() if i != ident and not i.startswith(("trigger:", "hidden:"))}   # one who sees somebody's back sees no floor (a hidden item is no body)
 
         def run(way):
             k = 0
@@ -1313,6 +1345,96 @@ def at_the_players_side(place, cells, walked, found, held=()):
                 if want != tuple(cells[ident]) and want in walked and want not in taken:
                     cells[ident] = want
                     out.append(ident)
+    return out
+
+
+def _flanked(place, cells, walked, ident, held, laid):
+    """The one-cell triggers on two opposite sides of `ident` in FireRed, laid on the same sides of his made cell (the Dojo's master turns
+    to the side its script names). Nothing moves unless every one of them has floor there. -> the events moved."""
+    at = next(tuple(n["at"]) for n in place["npcs"] if "npc:%d" % n["local_id"] == ident)
+    mine = {}
+    for c in place.get("coords", []):
+        trig = tuple(c["at"])
+        name = "trigger:%d,%d" % trig
+        if name in cells and abs(trig[0] - at[0]) + abs(trig[1] - at[1]) == 1:
+            mine[name] = (trig[0] - at[0], trig[1] - at[1])
+    sides = set(mine.values())
+    lines = [t for t in laid if set(t["events"]) & set(mine)]
+    if not any((-x, -y) in sides for x, y in sides) or any(len(t["events"]) > 1 or len(t["cells"]) > 1 for t in lines):
+        return []
+    goes = {name: (cells[ident][0] + x, cells[ident][1] + y) for name, (x, y) in mine.items()}
+    taken = {tuple(c) for i, c in cells.items() if i not in mine} | {tuple(c) for c in held} | {tuple(c) for t in laid if t not in lines for c in t["cells"]}
+    if any(c not in walked or c in taken for c in goes.values()):
+        return []
+    out = sorted(name for name, c in goes.items() if c != tuple(cells[name]))
+    for name in out:
+        cells[name] = goes[name]
+    for t in lines:
+        t["cells"] = [list(goes[t["events"][0]])]
+    return out
+
+
+def flanked_world(world, maps):
+    """_flanked over every written layer of the world, after the passes that move a person: whoever FireRed flanks with two one-cell triggers
+    is flanked by them where he ended up. -> [report line]."""
+    folder, out = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            data = json.load(f)
+        said = len(out)
+        for layer in [data] + data.get("also", []):
+            path = os.path.join(world, "zones", "%s.json" % layer["zone"])
+            place = maps.get(layer.get("firered"))
+            if not place or not place.get("coords") or not os.path.exists(path):
+                continue
+            with open(path, encoding="utf-8") as f:
+                zone = json.load(f)
+            held = {tuple(c) for k in ("stands", "trees") for c in layer.get(k, [])} | {tuple(b["cell"]) for b in layer.get("blocked", [])}
+            walked = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "."} - held
+            walks_ = layer.get("walks", [])
+            turned = {w["actor"] for w in walks_ if not w.get("steps")} - {w["actor"] for w in walks_ if w.get("steps")}
+            cells = {k: tuple(v) for k, v in layer.get("cells", {}).items()}
+            for n in place.get("npcs", []):
+                ident = "npc:%d" % n["local_id"]
+                if n["local_id"] not in turned or ident not in cells or "at" not in n:
+                    continue
+                moved = _flanked(place, cells, walked, ident, held, layer.get("triggers", []))
+                if moved:
+                    for m in moved:
+                        layer["cells"][m] = list(cells[m])
+                    out.append("%s: %s laid at the two sides of %s" % (layer["firered"], ", ".join(moved), ident))
+        if len(out) > said:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+    return out
+
+
+def where_firered_has_them(place, cells, walked, found, held=(), laid=()):
+    """One FireRed stands beside a trigger's cell, and a script only turns, stands on that side of the made trigger cell where every such
+    cell says the same (the Dojo's master stood a row north of both cells that start his battle). Never onto a line laid across the floor: the player walks into that (Route 23's
+    guards). -> the events moved."""
+    out = []
+    turned = {w["actor"] for w in found.walks if not w.get("steps")} - {w["actor"] for w in found.walks if w.get("steps")}      # one who walks has his walks
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        if ident not in cells or "at" not in n:
+            continue
+        if n["local_id"] in turned:
+            at, wants = tuple(n["at"]), set()
+            for c in place.get("coords", []):
+                trig = tuple(c["at"])
+                made = cells.get("trigger:%d,%d" % trig)
+                if made is not None and abs(trig[0] - at[0]) + abs(trig[1] - at[1]) == 1:
+                    wants.add((made[0] + at[0] - trig[0], made[1] + at[1] - trig[1]))
+            if len(wants) > 1:      # no one side holds them all: where FireRed's cells flank him, the cells come to him
+                out += _flanked(place, cells, walked, ident, held, laid)
+            want = wants.pop() if len(wants) == 1 else None
+            taken = {tuple(c) for i, c in cells.items() if i != ident} | {tuple(c) for c in held} | {tuple(c) for t in laid for c in t["cells"]}
+            if want in walked and want not in taken and want != tuple(cells[ident]):
+                cells[ident] = want
+                out.append(ident)
     return out
 
 

@@ -55,6 +55,7 @@ class Place(NamedTuple):
     reach: dict = {}  # trainers who see one cell farther than FireRed's figure, to the far rail: {event: cells}
     off: dict = {}  # keepers drawn off their cell's middle, where Let's Go's own stands: {event: [dx, dz]}
     things: list = []  # events of what lies or is in the way (balls, trees, rocks): no crown moves them (crowns.py)
+    hand: list = []  # events a final rows file placed: no later step moves them
 
 
 class Plan(NamedTuple):
@@ -111,6 +112,24 @@ def _ways(place, file, table, data):
     ways = [w["map"] for w in place.get("warps", [])] + [c["map"] for c in place.get("connections", [])]
     listed = [w for w in ways if w in table.zone_of]
     return sorted(listed, key=lambda w: not any(z in data for z in table.zones_of[w]))
+
+
+def final_rows(file, cells, spot_of):
+    """A `final` file's row cells are the last word over every step that moved them (D-1876): -> the events they place."""
+    out = []
+    for r in file["rows"] if file.get("final") else ():
+        if "event" in r and "cell" in r and r["event"] in cells:
+            if cells[r["event"]] != tuple(r["cell"]):
+                spot_of.pop(r["event"], None)
+            cells[r["event"]] = tuple(r["cell"])
+            out.append(r["event"])
+    return out
+
+
+def rows_cut(file):
+    """The cells of ours a row {"open": [...]} says the place cuts, exactly these; None where no row says."""
+    said = [tuple(c) for r in file["rows"] if "open" in r for c in r["open"]]
+    return said or None
 
 
 def seated(rows, spots):
@@ -189,7 +208,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
     zone_form.join_warps(place, zone, made, table.zones_of)
     for ident in acts.afloat(place, made.cells, data[zone_id]["cells"], zone["walked"]):
         made.spot_of.pop(ident, None)
-    for ident, cell in anchors.on_furniture(place, made.cells, walked, data[zone_id]["cells"], {r.get("event") for r in file["rows"]}).items():
+    for ident, cell in anchors.on_furniture(place, made.cells, walked, data[zone_id]["cells"], {r.get("event") for r in file["rows"]},
+                                            acts.holders(data[zone_id].get("furniture", ()), ("showcase",))).items():
         made.cells[ident] = cell
         made.spot_of.pop(ident, None)
     made.trees.extend(c for c in trees if c not in made.trees)
@@ -301,6 +321,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
             zone["walked"] -= {east}
     turned = dict(checks.faces(place, zone, made, walked), **served)
     seen = checks.sight(place, zone, made, turned, walked, (walls | blank) - set(stands) - level_walls(data[zone_id]))  # Mt. Moon B2F: a wall right before a trainer
+    seen = [] if rows_cut(file) else seen
     seen = [] if joins_levels(data[zone_id], set(seen) | set(pushed)) else seen
     zone["walked"] |= set(seen)
     opened += [c for c in seen if c not in opened]
@@ -326,15 +347,20 @@ def _lay(key, place, table, zone_id, data, firered, field):
                 made.cells[ident] = cell
     for ident in rooms.own(place, made.cells, zone["walked"] | zone["water"], triggers, held):  # each in the room his own way leads to
         made.spot_of.pop(ident, None)
+    for ident in rooms.keep_apart(place, made.cells, zone["walked"] | zone["water"], held):  # two rooms on one made floor: apart
+        made.spot_of.pop(ident, None)
     for ident in anchors.at_the_players_side(place, made.cells, zone["walked"], found_walks, held):      # the scene's picture
+        made.spot_of.pop(ident, None)
+    for ident in anchors.where_firered_has_them(place, made.cells, zone["walked"], found_walks, held, triggers):      # beside his trigger
         made.spot_of.pop(ident, None)
     if field:  # again, now that everybody stands where he stays: a walk starts from its actor's own cell
         again = walks.lay(found_walks, place, zone, made, file["rows"])
         laid = walks.Laid(again.walks, laid.named, again.faults)
+    final_rows(file, made.cells, made.spot_of)
     posts = walks.posted(field, "%s_OnTransition" % place.get("source")) if field else {}
     for ident in anchors.aside(place, made.cells, posts, laid.named, zone["walked"], held):
         made.spot_of.pop(ident, None)
-    gated = gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field), watched=checks.watched(place, made.cells)), laid.named, walked)
+    gated = gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field), watched=checks.watched(place, made.cells), said={tuple(r["door"]): r for r in file["rows"] if "door" in r}), laid.named, walked)
     # a shut gate is a wall to a trainer too: FireRed's own door may lie further from him than the zone's does
     shut = [c for g in gated if g.get("shut") for c in g["cells"]]
     for ident in anchors.seeing(place, made.cells, zone["walked"], data[zone_id]["cells"], tuple(zone_from), held + shut, triggers, under=anchors.furnished(data[zone_id].get("furniture", ()))):
@@ -350,6 +376,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
         made.spot_of.pop(ident, None)
     anchors.statues(place, made.cells, made.spot_of, data[zone_id]["spots"], data[zone_id].get("furniture", ()))
     anchors.computers(place, made.cells, made.spot_of, data[zone_id].get("furniture", ()))
+    hand_placed = final_rows(file, made.cells, made.spot_of)
     things = ["npc:%d" % n["local_id"] for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith(anchors.THINGS + anchors.OBSTACLES)]
     lines.near_its_person(triggers, place, made, zone["walked"])
     return Place(zone_id, anchors.events(place), made, faults + laid.faults + unmatched, triggers, laid.walks, laid.named, stands, turned, doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes + [a for a in acts.falls(place, made.cells) if a not in holes] + counters, answers[1], gated, shown,
@@ -360,7 +387,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
                  land, flows,
                  still,
                  off=anchors.keepers_off(place, made.cells, made.spot_of, data[zone_id]["spots"]),
-                 reach=checks.reach(place, zone, made.cells, made.spot_of, turned, walked), things=things)
+                 reach=checks.reach(place, zone, made.cells, made.spot_of, turned, walked), things=things, hand=hand_placed)
 
 
 LEDGE = {">": (1, 0), "<": (-1, 0), "v": (0, 1), "^": (0, -1)}
@@ -441,6 +468,9 @@ def opened_where_needed(key, place, table, zone_id, data, firered, field, lay=No
     FireRed person, trigger, warp or door standing on or behind them (Cinnabar's quiz walls); never the whole room."""
     lay = lay or _lay
     zone = data[zone_id]
+    said = rows_cut(getattr(table, "files", {}).get(zone_id, {"rows": []}))
+    if said is not None:      # the rows say the cut whole
+        return lay(key, place, table, zone_id, dict(data, **{zone_id: dict(zone, shut=[list(c) for c in sorted(said)])}), firered, field)
     if zone.get("shut") and zone.get("doors") and not zone.get("joins"):  # floor no door ever leads to is nobody's standing ground
         come = _from_doors(zone)[2]
         zone = dict(zone, cells=["".join("#" if c == "." and (x, z) not in come else c for x, c in enumerate(row)) for z, row in enumerate(zone["cells"])])
@@ -546,6 +576,8 @@ def write(got, folder):
             made["ledges"] = p.ledges
         if p.things:
             made["things"] = p.things
+        if p.hand:
+            made["hand"] = p.hand
         if p.blocked:
             made["blocked"] = p.blocked
         if p.part:

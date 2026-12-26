@@ -1,0 +1,7 @@
+{
+  "id": "moves-stripe-colours",
+  "areas": ["moves"],
+  "changes": "Brilliant Diamond's moves whose pictures take their two colours from the material are drawn in those colours",
+  "gains": "Rapid Spin with Brilliant Diamond's own effects",
+  "at": "2.2.1"
+}

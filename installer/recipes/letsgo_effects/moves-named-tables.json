@@ -1,0 +1,7 @@
+{
+  "id": "moves-named-tables",
+  "areas": "all",
+  "changes": "A move's model is shaded by the light tables its file switches on",
+  "gains": "IRON TAIL's and other moves' models shaded as Let's Go's files say",
+  "at": "2.2.1"
+}

@@ -26,8 +26,9 @@ struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: v
 // A lit mesh's own highlight (join.z), by the mesh's own places.
 @group(#{MATERIAL_BIND_GROUP}) @binding(6) var shine: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(7) var shine_sampler: sampler;
-// The scene's depth, copied after the see-through pass and read the frame after (scene_depth.rs).
-@group(#{MATERIAL_BIND_GROUP}) @binding(5) var depth: texture_depth_2d;
+// The scene's depth in three layers: this frame's solid things, the last frame's, and the last frame's after the see-through
+// pass (scene_depth.rs).
+@group(#{MATERIAL_BIND_GROUP}) @binding(5) var depth: texture_depth_2d_array;
 
 // The third picture of a card laid apart.
 @group(#{MATERIAL_BIND_GROUP}) @binding(8) var last: texture_2d<f32>;
@@ -164,7 +165,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // A soft particle thins as the solid scene comes up behind it.
     var fade = 1.0;
     if (p.soft.x > 0.0) {
-        let behind = depth_ndc_to_view_z(in.position.z) - depth_ndc_to_view_z(textureLoad(depth, vec2<i32>(in.position.xy), 0));
+        let at = vec2<i32>(in.position.xy);
+        var solid = textureLoad(depth, at, 0, 0);
+        let after = textureLoad(depth, at, 2, 0);
+        // (the sea: the see-through pass of the frame before drew depth nearer than that frame's solid things)
+        if (after > textureLoad(depth, at, 1, 0)) {
+            solid = max(solid, after);
+        }
+        let behind = depth_ndc_to_view_z(in.position.z) - depth_ndc_to_view_z(solid);
         fade = clamp(behind / p.soft.x, 0.0, 1.0);
         alpha = alpha * clamp(behind / p.soft.x, 0.0, 1.0);
     }
@@ -181,6 +189,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let was = alpha;
         alpha = min(alpha * max(stood, 1.0), 1.0);
         more = alpha / max(was, 0.000001);
+    }
+    // 6: nothing, drawn with `floors`: what is behind is left as it is, and nothing of it below zero (a part takes it away first).
+    if (p.added.x > 5.5) {
+        return vec4<f32>(0.0);
+    }
+    // 5: what is behind, less the colour as far as the alpha goes (the pipeline's own blend: `takes_away`).
+    if (p.added.x > 4.5) {
+        return vec4<f32>(colour, alpha);
     }
     // x: how it is laid on: 0 over, 1 added, 2 solid, 3 over with the colour already carrying its alpha, 4 multiplied
     // (what is behind, times the colour as far as the alpha goes).
@@ -274,11 +290,13 @@ pub(super) fn soft_fade(behind: f32, distance: f32) -> f32 {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct TwoKey {
     through: bool,
+    takes: bool,
+    floors: bool,
 }
 
 impl From<&TwoColour> for TwoKey {
     fn from(m: &TwoColour) -> Self {
-        TwoKey { through: m.through }
+        TwoKey { through: m.through, takes: m.particle.added.x > 4.5 && m.particle.added.x < 5.5, floors: m.particle.added.x > 5.5 }
     }
 }
 
@@ -304,8 +322,16 @@ pub(super) struct TwoColour {
     /// No depth test.
     pub through: bool,
     /// The scene's depth (`scene_depth`), read by a soft particle alone.
-    #[texture(5, sample_type = "depth")]
+    #[texture(5, sample_type = "depth", dimension = "2d_array")]
     pub depth: Handle<Image>,
+    /// Added to the part's view depth where its draw order is taken (`made_play::order_bias`).
+    pub order: f32,
+}
+
+/// Where a material's part stands in the draw order: its own `order`; the one that holds the picture at zero (`added.x` 6) just
+/// after the part that took from it, which lies where it does.
+fn drawn_at(order: f32, added: f32) -> f32 {
+    order + if added > 5.5 { 0.01 } else { 0. }
 }
 
 impl Material for TwoColour {
@@ -323,14 +349,53 @@ impl Material for TwoColour {
         }
     }
 
+    fn depth_bias(&self) -> f32 {
+        drawn_at(self.order, self.particle.added.x)
+    }
+
     fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         // A mesh particle is seen from both sides.
         descriptor.primitive.cull_mode = None;
         if key.bind_group_data.through && let Some(depth) = descriptor.depth_stencil.as_mut() {
             depth.depth_compare = bevy::render::render_resource::CompareFunction::Always;
         }
+        if key.bind_group_data.takes && let Some(fragment) = descriptor.fragment.as_mut() {
+            for target in fragment.targets.iter_mut().flatten() {
+                target.blend = Some(takes_away());
+            }
+        }
+        if key.bind_group_data.floors && let Some(fragment) = descriptor.fragment.as_mut() {
+            for target in fragment.targets.iter_mut().flatten() {
+                target.blend = Some(floors());
+            }
+        }
         Ok(())
     }
+}
+
+/// The blend of a part that takes light away: what is behind, less the colour times the alpha; what covers it is left as it is.
+pub(super) fn takes_away() -> bevy::render::render_resource::BlendState {
+    use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState};
+    BlendState {
+        color: BlendComponent { src_factor: BlendFactor::SrcAlpha, dst_factor: BlendFactor::One, operation: BlendOperation::ReverseSubtract },
+        alpha: BlendComponent { src_factor: BlendFactor::Zero, dst_factor: BlendFactor::One, operation: BlendOperation::Add },
+    }
+}
+
+/// The blend that holds the picture at zero: the larger of what is there and nothing. The picture is a float one (HDR), in which
+/// `takes_away` leaves numbers below zero, and what is added over such a place afterwards would be dimmed by them.
+pub(super) fn floors() -> bevy::render::render_resource::BlendState {
+    use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState};
+    BlendState {
+        color: BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::One, operation: BlendOperation::Max },
+        alpha: BlendComponent { src_factor: BlendFactor::Zero, dst_factor: BlendFactor::One, operation: BlendOperation::Add },
+    }
+}
+
+/// `takes_away` in numbers: what is left of `behind`, none below nothing.
+#[cfg(test)]
+pub(super) fn taken_away(behind: [f32; 3], colour: [f32; 3], alpha: f32) -> [f32; 3] {
+    std::array::from_fn(|i| (behind[i] - colour[i] * alpha).max(0.))
 }
 
 const GLOW_SHADER: Handle<Shader> = uuid_handle!("b3d07c19-5a4e-4f86-a2c1-8e7f04d9a6b2");
@@ -731,6 +796,12 @@ mod cut_tests {
 
 #[cfg(test)]
 mod tests {
+    /// The floor of a part that takes away is drawn just after its part, in whatever order that part stands.
+    #[test]
+    fn the_floor_of_an_ordered_part_stands_just_after_it() {
+        assert_eq!((super::drawn_at(2., 5.), super::drawn_at(2., 6.), super::drawn_at(0., 6.)), (2., 2.01, 0.01));
+    }
+
     use super::*;
 
     #[test]
@@ -823,5 +894,10 @@ mod tests {
         assert_eq!((soft_fade(0., 2.), soft_fade(1., 2.), soft_fade(2., 2.), soft_fade(5., 2.)), (0., 0.5, 1., 1.));
         assert_eq!((soft_fade(-1., 2.), soft_fade(0., 0.)), (0., 1.), "behind the scene it is gone; with no distance it is whole");
         assert!(WGSL.contains("if (p.soft.x > 0.0)") && WGSL.contains("alpha = alpha * clamp(behind / p.soft.x, 0.0, 1.0);"));
+        // the layers it reads are scene_depth's, joined by its rule
+        use crate::scene_depth::{AFTER, BEFORE, NOW};
+        assert!(WGSL.contains(&format!("var solid = textureLoad(depth, at, {NOW}, 0);")));
+        assert!(WGSL.contains(&format!("let after = textureLoad(depth, at, {AFTER}, 0);")));
+        assert!(WGSL.contains(&format!("if (after > textureLoad(depth, at, {BEFORE}, 0)) {{")) && WGSL.contains("solid = max(solid, after);"));
     }
 }

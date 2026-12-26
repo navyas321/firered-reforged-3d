@@ -133,8 +133,9 @@ fn scene_kind(m: &Map) -> (&'static str, Option<String>) {
         _ => "plain",
     };
     let wrong = match m.map_type.as_str() {
-        "MAP_TYPE_INDOOR" if far != FarSet::Room || g != ground::BUILDING => Some(format!("an indoor map whose scene is {kind} / {far:?}")),
-        "MAP_TYPE_UNDERGROUND" if far != FarSet::Cave || ![ground::CAVE, ground::POND, ground::BUILDING, ground::SAND, ground::GRASS].contains(&g) => Some(format!("an underground map whose scene is {kind} / {far:?}")),
+        // under the open sky (a roof, a dock, a summit) the far set is out of doors whatever the type says
+        "MAP_TYPE_INDOOR" if far != (if m.open_sky() { FarSet::Outdoor } else { FarSet::Room }) || g != ground::BUILDING => Some(format!("an indoor map whose scene is {kind} / {far:?}")),
+        "MAP_TYPE_UNDERGROUND" if far != (if m.open_sky() { FarSet::Outdoor } else { FarSet::Cave }) || ![ground::CAVE, ground::POND, ground::BUILDING, ground::SAND, ground::GRASS].contains(&g) => Some(format!("an underground map whose scene is {kind} / {far:?}")),
         "MAP_TYPE_ROUTE" | "MAP_TYPE_TOWN" if far != FarSet::Outdoor => Some(format!("an outdoor map whose far set is {far:?}")),
         "MAP_TYPE_INDOOR" | "MAP_TYPE_UNDERGROUND" | "MAP_TYPE_ROUTE" | "MAP_TYPE_TOWN" => None,
         other => Some(format!("map type {other:?} has no battle scene")),

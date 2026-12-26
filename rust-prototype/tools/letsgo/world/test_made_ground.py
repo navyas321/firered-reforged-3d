@@ -110,15 +110,15 @@ def test_a_ladder_cell_has_let_s_go_s_ladder_and_thin_ice_its_states(tmp_path, m
     pieces = make_zone.Pieces('romfs', str(tmp_path), str(tmp_path))
     asked = []
 
-    def ladder(donor):
-        asked.append(donor)
-        if donor != make_zone.LADDER_FROM:
-            return None      # the kind's donor has none: Victory Road's
+    def ladder(donor, down=False):
+        asked.append((donor, down))
+        if donor != make_zone.LADDER_DOWN_FROM:
+            return None
         pieces.low['pieces/ladder.glb'], pieces.size['pieces/ladder.glb'] = -1.0, (0.6, 0.4)
         return 'pieces/ladder.glb', {'pieces/ladder.png'}, 0.6, False
     monkeypatch.setattr(pieces, 'ladder', ladder)
     placed_, shown, files = make_zone.cell_things(zone, pieces)
-    assert asked == ['r010d0101', 'r023d0101'] and placed_[0] == dict(model='pieces/ladder.glb', at=[0.5, 0.0, 0.2], turn=0, scale=[1, 1, 1])
+    assert asked == [(make_zone.LADDER_DOWN_FROM, True)] and placed_[0] == dict(model='pieces/ladder.glb', at=[0.5, 0.0, 0.2], turn=0, scale=[1, 1, 1])
     assert placed_[1]['at'] == [1.5, 0.5, 0.5] and placed_[0]['model'] != placed_[1]['model']
     assert [r['shown_when'] for r in shown] == [[dict(cell=[2, 0], ice=state)] for state in ('cracked', 'broken')]
     assert len({r['model'] for r in shown}) == 2 and {p['model'] for p in placed_ + shown} | {'pieces/ladder.png'} <= files
@@ -240,6 +240,14 @@ def test_a_slope_s_picture_runs_along_the_side_it_looks_to():
     assert us == [0.0, 0.0, 0.5, 0.5]
 
 
+def test_a_level_corner_piece_with_three_corners_in_line_still_looks_up():
+    """Ruin Valley's notch (BUG-5e1a7b8c): the top beside a corner is a level quad whose first three corners lie in one line. The normal of
+    those three was nothing, the piece writer took the corner for a wall and gave it one pale texel of the wall picture."""
+    quad = [(1.5, 1.0, 0.75), (1.5, 1.0, 1.0), (1.5, 1.0, 0.5), (1.0, 1.0, 0.5)]
+    mesh = made_ground.model_of({'wall': [quad]}, {'wall': (0, None, 1.0)}, dict(textures=[], materials=[]))['meshes'][0]
+    assert [struct.unpack_from('<3f', mesh['data'], n * 32 + 12) for n in range(4)] == [(0.0, 1.0, 0.0)] * 4
+
+
 def test_a_pier_that_runs_into_a_house_front_is_planked_to_it():
     """One Island: the harbour house's front, below a south door, lay as a strip of lawn with bushes across the pier."""
     zone = dict(zone='z', kind='town', cells=['~...~', '~###~'], walls=['     ', ' hhh '], heights=[[31] * 5, [31] * 5], floor=['gkkkg', 'ggggg'],
@@ -305,6 +313,38 @@ def test_two_sides_in_a_valley_share_every_row_point():
     other = made_ground.banded([(2, 0.0, 2.0), (2.5, 1.0, 1.5)], [(2, 0.0, 4.0), (2.5, 1.0, 4.0)], [a_profile()])
     edge = lambda bands: sorted(p for p in rows_of(bands) if abs((p[0] - 2) + (p[2] - 2)) < 1e-3)
     assert edge(one) == edge(other) and len(edge(one)) == 6
+
+
+def test_a_cave_s_mass_is_not_brought_down_where_a_floor_at_its_own_height_ends():
+    """Seafoam B4F: the rock at an opening's side came down to the lower floor, and the ledge floor's corner stood over it as a white point."""
+    zone = _cave('....', '....', '....', '..##', '....', heights=[[100] * 4, [100] * 4, [75, 75, 100, 100], [25, 25, 0, 0], [0] * 4],
+                 floor=['gggg'] * 5, floor_kinds={'g': 'ground'})
+    got = made_ground.faces(zone, TOPS)
+    # the mass's own face starts at the floor's corner and runs south of it
+    assert any((2.0, 1.0, 3.0) in q and max(p[2] for p in q) > 3 for role, quads in got.items() if role != 'lid' for q in quads)
+
+
+def test_a_crest_that_faces_north_lays_the_cliff_s_lip_on_the_land():
+    """Sevault Canyon: the camera looks north, so a north face is never seen and its crest was a bare edge; Let's Go's own lip strip shows there."""
+    donor = dict(textures=[], materials=[dict(name='cliff03')])
+    wear = {'course_grass': (None, dict(whole=dict(a_profile(), material=0), half=None), 1.0)}
+    north = ([(1, 0.0, 2.0), (1, 1.0, 2.0)], [(0, 0.0, 2.0), (0, 1.0, 2.0)])
+    south = ([(0, 0.0, 4.0), (0, 1.0, 4.0)], [(1, 0.0, 4.0), (1, 1.0, 4.0)])
+
+    def points(side):
+        mesh = made_ground.model_of({'course_grass': [side]}, wear, donor)['meshes'][0]
+        return [(p[0] / 100, p[1] / 100, p[2] / 100) for p in struct.iter_unpack('<12f4B', mesh['data'])]
+    out = [p for p in points(north) if p[2] < 1.95]      # north of the crest's line, over the low side
+    assert out and all(p[1] > 0.95 for p in out) and min(p[2] for p in out) >= 1.83, 'the lip, lying out from the crest'
+    mesh = made_ground.model_of({'course_grass': [north]}, wear, donor)['meshes'][0]
+    at = points(north)
+    for poly in mesh['polys']:
+        for n in range(0, len(poly['faces']), 3):
+            a, b, c = (at[k] for k in poly['faces'][n:n + 3])
+            if min(a[2], b[2], c[2]) < 1.95:      # a triangle of the laid lip: its front looks up
+                u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+                assert u[2] * v[0] - u[0] * v[2] >= 0
+    assert not [p for p in points(south) if abs(p[2] - 4.0) > 0.01], 'a face the camera sees keeps its own lip'
 
 
 def test_a_side_beside_a_slope_follows_its_foot():
@@ -1281,3 +1321,44 @@ def test_every_edge_of_a_cave_s_rock_is_shared(monkeypatch):
         if left:
             bad.append((n, left[:3]))
     assert not bad, (len(bad), bad[:4])
+
+
+def test_a_flight_hands_the_rock_beside_it_the_height_of_the_walk_at_its_head():
+    """Mt. Ember (20,13): a flight's middle is written in hundredths, so its middle and half its climb stood 0.0033 off the walk at its head,
+    and the rock beside it stood a step under that walk."""
+    zone = _cave('.#', '.#', '.#', '.#', '.#', heights=[[650, 0], [633, 0], [600, 0], [567, 0], [550, 0]], floor=['g ', 'x ', 'x ', 'x ', 'g '],
+                 floor_kinds={'g': 'ground', 'x': 'stairs'})
+    zone['kind'] = 'town'
+    _, faces = made_ground.rock_field(zone)
+    assert faces[1, 1][0] == 6.5
+
+
+def test_a_bare_mass_south_of_a_walk_leaves_who_walks_there_seen_and_a_walked_one_stays():
+    """Sevault Canyon and Two Island: rock two courses and more over a walk, south of it, hid who walked there."""
+    half = {(i, j): (3.0, 'rock') for i in range(4) for j in range(2, 6)}
+    zone = dict(kind='route', cells=['..', '##', '##', '..'], heights=[[0, 0], [0, 0], [0, 0], [0, 300]])
+    got = made_ground.walk_seen(zone, dict(half))
+    assert got[0, 2][0] == 1.5 and got[0, 4][0] == math.floor((1.5 + math.tan(math.radians(32))) * 100) / 100
+    assert got[2, 2][0] == got[3, 4][0] == 3.0, 'walked on at that height behind: it is land'
+
+
+def test_a_harbour_hall_s_cells_are_laid_as_pier_at_the_door_s_height():
+    """The Sevii ferry house stood in the sea with no floor: its hall (FireRed's shut block) is a deck at the door cell's height."""
+    zone = dict(zone='isle', kind='town', cells=['~...~', '~###~', '~~~~~'], walls=['     ', ' www ', '     '], floor=['ggggg', 'ggggg', 'ggggg'],
+                floor_kinds={'g': 'grass'}, heights=[[0, 31, 31, 31, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]],
+                hall_deck=[[x, 1, 31] for x in (1, 2, 3)])
+    half = made_ground.surface(made_ground.laid(zone), {})
+    assert {half[i, j] for i in range(2, 8) for j in (2, 3)} == {(0.31, 'plank')}
+    assert {half[i, j][1] for i in range(2, 8) for j in (4, 5)} == {'bed'}, 'the water south stays water'
+    assert zone['cells'][1] == '~###~', 'the zone itself is not changed'
+
+
+def test_two_places_that_share_one_deck_show_no_pier_wall_on_their_join():
+    """One Island: the hall's deck lies half in the town and half in Treasure Beach: no wood wall stands across it."""
+    def place(cells, row):
+        return dict(zone='z', kind='town', cells=cells, walls=[' ' * 5] * 2, tops=[' ' * 5] * 2, floor=['ggggg'] * 2, floor_kinds={'g': 'grass'},
+                    heights=[[0] * 5] * 2, hall_deck=[[x, row, 31] for x in (1, 2, 3)])
+    for zone, edge in ((place(['~~~~~', '~###~'], 1), 2.0), (place(['~###~', '~~~~~'], 0), 0.0)):
+        strips = made_ground.faces(made_ground.laid(zone), {}, lambda role: 'grass').get('pier', [])
+        assert not [q for q in strips if all(abs(p[2] - edge) < 0.25 for p in q)], edge
+        assert strips, 'the deck still has its wood toward the water'

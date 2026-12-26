@@ -1,0 +1,7 @@
+{
+  "id": "moves-camera-look-at",
+  "areas": ["moves"],
+  "changes": "Both games' camera turn to a Pokemon is read",
+  "gains": "Dynamic Punch, Astonish and Covet with Brilliant Diamond's own effects",
+  "at": "2.2.1"
+}

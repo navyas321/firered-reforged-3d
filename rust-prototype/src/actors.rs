@@ -621,6 +621,8 @@ struct Task {
     /// MOVEMENT_ACTION_LOCK_FACING_DIRECTION is in force (facingDirectionLocked): a walk moves the person but leaves the way they face,
     /// until MOVEMENT_ACTION_UNLOCK_FACING_DIRECTION.
     locked: bool,
+    /// Walks a way laid on a made room (`apply_way`), which may be far longer than the list FireRed timed its waits by.
+    made: bool,
 }
 #[derive(Clone, Default)]
 pub struct Actors {
@@ -682,7 +684,7 @@ fn own_class_graphics(map: &str, object: &Object, graphics: String) -> String {
 
 /// A WORKER_M who serves across a counter (a prize, a ticket or a gate clerk) is drawn as the Mart's clerk, not as an engineer: decided by
 /// where he stands, never by the map.
-fn counter_dress(map: &crate::Map, at: Cell, graphics: String) -> String {
+pub(crate) fn counter_dress(map: &crate::Map, at: Cell, graphics: String) -> String {
     if graphics == "OBJ_EVENT_GFX_WORKER_M" && map.served_across_a_counter(at) {
         return format!("{graphics}{}{}", crate::people_models::CLASS_MARK, crate::people_models::BEHIND_COUNTER);
     }
@@ -876,6 +878,7 @@ impl Actors {
                 hop: false,
                 locked: false,
                 way: Default::default(),
+                made: false,
             });
             if id == 0xff {
                 if self.player.is_none() {
@@ -892,10 +895,21 @@ impl Actors {
     pub fn apply_way(&mut self, id: u16, way: Vec<Cell>, game: &Game) {
         let id = id as u8 as u16;
         self.last_moving = id;
-        let task = |from: Cell| Task { pc: 0, remaining: 0, duration: 0, from, to: from, native: Some(0), way: way.into(), cut: false, jump: false, hop: false, locked: false };
+        let steps = way.iter().filter(|d| !is_mark(**d)).count();
+        let task = |from: Cell| Task { pc: 0, remaining: 0, duration: 0, from, to: from, native: Some(0), way: way.into(), cut: false, jump: false, hop: false, locked: false, made: true };
         if id == 0xff {
             if self.player.is_none() {
                 self.player = Some(task(game.position));
+                // One who came out on his own cell (BLUE at the Plateau's door) and this way goes round, the made floor having one
+                // way out where FireRed parts them at once: he waits the two steps it takes to leave it.
+                if steps > 1 {
+                    for a in self.actors.iter_mut().filter(|a| a.present && a.at == game.position) {
+                        let at = a.at;
+                        if let Some(t) = a.task.as_mut().filter(|t| t.native.is_none() && t.remaining == 0) {
+                            (t.from, t.to, t.duration, t.remaining, t.made) = (at, at, 32, 32, true);
+                        }
+                    }
+                }
             }
         } else if let Some(a) = self.actors.iter_mut().find(|a| a.object.local_id == id && a.present && a.task.is_none()) {
             a.task = Some(task(a.at));
@@ -916,7 +930,7 @@ impl Actors {
     /// it faces, at walking pace (16 frames a tile), the look having proved the way free.
     pub fn approach(&mut self, id: u16, steps: u8) {
         if let Some(a) = self.object(id) {
-            a.task = Some(Task { pc: 0, remaining: 0, duration: 0, from: a.at, to: a.at, native: Some(steps), way: Default::default(), cut: false, jump: false, hop: false, locked: false });
+            a.task = Some(Task { pc: 0, remaining: 0, duration: 0, from: a.at, to: a.at, native: Some(steps), way: Default::default(), cut: false, jump: false, hop: false, locked: false, made: false });
         }
     }
     /// The "!" over a person, for trainer_see.c's 60 frames (a trainer that has seen the player).
@@ -952,6 +966,10 @@ impl Actors {
     pub fn emote_of(&self, id: u16) -> u16 {
         self.actors.iter().find(|a| a.object.local_id == id && a.present).map_or(0, |a| a.emote)
     }
+    /// A SEAGALLOP that is shown and walking: a script sails it.
+    pub fn boat_walking(&self) -> Option<u16> {
+        self.actors.iter().find(|a| a.present && a.visible && a.task.is_some() && a.object.graphics.ends_with("SEAGALLOP")).map(|a| a.object.local_id)
+    }
     /// The person is walking a script's or the game's walk.
     pub fn moving(&self, id: u16) -> bool {
         self.actors.iter().any(|a| a.object.local_id == id && a.present && a.task.is_some())
@@ -959,6 +977,10 @@ impl Actors {
     pub fn finished(&mut self, id: u16) -> bool {
         if id != 0 {
             self.last_moving = id as u8 as u16;
+        }
+        // `waitmovement 0` waits for the last one moved, timed by FireRed's lists: a made way of anyone else still walked holds it too.
+        if id == 0 && (self.player.as_ref().is_some_and(|t| t.made) || self.actors.iter().any(|a| a.present && a.task.as_ref().is_some_and(|t| t.made))) {
+            return false;
         }
         if self.last_moving == 0xff {
             self.player.is_none()
@@ -1410,6 +1432,33 @@ fn seed(map: &str) -> u32 {
 /// Not a step of a way: the walker is hidden, or shown again, where the way has it (FireRed's set_invisible and set_visible).
 pub const HIDE: Cell = Cell(i32::MIN, 0);
 pub const SHOW: Cell = Cell(i32::MIN, 1);
+/// The list's last turn (a face or a walk in place) after its last step, kept at the way's end: `turned(action)`.
+pub const fn turned(action: u8) -> Cell {
+    Cell(i32::MIN, 2 + action as i32)
+}
+
+/// Not a step: a frame of a delay, of hiding or showing, or a turn.
+fn is_mark(d: Cell) -> bool {
+    d == Cell(0, 0) || d.0 == i32::MIN
+}
+
+/// Turns one who stands at `at` by the list's action: face and walk in place (down, up, left, right), face or face away from the
+/// player, face the way he first faced.
+fn turn(action: u8, face: &mut Cell, at: Cell, original: Cell, player: Cell) {
+    match action {
+        0x00..=0x07 => *face = direction(action % 4 + 1).unwrap_or(*face),
+        0x21..=0x30 => *face = direction((action - 0x21) % 4 + 1).unwrap_or(*face),
+        0x4a | 0x4b => {
+            let (dx, dy) = (player.0 - at.0, player.1 - at.1);
+            *face = if dx.abs() > dy.abs() { Cell(dx.signum(), 0) } else { Cell(0, if dy == 0 { 1 } else { dy.signum() }) };
+            if action == 0x4b {
+                *face = Cell(-face.0, -face.1);
+            }
+        }
+        0x5a => *face = original,
+        _ => {}
+    }
+}
 
 /// A zone's way with the delays of FireRed's own movement list (`bytes` from `pc`) kept in it: each of the list's delay actions
 /// (MOVEMENT_ACTION_DELAY_1 to _16) holds the walker after as many of the way's cells as the list had stepped before it, one
@@ -1419,14 +1468,16 @@ pub const SHOW: Cell = Cell(i32::MIN, 1);
 
 pub fn keep_delays(way: Vec<Cell>, bytes: &[u8], pc: u32) -> Vec<Cell> {
     let (mut held, mut stepped): (Vec<(usize, Cell, usize)>, usize) = (Vec::new(), 0);
+    let mut last_turn = None;
     for &action in bytes.get(pc as usize..).unwrap_or(&[]).iter().take_while(|&&a| a != 0xfe) {
         match action {
             0x18..=0x1c => held.push((stepped, Cell(0, 0), 1 << (action - 0x18))),
             0x60 => held.push((stepped, HIDE, 1)),
             0x61 => held.push((stepped, SHOW, 1)),
             // (a far jump is two cells of the way)
-            0x14..=0x17 => stepped += 2,
-            0x08..=0x13 | 0x1d..=0x20 | 0x35..=0x40 | 0x9b..=0x9e => stepped += 1,
+            0x14..=0x17 => (stepped, last_turn) = (stepped + 2, None),
+            0x08..=0x13 | 0x1d..=0x20 | 0x35..=0x40 | 0x9b..=0x9e => (stepped, last_turn) = (stepped + 1, None),
+            0x00..=0x07 | 0x21..=0x30 | 0x4a | 0x4b | 0x5a => last_turn = Some(action),
             _ => {}
         }
     }
@@ -1441,6 +1492,7 @@ pub fn keep_delays(way: Vec<Cell>, bytes: &[u8], pc: u32) -> Vec<Cell> {
     for (_, what, frames) in held {
         out.extend(std::iter::repeat_n(what, frames));
     }
+    out.extend(last_turn.map(turned));
     out
 }
 
@@ -1466,8 +1518,8 @@ fn display(at: Cell, task: Option<&Task>) -> [f32; 2] {
 /// A way laid on a made room whose next step is onto the standing player ends there, keeping its hiding and showing (the story proof
 /// of 12-25: Mt. Moon's fossils, Cinnabar's quiz, Icefall's back). Not while he walks too: an escort walks into the cell he leaves.
 fn stop_before_him(t: &mut Task, at: Cell, him: Cell) {
-    if t.remaining == 0 && t.way.front().is_some_and(|&d| !matches!(d, Cell(0, 0) | HIDE | SHOW) && at.offset(d) == him) {
-        t.way.retain(|d| matches!(*d, Cell(0, 0) | HIDE | SHOW));
+    if t.remaining == 0 && t.way.front().is_some_and(|&d| !is_mark(d) && at.offset(d) == him) {
+        t.way.retain(|d| is_mark(*d));
     }
 }
 
@@ -1489,9 +1541,12 @@ fn step(
     // The game's own walk (a trainer walking up): a step at walking pace (MOVEMENT_ACTION_WALK_NORMAL's 16 frames)
     // while steps are left, then done.
     if let Some(n) = t.native {
-        if matches!(t.way.front(), Some(&(Cell(0, 0) | HIDE | SHOW))) {
-            // A frame of a delay the list holds, or of its hiding or showing: he stands where he is, facing as he does.
+        if let Some(&mark) = t.way.front().filter(|d| is_mark(**d)) {
+            // A frame of a delay the list holds, of its hiding or showing, or its last turn: he stands where he is.
             t.way.pop_front();
+            if mark.0 == i32::MIN && mark.1 >= 2 {
+                turn((mark.1 - 2) as u8, face, *at, original, player);
+            }
             (t.from, t.to, t.duration, t.jump, t.hop) = (*at, *at, 0, false, false);
             return Ok(false);
         }
@@ -1782,6 +1837,87 @@ mod tests {
             actors.tick(&scripts, &mut game, &Around { world: &world, frozen: true, selected: 0 }).unwrap();
         }
         assert!(!actors.actors[0].visible, "hidden at the end of his way");
+    }
+
+    /// S.S. ANNE 2F: BLUE's made way ended looking past RED, his list's `walk_in_place_faster_right` left out.
+    #[test]
+    fn a_zone_s_way_ends_with_the_list_s_last_turn() {
+        use super::{Actor, Actors, Around, Object, turned};
+        use crate::Cell;
+        let south = Cell(0, 1);
+        // walk_down, walk_in_place_faster_right, end
+        let got = keep_delays(vec![south; 2], &[0x08, 0x30, 0xfe], 0);
+        assert_eq!(got, vec![south, south, turned(0x30)]);
+        assert_eq!(keep_delays(vec![south], &[0x30, 0x08, 0xfe], 0), vec![south], "a turn ahead of a step is the step's");
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
+        let object = serde_json::from_value::<Object>(serde_json::json!({
+            "local_id": 1, "at": [5, 5], "movement": 8, "graphics": "0", "script": "0", "flag": 0, "trainer_type": 0, "trainer_sight": 0, "range": [0, 0], "elevation": 3
+        })).unwrap();
+        let mut actors = Actors::default();
+        actors.actors = vec![Actor::new(object, true, true)];
+        let mut game = crate::Game::new(&world, "pallet");
+        actors.apply_way(1, got, &game);
+        let scripts = crate::field::Data::source();
+        for _ in 0..80 {
+            actors.tick(&scripts, &mut game, &Around { world: &world, frozen: true, selected: 0 }).unwrap();
+        }
+        assert_eq!((actors.actors[0].at, actors.actors[0].facing), (Cell(5, 7), Cell(1, 0)));
+    }
+
+    /// The ending at Indigo Plateau's door: BLUE comes out on RED's cell and both lists start together. The made door has one way out,
+    /// so RED's push goes down and then left: BLUE's step down waits until he has left.
+    #[test]
+    fn one_who_comes_out_on_the_player_s_cell_waits_for_him_to_leave_the_only_way() {
+        use super::{Actor, Actors, Around, Object};
+        use crate::Cell;
+        let (south, west) = (Cell(0, 1), Cell(-1, 0));
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
+        let scripts = crate::field::Data::source();
+        let object = serde_json::from_value::<Object>(serde_json::json!({
+            "local_id": 1, "at": [12, 2], "movement": 8, "graphics": "0", "script": "0", "flag": 0, "trainer_type": 0, "trainer_sight": 0, "range": [0, 0], "elevation": 3
+        })).unwrap();
+        let mut actors = Actors::default();
+        actors.actors = vec![Actor::new(object, true, true)];
+        let mut game = crate::Game::new(&world, "pallet");
+        game.position = Cell(12, 2);
+        actors.apply(1, scripts.labels["IndigoPlateau_Exterior_Movement_RivalExitBuilding"], &game);
+        actors.apply_way(0xff, vec![south, west], &game);
+        for frame in 0..120 {
+            actors.tick(&scripts, &mut game, &Around { world: &world, frozen: true, selected: 0 }).unwrap();
+            assert!(game.position == Cell(12, 2) || actors.actors[0].at != game.position, "frame {frame}: two on {:?}", game.position);
+            if actors.finished(0) {
+                break;
+            }
+        }
+        assert_eq!((game.position, actors.actors[0].at), (Cell(11, 3), Cell(12, 3)), "both walks done when the wait ends");
+    }
+
+    /// The same scene: `waitmovement 0` waited for the player, moved last, and BLUE's box opened while he was still out of the picture.
+    #[test]
+    fn a_wait_for_the_last_one_moved_waits_for_every_made_way() {
+        use super::{Actor, Actors, Around, Object};
+        use crate::Cell;
+        let east = Cell(1, 0);
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
+        let scripts = crate::field::Data::source();
+        let object = serde_json::from_value::<Object>(serde_json::json!({
+            "local_id": 1, "at": [5, 5], "movement": 8, "graphics": "0", "script": "0", "flag": 0, "trainer_type": 0, "trainer_sight": 0, "range": [0, 0], "elevation": 3
+        })).unwrap();
+        let mut actors = Actors::default();
+        actors.actors = vec![Actor::new(object, true, true)];
+        let mut game = crate::Game::new(&world, "pallet");
+        game.position = Cell(5, 9);
+        actors.apply_way(1, vec![east; 6], &game);
+        actors.apply_way(0xff, vec![east], &game);
+        let mut tick = |actors: &mut Actors, frames: usize| {
+            for _ in 0..frames {
+                actors.tick(&scripts, &mut game, &Around { world: &world, frozen: true, selected: 0 }).unwrap();
+            }
+        };
+        tick(&mut actors, 40);
+        assert!(!actors.finished(0), "the other walker is still on his way");
+        tick(&mut actors, 120);
+        assert!(actors.finished(0));
     }
 
     #[test]
@@ -2499,7 +2635,7 @@ mod tests {
         // MOVEMENT_ACTION_JUMP_SPECIAL_DOWN (0x46, include/constants/event_object_movement.h 158): no script of the game uses it and
         // the runner does not build it. The step reads it from the archive's own bytes.
         let pc = scripts.bytes.iter().position(|&b| b == 0x46).expect("a 0x46 byte in the script archive") as u32;
-        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, way: Default::default(), cut: false, jump: false, hop: false, locked: false };
+        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, way: Default::default(), cut: false, jump: false, hop: false, locked: false, made: false };
         let (mut at, mut face) = (Cell(5, 5), NORTH);
         let error = step(&mut t, &scripts, &mut at, &mut face, SOUTH, Cell(0, 0)).unwrap_err();
         assert_eq!(error, "Unported original movement action 0x46");
@@ -2512,7 +2648,7 @@ mod tests {
         let scripts = Scripts::source();
         // ViridianCity_Movement_JumpDownLedge: jump_2_down, then step_end (FireRed's own movement).
         let pc = scripts.labels["ViridianCity_Movement_JumpDownLedge"];
-        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, way: Default::default(), cut: false, jump: false, hop: false, locked: false };
+        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, way: Default::default(), cut: false, jump: false, hop: false, locked: false, made: false };
         let (mut at, mut face) = (Cell(5, 5), NORTH);
         let mut frames = 0;
         while !step(&mut t, &scripts, &mut at, &mut face, SOUTH, Cell(0, 0)).unwrap() {
@@ -2539,7 +2675,7 @@ mod tests {
         let scripts = Scripts::source();
         for (label, face) in [("Movement_JumpInPlaceDown", SOUTH), ("Movement_JumpInPlaceUp", NORTH), ("Movement_JumpInPlaceLeft", WEST), ("Movement_JumpInPlaceRight", EAST)] {
             let pc = scripts.labels[label];
-            let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, way: Default::default(), cut: false, jump: false, hop: false, locked: false };
+            let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, way: Default::default(), cut: false, jump: false, hop: false, locked: false, made: false };
             let (mut at, mut turned) = (Cell(5, 5), if face == SOUTH { NORTH } else { SOUTH });
             let (mut frames, mut lifts) = (0, Vec::new());
             while !step(&mut t, &scripts, &mut at, &mut turned, SOUTH, Cell(0, 0)).unwrap() {

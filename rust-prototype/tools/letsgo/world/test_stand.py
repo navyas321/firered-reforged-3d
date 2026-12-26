@@ -40,7 +40,9 @@ def test_the_stand_the_layers_ask_for_is_made_beside_the_table_in_its_wood(tmp_p
     (world / 'layers' / 'lab.json').write_text(json.dumps(dict(stands=[[3, 1], [0, 3]], trees=[], pc=None)))
     said = []
     assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == ['lab']
-    (piece,) = json.loads((world / 'models' / 'lab.json').read_text())['pieces']
+    # (0, 3) has nothing beside it to copy: it gets a low stone block, a thing is never left on the floor
+    piece, block = json.loads((world / 'models' / 'lab.json').read_text())['pieces']
+    assert block['at'] == [0.5, 0.0, 3.5] and block['model'] != piece['model']
     assert piece['at'] == [3.5, 0, 1.5]
     j, rows = read((world / piece['model']).read_bytes())
     (primitive,) = j['meshes'][0]['primitives']
@@ -49,7 +51,6 @@ def test_the_stand_the_layers_ask_for_is_made_beside_the_table_in_its_wood(tmp_p
     assert max(p[1] for p in points) == struct.unpack('<f', struct.pack('<f', 0.6))[0] and min(p[1] for p in points) == 0
     assert max(abs(p[0]) for p in points) == 0.25
     assert all(0.2 - 1e-6 <= u <= 0.4 + 1e-6 and 0.3 - 1e-6 <= v <= 0.5 + 1e-6 for u, v in rows(primitive['attributes']['TEXCOORD_0']))
-    assert any('[0, 3]' in line for line in said)      # nothing beside it: said, not made
 
 
 def thing(width, bones):
@@ -122,3 +123,13 @@ def test_a_shut_cell_s_raised_ground_is_solid_at_its_top():
     cells, heights = ['.#'], [[0, 200]]
     top = [('FieldGroundShader01', [(1.1, 2.0, 0.1), (1.9, 2.0, 0.1), (1.5, 2.0, 0.9)])]
     assert stand.solids(cells, heights, top) == [[1, 0, 200]]
+
+
+def test_a_thing_stands_on_a_placed_piece_as_on_the_model_s_own_part():
+    """A gem on its placed stone, a ball on a placed table: drawn on the floor inside them, the model itself having no face there."""
+    slab = lambda x, y: ('stone', [[(x, y, 1.0), (x + 1, y, 1.0), (x, y, 2.0)], [(x + 1, y, 1.0), (x + 1, y, 2.0), (x, y, 2.0)]])
+    cells = ['...', '.#.', '...']
+    parts = [slab(1, 0.8), slab(0, 0.5)]
+    assert stand.raised([], parts, {(1, 1), (0, 1)}, cells, None) == [[1, 1, 80]], 'the shut cell a layer names; (0, 1) is walked'
+    assert stand.raised([[1, 1, 90], [2, 2, 40]], parts, {(1, 1)}, cells, None) == [[1, 1, 90], [2, 2, 40]], 'the highest of the two'
+    assert stand.raised([[1, 1, 30]], parts, set(), cells, None) == [[1, 1, 30]]

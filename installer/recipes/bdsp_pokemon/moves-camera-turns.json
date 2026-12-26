@@ -1,0 +1,7 @@
+{
+  "id": "moves-camera-turns",
+  "areas": ["moves"],
+  "changes": "Brilliant Diamond's camera turns toward the target and round what it looks at",
+  "gains": "Mach Punch, Octazooka, Mist Ball and Mud Shot with Brilliant Diamond's own effects",
+  "at": "2.2.1"
+}

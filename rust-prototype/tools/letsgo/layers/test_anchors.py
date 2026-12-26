@@ -6,6 +6,7 @@ import sys
 import pytest
 
 import anchors
+import walks
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import game_data  # noqa: E402
@@ -994,3 +995,97 @@ def test_who_stands_at_the_player_s_side_in_a_scene_stands_there_on_the_made_flo
     walked = {(x, y) for x in range(8, 16) for y in range(10, 19)}
     assert anchors.at_the_players_side(place, cells, walked, found) == ["npc:8"] and cells["npc:8"] == (12, 14)
     assert anchors.at_the_players_side(place, cells, walked, found) == []
+
+
+def test_one_firered_stands_beside_a_trigger_stands_beside_the_made_one():
+    """The Fighting Dojo's master: between the two cells that start his battle in FireRed, a row north of both on the made floor, where
+    Let's Go's own person stands."""
+    fr = place(npcs=[npc(1, (6, 5))], coords=[{"at": [5, 5]}, {"at": [7, 5]}])
+    cells = {"npc:1": (7, 4), "trigger:5,5": (6, 5), "trigger:7,5": (8, 5)}
+    found = walks.Found([{"actor": 1, "steps": [], "ends": []}], [])
+    assert anchors.where_firered_has_them(fr, cells, room(10, 10), found) == ["npc:1"] and cells["npc:1"] == (7, 5)
+    assert anchors.where_firered_has_them(fr, cells, room(10, 10), walks.Found([], [])) == [], "nobody turns him: Let's Go's spot"
+    walks_too = walks.Found([{"actor": 1, "steps": [], "ends": []}, {"actor": 1, "steps": ["left"], "ends": []}], [])
+    assert anchors.where_firered_has_them(fr, cells, room(10, 10), walks_too) == [], "one who walks to the player is not moved"
+    cells = {"npc:1": (7, 4), "trigger:5,5": (6, 5), "trigger:7,5": (8, 5)}
+    across = [{"events": ["trigger:5,5", "trigger:7,5"], "cells": [[x, 5] for x in range(3, 10)]}]
+    assert anchors.where_firered_has_them(fr, cells, room(10, 10), found, laid=across) == [], "a line laid across the floor: nobody stands on it"
+
+
+def test_the_two_cells_that_flank_a_person_in_firered_flank_him_on_the_made_floor():
+    """The Fighting Dojo's made floor: its plan lays the master's two cells one above the other, both at his left, so on the right one's
+    scene he turns away from the player. The cells come to him."""
+    fr = place(npcs=[npc(1, (6, 5))], coords=[{"at": [5, 5]}, {"at": [7, 5]}])
+    found = walks.Found([{"actor": 1, "steps": [], "ends": []}], [])
+    cells = {"npc:1": (7, 4), "trigger:5,5": (6, 5), "trigger:7,5": (6, 4)}
+    laid = [{"events": ["trigger:5,5"], "cells": [[6, 5]]}, {"events": ["trigger:7,5"], "cells": [[6, 4]]}]
+    assert anchors.where_firered_has_them(fr, cells, room(10, 10), found, laid=laid) == ["trigger:5,5", "trigger:7,5"]
+    assert (cells["npc:1"], cells["trigger:5,5"], cells["trigger:7,5"]) == ((7, 4), (6, 4), (8, 4))
+    assert [t["cells"] for t in laid] == [[[6, 4]], [[8, 4]]], "the line the game reads goes with its cell"
+    cells = {"npc:1": (7, 4), "trigger:5,5": (6, 5), "trigger:7,5": (6, 4)}
+    assert anchors.where_firered_has_them(fr, cells, room(8, 10), found) == [] and cells["trigger:7,5"] == (6, 4), "no floor at his right: they stay"
+    long_ = [{"events": ["trigger:5,5"], "cells": [[5, 5], [6, 5]]}, {"events": ["trigger:7,5"], "cells": [[6, 4]]}]
+    assert anchors.where_firered_has_them(fr, cells, room(10, 10), found, laid=long_) == [], "a line across the floor shuts a way: not moved"
+
+
+def test_the_flanked_cells_are_laid_again_after_every_pass_that_moves_a_person(tmp_path):
+    """The Dojo again: the plan had him flanked, a later pass moved him a cell north and its line with him, and both cells lay at one side."""
+    world = tmp_path
+    (world / "layers").mkdir()
+    (world / "zones").mkdir()
+    (world / "zones" / "z.json").write_text(json.dumps({"cells": ["." * 10] * 10}))
+    layer = {"zone": "z", "firered": "dojo", "cells": {"npc:1": [7, 4], "trigger:5,5": [6, 5], "trigger:7,5": [6, 4]}, "stands": [], "trees": [],
+             "walks": [{"actor": 1, "steps": []}],
+             "triggers": [{"events": ["trigger:5,5"], "cells": [[6, 5]]}, {"events": ["trigger:7,5"], "cells": [[6, 4]]}]}
+    (world / "layers" / "z.json").write_text(json.dumps(layer))
+    maps = {"dojo": place(npcs=[npc(1, (6, 5))], coords=[{"at": [5, 5]}, {"at": [7, 5]}])}
+    assert anchors.flanked_world(str(world), maps) == ["dojo: trigger:5,5, trigger:7,5 laid at the two sides of npc:1"]
+    got = json.loads((world / "layers" / "z.json").read_text())
+    assert got["cells"] == {"npc:1": [7, 4], "trigger:5,5": [6, 4], "trigger:7,5": [8, 4]}
+    assert [t["cells"] for t in got["triggers"]] == [[[6, 4]], [[8, 4]]]
+    assert anchors.flanked_world(str(world), maps) == [], "laid once"
+
+
+def test_a_thing_firered_has_on_something_goes_on_a_part_that_holds_it():
+    """A lab's Pokedex set on a chair, a museum's amber on the bare floor."""
+    cells = [".....", ".#.#.", "....."]
+    place = {"npcs": [{"local_id": 1, "at": [9, 9], "graphics": "OBJ_EVENT_GFX_POKEDEX"},
+                      {"local_id": 2, "at": [8, 9], "graphics": "OBJ_EVENT_GFX_OLD_AMBER"}]}
+    got = anchors.on_furniture(place, {"npc:1": (1, 1), "npc:2": (2, 2)}, set(), cells, holders={(3, 1)})
+    assert got == {"npc:1": (3, 1)}, "off the chair onto the table; one thing to a cell"
+    got = anchors.on_furniture(place, {"npc:2": (2, 2)}, set(), cells, holders={(3, 1)})
+    assert got == {"npc:2": (3, 1)}, "off the floor onto the table ahead of the nearer chair"
+    place["npcs"] = [{"local_id": 3, "at": [9, 9], "graphics": "OBJ_EVENT_GFX_CLIPBOARD"}, {"local_id": 4, "at": [8, 9], "graphics": "OBJ_EVENT_GFX_SS_ANNE"}]
+    got = anchors.on_furniture(place, {"npc:3": (2, 2), "npc:4": (0, 2)}, set(), cells, holders={(3, 1)})
+    assert got == {"npc:3": (3, 1)}, "a paper lies as a ball does; a ship is no thing to lay down"
+
+
+def test_the_cells_under_a_body_are_shut_but_for_what_firered_needs():
+    floor = {(x, z) for x in range(4) for z in range(3)}
+    assert anchors.under_body(floor, [(1, 1), (2, 1)], set()) == [(1, 1), (2, 1)]
+    assert anchors.under_body(floor, [(1, 1), (2, 1)], {(2, 1)}) == [(1, 1)], "somebody stands there"
+    row = {(x, 0) for x in range(4)}
+    assert anchors.under_body(row, [(1, 0)], set()) == [], "the floor would part"
+    nook = {(0, 0), (1, 0), (2, 0), (2, 1)}
+    assert anchors.under_body(nook, [(2, 0)], {(2, 1)}) == [], "what lies beyond stays reached"
+
+
+def test_a_person_two_cells_off_is_talked_to_only_across_a_counter():
+    """Three Island's biker stands past the CUT tree, as in FireRed; two cells off with no counter between is not talked to, so the tree
+    closes no way when he stands a cell farther here."""
+    place = {"tiles": ["......."], "cells": [0] * 7, "behaviors": [0] * 7,
+             "npcs": [{"local_id": 9, "at": [3, 0], "graphics": "OBJ_EVENT_GFX_CUT_TREE"}, {"local_id": 10, "at": [4, 0], "graphics": "OBJ_EVENT_GFX_BIKER"}]}
+    walked = {(x, 0) for x in range(7)}
+    cells = {"npc:9": (3, 0), "npc:10": (5, 0)}
+    assert anchors.open_ways(place, cells, walked, (0, 0), walked, (0, 0)) == []
+    assert cells["npc:9"] == (3, 0)
+
+
+# A hidden item is no body: a trainer whose own way is shut turns to the floor where one lies (Route 12's Camper, a tree before him).
+HIDDEN_PLACE = {'tiles': ['...', '...'], 'npcs': [{'local_id': 7, 'at': [1, 0], 'movement': 'MOVEMENT_TYPE_FACE_DOWN', 'trainer_sight': '1'}]}
+
+
+def test_a_trainer_before_a_tree_turns_to_the_floor_a_hidden_item_lies_under():
+    cells = {'npc:7': (1, 0), 'hidden:0,0': (0, 0)}
+    floor = {(0, 0), (1, 0)}        # (1, 1) below him holds a tree
+    assert list(anchors.turns(HIDDEN_PLACE, cells, floor, {})) == [('npc:7', 'west')]

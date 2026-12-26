@@ -1,0 +1,1 @@
+{"id": "counter-end-closed", "areas": ["route16_gate_1f", "safari_center_rest_house", "safari_east_rest_house", "safari_north_rest_house", "safari_west_rest_house"], "changes": "A counter that reaches the near edge of a room is closed at its end", "gains": "No black gap under a counter at Route 16's gate and in the Safari rest houses", "at": "2.2.1"}

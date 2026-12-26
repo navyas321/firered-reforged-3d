@@ -25,6 +25,8 @@ def parts(kind, length):
         return [('phone_body', (-0.16, 0.16, 0.55, 0.95, 0.0, 0.08)), ('phone_hand', (-0.14, 0.14, 0.82, 0.9, 0.08, 0.14))]
     if kind == 'floor_switch':      # a pressure plate in its rim, low enough to walk on
         return [('switch_rim', (-0.36, 0.36, 0.0, 0.03, -0.36, 0.36)), ('switch_plate', (-0.26, 0.26, 0.03, 0.06, -0.26, 0.26))]
+    if kind == 'plinth':      # a low stone block a thing lies on where no table is beside it to copy
+        return [('stone', (-0.3, 0.3, 0.0, 0.45, -0.3, 0.3))]
     if kind == 'kerb':      # a ledge's hop on paving: a low stone edge across its cell
         return [('stone', (a, b, 0.0, 0.1, -0.09, 0.09))]
     if kind == 'floor_arrow':      # a painted arrow on the floor, its head north
@@ -97,6 +99,7 @@ def faces(x0, x1, y0, y1, z0, z1):
             ((-1, 0, 0), [(x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)])]
 
 
+DESK_TOP = 0.65      # cells: the made quiz desk's height over its floor (make_zone.QUIZ_DESK: Let's Go's seat and mount)
 CAP = 0.1      # of a wall picture's height: the strip its top wears
 
 
@@ -111,8 +114,8 @@ def built(kind, blocks, textures, materials, cut=(), colours=None):
             cap = kind == 'dress_wall' and normal[1] and not colours
             for corner, (p, q) in zip(corners, ((0, 0), (1, 0), (1, 1), (0, 1))):
                 uv = (u0 + (u1 - u0) * p, v0 + (v1 - v0) * q)
-                if cap:      # a wall's top is its picture's top edge, along the run: the whole face laid flat showed stripe and skirting
-                    uv = (u0 + (u1 - u0) * q, v1 - (v1 - v0) * CAP * (1 - p))
+                if cap:      # a wall's top is its picture's crown, along the run: the whole face laid flat showed stripe and skirting
+                    uv = (u0 + (u1 - u0) * q, v0 + (v1 - v0) * CAP * p)
                 data += struct.pack('<8f', *[c * UNITS for c in corner], *normal, *uv)
                 if colours:
                     data += struct.pack('<4B', *colours[0 if normal[1] else 1])

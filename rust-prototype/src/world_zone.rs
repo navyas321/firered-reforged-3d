@@ -430,6 +430,43 @@ impl Zone {
                 faces.push(door.face.step());
             }
         }
+        // Out of doors a step-on door takes its whole doorway, when the walked run across the way in is 3 cells or less and shut at
+        // both ends: else one walks in beside it and stands under the roof (the gates of Route 23 and Viridian Forest).
+        if matches!(self.kind.as_str(), "route" | "town" | "wood") {
+            for door in self.doors.iter().filter(|d| d.dir.is_none()) {
+                let across = match door.face {
+                    Side::North | Side::South => EAST,
+                    Side::East | Side::West => SOUTH,
+                };
+                for &at in &door.cells {
+                    let Some(taken) = warps.iter().position(|w| w.at == at && w.map == door.to) else { continue };
+                    if !index(at).is_some_and(|i| walked(&cells, i)) {
+                        continue;
+                    }
+                    let mut beside = Vec::new();
+                    for way in [across, Cell(-across.0, -across.1)] {
+                        let mut c = at.offset(way);
+                        while beside.len() < 3 && index(c).is_some_and(|i| walked(&cells, i)) {
+                            beside.push(c);
+                            c = c.offset(way);
+                        }
+                    }
+                    if beside.len() > 2 {
+                        continue;
+                    }
+                    for c in beside {
+                        if warps.iter().any(|w| w.at == c) {
+                            continue;
+                        }
+                        let Some(i) = index(c) else { continue };
+                        behaviors[i] = DOOR_ANY_STEP;
+                        let like = &warps[taken];
+                        warps.push(Warp { at: c, map: like.map.clone(), to: like.to, source_index: warps.len(), to_indoor: None });
+                        faces.push(faces[taken]);
+                    }
+                }
+            }
+        }
         let (mut connections, mut joined) = (Vec::new(), Vec::new());
         for join in &self.joins {
             let Some(other) = named(&join.to) else { continue };
@@ -938,8 +975,7 @@ impl Fog {
 
 /// Whether FireRed's fog weather is drawn in a zone where its map's weather is fog: not where Let's Go's zone places a mist of its own.
 pub fn firered_fog(folder: &Path, zone: &str, foggy: bool) -> bool {
-    foggy && !std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+    foggy && !kept_json(&folder.join("zones").join(format!("{zone}.json"))).ok()
         .is_some_and(|json| json["effects"].as_array().is_some_and(|list| list.iter().any(|e| e["name"].as_str().is_some_and(|n| n.contains("_mist")))))
 }
 
@@ -1282,6 +1318,18 @@ pub fn solid_triangles(folder: &Path, drawn: &[(String, Cell)]) -> Vec<[[f32; 3]
     drawn.iter().flat_map(|(zone, by)| stood(folder, &drawing(folder, zone, *by).unwrap_or_default())).collect()
 }
 
+/// Each thing the drawn zones stand, with its solid faces: whether it is a zone's own model, where it stands, its triangles.
+pub fn solid_pieces(folder: &Path, drawn: &[(String, Cell)]) -> Vec<(bool, [f32; 3], Vec<[[f32; 3]; 3]>)> {
+    drawn
+        .iter()
+        .flat_map(|(zone, by)| {
+            let model = format!("models/{zone}.glb");
+            drawing(folder, zone, *by).unwrap_or_default().into_iter().map(move |p| (p.file == model, p))
+        })
+        .map(|(model, p)| (model, p.at, stood(folder, std::slice::from_ref(&p))))
+        .collect()
+}
+
 /// `solid_triangles` in two lots: Let's Go's (the zone's model and what it placed) and ours (RED hidden, D-1848: whose piece hides him).
 pub fn solid_lots(folder: &Path, drawn: &[(String, Cell)]) -> [Vec<[[f32; 3]; 3]>; 2] {
     let mut lots: [Vec<[[f32; 3]; 3]>; 2] = Default::default();
@@ -1370,8 +1418,36 @@ pub fn height_at(map: &Map, x: f32, z: f32) -> Option<f32> {
     Some(row(z0) * (1. - fz) + row(z1) * fz)
 }
 
+/// Where a boat floats at `x`, `z` of a zone: the water's own height on a water cell, else (past the zone's edge, where the boat of
+/// Cinnabar lies) the sea's, the lowest water of the zone. None for a place with no heights or no water.
+pub fn float_level(map: &Map, x: f32, z: f32) -> Option<f32> {
+    if map.heights.is_empty() {
+        return None;
+    }
+    let at = crate::Cell(x.round() as i32, z.round() as i32);
+    if map.water(at) {
+        return height_at(map, x, z);
+    }
+    let cells = (0..map.height() as i32).flat_map(|y| (0..map.width() as i32).map(move |x| crate::Cell(x, y)));
+    cells.filter(|c| map.water(*c)).filter_map(|c| height_at(map, c.0 as f32, c.1 as f32)).reduce(f32::min)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_boat_past_the_zone_s_edge_floats_on_its_sea() {
+        // Three cells: land at 0, the sea at -0.5, a pond at 1.
+        let mut map = crate::Map::empty("z", vec!["...".into()], crate::Cell(0, 0));
+        map.heights = vec![0., -0.5, 1.];
+        map.behaviors = vec![0, 0x15, 0x10];
+        assert_eq!(super::float_level(&map, 1., 0.), Some(-0.5), "on the water");
+        assert_eq!(super::float_level(&map, 2., 0.), Some(1.), "on a pond");
+        assert_eq!(super::float_level(&map, 7., 0.), Some(-0.5), "past the edge: the sea, not the edge's ground");
+        assert_eq!(super::float_level(&map, 0., 0.), Some(-0.5), "a shore cell");
+        map.heights = Vec::new();
+        assert_eq!(super::float_level(&map, 1., 0.), None);
+    }
+
     /// BUG (the A/B's row 10, 12-25): a battle on the spot on the S.S. ANNE's deck looked past the model into a room's black.
     #[test]
     fn a_deck_is_told_by_its_stage() {
@@ -2065,6 +2141,41 @@ mod camera_tests {
     use crate::riding::camera_in;
     use crate::Cell;
 
+    /// How many ways in a made place has: `cells` its rows, one door on `at` to the place itself, `dir` and `face` as written.
+    fn doors_of(kind: &str, cells: &[&str], at: (i32, i32), dir: Option<&str>, face: &str) -> usize {
+        let heights = vec![vec![0; cells[0].len()]; cells.len()];
+        let zone: super::Zone = serde_json::from_value(serde_json::json!({"zone": "made", "kind": kind, "cells": cells, "heights": heights,
+            "doors": [{"cells": [[at.0, at.1]], "dir": dir, "to": "made", "arrive": [1, 1], "face": face}]})).unwrap();
+        zone.map(std::slice::from_ref(&zone)).unwrap().warps.len()
+    }
+
+    const DOORWAY: [&str; 5] = [".....", ".....", ".....", "#...#", "....."];
+
+    #[test]
+    fn an_outdoor_step_on_door_takes_its_doorway() {
+        assert_eq!(doors_of("route", &DOORWAY, (2, 3), None, "north"), 3);
+    }
+
+    #[test]
+    fn a_door_in_a_wide_way_stays_one_cell() {
+        assert_eq!(doors_of("route", &[".......", ".......", "#.....#", "......."], (3, 2), None, "north"), 1);
+    }
+
+    #[test]
+    fn a_room_s_or_a_cave_s_step_on_door_stays_as_written() {
+        assert_eq!((doors_of("room", &DOORWAY, (2, 3), None, "north"), doors_of("cave", &DOORWAY, (2, 3), None, "north")), (1, 1));
+    }
+
+    #[test]
+    fn a_door_with_a_direction_stays_as_written() {
+        assert_eq!(doors_of("route", &DOORWAY, (2, 3), Some("north"), "north"), 1);
+    }
+
+    #[test]
+    fn a_door_entered_from_the_side_takes_its_column() {
+        assert_eq!(doors_of("route", &["..#..", ".....", ".....", ".....", "..#.."], (2, 2), None, "east"), 3);
+    }
+
     /// A zone file's own camera is in force on the cells whose middle its box holds, the smaller of two where they overlap, and on no other.
     #[test]
     fn a_zone_s_own_camera_is_in_force_inside_its_box_only() {
@@ -2076,5 +2187,25 @@ mod camera_tests {
         assert_eq!(boom(2, 2), Some(9.), "in the outer box");
         assert_eq!(boom(1, 1), Some(4.), "the smaller box where the two overlap");
         assert_eq!((boom(3, 0), boom(0, 3)), (None, None), "outside, the place's own view");
+    }
+}
+
+#[cfg(test)]
+mod camera_slide_tests {
+    use crate::riding::{camera_in, PlaceCamera};
+
+    /// Viridian Forest's entrance box: its own eye at the south end, the forest's wide one at the north, between them by the cell he is on.
+    #[test]
+    fn a_box_with_a_second_eye_slides_to_it_toward_the_north() {
+        let held: PlaceCamera = serde_json::from_str(r#"{"box":[27.5,61.3,31.5,62.9],"eye":[0,4.36,5.97],"look":[1.01,0.015],"fov":35,
+            "north":{"eye":[0,5.765,7.877],"look":[0.654,0.0]}}"#).unwrap();
+        let near = |c: PlaceCamera, eye: [f32; 3], look: [f32; 2]| c.eye.iter().zip(eye).chain(c.look.iter().zip(look)).all(|(a, b)| (a - b).abs() < 0.001);
+        assert!(near(held.seen(62.9), [0., 4.36, 5.97], [1.01, 0.015]), "{:?}", held.seen(62.9));
+        assert!(near(held.seen(62.1), [0., 5.0625, 6.9235], [0.832, 0.0075]), "{:?}", held.seen(62.1));
+        assert!(near(held.seen(61.3), [0., 5.765, 7.877], [0.654, 0.]), "{:?}", held.seen(61.3));
+        assert_eq!((held.seen(70.).eye, held.seen(50.).eye), (held.seen(62.9).eye, held.seen(61.3).eye), "no further than its ends");
+        let plain: PlaceCamera = serde_json::from_str(r#"{"box":[0,0,2,2],"eye":[0,3,4],"look":[1,0],"fov":35}"#).unwrap();
+        assert_eq!(plain.seen(0.5), plain, "a box of one eye as before");
+        assert!(camera_in(&[plain], crate::Cell(1, 1)).is_some());
     }
 }

@@ -20,6 +20,14 @@ def _ends(curve):
     return high, _n(1 - low / high) if high else 0.0
 
 
+def _over_life(curve):
+    """[radians a frame, by chance] of a turn over life's curve: the middle of its two ends and the way between them."""
+    if not curve:
+        return [0.0, 0.0]
+    low = curve['minScalar'] if curve['minMaxState'] == 3 else curve['scalar']
+    return [_n((curve['scalar'] + low) / 2 / RATE), _n(abs(curve['scalar'] - low) / RATE)]
+
+
 def _curve(module_curve):
     top = module_curve['scalar']
     keys = module_curve.get('maxCurve', {}).get('m_Curve') or []
@@ -75,9 +83,11 @@ def _times(a, b):
 WHITE = ([[0.0, 1.0, 1.0, 1.0]], [[0.0, 1.0]], None, False)
 
 
-def colours(e, t):
+def colours(e, t, stripe=None):
     """The colours of a system: the game's own shader takes its two from the system's custom data where that is on; the start
-    colour and the colour over life are then a tint over the finished colour (without custom data the colour over life is the colour)."""
+    colour and the colour over life are then a tint over the finished colour (without custom data the colour over life is the colour).
+    A material that says stripe takes its own two colours (`stripe`: `_StripeColor0` and `_StripeColor1` as rgba) in place of the
+    custom data: a trail cannot carry the particle's two."""
     custom, over = t.get('CustomDataModule') or {}, t.get('ColorModule') or {}
 
     def numbers(x):
@@ -104,10 +114,14 @@ def colours(e, t):
             e['colour_pick'] = True
 
     on = custom.get('enabled')
-    for key, name in (('', 'color0'), ('_2', 'color1')):
-        got = read(custom[name]) if on and custom.get(name) else None
+    for n, (key, name) in enumerate((('', 'color0'), ('_2', 'color1'))):
+        if stripe:
+            got = read({'minMaxState': 0, 'maxColor': dict(zip('rgba', stripe[n]))})
+        else:
+            got = read(custom[name]) if on and custom.get(name) else None
         if got:
             put(key, got)
+            e['own_colours'] = True
     life = read(over['gradient']) if over.get('enabled') and over.get('gradient') else None
     tints = [read(t['InitialModule']['startColor'])] if t['InitialModule'].get('startColor') else []
     if life and 'colour' not in e:
@@ -147,7 +161,7 @@ KEYWORD_STARTS = ('_ALPHAEXPRESSION_', '_ALPHAPRIMITIVE', '_COLORPRIMITIVE', '_A
                   '_DISTORTION_', '_FRESNELALPHATYPE_', '_SOFTPARTICLESENABLED_', '_MESHENABLED_', '_MULCOLORENABLED_', '_ALPHATEST_',
                   '_LIGHTCOLORENABLED_')
 # ...and these stand alone. Any other keyword is one the reader has no row for: it holds its move.
-KEYWORDS = frozenset(('_ALPHABLEND_ON', '_CASCADE_SINGLE', '_STRIPEENABLED_OFF', '_COMBINERANIM0', '_SPHEREMAPENABLED_TEX0_OFF',
+KEYWORDS = frozenset(('_ALPHABLEND_ON', '_CASCADE_SINGLE', '_STRIPEENABLED_OFF', '_STRIPEENABLED_ON', '_COMBINERANIM0', '_SPHEREMAPENABLED_TEX0_OFF',
                       '_SPHEREMAPENABLED_TEX1_OFF', '_SPHEREMAPENABLED_TEX2_OFF'))
 
 
@@ -168,11 +182,26 @@ def holds(name):
 MODULES = (('SubModule', 'sub-emitter'), ('NoiseModule', 'noise'), ('CollisionModule', 'collision'))
 # (the start of a material number's name, the values that ask nothing, what is said of any other)
 NUMBERS = (('_TexRgbPowRef', (0, 1), 'picture power'), ('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'),
-           ('_ColorPrimitive', (0,), 'primitive colour'), ('_AlphaPrimitive', (0,), 'primitive alpha'),
-          ('_SoftParticlesEnabled', (0,), 'soft particle'), ('_FresnelAlphaType', (0,), 'fresnel'))
+           ('_AlphaPrimitive', (0,), 'primitive alpha'),
+           ('_SoftParticlesEnabled', (0,), 'soft particle'))
 
 
-def trail_said(e, trail):
+def trail_lay(e, turned):
+    """How a trail's picture lies, by the component that turns its first picture (`turned`: its turn in radians, its scale across and
+    down). A quarter turn either way lays the picture's long way along the strip ("across"); which end takes its top row is a
+    reading: turned first, then scaled, the picture's start at the head. A scale other than one is the share of the
+    picture the strip shows (`scale`: of its u and of its v)."""
+    turn, across, down = turned
+    if abs(abs(across) - 1.0) > 0.001 or abs(abs(down) - 1.0) > 0.001:
+        e['trail']['scale'] = [_n(abs(across)), _n(abs(down))]
+    quarters = round(turn / (math.pi / 2)) % 4
+    if quarters % 2:
+        e['trail']['lay'] = 'across'
+        if (quarters == 1) != (down > 0):
+            e['trail']['first'] = 'tail'
+
+
+def trail_said(e, trail, turned=None):
     """A trail drawn behind each particle (`trail`, moves/FORM.md). A ribbon through the particles, a life or a width said as a
     curve and a ratio under one are unread."""
     life, width = trail.get('lifetime') or {}, trail.get('widthOverTrail') or {}
@@ -187,6 +216,15 @@ def trail_said(e, trail):
     e['trail'] = {'life': _n(life.get('scalar', 1.0)), 'width': _n(width.get('scalar', 1.0)), 'colour': colour, 'alpha': alpha,
                   'world': bool(trail.get('worldSpace')), 'dies': bool(trail.get('dieWithParticles')),
                   'inherit': bool(trail.get('inheritParticleColor'))}
+    aging = trail.get('colorOverLifetime') or {}
+    if aging:
+        got = colour_record(aging)
+        if got is None:
+            e['unread'].add('colour state')
+        elif any(v != 1.0 for keys in got[:2] for key in keys for v in key[1:]):
+            e['trail']['over_life'] = {'colour': got[0], 'alpha': got[1]}
+    if turned:
+        trail_lay(e, turned)
 
 
 def renderer_said(e, renderer):
@@ -276,6 +314,30 @@ SHAPES = {0: 'sphere', 2: 'hemisphere', 4: 'cone', 8: 'cone', 5: 'block', 15: 'b
           6: 'mesh', 13: 'mesh', 14: 'mesh', 17: 'donut'}
 
 
+def primitive(e, floats, unread):
+    """The particle's own colour in the shader's sum (`_ColorPrimitiveChannel`, `_ColorPrimitiveExpression`; reading it as the
+    colour handed in with each point is ours, until a frame of the game agrees). RGB times the finished colour is what is drawn
+    already. ONE: white stands in its place, its alpha kept. PLUS: it is added to the finished colour. Read only where the two colours come from the custom data: without
+    it the particle's colour is the colour itself. `own_colours`, set by `colours` and taken away here, says so."""
+    own = e.pop('own_colours', False)
+    one, plus = floats.get('_ColorPrimitiveChannel', 0) == 1, floats.get('_ColorPrimitiveExpression', 0) == 1
+    if not one and not plus and floats.get('_ColorPrimitiveChannel', 0) == 0 and floats.get('_ColorPrimitiveExpression', 0) == 0:
+        return
+    added = plus and not one and own and 'tint' not in e and 'tint_low' not in e and (
+        e.get('combine') in ('mix', 'colour') or e.get('combine') == 'picture' and e.get('bright', 1.0) >= 1.0)
+    if one and not plus and own:
+        e.pop('tint', None)
+        e.pop('tint_low', None)
+    elif added:                         # the particle's colour is white: one more on each colour, before the colour's gain
+        for key in ('colour', 'colour_low', 'colour_2', 'colour_2_low'):
+            if key in e:
+                e[key] = [[k[0]] + [_n(v + 1.0) for v in k[1:]] for k in e[key]]
+        if e['combine'] == 'picture':   # white or more everywhere: the picture's colour shows nowhere
+            e['combine'] = 'colour'
+    else:
+        unread.add('primitive colour')
+
+
 def words(e, floats, unread):
     """The colour word and the alpha word as the game's material names them (`floats`), onto `e`: both games' emitters go through this one."""
     # what the shader makes of the picture and the two colours: 2 is the first where it is light and the second where dark
@@ -325,8 +387,9 @@ def worn(e, keys):
     return True
 
 
-def emitter(name, t, material=None, renderer=None, picture=None):
-    """One emitter's record of a system `t`, its `material`'s numbers, its `renderer`'s record and its picture's size."""
+def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
+    """One emitter's record of a system `t`, its `material`'s numbers, its `renderer`'s record, its picture's size and what turns its first
+    picture (`turned`, `trail_lay`)."""
     start, out = t['InitialModule'], t['EmissionModule']
     life, life_random = _ends(start['startLifetime'])
     if math.isinf(life):                # it never dies: its normalised age stays at the start, as with a life far past any move
@@ -345,7 +408,10 @@ def emitter(name, t, material=None, renderer=None, picture=None):
     e = {'name': name, 'delay': round(_ends(t['startDelay'])[0] * RATE), 'duration': round(t['lengthInSec'] * RATE),
          'life': round(life * RATE), 'life_random': life_random,
          'size': [_n(s * UNIT) for s, _ in sizes], 'size_random': [r for _, r in sizes],
-         'speed': _n(_ends(start['startSpeed'])[0] * UNIT / RATE), 'follows': bool(t['moveWithTransform']), 'unread': unread}
+         'speed': _n(_ends(start['startSpeed'])[0] * UNIT / RATE), 'follows': t['moveWithTransform'] == 0, 'unread': unread}
+    # (Unity's simulation space: 0 local, born particles go with their system; 1 world, they stay where born; 2 a transform of its own)
+    if t['moveWithTransform'] == 2:
+        unread.add('simulation space')
     bursts = out.get('m_Bursts') or [] if out.get('enabled') else []
     if bursts:
         first = bursts[0]
@@ -382,6 +448,13 @@ def emitter(name, t, material=None, renderer=None, picture=None):
         for start_of, asks_nothing, said in NUMBERS:
             if any(k.startswith(start_of) and v not in asks_nothing for k, v in material.items()):
                 unread.add(said)
+        # A fade by how squarely the surface faces the eye, between `_FresnelAlphaRef`'s two numbers (that it is type 1's, and runs
+        # as the game's `view_fade` does, is a reading from the names). Any other type is not read.
+        kind = material.get('_FresnelAlphaType', 0)
+        if kind == 1 and material.get('_fresnel'):
+            e['view_fade'] = [_n(v) for v in material['_fresnel']]
+        elif kind:
+            unread.add('fresnel')
         if material.get('_ColorScale', 1.0) != 1.0:
             e['bright'] = _n(material['_ColorScale'])
     if (material or {}).get('_Distortion') == 1:        # it bends what is behind it: its picture is no colour of its own
@@ -393,6 +466,10 @@ def emitter(name, t, material=None, renderer=None, picture=None):
     spin = t.get('RotationModule') or {}
     if spin.get('enabled') and abs(spin['curve']['scalar']) >= 0.001:
         e['spin'] = _n(spin['curve']['scalar'] / RATE)
+    if spin.get('enabled') and spin.get('separateAxes'):    # about its own x and y too (a mesh's: a band rolling about its axle)
+        across = [_over_life(spin.get(k)) for k in ('x', 'y')]
+        if any(abs(v) >= 0.001 for pair in across for v in pair):
+            e['spin_across'] = across
     size_over = t.get('SizeModule') or {}
     if size_over.get('enabled'):
         keys = _curve(size_over['curve'])
@@ -401,9 +478,15 @@ def emitter(name, t, material=None, renderer=None, picture=None):
             e['grow'] = [[at] + [_n(_at(axis, at)[0]) for axis in axes] for at in sorted({k[0] for axis in axes for k in axis})]
         elif keys:
             e['grow'] = [[at, v, v, v] for at, v in keys]
-    colours(e, t)
+    stripe = None
+    if '_STRIPEENABLED_ON' in (material or {}).get('_keywords', ()):
+        stripe = material.get('_stripe')
+        if not stripe:                      # the switch is on and the file holds no pair: none is made up
+            unread.add('keyword stripeenabled_on')
+    colours(e, t, stripe)
     second = {k: e[k] for k in ('colour_2', 'colour_2_low') if k in e}       # as the file holds it: a dissolve keeps it
     words(e, material or {}, unread)
+    primitive(e, material or {}, unread)
     # A combiner is not drawn: its stand-in is the first picture whole times the first colour. A dissolve with keys also wears away.
     combiner = combiner_of(material or {})
     if combiner:
@@ -422,14 +505,14 @@ def emitter(name, t, material=None, renderer=None, picture=None):
     renderer_said(e, renderer or {})
     if start.get('rotation3D') and e.get('draw') == 'mesh':      # Unity's own three, in its order (z, x, y): the player mirrors them
         three = [list(map(_n, _ends(start[k]))) if k in start else [0.0, 0.0] for k in ('startRotationX', 'startRotationY', 'startRotation')]
-        if three[0][0] or three[1][0]:
+        if any(axis[0] for axis in three):      # (about z alone too: without it the mesh is turned about the upright)
             e['turn3'] = three
     motion_said(e, t.get('VelocityModule'))
     sheet = t.get('UVModule') or {}
     if sheet.get('enabled'):
         sheet_said(e, sheet, picture)
     if (t.get('TrailModule') or {}).get('enabled'):
-        trail_said(e, t['TrailModule'])
+        trail_said(e, t['TrailModule'], turned)
     for module, said in MODULES:
         if (t.get(module) or {}).get('enabled'):
             unread.add(said)
@@ -442,6 +525,10 @@ def emitter(name, t, material=None, renderer=None, picture=None):
         r = shape['radius']['value'] * UNIT
         e['radius'] = [_n(r * shape['m_Scale'][a]) for a in 'xyz']
         e['position_random'] = _n(shape.get('randomPositionAmount', 0.0) * UNIT)
+        at = shape.get('m_Position') or {}
+        place = [round(at.get(a, 0.0) * UNIT * m, 4) + 0.0 for a, m in zip('xyz', (-1, 1, 1))]     # x mirrored, as every place is
+        if any(abs(v) > 0.05 for v in place):
+            e['path'] = [[0] + place]
         if e['shape'] == 'donut':
             e['tube'] = _n(shape.get('donutRadius', 0.2) * UNIT)
         if e['shape'] == 'cone':
@@ -775,6 +862,10 @@ def read(data, shared=(), images=None, grids=None):
         floats = dict(tree['m_SavedProperties']['m_Floats'])
         floats['_keywords'] = set(tree.get('m_ValidKeywords') or (tree.get('m_ShaderKeywords') or '').split())
         anim = dict(tree['m_SavedProperties'].get('m_Colors') or ())
+        if '_FresnelAlphaRef' in anim:
+            floats['_fresnel'] = [anim['_FresnelAlphaRef'][c] for c in 'rg']
+        if '_StripeColor0' in anim and '_StripeColor1' in anim:
+            floats['_stripe'] = [tuple(anim[k][c] for c in 'rgba') for k in ('_StripeColor0', '_StripeColor1')]
         floats['_dissolve_keys'] = [tuple(anim[k][c] for c in 'rgba') for k in ('_CombinerAnim0_%d' % i for i in range(8)) if k in anim]
         bound, moved = main_env(tree), False
         pointer = bound and bound['m_Texture']
@@ -802,12 +893,20 @@ def read(data, shared=(), images=None, grids=None):
             linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
             images.setdefault(picture, image)
         worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size, raw
+    turns = {}                  # a game object's `MaterialController`: its first picture's turn and scale
+    for o in bundles.of_type('MonoBehaviour'):
+        try:
+            t = bundles.typetree(o)
+        except Exception:       # (a component whose own script's fields the bundle does not carry)
+            continue
+        if t.get('_UvRotation') and t.get('_UvScale0'):
+            turns[t['m_GameObject']['m_PathID']] = t['_UvRotation'][0]['x'], t['_UvScale0'][0]['x'], t['_UvScale0'][0]['y']
     out = []
     for o in bundles.of_type('ParticleSystem'):
         t = bundles.typetree(o)
         go = names.get(t['m_GameObject']['m_PathID'])
         floats, picture, linear, mesh, renderer, size, raw = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None, None, None, None))
-        made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size)
+        made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size, turns.get(t['m_GameObject']['m_PathID']))
         if grids is not None:
             grid_said(grids, raw, t, renderer)
             if raw and renderer and renderer.get('m_RenderMode') != 1:

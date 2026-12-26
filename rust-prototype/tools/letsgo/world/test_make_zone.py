@@ -1689,7 +1689,7 @@ def test_a_room_s_sheet_of_tints_is_multiplied_twice_as_strong(tmp_path, monkeyp
 def test_a_harbour_s_ferry_house_is_a_low_house_as_wide_as_fire_red_s_cells_with_its_front_at_the_door(tmp_path):
     """The Sevii harbours are walked into going south: FireRed's flat red roof over the water is a low house. It was Cerulean's gym, of which
     only the glass showed."""
-    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~~###~~~~~'] + ['~~~~~~~~~~~~~'] * 6
+    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~~###~~~~~'] * 3 + ['~~~~~~~~~~~~~'] * 4
     zone = dict(zone='isle', kind='town', width=13, height=11, cells=cells, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
     asked = []
 
@@ -1701,9 +1701,10 @@ def test_a_harbour_s_ferry_house_is_a_low_house_as_wide_as_fire_red_s_cells_with
     with open(make_zone.DRESS, encoding='utf-8') as f:
         assert asked == [json.load(f)['buildings']['ferry']['door']]
     row, size = rows[0], 0.6
-    assert len(rows) == 1 and row['house'] == 'isle:door:0' and row['turn'] == 180 and row['scale'] == [size] * 3, 'three cells, a house five wide'
+    deep = 0.75      # FireRed's three rows, a house four deep
+    assert len(rows) == 1 and row['house'] == 'isle:door:0' and row['turn'] == 180 and row['scale'] == [size, size, deep], 'three cells, a house five wide'
     # turned half round about its own place: its front edge is at the door's south edge, its middle over the three cells
-    assert row['at'][2] - size * (1.0 - 0.5) == 4 and row['at'][0] - size * ((-2.0 + 3.0) / 2 - 0.5) == 6.5
+    assert row['at'][2] - deep * (1.0 - 0.5) == 4 and row['at'][2] + deep * (3.0 + 0.5) == 7 and row['at'][0] - size * ((-2.0 + 3.0) / 2 - 0.5) == 6.5
     assert {(5, 4), (6, 4), (7, 4)} <= taken
     # its roof alone stands over the sea: a house at its full height south of the door stood between the camera and RED
     assert row['at'][1] == round(-make_zone.FERRY_SINK * size, 4)
@@ -1720,7 +1721,7 @@ def test_a_ferry_house_keeps_its_full_width_where_the_first_row_s_end_cells_are_
         def building(self, source, to, *cut):
             return 'pieces/house.glb', set(), (-2.0, -3.0, 3.0, 1.0), 0.0, None
     rows, _, _ = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Houses())
-    assert rows[0]['scale'] == [1, 1, 1], 'five cells, a house five wide'
+    assert rows[0]['scale'] == [1, 1, 0.75 if len(below) > 1 else 0.25], 'five cells, a house five wide, as deep as FireRed\'s rows'
     assert rows[0]['at'][0] - ((-2.0 + 3.0) / 2 - 0.5) == 6.5, 'its middle over the five'
 
 
@@ -2845,7 +2846,8 @@ def test_every_added_room_of_fire_red_s_furniture_is_furnished_and_what_let_s_go
     assert any(r['model'] == uri('handrail', 3) for r in made['silph_co_elevator'])
     rug = next(r for r in made['resort_gorgeous_house'] if r['model'] == uri('rug'))
     assert rug['scale'] == [6, 1, 4] and rug['at'] == [6.0, 0.0, 5.0]
-    assert sum(r['model'] == uri('column', 1) for r in made['trainer_tower_5f']) == 6
+    # the floors' six were a made square pillar (BUG-5e1a7b85): Let's Go has a statue of its own there
+    assert sum(r['model'] == pieces.part('t009r0201', 'statue01')[0] for r in made['trainer_tower_5f']) == 6
     assert any(r['model'] == uri('floor_arrow') and r['turn'] == 270 for r in made['rocket_warehouse'])
     for kind in ('doll', 'curtain', 'statue', 'lift_panel'):
         assert uri(kind), kind
@@ -2876,6 +2878,23 @@ def test_the_trainer_tower_s_stairs_stand_where_fire_red_s_do_and_a_stair_down_h
     assert make_zone.stairwells(dict(zone='trainer_tower_lobby')) == set()
 
 
+def test_a_rail_closes_the_shut_cells_under_the_trainer_tower_lobby_s_stairs():
+    """The lobby's two shut cells south of its stairs (10..11,3) held floor and nothing on it: bare floor nobody can walk on."""
+    class Pieces:
+        size = {}
+
+        def part(self, zone, word):
+            self.size['pieces/%s.glb' % word] = [3.0, 6.0]
+            return 'pieces/%s.glb' % word, set(), 3.0, False
+
+        def by_rule(self, kind, length=1):
+            self.size['pieces/%s.glb' % kind] = [float(length), 1.0]
+            return 'pieces/%s.glb' % kind, set(), 0, True
+    rows, _, taken = make_zone.furnished(dict(zone='trainer_tower_lobby', width=19, height=17, cells=['#' * 19] * 17), Pieces(), print)
+    assert [(r['at'][0], r['at'][2]) for r in rows if r['model'] == 'pieces/rail.glb' and r['at'][0] == 11.0] == [(11.0, 3.5)]
+    assert {(10, 3), (11, 3)} <= taken
+
+
 def test_pattern_bush_and_berry_forest_wear_viridian_forest_and_a_clump_of_one_material_is_taken_once():
     for name in ('pattern_bush', 'berry_forest'):
         assert make_zone.dress_kind(dict(zone=name, kind='route')) == 'forest'
@@ -2892,7 +2911,7 @@ def test_an_added_cave_s_kind_is_by_fire_red_s_tileset_and_its_wall_is_the_low_c
     """D-1665: Let's Go builds a cave's wall from its low course (cliff001_01); cliff002 is loose rock at its foot, and read as grey slabs."""
     cave = lambda tileset: make_zone.dress_kind(dict(zone='x', kind='cave', tileset=tileset))
     assert [cave(t) for t in ('cave', 'rock_tunnel', 'tanoby_ruins', 'mt_ember', 'sevii_islands_123', 'seafoam_islands', 'navel_rock', 'digletts_cave')] == \
-        ['cave'] * 3 + ['mountain'] * 2 + ['cave_seafoam', 'cave_cerulean', 'cave_diglett']
+        ['cave'] * 3 + ['mountain'] * 2 + ['cave_seafoam', 'cave_navel', 'cave_diglett']
     with open(make_zone.DRESS, encoding='utf-8') as f:
         table = json.load(f)
     assert not [n for n in table['places'] if 'cave' in n and table['places'][n].startswith(('cave', 'mountain'))]
@@ -3255,6 +3274,24 @@ def test_a_let_s_go_room_s_shut_cell_wears_that_room_s_own_wall(tmp_path):
     assert [row['model'] for row in out] == ['pieces/dress_wall-silph-wall03.glb'] and files == {out[0]['model']}, 'the wall with the most faces'
 
 
+def test_two_quiz_desk_cells_side_by_side_are_one_low_desk_of_let_s_go_s_and_their_own_thing_is_not_drawn_over():
+    """D-1876: Cinnabar's quiz machines stand as Let's Go's own quiz desk, its seat and mount alone, foot on the floor."""
+    class Pieces:
+        world, made, low = '.', {}, {'pieces/desk.glb': 0.37}
+
+        def part(self, zone, word, one=False):
+            assert (zone, word) == ('t009gym01', make_zone.QUIZ_DESK)
+            return 'pieces/desk.glb', {'maps/desk.png'}, 1.72, False
+
+        def piece(self, *a):
+            raise AssertionError(a)
+    room = dict(zone='t009gym01', kind='room', source=dict(room='t009gym/t009gym01_00'))
+    rows = [dict(cell=c, what='quiz desk') for c in ([16, 17], [17, 17], [11, 9], [12, 9])] + [dict(cell=[14, 18], what=make_zone.THEIRS)]
+    out, files = make_zone.made_blocked(rows, room, Pieces(), print)
+    assert [(r['model'], r['at']) for r in out] == [('pieces/desk.glb', [12.0, -0.37, 9.5]), ('pieces/desk.glb', [17.0, -0.37, 17.5])]
+    assert files == {'pieces/desk.glb', 'maps/desk.png'} and make_zone.made_gates.DESK_TOP <= 0.65
+
+
 def test_wall_cells_side_by_side_are_one_length(tmp_path):
     """A wall of ours stood one block a cell read as steps (BUG-20759543): four in a row are one piece four long, a turned arm its own."""
     (tmp_path / 'models').mkdir()
@@ -3274,6 +3311,33 @@ def test_wall_cells_side_by_side_are_one_length(tmp_path):
     rows = [dict(cell=[x, 1], what='wall') for x in range(1, 5)] + [dict(cell=[4, z], what='wall') for z in (2, 3)]
     out, _ = make_zone.made_blocked(rows, room, Pieces(), print)
     assert [(r['model'], r['at'], r['turn']) for r in out] == [('pieces/dress_wall-4.glb', [3.0, 0.0, 1.5], 0), ('pieces/dress_wall-2.glb', [4.5, 0.0, 3.0], 90)]
+
+
+def test_a_room_s_wall_with_walked_floor_north_of_it_stands_low_enough_to_be_seen_over(tmp_path):
+    """RED stood behind our own block in the Rocket Hideout B4F and the Mansion 2F: a wall FireRed draws across a room hides him to the knee at
+    most (made_rooms.PARTITION). A wall anyone can stand behind is that low all along: two heights in one wall read as steps (BUG-20759543)."""
+    (tmp_path / 'models').mkdir()
+    materials = [dict(name='wall02')]
+    body = json.dumps(dict(materials=materials, accessors=[dict(count=6)], meshes=[dict(primitives=[dict(indices=0, material=0)])])).encode()
+    (tmp_path / 'models' / 'silph.glb').write_bytes(struct.pack('<4sIIII', b'glTF', 2, 20 + len(body), len(body), 0x4E4F534A) + body)
+
+    class Pieces:
+        world = str(tmp_path)
+
+        def worn_rule(self, kind, zone, material, length=1):
+            return ('pieces/%s-%d.glb' % (kind, length), set(), 0, True)
+
+        def piece(self, *a):
+            return None
+    room = dict(zone='silph', kind='room', source=dict(room='t011r04/t011r0405_00'), cells=['###..#', '......', '......'])
+    rows = [dict(cell=[x, 1], what='wall') for x in range(1, 5)]
+    out, _ = make_zone.made_blocked(rows, room, Pieces(), print)
+    low = round(make_zone.made_rooms.PARTITION / 1.2, 4)
+    assert [(r['at'][0], r['model'], r['scale']) for r in out] == [(3.0, 'pieces/dress_wall-4.glb', [1, low, 1])], 'one run, one height'
+    # an arm of the same wall nobody stands behind is as low; a wall apart with nobody behind it keeps the block's height
+    rows = [dict(cell=c, what='wall') for c in ([4, 1], [4, 2], [1, 0])]
+    out, _ = make_zone.made_blocked(rows, room, Pieces(), print)
+    assert sorted((r['at'][0], r['at'][2], r['scale'][1]) for r in out) == [(1.5, 0.5, 1), (4.5, 2.0, low)]
 
 
 def test_a_mesh_s_vertices_stood_at_once_are_the_same_numbers_to_the_last_bit():
@@ -3406,6 +3470,7 @@ def test_every_cave_kind_stands_let_s_go_s_boulders_in_its_lone_shut_cells():
         kinds = json.load(f)['kinds']
     for kind, donor in (('cave', 'r010d0101'), ('cave_moon', 'r004d0101'), ('cave_diglett', 'r011d0101'), ('mountain', 'r023d0101'), ('cave_cerulean', 't004d0103')):
         assert kinds[kind]['lone'] == {'from': donor, 'boulder': True}, kind
+    assert kinds['cave_navel']['lone'] == {'from': 't004d0103', 'boulder': True, 'skin': 'pale'}
 
     class Pieces:
         low = {}
@@ -4123,6 +4188,23 @@ def test_a_map_on_a_wall_row_under_a_bookshelf_moves_as_one_hung_behind_it_does(
     assert len(out) == 1 and out[0]['at'][2] == 2.0, out
 
 
+def test_a_map_wider_than_its_cell_is_clear_of_a_shelf_at_either_side(monkeypatch):
+    """BUG-893e1a13, Lavender house 2: the map is a cell and a half about its cell's middle; only the cells east of it were judged."""
+    monkeypatch.setattr(make_zone, 'furniture_faces', lambda model, origin: [[(2, 0.0, 2), (3, 2.3, 2), (3, 2.3, 3)]])
+
+    class Pieces:
+        low = {}
+
+        def part(self, *a, **k):
+            return 'pieces/map.glb', set(), 1.45, True
+
+        by_rule = part
+    zone = dict(zone='z', kind='room', origin=[0, 0], cells=['       ', '#######', '.......'], furniture=[dict(name='shelf', cells=[[3, 1]])])
+    out, _ = make_zone.make_things([('act', dict(cell=[3, 1], behavior=0x85))], zone, dict(groups=[]), None, None, Pieces(), 'w', print)
+    west, east = out[0]['at'][0] - 0.725, out[0]['at'][0] + 0.725
+    assert east <= 2.02 or west >= 2.98, out
+
+
 def test_a_cave_s_corner_cut_is_not_buried_in_the_slope():
     """The corner cut leans from its cell's edges to the middle already: moved back with the straight cuts it lay inside the slope, and a one-cell
     east or west face was the smooth made one."""
@@ -4573,7 +4655,7 @@ def test_dotted_hole_stands_pale_as_fire_red_s_does():
     for floor in ('1f', 'b1f', 'b4f', 'sapphire_room'):
         zone = dict(kind='cave', zone='dotted_hole_' + floor, tileset='navel_rock')
         assert make_zone.dress_kind(zone) == 'cave_seafoam', floor
-    assert make_zone.dress_kind(dict(kind='cave', zone='navel_rock_1f', tileset='navel_rock')) == 'cave_cerulean'
+    assert make_zone.dress_kind(dict(kind='cave', zone='navel_rock_1f', tileset='navel_rock')) == 'cave_navel'
 
 
 def test_the_trunk_row_under_a_town_s_two_by_two_is_the_same_tree():
@@ -4971,7 +5053,10 @@ def test_the_sea_under_a_harbour_hall_reaches_into_the_next_place_south():
     make_zone.hall_over(zones)
     under = {tuple(c) for c in zones['beach']['hall_over']}
     assert under == {(x, z) for x in range(3, 8) for z in range(0, 3)}, under
-    assert under <= make_zone.harbour_feet(zones['beach']) and zones['isle'] is town
+    assert under <= make_zone.harbour_feet(zones['beach'])
+    # the hall's own cells in both places are a deck at the door's height (0 where no place says heights)
+    assert zones['isle']['hall_deck'] == [[x, 2, 0] for x in (4, 5, 6)]
+    assert sorted(map(tuple, zones['beach']['hall_deck'])) == [(x, z, 0) for x in (4, 5, 6) for z in (0, 1, 2)]
 
     class Pieces:
         def sea_rock(self, zone, material):
@@ -5003,7 +5088,8 @@ def test_a_shut_cell_of_a_place_of_let_s_go_s_wears_that_place_s_own_wall(monkey
     for name, (kind, material) in wanted.items():
         for source in (dict(pack='p'), dict(room='r/r_00')):
             zone = dict(zone=name, kind=kind, cells=['.....', '..#..', '.....'], source=source)
-            rows, files = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], zone, Pieces(), print)
+            # (a cave's WALL row is Let's Go's own boulders since design 12-25, D-1891, no box: its other rows still wear the place's own)
+            rows, files = make_zone.made_blocked([dict(cell=[2, 1], what='rock' if kind == 'cave' else 'wall')], zone, Pieces(), print)
             assert [r['model'] for r in rows] == ['pieces/%s-%s.glb' % (name, material)] and 'a.png' in files, name
     made = dict(zone='path', kind='route', cells=['.....', '..#..', '.....'])
     rows, _ = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], made, Pieces(), print)
@@ -5124,7 +5210,7 @@ def test_a_made_wall_s_top_is_capped_with_the_top_edge_of_its_picture_not_its_wh
     block = make_zone.made_gates.built('dress_wall', [(0, (-2.0, 2.0, 0, 1.2, -0.5, 0.5), (0.0, 0.0, 2.0, 1.0))], [], [])
     n, cols = make_zone.gf2glb.decode_vertices(block['meshes'][0])
     top = [(cols[0][v], cols[3][v]) for v in range(n) if cols[1][v][1] > 0.8]
-    assert len(top) == 4 and all(0.9 <= round(uv[1], 4) <= 1.0 for _, uv in top), top
+    assert len(top) == 4 and all(0.0 <= round(uv[1], 4) <= 0.1 for _, uv in top), top      # (its crown: Mansion 2F, 18:04)
     west, east = min(p[0] for p, _ in top), max(p[0] for p, _ in top)
     assert {round(uv[0], 4) for p, uv in top if p[0] == west} == {0.0} and {round(uv[0], 4) for p, uv in top if p[0] == east} == {2.0}
     front = [cols[3][v][1] for v in range(n) if cols[1][v][2] > 0.8]
@@ -5147,3 +5233,375 @@ def test_a_block_s_top_takes_the_floor_s_tint_not_the_black_under_the_cliff_s_ma
     source = dict(materials=[dict(name='cliff001_01_grd002_01'), dict(name='cliff001_01_grd004_02'), dict(name='tenjo_01')],
                   groups=[dict(mesh=0)], meshes=[dict(attrs=attrs, data=data, polys=polys)])
     assert make_zone.face_colours(source, 0) == ((126, 151, 167, 255), (41, 72, 107, 255))
+
+
+def test_a_room_s_glass_stands_before_its_wall_as_its_other_things_do():
+    """BUG-893e1a13, Lavender house 2: the glass shelf is a part of the room's `_trans` model, and the town map was hung into it."""
+    model = dict(groups=[dict(bone=0, mesh=0)], bones=[dict(part(), name='room_trans')], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+    assert len(list(make_zone.furniture_faces(model, [0, 0]))) == 1
+
+
+def test_a_map_no_column_of_its_wall_is_free_for_is_made_to_fit_above_what_stands_there(monkeypatch):
+    """BUG-893e1a13, Cerulean house 3: everything before the back wall stands higher than the map is lifted over, so it stayed inside it.
+    It is drawn at the size the wall above the furniture leaves, clear of the furniture and under the wall's top."""
+    across = lambda x0, x1, top: [(x0, 0.0, 2), (x1, top, 2), (x1, top, 3)]
+    monkeypatch.setattr(make_zone, 'furniture_faces', lambda model, origin: [across(0, 3, 2.3), across(3, 4, 1.9), across(4, 7, 2.3)])
+    monkeypatch.setattr(make_zone, 'wall_top', lambda model, origin: 2.6)
+
+    class Pieces:
+        low, tall = {'pieces/map.glb': 0.65}, {'pieces/map.glb': 1.3}
+
+        def part(self, *a, **k):
+            return 'pieces/map.glb', set(), 1.5, True
+
+        by_rule = part
+    zone = dict(zone='z', kind='room', origin=[0, 0], cells=['       ', '#######', '.......'], furniture=[dict(name='shelf', cells=[[5, 1]])])
+    out, _ = make_zone.make_things([('act', dict(cell=[5, 1], behavior=0x85))], zone, dict(groups=[]), None, None, Pieces(), 'w', print)
+    s, (middle, floor, _) = out[0]['scale'][0], out[0]['at']
+    assert floor + 0.65 * s >= 1.89 and floor + (0.65 + 1.3) * s <= 2.61, out
+    assert 3.0 <= middle - 0.75 * s + 0.01 and middle + 0.75 * s <= 4.01, out
+
+
+def test_a_map_made_to_fit_stays_where_it_was_fitted_beside_another_hung_thing(monkeypatch):
+    """Lavender house 2: the fitted map was moved off the column the television has, on into the glass shelf."""
+    across = lambda x0, x1, top: [(x0, 0.0, 2), (x1, top, 2), (x1, top, 3)]
+    monkeypatch.setattr(make_zone, 'furniture_faces', lambda model, origin: [across(0, 3, 2.3), across(3, 5, 1.9), across(5, 7, 2.3)])
+    monkeypatch.setattr(make_zone, 'wall_top', lambda model, origin: 2.6)
+
+    class Pieces:
+        low, tall = {'pieces/map.glb': 0.65}, {'pieces/map.glb': 0.8}
+
+        def part(self, *a, **k):
+            return 'pieces/map.glb', set(), 1.5, True
+
+        by_rule = part
+    zone = dict(zone='z', kind='room', origin=[0, 0], cells=['       ', '#######', '.......'], furniture=[dict(name='shelf', cells=[[5, 1]])])
+    asked = [('act', dict(cell=[5, 1], behavior=0x85)), ('act', dict(cell=[3, 1], behavior=0x96))]
+    out, _ = make_zone.make_things(asked, zone, dict(groups=[]), None, None, Pieces(), 'w', print)
+    [the_map] = [p for p in out if round(p['scale'][0], 2) == 0.88]      # (the picture beside it is scaled to its cell)
+    middle, half = the_map['at'][0], 0.75 * the_map['scale'][0]
+    assert middle - half >= 2.99 and middle + half <= 5.01, (middle, half, out)
+
+
+def test_a_sign_s_cell_that_a_quiz_desk_or_let_s_go_s_own_thing_shuts_is_no_signboard(tmp_path):
+    """Cinnabar's quiz machines are signs to FireRed: each stood as a town's signboard, and no desk was made."""
+    layer = dict(cells={'sign:22,10': [1, 1], 'sign:23,10': [2, 1], 'sign:3,1': [4, 1], 'sign:9,9': [5, 1]},
+                 blocked=[dict(cell=[1, 1], what=make_zone.QUIZ_DESK_ROW), dict(cell=[2, 1], what=make_zone.QUIZ_DESK_ROW),
+                          dict(cell=[4, 1], what=make_zone.THEIRS), dict(cell=[5, 1], what='tree')])
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(layer))
+    asked = make_zone.asked_of(str(tmp_path), 'z')
+    assert [a['cell'] for what, a in asked if what == 'act'] == [[5, 1]], asked
+    assert [a['cell'] for what, a in asked if what == 'blocked'] == [[1, 1], [2, 1], [4, 1]], asked
+
+
+def test_navel_rock_wears_the_cave_s_pieces_under_a_grey_stone_s_picture(tmp_path, monkeypatch):
+    """FireRed's Navel Rock is pale stone; Cerulean Cave's dress is dark blue with a mossy floor. The shapes stay, the pictures are changed."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    kind, cerulean = table['kinds']['cave_navel'], table['kinds']['cave_cerulean']
+    assert kind['skin'] == kind['rock']['skin'] == kind['lone']['skin'] == 'pale'
+    assert {k: v for k, v in kind['rock'].items() if k != 'skin'} == cerulean['rock']
+    for d in ('world/zones', 'cave', 'grey'):
+        (tmp_path / d).mkdir(parents=True)
+    (tmp_path / 'world/zones/town003.json').write_text(json.dumps(dict(source=dict(pack='a/town003'))))
+    make_zone.Image.new('RGBA', (2, 2), (100, 110, 120, 255)).save(tmp_path / 'grey/rock01_02_area03.png')
+    for name in ('cliff001_01_t004d01', 'grass001_t004d01', 'kept'):
+        make_zone.Image.new('RGBA', (2, 2), (10, 20, 60, 255)).save(tmp_path / ('cave/%s.png' % name))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (None, None, str(tmp_path / 'grey')))
+    make_zone.skinned('romfs', str(tmp_path / 'world'), str(tmp_path), str(tmp_path / 'cave'), 'pale')
+    at = lambda name: make_zone.Image.open(tmp_path / ('cave/%s.png' % name)).getpixel((0, 0))
+    assert at('grass001_t004d01') == (150, 165, 180, 255)
+    assert at('cliff001_01_t004d01') == (10, 20, 60, 255), 'the world has no picture for the cliff here: it stays'
+    assert at('kept') == (10, 20, 60, 255)
+
+
+def test_grass_on_bare_stone_lies_in_the_brown_ground_and_stands_its_tufts(monkeypatch):
+    """Mt. Ember (37..39,10): FireRed's three grass cells wore the mountain dress's floor, Victory Road's cave floor, grey with no grass."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        entry = json.load(f)['kinds']['mountain']
+    assert entry['tuft']['from'] == 'road003'
+    assert entry['tuft']['material'] == 'grass08_3_com'      # a material of road003's own: any other name stands no tuft and says nothing
+    monkeypatch.setattr(make_zone, 'edge_source', lambda *a: None)
+    monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [('brown', {'rock': (3, None, 1.0)})])
+    monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: (None, None, 'falls'))
+    worn = make_zone.ground_wear('romfs', 'world', 'work', entry, dict(edges={}))
+    assert [(d, w['grass']) for d, w in worn if 'grass' in w] == [('brown', (3, None, 1.0))]
+    zone = dict(zone='isle', kind='route', cells=['.....'], floor=['rgggr'], floor_kinds={'g': 'grass', 'r': 'rock'})
+    out = make_zone.dressed(zone, dict(floor={'ground': 'g'}, wall='w', tuft=('t', 0.01)), ground=False)
+    assert sorted(int(r['at'][0]) for r in out if r['model'] == 't') == [1, 1, 2, 2, 3, 3]
+
+
+def test_a_wall_of_ours_wears_what_stands_upright_beside_it_at_wall_height(monkeypatch, tmp_path):
+    """BUG-20759543, seen wrong 18:04: Mansion 2F took the room's commonest wall picture, Seafoam B1F the cliff's flat ground by its name,
+    the condo's roof the grass cliff far below."""
+    import numpy as np
+    (tmp_path / 'models').mkdir()
+    (tmp_path / 'models' / 'z.glb').write_bytes(b'')
+    def upright(x, y0, y1, n=1):
+        return np.array([[(x, y0, 2.0), (x + 1, y0, 2.0), (x + 1, y1, 2.0)]] * n, float)
+    flat = np.array([[(0, 1.0, 0), (9, 1.0, 0), (9, 1.0, 9)]], float)
+    parts = [('cliff_ground', flat), ('cliff_far', upright(40, 0, 1, 9)), ('cliff_low', upright(3, -3, -1, 9)), ('rooftop01', upright(3, 0, 1, 2)), ('lamp', upright(3, 0, 1))]
+    monkeypatch.setattr(make_zone.unseen, 'parts', lambda path: parts)
+    assert make_zone.beside_material(str(tmp_path), 'z', [(3, 1), (4, 1)], 0.0) == 'rooftop01'
+    assert make_zone.beside_material(str(tmp_path), 'z', [(20, 1)], 0.0) is None, 'nothing beside it: the old choice'
+
+
+def test_the_tower_s_floor_is_a_floor_and_the_counters_are_let_s_go_s():
+    """The tower's floor wore a strip of the gym's trim and read as a flight of steps; four rest houses and the Prize Room's ends
+    were bare plain blocks."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    assert table['kinds']['room_gym']['floor'] == 'floor01_01_t009gym'
+    for room, counters in (('safari_center_rest_house', 2), ('celadon_prize_room', 2)):
+        rows = table['furnished'][room]
+        assert not [r for r in rows if r.get('rule') == 'counter'], room
+        assert sum(r.get('part') == 'bm_counter01_1' for r in rows) == counters, room
+
+
+def test_the_secret_house_s_computers_stand_on_desks():
+    """FireRed draws desks under them; the computer's piece alone begins at the height of a desk top and hung in the air."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        rows = json.load(f)['furnished']['safari_secret_house']
+    cells = lambda part: [r['cells'] for r in rows if r.get('part') == part]
+    assert cells('pc01_') and cells('bm_desk02_1') == cells('pc01_')
+
+
+
+def test_a_room_s_light_on_the_floor_ends_where_its_floor_ends(monkeypatch):
+    """The Mansion's window light reached past the front wall and lay over the dark outside; a wall's own light stays."""
+    monkeypatch.setattr(make_zone, 'is_light_patch', lambda path: path.endswith('beam.png'))
+    u = make_zone.UNITS
+    corners = [(0, 0, 2), (2, 0, 2), (2, 0, 5), (0, 0, 5), (0, 0, 5), (2, 0, 5), (2, 2, 5), (0, 2, 5)]
+    data = b''.join(struct.pack('<3f', x * u, y * u, z * u) for x, y, z in corners)
+    mesh = dict(attrs=[dict(type=0, fmt=0, count=3)], data=data,
+                polys=[dict(material=0, faces=[0, 1, 2, 0, 2, 3]), dict(material=0, faces=[4, 5, 6, 4, 6, 7])])
+    model = dict(bones=[made_gates.BONE], meshes=[mesh], groups=[dict(bone=0, mesh=0)],
+                 materials=[dict(name='light01', shader='FieldObjectShader')])
+    settings = [dict(values={'BlendMode': 5}, maps=[dict(slot='Texture01', picture='beam')])]
+    out = make_zone.lights_ended(model, settings, 'pictures', {0: 4, 1: 5})      # a door's carpet: that column's floor goes on
+    reach = lambda poly, m: max(make_zone.gf2glb.decoded(m)[1][0][v][2] / u for v in poly['faces'])
+    drawn = [(p, out['meshes'][g['mesh']]) for g in out['groups'] for p in out['meshes'][g['mesh']]['polys']]
+    west = lambda p, m: min(make_zone.gf2glb.decoded(m)[1][0][v][0] / u for v in p['faces'])
+    assert {(west(p, m), reach(p, m)) for p, m in drawn if max(make_zone.gf2glb.decoded(m)[1][0][v][1] for v in p['faces']) == 0} == {(0.0, 4.0), (1.0, 5.0)}
+    assert max(reach(p, m) for p, m in drawn) == 5.0
+    assert make_zone.lights_ended(model, settings, 'pictures', {0: 6, 1: 6}) is model
+
+
+
+def test_a_ferry_house_finds_the_water_past_the_pier_s_end_cells_and_hides_no_more_than_shins():
+    """One Island's hall has walked cells beside it, not water: it stood a pier's step high, and its red roof covered RED on the pier."""
+    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~.###.~~~~'] + ['~~~~~~~~~~~~~'] * 6
+    heights = [[31 if c in '.#' else 0 for c in row] for row in cells]
+    zone = dict(zone='isle', kind='town', width=13, height=11, cells=cells, heights=heights, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
+
+    class Houses:
+        def building(self, source, to, *cut):
+            return 'pieces/house.glb', set(), (-2.0, -3.0, 3.0, 1.0), 0.0, None
+
+        def piece(self, *a, **k):
+            return None
+    rows, _, _ = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Houses())
+    assert rows[0]['at'][1] == round(-make_zone.FERRY_SINK * rows[0]['scale'][1], 4), 'from the sea (0)'
+    # Let's Go's house is 4.2 high and its north side at the door: from a pier cell 0.31 up, looking 32 degrees down, its ridge a cell
+    # and more south stays under the knee
+    ridge = rows[0]['at'][1] + 4.2 * rows[0]['scale'][1]
+    assert ridge <= 0.31 + 0.5 + 0.625 * 1.3
+
+
+def test_no_stand_is_made_for_a_thing_that_lies_on_the_room_s_own_table(tmp_path, monkeypatch):
+    """Oak's lab: the layers shut the cell a ball is drawn in; Let's Go's table already stands under the ball, so no second one is made."""
+    top = [(14.6, 0.52, 11.0), (16.4, 0.52, 11.0), (16.4, 0.52, 12.0), (14.6, 0.52, 12.0)]
+    table = [(0, (top[0], top[1], top[2]), ((0, 0), (1, 0), (1, 1))), (0, (top[0], top[2], top[3]), ((0, 0), (1, 1), (0, 1)))]
+    monkeypatch.setattr(make_zone, 'triangles', lambda model, origin: table)
+    monkeypatch.setattr(make_zone.stand, 'stand', lambda *a: None)
+    monkeypatch.setattr(make_zone, 'zone_glb', lambda *a, **k: (b'piece', None))
+    monkeypatch.setattr(make_zone, 'worn', lambda data: set())
+    (tmp_path / 'layers').mkdir()
+    zone = dict(zone='t001r0301', origin=[0, 0], cells=['.' * 20] * 20, heights=[[0] * 20] * 20)
+
+    def made(point):
+        (tmp_path / 'layers' / 't001r0301.json').write_text(json.dumps(dict(shown={'npc:5': point})), encoding='utf-8')
+        return make_zone.make_things([('stand', [14, 11])], zone, {'materials': []}, None, None, None, str(tmp_path), None)[0]
+
+    assert made([14.85, 0.52, 11.51]) == []
+    assert [p['at'] for p in made([14.3, 0.52, 11.51])] == [[14.5, 0.0, 11.5]]      # off the table: the thing still gets one
+
+
+def test_a_box_of_ours_wears_no_cliff_or_rock_blend(monkeypatch, tmp_path):
+    """A cliff's or a rock's look lives in its mesh: on a box it drew one flat tone."""
+    import numpy as np
+    (tmp_path / 'models').mkdir()
+    shaders = {'cliff_a': 'FieldCliffShader02', 'rooftop01': 'FieldObjectShader_room'}
+    j = json.dumps({'materials': [{'name': n, 'extras': {'lg': {'shader': s}}} for n, s in shaders.items()]}).encode()
+    j += b' ' * (-len(j) % 4)
+    (tmp_path / 'models' / 'z.glb').write_bytes(struct.pack('<4sII', b'glTF', 2, 20 + len(j)) + struct.pack('<I4s', len(j), b'JSON') + j)
+    wall = lambda n: np.array([[(3, 0, 2.0), (4, 0, 2.0), (4, 1, 2.0)]] * n, float)
+    parts = [('cliff_a', wall(9)), ('rooftop01', wall(2))]
+    monkeypatch.setattr(make_zone.unseen, 'parts', lambda path: parts)
+    assert make_zone.beside_material(str(tmp_path), 'z', [(3, 1), (4, 1)], 0.0) == 'rooftop01'
+    del parts[1]
+    assert make_zone.beside_material(str(tmp_path), 'z', [(3, 1), (4, 1)], 0.0) is None
+    monkeypatch.setattr(make_zone, 'material_faces', lambda world, name: {'cliff_a': 90, 'wall_b': 3, 'rock_c': 80})
+    assert make_zone.own_material(str(tmp_path), 'z') == 'wall_b'
+
+
+def test_a_wall_of_ours_in_a_cave_is_the_cave_s_own_boulders():
+    """A box of five flat faces cannot be a cave's rock: each cell takes one of the family's own boulders, the two in turn."""
+    class Pieces:
+        world, made, low = '', {}, {}
+
+        def worn_rule(self, *a, **k):
+            raise AssertionError('no box in a cave')
+
+        def part(self, zone, word, one=False):
+            names = {'r020d0101_00_iwa_08_001': ('a.glb', 1.4), 'r020d0101_00_iwa_03_028': ('b.glb', 0.7)}
+            uri, wide = names[word]
+            return uri, [], wide, False
+    zone = dict(zone='r020d0102', kind='cave', source=dict(pack='x'), cells=['......'] * 6, heights=[[0] * 6 for _ in range(6)])
+    rows = [dict(cell=[2, z], what='wall') for z in (1, 2, 3, 4)]
+    out, _ = make_zone.made_blocked(rows, zone, Pieces(), print)
+    assert [(r['model'], r['at'][0], r['at'][2], r['scale'][0], r['turn']) for r in out] == [
+        ('b.glb', 2.5, 1.5, 1, 270), ('a.glb', 2.5, 2.5, 0.7143, 0), ('b.glb', 2.5, 3.5, 1, 90), ('a.glb', 2.5, 4.5, 0.7143, 180)]
+
+
+def test_the_plain_patch_of_a_picture_holds_none_of_the_spot_painted_on_it():
+    picture = Image.new('RGB', (64, 64), (80, 180, 170))
+    for x in range(64):
+        for y in range(64):
+            if (x - 20) ** 2 + (y - 20) ** 2 < 100 or (x - 48) ** 2 + (y - 52) ** 2 < 100:
+                picture.putpixel((x, y), (90, 215, 150))
+    u, v = make_zone.plain_patch(picture, 0.25)
+    assert picture.crop((round(u * 64), round(v * 64), round(u * 64) + 16, round(v * 64) + 16)).getcolors() == [(256, (80, 180, 170))]
+
+
+def test_a_thing_with_nothing_beside_it_to_copy_gets_a_low_stand_of_our_own(tmp_path, monkeypatch):
+    """The Ruby's cave and a bare room have no table to make a second of: the stand is a low stone block."""
+    monkeypatch.setattr(make_zone, 'triangles', lambda model, origin: [])
+    (tmp_path / 'layers').mkdir()
+    zone = dict(zone='z', origin=[0, 0], cells=['.' * 5] * 5, heights=[[0] * 5] * 5)
+
+    class Pieces:
+        def by_rule(self, kind, length=1):
+            assert kind == 'plinth'
+            return 'pieces/plinth.glb', set()
+    out, files = make_zone.make_things([('stand', [2, 3])], zone, {'materials': []}, None, None, Pieces(), str(tmp_path), print)[:2]
+    assert [(p['model'], p['at']) for p in out] == [('pieces/plinth.glb', [2.5, 0.0, 3.5])] and files == {'pieces/plinth.glb'}
+    assert [b for _, b in make_zone.made_gates.parts('plinth', 1)][0][3] <= 0.5, 'low: the thing on it is seen'
+
+
+def test_a_wall_on_a_ledge_s_rim_over_water_is_a_rock_or_nothing_never_a_block(tmp_path):
+    """BUG-5e1a7b72: Let's Go's ledge is seen there by its drop; where its own rock stands for the wall, the rock stays."""
+    (tmp_path / 'models').mkdir()
+
+    class Pieces:
+        world = str(tmp_path)
+
+        def boulder(self, zone, which, skin=None):
+            return ('pieces/rock.glb', set(), 1.0, True) if zone == 'r010d0101' else None
+
+        def part(self, zone, word, one=False):
+            return 'pieces/rock.glb', set(), 1.0, True
+
+        def worn_rule(self, *a, **k):
+            raise AssertionError('a block: %r' % (a,))
+
+        def piece(self, *a):
+            raise AssertionError('a block: %r' % (a,))
+        low = {}
+    row = [dict(cell=[1, 1], what='wall', rim=True)]
+    cave = dict(zone='r010d0101', kind='cave', source=dict(room='x'), cells=['...'] * 3)
+    out, _ = make_zone.made_blocked(row, cave, Pieces(), print)
+    assert [r['model'] for r in out] == ['pieces/rock.glb'], 'the rock stays'
+    out, files = make_zone.made_blocked(row, dict(cave, source={}), Pieces(), print)
+    assert out == [] and not files
+
+
+def test_the_tower_lobby_s_statues_are_let_s_go_s_own():
+    """Three plain stone boxes stood where Let's Go has a statue of its own (its gyms' t009r02_statue01): no row lays our box figure."""
+    with open(os.path.join(os.path.dirname(__file__), 'dress.json'), encoding='utf-8') as f:
+        furnished = json.load(f)['furnished']
+    assert not [z for z, rows in furnished.items() if isinstance(rows, list) and any(r.get('rule') == 'statue' for r in rows)]
+    lobby = [r for r in furnished['trainer_tower_lobby'] if 'statue' in str(r.get('part'))]
+    assert [(r['cells'], r['from']) for r in lobby] == [([7, 8, 1, 2], 't009r0201'), ([10, 8, 1, 2], 't009r0201'), ([15, 9, 1, 1], 't009r0201')]
+
+
+def test_a_harbour_hall_is_fire_red_s_whole_shut_block_followed_over_the_south_join():
+    """One Island: one row of the hall lies in the town and two in Treasure Beach: together 5 by 3, and no rock beside them is the hall's."""
+    town = dict(zone='isle', width=9, height=3, cells=['~~~~.~~~~', '~~~~.~~~~', '~~.###.~~'],
+                doors=[dict(cells=[[4, 1]], to='isle_harbor', dir='south')], joins=[dict(to='beach', side='south', offset=[0, 3])])
+    beach = dict(zone='beach', width=9, height=4, cells=['#~#####~~', '~~#####~~', '~~~~~~~~~', '~~#~~~~~~'], joins=[])
+    got = make_zone.hall_block(dict(isle=town, beach=beach), town, town['doors'][0])
+    assert got == dict(isle={(x, 2) for x in range(2, 7)}, beach={(x, z) for x in range(2, 7) for z in (0, 1)})
+    lone = dict(town, joins=[])
+    assert make_zone.hall_block(dict(isle=lone), lone, lone['doors'][0]) == dict(isle={(x, 2) for x in range(2, 7)})
+
+
+def test_no_rock_or_wall_piece_stands_on_a_harbour_hall_s_deck():
+    """The deck is planks: no sea rock comes up through it and no wall letter of FireRed's hall stays for a piece to stand by."""
+    town = dict(zone='isle', kind='town', width=9, height=3, cells=['~~~~.~~~~', '~~~~.~~~~', '~~~~###~~'], walls=['         '] * 2 + ['    www  '],
+                searocks=[[5, 2], [8, 0]], doors=[dict(cells=[[4, 1]], to='isle_harbor', dir='south')], joins=[])
+    zones = dict(isle=town)
+    make_zone.hall_over(zones)
+    assert zones['isle']['searocks'] == [[8, 0]] and zones['isle']['walls'][2] == '         '
+    assert town['walls'][2] == '    www  ', 'the zone read is not changed'
+
+
+def test_a_way_down_takes_let_s_go_s_short_ladder_and_a_way_up_its_tall_one(tmp_path, monkeypatch):
+    """A down ladder was the donor's up ladder sunk by the pit: posts 2.2 cells over the hole at Navel Rock. Let's Go's own stand 0.47 over it."""
+    def upright(x, high):
+        data, faces = b'', []
+        for a, b, c in [((x, 0, 0), (x + 80, 0, 0), (x, high, 0))] * (2 if high < 200 else 1):
+            for point in (a, b, c):
+                faces.append(len(faces))
+                data += struct.pack('<3f2f', *point, 0.25, 0.75)
+        return dict(polys=[dict(material=0, faces=faces)], attrs=[dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)], data=data)
+    model = dict(materials=[dict(name='ladder001_x')], meshes=[upright(0, 147), upright(1000, 322)], groups=[dict(bone=0, mesh=0), dict(bone=0, mesh=1)],
+                 bones=[part()])
+    monkeypatch.setattr(make_zone, 'edge_source', lambda *a: (model, {}, 'tex', lambda bone, point, normal=False: point[:3]))
+    monkeypatch.setattr(make_zone, 'let_go', lambda source: None)
+
+    def stands(self, cut, materials, texdir):
+        ys = [c[1] for _, corners, _ in make_zone.triangles(cut, (0, 0)) for c in corners]
+        uri = 'pieces/%d.glb' % round((max(ys) - min(ys)) * 100)
+        self.tall[uri] = max(ys) - min(ys)
+        return uri, set(), 0, False
+    monkeypatch.setattr(make_zone.Pieces, '_stands', stands)
+    pieces = make_zone.Pieces('r', str(tmp_path), 'w')
+    assert pieces.ladder('a', down=True)[0] == 'pieces/147.glb'
+    assert pieces.ladder('a', down=False)[0] == 'pieces/322.glb'
+    model['groups'] = model['groups'][1:]
+    assert pieces.ladder('b', down=True) is None, 'a donor with no short ladder gives none, so the next donor is asked'
+
+
+def test_a_donor_with_no_ladder_of_the_kind_wanted_leaves_it_to_the_cave_that_holds_it():
+    """Navel Rock's donor holds only the tall ladder, and so does Victory Road: a way down takes it from a cave that stands one in a hole."""
+    asked = []
+
+    class Pieces(make_zone.Pieces):
+        def ladder(self, zone, down=False):
+            asked.append((zone, down))
+            return None if zone == 't004d0103' else zone
+    pieces = Pieces('r', 'w', 'w')
+    assert (pieces.way_ladder('t004d0103', True), pieces.way_ladder('t004d0103', False)) == ('r010d0101', 'r023d0101')
+    assert asked == [('t004d0103', True), ('r010d0101', True), ('t004d0103', False), ('r023d0101', False)]
+
+
+def test_a_hung_thing_does_not_go_over_a_picture_that_is_on_the_wall_itself():
+    """Saffron's house: the town map hung over Let's Go's painting, which lies flat on the wall face behind the row the furniture stands in."""
+    cells = ['##########', '##########', '..........']
+    painting = [[(6.0, 1.6, 1.52), (6.9, 1.6, 1.52), (6.9, 2.3, 1.52)]]
+    got, _ = make_zone.hung_place(painting, cells, 6, 2, 1.2)
+    assert got != 6
+    low = [[(6.0, 1.0, 1.52), (6.9, 1.0, 1.52), (6.9, 1.65, 1.52)]]      # a sill on the wall lifts nothing: it is no furniture
+    assert make_zone.hung_place(low, cells, 6, 2, 1.2) == (6, 1.2)
+
+
+def test_the_tower_floors_statues_are_let_s_go_s_own():
+    """The six on each floor were our square pillar: three plain boxes on each other where Let's Go has a statue of its own."""
+    with open(os.path.join(os.path.dirname(__file__), 'dress.json'), encoding='utf-8') as f:
+        furnished = json.load(f)['furnished']
+    rows = furnished['trainer_tower_1f']
+    assert not [r for r in rows if r.get('rule') == 'column']
+    assert [(r['cells'][0], r['cells'][1], r['from']) for r in rows if r.get('part') == 'statue01'] == [(x, z, 't009r0201') for x in (3, 9, 15) for z in (10, 14)]
+    assert [furnished['trainer_tower_%df' % n] for n in range(2, 9)] == ['trainer_tower_1f'] * 7

@@ -4789,7 +4789,7 @@ pub(super) fn effects(
 ) {
     let m = s.world.map(&s.game.map);
     // Whether there is haze is the map's; its colour is the hour's (daynight_scene::haze keeps it).
-    let haze = map_light(m.closed_over() && !firered_native_prototype::open_sky::under_sky(m)).0.map(|_| look.haze());
+    let haze = map_light(m.closed_over()).0.map(|_| look.haze());
     let want = (p.effects, haze.is_some());
     if *state == Some(want) {
         return;
@@ -5455,7 +5455,7 @@ fn next_look(look: (Option<u16>, bool), focus: Option<u16>, drawn: bool, active:
     }
 }
 /// Whether the one framed is near enough to RED to be framed WITH him.
-fn pair_near(red: [f32; 2], at: [f32; 2]) -> bool {
+pub(super) fn pair_near(red: [f32; 2], at: [f32; 2]) -> bool {
     let d = (at[0] - red[0]).hypot(at[1] - red[1]);
     d > 0.2 && d <= PAIR_RANGE
 }
@@ -5468,6 +5468,19 @@ fn scene_aim(scripted: Option<Vec3>, other: Option<Vec3>, red: Vec3) -> Vec3 {
 /// A talk started by RED's own press walks nobody and leaves the camera where it is.
 fn talk_walker(came: Option<u16>, line_up: bool, active: bool) -> Option<u16> {
     came.filter(|_| line_up && active)
+}
+/// The boat a script's camera holds: `(id, its line was up)`. A boat a script moves is looked at from its first step until the message
+/// that follows it closes (Cinnabar: BILL speaks of the boat, which lies out of the picture); a script's end lets go of it too.
+/// `sailing`: the boat walking now.
+fn boat_look(held: Option<(u16, bool)>, sailing: Option<u16>, line_up: bool, active: bool) -> Option<(u16, bool)> {
+    if !active {
+        return None;
+    }
+    match (sailing, held) {
+        (Some(id), _) => Some((id, false)),
+        (None, Some((id, said))) if line_up || !said => Some((id, line_up)),
+        _ => None,
+    }
 }
 /// How near a trainer is to RED for the two to be framed as a pair (its walk-up and its talk).
 pub(super) const PAIR_RANGE: f32 = 3.5;
@@ -5536,6 +5549,9 @@ pub(super) mod scene_rig {
         pub focus: Option<u16>,
         /// A script runs.
         pub active: bool,
+        /// The person the script last walked, and whether a line is up.
+        pub came: Option<u16>,
+        pub line_up: bool,
     }
 
     pub(crate) struct Shot {
@@ -5547,7 +5563,8 @@ pub(super) mod scene_rig {
 
     /// The camera's place and aim, the camera at his own angle `angle` (0: south of him).
     pub(crate) fn shot(scene: &Scene, angle: f32) -> Shot {
-        let look = next_look((None, false), scene.focus, true, scene.active, None, |_| false);
+        let walker = talk_walker(scene.came, scene.line_up, scene.active);
+        let look = next_look((None, false), scene.focus, true, scene.active, walker, |_| false);
         let pair = look.0.filter(|_| scene.focus.is_some() || scene.active).map(|_| scene.other).filter(|at| pair_near([0., 0.], *at));
         let turn = pair.map_or(0., |at| pair_turn(angle, [0., 0.], at));
         let aim = scene_aim(None, pair.map(|at| Vec3::new(at[0], HEAD, at[1])), Vec3::new(0., HEAD, 0.));
@@ -5573,9 +5590,18 @@ pub(super) mod scene_rig {
     #[test]
     fn a_trainer_who_saw_him_from_ahead_shows_beside_red_from_every_side() {
         for (angle, ahead) in [(0., [0., -1.]), (std::f32::consts::PI, [0., 1.]), (std::f32::consts::FRAC_PI_2, [-1., 0.])] {
-            let scene = Scene { other: ahead, focus: Some(1), active: true };
+            let scene = Scene { other: ahead, focus: Some(1), active: true, came: None, line_up: true };
             assert!(apart(&scene, angle) > 0.08, "angle {angle}: {}", apart(&scene, angle));
         }
+    }
+
+    /// BUG-94fa66d0: BLUE walks up from ahead with no sighting and speaks.
+    #[test]
+    fn who_walked_up_in_a_script_shows_beside_red_from_his_first_line() {
+        let walked = |came, line_up| Scene { other: [0., -1.], focus: None, active: true, came, line_up };
+        assert!(apart(&walked(Some(1), true), 0.) > 0.08, "{}", apart(&walked(Some(1), true), 0.));
+        assert!(apart(&walked(Some(1), false), 0.) < 0.01, "not while he only walks");
+        assert!(apart(&walked(None, true), 0.) < 0.01, "a talk by RED's own press moves nothing");
     }
 
     /// Pallet's first scene: RED on the trigger (9,0), OAK one south (9,1), the camera at home looking north at 32 degrees from 10.5.
@@ -5616,7 +5642,7 @@ pub(super) mod scene_rig {
 
     #[test]
     fn with_nobody_framed_the_camera_stays_behind_red() {
-        let scene = Scene { other: [0., -1.], focus: None, active: false };
+        let scene = Scene { other: [0., -1.], focus: None, active: false, came: None, line_up: false };
         assert!(apart(&scene, 0.) < 0.01);
         assert_eq!(shot(&scene, 0.).aim, Vec3::new(0., HEAD, 0.));
     }
@@ -5766,7 +5792,7 @@ pub(super) fn room_pitch(triangles: &[[[f32; 3]; 3]], cells: &[(Cell, f32)], vie
     }
     let seen = |(cell, floor): (Cell, f32), pitch: f32| {
         let feet = Vec3::new(cell.0 as f32, floor, cell.1 as f32);
-        let body = feet + Vec3::Y * 0.6;
+        let body = feet + Vec3::Y * firered_native_prototype::riding::RED_LINES[0];
         let eye = feet + Vec3::Y * CAMERA_TARGET + boom_direction(0., pitch) * boom;
         let (near, far) = (body.x.min(eye.x).round() as i32, body.x.max(eye.x).round() as i32);
         let deep = eye.z.ceil() as i32;
@@ -5921,8 +5947,10 @@ fn scene_maps_via(world: &firered_native_prototype::World, map: &str, via: &str,
 }
 /// The neighbour across the nearest border a player at `at` on `map` is within `AHEAD_FAR` tiles of; `held_via`'s own border is let go
 /// only beyond `AHEAD_FAR_DROP`.
-pub(super) fn border_ahead(world: &firered_native_prototype::World, map: &str, at: (i32, i32), held_via: Option<&str>) -> Option<String> {
-    nearest_border(world, map, at, held_via, &|via| if held_via == Some(via) { AHEAD_FAR_DROP } else { AHEAD_FAR })
+pub(super) fn border_ahead(world: &firered_native_prototype::World, map: &str, at: (i32, i32), held_via: Option<&str>, duration: u8) -> Option<String> {
+    // The line lies farther the faster he goes (design crossing-pause, card D): the files get the time a walk gives them.
+    let line = ahead_reach(AHEAD_FAR, duration);
+    nearest_border(world, map, at, held_via, &|via| if held_via == Some(via) { line + AHEAD_SWITCH } else { line })
 }
 /// The maps whose scene files are asked ahead for a player at `at` on `map`: those in view of the neighbour across the NEAREST border he is
 /// within its line of (`limit_for`: 16 to ask, 20 to let go, per border), not in view of `map`, that have scene files. Nothing indoors.
@@ -6100,7 +6128,7 @@ pub(super) fn rebuild(
     mut shift: ResMut<WorldShift>,
     kit: Res<models::Kit>,
     (mut clear, mut sun, mut roles, look): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>, Query<&mut models::Character>, Res<super::daynight_scene::DayLook>),
-    (field, session, residency, zones, server, stood): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, Option<Res<super::zone_scene::ZoneScenes>>, Res<AssetServer>, Query<(Entity, &super::zone_scene::Stood)>),
+    (field, session, residency, zones, server, stood): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, Option<Res<super::zone_scene::ZoneScenes>>, Res<AssetServer>, Query<(Entity, &super::zone_scene::Stood, Has<super::zone_scene::MadeAhead>)>),
     (mut trees, fade, mut ahead, mut scene_ahead, mut border_ahead): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>, ResMut<BorderAhead>),
 ) {
     let _slow = Slow::new("rebuild");
@@ -6356,6 +6384,7 @@ pub(super) fn rebuild(
                     let out = (level, super::zone_scene::outside_zones(strip, offset, &lie));
                     // The sea carried past a zone's side wears that zone's own water, where its model holds it.
                     let own = drawn.iter().map(|(zone, _)| zone).find(|zone| holding.contains(zone) && !firered_native_prototype::world_zone::sea(folder, zone).is_empty());
+                    let out = (super::zone_scene::carried_level(out.0, own.is_some()), out.1);
                     spawn_pond_sheets(&mut c, &a, &mut meshes, &[out], own.map_or(donor, |zone| zone.as_str()), "zone");
                 }
             }
@@ -6368,11 +6397,15 @@ pub(super) fn rebuild(
     }
     // What stands of the made world is kept where it is still drawn; the rest of it goes.
     let mut standing: std::collections::HashMap<String, Vec<Entity>> = Default::default();
-    for (e, thing) in &stood {
+    let mut ahead: std::collections::HashSet<Entity> = Default::default();
+    for (e, thing, waits) in &stood {
         standing.entry(thing.0.clone()).or_default().push(e);
+        if waits {
+            ahead.insert(e);
+        }
     }
     if let (true, Some(zones)) = (zone, &zones) {
-        super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref(), &mut standing, s.game.position);
+        super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref(), &mut standing, &ahead, s.game.position);
     }
     for e in standing.into_values().flatten() {
         c.entity(e).despawn();
@@ -6381,7 +6414,7 @@ pub(super) fn rebuild(
     // FireRed's MAP_TYPE_INDOOR). No outdoor sun colour there, nor under the ground (MC-7).
     // The sun's colour is the hour's, written every frame by daynight_scene::shine (white in a room or under the ground: map_light).
     let open = zone && super::zone_scene::open_sky(&mut Default::default(), zones.as_deref(), &s.world, &s.game.map, s.game.position);
-    clear.0 = super::letsgo_material::outside_at(m.indoor && !open, false, look.sky());
+    clear.0 = super::letsgo_material::outside_at(m.closed_over() && !open, false, look.sky());
     // SW-14: how long making the world took (the commands it queued, not the frame they are applied in).
     let ms = started.elapsed().as_secs_f32() * 1000.;
     if crossing {
@@ -6534,7 +6567,8 @@ pub(super) fn animate(
     >,
     time: Res<Time>,
     // The last: what one of Let's Go's own cameras adds to the place's view (`box_adds`), eased.
-    mut rig: Local<(Option<Vec3>, f32, String, f32, f32, [f32; 6])>,
+    // (the seventh: the boat a script's camera holds, `boat_look`)
+    mut rig: Local<(Option<Vec3>, f32, String, f32, f32, [f32; 6], Option<(u16, bool)>)>,
     // TS-4: the trainer of the sighting under way, and whether it was out of the picture when it saw the player.
     mut look: Local<(Option<u16>, bool)>,
     shift: Res<WorldShift>,
@@ -6558,7 +6592,7 @@ pub(super) fn animate(
     // A made zone's camera is Let's Go's, a room's (Some(true)) or the open air's.
     let made = (!s.world.map(&s.game.map).heights.is_empty()).then_some(s.world.map(&s.game.map).indoor);
     // How this place is seen (riding::view_of): its own row where one was measured, else its kind's.
-    let row = firered_native_prototype::riding::view_on(&s.game.map, made, s.world.map(&s.game.map).map_type == "MAP_TYPE_UNDERGROUND");
+    let row = firered_native_prototype::riding::view_on(&s.game.map, made, s.world.map(&s.game.map).under_rock());
     // A made room has one angle of its own, from what stands in it (`room_pitch`): the player's own turn of the pitch stays on top.
     let room = solid.as_deref().filter(|_| made == Some(true)).and_then(|solid| solid.room);
     let pitch = firered_native_prototype::riding::camera_pitch(p.pitch, row) + sky_pitch + room.zip(row).map_or(0., |(room, row)| room - row.pitch);
@@ -6687,8 +6721,9 @@ pub(super) fn animate(
         });
         rig.4 += (turn - rig.4) * (1. - (-4. * time.delta_secs().min(0.1)).exp());
         // Let's Go's own camera of the spot he stands on, where the place has one: our figures give way to it, eased over the step.
-        let boxed = made.and_then(|_| firered_native_prototype::riding::camera_in(&s.world.map(&s.game.map).cameras, s.game.position));
-        let wanted = boxed.zip(row).map_or([0.; 6], |(c, row)| box_adds(c, row, pitch - firered_native_prototype::riding::camera_pitch(p.pitch, Some(row)) - sky_pitch));
+        // (a box of two eyes slides between them as he walks it: by where he is drawn, not by the cell's step)
+        let boxed = made.and_then(|_| firered_native_prototype::riding::camera_in(&s.world.map(&s.game.map).cameras, s.game.position)).map(|c| c.seen(s.displayed.z + 0.5));
+        let wanted = boxed.zip(row).map_or([0.; 6], |(c, row)| box_adds(&c, row, pitch - firered_native_prototype::riding::camera_pitch(p.pitch, Some(row)) - sky_pitch));
         // (walking over a join is no cut: the camera eases from one box to the next)
         let snap = cut || rig.0.is_none() || rig.2 != s.game.map && !(shift.is_changed() && shift.0 != Vec3::ZERO);
         let part = if snap { 1. } else { 1. - (-8. * time.delta_secs().min(0.1)).exp() };
@@ -6708,10 +6743,14 @@ pub(super) fn animate(
         let red = s.displayed + Vec3::Y * (frame_height + add_up) + Vec3::Z * add_south;
         // A sighting shows the trainer WITH RED; a script's camera object is looked at alone.
         let paired = pair.map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
-        let goal = scene_aim(scripted, trainer.or(paired), red);
-        // While it shows a trainer, the camera turns (eased) and never cuts.
-        let reset = cut || (!look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.));
-        let rate = if look.1 { 4. } else { 14. };
+        // On a made zone a boat a script moves is looked at as its camera object is.
+        rig.6 = boat_look(rig.6, field.actors.boat_walking().filter(|_| made.is_some()), s.game.dialogue.is_some(), field.active());
+        let boat = rig.6.and_then(|(id, _)| field.actors.displayed(id)).map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
+        let goal = scene_aim(scripted.or(boat), trainer.or(paired), red);
+        // While it shows a trainer or turns to a boat, the camera turns (eased) and never cuts.
+        let eased = look.1 || boat.is_some();
+        let reset = cut || (!eased && rig.0.is_none_or(|t| t.distance(goal) > 3.));
+        let rate = if eased { 4. } else { 14. };
         let target = rig.0.filter(|_| !reset).map_or(goal, |t| t.lerp(goal, 1. - (-rate * dt).exp()));
         rig.0 = Some(target);
         // D-1146: arriving at a warp's cell in or touching a building's box, the building he has come out of is no wall for the boom; any other
@@ -7124,6 +7163,22 @@ mod tests {
 
     /// The four ways the map tour turns the camera (ride_smoke's VIEWS n, e, s, w: the camera south, east, north and west of RED).
     const TOUR_ANGLES: [(&str, f32); 4] = [("n", 0.), ("e", std::f32::consts::FRAC_PI_2), ("s", std::f32::consts::PI), ("w", 3. * std::f32::consts::FRAC_PI_2)];
+
+    #[test]
+    fn a_boat_a_script_moves_is_looked_at_until_the_line_after_it_closes() {
+        let mut held = boat_look(None, None, false, true);
+        assert_eq!(held, None, "no boat moves");
+        held = boat_look(held, Some(4), false, true);
+        assert_eq!(held, Some((4, false)), "it sails in");
+        held = boat_look(held, None, false, true);
+        assert_eq!(held, Some((4, false)), "arrived, the line not yet up");
+        held = boat_look(held, None, true, true);
+        assert_eq!(held, Some((4, true)), "the line about the boat");
+        held = boat_look(held, None, false, true);
+        assert_eq!(held, None, "the line closed: RED again");
+        assert_eq!(boat_look(Some((4, false)), None, false, false), None, "the script is over");
+        assert_eq!(boat_look(None, Some(4), false, false), None, "a boat that moves by no script");
+    }
 
     #[test]
     fn who_walked_up_in_a_script_is_framed_once_he_speaks() {
@@ -7572,7 +7627,7 @@ mod solid_camera_tests {
     fn a_spot_s_own_camera_takes_the_place_of_its_view() {
         use firered_native_prototype::riding::{camera_fov, PlaceCamera};
         let row = seen_as("a_house");
-        let spot = PlaceCamera { area: [0., 0., 4., 4.], eye: [0., 7., 7.], look: [1., 0.], fov: 35. };
+        let spot = PlaceCamera { area: [0., 0., 4., 4.], eye: [0., 7., 7.], look: [1., 0.], fov: 35., north: None };
         let [pitch, boom, fov, up, south, turn] = box_adds(&spot, row, 0.1);
         // (the eye is the file's from his feet: 6 up and 7 south of the point looked at, which is 1 above them)
         assert!((row.pitch + 0.1 + pitch - (6f32 / 7.).atan()).abs() < 1e-5, "the box's angle, whatever the room had added");
@@ -7704,6 +7759,8 @@ mod room_pitch_tests {
         }
         assert!((views["target"].as_f64().unwrap() as f32 - firered_native_prototype::riding::CAMERA_TARGET).abs() < 1e-4);
         assert_eq!(views["room_pitch_most"], dress["room_pitch_most"]);
+        let lines: Vec<f32> = views["lines"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
+        assert_eq!(lines, firered_native_prototype::riding::RED_LINES, "the heights RED is looked for at");
     }
 }
 

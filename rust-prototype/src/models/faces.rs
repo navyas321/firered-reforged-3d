@@ -155,7 +155,7 @@ pub(crate) fn face_scan(mut c: Commands, scenes: Query<(Entity, &GltfSceneExtras
 }
 
 /// The motions whose face the clip now playing may be listed under, the first the block has.
-fn playing_names(pb: &Playback) -> [&str; 2] {
+pub(super) fn playing_names(pb: &Playback) -> [&str; 2] {
     if let Some(name) = &pb.riding {
         return [name, name];
     }
@@ -306,7 +306,7 @@ mod tests {
         let part = app.world_mut().spawn((EyeStep::new(Vec2::new(0., -0.5), open.clone()), face, Mesh3d(open.clone()))).id();
         let root = app.world_mut().spawn(character).id();
         app.world_mut().entity_mut(root).add_child(part);
-        let nodes: [AnimationNodeIndex; 15] = std::array::from_fn(AnimationNodeIndex::new);
+        let nodes: [AnimationNodeIndex; 16] = std::array::from_fn(AnimationNodeIndex::new);
         let mut player = AnimationPlayer::default();
         player.play(nodes[current]);
         app.world_mut().spawn((player, Playback { owner: root, clips: nodes, current, named: Vec::new(), riding: None, phase: 0. }));
@@ -365,7 +365,7 @@ mod tests {
             let face = FacePart { block: block.clone(), name: "Mouth".into(), open: open.clone(), cells: vec![(Vec2::new(0., -0.25), cry.clone()), (Vec2::new(0., -0.75), hurt.clone())], held: false };
             let part = app.world_mut().spawn((face, Mesh3d(open.clone()))).id();
             app.world_mut().entity_mut(root).add_child(part);
-            let clips: [AnimationNodeIndex; 15] = std::array::from_fn(AnimationNodeIndex::new);
+            let clips: [AnimationNodeIndex; 16] = std::array::from_fn(AnimationNodeIndex::new);
             let mut player = AnimationPlayer::default();
             player.play(clips[0]);
             let actor = app.world_mut().spawn((player, Playback { owner: root, clips, current: 0, named: Vec::new(), riding: None, phase: 0. })).id();
@@ -541,7 +541,7 @@ mod tests {
         assert_eq!(cells, 1, "its copy is made before any motion asks for it");
         let open = app.world().get::<Mesh3d>(part).unwrap().0.clone();
         let mut player = AnimationPlayer::default();
-        let clips: [AnimationNodeIndex; 15] = std::array::from_fn(AnimationNodeIndex::new);
+        let clips: [AnimationNodeIndex; 16] = std::array::from_fn(AnimationNodeIndex::new);
         player.play(clips[4]).seek_to(2. / 30.);
         let playback = Playback { owner: root, clips, current: 4, named: Vec::new(), riding: None, phase: 0. };
         let actor = app.world_mut().spawn((player, playback)).id();

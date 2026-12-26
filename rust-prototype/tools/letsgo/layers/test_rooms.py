@@ -189,6 +189,8 @@ def test_a_wall_that_parts_two_ways_of_one_room_is_named():
     assert rooms.shut_ways(fr, zone, layer) == []
     layer["blocked"].append({"cell": [1, 1], "what": "wall"})
     assert rooms.shut_ways(fr, zone, layer) == [("warp:0,0", "warp:2,0")]
+    layer["gates"] = [{"cells": [[1, 1]], "shut": True}]
+    assert rooms.shut_ways(fr, zone, layer) == [], "a gate that opens frees its cell, whatever a row walls there"
 
 
 @pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
@@ -199,6 +201,17 @@ def test_no_made_wall_of_any_place_parts_two_ways_firered_walks_between():
     found = [(x["firered"], pair) for x in layers
              for pair in rooms.shut_ways(maps[x["firered"]], zones[x["zone"]], x, walks.read(maps[x["firered"]], field).tiles)]
     assert not found, found
+
+
+def test_two_rooms_on_one_made_floor_keep_their_things_apart():
+    """Cerulean Cave 2F: people of five FireRed rooms lay side by side on one floor, so no wall could go between them."""
+    fr = place(["....#....", "....#....", "....#...."], [(0, 1), (8, 1)], [(1, (2, 1)), (2, (6, 1))])
+    walked = {(x, y) for x in range(12) for y in range(3)}
+    cells = {"warp:0,1": (0, 1), "warp:8,1": (11, 1), "npc:1": (6, 1), "npc:2": (5, 1)}
+    assert rooms.walls(fr, cells, walked) == set()
+    assert rooms.keep_apart(fr, cells, walked) == ["npc:1", "npc:2"]
+    assert cells["npc:1"][0] <= 4 and cells["npc:2"][0] >= 7
+    assert rooms.walls(fr, cells, walked) and rooms.keep_apart(fr, cells, walked) == []
 
 
 def floor_of(rows):

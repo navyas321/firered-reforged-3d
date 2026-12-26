@@ -89,7 +89,13 @@ const GAME_LENS_DEGREES: f32 = 34.5;
 /// Where the camera stands, what it looks at and its lens for a move's shot; the battle's own (`own`) with none.
 fn shot_pose(shot: Option<Shot>, anchor: impl Fn(usize, u32) -> Anchor, own: (Vec3, Vec3, f32)) -> (Vec3, Vec3, f32) {
     shot.map_or(own, |s| {
-        let a = anchor(s.who, s.node);
+        // Who 2: between the two, facing as the user does (`camera_spot`).
+        let a = if s.who == 2 {
+            let (user, target) = (anchor(0, s.node), anchor(1, s.node));
+            Anchor { pos: std::array::from_fn(|i| (user.pos[i] + target.pos[i]) * 0.5), yaw: user.yaw }
+        } else {
+            anchor(s.who, s.node)
+        };
         // (a shot of the battle's own camera moved: its offsets turn with the one who acts, and it keeps the battle's lens)
         if s.own {
             let by = |offset| Vec3::from(a.place(offset)) - Vec3::from(a.place([0.; 3]));
@@ -239,20 +245,41 @@ fn particle_mesh(data: &made_move::MeshData) -> Mesh {
     mesh
 }
 
-/// A trail's strip about its first point, each cross-piece its width wide and turned to the eye (`back`: toward it).
-fn strip_mesh(s: &made_move::Sprite, back: Vec3) -> Mesh {
+/// Which way a ribbon's cross-piece runs, for the way it flies and the way the eye looks.
+fn ribbon_side(way: Vec3, eye: Vec3) -> Vec3 {
+    // Let's Go's stripe program: n the vector each point carries (up: a reading, the file does not say it), and two angles to the eye.
+    let (d, e, n) = (way.normalize_or_zero(), eye.normalize_or_zero(), Vec3::Y);
+    let (p, q) = (d.cross(n), d.cross(e));
+    let turns = |dot: f32| dot.abs().min(1.).acos() * std::f32::consts::FRAC_2_PI;
+    let (a, b) = (turns(p.dot(q)), turns(d.dot(e)));
+    (n * (a + b) + p * (2. - a - b)).normalize_or_zero()
+}
+
+/// A strip's picture coordinates scaled about the picture's middle (`scale`: of its u and of its v).
+fn scale_picture(mesh: &mut Mesh, scale: [f32; 2]) {
+    if let Some(bevy::mesh::VertexAttributeValues::Float32x2(uv)) = mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0) {
+        uv.iter_mut().for_each(|at| *at = std::array::from_fn(|k| 0.5 + (at[k] - 0.5) * scale[k]));
+    }
+}
+
+/// A trail's strip about its first point, each cross-piece its width wide: a ribbon by its own formula, any other turned to the eye
+/// (`back`: toward it). `across`: the picture's u runs from side to side and its v from head to tail; `from_tail`: the picture's
+/// long way starts at the tail.
+fn strip_mesh(s: &made_move::Sprite, back: Vec3, across: bool, ribbon: bool, from_tail: bool) -> Mesh {
     let head = Vec3::from(s.pos);
     let points: Vec<Vec3> = s.strip.iter().map(|p| Vec3::from(p.0) - head).collect();
     let (mut at, mut uv, mut colours, mut tris) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for (i, point) in points.iter().enumerate() {
         let way = points[(i + 1).min(points.len() - 1)] - points[i.saturating_sub(1)];
-        let side = way.cross(back).normalize_or_zero() * (s.size[0] / 2.);
+        // `way` runs head to tail; a ribbon's formula takes the way it flies, and the way the eye looks.
+        let side = if ribbon { ribbon_side(-way, -back) } else { way.cross(back).normalize_or_zero() } * (s.size[0] / 2.);
         let along = i as f32 / (points.len().max(2) - 1) as f32;
         let [r, g, b, a] = s.strip[i].1;
         let lit = |v: f32| if s.screen { v.powf(2.2) } else { v };
         for (edge, v) in [(*point + side, 0.), (*point - side, 1.)] {
             at.push(edge.to_array());
-            uv.push([along, v]);
+            let laid = if from_tail { 1. - along } else { along };
+            uv.push(if across { [v, laid] } else { [laid, v] });
             colours.push([lit(r), lit(g), lit(b), a.min(1.)]);
         }
         if i + 1 < points.len() {
@@ -298,6 +325,9 @@ pub(super) fn pose(
     }
 }
 
+/// What one of the own materials is made from.
+type TwoState = (String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8, [u8; 2], [i16; 15], u8, (u16, Option<[u32; 2]>, Option<(String, Option<String>)>, [i16; 2]));
+
 /// The materials made so far in this battle, by picture, cell, colour in sixteenths and how it is laid on.
 #[derive(Default)]
 pub(super) struct Made {
@@ -305,7 +335,9 @@ pub(super) struct Made {
     /// The meshes of mesh particles, by particle file and emitter.
     meshes: HashMap<(String, usize), Handle<Mesh>>,
     materials: HashMap<(String, u32, [u8; 4], Blend), Handle<StandardMaterial>>,
-    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8, [u8; 2], [i16; 15], u8, (u16, Option<[u32; 2]>, Option<(String, Option<String>)>, [i16; 2])), Handle<TwoColour>>,
+    two: HashMap<TwoState, Handle<TwoColour>>,
+    /// The materials of the parts ordered from their file's place: one for each particle, rewritten as it moves.
+    ordered: HashMap<(String, usize, usize), (TwoState, i32, Handle<TwoColour>)>,
     bends: HashMap<BendState, Handle<Bend>>,
 }
 
@@ -396,6 +428,19 @@ fn node_height(node: u32) -> f32 {
     }
 }
 
+/// The sprite drawn `units` nearer the eye of a camera turned as `camera` is, along its line of view.
+fn toward_eye(s: &mut made_move::Sprite, units: f32, camera: Quat) {
+    if units == 0. {
+        return;
+    }
+    let by = camera * Vec3::Z * (units * made_move::UNIT);
+    let moved = |p: [f32; 3]| (Vec3::from(p) + by).to_array();
+    s.pos = moved(s.pos);
+    for point in &mut s.strip {
+        point.0 = moved(point.0);
+    }
+}
+
 /// A move's soft card thins where it meets the scene, as a field effect's does.
 const MOVES_FADE: bool = true;
 
@@ -426,6 +471,7 @@ pub(super) fn draw(
     if !screen.active {
         made.materials.clear();
         made.two.clear();
+        made.ordered.clear();
         made.bends.clear();
         made.meshes.clear();
     }
@@ -519,10 +565,17 @@ pub(super) fn draw(
         let ahead = (to.1 - to.0).normalize_or_zero();
         let along = |bit: u32, way: Vec3| if axis & bit != 0 { way * size } else { Vec3::ZERO };
         let shake = if axis & 7 == 0 { Vec3::Y * size } else { along(1, Vec3::Y) + along(2, ahead.cross(Vec3::Y).normalize_or_zero()) + along(4, ahead) };
-        *camera.0 = Transform::from_translation(from.0.lerp(to.0, k) + shake).looking_at(from.1.lerp(to.1, k) + shake, Vec3::Y);
+        let target = still(1, 0).pos;
+        let (stood, sees) = made_move::turned_view(from.0.lerp(to.0, k).to_array(), from.1.lerp(to.1, k).to_array(), target, at.turn(k));
+        // (the Pokemon's middle: the point the game calls its centre)
+        let middle = |who: usize| still(who, 5).pos;
+        let sees = made_move::aimed_look(sees, at.aim_from.map(middle), at.aim_to.map(middle), k);
+        *camera.0 = Transform::from_translation(Vec3::from(stood) + shake).looking_at(Vec3::from(sees) + shake, Vec3::Y);
         if let Projection::Perspective(p) = &mut *camera.1 {
             p.fov = from.2 + (to.2 - from.2) * k;
         }
+        // The move's roll, about the view axis of the camera just placed.
+        camera.0.rotate_local_z(m.roll(frame).to_radians());
     }
 
     // The effect models: one entity each while its step holds it, its own animation held by `pose`.
@@ -592,9 +645,12 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
     (depth, fades, world): (&Handle<Image>, bool, bool)) {
     let turned = camera.rotation;
     let quad = made.quad.get_or_insert_with(|| meshes.add(card_mesh())).clone();
-    for (s, files) in sprites {
+    // How many particles of each emitter have been ordered from their file's place.
+    let mut ordered: HashMap<(String, usize), usize> = HashMap::new();
+    for (mut s, files) in sprites {
         let Some(emitter) = files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
         let Some(picture) = emitter.picture.as_ref() else { continue };
+        toward_eye(&mut s, emitter.toward_eye, turned);
         let strip = !s.strip.is_empty();
         // A card at the lens melts, where its emitter says how near (BILL's scene).
         let near = emitter.near_fade.map_or(1., |fade| made_move::near_fade_at(fade, camera.translation.distance(Vec3::from(s.pos))));
@@ -605,7 +661,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         // A mesh lies as it was made and turns about the upright, or as its whole start turn says; a sprite stands as its
         // emitter says (`drawn`).
         let (shape, place) = match &emitter.mesh {
-            _ if strip => (meshes.add(strip_mesh(&s, turned * Vec3::Z)), Transform::from_translation(Vec3::from(s.pos))),
+            _ if strip => ({ let mut laid = strip_mesh(&s, turned * Vec3::Z, emitter.trail.as_ref().is_some_and(|t| t.lay == "across"), emitter.trail.as_ref().is_some_and(|t| t.facing == "ribbon"), emitter.trail.as_ref().is_some_and(|t| t.first == "tail")); if let Some(scale) = emitter.trail.as_ref().and_then(|t| t.scale) { scale_picture(&mut laid, scale); } meshes.add(laid) }, Transform::from_translation(Vec3::from(s.pos))),
             Some(data) => {
                 let rotation = mesh_turn(&emitter.draw, &s, turned, camera.translation - Vec3::from(s.pos));
                 (
@@ -674,9 +730,10 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             continue;
         }
         // Two colours are laid on by the own material, as is every particle whose colours are screen values (the picture and
-        // the colours meet there before they are made linear); subtracting and multiplying ones keep their one colour.
+        // the colours meet there before they are made linear); subtracting and multiplying ones keep their one colour. A
+        // subtracting part is always the own material's: the plain one cannot take light away.
         let second = s.second.filter(|_| matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
-        // (a soft particle's thinning is the own material's work too)
+        // (a soft particle's thinning is the own material's work too, whatever its blend: a plain one is cut hard by the floor)
         let soft = emitter.soft.filter(|d| fades && *d > 0.).unwrap_or(0.);
         // (a part whose program reads a picture at its second places is the own material's work)
         let places: &[u32] = emitter.mesh.as_ref().map_or(&[][..], |_| &emitter.second_places[..]);
@@ -684,7 +741,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let light = emitter.light.as_ref().filter(|_| emitter.mesh.is_some());
         // The shift now, in shares of the picture, where the worn picture only shifts it.
         let push: [f32; 2] = emitter.shift.map_or([0., 0.], |own| own.map(|v| v * s.bend));
-        let own = !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || soft > 0. || s.view_fade.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        let own = strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || soft > 0. || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -705,15 +762,11 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                 };
                 (v * 64.).round() as i16
             });
-            let material = made
-                .two
-                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through) + 16 * u8::from(world), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8) + 16 * (at_second(places).x as u8 + 2 * at_second(places).y as u8), ((soft * 100.).round() as u16, s.view_fade.map(|f| f.map(f32::to_bits)), light.map(|l| (l.file.clone(), emitter.shine.as_ref().map(|s| s.file.clone()))), push.map(|v| (v * 256.).round() as i16))))
-                .or_insert_with(|| {
+            let state: TwoState = (picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through) + 16 * u8::from(world), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8) + 16 * (at_second(places).x as u8 + 2 * at_second(places).y as u8), ((soft * 100.).round() as u16, s.view_fade.map(|f| f.map(f32::to_bits)), light.map(|l| (l.file.clone(), emitter.shine.as_ref().map(|s| s.file.clone()))), push.map(|v| (v * 256.).round() as i16)));
+            let mut build = || {
                     let image = image_of(kit, server, root, picture);
                     let (size, corner) = cell_of(picture, s.cell);
                     let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
-                    // The material cannot take light away: a subtracting picture darkens by its shape instead.
-                    let [r, g, b] = if s.blend == Blend::Subtract { [0.; 3] } else { [r, g, b] };
                     let [x, y, z] = dark.map(|v| f32::from(v) / 16.);
                     // A lit mesh wears its light tables (it has no second sliding picture).
                     let worn = light.or(picture.second.as_deref().filter(|_| s.lie.is_some())).map(|second| image_of(kit, server, root, second));
@@ -727,19 +780,73 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let [across, down] = picture.third_wraps();
                     let third_wrap = under.map_or(Vec4::ZERO, |t| Vec4::new(across, down, t.joined(), t.joined_colour()));
                     let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if light.is_some() { 3. } else { f32::from(combine as u8) }, f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| s.lie.is_some() && emitter.shift.is_none())) + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), 0.), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), 0.), places: at_second(places), third, turn, third_wrap };
-                    twos.add(TwoColour { particle, picture: image, worn, shine, last, through: s.through, depth: depth.clone() })
-                })
-                .clone();
-            match entities_two.next() {
-                Some((entity, mut transform, mut worn, mut seen, mut drawn)) => {
-                    *transform = place;
-                    worn.0 = material;
-                    drawn.0 = shape;
-                    *seen = Visibility::Visible;
-                    c.entity(entity).try_insert_if_new(bevy::camera::visibility::NoFrustumCulling);
+                    TwoColour { particle, picture: image, worn, shine, last, through: s.through, depth: depth.clone(), order: 0. }
+            };
+            let mut part = 0;               // an ordered part's number among its file's and emitter's
+            let material = if s.file_place.is_none() {
+                made.two.entry(state.clone()).or_insert_with(|| twos.add(build())).clone()
+            } else {
+                let order = order_bias(camera, s.file_place, s.emitter, place.translation);
+                // (to the millimetre: a material is rewritten only where it changes)
+                let at = (order * 1000.).round() as i32;
+                let nth = ordered.entry((s.file.clone(), s.emitter)).or_default();
+                part = *nth;
+                let key = (s.file.clone(), s.emitter, *nth);
+                *nth += 1;
+                match made.ordered.get_mut(&key) {
+                    Some((was, stood, handle)) => {
+                        if *was != state || *stood != at {
+                            if let Some(worn) = twos.get_mut(handle.id()) {
+                                *worn = TwoColour { order, ..build() };
+                            }
+                            (*was, *stood) = (state.clone(), at);
+                        }
+                        handle.clone()
+                    }
+                    None => {
+                        let handle = twos.add(TwoColour { order, ..build() });
+                        made.ordered.insert(key, (state.clone(), at, handle.clone()));
+                        handle
+                    }
                 }
-                None => {
-                    c.spawn((mark.clone(), MadeSprite, MadeTwo, Mesh3d(shape), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+            };
+            // What a part takes away may not go below zero: its shape is drawn once more, holding the picture there.
+            let floor = (s.blend == Blend::Subtract).then(|| {
+                let mut at = state;
+                at.7 |= 128;
+                let mut own = twos.get(&material).cloned().expect("the material just made");
+                own.particle.added.x = 6.;
+                if s.file_place.is_none() {
+                    return made.two.entry(at).or_insert_with(|| twos.add(own)).clone();
+                }
+                // An ordered part's floor holds that part's order: its own entry, rewritten as the part's is.
+                let stood = (own.order * 1000.).round() as i32;
+                match made.ordered.entry((s.file.clone(), s.emitter, usize::MAX - part)) {
+                    std::collections::hash_map::Entry::Occupied(mut held) => {
+                        let (was, then, handle) = held.get_mut();
+                        if *was != at || *then != stood {
+                            if let Some(worn) = twos.get_mut(handle.id()) {
+                                *worn = own;
+                            }
+                            (*was, *then) = (at, stood);
+                        }
+                        handle.clone()
+                    }
+                    std::collections::hash_map::Entry::Vacant(new) => new.insert((at, stood, twos.add(own))).2.clone(),
+                }
+            });
+            for own in [Some(material), floor].into_iter().flatten() {
+                match entities_two.next() {
+                    Some((entity, mut transform, mut worn, mut seen, mut drawn)) => {
+                        *transform = place;
+                        worn.0 = own;
+                        drawn.0 = shape.clone();
+                        *seen = Visibility::Visible;
+                        c.entity(entity).try_insert_if_new(bevy::camera::visibility::NoFrustumCulling);
+                    }
+                    None => {
+                        c.spawn((mark.clone(), MadeSprite, MadeTwo, Mesh3d(shape.clone()), MeshMaterial3d(own), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+                    }
                 }
             }
             continue;
@@ -820,6 +927,15 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
     }
 }
 
+/// What is added to a part's view depth so that it is drawn in its file's turn: a file that holds a stretched mesh is ordered at the
+/// view depth of the place it stands at, 0.01 m toward the lens for each emitter number (lower numbers first). The tubes' own places
+/// stand far up the beam, behind the lens in a shot at the target, and would draw them over the glow laid on it.
+fn order_bias(camera: &Transform, file_place: Option<[f32; 3]>, emitter: usize, own: Vec3) -> f32 {
+    let Some(place) = file_place else { return 0. };
+    let depth = |p: Vec3| (camera.rotation.inverse() * (p - camera.translation)).z;
+    depth(Vec3::from(place)) + 0.01 * emitter as f32 - depth(own)
+}
+
 /// How large a particle's mesh is made: each of Let's Go's three sizes its own way (a beam grows ten times as long as it grows wide); a file of
 /// Brilliant Diamond's (`screen`) keeps the one size it was looked at with.
 fn mesh_scale(s: &made_move::Sprite) -> Vec3 {
@@ -844,13 +960,15 @@ fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat, to_eye: Vec3) -> Quat
     if s.lens { eye * rotation } else { rotation }
 }
 
-/// How the own material lays a particle on (`made_material`): 0 over, 1 added, 2 solid, 3 premultiplied, 4 multiplied.
+/// How the own material lays a particle on (`made_material`): 0 over, 1 added, 2 solid, 3 premultiplied, 4 multiplied,
+/// 5 taken away.
 fn laid_with(blend: Blend, premultiplied: bool, solid: bool) -> u8 {
     match blend {
         Blend::Over if premultiplied => 3,
         Blend::Over if solid => 2,
-        // (a subtracting one lies over with black: see where its colour is made)
-        Blend::Over | Blend::Subtract => 0,
+        Blend::Over => 0,
+        // What is behind, less its colour (`made_material::takes_away`).
+        Blend::Subtract => 5,
         Blend::Add | Blend::Screen => 1,
         Blend::Multiply => 4,
     }
@@ -859,6 +977,24 @@ fn laid_with(blend: Blend, premultiplied: bool, solid: bool) -> u8 {
 #[cfg(test)]
 mod tests {
 
+
+    /// HYPER BEAM's hit shot: the tubes' own places are behind the lens, the glow's on the target; the file's place orders both.
+    #[test]
+    fn the_parts_of_a_stretched_mesh_file_are_drawn_in_the_files_turn() {
+        let camera = Transform::from_xyz(1.2, 0.2, 3.4).looking_at(Vec3::new(0., 0.1, 0.4), Vec3::Y);
+        let depth = |p: Vec3| (camera.rotation.inverse() * (p - camera.translation)).z;
+        let file = Some([0.; 3]);
+        let drawn = |file, n, own: Vec3| depth(own) + super::order_bias(&camera, file, n, own);
+        let (tail, target) = (Vec3::new(0., 0., 9.75), Vec3::ZERO);
+        assert!((drawn(file, 8, tail) + 3.53).abs() < 0.005, "{}", drawn(file, 8, tail));
+        assert!((drawn(file, 12, target) + 3.49).abs() < 0.005, "{}", drawn(file, 12, target));
+        for n in [8, 9] {
+            assert!((drawn(file, n + 1, tail) - drawn(file, n, tail) - 0.01).abs() < 1e-4);
+        }
+        // A file with no stretched mesh keeps each part's own depth.
+        let card = Vec3::new(0., 0., -1.05);
+        assert!((drawn(None, 3, card) + 4.58).abs() < 0.005, "{}", drawn(None, 3, card));
+    }
     /// THUNDERBOLT's bolt is a mesh in its emitter's own plane, running from the root 6 m along the effect's +z. PIKACHU on the
     /// player's side faces half a turn from the foe: the bolt runs the way PIKACHU faces, not away behind it.
     #[test]
@@ -913,6 +1049,21 @@ mod tests {
 
     /// HYPER BEAM's and HYDRO PUMP's beam is a half shell: laid along its flight and no more, its hollow faced the ground and the
     /// camera saw a level plate edge on. Rolled about its way, its own z axis points at the eye.
+    /// A camera measured from a standing place (`camera_spot`): 5 m before the user at 1 m, looking back level; the same from the
+    /// target's and from between them.
+    #[test]
+    fn a_spot_camera_is_measured_from_the_standing_place() {
+        let anchor = |who: usize, _: u32| Anchor { pos: [0., 0., if who == 0 { 0. } else { 6. }], yaw: 0. };
+        let own = (Vec3::ZERO, Vec3::Z, 1.);
+        let of = |who| shot_pose(Some(Shot { who, node: 0, eye: [0., 100., 500.], look: [0., 100., 0.], fov: 40., own: false }), anchor, own);
+        // Computed places: compared within a hundredth of a millimetre, never to the last digit.
+        let near = |a: Vec3, b: Vec3| assert!(a.abs_diff_eq(b, 1e-5), "{a} {b}");
+        near(of(0).0, Vec3::new(0., 1., 5.));
+        near(of(0).1, Vec3::new(0., 1., 0.));
+        near(of(1).0, Vec3::new(0., 1., 11.));
+        near(of(2).0, Vec3::new(0., 1., 8.));
+    }
+
     #[test]
     fn a_stretched_mesh_rolls_to_the_eye_and_a_reaching_card_lies_along_its_way() {
         use super::{drawn, made_move};
@@ -1045,6 +1196,7 @@ mod tests {
     #[test]
     fn a_card_in_its_emitters_plane_does_not_turn_with_the_eye() {
         let s = made_move::Sprite {
+            file_place: None,
             file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 1.], deep: 1., rgba: [1.; 4], cell: 0, turn: 0.5, blend: made_move::Blend::Over,
             second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
             lens: false, strip: Vec::new(), lie: None, apart: None, bend: 1.,
@@ -1056,11 +1208,89 @@ mod tests {
         assert!(a.angle_between(Quat::from_rotation_z(0.5)) < 1e-4, "{a:?}");
     }
 
+    fn strip_of(tail: [f32; 3]) -> super::made_move::Sprite {
+        use super::made_move;
+        made_move::Sprite {
+            file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 1.], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: made_move::Blend::Over,
+            second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
+            lens: false, strip: vec![([0.; 3], [1.; 4]), (tail, [1.; 4])], lie: None, apart: None, bend: 1., file_place: None,
+        }
+    }
+
+    fn points(mesh: &bevy::prelude::Mesh) -> (Vec<[f32; 2]>, Vec<bevy::prelude::Vec3>) {
+        use bevy::mesh::VertexAttributeValues as V;
+        use bevy::prelude::{Mesh, Vec3};
+        let Some(V::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else { panic!("uv") };
+        let Some(V::Float32x3(at)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!("positions") };
+        (uv.clone(), at.iter().map(|p| Vec3::from(*p)).collect())
+    }
+
+    /// A trail said to lie across has its picture's u from side to side and v from head to tail (Let's Go's own program); with no
+    /// word it lies as it did.
+    #[test]
+    fn a_trail_said_to_lie_across_has_the_pictures_long_way_along_it() {
+        use bevy::prelude::Vec3;
+        let s = strip_of([-1., 0., 0.]);
+        assert_eq!(points(&super::strip_mesh(&s, Vec3::Z, true, false, false)).0, [[0., 0.], [1., 0.], [0., 1.], [1., 1.]]);
+        assert_eq!(points(&super::strip_mesh(&s, Vec3::Z, false, false, false)).0, [[0., 0.], [0., 1.], [1., 0.], [1., 1.]]);
+    }
+
+    /// A trail whose picture starts at its tail has the picture's top row there.
+    #[test]
+    fn a_trail_that_starts_at_its_tail_has_the_pictures_top_row_there() {
+        use bevy::prelude::Vec3;
+        let s = strip_of([-1., 0., 0.]);
+        assert_eq!(points(&super::strip_mesh(&s, Vec3::Z, true, false, true)).0, [[0., 1.], [1., 1.], [0., 0.], [1., 0.]]);
+    }
+
+    /// A trail whose file scales its picture shows that much of it, about its middle: 0.94 down leaves 0.03 at either end.
+    #[test]
+    fn a_trail_with_a_scaled_picture_shows_that_share_of_it() {
+        use bevy::prelude::Vec3;
+        let mut mesh = super::strip_mesh(&strip_of([-1., 0., 0.]), Vec3::Z, true, false, false);
+        super::scale_picture(&mut mesh, [1., 0.94]);
+        for (got, want) in points(&mesh).0.iter().zip([[0., 0.03], [1., 0.03], [0., 0.97], [1., 0.97]]) {
+            assert!((got[0] - want[0]).abs() < 1e-5 && (got[1] - want[1]).abs() < 1e-5, "{got:?} {want:?}");
+        }
+    }
+
+    /// A ribbon turns by its program's formula (up for the vector the file does not say): flying east, seen 48 degrees down, its
+    /// cross-piece stands nearly upright and shows 0.38 of its width.
+    #[test]
+    fn a_ribbon_turns_by_its_programs_formula_not_flat_to_the_eye() {
+        use bevy::prelude::Vec3;
+        let s = strip_of([-1.8, 0., 0.]);
+        let at = points(&super::strip_mesh(&s, Vec3::new(0., 0.743, 0.669), true, true, false)).1;
+        for pair in at.chunks(2) {
+            let cross = (pair[0] - pair[1]).normalize();
+            assert!(cross.dot(Vec3::new(0., 0.940, 0.342)).abs() > 0.999, "{cross}");
+        }
+    }
+
+    #[test]
+    fn a_part_that_is_drawn_nearer_the_eye_moves_along_the_view_by_its_own_number() {
+        // VINE WHIP's hit spark, 30 units nearer the eye than the foe's middle where it is placed.
+        let mut s = made_move::Sprite {
+            file_place: None,
+            file: "f".into(), emitter: 0, pos: [0., 1., -3.], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: made_move::Blend::Over,
+            second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
+            lens: false, strip: vec![([0., 0., 0.], [1.; 4])], lie: None, apart: None, bend: 1.,
+        };
+        super::toward_eye(&mut s, 30., Quat::IDENTITY);
+        assert!((s.pos[2] + 2.7).abs() < 1e-5 && (s.strip[0].0[2] - 0.3).abs() < 1e-5, "{:?}", s.pos);
+        // an eye that looks the other way
+        super::toward_eye(&mut s, 30., Quat::from_rotation_y(std::f32::consts::PI));
+        assert!((s.pos[2] + 3.).abs() < 1e-5, "{:?}", s.pos);
+        super::toward_eye(&mut s, 0., Quat::IDENTITY);
+        assert!((s.pos[2] + 3.).abs() < 1e-5);
+    }
+
     /// A stretched card's long side is its way, rolled about it to the eye: HYPER BEAM's streaks, flown along nearly toward the
     /// eye, were laid level across the picture as plates 5 metres wide.
     #[test]
     fn a_stretched_card_lies_along_its_flight() {
         let mut s = made_move::Sprite {
+            file_place: None,
             file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 5.], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: made_move::Blend::Over,
             second: None, combine: made_move::Combine::Product, screen: false, along: Some([0., 0., -1.]), turn3: None, cut: false, erode: None, through: false, view_fade: None,
             lens: false, strip: Vec::new(), lie: None, apart: None, bend: 1.,
@@ -1099,7 +1329,7 @@ mod tests {
             let files = std::collections::HashMap::from([("f".to_string(), vec![
                 made_move::Emitter { picture: Some(picture()), ..Default::default() },
                 made_move::Emitter { picture: Some(picture()), bend: Some([0.1, 0.1]), ..Default::default() }])]);
-            let sprite = |emitter| made_move::Sprite { file: "f".into(), emitter, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
+            let sprite = |emitter| made_move::Sprite { file_place: None, file: "f".into(), emitter, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
                 second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: true, view_fade: None, lens: false, strip: Vec::new(), lie: None, apart: None, bend: 1. };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite(0), &files), (sprite(1), &files)].into_iter(), &Transform::IDENTITY,
@@ -1111,6 +1341,16 @@ mod tests {
 
     /// One mist sprite of an emitter that says `soft`, laid as the made world's effects are (`fades`) or as a move's.
     fn laid_soft(soft: Option<f32>, fades: bool, world_s: bool) -> (f32, f32, bool) {
+        laid_soft_as(Blend::Over, soft, fades, world_s)
+    }
+
+    fn laid_soft_as(blend: Blend, soft: Option<f32>, fades: bool, world_s: bool) -> (f32, f32, bool) {
+        let (_, x, y, depth) = laid_materials(blend, soft, fades, world_s)[0];
+        (x, y, depth)
+    }
+
+    /// The own materials one such sprite wears, by the way each is laid (`added.x`): (that, soft distance, world, the scene's depth).
+    fn laid_materials(blend: Blend, soft: Option<f32>, fades: bool, world_s: bool) -> Vec<(f32, f32, f32, bool)> {
         use bevy::ecs::system::RunSystemOnce;
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()));
@@ -1124,15 +1364,49 @@ mod tests {
             mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
             let files = std::collections::HashMap::from([("mist".to_string(), vec![made_move::Emitter { picture: Some(picture), soft, ..Default::default() }])]);
-            let sprite = made_move::Sprite { file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
+            let sprite = made_move::Sprite { file_place: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend,
                 second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, strip: Vec::new(), lie: None, apart: None, bend: 1. };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&lent, fades, world_s));
         }).unwrap();
         let twos = app.world().resource::<Assets<TwoColour>>();
-        let (_, material) = twos.iter().next().expect("the sprite wears the own material");
-        (material.particle.soft.x, material.particle.soft.y, material.depth == depth)
+        let mut worn: Vec<_> = twos.iter().map(|(_, m)| (m.particle.added.x, m.particle.soft.x, m.particle.soft.y, m.depth == depth)).collect();
+        assert!(!worn.is_empty(), "the sprite wears the own material");
+        worn.sort_by(|a, b| a.0.total_cmp(&b.0));
+        worn
+    }
+
+    /// JUMP KICK's ring takes light away and says it is soft: the floor thins it as it thins any soft part, and draws no line.
+    #[test]
+    fn a_soft_part_that_takes_light_away_wears_the_own_material() {
+        for blend in [Blend::Subtract, Blend::Multiply] {
+            assert_eq!(laid_soft_as(blend, Some(1.), MOVES_FADE, false), (1., 0., true));
+        }
+    }
+
+    /// JUMP KICK's tint: a subtracting part takes its own colour away from what is behind it, so blue and green go first.
+    #[test]
+    fn a_subtracting_part_is_laid_as_its_own_kind() {
+        assert_eq!(super::laid_with(Blend::Subtract, false, false), 5);
+        let left = crate::made_material::taken_away([0.5; 3], [0.373, 0.8095, 1.0], 0.8);
+        assert!(left.iter().zip([0.2016, 0., 0.]).all(|(a, b)| (a - b).abs() < 0.001), "{left:?}");
+        let takes = crate::made_material::takes_away();
+        assert_eq!(takes.color.operation, bevy::render::render_resource::BlendOperation::ReverseSubtract);
+        assert_eq!((takes.color.src_factor, takes.color.dst_factor), (bevy::render::render_resource::BlendFactor::SrcAlpha, bevy::render::render_resource::BlendFactor::One));
+        assert!(crate::made_material::WGSL.contains("if (p.added.x > 4.5)"));
+    }
+
+    /// What a part takes away never leaves a value below nothing: after it, its shape is drawn once more, holding the picture at zero.
+    #[test]
+    fn what_is_taken_away_never_leaves_a_value_below_nothing() {
+        let ways = |blend| laid_materials(blend, None, false, false).into_iter().map(|w| w.0).collect::<Vec<_>>();
+        assert_eq!(ways(Blend::Subtract), [5., 6.]);
+        assert_eq!(laid_materials(Blend::Multiply, Some(1.), true, false).len(), 1, "no other part is drawn twice");
+        let holds = crate::made_material::floors();
+        use bevy::render::render_resource::{BlendFactor, BlendOperation};
+        assert_eq!((holds.color.operation, holds.color.src_factor, holds.color.dst_factor), (BlendOperation::Max, BlendFactor::One, BlendFactor::One));
+        assert!(crate::made_material::WGSL.contains("if (p.added.x > 5.5)"));
     }
 
     /// One sprite of an emitter that bends, laid: (bending entities, two-colour ones, plain ones).
@@ -1151,7 +1425,7 @@ mod tests {
             let shape = mesh.then(|| serde_json::from_str(r#"{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}"#).unwrap());
             let files = std::collections::HashMap::from([("f".to_string(), vec![made_move::Emitter { picture: Some(picture), bend: Some([2., 2.]), bend_reach: 25., mesh: shape, ..Default::default() }])]);
             let line = if strip { vec![([0.; 3], [1.; 4]), ([0., 1., 0.], [1.; 4])] } else { Vec::new() };
-            let sprite = made_move::Sprite { file: "f".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
+            let sprite = made_move::Sprite { file_place: None, file: "f".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
                 second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, strip: line, lie: None, apart: None, bend: 1. };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
@@ -1261,7 +1535,7 @@ mod view_fade_tests {
     fn each_blend_of_a_sliding_mesh_is_laid_on_its_own_way() {
         use super::made_move::Blend;
         let all = [Blend::Over, Blend::Add, Blend::Screen, Blend::Subtract, Blend::Multiply];
-        assert_eq!(all.map(|b| super::laid_with(b, false, false)), [0, 1, 1, 0, 4]);
+        assert_eq!(all.map(|b| super::laid_with(b, false, false)), [0, 1, 1, 5, 4]);
     }
 
     fn colours_of(mesh: &bevy::prelude::Mesh) -> Vec<[f32; 4]> {

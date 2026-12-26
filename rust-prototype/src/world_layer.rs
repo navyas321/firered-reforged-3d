@@ -46,6 +46,9 @@ pub struct Walk {
     /// On a walk of somebody who comes to the player: it ends on his cell plus this.
     #[serde(default)]
     pub beside: Option<[i32; 2]>,
+    /// On a list with no step: FireRed plays it with him right beside the player, turned to him.
+    #[serde(default)]
+    pub turned_beside: bool,
 }
 
 /// The Center's PC on a zone: the machine's cell (blocked) and where one stands to use it, facing north.
@@ -596,12 +599,27 @@ impl Laid {
     #[allow(clippy::too_many_arguments)]
     fn path(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8, him: Option<Cell>, others: &[Cell]) -> Option<Vec<Cell>> {
         let walk = self.layers.iter().find(|l| l.firered == place)?.walks.iter().find(|w| w.actor == actor && w.movement == movement)?;
-        if walk.kind == "still" {
-            return None;
-        }
         let map = world.map(place);
+        if walk.kind == "still" {
+            // He speaks from beside the player: laid with one cell between them (Viridian's tutorial man, whose triggers lie on both
+            // sides of him), he steps onto it first.
+            let him = him.filter(|_| walk.turned_beside && actor != 0xff)?;
+            let apart = Cell(him.0 - from.0, him.1 - from.1);
+            let step = Cell(apart.0 / 2, apart.1 / 2);
+            let between = from.offset(step);
+            let two = (apart.0.abs(), apart.1.abs()) == (2, 0) || (apart.0.abs(), apart.1.abs()) == (0, 2);
+            return (two && map.terrain_walkable(between) && !others.contains(&between)).then(|| vec![step]);
+        }
         // One who comes to the player ends beside him, on whichever cell of the line he stands (`beside`).
         let beside = him.zip(walk.beside).map(|(him, [x, z])| Cell(him.0 + x, him.1 + z));
+        // Where that side of him is shut (S.S. ANNE: north of RED is the corridor's wall), the free side of him nearest the walker.
+        let beside = beside.zip(him).map(|(to, him)| {
+            if map.terrain_walkable(to) {
+                return to;
+            }
+            let sides = [NORTH, SOUTH, WEST, EAST].map(|d| him.offset(d));
+            sides.into_iter().filter(|c| map.terrain_walkable(*c) && !others.contains(c)).min_by_key(|c| (c.0 - from.0).abs() + (c.1 - from.1).abs()).unwrap_or(to)
+        });
         if walk.kind == "short" && beside.is_none() {
             let mut at = from;
             let player = him.filter(|_| actor != 0xff);
@@ -641,8 +659,9 @@ impl Laid {
         // No way ends on a door's or a pad's cell (the step onto it leaves the map) nor on one somebody stands on: to a free cell
         // beside it, the nearest to where he is, and onto a door by the last step. Where there is none, the list's own steps are
         // played, but never onto the player: they stop short of him.
-        let short_of_him = || {
-            let him = him?;
+        // On a made place the list's own steps are never played through a cell that is not walked (a door or a pad is stepped onto):
+        // they end ahead of the first such cell, as they end short of him.
+        let cut_short = || {
             let (mut at, mut way) = (from, Vec::new());
             for s in &walk.steps {
                 let step = match s.as_str() {
@@ -653,7 +672,7 @@ impl Laid {
                     _ => return None,
                 };
                 at = at.offset(step);
-                if at == him {
+                if him == Some(at) || !(map.terrain_walkable(at) || map.warps.iter().any(|w| w.at == at)) {
                     return Some(way);
                 }
                 way.push(step);
@@ -695,7 +714,7 @@ impl Laid {
                 }
                 Some(way)
             })
-        }).or_else(short_of_him)
+        }).or_else(cut_short)
     }
 
     /// The way out of play's view for one a script takes away in sight of RED, on a made place (`way_out`).
@@ -1513,6 +1532,7 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         known.extend(ids.into_iter().filter_map(|(id, to)| cell_of(id).map(|from| (from, *to))));
         known.extend(layer.named.iter().map(|n| (Cell(n[0], n[1]), Cell(n[2], n[3]))));
         let mut new = place.clone();
+        new.laid_sky = Some(place.open_sky());      // (asked while the border and the tilesets that say it are still here)
         new.npcs = place.npcs.iter().filter_map(|n| {
             let at = born_at_a_door(layer, n.at).or_else(|| layer.cells.get(&format!("npc:{}", n.local_id)).copied()).or_else(|| plan_cell(&known, n.at))?;
             map.in_bounds(at).then(|| crate::Npc { at, ..n.clone() })
@@ -1574,6 +1594,10 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
             }
         }
         counters(&mut new);
+        // The made room's own counters dress who stands behind them (actors.rs `counter_dress`): its people are drawn from the moment the
+        // place is laid, ahead of any script's sync.
+        let dressed: Vec<String> = new.npcs.iter().map(|n| crate::actors::counter_dress(&new, n.at, n.graphics.clone())).collect();
+        new.npcs.iter_mut().zip(dressed).for_each(|(n, graphics)| n.graphics = graphics);
         floors_meet(&mut new, place);
         cycling_slope(&mut new, place);
         new.warp_doors = new.warps.iter().filter(|w| place.warps.iter().any(|f| f.map == w.map && door_in(place, f.at))).map(|w| w.at).collect();
@@ -1725,7 +1749,7 @@ mod tests {
     fn a_laid_place_keeps_its_zone_s_cameras() {
         let (_, layers, present) = made();
         let mut town = zone("mt", &["....#", ".....", ".....", "....."]);
-        let held = crate::riding::PlaceCamera { area: [1., 1., 3., 3.], eye: [0., 3., 4.], look: [1., 0.], fov: 35. };
+        let held = crate::riding::PlaceCamera { area: [1., 1., 3., 3.], eye: [0., 3., 4.], look: [1., 0.], fov: 35., north: None };
         town.cameras = vec![held];
         let zones = ZonePlaces(vec![town, zone("mh", &["....", "....", "...."])]).world(&|_, _| true).unwrap();
         let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
@@ -1738,7 +1762,7 @@ mod tests {
         let half = |x: f32| {
             let mut map = Map::empty("half", vec![".".into()], Cell(0, 0));
             map.heights = vec![0.];
-            map.cameras = vec![crate::riding::PlaceCamera { area: [x, 0., x + 1., 1.], eye: [0., 3., 4.], look: [1., 0.], fov: 35. }];
+            map.cameras = vec![crate::riding::PlaceCamera { area: [x, 0., x + 1., 1.], eye: [0., 3., 4.], look: [1., 0.], fov: 35., north: None }];
             map
         };
         let mut whole = half(0.);
@@ -1798,6 +1822,24 @@ mod tests {
         ])).unwrap();
         let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
         assert_eq!(world.zone_cell("town", Cell(7, 7)), Cell(3, 2));
+    }
+
+    /// Navel Rock's summit, made: FireRed says it lies under the open sky by its border block and its tileset, and laying takes both away
+    /// with FireRed's cells. The place as it is played keeps the answer.
+    #[test]
+    fn a_made_place_is_under_the_open_sky_where_firered_s_is() {
+        for (border, open) in [([0x2B7u16; 4], true), ([0x30E; 4], false)] {
+            let (mut zones, layers, mut present) = made();
+            zones.maps[0].map_type = "MAP_TYPE_UNDERGROUND".into();
+            let town = &mut present.maps[0];
+            town.map_type = "MAP_TYPE_UNDERGROUND".into();
+            town.tilesets = vec!["primary/general".into(), "secondary/navel_rock".into()];
+            town.border = border.to_vec();
+            assert_eq!(town.open_sky(), open, "FireRed's own map");
+            let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+            assert!(world.map("town").border.is_empty() && !world.map("town").heights.is_empty(), "the made place");
+            assert_eq!(world.map("town").open_sky(), open);
+        }
     }
 
     #[test]
@@ -2552,6 +2594,25 @@ mod tests {
         assert_eq!(walk(99, Cell(0, 1)), None, "a list the layer does not name");
     }
 
+    /// Viridian's tutorial man (12-25): FireRed turns him beside RED; laid one cell further off, he spoke across the gap.
+    #[test]
+    fn one_who_is_turned_to_the_player_from_two_cells_off_steps_up_to_him() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 1, "movement": 11, "kind": "still", "steps": [], "ends": [], "turned_beside": true},
+            {"actor": 1, "movement": 12, "kind": "still", "steps": [], "ends": []}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let goes = |movement: u32, him: Cell, others: &[Cell]| laid.walk_to(&world, "town", 1, movement, Cell(0, 1), 3, him, others);
+        assert_eq!(goes(11, Cell(2, 1), &[]), Some(vec![Cell(1, 0)]), "one step to him");
+        assert_eq!(goes(11, Cell(0, 3), &[]), Some(vec![Cell(0, 1)]), "up and down too");
+        assert_eq!((goes(11, Cell(1, 1), &[]), goes(11, Cell(3, 1), &[]), goes(11, Cell(1, 2), &[])), (None, None, None), "beside him, further off or aslant: the list as it is");
+        assert_eq!(goes(11, Cell(2, 1), &[Cell(1, 1)]), None, "somebody stands between them");
+        assert_eq!(goes(12, Cell(2, 1), &[]), None, "a list FireRed plays from anywhere stays where it is");
+    }
+
     /// The new game's first scene (story proof 12-25): RED walks up to OAK from one made door that stands for FireRed's three mats, and
     /// took the left mat's end, four cells short of OAK.
     #[test]
@@ -2649,6 +2710,39 @@ mod tests {
         let goes = |movement: u32, him: Cell| laid.walk_to(&world, "town", 1, movement, Cell(0, 1), 3, him, &[]).unwrap_or_default().iter().fold(Cell(0, 1), |at, d| at.offset(*d));
         assert_eq!((goes(40, Cell(3, 1)), goes(40, Cell(4, 2))), (Cell(3, 2), Cell(4, 3)), "beside him, on whichever cell");
         assert_eq!(goes(50, Cell(3, 1)), Cell(2, 3), "a walk that says none goes to its written end");
+    }
+
+    /// S.S. ANNE 2F: BLUE comes to RED from the north on FireRed's maps, where ours has the corridor's wall: the walk played FireRed's
+    /// three steps down from his door, through a wall and seven cells short. He comes to another side of RED.
+    #[test]
+    fn a_walk_to_a_shut_side_of_the_player_ends_on_a_free_side_of_him() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 1, "movement": 60, "kind": "straight", "steps": ["down"], "ends": [{"from": [0, 1], "to": [2, 3]}], "beside": [0, -9]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        // (not Cell(4, 3): the town's first person stands north of it in the map's own data, and a way goes round him)
+        let him = Cell(1, 3);
+        let way = laid.walk_to(&world, "town", 1, 60, Cell(0, 1), 3, him, &[]).expect("a way to him");
+        let end = way.iter().fold(Cell(0, 1), |at, d| at.offset(*d));
+        assert_eq!((end.0 - him.0).abs() + (end.1 - him.1).abs(), 1, "{way:?}");
+    }
+
+    /// Where no way is found on a made place, FireRed's list is played only as far as it is walked: never through a wall.
+    #[test]
+    fn a_raw_list_with_no_way_ends_ahead_of_a_cell_that_is_not_walked() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 1, "movement": 90, "kind": "turn", "steps": ["left", "left"], "ends": [{"from": [0, 1], "to": [9, 9]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let way = |from: Cell| laid.walk_to(&world, "town", 1, 90, from, 3, Cell(4, 3), &[]);
+        assert_eq!(way(Cell(0, 1)), Some(vec![]), "its first step leaves the walked cells");
+        assert_eq!(way(Cell(1, 1)), Some(vec![WEST]), "one step, then the wall");
     }
 
     /// pewter-2 and -9: FireRed's list ends walking east, and the walker behind comes in behind; cut straight to its end, the way of
@@ -3327,6 +3421,32 @@ mod tests {
             }
         }
         assert!(clerks > 0, "the made world has no clerk");
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+    /// The counter clerks FireRed draws as workmen (12-25: three helmets behind the Prize Room's counter), in the four made rooms, as the
+    /// place holds them when it is laid, so that the first frame the room is drawn has them: no script run.
+    #[test]
+    fn the_made_worlds_counter_workers_are_dressed_as_clerks() {
+        if crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)).is_none() {
+            return;
+        }
+        let (_, world, _) = made_laid();
+        let table = crate::people_models::table();
+        let clerk = table.row("OBJ_EVENT_GFX_CLERK").and_then(|r| r.key());
+        let mut faults = Vec::new();
+        for (place, ids) in [("celadon_prize_room", &[3, 4, 5][..]), ("celadon_game_corner", &[2]), ("safari_zone_entrance", &[1, 2]), ("pewter_museum", &[1])] {
+            let map = world.maps.iter().find(|m| m.id == place).expect("the room is made");
+            let behind: Vec<&crate::Npc> = map.npcs.iter().filter(|n| n.graphics.starts_with("OBJ_EVENT_GFX_WORKER_M")).collect();
+            if behind.len() < ids.len() {
+                faults.push(format!("{place}: {} of its {} counter workers stand in it", behind.len(), ids.len()));
+            }
+            for n in behind {
+                if table.row(&n.graphics).and_then(|r| r.key()) != clerk {
+                    faults.push(format!("{place}: the worker {} at {:?} is not dressed as a clerk", n.local_id, n.at));
+                }
+            }
+        }
         assert!(faults.is_empty(), "{}", faults.join("\n"));
     }
 
