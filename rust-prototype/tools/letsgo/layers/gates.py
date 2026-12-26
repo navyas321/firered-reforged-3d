@@ -382,9 +382,10 @@ def settle(layer, place, zone, theirs):
         return total
 
     movable = [g for g in gates_ if g.get("make") and not g.get("spot") and g.get("opens")]
-    if not movable:
+    switched = [g for g in gates_ if g.get("opens")]
+    if not switched:
         return []
-    runs = _runs(walked, max([3] + [len(g["cells"]) for g in movable]), things)
+    runs = _runs(walked, max([3] + [len(g["cells"]) for g in switched]), things)
     back = {}
     for row in layer.get("named", []):
         back.setdefault((row[2], row[3]), []).append(row)
@@ -430,12 +431,13 @@ def settle(layer, place, zone, theirs):
             break
     while True:      # a way between the two rooms still open: the same FireRed gate takes a barrier more
         score = wrong(gates_)
-        more = [(wrong(gates_ + [dict(g, cells=[list(c) for c in r])]), len(r), r, i) for i, g in enumerate(movable) for r, shuts in runs
+        senses = list({json.dumps(g["opens"], sort_keys=True): g for g in switched}.values())      # the shutter's gate too takes barriers
+        more = [(wrong(gates_ + [dict(g, cells=[list(c) for c in r])]), len(r), r, i) for i, g in enumerate(senses) for r, shuts in runs
                 if shuts and not set(r) & {tuple(c) for h in gates_ for c in h["cells"]}]
         best = min(more, default=None)
         if not best or best[0] >= score:
             break
-        gates_.append(dict(movable[best[3]], cells=[list(c) for c in best[2]]))
+        gates_.append({"cells": [list(c) for c in best[2]], "make": "mansion_gate", "opens": senses[best[3]]["opens"]})
     moved = []
     for g in movable:
         if [tuple(c) for c in g["cells"]] != start[id(g)]:
