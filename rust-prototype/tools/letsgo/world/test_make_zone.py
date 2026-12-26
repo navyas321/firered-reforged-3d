@@ -1997,6 +1997,25 @@ def test_a_small_thing_lies_on_the_holder_under_it_or_on_the_floor():
     assert made_furniture.lacking([{"cell": [3, 2], "behavior": 0x9B}], {"furniture": [{"name": "made/cup01", "cells": [[5, 0]]}]}) == []
 
 
+def test_a_cup_on_a_cell_the_desk_s_top_does_not_reach_stands_on_the_desk_beside_it(monkeypatch):
+    """Cinnabar's Lab: a desk's box took in the chair's cell beside it, and the cup hung at desk height over the chair's seat."""
+    class Fake:
+        low, size, wide = {'cup': 0.65}, {}, {}
+
+        def part(self, zone, word, one=False):
+            return 'cup', [], 0.3, False
+
+    top = [((0.0, 0.67, 1.0), (1.0, 0.67, 1.0), (1.0, 0.67, 2.0)), ((0.0, 0.67, 1.0), (1.0, 0.67, 2.0), (0.0, 0.67, 2.0))]      # over cell (0, 1) alone
+    monkeypatch.setattr(make_zone, 'furniture_faces', lambda model, origin: iter(top))
+    zone = {'zone': 'made', 'origin': [0, 0], 'cells': ['...', '.#.', '...'], 'furniture': [{'name': 'made_obj/desk02', 'cells': [[0, 1], [1, 1]]}]}
+    cup = [('act', {'cell': [1, 1], 'behavior': 0x9B})]
+    out, _ = make_zone.make_things(cup, zone, {'materials': []}, None, None, Fake(), 'nowhere', print)
+    assert [(p['model'], p['at']) for p in out] == [('cup', [0.75, 0.0, 1.5])]      # the nearest spot the desk's top holds it whole
+    monkeypatch.setattr(make_zone, 'furniture_faces', lambda model, origin: iter([]))
+    out, _ = make_zone.make_things(cup, zone, {'materials': []}, None, None, Fake(), 'nowhere', print)
+    assert [p['at'] for p in out] == [[1.5, 0.0, 1.5]], 'no surface read anywhere: it stays where FireRed has it'
+
+
 def test_firered_s_computer_is_the_centers_pc_on_its_desk_at_their_own_size():
     """OWNER 12-24: "Why wasn't the previous pc in pkmn centers used?": the computer is the one the Center wore before, the monitor on its
     low desk (r025r0101), never shrunk to a cell. (The one cut from the healing machine was a thin frame at the floor, no screen.)"""
