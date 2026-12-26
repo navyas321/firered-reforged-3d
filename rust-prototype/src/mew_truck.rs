@@ -55,6 +55,26 @@ pub fn stand(lo: [f32; 3], hi: [f32; 3], at: [f32; 2], facing: (i32, i32)) -> (f
     (turn, size, [middle[0] - own[0], -lo[1] * size, middle[1] - own[1]])
 }
 
+/// How tall the statue under the truck stands.
+pub const STATUE_HIGH: f32 = 1.0;
+/// The Mansion statue's plinth, in the piece's own measure: its front face (+z) and the height the switch sits at.
+pub const PLINTH_FRONT: f32 = 0.338;
+const SWITCH_UP: f32 = 0.62;
+
+/// The switch on the plinth's front, in the statue piece's own measure: its middle, size and colour. It lies on the face, never off it:
+/// red and standing out until it is pressed, green and nearly flush after.
+pub fn switch(pressed: bool) -> ([f32; 3], [f32; 3], [f32; 3]) {
+    let deep = if pressed { 0.02 } else { 0.10 };
+    let colour = if pressed { [0.25, 0.80, 0.30] } else { [0.85, 0.15, 0.12] };
+    ([0., SWITCH_UP, PLINTH_FRONT + deep / 2.], [0.20, 0.20, deep], colour)
+}
+
+/// The turn of the statue for its object facing `facing` (the way the truck faces): its front, and the switch, look back the other way,
+/// at the player who pushed the truck off it.
+pub fn statue_turn(facing: (i32, i32)) -> f32 {
+    (-facing.0 as f32).atan2(-facing.1 as f32)
+}
+
 /// The truck that was pushed and stands still is taken off the map and MOVED_FLAG is set; true when that happened now.
 pub fn settle(actors: &mut Actors, state: &mut State) -> bool {
     let done = actors.take_pushed(TRUCK_SCRIPT);
@@ -205,6 +225,24 @@ mod tests {
         };
         assert_eq!(push(Cell(20, 11), NORTH), None, "not north, open as the floor is");
         assert_eq!(push(Cell(19, 10), EAST), Some((at, EAST)), "east, onto its own shut ground");
+    }
+}
+
+#[cfg(test)]
+mod statue_tests {
+    use super::*;
+
+    /// BUG-5e1a7bbc: the switch floated beside a grey box, on the side away from the player, and pressing it showed nothing.
+    #[test]
+    fn the_switch_lies_on_the_plinth_s_face_toward_the_player_and_is_seen_to_go_in() {
+        let ((out, size, red), (sunk, thin, green)) = (switch(false), switch(true));
+        for (middle, size) in [(out, size), (sunk, thin)] {
+            assert!((middle[2] - size[2] / 2. - PLINTH_FRONT).abs() < 1e-5, "its back on the face: {middle:?} {size:?}");
+        }
+        assert!(sunk[2] + thin[2] / 2. < out[2] + size[2] / 2. - 0.05 && red != green);
+        // The object faces east, as the truck does: the player is west of it, and so is the front (+z turned).
+        let turn = statue_turn((1, 0));
+        assert!((turn.sin() + 1.).abs() < 1e-5 && turn.cos().abs() < 1e-5, "{turn}");
     }
 }
 
