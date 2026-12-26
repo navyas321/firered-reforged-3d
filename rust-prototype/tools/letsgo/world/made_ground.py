@@ -572,8 +572,9 @@ def runs_of(sides_, slopes, stairs=(), half=()):
                 run.append(s)
                 continue
             # half a course of rock that wears the lawn is the lawn's edge: it stands as the walk's own bank beside it does, or the
-            # edge is torn where a leaning piece meets an upright one (BUG-5e1a7bc1)
-            if not any((m['lo'][0] // 2, m['lo'][1] // 2) in slopes for m in run) and all(m.get('high_role') == 'grass' and m.get('low_role') != 'bed' and m['high'] - m['low'] <= LEDGE + EDGE for m in run):
+            # edge is torn where a leaning piece meets an upright one (BUG-5e1a7bc1). Down the side of a lawn it leans still: the
+            # camera looks north, and an upright face there is a hair's line where FireRed draws the ledge
+            if run[0]['turn'] in (0, 180) and not any((m['lo'][0] // 2, m['lo'][1] // 2) in slopes for m in run) and all(m.get('high_role') == 'grass' and m.get('low_role') != 'bed' and m['high'] - m['low'] <= LEDGE + EDGE for m in run):
                 for m in run:
                     m['rock'] = False
                 run = [s]

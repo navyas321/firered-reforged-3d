@@ -1473,6 +1473,15 @@ def test_a_lawn_s_edge_of_rock_cells_and_walks_stands_one_way_and_a_tall_face_le
     assert any(s['rock'] and s['lean'] > 0 for s in made_ground.sides(tall, {})), 'a cliff still slopes'
 
 
+def test_a_ledge_that_runs_down_a_lawn_s_side_shows_from_play_s_view():
+    """Two Island, Four Island, Water Path: FireRed's ledges run on down the side of a lawn; ours stood upright there, faces the camera sees
+    edge on: a hair's line or nothing where the ledge is (BUG-5e1a7bc1)."""
+    zone = dict(kind='town', cells=['..#..'] * 3, walls=['  r  '] * 3, floor=['ggggg'] * 3, floor_kinds={'g': 'grass'},
+                heights=[[31, 31, 81, 81, 81]] * 3)
+    side = [s for s in made_ground.sides(zone, {}) if s['turn'] in (90, 270) and abs(s['line'] - 2) < 0.01]
+    assert side and all(s['rock'] and s['lean'] >= 0.2 for s in side), side
+
+
 def test_the_rock_beside_a_flight_wears_the_ground_of_the_walk_at_its_head():
     """Kindle Road's long stair leaves bare rock: the faces beside it wore the zone's lawn, green shelves cutting across the flight."""
     zone = dict(kind='route', cells=['#.#', '#.#', '#.#', '...'], walls=['r r', 'r r', 'r r', '   '],
