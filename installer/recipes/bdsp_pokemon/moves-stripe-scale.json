@@ -1,0 +1,7 @@
+{
+  "id": "moves-stripe-scale",
+  "areas": ["moves"],
+  "changes": "Brilliant Diamond's trails that scale their picture are drawn with that share of it",
+  "gains": "Bullet Seed with Brilliant Diamond's own effects",
+  "at": "2.2.1"
+}
