@@ -1,0 +1,7 @@
+{
+  "id": "moves-hang-and-trainers",
+  "areas": "all",
+  "changes": "Cards hang from the point their files say, and moves hide and show the trainers as their files say",
+  "gains": "Hit marks, teeth and bursts sit where Let's Go draws them, and Bulk Up, Spore and Helping Hand play",
+  "at": "2.2.2"
+}

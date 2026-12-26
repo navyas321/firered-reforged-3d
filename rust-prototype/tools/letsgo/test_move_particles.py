@@ -1345,3 +1345,50 @@ def test_a_trails_picture_lies_and_starts_as_its_component_turns_it():
     scaled = trail_of(turned=(quarter, 1.0, -0.94))
     assert scaled['trail']['scale'] == [1.0, 0.94] and not scaled.get('unread')
     assert 'scale' not in trail_of(turned=(quarter, 1.0, -1.0))['trail']
+
+
+def test_a_primitive_alpha_of_one_or_red_leaves_the_particles_alpha_out():
+    """`_AlphaPrimitiveChannel` 2 (ONE) puts 1 where the particle's own alpha stood; 1 (R) puts its colour's red there (the names in
+    the shader's keywords; what they do is our reading)."""
+    e = {'own_colours': True, 'alpha': [[0.0, 0.5]], 'tint': [[0.0, 0.8, 1.0, 1.0]], 'tint_alpha': [[0.0, 0.25]], 'tint_alpha_low': [[0.0, 0.0]]}
+    unread = set()
+    bd_particles.words(e, {'_AlphaPrimitiveChannel': 2.0}, unread)
+    assert unread == set() and 'tint_alpha' not in e and 'tint_alpha_low' not in e and e['alpha'] == [[0.0, 0.5]]
+    e = {'own_colours': True, 'tint': [[0.0, 0.8, 1.0, 1.0]], 'tint_alpha': [[0.0, 0.25]]}
+    bd_particles.words(e, {'_AlphaPrimitiveChannel': 1.0}, unread)
+    assert unread == set() and e['tint_alpha'] == [[0.0, 0.8]]
+
+
+def test_an_added_primitive_alpha_of_a_white_particle_makes_it_solid_and_is_unread_otherwise():
+    """`_AlphaPrimitiveExpression` 1 (PLUS): the particle's alpha is added; where that is 1 the sum is never under 1."""
+    e, unread = {'own_colours': True}, set()
+    bd_particles.words(e, {'_AlphaPrimitiveExpression': 1.0}, unread)
+    assert unread == set() and e['solid'] is True
+    e = {'own_colours': True, 'tint': [[0.0, 1.0, 1.0, 1.0]], 'tint_alpha': [[0.0, 0.25]]}
+    bd_particles.words(e, {'_AlphaPrimitiveExpression': 1.0}, unread)
+    assert unread == {'primitive alpha'}
+    # With no custom data the particle's alpha is the alpha itself: what would stand in its place is not read.
+    e, unread = {'alpha': [[0.0, 0.5]]}, set()
+    bd_particles.words(e, {'_AlphaPrimitiveChannel': 2.0}, unread)
+    assert unread == {'primitive alpha'}
+
+
+def test_the_reading_of_a_primitive_alpha_can_be_switched_off():
+    from moves import lg_particles
+    on = lg_particles.ON
+    try:
+        lg_particles.ON = on - {'primitive_alpha'}
+        e, unread = {'own_colours': True}, set()
+        bd_particles.words(e, {'_AlphaPrimitiveChannel': 2.0}, unread)
+        assert unread == {'primitive alpha'}
+    finally:
+        lg_particles.ON = on
+
+
+def test_a_cards_hang_is_half_the_offset_word_and_can_be_switched_off(monkeypatch):
+    # 0x0d0 and 0x0d4 beside the toward-eye word: Brilliant Diamond's twin teeth say their `pivot` is half that word.
+    b = block(floats=[(0xd0, 0.5), (0xd4, 1.0)])
+    assert lg_particles.emitter('made', b)['pivot'] == [0.25, 0.5, 0.0]
+    assert 'pivot' not in lg_particles.emitter('made', block())
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'card_hang'})
+    assert 'pivot' not in lg_particles.emitter('made', b)

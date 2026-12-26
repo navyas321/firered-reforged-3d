@@ -87,7 +87,11 @@ def pair_doors(flags, walked, warps, own, ground, own_warps):
 
 def by_rooms(place, zone, opened, walked, zones_of):
     """pair_doors() of a place and its zone: `opened` what its on-load script opens by cell (walks.opened), `zones_of` {FireRed place: its zones}."""
-    flags = {c: o["flag"] for c, o in opened.items() if "flag" in o}
+    sides = {}
+    for o in opened.values():
+        sides.setdefault(o.get("flag"), set()).add(o.get("set"))
+    # a key opens its doors and no others; a flag that opens some as it shuts the rest is a switch's (the Mansion's statues), laid as gates
+    flags = {c: o["flag"] for c, o in opened.items() if "flag" in o and len(sides[o["flag"]]) == 1}
     ground = {(x, z) for z, row in enumerate(zone.get("cells", ())) for x, c in enumerate(row) if c in ".~"}
     named_by = {z: m for m, zones in zones_of.items() for z in zones}
     own_warps = [(tuple(c), named_by.get(d["to"], d["to"])) for d in zone.get("doors", ()) for c in d["cells"]]

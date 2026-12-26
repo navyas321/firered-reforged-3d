@@ -35,6 +35,8 @@ use std::collections::VecDeque;
 pub(super) enum Act {
     /// The attacker plays its own clip.
     Attack { side: usize, class: AttackClass, at_self: bool, move_id: String },
+    /// A body plays one of its model's clips, asked by the move's own file.
+    Clip { side: usize, clip: usize },
     /// The target plays its hurt clip (and the camera shakes).
     Hit { side: usize },
     /// The Pokemon plays its faint clip and stays down.
@@ -1536,6 +1538,8 @@ pub(super) struct Player {
     look_view: Option<Option<View>>,
     /// The attack clip of a move played as its game made it, waiting for its frame: the look's serial, its seconds, the act.
     attack_later: Option<(u32, f32, Act)>,
+    /// The other body's clip that a made move asks for, at its own time.
+    clip_later: Option<(u32, f32, Act)>,
     pub taken: u32,
     /// A hit landed (the camera shakes), counting up.
     pub shake_serial: u32,
@@ -2205,6 +2209,8 @@ impl Player {
                 }
                 self.look = Some(Look { serial: self.look_serial, side, target, move_id, at_self, charging, turn, t: 0., length, row_length, hit_secs, delay });
                 self.attack_later = late.map(|act| (self.look_serial, attack_secs, act));
+                let other = if at_self { side } else { target };
+                self.clip_later = made.and_then(|m| m.slot_clip(turn, 1)).map(|(secs, clip)| (self.look_serial, secs, Act::Clip { side: other, clip }));
             }
             // A critical hit or the hit that ends the battle (MO-22): the hold, a push in on the target and a ring of dust (FULL only).
             Beat::Moment(kind) => {
@@ -2244,6 +2250,8 @@ impl Player {
                 }
                 match &act {
                     Act::Attack { side, .. } => self.view = Some(View::Side(*side)),
+                    // The move's own camera and view stand.
+                    Act::Clip { .. } => {}
                     Act::Hit { side } => {
                         self.hit_at = Some(self.wall);
                         self.view = Some(View::Main);
@@ -2442,6 +2450,13 @@ impl Player {
             match self.look.as_ref().filter(|l| l.serial == serial).map(|l| l.delay <= 0. && l.t >= secs) {
                 Some(true) => self.apply(Beat::Act(act)),
                 Some(false) => self.attack_later = Some((serial, secs, act)),
+                None => {}
+            }
+        }
+        if let Some((serial, secs, act)) = self.clip_later.take() {
+            match self.look.as_ref().filter(|l| l.serial == serial).map(|l| l.delay <= 0. && l.t >= secs) {
+                Some(true) => self.apply(Beat::Act(act)),
+                Some(false) => self.clip_later = Some((serial, secs, act)),
                 None => {}
             }
         }

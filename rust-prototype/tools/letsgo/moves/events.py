@@ -54,7 +54,7 @@ def shape(stem, move, data):
     steps = []
     for step in move['steps']:
         do = step['do']
-        if do in ('sound', 'cry', 'motion', 'camera_file', 'away', 'trainer_place', 'particle_follow_model') or do.startswith('model'):
+        if do in ('sound', 'cry', 'motion', 'camera_file', 'away', 'trainer_place', 'trainer_seen', 'particle_follow_model') or do.startswith('model'):
             continue
         # The camera of a return is its baked view; a start's is the battle's view too.
         if do.startswith('camera') and stem != 'ee630' or do.startswith('particle') and step.get('handle') not in particles:

@@ -1,0 +1,7 @@
+{
+  "id": "moves-trainer-other",
+  "areas": ["moves"],
+  "changes": "Moves hide and show the trainers, clear the field fog, and set the models as their files say",
+  "gains": "More moves from Brilliant Diamond are played as that game draws them",
+  "at": "2.2.2"
+}

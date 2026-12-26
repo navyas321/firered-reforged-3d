@@ -16,23 +16,48 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode};
 use firered_native_prototype::made_move::{self, Anchor, Blend, Combine, Look, Shot};
 
-/// The game's numbers for a Pokemon's points that Let's Go's models name. No file of either game says which number is which
-/// name: 2 is the mouth (every voice and breath starts there); 4 over the head (powders and stones fall from it), 5 the middle of
-/// the body (what a hit lands on), 6 the head (a headbutt, a slap) and 7 the eyes (every glare and glance) are read from the
-/// moves that name them.
-const POINTS: [(u32, &str); 5] = [(2, "EffMouth01"), (4, "EffOverHead01"), (5, "EffCenter01"), (6, "EffHeadCenter01"), (7, "EffEye01")];
+/// The game's numbers for a Pokemon's points: each with the bone of the game's own name for it (Brilliant Diamond's
+/// `SEQ_DEF_NODE`: 2 SHOOT, 3 WAIST, 4 HEAD, 5 FRONT, 6 FACE, 7 EYE, 8 MOUTH, 9 HORN, 10 TAIL, 11 and 12 the hands, 13 and 14 the
+/// feet, 15 CENTER; Let's Go's files use the same numbers) and the bone it takes where the model holds none of that name ("": it
+/// is taken by height). 0 (the ground under it) is by height alone: a floating model's `Origin` floats with it.
+const POINTS: [(usize, &str, &str); 14] = [
+    (2, "EffShoot01_01", "EffMouth01"), (3, "Waist", ""), (4, "Head", "EffOverHead01"), (5, "EffFront01", "EffCenter01"),
+    (6, "", "EffHeadCenter01"), (7, "EffEye01", ""), (8, "EffMouth01", ""), (9, "EffHorn01", ""), (10, "EffTail01", ""),
+    (11, "EffHand01", ""), (12, "EffHand02", ""), (13, "EffFoot01", ""), (14, "EffFoot02", ""), (15, "EffCenter01", ""),
+];
 
-/// The number of the point a model's node is named for.
-fn point_of(name: &str) -> Option<usize> {
-    POINTS.iter().find(|p| p.1 == name).map(|p| p.0 as usize)
+/// The one switch of the table's names: off, each number takes only the bone it took before.
+const GAMES_NAMES: bool = true;
+
+/// A model's node, `value` of it kept at each number it stands for: the game's name for the number goes ahead of the bone it took
+/// before (`by_name` holds which numbers have theirs). The numbers it was taken for.
+fn take<T: Copy>(at: &mut [Option<T>; 16], by_name: &mut [bool; 16], name: &str, value: T) -> Vec<usize> {
+    let mut taken = Vec::new();
+    for &(n, own, before) in &POINTS {
+        let named = GAMES_NAMES && name == own;
+        if named || (name == before && !by_name[n]) {
+            (at[n], by_name[n]) = (Some(value), by_name[n] || named);
+            taken.push(n);
+        }
+    }
+    taken
 }
 
 /// A Pokemon's point in the world: `spot` where it stands, `side` whose it is, `height` its model's, `own` where its model's own
 /// point of that number is now (none: the model names no such point, or the caller wants a point that holds still).
 pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32, own: Option<Vec3>) -> Anchor {
     let ahead = battle_stage::facing(side) * Vec3::Z;
+    let yaw = ahead.x.atan2(ahead.z);
+    if node & made_move::SIZE != 0 {
+        return Anchor { pos: [0., body_measure(height), 0.], yaw };
+    }
     let at = own.unwrap_or(spot + Vec3::Y * (height * node_height(node)));
-    Anchor { pos: at.to_array(), yaw: ahead.x.atan2(ahead.z) }
+    Anchor { pos: at.to_array(), yaw }
+}
+
+/// What a length sized by a body is times: the body's height in metres (a reading that one picture of the real game fits).
+fn body_measure(height: f32) -> f32 {
+    height
 }
 use std::collections::HashMap;
 
@@ -45,7 +70,7 @@ pub(super) struct HeldHead {
 
 impl HeldHead {
     /// `named`: the model's points as they stand now; taken at a look's first frame only.
-    fn hold(&mut self, serial: u32, named: [Option<Vec3>; 8]) {
+    fn hold(&mut self, serial: u32, named: [Option<Vec3>; 16]) {
         if self.look != Some(serial) {
             (self.look, self.at) = (Some(serial), [named[2], named[6]]);
         }
@@ -89,6 +114,14 @@ const GAME_LENS_DEGREES: f32 = 34.5;
 /// Where the camera stands, what it looks at and its lens for a move's shot; the battle's own (`own`) with none.
 fn shot_pose(shot: Option<Shot>, anchor: impl Fn(usize, u32) -> Anchor, own: (Vec3, Vec3, f32)) -> (Vec3, Vec3, f32) {
     shot.map_or(own, |s| {
+        // (a sized shot's place and look are times the body it is placed by)
+        let s = if s.node & made_move::SIZE != 0 {
+            let s = Shot { node: s.node & !made_move::SIZE, ..s };
+            let size = made_move::body_size(&anchor, s.who);
+            Shot { eye: s.eye.map(|v| v * size), look: s.look.map(|v| v * size), ..s }
+        } else {
+            s
+        };
         // Who 2: between the two, facing as the user does (`camera_spot`).
         let a = if s.who == 2 {
             let (user, target) = (anchor(0, s.node), anchor(1, s.node));
@@ -531,14 +564,13 @@ pub(super) fn draw(
         if catalog.has(&key) { catalog.float_height(&key) } else { 0. }
     });
     // Beside each point the way its node faces (its own forward in the model's file).
-    let mut ways = [[None; 8]; 2];
+    let mut ways = [[None; 16]; 2];
     let mut who = 0;
     let points = sides.map(|b| {
-        let mut at = [None; 8];
+        let (mut at, mut by_name) = ([None; 16], [false; 16]);
         if let Some((root, _)) = pokemon.iter().find(|(_, ch)| ch.battle_side() == Some(b) && !ch.is_trainer()) {
             for (name, place) in parts.iter_descendants(root).filter_map(|e| bones.get(e).ok()) {
-                if let Some(n) = point_of(name.as_str()) {
-                    at[n] = Some(place.translation());
+                for n in take(&mut at, &mut by_name, name.as_str(), place.translation()) {
                     ways[who][n] = Some(place.rotation() * Vec3::Z);
                 }
             }
@@ -573,7 +605,7 @@ pub(super) fn draw(
     let stage = m.stage(frame, anchor);
     for (_, mut ch) in &mut pokemon {
         let who = ch.battle_side().and_then(|b| sides.iter().position(|&s| s == b));
-        let wanted = (who.map_or(1., |w| stage.speed[w]), who.map_or(0., |w| stage.turn[w][0]), ch.is_trainer() && !stage.trainers);
+        let wanted = (who.map_or(1., |w| stage.speed[w]), who.map_or(0., |w| stage.turn[w][0]), ch.trainer_side().is_some_and(|side| !stage.trainers || !stage.trainer_seen[usize::from(side != sides[0] & 1)]));
         if (ch.pace, ch.lean, ch.veiled) != wanted {
             (ch.pace, ch.lean, ch.veiled) = wanted;
         }
@@ -817,7 +849,10 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             // A wearing picture: which way (2 once, 3 four times over) and the alpha that multiplies what is left, in 64ths.
             let worn_as: [u8; 2] = s.erode.map_or([0, 0], |[times, fade]| [if times > 1. { 3 } else { 2 }, (fade.clamp(0., 3.9) * 64.).round() as u8]);
             // A sliding picture's place, in steps of a 64th of it: one material for each step it stands at.
-            let lie = s.lie.unwrap_or([[1., 1., 0., 0.]; 2]);
+            let mut lie = s.lie.unwrap_or([[1., 1., 0., 0.]; 2]);
+            if picture.second.is_some() && s.lie.is_some() && light.is_none() && emitter.places.is_empty() {
+                lie[1] = made_move::second_lie(lie[1], picture.wraps(), emitter.mesh.is_some());
+            }
             let (third, turns) = s.apart.unwrap_or(([1., 1., 0., 0.], [0.; 3]));
             let stands: [i16; 15] = std::array::from_fn(|i| {
                 let v = match i {
@@ -1252,7 +1287,7 @@ mod tests {
         use super::HeldHead;
         use bevy::prelude::Vec3;
         let (mouth, head) = (Vec3::new(0., 2.06, 0.33), Vec3::new(0., 2.4, 0.2));
-        let mut named = [None; 8];
+        let mut named = [None; 16];
         (named[2], named[6], named[5]) = (Some(mouth), Some(head), Some(Vec3::ONE));
         let mut held = HeldHead::default();
         held.hold(1, named);
@@ -1263,7 +1298,7 @@ mod tests {
         assert_eq!(held.point(2), Some(mouth), "the same look: it rode the idle");
         held.hold(2, named);
         assert_eq!(held.point(2), Some(mouth + Vec3::Y * 0.2), "a new look takes the point anew");
-        held.hold(3, [None; 8]);
+        held.hold(3, [None; 16]);
         assert_eq!(held.point(2), None, "a model that names none keeps the share and its hover");
     }
 
@@ -1588,8 +1623,23 @@ mod tests {
         let (spot, own) = (Vec3::new(1., 0., 2.), Vec3::new(1., 1.6, 0.9));
         assert_eq!(anchor_at(spot, 0, 2., 2, Some(own)).pos, own.to_array());
         assert_eq!(anchor_at(spot, 0, 2., 2, None).pos, [1., 1.3, 2.]);
-        let names = ["EffMouth01", "EffOverHead01", "EffCenter01", "EffHeadCenter01", "EffEye01", "EffTail01"];
-        assert_eq!(names.map(point_of), [Some(2), Some(4), Some(5), Some(6), Some(7), None]);
+        // A made-up skeleton with a bone of every name: each number takes the bone of the game's own name for it (SEQ_DEF_NODE: 2
+        // SHOOT, 3 WAIST, 4 HEAD, 5 FRONT, 7 EYE, 8 MOUTH, 9 HORN, 10 TAIL, 11 to 14 the hands and feet, 15 CENTER).
+        let all = ["Origin", "Waist", "Head", "EffMouth01", "EffShoot01_01", "EffOverHead01", "EffFront01", "EffHeadCenter01", "EffEye01",
+                   "EffHorn01", "EffTail01", "EffHand01", "EffHand02", "EffFoot01", "EffFoot02", "EffCenter01"];
+        let taken = |bones: &[&'static str]| {
+            let (mut at, mut by_name) = ([None; 16], [false; 16]);
+            for name in bones {
+                take(&mut at, &mut by_name, name, *name);
+            }
+            at
+        };
+        assert_eq!(taken(&all), [None, None, Some("EffShoot01_01"), Some("Waist"), Some("Head"), Some("EffFront01"), Some("EffHeadCenter01"), Some("EffEye01"),
+                                 Some("EffMouth01"), Some("EffHorn01"), Some("EffTail01"), Some("EffHand01"), Some("EffHand02"), Some("EffFoot01"),
+                                 Some("EffFoot02"), Some("EffCenter01")]);
+        // A skeleton without the bone of the game's name keeps the bone the number took before, in whichever order they stand.
+        let old = taken(&["EffOverHead01", "EffCenter01", "EffMouth01"]);
+        assert_eq!((old[2], old[4], old[5], old[15]), (Some("EffMouth01"), Some("EffOverHead01"), Some("EffCenter01"), Some("EffCenter01")));
     }
 }
 
@@ -1708,5 +1758,19 @@ mod view_fade_tests {
         let whole = super::made_move::MeshData { alpha: Vec::new(), ..data };
         assert_eq!(colours_of(&super::particle_mesh(&whole)), vec![[1.; 4]; 3], "a file that gives none: whole, in the same layout");
         assert!(crate::made_material::WGSL.contains("alpha *= in.color.a;"));
+    }
+}
+
+#[cfg(test)]
+mod by_size_tests {
+    use super::*;
+
+    /// A body 0.5 m high (asked as node 0x200) at the origin: a sized shot's place and look are half as far.
+    #[test]
+    fn a_sized_shot_stands_nearer_a_small_body() {
+        let anchor = |_: usize, node: u32| Anchor { pos: [0., if node == 0x200 { 0.5 } else { 0. }, 0.], yaw: 0. };
+        let of = |node| shot_pose(Some(Shot { who: 1, node, eye: [300., 30., 350.], look: [0., 0., 0.], fov: 30., own: false }), anchor, (Vec3::ZERO, Vec3::ZERO, 1.)).0;
+        let (plain, sized) = (of(5), of(5 | 0x200));
+        assert!((sized - plain * 0.5).length() < 1e-4, "{plain:?} {sized:?}");
     }
 }
