@@ -2658,6 +2658,25 @@ mod tests {
         assert!(beside == Some(Cell(2, 2)) || beside == Some(Cell(1, 3)), "beside the one who stands there, on his own side: {beside:?}");
     }
 
+    /// A walk into a door ends by FireRed's own last step into it, and the one who goes in ahead of him holds the cell below only
+    /// until the two walk (12-26): RED turned into Pallet's lab from the side; One Island's Center is the same scene.
+    #[test]
+    fn a_walk_into_a_door_goes_in_by_its_list_s_last_step() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 255, "movement": 23, "kind": "turn", "steps": ["right", "up"], "ends": [{"from": [1, 1], "to": [2, 0]}]},
+            {"actor": 255, "movement": 27, "kind": "turn", "steps": ["up", "up"], "ends": [{"from": [2, 2], "to": [2, 0]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let goes = |movement: u32, from: Cell, others: &[Cell]| laid.walk_to(&world, "town", 255, movement, from, 3, from, others);
+        for others in [&[][..], &[Cell(2, 1)][..]] {
+            assert_eq!(goes(23, Cell(1, 1), others), Some(vec![EAST, NORTH]), "the lab's door, {others:?}");
+            assert_eq!(goes(27, Cell(2, 2), others), Some(vec![NORTH, NORTH]), "the Center's door, {others:?}");
+        }
+    }
+
     /// The story proof of 12-24 (Three Island's bikers): a short list was replayed through one who stood on its cells.
     #[test]
     fn a_scripted_walk_goes_round_one_who_stands_in_its_way() {
