@@ -548,7 +548,7 @@ def runs_of(sides_, slopes, stairs=(), half=()):
                 continue
             # half a course of rock that wears the lawn is the lawn's edge: it stands as the walk's own bank beside it does, or the
             # edge is torn where a leaning piece meets an upright one (BUG-5e1a7bc1)
-            if all(m['high_role'] == 'grass' and m['low_role'] != 'bed' and m['high'] - m['low'] <= LEDGE + EDGE for m in run):
+            if not any((m['lo'][0] // 2, m['lo'][1] // 2) in slopes for m in run) and all(m.get('high_role') == 'grass' and m.get('low_role') != 'bed' and m['high'] - m['low'] <= LEDGE + EDGE for m in run):
                 for m in run:
                     m['rock'] = False
                 run = [s]
