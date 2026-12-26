@@ -1707,7 +1707,6 @@ mod view_fade_tests {
 #[cfg(test)]
 mod by_size_tests {
     use super::*;
-    use crate::made_move::{Anchor, Shot};
 
     /// A body 0.5 m high (asked as node 0x200) at the origin: a sized shot's place and look are half as far.
     #[test]
