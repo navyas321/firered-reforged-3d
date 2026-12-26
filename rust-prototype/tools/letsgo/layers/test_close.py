@@ -1130,3 +1130,33 @@ def test_a_bridge_s_line_and_a_diagonal_barrier_lose_no_cell_to_a_later_step():
     layer = {"zone": "z", "firered": "a", "cells": {"warp:1,2": [1, 2], "trigger:1,1": [1, 1]}, "triggers": [{"events": ["trigger:1,1"], "cells": [list(c) for c in bridge]}]}
     close.trim_lines(maps, zones, layer)
     assert layer["triggers"][0]["cells"] == bridge
+
+
+def test_a_trainer_a_pass_after_the_turning_walls_off_is_turned_at_the_end(tmp_path, monkeypatch):
+    """Route 17's and Rocket Hideout B4F's trainer (Fixer 3, 12-25): rocks and room walls are laid after the trainers were turned."""
+    import json
+
+    import held
+    import parted
+
+    (tmp_path / "zones").mkdir()
+    (tmp_path / "layers").mkdir()
+    (tmp_path / "zones" / "z.json").write_text('{"zone": "z", "cells": [".....", ".....", "....."]}')
+    (tmp_path / "layers" / "z.json").write_text('{"zone": "z", "firered": "made", "cells": {"npc:1": [2, 1]}, "faces": {"npc:1": "north"}}')
+    monkeypatch.setattr(held, "leaks", lambda *a, **k: {})
+    monkeypatch.setattr(held, "story_leaks", lambda *a: [])
+    monkeypatch.setattr(parted, "keep", lambda maps, zones, layers: layers[0].setdefault("blocked", []).append({"cell": [2, 0], "what": "rock"}))
+    place = {"id": "made", "tiles": [[0] * 5] * 3, "cells": [0] * 15, "behaviors": [0] * 15, "signs": [], "coords": [], "warps": [],
+             "npcs": [{"local_id": 1, "at": [2, 1], "movement": "MOVEMENT_TYPE_FACE_LEFT", "trainer_sight": "2", "graphics": "OBJ_EVENT_GFX_BOY"}]}
+    close.lay(str(tmp_path), {"made": place})
+    layer = json.loads((tmp_path / "layers" / "z.json").read_text())
+    assert layer["cells"]["npc:1"] == [2, 1] and layer["faces"] == {"npc:1": "west"}
+
+
+def test_a_tree_a_row_clears_is_taken_back_and_no_other():
+    """Vermilion (checker, 12-25 18:08): the small cut tree grew into a tree of ours that holds no way."""
+    from types import SimpleNamespace
+
+    layer = {"zone": "z", "cells": {}, "trees": [[3, 3], [4, 4]], "blocked": [{"cell": [3, 3], "what": "tree"}, {"cell": [4, 4], "what": "tree"}]}
+    close.keep_rowed([layer], SimpleNamespace(files={"z": {"rows": [{"clear": [[3, 3]], "why": "holds nothing"}]}}))
+    assert layer["trees"] == [[4, 4]] and layer["blocked"] == [{"cell": [4, 4], "what": "tree"}]

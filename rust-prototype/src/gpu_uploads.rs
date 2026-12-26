@@ -45,6 +45,9 @@ pub struct GpuUploads {
     pub busy: bool,
     /// Materials in use by drawn meshes that the render world has not prepared (a picture of theirs is not on the GPU: `RetryNextUpdate`).
     pub unprepared: usize,
+    /// Materials of every kind the render world holds prepared: what one frame has more than the last says how many it prepared
+    /// (`crossing_log`; a log only).
+    pub prepared: usize,
     /// Views (a smoke run: all of them) whose last frame did not draw every mesh they show (a pipeline not made yet), plus one while any
     /// pipeline of any kind (a shadow's, a prepass's) is still queued or being made.
     pub unmade: usize,
@@ -232,6 +235,7 @@ fn report(mut main: ResMut<MainWorld>, last: Res<LastPrepare>, drawn: Res<LastDr
         uploads.extracts += 1;
         uploads.busy = last.busy;
         uploads.unprepared = unprepared;
+        uploads.prepared = prepared.iter().count();
         uploads.unmade = unmade;
         uploads.loading = loading;
         uploads.failed = never.len();

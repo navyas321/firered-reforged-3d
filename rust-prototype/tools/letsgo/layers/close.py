@@ -998,6 +998,17 @@ def walked_round(maps, zones, layers, gates):
     return [(place, kind, "%s (%d in all)" % (lines[0], len(lines))) for (place, kind), lines in found.items() if lines]
 
 
+def turned_to_floor(layer, place, zone):
+    """A trainer whose face looks at no floor, by every wall, stand and person the layer holds now, is turned (anchors.turns)."""
+    walked = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"} | {tuple(c) for c in layer.get("open", [])}
+    held = [tuple(c) for c in layer.get("stands", []) + layer.get("trees", [])] + [tuple(b["cell"]) for b in layer.get("blocked", [])]
+    held += [tuple(c) for g in layer.get("gates", []) if g.get("shut") for c in g["cells"]] + [tuple(d["cell"]) for d in layer.get("doors_made", [])]
+    spots = {s["id"]: s for s in zone.get("spots", [])}
+    for ident, way in anchors.turns(place, {k: tuple(v) for k, v in layer["cells"].items()}, walked - set(held),
+                                    {i: layer.get("faces", {}).get(i) or spots.get(layer.get("spots", {}).get(i), {}).get("facing") for i in layer["cells"]}):
+        layer.setdefault("faces", {})[ident] = way
+
+
 def seen_again(layer, place, zone, holders=()):
     """A trainer this step's walls and moves left looking into one of them goes to floor he sees (anchors.seeing, which the plan ran
     before them). `holders`: who holds a way stays."""
@@ -1021,9 +1032,7 @@ def seen_again(layer, place, zone, holders=()):
     cells = {k: tuple(v) for k, v in layer["cells"].items() if not k.startswith("trigger")}
     for ident in anchors.unblocked(place, cells, floor - {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "~"}):
         layer["cells"][ident] = list(cells[ident])
-    for ident, way in anchors.turns(place, {k: tuple(v) for k, v in layer["cells"].items()}, floor,
-                                    {i: layer.get("faces", {}).get(i) or spots.get(layer.get("spots", {}).get(i), {}).get("facing") for i in layer["cells"]}):
-        layer.setdefault("faces", {})[ident] = way
+    turned_to_floor(layer, place, zone)
     for ident in anchors.underfoot_found(place, cells, floor):
         layer["cells"][ident] = list(cells[ident])
     for ident in spun.seen_all(place, cells, walked - {tuple(c) for c in held}, zone_form.movers([s for s in zone.get("spots", []) if s.get("kind") == "mover"]).movers,
@@ -1038,9 +1047,14 @@ def seen_again(layer, place, zone, holders=()):
 
 
 def keep_rowed(layers, table):
-    """Who a zone's row says stays does so: the widening takes a holder into its gap, and the way past him is judged without it."""
+    """Who a zone's row says stays does so: the widening takes a holder into its gap, and the way past him is judged without it.
+    A row {"clear": [cells]} takes back what the widening laid there."""
     for layer in layers:
         for row in table.files.get(layer["zone"], {}).get("rows", ()):
+            gone = [list(c) for c in row.get("clear", ())]
+            if gone:
+                layer["trees"] = [c for c in layer.get("trees", []) if list(c) not in gone]
+                layer["blocked"] = [b for b in layer.get("blocked", []) if list(b["cell"]) not in gone]
             if row.get("stays") and row["event"] in layer["cells"]:
                 layer["cells"][row["event"]] = list(row["cell"])
 
@@ -1186,6 +1200,12 @@ def lay(world, maps, field=None, hand=None, only=None):
         if seats:
             ground = {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "."} - {tuple(b["cell"]) for b in layer.get("blocked", [])}
             anchors.reseat(place, layer["cells"], layer["named"], seats, ground)
+    for layer in mine:  # the passes above lay rocks, trees and room walls, and move people: the faces are read once more
+        turned_to_floor(layer, maps[layer["firered"]], zones[layer["zone"]])
+        place = maps[layer["firered"]]
+        if field and layer.get("walks"):
+            walked = {(x, z) for z, row in enumerate(zones[layer["zone"]]["cells"]) for x, c in enumerate(row) if c == "."} - {tuple(b["cell"]) for b in layer.get("blocked", [])}
+            walks.restand(layer["walks"], walks.read(place, field).walks, layer["cells"], {n["local_id"]: tuple(n["at"]) for n in place.get("npcs", [])}, walked)
     if only is None:      # a report of the whole world
         left += walked_round(maps, zones, layers, gates)
     for name, data in files.items():

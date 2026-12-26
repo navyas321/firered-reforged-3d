@@ -518,6 +518,7 @@ def lay(found, place, zone, plan, rows=()):
     # Where the lines that turn him want two cells (Viridian's tutorial, triggers on both sides of the man), he stays where he lies.
     faced = {cell: want for cell, (want, *more) in wants.items() if not more and want in walked}
     boats = {n["local_id"] for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith(("SEAGALLOP", "SS_ANNE"))}
+    by_row = {tuple(r["named"]): tuple(r["to"]) for r in rows if "named" in r}  # where a row says a cell a script names lies: a walk from it starts there too
     reached = {}  # (actor, movement, FireRed's start) -> the made cell that walk ends on: where its script's next walk of him starts
     out = {}
     waiting, order = list(range(len(found.walks))), []
@@ -548,7 +549,7 @@ def lay(found, place, zone, plan, rows=()):
         for start, end in pairs:
             stood = stands.get(tuple(start))
             off = past(start)
-            a = stood or faced.get(tuple(start)) or _laid(start, events, plan, walked, 1 << 20 if off else NEAR)
+            a = stood or by_row.get(tuple(start)) or faced.get(tuple(start)) or _laid(start, events, plan, walked, 1 << 20 if off else NEAR)
             stays = tuple(end) == tuple(start)  # up and down again (the Day Care man): he stays on his cell, shut or not
             if stays and a is not None:
                 b = a
@@ -600,10 +601,29 @@ def lay(found, place, zone, plan, rows=()):
         for k in ("after", "by", "also", "faces", "turns"):
             laid.pop(k, None)
         out[index] = laid
-    by_row = {tuple(r["named"]): tuple(r["to"]) for r in rows if "named" in r}
     # He cannot then be laid beside both: the walk says so, and the game closes the one cell left between them.
     for index, walk in enumerate(found.walks):
         if walk.get("turns") and any(len(wants.get(cell, ())) > 1 for cell, _ in walk.get("faces", ())):
             out[index]["turned_beside"] = True
     named = together([[c[0], c[1], *z] for c in sorted(set(found.named) | cracking(place)) for z in [by_row.get(c) or faced.get(c) or _laid(c, events, plan, walked, 1 << 20)] if z is not None])
     return Laid([out[i] for i in sorted(out)], named, sorted(set(faults)))
+
+
+def restand(laid, theirs, cells, templates, walked):
+    """A list the script plays from where FireRed's object stands starts on the cell the walker holds here, whatever pass moved him
+    after the walks were laid (`theirs`: the scripts' walks, FireRed's cells). Changes `laid`."""
+    for walk in laid:
+        who, own = walk["actor"], templates.get(walk["actor"])
+        cell = cells.get("npc:%d" % who)
+        if who in (PLAYER, CAMERA) or cell is None or len(walk.get("ends", ())) != 1:
+            continue
+        pairs = [p for w in theirs if w["actor"] == who and w.get("movement") == walk.get("movement") for p in w["ends"]]
+        end = walk["ends"][0]
+        if {tuple(s) for s, _ in pairs} != {own} or end["from"] == list(cell):
+            continue
+        to = end["to"]
+        step = [b - a for a, b in zip(*pairs[0])] if len(set(pairs)) == 1 else None
+        near = step and (cell[0] + step[0], cell[1] + step[1])
+        if step and (walk.get("kind") == "short" or step == [0, 0]) and (step == [0, 0] or near in walked):
+            to = list(near)
+        walk["ends"] = [{"from": list(cell), "to": to}]
