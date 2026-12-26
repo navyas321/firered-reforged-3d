@@ -3311,6 +3311,33 @@ def test_wall_cells_side_by_side_are_one_length(tmp_path):
     assert [(r['model'], r['at'], r['turn']) for r in out] == [('pieces/dress_wall-4.glb', [3.0, 0.0, 1.5], 0), ('pieces/dress_wall-2.glb', [4.5, 0.0, 3.0], 90)]
 
 
+def test_a_room_s_wall_with_walked_floor_north_of_it_stands_low_enough_to_be_seen_over(tmp_path):
+    """RED stood behind our own block in the Rocket Hideout B4F and the Mansion 2F: a wall FireRed draws across a room hides him to the knee at
+    most (made_rooms.PARTITION). A wall anyone can stand behind is that low all along: two heights in one wall read as steps (BUG-20759543)."""
+    (tmp_path / 'models').mkdir()
+    materials = [dict(name='wall02')]
+    body = json.dumps(dict(materials=materials, accessors=[dict(count=6)], meshes=[dict(primitives=[dict(indices=0, material=0)])])).encode()
+    (tmp_path / 'models' / 'silph.glb').write_bytes(struct.pack('<4sIIII', b'glTF', 2, 20 + len(body), len(body), 0x4E4F534A) + body)
+
+    class Pieces:
+        world = str(tmp_path)
+
+        def worn_rule(self, kind, zone, material, length=1):
+            return ('pieces/%s-%d.glb' % (kind, length), set(), 0, True)
+
+        def piece(self, *a):
+            return None
+    room = dict(zone='silph', kind='room', source=dict(room='t011r04/t011r0405_00'), cells=['###..#', '......', '......'])
+    rows = [dict(cell=[x, 1], what='wall') for x in range(1, 5)]
+    out, _ = make_zone.made_blocked(rows, room, Pieces(), print)
+    low = round(make_zone.made_rooms.PARTITION / 1.2, 4)
+    assert [(r['at'][0], r['model'], r['scale']) for r in out] == [(3.0, 'pieces/dress_wall-4.glb', [1, low, 1])], 'one run, one height'
+    # an arm of the same wall nobody stands behind is as low; a wall apart with nobody behind it keeps the block's height
+    rows = [dict(cell=c, what='wall') for c in ([4, 1], [4, 2], [1, 0])]
+    out, _ = make_zone.made_blocked(rows, room, Pieces(), print)
+    assert sorted((r['at'][0], r['at'][2], r['scale'][1]) for r in out) == [(1.5, 0.5, 1), (4.5, 2.0, low)]
+
+
 def test_a_mesh_s_vertices_stood_at_once_are_the_same_numbers_to_the_last_bit():
     """One at a time through every part of the chain was a fifth of the model step."""
     bones = [dict(parent=-1, scale=(1.3, 0.7, 2.1), rot=(0.4, -1.1, 0.25), trans=(10.5, -3.0, 0.125)),
