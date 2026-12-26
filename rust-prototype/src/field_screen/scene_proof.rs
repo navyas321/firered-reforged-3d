@@ -637,6 +637,33 @@ fn ways_in(map: &firered_native_prototype::Map, to: Cell, stand: &std::collectio
 /// What a move of the party takes out of the way.
 const GIVES_WAY: [&str; 3] = ["CUT_TREE", "ROCK_SMASH_ROCK", "PUSHABLE_BOULDER"];
 
+/// Whether one of the map's people stays in a walk's way: one who does not wander, unless he is taken up on the way (a thing on the
+/// floor, and the foe that looks like one, both cleared by the press that meets them).
+fn stands_in_the_way(graphics: &str, movement: u8) -> bool {
+    (0x07..=0x0a).contains(&movement) && !graphics.ends_with("ITEM_BALL")
+}
+
+/// Ways there are, and none of them reaches.
+fn shut(reached: &Reached) -> bool {
+    !reached.all.is_empty() && reached.ways.is_empty()
+}
+
+#[test]
+fn a_ball_on_the_way_is_taken_up_and_a_thing_is_pressed_from_the_side_a_door_reaches() {
+    assert!(stands_in_the_way("OBJ_EVENT_GFX_CUT_TREE", 0x08) && !stands_in_the_way("OBJ_EVENT_GFX_ITEM_BALL", 0x08));
+    assert!(!stands_in_the_way("OBJ_EVENT_GFX_ROCKET_M", 0x02), "one who wanders walks out of the way");
+    // A ball at 2,1 under a room that the door at 4,0 reaches; the pocket south of the ball is shut off.
+    let mut map = firered_native_prototype::Map::empty("room", [".....", "##.##", "##.##"].iter().map(|s| s.to_string()).collect(), Cell(0, 0));
+    map.cells = map.tiles.concat().bytes().map(|b| if b == b'#' { 0x0400 } else { 0 }).collect();
+    map.warps = vec![serde_json::from_value(serde_json::json!({"at": [4, 0], "map": "town", "to": [0, 0], "source_index": 0})).unwrap()];
+    let ball = std::collections::HashSet::from([(2, 1)]);
+    let at = |c: Cell| ways_in(&map, c, &ball);
+    assert!(shut(&at(Cell(2, 2))), "the start FireRed's side gives");
+    let free = |c: Cell| map.terrain_walkable(c) && !ball.contains(&(c.0, c.1)) && !shut(&at(c));
+    let (found, _) = talk_spot(Cell(2, 1), Cell(0, -1), |_| false, |c| map.terrain_walkable(c), free, &[], &[]);
+    assert_eq!(found, Some((Cell(2, 0), Cell(0, 1))));
+}
+
 /// No way at all reaches our start while one reaches FireRed's.
 fn shut_only_on_ours(made: &Reached, firered: &Reached) -> bool {
     made.map == firered.map && !made.all.is_empty() && made.ways.is_empty() && !firered.ways.is_empty()
@@ -1169,7 +1196,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     {
         let (sim, field) = (app.world().resource::<Simulation>(), app.world().resource::<Field>());
         if let Some(map) = sim.world.maps.iter().find(|m| m.id == came.0 && sim.game.map == came.0) {
-            let stand = field.actors.actors.iter().filter(|a| a.present && a.visible && (0x07..=0x0a).contains(&a.object.movement) && a.at != came.1)
+            let stand = field.actors.actors.iter().filter(|a| a.present && a.visible && stands_in_the_way(&a.object.graphics, a.object.movement) && a.at != came.1)
                 .map(|a| (a.at.0, a.at.1)).collect();
             // (what the story opens stands open for the walks: a gate, a quiz door, a card's; a fall arrives where no door is)
             let shut = map;
@@ -1188,7 +1215,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let path = reached.ways.iter().filter(|w| !reached.stopped.contains_key(w.as_str()))
                 .find_map(|w| doors.get(w.as_str())?.iter().find_map(|&d| way_in(map, d, came.1, &stand, &acts)).map(|p| (w.clone(), p)));
             // (the keys meet a gate the scene's own state has shut: such a walk is not pressed)
-            let open_now = |c: &Cell| shut.terrain_walkable(*c) || firered_native_prototype::surfable_behavior(shut.behavior(*c));
+            let open_now = |c: &Cell| (shut.terrain_walkable(*c) || firered_native_prototype::surfable_behavior(shut.behavior(*c)))
+                && !field.actors.actors.iter().any(|a| a.present && a.visible && a.at == *c && a.object.graphics.ends_with("ITEM_BALL"));
             if let Some((from, path)) = path.filter(|p| p.1.len() > 1 && p.1[1..].iter().all(open_now)) {
                 if let Some(at) = self::stand(spec, on).ok().and_then(|(mut other, _)| pressed_in(&mut other, &came.0, &path)) {
                     println!("PROOF WALK OFF {spec} | to be read: the keys pressed from {from} stop at {},{} before the start", at.0, at.1);
@@ -1667,17 +1695,25 @@ fn go_to_the_person(app: &mut App, about: &str) {
         watched.into_iter().chain(boxed).collect()
     };
     let breakable: Vec<Cell> = breakables(app.world().resource::<Field>());
+    let stand: std::collections::HashSet<(i32, i32)> = app.world().resource::<Field>().actors.actors.iter()
+        .filter(|a| a.present && a.visible && stands_in_the_way(&a.object.graphics, a.object.movement)).map(|a| (a.at.0, a.at.1)).collect();
+    let ground = {
+        let sim = app.world().resource::<Simulation>();
+        ground_walked_in(&sim.world, sim.world.map(&sim.game.map), true)
+    };
     let mut sim = app.world_mut().resource_mut::<Simulation>();
     let (from, facing) = (sim.game.position, sim.game.facing);
+    // (a start FireRed's side gives that no door reaches, as a pocket the made floor shuts: pressed from a side one does)
+    let cut_off = shut(&ways_in(&ground, from, &stand));
     // (in front of him, or across a counter, and nobody looks on)
     // (across a counter only: A reaches over no other shut cell)
     let counter = |c: Cell| sim.world.map(&sim.game.map).behavior(c) == firered_native_prototype::MB_COUNTER;
     let faces = from.offset(facing) == there || (from.offset(facing).offset(facing) == there && counter(from.offset(facing)));
-    if faces && !watched.contains(&from) {
+    if faces && !watched.contains(&from) && !cut_off {
         return;
     }
     let map = sim.world.map(&sim.game.map);
-    let free = |c: Cell| map.terrain_walkable(c) && !people.iter().any(|p| p.1 == c);
+    let free = |c: Cell| map.terrain_walkable(c) && !people.iter().any(|p| p.1 == c) && (!cut_off || !shut(&ways_in(&ground, c, &stand)));
     let (found, broken) = talk_spot(there, facing, |c| map.behavior(c) == firered_native_prototype::MB_COUNTER, |c| map.terrain_walkable(c), free, &breakable, &watched);
     let wet = found.is_some_and(|(at, _)| firered_native_prototype::surfable_behavior(map.behavior(at)));
     // (the floor's height is read here: the map is borrowed from the app, which the lines below change)
@@ -1697,6 +1733,10 @@ fn go_to_the_person(app: &mut App, about: &str) {
         (sim.game.position, sim.game.facing, sim.game.elevation) = (near, d, elevation);
         let free = firered_native_prototype::free::Controller::new(&sim.game);
         sim.free = free;
+        // (the start that is judged is the one the press is made from)
+        if cut_off {
+            STOOD.set(ways_in(&ground, near, &stand));
+        }
     }
 }
 
