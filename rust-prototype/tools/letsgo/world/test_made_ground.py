@@ -1432,3 +1432,31 @@ def test_no_face_cell_stands_in_a_three_sided_hole_of_the_rock():
     holes = [c for c, h in high.items() if sum(high.get(n, h) >= h + 0.5 for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1))) >= 3]
     assert not holes, holes
 
+
+def test_a_flight_with_a_shut_cell_at_one_end_climbs_as_the_column_beside_it():
+    """One Island: a sign stone stands at the head of one column of the steps before the Center; that column climbed a whole step more than
+    its neighbours and the flight split in two, with a green gap between (BUG-5e1a7bc1)."""
+    zone = dict(cells=['..#.', '....', '....'], floor=['gg g', 'xxxg', 'gggg'], floor_kinds={'g': 'grass', 'x': 'stairs'},
+                heights=[[131, 131, 131, 0], [106] * 4, [81] * 4])
+    stairs = {(x, 1) for x in range(3)}
+    assert [made_ground.stair_rise(zone, stairs, x, 1) for x in range(3)] == [0.5] * 3
+
+
+def test_a_lawn_s_edge_of_rock_cells_and_walks_stands_one_way_and_a_tall_face_leans():
+    """Two Island: the lawn's edge is walked cells and cells FireRed draws as rock, half a course over the lawn below; the rock ones leaned
+    and the walked ones stood upright, so the edge was torn in short pieces with dark cuts between them (BUG-5e1a7bc1)."""
+    zone = dict(kind='town', cells=['......', '..#...', '......', '......'], walls=['      ', '  r   ', '      ', '      '],
+                floor=['gggggg'] * 4, floor_kinds={'g': 'grass'}, heights=[[81] * 6, [81] * 6, [31] * 6, [31] * 6])
+    south = [s for s in made_ground.sides(zone, {}) if s['turn'] == 0 and abs(s['line'] - 2) < 0.01]
+    assert south and {s['lean'] for s in south} == {0} and not any(s['rock'] for s in south), south
+    tall = dict(zone, heights=[[181] * 6, [181] * 6, [31] * 6, [31] * 6])
+    assert any(s['rock'] and s['lean'] > 0 for s in made_ground.sides(tall, {})), 'a cliff still slopes'
+
+
+def test_the_rock_beside_a_flight_wears_the_ground_of_the_walk_at_its_head():
+    """Kindle Road's long stair leaves bare rock: the faces beside it wore the zone's lawn, green shelves cutting across the flight."""
+    zone = dict(kind='route', cells=['#.#', '#.#', '#.#', '...'], walls=['r r', 'r r', 'r r', '   '],
+                floor=[' r ', ' x ', ' x ', 'sss'], floor_kinds={'r': 'rock', 'x': 'stairs', 's': 'sand', 'g': 'grass'},
+                heights=[[181] * 3, [181, 131, 181], [181, 56, 181], [31] * 3])
+    _, faced = made_ground.rock_field(zone)
+    assert faced and {kind for _, kind in faced.values()} <= {'rock', 'sand'}, faced
