@@ -272,6 +272,8 @@ pub struct Trail {
     pub first: String,
     /// The strip's colour and alpha over its particle's life: the whole strip at the particle's age.
     pub over_life: OverLife,
+    /// How much of the picture the strip shows across it and down it, about its middle (none: the whole of it).
+    pub scale: Option<[f32; 2]>,
 }
 
 /// Keys over a particle's life; none: white.

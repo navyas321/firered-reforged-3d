@@ -1298,5 +1298,6 @@ def test_a_trails_picture_lies_and_starts_as_its_component_turns_it():
                                ((0.0, 1.0, 1.0), None, None), (None, None, None)):
         trail = trail_of(turned=turned)['trail']
         assert (trail.get('lay'), trail.get('first')) == (lay, first), turned
-    scaled = trail_of(turned=(quarter, 1.0, 0.94))
-    assert 'trail picture scale' in scaled['unread'] and bd_particles.holds('trail picture scale')
+    scaled = trail_of(turned=(quarter, 1.0, -0.94))
+    assert scaled['trail']['scale'] == [1.0, 0.94] and not scaled.get('unread')
+    assert 'scale' not in trail_of(turned=(quarter, 1.0, -1.0))['trail']

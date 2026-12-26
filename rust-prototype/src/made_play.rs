@@ -255,6 +255,13 @@ fn ribbon_side(way: Vec3, eye: Vec3) -> Vec3 {
     (n * (a + b) + p * (2. - a - b)).normalize_or_zero()
 }
 
+/// A strip's picture coordinates scaled about the picture's middle (`scale`: of its u and of its v).
+fn scale_picture(mesh: &mut Mesh, scale: [f32; 2]) {
+    if let Some(bevy::mesh::VertexAttributeValues::Float32x2(uv)) = mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0) {
+        uv.iter_mut().for_each(|at| *at = std::array::from_fn(|k| 0.5 + (at[k] - 0.5) * scale[k]));
+    }
+}
+
 /// A trail's strip about its first point, each cross-piece its width wide: a ribbon by its own formula, any other turned to the eye
 /// (`back`: toward it). `across`: the picture's u runs from side to side and its v from head to tail; `from_tail`: the picture's
 /// long way starts at the tail.
@@ -652,7 +659,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         // A mesh lies as it was made and turns about the upright, or as its whole start turn says; a sprite stands as its
         // emitter says (`drawn`).
         let (shape, place) = match &emitter.mesh {
-            _ if strip => (meshes.add(strip_mesh(&s, turned * Vec3::Z, emitter.trail.as_ref().is_some_and(|t| t.lay == "across"), emitter.trail.as_ref().is_some_and(|t| t.facing == "ribbon"), emitter.trail.as_ref().is_some_and(|t| t.first == "tail"))), Transform::from_translation(Vec3::from(s.pos))),
+            _ if strip => ({ let mut laid = strip_mesh(&s, turned * Vec3::Z, emitter.trail.as_ref().is_some_and(|t| t.lay == "across"), emitter.trail.as_ref().is_some_and(|t| t.facing == "ribbon"), emitter.trail.as_ref().is_some_and(|t| t.first == "tail")); if let Some(scale) = emitter.trail.as_ref().and_then(|t| t.scale) { scale_picture(&mut laid, scale); } meshes.add(laid) }, Transform::from_translation(Vec3::from(s.pos))),
             Some(data) => {
                 let rotation = mesh_turn(&emitter.draw, &s, turned, camera.translation - Vec3::from(s.pos));
                 (
@@ -1232,6 +1239,17 @@ mod tests {
         use bevy::prelude::Vec3;
         let s = strip_of([-1., 0., 0.]);
         assert_eq!(points(&super::strip_mesh(&s, Vec3::Z, true, false, true)).0, [[0., 1.], [1., 1.], [0., 0.], [1., 0.]]);
+    }
+
+    /// A trail whose file scales its picture shows that much of it, about its middle: 0.94 down leaves 0.03 at either end.
+    #[test]
+    fn a_trail_with_a_scaled_picture_shows_that_share_of_it() {
+        use bevy::prelude::Vec3;
+        let mut mesh = super::strip_mesh(&strip_of([-1., 0., 0.]), Vec3::Z, true, false, false);
+        super::scale_picture(&mut mesh, [1., 0.94]);
+        for (got, want) in points(&mesh).0.iter().zip([[0., 0.03], [1., 0.03], [0., 0.97], [1., 0.97]]) {
+            assert!((got[0] - want[0]).abs() < 1e-5 && (got[1] - want[1]).abs() < 1e-5, "{got:?} {want:?}");
+        }
     }
 
     /// A ribbon turns by its program's formula (up for the vector the file does not say): flying east, seen 48 degrees down, its

@@ -154,7 +154,7 @@ BLENDS = {(5, 1, 0): ('add', None), (5, 10, 0): ('over', None), (5, 1, 2): ('sub
           (4, 1, 0): ('screen', None), (1, 0, 0): ('over', 'solid'), (1, 10, 0): ('over', 'premultiplied'), (1, 1, 0): ('add', 'solid')}
 # What the reader does not read, by name. HOLDS: the move keeps our look (moves/made.py `lacks`). Every other name is only said.
 HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sheet time', 'sub-emitter', 'trail', 'primitive colour',
-         'primitive alpha', 'alpha expression', 'fresnel', 'starting half turn', 'picture channel', 'trail picture scale')
+         'primitive alpha', 'alpha expression', 'fresnel', 'starting half turn', 'picture channel')
 # The names a material's keywords may carry (the shader's own): these start the ones whose number is read, or asks nothing we miss...
 KEYWORD_STARTS = ('_ALPHAEXPRESSION_', '_ALPHAPRIMITIVE', '_COLORPRIMITIVE', '_ALPHATEXTURE', '_COLORTEXTURE', '_MULTITEXTUREMODE_',
                   '_DISTORTION_', '_FRESNELALPHATYPE_', '_SOFTPARTICLESENABLED_', '_MESHENABLED_', '_MULCOLORENABLED_', '_ALPHATEST_',
@@ -188,10 +188,11 @@ NUMBERS = (('_TexRgbPowRef', (0, 1), 'picture power'), ('_CombinerAnim', (0,), '
 def trail_lay(e, turned):
     """How a trail's picture lies, by the component that turns its first picture (`turned`: its turn in radians, its scale across and
     down). A quarter turn either way lays the picture's long way along the strip ("across"); which end takes its top row is a
-    reading: turned first, then scaled, the picture's start at the head. A scale other than one either way is not drawn."""
+    reading: turned first, then scaled, the picture's start at the head. A scale other than one is the share of the
+    picture the strip shows (`scale`: of its u and of its v)."""
     turn, across, down = turned
     if abs(abs(across) - 1.0) > 0.001 or abs(abs(down) - 1.0) > 0.001:
-        e['unread'].add('trail picture scale')
+        e['trail']['scale'] = [_n(abs(across)), _n(abs(down))]
     quarters = round(turn / (math.pi / 2)) % 4
     if quarters % 2:
         e['trail']['lay'] = 'across'
