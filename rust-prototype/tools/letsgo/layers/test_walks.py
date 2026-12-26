@@ -544,3 +544,11 @@ def test_a_step_from_water_onto_water_ends_on_the_water_one_step_on():
     walk = {"actor": 255, "movement": 0, "label": "Push", "kind": "short", "steps": ["up"], "ends": [((3, 3), (3, 2))]}
     laid = walks.lay(walks.Found([walk], []), fr, zone, plan, [{"named": [3, 3], "to": [3, 3]}])
     assert laid.faults == [] and laid.walks[0]["ends"] == [{"from": [3, 3], "to": [3, 2]}]
+
+
+def test_the_museum_s_aerodactyl_fossil_lies_on_let_s_go_s_case_in_the_west_room():
+    """It was laid on the front door's side of the ticket line, read from the line itself. FireRed reads both fossils in the room one
+    comes to from upstairs: Let's Go's hanging skeleton stands over (3, 5), examined from (3, 6), north of Kabutops' stand at (9, 8)."""
+    with open(os.path.join(os.path.dirname(__file__), "rows", "t003r0101.json"), encoding="utf-8") as f:
+        rows = json.load(f)["rows"]
+    assert {r["event"]: r["cell"] for r in rows if str(r.get("event", "")).startswith("sign:4,")} == {"sign:4,4": [3, 5], "sign:4,7": [9, 8]}
