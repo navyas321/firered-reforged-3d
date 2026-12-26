@@ -223,6 +223,19 @@ impl Sight {
         })
     }
 
+    /// Whether a shot may be shown: at every frame of the eye as drawn, each of `cast` is in the picture (foot, middle and head);
+    /// the eye has room, ground under it and no face between it and the last frame's eye; its lines to each of `cast` pass every
+    /// face and every other of `bodies`; and nothing stands close in the picture.
+    pub fn shot(&self, frames: &[View], cast: &[Stand], bodies: &[Stand], floor: f32) -> bool {
+        frames.iter().enumerate().all(|(i, v)| {
+            cast.iter().all(|one| PARTS.iter().all(|k| in_picture(*v, one.feet + Vec3::Y * one.height * *k)))
+                && self.lens_stands(v.eye, floor)
+                && (i == 0 || !self.crosses(frames[i - 1].eye, v.eye))
+                && self.sees_past(v.eye, cast, &[], bodies, &[])
+                && self.picture_free_over(*v, floor)
+        })
+    }
+
     /// Whether any face that stands over the floor passes `test`.
     fn over_floor(&self, a: Vec3, b: Vec3, by: f32, floor: f32, test: impl Fn(&[Vec3; 3]) -> bool) -> bool {
         self.ids_by(a, b, by).any(|id| {
@@ -290,6 +303,17 @@ pub fn ball_points(spot: Vec3) -> [Vec3; 2] {
 pub fn held_cuts<T: Copy>(found: &[Option<T>], home: T) -> Vec<T> {
     let failed = found.iter().filter(|f| f.is_none()).count();
     found.iter().map(|f| if failed >= 2 { home } else { f.unwrap_or(home) }).collect()
+}
+
+/// Whether `p` lies inside the picture of `view`.
+fn in_picture(view: View, p: Vec3) -> bool {
+    let ahead = (view.look - view.eye).normalize();
+    let right = ahead.cross(Vec3::Y).normalize();
+    let up = right.cross(ahead);
+    let half = (view.lens.to_radians() / 2.).tan();
+    let to = p - view.eye;
+    let far = to.dot(ahead);
+    far > 0. && to.dot(right).abs() <= far * half * ASPECT && to.dot(up).abs() <= far * half
 }
 
 /// The ends of the 15 lines through the picture, each `PICTURE_FREE` from the eye.
@@ -445,6 +469,24 @@ mod tests {
         assert_eq!(held_cuts(&[Some(1), None, Some(3)], 0), [1, 0, 3]);
         assert_eq!(held_cuts(&[Some(1), None, None], 0), [0, 0, 0]);
         assert_eq!(held_cuts(&[Some(1), Some(2), Some(3)], 0), [1, 2, 3]);
+    }
+
+    #[test]
+    fn a_clip_whose_frame_3_lies_inside_a_fir_is_not_shown() {
+        let cast = [mon(1.6, 0.6), mon(-2.2, 0.7)];
+        let frames: Vec<View> = (0..13).map(|i| View { eye: EYE + Vec3::X * 0.5 * i as f32, ..VIEW }).collect();
+        let fir = Sight::new(block(Vec3::new(1.4, 0., 5.9), Vec3::new(1.6, 3., 6.1)), Vec3::ZERO);
+        assert!(Sight::new(Vec::new(), Vec3::ZERO).shot(&frames, &cast, &[], 0.), "over an open field");
+        assert!(!fir.shot(&frames, &cast, &[], 0.), "the eye goes into the fir between the frames that were sampled");
+    }
+
+    #[test]
+    fn a_view_of_red_s_shoes_only_is_not_shown() {
+        let red = [Stand { feet: Vec3::new(-0.9, 0., 3.), height: 1.6, radius: 0.3 }];
+        let open = Sight::new(Vec::new(), Vec3::ZERO);
+        assert!(open.shot(&[VIEW], &red, &red, 0.), "whole from the home view");
+        let down = View { look: Vec3::new(0., 0., 4.), ..VIEW };
+        assert!(!open.shot(&[down], &red, &red, 0.), "only his feet are in the picture");
     }
 
     /// Step 5: which pieces may go.
