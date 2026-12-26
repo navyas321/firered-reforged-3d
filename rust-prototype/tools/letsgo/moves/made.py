@@ -36,10 +36,31 @@ def shaper(slots):
     return second['file'] if second.get('slot') == 1 and second.get('file') and second.get('wrap') == ['clamp', 'clamp'] and one else None
 
 
+def doubled(s):
+    """(across, down) of a slot's exported picture: 2 where it holds both copies the file draws (its name ends with its form)."""
+    if not re.search(r'-[1mrc]{2}$', s.get('file') or ''):
+        return [1, 1]
+    return list(s.get('repeat') or [1, 1])
+
+
+def wraps_of(s):
+    """A slot's wraps on its exported picture: a doubled axis holds its mirror image already, so there mirrored repeats."""
+    return ['repeat' if n == 2 and w == 'mirror' else w for n, w in zip(doubled(s), s['wrap'])]
+
+
+def stretch(slide, slots):
+    """Each picture of `slide` as often as its slot draws it; a doubled export takes the file's times as they stand."""
+    for k, s in zip(slide, slots):
+        if doubled(s) == [1, 1]:
+            k[0] *= s.get('repeat', [1, 1])[0]
+            k[1] *= s.get('repeat', [1, 1])[1]
+
+
 def wear(e, slots):
     """A mesh that slides, or whose first picture tiles, wears its second picture over the first, each as it lies: the second goes
     into the emitter's `picture` with both wraps, and a slot drawn twice across or down lies twice as often."""
     picture = e['picture']
+    middle = e.pop('middle', None)
     if 'mesh' not in e or not (e.get('slide') or picture.get('tiles')):
         return
     two = [s for s in slots[:2] if s.get('file')]
@@ -48,13 +69,20 @@ def wear(e, slots):
                              'down': two[1].get('down') or 1, 'frames': two[1].get('frames') or 1}
         picture.pop('mask', None)
     if all(s.get('wrap') and None not in s['wrap'] for s in two):
-        picture['wrap'] = [s['wrap'] for s in two]
+        picture['wrap'] = [wraps_of(s) for s in two]
     slide = [list(k) for k in e.get('slide') or [[1.0, 1.0, 0.0, 0.0]] * 2]
-    for k, s in zip(slide, two):
-        k[0] *= s.get('repeat', [1, 1])[0]
-        k[1] *= s.get('repeat', [1, 1])[1]
+    stretch(slide, two)
     if slide != [[1.0, 1.0, 0.0, 0.0]] * 2:
         e['slide'] = slide
+    # About the middle: the reading starts half of what the times add before the corner, in the exported picture's own measure.
+    at = [[0.0, 0.0], [0.0, 0.0]]
+    for i, (k, s, about) in enumerate(zip(slide, two, middle or ())):
+        copies = doubled(s)
+        # (a sheet's too, in one cell's measure: its program adds the cell after)
+        if about and (copies != [1, 1] or list(s.get('repeat') or [1, 1]) == [1, 1]):
+            at[i] = [round((1 - k[n]) / (2 * copies[n]), 4) + 0.0 for n in range(2)]
+    if at != [[0.0, 0.0], [0.0, 0.0]]:
+        e['slide_at'] = at
 
 
 def tables(data, r):
@@ -128,6 +156,7 @@ def merge(move, records, manifest):
                           and (s.get('across') or 1, s.get('down') or 1) == (1, 1)]
                 if others and not mask and 'mesh' not in e and 'trail' not in e:
                     e['picture']['shapes'] = others
+            e.pop('middle', None)    # a mesh drawn any other way is laid from its corner, as before
             out.append(e)
         files[name] = out
     return {'format': FORMAT, 'move': move, 'files': files}
@@ -147,11 +176,9 @@ def bent(e, first, slots):
     if 'said' in e:     # the further pictures, joined by the block's words (`bend_join`)
         e['pictures'] = {s['slot']: named(s) for s in slots if s.get('file') and s.get('slot') in (1, 2)}
     if all(s.get('wrap') and None not in s['wrap'] for s in two):
-        e['picture']['wrap'] = [s['wrap'] for s in two]
+        e['picture']['wrap'] = [wraps_of(s) for s in two]
     slide = [list(k) for k in e.get('slide') or [[1.0, 1.0, 0.0, 0.0]] * 2]
-    for k, s in zip(slide, two):
-        k[0] *= s.get('repeat', [1, 1])[0]
-        k[1] *= s.get('repeat', [1, 1])[1]
+    stretch(slide, two)
     if slide != [[1.0, 1.0, 0.0, 0.0]] * 2:
         e['slide'] = slide
 
@@ -165,11 +192,9 @@ def shifted(e, seen, map_, slots=(), unnamed=()):
     e['picture'] = named(seen)
     e['picture']['second'] = named(map_)
     if all(s.get('wrap') and None not in s['wrap'] for s in (seen, map_)):
-        e['picture']['wrap'] = [seen['wrap'], map_['wrap']]
+        e['picture']['wrap'] = [wraps_of(seen), wraps_of(map_)]
     slide = [list(k) for k in e.get('slide') or [[1.0, 1.0, 0.0, 0.0]] * 2][::-1]
-    for k, s in zip(slide, (seen, map_)):
-        k[0] *= s.get('repeat', [1, 1])[0]
-        k[1] *= s.get('repeat', [1, 1])[1]
+    stretch(slide, (seen, map_))
     e['slide'] = slide
     third = next((s for s in slots if s.get('slot') == 2), None)
     if third is None and not any(k == 2 for k, _id in unnamed):
