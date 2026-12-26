@@ -299,6 +299,33 @@ def fx_two(m, mat, texdir):
     return out
 
 
+def fx_streak(m, mat, texdir):
+    """A streak the file colours from two constants by its Tex01 picture (FxMulti01 with `Texure_Choice` 1, `Color_Math_Choice` 3
+    and `Alpha_Choice` 1; a reading of the names, the files hold no table): ConstantColor02 to 03 along the picture's red, which is
+    its clearness too (what moves over it, Tex02, is not drawn). The baked picture's path, or None. The constants are linear."""
+    values, colours = mat.get('values') or {}, mat['colors']
+    one, two = colours.get('ConstantColor02'), colours.get('ConstantColor03')
+    if not (mat['shader'] == 'FxMulti01' and mat['switches'].get('Tex01Enable') and one and two
+            and (values.get('Texure_Choice'), values.get('Color_Math_Choice'), values.get('Alpha_Choice')) == (1, 3, 1)):
+        return None
+    slot = next((s for s, _ in mat['maps'] if s.startswith('Tex01')), None)
+    name = tex_name(m, mat, slot) if slot else None
+    path = os.path.join(texdir, name + '.png') if name else None
+    if not (path and os.path.exists(path)):
+        return None
+    from PIL import Image
+    with Image.open(path) as img:
+        red = img.convert('RGBA').split()[0]
+
+    def stored(linear):      # a colour constant as a picture holds it (sRGB)
+        linear = min(max(linear, 0.0), 1.0)
+        return 255 * (12.92 * linear if linear <= 0.0031308 else 1.055 * linear ** (1 / 2.4) - 0.055)
+    bands = [red.point([round(stored(a + (b - a) * v / 255)) for v in range(256)]) for a, b in zip(one[:3], two[:3])]
+    out = os.path.join(texdir, '%s__%s__streak.png' % (name, mat.get('name', 'card')))
+    Image.merge('RGBA', (*bands, red)).save(out)
+    return out
+
+
 def fx_multi(m, mat, texdir):
     """The cover of a card or piece whose material lays several pictures (FxMulti01): their first channels laid over one
     another, written as white with that alpha beside the first; its path, or None. (A reading: one set of coordinates for all
@@ -1503,7 +1530,10 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 two = fx_two(m, mat, texdir) if fx_factor and not tn else None
                 if two:
                     fx_factor = (1.0, 1.0, 1.0)      # the colours are in the picture
-                card = two or ((fx_shape(m, mat, texdir) or fx_multi(m, mat, texdir)) if fx_factor and not tn else None)
+                streak = None if two else fx_streak(m, mat, texdir)
+                if streak:
+                    tn, fx_factor = None, None       # the colours are in the picture
+                card = two or streak or ((fx_shape(m, mat, texdir) or fx_multi(m, mat, texdir)) if fx_factor and not tn else None)
                 if card:
                     ex['tex'][0] = g.wrapped(g.image(card), None)
                 mid = g.material(mat['name'] + ('__blend' if blend else ''), card or (os.path.join(texdir, tn + '.png') if tn else None),
