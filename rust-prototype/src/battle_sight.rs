@@ -383,7 +383,7 @@ impl Sight {
     pub fn choose_with(&self, clips: &[Vec<View>], middle: Vec3, cast: &[Stand], points: &[Vec3], bodies: &[Stand], floor: f32) -> Option<(usize, f32)> {
         clips.iter().enumerate().find_map(|(i, clip)| {
             turns()
-                .find(|degrees| self.shot_with(&turned(clip, middle, *degrees), cast, points, bodies, floor))
+                .find(|degrees| self.shot_with(&turned(clip, middle, *degrees), cast, points, &[], bodies, floor))
                 .map(|degrees| (i, degrees))
         })
     }
