@@ -162,6 +162,8 @@ pub(super) fn card_kinds(data: &firered_native_prototype::core::Data, team: &[fi
 struct Card {
     root: Entity,
     spot: Vec3,
+    /// Where it has drawn to when it is gone.
+    end: Vec3,
     material: Handle<StandardMaterial>,
 }
 
@@ -187,8 +189,6 @@ struct Show {
     spots: Vec<[f32; 2]>,
     balls: Vec<Ball>,
     cards: Vec<Card>,
-    /// The middle of the glass, where the pictures draw together.
-    middle: Vec3,
     /// What the balls' model (8.5 cm) is drawn by, so that it fills Let's Go's share of the cups.
     fit: f32,
     /// The floor that closes the screen's shell while the eye is above it.
@@ -317,20 +317,19 @@ pub(super) fn update(
                 let piece = screens.iter().find(|(_, h, _)| h.0.at == said.at).map(|(e, ..)| e);
                 let glass = piece.and_then(|e| glass_of(e, &children, &names, &drawn_meshes));
                 let mut cards = Vec::new();
-                let middle = glass.map_or(Vec3::ZERO, |g| {
+                if let Some(g) = glass {
                     let kinds = card_kinds(&session.data, &session.state.party);
                     let has = |file: &str| models::asset_root().join(file).is_file();
-                    for (kind, (spot, side)) in kinds.iter().zip(heal_scene::card_boxes(&g, front.to_array(), timeline.mons)) {
+                    let places = heal_scene::card_boxes(&g, front.to_array(), timeline.mons).into_iter().zip(heal_scene::card_ends(&g, front.to_array(), timeline.mons));
+                    for (kind, ((spot, side), end)) in kinds.iter().zip(places) {
                         let Some(file) = card_picture(&has, kind) else { continue };
                         let material = materials.add(card_material(server.load(file)));
                         let spot = Vec3::from(spot);
                         let place = Transform::from_translation(spot).with_rotation(Quat::from_rotation_y(front.x.atan2(front.y))).with_scale(Vec3::ZERO);
                         let root = c.spawn((Mesh3d(meshes.add(Rectangle::new(side, side))), MeshMaterial3d(material.clone()), place, hidden())).id();
-                        cards.push(Card { root, spot, material });
+                        cards.push(Card { root, spot, end: Vec3::from(end), material });
                     }
-                    let centre = heal_scene::card_boxes(&g, front.to_array(), 2)[1].0;
-                    Vec3::new(centre[0], (g.lo[1] + g.hi[1]) / 2., centre[2])
-                });
+                }
                 let floor = piece.zip(glass).and_then(|(e, g)| {
                     let (shell, mesh, material) = shell_of(e, &children, &names, &drawn_meshes, &shells)?;
                     let flat = heal_scene::shell_floor(&shell, &g);
@@ -346,7 +345,7 @@ pub(super) fn update(
                     ))
                     .id();
                 let [nx, nz] = [nurse.at.0 as f32, nurse.at.1 as f32];
-                heal.scene = Some(Show { timeline, map: s.game.map.clone(), nurse: nurse.local_id, face: heal_scene::facing_toward([nx, nz], [cx, cz]), machine, middle, fit, stood: (Vec3::from(said.at), said.balls.clone()), cards, top, spots, balls, floor, light });
+                heal.scene = Some(Show { timeline, map: s.game.map.clone(), nurse: nurse.local_id, face: heal_scene::facing_toward([nx, nz], [cx, cz]), machine, fit, stood: (Vec3::from(said.at), said.balls.clone()), cards, top, spots, balls, floor, light });
             }
         }
     }
@@ -397,7 +396,7 @@ pub(super) fn update(
             if let Ok((mut t, mut v)) = placed.get_mut(card.root) {
                 *v = if shown.is_some() { Visibility::Inherited } else { Visibility::Hidden };
                 if let Some((rise, together)) = shown {
-                    let (at, size) = heal_scene::card_pose(card.spot.to_array(), sc.middle.to_array(), rise, together);
+                    let (at, size) = heal_scene::card_pose(card.spot.to_array(), card.end.to_array(), rise, together);
                     t.translation = Vec3::from(at);
                     t.scale = Vec3::splat(size * f.checked_sub(sc.timeline.light_from()).map_or(1., heal_scene::card_bounce));
                     if let Some(m) = materials.get_mut(&card.material) {

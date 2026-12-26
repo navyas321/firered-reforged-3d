@@ -47,8 +47,10 @@ pub const CARD_RISE: u64 = 10;
 /// toward the middle, small and faded, by its frame 59: these, at 60 a second from the jingle.
 pub const CARD_HOLD: u64 = 108;
 pub const CARD_GO: u64 = 10;
-/// How far toward the glass's middle a card has gone when it has vanished (its clip's last key: a fifth of its way out left).
-const CARD_TRAVEL: f32 = 0.8;
+/// What each card's clip (pc_poke_s) moves it by from its place to its last key (where its size is 0): across, up.
+const CARD_MOVES: [[f32; 2]; 6] = [[74.2, -38.8], [-1.4, -38.8], [-78.4, -38.8], [75.1, 19.5], [-1.5, 19.8], [-79.9, 19.5]];
+/// The clip's own places: from its first column to its third, and from its lower row to its upper.
+const CLIP_SPREAD: [f32; 2] = [187.6, 86.1];
 
 /// How much larger a card stands `since` frames after the jingle: 1.07 and back every third of a second while it waits (the clip's
 /// keys to its frame 40).
@@ -184,10 +186,27 @@ pub fn card_boxes(g: &Glass, front: [f32; 2], n: usize) -> Vec<([f32; 3], f32)> 
         .collect()
 }
 
-/// A picture's place and size: it grows at `spot` as it has `rise`n, and draws to `middle` growing small as it goes `together`
+/// Where each of the first `n` pictures has drawn to when it is gone: its own clip's move, laid by the spread of its columns and
+/// rows on the glass.
+pub fn card_ends(g: &Glass, front: [f32; 2], n: usize) -> Vec<[f32; 3]> {
+    let right = [front[1], -front[0]];
+    let size: [f32; 3] = std::array::from_fn(|i| g.hi[i] - g.lo[i]);
+    let across = right[0].abs() * size[0] + right[1].abs() * size[2];
+    let spread = [(PICTURE_COLUMNS[2] - PICTURE_COLUMNS[0]) * across, (PICTURE_ROWS[1] - PICTURE_ROWS[0]) * size[1]];
+    card_boxes(g, front, n)
+        .into_iter()
+        .zip(CARD_MOVES)
+        .map(|((at, _), moved)| {
+            let [x, y] = std::array::from_fn(|i| moved[i] / CLIP_SPREAD[i] * spread[i]);
+            [at[0] + right[0] * x, at[1] + y, at[2] + right[1] * x]
+        })
+        .collect()
+}
+
+/// A picture's place and size: it grows at `spot` as it has `rise`n, and draws to `end` growing small as it goes `together`
 /// (both 0 to 1).
-pub fn card_pose(spot: [f32; 3], middle: [f32; 3], rise: f32, together: f32) -> ([f32; 3], f32) {
-    (std::array::from_fn(|i| spot[i] + (middle[i] - spot[i]) * together * CARD_TRAVEL), rise * (1. - together))
+pub fn card_pose(spot: [f32; 3], end: [f32; 3], rise: f32, together: f32) -> ([f32; 3], f32) {
+    (std::array::from_fn(|i| spot[i] + (end[i] - spot[i]) * together), rise * (1. - together))
 }
 
 /// The floor of the screen's shell (walls and a back, no floor): flat at its foot, from its back to the glass, so that an eye above
