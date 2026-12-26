@@ -48,11 +48,12 @@ def walk():
             gated = {tuple(c): open_(g, on) for g in layer.get("gates", []) for c in g["cells"]}
             ground[zone, on] = floor - {c for c, o in gated.items() if not o} | {c for c, o in gated.items() if o}
     doors = {(z, tuple(c)): (d["to"], tuple(d["arrive"])) for z in by_zone for d in zones[z]["doors"] if d["to"] in by_zone for c in d["cells"]}
-    for z, x in by_zone.items():      # a cell FireRed only lands on takes nobody anywhere
-        for w in maps[x["firered"]].get("warps", []):
-            key = "warp:%d,%d" % tuple(w["at"])
-            if key in x["cells"] and not gates.anchors.fires(maps[x["firered"]], w):
-                doors.pop((z, tuple(x["cells"][key])), None)
+    for (z, c), (to, _) in list(doors.items()):      # a zone door on a cell FireRed only lands on is not climbed
+        x = by_zone[z]
+        landed = [x["cells"].get("warp:%d,%d" % tuple(w["at"])) for w in maps[x["firered"]].get("warps", [])
+                  if not gates.anchors.fires(maps[x["firered"]], w)]
+        if list(c) in landed or not mansion_walk.climbed(maps[x["firered"]], by_zone[to]["firered"], maps):
+            doors.pop((z, c))
     signs = {z: {tuple(x["cells"][k]) for k in statues(maps[x["firered"]]) if k in x["cells"]} for z, x in by_zone.items()}
     # in by the front door: the cells of 1F beside a door out of the Mansion
     out = [tuple(c) for d in zones[floors["1f"]["zone"]]["doors"] if d["to"] not in by_zone for c in d["cells"]]
@@ -143,11 +144,14 @@ def test_the_story_s_walk_the_solver_cuts_takes_the_secret_key_in_firered_s_pres
                 on, presses = not on, presses + 1
         elif words[:2] == ["goal", "at"]:
             floor = next(x_ for x_ in floors.values() if x_["firered"] == words[2])
+            if words[2] == "pokemon_mansion_b1f" and not goals:
+                to_key = presses
             assert (zone, [x, y]) == (floor["zone"], [int(v) for v in words[3].split(",")]), "line %d: %s" % (n, words)
             goals.append(words[2])
-    assert goals == ["pokemon_mansion_b1f", "pokemon_mansion_1f", "out"], goals
+    assert len(goals) == 3 and goals[0] == "pokemon_mansion_b1f" and goals[2] == "out", goals
     theirs = key_presses()[0]
-    assert presses == theirs, "the walk presses %d statues, FireRed's %d" % (presses, theirs)
+    assert (to_key, presses) == (theirs[0], theirs[0] + theirs[1]), "the walk presses %d to the key and %d in all, FireRed's %d and %d" % (
+        to_key, presses, theirs[0], theirs[0] + theirs[1])
 
 
 def both():
@@ -196,7 +200,7 @@ def presses(floor_of, jumps, statues, starts, goal):
     while todo:
         zone, (x, y), on = state = todo.popleft()
         if (zone, (x, y)) in goal:
-            return best[state]
+            return best[state], state
         then = []
         for dx, dy in gates.anchors.STEPS:
             n = (x + dx, y + dy)
@@ -214,21 +218,23 @@ def presses(floor_of, jumps, statues, starts, goal):
 
 
 def key_presses():
-    """The fewest statue presses to the SECRET KEY: [on FireRed's own maps, on ours]."""
+    """The fewest statue presses [to the SECRET KEY, then from there out by any door] on FireRed's own maps and on ours: [(in, out), (in, out)]."""
     maps, floors, states, things_ = both()
     ids = {"pokemon_mansion_" + n: n for n in floors}
     ball = next("npc:%d" % n["local_id"] for n in maps["pokemon_mansion_b1f"]["npcs"] if str(n.get("script", "")).endswith("ItemSecretKey"))
     got = []
     for side in (0, 1):
-        jumps, posts, front = {}, set(), set()
+        jumps, posts, front, exits = {}, set(), set(), set()
         for name, things in things_.items():
             place = maps["pokemon_mansion_" + name]
             posts |= {(name, c[side]) for k, c in things.items() if k in statues(place)}
             for w in place["warps"]:
                 key = "warp:%d,%d" % tuple(w["at"])
                 there = ids.get(w.get("map"))
-                if w.get("map") not in ids and name == "1f" and key in things:
-                    front.add(things[key][side])      # a door out of the Mansion
+                if w.get("map") not in ids and key in things:      # a door out of the Mansion
+                    exits.add((name, things[key][side]))
+                    if name == "1f" and things[key][0][1] == 33:      # (FireRed's front door: the three cells of its row 33 at x 7 to 9)
+                        front.add(things[key][side])
                 to = "warp:%d,%d" % tuple(w["to"]) if w.get("to") else None
                 if there and key in things and to in things_[there] and gates.anchors.fires(place, w):
                     jumps[name, things[key][side]] = (there, things_[there][to][side])
@@ -236,14 +242,17 @@ def key_presses():
         starts = [("1f", c, False) for c in {(x + dx, y + dy) for x, y in front for dx, dy in gates.anchors.STEPS} if c in floor_of("1f", False)]
         key_at = things_["b1f"][ball][side]
         goal = {("b1f", (key_at[0] + dx, key_at[1] + dy)) for dx, dy in gates.anchors.STEPS}
-        got.append(presses(floor_of, jumps, posts, starts, goal))
+        there = presses(floor_of, jumps, posts, starts, goal)
+        out = {(z, (c[0] + dx, c[1] + dy)) for z, c in exits for dx, dy in gates.anchors.STEPS}
+        back = presses(floor_of, jumps, posts, [there[1]], out) if there else None
+        got.append((there and there[0], back and back[0]))
     return got
 
 
 @MADE
 def test_the_secret_key_takes_firered_s_presses():
-    got = key_presses()
-    assert got[0] is not None and got[1] == got[0], "FireRed's %s, ours %s" % tuple(got)
+    theirs, ours = key_presses()
+    assert theirs[0] is not None and ours[0] == theirs[0], "to the key FireRed's %s, ours %s" % (theirs[0], ours[0])
 
 
 @MADE

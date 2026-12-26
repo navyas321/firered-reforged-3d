@@ -41,6 +41,7 @@ def shut(layer, on):
     return {tuple(c) for g in layer["gates"] if any(o["set"] != on for o in g["opens"]) for c in g["cells"]}
 
 
+# Since D-1962 a cut is weighed by what never moves alone, so the things that stand for a room here are its doors.
 def same_as_fire_red(layer, zone, theirs, things):
     ids = sorted(things)
     for on in (False, True):
@@ -61,43 +62,42 @@ def test_two_gates_in_a_row_over_an_empty_hall_take_the_two_cuts_in_firered_s_or
 
 
 def test_a_gate_is_laid_on_every_way_between_its_two_rooms():
-    things = {"npc:1": ((0, 0), (0, 1)), "npc:2": ((4, 0), (6, 1))}
+    things = {"warp:0,0": ((0, 0), (0, 1)), "warp:4,0": ((4, 0), (6, 1))}
     rows = ["...#...", ".......", "...#...", "......."]
-    layer, zone, theirs = lay(["....."], [((2, 0), True)], rows, things, [([(3, 1)], [(2, 0)], True)])
+    layer, zone, theirs = lay(["....."], [((2, 0), True)], rows, things, [([(3, 1)], [(2, 0)], True)], doors=[(0, 0), (4, 0)])
     assert {tuple(c) for g in layer["gates"] for c in g["cells"]} == {(3, 1), (3, 3)}
     assert {g["opens"][0]["set"] for g in layer["gates"]} == {True}
     same_as_fire_red(layer, zone, theirs, things)
 
 
 def test_a_gate_whose_rooms_let_s_go_walls_apart_stands_on_the_wall_between_them():
-    things = {"npc:1": ((0, 0), (0, 0)), "npc:2": ((4, 0), (4, 0)), "npc:3": ((0, 2), (0, 4))}
+    things = {"warp:0,0": ((0, 0), (0, 0)), "warp:4,0": ((4, 0), (4, 0))}
     rows = ["..#..", "..#..", "..#..", "..#..", "..#.."]
     fr = [".....", "#####", "....."]
-    layer, zone, theirs = lay(fr, [((2, 0), True)], rows, {"npc:1": things["npc:1"], "npc:2": things["npc:2"]}, [([(0, 3)], [(2, 0)], True)])
+    layer, zone, theirs = lay(fr, [((2, 0), True)], rows, things, [([(0, 3)], [(2, 0)], True)], doors=[(0, 0), (4, 0)])
     cells = {tuple(c) for g in layer["gates"] for c in g["cells"]}
     assert cells and all(x in (1, 3) for x, _ in cells), cells
 
 
 def test_a_thing_is_moved_only_inside_its_own_firered_room():
     """A hall's ball in the shut room, and a pocket three cells off through a wall that the whole walk reaches."""
-    things = {"npc:1": ((0, 0), (0, 0)), "npc:2": ((1, 0), (5, 0)), "npc:3": ((6, 0), (6, 0))}
+    things = {"warp:0,0": ((0, 0), (0, 0)), "npc:2": ((1, 0), (5, 0)), "warp:6,0": ((6, 0), (6, 0))}
     rows = ["....#..", "....#..", "......."]
-    layer, zone, theirs = lay([".......", ], [((3, 0), True)], rows, things, [([(4, 2)], [(3, 0)], True)])
+    layer, zone, theirs = lay([".......", ], [((3, 0), True)], rows, things, [([(4, 2)], [(3, 0)], True)], doors=[(0, 0), (6, 0)])
     same_as_fire_red(layer, zone, theirs, things)
 
 
 def test_a_landing_lies_in_the_room_its_gate_shuts():
     things = {"warp:0,0": ((0, 0), (0, 0)), "warp:4,0": ((4, 0), (1, 0))}
-    layer, zone, theirs = lay(["....."], [((2, 0), True)], ["......"], things, [([(3, 0)], [(2, 0)], True)])
+    layer, zone, theirs = lay(["....."], [((2, 0), True)], ["......"], things, [([(3, 0)], [(2, 0)], True)], doors=[(0, 0)])
     same_as_fire_red(layer, zone, theirs, things)
 
 
 def test_no_barrier_parts_two_things_of_one_firered_room():
-    things = {"npc:1": ((0, 0), (0, 0)), "npc:2": ((1, 0), (2, 0)), "npc:3": ((4, 0), (6, 0))}
+    things = {"warp:0,0": ((0, 0), (0, 0)), "npc:2": ((1, 0), (2, 0)), "warp:4,0": ((4, 0), (6, 0))}
     rows = ["......."]
-    layer, zone, theirs = lay(["....."], [((2, 0), True)], rows, things, [([(1, 0)], [(2, 0)], True)])
-    x = layer["gates"][0]["cells"][0][0]
-    assert 2 < x < 6, x
+    layer, zone, theirs = lay(["....."], [((2, 0), True)], rows, things, [([(1, 0)], [(2, 0)], True)], doors=[(0, 0), (4, 0)])
+    assert len(layer["gates"]) == 1      # (where it stands between the doors is free: who stands on the other side of it moves)
     same_as_fire_red(layer, zone, theirs, things)
 
 

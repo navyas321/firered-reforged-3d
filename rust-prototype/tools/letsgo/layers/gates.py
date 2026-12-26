@@ -1,5 +1,6 @@
 """What a script opens or shuts (the game's `gates`): the FireRed cells its set-tile commands change the walking of, side by side as one
 gate on the zone's cells, with the zone's own piece that stands there; a gate with no piece says so (`model` None)."""
+import collections
 import itertools
 import json
 import os
@@ -27,13 +28,20 @@ def made(tilesets):
 
 
 def doorways(spots, ground):
-    """The cells of each of the zone's own shutting doors: the door spot's cell and the one beside it that its turn reaches (turned a
-    quarter it runs north and south), those that are walked."""
+    """The cells of each of the zone's own shutting doors: the walked run through the door spot's cell along the door's length (turned a
+    quarter it runs north and south), wall to wall, where that is two cells at most; else the spot's cell and the one north or west of it."""
     out = []
     for s in spots:
         if s["kind"] == "object" and "door01" in str(s.get("model")) and s.get("conditioned"):
             x, z = s["cell"]
-            out.append({c for c in ((x, z), (x, z - 1) if s.get("turn") == 90.0 else (x - 1, z)) if c in ground})
+            dx, dz = (0, 1) if s.get("turn") == 90.0 else (1, 0)
+            run = {(x, z)} & set(ground)
+            for way in (-1, 1):
+                k = 1
+                while run and k < 4 and (x + way * k * dx, z + way * k * dz) in ground:
+                    run.add((x + way * k * dx, z + way * k * dz))
+                    k += 1
+            out.append(run if 0 < len(run) <= 2 else {c for c in ((x, z), (x - dx, z - dz)) if c in ground})
     return out
 
 
@@ -354,9 +362,10 @@ def _runs(floor, long_, taken):
 
 
 def settle(layer, place, zone, theirs):
-    """The last mover of a place with switch gates (D-1957): in each state the made floor falls into FireRed's rooms, judged with all gates
-    at once, and no thing leaves its room. `theirs`: FireRed's walked cells with the switch off and on. Gates of our own make are moved, a
-    way still open gets a barrier more, then each thing goes to its room's piece. Changes layer. -> [(what, from, to)]."""
+    """The last mover of a place with switch gates (D-1957, D-1962): in each state the made floor falls into FireRed's rooms, judged with all
+    gates at once, and no thing leaves its room. `theirs`: FireRed's walked cells with the switch off and on. A cut is weighed by what never
+    moves (the stairs and doors that take the player, the statues): gates of our own make are moved, a way still open gets a barrier more,
+    a gate left over stands in its empty hall; then each thing goes to its room's piece. Changes layer. -> [(what, from, to)]."""
     walked = {(x, y) for y, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "."} | {tuple(c) for c in layer.get("open", [])}
     walked -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
     at = {"npc:%d" % n["local_id"]: tuple(n["at"]) for n in place.get("npcs", [])}
@@ -366,20 +375,31 @@ def settle(layer, place, zone, theirs):
         if kind in ("sign", "hidden", "warp"):
             at[ident] = tuple(map(int, rest.split(",")))
     ids = sorted(i for i in cells if i in at)
+    doors = {"warp:%d,%d" % tuple(w["at"]) for w in place.get("warps", []) if anchors.fires(place, w)}      # Let's Go's own never move
+    statues = {"sign:%d,%d" % tuple(s["at"]) for s in place.get("signs", []) if str(s.get("script", "")).endswith("Statue")}
+    fixed = [i for i in ids if i in doors or i in statues]
     there = lambda pieces, c: rooms.of(c, pieces)
     fr_state = [rooms.parts(floor) for floor in theirs]
-    joined = [{(a, b): bool(there(fr_state[n], at[a]) & there(fr_state[n], at[b])) for k, a in enumerate(ids) for b in ids[:k]} for n in (0, 1)]
+    joined = [{(a, b): bool(there(fr_state[n], at[a]) & there(fr_state[n], at[b])) for k, a in enumerate(fixed) for b in fixed[:k]} for n in (0, 1)]
     gates_ = layer.get("gates", [])
     closed = lambda g, on: any(o.get("set", on) != bool(on) for o in g.get("opens", ()))
-    things = set(cells.values())
+    things = {cells[i] for i in fixed}
 
     def wrong(list_):
         total = 0
         for on in (0, 1):
             pieces = rooms.parts(walked - {tuple(c) for g in list_ if closed(g, on) for c in g["cells"]})
-            where = {i: there(pieces, cells[i]) for i in ids}
+            where = {i: there(pieces, cells[i]) for i in fixed}
             total += sum(bool(where[a] & where[b]) != same for (a, b), same in joined[on].items())
         return total
+
+    every_room = rooms.parts(theirs[0] & theirs[1])
+    members = collections.Counter(min(there(every_room, at[i]), default=None) for i in ids)
+
+    def cramped(list_):
+        """How many things a room's piece has no cell for."""
+        pieces = rooms.parts(walked - {tuple(c) for g in list_ if g.get("opens") for c in g["cells"]})
+        return sum(max(0, members[min(there(every_room, at[i]), default=None)] - len(pieces[p])) for i in fixed for p in there(pieces, cells[i]))
 
     movable = [g for g in gates_ if g.get("make") and not g.get("spot") and g.get("opens")]
     switched = [g for g in gates_ if g.get("opens")]
@@ -414,7 +434,7 @@ def settle(layer, place, zone, theirs):
         # gates of one sense keep FireRed's order along the floor
         crossed = sum((order[id(g)] < order[id(h)]) != (middle(run) < middle([tuple(c) for c in h["cells"]]))
                       for h in movable if h is not g and h["opens"] == g["opens"])
-        got = (wrong(gates_), bool(set(run) & used), crossed, not gap and not any(
+        got = (wrong(gates_), cramped(gates_), bool(set(run) & used), crossed, not gap and not any(
             (a + dx, b + dy) not in walked for a, b in run for dx, dy in anchors.STEPS),
                beside is not None and not set(run) <= beside, away(run, g), len(run), run)
         g["cells"] = was
@@ -433,15 +453,34 @@ def settle(layer, place, zone, theirs):
     while True:      # a way between the two rooms still open: the same FireRed gate takes a barrier more
         score = wrong(gates_)
         senses = list({json.dumps(g["opens"], sort_keys=True): g for g in switched}.values())      # the shutter's gate too takes barriers
-        more = []
-        for i, g in enumerate(senses):      # a gate of the same switch is a wall as this one shuts: a run may end on it
-            same = {tuple(c) for h in gates_ if h.get("opens") == g["opens"] for c in h["cells"]}
-            more += [(wrong(gates_ + [dict(g, cells=[list(c) for c in r])]), len(r), r, i)
-                     for r, shuts in _runs(walked - same, long_, things) if shuts and not set(r) & {tuple(c) for h in gates_ for c in h["cells"]}]
+        more = [(wrong(gates_ + [dict(g, cells=[list(c) for c in r])]), len(r), r, i) for i, g in enumerate(senses) for r, shuts in runs
+                if shuts and not set(r) & {tuple(c) for h in gates_ for c in h["cells"]}]
         best = min(more, default=None)
         if not best or best[0] >= score:
             break
         gates_.append({"cells": [list(c) for c in best[2]], "make": "mansion_gate", "opens": senses[best[3]]["opens"]})
+    theirs_gates = _joined((theirs[0] | theirs[1]) - (theirs[0] & theirs[1]))
+    for g in movable:      # a gate that parts nothing fixed stands in its empty hall, against the wall toward the other room, at FireRed's length
+        rest = [h for h in gates_ if h is not g]
+        fr = next((f for f in theirs_gates if any(tuple(row[:2]) in f for c in g["cells"] for row in back.get(tuple(c), ()))), None)
+        if not fr or wrong(rest) > wrong(gates_):
+            continue
+        length = max(len({x for x, _ in fr}), len({y for _, y in fr}))
+        pieces = rooms.parts(walked - {tuple(c) for h in rest if h.get("opens") for c in h["cells"]})
+        halls = [p for p in pieces if not p & things]
+        known = set().union(set(), *(p for p in pieces if p & things))
+        found = []
+        for run, _ in _runs(walked, length, {tuple(c) for h in rest for c in h["cells"]} | things):
+            if len(run) != length or not any(set(run) <= h for h in halls) or not known:
+                continue
+            x, y = middle(run)
+            to = min(known, key=lambda c: (abs(c[0] - x) + abs(c[1] - y), c))
+            dx, dy = ((1 if to[0] > x else -1), 0) if abs(to[0] - x) >= abs(to[1] - y) else (0, (1 if to[1] > y else -1))
+            against = sum((a + dx, b + dy) not in walked for a, b in run)
+            if against:
+                found.append((-against, abs(to[0] - x) + abs(to[1] - y), run))
+        if found:
+            g["cells"] = [list(c) for c in min(found)[2]]
     moved = []
     for g in movable:
         if [tuple(c) for c in g["cells"]] != start[id(g)]:
@@ -453,25 +492,32 @@ def settle(layer, place, zone, theirs):
     every = {tuple(c) for g in gates_ if g.get("opens") for c in g["cells"]}
     fr_rooms, pieces = rooms.parts(theirs[0] & theirs[1]), rooms.parts(walked - every)
     room_of = {i: min(there(fr_rooms, at[i]), default=None) for i in ids}
-    home, held = {}, {}
-    for room in sorted({r for r in room_of.values() if r is not None}, key=lambda r: (-sum(v == r for v in room_of.values()), r)):
-        members = [i for i in ids if room_of[i] == room]
-        votes = {}
-        for i in members:
-            for p in there(pieces, cells[i]):
-                votes[p] = votes.get(p, 0) + (2 if i.startswith("warp:") else 1)
+    home, held = {}, {}      # a room's made piece: where its fixed things are; else across its own gate's doorway from a room known
+    for room in range(len(fr_rooms)):
+        votes = collections.Counter(p for i in fixed if room_of[i] == room for p in there(pieces, cells[i]))
         free = [p for p in votes if p not in held]
-        if not free:      # its things all lie in another room's piece: the piece across the gate from them
-            free = [p for p, piece in enumerate(pieces) if p not in held and any(
-                (c[0] + dx, c[1] + dy) in piece for g in gates_ for c in g["cells"] for dx, dy in anchors.STEPS)]
         if free:
-            home[room] = min(free, key=lambda p: (-votes.get(p, 0), -len(pieces[p]), p))
+            home[room] = min(free, key=lambda p: (-votes[p], -len(pieces[p]), p))
             held[home[room]] = room
+    beside = lambda cells_: {(x + dx, y + dy) for x, y in cells_ for dx, dy in anchors.STEPS}
+    changed = True
+    while changed:
+        changed = False
+        for fr in theirs_gates:
+            border = [r for r, floor in enumerate(fr_rooms) if beside(fr) & floor]
+            made = {tuple(c) for g in gates_ if any(tuple(row[:2]) in fr for c_ in g["cells"] for row in back.get(tuple(c_), ())) for c in g["cells"]}
+            if not any(r in home for r in border):
+                continue
+            for r in border:
+                free = [p for p, piece in enumerate(pieces) if p not in held and beside(made) & piece]
+                if r not in home and free:
+                    home[r] = max(free, key=lambda p: (len(pieces[p]), -p))
+                    held[home[r]] = r
+                    changed = True
     talk = lambda c: {(c[0] + dx, c[1] + dy) for dx, dy in anchors.STEPS}
-    doors = {"warp:%d,%d" % tuple(w["at"]) for w in place.get("warps", []) if anchors.fires(place, w)}      # Let's Go's own never move
     for ident in ids:
         room = room_of[ident]
-        if ident in doors or room not in home or there(pieces, cells[ident]) == {home[room]}:
+        if ident in fixed or room not in home or there(pieces, cells[ident]) == {home[room]}:
             continue
         others = {c for i, c in cells.items() if i != ident}
         goals = {i: {c} if i.startswith("warp:") else talk(c) for i, c in cells.items() if i != ident}
