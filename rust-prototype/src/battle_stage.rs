@@ -1402,12 +1402,26 @@ impl Drawn {
     fn holds(&self, eye: Vec3) -> bool {
         Vec2::new(eye.x - self.feet.x, eye.z - self.feet.z).length() < self.reach + HAND && eye.y > self.feet.y - HAND && eye.y < self.feet.y + self.top + HAND
     }
+    /// Does the eye's line to the middle of any of `keep` pass through it?
+    fn crosses(&self, eye: Vec3, keep: &[(Vec3, f32)]) -> bool {
+        keep.iter().any(|(feet, height)| {
+            let to = *feet + Vec3::Y * 0.5 * *height;
+            (1..32).any(|i| {
+                let p = eye.lerp(to, i as f32 / 32.);
+                Vec2::new(p.x - self.feet.x, p.z - self.feet.z).length() < self.reach && p.y > self.feet.y && p.y < self.feet.y + self.top
+            })
+        })
+    }
+    /// Is a view from `eye` at `keep` spoiled by it?
+    fn spoils(&self, eye: Vec3, keep: &[(Vec3, f32)]) -> bool {
+        self.holds(eye) || (self.stands_by && self.crosses(eye, keep))
+    }
 }
 
 /// No battle view has its eye within a hand of a drawn body: the view itself when its eye is free, else the nearest free one that
 /// shows `keep` whole, turned about the point looked at, raised, drawn back; with no such place, straight up over what holds it.
 pub(super) fn kept_out(eye: Vec3, look: Vec3, drawn: &[Drawn], keep: &[(Vec3, f32)], cards: Option<&CardColumns>) -> (Vec3, Vec3) {
-    let free = |e: Vec3| drawn.iter().all(|d| !d.holds(e));
+    let free = |e: Vec3| drawn.iter().all(|d| !d.spoils(e, keep));
     if free(eye) {
         return (eye, look);
     }
@@ -1443,15 +1457,12 @@ pub(super) fn kept_out(eye: Vec3, look: Vec3, drawn: &[Drawn], keep: &[(Vec3, f3
 /// `kept_out` for a view as it stands: what it shows whole now is what the moved one must show, else the subject nearest the point
 /// looked at.
 fn kept_of(eye: Vec3, look: Vec3, drawn: &[Drawn], subjects: &[(Vec3, f32)], cards: Option<&CardColumns>) -> (Vec3, Vec3) {
-    if drawn.iter().all(|d| !d.holds(eye)) {
-        return (eye, look);
-    }
     let mut keep: Vec<(Vec3, f32)> = subjects.iter().copied().filter(|s| fits(eye, look, &[*s], None)).collect();
     if keep.is_empty() {
         let off = |s: &(Vec3, f32)| (s.0 + Vec3::Y * 0.5 * s.1 - look).length_squared();
         keep.extend(subjects.iter().copied().min_by(|a, b| off(a).total_cmp(&off(b))));
     }
-    kept_out(eye, look, drawn, &keep, cards)
+    kept_out(eye, look, drawn, &keep, cards)      // the view itself where nobody spoils it
 }
 
 /// How far a model's surface is taken to lie past its outermost bone.
@@ -2090,6 +2101,12 @@ pub(super) fn camera(
     for i in (0..people_here).filter(|i| *i == 0 || heads.0[*i].is_some()) {
         let at = layout.count() + i;
         drawn.push(Drawn { feet: spots[at], reach: (PERSON_RADIUS / frame.scale).max(state.drawn_hold[at].0), top: trainer_height(heads.0[i]).max(state.drawn_hold[at].1), stands_by: false });
+    }
+    // Those who only stand round an arena's battle: no eye in them and none looked through.
+    for (_, one, stands, seen) in models_drawn.0.iter() {
+        if one.stands_by() && seen.get() {
+            drawn.push(Drawn { feet: frame.to_stage(stands.translation()), reach: PERSON_RADIUS / frame.scale, top: trainer_height(None), stands_by: true });
+        }
     }
     let kept_cards = layout.double.then(|| card_columns_for(window_size().0, window_size().1));
     // The intro film's own shots; at its end the eye goes half the way in on the two.
