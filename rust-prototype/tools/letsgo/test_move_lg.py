@@ -231,3 +231,18 @@ def test_record_0x6e_shakes_a_model():
     move = lg.read(timeline(record(24, 39, 10, 0x6e, (f(150), f(150), f(0), f(0.5), 1))), 7)
     assert move['steps'] == [{'at': 24, 'to': 39, 'do': 'model_shake', 'handle': 10, 'srate': 150.0, 'erate': 150.0, 'sdec': 0.0,
                               'edec': 0.5, 'axis': 1}]
+
+
+def test_one_trainer_is_put_out_of_sight_by_its_number_and_shown_again():
+    from moves import form, made
+
+    move = lg.read(timeline(record(0, 0, 0, 0xa6, (0, 0)), record(0, 0, 0, 0xa6, (2, 0)), record(110, 110, 0, 0xa6, (0, 1))), 339)
+    assert [(s['do'], s['trainer'], s['visible']) for s in move['steps']] == [('trainer_seen', 0, 0), ('trainer_seen', 2, 0), ('trainer_seen', 0, 1)]
+    assert move['unread'] == [] and form.check(move) == [] and made.lacks(move, {}, {}) == []
+    assert [u['code'] for u in lg.read(timeline(record(0, 0, 0, 0xa6, (4, 1))), 58)['unread']] == ['0xa6']
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'trainer_seen'}
+        assert made.lacks(move, {}, {}) == ['step trainer_seen']
+    finally:
+        made.lg_particles.ON = on

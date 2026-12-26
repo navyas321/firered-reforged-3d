@@ -264,3 +264,15 @@ def test_a_colour_change_of_one_particle_set_fades_that_set_alone():
         assert made.lacks(move, {}, {}) == ['step particle_colour']
     finally:
         made.lg_particles.ON = on
+
+
+def test_the_other_sides_trainer_can_be_put_out_of_sight_alone():
+    move = bd.convert([command(21, 'TrainerDispOther', isDisp='0'), command(60, 'TrainerDispOther', isDisp='1')], 7)
+    assert [(s['do'], s['visible']) for s in move['steps']] == [('trainers_other', 0), ('trainers_other', 1)]
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'trainers_other'}
+        assert made.lacks(move, {}, {}) == ['step trainers_other']
+    finally:
+        made.lg_particles.ON = on

@@ -3170,6 +3170,22 @@ mod tests {
     }
 
     #[test]
+    fn the_other_sides_trainer_is_put_out_of_sight_alone_and_comes_back() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":90,"steps":[{"at":21,"to":21,"do":"trainers_other","visible":0},{"at":60,"to":60,"do":"trainers_other","visible":1}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let seen = |frame: f32| m.stage(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. });
+        assert!(seen(30.).trainers && seen(30.).trainer_seen == [true, false]);
+        assert!(seen(10.).trainer_seen == [true, true] && seen(70.).trainer_seen == [true, true]);
+        // One trainer by its number (0 and 2 are the user's side), shown again at the move's end where the file does not.
+        let m = Made::parse(r#"{"format":1,"move":{"rate":30,"end":90,"steps":[{"at":0,"to":0,"do":"trainer_seen","trainer":2,"visible":0}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        let seen = |frame: f32| m.stage(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).trainer_seen;
+        assert_eq!((seen(30.), seen(90.)), ([false, true], [true, true]));
+    }
+
+    #[test]
     fn a_particle_at_a_standing_spot_is_on_the_users_the_targets_or_between_them() {
         let at = |spot: u32| {
             let text = format!(r#"{{"format":1,"move":{{"rate":30,"end":60,"steps":[{{"at":0,"to":0,"do":"particle_spot","handle":2,"spot":{spot},"pos":[0,100,200]}}]}},"files":{{}}}}"#);
