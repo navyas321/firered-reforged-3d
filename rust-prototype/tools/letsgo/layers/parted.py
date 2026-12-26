@@ -5,6 +5,7 @@ import re
 
 import anchors
 import close
+from rooms import parts
 import zone_form
 
 OUTDOORS = ("MAP_TYPE_TOWN", "MAP_TYPE_CITY", "MAP_TYPE_ROUTE", "MAP_TYPE_OCEAN_ROUTE")
@@ -121,6 +122,7 @@ def keep(maps, zones, layers):
         ways, got = theirs(place)
         parted = lambda a, b: not (got[a] & set(ways[b])) and not (got[b] & set(ways[a]))
         twins = [(a, b) for a, b in twins if got[a] and got[b] and parted(a, b)]
+        fr_at = {"npc:%d" % n["local_id"]: tuple(n["at"]) for n in place.get("npcs", [])}
         names = [l["zone"] for l in mine if l["zone"] in zones]
         if not twins or not names:
             continue
@@ -137,16 +139,8 @@ def keep(maps, zones, layers):
         floor = {shift(z, c) for z, cells in floor_of.items() for c in cells}
         named = {shift(l["zone"], tuple(c)) for l in mine if l["zone"] in off for k, c in l["cells"].items() if not k.startswith("trigger")}
 
-        fr_at = {"npc:%d" % n["local_id"]: tuple(n["at"]) for n in place.get("npcs", [])}
-
-        def of_door(key):
-            """The one of the two doors FireRed comes to it from, None where the key names none (or neither door's walk does)."""
-            at = fr_at.get(key) or (tuple(map(int, key.split(":")[1].split(","))) if key.startswith(("sign:", "hidden:")) else None)
-            near = [] if at is None else [(at[0] + x, at[1] + y) for x, y in STEPS + ((0, 0),)]
-            doors_ = [d for d in (a_, b_) if got[d] & set(near)]
-            return doors_[0] if len(doors_) == 1 else None
-
-        things = sorted((shift(l["zone"], tuple(c)), k) for l in mine if l["zone"] in off for k, c in l["cells"].items() if k.startswith(("sign", "hidden", "npc")))
+        things = [{(c[0] + dx, c[1] + dy) for dx, dy in STEPS + ((0, 0),)} for c in sorted(shift(l["zone"], tuple(c)) for l in mine if l["zone"] in off for k, c in l["cells"].items()
+                                                                              if k.startswith(("sign", "hidden", "npc")))]
 
         def made(way):
             if way in WAY:
@@ -154,7 +148,6 @@ def keep(maps, zones, layers):
             return {shift(l["zone"], (l["cells"][way][0] + x, l["cells"][way][1] + y)) for l in mine if l["zone"] in off and way in l["cells"] for x, y in STEPS}
 
         for a, b in twins:
-            a_, b_ = a, b
             ends = [next((shift(l["zone"], l["cells"][w]) for l in mine if l["zone"] in off and w in l["cells"]), None) for w in (a, b)]
             if None in ends:
                 continue
@@ -172,10 +165,8 @@ def keep(maps, zones, layers):
                         break
                 if None in ties:
                     continue
-                for c, key in things:      # nothing is shut in: each keeps a way from FireRed's side of it, else from the nearer
-                    thing = {(c[0] + dx, c[1] + dy) for dx, dy in STEPS + ((0, 0),)}
-                    door = of_door(key)
-                    walks = [(side, tie(floor - around(ties[1 - side]), ties[side], [thing])) for side in ((0, 1) if door is None else (pair.index(door),))]
+                for thing in things:      # nothing is shut in: each keeps a way from the nearer side
+                    walks = [(side, tie(floor - around(ties[1 - side]), ties[side], [thing])) for side in (0, 1)]
                     walks = [(len(w), side, w) for side, w in walks if w]
                     if walks:
                         _, side, way = min(walks)
@@ -194,6 +185,31 @@ def keep(maps, zones, layers):
                 continue
             out.append((name, a, b, len(found)))
             floor -= found
+            # A thing lies on the side FireRed comes to it from: one the cut left on the other goes to the nearest free cell of its own
+            # that shuts nothing (Route 20's Camper lay beside the wrong cave door and no cut could give him both).
+            for layer in mine:
+                zone = layer["zone"]
+                if zone not in off:
+                    continue
+                for key, c in sorted(layer["cells"].items()):
+                    at = fr_at.get(key) or (tuple(map(int, key.split(":")[1].split(","))) if key.startswith(("sign:", "hidden:")) else None)
+                    doors_ = [] if at is None else [d for d in (a, b) if got[d] & {(at[0] + x, at[1] + y) for x, y in STEPS + ((0, 0),)}]
+                    if len(doors_) != 1:
+                        continue
+                    here = shift(zone, tuple(c))
+                    mine_side = set().union(set(), *(anchors.distances(floor, s) for s in made(doors_[0]) if s in floor))
+                    theirs_side = set().union(set(), *(anchors.distances(floor, s) for s in made(b if doors_[0] == a else a) if s in floor))
+                    by = {here} | {(here[0] + x, here[1] + y) for x, y in STEPS}
+                    if by & mine_side or not by & theirs_side:
+                        continue
+                    taken = {shift(zone, tuple(v)) for v in layer["cells"].values()} | made(a) | made(b)
+                    rows = zones[zone]["cells"]
+                    land = [n for n in mine_side - taken if 0 <= n[1] - off[zone][1] < len(rows) and 0 <= n[0] - off[zone][0] < len(rows[0])
+                            and rows[n[1] - off[zone][1]][n[0] - off[zone][0]] == "." and len(parts(mine_side - {n})) <= len(parts(mine_side))]
+                    if land:
+                        to = min(land, key=lambda n: (abs(n[0] - here[0]) + abs(n[1] - here[1]), n[1], n[0]))
+                        layer["cells"][key] = [to[0] - off[zone][0], to[1] - off[zone][1]]
+                        layer.get("spots", {}).pop(key, None)
             for layer in mine:
                 zone = layer["zone"]
                 if zone not in off:
