@@ -340,6 +340,10 @@ def along(events_, cells, spot_of, here, there):
 
 
 THINGS = ("TOWN_MAP", "ITEM_BALL", "POKEDEX")  # the graphics of what lies, not stands: on furniture where FireRed has it so
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "people-models.json"), encoding="utf-8") as _f:
+    # what lies, not stands: FireRed's own object pictures the game draws as a thing of one model or flat picture (no way blocker, no ship)
+    LYING = tuple(n for n, r in json.load(_f)["kinds"].items() if r["kind"] == "thing" and not {"kit", "with"} & set(r))
+HOLDING = 4  # cells: how far a thing set on a part that holds nothing is taken to one that does
 
 
 def _furniture(cells):
@@ -360,21 +364,44 @@ def _furniture(cells):
     return out
 
 
-def on_furniture(place, at, fr_walked, cells, kept=()):
+def on_furniture(place, at, fr_walked, cells, kept=(), holders=()):
     """{event: cell}: the things FireRed has on furniture that were anchored to the floor, each on the zone's nearest free furniture cell
-    that can be stood beside. `at`: the anchored cells; `kept`: events a hand row placed."""
+    that can be stood beside, a part that holds things (`holders`) first; one set on a shut cell of another part goes to a holding one
+    near by. `at`: the anchored cells; `kept`: events a hand row placed."""
     floor = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == "."}
     free = [c for c in _furniture(cells) if any((c[0] + dx, c[1] + dz) in floor for dx, dz in STEPS)]
+    tables = {c for c in holders if cells[c[1]][c[0]] == "#" and any((c[0] + dx, c[1] + dz) in floor for dx, dz in STEPS)}
     out = {}
     for n in place.get("npcs", []):
         ident, fr = "npc:%d" % n["local_id"], tuple(n["at"])
         here = at.get(ident)
-        if ident in kept or here not in floor or fr in fr_walked or not str(n.get("graphics", "")).endswith(THINGS):
+        if ident in kept or here is None or fr in fr_walked or str(n.get("graphics", "")).split("GFX_")[-1] not in LYING:
+            continue
+        if here not in floor and (here in holders or not tables):
             continue
         taken = set(at.values()) | set(out.values())
-        near = sorted((c for c in free if c not in taken), key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
+        away = lambda c: abs(c[0] - here[0]) + abs(c[1] - here[1])
+        pool = {c for c in tables if away(c) <= HOLDING} | (set(free) if here in floor else set())
+        near = sorted((c for c in pool if c not in taken), key=lambda c: (c not in tables, away(c), c[1], c[0]))
         if near:
             out[ident] = near[0]
+    return out
+
+
+def under_body(floor, body, used):
+    """The cells of a body of Let's Go's that one walked through and that are shut (D-1886): none that holds a person, sign, trigger, item or
+    door (`used`), and after each the floor stays one piece with a cell beside every one of those."""
+    around = lambda c: [(c[0] + dx, c[1] + dy) for dx, dy in STEPS]
+    floor, out = set(floor), []
+    for c in sorted(body, key=lambda c: (c[1], c[0])):
+        if c not in floor or c in used:
+            continue
+        rest = floor - {c}
+        beside = [n for n in around(c) if n in rest]
+        if (beside and not set(beside) - set(distances(rest, beside[0]))
+                and all(u in rest or any(n in rest for n in around(u)) for u in used if u in floor or any(n in floor for n in around(u)))):
+            out.append(c)
+            floor = rest
     return out
 
 

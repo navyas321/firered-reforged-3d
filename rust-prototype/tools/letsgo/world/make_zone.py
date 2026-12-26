@@ -5125,6 +5125,19 @@ class Maker:
                     under_crowns.clear_layers(world, name, zone, placed_, own=bool(key))
                 shown, theirs = shown_pieces(zone, world, pieces)
                 shown, used = by_our_rule(shown) + ice_rows, used | theirs
+                path = os.path.join(world, 'layers', name + '.json')
+                if zone.get('cells') and os.path.isfile(path):      # a thing on a shut cell stands on a placed piece as on the model's part
+                    with open(path, encoding='utf-8') as f:
+                        said = json.load(f)
+                    layers = [said] + said.get('also', [])
+                    named = {tuple(c) for layer in layers for ident, c in layer.get('cells', {}).items() if ident.startswith('npc:')}
+                    blocked = {tuple(b['cell']) for layer in layers for b in layer.get('blocked', [])}
+                    grid = [''.join('#' if (x, z) in blocked else c for x, c in enumerate(row)) for z, row in enumerate(zone['cells'])]
+                    if any(grid[z][x] == '#' for x, z in named if 0 <= z < len(grid) and 0 <= x < len(grid[z])):
+                        glb = os.path.join(world, 'models', name + '.glb')
+                        stood_parts = unseen.parts(glb) if key and os.path.isfile(glb) else []
+                        stood_parts += [(m, unseen.stood(t, p)) for p in placed_ for m, t in unseen.parts(os.path.join(world, p['model']))]
+                        tops = stand.raised(tops, stood_parts, named, grid, zone.get('heights'))
                 if placed_ or tops or sea or solid or water or shown:
                     write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}), **({'sea': sea} if sea else {}),
                                                                                         **({'solid': solid} if solid else {}), **({'water': water} if water else {}),

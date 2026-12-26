@@ -208,7 +208,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
     zone_form.join_warps(place, zone, made, table.zones_of)
     for ident in acts.afloat(place, made.cells, data[zone_id]["cells"], zone["walked"]):
         made.spot_of.pop(ident, None)
-    for ident, cell in anchors.on_furniture(place, made.cells, walked, data[zone_id]["cells"], {r.get("event") for r in file["rows"]}).items():
+    for ident, cell in anchors.on_furniture(place, made.cells, walked, data[zone_id]["cells"], {r.get("event") for r in file["rows"]},
+                                            acts.holders(data[zone_id].get("furniture", ()), ("showcase",))).items():
         made.cells[ident] = cell
         made.spot_of.pop(ident, None)
     made.trees.extend(c for c in trees if c not in made.trees)
