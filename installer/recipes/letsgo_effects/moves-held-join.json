@@ -1,6 +1,6 @@
 {
   "id": "moves-held-join",
-  "areas": ["moves"],
+  "areas": "all",
   "changes": "A move card whose two pictures would cut it square is held within its first picture",
   "gains": "Tri Attack, Megahorn and Superpower with their cloudy edges",
   "at": "2.2.3"
