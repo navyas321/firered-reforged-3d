@@ -466,25 +466,31 @@ pub(super) fn hide_due(who: u16, hides: bool) {
     });
 }
 
-/// Whether the one who speaks is behind something in play's own view (the game's shot: the camera at home, a pair near him framed and
-/// turned to by the game's rule, and its own sight test on the drawn place's solid heights). `red` and `other`: ground position and
+/// Whether the one who speaks is still behind something in the view the game holds his talk in (presentation::talk_view, asked on the
+/// drawn place's solid heights). `red` and `other`: ground position and
 /// the ground's height there; `view`: the place's pitch and boom.
 fn speaker_hidden(top: impl Fn(Cell) -> Option<f32>, red: ([f32; 2], f32), other: ([f32; 2], f32), view: (f32, f32)) -> bool {
-    use crate::presentation::{boom_direction, eye_of, heads_seen, pair_near, pair_turn_seen, sighting_goal};
+    use crate::presentation::{boom_direction, both_seen, eye_of, pair_turn, sighting_goal, talk_view};
     let head = |(at, ground): ([f32; 2], f32)| Vec3::new(at[0], ground + 1.15, at[1]);
     let (r, o) = (head(red), head(other));
-    let near = pair_near(red.0, other.0);
-    let aim = if near { sighting_goal(r, o) } else { r };
-    let eye = |turn: f32| eye_of(aim, boom_direction(turn, view.0), view.1, |_, _| 0.);
-    let turn = if near { pair_turn_seen(0., red.0, other.0, |turn| heads_seen(&top, eye(turn), &[r, o])) } else { 0. };
-    !heads_seen(&top, eye(turn), &[o])
+    let aim = sighting_goal(r, o);
+    let lens = firered_native_prototype::riding::camera_fov(None);
+    let seen = |turn: f32, pitch: f32, boom: f32| {
+        let eye = eye_of(aim, boom_direction(turn, pitch), boom, |_, _| 0.);
+        both_seen(&top, crate::battle_sight::View { eye, look: aim, lens }, [r, o])
+    };
+    let (turn, pitch, boom) = talk_view(view.0, view.1, pair_turn(0., red.0, other.0), |_| view.1, seen);
+    !seen(turn, pitch, boom)
 }
 
 #[test]
 fn a_speaker_behind_a_wall_is_to_be_read() {
     let view = (32f32.to_radians(), 10.5);
     let (red, other) = (([9., 0.], 0.), ([9., 5.], 0.));
-    assert!(speaker_hidden(|c| (c == Cell(9, 6)).then_some(4.2), red, other, view), "behind the wall south of him");
+    // D-1917 (the talk camera's design): play's view no longer stands for a talk; the camera turns or rises until both are seen, so
+    // one behind a wall south of him is seen. Hidden is only one no view of the talk shows. (It read: "behind the wall south of him".)
+    assert!(!speaker_hidden(|c| (c == Cell(9, 6)).then_some(4.2), red, other, view), "the talk's view sees him past the wall");
+    assert!(speaker_hidden(|c| (c != Cell(9, 0) && c != Cell(9, 5)).then_some(60.), red, other, view), "walled in on every side");
     assert!(!speaker_hidden(|_| None, red, other, view), "nothing stands there");
 }
 

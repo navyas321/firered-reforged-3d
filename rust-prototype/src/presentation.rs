@@ -5513,11 +5513,6 @@ fn next_look(look: (Option<u16>, bool), focus: Option<u16>, drawn: bool, active:
         _ => look,
     }
 }
-/// Whether the one framed is near enough to RED to be framed WITH him.
-pub(super) fn pair_near(red: [f32; 2], at: [f32; 2]) -> bool {
-    let d = (at[0] - red[0]).hypot(at[1] - red[1]);
-    d > 0.2 && d <= PAIR_RANGE
-}
 /// What the scene camera aims at: a script's own camera object alone; else between RED and the one framed (a point on the drawn
 /// ground's own height, never on FireRed's flat one); else RED.
 fn scene_aim(scripted: Option<Vec3>, other: Option<Vec3>, red: Vec3) -> Vec3 {
@@ -5527,6 +5522,11 @@ fn scene_aim(scripted: Option<Vec3>, other: Option<Vec3>, red: Vec3) -> Vec3 {
 /// A talk started by RED's own press walks nobody and leaves the camera where it is.
 fn talk_walker(came: Option<u16>, line_up: bool, active: bool) -> Option<u16> {
     came.filter(|_| line_up && active)
+}
+/// Who the script speaks for by RED's own press: a person of the map, never a thing (a ball, a boulder) he pressed. `pressed`: the
+/// local id, 0 for none; `people`: the map's local ids and graphics.
+fn pressed_speaker<'a>(pressed: u16, mut people: impl Iterator<Item = (u16, &'a str)>) -> Option<u16> {
+    Some(pressed).filter(|&id| id != 0 && people.any(|(local, graphics)| local == id && !firered_native_prototype::actors::Data::is_inanimate(graphics)))
 }
 /// `walker`, unless the running script has already shown a view of its own (`framed`, kept in `viewed`): after the Center's
 /// machine the nurse, who only turned to it, is no new one to frame.
@@ -5548,8 +5548,6 @@ fn boat_look(held: Option<(u16, bool)>, sailing: Option<u16>, line_up: bool, act
         _ => None,
     }
 }
-/// How near a trainer is to RED for the two to be framed as a pair (its walk-up and its talk).
-pub(super) const PAIR_RANGE: f32 = 3.5;
 /// The turn (radians, added to the camera's `angle`) that takes RED and a trainer near him out of one line of sight: when the line between them lies within 50 degrees of the
 /// camera's view the nearer hides the other, so the camera goes round them by the least turn (at most a quarter circle) that leaves it 65 degrees or more off the line; 0 when
 /// they already show side by side. `red` and `trainer` are ground positions (x, z).
@@ -5589,6 +5587,104 @@ pub(super) fn pair_turn_seen(angle: f32, red: [f32; 2], other: [f32; 2], sees: i
         return first;
     }
     pair_turn_to(angle, red, other, -first.signum()).filter(|&turn| sees(turn)).unwrap_or(0.)
+}
+/// How far over its ground a person's head point lies (`head_of`).
+const HEAD_POINT: f32 = 1.15;
+/// Whether a talk's view shows both (reports of hidden speakers: a short one straight ahead of RED): the speaker's head and chest
+/// and RED's head are each inside the picture above the text box, under no solid top, and not behind the other's body. `heads`:
+/// RED's head point, the speaker's. The chest is half the head point's height over the ground, our figure: no file gives one.
+pub(super) fn both_seen(top: impl Fn(Cell) -> Option<f32>, view: super::battle_sight::View, heads: [Vec3; 2]) -> bool {
+    let body = |head: Vec3| super::battle_sight::Stand { feet: head - Vec3::Y * HEAD_POINT, height: super::battle_stage::FALLBACK_HEIGHT, radius: super::battle_stage::PERSON_RADIUS };
+    let ahead = (view.look - view.eye).normalize();
+    let right = ahead.cross(Vec3::Y).normalize();
+    let up = right.cross(ahead);
+    let half = (view.lens.to_radians() / 2.).tan();
+    // (the text box's top, as a height in the picture: -1 its foot, 1 its top)
+    let text_box = -1. + 2. * (super::ui_tokens::TEXT_BOX_BOTTOM + super::ui_tokens::TEXT_BOX_H) / 720.;
+    let in_picture = |p: Vec3| {
+        let v = p - view.eye;
+        let far = v.dot(ahead) * half;
+        far > 0. && v.dot(right).abs() <= far * 16. / 9. && v.dot(up) <= far && v.dot(up) >= far * text_box
+    };
+    let [red, speaker] = heads;
+    let chest = speaker - Vec3::Y * HEAD_POINT * 0.5;
+    [(red, speaker), (speaker, red), (chest, red)]
+        .iter()
+        .all(|&(point, other)| in_picture(point) && !body(other).crosses(view.eye, point) && heads_seen(&top, view.eye, &[point]))
+}
+/// The view a talk is held in (design of the talk camera, 12-26): the first that shows both, `sees(turn, pitch, boom)`, in this
+/// order. Play's own; a turn of 1 to 90 degrees, the side `first` turns to ahead of the other; a rise at play's angle in 14 steps
+/// to the steepest; a turn with the camera drawn in to what stands clear (`clear(turn)`), never under the shortest boom; the other
+/// end, risen as far as needed; else the steepest at play's angle, never play's own unchanged. -> (turn, pitch, boom).
+pub(super) fn talk_view(pitch: f32, boom: f32, first: f32, clear: impl Fn(f32) -> f32, sees: impl Fn(f32, f32, f32) -> bool) -> (f32, f32, f32) {
+    if sees(0., pitch, boom) {
+        return (0., pitch, boom);
+    }
+    let side = if first < 0. { -1. } else { 1. };
+    let turns = move || (1..=90).flat_map(move |d| [side, -side].map(|s| s * (d as f32).to_radians()));
+    let rises = move || (0..=14).map(move |k| pitch + (PITCH_MOST - pitch).max(0.) * k as f32 / 14.);
+    if let Some(turn) = turns().find(|&t| sees(t, pitch, boom)) {
+        return (turn, pitch, boom);
+    }
+    if let Some(up) = rises().skip(1).find(|&up| sees(0., up, boom)) {
+        return (0., up, boom);
+    }
+    let near = |t: f32| clear(t).clamp(MIN_BOOM.min(boom), boom);
+    if let Some(turn) = turns().find(|&t| sees(t, pitch, near(t))) {
+        return (turn, pitch, near(turn));
+    }
+    let back = std::f32::consts::PI;
+    if let Some(up) = rises().find(|&up| sees(back, up, boom)) {
+        return (back, up, boom);
+    }
+    (0., pitch.max(PITCH_MOST), boom)
+}
+#[cfg(test)]
+mod talk_view_tests {
+    use super::*;
+
+    const PLAY: (f32, f32) = (0.66, 10.);
+    /// RED on cell 0,0, the speaker one cell `ahead` (z), flat ground; the eye of a view of the pair, and whether it sees both.
+    fn sees(speaker: Vec3, turn: f32, pitch: f32, boom: f32, top: impl Fn(Cell) -> Option<f32>) -> bool {
+        let red = Vec3::Y * HEAD_POINT;
+        let aim = sighting_goal(red, speaker);
+        let eye = aim + boom_direction(turn, pitch) * boom;
+        both_seen(top, super::super::battle_sight::View { eye, look: aim, lens: 42. }, [red, speaker])
+    }
+
+    #[test]
+    fn a_speaker_straight_ahead_behind_red_is_not_seen_and_the_least_turn_shows_him() {
+        let speaker = Vec3::new(0., HEAD_POINT, -1.);
+        let open = |_| None;
+        let eye = sighting_goal(Vec3::Y * HEAD_POINT, speaker) + boom_direction(0., PLAY.0) * PLAY.1;
+        assert!(heads_seen(open, eye, &[speaker]), "the old test saw him: RED's body was never asked");
+        assert!(!sees(speaker, 0., PLAY.0, PLAY.1, open), "his chest is behind RED");
+        let (turn, pitch, boom) = talk_view(PLAY.0, PLAY.1, 1., |_| PLAY.1, |t, p, b| sees(speaker, t, p, b, open));
+        assert!(turn != 0. && turn.abs() < std::f32::consts::FRAC_PI_2 && (pitch, boom) == PLAY, "{turn} {pitch} {boom}");
+        let beside = Vec3::new(1., HEAD_POINT, 0.);
+        assert_eq!(talk_view(PLAY.0, PLAY.1, 1., |_| PLAY.1, |t, p, b| sees(beside, t, p, b, open)), (0., PLAY.0, PLAY.1), "play's view stays");
+    }
+
+    #[test]
+    fn a_person_pressed_is_a_speaker_and_a_thing_is_not() {
+        let people = [(1, "OBJ_EVENT_GFX_BOY"), (2, "OBJ_EVENT_GFX_ITEM_BALL")];
+        assert_eq!(pressed_speaker(1, people.into_iter()), Some(1));
+        assert_eq!(pressed_speaker(2, people.into_iter()), None, "a ball");
+        assert_eq!(pressed_speaker(0, people.into_iter()), None, "nobody");
+    }
+
+    #[test]
+    fn with_walls_on_both_sides_the_camera_rises() {
+        let speaker = Vec3::new(0., HEAD_POINT, -1.);
+        let corridor = |c: Cell| (c.0 != 0).then_some(4.);
+        let (turn, pitch, _) = talk_view(PLAY.0, PLAY.1, 1., |_| PLAY.1, |t, p, b| sees(speaker, t, p, b, corridor));
+        assert!(turn == 0. && pitch > PLAY.0, "{turn} {pitch}");
+    }
+
+    #[test]
+    fn a_view_nothing_passes_is_never_play_s_own_unchanged() {
+        assert_eq!(talk_view(PLAY.0, PLAY.1, -1., |_| 0., |_, _, _| false), (0., PITCH_MOST, PLAY.1));
+    }
 }
 /// Where the eye of a turned view of the pair stands as it is drawn: `adds`, the camera box's own (`box_adds`: pitch, distance,
 /// lens, the aim's lift and its way south, angle), on top of the place's `angle`, `pitch` and `boom`. The sight test takes this eye.
@@ -5638,7 +5734,7 @@ pub(super) mod scene_rig {
     pub(crate) fn shot(scene: &Scene, angle: f32) -> Shot {
         let walker = talk_walker(scene.came, scene.line_up, scene.active);
         let look = next_look((None, false), scene.focus, true, scene.active, walker, |_| false);
-        let pair = look.0.filter(|_| scene.focus.is_some() || scene.active).map(|_| scene.other).filter(|at| pair_near([0., 0.], *at));
+        let pair = look.0.filter(|_| scene.focus.is_some() || scene.active).map(|_| scene.other);
         let turn = pair.map_or(0., |at| pair_turn(angle, [0., 0.], at));
         let aim = scene_aim(None, pair.map(|at| Vec3::new(at[0], HEAD, at[1])), Vec3::new(0., HEAD, 0.));
         let eye = eye_of(aim, boom_direction(angle + turn, 26f32.to_radians()), 6., |_, _| 0.);
@@ -6785,34 +6881,44 @@ pub(super) fn animate(
         // Before the camera has drawn a frame (a game that starts in a trainer's sight) there is no picture to be out of: not
         // decided yet. The first frame frames the player, and the look is taken from the next.
         // Someone who walked in the script (BLUE on Nugget Bridge) is framed from his first line on, as a sighting's trainer is.
-        let walker = walker_after(talk_walker(field.came(), s.game.dialogue.is_some(), field.active()), &mut viewed, false, field.active());
+        // Else the one RED pressed, a person and not a thing: who he talks to is framed as one who walked to him is.
+        let pressed = pressed_speaker(field.spoken_to(), s.world.map(&s.game.map).npcs.iter().map(|n| (n.local_id, n.graphics.as_str())));
+        let walker = walker_after(talk_walker(field.came().or(pressed), s.game.dialogue.is_some(), field.active()), &mut viewed, false, field.active());
         *look = next_look(*look, focus.map(|f| f.0), rig.0.is_some(), field.active(), walker, |id| {
             field.actors.displayed(id).is_some_and(|(at, _)| !in_picture(&camera.0, head_of(&scenery, p.letsgo_scenery, &s.game.map, at)))
         });
         // The pair: the trainer walking up to RED or talking to him, near him. When the two stand along the camera's line of sight the one nearer hides the other (a trainer who
         // comes straight at him from ahead is behind RED), so the camera is turned about them (Let's Go turns the camera to the pair) and aims between them.
-        let pair = look.0.filter(|_| focus.is_some() || field.active()).and_then(|id| field.actors.displayed(id))
-            .filter(|(at, _)| pair_near([s.displayed.x, s.displayed.z], *at));
+        let pair = look.0.filter(|_| focus.is_some() || field.active()).and_then(|id| field.actors.displayed(id));
         // Let's Go's own camera of the spot he stands on, where the place has one: our figures give way to it, eased over the step.
         // (a box of two eyes slides between them as he walks it: by where he is drawn, not by the cell's step)
         let boxed = made.and_then(|_| firered_native_prototype::riding::camera_in(&s.world.map(&s.game.map).cameras, s.game.position)).map(|c| c.seen(s.displayed.z + 0.5));
         let wanted = boxed.zip(row).map_or([0.; 6], |(c, row)| box_adds(&c, row, pitch - firered_native_prototype::riding::camera_pitch(p.pitch, Some(row)) - sky_pitch));
-        // (never to a view a piece stands in: both heads are looked for from the turned eye as it is drawn, the box's additions in)
-        let turn = pair.map_or(0., |(at, _)| {
+        // The view both are seen in (talk_view), asked of the eye as it will be drawn, the camera box's own additions in.
+        let (turn, rise, nearer) = pair.map_or((0., 0., 0.), |(at, _)| {
             let red = head_of(&scenery, p.letsgo_scenery, &s.game.map, [s.displayed.x, s.displayed.z]);
             let other = head_of(&scenery, p.letsgo_scenery, &s.game.map, at);
-            pair_turn_seen(p.angle + wanted[5], [s.displayed.x, s.displayed.z], at, |turn| {
-                solid.as_deref().filter(|_| made.is_some()).is_none_or(|solid| {
-                    let eye = drawn_eye([red, other], p.angle + turn, pitch, frame_boom, wanted, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
-                    heads_seen(|cell| solid.tops.get(&cell).copied(), eye, &[red, other])
-                })
-            })
+            let tops = solid.as_deref().filter(|_| made.is_some());
+            let [add_pitch, add_boom, add_fov, add_up, add_south, add_angle] = wanted;
+            let aim = sighting_goal(red + Vec3::new(0., add_up, add_south), other);
+            let lens = firered_native_prototype::riding::camera_fov(row) + add_fov;
+            let (turn, up, boom) = talk_view(pitch, frame_boom, pair_turn(p.angle + wanted[5], [s.displayed.x, s.displayed.z], at), |turn| {
+                clear_boom_up_to(&s.world, &s.game.map, &scenery, p.letsgo_scenery && !scenery.scenes.is_empty(), aim, boom_direction(p.angle + turn + add_angle, pitch + add_pitch), frame_boom + add_boom) - add_boom
+            }, |turn, up, boom| {
+                let eye = drawn_eye([red, other], p.angle + turn, up, boom, wanted, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
+                both_seen(|cell| tops.and_then(|solid| solid.tops.get(&cell).copied()), super::battle_sight::View { eye, look: aim, lens }, [red, other])
+            });
+            (turn, up - pitch, boom - frame_boom)
         });
         rig.4 += (turn - rig.4) * (1. - (-4. * time.delta_secs().min(0.1)).exp());
         // (walking over a join is no cut: the camera eases from one box to the next)
         let snap = cut || rig.0.is_none() || rig.2 != s.game.map && !(shift.is_changed() && shift.0 != Vec3::ZERO);
         let part = if snap { 1. } else { 1. - (-8. * time.delta_secs().min(0.1)).exp() };
-        for (held, wanted) in rig.5.iter_mut().zip(wanted) {
+        // (a talk's rise and drawing in ease in with the box's figures, and out again when the talk ends)
+        let mut framed = wanted;
+        framed[0] += rise;
+        framed[1] += nearer;
+        for (held, wanted) in rig.5.iter_mut().zip(framed) {
             *held += (wanted - *held) * part;
         }
         let [add_pitch, add_boom, add_fov, add_up, add_south, add_angle] = rig.5;
