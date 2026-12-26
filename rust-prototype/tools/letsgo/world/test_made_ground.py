@@ -1319,3 +1319,14 @@ def test_a_harbour_hall_s_cells_are_laid_as_pier_at_the_door_s_height():
     assert {half[i, j] for i in range(2, 8) for j in (2, 3)} == {(0.31, 'plank')}
     assert {half[i, j][1] for i in range(2, 8) for j in (4, 5)} == {'bed'}, 'the water south stays water'
     assert zone['cells'][1] == '~###~', 'the zone itself is not changed'
+
+
+def test_two_places_that_share_one_deck_show_no_pier_wall_on_their_join():
+    """One Island: the hall's deck lies half in the town and half in Treasure Beach: no wood wall stands across it."""
+    def place(cells, row):
+        return dict(zone='z', kind='town', cells=cells, walls=[' ' * 5] * 2, tops=[' ' * 5] * 2, floor=['ggggg'] * 2, floor_kinds={'g': 'grass'},
+                    heights=[[0] * 5] * 2, hall_deck=[[x, row, 31] for x in (1, 2, 3)])
+    for zone, edge in ((place(['~~~~~', '~###~'], 1), 2.0), (place(['~###~', '~~~~~'], 0), 0.0)):
+        strips = made_ground.faces(made_ground.laid(zone), {}, lambda role: 'grass').get('pier', [])
+        assert not [q for q in strips if all(abs(p[2] - edge) < 0.25 for p in q)], edge
+        assert strips, 'the deck still has its wood toward the water'
