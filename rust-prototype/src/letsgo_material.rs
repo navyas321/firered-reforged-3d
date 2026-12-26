@@ -1365,7 +1365,7 @@ pub(super) fn swap(
             flags |= F_CARD;
         }
         // A made world's water reads Let's Go's own numbers into fields it has no other use for (`water_fields`).
-        let [rim_color, rim, scroll_b] = water_fields(kind, lg, [v4(&lg["rim_color"], 1.), v4(&lg["rim"], own_shading_of(kind, lg)), Vec4::new(sc(4), sc(5), sc(6), sc(7))]);
+        let [rim_color, rim, scroll_b] = water_fields(kind, lg, [v4(&lg["rim_color"], 1.), v4(&lg["rim"], own_shading_of(lg)), Vec4::new(sc(4), sc(5), sc(6), sc(7))]);
         let light = lights_only(std.alpha_mode);
         let handle = field.add(FieldMaterial {
             base: std,
@@ -1940,9 +1940,14 @@ fn own_shading(lg: &serde_json::Value) -> f32 {
     if lg["toon"].as_u64() == Some(1) { 2. } else { soil_mask(lg) }
 }
 
-/// `rim.w` of a material: as `own_shading`, but 3 for a broadleaf crown of FieldTreeShader05, whose program adds its rim plain.
-fn own_shading_of(kind: u32, lg: &serde_json::Value) -> f32 {
-    if kind == KIND_TREE && lg["shader"].as_str() == Some("FieldTreeShader05") { 3. } else { own_shading(lg) }
+/// `rim.w` of a material: as `own_shading`, but -1 where Let's Go's program adds the rim colour plain and shades it with the leaf (the
+/// hedge, the broadleaf crowns, the second grass card's).
+fn own_shading_of(lg: &serde_json::Value) -> f32 {
+    let own = own_shading(lg);
+    match lg["shader"].as_str() {
+        Some("FieldTreeShader01" | "FieldTreeShader04" | "FieldTreeShader05" | "FieldGrassShader02") if own == 0. => -1.,
+        _ => own,
+    }
 }
 
 /// 2.0.0: what `shadow.w` says, which no kind reads otherwise: 2 the file carries the shade tint (make_zone: `tint`), 1 it does not.
@@ -5295,11 +5300,15 @@ mod picture_turn_tests {
     /// A leaf under the object shader takes Let's Go's rim: added plain, marked by its HighlightMap, shaded with the leaf.
     #[test]
     fn a_broadleaf_crown_of_the_fifth_program_adds_its_rim_plain_and_shades_it() {
-        use super::{own_shading_of, KIND_TREE};
-        let lg = serde_json::json!({"shader": "FieldTreeShader05"});
-        assert_eq!(own_shading_of(KIND_TREE, &lg), 3.0, "the mark the shader reads");
-        assert_eq!(own_shading_of(KIND_TREE, &serde_json::json!({"shader": "FieldTreeShader04"})), 0.0);
-        assert_eq!(own_shading_of(0, &lg), 0.0, "only on the path that draws a crown");
+        use super::own_shading_of;
+        for yes in ["FieldTreeShader01", "FieldTreeShader04", "FieldTreeShader05", "FieldGrassShader02"] {
+            assert_eq!(own_shading_of(&serde_json::json!({"shader": yes})), -1.0, "{yes}: the mark the shader reads");
+        }
+        // The firs' masked program, the first grass card's (no rim in it) and an object are as before.
+        for no in ["FieldTreeShader02", "FieldGrassShader01", "FieldObjectShader"] {
+            assert_eq!(own_shading_of(&serde_json::json!({"shader": no})), 0.0, "{no}");
+        }
+        assert_eq!(own_shading_of(&serde_json::json!({"shader": "FieldTreeShader04", "toon": 1})), 2.0, "object shading keeps its own mark");
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let crown = shader.split("fn foliage_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
         let (before_shade, _) = crown.split_once("let sdw = col * tint * FOLIAGE_SHADE;").expect("the shade");
@@ -5335,15 +5344,12 @@ mod picture_turn_tests {
         }
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         assert!(shader.contains(&format!("const F_HEDGE: u32 = {}u;", F_HEDGE)), "the shader holds F_HEDGE with Rust's value");
+        // Restated: the hedge's own program adds its rim in the band between the file's edges, plain, times the vertex colour, and then
+        // shades (it was the rim times the leaf's level with a power of 3, after the shade).
         let body = shader.split("fn foliage_shading(").nth(1).expect("foliage_shading").split("\n}\n").next().unwrap();
-        let rim = body.split("F_HEDGE").nth(1).expect("the hedge's rim line");
-        assert!(rim.contains("lg.rim_color.rgb"), "the rim is the material's rim colour: {rim}");
-        // The file's strength setting is RimLight_Strength (rim.z); rim.x is RimLight_Min, where the band starts.
-        assert!(rim.contains("lg.rim.z"), "at the strength the file gives: {rim}");
-        assert!(rim.contains("pow(1.0 - ndv, 3.0)"), "at the edge, as the other rims: {rim}");
-        assert!(rim.contains("level"), "at the leaf's own level: {rim}");
-        let crown = body.split("F_T1").nth(1).unwrap().split("let lit").next().unwrap();
-        assert!(!crown.contains("F_HEDGE"), "a crown's own block is not touched: {crown}");
+        let (before_shade, after) = body.split_once("let sdw = col * tint * FOLIAGE_SHADE;").expect("the shade");
+        assert!(before_shade.contains("added = added * in.color.rgb;") && before_shade.contains("F_HEDGE"), "times the vertex colour: {before_shade}");
+        assert!(!after.contains("lg.rim_color"), "and not after the shade: {after}");
     }
 
     /// wall-ornaments-missing: an object's second picture (slot 2, the maker's: TextureBlendType 2) is multiplied over its first, as strongly as
