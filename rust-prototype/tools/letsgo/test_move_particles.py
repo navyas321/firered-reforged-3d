@@ -570,6 +570,23 @@ def test_a_lets_go_child_emitter_says_whose_it_is_when_it_starts_and_what_it_tak
     assert plain['born_of'] == {'emitter': 0, 'at': 1.0, 'inherit': []}
 
 
+def test_a_lets_go_child_that_takes_its_parents_size_is_that_large(monkeypatch):
+    """The byte at 0x7d9 (between the velocity's and the turn's): the child is as large as its parent's particle, times the rate at
+    0x7ec, and grows with it from there; its own size is not read (CONFUSION's ring at the hit, one unit across of its own, is the
+    ball's; LEECH SEED's glint, a hundred of its own, is its grain's)."""
+    parent = block(floats=[(0x9c0, 40.0), (0x9c4, 30.0), (0x9c8, 40.0)], ints=[(0x8b8, 20)])
+    takes = lambda own: block(floats=[(0x9c0, own), (0x9c4, own), (0x9c8, own), (0x7ec, 0.5)], ints=[(0x7f8, 60)], bytes_=[(0x7d9, 1)])
+    for own in (1.0, 100.0):
+        two = lg_particles.read(vfxb(parent, takes(own)))[1]
+        assert two['size'] == [20.0, 15.0, 20.0] and two['born_of']['inherit'] == ['size'], own
+    without = block(floats=[(0x9c0, 1.0), (0x9c4, 1.0), (0x9c8, 1.0), (0x7ec, 0.5)], ints=[(0x7f8, 60)])
+    two = lg_particles.read(vfxb(parent, without))[1]
+    assert two['size'] == [1.0, 1.0, 1.0] and two['born_of']['inherit'] == []
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'child_size'})
+    two = lg_particles.read(vfxb(parent, takes(100.0)))[1]
+    assert two['size'] == [100.0, 100.0, 100.0] and two['born_of']['inherit'] == []
+
+
 def test_a_sub_emitters_child_says_whose_particles_it_is_born_of():
     def sub(to, kind=0, flags=0):
         return {'emitter': {'m_FileID': 0, 'm_PathID': to}, 'type': kind, 'properties': flags, 'emitProbability': 1.0}
