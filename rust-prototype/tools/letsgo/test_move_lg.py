@@ -27,7 +27,7 @@ def test_a_camera_gives_whom_it_looks_from_its_place_and_its_time():
     words = (1, 5, f(280), f(80), f(400), f(0), f(30), f(0), f(0), 100, 1, 1, 1, 0, 3, 1, 1, 1, 1, 1, 1)
     move = lg.read(timeline(record(21, 27, 0x70000A, 0x24, words)), 7)
     assert move['steps'] == [{'at': 21, 'to': 27, 'do': 'camera_to', 'who': 1, 'node': 5, 'pos': [280.0, 80.0, 400.0],
-                              'look': [0.0, 30.0, 0.0], 'fov': 0.0, 'rate': 100, 'ease': 3, 'variant': 0x70}]
+                              'look': [0.0, 30.0, 0.0], 'fov': 0.0, 'rate': 100, 'ease': 3, 'by_size': 1, 'variant': 0x70}]
 
 
 def test_a_particle_carries_its_handle_and_its_place_is_bound_to_it():
@@ -209,3 +209,20 @@ def test_a_particle_records_third_word_after_its_path_is_how_it_is_drawn():
         return lg.read(timeline(record(43, 89, 4, 0x36, words, text='data:/bin/battle/waza/particle/ew153/ew153_gamen_bom.ptcl')), 153)['steps'][0]
     assert of((0, 0, 1, 6, 0))['draw_type'] == 1
     assert 'draw_type' not in of((0, 0, 0, 6, 0))
+
+
+def test_a_places_size_word_is_read():
+    """Word 7 of a place record (0x3a, 0x51) and word 11 of a camera's (0x24): 1 sizes it by the body it stands on; 0 is not said."""
+    def place(flag):
+        return (1, 5, f(0), f(10), f(0), 100, 0, flag, 1, 1, 0, 0, 1, 1, 0)
+    camera = (1, 5, f(280), f(80), f(400), f(0), f(30), f(0), f(0), 100, 1, 0, 1, 0, 3, 1, 1, 1, 1, 1, 1)
+    steps = lg.read(timeline(record(1, 1, 12, 0x3a, place(1)), record(2, 2, 12, 0x3a, place(0)), record(3, 3, 13, 0x51, place(1)),
+                             record(4, 4, 0x70000A, 0x24, camera)), 7)['steps']
+    assert [s.get('by_size') for s in steps] == [1, None, 1, None]
+
+
+def test_a_follow_record_names_its_pokemon():
+    """Word 1 of 0x45 is the Pokemon whose point the particle stands at."""
+    step = lg.read(timeline(record(10, 10, 12, 0x45, (1, 1, 15, f(0), f(0), f(5), 0, 1))), 7)['steps'][0]
+    assert (step['do'], step['whom'], step['node'], step['offset']) == ('particle_follow', 1, 15, [0.0, 0.0, 5.0])
+

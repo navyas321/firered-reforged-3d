@@ -4388,3 +4388,40 @@ mod tests {
         assert!(m.shake(60.) > 0.19 && m.shake(62.) < 0. && m.shake(68.).abs() < 0.05);
     }
 }
+
+#[cfg(test)]
+mod by_size_tests {
+    use super::*;
+
+    /// A target 0.5 m high (the size is asked as node 0x200) whose point 5 is at (0, 1, 6), the user at the origin.
+    fn anchor(who: usize, node: u32) -> Anchor {
+        match (who, node) {
+            (_, 0x200) => Anchor { pos: [0., 0.5, 0.], yaw: 0. },
+            (1, 5) => Anchor { pos: [0., 1., 6.], yaw: 0. },
+            _ => Anchor { pos: [0.; 3], yaw: 0. },
+        }
+    }
+
+    fn made(steps: &str) -> Made {
+        let text = format!(
+            r#"{{"format":1,"move":{{"rate":60,"end":60,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}},{steps}]}},"files":{{"f":[{{"count":1,"every":100,"duration":1,"life":100,"size":[100,100,100]}}]}}}}"#
+        );
+        Made::parse(&text).expect("the made-up move reads")
+    }
+
+    #[test]
+    fn a_part_on_a_small_body_is_small() {
+        let of = |flag: u32| {
+            made(&format!(r#"{{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":5,"pos":[0,0,200],"by_size":{flag}}}"#)).sprites(10., anchor).remove(0)
+        };
+        let (plain, sized) = (of(0), of(1));
+        assert!((sized.size[0] - plain.size[0] * 0.5).abs() < 1e-4, "{} of {}", sized.size[0], plain.size[0]);
+        assert!((plain.pos[2] - 8.).abs() < 1e-4 && (sized.pos[2] - 7.).abs() < 1e-4, "{} {}", plain.pos[2], sized.pos[2]);
+    }
+
+    #[test]
+    fn a_followed_particle_stands_at_its_pokemons_point() {
+        let at = made(r#"{"at":0,"to":60,"do":"particle_follow","handle":1,"on":1,"whom":1,"node":5,"offset":[0,0,0]}"#).sprites(10., anchor).remove(0).pos;
+        assert!((at[1] - 1.).abs() < 1e-4 && (at[2] - 6.).abs() < 1e-4, "{at:?}");
+    }
+}

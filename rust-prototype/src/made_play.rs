@@ -1686,3 +1686,18 @@ mod view_fade_tests {
         assert!(crate::made_material::WGSL.contains("alpha *= in.color.a;"));
     }
 }
+
+#[cfg(test)]
+mod by_size_tests {
+    use super::*;
+    use crate::made_move::{Anchor, Shot};
+
+    /// A body 0.5 m high (asked as node 0x200) at the origin: a sized shot's place and look are half as far.
+    #[test]
+    fn a_sized_shot_stands_nearer_a_small_body() {
+        let anchor = |_: usize, node: u32| Anchor { pos: [0., if node == 0x200 { 0.5 } else { 0. }, 0.], yaw: 0. };
+        let of = |node| shot_pose(Some(Shot { who: 1, node, eye: [300., 30., 350.], look: [0., 0., 0.], fov: 30., own: false }), anchor, (Vec3::ZERO, Vec3::ZERO, 1.)).0;
+        let (plain, sized) = (of(5), of(5 | 0x200));
+        assert!((sized - plain * 0.5).length() < 1e-4, "{plain:?} {sized:?}");
+    }
+}
