@@ -1019,6 +1019,7 @@ impl Field {
             if self.actors.map != map || !self.actors.fixture || warped {
                 self.actors.send_home(&mut simulation.world);
                 self.actors.load_fixture(&self.actor_data, &map, &mut simulation.world);
+                self.actors.add_own(&self.actor_data, &session.state, &mut simulation.world);
                 simulation.dirty = true;
             }
             self.taken_in = map;

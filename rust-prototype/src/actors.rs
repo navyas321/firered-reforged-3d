@@ -753,6 +753,26 @@ impl Actors {
             }
         }
     }
+    /// The game's own people of the fixture's map. The world data holds FireRed's people alone, and MAP SCENES off turns
+    /// off FireRed's map scenes, not what this game adds: each one that is here by its own rule stands on the map.
+    pub fn add_own(&mut self, data: &Data, state: &State, world: &mut World) {
+        let Some(source) = data.maps.get(&self.map) else {
+            return;
+        };
+        let own: Vec<u16> = crate::own_scenes::file().people.iter().filter(|p| p.built && p.map == self.map).map(|p| p.local_id).collect();
+        let Some(i) = world.maps.iter().position(|m| m.id == self.map) else {
+            return;
+        };
+        // (From the start each time: one that stands there from the last load may have gone since.)
+        self.actors.retain(|a| !own.contains(&a.object.local_id));
+        world.maps[i].npcs.retain(|n| !own.contains(&n.local_id));
+        for object in source.objects.iter().filter(|o| own.contains(&o.local_id) && o.here(state)) {
+            let actor = Actor::new(object.clone(), true, object.movement != 0x4c);
+            let npc = self.npc_of(&actor, &world.maps[i], state);
+            world.maps[i].npcs.push(npc);
+            self.actors.push(actor);
+        }
+    }
     /// The fixture's people where they stand now (only their cells change).
     pub fn sync_fixture(&self, world: &mut World) {
         let Some(map) = world.maps.iter_mut().find(|m| m.id == self.map) else {
@@ -1018,6 +1038,28 @@ impl Actors {
     pub fn busy(&self) -> bool {
         self.player.is_some() || self.actors.iter().any(|a| a.task.is_some())
     }
+    /// The person as the map's own list holds it (what the field draws and the player talks to).
+    fn npc_of(&self, a: &Actor, here: &crate::Map, state: &State) -> Npc {
+        Npc {
+            at: a.at,
+            // A person drawn by a variable has no name of their own: no speaker's tag (as `World::load_keeping`).
+            name: if a.object.graphics.starts_with("OBJ_EVENT_GFX_VAR_") { String::new() } else { a.object.graphics.replace("OBJ_EVENT_GFX_", "").replace('_', " ") },
+            lines: Vec::new(),
+            script: a.object.script.clone(),
+            // The elevation the person has on its cell now (BUG-77067ad1), not its template's.
+            elevation: a.current_elevation(here),
+            movement: format!("{}", a.object.movement),
+            graphics: counter_dress(here, a.at, own_class_graphics(&self.map, &a.object, {
+                let table = crate::people_models::table();
+                table.on_map(&self.map, &table.resolve(&a.object.graphics, |v| state.events.var_get(v).ok()))
+            })),
+            local_id: a.object.local_id,
+            leaving: a.also(),
+            invisible: !a.visible,
+            // Its presence is already the flag rule's answer (filter above).
+            flag: String::new(),
+        }
+    }
     /// The map's people as the field draws them. A picture a script sets through a variable (PM-8, BL-3109) is
     /// the one the variable holds now, looked up in the people table.
     pub fn sync(&self, world: &mut World, state: &State) {
@@ -1029,25 +1071,7 @@ impl Actors {
             .actors
             .iter()
             .filter(|a| a.present)
-            .map(|a| Npc {
-                at: a.at,
-                // A person drawn by a variable has no name of their own: no speaker's tag (as `World::load_keeping`).
-                name: if a.object.graphics.starts_with("OBJ_EVENT_GFX_VAR_") { String::new() } else { a.object.graphics.replace("OBJ_EVENT_GFX_", "").replace('_', " ") },
-                lines: Vec::new(),
-                script: a.object.script.clone(),
-                // The elevation the person has on its cell now (BUG-77067ad1), not its template's.
-                elevation: a.current_elevation(here),
-                movement: format!("{}", a.object.movement),
-                graphics: counter_dress(here, a.at, own_class_graphics(&self.map, &a.object, {
-                    let table = crate::people_models::table();
-                    table.on_map(&self.map, &table.resolve(&a.object.graphics, |v| state.events.var_get(v).ok()))
-                })),
-                local_id: a.object.local_id,
-                leaving: a.also(),
-                invisible: !a.visible,
-                // Its presence is already the flag rule's answer (filter above).
-                flag: String::new(),
-            })
+            .map(|a| self.npc_of(a, here, state))
             .collect();
         map.npcs = npcs;
         // The hidden items by the same rule: there while their flag is clear (field_control_avatar.c 503); underfoot
