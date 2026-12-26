@@ -5921,8 +5921,10 @@ fn scene_maps_via(world: &firered_native_prototype::World, map: &str, via: &str,
 }
 /// The neighbour across the nearest border a player at `at` on `map` is within `AHEAD_FAR` tiles of; `held_via`'s own border is let go
 /// only beyond `AHEAD_FAR_DROP`.
-pub(super) fn border_ahead(world: &firered_native_prototype::World, map: &str, at: (i32, i32), held_via: Option<&str>) -> Option<String> {
-    nearest_border(world, map, at, held_via, &|via| if held_via == Some(via) { AHEAD_FAR_DROP } else { AHEAD_FAR })
+pub(super) fn border_ahead(world: &firered_native_prototype::World, map: &str, at: (i32, i32), held_via: Option<&str>, duration: u8) -> Option<String> {
+    // The line lies farther the faster he goes (design crossing-pause, card D): the files get the time a walk gives them.
+    let line = ahead_reach(AHEAD_FAR, duration);
+    nearest_border(world, map, at, held_via, &|via| if held_via == Some(via) { line + AHEAD_SWITCH } else { line })
 }
 /// The maps whose scene files are asked ahead for a player at `at` on `map`: those in view of the neighbour across the NEAREST border he is
 /// within its line of (`limit_for`: 16 to ask, 20 to let go, per border), not in view of `map`, that have scene files. Nothing indoors.

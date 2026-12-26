@@ -768,17 +768,18 @@ pub(super) struct ZonesAhead {
 
 /// Asks for the models and pieces of the zones a walk over the nearest border would bring into view.
 pub(super) fn ask_zones_ahead(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, server: Res<AssetServer>, mut ahead: ResMut<ZonesAhead>,
-    mut at: Local<Option<(String, i32, i32)>>) {
+    mut at: Local<Option<(String, i32, i32, u8)>>) {
     let Some((folder, name)) = zones.as_ref().and_then(|z| z.0.as_ref()) else { return };
     let cell = s.game.position;
-    let state = (s.game.map.clone(), cell.0, cell.1);
+    let pace = super::presentation::ticks_a_tile(s.free_active.then_some(s.free.pace), s.game.motion.as_ref().map(|m| m.duration)).unwrap_or(16);
+    let state = (s.game.map.clone(), cell.0, cell.1, pace);
     if at.as_ref() == Some(&state) {
         return;
     }
     *at = Some(state);
     let map = s.world.map(&s.game.map);
     let held_via = ahead.of.as_ref().map(|of| of.1.as_str());
-    let via = (!map.indoor && !map.heights.is_empty()).then(|| super::presentation::border_ahead(&s.world, &map.id, (cell.0, cell.1), held_via)).flatten();
+    let via = (!map.indoor && !map.heights.is_empty()).then(|| super::presentation::border_ahead(&s.world, &map.id, (cell.0, cell.1), held_via, pace)).flatten();
     let of = via.map(|via| (map.id.clone(), via));
     if of == ahead.of {
         return;
@@ -1832,6 +1833,18 @@ mod tests {
         app.update();
         app.update();
         assert_eq!(given(&app), pieces.len(), "and all stand in the end");
+    }
+
+    /// The files of the next map are asked at a line that lies farther the faster he goes.
+    #[test]
+    fn the_files_line_grows_with_speed() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let map = world.map("route17");
+        // 30 cells short of Route 17's south end: past a walk's line of 16, inside the Cycling Road's of 64.
+        let at = (map.width() as i32 / 2, map.height() as i32 - 30);
+        let asked = |duration| super::super::presentation::border_ahead(&world, "route17", at, None, duration);
+        assert_eq!(asked(16), None);
+        assert_eq!(asked(4).as_deref(), Some("route18"));
     }
 
     #[test]
