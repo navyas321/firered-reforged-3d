@@ -7,6 +7,7 @@ import struct
 UNITS = 100      # as gfbmdl gives positions
 TALL = 3.0      # D-1665: how high a made wall stands where its donor's cuts say none
 UNDER = -0.3      # how far under the floor the black lies south of a room
+DOWN = 6.0      # how far a tower's wall goes down under its roof's south edge
 
 
 def sill(pitch):
@@ -48,8 +49,9 @@ def field(cells, counters, height, pitch, shown=(), sky=False, beside=True):
             # `beside`: the cells beside a counter are its ends (the gate houses); not where the room's counter cells are read one by one
             if (x, z) in counters or beside and any((x + dx, z + dz) in counters for dx, dz in NEAR):
                 out[(x, z)] = ('counter', COUNTER)
-            elif sky and (off or not north):      # a roof: no wall ring, a low parapet
-                out[(x, z)] = ('partition', PARTITION)
+            elif sky:      # a roof: no wall ring, a low parapet round the floor; past it south nothing stands (the tower's wall goes down)
+                if z <= max((b for _, b in floor), default=-1) + 1 and (off or not north or (x, z - 1) in floor or any(a == x and b > z for a, b in floor)):
+                    out[(x, z)] = ('partition', PARTITION)
             elif off or not north:
                 out[(x, z)] = ('wall', height)
             elif any(a == x and b > z for a, b in floor):
@@ -143,6 +145,9 @@ def walls(cells, height, pitch, repeat=1.0, stood=(), shown=(), counters=(), pat
             else:
                 laid = [(px * repeat, pz * repeat) for px, pz in top]
             out.append(((x, z), wears, [((px, high, pz), uv) for (px, pz), uv in zip(top, laid)], (0, 1, 0)))
+        if sky and (x, z - 1) in floors(cells, set(stood) | set(shown)) and not any(a == x and b > z for a, b in floors(cells, shown)):
+            out.append(((x, z), 'wall', [((x, -DOWN, z + 1), (0.0, 0.0)), ((x + 1, -DOWN, z + 1), (repeat, 0.0)),
+                                         ((x + 1, 0.0, z + 1), (repeat, DOWN * repeat)), ((x, 0.0, z + 1), (0.0, DOWN * repeat))], (0, 0, 1)))
     return out
 
 

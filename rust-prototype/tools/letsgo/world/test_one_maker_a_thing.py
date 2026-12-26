@@ -102,6 +102,14 @@ def test_a_stair_well_is_closed():
     assert {q[0] for q in quads if q[3] == (0, 1, 0) and {p[1] for p, _ in q[2]} == {-1.2}} == cells, 'and a bottom'
 
 
+def test_the_roof_s_wall_goes_down_and_nothing_stands_past_its_parapet():
+    import made_rooms
+    cells = ['#####', '#...#', '#####', '#####', '#####']
+    quads = made_rooms.walls(cells, 2.6, 26.0, sky=True)
+    assert max(p[2] for _, _, corners, _ in quads for p, _ in corners) <= 3.0, 'nothing past the parapet'
+    assert min(p[1] for _, _, corners, _ in quads for p, _ in corners) == -made_rooms.DOWN and not any(p[1] > made_rooms.PARTITION for _, _, c, _ in quads for p, _ in c)
+
+
 def test_the_lift_door_is_a_lift_door():
     for tile in (0x2C3, 0x356):
         [door] = stood(layout((13, 5, tile)))[0]
