@@ -17,6 +17,7 @@ import off_table
 import own_people
 import pads
 import poses
+import bed_row
 import unseen_walls
 import walks
 import way
@@ -39,11 +40,10 @@ def lay(world, data, read, rows=alias.ROWS, only=None):
     mine += anchors.penned_world(world, maps)
     mine += anchors.off_rocks_world(world)      # last: the passes above place people too
     mine += gates.off_gates_of(world, maps) + gates.apart_of(world)
-    mine += gates.freed_of(world, maps, field, data)      # with the gates as they now stand
     mine += anchors.flanked_world(world, maps, alias.read(rows))      # after the passes that move a person
     mine += way.clear(world, maps)      # before a stand shuts a cell: a ball of a pocket stands in no one-wide way
     mine += off_table.stand_under(world, maps)
-    mine += poses.lay(world, maps) + audience.lay(world) + unseen_walls.lay(world, maps)
+    mine += poses.lay(world, maps) + audience.lay(world) + unseen_walls.lay(world, maps) + bed_row.lay(world) + close.turned_world(world, maps)
     mine += walks.ground_ends(world)      # after the last pass that shuts a cell
     gates.mark_ours(world)      # after every pass that places a piece
     return "\n".join([plan.report(got)] + left + mine)

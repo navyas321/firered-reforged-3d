@@ -44,9 +44,10 @@ def test_a_zone_s_fall_is_added_once_and_its_other_effects_stay(tmp_path):
     assert made_effects.named(str(tmp_path))[made_effects.FALL] == made_effects.FALL_FILE
 
 
-def test_the_slope_under_a_fall_wears_the_zone_s_own_wall_rock():
+def test_the_slope_under_a_fall_is_dressed_as_a_pool_s_bed():
+    # the ground under a fall was the wall's rock: seen as the fall itself. It is a bed under the water now, dressed as a pool's.
     chosen = {'ground': 'grass', 'wall': 'rock', 'lid': 'top'}
-    assert make_zone.wear_of(chosen, 'waterfall') == 'rock'
+    assert make_zone.wear_of(chosen, 'waterfall') == 'grass'
     assert [make_zone.wear_of(chosen, role) for role in ('wall', 'pit', 'path', 'shore', 'pier')] == ['rock', 'rock', 'grass', None, 'grass']
     assert not hasattr(made_ice, 'falls'), 'no blue of ours'
 
@@ -65,22 +66,22 @@ def _sheet(name):
     return dict(name=name, slide=[[0.7, 1.0, 0.0, 0.002]], mesh=dict(pos=pos, uv=uv, tris=[0, 2, 1, 1, 2, 3], alpha=[1.0, 0.0, 1.0, 0.0]))
 
 
-def test_let_s_go_s_sheets_lie_on_a_flat_face_over_the_fall_cells_and_nowhere_else():
-    """Three cells wide, three long, a drop of 1.5: the face's corners are the block's, every point of it is inside the block, and the
-    picture is repeated at the file's own size (0.106 cells across, 0.477 along the slope), never stretched."""
+def test_let_s_go_s_sheet_is_one_thread_a_cell_with_its_picture_once_across():
+    """Five cells wide: five strips, each the file's own width in its cell's middle, the picture's whole width once across it, lying on the
+    face from the top line to the foot line. Tiled across the block it was an even faint film and no water (seen wrong)."""
     records = [_sheet('basecolor'), _sheet('center'), dict(name='waterfall'), dict(name='float_tubu'), dict(name='hamon')]
-    got = made_effects.sheets_over(records, 3, 1.5, 3)
+    got = made_effects.sheets_over(records, 5, 1.5, 3)
     assert [(e['name'], e['slide']) for e in got] == [('basecolor', records[0]['slide']), ('center', records[1]['slide'])]
     mesh = got[0]['mesh']
     pos = [[c / 100 for c in p] for p in mesh['pos']]
-    assert all(-1.5 - 1e-6 <= x <= 1.5 + 1e-6 and -1e-6 <= y <= 1.5 + 1e-6 and -1.5 - 1e-6 <= z <= 1.5 + 1e-6 for x, y, z in pos)
-    corners = {(round(x, 3), round(y, 3), round(z, 3)) for x, y, z in pos}
-    assert {(-1.5, 1.5, -1.5), (1.5, 1.5, -1.5), (-1.5, 0.0, 1.5), (1.5, 0.0, 1.5)} <= corners
+    assert len(pos) == 4 * 5 and len(mesh['tris']) == 6 * 5 and set(mesh['alpha']) == {1.0}
+    wide = made_effects.SHEET[0]
+    for i in range(5):
+        xs = sorted({round(p[0], 4) for p in pos[4 * i:4 * i + 4]})
+        middle = -2.5 + i + 0.5
+        assert xs == [round(middle - wide / 2, 4), round(middle + wide / 2, 4)], (i, xs)
     assert all(abs((y - 0.75) * 3 + z * 1.5) < 1e-4 for _, y, z in pos), 'a flat face, from the top line to the foot line'
-    assert len(mesh['pos']) == 4 * 28 and len(mesh['tris']) == 6 * 28 and set(mesh['alpha']) == {1.0}
     assert {u for u, _ in mesh['uv']} == {0.07, 0.96}
-    assert sorted({round(v, 3) for _, v in mesh['uv']}) == [0.0, round((1.5 ** 2 + 3 ** 2) ** 0.5 / (0.388 ** 2 + 0.2774 ** 2) ** 0.5, 3)]
-
 
 def test_the_cave_fall_s_three_foot_emitters_stand_once_per_foot_cell():
     row = made_effects.falls_rows(_zone())[0]
@@ -261,3 +262,33 @@ def test_no_made_zone_stops_the_maker_at_its_falls():
     for f in names:
         with open(os.path.join(top, f), encoding='utf-8') as fh:
             made_effects.falls_rows(json.load(fh), lambda line: None)
+
+
+def test_the_fall_step_runs_to_its_end_and_a_zone_with_no_water_material_keeps_its_ground(tmp_path, monkeypatch):
+    """The water step and the effect step over a fall between two pools, a fall out of the rock and a fall whose kind of water cannot be
+    had: sheet over the first two, one line for the third, and nothing stops the maker."""
+    from world.test_made_water import sea
+    (tmp_path / 'sea').mkdir()
+    (tmp_path / 'bad').mkdir()
+    good = sea(tmp_path / 'sea', [('sea_com2', 'FieldWaterShader01'), ('wave_com', 'FieldWaterShader02')])
+    bad = sea(tmp_path / 'bad', [('rock', 'FieldRockShader')])
+    kinds = {json.dumps({'pack': 'area02/sea_00'}, sort_keys=True): good, json.dumps({'room': 'f/r020d0104_1'}, sort_keys=True): bad}
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: kinds[json.dumps(source, sort_keys=True)])
+    monkeypatch.setattr(make_zone, 'kind_dress', lambda *a: None)
+    monkeypatch.setattr(make_zone.source_, 'locate', lambda romfs, name: ('f', {'room': 'f/' + name}))
+    lifted = dict(kind='cave', origin=[0, 0], cells=['~~~', '...', '~~~'], floor=['ggg', 'aaa', 'ggg'], floor_kinds={'g': 'ground', 'a': 'waterfall'},
+                  heights=[[300] * 3, [275] * 3, [250] * 3])
+    rocked = dict(kind='cave', origin=[0, 0], cells=['###', '###', '...'], floor=['   ', '   ', 'ggg'], floor_kinds={'g': 'ground'}, fall_shut=[[1, 1]],
+                  heights=[[200] * 3, [175] * 3, [150] * 3])
+    (tmp_path / 'zones').mkdir()
+    for name, zone in (('lifted', lifted), ('rocked', rocked), ('dry', dict(lifted, water_kind='poolice'))):
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone, zone=name, width=3, height=3)))
+    said = []
+    make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=said.append)
+    made_effects.add_falls(str(tmp_path), said.append)
+    for name, over in (('lifted', (0.0, 3.0)), ('rocked', None)):
+        model = json.loads((tmp_path / 'models' / (name + '.json')).read_text())
+        assert model['water'] == 1, (name, said)
+    assert 'water' not in json.loads((tmp_path / 'models' / 'dry.json').read_text())
+    assert len([line for line in said if 'the water of dry is not made' in line]) == 1, said
+    assert json.loads((tmp_path / 'zones' / 'rocked.json').read_text())['effects'], 'the effect step ran too'

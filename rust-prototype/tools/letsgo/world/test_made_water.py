@@ -110,3 +110,34 @@ def test_a_hot_spring_s_water_runs_in_under_a_leaning_rock():
     sheet, band = made_water.shapes(zone, wet, lies, {(x, z): 1.0 for x in range(3) for z in range(3) if (x, z) != (1, 1)})
     assert {(round(c[0][0], 3), round(c[0][2], 3)) for c in sheet} == {(x, z) for x in (0.829, 2.171) for z in (0.829, 2.171)}
     assert round(min(c[0][0] for c in band), 3) == round(min(c[0][2] for c in band), 3) == 0.829
+
+
+def _fall_zone():
+    """A pool at 3.0, a fall three wide and two long (the climb is half a cell a row), a pool at 2.0."""
+    return dict(zone='isle', kind='town', origin=[0, 0], cells=['~~~', '...', '...', '~~~'], floor=['ggg', 'aaa', 'aaa', 'ggg'],
+                floor_kinds={'g': 'grass', 'a': 'waterfall'}, heights=[[300] * 3, [275] * 3, [225] * 3, [200] * 3])
+
+
+def test_a_fall_s_cells_are_under_the_zone_s_water_sheet_on_their_slope():
+    zone = _fall_zone()
+    falls = {(x, z) for z in (1, 2) for x in range(3)}
+    wet = falls | {(x, z) for z in (0, 3) for x in range(3)}
+    sheet, _ = made_water.shapes(zone, wet)
+    assert len(sheet) == 6 * len(wet)
+    at = {}
+    for (x, y, z), _, _ in sheet:
+        at.setdefault(z, set()).add(round(y, 3))
+    assert at == {0: {3.0}, 1: {3.0}, 2: {2.5}, 3: {2.0}, 4: {2.0}}, at
+
+
+def test_a_fall_out_of_the_rock_has_its_water_sheet_too():
+    zone = dict(zone='cave', kind='cave', origin=[0, 0], cells=['###', '###', '###', '...'], floor=['   ', '   ', '   ', 'ggg'],
+                floor_kinds={'g': 'ground'}, fall_shut=[[1, 1], [1, 2]], heights=[[200] * 3, [175] * 3, [125] * 3, [100] * 3])
+    sheet, _ = made_water.shapes(zone, {(1, 1), (1, 2)})
+    assert len(sheet) == 12
+    assert {round(y, 3) for _, y, _ in [c[0] for c in sheet]} == {2.0, 1.5, 1.0}
+
+
+def test_a_zone_s_pools_are_water_to_the_maker_and_stay_shut_to_the_walker():
+    zone = dict(zone='spa', kind='cave', cells=['###', '###'], pools=[[1, 0]])
+    assert made_water.under_rocks(zone)['cells'] == ['#~#', '###'] and zone['cells'] == ['###', '###']
