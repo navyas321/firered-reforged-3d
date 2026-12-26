@@ -316,7 +316,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     .then(|| firered_native_prototype::world_zone::ship(folder, &zone, offset)).flatten().map(|s| s.file);
                 reads += from.elapsed();
                 for p in placed {
-                    let key = piece_key(&zone, &p, offset);
+                    let key = stood_key(&zone, &p, offset);
                     let gate = barred.iter().chain(&gates).find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01);
                     let door = doors.iter().find(|(stand, _)| *stand == p.at);
                     let thing = taken.iter().find(|(stand, _)| p.file != model && Vec3::from(*stand).distance(Vec3::from(p.at)) < 0.01)
@@ -814,7 +814,7 @@ pub(super) struct MadeAhead;
 const AHEAD_TAG: u64 = u64::MAX;
 
 /// Which of a zone's drawn things this is, wherever the zone lies from the player's place (`Stood`).
-fn piece_key(zone: &str, p: &firered_native_prototype::world_zone::Placed, offset: Cell) -> String {
+pub(super) fn stood_key(zone: &str, p: &firered_native_prototype::world_zone::Placed, offset: Cell) -> String {
     format!("{zone} {} {:.3} {:.3} {:.3} {:.3} {:?}", p.file, p.at[0] - offset.0 as f32, p.at[1], p.at[2] - offset.1 as f32, p.turn, p.scale)
 }
 
@@ -924,7 +924,7 @@ pub(super) fn ask_zones_ahead(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>
                 }
                 let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                 waiting.push(Waiting {
-                    key: piece_key(&zone, &p, offset),
+                    key: stood_key(&zone, &p, offset),
                     scene: server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file))),
                     far: (at.translation + off).distance_squared(player),
                     at,
@@ -1735,6 +1735,28 @@ mod tests {
         assert!(!far(&|p| p.z < -1. || p.x > size.0), "not past a side that is not named");
     }
 
+    /// BUG-5e1a7b36: a zone that meets the place has its own sea carried out past its own end, however far past the place it runs.
+    #[test]
+    fn the_sea_carried_past_a_joined_zone_reaches_beyond_that_zone_s_own_end() {
+        use crate::presentation::OuterWater;
+        let mut end = 0.0_f32;
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |pallet, world| {
+            let south = pallet.height() as i32;
+            end = south as f32;
+            pallet.joined = vec![("route21_north".into(), Cell(0, south))];
+            std::fs::write(world.join("models").join("route21_north.glb"), b"fixture").unwrap();
+            std::fs::write(world.join("models").join("route21_north.json"), r#"{"pieces": [], "sea": ["south"]}"#).unwrap();
+        });
+        end += app.world().resource::<crate::Simulation>().world.map("route21_north").height() as f32;
+        let w = app.world_mut();
+        let sheets: Vec<(Handle<Mesh>, Vec3)> = w.query_filtered::<(&Mesh3d, &Transform), With<OuterWater>>().iter(w).map(|(m, t)| (m.0.clone(), t.translation)).collect();
+        let meshes = w.resource::<Assets<Mesh>>();
+        let reaches = sheets.iter().any(|(mesh, at)| {
+            meshes.get(mesh).unwrap().attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().iter().any(|p| p[2] + at.z > end + 30.)
+        });
+        assert!(reaches, "the joined zone's sea stops short of {} cells past its own end", 30);
+    }
+
     /// FORM.md's `models/<zone>.anim.json`: the zone's moving materials play on its model, as a scenery file's do.
     #[test]
     fn a_zone_s_model_plays_its_material_animation() {
@@ -2050,7 +2072,7 @@ mod tests {
         let (mut app, _dir) = five_frames_of(world, "pallet", Default::default(), dir);
         assert_eq!(standing(&mut app).len(), 1, "route1 is not in view");
         let piece = super::drawing(&folder, "route1", Cell::default()).unwrap().remove(0);
-        let made = app.world_mut().spawn((super::Stood(super::piece_key("route1", &piece, Cell::default())), SceneRoot(Default::default()),
+        let made = app.world_mut().spawn((super::Stood(super::stood_key("route1", &piece, Cell::default())), SceneRoot(Default::default()),
             ZonePiece(super::AHEAD_TAG), super::MadeAhead, Transform::default(), Visibility::Hidden)).id();
         app.init_resource::<Spawned>().add_observer(|_: On<Add, Stood>, mut spawned: ResMut<Spawned>| spawned.0 += 1);
         app.world_mut().resource_mut::<Simulation>().game.map = "route1".into();
