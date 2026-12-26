@@ -132,6 +132,8 @@ pub(super) enum Beat {
     Hp { side: usize, to: u16, max: u16 },
     /// The status icons change now: (side, status1, status2).
     Icons(Vec<(u8, u32, u32)>),
+    /// The weather's kind from here on (`ShowEvent::WeatherChanged`).
+    Weather(u8),
     /// The Pokemon went back into its ball (the ball's item number).
     Recall(usize, u16),
     /// The fainted Pokemon on a side is taken back into its ball, as Let's Go shows it; a wild one has none.
@@ -1059,6 +1061,8 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
     // A catch has its own song; the experience it gives (Modern) does not start the victory music over it.
     let caught_turn = events.iter().any(|e| matches!(e, ShowEvent::BallClick));
     let mut drop_wait = false;
+    // A change of the weather shows from the line that says it.
+    let mut weather = None;
     // The hit that ends the battle is the turn's last (MO-22).
     let last_hit = if over { events.iter().rposition(|e| matches!(e, ShowEvent::HitAnimation { plays: true, .. })) } else { None };
     for (i, e) in events.iter().enumerate() {
@@ -1071,7 +1075,11 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
             beats.push(look);
             beats.push(Beat::UntilLookEnd);
         }
+        if matches!(e, ShowEvent::Line { .. }) {
+            beats.extend(weather.take().map(Beat::Weather));
+        }
         match e {
+            ShowEvent::WeatherChanged { kind } => weather = Some(*kind),
             ShowEvent::Line { text, .. } if text.trim().is_empty() => {}
             ShowEvent::Line { text, id } => {
                 // The victory music at FireRed's place: a wild battle's first experience line, a trainer's defeat line.
@@ -1214,6 +1222,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
             ShowEvent::PlayFaintCry { side } => beats.push(Beat::Cry(usize::from(*side), CryMode::Faint)),
         }
     }
+    beats.extend(weather.map(Beat::Weather));
     beats.push(if over { Beat::Return } else { Beat::Choose });
     gate_looks(beats)
 }
@@ -1357,6 +1366,8 @@ pub(super) struct Player {
     lit: u8,
     /// The second of two lights at once (a double's second send-out): the same kind of look, drawn and posed beside the first.
     pub second_look: Option<Look>,
+    /// The weather's kind the stage shows (`Beat::Weather`).
+    pub weather: u8,
     /// How long the next sparkle waits (a send-out with a light says when the Pokemon was first seen).
     sparkle_wait: Option<f32>,
     queue: VecDeque<Beat>,
@@ -2286,6 +2297,7 @@ impl Player {
                     b.max = max;
                 }
             }
+            Beat::Weather(kind) => self.weather = kind,
             Beat::Icons(icons) => {
                 for (side, status, _) in icons {
                     if let Some(b) = self.boxes.get_mut(usize::from(side)).and_then(Option::as_mut) {
@@ -3104,7 +3116,7 @@ impl Player {
                 self.come_out(&[b.side], self.t);
                 self.t >= self.send_out_secs(b.side)
             }
-            Beat::Act(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. } => true,
+            Beat::Act(_) | Beat::Weather(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. } => true,
             Beat::Return => {
                 // A battle that is over shows nobody away (a flee or a catch while a Pokemon was held gone).
                 self.held_gone = [false; 4];

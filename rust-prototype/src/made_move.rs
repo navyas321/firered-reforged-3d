@@ -2332,6 +2332,14 @@ fn made_files(made: &std::path::Path) -> Vec<(&'static str, String)> {
     out
 }
 
+/// The standing effect of each weather, by its name (weather.json).
+static WEATHER: std::sync::OnceLock<HashMap<String, Made>> = std::sync::OnceLock::new();
+
+/// The weather's standing effect, if Setup made it.
+pub fn weather(name: &str) -> Option<&'static Made> {
+    WEATHER.get().and_then(|w| w.get(name))
+}
+
 static MADE: std::sync::OnceLock<HashMap<&'static str, Made>> = std::sync::OnceLock::new();
 
 /// The made moves of an asset folder; a file that is not there or does not read leaves its move with our look, the latter said.
@@ -2368,6 +2376,7 @@ fn read_one(assets: &std::path::Path, name: &str, stem: &str) -> Option<Made> {
 
 /// Takes the folder's made moves for the run (main, before anything draws).
 pub fn install(assets: &std::path::Path) {
+    let _ = WEATHER.set(std::fs::read_to_string(assets.join("letsgo_effects/weather.json")).map(|t| crate::world_effects::parse(&t)).unwrap_or_default());
     let _ = MADE.set(read(assets));
 }
 
