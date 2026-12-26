@@ -1254,7 +1254,9 @@ NOTHING_READ = {'0x79': 'sound_companion',
                 # (the scene's own field and ground effects hidden for a move, by the command's names: we have none to hide)
                 'SpecialObjectRenderVisible': 'scene_hidden',
                 # (a blur we do not draw: how much of the camera's background blur there is, scaled during a move)
-                'DprSetDOFSensorScale': 'blur_not_drawn'}
+                'DprSetDOFSensorScale': 'blur_not_drawn',
+                # It names a motion table and a pack that neither game holds.
+                'PokemonSetAnimationConfig': 'animation_config'}
 
 
 # THE ONE SWITCH for Setup's list: 'three', the test moves above (D-1522); 'gated', every move of each game's own that the gate passes
