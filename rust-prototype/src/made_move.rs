@@ -380,6 +380,8 @@ pub struct Emitter {
     pub turns_with: Option<u32>,
     /// Let's Go, a card of two pictures kept apart: where each lies (`placed`); empty: the pictures of `slide`.
     pub places: Vec<Place>,
+    /// Brilliant Diamond: `places`' steps are a life's, not a frame's.
+    pub places_by_life: bool,
     /// Let's Go, a shifting card: where its third picture lies (its first two lie by `slide`).
     pub mask: Option<Place>,
     /// Brilliant Diamond: particles a frame where it fires steadily, bursts after the first (`[frame, count]`), and whether it
@@ -2406,7 +2408,7 @@ impl Made {
             });
             match masked {
                 true => placed(&[Place::default(), Place::default(), e.mask.unwrap_or_default()], age, r(30), wraps),
-                false => placed(&e.places, age, r(30), wraps),
+                false => placed(&e.places, if e.places_by_life { t } else { age }, r(30), wraps),
             }
         });
         let sprite = Sprite { apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| laid_from(&e.slide, &e.slide_at, age), |(lie, _)| [lie[0], lie[1]])) };
@@ -3222,6 +3224,24 @@ mod tests {
         assert_ne!(born[0], born[1]);
         assert!(born.iter().all(|a| a.abs() <= 1.), "{born:?}");
         assert_eq!(born, later);
+    }
+
+    /// Brilliant Diamond's scroll is a life's: the same step goes a sixtieth as far a frame in a life of sixty frames.
+    #[test]
+    fn a_place_by_life_slides_by_the_share_of_its_life() {
+        let down = |by_life: bool| {
+            let m = lone(&format!(r#"{{"count":1,"life":60,"size":[5,5,5],"places":[{{"slide":[0,3]}}],"places_by_life":{by_life},"picture":{{"file":"p","across":1,"down":1,"frames":1,"wrap":[["clamp","clamp"],["clamp","clamp"]]}}}}"#));
+            m.sprites(20., anchor)[0].lie.expect("laid")[0][3]
+        };
+        assert!(down(true) < 0. && (down(false) / down(true) - 60.).abs() < 0.01, "{} {}", down(false), down(true));
+    }
+
+    /// A guard: a Brilliant Diamond mesh is pushed and laid as a card is (no check of the mesh stands in the way).
+    #[test]
+    fn a_mesh_with_places_and_a_shift_lies_by_them() {
+        let m = lone(r#"{"count":1,"life":60,"size":[1,1,1],"mesh":{"pos":[[0,0,0],[100,0,0],[0,100,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]},"shift":[0.2,0.1],"places":[{"slide":[0,3]},{},{"at":[0,0.5]}],"places_by_life":true,"picture":{"file":"p","across":1,"down":1,"frames":1,"second":{"file":"m","across":1,"down":1,"frames":1},"third":{"file":"t","across":1,"down":1,"frames":1}}}"#);
+        let sprite = m.sprites(20., anchor).remove(0);
+        assert!(sprite.lie.is_some() && sprite.apart.is_some(), "laid");
     }
 
     /// CRUNCH's upper teeth: one picture twice across, its place half a picture on, mirrored: ten teeth, not five.

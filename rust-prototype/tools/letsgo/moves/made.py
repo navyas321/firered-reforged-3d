@@ -1642,6 +1642,7 @@ def bd_pictures(files, images, out_dir):
                     tables, lit = (tables[0], None), [lit[0], 0.0]
                 e['light'] = bd_light(tables, lit, out_dir)
             apart = e.pop('apart', None)
+            under, third, wraps = (e.pop(k, None) for k in ('map', 'third', 'wraps'))
             cells = {k: e.pop(k) for k in ('quarter', 'reversed', 'play', 'first', 'frames_at', 'first_random', 'fps') if k in e}
             if name:
                 rel = 'made/pictures/bd-%s.png' % name
@@ -1649,6 +1650,16 @@ def bd_pictures(files, images, out_dir):
                 e['picture'] = {'file': rel, 'across': across, 'down': down, 'frames': across * down, **cells}
                 if linear:
                     e['picture']['linear'] = True
+                if under:            # a pushed part's map, its values as they are, and its mask (`bd_particles.pushed`)
+                    images[under[0]].save(os.path.join(out_dir, 'made/pictures/bd-%s.png' % under[0]))
+                    e['picture']['second'] = {'file': 'made/pictures/bd-%s.png' % under[0], 'across': 1, 'down': 1, 'frames': 1, 'linear': True}
+                    if third:
+                        other, colour, alpha, linear_too = third
+                        images[other].save(os.path.join(out_dir, 'made/pictures/bd-%s.png' % other))
+                        e['picture']['third'] = bd_second('made/pictures/bd-%s.png' % other, colour, alpha)
+                        if linear_too:
+                            e['picture']['third']['linear'] = True
+                    e['picture']['wrap'] = wraps
                 if apart:
                     other, colour, alpha, linear_too = apart
                     images[other].save(os.path.join(out_dir, 'made/pictures/bd-%s.png' % other))

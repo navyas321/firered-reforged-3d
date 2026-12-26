@@ -923,6 +923,72 @@ def apart_of(bundles, material, tree, floats, k):
             getattr(held, 'm_ColorSpace', 1) == 0)
 
 
+def places_of(controller, count=3):
+    """Each picture's own place from a part's `MaterialController`, one per slot (moves/FORM.md, `places`): `_UvScroll0` is where a
+    picture starts (x, y) and how far its particle's chance puts it (z, w), `_UvScroll1` how far it goes in a life. A reading: two
+    lists as start and rate, taken away as Let's Go's are; the file counts v downward, so its v numbers have their sign turned."""
+    def four(field, k):
+        held = controller.get(field) or []
+        return [held[k].get(a, 0.0) if k < len(held) else 0.0 for a in 'xyzw']
+    out = []
+    for k in range(count):
+        scale = four('_UvScale0', k)[:2] if k < len(controller.get('_UvScale0') or []) else [1.0, 1.0]
+        gain = four('_UvScale1', k)[:2]
+        at_x, at_y, far_x, far_y = four('_UvScroll0', k)
+        rate_x, rate_y = four('_UvScroll1', k)[:2]
+        keys = (('times', scale, [1.0, 1.0]), ('times_step', gain, [0.0, 0.0]), ('at', [at_x, -at_y], [0.0, 0.0]),
+                ('slide', [rate_x, -rate_y], [0.0, 0.0]), ('chance', [far_x, -far_y], [0.0, 0.0]),
+                ('turn', [0.0, four('_UvRotation', k)[0], 0.0], [0.0, 0.0, 0.0]))
+        out.append({name: [_n(v + 0.0) for v in value] for name, value, plain in keys if value != plain})
+    return out
+
+
+WRAP_WORDS = ('repeat', 'clamp', 'mirror', 'clamp')     # Unity's numbers: the fourth, mirrored once and clamped, ends clamped
+
+
+def pushed(bundles, material, tree, floats, controller, images):
+    """A part whose first picture only shifts where the second is read (`_Distortion` 2), with its controller: the second is the
+    part's picture, the first its map, the third a mask, each at its own place (`places_of`), by this strength over the life. None
+    where it is not one we can lay: it then keeps still as one picture, and why is said."""
+    envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
+    bound = lambda k: (envs.get('_Texture%d' % k) or {}).get('m_Texture', {}).get('m_PathID')
+    if controller is None or combiner_of(floats) or '_Texture1' not in multiplied(floats) or not bound(0) or not bound(1):
+        return None
+    if floats.get('_ColorTexture1BlendType', 0) or floats.get('_AlphaTexture1BlendType', 0):
+        print('  a pushed part keeps still: its second picture is not multiplied')
+        return None
+    wraps = {}
+
+    def slot(k, raw=False):
+        env = envs['_Texture%d' % k]
+        held = bundles.ref(material, env['m_Texture']).read()
+        scale, offset, wrap = placing(env, held)
+        channels, image = ('-bend', picture_held(held)) if raw else picture_of(picture_held(held), floats, k)
+        if scale != (1, 1) or offset != (0, 0):
+            image = placed(image, scale, offset, wrap)
+            channels += '-st%g,%g,%g,%g,%d%d' % (*scale, *offset, *wrap)
+        wraps[k] = [WRAP_WORDS[w] for w in wrap]
+        images.setdefault(held.m_Name + channels, image)
+        return held, held.m_Name + channels, getattr(held, 'm_ColorSpace', 1) == 0
+
+    held, name, linear = slot(1)
+    keys = [dict(tree['m_SavedProperties'].get('m_Colors') or ()).get('_DistortionAnim%d' % i) for i in range(4)]
+    made = {'shift': [_n(floats.get('_DistortionStrengthX', 0.0)), _n(-floats.get('_DistortionStrengthY', 0.0) + 0.0)],
+            'places_by_life': True, 'map': [slot(0, raw=True)[1], True]}
+    over = [[_n(k['r']), _n(k['g'])] for k in keys if k]
+    if any(v != 1.0 for _t, v in over):
+        made['bend_over'] = over
+    order = [1, 0]
+    if '_Texture2' in multiplied(floats) and bound(2):
+        _held, third, third_linear = slot(2)
+        made['third'] = [third, int(floats.get('_ColorTexture2BlendType', 0)), int(floats.get('_AlphaTexture2BlendType', 0)), third_linear]
+        order.append(2)
+    places = places_of(controller)
+    made['places'] = [places[k] for k in order]
+    made['wraps'] = [wraps[k] for k in order]
+    return made, held, name, linear
+
+
 def mesh_of(pos, uv, tris, colours=()):
     """A mesh particle's mesh as the made file holds it, from Unity's own values: in our right-handed space, the picture's
     points from its top, `tris` in one list; `colours`: the points' own, r g b a each (bytes or shares of one), which the
@@ -1174,6 +1240,15 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
     aparts = {}      # a picture held apart from the first (the sphere map's), by its game object
     worn = {}                                           # a game object's first material: its numbers and its picture's name
     flow_only = set()                                   # game objects left out: nothing of ours can colour them
+    from . import lg_particles                          # (it imports this module)
+    controllers, pushes = {}, {}                        # a game object's `MaterialController`; what a pushed part wears
+    for o in bundles.of_type('MonoBehaviour'):
+        try:
+            t = bundles.typetree(o)
+        except Exception:       # (a component whose own script's fields the bundle does not carry)
+            continue
+        if t.get('_UvRotation') and t.get('_UvScale0'):
+            controllers[t['m_GameObject']['m_PathID']] = t
     for o in bundles.of_type('ParticleSystemRenderer'):
         t = bundles.typetree(o)
         material = next((m for m in (bundles.ref(o, p) for p in t['m_Materials']) if m), None)
@@ -1203,7 +1278,14 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
                 flow_only.add(go)
         pointer = bound and bound['m_Texture']
         texture = bundles.ref(material, pointer) if pointer and images is not None else None
-        if texture and floats.get('_Distortion') == 1:      # an offset map: its values as they are, no colour made of them
+        push = None
+        if texture and floats.get('_Distortion') == 2 and 'bd_push' in lg_particles.ON and not colour and t.get('m_RenderMode') != 5:
+            push = pushed(bundles, material, tree, floats, controllers.get(t['m_GameObject']['m_PathID']), images)
+        if push:
+            made_push, held, picture, linear = push
+            raw = held.m_Name
+            pushes[t['m_GameObject']['m_PathID']] = made_push
+        elif texture and floats.get('_Distortion') == 1:      # an offset map: its values as they are, no colour made of them
             held = texture.read()
             raw = held.m_Name
             scale, offset, wrap = placing(bound, held)
@@ -1234,14 +1316,9 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
         worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size, raw
         if images is not None and combiner_of(floats) == 'lightparam01':
             tables[t['m_GameObject']['m_PathID']] = tables_of(bundles, material, tree)
-    turns = {}                  # a game object's `MaterialController`: its first picture's turn and scale
-    for o in bundles.of_type('MonoBehaviour'):
-        try:
-            t = bundles.typetree(o)
-        except Exception:       # (a component whose own script's fields the bundle does not carry)
-            continue
-        if t.get('_UvRotation') and t.get('_UvScale0'):
-            turns[t['m_GameObject']['m_PathID']] = t['_UvRotation'][0]['x'], t['_UvScale0'][0]['x'], t['_UvScale0'][0]['y']
+    # (a game object's first picture's turn and scale; a pushed part's are its places')
+    turns = {go: (t['_UvRotation'][0]['x'], t['_UvScale0'][0]['x'], t['_UvScale0'][0]['y'])
+             for go, t in controllers.items() if go not in pushes}
     out, off = [], switched_off(bundles)
     for o in bundles.of_type('ParticleSystem'):
         t = bundles.typetree(o)
@@ -1287,8 +1364,12 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
                     made['apart'] = aparts[t['m_GameObject']['m_PathID']]
                 if linear:
                     made['linear'] = True
+        if picture and t['m_GameObject']['m_PathID'] in pushes:
+            made.update(pushes[t['m_GameObject']['m_PathID']])
+            made['unread'] = [u for u in made.get('unread', ()) if u != 'picture scroll']
+            if not made['unread']:
+                del made['unread']
         out.append((o.path_id, t, made))
-    from . import lg_particles                              # (it imports this module)
     colliding = [(t, made) for _i, t, made in out if (t.get('CollisionModule') or {}).get('enabled')]
     if colliding:
         stands = chains(bundles)

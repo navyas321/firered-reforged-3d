@@ -102,3 +102,75 @@ def test_a_mesh_part_shaped_by_a_flow_map_or_a_mask_is_left_out_with_a_line(monk
     monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
     assert [e['name'] for e in bd_particles.field(b'prefab')] == ['splash']
     assert capsys.readouterr().out == 'world: the fall part base is shaped by a flow map or a mask: left out\n'
+
+
+def test_a_controller_s_two_lists_are_each_picture_s_start_and_its_rate():
+    xyzw = lambda x=0.0, y=-0.0, z=0.0, w=-0.0: dict(x=x, y=y, z=z, w=w)
+    controller = dict(_UvScale0=[xyzw(1.0, 1.0), xyzw(2.5, 2.0), xyzw(1.0, 1.0)], _UvScale1=[xyzw(), xyzw(), xyzw()],
+                      _UvScroll0=[xyzw(), xyzw(0.0, 1.5, 1.0, -1.0), xyzw()], _UvScroll1=[xyzw(), xyzw(0.0, -3.0), xyzw()],
+                      _UvRotation=[xyzw(), xyzw(1.57), xyzw()])
+    first, second, third = bd_particles.places_of(controller)
+    assert second == {'times': [2.5, 2.0], 'at': [0.0, -1.5], 'slide': [0.0, 3.0], 'chance': [1.0, 1.0], 'turn': [0.0, 1.57, 0.0]}
+    assert first == {} and third == {}
+
+
+def _pushed(monkeypatch, floats=(), mode=0):
+    """`read` over one made-up pushed part of three pictures."""
+    from types import SimpleNamespace
+    import bdsp_unity
+    from PIL import Image
+    go = dict(m_PathID=2)
+    xyzw = lambda x=0.0, y=0.0: dict(x=x, y=y, z=0.0, w=0.0)
+    envs = [['_Texture%d' % i, dict(m_Texture=dict(m_PathID=i + 1, name=n), m_Scale=dict(x=1, y=1))] for i, n in enumerate(('flow_n', 'face', 'grain'))]
+    keys = {'_DistortionAnim%d' % i: dict(r=t, g=v, b=0, a=0) for i, (t, v) in enumerate(((0, 0.5), (0.25, 0.5), (0.75, 1), (1, 1)))}
+    numbers = dict(_Distortion=2, _DistortionStrengthX=0.2, _DistortionStrengthY=0.05, _MultiTextureMode=6, **dict(floats))
+    obj = lambda i, tree: SimpleNamespace(path_id=i, tree=tree)
+    held = {'GameObject': [obj(2, dict(m_Name='tail'))], 'Transform': [],
+            'MonoBehaviour': [obj(5, dict(m_GameObject=go, _UvRotation=[xyzw()] * 3, _UvScale0=[xyzw(1, 1), xyzw(1, 3), xyzw(1, 1)],
+                                          _UvScroll1=[xyzw(0, -3.0), xyzw(), xyzw()]))],
+            'ParticleSystemRenderer': [obj(12, dict(m_GameObject=go, m_RenderMode=mode, m_Materials=['worn']))],
+            'ParticleSystem': [obj(22, dict(m_GameObject=go))]}
+    worn = obj(30, dict(m_SavedProperties=dict(m_TexEnvs=envs, m_Floats=numbers, m_Colors=list(keys.items()))))
+
+    class Bundles:
+        def __init__(self, files):
+            pass
+
+        def of_type(self, kind):
+            return held.get(kind, [])
+
+        def typetree(self, o):
+            return o.tree
+
+        def ref(self, holder, pointer):
+            if pointer == 'worn':
+                return worn
+            return SimpleNamespace(read=lambda: SimpleNamespace(m_Name=pointer['name'], image=Image.new('RGBA', (4, 4)), m_ColorSpace=1))
+
+    monkeypatch.setattr(bdsp_unity, 'Bundles', Bundles)
+    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *rest: {'name': name, 'unread': ['picture scroll']})
+    monkeypatch.setattr(bd_particles, 'fires', lambda made: True)
+    monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
+    images = {}
+    return bd_particles.read(b'prefab', images=images)[0], images
+
+
+def test_a_pushed_part_names_its_seen_picture_its_map_and_its_strength(monkeypatch):
+    part, images = _pushed(monkeypatch)
+    assert (part['shift'], part['places_by_life']) == ([0.2, -0.05], True)
+    assert part['bend_over'] == [[0, 0.5], [0.25, 0.5], [0.75, 1], [1, 1]]
+    assert (part['texture'], part['map'], part['third'][0]) == ('face', ['flow_n-bend', True], 'grain')
+    assert part['places'] == [{'times': [1.0, 3.0]}, {'slide': [0.0, 3.0]}, {}]
+    assert 'unread' not in part and {'face', 'flow_n-bend', 'grain'} <= set(images)
+
+
+def test_a_pushed_part_whose_second_picture_is_added_keeps_still_with_one_line(monkeypatch, capsys):
+    part, _images = _pushed(monkeypatch, floats={'_ColorTexture1BlendType': 1}.items())
+    assert 'shift' not in part and part['unread'] == ['picture scroll']
+    assert capsys.readouterr().out == '  a pushed part keeps still: its second picture is not multiplied\n'
+
+
+def test_a_trail_with_no_card_is_left_as_it_is(monkeypatch):
+    part, _images = _pushed(monkeypatch, mode=5)
+    assert 'shift' not in part and part['unread'] == ['picture scroll']
+

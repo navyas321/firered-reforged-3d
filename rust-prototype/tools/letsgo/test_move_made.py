@@ -2001,3 +2001,18 @@ def test_a_second_table_that_is_a_picture_is_laid_on_the_mesh_as_lets_gos_is(tmp
         assert img.convert('RGB').getpixel((200, 0))[1] == 0
     monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'light_shine'})
     assert bd_particles.picture_second((ramp, own), [0.3, 0.19])
+
+
+def test_diamond_s_map_and_third_picture_are_saved_beside_the_first_with_their_wraps(tmp_path):
+    from PIL import Image
+    (tmp_path / 'made' / 'pictures').mkdir(parents=True)
+    images = {n: Image.new('RGBA', (4, 4)) for n in ('face', 'flow_n-bend', 'grain')}
+    files = {'a': [{'texture': 'face', 'map': ['flow_n-bend', True], 'third': ['grain', 0, 1, False],
+                    'wraps': [['mirror', 'repeat'], ['repeat', 'repeat'], ['clamp', 'clamp']]}]}
+    made.bd_pictures(files, images, str(tmp_path))
+    picture = files['a'][0]['picture']
+    assert picture['second']['linear'] is True and picture['third']['join'] == 'add' and 'colour_join' not in picture['third']
+    assert len(picture['wrap']) == 3
+    assert sorted(p.name for p in (tmp_path / 'made' / 'pictures').iterdir()) == ['bd-face.png', 'bd-flow_n-bend.png', 'bd-grain.png']
+    assert not {'map', 'third', 'wraps'} & set(files['a'][0])
+
