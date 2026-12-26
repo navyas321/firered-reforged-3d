@@ -169,3 +169,15 @@ def test_a_particle_put_at_a_standing_spot_is_read_and_can_be_switched_off():
         assert made.lacks(lacking, {}, {}) == ['step particle_spot']
     finally:
         made.lg_particles.ON = on
+
+
+def test_the_hiding_of_the_scenes_own_effects_draws_nothing_and_can_be_switched_off():
+    move = bd.convert([command(0, 'SpecialObjectRenderVisible', end=40, background='1', fieldEff='0', groundEff='0', trgRender='0')], 7)
+    assert [u['code'] for u in move['unread']] == ['SpecialObjectRenderVisible']
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'scene_hidden'}
+        assert made.lacks(move, {}, {}) == ['unread SpecialObjectRenderVisible']
+    finally:
+        made.lg_particles.ON = on
