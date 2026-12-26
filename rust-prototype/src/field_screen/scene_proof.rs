@@ -65,6 +65,10 @@ fn walks_off(made: &[Walk], firered: &[Walk], door: &dyn Fn(&str, Cell) -> Optio
         // One who only turned where he stands walked nowhere: what is judged is how far he speaks from. A challenge starts within
         // FireRed's distance of the player, its trainer's sight where that is farther, one cell over (cornerwise).
         if !f.moved {
+            // (his next one there takes him somewhere: he speaks from its end, which is judged on its own)
+            if firered[n + 1..].iter().find(|w| same(w)).is_some_and(|w| w.moved) {
+                continue;
+            }
             let far = |a: Cell, b: Cell| (a.0 - b.0).abs() + (a.1 - b.1).abs();
             let (ours, theirs) = (far(m.end, m.player).min(far(m.end, settled)), far(f.end, f.player));
             judged += 1;
@@ -172,6 +176,9 @@ fn a_walk_is_judged_by_where_it_ends() {
     let late = Walk { who: 0xff, end: Cell(14, 20), player: Cell(14, 20), ..at(0, 0) };
     let fr = [came(Cell(3, 3), Cell(3, 4))];
     assert_eq!(walks_off(&[guide, late], &fr, &door), (1, Vec::new()));
+    // A step in place ahead of his walk up says nothing yet (S.S. ANNE: BLUE in the far door, then comes): the walk is judged.
+    let fr = [turned(Cell(3, 3), Cell(3, 4), 0), came(Cell(3, 3), Cell(3, 4))];
+    assert_eq!(walks_off(&[turned(Cell(35, 3), Cell(28, 11), 0), came(Cell(8, 7), Cell(8, 8))], &fr, &door), (1, Vec::new()));
     // Two walks here that FireRed's run sees as one (Pallet: up to the lab's door, then in): the walk into the door is the last.
     let two = [red(Cell(10, 6), Vec::new()), red(Cell(10, 4), Vec::new())];
     assert_eq!(walks_off(&two, &[red(Cell(10, 3), Vec::new())], &door), (1, Vec::new()));
