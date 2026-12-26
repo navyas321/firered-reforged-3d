@@ -4472,6 +4472,33 @@ def ruled_trees(rows, zone):
 WALL_HIGH = 1.2      # cells: the height of made_gates' dress_wall block
 
 
+def low_before(rows, stood, bounds, floor, pitch):
+    """`rows` (bushes and walls of ours, out of doors) with each one that stands on the cell just south of one of `stood` (FireRed's people and
+    balls) made low enough to see over, from the camera's pitch in degrees: Berry Forest's ball showed its top alone behind a bush.
+    `bounds(uri)` -> (lowest, highest) of the piece's model; `floor(x, z)` the cell's height. Its foot stays where it is."""
+    out = []
+    for row in rows:
+        x, z = math.floor(row['at'][0]), math.floor(row['at'][2])
+        if (x, z - 1) in stood:
+            lo, hi = bounds(row['model'])
+            sx, sy, sz = row.get('scale', (1, 1, 1))
+            foot = row['at'][1] + sy * lo
+            cap = floor(x, z) + 0.5 * math.tan(math.radians(pitch))
+            if foot + sy * (hi - lo) > cap + 1e-6:
+                low = max(cap - foot, 0.0) / (hi - lo)
+                row = dict(row, at=[row['at'][0], round(foot - low * lo, 4), row['at'][2]], scale=[sx, round(low, 4), sz])
+        out.append(row)
+    return out
+
+
+def model_bounds(world):
+    """uri -> (lowest, highest) of a written piece."""
+    def bounds(uri):
+        ys = [t[..., 1] for _, t in unseen.parts(os.path.join(world, uri)) if len(t)]
+        return (float(min(y.min() for y in ys)), float(max(y.max() for y in ys))) if ys else (0.0, 0.0)
+    return bounds
+
+
 def made_blocked(rows, zone, pieces, log, hops=None):
     """(pieces, files) for the layers' `blocked` rows: nothing blocks unseen. In a town or on a route a tree is the town's tree and a fence, rock,
     bush or wall Let's Go's own length of it, joined in runs; in a room or a cave each is that kind's wall block (a fence keeps its own length).
@@ -5570,6 +5597,11 @@ class Maker:
                     rims = unseen.rims(world, name, zone, blind) if key else set()
                     ground = unseen.on_ground(world, name, zone, blind) if key else zone      # on a ledge, not under it
                     hedges, theirs = made_blocked([dict(cell=list(c), what='wall', rim=c in rims) for c in blind], ground, pieces, log)
+                    if outdoor:
+                        with open(DRESS, encoding='utf-8') as f:
+                            pitch = json.load(f)['views']['open'][0]
+                        heights = ground.get('heights')
+                        hedges = low_before(hedges, stood_of(world, name), model_bounds(world), lambda x, z: heights[z][x] / 100 if heights else 0.0, pitch)
                     placed_, used = placed_ + by_our_rule(hedges), used | set(theirs)
                     solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)
                 if outdoor:      # nobody stands in a tree's leaves

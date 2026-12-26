@@ -749,7 +749,8 @@ impl Laid {
         into_the_door().or_else(by_the_run).or_else(|| go(to)).or_else(|| {
             let door = map.warps.iter().any(|w| w.at == to);
             let mut sides = [NORTH, SOUTH, WEST, EAST].map(|d| (to.offset(d), d));
-            sides.sort_by_key(|(c, _)| (c.0 - from.0).abs() + (c.1 - from.1).abs());
+            // RED is walked off where he stands: "beside" that cell is no walk at all (the S.S. ANNE's SAILOR, who turns him back).
+            sides.sort_by_key(|(c, _)| (actor == 0xff && *c == from, (c.0 - from.0).abs() + (c.1 - from.1).abs()));
             sides.into_iter().filter(|(c, _)| map.terrain_walkable(*c) && !others.contains(c) && him != Some(*c)).find_map(|(side, d)| {
                 let mut way = if side == from { Vec::new() } else { go(side)? };
                 if door {
@@ -2792,6 +2793,23 @@ mod tests {
         // (two cells beside her are as near to him: either will do)
         let beside = end(&world, 70);
         assert!(beside == Some(Cell(2, 2)) || beside == Some(Cell(1, 3)), "beside the one who stands there, on his own side: {beside:?}");
+    }
+
+    /// The S.S. ANNE's SAILOR stood on the cell RED is walked back to, so "beside it" was RED's own cell and he stayed past the line.
+    #[test]
+    fn the_player_is_walked_away_when_one_stands_where_his_walk_ends() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 255, "movement": 31, "kind": "short", "steps": ["down"], "ends": [{"from": [2, 2], "to": [2, 3]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let stands: crate::Npc = serde_json::from_value(json!({"at": [2, 3], "name": "x", "lines": [], "script": "", "elevation": 3, "movement": "", "graphics": ""})).unwrap();
+        world.maps.iter_mut().find(|m| m.id == "town").unwrap().npcs.push(stands);
+        let way = laid.walk(&world, "town", 255, 31, Cell(2, 2), 3).expect("a way of the layer's");
+        let end = way.iter().fold(Cell(2, 2), |at, d| at.offset(*d));
+        assert!(end != Cell(2, 2) && end != Cell(2, 3) && (end.0 - 2).abs() + (end.1 - 3).abs() == 1, "beside the one who stands there, and away from where he was: {end:?}");
     }
 
     /// A walk into a door ends by FireRed's own last step into it, and the one who goes in ahead of him holds the cell below only
