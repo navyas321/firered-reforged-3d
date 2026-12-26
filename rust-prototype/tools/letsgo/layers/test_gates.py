@@ -174,7 +174,8 @@ def test_victory_road_2f_is_walked_from_the_1f_ladder_to_the_3f_ladder():
     place = maps["victory_road_2f"]
     shut = {tuple(c) for g in layer["gates"] for c in g["cells"]}
     own = {(19, 16), (19, 17), (24, 23), (24, 24)}
-    assert own <= shut and shut - own == {(11, 18), (16, 24), (17, 23)}
+    # (38, 30) and (38, 31): barrier 2's two cells more since row barrier-two-gate, which closes the way round it by row 25
+    assert own <= shut and shut - own == {(11, 18), (16, 24), (17, 23), (38, 30), (38, 31)}
     assert {o.get("var") for g in layer["gates"] if (11, 18) in [tuple(c) for c in g["cells"]] for o in g["opens"]} == {16485}
     up = [tuple(layer["cells"]["warp:%d,%d" % tuple(w["at"])]) for w in place["warps"] if w["map"] == "victory_road_3f"]
 

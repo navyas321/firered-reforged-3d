@@ -564,12 +564,16 @@ def lay(found, place, zone, plan, rows=()):
             b = said or door or b
             if who == PLAYER and not said and len(walk["steps"]) == 1 and a is not None and b is not None and b not in ground:
                 b = _aside(a, walk["steps"][0], start, found.walks, ground) or b
-            if b is not None and b not in ground and not stays:
+            water = zone.get("water", set())
+            over = not said and a is not None and a in water and _walks(a, walk["steps"], water)
+            if over:  # on the water from first step to last: the steps themselves, no cell ashore (Seafoam's upward current)
+                b = (a[0] + end[0] - start[0], a[1] + end[1] - start[1])
+            if b is not None and b not in ground and not stays and not over:
                 b = anchors._free(ground, set(), b)  # a walk ends where one can stand (an anchor may be a thing on a table)
             if a is None or b is None:
                 faults.append(label + " ends near no anchor: a hand row")
                 continue
-            if anchors._met(anchors.distances(ground, a, zone.get("ledges")), b) >= anchors.FAR:
+            if who not in boats and anchors._met(anchors.distances(ground | water if over else ground, a, zone.get("ledges")), b) >= anchors.FAR:
                 faults.append("%s: %s cannot be reached from %s" % (label, b, a))
             reached[who, walk.get("movement"), tuple(start)] = b
             if {"from": list(a), "to": list(b)} not in ends:
@@ -598,6 +602,18 @@ def lay(found, place, zone, plan, rows=()):
                     break
             if "beside" in laid:
                 break
+        # One who comes to RED where no line says it (the rival to him before a ball, by a person or a sign): on FireRed's side of him,
+        # where each walk ends beside the cell its script ran for and all on the same side.
+        if "beside" not in laid and walk["actor"] != PLAYER and not shared and walk["steps"] and pairs:
+            on_line = {t for line in lines_of.values() for t in line}
+            doors = {tuple(w["at"]) for w in place.get("warps", [])}      # a scene run on the way in says nothing of where RED stands
+            met = [(p, [t for t in by.get(p, ()) if t not in doors and abs(p[1][0] - t[0]) + abs(p[1][1] - t[1]) == 1]) for p in pairs if p not in also]
+            sides = {(p[1][0] - t[0], p[1][1] - t[1]) for p, ts in met for t in ts}
+            if met and len(sides) == 1 and all(ts and not on_line & set(by[p]) for p, ts in met):
+                stood = [c for c in (_laid(t, events, plan, walked) for _, ts in met for t in ts) if c]
+                side = _floor_side(list(sides.pop()), stood, _laid(pairs[0][0], events, plan, walked), walked)
+                if side:
+                    laid["beside"] = side
         for k in ("after", "by", "also", "faces", "turns"):
             laid.pop(k, None)
         out[index] = laid
