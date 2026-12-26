@@ -35,8 +35,9 @@ def world(seen, point):
 def test_the_ferry_is_four_cells_long_its_bow_at_the_front_and_its_middle_on_its_cell(monkeypatch):
     seen, info = made(monkeypatch, 'ferry')
     bow, stern = world(seen, (100.0, 0.0, 50.0)), world(seen, (300.0, 0.0, 50.0))
-    assert bow == pytest.approx((0.0, -0.3, 2.0), abs=1e-6), "the bow at +z, the hull a third of a cell under its own water line"
-    assert stern == pytest.approx((0.0, -0.3, -2.0), abs=1e-6)
+    # 0.12, not 0.3 (BUG-5e1a7b96): the lowest row of portholes is 0.22 up the model, and a waterline over it read as a ship sinking
+    assert bow == pytest.approx((0.0, -0.12, 2.0), abs=1e-6), "the bow at +z, the water line under the lowest portholes"
+    assert stern == pytest.approx((0.0, -0.12, -2.0), abs=1e-6)
     assert max(info['size']) == pytest.approx(4.0)
 
 
@@ -45,6 +46,13 @@ def test_the_liner_is_eight_cells_long_its_bow_west(monkeypatch):
     assert world(seen, (100.0, 0.0, 50.0)) == pytest.approx((-4.0, 0.0, 0.0), abs=1e-6)
     assert world(seen, (300.0, 0.0, 50.0)) == pytest.approx((4.0, 0.0, 0.0), abs=1e-6)
     assert max(info['size']) == pytest.approx(8.0)
+
+
+def test_the_ferry_s_water_line_is_under_its_lowest_porthole():
+    """One model stands at every harbour and at Cinnabar: its root on the water, so its line alone says whether the portholes are over it
+    (BUG-5e1a7b96: at 0.3 up the model, over the lowest row, she read as sinking). The lowest porthole of Let's Go's hull is 0.22 cells up."""
+    sink = next(s for n, _, _, s in things.SHIPS if n == 'ferry')
+    assert 0 < -sink < 0.22 - 0.05, "the line a hand under the portholes, the hull's foot in the water"
 
 
 def test_the_game_asks_for_the_models_the_maker_makes():
