@@ -1697,6 +1697,8 @@ def bd_second(file, colour, alpha):
 
 # Brilliant Diamond's looping effect of each weather, by the name the player asks by (design: the field's middle, until it ends).
 WEATHERS = (('rain', 'et001_rain01'), ('sun', 'et004_sunny01'), ('hail', 'et002_hail01'), ('sand', 'et003_sandstorm01'))
+# The sequences that start a weather, show it and end it; Setup's lists name these and the effects above.
+WEATHER_SEQUENCES = ('et000', 'et001', 'et002', 'et003', 'et004')
 
 
 def make_weather(system, out_dir):
@@ -1710,6 +1712,7 @@ def make_weather(system, out_dir):
         try:
             emitters = system(stem, images)
         except FileNotFoundError:
+            print('  weather %s not made: the game holds no %s' % (weather, stem))
             continue
         files = {weather: [dict(e) for e in emitters]}
         for e in files[weather]:
@@ -1735,10 +1738,11 @@ def make_weather_moves(sequence, out_dir, sounds=None):
     stems written."""
     os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
     done = []
-    for stem in ('et000', 'et001', 'et002', 'et003', 'et004'):
+    for stem in WEATHER_SEQUENCES:
         try:
             commands = sequence(stem)
         except FileNotFoundError:
+            print('  sequence %s not made: the game holds no file of that name' % stem)
             continue
         move = bd.convert(commands, stem)
         if sounds:
@@ -1816,10 +1820,22 @@ def needed_bd(game):
         stem = 'ew%03d' % number
         want += [p for p in game.list(SEQUENCES + '/' + stem) if p.endswith(stem)]
         want += [p for p in game.list(assets + 'Effects/effect/prefab/battle/') if p.rsplit('/', 1)[-1].startswith(stem + '_')]
+    want += [p for stem in WEATHER_SEQUENCES for p in game.list(SEQUENCES + '/' + stem) if p.endswith(stem)]
+    standing = {stem for _, stem in WEATHERS}
+    want += [p for p in game.list(assets + 'Effects/effect/prefab/battle/') if p.rsplit('/', 1)[-1] in standing]
     want += game.list(assets + 'Effects/effmodel/')     # a move may wear another's model or a common one, and the folder is small
     if wwise.program():                                 # the sound banks; their waves follow once the banks say which
         want += [p for p in game.list(BD_BANKS + '/') if p.endswith('.bnk')]
     return want
+
+
+def sequence_of(romfs):
+    """Reads a sequence under `romfs`: a move's by its number, a weather's by its name."""
+    def commands(number):
+        path = SEQUENCES + '/' + number if isinstance(number, str) else bd.path(number)
+        with open(os.path.join(romfs, *path.split('/')), 'rb') as f:
+            return bd.load(f.read())
+    return commands
 
 
 def needed_bd_worn(game, romfs, commands=None):
@@ -1828,11 +1844,9 @@ def needed_bd_worn(game, romfs, commands=None):
     folder = 'Data/StreamingAssets/AssetAssistant/Effects/effect/prefab/battle/'
     there = {p.rsplit('/', 1)[-1].lower(): p for p in game.list(folder)}
     if commands is None:
-        def commands(number):
-            with open(os.path.join(romfs, bd.path(number)), 'rb') as f:
-                return bd.load(f.read())
+        commands = sequence_of(romfs)
     want = set()
-    for number in listed(game):
+    for number in list(listed(game)) + [n for n in WEATHER_SEQUENCES if SEQUENCES + '/' + n in game.files]:
         try:
             steps = bd.convert(commands(number), number)['steps']
         except Exception:                               # the move is said and left when it is made
@@ -1840,7 +1854,7 @@ def needed_bd_worn(game, romfs, commands=None):
         for step in steps:
             if step['do'] == 'particle':
                 stem = step['file'].rsplit('.', 1)[0].lower()
-                if not stem.startswith('ew%03d_' % number):     # its own are read by `needed_bd`
+                if isinstance(number, str) or not stem.startswith('ew%03d_' % number):     # a move's own are read by `needed_bd`
                     want.add(there.get(stem))
     return sorted(want - {None})
 
@@ -1852,12 +1866,10 @@ def needed_bd_waves(game, romfs, commands=None):
     if not sounds:
         return []
     if commands is None:
-        def commands(number):
-            with open(os.path.join(romfs, bd.path(number)), 'rb') as f:
-                return bd.load(f.read())
+        commands = sequence_of(romfs)
     there = {p.rsplit('/', 1)[-1]: p for p in game.list(BD_BANKS + '/')}
     want = set()
-    for number in listed(game):
+    for number in list(listed(game)) + [n for n in WEATHER_SEQUENCES if SEQUENCES + '/' + n in game.files]:
         try:
             steps = bd.convert(commands(number), number)['steps']
         except Exception:                               # the move is said and left when it is made
