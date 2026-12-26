@@ -77,6 +77,8 @@ def levels(zone):
                         body.add(n)
                         left.append(n)
                 elif n not in wet and n not in falls and 0 <= n[1] < len(rows) and 0 <= n[0] < len(rows[n[1]]):
+                    if zone.get('kind') == 'cave' and rows[n[1]][n[0]] == '#' and height(n) < height(first):
+                        continue      # a cave's shut cell is rock standing up, whatever height the grid says: no low shore (Ember Spa's pool)
                     shore.append(height(n) - SINK)
         # water that runs off the zone at the ground is one sheet with the next zone's: as far under as water with a shore
         if height(first) == 0 and any(x in (0, len(rows[z]) - 1) or z in (0, len(rows) - 1) for x, z in body):
@@ -114,8 +116,9 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5):
         shores, level = ([], None) if falling else (sides, lies[x, z])
 
         def under(dx, dz, x=x, z=z, level=level):      # how far past its line the side toward (dx, dz) the water reaches
-            if level is None:
-                return 0.0
+            if level is None:      # a fall: at its sides the water runs on to the rock's face, as its bed does (a strip of lawn lay open
+                nx, nz = x + dx, z + dz      # half a cell wide beside the Cape Brink fall, seen through the water's edge)
+                return lean if dz == 0 and inside(nx, nz) and rows[nz][nx] == '#' and (nx, nz) not in falls else 0.0
             top, foot = (rock or {}).get((x + dx, z + dz)), height(x, z)
             return lean * (level - foot) / (top - foot) if top is not None and foot < level < top else 0.0
         out_x = lambda cx: -under(-1, 0) if cx == x else under(1, 0)
@@ -124,7 +127,7 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5):
         def corner(cx, cz):
             rim = any(land(cx + i, cz + j) for i in (-1, 0) for j in (-1, 0))
             px, pz = round(cx + out_x(cx), 4), round(cz + out_z(cz), 4)
-            return ((px, falling[cz - z] if falling else level, pz), ((ox + px) / PICTURE_CELLS, -(oz + pz) / PICTURE_CELLS), RIM_ALPHA if rim else ALPHA)
+            return ((px, falling[cz - z] if falling else level, pz), ((ox + px) / PICTURE_CELLS, -(oz + pz) / PICTURE_CELLS), RIM_ALPHA if rim and not falling else ALPHA)      # a fall has no band over its rim
         a, b, c, d = corner(x, z), corner(x, z + 1), corner(x + 1, z + 1), corner(x + 1, z)
         sheet += [a, b, c, a, c, d]
         for dx, dz in shores:
