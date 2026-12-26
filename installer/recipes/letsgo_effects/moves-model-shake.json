@@ -1,0 +1,7 @@
+{
+  "id": "moves-model-shake",
+  "areas": "all",
+  "changes": "A model a move shakes is shaken as its file says",
+  "gains": "Egg Bomb, Soft-Boiled and Bonemerang look and sound as Let's Go plays them",
+  "at": "2.2.2"
+}
