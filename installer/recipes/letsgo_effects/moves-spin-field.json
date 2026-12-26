@@ -1,0 +1,7 @@
+{
+  "id": "moves-spin-field",
+  "areas": "all",
+  "changes": "Parts of Let's Go's moves that go round do so, as their files' spin field says",
+  "gains": "winds, flames and rings that turn",
+  "at": "2.2.1"
+}

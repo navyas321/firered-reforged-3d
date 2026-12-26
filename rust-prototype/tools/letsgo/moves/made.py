@@ -772,11 +772,13 @@ def square_ends(files, out_dir):
             if e.get('blend') == 'add':                         # added light: black shows nothing
                 alpha = ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(red, green), blue))
             width, height = alpha.size
-            # the picture's left end lies at the strip's head and its right end at its tail: an end the strip fades to nothing is not seen
+            # the picture's left end lies at the strip's head and its right end at its tail (lying across: its top and its bottom):
+            # an end the strip fades to nothing is not seen
             keys = e['trail'].get('alpha') or [[0.0, 1.0]]
-            sides = [(0, 0, width, 1), (0, height - 1, width, height)]
-            sides += [(0, 0, 1, height)] if keys[0][1] > 0 else []
-            sides += [(width - 1, 0, width, height)] if keys[-1][1] > 0 else []
+            top, bottom = (0, 0, width, 1), (0, height - 1, width, height)
+            left, right = (0, 0, 1, height), (width - 1, 0, width, height)
+            sides, ends = ([left, right], [top, bottom]) if e['trail'].get('lay') == 'across' else ([top, bottom], [left, right])
+            sides += [end for end, key in zip(ends, (keys[0], keys[-1])) if key[1] > 0]
             if any(alpha.crop(side).getextrema()[1] > 127 for side in sides):
                 e['trail'] = {**e['trail'], 'solid_edge': True}
 
@@ -1619,8 +1621,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                     rel = next(r for r in manifest['particles'] if r.replace('\\', '/').rsplit('/', 1)[-1] == step['file'])
                     with open(os.path.join(waza, 'particle', rel), 'rb') as f:
                         data = f.read()
-                    # A status's own spin fields are read; a move's are not yet.
-                    records[step['file']] = lg_particles.read(data, spins=True, places=True) if stem else lg_particles.read(data, places=True)
+                    records[step['file']] = lg_particles.read(data, spins=True, places=True)
                     reading = lg_particle.read(data)
                     infos[step['file']] = dict(reading['pictures'])
                     steps[step['file']] = tables(data, reading)
