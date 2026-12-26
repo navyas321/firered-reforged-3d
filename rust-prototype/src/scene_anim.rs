@@ -50,6 +50,9 @@ pub struct MatAnim {
     pub alpha: Option<Track>,
     /// `Emissive_Intensity`: the strength of the glow of the material's own picture.
     pub glow: Option<Track>,
+    /// `EmissionColor` and `RimColor`: a track for each of red, green and blue.
+    pub emission: Option<[Track; 3]>,
+    pub rim: Option<[Track; 3]>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -83,7 +86,16 @@ impl SceneAnimData {
                 base.emissive_texture = base.base_color_texture.clone();
             }
         }
+        if let Some(c) = &m.emission {
+            base.emissive = LinearRgba::new(c[0].value(frame), c[1].value(frame), c[2].value(frame), 1.);
+        }
         before != (base.uv_transform, base.base_color, base.emissive, base.alpha_mode)
+    }
+    /// The rim colour of a material at `seconds`; None where the clip has none.
+    pub fn rim(&self, material: &str, seconds: f64) -> Option<Vec3> {
+        let c = self.materials.get(material)?.rim.as_ref()?;
+        let frame = ((seconds * self.fps as f64) % self.frames as f64) as f32;
+        Some(Vec3::new(c[0].value(frame), c[1].value(frame), c[2].value(frame)))
     }
     /// The UV offset of a material at `seconds` since the scene instance was ready; None when the file has nothing of that material.
     pub fn offset(&self, material: &str, seconds: f64) -> Option<Vec2> {
@@ -117,6 +129,21 @@ pub fn parse(text: &str) -> Result<SceneAnimData, String> {
         for (name, t) in tracks.as_object().ok_or_else(|| format!("{m}: tracks are not an object"))? {
             let kind = t["kind"].as_u64().filter(|k| (2..=3).contains(k)).ok_or_else(|| format!("{m} {name}: kind {}", t["kind"]))? as u8;
             let lower = name.to_ascii_lowercase();
+            if lower == "emissioncolor" || lower == "rimcolor" {
+                let mut of: [Vec<(u32, f32)>; 3] = Default::default();
+                for k in t["keys"].as_array().ok_or_else(|| format!("{m} {name}: no keys"))? {
+                    let f = k[0].as_u64().ok_or_else(|| format!("{m} {name}: a key without a frame"))? as u32;
+                    for (i, list) in of.iter_mut().enumerate() {
+                        list.push((f, k[1][i].as_f64().ok_or_else(|| format!("{m} {name}: a key without a colour"))? as f32));
+                    }
+                }
+                if of[0].is_empty() {
+                    return Err(format!("{m} {name}: no keys"));
+                }
+                let entry = out.materials.entry(m.clone()).or_default();
+                *(if lower == "rimcolor" { &mut entry.rim } else { &mut entry.emission }) = Some(of.map(|keys| Track { kind, keys }));
+                continue;
+            }
             let axis = match slot_one_uv(name) {
                 Some(axis) => axis,
                 None if lower == "transparent" => 'A',
@@ -252,6 +279,11 @@ pub(super) fn play(
             if r.data.apply(name, now - b.start, turned, &mut wanted) {
                 field.get_mut(handle).expect("the material was just read").base = wanted;
             }
+            if let Some(rim) = r.data.rim(name, now - b.start) {
+                if super::letsgo_material::rim_of(field.get(handle).expect("read above")) != rim {
+                    super::letsgo_material::set_rim(field.get_mut(handle).expect("the material was just read"), rim);
+                }
+            }
         }
     }
 }
@@ -280,6 +312,19 @@ mod tests {
     }
 
     /// BUG-96368d14: a screen's `Transparent` track fades its alpha and a lamp's `Emissive_Intensity` track makes it glow, as Let's Go plays them.
+    /// A colour of the file's clip is played: the machine's ball glows orange, then cyan (`EmissionColor`), and its rim goes red to teal.
+    #[test]
+    fn a_colour_track_sets_the_glow_and_the_rim() {
+        let d = parse(r#"{"frames":2,"fps":30,"materials":{"ball":{"EmissionColor":{"kind":2,"keys":[[0,[1.0,0.5,0.0]],[1,[0.0,0.5,1.0]]]},
+            "RimColor":{"kind":2,"keys":[[0,[0.7,0.1,0.1]],[1,[0.3,0.7,0.6]]]}}}}"#).unwrap();
+        let mut base = StandardMaterial::default();
+        assert!(d.apply("ball", 0., false, &mut base));
+        assert_eq!(base.emissive, LinearRgba::new(1., 0.5, 0., 1.));
+        d.apply("ball", 1. / 30., false, &mut base);
+        assert_eq!(base.emissive, LinearRgba::new(0., 0.5, 1., 1.));
+        assert_eq!((d.rim("ball", 0.), d.rim("ball", 1. / 30.), d.rim("other", 0.)), (Some(Vec3::new(0.7, 0.1, 0.1)), Some(Vec3::new(0.3, 0.7, 0.6)), None));
+    }
+
     #[test]
     fn transparent_fades_the_alpha_and_emissive_intensity_makes_the_picture_glow() {
         let d = parse(r#"{"frames":4,"fps":4,"materials":{"lamp":{"Emissive_Intensity":{"kind":2,"keys":[[0,0.4],[1,0.6],[2,1.0],[3,0.6]]}},"screen":{"Transparent":{"kind":3,"keys":[[0,0.0],[3,1.0]]}}}}"#).unwrap();

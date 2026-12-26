@@ -283,6 +283,9 @@ const fn shot(pick: Pick, back: f32, up: f32, tilt: f32) -> ShotMod {
     ShotMod { pick, back, up, tilt }
 }
 
+/// Every camera style a big move or a timeline's cut can ask for.
+pub const STYLES: [&str; 9] = ["three", "shoulder", "low_wide", "ring_front", "sky", "ground", "sun", "close_target", "pull_back"];
+
 /// The three shots [user, wide, target] of a camera style (the design's table, section 5). `turn` is the move's turn (SOLARBEAM's
 /// two turns); `face` pulls the first shot in to the user's face (MO-28).
 pub fn style_mods(style: &str, turn: u8, face: bool) -> [ShotMod; 3] {

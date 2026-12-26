@@ -639,6 +639,8 @@ pub struct Actors {
     /// Which mark the player's emote shows (EMOTE_EXCLAMATION for a script's movement; EMOTE_SMILEY for the slot machines' effect).
     pub player_emote_kind: u8,
     last_moving: u16,
+    /// Those whose list in hand takes a step: they are leaving their cells, and no walk goes round them (`sets_off`).
+    leaving: Vec<u16>,
     /// Loaded from the exploration fixture (MAP SCENES off): the people move by their types, but no
     /// script moves, adds or removes them.
     pub fixture: bool,
@@ -947,9 +949,16 @@ impl Actors {
             id => self.actors.iter().find(|a| a.object.local_id == u16::from(id) && a.present).map(|a| a.at),
         }
     }
+    /// The list just given to `id` takes a step, or none: said with every list, ahead of the next one's way being laid.
+    pub fn sets_off(&mut self, id: u16, steps: bool) {
+        self.leaving.retain(|&l| l != id);
+        if steps {
+            self.leaving.push(id);
+        }
+    }
     /// The cells of the other people who stand still and are seen: whom a scripted walk of `id` goes round on a made room.
     pub fn others_standing(&self, id: u16) -> Vec<Cell> {
-        self.actors.iter().filter(|a| a.object.local_id != id && a.present && a.visible && a.task.as_ref().map_or(true, |t| t.remaining == 0) && a.walk.step.is_none()).map(|a| a.at).collect()
+        self.actors.iter().filter(|a| a.object.local_id != id && a.present && a.visible && !(a.task.is_some() && self.leaving.contains(&a.object.local_id)) && a.task.as_ref().map_or(true, |t| t.remaining == 0) && a.walk.step.is_none()).map(|a| a.at).collect()
     }
     /// A trainer that has seen the player walks up to it (trainer_see.c TrainerMoveToPlayer): `steps` tiles the way
     /// it faces, at walking pace (16 frames a tile), the look having proved the way free.
@@ -1043,7 +1052,7 @@ impl Actors {
         Npc {
             at: a.at,
             // A person drawn by a variable has no name of their own: no speaker's tag (as `World::load_keeping`).
-            name: if a.object.graphics.starts_with("OBJ_EVENT_GFX_VAR_") { String::new() } else { a.object.graphics.replace("OBJ_EVENT_GFX_", "").replace('_', " ") },
+            name: if a.object.graphics.starts_with("OBJ_EVENT_GFX_VAR_") { String::new() } else { crate::tag_of(&self.map, a.object.local_id, &a.object.graphics.replace("OBJ_EVENT_GFX_", "").replace('_', " "), &a.object.script) },
             lines: Vec::new(),
             script: a.object.script.clone(),
             // The elevation the person has on its cell now (BUG-77067ad1), not its template's.
@@ -1988,6 +1997,32 @@ mod tests {
         assert_eq!((game.position, actors.actors[0].at), (Cell(11, 3), Cell(12, 3)), "both walks done when the wait ends");
     }
 
+    /// Pallet's lab door (12-26): OAK, given his step into it, still counted as standing under it, and RED was led round him.
+    #[test]
+    fn one_given_a_walk_no_longer_stands_in_another_s_way() {
+        use super::{Actor, Actors, Around, Object};
+        use crate::Cell;
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
+        let object = serde_json::from_value::<Object>(serde_json::json!({
+            "local_id": 1, "at": [5, 5], "movement": 8, "graphics": "0", "script": "0", "flag": 0, "trainer_type": 0, "trainer_sight": 0, "range": [0, 0], "elevation": 3
+        })).unwrap();
+        let mut actors = Actors::default();
+        actors.actors = vec![Actor::new(object, true, true)];
+        let mut game = crate::Game::new(&world, "pallet");
+        assert_eq!(actors.others_standing(0xff), vec![Cell(5, 5)]);
+        actors.apply_way(1, vec![Cell(1, 0)], &game);
+        actors.sets_off(1, true);
+        assert!(actors.others_standing(0xff).is_empty(), "he is leaving it");
+        let scripts = crate::field::Data::source();
+        for _ in 0..40 {
+            actors.tick(&scripts, &mut game, &Around { world: &world, frozen: true, selected: 0 }).unwrap();
+        }
+        assert_eq!(actors.others_standing(0xff), vec![Cell(6, 5)], "arrived, he stands again");
+        actors.apply_way(1, vec![crate::actors::turned(0x30)], &game);
+        actors.sets_off(1, false);
+        assert_eq!(actors.others_standing(0xff), vec![Cell(6, 5)], "a turn leaves no cell");
+    }
+
     /// The same scene: `waitmovement 0` waited for the player, moved last, and BLUE's box opened while he was still out of the picture.
     #[test]
     fn a_wait_for_the_last_one_moved_waits_for_every_made_way() {
@@ -2453,10 +2488,45 @@ mod tests {
             game.pending_script
         };
         assert_eq!(talk(&world, 4), Some(("ViridianCity_EventScript_TutorialOldMan".to_owned(), String::new())), "no tag at all");
-        assert_eq!(talk(&world, 5).map(|(_, speaker)| speaker), Some("WOMAN 3".to_owned()), "a person with a picture of their own keeps the name");
+        assert_eq!(talk(&world, 5).map(|(_, speaker)| speaker), Some("WOMAN".to_owned()), "a person with a picture of their own keeps the name, less the file's number");
     }
 
     /// The rule for every map, not Viridian's alone: the Trainer Tower's trainers, the Union Room's people, the old man and the rest.
+    /// BUG-5e1a7b93: a story game's people are the actors, and their boxes read the picture's name (WOMAN 2 over SELPHY's first words).
+    #[test]
+    fn no_actor_s_tag_is_a_word_of_the_files() {
+        const NEVER: [&str; 11] = ["MEW TRUCK", "MEW GATE", "MEW SWITCH", "REMAKER DESK", "SEAGALLOP", "SS ANNE", "HO OH", "MR FUJI", "PROF OAK", "LT SURGE", "DUDE"];
+        let data = Data::source();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
+        let state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let mut seen = 0;
+        let mut wrong = std::collections::BTreeSet::new();
+        let maps: Vec<String> = data.maps.keys().filter(|id| world.maps.iter().any(|m| &m.id == *id)).cloned().collect();
+        for id in maps {
+            let mut actors = Actors::default();
+            actors.load(&data, &id, &state, &[]).unwrap();
+            actors.actors.iter_mut().for_each(|a| a.present = true);
+            actors.sync(&mut world, &state);
+            for n in &world.map(&id).npcs {
+                seen += 1;
+                let last = n.name.rsplit(' ').next().unwrap_or("");
+                let files = !n.name.is_empty() && (last.len() < 2 || last.chars().any(|c| c.is_ascii_digit()));
+                if files || NEVER.iter().any(|w| n.name.contains(w)) || n.name.contains("DELIVERYMAN") || n.name.contains("GBA") || n.name.contains("UNION ROOM") {
+                    wrong.insert(n.name.clone());
+                }
+            }
+        }
+        assert!(seen > 1000 && wrong.is_empty(), "{seen} actors: {wrong:?}");
+        let said = |map: &str, local: u16, world: &mut World| {
+            let mut actors = Actors::default();
+            actors.load(&data, map, &state, &[]).unwrap();
+            actors.actors.iter_mut().for_each(|a| a.present = true);
+            actors.sync(world, &state);
+            world.map(map).npcs.iter().find(|n| n.local_id == local).map(|n| n.name.clone())
+        };
+        assert_eq!(said("lost_cave_room10", 1, &mut world).as_deref(), Some("SELPHY"), "her object has no script of its own");
+    }
+
     #[test]
     fn no_person_drawn_by_a_variable_is_named_after_it() {
         let data = Data::source();
