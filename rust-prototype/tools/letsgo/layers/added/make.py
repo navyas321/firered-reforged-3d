@@ -290,6 +290,12 @@ def behind(folder, names):
         if len(island) >= ISLAND:
             sources |= island
     reached = flood(sources, floor)
+    for name, layer in layers.items():      # where FireRed's own walks take a person: floor, whatever a door's ground reaches
+        for walk in layer.get("walks", []):
+            for end in walk["ends"] if walk["actor"] != walks.CAMERA else []:
+                reached.add((name, tuple(end["from"])))
+                for i in range(len(walk["steps"])):
+                    reached.add((name, walks._after(end["from"], walk["steps"][:i + 1])))
     for name in names:
         if name not in zones:
             continue

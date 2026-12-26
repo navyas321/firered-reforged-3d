@@ -1222,11 +1222,12 @@ def _own_places(row, cells, out):
             return
 
 
-def statues(place, cells, spot_of, spots, furniture=()):
+def statues(place, cells, spot_of, spots, furniture=(), shut=None):
     """A statue one presses (FireRed's `EventScript_Statue`, the Mansion's switch; `EventScript_GymStatue`) is read where the zone draws its
-    statue: the cell before it, whatever Let's Go's sign spot the order gave it (2F's switch was read 24 cells from its statue). The zone draws
+    statue: on the statue's own cell, its front one, which is shut (FireRed reads it so; read on the floor before the statue, the player
+    walked through it and, standing under it, pressed nothing), whatever Let's Go's sign spot the order gave it (2F's switch was read 24 cells from its statue). The zone draws
     one as an object's spot or as a piece of the room (`furniture`: each block of its cells a statue); a sign already on a piece's cell stays.
-    What held the cell takes the old one. Nearest pairing; nothing where the zone draws fewer statues than FireRed has. Moves `cells`;
+    `shut` (a list) gets the signs' cells, which the layer shuts. What held the cell takes the old one. Nearest pairing; nothing where the zone draws fewer statues than FireRed has. Moves `cells`;
     -> the events moved."""
     ids = sorted({"sign:%d,%d" % tuple(s["at"]) for s in place.get("signs", []) if str(s.get("script", "")).endswith(("EventScript_Statue", "EventScript_GymStatue"))} & set(cells))
     drawn = [({tuple(s["cell"])}, False) for s in spots if s.get("kind") == "object" and "statue" in str(s.get("model"))]
@@ -1247,13 +1248,15 @@ def statues(place, cells, spot_of, spots, furniture=()):
     def best(ident, statue):
         block, piece = statue
         was = tuple(cells[ident])
-        front = [(x, max(z for a, z in block if a == x) + 1) for x in {x for x, _ in block}]
-        to = was if was in front or piece and was in block else min(front, key=lambda c: (abs(c[0] - was[0]) + abs(c[1] - was[1]), c))
+        front = [(x, max(z for a, z in block if a == x)) for x in {x for x, _ in block}]
+        to = was if piece and was in block else min(front, key=lambda c: (abs(c[0] - was[0]) + abs(c[1] - was[1]), c))
         return abs(to[0] - was[0]) + abs(to[1] - was[1]), to
 
     pick = min(itertools.permutations(drawn, len(ids)), key=lambda pick: sum(best(i, d)[0] for i, d in zip(ids, pick)))
     out = []
     for ident, to in [(i, best(i, d)[1]) for i, d in zip(ids, pick)]:
+        if shut is not None:
+            shut.append(to)
         was = tuple(cells[ident])
         if to == was:
             continue

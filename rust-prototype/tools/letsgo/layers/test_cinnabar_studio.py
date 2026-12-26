@@ -147,6 +147,15 @@ def test_the_two_statues_stand_on_firered_s_statue_cells():
     assert STATUES & {c for r in rows() if "block" in r for c in map(tuple, r["block"])} == set()
 
 
+def test_a_quiz_trainer_stands_on_firered_s_cell_beside_his_machine_where_that_is_floor():
+    """As far from his machine's left tile as FireRed stands him from it: a row of ours moves him off it only where that cell is no floor,
+    a door's or a reading one."""
+    at = {1: (25, 11), 2: (17, 5), 3: (16, 11), 4: (16, 18), 5: (4, 19), 6: (4, 11)}      # world.json: cinnabar_gym's six
+    taken = {c for k in QUIZZES for c in door(k)} | {c for k in QUIZZES for c in reading(k)}
+    theirs = {k: (tiles(k)[0][0] + at[k][0] - QUIZZES[k][1][0][0], tiles(k)[0][1] + at[k][1] - QUIZZES[k][1][0][1]) for k in QUIZZES}
+    assert [(k, home(k), c) for k, c in theirs.items() if c in floor() - taken and home(k) != c] == []
+
+
 def test_with_doors_1_to_k_open_exactly_machines_1_to_k_plus_1_can_be_read():
     got = {}
     for k in range(6):

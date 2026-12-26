@@ -327,3 +327,16 @@ def test_what_is_seen_shut_is_shut_in_both_states_of_the_switch():
     assert ("wall", (15, 9)) in got
     good = {"gates": [dict(gate, cells=[[15, 8], [15, 7]])], "lifted": ["z:object:4"]}
     assert gates.seen_and_shut(good, zone) == []
+
+
+def test_a_gate_s_cells_matched_onto_a_stair_fire_red_leaves_open_are_set_off_it():
+    """Matched cell by cell, the Mansion's 1F barrier landed on the west stairs: pressing a statue shut the way up."""
+    rows = ["#" * 9] + ["#.......#" for _ in range(6)] + ["#" * 9]
+    piece = [(20, 20), (21, 20), (20, 21), (21, 21)]
+    named = [[x, y, x - 16, y - 18] for x, y in piece]                # matched onto (4,2)..(5,3)
+    zone = {"spots": [], "cells": rows}
+    stair = [((10, 10), (5, 2))]
+    got = gates.lay({c: {1} for c in piece}, [list(n) for n in named], zone, set(piece), kept=stair)
+    assert [5, 2] not in got[0]["cells"] and len(got[0]["cells"]) == 4
+    own = gates.lay({c: {1} for c in piece}, [list(n) for n in named], zone, set(piece), kept=[((21, 20), (5, 2))])
+    assert own == gates.lay({c: {1} for c in piece}, [list(n) for n in named], zone, set(piece)), "a door among FireRed's own cells moves no gate"
