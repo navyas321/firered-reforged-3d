@@ -5922,3 +5922,28 @@ def test_a_house_that_hides_a_door_south_of_it_is_let_s_go_s_one_storey_house(tm
     house = next(row for row in rows if row.get('house') == 'isle:door:0')
     assert house['model'] == 'pieces/%s.glb' % stands
     assert house['at'][0] == 4.5      # its own door cell and plot
+
+
+def test_a_cave_gate_stands_in_the_rock_and_is_dark_inside():
+    """Three Isle Port and Kindle Road: the grey gate stood free before the rock, lawn ran on inside it and a ledge's end showed in the dark.
+    Let's Go's own gate stands with its back in the cliff; FireRed draws a hole in the rock face."""
+    cells = ['#' * 9] * 4 + ['####.####'] + ['.' * 9] * 2
+    zone = dict(zone='isle', kind='route', width=9, height=7, cells=cells, walls=['r' * 9] * 4 + ['rrrr rrrr'] + [' ' * 9] * 2,
+                doors=[dict(id='isle:door:0', cells=[[4, 4]], to='isle_cave')])
+
+    class Gates:
+        def building(self, source, to, *cut):
+            return 'pieces/gate.glb', set(), (-2.16, -3.16, 2.16, 0.72), 0.0, None
+
+        def doorway(self, *a):
+            return 'pieces/dark.glb', {'pictures/dark.ktx2'}, -1.05
+
+        def piece(self, *a, **k):
+            return None
+    rows, files, taken = make_zone.buildings(zone, {'isle': zone, 'isle_cave': dict(kind='cave')}, Gates())
+    assert not [c for c in taken if c[1] <= 2] and (4, 3) in taken and (2, 4) in taken      # the rock closes over its back
+    dark = next(r for r in rows if r['model'] == 'pieces/dark.glb')
+    middle, depth = dark['at'][0], dark['scale'][2] * 1.02
+    assert middle == pytest.approx(4.0) and 1.6 < dark['scale'][0] < 1.77      # the gate's own mouth, not past its posts
+    assert 3.0 <= dark['at'][2] - depth / 2 < 3.5 and 4.5 < dark['at'][2] + depth / 2 < 4.72      # from the rock's face to the gate's front
+    assert 'pictures/dark.ktx2' in files

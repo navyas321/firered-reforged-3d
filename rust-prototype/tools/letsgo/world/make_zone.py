@@ -2198,6 +2198,11 @@ def behind_houses(world, name, zone, rows):
     return behind.closed(zone['cells'], hid, behind.needed(zone, layers), people)
 
 
+# Inside Let's Go's cave gate, cells about its middle as it stands: (its middle across, the width, the height, from how far in, to how near)
+GATE_MOUTH = (-0.5, 1.74, 1.76, -1.3, 0.15)
+DARK_TALL, DARK_DEEP = 1.8, 1.02      # cells: Let's Go's dark doorway, one wide
+
+
 def buildings(zone, zones, pieces, log=print, warps=()):
     """(the piece rows of the added town's or route's buildings, their files, the cells they cover): one for each door that leads into a room,
     of the kind the room is (made_buildings.kind_of, dress.json's `buildings`). `warps`: the cells of FireRed's warps (the layers'); one in a
@@ -2281,7 +2286,17 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             size, south, row = stood_at(covers, lift, leaf, uri)
         rows.append(row)
         files |= {uri, *pictures}
-        cells |= made_buildings.covered((x, z + south), [v * size for v in covers])
+        stands = made_buildings.covered((x, z + south), [v * size for v in covers])
+        if cave:
+            # its back stands in the rock, as Let's Go's gate stands in its cliff: only its front two rows are free of it
+            stands = {c for c in stands if c[1] >= z - 1}
+            dark = pieces.doorway()
+            if dark:      # inside it Let's Go's dark: floor, walls and roof, where lawn and the rock's foot showed
+                middle, wide, high, far, near = GATE_MOUTH
+                rows.append(dict(model=dark[0], at=[round(x + 0.5 + middle * size, 4), round(height + (dark[2] * high / DARK_TALL + 0.02) * size, 4), round(z + 0.5 + south + (far + near) / 2 * size, 4)],
+                                 turn=0, scale=[round(wide * size, 4), round(high / DARK_TALL * size, 4), round((near - far) / DARK_DEEP * size, 4)], way=door['id']))
+                files |= {dark[0], *dark[1]}
+        cells |= stands
         made = leaf and pieces.piece(leaf[0], opens=True)
         if made:
             at = [round(x + 0.5 + leaf[1][0] * size, 4), round(height + leaf[1][1] * size, 4), round(z + 0.5 + south + leaf[1][2] * size, 4)]
