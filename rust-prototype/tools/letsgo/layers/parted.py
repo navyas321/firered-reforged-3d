@@ -137,8 +137,16 @@ def keep(maps, zones, layers):
         floor = {shift(z, c) for z, cells in floor_of.items() for c in cells}
         named = {shift(l["zone"], tuple(c)) for l in mine if l["zone"] in off for k, c in l["cells"].items() if not k.startswith("trigger")}
 
-        things = [{(c[0] + dx, c[1] + dy) for dx, dy in STEPS + ((0, 0),)} for c in sorted(shift(l["zone"], tuple(c)) for l in mine if l["zone"] in off for k, c in l["cells"].items()
-                                                                              if k.startswith(("sign", "hidden", "npc")))]
+        fr_at = {"npc:%d" % n["local_id"]: tuple(n["at"]) for n in place.get("npcs", [])}
+
+        def of_door(key):
+            """The one of the two doors FireRed comes to it from, None where the key names none (or neither door's walk does)."""
+            at = fr_at.get(key) or (tuple(map(int, key.split(":")[1].split(","))) if key.startswith(("sign:", "hidden:")) else None)
+            near = [] if at is None else [(at[0] + x, at[1] + y) for x, y in STEPS + ((0, 0),)]
+            doors_ = [d for d in (a_, b_) if got[d] & set(near)]
+            return doors_[0] if len(doors_) == 1 else None
+
+        things = sorted((shift(l["zone"], tuple(c)), k) for l in mine if l["zone"] in off for k, c in l["cells"].items() if k.startswith(("sign", "hidden", "npc")))
 
         def made(way):
             if way in WAY:
@@ -146,6 +154,7 @@ def keep(maps, zones, layers):
             return {shift(l["zone"], (l["cells"][way][0] + x, l["cells"][way][1] + y)) for l in mine if l["zone"] in off and way in l["cells"] for x, y in STEPS}
 
         for a, b in twins:
+            a_, b_ = a, b
             ends = [next((shift(l["zone"], l["cells"][w]) for l in mine if l["zone"] in off and w in l["cells"]), None) for w in (a, b)]
             if None in ends:
                 continue
@@ -163,8 +172,10 @@ def keep(maps, zones, layers):
                         break
                 if None in ties:
                     continue
-                for thing in things:      # nothing is shut in: each keeps a way from the nearer side
-                    walks = [(side, tie(floor - around(ties[1 - side]), ties[side], [thing])) for side in (0, 1)]
+                for c, key in things:      # nothing is shut in: each keeps a way from FireRed's side of it, else from the nearer
+                    thing = {(c[0] + dx, c[1] + dy) for dx, dy in STEPS + ((0, 0),)}
+                    door = of_door(key)
+                    walks = [(side, tie(floor - around(ties[1 - side]), ties[side], [thing])) for side in ((0, 1) if door is None else (pair.index(door),))]
                     walks = [(len(w), side, w) for side, w in walks if w]
                     if walks:
                         _, side, way = min(walks)
