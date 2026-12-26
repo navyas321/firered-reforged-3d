@@ -283,8 +283,9 @@ def ways_shut(layer, place, zone, bits):
         gate = next((g for g in layer.get("gates", []) if near & {tuple(c) for c in g["cells"]}), None)
         if not gate or not gate.get("opens"):
             continue
-        way = [c for d in zone.get("doors", []) if list(cell) in d["cells"] for c in d["cells"]] or [list(cell)]
-        cells = [(x, y) for x, y in way if (x, y) not in taken and zone["cells"][y][x] == "."]
+        # the door the gate's cells lie in, and the warp's own cell: FireRed's warp may be laid a cell short of Let's Go's door (LANCE's room)
+        way = [c for d in zone.get("doors", []) if any(x in d["cells"] for x in gate["cells"]) for c in d["cells"]] + [list(cell)]
+        cells = list(dict.fromkeys((x, y) for x, y in way if (x, y) not in taken and zone["cells"][y][x] == "."))
         if cells:
             layer["gates"] = layer["gates"] + [{"cells": [list(c) for c in cells], "model": None, "opens": gate["opens"], "shut": True}]
             taken.update(cells)
@@ -431,6 +432,22 @@ def seen_and_shut(layer, zone):
     beside = {(x + dx, z + dz) for g in gates_ if g.get("spot") in ways for x, z in ways[g["spot"]] for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))}
     out += [("wall", c) for c in sorted(walls & beside)]
     return sorted(set(out), key=str)
+
+
+def lets_go(zone, puzzle, tiles, named):
+    """(gates, named) of a floor Let's Go's own puzzle works (the rows file's `puzzle`, D-1971): one gate on each of the zone's shutters,
+    on its doorway, held by the floor's flag; open at a new game where `open_at_rest` names it. No cell FireRed's scripts set (`tiles`) is
+    named, so they write none."""
+    ground = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"}
+    out = []
+    for s in zone["spots"]:
+        way = doorways([s], ground)
+        if not way:
+            continue
+        shut = s["id"] not in puzzle["open_at_rest"]
+        out.append({"cells": [list(c) for c in sorted(way[0], key=lambda c: (c[1], c[0]))], "model": s["model"], "spot": s["id"], "at": s.get("at"),
+                    "turn": s.get("turn", 0), "opens": [{"flag": puzzle["flag"], "set": shut}], "shut": shut, "letsgo": True})
+    return sorted(out, key=lambda g: (g["cells"][0][1], g["cells"][0][0])), [n for n in named if (n[0], n[1]) not in tiles]
 
 
 def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watched=(), said=None, kept=()):

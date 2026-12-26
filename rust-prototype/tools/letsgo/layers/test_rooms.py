@@ -109,6 +109,8 @@ def test_rooms_firered_parts_are_parted_on_the_made_floor():
         place, z = maps[layer["firered"]], zones[layer["zone"]]
         if not z.get("source") or place.get("map_type") in rooms.OUTDOORS or layer["firered"] in APART_BY_DESIGN:
             continue
+        if any(g.get("letsgo") for g in layer.get("gates", [])):      # Let's Go's own rooms, by its own shutters (D-1971): FireRed's say nothing here
+            continue
         ground = {(x, y) for y, row in enumerate(z["cells"]) for x, c in enumerate(row) if c in ".~"}
         ground |= {tuple(c) for key in ("open", "land") for c in layer.get(key, [])}
         ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])}

@@ -3621,20 +3621,40 @@ def test_a_rock_a_layer_shuts_on_land_is_a_boulder_and_only_in_water_a_sea_rock(
     assert [p['model'] for p in made if p['at'][0] > 2] == ['searock']
 
 
-def test_a_boulder_field_nobody_sees_stands_up_in_rock_and_takes_no_plant():
+def test_a_boulder_field_nobody_sees_stands_up_in_brown_rock_and_a_cliff_does_not():
     """Kindle Road: FireRed's field of boulders lies level with the walk, so its cells were walls nobody saw and each wore the town's
-    hedge: green shrubs where boulders stand (BUG-5e1a7bbb)."""
+    hedge: green shrubs where boulders stand (BUG-5e1a7bbb). Cape Brink has no boulder: its banks' stone cells are cliff, and took Victory
+    Road's grey rock as slabs along the water."""
+    asked = []
+
     class Pieces:
         made, low = {('dress', 'town'): (dict(wall='tree', edges=dict(b=dict(model='hedge', length=1, top=0))), set())}, {}
 
         def boulder(self, zone, which):
+            asked.append(zone)
             return 'pieces/boulder.glb', set(), 0, True
 
         def piece(self, *a, **k):
             return None
-    zone = dict(zone='z', kind='route', cells=['##..', '....'], walls=['rw  ', '    '], heights=[[31] * 4] * 2)
-    made, _ = make_zone.made_blocked([dict(cell=[0, 0], what='wall'), dict(cell=[1, 0], what='wall')], zone, Pieces(), print)
-    assert [p['model'] for p in made] == ['pieces/boulder.glb'] * 2, made
+
+    def stand(zone, cells):
+        del asked[:]
+        made, _ = make_zone.made_blocked([dict(cell=c, what='wall') for c in cells], zone, Pieces(), lambda line: None)
+        return [p['model'] for p in made if p['model'] == 'pieces/boulder.glb']
+    field = dict(zone='z', kind='route', cells=['##..', '....'], walls=['rr  ', '    '], heights=[[31] * 4] * 2)
+    assert len(stand(field, [[0, 0], [1, 0]])) == 2 and asked == ['r004d0101'] * 2, asked
+    cliff = dict(zone='z', kind='route', cells=['#' * 13, '.' * 13], walls=['r' * 13, ' ' * 13])
+    assert stand(cliff, [[0, 0], [5, 0]]) == [] and asked == [], 'a mass of rock is no field of boulders'
+    hedge = dict(zone='z', kind='route', cells=['##..', '....'], walls=['bb  ', '    '])
+    assert stand(hedge, [[0, 0], [1, 0]]) == [] and asked == [], 'a hedge stays a plant'
+    shore = dict(zone='z', kind='route', cells=['~#..', '....'], walls=[' r  ', '    '])
+    assert len(stand(shore, [[1, 0]])) == 1 and asked == ['r004d0101'], 'a stone on land beside water is the land\'s rock'
+
+
+def test_the_grey_boulder_is_a_cave_s():
+    assert make_zone.land_boulder(dict(kind='cave', walls=['r'])) == 'r023d0101'
+    assert make_zone.land_boulder(dict(kind='route')) == 'r023d0101', 'a place of Let\'s Go\'s keeps its own mountain (Route 23)'
+    assert make_zone.land_boulder(dict(kind='route', walls=['r'])) == 'r004d0101'
 
 
 def test_a_lift_wears_the_wall_of_the_room_behind_its_door_and_another_room_keeps_its_kind_s(monkeypatch):
@@ -5837,3 +5857,29 @@ def test_a_folder_with_no_clips_says_the_heals_screen_slides_nothing(tmp_path, c
     (tmp_path / 'bin' / 'field' / 'model' / 'anm').mkdir(parents=True)
     assert make_zone.screen_tracks(str(tmp_path)) is None
     assert capsys.readouterr().out == ''
+
+
+def test_a_third_switch_is_a_copy_of_the_zone_s_own_plate_standing_on_its_floor(tmp_path, monkeypatch):
+    """Victory Road 2F (21,25) has no plate of Let's Go's near: a block of ours wearing the plate's picture showed the whole sheet, a flat
+    grey square (BUG-5e1a7ba8). The plate itself is cut from the zone's model, its foot on the switch's floor."""
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'z.json').write_text(json.dumps(dict(source={'pack': 'x'})))
+    tex = folder(tmp_path / 'tex', steel=(120, 130, 140, 255))
+    named = lambda name: dict(name=name, shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})
+    plate = mesh(((100, 100), (150, 100), (100, 150)))
+    plate['polys'][0]['material'] = 1
+    far = mesh(((900, 900), (950, 900), (900, 950)))
+    far['polys'][0]['material'] = 1
+    model = dict(textures=['steel'], materials=[named('wall'), named('switch01_a')], bones=[part((0, 200, 0))],
+                 groups=[dict(bone=0, mesh=0), dict(bone=0, mesh=1), dict(bone=0, mesh=2)], meshes=[mesh(((0, 0), (900, 0), (0, 900))), plate, far])
+    settings = [dict(name=n, shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='steel', sampler={})])
+                for n in ('wall', 'switch01_a')]
+    monkeypatch.setattr(make_zone, 'read_source', lambda *a: (model, settings, tex))
+    pieces = make_zone.Pieces('', str(tmp_path), str(tmp_path))
+    made = pieces.plate('z')
+    box, names = box_of(tmp_path / made[0])
+    assert names == ['switch01_a'] and box[1] - box[0] == pytest.approx(0.5)      # one plate, its own size: not the far one, not a cell's sheet
+    zone = dict(zone='z', origin=[0, 0], width=4, height=3, cells=['####', '#..#', '####'], heights=[[0] * 4, [0, 100, 0, 0], [0] * 4])
+    out, _ = make_zone.make_things([('act', dict(cell=[1, 1], behavior=0x20))], zone, None, [], None, pieces, str(tmp_path), lambda *a: None)
+    stood = next(p for p in out if p['model'] == made[0])
+    assert stood['at'][1] + box[2] == pytest.approx(1.0)      # its foot on the cell's floor
