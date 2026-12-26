@@ -177,10 +177,14 @@ pub struct Ready {
 /// D-58: for an installed game, the sources whose groups were made by an older recipe, split into those
 /// whose remembered files are all still there (added again with no question) and those that need the player.
 pub fn ready(dir: &Path) -> Ready {
-    ready_by(dir, &mut Direct)
+    ready_by(dir, &mut Direct, [false; 3])
 }
 
-fn ready_by(dir: &Path, reader: &mut impl Reader) -> Ready {
+/// `ready`, for a run that was given files itself: `given` says which of FireRed, Let's Go and Brilliant Diamond the player chose
+/// in this run. A source chosen in this run is made again from those files, so it is neither added from the remembered ones nor
+/// listed as not added.
+fn ready_by(dir: &Path, reader: &mut impl Reader, given: [bool; 3]) -> Ready {
+    let [given_firered, given_letsgo, given_bdsp] = given;
     let mut out = Ready::default();
     if !dir.join(crate::system::GAME_EXE).exists() {
         return out;
@@ -189,13 +193,13 @@ fn ready_by(dir: &Path, reader: &mut impl Reader) -> Ready {
     let older = |from: &str| states.iter().any(|(r, s, _)| r.from == from && matches!(s, State::CanBeImproved(_) | State::Damaged));
     let c = read(dir);
     let due = |from: &str| older(from) || c.unfinished.iter().any(|s| s == from);
-    if due("FireRed") {
+    if due("FireRed") && !given_firered {
         match &c.firered {
             Some(r) if still_there(r, reader) => out.firered = Some(r.path.clone()),
             _ => out.missing.extend(notes::stale_line(&states, "FireRed")),
         }
     }
-    if due("Let's Go") {
+    if due("Let's Go") && !given_letsgo {
         let game = c.letsgo_game.as_ref().filter(|r| still_there(r, reader));
         let update_ok = c.letsgo_update.as_ref().is_none_or(|r| still_there(r, reader));
         let keys = c.keys.as_ref().filter(|r| still_there(r, reader));
@@ -206,7 +210,7 @@ fn ready_by(dir: &Path, reader: &mut impl Reader) -> Ready {
             _ => out.missing.extend(notes::stale_line(&states, "Let's Go")),
         }
     }
-    if due("Brilliant Diamond") {
+    if due("Brilliant Diamond") && !given_bdsp {
         let game = c.bdsp_game.as_ref().filter(|r| still_there(r, reader));
         let update_ok = c.bdsp_update.as_ref().is_none_or(|r| still_there(r, reader));
         let keys = c.keys.as_ref().filter(|r| still_there(r, reader));
@@ -229,7 +233,7 @@ pub fn with_remembered(mut plan: Plan) -> (Plan, Vec<String>) {
 
 /// `with_remembered` on the plan itself, every file read through `reader`. Returns the lines for what could not be added.
 pub fn add_remembered(plan: &mut Plan, reader: &mut impl Reader) -> Vec<String> {
-    let r = ready_by(&plan.dir, reader);
+    let r = ready_by(&plan.dir, reader, [plan.rom.is_some(), plan.letsgo.is_some(), plan.bdsp.is_some()]);
     let mut missing = r.missing;
     if plan.rom.is_none() {
         if let Some(path) = r.firered {
@@ -459,6 +463,22 @@ mod tests {
         let mut all: Vec<_> = others.iter().map(|g| notes::note(g, vec![], "")).collect();
         all.push(if older { n.made_before_rows(1) } else { n });
         notes::write(dir, &all).unwrap();
+    }
+
+    /// BUG-6d8abaac (1.3.1): an update that is GIVEN the Brilliant Diamond files in the run makes the models from them, so it has no
+    /// "Added by an older version" line for them, though nothing is remembered yet; a source it was not given still has its line.
+    #[test]
+    fn an_update_given_the_brilliant_diamond_files_has_no_line_for_them() {
+        let (_g, dir) = install("choices-bd-given");
+        bdsp_install(&dir, true);
+        let source = crate::payload::Source::locate(Some(dir.join("none.zip"))).unwrap();
+        let mut plan = crate::install::Plan { dir: dir.clone(), start_menu: false, desktop: false, leave_shortcuts: true, register: false, registry: crate::system::Registry::real(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source, not_added_again: Vec::new() };
+        let (_, missing) = with_remembered(plan.clone());
+        assert_eq!(missing.len(), 1, "given nothing, the line stays: {missing:?}");
+        let nsp = |name: &str, update: bool| crate::files::Nsp { path: name.into(), game: crate::files::Game::BrilliantDiamond, update, rights_id: [0; 16], title_key: [0; 16], program: crate::files::Entry { name: "p.nca".into(), offset: 0, size: 1 }, version: None };
+        plan.bdsp = Some(crate::install::Bdsp { game: nsp("bd.nsp", false), update: Some(nsp("bd-update.nsp", true)), keys: crate::files::Keys { path: "prod.keys".into(), count: 2 } });
+        let (_, missing) = with_remembered(plan);
+        assert!(missing.is_empty(), "given the files, no line: {missing:?}");
     }
 
     /// BUG-6d8abaac: Setup remembers the Brilliant Diamond game and update, and keeps the keys file.

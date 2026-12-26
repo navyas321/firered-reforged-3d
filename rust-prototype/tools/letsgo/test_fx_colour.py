@@ -119,3 +119,19 @@ def test_a_picture_that_picks_between_two_constants_is_baked_with_both(tmp_path)
     assert char2glb.fx_two(m, mat, str(tmp_path)) is None, "the picture's own colour is asked"
     mat['values'], mat['switches']['SubColor_Tex1Enable'] = {'Tex01_Color_Choice': 1}, False
     assert char2glb.fx_two(m, mat, str(tmp_path)) is None
+
+
+def test_a_streak_runs_between_two_constants_along_its_picture_where_the_file_says_so(tmp_path):
+    """BRICK BREAK's tail (FxMulti, `Texure_Choice` 1, `Color_Math_Choice` 3, `Alpha_Choice` 1): the picture says where between the
+    second and third constants a point lies, and how clear it is."""
+    picture = Image.new('RGBA', (2, 1), (0, 0, 0, 255))
+    picture.putpixel((1, 0), (255, 0, 0, 255))
+    picture.save(os.path.join(tmp_path, 'ramp.png'))
+    model_ = {'textures': ['ramp']}
+    colours = {'ConstantColor02': (1.0, 0.0, 0.0), 'ConstantColor03': (0.0, 0.0, 1.0)}
+    tail = material([('Tex01WRAP', 0)], colours, tex01=True, shader='FxMulti01')
+    tail['values'] = {'Texure_Choice': 1, 'Color_Math_Choice': 3, 'Alpha_Choice': 1}
+    with Image.open(char2glb.fx_streak(model_, tail, str(tmp_path))) as out:
+        assert [out.getpixel((x, 0)) for x in (0, 1)] == [(255, 0, 0, 0), (0, 0, 255, 255)]
+    tail['values'] = dict(tail['values'], Alpha_Choice=0)
+    assert char2glb.fx_streak(model_, tail, str(tmp_path)) is None

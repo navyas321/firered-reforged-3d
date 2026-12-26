@@ -2912,6 +2912,17 @@ mod outside_tests {
         assert_eq!((outside(true, false), outside(false, true), outside(false, false)), (Color::BLACK, Color::BLACK, crate::FIELD_SKY));
     }
 
+    /// BUG-b441a76a: at the throw the eye looks past the cave arena's wall, into black.
+    #[test]
+    fn a_cave_arena_is_closed_by_rock_s_colour_past_its_wall() {
+        use super::*;
+        let rock = Color::srgb(0.4, 0.3, 0.2);
+        assert_eq!(past_the_wall(true, false, Some(rock), Color::BLACK), rock, "past the wall");
+        assert_eq!(past_the_wall(false, false, Some(rock), Color::BLACK), Color::BLACK, "the field and the opening keep the cave's black");
+        assert_eq!(past_the_wall(true, true, Some(rock), Color::BLACK), Color::BLACK, "a battle on the cave's own ground too");
+        assert_eq!(past_the_wall(true, false, None, Color::BLACK), Color::BLACK, "an arena with no wall of rock");
+    }
+
     /// `look-oak-lab-sky-above-walls-in-the-batt` (K01 replay, story-06): a trainer's battle in a room opens with rings over the FIELD's picture; the
     /// field's black round the room stays until the far stage is up, never the sky behind the lab's walls while the rings play.
     #[test]
@@ -3023,6 +3034,11 @@ pub(super) fn tint_skies(
 pub(super) fn open_arena_under_a_roof(closed_over: bool, made: bool, scene_up: bool) -> bool {
     closed_over && made && scene_up
 }
+/// A battle on a cave's arena: an eye that looks past the rock wall (the throw's) sees the wall's own colour (`rock`, read from
+/// the arena's file: battle_stage::wall_colour), not a black hole. None where the arena has no wall: as it was.
+pub(super) fn past_the_wall(up: bool, world_battle: bool, rock: Option<Color>, otherwise: Color) -> Color {
+    rock.filter(|_| up && !world_battle).unwrap_or(otherwise)
+}
 pub(super) fn sky(
     mut c: Commands,
     p: Res<Preferences>,
@@ -3036,6 +3052,7 @@ pub(super) fn sky(
     shots: Res<super::world_shots::WorldShots>,
     scenery: Res<super::models::Scenery>,
     mut clear: ResMut<ClearColor>,
+    stage: Option<Res<super::battle_stage::StageState>>,
     look: Res<super::daynight_scene::DayLook>,
     zones: Option<Res<super::zone_scene::ZoneScenes>>,
     mut seen: Local<(String, bool)>,
@@ -3057,6 +3074,7 @@ pub(super) fn sky(
         let up = super::battle_stage::scene_up(&battle, &director);
         let dark = cave || open_arena_under_a_roof(indoor, !map.heights.is_empty(), up);
         let want = outside_at(black_round(indoor, up, super::battle_stage::world_battle()), dark, look.sky());
+        let want = past_the_wall(up, super::battle_stage::world_battle(), stage.as_deref().and_then(|s| s.behind_the_wall()), want);
         if clear.0 != want {
             clear.0 = want;
         }

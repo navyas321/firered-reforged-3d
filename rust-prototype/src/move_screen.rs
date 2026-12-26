@@ -249,13 +249,13 @@ fn ctx_for(side: usize, target: usize, heights: [f32; move_tasks::SIDES], m: Mea
 }
 
 /// A made move's stage (made_move.rs) as the screen's output; `sides` the user's and the target's battlers.
-fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides: [usize; 2], heights: [f32; move_tasks::SIDES], spots: &[Vec3; 4]) -> move_tasks::Out {
+fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides: [usize; 2], heights: [f32; move_tasks::SIDES], spots: &[Vec3; 4], keep_others: bool) -> move_tasks::Out {
     let stage = made.stage(frame, |who, node| {
         let b = sides[who.min(1)];
         super::made_play::anchor_at(spots[b], b, heights[b], node, None)
     });
     let mut out = move_tasks::Out { tint: stage.tint, tint_on_backdrop: stage.on_backdrop, ..move_tasks::Out::REST };
-    if !stage.others {
+    if !stage.others && !keep_others {
         out.pose = [move_tasks::Pose::GONE; move_tasks::SIDES];
     }
     out.boxes_hidden = [!stage.other_boxes; move_tasks::SIDES];
@@ -324,11 +324,11 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
     // A move played as its game made it does with the screen and the Pokemon what its own file says, none of FireRed's.
     if let Some(m) = firered_native_prototype::made_move::plays(&look.move_id, look.charging) {
         let frame = m.frame(look.turn, look.t);
-        out = made_out(m, frame, [look.side, target_side], heights, &m_spots);
+        out = made_out(m, frame, [look.side, target_side], heights, &m_spots, battle_stage::light_refused());
         // A second light at once (a double's send-out) poses its own Pokemon.
         if let Some(two) = player.second_look.as_ref() {
             if let Some(other) = firered_native_prototype::made_move::plays(&two.move_id, false) {
-                out.pose[two.side] = made_out(other, other.frame(0, two.t), [two.side; 2], heights, &m_spots).pose[two.side];
+                out.pose[two.side] = made_out(other, other.frame(0, two.t), [two.side; 2], heights, &m_spots, false).pose[two.side];
             }
         }
         // D-1682: the target of a move in `made_move::PUSHES` slides back from the user and returns.
@@ -720,6 +720,15 @@ fn restore(
 
 #[cfg(test)]
 mod tests {
+    /// A return's light hides the others for its own close camera; where that camera is refused they stay drawn (BUG-5e1a7ba0).
+    #[test]
+    fn a_light_whose_camera_is_refused_hides_nobody_else() {
+        let made = firered_native_prototype::made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":20,"steps":[{"at":0,"to":0,"do":"visible_others","visible":0}]},"files":{}}"#).expect("the made-up light reads");
+        let spots = [Vec3::ZERO; 4];
+        let other = |keep: bool| super::made_out(&made, 5., [0, 0], [1.; move_tasks::SIDES], &spots, keep).pose[1].visible;
+        assert_eq!((other(false), other(true)), (0., 1.));
+    }
+
     use bevy::ecs::system::RunSystemOnce;
     use super::*;
 

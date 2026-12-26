@@ -523,6 +523,10 @@ impl Map {
 /// The bed in the player's room (TD-5): the cells of its Let's Go model's piece (room-plans.json, PalletTown_PlayersHouse_2F "bed"),
 /// which the player faces from the east; A on it runs the own script that offers a rest until night or morning.
 pub const BED_SCRIPT: &str = "OwnScene_PlayersHouse_Bed";
+/// The bed's cells of `map` in `world`: the made room's layer's where it names them, else `bed_cells`.
+pub fn beds(world: &World, map: &str) -> Vec<Cell> {
+    world.laid.as_ref().and_then(|l| l.bed(map)).unwrap_or_else(|| bed_cells(map).to_vec())
+}
 pub fn bed_cells(map: &str) -> &'static [Cell] {
     const BEDROOM: [Cell; 3] = [Cell(2, 4), Cell(2, 5), Cell(2, 6)];
     if map == "bedroom" { &BEDROOM } else { &[] }
@@ -2619,7 +2623,7 @@ impl Game {
                 self.pending_script = Some(("EventScript_HiddenItemScript".into(), String::new()));
                 self.script_locked = true;
             }
-        } else if self.field_scripts && bed_cells(&self.map).contains(&q) {
+        } else if self.field_scripts && beds(world, &self.map).contains(&q) {
             // The bed (TD-5): rest until night or morning, one question; only with the story's scripts (it is a script).
             self.pending_script = Some((BED_SCRIPT.into(), String::new()));
             self.script_locked = true;
@@ -6020,7 +6024,8 @@ mod door_moving_tests {
 }
 
 /// People FireRed names in their lines and draws with a picture many share: their script carries the name.
-const NAMED_BY_SCRIPT: [&str; 2] = ["Selphy", "Lostelle"];
+/// (how the script's name ends, the name on the box): the 3D REMAKER of the GAME FREAK room is drawn as an engineer and is none.
+const NAMED_BY_SCRIPT: [(&str, &str); 3] = [("_Selphy", "Selphy"), ("_Lostelle", "Lostelle"), ("OwnScene_GameFreak_Remaker", "3D Remaker")];
 
 /// People FireRed names whose own object holds no script of theirs: (map, local id, name). SELPHY waits in the last room of
 /// Lost Cave.
@@ -6041,7 +6046,7 @@ fn tag_of(map: &str, local_id: u16, name: &str, script: &str) -> String {
 fn speaker_tag(name: &str, script: &str) -> String {
     let capitals = !name.chars().any(char::is_lowercase);
     let said = |own: &str| if capitals { own.to_uppercase() } else { own.to_owned() };
-    if let Some(own) = NAMED_BY_SCRIPT.iter().find(|own| script.ends_with(&format!("_{own}"))) {
+    if let Some((_, own)) = NAMED_BY_SCRIPT.iter().find(|(end, _)| script.ends_with(end)) {
         return said(own);
     }
     if let Some((_, own)) = SAID_OTHERWISE.iter().find(|w| w.0.eq_ignore_ascii_case(name)) {
@@ -6078,6 +6083,13 @@ mod speaker_tag_tests {
         assert_eq!(speaker_tag("Rocket F", "x"), "Rocket Grunt");
         assert_eq!(speaker_tag("Tuber M Water", "x"), "Tuber");
         assert_eq!(speaker_tag("Black Belt", "x"), "Black Belt");
+    }
+
+    #[test]
+    fn the_3d_remaker_s_box_reads_who_he_is_and_his_desk_none() {
+        assert_eq!(speaker_tag("WORKER M", "OwnScene_GameFreak_Remaker"), "3D REMAKER");
+        assert_eq!(speaker_tag("Worker M", "OwnScene_GameFreak_Remaker"), "3D Remaker");
+        assert_eq!(speaker_tag("Remaker Desk", "OwnScene_GameFreak_Desk"), "");
     }
 
     /// A person drawn by a variable (FireRed's `OBJ_EVENT_GFX_VAR_0` and on) has no name of his own: the speaker's tag over the old

@@ -283,9 +283,10 @@ impl Data {
         data.system = SYSTEM_TEXTS.iter().filter_map(|l| data.labels.get(*l).copied()).collect();
         data
     }
-    /// Whether the text at `address` is one of FireRed's system texts: said by the game, not by the person whose script shows it.
+    /// Whether the text at `address` is the game's own telling, not said by the person whose script shows it: one of FireRed's system
+    /// texts, or a line in any file that tells what the player did or got ("{PLAYER} handed ...", "Obtained the TRI-PASS!").
     pub fn is_system_text(&self, address: u32) -> bool {
-        self.system.contains(&address)
+        self.system.contains(&address) || self.texts.get(&address).is_some_and(|text| tells_of_the_player(text))
     }
     /// The game's own line for FireRed's text at `address`, when the table has one (OW-1).
     pub fn own_line(&self, address: u32) -> Option<&str> {
@@ -308,6 +309,11 @@ impl Data {
         })
     }
 }
+/// A line about the player: no one addresses him so ("{PLAYER}, ..." and "{PLAYER}! ..." are speech).
+fn tells_of_the_player(text: &str) -> bool {
+    ["{PLAYER} ", "{PLAYER}'s ", "Obtained ", "Received "].iter().any(|start| text.starts_with(start))
+}
+
 /// The music commands of a script, by what the C reads (scrcmd.c): the song numbers are the song table's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MusicCmd {
@@ -2526,6 +2532,21 @@ pub(crate) mod tests {
         // A sign's frame and a cry: no request, the script runs on to its end.
         assert!(!reach("PalletTown_EventScript_SignLadyShowSign", &|_| false));
         assert!(!reach("ViridianCity_House_EventScript_Speary", &|_| false));
+    }
+
+    /// BUG-5e1a7b9f: BILL's tag over "{PLAYER} accepted the METEORITE from BILL.", CELIO's over "Obtained the TRI-PASS!". Every text of
+    /// every file is walked, not a list of names.
+    #[test]
+    fn a_line_that_tells_what_the_player_did_or_got_is_no_one_s() {
+        let field = Data::source();
+        let telling: Vec<u32> = field.texts.iter().filter(|(_, t)| ["{PLAYER} ", "{PLAYER}'s ", "Obtained ", "Received "].iter().any(|s| t.starts_with(s))).map(|(at, _)| *at).collect();
+        assert!(telling.len() > 80, "{}", telling.len());
+        for label in ["OneIsland_PokemonCenter_1F_Text_AcceptedMeteoriteFromBill", "OneIsland_PokemonCenter_1F_Text_ObtainedTriPass"] {
+            assert!(telling.contains(&field.labels[label]), "{label}");
+        }
+        let tagged: Vec<&str> = telling.iter().filter(|at| !field.is_system_text(**at)).filter_map(|at| field.texts.get(at).map(String::as_str)).collect();
+        assert!(tagged.is_empty(), "{tagged:?}");
+        assert!(!tells_of_the_player("{PLAYER}, this is for you.") && !tells_of_the_player("{PLAYER}! Wait!"), "spoken to him");
     }
 
     /// The owner's 0.17.0 photo: "It was placed in BOX ..." carried the shop man's name tag. A system text (FireRed's pc_transfer.inc,
