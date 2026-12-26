@@ -2,7 +2,6 @@
 import json
 import os
 
-import pytest
 from PIL import Image
 
 from world import made_effects
@@ -27,10 +26,10 @@ def test_a_fall_s_row_says_where_it_tops_and_lands():
     assert made_effects.falls_rows(dict(_zone(), floor=['ggggg'] * 5)) == []
 
 
-def test_a_fall_block_with_no_drop_stops_the_maker_by_name():
+def test_a_fall_block_with_no_drop_gets_no_water_and_stops_nothing():
+    """Icefall Cave's entrance: its fall lies on water level above and below, and the maker stopped every world run and Setup."""
     flat = dict(_zone(), heights=[[150] * 5 for _ in range(5)])
-    with pytest.raises(ValueError, match='isle.*1, 1'):
-        made_effects.falls_rows(flat)
+    assert made_effects.falls_rows(flat) == []
 
 
 def test_a_zone_s_fall_is_added_once_and_its_other_effects_stay(tmp_path):
