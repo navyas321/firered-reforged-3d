@@ -1167,6 +1167,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     };
     let before = events(&app);
     let mut stood: std::collections::HashMap<u16, Cell> = Default::default();
+    let mut striding: std::collections::HashMap<u16, Cell> = Default::default(); // (who was in a walk a frame ago, and where)
     // (where each of the start's map was last seen on it: a warp's map numbers its own people alike)
     let mut home: std::collections::HashMap<u16, Cell> = Default::default();
     let mut on_map = String::new();
@@ -1368,6 +1369,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             if on_map != sim.game.map {
                 HIDES.with_borrow_mut(Vec::clear);
                 stood.clear();
+                striding.clear();
                 shown.clear();
                 first.clear();
                 trail.clear();
@@ -1432,6 +1434,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             for &(id, at) in &here { let cells = path.entry(id).or_default(); if cells.last() != Some(&at) { cells.push(at); } }
             let left = HIDES.with_borrow_mut(|due| still_in_view(due, |id| field.actors.moving(id), |id| here.iter().any(|p| p.0 == id)));
             stepped = stepped.or(left);
+            // (only a walk that was on a frame ago: a person set down elsewhere, added again or gone through a way in stands, he does
+            // not walk, when it happens)
+            let walked_last = std::mem::replace(&mut striding, here.iter().copied().filter(|p| field.actors.moving(p.0)).collect());
             for &(id, at) in &here {
                 first.entry(id).or_insert(at);
                 if sim.game.map == came.0 {
@@ -1439,7 +1444,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 }
                 let was = stood.insert(id, at);
                 if stepped.is_none() && steps_are_judged(&on.world) && field.actors.moving(id) {
-                    stepped = was.and_then(|was| leapt(id, was, at));
+                    stepped = walked_last.get(&id).and_then(|&was| leapt(id, was, at));
                 }
                 if was.is_some_and(|was| was != at) && stepped.is_none() && (steps_are_judged(&on.world) || OVERLAPS_TOO.get()) {
                     // (FireRed's floor is the measure: only who stands on whom is asked of it)
