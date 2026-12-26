@@ -153,6 +153,7 @@ def added(world, data, say):
         zone = under(maps[name], zone, sets)
         if name not in rooms and zone['kind'] in ('town', 'route'):
             zone['walls'] = wall_kinds.of(maps[name], zone['cells'])
+            zone['walls'], zone['boulders'] = wall_kinds.bouldered(maps[name], zone['cells'], zone['walls'])
             zone['tops'] = wall_kinds.top_rows(maps[name], zone['cells'], topped)
             rows = wall_kinds.south_rows(maps[name], zone['cells'], southed)
             if any('S' in row for row in rows):      # where the tiles split: the tops stand in their order (made_ground.tiered)
