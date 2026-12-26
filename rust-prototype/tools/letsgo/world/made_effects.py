@@ -1,5 +1,6 @@
 """Let's Go's environment effects (cave drips, mists, torch fires, a fountain's jet): where its placement list 9 sets them down, as a zone file
 writes them (`effects`), and their particle files read by the reader the moves' effects use, as world/effects.json and world/effects/pictures."""
+import copy
 import json
 import os
 
@@ -231,16 +232,45 @@ def grain(made, e, slots, infos, out_dir, shift=False):
 
 
 def laid_apart(made, name, e, read, slots, infos, out_dir):
-    """The record of a card that is a shape drawn once under a tiling grain, with its pictures kept apart, each by its own numbers
-    (moves/FORM.md, `places`): the grain at the file's own scale, and whatever slides still sliding. `read` is the emitter as
-    `lg_particles.read(places=True)` gives it. None where no further picture has a scale or a slide of its own (one still says the
-    same), or where `moves/made` cannot keep them apart: that card is laid as one still picture (`grain`)."""
+    """The record of a card of two or three pictures, one of which slides, with the pictures kept apart, each by the file's own
+    scale and speed (moves/FORM.md, `places`); so is a shape drawn once under a grain the file lays at its own scale. `read` is the
+    emitter as `lg_particles.read(places=True)` gives it. None where nothing slides (one still picture says the same) or where the
+    pictures cannot be kept apart: that card is laid as one still picture (`grain`)."""
     places = read.get('places') or []
-    if (len(slots) < 2 or slots[0].get('wrap') != ['clamp', 'clamp'] or slots[1].get('wrap') != ['repeat', 'repeat']
-            or not any(key in one for one in places[1:] for key in ('slide', 'times'))):
+    by_slot = {s.get('slot'): s for s in slots if s.get('file')}
+    if 'mesh' in e or 'trail' in e or len(by_slot) < 2 or 0 not in by_slot:
+        return None
+    of = lambda k: places[k] if k < len(places) else {}
+    slides = any('slide' in of(k) for k in by_slot)
+    if 'shift' in read:
+        return _apart_shifted(made, name, e, read, by_slot, [of(1), of(0), of(2)], infos, out_dir) if slides else None
+    shape = (by_slot[0].get('wrap') == ['clamp', 'clamp'] and by_slot.get(1, {}).get('wrap') == ['repeat', 'repeat']
+             and any('times' in of(k) for k in (1, 2)))
+    if not (slides or shape):
         return None
     told = dict(name=e.get('name'), slots=slots, unnamed=[])
     return made._apart_one(name, {**e, 'said': read.get('said'), 'places': places}, told, infos, out_dir)
+
+
+def _apart_shifted(made, name, e, read, by_slot, places, infos, out_dir):
+    """A card whose program reads its first picture only to shift where the second is read: the second is the card's picture, the
+    first and third are worn by the player, and `places` are in that order. Where the sheet lies in another field effect's file the
+    moves' maker left the card one picture: it is built here the same way. A picture drawn twice under a shift is left as it was."""
+    first, seen = by_slot[0], by_slot.get(1)
+    if not seen or any(list(s.get('repeat') or [1, 1]) != [1, 1] for s in (first, seen)):
+        return None
+    r = copy.deepcopy(e)
+    # Built anew with the file's own words: they say how the third joins (added for a flame, not multiplied) and which channel
+    # is its see-through; the effect's records are read without them.
+    r.update(shift=read['shift'], bend_over=read.get('bend_over'), said=read.get('said'))
+    made.shifted(r, seen, first, [by_slot[k] for k in sorted(by_slot)], [])
+    if r.get('unmasked'):
+        return None
+    made.lay({name: [r]}, {name: infos}, out_dir)
+    r.pop('said', None)
+    r.pop('mask', None)
+    r['places'] = places
+    return r
 
 
 def bare(e):
@@ -332,7 +362,7 @@ def make(romfs, world, log=print):
                     if i in thirds and slots and slots[0].get('wrap') == ['clamp', 'clamp']:      # a shape drawn once
                         slots = slots + [thirds[i]]
                     apart = None
-                    if len(slots) > 1 and slots[0].get('wrap') == ['clamp', 'clamp'] and slots[1].get('wrap') == ['repeat', 'repeat']:
+                    if len(slots) > 1:
                         own = own or lg_particles.read(data, world=True, places=True)
                         apart = laid_apart(made, key, e, own[i], slots, {**r['pictures'], **more}, out_dir)
                     if apart is None:
