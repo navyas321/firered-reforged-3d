@@ -5251,7 +5251,10 @@ class Maker:
 
     def __init__(self, romfs, world, work, asked, held, only, zones=None):
         self.romfs, self.world, self.work, self.asked, self.held, self.only = romfs, world, work, asked, held, only
-        self.zones = zones_of(world) if zones is None else zones
+        if zones is None:      # a worker reads its own: with the harbour halls marked, as the run that started it marked them
+            zones = zones_of(world)
+            hall_over(zones)
+        self.zones = zones
         self.pieces, self.dresses, self.waters, self.lakes = Pieces(romfs, world, work), {}, {}, {}
 
     def source(self, key, boxes, log, count):

@@ -5575,6 +5575,17 @@ def test_no_rock_or_wall_piece_stands_on_a_harbour_hall_s_deck():
     assert town['walls'][2] == '    www  ', 'the zone read is not changed'
 
 
+def test_a_worker_of_a_run_on_several_processes_lays_the_harbour_hall_too(tmp_path):
+    """One Island, Five Island, Birth Island: a world run on several processes read its zones anew in each worker, without the hall's marks, so
+    no hall was a deck: the ferry house's frame lay on the water, and Treasure Beach's lawn and rocks stood through the house."""
+    town = dict(zone='isle', kind='town', width=9, height=3, cells=['~~~~.~~~~', '~~~~.~~~~', '~~~~###~~'],
+                doors=[dict(cells=[[4, 1]], to='isle_harbor', dir='south')], joins=[])
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'isle.json').write_text(json.dumps(town))
+    worker = make_zone.Maker(None, str(tmp_path), str(tmp_path), {}, {}, None)
+    assert worker.zones['isle'].get('hall_deck') == [[x, 2, 0] for x in (4, 5, 6)]
+
+
 def test_a_way_down_takes_let_s_go_s_short_ladder_and_a_way_up_its_tall_one(tmp_path, monkeypatch):
     """A down ladder was the donor's up ladder sunk by the pit: posts 2.2 cells over the hole at Navel Rock. Let's Go's own stand 0.47 over it."""
     def upright(x, high):
