@@ -1250,7 +1250,7 @@ def test_a_striped_material_takes_its_own_two_colours_not_the_custom_data():
     e = striped(2, (1.0, 1.0, 1.0, 1.0), (1.0, 0.6053, 0.0433, 1.0), data)
     assert e['colour'] == [[0.0, 1.0, 1.0, 1.0]] and e['alpha'] == [[0.0, 1.0]]
     assert e['colour_2'] == [[0.0, 1.0, 0.6053, 0.0433]] and e['combine'] == 'mix' and e['mix'] is True
-    assert not e['unread']
+    assert not e.get('unread')
 
 
 def test_a_striped_meshs_colour_over_life_is_counted_once():
@@ -1261,7 +1261,7 @@ def test_a_striped_meshs_colour_over_life_is_counted_once():
                 ColorModule={'enabled': True, 'gradient': {'minMaxState': 1, 'maxGradient': keys}})
     assert e['colour'] == [[0.0, 1.0, 1.0, 1.0]] and e['alpha'] == [[0.0, 1.0]] and 'colour_2' not in e
     assert e['tint'] == [[0.0, 0.7605, 0.7233, 0.6878]]
-    assert [k[1] for k in e['tint_alpha']] == [1.0, 0.0] and abs(e['tint_alpha'][0][0] - 0.33) < 0.001
+    assert e['tint_alpha'] == [[0.0, 1.0], [0.33, 1.0], [1.0, 0.0]]                 # (held from the start to its first key)
 
 
 def test_the_first_stripe_colours_alpha_is_the_alpha():
