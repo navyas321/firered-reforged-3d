@@ -131,8 +131,6 @@ pub(super) struct Character {
     attacked: bool,
     /// A person: the bows its script movement has made it take that were played (the Bow clip, once each).
     bows_seen: u32,
-    /// When the hit that blinks this Pokemon began (the game's seconds), for the 32 frames of FireRed's blink.
-    hit_at: Option<f32>,
     /// The last clip asking of a made move that was taken up (`Player::made_clip`).
     clip_seen: u32,
     /// The last run of a made move that was taken up (`Player::made_run`).
@@ -3987,7 +3985,7 @@ pub(super) fn update(
         };
         // (a person made ahead of a border stays hidden until the crossing: `presentation::AheadPerson`)
         // FireRed's hit blink (DoHitAnimBlinkSpriteEffect): hidden and shown every 4 frames for 32, from the frame of the hit sound.
-        *visibility = body_visibility(&mut root, enabled, held.contains(entity), now, game_speed);
+        *visibility = body_visibility(&root, enabled, held.contains(entity));
         let distance = root.previous.map_or(0., |at| {
             let delta = transform.translation - at;
             Vec2::new(delta.x, delta.z).length()
@@ -4698,7 +4696,7 @@ impl Character {
         }
     }
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, water_y: 0., gliding: false, sway: 0., floating: 0., tube: None, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, mood: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, in_light: false, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
+        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, water_y: 0., gliding: false, sway: 0., floating: 0., tube: None, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, mood: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, clip_seen: 0, run_seen: 0, in_light: false, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -4976,20 +4974,12 @@ fn struck(root: &mut Character, made_hurt: bool, now: f32) {
         root.action = Some((4, now + HURT_SECS));
         root.acting = true;
     }
-    root.hit_at = Some(now);
 }
 
-/// Whether a model's body is drawn this picture.
-fn body_visibility(root: &mut Character, enabled: bool, held: bool, now: f32, game_speed: f32) -> Visibility {
-    // FireRed's hit blink (DoHitAnimBlinkSpriteEffect): hidden and shown every 4 frames for 32, from the frame of the hit sound.
-    let blinking = root.hit_at.is_some_and(|at| {
-        let frames = ((now - at).max(0.) * 60. * game_speed) as u32;
-        frames < battle_director::HIT_BLINK_FRAMES && battle_director::hit_blink_hidden(frames)
-    });
-    if root.hit_at.is_some_and(|at| ((now - at).max(0.) * 60. * game_speed) as u32 >= battle_director::HIT_BLINK_FRAMES) {
-        root.hit_at = None;
-    }
-    if enabled && root.ready && !root.veiled && !held && !blinking { Visibility::Inherited } else { Visibility::Hidden }
+/// Whether a model's body is drawn this picture. A hit hides nothing: FireRed blinks its flat sprite, which on a model empties the
+/// picture, and Let's Go's struck Pokemon never goes (BUG-5e1a7baa). The hurt clip and the shut eyes carry the hit.
+fn body_visibility(root: &Character, enabled: bool, held: bool) -> Visibility {
+    if enabled && root.ready && !root.veiled && !held { Visibility::Inherited } else { Visibility::Hidden }
 }
 
 /// BUG-5e1a7baa: after every hit the struck Pokemon was gone four times for four pictures.
@@ -4999,10 +4989,7 @@ fn a_struck_pokemon_is_drawn_at_every_picture_and_asked_for_its_hurt_clip() {
     root.ready = true;
     struck(&mut root, false, 10.);
     assert!(matches!(root.action, Some((4, _))) && root.acting, "its hurt clip");
-    for picture in 0..40 {
-        let now = 10. + picture as f32 / 60.;
-        assert_eq!(body_visibility(&mut root, true, false, now, 1.), Visibility::Inherited, "picture {picture} after the hit");
-    }
+    assert_eq!(body_visibility(&root, true, false), Visibility::Inherited, "drawn: nothing of the hit hides it");
 }
 
 /// Whether a Pokemon's eyes are shut this moment: a sleeping battler's are; an awake one's for the length of a blink, never while it lies
@@ -5010,6 +4997,10 @@ fn a_struck_pokemon_is_drawn_at_every_picture_and_asked_for_its_hurt_clip() {
 fn eyes_shut(root: &Character, t: f32, seed: u64) -> bool {
     if root.asleep {
         return matches!(root.role, Role::Battle(_));
+    }
+    // Struck: its face is screwed up while it is hurt.
+    if root.motion == 4 || root.action.is_some_and(|(clip, _)| clip == 4) {
+        return true;
     }
     !at_a_motion(root) && firered_native_prototype::sleep_look::blinking(t, seed)
 }
