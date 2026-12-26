@@ -580,6 +580,10 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
                 made['mesh'] = mesh
                 at_second_places(made, block, programs)
                 own_colour(made, block, programs)
+                vertex = programs[number][0] if number < len(programs) else None
+                middle = [lg_program.about_middle(vertex), lg_program.about_middle(vertex, 816)]
+                if any(middle):     # its first two pictures lie about their middles (`made.wear`)
+                    made['middle'] = middle
                 if 'light' in ON:
                     # What the mesh's own program reads of its light tables: how far on the first is read, how much of the
                     # second is added.

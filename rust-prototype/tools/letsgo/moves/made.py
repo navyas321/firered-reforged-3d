@@ -36,10 +36,18 @@ def shaper(slots):
     return second['file'] if second.get('slot') == 1 and second.get('file') and second.get('wrap') == ['clamp', 'clamp'] and one else None
 
 
+def doubled(s):
+    """(across, down) of a slot's exported picture: 2 where it holds both copies the file draws (its name ends with its form)."""
+    if not re.search(r'-[1mrc]{2}$', s.get('file') or ''):
+        return [1, 1]
+    return list(s.get('repeat') or [1, 1])
+
+
 def wear(e, slots):
     """A mesh that slides, or whose first picture tiles, wears its second picture over the first, each as it lies: the second goes
     into the emitter's `picture` with both wraps, and a slot drawn twice across or down lies twice as often."""
     picture = e['picture']
+    middle = e.pop('middle', None)
     if 'mesh' not in e or not (e.get('slide') or picture.get('tiles')):
         return
     two = [s for s in slots[:2] if s.get('file')]
@@ -48,13 +56,23 @@ def wear(e, slots):
                              'down': two[1].get('down') or 1, 'frames': two[1].get('frames') or 1}
         picture.pop('mask', None)
     if all(s.get('wrap') and None not in s['wrap'] for s in two):
-        picture['wrap'] = [s['wrap'] for s in two]
+        # (a doubled axis holds its mirror image already)
+        picture['wrap'] = [['repeat' if n == 2 and w == 'mirror' else w for n, w in zip(doubled(s), s['wrap'])] for s in two]
     slide = [list(k) for k in e.get('slide') or [[1.0, 1.0, 0.0, 0.0]] * 2]
     for k, s in zip(slide, two):
-        k[0] *= s.get('repeat', [1, 1])[0]
-        k[1] *= s.get('repeat', [1, 1])[1]
+        if doubled(s) == [1, 1]:    # a doubled picture takes the file's times as they stand
+            k[0] *= s.get('repeat', [1, 1])[0]
+            k[1] *= s.get('repeat', [1, 1])[1]
     if slide != [[1.0, 1.0, 0.0, 0.0]] * 2:
         e['slide'] = slide
+    # About the middle: the reading starts half of what the times add before the corner, in the exported picture's own measure.
+    at = [[0.0, 0.0], [0.0, 0.0]]
+    for i, (k, s, about) in enumerate(zip(slide, two, middle or ())):
+        copies = doubled(s)
+        if about and s.get('cells', 1) == 1 and (copies != [1, 1] or list(s.get('repeat') or [1, 1]) == [1, 1]):
+            at[i] = [round((1 - k[n]) / (2 * copies[n]), 4) + 0.0 for n in range(2)]
+    if at != [[0.0, 0.0], [0.0, 0.0]]:
+        e['slide_at'] = at
 
 
 def tables(data, r):
@@ -128,6 +146,7 @@ def merge(move, records, manifest):
                           and (s.get('across') or 1, s.get('down') or 1) == (1, 1)]
                 if others and not mask and 'mesh' not in e and 'trail' not in e:
                     e['picture']['shapes'] = others
+            e.pop('middle', None)    # a mesh drawn any other way is laid from its corner, as before
             out.append(e)
         files[name] = out
     return {'format': FORMAT, 'move': move, 'files': files}

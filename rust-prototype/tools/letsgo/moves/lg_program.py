@@ -41,6 +41,21 @@ def programs(section):
 SQUARED = re.compile(r'TEX\S* (R\d)\.\w+, fragment\.attrib\[\d\], handle\(\S+\), 2D;\s*(?:(?!TEX)[^\n]*\n){0,3}?MUL\.F32 R\d\.\w+, \1, \1;')
 
 
+HALF_OFF = re.compile(r'(?:MAD|ADD)\.F32 [^\n]*\{-0\.5, 0, 0, 0\}')
+HALF_ON = re.compile(r'ADD\.F32 [^\n]*\{0\.5, 0, 0, 0\}')
+
+
+def about_middle(vertex, at=736):
+    """Whether an emitter's vertex program lays a picture about its middle: after it takes that picture's times (at byte `at` of
+    the emitter's numbers, the next picture's 80 on) it takes half off the place, and puts half on after. Else from the corner."""
+    start = (vertex or '').find('buf6[%d]' % at)
+    if start < 0:
+        return False
+    end = vertex.find('buf6[%d]' % (at + 80), start)
+    off = HALF_OFF.search(vertex, start, end if end > 0 else len(vertex))
+    return bool(off and HALF_ON.search(vertex, off.end(), end if end > 0 else len(vertex)))
+
+
 def squares(fragment):
     """Whether an emitter's fragment program takes its picture times itself: the colour mix and the alpha come from the square."""
     return bool(fragment and SQUARED.search(fragment.replace('\r', '')))
