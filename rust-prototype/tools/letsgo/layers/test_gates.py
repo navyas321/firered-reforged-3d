@@ -135,7 +135,9 @@ def test_a_beam_shuts_the_whole_way_it_stands_in():
 
 WORLD = os.environ.get("FIRERED_MADE_WORLD")
 # each boulder switch and the landings FireRed presses it from (Victory Road)
-SWITCHES = {"r023d0101": ((23, 21), [(14, 24)]), "r023d0102": ((5, 31), [(4, 20)]), "r023d0103": ((10, 15), None)}
+# 3F: the two ladders from 2F that FireRed can solve from; its ladders (39,17) and (37,10) lie in a pocket its own boulder (35,13) shuts
+# from inside too, and ours keeps that shape
+SWITCHES = {"r023d0101": ((23, 21), [(14, 24)]), "r023d0102": ((5, 31), [(4, 20)]), "r023d0103": ((10, 15), [(36, 18), (8, 10)])}
 
 
 def floor_of(layers, zones, layer, open_vars=()):
@@ -298,3 +300,16 @@ def test_a_statue_s_switch_doors_are_no_key_doors():
     opened = {(1, 2): {"flag": 620, "set": True}, (7, 2): {"flag": 620, "set": False}}
     assert gates.by_rooms({"warps": []}, zone, opened, _floor(), {}) == {}
     assert gates.by_rooms({"warps": []}, zone, {c: dict(o, flag=o["flag"] + i) for i, (c, o) in enumerate(opened.items())}, _floor(), {}), "two keys' doors are paired"
+
+
+def test_a_gate_s_cells_matched_onto_a_stair_fire_red_leaves_open_are_set_off_it():
+    """Matched cell by cell, the Mansion's 1F barrier landed on the west stairs: pressing a statue shut the way up."""
+    rows = ["#" * 9] + ["#.......#" for _ in range(6)] + ["#" * 9]
+    piece = [(20, 20), (21, 20), (20, 21), (21, 21)]
+    named = [[x, y, x - 16, y - 18] for x, y in piece]                # matched onto (4,2)..(5,3)
+    zone = {"spots": [], "cells": rows}
+    stair = [((10, 10), (5, 2))]
+    got = gates.lay({c: {1} for c in piece}, [list(n) for n in named], zone, set(piece), kept=stair)
+    assert [5, 2] not in got[0]["cells"] and len(got[0]["cells"]) == 4
+    own = gates.lay({c: {1} for c in piece}, [list(n) for n in named], zone, set(piece), kept=[((21, 20), (5, 2))])
+    assert own == gates.lay({c: {1} for c in piece}, [list(n) for n in named], zone, set(piece)), "a door among FireRed's own cells moves no gate"
