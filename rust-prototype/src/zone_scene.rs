@@ -97,7 +97,7 @@ pub(super) fn give_zone_scenes(mut c: Commands, waiting: Query<(Entity, &ZoneLat
     order.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
     let share = if order.first().is_some_and(|first| !first.0) { 1 } else { ROOTS_A_FRAME };
     for (_, _, e, later) in order.into_iter().take(share) {
-        c.entity(e).insert(SceneRoot(later.0.clone())).remove::<ZoneLater>();
+        c.entity(e).try_insert(SceneRoot(later.0.clone())).remove::<ZoneLater>();
     }
 }
 
