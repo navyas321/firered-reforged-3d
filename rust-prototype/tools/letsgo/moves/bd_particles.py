@@ -905,13 +905,14 @@ INHERITS = ((1, 'colour'), (2, 'size'), (4, 'rotation'))
 def children(systems):
     """The emitters that fire, of `[(a particle system's id, its tree, its read record)]`, each child saying whose particles bear
     it (`born_of`, moves/FORM.md). A parent keeps `sub-emitter` unread where a child is not one the player bears: at another
-    event, itself a parent of children, or named twice."""
+    event, a third generation, or named twice."""
     out = [(i, t, made) for i, t, made in systems if fires(made)]
     place = {i: n for n, (i, _t, _made) in enumerate(out)}
     subs = {i: ((t.get('SubModule') or {}).get('enabled') and t['SubModule'].get('subEmitters')) or [] for i, t, _made in systems}
     subs = {i: [s for s in held if s['emitter']['m_PathID']] for i, held in subs.items()}      # an empty slot (0) names no system
     named = [s['emitter']['m_PathID'] for held in subs.values() for s in held]
     borne = {s for s in named}
+    above = {s['emitter']['m_PathID']: i for i, held in subs.items() for s in held}
     silent = set()                                      # children of a system that gives no particle: they give none either
     for i, _t, made in systems:
         if i not in place:
@@ -920,7 +921,8 @@ def children(systems):
         whole = True                                    # (no slot names a system: nothing is left unread)
         for s in subs[i]:
             child = s['emitter']['m_PathID']
-            if s.get('type', 0) not in EVENTS or named.count(child) > 1 or i in borne or subs.get(child):
+            # (two generations are played: a child of a child bears none)
+            if s.get('type', 0) not in EVENTS or named.count(child) > 1 or above.get(i) in borne:
                 whole = False
             elif child in place:
                 out[place[child]][2]['born_of'] = {'emitter': place[i], 'at': EVENTS[s.get('type', 0)],
@@ -929,6 +931,8 @@ def children(systems):
             made['unread'].remove('sub-emitter')
             if not made['unread']:
                 del made['unread']
+    for _ in range(2):                                  # and theirs none
+        silent.update(s['emitter']['m_PathID'] for i in list(silent) for s in subs.get(i, ()))
     kept = [made for i, _t, made in out if i not in silent]
     if len(kept) < len(out):                            # the parents' places are those of what is kept
         moved = {place[i]: n for n, (i, _t, _made) in enumerate([o for o in out if o[0] not in silent])}
