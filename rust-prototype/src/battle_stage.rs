@@ -2220,13 +2220,13 @@ fn say_measured(state: &StageState, double: bool, part: &Option<String>, seen: c
 /// The distances the battle's camera gives the scene's fog, or None to leave the fog as it is. A move that clears the air pushes it past
 /// everything and the far stage pushes it past its backdrop; else it is the field's own, but never over a place's own haze
 /// (`zone_scene::zone_fog`): the field's distances were written over Viridian Forest's every frame, so no veil was drawn.
-fn stage_fog(cleared: bool, far_stage: bool, zones_own: bool) -> Option<FogFalloff> {
+fn stage_fog(cleared: bool, far_stage: bool, in_battle: bool, haze: bool) -> Option<FogFalloff> {
     let linear = |start, end| Some(FogFalloff::Linear { start, end });
     if cleared {
         linear(1e6, 2e6)
     } else if far_stage {
         linear(60., 260.)
-    } else if zones_own {
+    } else if haze && !in_battle {
         None
     } else {
         linear(28., 120.)
@@ -2275,8 +2275,8 @@ pub(super) fn camera(
     let cleared = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.).is_some_and(|l| {
         firered_native_prototype::made_move::plays(&l.move_id, l.charging).map(|m| m.seen_by(l.side)).is_some_and(|m| !m.fog_drawn(m.frame(l.turn, l.t)))
     });
-    let zones_own = !screen.active && zone_fog.is_some_and(|f| f.0.is_some());
-    if let (Some(fog), Some(falloff)) = (camera.2.as_mut(), stage_fog(cleared, on && !battle_strip::in_world(), zones_own)) {
+    let haze = zone_fog.is_some_and(|f| f.0.is_some());
+    if let (Some(fog), Some(falloff)) = (camera.2.as_mut(), stage_fog(cleared, on && !battle_strip::in_world(), screen.active, haze)) {
         if format!("{:?}", fog.falloff) != format!("{falloff:?}") { fog.falloff = falloff; }
     }
     // A new battle starts with no height kept from the last one's views.
@@ -4111,10 +4111,14 @@ mod tests {
     fn a_place_s_own_haze_is_not_written_over_on_the_field() {
         use bevy::pbr::FogFalloff;
         let said = |falloff: Option<FogFalloff>| format!("{falloff:?}");
-        assert!(super::stage_fog(false, false, true).is_none(), "the forest's distances stay");
-        assert_eq!(said(super::stage_fog(false, false, false)), said(Some(FogFalloff::Linear { start: 28., end: 120. })), "the field's own elsewhere");
-        assert_eq!(said(super::stage_fog(false, true, false)), said(Some(FogFalloff::Linear { start: 60., end: 260. })));
-        assert_eq!(said(super::stage_fog(true, false, true)), said(Some(FogFalloff::Linear { start: 1e6, end: 2e6 })), "a move clears it");
+        let of = |start, end| said(Some(FogFalloff::Linear { start, end }));
+        // (cleared, the far stage, a battle, the place has a haze where the player stands)
+        assert!(super::stage_fog(false, false, false, true).is_none(), "out of battle the forest's distances stay");
+        assert_eq!(said(super::stage_fog(false, false, false, false)), of(28., 120.), "the field's own elsewhere");
+        assert_eq!(said(super::stage_fog(false, false, true, true)), of(28., 120.), "a battle in the forest comes with its own");
+        assert_eq!(said(super::stage_fog(false, true, true, true)), of(60., 260.), "and on the far stage");
+        assert_eq!(said(super::stage_fog(true, false, true, true)), of(1e6, 2e6), "a move clears it");
+        assert!(super::stage_fog(false, false, false, true).is_none(), "the battle over, the haze is the place's again");
     }
 
     #[test]
