@@ -1667,7 +1667,8 @@ pub(super) fn main_subjects(layout: Layout) -> Vec<(Vec3, f32)> {
 }
 
 /// Every view the moves' own shots cut to on a Pokemon of one of `heights` (the player's side, the foe's), as (eye, look) in the
-/// stage's own frame. The wide view is the home view, where those who watch are meant to be seen, and is not among them.
+/// stage's own frame, each after the quarters of the camera's way to it from the home view. The wide view is the home view, where
+/// those who watch are meant to be seen, and is not among them itself.
 pub(super) fn shot_views(layout: Layout, heights: [&[f32]; 2]) -> Vec<(Vec3, Vec3)> {
     use firered_native_prototype::big_moments::{self, Pick, ShotMod};
     let layout = layout.local();
@@ -1693,7 +1694,8 @@ pub(super) fn shot_views(layout: Layout, heights: [&[f32]; 2]) -> Vec<(Vec3, Vec
                 let mut eye = look + (eye - look) * (1. + m.back);
                 eye.y += m.up * h;
                 look.y += m.tilt * h;
-                views.push((eye, look));
+                // The camera eases between the home view and the cut: the way there is asked at its quarters.
+                views.extend([0.25, 0.5, 0.75, 1.].map(|k| (layout.eye().lerp(eye, k), layout.aim().lerp(look, k))));
             }
         }
     }
