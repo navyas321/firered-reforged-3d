@@ -566,6 +566,19 @@ fn object_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     if (fade_data.f.x < 1.0) {
         col = col * mix(vec3<f32>(1.0), lg.auto_colour.rgb, auto_shade(normalize(in.world_normal)));
     }
+    // A leaf's rim, as Let's Go's program adds it: the material's rim colour, plain, where its HighlightMap (slot 1) marks it, at the
+    // file's band and strength, and shaded below with the leaf.
+    if ((lg.flags & F_LEAVES) != 0u && (lg.flags & F_CARD) == 0u && (lg.flags & F_ON) != 0u) {
+        let ndv = saturate(abs(dot(normalize(pbr_input.N), normalize(pbr_input.V))));
+        let band = saturate((1.0 - ndv - lg.rim.x) / max(max(lg.rim.x, lg.rim.y) - lg.rim.x, 1e-4)) * lg.rim.z;
+        var mark = 1.0;
+#ifdef VERTEX_UVS_B
+        if ((lg.flags & F_T1) != 0u) {
+            mark = textureSampleBias(t1_tex, t1_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y), lg.mip_bias).a;
+        }
+#endif
+        col = col + lg.rim_color.rgb * band * mark;
+    }
     let l = char_light(pbr_input);
     let h = clamp(1.0 - l.turn, 0.002, 0.998);
     var high = 0.0;
@@ -1273,6 +1286,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // shaded sides read its shade colour with nothing added, and ours read lighter by each material's own rim colour.
         if (lg.kind == 0u && lg.rim.w > 1.5 && !plant) {
             edge = rim * object_lit(char_light(pbr_input));
+        }
+        if (lg.kind == 0u && lg.rim.w > 1.5 && (lg.flags & F_LEAVES) != 0u && (lg.flags & F_CARD) == 0u) {
+            edge = vec3<f32>(0.0);      // a leaf's rim is in its own colour
         }
         if (lg.kind == KIND_CHAR && (lg.flags & F_CLASSIC_COLOUR) != 0u) {
             lit = classic_colour(lit, in, pbr_input);

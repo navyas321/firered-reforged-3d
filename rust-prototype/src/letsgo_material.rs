@@ -1070,18 +1070,17 @@ pub(super) fn glb_info(path: &std::path::Path) -> Result<GlbInfo, String> {
         }
     }
     for m in v["materials"].as_array().into_iter().flatten() {
-        let mut lg = &m["extras"]["lg"];
-        let parsed;
-        if let Some(text) = m["extras"].as_str() {
-            parsed = serde_json::from_str::<serde_json::Value>(text).unwrap_or_default();
-            lg = &parsed["lg"];
-        }
+        let said = match m["extras"].as_str() {
+            Some(text) => serde_json::from_str::<serde_json::Value>(text).unwrap_or_default(),
+            None => m["extras"].clone(),
+        };
+        let lg = &said["lg"];
         if !lg.is_object() {
             continue;
         }
         let slot = |i: usize| lg["tex"].as_array().and_then(|a| a.get(i)).and_then(|x| x.as_i64()).filter(|x| *x >= 0).map(|x| x as usize);
         let kind = lg["kind"].as_u64().unwrap_or(0) as u32;
-        for t in (0..6).filter_map(slot).chain(lg["cloud"].as_i64().filter(|x| *x >= 0).map(|x| x as usize)) {
+        for t in (0..6).filter_map(slot).chain(lg["cloud"].as_i64().filter(|x| *x >= 0).map(|x| x as usize)).chain(leaf_mark(&said)) {
             if !info.named.contains(&t) {
                 info.named.push(t);
             }
@@ -1276,7 +1275,10 @@ pub(super) fn swap(
         let waiting = glb.waiting.contains(&key);
         let file = glb.files.get_mut(&key);
         let (own, wraps) = file.as_ref().map(|f| (f.own.clone(), f.wraps.clone())).unwrap_or_default();
-        let wanted: Vec<i64> = (0..6).map(|i| *slots.get(i).unwrap_or(&-1)).chain([if sky { lg["cloud"].as_i64().unwrap_or(-1) } else { -1 }]).collect();
+        let mut wanted: Vec<i64> = (0..6).map(|i| *slots.get(i).unwrap_or(&-1)).chain([if sky { lg["cloud"].as_i64().unwrap_or(-1) } else { -1 }]).collect();
+        if let Some(mark) = leaf_mark(&json).filter(|_| wanted[1] < 0) {
+            wanted[1] = mark as i64;      // a leaf's rim is marked by its HighlightMap, read at slot 1
+        }
         let found: Vec<Option<Tex>> = wanted.iter().map(|&i| (i >= 0).then(|| texture_source(file.as_deref(), waiting, i as usize))).collect();
         if found.iter().any(|t| matches!(t, Some(Tex::Wait))) {
             if let Some(f) = file {
@@ -2098,6 +2100,24 @@ pub(super) fn conifer(body: [f32; 3], mask: f32, vertex: [f32; 4], c: &Conifer, 
         let seen = c.green[i] + (vertex[i] * sum - c.green[i]) * vertex[3];
         seen * (c.shade[i] + (1. - c.shade[i]) * lit)
     })
+}
+
+/// Let's Go's own program for a leaf under FieldObjectShader (the shader's `object_shading`): the rim colour is added plain to the
+/// picture, at the file's own band and strength, where the material's HighlightMap marks it; the shade then dims the sum.
+#[allow(dead_code)]
+pub(super) fn leaf(body: [f32; 3], rim_colour: [f32; 3], [min, max, strength]: [f32; 3], mask: f32, v_dot_n: f32, shade: [f32; 3], lit: f32) -> [f32; 3] {
+    let rim = ((1. - v_dot_n - min) / (max.max(min) - min).max(1e-4)).clamp(0., 1.) * strength;
+    std::array::from_fn(|i| (body[i] + rim_colour[i] * rim * mask) * (shade[i] + (1. - shade[i]) * lit))
+}
+
+/// The picture a leaf's rim is marked by: the HighlightMap of a made world's plant under the object shader (the made file lists it
+/// with its other pictures, and gives it no slot of its own).
+pub(super) fn leaf_mark(said: &serde_json::Value) -> Option<usize> {
+    let lg = &said["lg"];
+    if lg["foliage"].as_u64() != Some(1) || own_shading(lg) <= 1.5 {
+        return None;
+    }
+    said["lg_world"]["maps"].as_array()?.iter().find(|m| m["slot"] == "HighlightMap")?["texture"].as_u64().map(|t| t as usize)
 }
 
 fn tree_bits(kind: u32, shader: &str, flags: u32) -> u32 {
@@ -5265,6 +5285,25 @@ mod picture_turn_tests {
         assert!(plant.contains("F_LEAVES") && plant.contains("lg.rim.w > 1.5"), "the made world's leaves, not every object: {plant}");
         assert!(plant.contains("F_CARD"), "the grass cards: {plant}");
         assert!(block.contains("|| plant)"), "takes the crown's way: {block}");
+    }
+
+    /// A leaf under the object shader takes Let's Go's rim: added plain, marked by its HighlightMap, shaded with the leaf.
+    #[test]
+    fn a_leaf_s_rim_is_added_plain_and_shaded_with_it() {
+        let (body, rim_colour, band) = ([0.02, 0.07, 0.04], [0.0, 0.53, 0.381], [0.511, 1.0, 1.0]);
+        let shadow = [0.109, 0.216, 0.231];
+        let lit = leaf(body, rim_colour, band, 1.0, 0.2, shadow, 1.0);
+        let shaded = leaf(body, rim_colour, band, 1.0, 0.2, shadow, 0.0);
+        assert!((lit[1] - 0.383).abs() < 0.002, "{lit:?}");
+        assert!((shaded[1] - 0.083).abs() < 0.002, "{shaded:?}");
+        assert_eq!(leaf(body, rim_colour, band, 0.0, 0.2, shadow, 1.0), body, "no rim where the mark has none");
+        let said = serde_json::json!({"lg": {"foliage": 1, "toon": 1, "kind": 0}, "lg_world": {"maps": [{"slot": "Texture01", "texture": 9}, {"slot": "HighlightMap", "texture": 10}]}});
+        assert_eq!(leaf_mark(&said), Some(10));
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn object_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        let (before_shade, _) = body.split_once("let base = col * mix(lg.shadow.rgb").expect("the shade");
+        assert!(before_shade.contains("F_LEAVES") && before_shade.contains("col + lg.rim_color.rgb * band * mark"), "added plain, ahead of the shade: {before_shade}");
+        assert!(shader.contains("edge = vec3<f32>(0.0);      // a leaf's rim is in its own colour"), "and not a second time, times the leaf's colour");
     }
 
     /// vp-hedge-cards (G8): a hedge (FieldTreeShader01) is the one foliage that takes the material's own rim colour, and the shader adds it from
