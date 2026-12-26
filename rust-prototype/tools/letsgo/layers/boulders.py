@@ -167,6 +167,19 @@ def place_goals(ground, boulders, goals, want, near, starts, opens=None, shut=()
     return cells, bad
 
 
+def onto_plates(ground, boulders, cells, plates, starts, opens=None):
+    """A switch with a plate of Let's Go's model within a cell of it goes onto the plate, where a boulder can be pushed onto it there and
+    the other switches still are reached: the plate is the switch. -> {name: cell}."""
+    cells = dict(cells)
+    for name in sorted(n for n in cells if not n.startswith("hole")):
+        x, y = cells[name]
+        for plate in sorted((p for p in plates if max(abs(p[0] - x), abs(p[1] - y)) == 1), key=lambda p: (abs(p[0] - x) + abs(p[1] - y), p[1], p[0])):
+            if plate in ground and plate not in cells.values() and plate not in boulders and set(solve(ground, boulders, dict(cells, **{name: plate}), starts, opens)) >= set(cells):
+                cells[name] = plate
+                break
+    return cells
+
+
 def ways(ground, box, starts):
     """The directions the boulder on `box` can be pushed in by a player who comes in at `starts`."""
     region = set()
@@ -192,7 +205,7 @@ def unstick(ground, stones, theirs, starts, taken=()):
     return moved
 
 
-def lay(place, ground, cells, named, field, shut=(), opened=None, blank=(), joins=None):
+def lay(place, ground, cells, named, field, shut=(), opened=None, blank=(), joins=None, plates=()):
     """The place's puzzle on the plan: `ground` the zone's walked cells, `cells` FireRed's events on the zone, `named` [[x, y, zone x, z]].
     -> (FireRed's goals' names, {name: the plan's cell}, names with no solution, the acts that make each a switch or a hole). The boulders'
     and FireRed's own numbers come from the place."""
@@ -242,6 +255,7 @@ def lay(place, ground, cells, named, field, shut=(), opened=None, blank=(), join
     mine = [tuple(cells[n]) for n, _ in ids]
     got, bad = place_goals(ground, mine, {n: tuple(cells[n]) if n in cells else None for n in goals}, set(theirs),
                            {n: near(at) for n, at in goals.items()}, my_starts, {n: [back[c] for c in found if c in back] for n, found in opens.items()}, shut, opened, set(blank) - theirs_stand, joins)
+    got = onto_plates(ground, mine, got, set(plates), my_starts, {n: [back[c] for c in found if c in back] for n, found in opens.items()})
     # a hole FireRed fills with a boulder that names a flag is reached by one here too: one with no flag drops nothing (D-1727 step 8)
     flagged = {tuple(n["at"]) for n in stones if n.get("flag", "0") != "0"}
     theirs_ids = {tuple(n["at"]): "npc:%d" % n["local_id"] for n in stones}

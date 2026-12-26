@@ -51,7 +51,7 @@ import made_rooms  # noqa: E402
 import par  # noqa: E402
 import skirt  # noqa: E402
 import make_materials  # noqa: E402
-from world import made_furniture, through  # noqa: E402
+from world import made_furniture, plates, through  # noqa: E402
 from world.meshes import UNITS, stood_all, triangles  # noqa: E402
 from world import behind, under_crowns, unseen  # noqa: E402
 from world import stood  # noqa: E402
@@ -4733,6 +4733,7 @@ def by_our_rule(rows):
 
 def make_things(asked, zone, model, materials, pictures, pieces, world, log, planted=frozenset()):
     """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
+    asked = plates.unmade(asked, plates.of(world, zone.get('zone')))      # Let's Go's own switch plate is the switch
     out, files = [], set()
     hung_at = set()      # columns of the back wall that hung things have
     furnished = furnished_cells(zone)
