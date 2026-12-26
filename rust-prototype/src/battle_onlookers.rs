@@ -46,21 +46,7 @@ pub(super) struct View<'a> {
 
 /// The part of the picture from `eye` to `look` (16:9) that the box round a person standing at `feet` takes, 0 to 1.
 fn share(eye: Vec3, look: Vec3, lens: f32, feet: Vec3, (radius, height): (f32, f32)) -> f32 {
-    let ahead = (look - eye).normalize();
-    let right = ahead.cross(Vec3::Y).normalize();
-    let up = right.cross(ahead);
-    let half = (lens.to_radians() / 2.).tan();
-    if (feet + Vec3::Y * 0.5 * height - eye).dot(ahead) <= 0. {
-        return 0.;
-    }
-    let (mut low, mut high) = (bevy::math::Vec2::ONE, -bevy::math::Vec2::ONE);
-    for (side, rise) in [(-radius, 0.), (radius, 0.), (-radius, height), (radius, height)] {
-        let v = feet + right * side + Vec3::Y * rise - eye;
-        let far = v.dot(ahead).max(0.1) * half;
-        let at = bevy::math::Vec2::new(v.dot(right) / (far * 16. / 9.), v.dot(up) / far).clamp(-bevy::math::Vec2::ONE, bevy::math::Vec2::ONE);
-        (low, high) = (low.min(at), high.max(at));
-    }
-    ((high.x - low.x) * (high.y - low.y) / 4.).max(0.)
+    crate::battle_sight::share(crate::battle_sight::View { eye, look, lens }, feet, radius, height)
 }
 
 impl View<'_> {
