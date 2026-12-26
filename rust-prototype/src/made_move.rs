@@ -3077,13 +3077,13 @@ mod tests {
     fn a_lets_go_line_under_a_quarter_turn_about_x_bears_up_and_down() {
         // The stat rise's rings: its line's length is on z, and the file's quarter turn stands it upright.
         let over = born_over(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"line_z","radius":[1,1,354],"tilt":[-1.5708,0,0]}"#);
-        assert!(over[1] > 300. && over[0] < 2. && over[2] < 2., "{over:?}");
+        assert!(over[1] > 6. && over[0] < 0.02 && over[2] < 0.02, "{over:?}"); // metres
     }
 
     #[test]
     fn brilliant_diamonds_line_lies_along_x_as_before() {
         let over = born_over(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"line","radius":[180,0,0]}"#);
-        assert!(over[0] > 100. && over[1] < 1. && over[2] < 1., "{over:?}");
+        assert!(over[0] > 3. && over[1] < 0.01 && over[2] < 0.01, "{over:?}"); // metres
     }
 
     #[test]
