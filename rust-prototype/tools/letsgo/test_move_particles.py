@@ -514,7 +514,11 @@ def test_a_blend_is_read_from_its_pair_and_its_op():
     assert (of(1, 0)['blend'], of(1, 0)['solid']) == ('over', True)
     assert (of(1, 10)['blend'], of(1, 10)['premultiplied']) == ('over', True)
     assert (of(1, 1)['blend'], of(1, 1)['solid']) == ('add', True)
-    assert 'blend pair' in of(3, 10)['unread'] and 'blend pair' in of(5, 10, 2)['unread']
+    # the particle shader's pass takes its blend from these three numbers: three pairs more, said by name
+    for pair, word in (((3, 10), 'squared'), ((5, 0), 'replace'), ((5, 10, 2), 'reverse')):
+        e = of(*pair)
+        assert (e['blend'], 'unread' in e) == (word, False), pair
+    assert 'blend pair' in of(2, 6)['unread']
 
 
 def test_a_grid_that_is_not_stretched_is_as_said_whatever_its_cells_shape():

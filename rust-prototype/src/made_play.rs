@@ -1682,6 +1682,23 @@ mod view_fade_tests {
         let shader = crate::made_material::WGSL;
         assert!(shader.contains("smoothstep(0.0, 1.0, (facing - p.soft.z) / (p.soft.w - p.soft.z))"));
     }
+    /// Three of Brilliant Diamond's materials name a blend of their own (source, destination, operation): each is read by its
+    /// word, worn by the own material, and the pipeline blends as the file says. What is behind keeps its alpha.
+    #[test]
+    fn a_blend_the_file_states_is_laid_as_stated() {
+        use bevy::render::render_resource::{BlendFactor as F, BlendOperation as O};
+        let state = |b| crate::made_material::file_blend(b).map(|s| (s.color.src_factor, s.color.dst_factor, s.color.operation));
+        assert_eq!(state(Blend::Squared), Some((F::Src, F::OneMinusSrcAlpha, O::Add)));
+        assert_eq!(state(Blend::Replace), Some((F::SrcAlpha, F::Zero, O::Add)));
+        assert_eq!(state(Blend::Reverse), Some((F::SrcAlpha, F::OneMinusSrcAlpha, O::ReverseSubtract)));
+        assert_eq!(state(Blend::Over), None);
+        for (word, blend) in [("squared", Blend::Squared), ("replace", Blend::Replace), ("reverse", Blend::Reverse)] {
+            assert_eq!(serde_json::from_str::<Blend>(&format!("\"{word}\"")).unwrap(), blend);
+            let worn = laid_materials(blend, None, false, false).into_iter().map(|w| w.0).collect::<Vec<_>>();
+            assert_eq!(worn, [0.], "{word}: the own material, once");
+        }
+    }
+
     #[test]
     fn each_blend_of_a_sliding_mesh_is_laid_on_its_own_way() {
         use super::made_move::Blend;
