@@ -94,3 +94,23 @@ def test_no_barrier_parts_two_things_of_one_firered_room():
     x = layer["gates"][0]["cells"][0][0]
     assert 2 < x < 6, x
     same_as_fire_red(layer, zone, theirs, things)
+
+
+def test_the_rule_is_the_last_mover_of_a_lay(tmp_path, monkeypatch):
+    """Every pass of lay.lay that moves a thing or shuts a cell has run when the Mansion's rule is applied."""
+    import lay
+    (tmp_path / "index.json").write_text("{}")
+    (tmp_path / "world.json").write_text('{"maps": []}')
+    (tmp_path / "field.json").write_text("{}")
+    done = []
+    movers = {"plan": ("run", "write", "report"), "close": ("lay",), "own_people": ("lay",), "pads": ("keep_rooms_world",), "met": ("mend_world",),
+              "anchors": ("penned_world", "off_rocks_world", "flanked_world"), "gates": ("signs_on_doors_of", "off_gates_of", "apart_of", "freed_of", "settle_of"),
+              "alias": ("read",), "way": ("clear",), "off_table": ("stand_under",), "poses": ("lay",), "audience": ("lay",), "unseen_walls": ("lay",),
+              "walks": ("ground_ends",)}
+    for module, names in movers.items():
+        for name in names:
+            monkeypatch.setattr(getattr(lay, module), name, lambda *a, _n=module + "." + name, **k: done.append(_n) or ([] if _n != "plan.report" else ""))
+    monkeypatch.setattr(lay.gates, "mark_ours", lambda *a: done.append("gates.mark_ours"))
+    lay.lay(str(tmp_path), str(tmp_path), None)
+    done = [d for d in done if d != "plan.report"]
+    assert done[-2:] == ["gates.settle_of", "gates.mark_ours"], done[-4:]
