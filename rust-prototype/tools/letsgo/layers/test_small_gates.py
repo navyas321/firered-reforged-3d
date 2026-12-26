@@ -151,3 +151,12 @@ def test_water_at_an_edge_with_an_unmade_neighbour_stays_open(tmp_path):
         (tmp_path / sub / "a.json").write_text(json.dumps(data), encoding="utf-8")
     make.behind(str(tmp_path), ["a"])
     assert "blocked" not in json.loads((tmp_path / "layers" / "a.json").read_text(encoding="utf-8"))
+
+
+def test_the_water_a_boat_s_hull_lies_on_is_no_rock():
+    """The island harbours' (8,7) (checker's stills, 12-25): FireRed's shut water under the Seagallop's bow drew as a block of the hall's wall."""
+    place = {"tiles": ["aaa"] * 4, "cells": [0, 0, 0, 0, 0x0400, 0, 0, 0, 0, 0, 0, 0], "terrains": [2] * 12,
+             "npcs": [{"local_id": 1, "at": [1, 3], "graphics": "OBJ_EVENT_GFX_SEAGALLOP"}]}
+    rows = ["~~~"] * 4
+    assert make.shut_rows(place, rows) == [{"cell": [1, 1], "what": make.BEHIND}]
+    assert make.shut_rows(dict(place, npcs=[]), rows) == [{"cell": [1, 1], "what": "rock"}]

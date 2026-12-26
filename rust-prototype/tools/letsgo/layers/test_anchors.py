@@ -1079,3 +1079,13 @@ def test_a_person_two_cells_off_is_talked_to_only_across_a_counter():
     cells = {"npc:9": (3, 0), "npc:10": (5, 0)}
     assert anchors.open_ways(place, cells, walked, (0, 0), walked, (0, 0)) == []
     assert cells["npc:9"] == (3, 0)
+
+
+# A hidden item is no body: a trainer whose own way is shut turns to the floor where one lies (Route 12's Camper, a tree before him).
+HIDDEN_PLACE = {'tiles': ['...', '...'], 'npcs': [{'local_id': 7, 'at': [1, 0], 'movement': 'MOVEMENT_TYPE_FACE_DOWN', 'trainer_sight': '1'}]}
+
+
+def test_a_trainer_before_a_tree_turns_to_the_floor_a_hidden_item_lies_under():
+    cells = {'npc:7': (1, 0), 'hidden:0,0': (0, 0)}
+    floor = {(0, 0), (1, 0)}        # (1, 1) below him holds a tree
+    assert list(anchors.turns(HIDDEN_PLACE, cells, floor, {})) == [('npc:7', 'west')]
