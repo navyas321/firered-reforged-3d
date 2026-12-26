@@ -298,3 +298,32 @@ def test_a_statue_s_switch_doors_are_no_key_doors():
     opened = {(1, 2): {"flag": 620, "set": True}, (7, 2): {"flag": 620, "set": False}}
     assert gates.by_rooms({"warps": []}, zone, opened, _floor(), {}) == {}
     assert gates.by_rooms({"warps": []}, zone, {c: dict(o, flag=o["flag"] + i) for i, (c, o) in enumerate(opened.items())}, _floor(), {}), "two keys' doors are paired"
+
+
+def shutter(ident, cell, turn=90.0):
+    return {"id": ident, "kind": "object", "model": "t009r02_door01.gfbmdl", "conditioned": True, "cell": list(cell), "at": [cell[0] + 0.5, 0.0, cell[1] + 0.5], "turn": turn}
+
+
+def test_a_gate_that_wears_let_s_go_s_shutter_shuts_exactly_its_doorway():
+    """Mansion 2F (D-1937): FireRed's row, carried two cells east of the shutter, was shut there and the shutter's own cell walked."""
+    rows = ["." * 20 if z != 7 else "." * 15 + "#" + "." * 4 for z in range(12)]      # (15, 7) wall: the doorway is (15, 8) alone
+    walked = {(x, y) for x in range(20) for y in range(12)}
+    tiles = {(1, y): {1, 0} for y in range(4, 9)}
+    named = [[1, y, 17, y] for y in range(4, 9)]
+    got = gates.lay(tiles, named, {"spots": [shutter("z:object:3", (15, 8))], "cells": rows}, walked)
+    assert [(g["cells"], g.get("spot")) for g in got] == [([[15, 8]], "z:object:3")]
+    assert {(n[2], n[3]) for n in named} == {(15, 8)}, "the script's set-tile commands reach the doorway"
+
+
+def test_what_is_seen_shut_is_shut_in_both_states_of_the_switch():
+    """gates.seen_and_shut: a shut cell lies under a drawn piece, a drawn shutter stands on shut cells, and no wall of ours stands
+    beside a gate's doorway."""
+    zone = {"cells": ["." * 30] * 20, "spots": [shutter("z:object:3", (15, 8)), shutter("z:object:4", (28, 15))]}
+    gate = {"cells": [[17, 8]], "model": "t009r02_door01.gfbmdl", "spot": "z:object:3", "shut": False, "opens": [{"flag": 620, "set": False}]}
+    layer = {"gates": [gate], "blocked": [{"cell": [15, 9], "what": "wall", "ours": True}]}
+    got = gates.seen_and_shut(layer, zone)
+    assert ("unseen", (17, 8)) in got, "shut with nothing drawn on it"
+    assert ("walked through", "z:object:3", (15, 8)) in got and ("walked through", "z:object:4", (28, 15)) in got
+    assert ("wall", (15, 9)) in got
+    good = {"gates": [dict(gate, cells=[[15, 8], [15, 7]])], "lifted": ["z:object:4"]}
+    assert gates.seen_and_shut(good, zone) == []
