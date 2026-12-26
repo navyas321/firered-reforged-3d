@@ -3887,9 +3887,10 @@ mod tests {
         map.heights = vec![0.];
         assert!(stands_on_field(&map), "a made route with nothing set: the battle is on it, surfing or not");
         // Step 7: fished facing north from a bank, the hooked Pokemon stands on a water cell.
-        let water = |_: i32, z: i32| z < 0;
+        // (the bank reaches 3 cells ahead: each place stands by the cell under it, and his own is 2.3 m ahead of RED)
+        let water = |_: i32, z: i32| z < -3;
         let sight = Sight::new(Vec::new(), Vec3::ZERO);
-        let ground = |_: f32, z: f32| if z.round() < 0. { -0.2 } else { 0. };
+        let ground = |_: f32, z: f32| if z.round() < -3. { -0.2 } else { 0. };
         let row = outdoor_row(Vec3::ZERO, Vec2::new(0., -1.), false, false, &[0.7, 0.7], &sight, &|_, _| true, &ground).expect("an open shore has a row");
         assert!(on_cell(&row, false, 1, &water), "the foe is in the water: {:?}", cell_under(row.frame, row.aside[1], false, 1));
         assert!(!on_cell(&row, false, 0, &water), "and his own Pokemon on the bank");
