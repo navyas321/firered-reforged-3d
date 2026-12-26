@@ -1910,6 +1910,7 @@ mod view_fade_tests {
 
     #[test]
     fn a_view_aligned_mesh_turns_with_the_camera() {
+        use bevy::prelude::{Quat, Vec3};
         // The camera looks 20 degrees down: a view mesh's own up is the camera's up, one that stands in the world keeps the world's.
         let eye = Quat::from_rotation_x(-20f32.to_radians());
         let up = |stands| super::stood(stands, eye, Quat::IDENTITY) * Vec3::Y;
