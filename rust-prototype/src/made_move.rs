@@ -2026,12 +2026,12 @@ impl Made {
         [x + more_x, y, z + more_z]
     }
 
-    /// The turn (radians) added to a set's own by `frame`: each offset command goes from the offset before it to its own over
-    /// its span (a reading).
+    /// The turn (radians) added to a set's own by `frame`: each offset command goes from the offset before it, over its span, to
+    /// its own, or on by its own where it is relative, as the set's turns are (a reading).
     fn turn_offset(&self, handle: u32, frame: f32) -> [f32; 3] {
         self.steps.iter().filter(|p| p.what == "particle_turn_offset" && p.handle == handle && p.at <= frame).fold([0.; 3], |was, p| {
             let k = if p.to > p.at { ((frame - p.at) / (p.to - p.at)).clamp(0., 1.) } else { 1. };
-            std::array::from_fn(|i| was[i] + (p.rot[i].to_radians() - was[i]) * k)
+            std::array::from_fn(|i| was[i] + (p.rot[i].to_radians() - if p.relative != 0 { 0. } else { was[i] }) * k)
         })
     }
 
@@ -3335,6 +3335,8 @@ mod tests {
         let roll = |step: &str, frame: f32| made(step).sprites(frame, anchor)[0].turn3.expect("a card of its own plane")[2];
         assert!((roll(&format!("{turn}{offset}"), 20.) - std::f32::consts::FRAC_PI_2).abs() < 1e-4, "30 and 60 together");
         assert!((roll(offset, 5.) - 30f32.to_radians()).abs() < 1e-4, "half way at half its span");
+        let on = r#",{"at":10,"to":20,"do":"particle_turn_offset","handle":1,"rot":[0,0,2],"relative":1}"#;
+        assert!((roll(&format!("{offset}{on}"), 20.) - 62f32.to_radians()).abs() < 1e-4, "MORNING SUN: on from where it stands");
     }
 
     #[test]
