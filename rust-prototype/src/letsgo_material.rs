@@ -1583,7 +1583,9 @@ pub(super) fn record_made_water(
 /// (`<zone> <file> <x> <y> <z> ...`): the sheet is the water laid at the zone's origin; a placed thing's water is not the zone's sea.
 pub(super) fn note_zone_water(made: &mut MadeWater, stood: &str, field: &Handle<FieldMaterial>, kind: u32) {
     let parts: Vec<&str> = stood.split(' ').collect();
-    if kind == KIND_WATER && parts.len() > 4 && parts[2..5] == ["0.000"; 3] {
+    // (the zone's origin as the game places it: a file's 0 stands half a cell off, world_zone::placed)
+    let origin = firered_native_prototype::world_zone::placed([0.; 3]).map(|v| format!("{v:.3}"));
+    if kind == KIND_WATER && parts.len() > 4 && parts[2..5] == origin {
         made.sea.entry(parts[0].to_string()).or_insert_with(|| field.clone());
     }
 }
@@ -3355,6 +3357,23 @@ mod tests {
         assert!(body.contains("let lit"), "the light lines follow");
     }
 
+    /// BUG-7a1f75ef: a material whose picture never comes is never made ready, so its mesh is never drawn.
+    #[test]
+    fn a_picture_that_never_comes_still_leaves_something_to_draw_with() {
+        use super::*;
+        let mut app = App::new();
+        app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default())).init_asset::<Image>().add_systems(Update, stand_in_for_lost_pictures);
+        let server = app.world().resource::<AssetServer>().clone();
+        let lost: Handle<Image> = server.load("no/such/picture.png");
+        let asked = std::time::Instant::now();
+        while app.world().resource::<Assets<Image>>().get(&lost).is_none() && asked.elapsed() < std::time::Duration::from_secs(180) {
+            app.update();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(matches!(server.load_state(&lost), bevy::asset::LoadState::Failed(_)), "the file is not there");
+        assert!(app.world().resource::<Assets<Image>>().get(&lost).is_some(), "and there is a picture to draw with");
+    }
+
     /// D-1017: the cap the fade writes for the shader is 85 percent under an open sky and the whole of it in a cave (a map with no sky), read
     /// from the bytes `upload_fade` writes, through the real `fade` system on the real maps: Viridian Forest (a route under the sky) and
     /// Mt. Moon 1F (MAP_TYPE_UNDERGROUND on the cave tileset, not `indoor`, so the fade acts there).
@@ -3362,23 +3381,6 @@ mod tests {
     fn the_fade_may_thin_by_85_percent_under_the_sky_and_completely_in_a_cave() {
         use super::*;
 
-    /// BUG-7a1f75ef: a material whose picture never comes is never made ready, so its mesh is never drawn.
-    #[test]
-    fn a_picture_that_never_comes_still_leaves_something_to_draw_with() {
-        let mut app = App::new();
-        app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default())).init_asset::<Image>().add_systems(Update, stand_in_for_lost_pictures);
-        let server = app.world().resource::<AssetServer>().clone();
-        let lost: Handle<Image> = server.load("no/such/picture.png");
-        for _ in 0..1000 {
-            app.update();
-            if app.world().resource::<Assets<Image>>().get(&lost).is_some() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-        assert!(matches!(server.load_state(&lost), bevy::asset::LoadState::Failed(_)), "the file is not there");
-        assert!(app.world().resource::<Assets<Image>>().get(&lost).is_some(), "and there is a picture to draw with");
-    }
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         for (map, closed, cap, at) in [("viridian_forest", false, 0.85f32, (10., 10.)), ("mt_moon_1f", true, 1.0f32, (18., 36.)), ("navel_rock_summit", false, 0.85f32, (10., 10.))] {
             assert_eq!(world.map(map).closed_over(), closed, "{map}");
@@ -4352,24 +4354,30 @@ mod chain_tests {
         };
         app.world_mut().resource_mut::<LgImages>().seen.insert(leaf.id());
         app.insert_resource(ImagesOn(true));
-        app.update();
-        let (mut for_held, mut for_other, mut chained) = (false, false, false);
-        let started = std::time::Instant::now();
-        while started.elapsed() < std::time::Duration::from_secs(180) {
+        // Every frame from the switch on is watched: a fast worker gives the chain back in the frame `images` starts it, and an
+        // unwatched first frame then showed the chain and the mark together (red on a loaded machine). The wait is by state, not by
+        // clock: while the leaf has no chain `images` must still hold the work for it (a worker's thread finishes it in its own time).
+        let (mut for_other, mut frames_to_mark) = (false, None);
+        loop {
             app.update();
-            let first_with_chain = !chained && app.world().resource::<Assets<Image>>().get(&leaf).is_some_and(|i| i.texture_descriptor.mip_level_count > 1);
-            chained |= first_with_chain;
+            let chained = app.world().resource::<Assets<Image>>().get(&leaf).is_some_and(|i| i.texture_descriptor.mip_level_count > 1);
             let seen: Vec<AssetEvent<StandardMaterial>> = app.world_mut().resource_mut::<bevy::ecs::message::Messages<AssetEvent<StandardMaterial>>>().drain().collect();
-            for_held |= seen.iter().any(|e| *e == AssetEvent::Modified { id: held.id() });
+            let for_held = seen.iter().any(|e| *e == AssetEvent::Modified { id: held.id() });
             for_other |= seen.iter().any(|e| *e == AssetEvent::Modified { id: other.id() });
-            assert!(!(first_with_chain && for_held), "not in the frame the chain is given back: the card may not hold it yet");
-            if for_held {
+            if let Some(frames) = frames_to_mark.as_mut() {
+                *frames += 1;
+                assert!(for_held, "the material that holds the leaf is marked changed in the frame after the leaf has its chain");
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            assert!(!for_held, "not in the frame the chain is given back, nor before it: the card may not hold it yet");
+            if chained {
+                frames_to_mark = Some(0);
+            } else {
+                assert!(app.world().resource::<MipWork>().0 > 0, "images holds no chain to build while the leaf has none");
+                std::thread::yield_now();
+            }
         }
-        assert!(for_held, "the material that holds the leaf is marked changed once the leaf has its chain");
-        assert!(chained, "it was marked for the chain, which the leaf has");
+        assert_eq!(frames_to_mark, Some(1), "it was marked for the chain, which the leaf has");
         assert!(!for_other, "a material with no picture is not");
         drop(app);
         let _ = std::fs::remove_dir_all(&*dir);
@@ -5875,11 +5883,35 @@ mod made_water_look_tests {
         let (sheet, band) = (materials.add(look(None)), materials.add(look(None)));
         let mut made = MadeWater::default();
         // (a made zone's sheet is a piece, pieces/<hash>.glb, laid at the zone's origin: its root's `Stood` names the zone)
-        note_zone_water(&mut made, "rock pieces/aa.glb 4.000 0.000 7.000 0.000 [1.0, 1.0, 1.0]", &sheet, KIND_WATER);
-        note_zone_water(&mut made, "route19 pieces/bb.glb 0.000 0.000 0.000 0.000 [1.0, 1.0, 1.0]", &band, KIND_WAVE);
+        let stood = |zone: &str, file: &str, x: f32, z: f32| {
+            let at = firered_native_prototype::world_zone::placed([x, 0., z]);
+            let piece = firered_native_prototype::world_zone::Placed { file: file.into(), at, turn: 0., scale: [1.; 3] };
+            super::super::zone_scene::stood_key(zone, &piece, firered_native_prototype::Cell::default())
+        };
+        note_zone_water(&mut made, &stood("rock", "pieces/aa.glb", 4., 7.), &sheet, KIND_WATER);
+        note_zone_water(&mut made, &stood("route19", "pieces/bb.glb", 0., 0.), &band, KIND_WAVE);
         assert!(made.sea_of("rock").is_none() && made.sea_of("route19").is_none(), "a placed thing's water and a band are no sea");
-        note_zone_water(&mut made, "route19 pieces/bb.glb 0.000 0.000 0.000 0.000 [1.0, 1.0, 1.0]", &sheet, KIND_WATER);
+        note_zone_water(&mut made, &stood("route19", "pieces/bb.glb", 0., 0.), &sheet, KIND_WATER);
         assert_eq!(made.sea_of("route19"), Some(&sheet));
+    }
+
+    /// The Memorial Pillar's water is a piece its made file lays at the zone's zero (the row is that file's own): the key the game keeps for
+    /// it, the zone drawn here or as a neighbour, is read as the zone's own sheet (BUG-5e1a7b36: the sea past its sides stayed plain).
+    #[test]
+    fn a_water_piece_at_the_made_file_s_zero_is_the_zone_s_own_sheet() {
+        let folder = std::env::temp_dir().join(format!("sea-strip-key-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("models")).unwrap();
+        std::fs::write(folder.join("models").join("memorial_pillar.json"),
+            r#"{"pieces":[{"model":"pieces/b59371913cdf7fc65e6331ae.glb","at":[0,0,0],"turn":0,"scale":[1,1,1]}],"water":1}"#).unwrap();
+        for offset in [firered_native_prototype::Cell(0, 0), firered_native_prototype::Cell(-24, 60)] {
+            let drawn = firered_native_prototype::world_zone::drawing(&folder, "memorial_pillar", offset).unwrap();
+            let key = super::super::zone_scene::stood_key("memorial_pillar", &drawn[0], offset);
+            let sheet = Assets::<FieldMaterial>::default().add(look(None));
+            let mut made = MadeWater::default();
+            note_zone_water(&mut made, &key, &sheet, KIND_WATER);
+            assert_eq!(made.sea_of("memorial_pillar"), Some(&sheet), "{key}");
+        }
+        std::fs::remove_dir_all(&folder).ok();
     }
 
     /// The sheet laid for a map that borrows a donor's water is dressed plain first; it takes the donor's look when it is recorded AND its pictures are in, not before.

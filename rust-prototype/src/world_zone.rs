@@ -938,8 +938,7 @@ impl Fog {
 
 /// Whether FireRed's fog weather is drawn in a zone where its map's weather is fog: not where Let's Go's zone places a mist of its own.
 pub fn firered_fog(folder: &Path, zone: &str, foggy: bool) -> bool {
-    foggy && !std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+    foggy && !kept_json(&folder.join("zones").join(format!("{zone}.json"))).ok()
         .is_some_and(|json| json["effects"].as_array().is_some_and(|list| list.iter().any(|e| e["name"].as_str().is_some_and(|n| n.contains("_mist")))))
 }
 
@@ -2076,5 +2075,25 @@ mod camera_tests {
         assert_eq!(boom(2, 2), Some(9.), "in the outer box");
         assert_eq!(boom(1, 1), Some(4.), "the smaller box where the two overlap");
         assert_eq!((boom(3, 0), boom(0, 3)), (None, None), "outside, the place's own view");
+    }
+}
+
+#[cfg(test)]
+mod camera_slide_tests {
+    use crate::riding::{camera_in, PlaceCamera};
+
+    /// Viridian Forest's entrance box: its own eye at the south end, the forest's wide one at the north, between them by the cell he is on.
+    #[test]
+    fn a_box_with_a_second_eye_slides_to_it_toward_the_north() {
+        let held: PlaceCamera = serde_json::from_str(r#"{"box":[27.5,61.3,31.5,62.9],"eye":[0,4.36,5.97],"look":[1.01,0.015],"fov":35,
+            "north":{"eye":[0,5.765,7.877],"look":[0.654,0.0]}}"#).unwrap();
+        let near = |c: PlaceCamera, eye: [f32; 3], look: [f32; 2]| c.eye.iter().zip(eye).chain(c.look.iter().zip(look)).all(|(a, b)| (a - b).abs() < 0.001);
+        assert!(near(held.seen(62.9), [0., 4.36, 5.97], [1.01, 0.015]), "{:?}", held.seen(62.9));
+        assert!(near(held.seen(62.1), [0., 5.0625, 6.9235], [0.832, 0.0075]), "{:?}", held.seen(62.1));
+        assert!(near(held.seen(61.3), [0., 5.765, 7.877], [0.654, 0.]), "{:?}", held.seen(61.3));
+        assert_eq!((held.seen(70.).eye, held.seen(50.).eye), (held.seen(62.9).eye, held.seen(61.3).eye), "no further than its ends");
+        let plain: PlaceCamera = serde_json::from_str(r#"{"box":[0,0,2,2],"eye":[0,3,4],"look":[1,0],"fov":35}"#).unwrap();
+        assert_eq!(plain.seen(0.5), plain, "a box of one eye as before");
+        assert!(camera_in(&[plain], crate::Cell(1, 1)).is_some());
     }
 }

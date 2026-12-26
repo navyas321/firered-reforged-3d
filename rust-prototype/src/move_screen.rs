@@ -104,8 +104,12 @@ pub(super) fn tint_floor(pos: Vec3, forward: Vec3, at: f32, near: Vec3, far: Vec
 /// How many parts the ground's veil is cut into each way.
 const DRAPE: usize = 24;
 
+/// How far over the ground the darkening's ground part lies: over a floor a finger or two higher than the reckoned one (a Gym's
+/// tiles on the stage's plane), or its seams showed as light dots.
+const VEIL_LIFT: f32 = 0.04;
+
 /// The ground's veil laid over the ground as it is: the flat veil `floor` (`tint_floor`'s unit square) cut into `DRAPE` parts each
-/// way, every corner a finger over the ground under it (`height`). A flat veil through the Pokemon's feet lay under ground that rose,
+/// way, every corner `VEIL_LIFT` over the ground under it (`height`). A flat veil through the Pokemon's feet lay under ground that rose,
 /// and there the standing veil's lower edge showed as a straight dark line. The corners in the world and the triangles.
 pub(super) fn draped(floor: &Transform, height: &dyn Fn(f32, f32) -> f32) -> (Vec<[f32; 3]>, Vec<u32>) {
     draped_to(floor, height, None)
@@ -116,8 +120,6 @@ pub(super) fn draped(floor: &Transform, height: &dyn Fn(f32, f32) -> f32) -> (Ve
 /// flat one's length left a light strip short of it or lay twice as dark beyond it.
 pub(super) fn draped_to(floor: &Transform, height: &dyn Fn(f32, f32) -> f32, stands: Option<(Vec3, Vec3, f32)>) -> (Vec<[f32; 3]>, Vec<u32>) {
     let n = DRAPE + 1;
-    // The far line lies on the ground where a standing veil meets it: a finger over it, the two darkened that finger twice.
-    let lift = |row: usize| if row == DRAPE && stands.is_some() { 0.001 } else { 0.02 };
     // How long each line along the veil is, in the flat veil's own length.
     let reach: Vec<f32> = (0..n)
         .map(|i| {
@@ -132,7 +134,7 @@ pub(super) fn draped_to(floor: &Transform, height: &dyn Fn(f32, f32) -> f32, sta
             let mut share = 1.0_f32;
             for _ in 0..6 {
                 let p = near + step * share;
-                let p = Vec3::new(p.x, height(p.x, p.z) + lift(DRAPE), p.z);
+                let p = Vec3::new(p.x, height(p.x, p.z) + VEIL_LIFT, p.z);
                 share = (share + (deep - (p - pos).dot(forward)) / along).clamp(0.1, 2.);
             }
             share
@@ -142,7 +144,7 @@ pub(super) fn draped_to(floor: &Transform, height: &dyn Fn(f32, f32) -> f32, sta
         .map(|i| {
             let down = (i / n) as f32 / DRAPE as f32 * reach[i % n] - 0.5;
             let p = floor.transform_point(Vec3::new((i % n) as f32 / DRAPE as f32 - 0.5, down, 0.));
-            [p.x, height(p.x, p.z) + lift(i / n), p.z]
+            [p.x, height(p.x, p.z) + VEIL_LIFT, p.z]
         })
         .collect();
     let tris = (0..DRAPE * DRAPE)
@@ -152,6 +154,24 @@ pub(super) fn draped_to(floor: &Transform, height: &dyn Fn(f32, f32) -> f32, sta
         })
         .collect();
     (at, tris)
+}
+
+/// The whole darkening behind the battlers as one surface, corners in the world: the ground's part (`draped_to`, `floor`) up to the
+/// camera's depth `at`, and from that far line the standing wall, `size` metres up the view. Two sheets cut to the same line lay
+/// over each other there (that strip twice as dark) or fell short of each other (a light line); one surface shares the line's
+/// corners, so every ray of the view crosses it once.
+fn darkening(floor: &Transform, height: &dyn Fn(f32, f32) -> f32, pos: Vec3, rot: Quat, at: f32, size: f32) -> (Vec<[f32; 3]>, Vec<u32>) {
+    let (mut corners, mut tris) = draped_to(floor, height, Some((pos, rot * Vec3::NEG_Z, at)));
+    let (n, foot) = (DRAPE + 1, (DRAPE + 1) * DRAPE);
+    let up = rot * Vec3::Y * size;
+    let top = corners.len();
+    let tops: Vec<[f32; 3]> = corners[foot..].iter().map(|p| (Vec3::from(*p) + up).to_array()).collect();
+    corners.extend(tops);
+    for i in 0..n - 1 {
+        let (a, b, c, d) = ((foot + i) as u32, (foot + i + 1) as u32, (top + i) as u32, (top + i + 1) as u32);
+        tris.extend([a, b, c, b, d, c]);
+    }
+    (corners, tris)
 }
 
 /// The height of the flat veil `floor`'s own plane at a place of the world (the far stage's ground: nothing to follow).
@@ -349,7 +369,8 @@ fn sheet() -> StandardMaterial {
 /// is about a hundred thousandth of the distance, far less than the ground's veil is lifted.
 const VEIL_FIRST: f32 = -100.;
 
-/// The two veils of a darkening, one colour: the standing one and the ground's.
+/// The two meshes of a darkening, one colour: the quad in front of the view (or behind it, where no ground shows) and the one laid
+/// over the ground and up (`darkening`). One of them shows at a time.
 fn spawn_tint(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
     let quad = meshes.add(Rectangle::new(1., 1.));
     let material = materials.add(StandardMaterial { depth_bias: VEIL_FIRST, ..sheet() });
@@ -423,14 +444,15 @@ pub(super) fn update(
     let changed = key.is_some() && last.tint_key != key;
     last.tint_key = key;
     for (_, mut t, m, mesh, mut vis, on_ground) in &mut tint {
-        match (want.filter(|_| !on_ground || floor.is_some()), cam_pose) {
+        // Where there is ground to cover, the one surface over it and up; else the quad.
+        match (want.filter(|_| on_ground == floor.is_some()), cam_pose) {
             (Some(w), Some((pos, rot))) => {
                 if changed {
                     *t = match floor.filter(|_| on_ground) {
                         Some(lying) => {
                             // On the world the ground is not flat; the far stage's is the veil's own plane.
                             let height = |x: f32, z: f32| if battle_strip::world_battle() { scenery.ground(prefs.letsgo_scenery, &sim.game.map, x, z) } else { flat_under(&lying, x, z) };
-                            let (corners, tris) = draped_to(&lying, &height, Some((pos, rot * Vec3::NEG_Z, tint_at)));
+                            let (corners, tris) = darkening(&lying, &height, pos, rot, tint_at, size);
                             let (place, corners) = from_middle(lying.translation, corners);
                             let _ = meshes.insert(&mesh.0, veil_mesh((corners, tris)));
                             place
@@ -816,7 +838,7 @@ mod tests {
         let (at, tris) = draped(&lying, &height);
         assert_eq!((at.len(), tris.len()), ((DRAPE + 1) * (DRAPE + 1), DRAPE * DRAPE * 6));
         for p in &at {
-            assert!((p[1] - height(p[0], p[2]) - 0.02).abs() < 1e-4, "{p:?} is not a finger over its own ground");
+            assert!((p[1] - height(p[0], p[2]) - VEIL_LIFT).abs() < 1e-4, "{p:?} is not a finger over its own ground");
         }
         // It covers what the flat veil covered: the same four corners, seen from above.
         for (i, local) in [(0, [-0.5, -0.5]), (DRAPE, [0.5, -0.5]), ((DRAPE + 1) * DRAPE, [-0.5, 0.5]), ((DRAPE + 1) * (DRAPE + 1) - 1, [0.5, 0.5])] {
@@ -837,8 +859,37 @@ mod tests {
             for p in &at[(DRAPE + 1) * DRAPE..] {
                 let deep = (Vec3::from(*p) - pos).dot(forward);
                 assert!((deep - reach).abs() < 0.05, "rise {rise}: the far edge lies {deep} deep, not {reach}");
-                // On the ground itself there: lifted, it lay over the standing veil's foot and drew a dark line across the field.
-                assert!((p[1] - height(p[0], p[2])).abs() < 0.002, "rise {rise}: the far edge stands {} over the ground", p[1] - height(p[0], p[2]));
+                // Lifted as the rest: the wall starts on these corners, so nothing lies twice here (it did while two sheets met).
+                assert!((p[1] - height(p[0], p[2]) - VEIL_LIFT).abs() < 0.002, "rise {rise}: the far edge stands {} over the ground", p[1] - height(p[0], p[2]));
+            }
+        }
+    }
+
+    /// The light line, four pixels high over a Gym's floor, and the light dots at its tiles' seams: the darkening is one surface, and
+    /// every row of the view crosses it once over a floor 2 cm higher than the reckoned one too, the join included.
+    #[test]
+    fn every_row_of_the_view_is_darkened_once_over_a_floor_two_centimetres_high() {
+        let (pos, forward, reach) = (Vec3::new(1., 4., 9.), Vec3::new(0., -0.28, -0.96).normalize(), 12.);
+        let rot = Transform::IDENTITY.looking_to(forward, Vec3::Y).rotation;
+        let lying = tint_floor(pos, forward, reach, Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -2.2), 20.).unwrap();
+        let (corners, tris) = darkening(&lying, &|_, _| 0., pos, rot, reach, 20.);
+        for floor in [0., 0.02] {
+            for row in -500..=500 {
+                let ray = forward + rot * Vec3::Y * (row as f32 * 0.0005) + rot * Vec3::X * 0.0137;
+                let to_floor = if ray.y < 0. { (floor - pos.y) / ray.y } else { f32::MAX };
+                let crossed = tris.chunks(3).filter(|t| {
+                    let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(corners[t[k] as usize]));
+                    let (ab, ac, p) = (b - a, c - a, ray.cross(c - a));
+                    let det = ab.dot(p);
+                    if det.abs() < 1e-9 {
+                        return false;
+                    }
+                    let from = pos - a;
+                    let q = from.cross(ab);
+                    let (u, v, depth) = (from.dot(p) / det, ray.dot(q) / det, ac.dot(q) / det);
+                    u >= 0. && v >= 0. && u + v <= 1. && depth > 0. && depth < to_floor
+                });
+                assert_eq!(crossed.count(), 1, "floor {floor}, row {row}");
             }
         }
     }

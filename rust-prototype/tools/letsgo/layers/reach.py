@@ -121,8 +121,9 @@ def our_world(maps, zones, layers, targets, gone=frozenset()):
             cells |= {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
             cells |= {tuple(layer["cells"]["warp:%d,%d" % tuple(w["at"])]) for w in maps[layer["firered"]].get("warps", [])
                       if "warp:%d,%d" % tuple(w["at"]) in layer["cells"]}
+        gated = {tuple(c) for layer in by_zone[name] for g in layer.get("gates", []) for c in g["cells"]}
         for layer in by_zone[name]:
-            cells -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+            cells -= {tuple(b["cell"]) for b in layer.get("blocked", [])} - gated      # an open gate is walked, whatever a row walls there
             for n in maps[layer["firered"]].get("npcs", []):
                 ident = "npc:%d" % n["local_id"]
                 if ident in layer["cells"] and stays(n, gone) and (layer["firered"], n["local_id"]) not in targets:
@@ -294,8 +295,9 @@ def ways_closed(maps, zones, layers):
         width = len(place["tiles"][0])
         theirs = {(x, y) for y in range(len(place["tiles"])) for x in range(width) if not (place["cells"][y * width + x] >> 10) & 3}
         zone = zone_form.zone(zones[layer["zone"]])
-        ground = zone["walked"] | zone["water"] | {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
-        ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        gated = {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
+        ground = zone["walked"] | zone["water"] | gated
+        ground -= {tuple(b["cell"]) for b in layer.get("blocked", [])} - gated
         cells = {k: tuple(c) for k, c in layer["cells"].items()}
         moved = anchors.open_ways(place, cells, ground, cells["warp:%d,%d" % tuple(doors[0]["at"])], theirs, tuple(doors[0]["at"]), (), layer.get("trees", []))
         if moved:

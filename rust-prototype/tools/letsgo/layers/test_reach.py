@@ -38,6 +38,11 @@ def test_a_stair_a_made_wall_cuts_off_is_named():
     assert reach.doors_shut(maps, zones, layers, None) == []
     zones["g"]["cells"] = ["..#."]
     assert reach.doors_shut(maps, zones, layers, None) == [("gym", (3, 0), "not reached")]
+    zones["g"]["cells"] = ["...."]
+    layers[0]["blocked"] = [{"cell": [2, 0], "what": "wall"}]
+    assert reach.doors_shut(maps, zones, layers, None) == [("gym", (3, 0), "not reached")]
+    layers[0]["gates"] = [{"cells": [[2, 0]], "shut": True}]
+    assert reach.doors_shut(maps, zones, layers, None) == [], "the open gate is walked, walled by a row or not"
     del layers[0]["cells"]["warp:3,0"]
     assert reach.doors_shut(maps, zones, layers, None) == [("gym", (3, 0), "not laid")]
 

@@ -2,7 +2,7 @@
   {"event": "npc:5", "cell": [15, 11]},
   {"event": "npc:6", "cell": [16, 11]},
   {"event": "npc:7", "cell": [17, 11]},
-  {"event": "npc:9", "cell": [12, 10]},
+  {"event": "npc:9", "cell": [11, 9]},
   {"event": "npc:10", "cell": [13, 9]},
   {"walk": "PalletTown_ProfessorOaksLab_Movement_OakEnter", "actor": 4, "start": [6, 11],
    "why": "the map's own arrival script (ReadyOakForStarterScene) puts OAK at (6, 11) before the list is played; a map script table is not a command the walk reader follows, and from his template (6, 3) the list walks off the map"}
