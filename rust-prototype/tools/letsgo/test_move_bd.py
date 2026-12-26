@@ -288,3 +288,14 @@ def test_a_motion_config_neither_game_holds_holds_no_move_back_and_can_be_switch
         assert made.lacks(move, {}, {}) == ['unread PokemonSetAnimationConfig']
     finally:
         made.lg_particles.ON = on
+
+
+def test_every_pokemons_reset_by_brilliant_diamonds_name_is_read_and_can_be_switched_off():
+    move = bd.convert([command(97, 'DprPokemonMoveResetAll', place='0')], 237)
+    assert [(s['do'], s['at']) for s in move['steps']] == [('move_back_all', 97)] and move['unread'] == []
+    on = bd.lg_particles.ON
+    try:
+        bd.lg_particles.ON = on - {'move_reset_all'}
+        assert [u['code'] for u in bd.convert([command(97, 'DprPokemonMoveResetAll', place='0')], 237)['unread']] == ['DprPokemonMoveResetAll']
+    finally:
+        bd.lg_particles.ON = on

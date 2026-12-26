@@ -1842,3 +1842,10 @@ def test_the_sounds_companion_record_draws_nothing():
         assert made.lacks(move, {}, {}) == ['unread 0x79']
     finally:
         made.lg_particles.ON = on
+
+
+def test_a_models_config_starts_its_own_motion_where_the_state_names_it_at_that_frame():
+    steps = [{'do': 'model', 'at': 25, 'to': 90, 'handle': 4, 'file': 'made_cap.gfbmdl'},
+             {'do': 'model_clip', 'at': 44, 'to': 44, 'handle': 4, 'file': 'made_cap.gfbanmcfg'},
+             {'do': 'model_state', 'at': 44, 'to': 44, 'handle': 4, 'state': 'made_cap'}]
+    assert made.lacks({'steps': steps, 'unread': []}, {}, {'made_cap.gfbmdl': 'made/models/made_cap.glb'}) == []
