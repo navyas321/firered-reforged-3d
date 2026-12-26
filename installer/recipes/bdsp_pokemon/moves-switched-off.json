@@ -1,0 +1,7 @@
+{
+  "id": "moves-switched-off",
+  "areas": ["moves"],
+  "changes": "A part of a move's effect that Brilliant Diamond has switched off is left out",
+  "gains": "24 moves no longer show a flash, ring or sheet Brilliant Diamond does not draw",
+  "at": "2.2.2"
+}

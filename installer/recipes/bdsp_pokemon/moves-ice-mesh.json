@@ -1,0 +1,7 @@
+{
+  "id": "moves-ice-mesh",
+  "areas": ["moves"],
+  "changes": "Brilliant Diamond's ice stones are made with their rim of light",
+  "gains": "Hail's stones and the ice of Icicle Spear and Icy Wind are drawn as Brilliant Diamond draws them",
+  "at": "2.2.2"
+}
