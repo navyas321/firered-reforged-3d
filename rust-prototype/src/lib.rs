@@ -686,6 +686,9 @@ pub struct Map {
     /// taken sounds as a door (world_layer.rs).
     #[serde(skip)]
     pub warp_doors: Vec<Cell>,
+    /// A laid place keeps FireRed's answer to [`Map::open_sky`]: nothing of the border and tilesets that say it is left on the made ground.
+    #[serde(skip)]
+    pub laid_sky: Option<bool>,
     pub source: String,
     /// One height a cell, row by row, in tiles: a zone of the world (world_zone.rs). Empty for a place of world.json.
     #[serde(default)]
@@ -1063,6 +1066,7 @@ impl Map {
             metatile_attributes: None,
             dynamic_warps: Vec::new(),
             warp_doors: Vec::new(),
+            laid_sky: None,
             source: String::new(),
             heights: Vec::new(),
             cameras: Vec::new(),
@@ -1097,6 +1101,9 @@ impl Map {
     /// Under the open sky: out of doors by its type, on the sea, under the ground on a tileset drawn out of doors (Mt. Ember's
     /// summit), or with the sky for its border (the summit of Navel Rock, the roofs). FireRed's map type does not say it.
     pub fn open_sky(&self) -> bool {
+        if let Some(kept) = self.laid_sky {
+            return kept;
+        }
         const SECOND: u16 = 640;      // the first metatile of a map's second tileset
         let table = sky_table();
         let sky_tile = |&word: &u16| {
@@ -1500,6 +1507,7 @@ impl Map {
             first_layout: None,
             dynamic_warps: Vec::new(),
             warp_doors: Vec::new(),
+            laid_sky: None,
         }
     }
 }
