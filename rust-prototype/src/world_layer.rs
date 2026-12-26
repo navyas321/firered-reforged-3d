@@ -806,6 +806,12 @@ fn born_at_a_door(layer: &Layer, at: Cell) -> Option<Cell> {
     layer.cells.get(&event("warp", at)).copied()
 }
 
+/// The event cell `k` of a step line fires (lines.py `event_of` lays by the same). A line shorter than twice FireRed's gives each event its
+/// own row in order and the rows beyond are the last's; a longer one shares its cells out evenly.
+fn line_event(k: usize, events: usize, cells: usize) -> usize {
+    if events < cells && cells < 2 * events { k.min(events - 1) } else { k * events / cells }
+}
+
 /// One place of the actor data; `events` are the known pairs of the place's warps, signs, hidden items and `named` cells.
 fn lay_actors(map: &mut actors::Map, layer: &Layer, events: &[(Cell, Cell)]) {
     let person = |id: u16| layer.cells.get(&format!("npc:{id}")).copied();
@@ -825,10 +831,10 @@ fn lay_actors(map: &mut actors::Map, layer: &Layer, events: &[(Cell, Cell)]) {
     let mut lines = Vec::new();
     for coord in &mut map.coords {
         let id = event("trigger", coord.at);
-        // On a line, cell k of it is event `k * events / cells`'s own (FORM.md): each cell fires one script.
+        // On a line each cell fires one script, the one `line_event` names.
         let mine: Vec<Cell> = layer.triggers.iter().find_map(|t| {
             let e = t.events.iter().position(|e| *e == id)?;
-            Some(t.cells.iter().enumerate().filter(|(k, _)| k * t.events.len() / t.cells.len() == e).map(|(_, c)| *c).collect())
+            Some(t.cells.iter().enumerate().filter(|(k, _)| line_event(*k, t.events.len(), t.cells.len()) == e).map(|(_, c)| *c).collect())
         }).unwrap_or_default();
         match mine.split_first() {
             Some((first, rest)) => {
@@ -3002,7 +3008,7 @@ mod tests {
         let near = |a: Cell, b: Cell| (a.0 - b.0).abs() + (a.1 - b.1).abs();
         let mut wrong: Vec<String> = Vec::new();
         for (k, &player) in line.cells.iter().enumerate() {
-            let event = line.events[k * line.events.len() / line.cells.len()].as_str();
+            let event = line.events[super::line_event(k, line.events.len(), line.cells.len())].as_str();
             // (Oak's approach, his walk to the lab and the player's: FireRed's own offsets in field.json)
             let (approach, lead, follow) = match event {
                 "trigger:12,1" => (23870, 23889, 23933),
@@ -3101,7 +3107,7 @@ mod tests {
         laid.lay_actors(&mut data);
         let mut cells: Vec<(i32, &str)> = data.maps["town"].coords.iter().map(|c| (c.at.0, c.script.as_str())).collect();
         cells.sort();
-        assert_eq!(cells, [(1, "Left"), (2, "Left"), (3, "Right")], "cell k is event k * events / cells");
+        assert_eq!(cells, [(1, "Left"), (2, "Left"), (3, "Right")], "a line shorter than twice FireRed's: each event its own row in order, the rest the last's");
     }
 
     /// A place of our own (OWN_PLACES: the Safari Zone's meadow) has no script of FireRed's: the entry asks find none, instead of an
