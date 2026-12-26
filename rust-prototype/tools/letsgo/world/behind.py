@@ -67,14 +67,21 @@ def _parts(walked):
     return out
 
 
-def closed(cells, hid, need):
+def closed(cells, hid, need, people=()):
     """Those of `hid` to close on the rows `cells`, one at a time from the south: not one of `need` nor on the map's edge, none that parts two
-    needed or edge cells that were joined, none that takes a needed cell its last side to be faced from."""
+    needed or edge cells that were joined, none that takes a needed cell a way it had to it or its last side to be faced from. A way is one
+    over everything walked and, apart from that, one over land round the `people`: water is SURF's, and a person may not have moved."""
     walked = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c in '.~'}
     edge = {(x, z) for x, z in walked if x in (0, len(cells[z]) - 1) or z in (0, len(cells) - 1)}
-    anchors = (need | edge) & walked
     sides = lambda c, ground: [n for n in ((c[0] + dx, c[1] + dz) for dx, dz in NEAR) if n in ground]
-    joined = _parts(walked)
+    # (the piece of `ground` each thing is at or beside: one over water or under a person is faced from the land beside it)
+    touched = lambda n, ground, parts: {parts[s] for s in [n, *sides(n, ground)] if s in ground}
+    beside = {s for n in need for s in sides(n, walked)}      # a pocket two people share is a way between them
+    grounds = []
+    for ground in (walked, {(x, z) for x, z in walked if cells[z][x] == '.'} - set(people)):
+        anchors, parts = (need | edge | beside) & ground, _parts(ground)
+        held = {parts[a] for a in anchors}
+        grounds.append((ground, anchors, parts, {n: touched(n, ground, parts) & held for n in need}))
     out = set()
     for c in sorted(hid, key=lambda c: (-c[1], c[0])):
         if c not in walked or c in need or c in edge:
@@ -82,12 +89,22 @@ def closed(cells, hid, need):
         left = walked - {c}
         if any(sides(n, walked) and not sides(n, left) for n in need if abs(n[0] - c[0]) + abs(n[1] - c[1]) == 1):
             continue
-        now = _parts(left)
-        groups = {}
-        for a in anchors - {c}:
-            groups.setdefault(joined[a], set()).add(now[a])
-        if any(len(found) > 1 for found in groups.values()):
-            continue
-        walked, joined = left, now
-        out.add(c)
+        after = []
+        for ground, anchors, parts, had in grounds:
+            rest = ground - {c}
+            now = _parts(rest)
+            groups = {}
+            for a in anchors - {c}:
+                groups.setdefault(parts[a], set()).add(now[a])
+            if any(len(found) > 1 for found in groups.values()):
+                break
+            if any(g not in groups for gs in had.values() for g in gs):      # (a one-cell pocket two people share)
+                break
+            still = {n: {next(iter(groups[g])) for g in gs} for n, gs in had.items()}
+            if any(not found <= touched(n, rest, now) for n, found in still.items()):
+                break
+            after.append((rest, anchors - {c}, now, still))
+        else:
+            grounds, walked = after, left
+            out.add(c)
     return out

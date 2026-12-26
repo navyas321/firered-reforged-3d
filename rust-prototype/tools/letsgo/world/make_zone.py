@@ -2061,7 +2061,8 @@ def behind_houses(world, name, zone, rows):
     with open(DRESS, encoding='utf-8') as f:
         pitch = json.load(f)['views']['open'][0]
     hid = behind.hidden(houses, walked, lambda x, z: heights[z][x] / 100 if heights else 0.0, pitch)
-    return behind.closed(zone['cells'], hid, behind.needed(zone, layers))
+    people = {tuple(c) for layer in layers for k, c in layer.get('cells', {}).items() if k.startswith('npc:')}
+    return behind.closed(zone['cells'], hid, behind.needed(zone, layers), people)
 
 
 def buildings(zone, zones, pieces, log=print, warps=()):

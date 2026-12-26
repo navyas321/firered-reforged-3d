@@ -1,7 +1,13 @@
 """behind.py: a walked cell a house we placed hides is closed where FireRed needs no way through it."""
+import json
+import os
+
 import numpy as np
+import pytest
 
 import behind
+
+ROW = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'installer', 'recipes', 'letsgo_world', 'behind-houses-shut.json')
 
 # a wall two high across x 0..5 at z 3, seen from the south: FireRed's open-air camera looks 32 degrees down
 WALL = np.array([[[0, 0, 3], [5, 0, 3], [5, 2.6, 3]], [[0, 0, 3], [5, 2.6, 3], [0, 2.6, 3]]], float)
@@ -56,3 +62,56 @@ def test_every_door_person_sign_and_hidden_item_stays_reachable_as_it_was():
     assert shut and not shut & need
     for thing in need:
         assert reach(walked, thing) & need == reach(walked - shut, thing) & need
+
+
+def test_water_and_people_are_no_way_round_and_a_thing_keeps_each_way_it_had():
+    """2.2.1's first run: the Safari Zone's land ways were cut where water still joined them (the Flute's people came only after SURF), and
+    Cape Brink's hidden item was left its far side alone."""
+    water = ['#####', '.....', '.~~~.', '#####']
+    assert behind.closed(water, {(2, 1)}, set()) == set()
+    two = ['#####', '.....', '.....', '#####']
+    assert behind.closed(two, {(2, 1)}, {(2, 2)}, people={(2, 2)}) == set()
+    assert behind.closed(two, {(2, 1)}, {(2, 2)}) == {(2, 1)}      # a cell a way needs but nobody stands on is a way round
+    item = ['#####', '..#..', '#####']
+    assert behind.closed(item, {(1, 1)}, {(2, 1)}) == set()
+
+
+@pytest.mark.skipif(not os.environ.get('FIRERED_MADE_WORLD'), reason='no made world named')
+def test_on_the_row_s_places_every_door_person_sign_and_hidden_item_keeps_each_way_by_land_too():
+    """Every walked cell of the made places taken as hidden at once (more than any house hides): what FireRed has there, its ways among them
+    (doors and the map's edge), reaches what it reached, over everything walked and over land round the people."""
+    world = os.environ['FIRERED_MADE_WORLD']
+
+    def load(*parts):
+        with open(os.path.join(world, *parts), encoding='utf-8') as f:
+            return json.load(f)
+
+    def reaches(walked, thing, need):
+        seen = {c for c in [thing] + [(thing[0] + x, thing[1] + z) for x, z in behind.NEAR] if c in walked}
+        todo = list(seen)
+        for x, z in todo:
+            for c in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if c in walked and c not in seen:
+                    seen.add(c)
+                    todo.append(c)
+        return {n for n in need if n in seen or any((n[0] + x, n[1] + z) in seen for x, z in behind.NEAR)}
+
+    with open(ROW, encoding='utf-8') as f:
+        names = json.load(f)['areas']
+    lost = []
+    for name in names:
+        if not os.path.isfile(os.path.join(world, 'zones', name + '.json')):
+            continue
+        zone, layers = load('zones', name + '.json'), []
+        if os.path.isfile(os.path.join(world, 'layers', name + '.json')):
+            layer = load('layers', name + '.json')
+            layers = [layer] + layer.get('also', [])
+        need = behind.needed(zone, layers)
+        people = {tuple(c) for l in layers for k, c in l.get('cells', {}).items() if k.startswith('npc:')}
+        walked = {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c in '.~'}
+        need |= {(x, z) for x, z in walked if x in (0, len(zone['cells'][z]) - 1) or z in (0, len(zone['cells']) - 1)}
+        shut = behind.closed(zone['cells'], set(walked), need, people)
+        land = {(x, z) for x, z in walked if zone['cells'][z][x] == '.'} - people
+        for ground in (walked, land):
+            lost += [(name, thing) for thing in need if not reaches(ground, thing, need) - shut <= reaches(ground - shut, thing, need)]
+    assert not lost, lost[:12]
