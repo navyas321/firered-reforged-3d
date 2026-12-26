@@ -5658,3 +5658,30 @@ def test_the_healing_screens_pane_is_blended_and_no_other_faint_pane(tmp_path, n
     tex = folder(tmp_path / 'tex', dots=(239, 240, 239, 255))
     j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
     assert j['materials'][0]['alphaMode'] == mode
+
+
+@pytest.mark.parametrize('name', ['ball_sha', 'disp_sha', 'glass_case'])
+def test_the_healing_machines_ball_and_pane_hand_the_game_their_own_figures_uncut(tmp_path, name):
+    """The ball's program adds a rim to its picture and mixes that by its emission; the pane's lays a streak by the eye's direction. Both
+    figures go to the game as the file has them (a strength over 1 is not cut), for those two materials by name and for no other."""
+    shader = 'FieldObjectShader_Emission'
+    slots = {'ball_sha': ['HighlightMap', 'Texture01', 'EmissionMap'], 'disp_sha': ['HighlightMap', 'Reflection_tex', 'Texture01'],
+             'glass_case': ['HighlightMap', 'Reflection_tex', 'Texture01', 'EmissionMap']}[name]
+    values = {'Emissive_Intensity': 1.3, 'Reflection_Level': 0.7, 'Reflection_tex_size': 1.2}
+    colors = {'EmissionColor': [1.0, 0.4, 0.0], 'RimColor': [0.7, 0.1, 0.1]}
+    data = b''.join(struct.pack('<3f4B2f', x, y, 0.0, 204, 255, 253, 255, 0.25, 0.75) for x, y in ((100, 100), (200, 100), (100, 200)))
+    mesh = dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=[dict(type=0, fmt=0, count=3), dict(type=7, fmt=3, count=4), dict(type=3, fmt=0, count=2)], data=data)
+    pictures = [slot.lower() for slot in slots]
+    model = dict(textures=pictures, materials=[dict(name=name, shader=shader, maps=[(slot, i) for i, slot in enumerate(slots)], switches={}, values=values, colors=colors)],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh])
+    settings = [dict(name=name, shader=shader, switches={}, values=values, colors=colors, render={}, maps=[dict(slot=slot, picture=slot.lower(), sampler={}) for slot in slots])]
+    tex = folder(tmp_path / 'tex', **{p: (10 + 20 * i, 240, 239, 255) for i, p in enumerate(pictures)})
+    j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    lg = j['materials'][0]['extras']['lg']
+    named = lambda at: j['images'][j['textures'][lg['tex'][at]]['source']]['uri']
+    assert lg.get('ball') == ([1.3, 1.0, 0.4, 0.0] if name == 'ball_sha' else None)
+    assert lg.get('pane') == ([0.7, 1.2] if name == 'disp_sha' else None)
+    if name == 'ball_sha':
+        assert 'highlightmap' in named(5)
+    if name == 'disp_sha':
+        assert 'highlightmap' in named(5) and 'reflection_tex' in named(1)
