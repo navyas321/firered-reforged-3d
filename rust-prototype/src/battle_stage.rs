@@ -2751,6 +2751,7 @@ pub(super) fn sync(
         if state.decided || state.world.is_some() {
             state.decided = false;
             state.world = None;
+            state.outdoor = None;
         }
         battle_strip::set(None);
         battle_strip::set_world_battle(false);
@@ -2765,7 +2766,7 @@ pub(super) fn sync(
             .map(|m| zone_solid.as_ref().map_or_else(Default::default, |z| tall_cells(m, &z.beside)));
         let mut sight = None;
         state.world = world_frame(&p, &s, &scenery, &screen, &field, zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path()), &mut sight);
-        state.outdoor = sight.zip(state.world).map(|((sight, home_off), frame)| Outdoor { sight, floor: frame.origin.y, seen: HashMap::new(), taken: Vec::new(), home_off });
+        state.outdoor = sight.zip(state.world).map(|((sight, home_off, cleared), frame)| Outdoor { sight, floor: frame.origin.y, seen: HashMap::new(), taken: Vec::new(), home_off, cleared });
         if let Some(o) = state.outdoor.as_mut() {
             let eye = Layout::of(&screen).eye();
             o.taken.push((eye, o.home_off.clone()));
@@ -2889,7 +2890,7 @@ fn place_lifts(p: &Preferences, s: &Simulation, scenery: &models::Scenery, scree
 /// The strip of the world a battle at the player's place stands on (BS-2): the frame that lays the row on the ground RED stands on, turned
 /// to the nearest way (from the one the foe's person stands in, or the way RED faces) whose whole length is walkable, level and clear of
 /// solid scenery; None when the place is not outdoors or no turn fits (the far stage then, BS-3).
-pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Scenery, screen: &battle_screen::Screen, field: &field_screen::Field, zones: Option<&std::path::Path>, faces: &mut Option<(Sight, Vec<Vec3>)>) -> Option<Frame> {
+pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Scenery, screen: &battle_screen::Screen, field: &field_screen::Field, zones: Option<&std::path::Path>, faces: &mut Option<(Sight, Vec<Vec3>, Vec<Vec3>)>) -> Option<Frame> {
     use firered_native_prototype::Cell;
     battle_strip::set_home(None);
     battle_strip::set_aside([0.; 8]);
@@ -2920,7 +2921,8 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
         // (water counts as walked here: a rock in the sea is never taken away, it would leave a hole in the sheet)
         let kept = |x: i32, z: i32| map.terrain_walkable(Cell(x, z)) || map.water(Cell(x, z));
         let doors: Vec<(i32, i32)> = map.warps.iter().map(|w| (w.at.0, w.at.1)).collect();
-        let sight = sight_of(folder, &[drawn, beside].concat(), red, &kept, &doors);
+        let tall = |x: i32, z: i32| map.encounter_type(Cell(x, z)) == 1;
+        let sight = sight_of(folder, &[drawn, beside].concat(), red, &kept, &doors, &tall);
         // At sea the row's floor is the water's face, and its cells the open water on RED's level.
         // (the water's level: under RED on his ride, else of the cell he fishes)
         let fished = s.game.position.offset(s.game.facing);
@@ -2944,7 +2946,8 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
         *SEA_LEVEL.write().unwrap_or_else(std::sync::PoisonError::into_inner) = surface.filter(|_| found.is_some());
         eprintln!("[battle-strip] {} ({}): outdoor row {:?}", map.id, map.map_type, found);
         let off = found.as_ref().map_or_else(Vec::new, |row| row.off.iter().map(|id| sight.piece_at(*id)).collect());
-        *faces = Some((sight, off));
+        let cleared = found.as_ref().map_or_else(Vec::new, |row| sight.grass_on(&row.under));
+        *faces = Some((sight, off, cleared));
         return found.map(|row| {
             battle_strip::set_home(Some(row.eye));
             battle_strip::set_aside(row.aside);
@@ -3046,7 +3049,7 @@ pub(super) fn outdoor_row(red: Vec3, way: Vec2, double: bool, trainer: bool, mon
             if let Some((v, off)) = found {
                 let back = Quat::from_rotation_y(-frame.yaw) * (v.eye - frame.origin);
                 let moved = step != 0 || scale != 1. || v.eye != first.eye || aside != [0.; 8] || !off.is_empty();
-                return Some(Row { frame, eye: Vec3::new(back.x / scale, back.y, back.z / scale), aside, moved, off });
+                return Some(Row { frame, eye: Vec3::new(back.x / scale, back.y, back.z / scale), aside, moved, off, under: super::battle_sight::cells_under(&shown) });
             }
         }
     }
@@ -3062,6 +3065,8 @@ pub(super) struct Row {
     pub moved: bool,
     /// The pieces taken away for the home view (`Sight::piece_at`).
     pub off: Vec<u32>,
+    /// The cells the cast stands on: their tall grass is not drawn while the battle lasts.
+    pub under: Vec<(i32, i32)>,
 }
 /// How tall the foe's person is taken to be before his model says.
 const FOE_PERSON_HEIGHT: f32 = 1.6;
@@ -3074,6 +3079,8 @@ struct Outdoor {
     /// Each view found with pieces taken away: its eye in the world and where those stand.
     taken: Vec<(Vec3, Vec<Vec3>)>,
     home_off: Vec<Vec3>,
+    /// The tall grass under the cast, not drawn while the battle lasts.
+    cleared: Vec<Vec3>,
 }
 impl Outdoor {
     /// `first` (eye and look, in the stage's own frame) if it sees each of `shown` (feet in the world, height) and every one of
@@ -3129,10 +3136,14 @@ fn home_on_field(outdoor: Option<&mut Outdoor>, frame: Frame, home: (Vec3, Vec3)
 
 /// The faces a battle out of doors is asked against: each zone's own model, never hidden, and each piece by itself, hideable where
 /// `may_hide` says so.
-fn sight_of(folder: &std::path::Path, drawn: &[(String, firered_native_prototype::Cell)], about: Vec3, walkable: &dyn Fn(i32, i32) -> bool, doors: &[(i32, i32)]) -> Sight {
+fn sight_of(folder: &std::path::Path, drawn: &[(String, firered_native_prototype::Cell)], about: Vec3, walkable: &dyn Fn(i32, i32) -> bool, doors: &[(i32, i32)], grass: &dyn Fn(i32, i32) -> bool) -> Sight {
     let mut sight = Sight::default();
     for (model, at, faces) in firered_native_prototype::world_zone::solid_pieces(folder, drawn) {
         let at = Vec3::from(at);
+        if !model && grass(at.x.round() as i32, at.z.round() as i32) {
+            sight.add_grass(&faces, at, about);
+            continue;
+        }
         let hideable = !model && may_hide(&faces, at, walkable, doors);
         sight.add_piece(faces, at, about, hideable);
     }
@@ -3147,11 +3158,12 @@ pub(super) fn lens_pieces(
     mut pieces: Query<(Entity, &Transform, &mut Visibility), (With<super::zone_scene::ZonePiece>, Without<super::zone_scene::ZoneModel>, Without<SceneCamera>)>,
     mut hidden: Local<Vec<Entity>>,
 ) {
+    let cleared: &[Vec3] = state.outdoor.as_ref().map_or(&[], |o| &o.cleared[..]);
     let off: &[Vec3] = match (&state.outdoor, camera.single()) {
         (Some(o), Ok(eye)) => o.taken.iter().filter(|(at, _)| at.distance(eye.translation) < 1.5).min_by(|a, b| a.0.distance(eye.translation).total_cmp(&b.0.distance(eye.translation))).map_or(&[][..], |(_, off)| &off[..]),
         _ => &[],
     };
-    let want: Vec<Entity> = pieces.iter().filter(|(_, t, _)| off.iter().any(|p| p.distance(t.translation) < 0.01)).map(|(e, ..)| e).collect();
+    let want: Vec<Entity> = pieces.iter().filter(|(_, t, _)| off.iter().chain(cleared).any(|p| p.distance(t.translation) < 0.01)).map(|(e, ..)| e).collect();
     for e in hidden.iter().filter(|e| !want.contains(e)) {
         if let Ok((.., mut v)) = pieces.get_mut(*e) {
             *v = Visibility::Inherited;
@@ -4799,7 +4811,7 @@ mod tests {
         use super::{home_on_field, Frame, Outdoor, Sight, Stand, STAGE};
         let at = |x: f32, y: f32, z: f32| [STAGE.x + x, STAGE.y + y, STAGE.z + z];
         let wall = [[at(-0.8, 0., 3.), at(0.8, 0., 3.), at(0.8, 3., 3.)], [at(-0.8, 0., 3.), at(0.8, 3., 3.), at(-0.8, 3., 3.)]];
-        let mut o = Outdoor { sight: Sight::new(wall, STAGE), floor: STAGE.y, seen: Default::default(), taken: Vec::new(), home_off: Vec::new() };
+        let mut o = Outdoor { sight: Sight::new(wall, STAGE), floor: STAGE.y, seen: Default::default(), taken: Vec::new(), home_off: Vec::new(), cleared: Vec::new() };
         let home = (STAGE + Vec3::new(0., 1.5, 7.), STAGE + Vec3::new(0., 0.8, 0.));
         let shown = [(STAGE + Vec3::new(-0.5, 0., 0.), 1.), (STAGE + Vec3::new(0.5, 0., 0.), 1.)];
         let stands: Vec<Stand> = shown.iter().map(|(feet, height)| Stand { feet: *feet, height: *height, radius: 0.2 }).collect();
@@ -4807,6 +4819,28 @@ mod tests {
         let (eye, _) = home_on_field(Some(&mut o), Frame::STAGE, home, &shown);
         assert!(o.sight.sees(eye, &stands, &[], &[], o.floor, &[]), "seen from {eye}");
         assert_eq!(home_on_field(None, Frame::STAGE, home, &shown), home, "the arena keeps its home");
+    }
+
+    /// A battle on four grass cells: their tufts are not drawn while it lasts and all are drawn again after it.
+    #[test]
+    fn the_grass_under_the_cast_is_drawn_again_after_the_battle() {
+        use super::{lens_pieces, Outdoor, SceneCamera, Sight, StageState, STAGE};
+        use bevy::prelude::{App, Transform, Update, Visibility};
+        let mut app = App::new();
+        let under: Vec<Vec3> = (0..4).map(|i| STAGE + Vec3::X * i as f32).collect();
+        let mut state = StageState::default();
+        state.outdoor = Some(Outdoor { sight: Sight::default(), floor: STAGE.y, seen: Default::default(), taken: Vec::new(), home_off: Vec::new(), cleared: under.clone() });
+        app.insert_resource(state);
+        app.world_mut().spawn((SceneCamera, Transform::default()));
+        let mut spawn = |at: Vec3| app.world_mut().spawn((super::super::zone_scene::ZonePiece(0), Transform::from_translation(at), Visibility::Inherited)).id();
+        let pieces: Vec<_> = under.iter().copied().chain([STAGE + Vec3::Z * 3.]).map(&mut spawn).collect();
+        app.add_systems(Update, lens_pieces);
+        app.update();
+        let shown = |app: &App| pieces.iter().map(|e| *app.world().get::<Visibility>(*e).unwrap() != Visibility::Hidden).collect::<Vec<_>>();
+        assert_eq!(shown(&app), [false, false, false, false, true]);
+        app.world_mut().resource_mut::<StageState>().outdoor = None;
+        app.update();
+        assert_eq!(shown(&app), [true; 5]);
     }
 
     /// COMET PUNCH's blows landed out of the picture: at the hit of every class of path that strikes another, the one struck is in

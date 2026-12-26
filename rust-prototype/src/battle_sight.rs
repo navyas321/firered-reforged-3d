@@ -69,6 +69,27 @@ pub struct Sight {
     cells: HashMap<(i32, i32), Vec<u32>>,
     /// Where each hideable piece stands, from number 1 on.
     stands: Vec<Vec3>,
+    /// The tall-grass blocks standing on each cell, by their piece numbers.
+    grass: HashMap<(i32, i32), Vec<u32>>,
+}
+
+/// The cells a cast stands on: each cell whose square one's body reaches into.
+pub fn cells_under(cast: &[Stand]) -> Vec<(i32, i32)> {
+    let mut cells = Vec::new();
+    for one in cast {
+        let span = |v: f32| (v - one.radius).round() as i32..=(v + one.radius).round() as i32;
+        for x in span(one.feet.x) {
+            for z in span(one.feet.z) {
+                let near = |v: f32, c: i32| v.clamp(c as f32 - 0.5, c as f32 + 0.5) - v;
+                if near(one.feet.x, x).hypot(near(one.feet.z, z)) < one.radius {
+                    cells.push((x, z));
+                }
+            }
+        }
+    }
+    cells.sort_unstable();
+    cells.dedup();
+    cells
 }
 
 /// A refused shot is turned by this many degrees at a time, to nine of them either side.
@@ -112,6 +133,36 @@ impl Sight {
         self.add(faces, about, id);
     }
 
+    /// A piece of tall grass at `at`: one solid block over its cell, from its foot to its tuft top, which is not there for a cast
+    /// that stands on the cell (the grass is cleared under them for the battle).
+    pub fn add_grass(&mut self, faces: &[[[f32; 3]; 3]], at: Vec3, about: Vec3) {
+        let heights = faces.iter().flatten().map(|v| v[1]);
+        let (foot, top) = heights.fold((f32::MAX, f32::MIN), |(low, high), y| (low.min(y), high.max(y)));
+        if top <= foot {
+            return;
+        }
+        let cell = (at.x.round() as i32, at.z.round() as i32);
+        let corner = |x: f32, y: f32, z: f32| [cell.0 as f32 + x, y, cell.1 as f32 + z];
+        let side = |a: (f32, f32), b: (f32, f32)| [corner(a.0, foot, a.1), corner(b.0, foot, b.1), corner(b.0, top, b.1), corner(a.0, top, a.1)];
+        let lid = [corner(-0.5, top, -0.5), corner(0.5, top, -0.5), corner(0.5, top, 0.5), corner(-0.5, top, 0.5)];
+        let round = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)];
+        let quads = (0..4).map(|i| side(round[i], round[(i + 1) % 4])).chain([lid]);
+        self.stands.push(at);
+        let id = self.stands.len() as u32;
+        self.grass.entry(cell).or_default().push(id);
+        self.add(quads.flat_map(|q| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]), about, id);
+    }
+
+    /// The grass blocks on `cells`.
+    fn blocks_on(&self, cells: &[(i32, i32)]) -> Vec<u32> {
+        cells.iter().flat_map(|c| self.grass.get(c).into_iter().flatten().copied()).collect()
+    }
+
+    /// Where the tall-grass pieces on `cells` stand: what is not drawn while a cast stands there.
+    pub fn grass_on(&self, cells: &[(i32, i32)]) -> Vec<Vec3> {
+        self.blocks_on(cells).into_iter().map(|id| self.piece_at(id)).collect()
+    }
+
     /// Where the piece `id` (as `at_lens` names it) stands.
     pub fn piece_at(&self, id: u32) -> Vec3 {
         self.stands[id as usize - 1]
@@ -119,7 +170,8 @@ impl Sight {
 
     /// The hideable pieces with a face within `AT_LENS` of `eye`.
     pub fn at_lens(&self, eye: Vec3) -> Vec<u32> {
-        let mut found: Vec<u32> = self.ids_by(eye, eye, AT_LENS).filter(|id| self.of[*id as usize] != 0 && nearest(eye, &self.faces[*id as usize]).distance(eye) <= AT_LENS).map(|id| self.of[id as usize]).collect();
+        let grass: HashSet<u32> = self.grass.values().flatten().copied().collect();
+        let mut found: Vec<u32> = self.ids_by(eye, eye, AT_LENS).filter(|id| self.of[*id as usize] != 0 && !grass.contains(&self.of[*id as usize]) && nearest(eye, &self.faces[*id as usize]).distance(eye) <= AT_LENS).map(|id| self.of[id as usize]).collect();
         found.sort_unstable();
         found.dedup();
         found
@@ -188,15 +240,17 @@ impl Sight {
 
     /// `clear_with` with the pieces `off` taken away.
     pub fn clear_off(&self, view: View, shown: &[Stand], points: &[Vec3], bodies: &[Stand], floor: f32, off: &[u32]) -> bool {
-        self.sees(view.eye, shown, points, bodies, floor, off) && self.picture_free(view, off)
+        let off = [off, &self.blocks_on(&cells_under(shown))].concat();
+        self.sees(view.eye, shown, points, bodies, floor, &off) && self.picture_free(view, &off)
     }
 
     /// (a) and (b): the eye has room and sees what it must.
     pub fn sees(&self, eye: Vec3, shown: &[Stand], points: &[Vec3], bodies: &[Stand], floor: f32, off: &[u32]) -> bool {
-        if eye.y - floor < EYE_HEIGHT || self.near_off(eye, EYE_ROOM, off) {
+        let off = [off, &self.blocks_on(&cells_under(shown))].concat();
+        if eye.y - floor < EYE_HEIGHT || self.near_off(eye, EYE_ROOM, &off) {
             return false;
         }
-        self.sees_past(eye, shown, points, bodies, off)
+        self.sees_past(eye, shown, points, bodies, &off)
     }
 
     /// (b) alone.
@@ -221,8 +275,9 @@ impl Sight {
     /// not played.
     pub fn sweep(&self, frames: &[View], shown: &[Stand], points: &[Vec3], floor: f32) -> bool {
         let last = frames.len().saturating_sub(1);
+        let off = self.blocks_on(&cells_under(shown));
         frames.iter().enumerate().filter(|(i, _)| i % 6 == 0 || *i == last).all(|(i, v)| {
-            self.lens_stands(v.eye, floor) && self.sees_past(v.eye, shown, points, &[], &[]) && (i != 0 && i != last || self.picture_free_over(*v, floor))
+            self.lens_stands(v.eye, floor, &off) && self.sees_past(v.eye, shown, points, &[], &off) && (i != 0 && i != last || self.picture_free_over(*v, floor, &off))
         })
     }
 
@@ -230,12 +285,13 @@ impl Sight {
     /// the eye has room, ground under it and no face between it and the last frame's eye; its lines to each of `cast` pass every
     /// face and every other of `bodies`; and nothing stands close in the picture.
     pub fn shot(&self, frames: &[View], cast: &[Stand], bodies: &[Stand], floor: f32) -> bool {
+        let off = self.blocks_on(&cells_under(cast));
         frames.iter().enumerate().all(|(i, v)| {
             cast.iter().all(|one| PARTS.iter().all(|k| in_picture(*v, one.feet + Vec3::Y * one.height * *k)))
-                && self.lens_stands(v.eye, floor)
-                && (i == 0 || !self.crosses(frames[i - 1].eye, v.eye))
-                && self.sees_past(v.eye, cast, &[], bodies, &[])
-                && self.picture_free_over(*v, floor)
+                && self.lens_stands(v.eye, floor, &off)
+                && (i == 0 || !self.crosses_off(frames[i - 1].eye, v.eye, &off))
+                && self.sees_past(v.eye, cast, &[], bodies, &off)
+                && self.picture_free_over(*v, floor, &off)
         })
     }
 
@@ -253,8 +309,8 @@ impl Sight {
     }
 
     /// Whether any face that stands over the floor passes `test`.
-    fn over_floor(&self, a: Vec3, b: Vec3, by: f32, floor: f32, test: impl Fn(&[Vec3; 3]) -> bool) -> bool {
-        self.ids_by(a, b, by).any(|id| {
+    fn over_floor(&self, a: Vec3, b: Vec3, by: f32, floor: f32, off: &[u32], test: impl Fn(&[Vec3; 3]) -> bool) -> bool {
+        self.ids_by(a, b, by).filter(|id| !off.contains(&self.of[*id as usize])).any(|id| {
             let face = &self.faces[id as usize];
             face.iter().any(|v| v.y > floor + LEVEL) && test(face)
         })
@@ -262,15 +318,15 @@ impl Sight {
 
     /// (a) for a sliding lens: a low one (under `EYE_HEIGHT`) has nothing over the floor's level under it, a higher one has
     /// `EYE_HEIGHT` of air under it; and nothing but the floor is within `EYE_ROOM`.
-    fn lens_stands(&self, eye: Vec3, floor: f32) -> bool {
-        let under = |from: f32, to: f32| self.crosses(Vec3::new(eye.x, from, eye.z), Vec3::new(eye.x, to, eye.z));
+    fn lens_stands(&self, eye: Vec3, floor: f32, off: &[u32]) -> bool {
+        let under = |from: f32, to: f32| self.crosses_off(Vec3::new(eye.x, from, eye.z), Vec3::new(eye.x, to, eye.z), off);
         let risen = if eye.y - floor < EYE_HEIGHT { under(floor + EYE_ROOM, floor + LEVEL) } else { under(eye.y, eye.y - EYE_HEIGHT) };
-        eye.y > floor + LEVEL && !risen && !self.over_floor(eye, eye, EYE_ROOM, floor, |face| nearest(eye, face).distance(eye) <= EYE_ROOM)
+        eye.y > floor + LEVEL && !risen && !self.over_floor(eye, eye, EYE_ROOM, floor, off, |face| nearest(eye, face).distance(eye) <= EYE_ROOM)
     }
 
     /// `picture_free`, the floor itself apart.
-    fn picture_free_over(&self, view: View, floor: f32) -> bool {
-        picture(view).all(|to| !self.over_floor(view.eye, to, 0., floor, |face| through(view.eye, to, face)))
+    fn picture_free_over(&self, view: View, floor: f32, off: &[u32]) -> bool {
+        picture(view).all(|to| !self.over_floor(view.eye, to, 0., floor, off, |face| through(view.eye, to, face)))
     }
 }
 
@@ -542,6 +598,41 @@ mod tests {
         let near = vec![View { eye: Vec3::new(0., 1.5, 3.3), look: Vec3::new(0., 0., -0.5), lens: 42. }];
         assert_eq!(ring.choose(&[far.clone(), near], MIDDLE, &cast, &[], 0.), Some((1, 0.)), "the far clip is outside the walls all round");
         assert_eq!(ring.choose(&[far], MIDDLE, &cast, &[], 0.), None, "no untested view");
+    }
+
+    /// A tuft as the maker draws it: an upright card across its cell's middle, 0.5 high.
+    fn tuft(x: f32, z: f32) -> [[[f32; 3]; 3]; 2] {
+        quad(Vec3::new(x - 0.5, 0., z), Vec3::new(x + 0.5, 0., z), Vec3::new(x + 0.5, 0.5, z), Vec3::new(x - 0.5, 0.5, z))
+    }
+    fn meadow(cells: &[(i32, i32)]) -> Sight {
+        let mut sight = Sight::default();
+        for (x, z) in cells {
+            sight.add_grass(&tuft(*x as f32, *z as f32), Vec3::new(*x as f32, 0., *z as f32), Vec3::ZERO);
+        }
+        sight
+    }
+
+    #[test]
+    fn grass_under_the_cast_is_cleared_and_shown_past() {
+        let cast = [(-1., 3.), (0., 2.), (0., -2.), (1., -3.)].map(|(x, z)| Stand { feet: Vec3::new(x, 0., z), height: 0.7, radius: 0.3 });
+        let under = cells_under(&cast);
+        assert_eq!(under, [(-1, 3), (0, -2), (0, 2), (1, -3)]);
+        let sight = meadow(&under);
+        assert!(sight.shot(&[VIEW], &cast, &[], 0.), "over four grass cells, each cleared");
+        assert!(sight.clear(VIEW, &cast, &[], 0.), "and to the old test");
+        assert_eq!(sight.grass_on(&under).len(), 4, "the four pieces that are not drawn");
+        assert_eq!(sight.grass_on(&[(5, 5)]), Vec::<Vec3>::new());
+    }
+
+    #[test]
+    fn a_grass_cell_no_one_stands_on_is_solid_to_its_tuft_top() {
+        let cast = [mon(-2.2, 0.4)];
+        let low = View { eye: Vec3::new(0., 0.8, 3.), look: Vec3::new(0., 0., -2.), lens: 42. };
+        assert!(!meadow(&[(0, -1)]).shot(&[low], &cast, &[], 0.), "the line to his head goes through the block");
+        let patch = meadow(&[(1, 0)]);
+        // (a line beside the card, along it: only the block is in its way)
+        assert!(patch.crosses(Vec3::new(3., 0.3, 0.3), Vec3::new(-1., 0.3, 0.3)));
+        assert!(!patch.crosses(Vec3::new(3., 0.6, 0.3), Vec3::new(-1., 0.6, 0.3)), "over the tuft top");
     }
 
     /// Step 5: which pieces may go.
