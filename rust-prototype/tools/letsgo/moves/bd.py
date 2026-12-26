@@ -2,7 +2,7 @@
 the commands; load() takes them from the game's file through bdsp_unity."""
 import os
 
-from . import form
+from . import form, lg_particles
 
 LEFT = ('DummyLabel',)                                  # marks of the game's own tool: nothing to play
 # commands of Brilliant Diamond's own whose names say which kind they are: (kind, what is added)
@@ -54,6 +54,8 @@ def convert(commands, number):
             hits = [w for w in windows if w[1] > 0]
             continue
         same, more = ALSO.get(name, (name, {}))
+        if name == 'DprPokemonMoveResetAll' and 'move_reset_all' in lg_particles.ON:      # both Pokemon back, by its name
+            same = 'PokemonMoveResetAll'
         kind = form.BY_COMMAND.get(same)
         if kind is None:
             unread.append((name, at))

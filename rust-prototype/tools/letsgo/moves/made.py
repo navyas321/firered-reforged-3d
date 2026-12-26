@@ -1322,7 +1322,7 @@ def own_clip(step, steps):
     own = model['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0]
     if step['do'] == 'model_state':
         return step.get('state') == own
-    started = step['do'] == 'model_config' and any(s['do'] == 'model_state' and s.get('handle') == step.get('handle') and s['at'] == step['at']
+    started = step['do'] in ('model_config', 'model_clip') and any(s['do'] == 'model_state' and s.get('handle') == step.get('handle') and s['at'] == step['at']
                                                    and s.get('state') == own for s in steps)
     if model['at'] != step['at'] and not started:
         return False
