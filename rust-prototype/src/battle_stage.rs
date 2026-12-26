@@ -143,6 +143,12 @@ const FALLBACK_HEIGHT: f32 = 1.6;
 /// How far a person's body reaches from their feet, sideways.
 pub(super) const PERSON_RADIUS: f32 = 0.35;
 
+/// The height kept for a trainer (`Heads`): his head bone's, or higher where hair or a hat stands more than HEAD_TOP over it
+/// (`tops`, his drawn meshes' highest points), so that `trainer_height` reaches his very top (BUG-5e1a7b95).
+pub(super) fn tall_of(head: f32, tops: impl Iterator<Item = f32>) -> f32 {
+    tops.fold(head, |held, top| held.max(top - HEAD_TOP))
+}
+
 /// The trainer's height for its shots: its own head bone, else a grown person's.
 fn trainer_height(head: Option<f32>) -> f32 {
     head.map_or(FALLBACK_HEIGHT, |y| (y + HEAD_TOP).clamp(0.5, 4.))
@@ -1617,6 +1623,8 @@ const VERSUS_FOV_DEGREES: f32 = 9.9;
 const VERSUS_PLAYER_AT: f32 = 0.2;
 pub(super) const VERSUS_FEET_AT: f32 = 0.62;
 const VERSUS_FOE_AT: f32 = 0.74;
+/// The most of the picture's height a single foe stands: his feet at VERSUS_FEET_AT, his top 0.05 under the top edge.
+const VERSUS_TALLEST: f32 = 0.57;
 /// How far behind the player's trainer the versus camera stands, in metres.
 const VERSUS_BEHIND: f32 = 3.6;
 /// A double's: farther back, so the cap and back of RED (whose place is off to the side) are not the picture, and the eye is well clear of him.
@@ -1661,7 +1669,7 @@ pub(super) fn trainer_shot(view: super::battle_director::View, heights: [f32; 3]
         }
         // Behind the player's trainer, his back and cap near at the left, the foe's trainer (the middle of two) across from him at the right.
         View::Versus => {
-            let fov = VERSUS_FOV_DEGREES.to_radians();
+            let mut fov = VERSUS_FOV_DEGREES.to_radians();
             let (th, tw) = ((fov / 2.).tan(), (fov / 2.).tan() * aspect);
             let me = layout.person(0);
             let foe = middle;
@@ -1677,6 +1685,12 @@ pub(super) fn trainer_shot(view: super::battle_director::View, heights: [f32; 3]
                 foe_at = 0.97 - half / (((ez - foe.z) * 2. * tw).max(1e-3));
             }
             let (dz1, dz2) = (ez - me.z, ez - foe.z);
+            // A tall foe (hair, a hat) takes a wider lens from the same spot, so that he is whole from his top to his shoes above
+            // the line box.
+            if !layout.pair {
+                fov = fov.max(2. * (tallest / (VERSUS_TALLEST * 2. * dz2)).atan());
+            }
+            let (th, tw) = ((fov / 2.).tan(), (fov / 2.).tan() * aspect);
             // The eye's sideways place and the view's sideways slope that put the two at their places across the picture:
             // a point `dz` ahead and `x` across lands at 0.5 + ((x - eye) / dz - slope) / (2 tw).
             let (a, b) = ((player_at - 0.5) * 2. * tw, (foe_at - 0.5) * 2. * tw);
@@ -4722,6 +4736,30 @@ mod tests {
                 let (x0, x1) = across(&people[i]);
                 assert!(x0 > red.1 && x1 < 0.98, "versus {heights:?}: person {i} across {x0:.2} to {x1:.2}, RED {:.2} to {:.2}", red.0, red.1);
             }
+        }
+    }
+
+    /// BUG-5e1a7b95: SELPHY's hair and BLUE's spikes were cut by the top edge. Hair over the head bone counts in the height, and a
+    /// single foe of any height stands whole between the top edge and the line box.
+    #[test]
+    fn a_single_foe_of_any_height_is_whole_from_hair_to_shoes_in_the_challenge_shot() {
+        use super::super::battle_director::View;
+        assert_eq!(trainer_height(Some(tall_of(1.5, [0.9, 2.1].into_iter()))), 2.1, "hair over the bone");
+        assert_eq!(trainer_height(Some(tall_of(1.5, [1.55].into_iter()))), 1.5 + HEAD_TOP, "nothing higher than a head");
+        let layout = Layout { double: false, pair: false, frame: Frame::STAGE };
+        for tenths in 8..=30 {
+            let h = tenths as f32 / 10.;
+            let shot = trainer_shot(View::Versus, [1.7, h, h], layout);
+            let tan = (shot.fov / 2.).tan();
+            let forward = (shot.look - shot.eye).normalize();
+            let up = forward.cross(Vec3::Y).normalize().cross(forward);
+            let at = |p: Vec3| {
+                let v = p - shot.eye;
+                0.5 - v.dot(up) / v.dot(forward) / (2. * tan)
+            };
+            let middle = layout.foe_people();
+            let (feet, head) = (at(middle), at(middle + Vec3::Y * h));
+            assert!(head >= 0.03 - 1e-3 && feet <= 0.63, "{h}: from {head:.2} to {feet:.2}");
         }
     }
 
