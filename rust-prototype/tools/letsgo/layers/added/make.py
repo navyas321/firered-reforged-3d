@@ -203,11 +203,13 @@ def shut_rows(place, rows):
     for other in place.get("alt_layouts") or ():
         if len(other.get("cells", ())) == len(place["cells"]):
             held |= {(i % width, i // width) for i, c in enumerate(other["cells"]) if not c & 0x0C00}
+    # the water a boat lies on (two cells off its own, in its column) is drawn by the boat
+    hull = {(n["at"][0], n["at"][1] + d) for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith("SEAGALLOP") for d in (-2, -1, 1, 2)}
     out = []
     for x, y in sorted(wet, key=lambda c: (c[1], c[0])):
         if rows[y][x] != "~":
             continue
-        if any((x + a, y + b) in free for a, b in anchors.STEPS):
+        if (x, y) not in hull and any((x + a, y + b) in free for a, b in anchors.STEPS):
             out.append({"cell": [x, y], "what": "rock"})
         elif (x, y) not in held:
             out.append({"cell": [x, y], "what": BEHIND})
