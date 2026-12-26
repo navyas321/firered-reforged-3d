@@ -634,6 +634,8 @@ pub struct Actors {
     /// Which mark the player's emote shows (EMOTE_EXCLAMATION for a script's movement; EMOTE_SMILEY for the slot machines' effect).
     pub player_emote_kind: u8,
     last_moving: u16,
+    /// Those whose list in hand takes a step: they are leaving their cells, and no walk goes round them (`sets_off`).
+    leaving: Vec<u16>,
     /// Loaded from the exploration fixture (MAP SCENES off): the people move by their types, but no
     /// script moves, adds or removes them.
     pub fixture: bool,
@@ -921,6 +923,10 @@ impl Actors {
             0xff => Some(game.position),
             id => self.actors.iter().find(|a| a.object.local_id == u16::from(id) && a.present).map(|a| a.at),
         }
+    }
+    /// The list just given to `id` takes a step, or none: said with every list, ahead of the next one's way being laid.
+    pub fn sets_off(&mut self, id: u16, steps: bool) {
+        let _ = (id, steps, &self.leaving);
     }
     /// The cells of the other people who stand still and are seen: whom a scripted walk of `id` goes round on a made room.
     pub fn others_standing(&self, id: u16) -> Vec<Cell> {
@@ -1948,6 +1954,32 @@ mod tests {
             }
         }
         assert_eq!((game.position, actors.actors[0].at), (Cell(11, 3), Cell(12, 3)), "both walks done when the wait ends");
+    }
+
+    /// Pallet's lab door (12-26): OAK, given his step into it, still counted as standing under it, and RED was led round him.
+    #[test]
+    fn one_given_a_walk_no_longer_stands_in_another_s_way() {
+        use super::{Actor, Actors, Around, Object};
+        use crate::Cell;
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
+        let object = serde_json::from_value::<Object>(serde_json::json!({
+            "local_id": 1, "at": [5, 5], "movement": 8, "graphics": "0", "script": "0", "flag": 0, "trainer_type": 0, "trainer_sight": 0, "range": [0, 0], "elevation": 3
+        })).unwrap();
+        let mut actors = Actors::default();
+        actors.actors = vec![Actor::new(object, true, true)];
+        let mut game = crate::Game::new(&world, "pallet");
+        assert_eq!(actors.others_standing(0xff), vec![Cell(5, 5)]);
+        actors.apply_way(1, vec![Cell(1, 0)], &game);
+        actors.sets_off(1, true);
+        assert!(actors.others_standing(0xff).is_empty(), "he is leaving it");
+        let scripts = crate::field::Data::source();
+        for _ in 0..40 {
+            actors.tick(&scripts, &mut game, &Around { world: &world, frozen: true, selected: 0 }).unwrap();
+        }
+        assert_eq!(actors.others_standing(0xff), vec![Cell(6, 5)], "arrived, he stands again");
+        actors.apply_way(1, vec![crate::actors::turned(0x30)], &game);
+        actors.sets_off(1, false);
+        assert_eq!(actors.others_standing(0xff), vec![Cell(6, 5)], "a turn leaves no cell");
     }
 
     /// The same scene: `waitmovement 0` waited for the player, moved last, and BLUE's box opened while he was still out of the picture.
