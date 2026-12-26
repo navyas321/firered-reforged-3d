@@ -594,3 +594,22 @@ def test_particles_born_on_a_mesh_are_born_at_its_points_and_fly_out_along_them(
     assert got == [[-100.0, 200.0, 300.0, -1.0, 0.0, 0.0]]
     assert bd_particles.born_points(dict(shape, placementMode=1), [(1, 1, 1)], [(0, 1, 0)]) is None
     assert bd_particles.born_points(dict(shape, m_Rotation={'x': 90.0, 'y': 0.0, 'z': 0.0}), [(1, 1, 1)], [(0, 1, 0)]) is None
+
+
+def test_a_circle_with_a_thickness_of_one_bears_on_its_whole_disc():
+    """Unity's circle bears from the whole of it at `radiusThickness` 1 and from the rim alone at 0. Read as a rim for both,
+    a rain's drops and their splashes fell on a ring far round the field and none near the middle of it."""
+    from moves import bd_particles
+
+    def shaped(thickness):
+        flat = {'scalar': 1.0, 'minMaxState': 0, 'minScalar': 1.0}
+        t = {'startDelay': flat, 'lengthInSec': 1.0, 'looping': True, 'moveWithTransform': 0,
+             'InitialModule': {'startLifetime': flat, 'startSize': flat, 'startSpeed': flat, 'startRotation': flat,
+                               'gravityModifier': {'scalar': 0.0, 'minMaxState': 0, 'minScalar': 0.0}, 'maxNumParticles': 1000},
+             'EmissionModule': {'enabled': True, 'rateOverTime': flat, 'm_Bursts': []},
+             'ShapeModule': {'enabled': True, 'type': 10, 'radius': {'value': 15.0}, 'm_Scale': {'x': 1.0, 'y': 1.0, 'z': 1.0},
+                             'radiusThickness': thickness, 'arc': {'value': 360.0}}}
+        return bd_particles.emitter('drop', t)['shape']
+
+    assert shaped(1.0) == 'disc'
+    assert shaped(0.0) == 'circle'

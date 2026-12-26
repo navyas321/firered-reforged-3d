@@ -714,6 +714,9 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     if shape.get('enabled'):
         e['shape'] = SHAPES.get(shape.get('type', 0), 'point')
         arc = shape.get('arc', {}).get('value', 360.0)
+        # A circle of thickness 1 bears from all of it, not its rim alone (a rain's drops and splashes over the whole floor).
+        if e['shape'] == 'circle' and shape.get('radiusThickness', 1.0) >= 1:
+            e['shape'] = 'disc'
         if 0 < arc < 360:
             e['arc'] = _n(arc * 3.14159265 / 180)
         r = shape['radius']['value'] * UNIT
