@@ -569,6 +569,10 @@ enum Goal {
     At(String, Cell),
     /// `goal battle`: a battle was fought on the way.
     Battle,
+    /// `goal moved 3 0`: on the map he began on, that many cells from where he began (a remade room moves both).
+    Moved(i32, i32),
+    /// `goal beside viridian npc:4` (or a sign's script): next to that thing, wherever tonight's room has it.
+    Beside(String, String),
     /// `goal off victory_road`: on no map whose name begins so.
     Off(String),
     /// `goal not pewter_museum 11,6`: not on that cell, one the walk must not get to (the way there is to be shut).
@@ -2680,6 +2684,8 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
                     Some("var") => Goal::Var(hex(words.get(2))?, count(words.get(3))? as u16),
                     Some("off") => Goal::Off(name(words.get(2))?),
                     Some("battle") => Goal::Battle,
+                    Some("moved") => Goal::Moved(count(words.get(2))?, count(words.get(3))?),
+                    Some("beside") => Goal::Beside(name(words.get(2))?, name(words.get(3))?),
                     Some("not") => {
                         let cell = words.get(3).and_then(|c| c.split_once(',')).and_then(|(x, y)| Some(Cell(x.parse().ok()?, y.parse().ok()?)));
                         Goal::Not(name(words.get(2))?, cell.ok_or_else(|| format!("no cell: {raw}"))?)
@@ -2969,6 +2975,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     let mut stopped_at: Option<String> = None;
     let mut goals = Vec::new();
     let mut fought = false;
+    let start = place(&app);
     for (number, line) in lines.iter().enumerate() {
         fought |= battle_on(&app);
         match *line {
@@ -3101,6 +3108,23 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
             Goal::Var(v, n) => (state.events.var_get(*v) != Ok(*n)).then(|| format!("var 0x{v:x} is {:?}, not {n}", state.events.var_get(*v))),
             Goal::At(map, cell) => (at.0 != *map || at.1 != *cell).then(|| format!("he stands at {} {},{}, not {map} {},{}", at.0, at.1 .0, at.1 .1, cell.0, cell.1)),
             Goal::Battle => (!fought).then(|| "no battle was fought".to_owned()),
+            Goal::Moved(x, y) => (at.0 != start.0 || (at.1 .0 - start.1 .0, at.1 .1 - start.1 .1) != (*x, *y))
+                .then(|| format!("he went from {} {},{} to {} {},{}, not {x},{y} on", start.0, start.1 .0, start.1 .1, at.0, at.1 .0, at.1 .1)),
+            Goal::Beside(map, thing) => {
+                let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
+                let cell = match thing.strip_prefix("npc:") {
+                    Some(id) => {
+                        let id = id.parse().ok();
+                        field.actors.actors.iter().find(|a| a.present && Some(a.object.local_id) == id).map(|a| a.at)
+                    }
+                    None => sim.world.map(&at.0).signs.iter().find(|s| &s.script == thing).map(|s| s.at),
+                };
+                match cell {
+                    Some(c) if at.0 == *map && (at.1 .0 - c.0).abs() + (at.1 .1 - c.1).abs() == 1 => None,
+                    Some(c) => Some(format!("he stands at {} {},{}, not beside {map} {thing} at {},{}", at.0, at.1 .0, at.1 .1, c.0, c.1)),
+                    None => Some(format!("no {thing} stands on {}", at.0)),
+                }
+            }
             Goal::Off(name) => at.0.starts_with(name.as_str()).then(|| format!("he stands still at {} {},{}", at.0, at.1 .0, at.1 .1)),
             Goal::Not(map, cell) => (at.0 == *map && at.1 == *cell).then(|| format!("he got to {map} {},{}, which is to be shut", cell.0, cell.1)),
         };
@@ -3234,7 +3258,7 @@ fn a_walk_picks_the_pokemon_a_chooser_asks_for() {
 "steps": [{{"beat": "a party of two", "flags": [["FLAG_SYS_POKEMON_GET", "0x828"]]}}],
 "place": {{"map": "route5_daycare", "cell": [{}, {}], "facing": [{}, {}]}}}}}}}}"#, from.0, from.1, way.0, way.1)).unwrap();
     let spec = format!("{}#care", list.display());
-    let picked = walk(&spec, &bot_lines("choose 1\na\ntalk 30\ngoal var 0x8004 1\n").unwrap(), &on);
+    let picked = walk(&spec, &bot_lines("choose 1\na\ntalk 30\ngoal var 0x8004 1\ngoal beside route5_daycare npc:1\n").unwrap(), &on);
     let left = walk(&spec, &bot_lines("a\ntalk 30\ngoal var 0x8004 1\n").unwrap(), &on);
     match picked {
         End::Ran(_) => {}
@@ -3244,8 +3268,14 @@ fn a_walk_picks_the_pokemon_a_chooser_asks_for() {
     // `goal battle`: a walk that met none says so.
     std::fs::write(&list, r#"{"scenes": {"still": {"about": "a test", "steps": [], "place": {"map": "pallet", "cell": [10, 8], "facing": [0, 1]}}}}"#).unwrap();
     let quiet = walk(&format!("{}#still", list.display()), &bot_lines("wait 2\ngoal battle\n").unwrap(), &on);
-    std::fs::remove_file(&list).unwrap();
     assert!(matches!(&quiet, End::Failed(why) if why.contains("no battle")), "{quiet:?}");
+    let still = |goal: &str| walk(&format!("{}#still", list.display()), &bot_lines(&format!("wait 2\n{goal}\n")).unwrap(), &on);
+    let (stayed, gone) = (still("goal moved 0 0"), still("goal moved 1 0"));
+    let nobody = still("goal beside pallet npc:99");
+    std::fs::remove_file(&list).unwrap();
+    assert!(matches!(stayed, End::Ran(_)), "{stayed:?}");
+    assert!(matches!(&gone, End::Failed(why) if why.contains("went from")), "{gone:?}");
+    assert!(matches!(&nobody, End::Failed(why) if why.contains("no npc:99")), "{nobody:?}");
 }
 
 /// The story proof of 12-25 (17 scenes of Tanoby Key and Victory Road): the boulder brought to its switch was not in the player's way.
