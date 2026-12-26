@@ -1,0 +1,7 @@
+{
+  "id": "boulder-fields-in-rock",
+  "areas": "all",
+  "changes": "Rock cells that stood up as hedge take a boulder",
+  "gains": "FireRed's boulder fields are rocks, not green shrubs",
+  "at": "2.2.3"
+}
