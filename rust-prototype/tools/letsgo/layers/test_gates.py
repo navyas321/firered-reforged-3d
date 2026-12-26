@@ -241,3 +241,48 @@ def test_every_piece_the_layers_place_says_it_is_ours(tmp_path):
     got = json.loads(path.read_text(encoding="utf-8"))
     assert [g.get("ours") for g in got["gates"]] == [True, None]
     assert got["blocked"][0]["ours"] and got["also"][0]["doors_made"][0]["ours"] and got["also"][0]["pc"]["ours"]
+
+
+def _floor():
+    """A hall (rows 3 and 4) under two rooms, x 0..2 and x 6..8, each behind a door cell at (1, 2) and (7, 2)."""
+    hall = {(x, y) for x in range(9) for y in (3, 4)}
+    rooms = {(x, y) for x in (0, 1, 2, 6, 7, 8) for y in (0, 1)}
+    return hall | rooms | {(1, 2), (7, 2)}
+
+
+def test_a_key_door_takes_the_doorway_of_the_room_it_opens_in_fire_red():
+    ground = _floor()
+    # FireRed: the left room has the way on. Let's Go: the right one has it, so the left door goes to the right doorway though it is far.
+    said = gates.pair_doors({(1, 2): 601, (7, 2): 602}, ground, [((0, 0), "up")], [{(1, 2)}, {(7, 2)}], ground, [((8, 0), "up")])
+    assert said == {(1, 2): {"cells": [[7, 2]]}, (7, 2): {"cells": [[1, 2]]}}
+
+
+def test_rooms_that_read_the_same_are_told_by_place():
+    ground = _floor()
+    said = gates.pair_doors({(1, 2): 601, (7, 2): 602}, ground, [], [{(7, 2)}, {(1, 2)}], ground, [])
+    assert said == {(1, 2): {"cells": [[1, 2]]}, (7, 2): {"cells": [[7, 2]]}}
+
+
+def test_doors_are_paired_only_where_let_s_go_has_one_for_each():
+    ground = _floor()
+    assert gates.pair_doors({(1, 2): 601, (7, 2): 602}, ground, [], [{(1, 2)}], ground, []) == {}
+
+
+def test_a_doorway_is_the_door_s_cell_and_the_one_its_turn_reaches():
+    ground = {(x, y) for x in range(12) for y in range(12)} - {(11, 10)}
+    spots = [{"kind": "object", "model": "t_door01.gfbmdl", "cell": [9, 10], "turn": 0.0, "conditioned": True},
+             {"kind": "object", "model": "t_door01.gfbmdl", "cell": [11, 9], "turn": 90.0, "conditioned": True},
+             {"kind": "object", "model": "t_door02.gfbmdl", "cell": [3, 4], "turn": 0.0},
+             {"kind": "object", "model": "t_wall01.gfbmdl", "cell": [5, 5], "turn": 0.0, "conditioned": True}]
+    assert gates.doorways(spots, ground) == [{(8, 10), (9, 10)}, {(11, 8), (11, 9)}]
+
+
+def test_the_doorways_are_said_from_the_place_and_its_zone():
+    cells = ["".join("." if (x, y) in _floor() else "#" for x in range(9)) for y in range(5)]
+    door = lambda x: {"kind": "object", "model": "t_door01.gfbmdl", "cell": [x, 2], "turn": 0.0, "conditioned": True}
+    zone = {"cells": cells, "spots": [door(2), door(8)], "doors": [{"cells": [[8, 0]], "to": "z_up"}]}
+    place = {"warps": [{"at": [0, 0], "map": "up"}]}
+    opened = {(1, 2): {"flag": 601, "set": True}, (7, 2): {"flag": 602, "set": True}}
+    zone["cells"][2] = "#..####.."
+    said = gates.by_rooms(place, zone, opened, _floor(), {"up": ["z_up"]})
+    assert said == {(1, 2): {"cells": [[7, 2], [8, 2]]}, (7, 2): {"cells": [[1, 2], [2, 2]]}}

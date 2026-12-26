@@ -1,6 +1,7 @@
 """The six-places step run to its end on a made-up world and two made-up FireRed places."""
 import json
 
+import anchors
 import plan
 
 
@@ -488,3 +489,15 @@ def test_the_plan_keeps_two_rooms_things_apart_on_one_made_floor(tmp_path, monke
         return ["npc:1"]
     monkeypatch.setattr(plan.rooms, "keep_apart", moved)
     assert world(tmp_path).places["made_house"].anchored.cells["npc:1"] == (2, 1)
+
+
+def test_a_lone_thing_fire_red_has_on_a_table_is_drawn_at_the_table_s_height():
+    place = {"tiles": [[0] * 3], "cells": [0x400, 0, 0x400], "npcs": [{"local_id": 1, "at": [0, 0], "graphics": "OBJ_EVENT_GFX_ITEM_BALL"},
+                                                                     {"local_id": 2, "at": [1, 0], "graphics": "OBJ_EVENT_GFX_ITEM_BALL"},
+                                                                     {"local_id": 3, "at": [2, 0], "graphics": "OBJ_EVENT_GFX_ITEM_BALL"}]}
+    furniture = [{"name": "a/desk01", "cells": [[5, 5], [6, 5]], "at": [6.0, 0.65, 5.5]}, {"name": "a/bm_book01", "cells": [[7, 5]], "at": [7.5, 1.5, 5.5]},
+                 {"name": "a/carpet01", "cells": [[5, 5], [7, 5]], "at": [6.0, 0.01, 5.5]}]
+    cells = {"npc:1": (5, 5), "npc:2": (6, 5), "npc:3": (7, 5)}
+    # the one on FireRed's open floor stays there, and so does the one whose cell has no table
+    assert anchors.on_tables(place, cells, furniture, {}) == {"npc:1": [5.5, 0.65, 5.5]}
+    assert anchors.on_tables(place, cells, furniture, {"npc:1": [1, 2, 3]}) == {}

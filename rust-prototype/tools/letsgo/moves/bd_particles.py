@@ -165,6 +165,40 @@ KEYWORDS = frozenset(('_ALPHABLEND_ON', '_CASCADE_SINGLE', '_STRIPEENABLED_OFF',
                       '_SPHEREMAPENABLED_TEX1_OFF', '_SPHEREMAPENABLED_TEX2_OFF'))
 
 
+def component_picture(image, sx, sy, across=1, down=1):
+    """A card's picture as its component's scale shows it, cell by cell of a sheet of `across` by `down`: up to 1 that share of it
+    about its middle, above 1 the picture that many times from its lower left corner (as Unity lays a repeated picture), mirrored
+    below 0."""
+    from PIL import Image
+    if across * down > 1:
+        width, height = image.width // across, image.height // down
+        cells = [[component_picture(image.crop((c * width, r * height, (c + 1) * width, (r + 1) * height)), sx, sy)
+                  for c in range(across)] for r in range(down)]
+        wide, high = cells[0][0].size
+        sheet = Image.new(cells[0][0].mode, (wide * across, high * down))
+        for r, row in enumerate(cells):
+            for c, cell in enumerate(row):
+                sheet.paste(cell, (c * wide, r * high))
+        return sheet
+    width, height = image.size
+    wide, high = max(1, round(width * abs(sx))), max(1, round(height * abs(sy)))
+    left = (width - wide) // 2 if wide <= width else 0
+    top = (height - high) // 2 if high <= height else height - high      # above 1 the lower left stays put
+    out = Image.new(image.mode, (wide, high))
+    for x in range(0, wide, width) if wide > width else (-left,):
+        for y in range(high - height, -height, -height) if high > height else (-top,):
+            out.paste(image, (x, y))
+    if sx < 0:
+        out = out.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    return out.transpose(Image.Transpose.FLIP_TOP_BOTTOM) if sy < 0 else out
+
+
+def component_applies(mode, turn, sx, sy):
+    """Whether the component's scale is laid on the emitter's picture: cards, stretched cards and meshes (Unity's render modes 0, 1
+    and 4), unturned."""
+    return mode in (0, 1, 4) and not turn and sx != 0 and sy != 0
+
+
 def unknown_keywords(words):
     """What is said of the keywords the reader has no row for: a combiner by its name, any other as a keyword."""
     return {'combiner ' + w[len('_COMBINER_'):].lower() if w.startswith('_COMBINER_') else 'keyword ' + w.lstrip('_').lower()
@@ -913,6 +947,18 @@ def read(data, shared=(), images=None, grids=None):
                 made['sheet_of'] = raw          # its picture's name, for a card its own grid leaves open (made.open_cards)
             if raw and 'sheet grid' in made.get('unread', ()) and renderer.get('m_RenderMode') == 1:
                 made['grid_of'] = [raw, t['UVModule']['tilesX'], t['UVModule']['tilesY']]
+        part = turns.get(t['m_GameObject']['m_PathID'])
+        if part and picture and renderer and renderer.get('m_RenderMode') in (0, 1, 4) and (part[0] or (part[1], part[2]) != (1, 1)):
+            turn, sx, sy = part
+            sheet = t.get('UVModule') or {}
+            across, down = (sheet.get('tilesX', 1), sheet.get('tilesY', 1)) if sheet.get('enabled') else (1, 1)
+            if component_applies(renderer['m_RenderMode'], turn, sx, sy):
+                worn_as = '%s-part%g,%g' % (picture, sx, sy) + ('' if across * down == 1 else ',%dx%d' % (across, down))
+                if images is not None:
+                    images.setdefault(worn_as, component_picture(images[picture], sx, sy, across, down))
+                    picture = worn_as
+            else:
+                made['unapplied'] = True
         if fires(made):
             if mesh:
                 made['mesh'] = mesh

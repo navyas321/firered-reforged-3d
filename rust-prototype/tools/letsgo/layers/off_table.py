@@ -32,6 +32,20 @@ def off(place, layer, zone):
 
 LIES_ON = 'what the thing lies on'      # layers/plan.py's word for a cell the maker stands a table in (make_zone.LIES_ON)
 STEPS = ((1, 0), (-1, 0), (0, 1), (0, -1))
+# What FireRed's own picture shows under a thing: (the place's second tileset, the metatile on the thing's cell) -> the kind of stand the maker
+# lays (make_zone.STANDS). Read from the tiles: the Museum's amber on its display stand, the clipboards on their tables, the two gems on a
+# flat stone.
+KINDS = {('museum', 688): 'display_stand', ('pokemon_center', 669): 'round_table', ('generic_building_1', 297): 'table',
+         ('generic_building_1', 200): 'table', ('mt_ember', 852): 'stone_stand', ('navel_rock', 839): 'stone_stand'}
+
+
+def kind_of(place, ident):
+    """The kind of stand FireRed shows under person `ident` of `place`, or None."""
+    for n in place.get('npcs', []):
+        if n['local_id'] == ident and len(place.get('tilesets') or ()) > 1:
+            x, y = n['at']
+            return KINDS.get((place['tilesets'][1].split('/')[-1], place['cells'][y * len(place['tiles'][0]) + x] & 0x3FF))
+    return None
 
 
 def _whole(floor, cell):
@@ -90,12 +104,13 @@ def stand_under(world, maps):
             for ident, _, cell in off(place, layer, zone):
                 rows = layer.setdefault('blocked', [])
                 here = [b for b in rows if tuple(b['cell']) == cell]
-                if cell not in walked or any(b['what'] not in ('under',) for b in here):
+                kind = kind_of(place, ident)
+                if (cell not in walked and not kind) or any(b['what'] not in ('under',) for b in here):
                     continue
                 left = walked - {tuple(b['cell']) for b in rows}
-                if not here and (not _whole(left, cell) or any(cell in r and not left.intersection(r) - {cell} for r in _read_from(layer))):
+                if cell in walked and not here and (not _whole(left, cell) or any(cell in r and not left.intersection(r) - {cell} for r in _read_from(layer))):
                     continue
-                layer['blocked'] = [b for b in rows if tuple(b['cell']) != cell] + [{'cell': list(cell), 'what': LIES_ON}]
+                layer['blocked'] = [b for b in rows if tuple(b['cell']) != cell] + [dict({'cell': list(cell), 'what': LIES_ON}, **({'piece': kind} if kind else {}))]
                 stood.append('npc:%d' % ident)
             if stood:
                 said.append('%s: a stand is made under %s' % (layer['firered'], ', '.join(stood)))

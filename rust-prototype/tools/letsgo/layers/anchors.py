@@ -1150,6 +1150,22 @@ def _held(things, cells, holders, faults):
     return out
 
 
+def on_tables(place, cells, furniture, shown):
+    """A lone thing FireRed has on something (its cell is shut there) that no row of stand points or paper took: drawn at the height of
+    the table, desk or stand on its cell. -> {event: [x, y, z]} of those not in `shown`."""
+    width = len(place["tiles"][0])
+    out = {}
+    for n in place.get("npcs", []):
+        ident, (x, y) = "npc:%d" % n["local_id"], n["at"]
+        if ident in shown or ident not in cells or not str(n.get("graphics", "")).endswith(THINGS) or not (place["cells"][y * width + x] >> 10) & 3:
+            continue
+        tops = [f["at"][1] for f in furniture if "at" in f and re.search("table|desk|stand", f.get("name", "").split("/")[-1])
+                and list(cells[ident]) in [list(c) for c in f["cells"]] and ON_FLOOR <= f["at"][1] <= LIE]
+        if tops:
+            out[ident] = [cells[ident][0] + 0.5, max(tops), cells[ident][1] + 0.5]
+    return out
+
+
 def on_points(place, cells, furniture, faults=None):
     """Things FireRed sets in a row on one piece of furniture go onto that piece's own stand points, in the row's order, as many as it has:
     the points are its parts of one name (`ball_DUP`, `ball_DUP1`), each no more than two cells. They are still pressed from their own

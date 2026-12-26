@@ -65,7 +65,7 @@ def said(block):
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`), 'bend' (a distortion emitter, 0x908 = 1: it paints nothing and bends what is behind it).
 # A kind that is not here is read and changes nothing (a distortion emitter then keeps its move from being made).
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places'))
 # How far a distortion's shift reaches: the number its program adds to the projected place, in units of the game's world.
 BEND_REACH = 25.0
 
@@ -156,6 +156,13 @@ def places_of(block):
         if times != [1.0, 1.0]:
             one['times'] = times
         out.append(one)
+    return out if any(out) else None
+
+
+def read_places(where, vertex):
+    """`where` (`places_of`) with only the sets the vertex program `vertex` reads (each from its own place in the emitter's numbers,
+    0x2c0 + 0x50 k); None where it reads none that says a place, or no program is read."""
+    out = [one if vertex and 'buf6[%d]' % (0x2c0 + 0x50 * k) in vertex else {} for k, one in enumerate(where)]
     return out if any(out) else None
 
 
@@ -576,6 +583,10 @@ def read(data, world=False, spins=False, first_speed=False, places=False):
                 child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'])
             if places:
                 where = places_of(block)
+                # (a streak's program may read fewer sets than its block holds; a card's are taken as they stand)
+                if where and made.get('draw') == 'stretched':
+                    number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
+                    where = read_places(where, programs[number][0] if number < len(programs) else None)
                 if where:
                     made['places'] = where
                 if block[0x908] == 2:

@@ -72,6 +72,38 @@ def face(rest, scale, v, shifts):
                 eye={str(n + 1): at(x) for n, x in enumerate(v['eye'])}, mouth={str(n + 1): at(x) for n, x in enumerate(v['mouth'])})
 
 
+def layer_shift(rest, value):
+    """How far a layer's translate `value` lies from its resting one, in the layer picture's own coordinates (V up)."""
+    return [round(value[0] - rest[0], 4) + 0.0, round(value[1] - rest[1], 4) + 0.0]
+
+
+def iris_clips(v, rest):
+    """The motions that slide an eye's layer: {clip: dict(fps, keys=[[frame, du, dv]])} where the shift changes, keyed as Let's Go's `lg_eye`
+    is (V turned: the game's compose turns it back). v: `values` of the material's Layer1UVTranslate; rest: its translate at rest."""
+    out = {}
+    for name, seq in v['tracks'].items():
+        keys = []
+        for frame, value in enumerate(seq):
+            du, dv = layer_shift(rest, value)
+            shift = [du, -dv + 0.0]
+            if not keys or keys[-1][1:] != shift:
+                keys.append([frame] + shift)
+        if any(k[1] or k[2] for k in keys):
+            out[name] = dict(fps=round(v['fps'][name]), keys=keys)
+    return out
+
+
+def iris_record(covering, raws, layer_scale, layer_at, layer_wrap, under, lerp, tint, rows, row_h):
+    """`lg_eye`'s numbers for a baked eye (src/models/iris.rs): the eye picture is the baked cells without the layer, one row each under
+    the last. covering: bdsp_eyes.bake_layer's (au, bu, av, bv); raws: the raw (u, v) the triangles read; rows: (top texel, the layer's
+    translate that cell was baked with) each, the resting one first."""
+    au, bu, av, bv = covering
+    us, vs = [u for u, _ in raws], [v for _, v in raws]
+    return dict(scale=[au, -av], written=[bu, 1.0 - bv], range=[min(us), min(vs), max(us), max(vs)], layer_scale=list(layer_scale),
+                layer_translate=list(layer_at), wrap=[1, 1], layer_wrap=list(layer_wrap), under=bool(under), lerp=lerp, tint=list(tint),
+                add=[0.0, 0.0, 0.0], flip_v=True, row_h=row_h, rows=[[top] + layer_shift(layer_at, at) for top, at in rows])
+
+
 def block(parts):
     """The whole block from {material name: face(...)}; None where no material has a face."""
     if not parts:

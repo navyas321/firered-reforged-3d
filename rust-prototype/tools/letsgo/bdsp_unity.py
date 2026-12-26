@@ -303,6 +303,12 @@ def _pic(tex, img):
     return ey.Pic(tex.m_Name, img.size[0], img.size[1], list(img.getdata()), (ts.m_WrapU, ts.m_WrapV), ts.m_FilterMode)
 
 
+def _unity_wraps(tex):
+    """A Texture2D's wrap modes, U and V (Unity's numbers: 0 repeat, 1 clamp, 2 mirror, as the game's compose numbers them)."""
+    ts = tex.m_TextureSettings
+    return [ts.m_WrapU, ts.m_WrapV]
+
+
 def _gl_wrap(tex):
     ts = tex.m_TextureSettings
     for w in (ts.m_WrapU, ts.m_WrapV):
@@ -431,6 +437,7 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, raw_uv1, raw_
     if 'ColorUVTranslate' in anim and (ctx.get('eye') is not None or ctx.get('mouth') is not None):
         faces = bdsp_faces.values(anim['ColorUVTranslate'], ctx.get('clips', {}), ctx.get('eye'), ctx.get('mouth'),
                                   ctx.setdefault('sampled', {}))
+    iris = None
     closed, why = None, ('no eye clip' if ctx.get('eye') is None else 'clip does not move it' if not any(p in anim for p in UV_TRANSLATES)
                          else 'no shut cell, or it rests shut')
     if keyword:
@@ -454,9 +461,9 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, raw_uv1, raw_
         else:
             raise ValueError('%s: the layer reads UV set %r' % (name, flo['_Layer1UvIndex']))
         over = rest.get('Layer1OverLerpValue', flo['_Layer1OverLerpValue'])
-        bake = lambda at, lat: ey.bake_layer(_pic(tex, img), _pic(ltex, limg), cs, at, (lte['m_Scale']['x'], lte['m_Scale']['y']), lat,
-                                             [[raw_uv[v] for v in t] for t in raw_tris], bool(flo['_SwitchPriority']), over,
-                                             colours['_L1ConstantColor0'][:3], layer_tris)
+        bake = lambda at, lat, under=bool(flo['_SwitchPriority']), share=over: ey.bake_layer(
+            _pic(tex, img), _pic(ltex, limg), cs, at, (lte['m_Scale']['x'], lte['m_Scale']['y']), lat,
+            [[raw_uv[v] for v in t] for t in raw_tris], under, share, colours['_L1ConstantColor0'][:3], layer_tris)
         baked, cover = bake(ct, lt)
         uvs = [ey.baked_uv(uv, cover) for uv in raw_uv]
         # The other cells the material is asked to show (the shut one, and those its motions, blink and expressions name), one row each
@@ -465,14 +472,15 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, raw_uv1, raw_
         asked = dict(bdsp_faces.wanted(faces)) if faces else {}
         if shut:
             asked.setdefault(bdsp_faces.key(sb), sb)
-        cells, row_of = [baked], {}
+        cells, row_of, places = [baked], {}, [(ct, lt)]
         for k, at in asked.items():
             lat = sl if shut and k == bdsp_faces.key(sb) else lbase
             if bdsp_faces.key(at) == bdsp_faces.key(base) and lat == lbase:
                 row_of[k] = 0
                 continue
+            place = (te['m_Offset']['x'] + at[0], te['m_Offset']['y'] + at[1]), (lte['m_Offset']['x'] + lat[0], lte['m_Offset']['y'] + lat[1])
             try:
-                cell, _ = bake((te['m_Offset']['x'] + at[0], te['m_Offset']['y'] + at[1]), (lte['m_Offset']['x'] + lat[0], lte['m_Offset']['y'] + lat[1]))
+                cell, _ = bake(*place)
             except ValueError:
                 continue        # a place the sheet cannot be baked at: the face stays at rest for it
             if (cell.W, cell.H) != (baked.W, baked.H):
@@ -480,6 +488,7 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, raw_uv1, raw_
             row_of[k] = next((n for n, c in enumerate(cells) if c.px == cell.px), len(cells))
             if row_of[k] == len(cells):
                 cells.append(cell)
+                places.append(place)
         if shut and row_of.get(bdsp_faces.key(sb)) is None:
             why = 'cells differ'
         elif shut and row_of[bdsp_faces.key(sb)] == 0:
@@ -491,6 +500,20 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, raw_uv1, raw_
             if shut and row_of.get(bdsp_faces.key(sb)):
                 closed = shifts[bdsp_faces.key(sb)]
         png, wrap = ey.png_bytes(baked), (br.GL_CLAMP, br.GL_CLAMP)
+        # Faces, row 4: where a motion slides the layer, the game composes the eye again from the cells without it and the layer itself.
+        # (A layer read through a second UV set is not composed: the game's compose reads one.)
+        if 'Layer1UVTranslate' in anim and layer_tris is None:
+            slid = bdsp_faces.iris_clips(bdsp_faces.values(anim['Layer1UVTranslate'], ctx.get('clips', {}), None, None,
+                                                           ctx.setdefault('sampled', {})), lbase)
+            if slid:
+                bare = [bake(c, l, False, 0.0)[0] for c, l in places]
+                sheet = ey.stack_rows(bare)[0] if len(bare) > 1 else bare[0]
+                h = bare[0].H
+                gap = ey.GUTTER if len(bare) > 1 else 0
+                record = bdsp_faces.iris_record(cover, [raw_uv[v] for t in raw_tris for v in t], (lte['m_Scale']['x'], lte['m_Scale']['y']),
+                                                lt, _unity_wraps(ltex), bool(flo['_SwitchPriority']), over, colours['_L1ConstantColor0'][:3],
+                                                [(k * (h + gap), l) for k, (_, l) in enumerate(places)], h)
+                iris = dict(record=dict(record, clips=slid), picture=ey.png_bytes(sheet), layer=_png(limg))
         rec.update(baked='EY-1' if flo['_SwitchPriority'] else 'EY-2', layer=ltex.m_Name, layer_uv_set=int(flo['_Layer1UvIndex']), layer_lerp=over,
                    baked_size=[baked.W, baked.H])
     else:
@@ -528,6 +551,8 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, raw_uv1, raw_
         out['eye_closed'] = tuple(closed)
     if faces:
         out['face'] = bdsp_faces.face(base, cs, faces, shifts)
+    if iris:
+        out['iris'] = iris
     cache[key] = (out, uvs)
     return cache[key]
 

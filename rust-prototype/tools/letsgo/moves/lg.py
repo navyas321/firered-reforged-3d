@@ -77,6 +77,8 @@ def step(record):
         base['file'] = name
         # A particle's record holds five words after its path; the fifth is the frames the file has already run (a reading).
         words = timeline.words(record.params)
+        if record.op == 0x36 and len(words) > 66 and words[66]:        # the third: how it is drawn (0, the world's, is not said)
+            base['draw_type'] = _int(words[66])
         if record.op == 0x36 and len(words) > 68 and words[68]:
             base['ahead'] = _int(words[68])
     else:

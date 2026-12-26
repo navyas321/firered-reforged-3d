@@ -1,0 +1,7 @@
+{
+  "id": "moves-component-scale",
+  "areas": ["moves"],
+  "changes": "A move's card, streak or model part shows its picture at the size its own component says",
+  "gains": "Zap Cannon's and Mean Look's pictures repeat as Brilliant Diamond draws them",
+  "at": "2.2.2"
+}

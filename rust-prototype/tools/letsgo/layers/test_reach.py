@@ -162,3 +162,40 @@ def test_a_landing_in_a_pocket_behind_a_gate_is_told_from_one_on_open_floor():
 def test_no_made_landing_is_shut_in_by_gate_cells():
     _, _, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
     assert not shut_in(zones, layers)
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_every_way_from_the_museum_s_door_to_its_exhibits_crosses_the_ticket_line_at_the_counter():
+    """The story proof's pewter_museum-1 and AerodactylFossil (12-25 22:50): the line lay inside the front door, where the scene fired at once."""
+    with open(os.path.join(WORLD, "layers", "t003r0101.json"), encoding="utf-8") as f:
+        layer = json.load(f)
+    with open(os.path.join(WORLD, "zones", "t003r0101.json"), encoding="utf-8") as f:
+        rows = json.load(f)["cells"]
+    floor = {(x, y) for y, row in enumerate(rows) for x, c in enumerate(row) if c == "."} - {tuple(b["cell"]) for b in layer["blocked"]}
+    line = {tuple(c) for t in layer["triggers"] for c in t["cells"]}
+    seen, todo = set(), [(15, 11)]
+    while todo:
+        x, y = todo.pop()
+        if (x, y) in floor - line - seen:
+            seen.add((x, y))
+            todo += [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]
+    # The exhibits lie west of the line and north of the counter's row. A line keeps only the cells that part a way (close.trim_lines), so
+    # the two dead ends of the row's run beside the counter, (15, 7) and (17, 7), are walked and lead nowhere.
+    assert (15, 10) in seen and all(x >= 15 and y >= 7 for x, y in seen), sorted(seen)
+    walks = [w for w in layer["walks"] if "ApproachCounter" in w["label"] and w["ends"]]
+    people = {tuple(c) for k, c in layer["cells"].items() if k.startswith("npc:")}
+    ends = [tuple(e["to"]) for w in walks for e in w["ends"]]
+    assert ends and not [c for c in ends if c not in floor or c in people], ends
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_vermilion_s_cut_tree_stands_clear_of_ours_and_no_way_is_opened():
+    """A fir lay diagonal of the cut tree at (38, 27) and grew into it (a0bc4907): the gates hold without it."""
+    import held
+
+    data = os.path.join(WORLD, "..", "..", "..", "data")
+    _, maps, zones, layers = things.read(WORLD, data)
+    mine = [x for x in layers if x["firered"] == "vermilion"]
+    assert [39, 28] not in [b["cell"] for x in mine for b in x.get("blocked", [])]
+    found = held.leaks({"vermilion": maps["vermilion"]}, zones, mine, {"vermilion": set()}, [])
+    assert not {k: v[:3] for k, v in found.items() if v}

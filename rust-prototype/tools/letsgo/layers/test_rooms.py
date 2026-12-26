@@ -302,3 +302,14 @@ def test_an_item_ball_laid_in_the_other_room_does_not_cost_the_wall():
     floor = {(x, y) for x in range(7) for y in range(3)} - {(3, 0)}
     cells = {"warp:0,0": (0, 0), "warp:4,0": (6, 0), "npc:9": (0, 2)}
     assert rooms.walls(fr, cells, floor) and len(rooms.walls(fr, cells, floor)) <= 3
+
+
+def test_behind_a_key_door_the_room_s_own_things_go_in_and_the_hall_s_come_out():
+    """A hall with the way out and a room behind a key door that has no way of its own."""
+    fr = place(["...#...", ".......", "...#..."], [(0, 0)], [(1, (5, 1)), (2, (1, 2))])
+    walked = {(x, y) for x in range(7) for y in range(3)} - {(3, 0), (3, 2)}
+    cells = {"warp:0,0": (0, 0), "npc:1": (1, 1), "npc:2": (5, 1)}
+    doors = {(3, 1): {"cells": [[3, 1]]}}
+    assert rooms.own(fr, cells, walked, doors=doors) == ["npc:1", "npc:2"]
+    assert cells["npc:1"][0] > 3 and cells["npc:2"][0] < 3 and {cells["npc:1"], cells["npc:2"]} <= walked - {(3, 1)}
+    assert rooms.own(fr, cells, walked, doors=doors) == []
