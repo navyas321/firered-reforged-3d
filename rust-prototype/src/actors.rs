@@ -966,6 +966,10 @@ impl Actors {
     pub fn emote_of(&self, id: u16) -> u16 {
         self.actors.iter().find(|a| a.object.local_id == id && a.present).map_or(0, |a| a.emote)
     }
+    /// A SEAGALLOP that is shown and walking: a script sails it.
+    pub fn boat_walking(&self) -> Option<u16> {
+        self.actors.iter().find(|a| a.present && a.visible && a.task.is_some() && a.object.graphics.ends_with("SEAGALLOP")).map(|a| a.object.local_id)
+    }
     /// The person is walking a script's or the game's walk.
     pub fn moving(&self, id: u16) -> bool {
         self.actors.iter().any(|a| a.object.local_id == id && a.present && a.task.is_some())
