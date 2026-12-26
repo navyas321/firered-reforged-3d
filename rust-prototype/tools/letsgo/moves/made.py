@@ -566,14 +566,29 @@ def lay(files, infos, out_dir):
             if apart == (words or {}):
                 draw_picture(name, e, words, further, infos.get(name, {}), out_dir)
                 continue
-            # D-1713: a card the joined pictures would leave with a straight edge keeps its picture as without the join.
-            kept = copy.deepcopy(e)
+            # A card the joined pictures would leave with a straight edge (D-1713), where its own picture alone would not: the join
+            # is held within that picture.
+            alone = copy.deepcopy(e)
             draw_picture(name, e, words, further, infos.get(name, {}), out_dir)
             if card(e) and shows_at_border(name, e, out_dir):
-                draw_picture(name, kept, apart, further, infos.get(name, {}), out_dir)
-                if not shows_at_border(name, kept, out_dir):
-                    e.clear()
-                    e.update(kept)
+                draw_picture(name, alone, apart, further, infos.get(name, {}), out_dir)
+                if not shows_at_border(name, alone, out_dir):
+                    held_within(e, alone, out_dir)
+
+
+def held_within(e, alone, out_dir):
+    """The joined picture of `e` with its alpha held to twice that of `alone` (the same card without the join): the further picture
+    breaks the edge, and nothing shows where the first picture is clear."""
+    from PIL import Image, ImageChops
+    with Image.open(os.path.join(out_dir, e['picture']['file'])) as img:
+        joined = img.convert('RGBA')
+    with Image.open(os.path.join(out_dir, alone['picture']['file'])) as img:
+        first = img.convert('RGBA').getchannel('A').resize(joined.size)
+    joined.putalpha(ImageChops.darker(joined.getchannel('A'), ImageChops.add(first, first)))
+    rel = 'made/pictures/%s-held.png' % e['picture']['file'].rsplit('/', 1)[-1][:-len('.png')]
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    joined.save(os.path.join(out_dir, rel))
+    e['picture']['file'] = rel
 
 
 def bend_join(e, words, further, infos, out_dir):
