@@ -252,3 +252,15 @@ def test_the_order_of_a_bodys_turns_says_nothing_where_it_turns_about_one_axis_a
         made.lg_particles.ON = on
     two = bd.convert([order, turn(10, '0.000000,0.000000,-10.000000'), turn(20, '30.000000,0.000000,0.000000')], 7)
     assert made.lacks(two, {}, {}) == ['unread PokemonRotateOrder']      # two axes: which is turned first is not read
+
+
+def test_a_colour_change_of_one_particle_set_fades_that_set_alone():
+    move = bd.convert([command(82, 'ParticleColorChange', group=10, end=90, col='0.000000,0.000000,0.000000', alpha='0.000000', reset='0', move='0')], 7)
+    assert [(s['do'], s['handle'], s['alpha'], s['reset']) for s in move['steps']] == [('particle_colour', 10, 0, 0)]
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'particle_colour'}
+        assert made.lacks(move, {}, {}) == ['step particle_colour']
+    finally:
+        made.lg_particles.ON = on

@@ -3148,6 +3148,18 @@ mod tests {
     }
 
     #[test]
+    fn a_colour_change_of_one_set_multiplies_that_set_alone() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":60,"steps":[{"at":10,"to":20,"do":"particle_colour","handle":2,"colour":[0,0,0],"alpha":0,"reset":0}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        assert_eq!(m.set_colour(2, 5.), [1.; 4]);
+        assert_eq!(m.set_colour(2, 15.), [0.5; 4]);
+        assert_eq!(m.set_colour(2, 30.), [0.; 4]);
+        assert_eq!(m.set_colour(3, 30.), [1.; 4], "another set keeps its own");
+    }
+
+    #[test]
     fn a_particle_at_a_standing_spot_is_on_the_users_the_targets_or_between_them() {
         let at = |spot: u32| {
             let text = format!(r#"{{"format":1,"move":{{"rate":30,"end":60,"steps":[{{"at":0,"to":0,"do":"particle_spot","handle":2,"spot":{spot},"pos":[0,100,200]}}]}},"files":{{}}}}"#);
