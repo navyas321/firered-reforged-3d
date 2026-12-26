@@ -151,6 +151,10 @@ pub(super) struct Character {
     gliding: bool,
     /// The treading sway his rotation carries this frame (radians), taken off before the next turn is blended.
     sway: f32,
+    /// How far a treading person is from his standing stance (0) to the place of his treading clip (1).
+    floating: f32,
+    /// A tuber on water this frame: his swim ring's colour (swim::tube_of).
+    tube: Option<[f32; 3]>,
     /// How high the rider's origin stands above the player's cell (the mount's raise), metres: 0 when not riding.
     rider_lift: f32,
     /// Its hop, and how high that has it now (gait::Hopping: a hop cut short comes down, never in one frame).
@@ -228,11 +232,15 @@ pub(super) struct Model {
     ride_top: f32,
     /// How high the importer raised the model to stand it on the floor, metres (0 where it says none).
     lift_m: f32,
+    /// The mean height of the waist in the model's treading clip `Float`, metres (the importer's `float_waist_m`; 0 without it).
+    float_waist_m: f32,
     /// The model's longest side in metres at its own size, from the importer for a thing (0 when unknown): what a close view
     /// scales it by (exhibit.rs).
     extent: f32,
     /// The thing's own width, height and depth in metres, from the importer (zero when unknown).
     size: Vec3,
+    /// How high the walk carries it, metres; None where the importer measured nothing (a model that is not Let's Go's).
+    walk_low_m: Option<f32>,
 }
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
@@ -354,6 +362,9 @@ impl Catalog {
         self.entry(key).map_or(1.4, |m| m.idle_s)
     }
     /// How high the kind usually floats, in metres (0 on the ground).
+    pub(super) fn walk_low(&self, key: &str) -> Option<f32> {
+        self.entry(key).and_then(|m| m.walk_low_m)
+    }
     pub(super) fn float_height(&self, key: &str) -> f32 {
         self.entry(key).map_or(0., |m| m.float_m)
     }
@@ -2519,7 +2530,7 @@ pub(super) struct Playback {
     /// Idle, Walk, Run, then Attack (the physical clip), Hurt, Faint and Special (the special clip), and a person's
     /// Throw, LoseStart and Lose. A pack that lacks one uses the other attack clip, then its Idle (W-1, WS-3). A
     /// trainer's Idle is its BattleIdle where the model has it.
-    clips: [AnimationNodeIndex; 15],
+    clips: [AnimationNodeIndex; 16],
     current: usize,
     /// The model's riding motions by name (every clip called `Ride...`), and the one playing now (Character::ride).
     named: Vec<(String, AnimationNodeIndex)>,
@@ -2543,7 +2554,7 @@ fn mood_step(asked: &[&str], named: &[(String, AnimationNodeIndex)], riding: Opt
         _ => Mood::Over,
     }
 }
-const MOTIONS: [&str; 15] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow", "Sleep", "Sit"];
+const MOTIONS: [&str; 16] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow", "Sleep", "Sit", "Float"];
 /// A sleeping battler's own motion (Let's Go's kw21_sleepA, 19 kinds). A pack without one has its Idle in that place and the battler idles
 /// slowly instead (`sleep_motion`). (kw20_drowseA is not used: its pose has the eyes open, picture-checked.)
 const SLEEP: usize = 13;
@@ -2574,6 +2585,13 @@ pub(super) fn bow_clip_frame(f: f32) -> f32 {
 const TALK: usize = 11;
 /// A person's chair loop (Let's Go's fi0032_chairwait01_loop), played by one who is on a seat (BUG-e08b971d).
 const SIT: usize = 14;
+/// Let's Go's treading clip (the player character's `fi0160_float01_loop`, lent to the swimmers by Setup).
+const FLOAT: usize = 15;
+/// What a person who treads water plays in place of standing or walking: the treading clip, where his model has it. Talking, a
+/// battle and everything else keep their own motion.
+fn swim_motion(want: usize, treads: bool, has_clip: bool) -> usize {
+    if treads && has_clip && want < 3 { FLOAT } else { want }
+}
 /// The seat a person sits down on, of the height one stands at on a piece (`Scenery::stands`): a stool's pad or a chair's seat, not a bed or a floor cushion.
 fn seat_under(stand: f32) -> Option<f32> {
     (0.2..=0.6).contains(&stand).then_some(stand)
@@ -2884,6 +2902,7 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         scale: entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.) as f32,
         portrait_s: portrait_moment(entry),
         turn: turn_envelope(entry),
+        walk_low_m: entry["walk_low_m"].as_f64().map(|h| h.max(0.) as f32),
         throw_release: entry["throw_release"].as_f64().filter(|r| r.is_finite() && *r > 0.).map(|r| r as f32),
         attack_release: attack_release_of(entry),
         extent: entry["extent"].as_f64().filter(|e| e.is_finite() && *e > 0.).unwrap_or(0.) as f32,
@@ -2896,6 +2915,8 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         ride_speed: entry["ride_speed"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32,
         ride_top: entry["ride_top_m"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32,
         lift_m: entry["lift_m"].as_f64().filter(|l| l.is_finite()).unwrap_or(0.) as f32,
+        // (at the file's own size in the manifest)
+        float_waist_m: (entry["float_waist_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).unwrap_or(0.) * entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.)) as f32,
     }
 }
 /// The manifest's `attacks`: where the first physical and the first special attack clip let the move go (seconds into the clip).
@@ -3061,7 +3082,7 @@ fn idle_mode(role: Role, key: &str, catalog: &Catalog) -> u8 {
 
 /// One animation graph per kind and idle (battle, field or trainer's), shared by every model of it.
 #[derive(Resource, Default)]
-pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 15], Vec<(String, AnimationNodeIndex)>)>);
+pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 16], Vec<(String, AnimationNodeIndex)>)>);
 
 /// Gives the model's animation player its clips (Idle, Walk, Run, Attack, Hurt, Faint) and starts Idle.
 /// `field`: a roaming Pokemon idles with Let's Go's field idle when the importer chose it (D-36): fliers
@@ -3115,6 +3136,7 @@ fn attach_clips(
                 named("Bow").unwrap_or_else(|| base[0].clone()),
                 named("Sleep").unwrap_or_else(|| base[0].clone()),
                 named("Sit").unwrap_or_else(|| base[0].clone()),
+                named("Float").unwrap_or_else(|| base[0].clone()),
             ];
             // The riding motions (RD-6) follow the twelve, each under its own name.
             let mut ride: Vec<String> = gltf.named_animations.keys().filter(|n| n.starts_with("Ride") || n.starts_with("kw3")).map(|n| n.to_string()).collect();
@@ -3341,6 +3363,47 @@ mod sea_raft_tests {
     }
 }
 
+
+/// The drawn height of the model `key`, metres (a grown person's where there is no catalog, as in a test).
+fn drawn_height(catalog: Option<&Catalog>, key: &str) -> f32 {
+    catalog.map_or(1.65, |c| c.height(key)).max(0.5)
+}
+/// A tuber's swim ring: round him at his water line, turning, rising and falling with him.
+#[derive(Component)]
+pub(super) struct SwimTube {
+    owner: Entity,
+}
+/// One ring for every tuber drawn on water; it goes when he is no longer drawn there.
+pub(super) fn swim_tubes(
+    mut c: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    catalog: Option<Res<Catalog>>,
+    tubers: Query<(Entity, &Character, &Transform, &Visibility), Without<SwimTube>>,
+    mut tubes: Query<(Entity, &SwimTube, &mut Transform)>,
+) {
+    // (his water line, and the way he is turned)
+    let place = |root: &Character, at: &Transform| {
+        let line = drawn_height(catalog.as_deref(), &root.key) * firered_native_prototype::swim::TUBE_SINK;
+        Transform::from_translation(at.translation + at.rotation * Vec3::new(0., line, 0.)).with_rotation(at.rotation)
+    };
+    let afloat = |root: &Character, shown: &Visibility| root.swimming && root.tube.is_some() && *shown != Visibility::Hidden;
+    let mut worn = std::collections::HashSet::new();
+    for (ring, of, mut at) in &mut tubes {
+        match tubers.get(of.owner) {
+            Ok((_, root, owner, shown)) if afloat(root, shown) && worn.insert(of.owner) => *at = place(root, owner),
+            _ => c.entity(ring).despawn(),
+        }
+    }
+    for (e, root, at, shown) in &tubers {
+        let Some(colour) = root.tube.filter(|_| afloat(root, shown) && !worn.contains(&e)) else { continue };
+        let height = drawn_height(catalog.as_deref(), &root.key);
+        let (outer, thick) = (height * firered_native_prototype::swim::TUBE_RADIUS, height * firered_native_prototype::swim::TUBE_THICKNESS);
+        let mesh = meshes.add(Torus { minor_radius: thick * 0.5, major_radius: outer - thick * 0.5 });
+        let paint = materials.add(StandardMaterial { base_color: Color::srgb(colour[0], colour[1], colour[2]), perceptual_roughness: 0.45, ..default() });
+        c.spawn((SwimTube { owner: e }, Mesh3d(mesh), MeshMaterial3d(paint), place(root, at), bevy::light::NotShadowCaster));
+    }
+}
 pub(super) fn swim_rings(
     mut c: Commands,
     time: Res<Time>,
@@ -3348,6 +3411,7 @@ pub(super) fn swim_rings(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut stages: Local<Vec<(Handle<Mesh>, Handle<StandardMaterial>)>>,
     mut last: Local<HashMap<Entity, f32>>,
+    catalog: Option<Res<Catalog>>,
     swimmers: Query<(Entity, &Character, &GlobalTransform, &Visibility), Without<SwimRing>>,
     mut rings: Query<(Entity, &SwimRing, &mut Mesh3d, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
@@ -3373,7 +3437,8 @@ pub(super) fn swim_rings(
         if !wet(e) {
             continue;
         }
-        let every = if root.gliding { RING_EVERY * 0.5 } else { RING_EVERY };
+        // (a tuber sends one ring at a time, born round his swim ring)
+        let every = if root.tube.is_some() { RING_LIFE } else if root.gliding { RING_EVERY * 0.5 } else { RING_EVERY };
         let due = last.get(&e).map_or(now, |&t| t + every);
         if now + 1e-3 < due {
             continue;
@@ -3382,7 +3447,8 @@ pub(super) fn swim_rings(
         last.insert(e, if now - due < every { due } else { now });
         let p = at.translation();
         let (mesh, paint) = &stages[0];
-        c.spawn((SwimRing { owner: e, born: now }, Mesh3d(mesh.clone()), MeshMaterial3d(paint.clone()), Transform::from_xyz(p.x, root.water_y + 0.02, p.z), bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+        let wide = if root.tube.is_some() { (drawn_height(catalog.as_deref(), &root.key) * firered_native_prototype::swim::TUBE_RADIUS / RING_FROM).max(1.) } else { 1. };
+        c.spawn((SwimRing { owner: e, born: now }, Mesh3d(mesh.clone()), MeshMaterial3d(paint.clone()), Transform::from_xyz(p.x, root.water_y + 0.02, p.z).with_scale(Vec3::new(wide, 1., wide)), bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
     }
 }
 
@@ -3581,6 +3647,18 @@ pub(super) fn update(
                                     let stance = firered_native_prototype::swim::stance(surface, catalog.height(&root.key), now, f32::from(id));
                                     transform.translation.y = stance.y;
                                     root.water_y = surface;
+                                    // In the lent clip he is set by its waist; while he talks he stands as before. (One just drawn is
+                                    // there at once.)
+                                    let waist = catalog.0.get(&root.key).map_or(0., |m| m.float_waist_m);
+                                    // A tuber sits higher, in his ring, and never floats: known by FireRed's picture, not by the swimmer's model he wears.
+                                    root.tube = field.actors.actors.iter().find(|a| a.object.local_id == id).and_then(|a| firered_native_prototype::swim::tube_of(&a.object.graphics));
+                                    let waist = if root.tube.is_some() { 0. } else { waist };
+                                    let floats = waist > 0. && p.character_animation && talking != Some(id);
+                                    root.floating = if root.previous.is_none() { f32::from(u8::from(floats)) } else { firered_native_prototype::swim::blend(root.floating, floats, time.delta_secs()) };
+                                    transform.translation.y = firered_native_prototype::swim::float_y(stance.y, catalog.height(&root.key), waist, root.floating);
+                                    if root.tube.is_some() {
+                                        transform.translation.y += catalog.height(&root.key).max(0.5) * (firered_native_prototype::swim::SINK - firered_native_prototype::swim::TUBE_SINK);
+                                    }
                                     treading = Some(stance.roll);
                                 } else {
                                     transform.translation.y = surface - depth + firered_native_prototype::swim::bob(now, f32::from(id));
@@ -3596,11 +3674,18 @@ pub(super) fn update(
                         transform.rotation = if root.previous.is_none() { goal }
                             else { (transform.rotation * leaned).slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
                         root.swimming = treading.is_some();
+                        if !root.swimming {
+                            root.tube = None;
+                        }
                         root.sway = treading.unwrap_or(0.);
                         root.gliding = root.swimming && field.actors.moving(id);
                         if root.gliding {
                             // (leant about the water line, so that the chest stays where it was)
-                            let (lean, line) = (firered_native_prototype::swim::LEAN, catalog.height(&root.key) * firered_native_prototype::swim::SINK);
+                            let (height, waist) = (catalog.height(&root.key), catalog.0.get(&root.key).map_or(0., |m| m.float_waist_m));
+                            // (where the water lies over his feet: standing, or set by the waist in the treading clip)
+                            let line = if root.tube.is_some() { height * firered_native_prototype::swim::TUBE_SINK }
+                                else { -firered_native_prototype::swim::float_y(-height * firered_native_prototype::swim::SINK, height, waist, root.floating) };
+                            let lean = firered_native_prototype::swim::LEAN;
                             let phi = (facing.0 as f32).atan2(facing.1 as f32);
                             transform.translation.x -= line * lean.sin() * phi.sin();
                             transform.translation.z -= line * lean.sin() * phi.cos();
@@ -4109,6 +4194,8 @@ pub(super) fn update(
         let want = if root.motion == TALK && playback.clips[TALK] == playback.clips[0] { 0 } else { root.motion };
         let resting = rests(root.asleep, want, root.role);
         let want = if resting { sleep_motion(|m| playback.clips[m] != playback.clips[0]) } else { want };
+        // A treading person neither stands nor strides where his model has the treading clip.
+        let want = swim_motion(want, root.swimming && matches!(root.role, Role::Npc(_)), playback.clips[FLOAT] != playback.clips[0] && root.tube.is_none());
         if want != playback.current || got_off {
             // From standing into a walk over about 0.12 s, back to standing over about 0.15 s (BL-3183); the walk starts at
             // a moment a foot has just been planted.
@@ -4116,9 +4203,10 @@ pub(super) fn update(
             let duration = if !p.character_animation { Duration::ZERO }
                 else if field_clips && want == 0 { Duration::from_millis(150) }
                 else if field_clips { Duration::from_millis(120) }
+                else if want == FLOAT || playback.current == FLOAT { Duration::from_secs_f32(firered_native_prototype::swim::BLEND_SECS) }
                 else { Duration::from_millis(140) };
             let active = transitions.play(&mut player, playback.clips[want], duration);
-            if want < 3 || want == LOSE || want == POSE || want == TALK || want == SLEEP || want == SIT { active.repeat(); }
+            if want < 3 || want == LOSE || want == POSE || want == TALK || want == SLEEP || want == SIT || want == FLOAT { active.repeat(); }
             if (1..=2).contains(&want) && root.action.is_none() {
                 active.seek_to(catalog.0.get(&root.key).map_or(0., |m| m.plant[want]));
                 playback.phase = catalog.0.get(&root.key).and_then(|m| m.warp[want].as_ref().map(|w| w.phase_of(m.plant[want] / w.dur))).unwrap_or(0.);
@@ -4264,7 +4352,7 @@ mod ride_clock_tests {
         let node = AnimationNodeIndex::new(1);
         let mut player = AnimationPlayer::default();
         player.play(node).repeat().seek_to(at);
-        let playback = Playback { owner, clips: [node; 15], current: 0, named: vec![("RideIdle".to_owned(), node)], riding: Some("RideIdle".to_owned()), phase: 0. };
+        let playback = Playback { owner, clips: [node; 16], current: 0, named: vec![("RideIdle".to_owned(), node)], riding: Some("RideIdle".to_owned()), phase: 0. };
         world.spawn((player, playback)).id()
     }
 
@@ -4580,6 +4668,14 @@ pub(super) fn follower_ball(
 }
 
 impl Character {
+    /// A battle's own Pokemon (`Some(false)`) or one of the people behind them (`Some(true)`); None for anything else.
+    pub(super) fn stands(&self) -> Option<bool> {
+        match self.role {
+            Role::Battle(_) => Some(false),
+            Role::Trainer(_) => Some(true),
+            _ => None,
+        }
+    }
     /// What this model was stood for, and the person's local id where it is a person of the field (the drawn log).
     pub(super) fn stood_for(&self) -> (&'static str, Option<u16>) {
         match self.role {
@@ -4598,7 +4694,7 @@ impl Character {
         }
     }
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, water_y: 0., gliding: false, sway: 0., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, mood: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, in_light: false, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
+        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, water_y: 0., gliding: false, sway: 0., floating: 0., tube: None, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, mood: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, in_light: false, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -5023,6 +5119,13 @@ mod seated_tests {
         assert_eq!(seat_under(0.1), None, "a floor cushion");
         assert_eq!(seat_under(0.8), None, "a tall piece");
         assert_eq!(MOTIONS[SIT], "Sit");
+        assert_eq!(MOTIONS[super::FLOAT], "Float");
+        // A treading model with the clip plays it for standing and walking; talking keeps its own; without the clip nothing changes.
+        assert_eq!([0, 1, 2].map(|w| super::swim_motion(w, true, true)), [super::FLOAT; 3]);
+        assert_eq!(super::swim_motion(super::TALK, true, true), super::TALK);
+        assert_eq!((super::swim_motion(0, true, false), super::swim_motion(1, false, true)), (0, 1));
+        let lent = super::model_from_entry(&serde_json::json!({"key": "s", "file": "models/s/s.glb", "float_waist_m": 1.07}));
+        assert_eq!(lent.float_waist_m, 1.07);
     }
 
     #[test]
@@ -6174,6 +6277,31 @@ mod ring_tests {
     use super::*;
     use std::time::Duration;
 
+    /// Step 6: a tuber on water wears one ring at his water line that follows him; a swimmer wears none, and it goes when he is dry.
+    #[test]
+    fn a_tuber_on_water_wears_one_ring_that_follows_him() {
+        let mut app = app();
+        app.add_systems(Update, swim_tubes);
+        let boy = swimmer(&mut app, true, Visibility::Visible);
+        swimmer(&mut app, true, Visibility::Visible);
+        app.world_mut().get_mut::<Character>(boy).unwrap().tube = Some([0.52, 0.28, 0.72]);
+        let rings = |app: &mut App| app.world_mut().query_filtered::<&Transform, With<SwimTube>>().iter(app.world()).map(|t| t.translation).collect::<Vec<_>>();
+        for _ in 0..3 {
+            app.update();
+        }
+        let at = app.world().get::<Transform>(boy).unwrap().translation;
+        assert_eq!(rings(&mut app).len(), 1);
+        assert!((rings(&mut app)[0] - (at + Vec3::Y * 1.65 * 0.5)).length() < 1e-4);
+        app.world_mut().get_mut::<Transform>(boy).unwrap().translation.x += 2.;
+        app.update();
+        assert!((rings(&mut app)[0].x - (at.x + 2.)).abs() < 1e-4);
+        app.world_mut().get_mut::<Character>(boy).unwrap().swimming = false;
+        app.update();
+        app.update();
+        assert!(rings(&mut app).is_empty());
+    }
+
+
     fn app() -> App {
         let mut app = App::new();
         app.init_resource::<Time>().init_resource::<Assets<Mesh>>().init_resource::<Assets<StandardMaterial>>().add_systems(Update, swim_rings);
@@ -6182,7 +6310,7 @@ mod ring_tests {
     fn swimmer(app: &mut App, swimming: bool, shown: Visibility) -> Entity {
         let mut who = Character::new("tr0036_00_swimmerm", Role::Npc(1));
         (who.swimming, who.water_y) = (swimming, -0.5);
-        app.world_mut().spawn((who, GlobalTransform::from_xyz(3., -1.457, 4.), shown)).id()
+        app.world_mut().spawn((who, Transform::from_xyz(3., -1.457, 4.), GlobalTransform::from_xyz(3., -1.457, 4.), shown)).id()
     }
     fn run(app: &mut App, frames: usize) {
         for _ in 0..frames {

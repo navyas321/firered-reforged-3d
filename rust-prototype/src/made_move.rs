@@ -50,6 +50,8 @@ pub struct Step {
     pub erate: f32,
     pub on: u32,
     pub relative: u32,
+    /// `camera_twist`: the camera's roll in degrees.
+    pub twist: f32,
     pub rot: [f32; 3],
     pub visible: u32,
     pub colour: [f32; 3],
@@ -1394,10 +1396,23 @@ impl Made {
         self.steps.iter().rev().find(|s| s.what == "camera_shake" && s.at <= frame && frame < s.to)
     }
 
-    /// Whether the move has the camera at a frame: a shot of its own, or a shake of the one that stands.
+    /// The camera's roll about its view axis at `frame`, in degrees: each `camera_twist` glides from what stood to its own
+    /// figure over its frames, and `camera_reset` drops it (a reading: the glide is the record's length, and the sign).
+    pub fn roll(&self, frame: f32) -> f32 {
+        self.steps.iter().filter(|s| s.at <= frame).fold(0., |now, s| match s.what.as_str() {
+            "camera_twist" => {
+                let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+                now + (s.twist - now) * eased(s.ease, k)
+            }
+            "camera_reset" => 0.,
+            _ => now,
+        })
+    }
+
+    /// Whether the move has the camera at a frame: a shot of its own, a roll, or a shake of the one that stands.
     pub fn holds_camera(&self, frame: f32) -> bool {
         let at = self.camera(frame);
-        at.from.is_some() || at.to.is_some() || at.turn_from != [0.; 2] || at.turn_to != [0.; 2] || at.aim_from.is_some() || at.aim_to.is_some() || self.shake(frame) != 0.
+        at.from.is_some() || at.to.is_some() || at.turn_from != [0.; 2] || at.turn_to != [0.; 2] || at.aim_from.is_some() || at.aim_to.is_some() || self.shake(frame) != 0. || self.roll(frame) != 0.
     }
 
     /// The camera shake's axis bits at a frame.
@@ -2587,6 +2602,18 @@ mod tests {
         assert_eq!(at(&format!("{back},{}", file(1, "beam.ptcl", 1))), 90., "no file named for the hit: what stands on it, never past the move's end");
         assert_eq!(at(&format!("{back},{}", file(0, "a_hit.ptcl", 0))), 12., "a file on the user is no mark: the hit itself");
         assert_eq!(at(r#"{"at":30,"to":30,"do":"motion","who":1,"motion":16}"#), 30., "no knock back and no file: the target's hurt is the hit, and it blinks there");
+    }
+
+    #[test]
+    fn a_camera_twist_rolls_there_over_its_frames_and_back() {
+        let made = |steps: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":130,"steps":[{steps}]}},"files":{{}}}}"#)).expect("reads");
+        let m = made(r#"{"at":45,"to":112,"do":"camera_twist","twist":-10},{"at":120,"to":120,"do":"camera_twist","twist":0}"#);
+        for (frame, degrees) in [(44., 0.), (45., 0.), (78., -10. * 33. / 67.), (112., -10.), (119., -10.), (120., 0.)] {
+            assert!((m.roll(frame) - degrees).abs() < 1e-4, "frame {frame}: {}", m.roll(frame));
+        }
+        assert!(m.holds_camera(78.) && !m.holds_camera(44.) && !m.places_camera());
+        let dropped = made(r#"{"at":0,"to":0,"do":"camera_twist","twist":-10},{"at":20,"to":20,"do":"camera_reset"}"#);
+        assert_eq!((dropped.roll(10.), dropped.roll(20.)), (-10., 0.));
     }
 
     #[test]

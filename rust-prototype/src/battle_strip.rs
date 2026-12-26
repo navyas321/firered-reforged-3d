@@ -76,6 +76,32 @@ pub(super) fn lift(i: usize) -> f32 {
     if WORLD.load(Ordering::Relaxed) { f32::from_bits(LIFTS[i.min(7)].load(Ordering::Relaxed)) } else { 0. }
 }
 
+/// Where the home view's eye stands in the frame's own places when the search moved it (`battle_stage::outdoor_row`); unset: the
+/// wide view's own place.
+static HOME: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+static HOME_SET: AtomicBool = AtomicBool::new(false);
+pub(super) fn set_home(eye: Option<Vec3>) {
+    for (b, v) in HOME.iter().zip(eye.unwrap_or(Vec3::ZERO).to_array()) {
+        b.store(v.to_bits(), Ordering::Relaxed);
+    }
+    HOME_SET.store(eye.is_some(), Ordering::Relaxed);
+}
+pub(super) fn home_eye() -> Option<Vec3> {
+    HOME_SET.load(Ordering::Relaxed).then(|| Vec3::from_array(std::array::from_fn(|i| f32::from_bits(HOME[i].load(Ordering::Relaxed)))))
+}
+
+/// How far each place (battlers 0 to 3, then people 0 to 3) steps sideways in the frame off a lip, water or a face
+/// (`battle_stage::outdoor_row`); zero elsewhere.
+static ASIDE: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
+pub(super) fn set_aside(aside: [f32; 8]) {
+    for (b, v) in ASIDE.iter().zip(aside) {
+        b.store(v.to_bits(), Ordering::Relaxed);
+    }
+}
+pub(super) fn aside(i: usize) -> f32 {
+    f32::from_bits(ASIDE[i.min(7)].load(Ordering::Relaxed))
+}
+
 /// How much free ground lies behind the foe, in metres, up to the wall or furniture behind it: the backdrop's veil stands no farther
 /// (a wall nearer than the veil stayed light). Set with the lifts.
 static BACK_ROOM: AtomicU32 = AtomicU32::new(0x7f7f_ffff);
@@ -225,6 +251,15 @@ pub(super) const PASSES: [Pass; 6] = [
     Pass { level: LEVEL_STEP, half: [HALF_WIDTH_NARROW, HALF_WIDTH_DOUBLE_NARROW], front: REACH_FRONT_SHORT },
     Pass { level: LEVEL_STEP, half: [HALF_WIDTH_THIN, HALF_WIDTH_DOUBLE_THIN], front: REACH_FRONT_SHORT },
 ];
+
+/// Battles at sea (step 3): the highest a rock under the water's face may stand out of it for a row to be laid over its cell.
+pub(super) const SEA_ROCK_M: f32 = 0.2;
+/// The water finder: a cell is open water for a row when it is water on RED's level (`water`) and nothing stands more than SEA_ROCK_M
+/// over the `surface` at its middle (`near`: whether a face of anything comes within that far of a point).
+pub(super) fn open_water(x: i32, z: i32, surface: f32, water: &dyn Fn(i32, i32) -> bool, near: &dyn Fn(Vec3, f32) -> bool) -> bool {
+    const REACH: f32 = 0.15;
+    water(x, z) && !near(Vec3::new(x as f32, surface + SEA_ROCK_M + REACH, z as f32), REACH)
+}
 
 /// Whether the row laid by `frame` stands whole on `ground`.
 pub(super) fn fits(frame: Frame, double: bool, ground: &Ground, level: f32, narrow: bool) -> bool {
@@ -652,6 +687,16 @@ mod picture_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_water_is_water_with_no_rock_out_of_it() {
+        let water = |x: i32, _: i32| x < 3;
+        // (a rock in cell 1 whose top stands 0.6 over a surface at 2; one in cell 2 that stays 0.1 over it)
+        let tops = [(1_i32, 2.6_f32), (2, 2.1)];
+        let near = |p: Vec3, r: f32| tops.iter().any(|&(x, top)| (p.x - x as f32).abs() < 0.5 && p.y - r < top);
+        let open = |x| open_water(x, 0, 2., &water, &near);
+        assert_eq!([open(0), open(1), open(2), open(3)], [true, false, true, false]);
+    }
 
     /// A room whose largest free rectangle is too short for the row, and a narrower, longer stretch beside it that holds it: the row
     /// stands on that stretch, not on the far set.
