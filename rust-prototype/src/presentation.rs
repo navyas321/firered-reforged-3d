@@ -7145,6 +7145,18 @@ mod tests {
     /// The four ways the map tour turns the camera (ride_smoke's VIEWS n, e, s, w: the camera south, east, north and west of RED).
     const TOUR_ANGLES: [(&str, f32); 4] = [("n", 0.), ("e", std::f32::consts::FRAC_PI_2), ("s", std::f32::consts::PI), ("w", 3. * std::f32::consts::FRAC_PI_2)];
 
+    /// After a view the script framed for itself (the Center's machine), nobody who only moved in it is framed anew: the camera
+    /// is the one held when it began. The next script frames as ever.
+    #[test]
+    fn no_new_look_begins_after_a_framed_view_in_the_same_script() {
+        let mut viewed = false;
+        assert_eq!(walker_after(None, &mut viewed, false, true), None, "her words before it: nobody walked");
+        assert_eq!(walker_after(Some(1), &mut viewed, true, true), None, "the framed view");
+        assert_eq!(walker_after(Some(1), &mut viewed, false, true), None, "she speaks on: the held camera stays");
+        assert_eq!(walker_after(None, &mut viewed, false, false), None);
+        assert_eq!(walker_after(Some(3), &mut viewed, false, true), Some(3), "another script");
+    }
+
     #[test]
     fn who_walked_up_in_a_script_is_framed_once_he_speaks() {
         assert_eq!(talk_walker(Some(3), true, true), Some(3), "he walked up and speaks");
