@@ -3308,6 +3308,24 @@ mod tests {
         assert!((rolled.turn3.expect("a card of its own plane")[2] - std::f32::consts::FRAC_PI_2).abs() < 1e-4, "{:?}", rolled.turn3);
     }
 
+    /// A set's turn offset stands apart from its turn and is added to it, reached over the step's span (a reading).
+    #[test]
+    fn a_set_s_turn_offset_adds_to_its_turn_over_the_step_s_span() {
+        let made = |step: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[{{"at":0,"to":50,"do":"particle","handle":1,"file":"f"}},
+                  {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}}{step}]}},
+                  "files":{{"f":[{{"count":1,"life":60,"size":[1,1,1],"draw":"own","path":[[0,0,100,0]]}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let turn = r#",{"at":0,"to":0,"do":"particle_turn","handle":1,"rot":[0,0,30]}"#;
+        let offset = r#",{"at":0,"to":10,"do":"particle_turn_offset","handle":1,"rot":[0,0,60]}"#;
+        let roll = |step: &str, frame: f32| made(step).sprites(frame, anchor)[0].turn3.expect("a card of its own plane")[2];
+        assert!((roll(&format!("{turn}{offset}"), 20.) - std::f32::consts::FRAC_PI_2).abs() < 1e-4, "30 and 60 together");
+        assert!((roll(offset, 5.) - 30f32.to_radians()).abs() < 1e-4, "half way at half its span");
+    }
+
     #[test]
     fn a_step_can_make_particles_follow_turn_and_shake_them() {
         let emitter = r#"{"count":1,"life":100,"size":[50,50,50],"push":10,"direction":[0,0,1]}"#;

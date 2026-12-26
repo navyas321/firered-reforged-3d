@@ -522,3 +522,9 @@ def test_the_weathers_start_and_end_sequences_are_made_with_their_weather_step()
         with open(os.path.join(tmp, 'made', 'et001.json'), encoding='utf-8') as f:
             move = json.load(f)['move']
     assert [(s['do'], s['at'], s['weather']) for s in move['steps']] == [('weather', 20, 2)] and move['unread'] == []
+
+
+def test_a_particle_sets_turn_offset_is_read_as_a_turn_of_its_own():
+    move = bd.convert([command(15, 'ParticleRotateOffset', scale='-660.000000,400.000000,0.000000', relative='0', move='0')], 7)
+    assert [(s['do'], s['rot']) for s in move['steps']] == [('particle_turn_offset', [-660, 400, 0])]
+    assert made.lacks(move, {}, {}) == []
