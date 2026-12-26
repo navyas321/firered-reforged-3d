@@ -315,6 +315,38 @@ def test_two_sides_in_a_valley_share_every_row_point():
     assert edge(one) == edge(other) and len(edge(one)) == 6
 
 
+def test_a_cave_s_mass_is_not_brought_down_where_a_floor_at_its_own_height_ends():
+    """Seafoam B4F: the rock at an opening's side came down to the lower floor, and the ledge floor's corner stood over it as a white point."""
+    zone = _cave('....', '....', '....', '..##', '....', heights=[[100] * 4, [100] * 4, [75, 75, 100, 100], [25, 25, 0, 0], [0] * 4],
+                 floor=['gggg'] * 5, floor_kinds={'g': 'ground'})
+    got = made_ground.faces(zone, TOPS)
+    # the mass's own face starts at the floor's corner and runs south of it
+    assert any((2.0, 1.0, 3.0) in q and max(p[2] for p in q) > 3 for role, quads in got.items() if role != 'lid' for q in quads)
+
+
+def test_a_crest_that_faces_north_lays_the_cliff_s_lip_on_the_land():
+    """Sevault Canyon: the camera looks north, so a north face is never seen and its crest was a bare edge; Let's Go's own lip strip shows there."""
+    donor = dict(textures=[], materials=[dict(name='cliff03')])
+    wear = {'course_grass': (None, dict(whole=dict(a_profile(), material=0), half=None), 1.0)}
+    north = ([(1, 0.0, 2.0), (1, 1.0, 2.0)], [(0, 0.0, 2.0), (0, 1.0, 2.0)])
+    south = ([(0, 0.0, 4.0), (0, 1.0, 4.0)], [(1, 0.0, 4.0), (1, 1.0, 4.0)])
+
+    def points(side):
+        mesh = made_ground.model_of({'course_grass': [side]}, wear, donor)['meshes'][0]
+        return [(p[0] / 100, p[1] / 100, p[2] / 100) for p in struct.iter_unpack('<12f4B', mesh['data'])]
+    out = [p for p in points(north) if p[2] < 1.95]      # north of the crest's line, over the low side
+    assert out and all(p[1] > 0.95 for p in out) and min(p[2] for p in out) >= 1.83, 'the lip, lying out from the crest'
+    mesh = made_ground.model_of({'course_grass': [north]}, wear, donor)['meshes'][0]
+    at = points(north)
+    for poly in mesh['polys']:
+        for n in range(0, len(poly['faces']), 3):
+            a, b, c = (at[k] for k in poly['faces'][n:n + 3])
+            if min(a[2], b[2], c[2]) < 1.95:      # a triangle of the laid lip: its front looks up
+                u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+                assert u[2] * v[0] - u[0] * v[2] >= 0
+    assert not [p for p in points(south) if abs(p[2] - 4.0) > 0.01], 'a face the camera sees keeps its own lip'
+
+
 def test_a_side_beside_a_slope_follows_its_foot():
     bands = made_ground.banded([(0, 0.5, 2.0), (0, 1.5, 1.5)], [(1, 0.0, 2.0), (1, 1.5, 1.5)], [a_profile()])
     ends = {p[0]: [] for p in rows_of(bands)}

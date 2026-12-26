@@ -666,6 +666,10 @@ def faces(zone, tops, row=None):
         if not cave or half[q][1] != 'lid':
             return here
         round_ = [(a, b) for a in (vi - 1, vi) for b in (vj - 1, vj) if (a, b) in half]
+        # a floor at the mass's own height ends at this point: the mass stays up to it (brought down, the floor's corner stood alone over
+        # the sloped rock at an opening's side, a white point)
+        if any(half[o][1] not in ('lid', 'pit') and level(o, vj) >= here - EDGE for o in round_):
+            return here
         # a blank cell is open sky: the mass comes down to its height too, else its side stood open to it
         sky = [blank[a // 2, b // 2] for a in (vi - 1, vi) for b in (vj - 1, vj) if (a // 2, b // 2) in blank]
         return min([here] + sky + [level(o, vj) for o in round_ if half[o][1] != 'pit' and (o[0] // 2, o[1] // 2) not in upright])
@@ -953,7 +957,7 @@ def course_mesh(courses, wear):
     past = 1 + math.ceil(max([(line[0][2] + line[-1][2] - line[0][0] - line[-1][0]) / 2 for side in courses.get('course_cave', ()) for line in side], default=0))
     for role, sides_ in sorted(courses.items()):
         profiles = wear[role][1]
-        faces_, normals = [], {}
+        faces_, lips, normals = [], [], {}
         for side in sides_:
             left, right = side
             made = stacked(role, left, right)
@@ -980,7 +984,18 @@ def course_mesh(courses, wear):
                 # line two faces share, and lines that start at one point of an inside corner still differ (no level stripes)
                 feet = [[(side[i][0][k] + side[i][-1][k]) / 2 for k in range(3)] for i in (0, 1, 1, 0)] if role == 'course_cave' else None
                 faces_.append((q, rows, worn, along, made[band['course']], feet))
-        for q, rows, worn, along, profile, feet in faces_:
+                # the camera looks north: a face that looks north is never seen, and its lip with it. The lip's own band is laid again,
+                # turned out on its crest, where Let's Go's strip shows on a north edge
+                top = max(p[1] for p in q)
+                if (role != 'course_cave' and band['course'] == len(made) - 1 and n[2] < 0 and -n[2] >= abs(n[0])
+                        and (1 - rows[0]['up']) * made[-1]['high'] <= LIP_BAND):
+                    flat = math.hypot(n[0], n[2])
+                    turned = [(round(p[0] + n[0] / flat * (top - p[1]), 4), round(top - (top - p[1]) * LIP_FALL, 4),
+                               round(p[2] + n[2] / flat * (top - p[1]), 4)) for p in q]
+                    for p in set(turned):
+                        normals.setdefault(p, [n[0] / flat, 4.0, n[2] / flat])      # up and out, held to a side's limit below
+                    lips.append((turned, rows, worn, along, made[band['course']], None))
+        for q, rows, worn, along, profile, feet in faces_ + lips:
             for i, (p, row) in enumerate(zip(q, (rows[0], rows[0], rows[1], rows[1]))):
                 n = normals[p]
                 length = math.sqrt(sum(c * c for c in n)) or 1.0
@@ -1001,6 +1016,8 @@ def course_mesh(courses, wear):
     return dict(polys=[dict(material=m, faces=f) for m, f in sorted(polys.items())], attrs=attrs, data=bytes(data))
 
 
+LIP_BAND = 0.17      # cells under a crest that are its lip (made_edges.LIP and a hair)
+LIP_FALL = 0.25      # how far the laid-out lip falls, a cell of its width
 CUT_FOOT = 0.1      # a cut bank's side goes this far under the water
 
 
