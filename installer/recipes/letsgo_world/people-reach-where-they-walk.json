@@ -1,0 +1,28 @@
+{
+ "id": "people-reach-where-they-walk",
+ "areas": [
+  "birth_island_exterior",
+  "dotted_hole_sapphire_room",
+  "r020d0105_1",
+  "r025r0101",
+  "t001r0301",
+  "t003r0101",
+  "t006r0303",
+  "t009gym01",
+  "t011r0401",
+  "t011r0402",
+  "t011r0403",
+  "t011r0404",
+  "t011r0405",
+  "t011r0406",
+  "t011r0407",
+  "t011r0408",
+  "t011r0409",
+  "t011r0410",
+  "t011r0411",
+  "town010"
+ ],
+ "changes": "A person who walks to you ends on the side FireRed ends on, a door two cells deep has its room behind it, and none of this game's own people stands in the way of a scene",
+ "gains": "Silph Co.'s last floor can be finished, and scenes play with their people where they belong",
+ "at": "2.2.2"
+}
