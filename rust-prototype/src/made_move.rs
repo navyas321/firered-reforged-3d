@@ -383,6 +383,10 @@ pub struct Emitter {
     pub more_bursts: Vec<[f32; 2]>,
     #[serde(rename = "loop")]
     pub again: bool,
+    /// Brilliant Diamond: a looping system starts as if it had already played a loop (Unity's prewarm).
+    pub prewarm: bool,
+    /// Brilliant Diamond: the system's own limit of particles alive (0: none said, the guard `MOST`).
+    pub most: u32,
     pub colour: Vec<[f32; 4]>,
     /// The other end the picture mixes towards where it is dark (Let's Go: mixed by the picture, a reading).
     pub colour_2: Vec<[f32; 4]>,
@@ -1106,6 +1110,8 @@ fn trail(e: &Emitter, start: f32, frame: f32, last: f32, at: &dyn Fn(f32) -> [f3
 /// Nothing is fired after `last`.
 fn births(e: &Emitter, start: f32, frame: f32, last: f32, keep: f32) -> Vec<(u32, f32)> {
     let cycle = if e.again && e.duration > 0. { e.duration } else { f32::INFINITY };
+    // (a prewarmed loop began a loop and a life before it was asked for)
+    let start = if e.prewarm && cycle.is_finite() { start - e.duration - keep } else { start };
     let until = frame.min(last.max(start));
     let mut out = Vec::new();
     let mut c = if cycle.is_finite() { ((frame - start - keep) / cycle).floor().max(1.) as u32 - 1 } else { 0 };
@@ -1116,7 +1122,8 @@ fn births(e: &Emitter, start: f32, frame: f32, last: f32, keep: f32) -> Vec<(u32
         }
         let mut fire = |index: u32, born: f32, count: u32| {
             if born <= until && frame - born < keep {
-                out.extend((0..count).map(|i| (c * 100_000 + index + i, born)));
+                // (the loop's count goes round before the number would pass what holds it: only loops long gone come round)
+                out.extend((0..count).map(|i| ((c % 40_000) * 100_000 + index + i, born)));
             }
         };
         if e.count > 0. || (e.rate <= 0. && e.per_unit <= 0.) {
@@ -2054,7 +2061,7 @@ impl Made {
         let moved = along_path(&e.path, if follows { when } else { born } - s.at - e.delay);
         let mut own: [f32; 3] = std::array::from_fn(|a| {
             let speed = (out_of[a] * keeps + e.direction[a] * e.push) * kept + outward[a];
-            start[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + velocity[a] * age + from_middle[a] / far * e.radial * age
+            start[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + velocity[a] * keeps * age + from_middle[a] / far * e.radial * age
         });
         if orbit != [0.; 3] {
             own = tilted(own, orbit.map(|v| v * age));
@@ -2165,7 +2172,8 @@ impl Made {
         // Over the guard's count the emitter is thinned over all its ages: cut at the count, the oldest alone were kept, and no
         // particle was seen young.
         let living = fired.iter().filter(|(index, born)| frame - born < e.life * (1. - e.life_random * roll(s.handle, n as u32, *index, 0)) * e.stays()).count();
-        let share = MOST as f32 / living.max(MOST) as f32;
+        let most = if e.most > 0 { e.most as usize } else { MOST };
+        let share = most as f32 / living.max(most) as f32;
         for (index, born) in fired {
             // (the second chance is the turn about the shape: in equal parts, each particle takes the next)
             // (9, 11, 12, 16 to 18 and 20 are the turns: a part born with another takes that one's)
@@ -2174,7 +2182,7 @@ impl Made {
             let life = e.life * (1. - e.life_random * r(0));
             let age = frame - born;
             // A trail that does not go with its particle is seen until its tail reaches the particle's end.
-            if life <= 0. || age >= life * e.stays() || *alive >= MOST || (share < 1. && r(15) >= share) {
+            if life <= 0. || age >= life * e.stays() || *alive >= most || (share < 1. && r(15) >= share) {
                 continue;
             }
             *alive += 1;
@@ -4504,6 +4512,52 @@ mod tests {
         let turn = m.sprites(0., anchor)[0].turn3.expect("a whole turn");
         let x = tilted([1., 0., 0.], turn);
         assert!(x[0].abs() < 1e-3 && (x[1].abs() - 1.).abs() < 1e-3 && x[2].abs() < 1e-3, "{x:?}");
+    }
+
+    /// One `brilliant` emitter whose step never ends.
+    fn standing(emitter: &str) -> Made {
+        let text = r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":1e9,"steps":[{"at":0,"to":1e9,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[EMITTER]}}"#;
+        Made::parse(&text.replace("EMITTER", emitter)).expect("the made-up move reads")
+    }
+
+    fn alive(made: &Made, frame: f32) -> usize {
+        made.sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).len()
+    }
+
+    const RAIN: &str = r#""count":6,"every":1,"duration":2,"life":60,"loop":true,"size":[1,1,1]"#;
+
+    /// An emitter keeps the system's own limit where its file says one, and the guard where it does not.
+    #[test]
+    fn an_emitter_with_no_limit_of_its_own_keeps_the_guard() {
+        // (over its limit an emitter is thinned over all ages, so a full one stands a little under it)
+        for (limit, kept) in [("", MOST), (r#","most":100"#, 100)] {
+            let n = alive(&standing(&format!("{{{RAIN}{limit}}}")), 90.);
+            assert!(n <= kept && n >= kept * 3 / 4, "{limit}: {n}");
+        }
+        assert_eq!(alive(&standing(&format!(r#"{{{RAIN},"most":1000}}"#)), 90.), 360);
+    }
+
+    /// Unity's prewarm: a looping system starts as if it had already played a loop.
+    #[test]
+    fn a_prewarmed_loop_is_full_at_its_first_frame() {
+        assert_eq!(alive(&standing(&format!(r#"{{{RAIN},"most":1000,"prewarm":true}}"#)), 0.), 360);
+        assert_eq!(alive(&standing(&format!(r#"{{{RAIN},"most":1000}}"#)), 0.), 6);
+    }
+
+    /// The loop's count is in every particle's number: an hour of a two-frame loop must not pass what the number holds.
+    #[test]
+    fn a_short_loop_still_bears_after_an_hour() {
+        let made = standing(&format!(r#"{{{RAIN},"most":1000}}"#));
+        assert_eq!((alive(&made, 108_000.), alive(&made, 90.)), (360, 360));
+    }
+
+    /// Unity's speed modifier slows the whole flight, a particle's own velocity with it.
+    #[test]
+    fn a_share_of_speed_slows_a_particles_own_velocity() {
+        let made = brilliant(r#"{"count":20,"life":40,"size":[1,1,1],"velocity":[0,-10,0],"speed_share":0.5}"#);
+        let falls: Vec<f32> = made.sprites(10., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().map(|s| -s.pos[1]).collect();
+        assert!(falls.len() == 20 && falls.iter().all(|f| (0.499..=1.001).contains(f)), "{falls:?}");
+        assert!(falls.iter().any(|f| (f - falls[0]).abs() > 0.05), "not all alike: {falls:?}");
     }
 
     #[test]
