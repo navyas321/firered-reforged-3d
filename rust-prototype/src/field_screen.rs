@@ -8684,7 +8684,8 @@ mod map_load_tests {
         let mut field = Field::new(0);
         field.scene(&mut simulation, &mut session, true).unwrap();
         simulation.place(mew_truck::DOCK, Cell(54, 3), None);
-        // (This test runs no script: the dock's entry script is set aside, so it holds nothing here.)
+        // (The dock is taken in, its people made. This test runs no script, so its entry script is set aside and holds nothing.)
+        field.scene(&mut simulation, &mut session, true).unwrap();
         field.entry.clear();
         field.entering = false;
         simulation.game.pending_script = None;
