@@ -988,6 +988,10 @@ fn events(app: &App) -> (Vec<u8>, Vec<u16>) {
 
 /// The start of `spec` played to its end on `on`. `about` is the recipe's own line.
 fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
+    // (a thing whose made cell has no side to press from: named for the made world, never stood inside to pass)
+    if about.contains(" (no free side") {
+        return End::NotJudged(format!("NOT PLAYED: {about}"));
+    }
     let (mut app, _dir) = match stand(spec, on) {
         Ok(stood) => stood,
         Err(end) => return end,
