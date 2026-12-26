@@ -168,6 +168,8 @@ KINDS = [
     K('blur', None, 'PostEffectRadialBlurSet', [('pos', '3', None, 'center'), ('weight', 'f', None, 'intensity'), ('samples', 'i', None, 'numSamples')]),
     # The screen's glow (bloom): its strength and threshold from that step; `reset`: back to the game's own. Let's Go's words hold the very
     # values of Brilliant Diamond's command in the same moves (reset, luminance, threshold; its fourth, an ease, is always nothing here).
+    # Brilliant Diamond's weather sequences (et000 to et004): the weather that stands from here (1 sun, 2 rain, 3 hail, 4 sand; 0 none).
+    K('weather', None, 'SpecialChangeWeather', [('weather', 'i', None, 'type')]),
     K('glare', 0x8c, 'EffGlareControl', [('reset', 'i', 0, 'reset'), ('luminance', 'f', 1, 'luminance'), ('threshold', 'f', 2, 'threshold')]),
 ]
 BY_OP = {k.op: k for k in KINDS}

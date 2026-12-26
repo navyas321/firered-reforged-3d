@@ -35,23 +35,42 @@ pub(super) fn draw(
     (mut twos, mut bends): (ResMut<Assets<TwoColour>>, ResMut<Assets<Bend>>),
     (mut made, scene_depth): (Local<made_play::Made>, Option<Res<super::scene_depth::SceneDepth>>),
     mut state: Local<(Option<&'static str>, f32)>,
+    mut ended: Local<Option<(made_move::Made, f32, f32)>>,
     camera: Single<&Transform, (With<SceneCamera>, Without<InWorld>)>,
     mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, With<Weathered>)>,
     mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, With<Weathered>)>,
     mut live_bend: Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, With<Weathered>)>,
 ) {
-    let name = asked(director.player.weather, screen.active && director.player.battle_scenes != firered_native_prototype::big_moments::Scenes::Off);
+    let shown = screen.active && director.player.battle_scenes != firered_native_prototype::big_moments::Scenes::Off;
+    let mut name = asked(director.player.weather, shown);
+    // A starting sequence holds the effect back to its own frame (`SpecialChangeWeather`).
+    let held = director.player.look.as_ref().filter(|l| battle_director::is_weather_look(&l.move_id) && state.0.is_none()).and_then(|l| {
+        let m = made_move::plays(&l.move_id, false)?;
+        Some(m.frame(l.turn, l.t) < m.weather_at()?)
+    });
+    if held == Some(true) {
+        name = None;
+    }
     if state.0 != name {
+        // What stood bears no more; its particles live out. A battle no longer shown takes everything with it.
+        *ended = state.0.and_then(made_move::weather).filter(|_| shown && name.is_none()).map(|m| (m.stopped_at(state.1 * m.rate), state.1, state.1));
         *state = (name, 0.);
     }
     state.1 += time.delta_secs();
-    let effect = name.and_then(made_move::weather);
-    let sprites = effect.into_iter().flat_map(|effect| {
+    if let Some((_, secs, _)) = ended.as_mut() {
+        *secs += time.delta_secs();
+    }
+    // The longest a particle of these lives is well under this.
+    if ended.as_ref().is_some_and(|(_, secs, from)| !shown || secs - from > 15.) {
+        *ended = None;
+    }
+    let effect = name.and_then(made_move::weather).map(|m| (m, state.1));
+    let sprites = effect.into_iter().chain(ended.as_ref().map(|(m, secs, _)| (m, *secs))).flat_map(|(effect, secs)| {
         // The field's middle, between the two sides.
         let layout = battle_stage::Layout::of(&screen);
         let at = (layout.battler(0) + layout.battler(1)) * 0.5;
         let place = world_effects::Placed { name: String::new(), at: at.to_array(), turn: 0., scale: [1.; 3] };
-        world_effects::sprites(effect, state.1, &place).into_iter().map(move |sprite| (sprite, &effect.files))
+        world_effects::sprites(effect, secs, &place).into_iter().map(move |sprite| (sprite, &effect.files))
     });
     made_play::lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", sprites, &camera, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (InWorld, Weathered), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), true, false));
 }

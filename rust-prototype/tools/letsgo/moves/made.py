@@ -1261,7 +1261,7 @@ def split(numbers, lets_go_has, diamond_has):
 PLAYED = frozenset('camera_look_at camera_spot camera_pan camera_orbit particle_lens particle_length particle_to_point away model_turn_to model_follow model_speed camera_to camera_reset camera_pos camera_shake camera_twist particle particle_place particle_move particle_scale particle_turn '
                    'particle_turn_to particle_spot particle_follow particle_shake particle_stop particle_auto_turn particle_to_model particle_follow_model model model_place model_move model_scale model_shake model_spot model_delete particle_colour field_fog trainers_other trainer_seen model_turn clip_slot '
                    'model_visible screen_colour screen_colour_on fade_in fade_out visible visible_others visible_all turn scale tint move_to move_pos feedback feedback_on '
-                   'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to cry float blur blur_on background model_light tint_particles shadow_visible glare stencil'.split())
+                   'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to cry float blur blur_on background model_light tint_particles shadow_visible glare stencil weather'.split())
 STOOD_IN = frozenset(('damage',))
 # What the game's player draws of an emitter's further keys (moves/FORM.md, "Particle files"): the words of `draw`, `combine` and a
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
@@ -1705,6 +1705,25 @@ def make_weather(system, out_dir):
     return list(effects)
 
 
+def make_weather_moves(sequence, out_dir, sounds=None):
+    """Writes made/et00N.json from Brilliant Diamond's weather sequences: `sequence(stem)` gives one's commands. Returns the
+    stems written."""
+    os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
+    done = []
+    for stem in ('et000', 'et001', 'et002', 'et003', 'et004'):
+        try:
+            commands = sequence(stem)
+        except FileNotFoundError:
+            continue
+        move = bd.convert(commands, stem)
+        if sounds:
+            wwise.give_waves(move, *sounds, out_dir, 'bd')
+        with open(os.path.join(out_dir, 'made', stem + '.json'), 'w', encoding='utf-8', newline='\n') as f:
+            json.dump({'format': FORMAT, 'move': move, 'files': {}, 'models': {}, 'animated': []}, f, separators=(',', ':'))
+        done.append(stem)
+    return done
+
+
 def make_bd_from(romfs, out_dir, moves=None):
     """make_bd on Brilliant Diamond's own files under `romfs`."""
     from . import bd_particles
@@ -1748,6 +1767,13 @@ def make_bd_from(romfs, out_dir, moves=None):
     if setups:
         prune(out_dir, 'bdsp', set(done))
         make_weather(system, out_dir)
+
+        def weather_sequence(stem):
+            with open(os.path.join(romfs, *SEQUENCES.split('/'), stem), 'rb') as f:
+                return bd.load(f.read())
+
+        make_weather_moves(weather_sequence, out_dir,
+                           sounds=wwise.of_game(os.path.join(romfs, *BD_BANKS.split('/')), "Brilliant Diamond's"))
     return done
 
 

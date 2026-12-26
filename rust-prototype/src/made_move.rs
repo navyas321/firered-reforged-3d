@@ -1833,6 +1833,19 @@ impl Made {
         self.lens_step(s.handle, frame).is_some() || self.on_screen(s) || s.file.contains("_cam") && self.unplaced(s)
     }
 
+    /// The effect with its emitters stopped from `frame` on: nothing is born after it, what was born lives out.
+    pub fn stopped_at(&self, frame: f32) -> Made {
+        let mut out = self.clone();
+        let stops: Vec<Step> = out.steps.iter().filter(|s| s.what == "particle").map(|s| Step { what: "particle_stop".into(), handle: s.handle, at: frame, to: frame, ..Step::default() }).collect();
+        out.steps.extend(stops);
+        out
+    }
+
+    /// The frame from which the move's weather stands (`weather` step), if it says one.
+    pub fn weather_at(&self) -> Option<f32> {
+        self.steps.iter().find(|s| s.what == "weather").map(|s| s.at)
+    }
+
     /// Every particle alive at a frame. `anchor` gives a Pokemon's point (the user 0, the target 1; the game's node number).
     pub fn sprites(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Sprite> {
         let mut out = Vec::new();
@@ -2312,6 +2325,16 @@ fn stat_way(id: &str) -> Option<&'static str> {
     crate::move_looks::is_stat_look(id).then(|| if id.starts_with("STAT_DOWN") { "STAT_DOWN" } else { "STAT_UP" }).filter(|_| STAT_CHANGE_OWN)
 }
 
+/// Brilliant Diamond's weather sequences, under the names FireRed asks its turn ends by (and the end's, which FireRed has none
+/// for).
+const WEATHER_FILES: [(&str, &str); 5] = [
+    ("et000", "B_ANIM_WEATHER_END"),
+    ("et001", "B_ANIM_RAIN_CONTINUES"),
+    ("et002", "B_ANIM_HAIL_CONTINUES"),
+    ("et003", "B_ANIM_SANDSTORM_CONTINUES"),
+    ("et004", "B_ANIM_SUN_CONTINUES"),
+];
+
 /// Let's Go's own sequences of the ball's light: the two send-outs at a battle's start, the one in mid battle, the recall at a
 /// switch and the return at a faint. Each is played under its own name.
 const EVENT_FILES: [&str; 5] = ["ee410", "ee420", "ee630", "ee610", "ee620"];
@@ -2324,6 +2347,7 @@ fn made_files(made: &std::path::Path) -> Vec<(&'static str, String)> {
     let stems: Vec<String> = entries.filter_map(|e| Some(e.ok()?.file_name().to_str()?.strip_suffix(".json")?.to_string())).collect();
     let mut out: Vec<(&'static str, String)> = STATUS_FILES.iter().filter(|(stem, _)| stems.iter().any(|s| s == stem)).map(|&(stem, name)| (name, stem.to_string())).collect();
     out.extend(STAT_FILES.iter().filter(|(stem, _)| stems.iter().any(|s| s == stem)).map(|&(stem, name)| (name, stem.to_string())));
+    out.extend(WEATHER_FILES.iter().filter(|(stem, _)| stems.iter().any(|s| s == stem)).map(|&(stem, name)| (name, stem.to_string())));
     out.extend(EVENT_FILES.iter().filter(|name| stems.iter().any(|s| s == *name)).map(|&name| (name, name.to_string())));
     let numbers: Vec<u32> = stems.iter().filter_map(|s| s.parse().ok()).collect();
     if !numbers.is_empty() {

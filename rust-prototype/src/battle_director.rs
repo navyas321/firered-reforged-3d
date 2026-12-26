@@ -395,6 +395,22 @@ fn status_look_of(e: &ShowEvent) -> Option<Beat> {
     Some(Beat::MoveLook { side, target: side, move_id: key.into(), class: AttackClass::Status, at_self: true, plays: true, charging: false, turn: 0, size: 1 })
 }
 
+/// The weather's own sequence (Brilliant Diamond's, made under these names): at the line that starts or ends it, and again at
+/// each turn end that says it goes on. Nothing is played where it is not made (`Beat::MoveLook`'s own rule below).
+fn weather_look(id: &str) -> Beat {
+    Beat::MoveLook { side: 0, target: 0, move_id: id.into(), class: AttackClass::Status, at_self: true, plays: true, charging: false, turn: 0, size: 1 }
+}
+
+/// The name of the sequence a change of the weather plays (`ShowEvent::WeatherChanged`'s kinds).
+fn weather_sequence(kind: u8) -> &'static str {
+    ["B_ANIM_WEATHER_END", "B_ANIM_SUN_CONTINUES", "B_ANIM_RAIN_CONTINUES", "B_ANIM_HAIL_CONTINUES", "B_ANIM_SANDSTORM_CONTINUES"].get(usize::from(kind)).copied().unwrap_or("B_ANIM_WEATHER_END")
+}
+
+/// Whether a look id is a weather sequence's.
+pub(super) fn is_weather_look(id: &str) -> bool {
+    (0..5).any(|k| weather_sequence(k) == id)
+}
+
 /// event_sounds before the side's pan.
 fn plain_event_sounds(e: &ShowEvent) -> Vec<Beat> {
     let hook = |h: &'static str| Beat::Sound(Ask::Hook(h), 0.);
@@ -1076,10 +1092,13 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
             beats.push(Beat::UntilLookEnd);
         }
         if matches!(e, ShowEvent::Line { .. }) {
-            beats.extend(weather.take().map(Beat::Weather));
+            if let Some(kind) = weather.take() {
+                beats.extend([Beat::Weather(kind), weather_look(weather_sequence(kind)), Beat::UntilLookEnd]);
+            }
         }
         match e {
             ShowEvent::WeatherChanged { kind } => weather = Some(*kind),
+            ShowEvent::PlayAnimation { anim, .. } if anim != "B_ANIM_WEATHER_END" && is_weather_look(anim) => beats.extend([weather_look(anim), Beat::UntilLookEnd]),
             ShowEvent::Line { text, .. } if text.trim().is_empty() => {}
             ShowEvent::Line { text, id } => {
                 // The victory music at FireRed's place: a wild battle's first experience line, a trainer's defeat line.
@@ -2159,6 +2178,9 @@ impl Player {
                 self.size = Some(size);
                 // BATTLE SCENES OFF (MO-26): no move look at all, as FireRed's BATTLE SCENE OFF; the hit and the bar are the engine's own.
                 if self.battle_scenes == firered_native_prototype::big_moments::Scenes::Off {
+                    return;
+                }
+                if is_weather_look(&move_id) && firered_native_prototype::made_move::plays(&move_id, false).is_none() {
                     return;
                 }
                 // The view the battle had comes back when the look ends or is cut (one rule, at the end of a step).
