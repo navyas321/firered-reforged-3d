@@ -2,7 +2,7 @@
 //! model, its pieces and the drawn neighbours (`world_zone::solid_triangles`), in the drawn place's frame (tiles, y up). Cells cannot
 //! say it: a treetop or an arch over a cell is not in a low line.
 
-use bevy::math::Vec3;
+use bevy::math::{Vec2, Vec3};
 use std::collections::{HashMap, HashSet};
 
 /// Faces further than this from the battle are not kept.
@@ -33,7 +33,7 @@ pub struct Stand {
 
 impl Stand {
     /// Whether the line from `a` to `b` passes through this one's upright body.
-    fn crosses(&self, a: Vec3, b: Vec3) -> bool {
+    pub fn crosses(&self, a: Vec3, b: Vec3) -> bool {
         let (d, from) = (b - a, a - self.feet);
         let (flat, out) = (d.x * d.x + d.z * d.z, from.x * d.x + from.z * d.z);
         let beyond = from.x * from.x + from.z * from.z - self.radius * self.radius;
@@ -60,6 +60,99 @@ pub struct View {
     pub lens: f32,
 }
 
+/// The share of the picture a body may take in a move's shot that is not placed by it. Ours: Let's Go's figure was not found.
+pub const CROWD: f32 = 0.15;
+
+/// The share of the picture the box round a drawn body takes: `reach` either side of its feet, `top` high. 1 with the eye inside it.
+pub fn share(view: View, feet: Vec3, reach: f32, top: f32) -> f32 {
+    let out = view.eye - feet;
+    if Vec2::new(out.x, out.z).length() < reach && out.y >= 0. && out.y <= top {
+        return 1.;
+    }
+    let ahead = (view.look - view.eye).normalize();
+    let right = ahead.cross(Vec3::Y).normalize();
+    let up = right.cross(ahead);
+    let half = (view.lens.to_radians() / 2.).tan();
+    if (feet + Vec3::Y * 0.5 * top - view.eye).dot(ahead) <= 0. {
+        return 0.;
+    }
+    let (mut low, mut high) = (Vec2::ONE, -Vec2::ONE);
+    for (side, rise) in [(-reach, 0.), (reach, 0.), (-reach, top), (reach, top)] {
+        let v = feet + right * side + Vec3::Y * rise - view.eye;
+        let far = v.dot(ahead).max(0.1) * half;
+        let at = Vec2::new(v.dot(right) / (far * ASPECT), v.dot(up) / far).clamp(-Vec2::ONE, Vec2::ONE);
+        (low, high) = (low.min(at), high.max(at));
+    }
+    ((high.x - low.x) * (high.y - low.y) / 4.).max(0.)
+}
+
+/// Whether a body a shot is not placed by spoils it: nearer the eye than the middle of `own` (the one it is placed by, which is
+/// never measured), it takes more than `crowd` of the picture or stands across a line to `own`'s foot, middle or head.
+pub fn crowded(view: View, own: Stand, others: &[Stand], crowd: f32) -> bool {
+    let near = view.eye.distance(own.feet + Vec3::Y * own.height * 0.5);
+    others.iter().any(|o| {
+        view.eye.distance(o.feet + Vec3::Y * o.height * 0.5) < near
+            && (share(view, o.feet, o.radius, o.height) > crowd || PARTS.iter().any(|k| o.crosses(view.eye, own.feet + Vec3::Y * own.height * *k)))
+    })
+}
+
+/// How a move's cut is shown.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Taken {
+    /// As the move's file has it.
+    Stands,
+    /// By the other camera of its pair.
+    Pair,
+    /// Turned about the one it is placed by, this many degrees.
+    Turned(f32),
+    /// On the battle's home view.
+    Home,
+}
+
+/// The order a move's cut goes: the file's shot, the other camera of its pair, the shot turned about `about` (smallest turn
+/// first; the file's distance, height and lens kept), the home view. Each is asked by the same `passes`.
+pub fn taken(shot: &[View], pair: Option<&[View]>, about: Vec3, stands: impl Fn(&[View]) -> bool, other: impl Fn(&[View]) -> bool) -> Taken {
+    if stands(shot) {
+        return Taken::Stands;
+    }
+    if pair.is_some_and(&other) {
+        return Taken::Pair;
+    }
+    turns().filter(|d| *d != 0.).find(|d| other(&turned(shot, about, *d))).map_or(Taken::Home, Taken::Turned)
+}
+
+/// Whether `view` has the whole of `one` in its picture (a close-up need not: then nothing is asked of another view that
+/// the file's own did not give).
+pub fn holds_whole(view: View, one: Stand) -> bool {
+    PARTS.iter().all(|k| in_picture(view, one.feet + Vec3::Y * one.height * *k))
+}
+
+/// What was taken for the cut in hand: decided once, when the cut is made, and kept whatever moves after it.
+pub struct Cut<K>(Option<(K, Taken)>);
+
+impl<K> Default for Cut<K> {
+    fn default() -> Self {
+        Cut(None)
+    }
+}
+
+impl<K: PartialEq + Copy> Cut<K> {
+    pub fn hold(&mut self, key: K, decide: impl FnOnce() -> Taken) -> Taken {
+        match self.0 {
+            Some((held, taken)) if held == key => taken,
+            _ => {
+                let taken = decide();
+                self.0 = Some((key, taken));
+                taken
+            }
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.0 = None;
+    }
+}
+
 /// The faces about a battle, kept by the cells their spread covers.
 #[derive(Default)]
 pub struct Sight {
@@ -69,26 +162,34 @@ pub struct Sight {
     cells: HashMap<(i32, i32), Vec<u32>>,
     /// Where each hideable piece stands, from number 1 on.
     stands: Vec<Vec3>,
+    /// The tall-grass blocks standing on each cell, by their piece numbers.
+    grass: HashMap<(i32, i32), Vec<u32>>,
 }
 
-/// A piece with a face this close to the eye is hidden on the second try (D-1815, step 5).
-const AT_LENS: f32 = 2.5;
-/// The longer ground side of a piece that may be hidden whole.
-const SMALL: f32 = 4.0;
+/// The cells a cast stands on: each cell whose square one's body reaches into.
+pub fn cells_under(cast: &[Stand]) -> Vec<(i32, i32)> {
+    let mut cells = Vec::new();
+    for one in cast {
+        let span = |v: f32| (v - one.radius).round() as i32..=(v + one.radius).round() as i32;
+        for x in span(one.feet.x) {
+            for z in span(one.feet.z) {
+                let near = |v: f32, c: i32| v.clamp(c as f32 - 0.5, c as f32 + 0.5) - v;
+                if near(one.feet.x, x).hypot(near(one.feet.z, z)) < one.radius {
+                    cells.push((x, z));
+                }
+            }
+        }
+    }
+    cells.sort_unstable();
+    cells.dedup();
+    cells
+}
 
-/// Whether a standing piece may be hidden for a view: its box at most `SMALL` on the longer ground side, the cell it stands on
-/// (`at`) not walked, no door's cell under its box. A tree, a sign, a fence length: yes; a fence row, a house, an arch over the way: no.
-pub fn may_hide(faces: &[[[f32; 3]; 3]], at: Vec3, walked: &dyn Fn(i32, i32) -> bool, doors: &[(i32, i32)]) -> bool {
-    if faces.is_empty() {
-        return false;
-    }
-    let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
-    for v in faces.iter().flatten().map(|v| Vec3::from_array(*v)) {
-        (low, high) = (low.min(v), high.max(v));
-    }
-    (high.x - low.x).max(high.z - low.z) <= SMALL
-        && !walked(at.x.round() as i32, at.z.round() as i32)
-        && !doors.iter().any(|d| (low.x..=high.x).contains(&(d.0 as f32)) && (low.z..=high.z).contains(&(d.1 as f32)))
+/// A refused shot is turned by this many degrees at a time, to nine of them either side.
+const TURN: f32 = 8.;
+/// The turns a refused shot is tried at, in order: as it stands, then the smallest first, either way.
+pub fn turns() -> impl Iterator<Item = f32> {
+    (0..=9i32).flat_map(|k| [k, -k].into_iter().take(if k == 0 { 1 } else { 2 })).map(|k| k as f32 * TURN)
 }
 
 impl Sight {
@@ -98,28 +199,44 @@ impl Sight {
         sight
     }
 
-    /// The faces of one standing piece at `at`; `hideable` (`may_hide`) lets it be taken away for a view.
-    pub fn add_piece(&mut self, faces: impl IntoIterator<Item = [[f32; 3]; 3]>, at: Vec3, about: Vec3, hideable: bool) {
-        let id = if hideable {
-            self.stands.push(at);
-            self.stands.len() as u32
-        } else {
-            0
-        };
-        self.add(faces, about, id);
+    /// More faces that stand (a piece's).
+    pub fn add_faces(&mut self, faces: impl IntoIterator<Item = [[f32; 3]; 3]>, about: Vec3) {
+        self.add(faces, about, 0);
     }
 
-    /// Where the piece `id` (as `at_lens` names it) stands.
+    /// A piece of tall grass at `at`: one solid block over its cell, from its foot to its tuft top, which is not there for a cast
+    /// that stands on the cell (the grass is cleared under them for the battle).
+    pub fn add_grass(&mut self, faces: &[[[f32; 3]; 3]], at: Vec3, about: Vec3) {
+        let heights = faces.iter().flatten().map(|v| v[1]);
+        let (foot, top) = heights.fold((f32::MAX, f32::MIN), |(low, high), y| (low.min(y), high.max(y)));
+        if top <= foot {
+            return;
+        }
+        let cell = (at.x.round() as i32, at.z.round() as i32);
+        let corner = |x: f32, y: f32, z: f32| [cell.0 as f32 + x, y, cell.1 as f32 + z];
+        let side = |a: (f32, f32), b: (f32, f32)| [corner(a.0, foot, a.1), corner(b.0, foot, b.1), corner(b.0, top, b.1), corner(a.0, top, a.1)];
+        let lid = [corner(-0.5, top, -0.5), corner(0.5, top, -0.5), corner(0.5, top, 0.5), corner(-0.5, top, 0.5)];
+        let round = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)];
+        let quads = (0..4).map(|i| side(round[i], round[(i + 1) % 4])).chain([lid]);
+        self.stands.push(at);
+        let id = self.stands.len() as u32;
+        self.grass.entry(cell).or_default().push(id);
+        self.add(quads.flat_map(|q| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]), about, id);
+    }
+
+    /// The grass blocks on `cells`.
+    fn blocks_on(&self, cells: &[(i32, i32)]) -> Vec<u32> {
+        cells.iter().flat_map(|c| self.grass.get(c).into_iter().flatten().copied()).collect()
+    }
+
+    /// Where the tall-grass pieces on `cells` stand: what is not drawn while a cast stands there.
+    pub fn grass_on(&self, cells: &[(i32, i32)]) -> Vec<Vec3> {
+        self.blocks_on(cells).into_iter().map(|id| self.piece_at(id)).collect()
+    }
+
+    /// Where the grass piece `id` stands.
     pub fn piece_at(&self, id: u32) -> Vec3 {
         self.stands[id as usize - 1]
-    }
-
-    /// The hideable pieces with a face within `AT_LENS` of `eye`.
-    pub fn at_lens(&self, eye: Vec3) -> Vec<u32> {
-        let mut found: Vec<u32> = self.ids_by(eye, eye, AT_LENS).filter(|id| self.of[*id as usize] != 0 && nearest(eye, &self.faces[*id as usize]).distance(eye) <= AT_LENS).map(|id| self.of[id as usize]).collect();
-        found.sort_unstable();
-        found.dedup();
-        found
     }
 
     fn add(&mut self, faces: impl IntoIterator<Item = [[f32; 3]; 3]>, about: Vec3, piece: u32) {
@@ -185,15 +302,17 @@ impl Sight {
 
     /// `clear_with` with the pieces `off` taken away.
     pub fn clear_off(&self, view: View, shown: &[Stand], points: &[Vec3], bodies: &[Stand], floor: f32, off: &[u32]) -> bool {
-        self.sees(view.eye, shown, points, bodies, floor, off) && self.picture_free(view, off)
+        let off = [off, &self.blocks_on(&cells_under(shown))].concat();
+        self.sees(view.eye, shown, points, bodies, floor, &off) && self.picture_free(view, &off)
     }
 
     /// (a) and (b): the eye has room and sees what it must.
     pub fn sees(&self, eye: Vec3, shown: &[Stand], points: &[Vec3], bodies: &[Stand], floor: f32, off: &[u32]) -> bool {
-        if eye.y - floor < EYE_HEIGHT || self.near_off(eye, EYE_ROOM, off) {
+        let off = [off, &self.blocks_on(&cells_under(shown))].concat();
+        if eye.y - floor < EYE_HEIGHT || self.near_off(eye, EYE_ROOM, &off) {
             return false;
         }
-        self.sees_past(eye, shown, points, bodies, off)
+        self.sees_past(eye, shown, points, bodies, &off)
     }
 
     /// (b) alone.
@@ -212,20 +331,54 @@ impl Sight {
         picture(view).all(|to| !self.crosses_off(view.eye, to, off))
     }
 
-    /// A camera's slide, one view a frame: (a) and (b) at every sixth frame and the last, (c) at the first and the last (D-1815,
-    /// step 6). (a) is measured over the ground that is really under the lens: Let's Go's low clips skim a floor as flat as the
-    /// battlers' own, so that floor is no face the lens must keep clear of; where the ground rises under a low lens the slide is
-    /// not played.
-    pub fn sweep(&self, frames: &[View], shown: &[Stand], points: &[Vec3], floor: f32) -> bool {
-        let last = frames.len().saturating_sub(1);
-        frames.iter().enumerate().filter(|(i, _)| i % 6 == 0 || *i == last).all(|(i, v)| {
-            self.lens_stands(v.eye, floor) && self.sees_past(v.eye, shown, points, &[], &[]) && (i != 0 && i != last || self.picture_free_over(*v, floor))
+    /// Whether a shot may be shown: at every frame of the eye as drawn, each of `cast` is in the picture (foot, middle and head);
+    /// the eye has room, ground under it and no face between it and the last frame's eye; its lines to each of `cast` pass every
+    /// face and every other of `bodies`; and nothing stands close in the picture.
+    pub fn shot(&self, frames: &[View], cast: &[Stand], bodies: &[Stand], floor: f32) -> bool {
+        self.shot_with(frames, cast, &[], bodies, floor)
+    }
+
+    /// `shot`, with `points` that are in the picture and seen as well (a ball has no height to take three of).
+    pub fn shot_with(&self, frames: &[View], cast: &[Stand], points: &[Vec3], bodies: &[Stand], floor: f32) -> bool {
+        let off = self.blocks_on(&cells_under(cast));
+        frames.iter().enumerate().all(|(i, v)| {
+            cast.iter().all(|one| PARTS.iter().all(|k| in_picture(*v, one.feet + Vec3::Y * one.height * *k)))
+                && points.iter().all(|p| in_picture(*v, *p))
+                && self.lens_stands(v.eye, floor, &off)
+                && (i == 0 || !self.crosses_off(frames[i - 1].eye, v.eye, &off))
+                && self.sees_past(v.eye, cast, points, bodies, &off)
+                && self.picture_free_over(*v, floor, &off)
+        })
+    }
+
+    /// Whether a move's own shot may be shown as its file has it: at every frame of the eye as drawn the eye stands, crosses no
+    /// face from the frame before, and no nearer body of `others` crowds it (`crowded`). `own`, whom the file places the shot by,
+    /// is never measured.
+    pub fn shot_by(&self, frames: &[View], own: Stand, others: &[Stand], floor: f32) -> bool {
+        frames.iter().enumerate().all(|(i, v)| {
+            self.lens_stands(v.eye, floor, &[]) && (i == 0 || !self.crosses_off(frames[i - 1].eye, v.eye, &[])) && !crowded(*v, own, others, CROWD)
+        })
+    }
+
+    /// The order a refused shot goes: each of `clips` in turn (the one asked first, then the others allowed of its kind), as it
+    /// stands and then turned about `middle`, the smallest turn first. Which clip and how far turned; None where none passes, and
+    /// then the wide view is shown, which passed when the place was chosen. Nothing untested is ever shown.
+    pub fn choose(&self, clips: &[Vec<View>], middle: Vec3, cast: &[Stand], bodies: &[Stand], floor: f32) -> Option<(usize, f32)> {
+        self.choose_with(clips, middle, cast, &[], bodies, floor)
+    }
+
+    /// `choose`, with `points` as `shot_with` takes them.
+    pub fn choose_with(&self, clips: &[Vec<View>], middle: Vec3, cast: &[Stand], points: &[Vec3], bodies: &[Stand], floor: f32) -> Option<(usize, f32)> {
+        clips.iter().enumerate().find_map(|(i, clip)| {
+            turns()
+                .find(|degrees| self.shot_with(&turned(clip, middle, *degrees), cast, points, bodies, floor))
+                .map(|degrees| (i, degrees))
         })
     }
 
     /// Whether any face that stands over the floor passes `test`.
-    fn over_floor(&self, a: Vec3, b: Vec3, by: f32, floor: f32, test: impl Fn(&[Vec3; 3]) -> bool) -> bool {
-        self.ids_by(a, b, by).any(|id| {
+    fn over_floor(&self, a: Vec3, b: Vec3, by: f32, floor: f32, off: &[u32], test: impl Fn(&[Vec3; 3]) -> bool) -> bool {
+        self.ids_by(a, b, by).filter(|id| !off.contains(&self.of[*id as usize])).any(|id| {
             let face = &self.faces[id as usize];
             face.iter().any(|v| v.y > floor + LEVEL) && test(face)
         })
@@ -233,15 +386,15 @@ impl Sight {
 
     /// (a) for a sliding lens: a low one (under `EYE_HEIGHT`) has nothing over the floor's level under it, a higher one has
     /// `EYE_HEIGHT` of air under it; and nothing but the floor is within `EYE_ROOM`.
-    fn lens_stands(&self, eye: Vec3, floor: f32) -> bool {
-        let under = |from: f32, to: f32| self.crosses(Vec3::new(eye.x, from, eye.z), Vec3::new(eye.x, to, eye.z));
+    fn lens_stands(&self, eye: Vec3, floor: f32, off: &[u32]) -> bool {
+        let under = |from: f32, to: f32| self.crosses_off(Vec3::new(eye.x, from, eye.z), Vec3::new(eye.x, to, eye.z), off);
         let risen = if eye.y - floor < EYE_HEIGHT { under(floor + EYE_ROOM, floor + LEVEL) } else { under(eye.y, eye.y - EYE_HEIGHT) };
-        eye.y > floor + LEVEL && !risen && !self.over_floor(eye, eye, EYE_ROOM, floor, |face| nearest(eye, face).distance(eye) <= EYE_ROOM)
+        eye.y > floor + LEVEL && !risen && !self.over_floor(eye, eye, EYE_ROOM, floor, off, |face| nearest(eye, face).distance(eye) <= EYE_ROOM)
     }
 
     /// `picture_free`, the floor itself apart.
-    fn picture_free_over(&self, view: View, floor: f32) -> bool {
-        picture(view).all(|to| !self.over_floor(view.eye, to, 0., floor, |face| through(view.eye, to, face)))
+    fn picture_free_over(&self, view: View, floor: f32, off: &[u32]) -> bool {
+        picture(view).all(|to| !self.over_floor(view.eye, to, 0., floor, off, |face| through(view.eye, to, face)))
     }
 }
 
@@ -267,29 +420,30 @@ pub fn search(first: View, will_do: impl Fn(View) -> bool) -> Option<View> {
     .find(|v| will_do(*v))
 }
 
-/// `search` over `will_do(view, pieces taken away)`: first with nothing taken away; only where no place will do, again with each
-/// place's pieces at the lens (`Sight::at_lens`) taken away. The view and what is taken away for it.
-pub fn search_hiding(sight: &Sight, first: View, will_do: impl Fn(View, &[u32]) -> bool) -> Option<(View, Vec<u32>)> {
-    if let Some(found) = search(first, |v| will_do(v, &[])) {
-        return Some((found, Vec::new()));
-    }
-    let found = search(first, |v| {
-        let off = sight.at_lens(v.eye);
-        !off.is_empty() && will_do(v, &off)
-    })?;
-    Some((found, sight.at_lens(found.eye)))
-}
-
 /// The two points of a ball resting on ground at `spot`: its middle, and 0.3 m over that, where it jumps when it shakes or opens.
 pub fn ball_points(spot: Vec3) -> [Vec3; 2] {
     [spot + Vec3::Y * 0.1, spot + Vec3::Y * 0.4]
 }
 
-/// A move's cuts, each its own view or none that is clear: one that fails is shown from `home` alone; when two or more fail the whole
-/// move is (one view held is better than cutting in and out of it).
-pub fn held_cuts<T: Copy>(found: &[Option<T>], home: T) -> Vec<T> {
-    let failed = found.iter().filter(|f| f.is_none()).count();
-    found.iter().map(|f| if failed >= 2 { home } else { f.unwrap_or(home) }).collect()
+/// `clip` turned about the upright line through `about`.
+pub fn turned(clip: &[View], about: Vec3, degrees: f32) -> Vec<View> {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let turn = |p: Vec3| {
+        let out = p - about;
+        about + Vec3::new(out.x * cos + out.z * sin, out.y, out.z * cos - out.x * sin)
+    };
+    clip.iter().map(|v| View { eye: turn(v.eye), look: turn(v.look), lens: v.lens }).collect()
+}
+
+/// Whether `p` lies inside the picture of `view`.
+fn in_picture(view: View, p: Vec3) -> bool {
+    let ahead = (view.look - view.eye).normalize();
+    let right = ahead.cross(Vec3::Y).normalize();
+    let up = right.cross(ahead);
+    let half = (view.lens.to_radians() / 2.).tan();
+    let to = p - view.eye;
+    let far = to.dot(ahead);
+    far > 0. && to.dot(right).abs() <= far * half * ASPECT && to.dot(up).abs() <= far * half
 }
 
 /// The ends of the 15 lines through the picture, each `PICTURE_FREE` from the eye.
@@ -358,12 +512,86 @@ mod tests {
     fn mon(z: f32, height: f32) -> Stand {
         Stand { feet: Vec3::new(0., 0., z), height, radius: 0.4 }
     }
+    /// The two things a slide is asked at every frame, as `shot_with` asks them: the lens has room and ground, and sees each.
+    fn slides(sight: &Sight, frames: &[View], shown: &[Stand]) -> bool {
+        frames.iter().all(|v| sight.lens_stands(v.eye, 0., &[]) && sight.sees_past(v.eye, shown, &[], &[], &[]))
+    }
     /// Whether the home view over these faces is clear.
     fn sees(faces: Vec<[[f32; 3]; 3]>, shown: &[Stand]) -> bool {
         Sight::new(faces, Vec3::ZERO).clear(VIEW, shown, shown, 0.)
     }
 
     /// The design's numbers: the eye looking straight along its line to the foe, a block 1 by 1 by 3 m centred 2 m ahead.
+    /// BUG-5e1a7b8f (EGG BOMB by EXEGGUTOR): the eye stood outside the body's box and the body filled the lower left of the picture.
+    #[test]
+    fn a_big_box_beside_the_eye_takes_more_than_its_share() {
+        let eye = View { eye: Vec3::new(0., 1.2, 0.), look: Vec3::new(0., 1.2, -5.), lens: 42. };
+        let by = |z: f32| share(eye, Vec3::new(-1.99, 0., z), 1.49, 1.83);
+        assert!(by(-2.) > CROWD, "half a metre beside the line of the lens: {}", by(-2.));
+        assert!(by(-30.) < CROWD, "far off: {}", by(-30.));
+        assert_eq!(by(2.), 0., "behind the eye");
+        assert_eq!(share(eye, Vec3::new(0.5, 0., 0.), 1.49, 1.83), 1., "the eye inside it");
+    }
+
+    #[test]
+    fn only_a_nearer_body_that_is_not_the_shot_s_own_crowds_it() {
+        let eye = View { eye: Vec3::new(0., 1.2, 0.), look: Vec3::new(0., 0.9, -6.), lens: 42. };
+        let at = |x: f32, z: f32, radius: f32, height: f32| Stand { feet: Vec3::new(x, 0., z), height, radius };
+        let own = at(0., -6., 0.5, 1.);
+        assert!(!crowded(eye, own, &[], CROWD), "the shot's own is never measured");
+        assert!(crowded(eye, own, &[at(-1.99, -2., 1.49, 1.83)], CROWD), "a big one beside the lens");
+        assert!(!crowded(eye, own, &[at(-1.99, -12., 1.49, 1.83)], CROWD), "behind the one the shot is by");
+        assert!(crowded(eye, own, &[at(0., -3., 0.2, 1.7)], CROWD), "a small one across the line to it");
+    }
+
+    /// EGG BOMB by EXEGGUTOR: the file places the shot by the target; the eye stands 1.4 m behind the user and 2 m aside,
+    /// outside its box, and the user fills the lower left. A move's own shot is asked nothing about that today.
+    #[test]
+    fn egg_bomb_s_shot_with_the_user_across_it_is_not_shown() {
+        let stand = |z: f32, height: f32, radius: f32| Stand { feet: Vec3::new(0., 0., z), height, radius };
+        let target = stand(-2.2, 2.1, 1.2);
+        let view = View { eye: Vec3::new(2., 1.5, 3.), look: Vec3::new(0., 1., -2.2), lens: 34.5 };
+        let open = Sight::new(Vec::new(), Vec3::ZERO);
+        let user = stand(1.6, 1.83, 1.49);
+        assert!(share(view, user.feet, user.radius, user.height) > CROWD);
+        assert!(!open.shot_by(&[view], target, &[user], 0.));
+        let clear = |clip: &[View]| open.shot_by(clip, target, &[user], 0.);
+        let other = taken(&[view], None, target.feet + Vec3::Y * 1.05, clear, clear);
+        assert!(matches!(other, Taken::Turned(_)), "turned about the target until the user is out of it: {other:?}");
+    }
+
+    /// DISABLE (50.json, frame 106, camera 112): the target's back large before the lens is the file's own shot.
+    #[test]
+    fn disable_s_shot_over_the_target_s_shoulder_stands() {
+        let stand = |z: f32| Stand { feet: Vec3::new(0., 0., z), height: 1.6, radius: 1. };
+        let (user, target) = (stand(1.6), stand(-2.2));
+        let view = View { eye: Vec3::new(2.2, 1.1, -5.7), look: Vec3::new(-0.8, 0.6, 0.8), lens: 34.5 };
+        let open = Sight::new(Vec::new(), Vec3::ZERO);
+        assert!(share(view, target.feet, target.radius, target.height) > CROWD, "it is large on purpose");
+        let clear = |clip: &[View]| open.shot_by(clip, target, &[user], 0.);
+        assert_eq!(taken(&[view], None, target.feet + Vec3::Y * 0.8, clear, clear), Taken::Stands);
+        assert!(!open.shot_by(&[view], user, &[target], 0.), "were it not the one the shot is placed by");
+    }
+
+    #[test]
+    fn a_cut_keeps_what_was_taken_when_it_was_made() {
+        let mut cut = Cut::default();
+        assert_eq!(cut.hold(1, || Taken::Turned(24.)), Taken::Turned(24.));
+        assert_eq!(cut.hold(1, || Taken::Stands), Taken::Turned(24.), "a body that moved off does not move the eye back");
+        assert_eq!(cut.hold(2, || Taken::Stands), Taken::Stands, "the next cut is asked anew");
+    }
+
+    #[test]
+    fn a_crowded_cut_goes_to_its_pair_then_turns_then_the_home_view() {
+        let shot = View { eye: Vec3::new(0., 1., 5.), look: Vec3::new(0., 0.5, 0.), lens: 42. };
+        let other = View { eye: Vec3::new(3., 1., 4.), ..shot };
+        let (yes, no) = (|_: &[View]| true, |_: &[View]| false);
+        assert_eq!(taken(&[shot], Some(&[other]), Vec3::ZERO, yes, no), Taken::Stands, "the file's own is not asked about walls");
+        assert_eq!(taken(&[shot], Some(&[other]), Vec3::ZERO, no, |c| c[0].eye != shot.eye), Taken::Pair);
+        assert_eq!(taken(&[shot], None, Vec3::ZERO, no, |c| c[0].eye.x.abs() > 1.), Taken::Turned(16.));
+        assert_eq!(taken(&[shot], Some(&[other]), Vec3::ZERO, no, no), Taken::Home);
+    }
+
     #[test]
     fn a_block_before_the_lens_hides_and_one_beside_does_not() {
         let foe = mon(-2.2, 0.7);
@@ -441,43 +669,87 @@ mod tests {
     }
 
     #[test]
-    fn one_failing_cut_is_replaced_alone_and_two_put_the_move_on_the_home_view() {
-        assert_eq!(held_cuts(&[Some(1), None, Some(3)], 0), [1, 0, 3]);
-        assert_eq!(held_cuts(&[Some(1), None, None], 0), [0, 0, 0]);
-        assert_eq!(held_cuts(&[Some(1), Some(2), Some(3)], 0), [1, 2, 3]);
+    fn a_clip_whose_frame_3_lies_inside_a_fir_is_not_shown() {
+        let cast = [mon(1.6, 0.6), mon(-2.2, 0.7)];
+        let frames: Vec<View> = (0..13).map(|i| View { eye: EYE + Vec3::X * 0.5 * i as f32, ..VIEW }).collect();
+        let fir = Sight::new(block(Vec3::new(1.4, 0., 5.9), Vec3::new(1.6, 3., 6.1)), Vec3::ZERO);
+        assert!(Sight::new(Vec::new(), Vec3::ZERO).shot(&frames, &cast, &[], 0.), "over an open field");
+        assert!(!fir.shot(&frames, &cast, &[], 0.), "the eye goes into the fir between the frames that were sampled");
     }
 
-    /// Step 5: which pieces may go.
     #[test]
-    fn only_small_standing_pieces_may_be_hidden() {
-        let walked = |x: i32, z: i32| (x, z) == (0, 0);
-        let sized = |w: f32, d: f32, x: f32| block(Vec3::new(x - w / 2., 0., 5. - d / 2.), Vec3::new(x + w / 2., 3., 5. + d / 2.));
-        let at = |x: f32| Vec3::new(x, 0., 5.);
-        assert!(may_hide(&sized(1.2, 0.2, 4.), at(4.), &walked, &[]), "a sign");
-        assert!(may_hide(&sized(3.5, 3.5, 4.), at(4.), &walked, &[]), "a tree");
-        assert!(!may_hide(&sized(8., 0.3, 8.), at(8.), &walked, &[]), "a fence row");
-        assert!(!may_hide(&sized(4., 4., 8.), at(8.), &walked, &[(8, 5)]), "a house with a door");
-        assert!(!may_hide(&block(Vec3::new(-1.5, 2., -0.5), Vec3::new(1.5, 3., 0.5)), Vec3::ZERO, &walked, &[]), "an arch over the way");
+    fn a_view_of_red_s_shoes_only_is_not_shown() {
+        let red = [Stand { feet: Vec3::new(-0.9, 0., 3.), height: 1.6, radius: 0.3 }];
+        let open = Sight::new(Vec::new(), Vec3::ZERO);
+        assert!(open.shot(&[VIEW], &red, &red, 0.), "whole from the home view");
+        let down = View { look: Vec3::new(0., 0., 4.), ..VIEW };
+        assert!(!open.shot(&[down], &red, &red, 0.), "only his feet are in the picture");
     }
 
-    /// Step 5: a piece at the lens is taken away only where no place will do with it there.
+    const MIDDLE: Vec3 = Vec3::new(0., 0., -0.3);
+
     #[test]
-    fn a_piece_at_the_lens_goes_only_when_no_place_will_do_with_it() {
-        let foe = [mon(-2.2, 0.7)];
+    fn a_refused_clip_is_turned_by_the_smallest_turn_that_passes() {
+        let cast = [mon(1.6, 0.6), mon(-2.2, 0.7)];
+        let post = Sight::new(block(Vec3::new(-0.15, 0., 3.), Vec3::new(0.15, 3., 3.3)), Vec3::ZERO);
+        let clip = vec![VIEW; 3];
+        let (which, degrees) = post.choose(std::slice::from_ref(&clip), MIDDLE, &cast, &[], 0.).expect("turned far enough, it is clear");
+        assert!(which == 0 && degrees != 0., "the post is before the clip as it stands: {degrees}");
+        assert!(post.shot(&turned(&clip, MIDDLE, degrees), &cast, &[], 0.), "what is chosen passes");
+        for k in 0..(degrees.abs() / TURN) as i32 {
+            for side in [1., -1.] {
+                assert!(!post.shot(&turned(&clip, MIDDLE, k as f32 * TURN * side), &cast, &[], 0.), "a smaller turn passed: {k}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_clip_no_turn_saves_gives_way_to_the_next_and_then_to_none() {
+        let cast = [mon(1.6, 0.6), mon(-2.2, 0.7)];
+        let at = |x: f32, z: f32, y: f32| Vec3::new(x, y, MIDDLE.z + z);
+        let wall = |a: (f32, f32), b: (f32, f32)| quad(at(a.0, a.1, 0.), at(b.0, b.1, 0.), at(b.0, b.1, 3.), at(a.0, a.1, 3.));
+        let ring = Sight::new([wall((-5., -5.), (5., -5.)), wall((5., -5.), (5., 5.)), wall((5., 5.), (-5., 5.)), wall((-5., 5.), (-5., -5.))].concat(), Vec3::ZERO);
+        let far = vec![View { eye: Vec3::new(0., 1.5, 8.), ..VIEW }];
+        let near = vec![View { eye: Vec3::new(0., 1.5, 3.3), look: Vec3::new(0., 0., -0.5), lens: 42. }];
+        assert_eq!(ring.choose(&[far.clone(), near], MIDDLE, &cast, &[], 0.), Some((1, 0.)), "the far clip is outside the walls all round");
+        assert_eq!(ring.choose(&[far], MIDDLE, &cast, &[], 0.), None, "no untested view");
+    }
+
+    /// A tuft as the maker draws it: an upright card across its cell's middle, 0.5 high.
+    fn tuft(x: f32, z: f32) -> [[[f32; 3]; 3]; 2] {
+        quad(Vec3::new(x - 0.5, 0., z), Vec3::new(x + 0.5, 0., z), Vec3::new(x + 0.5, 0.5, z), Vec3::new(x - 0.5, 0.5, z))
+    }
+    fn meadow(cells: &[(i32, i32)]) -> Sight {
         let mut sight = Sight::default();
-        // (2 m before the eye, the design's case: the rule takes pieces within 2.5)
-        sight.add_piece(block(Vec3::new(-0.3, 0., 3.8), Vec3::new(0.3, 3., 4.2)), Vec3::new(0., 0., 4.), Vec3::ZERO, true);
-        let (_, off) = search_hiding(&sight, VIEW, |v, off| sight.clear_off(v, &foe, &[], &foe, 0., off)).unwrap();
-        assert!(off.is_empty(), "a place beside it is clear: nothing is taken away");
-        let (found, off) = search_hiding(&sight, VIEW, |v, off| v.eye == EYE && sight.clear_off(v, &foe, &[], &foe, 0., off)).unwrap();
-        assert_eq!((found.eye, off.len()), (EYE, 1), "with no other place it goes");
-        assert_eq!(sight.piece_at(off[0]), Vec3::new(0., 0., 4.));
-        let mut model = Sight::default();
-        model.add_piece(block(Vec3::new(-0.3, 0., 3.8), Vec3::new(0.3, 3., 4.2)), Vec3::ZERO, Vec3::ZERO, false);
-        assert!(model.at_lens(EYE).is_empty(), "a zone's own model never goes");
+        for (x, z) in cells {
+            sight.add_grass(&tuft(*x as f32, *z as f32), Vec3::new(*x as f32, 0., *z as f32), Vec3::ZERO);
+        }
+        sight
     }
 
-    /// Step 6's numbers (the designer's, from Let's Go's files; metres from the stage's middle): three waiting slides on open flat
+    #[test]
+    fn grass_under_the_cast_is_cleared_and_shown_past() {
+        let cast = [(-1., 3.), (0., 2.), (0., -2.), (1., -3.)].map(|(x, z)| Stand { feet: Vec3::new(x, 0., z), height: 0.7, radius: 0.3 });
+        let under = cells_under(&cast);
+        assert_eq!(under, [(-1, 3), (0, -2), (0, 2), (1, -3)]);
+        let sight = meadow(&under);
+        assert!(sight.shot(&[VIEW], &cast, &[], 0.), "over four grass cells, each cleared");
+        assert!(sight.clear(VIEW, &cast, &[], 0.), "and to the old test");
+        assert_eq!(sight.grass_on(&under).len(), 4, "the four pieces that are not drawn");
+        assert_eq!(sight.grass_on(&[(5, 5)]), Vec::<Vec3>::new());
+    }
+
+    #[test]
+    fn a_grass_cell_no_one_stands_on_is_solid_to_its_tuft_top() {
+        let cast = [mon(-2.2, 0.4)];
+        let low = View { eye: Vec3::new(0., 0.8, 3.), look: Vec3::new(0., 0., -2.), lens: 42. };
+        assert!(!meadow(&[(0, -1)]).shot(&[low], &cast, &[], 0.), "the line to his head goes through the block");
+        let patch = meadow(&[(1, 0)]);
+        // (a line beside the card, along it: only the block is in its way)
+        assert!(patch.crosses(Vec3::new(3., 0.3, 0.3), Vec3::new(-1., 0.3, 0.3)));
+        assert!(!patch.crosses(Vec3::new(3., 0.6, 0.3), Vec3::new(-1., 0.6, 0.3)), "over the tuft top");
+    }
+
     /// ground, then with a wall 3 m high at x = 6 from z -6 to 10.
     #[test]
     fn a_slide_behind_a_wall_is_not_played_and_those_before_it_are() {
@@ -495,10 +767,10 @@ mod tests {
         let f101 = slide(Vec3::new(7.97, 0.39, 2.39), Vec3::new(7.97, 0.39, -1.63), -95., 4.0, (22., 40.), 300);
         let both = [mon(1.6, 0.4), mon(-2.2, 0.7)];
         let open = Sight::default();
-        assert!(open.sweep(&default, &both, &[], 0.) && open.sweep(&f102, &both, &[], 0.), "open ground");
+        assert!(slides(&open, &default, &both) && slides(&open, &f102, &both), "open ground");
         let wall = Sight::new(block(Vec3::new(6., 0., -6.), Vec3::new(6.1, 3., 10.)), Vec3::ZERO);
-        assert!(wall.sweep(&default, &both, &[], 0.) && wall.sweep(&f102, &both, &[], 0.), "the wall stands beside these two");
-        assert!(!wall.sweep(&f101, &both, &[], 0.), "behind the wall");
+        assert!(slides(&wall, &default, &both) && slides(&wall, &f102, &both), "the wall stands beside these two");
+        assert!(!slides(&wall, &f101, &both), "behind the wall");
     }
 
     /// Step 6: the films' low clip (its eye 0.39 m over the ground) plays on flat ground and not where the ground rises 0.3 m under it.
@@ -510,10 +782,10 @@ mod tests {
         }).collect();
         let both = [mon(1.6, 0.4), mon(-2.2, 0.7)];
         let flat = block(Vec3::new(-10., -0.2, -10.), Vec3::new(12., 0., 12.));
-        assert!(Sight::new(flat.clone(), Vec3::ZERO).sweep(&eyes, &both, &[], 0.), "flat ground");
+        assert!(slides(&Sight::new(flat.clone(), Vec3::ZERO), &eyes, &both), "flat ground");
         let mut risen = flat;
         risen.extend(block(Vec3::new(7.5, 0., -1.), Vec3::new(8.5, 0.3, 0.)));
-        assert!(!Sight::new(risen, Vec3::ZERO).sweep(&eyes, &both, &[], 0.), "a 0.3 m rise under its path");
+        assert!(!slides(&Sight::new(risen, Vec3::ZERO), &eyes, &both), "a 0.3 m rise under its path");
     }
 
     /// Step 6: the game's own arc ends where a wall crosses it.

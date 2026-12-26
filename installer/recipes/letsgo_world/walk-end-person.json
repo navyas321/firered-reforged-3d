@@ -1,0 +1,1 @@
+{"id": "walk-end-person", "areas": ["town006"], "changes": "Nobody stands on a cell a scene walks the player to", "gains": "The sailor on the Vermilion pier no longer stops the player from being walked back without a ticket", "at": "2.2.3"}

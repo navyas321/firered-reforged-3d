@@ -8,6 +8,7 @@ use super::made_material::{lit_way, sphere_place, Bend, Bending, Glow, Glowing, 
 use bevy::gltf::GltfMaterialName;
 use super::move_kit::Kit;
 use super::*;
+use super::battle_sight::{self, Cut, Stand, Taken, View};
 use super::{battle_director, battle_screen, battle_stage, battle_strip, models};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageLoaderSettings;
@@ -521,7 +522,7 @@ pub(super) fn draw(
     server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    (mut made, scene_depth, mut held): (Local<Made>, Option<Res<super::scene_depth::SceneDepth>>, Local<HeldHead>),
+    (mut made, scene_depth, mut held, standing, mut cut): (Local<Made>, Option<Res<super::scene_depth::SceneDepth>>, Local<HeldHead>, Option<Res<battle_stage::StageState>>, Local<Cut<([usize; 2], Option<Shot>, Option<Shot>)>>),
     mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<MadeModel>)>,
     mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<InWorld>)>,
     // In pairs: a system takes sixteen at most.
@@ -545,6 +546,7 @@ pub(super) fn draw(
     let playing = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.);
     let playing = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).map(|m| (l, m.seen_by(l.side))));
     let (Some((look, m)), Some(catalog)) = (playing, catalog) else {
+        cut.clear();
         for (_, mut ch) in &mut pokemon {
             if ch.pace != 1. || ch.lean != 0. || ch.veiled {
                 (ch.pace, ch.lean, ch.veiled) = (1., 0., false);
@@ -606,7 +608,7 @@ pub(super) fn draw(
     let stage = m.stage(frame, anchor);
     for (_, mut ch) in &mut pokemon {
         let who = ch.battle_side().and_then(|b| sides.iter().position(|&s| s == b));
-        let wanted = (who.map_or(1., |w| stage.speed[w]), who.map_or(0., |w| stage.turn[w][0]), ch.trainer_side().is_some_and(|side| !stage.trainers || !stage.trainer_seen[usize::from(side != sides[0] & 1)]));
+        let wanted = (who.map_or(1., |w| stage.speed[w]), who.map_or(0., |w| stage.turn[w][0]), ch.trainer_side().is_some_and(|side| (!stage.trainers || !stage.trainer_seen[usize::from(side != sides[0] & 1)]) && !battle_stage::light_refused()));
         if (ch.pace, ch.lean, ch.veiled) != wanted {
             (ch.pace, ch.lean, ch.veiled) = wanted;
         }
@@ -622,7 +624,42 @@ pub(super) fn draw(
     let pose = |shot: Option<Shot>| shot_pose(shot, &still, (eye, eye + forward * AHEAD_M, lens));
     // With no shot of its own, a shake moves the battle's camera (both ends of the lerp are that one).
     if m.holds_camera(frame) {
-        let (from, to) = (pose(at.from), pose(at.to));
+        let (mut from, mut to) = (pose(at.from), pose(at.to));
+        // A shot with a nearer body across it gives way: the file's other camera, the shot turned about whom it is placed by,
+        // the battle's own view; each of the first two is also asked of the faces about the battle. Chosen once, at the cut.
+        let mut turn = None;
+        if let (Some(stage), Some(shot)) = (standing.as_deref(), at.to.filter(|s| !s.own)) {
+            let named = if shot.who < 2 { [sides[shot.who]; 2] } else { sides };
+            let of = |b: usize| stage.bodies.iter().find(|(n, _)| *n == Some(b)).map(|(_, s)| *s);
+            if let (Some(a), Some(b)) = (of(named[0]), of(named[1])) {
+                let own = Stand { feet: (a.feet + b.feet) / 2., height: a.height.max(b.height), radius: a.radius.max(b.radius) };
+                let about = own.feet + Vec3::Y * own.height / 2.;
+                let view = |(eye, look, lens): (Vec3, Vec3, f32)| View { eye, look, lens: lens.to_degrees() };
+                let other = |s: Option<Shot>| s.and_then(|s| m.cuts().into_iter().find(|(c, _)| *c == s).and_then(|(_, o)| o));
+                let taken = cut.hold((sides, at.from, at.to), || {
+                    let others: Vec<Stand> = stage.bodies.iter().filter(|(n, _)| n.is_none_or(|n| !named.contains(&n))).map(|(_, s)| *s).collect();
+                    let bodies: Vec<Stand> = stage.bodies.iter().map(|(_, s)| *s).collect();
+                    let clip = [view(from), view(to)];
+                    let pair = other(at.to).map(|o| [view(pose(other(at.from).or(Some(o)))), view(pose(Some(o)))]);
+                    // (whom the file's own view has whole, another view must have whole and unhidden too)
+                    let cast: Vec<Stand> = [a, b].into_iter().filter(|one| clip.iter().all(|v| battle_sight::holds_whole(*v, *one))).collect();
+                    let open = battle_sight::Sight::default();
+                    let (sight, floor) = stage.faces().unwrap_or((&open, own.feet.y));
+                    let clear = |clip: &[View]| clip.iter().all(|v| !battle_sight::crowded(*v, own, &others, battle_sight::CROWD));
+                    battle_sight::taken(&clip, pair.as_ref().map(|p| &p[..]), about, clear, |c| clear(c) && sight.shot(c, &cast, &bodies, floor))
+                });
+                match taken {
+                    Taken::Stands => {}
+                    Taken::Pair => {
+                        if let Some(o) = other(at.to) {
+                            (from, to) = (pose(other(at.from).or(Some(o))), pose(Some(o)));
+                        }
+                    }
+                    Taken::Turned(degrees) => turn = Some((degrees, about)),
+                    Taken::Home => (from, to) = (pose(None), pose(None)),
+                }
+            }
+        }
         let k = made_move::eased(at.ease, at.k);
         // Sideways and along as the camera stands (axis bits: 1 up and down, 2 sideways, 4 along; none said: up and down).
         let size = m.shake(frame);
@@ -635,6 +672,13 @@ pub(super) fn draw(
         // (the Pokemon's middle: the point the game calls its centre)
         let middle = |who: usize| still(who, 5).pos;
         let sees = made_move::aimed_look(sees, at.aim_from.map(middle), at.aim_to.map(middle), k);
+        let (stood, sees) = match turn {
+            Some((degrees, about)) => {
+                let v = battle_sight::turned(&[View { eye: stood.into(), look: sees.into(), lens: 0. }], about, degrees)[0];
+                (v.eye.into(), v.look.into())
+            }
+            None => (stood, sees),
+        };
         // (this is written over the battle's own camera of the frame: it keeps the arena's floor as that one does)
         let near = match &*camera.1 {
             Projection::Perspective(p) => p.near,
@@ -1092,8 +1136,6 @@ fn laid_with(blend: Blend, premultiplied: bool, solid: bool) -> u8 {
 
 #[cfg(test)]
 mod tests {
-
-
     /// HYPER BEAM's hit shot: the tubes' own places are behind the lens, the glow's on the target; the file's place orders both.
     /// HYPER BEAM's burst: its file lists the light (`flash`, added) after the smoke that covers, and Let's Go lays it over the
     /// clouds. By distance alone the clouds nearer the lens hid it.

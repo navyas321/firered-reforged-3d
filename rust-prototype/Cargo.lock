@@ -2059,6 +2059,7 @@ version = "2.2.2"
 dependencies = [
  "bevy",
  "bevy_hanabi",
+ "flate2",
  "fr3d-app-base",
  "fr3d-core",
  "fr3d-import-lines",
