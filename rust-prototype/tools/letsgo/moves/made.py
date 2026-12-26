@@ -1229,7 +1229,7 @@ def split(numbers, lets_go_has, diamond_has):
 
 # What the game's player does with a step (src/made_move.rs, src/made_play.rs), and what the battle's own stands in for.
 PLAYED = frozenset('camera_look_at camera_spot camera_pan camera_orbit particle_lens particle_length particle_to_point away model_turn_to model_follow model_speed camera_to camera_reset camera_pos camera_shake camera_twist particle particle_place particle_move particle_scale particle_turn '
-                   'particle_turn_to particle_spot particle_follow particle_shake particle_stop particle_auto_turn particle_to_model particle_follow_model model model_place model_move model_scale model_shake model_spot model_delete particle_colour trainers_other trainer_seen model_turn clip_slot '
+                   'particle_turn_to particle_spot particle_follow particle_shake particle_stop particle_auto_turn particle_to_model particle_follow_model model model_place model_move model_scale model_shake model_spot model_delete particle_colour field_fog trainers_other trainer_seen model_turn clip_slot '
                    'model_visible screen_colour screen_colour_on fade_in fade_out visible visible_others visible_all turn scale tint move_to move_pos feedback feedback_on '
                    'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to cry float blur blur_on background model_light tint_particles shadow_visible glare stencil'.split())
 STOOD_IN = frozenset(('damage',))
@@ -1421,6 +1421,8 @@ def lacks(move, files, models, states=None, black=False, unshaded=False, glintin
         out.add('step model_delete')
     if 'particle_colour' not in lg_particles.ON and any(s['do'] == 'particle_colour' for s in move['steps']):
         out.add('step particle_colour')
+    if 'field_fog' not in lg_particles.ON and any(s['do'] == 'field_fog' for s in move['steps']):
+        out.add('step field_fog')
     if 'trainers_other' not in lg_particles.ON and any(s['do'] == 'trainers_other' for s in move['steps']):
         out.add('step trainers_other')
     if 'trainer_seen' not in lg_particles.ON and any(s['do'] == 'trainer_seen' for s in move['steps']):

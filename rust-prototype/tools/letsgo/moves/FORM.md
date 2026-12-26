@@ -91,6 +91,7 @@ A reader passes over keys and kinds it does not know.
 | `model_light` | handle, `dir` | the direction a model is lit from |
 | `model_config` | handle, file | which animation settings the model uses; its own, named as the model is made, is what its .glb does already |
 | `trainer_seen` | trainer, visible | one trainer by its number (0 and 2 the user's side, 1 and 3 the other: a reading), seen or not; seen again at the move's end. Let's Go's 0xa6; 4 is not read |\n| `trainers_other` | visible | the trainer of the side that is not the user's is seen or not. Brilliant Diamond's `TrainerDispOther` |
+| `field_fog` | visible, reset, sub_camera | the scene's distance fog is not drawn (visible 0), or is the scene's own again (reset); its own at the move's end. Brilliant Diamond's `EffFogFlg`; `sub_camera` is kept, not acted on |
 | `particle_colour` | handle, colour, alpha, reset | that set's particles are multiplied by the colour, over the step's frames; `reset` brings back their own. Brilliant Diamond's `ParticleColorChange` |
 | `model_delete` | handle | the end of a model made in one frame: its `model` step stands until here. Brilliant Diamond's `ModelDelete` |
 | `model_spot` | handle, `spot`, pos, ease | the model stands at a spot as `particle_spot`'s. Brilliant Diamond's `ModelMoveSpecialPos` |

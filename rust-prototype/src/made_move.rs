@@ -1128,6 +1128,11 @@ impl Made {
     }
 
     /// The move as the battler who uses it plays it (FireRed's numbers: odd ones are the foe's).
+    pub fn fog_drawn(&self, frame: f32) -> bool {
+        // The scene's distance fog (`field_fog`: the last of its steps so far; the scene's own again from the move's end on).
+        frame >= self.end || self.steps.iter().filter(|s| s.what == "field_fog" && s.at <= frame).last().is_none_or(|s| s.reset != 0 || s.visible != 0)
+    }
+
     pub fn seen_by(&self, user: usize) -> &Made {
         self.foe.as_deref().filter(|_| user & 1 == 1).unwrap_or(self)
     }
