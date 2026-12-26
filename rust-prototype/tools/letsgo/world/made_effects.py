@@ -2,6 +2,7 @@
 writes them (`effects`), and their particle files read by the reader the moves' effects use, as world/effects.json and world/effects/pictures."""
 import copy
 import json
+import math
 import os
 
 from .zones import CELL
@@ -43,6 +44,50 @@ def falls_rows(zone):
         rows.append(dict(name=FALL, file=FALL_FILE, at=[min(xs) + wide / 2, round(foot, 4), min(zs) + long_ / 2], turn=0.0, scale=[1, 1, 1],
                          top=[round(top, 4), float(min(zs))], foot=[round(foot, 4), float(max(zs) + 1)], wide=wide))
     return rows
+
+
+# Where only Let's Go is at hand, its cave fall is taken apart: the two sheets lie on a flat face over the fall cells, the rest stands at
+# the foot, once per cell.
+FALL_FOOT = FALL + '_foot'
+SHEETS = ('basecolor', 'center')
+
+
+def sheets_over(records, wide, drop, long_):
+    """The cave fall's two sheets on a flat face over a block `wide` by `long_` cells that drops `drop`: from the top line (north, up) to
+    the foot line (south), about the block's middle at the foot's height. The picture repeats at the size the file's own sheet shows it
+    (clamped across, so a strip for each repeat), in the particles' units (a hundredth of a cell)."""
+    n = max(1, round(wide / SHEET[0]))
+    out = []
+    for e in records:
+        if e['name'] not in SHEETS:
+            continue
+        had = e['mesh']
+        high = [p[1] for p in had['pos']]
+        us = [u for u, _ in had['uv']]
+        v_top = had['uv'][high.index(max(high))][1]
+        v_foot = had['uv'][high.index(min(high))][1]
+        v_end = v_top + (v_foot - v_top) * math.hypot(drop, long_) / math.hypot(SHEET[1], SHEET[2])
+        pos, uv, tris = [], [], []
+        for i in range(n):
+            x0, x1 = (-wide / 2 + wide * j / n for j in (i, i + 1))
+            at = len(pos)
+            for x, u in ((x0, min(us)), (x1, max(us))):
+                pos += [[x * 100, drop * 100, -long_ * 50], [x * 100, 0.0, long_ * 50]]
+                uv += [[u, v_top], [u, v_end]]
+            tris += [at, at + 1, at + 2, at + 2, at + 1, at + 3]
+        out.append(dict(e, mesh=dict(had, pos=pos, uv=uv, tris=tris, alpha=[1.0] * len(pos))))
+    return out
+
+
+def foot_of(records):
+    """What the cave fall does at its foot: every emitter but its two sheets."""
+    return [e for e in records if e['name'] not in SHEETS]
+
+
+def foot_rows(row):
+    """The rows of the foot's emitters for one fall (`row`: falls_rows'): one at the middle of each of its foot cells, on the foot line."""
+    x, foot_y, foot_z = row['at'][0] - row['wide'] / 2, row['foot'][0], row['foot'][1]
+    return [dict(name=FALL_FOOT, file=FALL_FILE, at=[x + i + 0.5, foot_y, foot_z], turn=0.0, scale=[1, 1, 1]) for i in range(row['wide'])]
 
 
 def add_falls(world):
