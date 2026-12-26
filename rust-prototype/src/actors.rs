@@ -926,11 +926,14 @@ impl Actors {
     }
     /// The list just given to `id` takes a step, or none: said with every list, ahead of the next one's way being laid.
     pub fn sets_off(&mut self, id: u16, steps: bool) {
-        let _ = (id, steps, &self.leaving);
+        self.leaving.retain(|&l| l != id);
+        if steps {
+            self.leaving.push(id);
+        }
     }
     /// The cells of the other people who stand still and are seen: whom a scripted walk of `id` goes round on a made room.
     pub fn others_standing(&self, id: u16) -> Vec<Cell> {
-        self.actors.iter().filter(|a| a.object.local_id != id && a.present && a.visible && a.task.as_ref().map_or(true, |t| t.remaining == 0) && a.walk.step.is_none()).map(|a| a.at).collect()
+        self.actors.iter().filter(|a| a.object.local_id != id && a.present && a.visible && !(a.task.is_some() && self.leaving.contains(&a.object.local_id)) && a.task.as_ref().map_or(true, |t| t.remaining == 0) && a.walk.step.is_none()).map(|a| a.at).collect()
     }
     /// A trainer that has seen the player walks up to it (trainer_see.c TrainerMoveToPlayer): `steps` tiles the way
     /// it faces, at walking pace (16 frames a tile), the look having proved the way free.

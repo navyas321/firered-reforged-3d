@@ -5704,9 +5704,11 @@ pub(super) fn update(
                             }
                         }
                         field.count_bows(id, address);
-                        if firered_native_prototype::actors::takes_a_step(&field.data.bytes, address) {
+                        let steps = firered_native_prototype::actors::takes_a_step(&field.data.bytes, address);
+                        if steps {
                             field.meet = met(field.meet, u16::from(id as u8));
                         }
+                        field.actors.sets_off(u16::from(id as u8), steps);
                         field.moves(id);
                         field.came = id;
                         field.walked.push(u16::from(id as u8));
