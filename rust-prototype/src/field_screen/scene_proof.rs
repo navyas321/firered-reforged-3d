@@ -216,13 +216,47 @@ const TAGGED: &str = "a box is tagged ";
 /// The reason of a scene whose start only the made world shuts: the game's fault (the layers'), whatever FireRed's run of it did.
 const SHUT: &str = "shut: ";
 
+/// The reasons of a press at a sign or a thing whose made cell is not as FireRed has it: the game's fault, whatever the runs did.
+const ON_FLOOR: &str = "sign on open floor";
+const THROUGH: &str = "walked through";
+
+/// A player presses A at a thing from the cell before it, with the thing's own cell shut. `theirs` and `ours` are the cells of
+/// the signs of one script on FireRed's map and the made one; `own` is where FireRed's cell goes on the made map. Where
+/// FireRed shuts every one of them, a made sign on open floor is a fault (the thing is walked up to and gives no answer), and
+/// so is a sign moved one cell off a cell of its own that is left open.
+fn sign_fault(theirs: &[Cell], their_floor: impl Fn(Cell) -> bool, ours: &[Cell], floor: impl Fn(Cell) -> bool, own: impl Fn(Cell) -> Cell) -> Option<String> {
+    if theirs.is_empty() || theirs.iter().any(|c| their_floor(*c)) {
+        return None;
+    }
+    if let Some(c) = ours.iter().find(|c| floor(**c)) {
+        return Some(format!("{ON_FLOOR}: the sign lies on {},{}, which is walked, and FireRed's cell is shut", c.0, c.1));
+    }
+    theirs.iter().map(|c| own(*c)).find(|c| floor(*c) && !ours.contains(c) && ours.iter().any(|o| (o.0 - c.0).abs() + (o.1 - c.1).abs() == 1))
+        .map(|c| format!("{THROUGH}: the thing's own cell {},{} is open beside its sign, and FireRed's is shut", c.0, c.1))
+}
+
+#[test]
+fn a_sign_on_open_floor_or_a_thing_walked_through_is_the_game_s_fault() {
+    let wall = |_: Cell| false;
+    // (the Mansion's statue: FireRed's sign on the statue's shut cell; ours laid one south, on floor, the statue's cell floor too)
+    let floor = |c: Cell| c == Cell(5, 17) || c == Cell(5, 18);
+    let why = sign_fault(&[Cell(2, 3)], wall, &[Cell(5, 18)], floor, |_| Cell(5, 17)).expect("on open floor");
+    assert!(why.starts_with(ON_FLOOR), "{why}");
+    let why = sign_fault(&[Cell(2, 3)], wall, &[Cell(5, 18)], |c| c == Cell(5, 17), |_| Cell(5, 17)).expect("walked through");
+    assert!(why.starts_with(THROUGH), "{why}");
+    assert_eq!(sign_fault(&[Cell(2, 3)], wall, &[Cell(5, 17)], |c| c == Cell(5, 18), |_| Cell(5, 17)), None, "the sign on the shut thing");
+    assert_eq!(sign_fault(&[Cell(2, 3)], |_| true, &[Cell(5, 18)], floor, |_| Cell(5, 17)), None, "FireRed's own sign is walked on");
+    let end = End::Failed(format!("{ON_FLOOR}: x"));
+    assert_eq!(verdict(&end, Some(&End::Failed("y".into()))), Verdict::GameFault);
+}
+
 /// `firered` is the same scene on FireRed's own maps, where it was played.
 fn verdict(made: &End, firered: Option<&End>) -> Verdict {
     match (made, firered) {
         (End::Ran(m), Some(End::Ran(f))) if differs(m, f).is_some() => Verdict::GameFault,
         (End::Ran(_), _) => Verdict::Played,
         (End::NotJudged(_), _) => Verdict::NotJudged,
-        (End::Failed(why), _) if why.starts_with(TAGGED) || why.starts_with(SHUT) => Verdict::GameFault,
+        (End::Failed(why), _) if [TAGGED, SHUT, ON_FLOOR, THROUGH].iter().any(|r| why.starts_with(r)) => Verdict::GameFault,
         (End::Failed(m), Some(End::Failed(f))) if firereds_own_overlap(m, f) => Verdict::Played,
         // Two on a cell that FireRed does not have on that step, though its run stops on another pair: the made world's own.
         (End::Failed(m), Some(End::Failed(f))) if m.starts_with(OVERLAP) && f.starts_with(OVERLAP) => Verdict::GameFault,
@@ -1905,6 +1939,18 @@ fn steps_are_judged(world: &World) -> bool {
     world.laid.is_some()
 }
 
+/// `sign_fault` of the sign a talk's recipe names, on the two grids; None for a talk with a person.
+fn sign_as_laid(about: &str, place: &str, made: &World, firered: &World) -> Option<String> {
+    let name = about.split_once(" (press A)")?.0.split_once(": ")?.1;
+    let name = name.split_once(" [#").map_or(name, |n| n.0);
+    let (ours, theirs) = (made.maps.iter().find(|m| m.id == place)?, firered.maps.iter().find(|m| m.id == place)?);
+    if ours.npcs.iter().any(|n| n.script.ends_with(name)) {
+        return None;
+    }
+    let cells = |m: &firered_native_prototype::Map| signs_of(m.signs.iter().map(|s| (s.script.as_str(), s.at)), name);
+    sign_fault(&cells(theirs), |c| theirs.terrain_walkable(c), &cells(ours), |c| ours.terrain_walkable(c), |c| made.zone_cell(place, c))
+}
+
 /// The player is set before the sign (or thing of the map's header) a talk's recipe names, facing it from the side FireRed asks.
 fn go_to_the_sign(app: &mut App, name: &str) {
     let actors = &app.world().resource::<Field>().actors.actors;
@@ -2126,6 +2172,12 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
         if let Some(end) = shut {
             println!("PROOF SHUT {spec} | {}", stood_made.floor);
             on_made = end;
+        }
+        // (a press at a thing is played from before it as FireRed's map has it: the thing's own cell shut)
+        let place = recipe["place"]["map"].as_str().unwrap_or("");
+        let laid_off = firered.and_then(|g| sign_as_laid(about, place, &made.world, &g.world));
+        if let Some(why) = laid_off {
+            on_made = End::Failed(why);
         }
         // A row enters its trigger line at one cell; each other cell a player can step onto is entered too and held to the same.
         if let (Some(theirs), false) = (&beside, walled || matches!(on_made, End::NotJudged(_))) {
