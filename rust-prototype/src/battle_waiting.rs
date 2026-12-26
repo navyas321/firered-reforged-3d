@@ -573,7 +573,7 @@ mod tests {
     fn only_the_clips_that_keep_them_are_played_and_none_leaves_the_games_own_view() {
         let clips = made_up();
         // By name: 101, 102, the default. Without the default the battle starts on the first that may be played.
-        let mut w = Waiting::default();
+        let mut w = Waiting { spot: true, ..Waiting::default() };
         // (BUG-5e1a7ba0: one clip alone played after itself, the view snapping back every few seconds; the arc plays instead.)
         assert_eq!((w.pose(&clips, &[false, true, false], 0.), w.pose(&clips, &[false, true, false], 1.)), (None, None));
         // Two that may not follow each other still take turns when there is no third.
@@ -721,9 +721,9 @@ mod tests {
         let wide = Clip { name: "w_f_101".into(), fps: 1., fov: Lens::One(0.8), position: vec![[0., 1., 9.]], rotation: vec![[0., 0., 0., 1.]], ..Clip::default() };
         let (clips, ok) = fitted(&[own("w_p_101"), own("w_p_102")], &both, safe, &[]);
         assert_eq!((ok.clone(), clips.iter().map(|c| c.hides_foe).collect::<Vec<_>>()), (vec![true, true], vec![true, true]));
-        assert_eq!(Waiting::default().pose(&clips, &ok, 0.), None, "no view with the foe: the arc opens the battle");
+        assert_eq!(Waiting { spot: true, ..Waiting::default() }.pose(&clips, &ok, 0.), None, "no view with the foe: the arc opens the battle");
         let (clips, ok) = fitted(&[own("w_p_101"), wide], &both, safe, &[]);
-        assert_eq!(Waiting::default().pose(&clips, &ok, 0.), Some(at(&clips[1], 0.)), "the one with the foe in it");
+        assert_eq!(Waiting { spot: true, ..Waiting::default() }.pose(&clips, &ok, 0.), Some(at(&clips[1], 0.)), "the one with the foe in it");
     }
 
     #[test]
@@ -739,9 +739,21 @@ mod tests {
     #[test]
     fn with_one_clip_allowed_the_arc_plays() {
         let clips = made_up();
-        let mut w = Waiting::default();
+        let mut w = Waiting { spot: true, ..Waiting::default() };
         assert_eq!([0., 0.5, 3.].map(|dt| w.pose(&clips, &[false, false, true], dt)), [None; 3]);
         assert_eq!(w.now, None);
+    }
+
+    /// Without the switch the arena's waiting view is as it was: one clip alone plays again, and a battle may open on a view
+    /// that hides the foe.
+    #[test]
+    fn the_arena_s_waiting_view_is_as_it_was() {
+        let clips = made_up();
+        let mut w = Waiting::default();
+        let first = w.pose(&clips, &[false, true, false], 0.);
+        assert!(first.is_some() && w.pose(&clips, &[false, true, false], 1.) == first, "the one clip allowed, again");
+        let hiding: Vec<Clip> = clips.iter().cloned().map(|c| Clip { hides_foe: true, ..c }).collect();
+        assert!(Waiting::default().pose(&hiding, &[true; 3], 0.).is_some(), "and it opens the battle");
     }
 
     #[test]

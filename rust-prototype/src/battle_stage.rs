@@ -2483,7 +2483,7 @@ pub(super) fn camera(
             .map(|p| battle_waiting::holds_head(p, (layout.battler(1) - STAGE).to_array(), heights.get(1).copied().unwrap_or(1.)))
     }).flatten();
     let light = director.player.light_view().is_some();
-    LIGHT_REFUSED.store(light && !light_hides(light, own.map(|_| (0, 0.))), std::sync::atomic::Ordering::Relaxed);
+    LIGHT_REFUSED.store(outdoor.is_some() && light && !light_hides(light, own.map(|_| (0, 0.))), std::sync::atomic::Ordering::Relaxed);
     let clip = own.or(clip).map(|p| if battle_strip::in_world() { p } else { battle_waiting::off_the_floor(p, 8.) });
     if let Some(p) = clip {
         eye = STAGE + Vec3::from(p.eye);
