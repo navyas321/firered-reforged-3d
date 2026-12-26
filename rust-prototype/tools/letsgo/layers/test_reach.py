@@ -199,3 +199,57 @@ def test_vermilion_s_cut_tree_stands_clear_of_ours_and_no_way_is_opened():
     assert [39, 28] not in [b["cell"] for x in mine for b in x.get("blocked", [])]
     found = held.leaks({"vermilion": maps["vermilion"]}, zones, mine, {"vermilion": set()}, [])
     assert not {k: v[:3] for k, v in found.items() if v}
+
+
+MANSION = ("pokemon_mansion_1f", "pokemon_mansion_2f", "pokemon_mansion_3f", "pokemon_mansion_b1f")
+
+
+def by_statues(maps, zones, layers, targets):
+    """reach.our_world() twice over, the statues' flag clear and set: a gate stands in the state that does not open it, and pressing a
+    statue from beside it goes over to the other. -> {(zone, cell)} come to in either."""
+    floors, jumps, starts = reach.our_world(maps, zones, layers, targets)
+    both, ways = {}, {}
+    for flag in (False, True):
+        shut = {(x["zone"], tuple(c)) for x in layers for g in x.get("gates", [])
+                if any(o.get("set", flag) != flag for o in g.get("opens", ())) or (g.get("shut") and not g.get("opens")) for c in g["cells"]}
+        for name, (cells, ledges) in floors.items():
+            both[flag, name] = ({c for c in cells if (name, c) not in shut}, ledges)
+        for (name, cell), out in jumps.items():
+            ways.setdefault(((flag, name), cell), []).extend(((flag, n), c) for n, c in out)
+        for x in layers:
+            for sign in maps[x["firered"]].get("signs", []):
+                cell = x["cells"].get("sign:%d,%d" % tuple(sign["at"]))
+                if cell and str(sign.get("script", "")).endswith("_EventScript_Statue"):
+                    for dx, dy in reach.STEPS:
+                        beside = (cell[0] + dx, cell[1] + dy)
+                        ways.setdefault(((flag, x["zone"]), beside), []).append(((not flag, x["zone"]), beside))
+    return {(name, cell) for (_, name), cell in reach.flood(both, ways, [((False, n), c) for n, c in starts])}
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_by_the_statues_switches_the_mansion_s_secret_key_and_everyone_and_every_way_is_reached():
+    data = os.path.join(WORLD, "..", "..", "..", "data")
+    _, maps, zones, layers = things.read(WORLD, data)
+    with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
+        field = json.load(f)
+    targets = {(m, n["local_id"]) for m in MANSION for n in maps[m]["npcs"]}
+    theirs = reach.flood(*reach.their_world(maps, field, targets))
+    got = by_statues(maps, zones, layers, targets)
+    lost = []
+    for x in (x for x in layers if x["firered"] in MANSION):
+        for ident, cell in x["cells"].items():
+            kind, _, rest = ident.partition(":")
+            if kind not in ("npc", "warp"):
+                continue
+            if kind == "npc":
+                at = next((tuple(n["at"]) for n in maps[x["firered"]]["npcs"] if n["local_id"] == int(rest)), None)
+                if at is None:
+                    continue      # one of our own people
+                near = reach.talked_from(tuple(cell))
+            else:
+                at, near = tuple(map(int, rest.split(","))), [tuple(cell)]
+            if any((x["firered"], c) in theirs for c in reach.talked_from(at)) and not any((x["zone"], c) in got for c in near):
+                lost.append((x["firered"], ident, at, tuple(cell)))
+    key = next(n["local_id"] for n in maps["pokemon_mansion_b1f"]["npcs"] if tuple(n["at"]) == (5, 7))      # the SECRET KEY's ball
+    assert ("pokemon_mansion_b1f", "npc:%d" % key) not in {(m, i) for m, i, _, _ in lost}, "the SECRET KEY"
+    assert not lost
