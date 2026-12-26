@@ -1689,7 +1689,7 @@ def test_a_room_s_sheet_of_tints_is_multiplied_twice_as_strong(tmp_path, monkeyp
 def test_a_harbour_s_ferry_house_is_a_low_house_as_wide_as_fire_red_s_cells_with_its_front_at_the_door(tmp_path):
     """The Sevii harbours are walked into going south: FireRed's flat red roof over the water is a low house. It was Cerulean's gym, of which
     only the glass showed."""
-    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~~###~~~~~'] + ['~~~~~~~~~~~~~'] * 6
+    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~~###~~~~~'] * 3 + ['~~~~~~~~~~~~~'] * 4
     zone = dict(zone='isle', kind='town', width=13, height=11, cells=cells, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
     asked = []
 
@@ -1701,9 +1701,10 @@ def test_a_harbour_s_ferry_house_is_a_low_house_as_wide_as_fire_red_s_cells_with
     with open(make_zone.DRESS, encoding='utf-8') as f:
         assert asked == [json.load(f)['buildings']['ferry']['door']]
     row, size = rows[0], 0.6
-    assert len(rows) == 1 and row['house'] == 'isle:door:0' and row['turn'] == 180 and row['scale'] == [size] * 3, 'three cells, a house five wide'
+    deep = 0.75      # FireRed's three rows, a house four deep
+    assert len(rows) == 1 and row['house'] == 'isle:door:0' and row['turn'] == 180 and row['scale'] == [size, size, deep], 'three cells, a house five wide'
     # turned half round about its own place: its front edge is at the door's south edge, its middle over the three cells
-    assert row['at'][2] - size * (1.0 - 0.5) == 4 and row['at'][0] - size * ((-2.0 + 3.0) / 2 - 0.5) == 6.5
+    assert row['at'][2] - deep * (1.0 - 0.5) == 4 and row['at'][2] + deep * (3.0 + 0.5) == 7 and row['at'][0] - size * ((-2.0 + 3.0) / 2 - 0.5) == 6.5
     assert {(5, 4), (6, 4), (7, 4)} <= taken
     # its roof alone stands over the sea: a house at its full height south of the door stood between the camera and RED
     assert row['at'][1] == round(-make_zone.FERRY_SINK * size, 4)
@@ -1720,7 +1721,7 @@ def test_a_ferry_house_keeps_its_full_width_where_the_first_row_s_end_cells_are_
         def building(self, source, to, *cut):
             return 'pieces/house.glb', set(), (-2.0, -3.0, 3.0, 1.0), 0.0, None
     rows, _, _ = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Houses())
-    assert rows[0]['scale'] == [1, 1, 1], 'five cells, a house five wide'
+    assert rows[0]['scale'] == [1, 1, 0.75 if len(below) > 1 else 0.25], 'five cells, a house five wide, as deep as FireRed\'s rows'
     assert rows[0]['at'][0] - ((-2.0 + 3.0) / 2 - 0.5) == 6.5, 'its middle over the five'
 
 
