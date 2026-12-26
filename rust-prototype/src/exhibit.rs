@@ -76,7 +76,7 @@ pub(super) fn closeup(game: &Game, dims: Vec3, aspect: f32) -> Closeup {
     frame_box(stage(game, dims), ahead(game), dims, aspect)
 }
 /// The same framing for a box anywhere: `centre`, its width across the view and its depth along `ahead` (the way the camera looks,
-/// flat); the healing machine's balls are framed by it (heal_screen.rs).
+/// flat).
 pub(super) fn frame_box(centre: Vec3, ahead: Vec3, dims: Vec3, aspect: f32) -> Closeup {
     let (low, high) = (-1. + 2. * text_top() + MARGIN, 1. - MARGIN);
     let wanted = (low + high) / 2.;
