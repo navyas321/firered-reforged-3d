@@ -1992,7 +1992,7 @@ pub(super) fn walk_line(who: u16, movement: u32, from: Option<Cell>, way: Option
     let cell = |c: Cell| format!("{},{}", c.0, c.1);
     let (start, from) = (from, from.map_or_else(|| "nowhere".to_owned(), cell));
     let how = way.map(|w| match start {
-        Some(at) => format!("on the layer's way to {}", cell(firered_native_prototype::actors::way_end(at, w))),
+        Some(at) => format!("on the layer's way to {}", cell(w.iter().filter(|d| d.0 != i32::MIN).fold(at, |at, d| at.offset(*d)))),
         None => "on the layer's way".to_owned(),
     });
     format!("WALK {who} movement {movement:#x} from {from} {}", how.unwrap_or_else(|| "as FireRed steps it".to_owned()))
