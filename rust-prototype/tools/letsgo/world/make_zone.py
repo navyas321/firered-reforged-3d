@@ -5539,8 +5539,9 @@ class Maker:
                     solid_rows = {}
                     tiles, tiles_of_form = tiles_of(world, name)
                     tiled = made_tiled.of_tiles(tiles, zone.get('tileset'))
-                    if tiles:
-                        zone = dict(zone, tiled_rows=tiled['rows'])
+                    if tiles and zone.get('tiled_rows') != tiled['rows']:      # in the zone's file: a later stage reads the same rows
+                        zones[name] = zone = dict(zone, tiled_rows=tiled['rows'])
+                        write(os.path.join(world, 'zones', name + '.json'), json.dumps(zone).encode())
                     by_layers = {tuple(a['cell']) for what, a in asked[name] if what == 'act' and a['behavior'] != COUNTER_BEHAVIOUR}
                     by_layers |= {tuple(c) for what, c in asked[name] if what == 'pc'}
                     by_layers |= {(c[0] + k, c[1]) for what, c in asked[name] if what == 'healer' for k in (0, 1)}
