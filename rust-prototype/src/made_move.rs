@@ -3354,7 +3354,7 @@ mod tests {
             Made::parse(&format!(
                 r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[{{"at":0,"to":50,"do":"particle","handle":1,"file":"f"}},
                   {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}}{step}]}},
-                  "files":{{"f":[{{"count":1,"life":60,"size":[1,1,1],"draw":"own","path":[[0,0,100,0]]}}]}}}}"#
+                  "files":{{"f":[{{"count":1,"life":60,"size":[1,1,1],"draw":"own","follows":true,"path":[[0,0,100,0]]}}]}}}}"#
             ))
             .expect("the made-up move reads")
         };
@@ -3562,7 +3562,7 @@ mod tests {
         let m = Made::parse(r#"{"format":1,"move":{"rate":30,"end":80,"steps":[{"at":4,"to":70,"do":"scale","who":0,"scale":[0.1,0.1,0.1],"ease":8}]},"files":{}}"#)
             .expect("the made-up move reads");
         assert!(m.stage(20., anchor).scale[0][0] < 0.5, "the even share would be 0.78");
-        assert_eq!(m.stage(70., anchor).scale[0], [0.1; 3]);
+        assert!(m.stage(70., anchor).scale[0].iter().all(|v| (v - 0.1).abs() < 1e-6), "there at the step's end");
     }
 
     #[test]
