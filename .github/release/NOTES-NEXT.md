@@ -41,3 +41,7 @@ Navel Rock's summit stands under the open sky, swimmers tread water, and more mo
 - Swimmers tread water.
 - In Cinnabar Gym all six quiz machines stand inside Let's Go's TV studio, each a quiz desk you can walk up to, with its gate and its trainer.
 - The Safari Zone's entry question is asked once.
+- Light Screen, Dynamic Punch, Astonish, Covet, Rain Dance, Recycle and Blaze Kick play their game's own effects, with their camera.
+- Crunch shows its two rows of narrow teeth and a burst standing all round, Flame Wheel's band rolls, and Jump Kick's tint is warm instead of grey, with no straight cut at the floor.
+- In many moves dust, ice and sparks spread out from their middle as the game sets, and particles with several colours show them instead of all one.
+- The glow and rays where Hyper Beam, Hydro Pump and Solar Beam hit are drawn over the beam instead of being covered by it.
