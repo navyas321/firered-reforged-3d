@@ -1,0 +1,7 @@
+{
+  "id": "moves-lens-particles",
+  "areas": ["moves"],
+  "changes": "Brilliant Diamond's lens command keeps a particle before the camera",
+  "gains": "Rain Dance, Recycle and Blaze Kick with Brilliant Diamond's own effects",
+  "at": "2.2.1"
+}

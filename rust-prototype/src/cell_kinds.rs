@@ -5,7 +5,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 use crate::floor_geom::{Rect, Side};
 use crate::stair_lanes::*;
-use crate::open_sky::*;
 use crate::furniture_plan::*;
 
 /// The kind table (FA-5), made by tools/make_room_kinds.py.

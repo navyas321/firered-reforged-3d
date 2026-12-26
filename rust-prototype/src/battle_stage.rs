@@ -2142,6 +2142,7 @@ pub(super) fn camera(
         }
         let arrives = screen.battle.is_wild && director.player.boxes[1].as_ref().is_some_and(|m| battle_waiting::legend(&m.species));
         arrives.then(|| shown("legend", 1, &|c| (time.elapsed_secs() - state.started) * c.fps)).flatten()
+            .map(|p| battle_waiting::holds_head(p, (layout.battler(1) - STAGE).to_array(), heights.get(1).copied().unwrap_or(1.)))
     }).flatten();
     let clip = own.or(clip);
     if let Some(p) = clip {
@@ -2838,7 +2839,9 @@ pub(super) enum FarSet {
     Room,
 }
 pub(super) fn far_set(map: &firered_native_prototype::Map) -> FarSet {
-    if map.indoor {
+    if map.open_sky() {
+        FarSet::Outdoor
+    } else if map.indoor {
         FarSet::Room
     } else if map.map_type == "MAP_TYPE_UNDERGROUND" {
         FarSet::Cave
@@ -4307,7 +4310,7 @@ mod tests {
             eprintln!("{} ({}): {} of {} cells have no row ({} pairs): {}", r.map, r.kind, r.cells_far, r.cells, r.pairs_far, r.why);
         }
         for map in &world.maps {
-            let want = if map.indoor { FarSet::Room } else if map.map_type == "MAP_TYPE_UNDERGROUND" { FarSet::Cave } else { FarSet::Outdoor };
+            let want = if map.open_sky() { FarSet::Outdoor } else if map.indoor { FarSet::Room } else if map.map_type == "MAP_TYPE_UNDERGROUND" { FarSet::Cave } else { FarSet::Outdoor };
             assert_eq!(far_set(map), want, "{}", map.id);
         }
         // C38: a battle stands where only its standing places have ground, so at least 99% of the encounter cells and of the places RED stands

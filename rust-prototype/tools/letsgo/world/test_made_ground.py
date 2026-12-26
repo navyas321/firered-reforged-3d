@@ -1281,3 +1281,22 @@ def test_every_edge_of_a_cave_s_rock_is_shared(monkeypatch):
         if left:
             bad.append((n, left[:3]))
     assert not bad, (len(bad), bad[:4])
+
+
+def test_a_flight_hands_the_rock_beside_it_the_height_of_the_walk_at_its_head():
+    """Mt. Ember (20,13): a flight's middle is written in hundredths, so its middle and half its climb stood 0.0033 off the walk at its head,
+    and the rock beside it stood a step under that walk."""
+    zone = _cave('.#', '.#', '.#', '.#', '.#', heights=[[650, 0], [633, 0], [600, 0], [567, 0], [550, 0]], floor=['g ', 'x ', 'x ', 'x ', 'g '],
+                 floor_kinds={'g': 'ground', 'x': 'stairs'})
+    zone['kind'] = 'town'
+    _, faces = made_ground.rock_field(zone)
+    assert faces[1, 1][0] == 6.5
+
+
+def test_a_bare_mass_south_of_a_walk_leaves_who_walks_there_seen_and_a_walked_one_stays():
+    """Sevault Canyon and Two Island: rock two courses and more over a walk, south of it, hid who walked there."""
+    half = {(i, j): (3.0, 'rock') for i in range(4) for j in range(2, 6)}
+    zone = dict(kind='route', cells=['..', '##', '##', '..'], heights=[[0, 0], [0, 0], [0, 0], [0, 300]])
+    got = made_ground.walk_seen(zone, dict(half))
+    assert got[0, 2][0] == 1.5 and got[0, 4][0] == math.floor((1.5 + math.tan(math.radians(32))) * 100) / 100
+    assert got[2, 2][0] == got[3, 4][0] == 3.0, 'walked on at that height behind: it is land'

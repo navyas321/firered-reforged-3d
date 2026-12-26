@@ -180,7 +180,10 @@ def rock_field(zone):
         if not (0 <= z < len(cells) and 0 <= x < len(cells[z])) or cells[z][x] in '#~ ' or (x, z) in falls:
             return None
         if (x, z) in stairs:      # a flight hands on its top level: its middle stood a step beside it that neither end of it has
-            return round(heights[z][x] / 100 + abs(stairs[x, z][1]) / 2, 4), plain
+            top = heights[z][x] / 100 + abs(stairs[x, z][1]) / 2
+            # its middle is written in hundredths: beside the walk at its head, that walk's height is the flight's top
+            head = [heights[n][x] / 100 for n in (z - 1, z + 1) if 0 <= n < len(cells) and cells[n][x] not in '#~ ' and (x, n) not in stairs]
+            return round(next((h for h in head if abs(h - top) < 0.02), top), 4), plain
         return round(heights[z][x] / 100, 4), plain if not floor else kinds.get(floor[z][x], plain)
 
     def water(x, z):      # the height of the water's land beside, which keeps a patch from being a lump of one height
@@ -295,10 +298,41 @@ def surface(zone, tops):
             for half, (high, role) in enumerate(here):
                 for i in (2 * x, 2 * x + 1):
                     out[i, 2 * z + half] = round(high, 4), role
-    return seen_over(zone, out)
+    return walk_seen(zone, seen_over(zone, out))
 
 
 SHOWN_LINE = 0.0      # over the floor of one who stands: what is seen over the rock south of him is all of him, a ball to its foot
+
+
+VIEW = 32      # degrees: the camera's pitch out of doors (dress.json views.open)
+WALKED_OVER = 1.5      # cells (a course): the most a bare mass stands over a walk north of it, more as it lies farther south
+
+
+def walk_seen(zone, half):
+    """surface()'s half cells of a town or a route with no bare mass of rock hiding a walk north of it in its column: a shut cell stands at most
+    a course over that walk, and higher by the camera's line for each cell farther south. A mass walked on at that height is land and stays."""
+    cells = zone['cells']
+    if zone.get('kind') not in ('town', 'route'):
+        return half
+    heights = zone.get('heights') or [[0] * len(row) for row in cells]
+    rise = math.tan(math.radians(zone.get('pitch', VIEW)))
+    for z, row in enumerate(cells):
+        for x, c in enumerate(row):
+            if c in '#~ ':
+                continue
+            floor = heights[z][x] / 100
+            end = z + 1
+            while end < len(cells) and cells[end][x] == '#':
+                end += 1
+            land = heights[end][x] / 100 if end < len(cells) and cells[end][x] not in '~ ' else floor
+            for south in range(z + 1, end):
+                cap = math.floor((floor + WALKED_OVER + (south - z - 1) * rise) * 100) / 100
+                if land > cap:
+                    continue
+                for q in ((i, j) for i in (2 * x, 2 * x + 1) for j in (2 * south, 2 * south + 1)):
+                    if q in half and half[q][0] > cap:
+                        half[q] = cap, half[q][1]
+    return half
 
 
 def seen_over(zone, half):
