@@ -256,7 +256,7 @@ def convert_model(romfs, model_rel, anim_rel, out_path):
     gfpak.read = lambda path: [(i, d) for i, (_n, d) in enumerate(parts)]
     try:
         with tempfile.TemporaryDirectory() as tex:
-            return char2glb.convert(f'effects/{stem}.gfpak', out_path, texdir=os.path.join(tex, stem), clips=clips), gaps
+            return char2glb.convert(f'effects/{stem}.gfpak', out_path, texdir=os.path.join(tex, stem), clips=clips, ride=True), gaps
     finally:
         gfpak.read = original
 

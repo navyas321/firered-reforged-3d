@@ -396,6 +396,22 @@ def scaled_joints(bones, clips):
     return {i for i in out if i in parents}
 
 
+def moved_bones(bones, clips):
+    """The bones a clip moves: those with a track in any clip, and every bone under one."""
+    named = {name for c in clips.values() for name in c[0]['bones']}
+    out = {i for i, b in enumerate(bones) if b['name'] in named}
+    while True:
+        under = {i for i, b in enumerate(bones) if b['parent'] in out and i not in out}
+        if not under:
+            return out
+        out |= under
+
+
+def ridden(count, bone):
+    """The joints and weights of `count` points that go wholly with `bone`."""
+    return [(bone, 0, 0, 0)] * count, [(1.0, 0.0, 0.0, 0.0)] * count
+
+
 def pose_locals(bones, bind, anim, frame):
     """Every joint's local (translation, rotation, scale) at `frame` of `anim` (bones the clip does not move keep their
     bind transform)."""
@@ -1282,7 +1298,8 @@ def rest_as_standing(materials, standing):
 
 
 def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, flip_v=True, size_rule=None, walk_floor_pct=None,
-            stand=False, battle_clips=None, shiny=False, max_raise_m=0.10, files=None, shiny_out=None, measured=None, travels=False, hide=()):
+            stand=False, battle_clips=None, shiny=False, max_raise_m=0.10, files=None, shiny_out=None, measured=None, travels=False, hide=(),
+            ride=False):
     """stand: a person or a thing (the people's import, PM-2): the model is raised or lowered so its usual lowest point in
     its standing clip (Idle; the bind pose for a thing with no clip) is on the floor, when it is more than
     STAND_TOLERANCE_M off it (D-318). Not used for a Pokemon (MR-8), whose floor is set by the height rules below."""
@@ -1298,7 +1315,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     lift}), for the call that writes the shiny one: taken when the shiny model is of the same shape, else it is measured itself."""
     global CURRENT_PACK, CURRENT_EYE_STEPS, CURRENT_EYE_CLOSED, CURRENT_SLIDE, CURRENT_FLIP_V
     given = dict(scale=scale, texdir=texdir, clips=clips, target_height=target_height, flip_v=flip_v, size_rule=size_rule,
-                 walk_floor_pct=walk_floor_pct, stand=stand, battle_clips=battle_clips, max_raise_m=max_raise_m, hide=hide)
+                 walk_floor_pct=walk_floor_pct, stand=stand, battle_clips=battle_clips, max_raise_m=max_raise_m, hide=hide, ride=ride)
     CURRENT_PACK = os.path.basename(pack)[:-6]
     # files: the pack's files when the caller has read them already (a kind's three conversions read its pack once); read here otherwise
     files = gfpak.read(pack) if files is None else files
@@ -1373,6 +1390,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     field, battle = (None if key not in clips else clips[key][0].get('visible', {}) for key in ('FieldIdle', 'BattleIdle'))
     def kept(grp):
         return bones[grp['bone']]['name'] not in hidden
+    # ride: a mesh without weights goes with its own bone where a clip moves it (an effect model's pieces: SHARPEN's cube).
+    moving = moved_bones(bones, clips) if ride and clips else set()
     mesh_nodes = []
     # What the size and the floor are measured from: the skeleton, the meshes and each material's name and shader (not its pictures or colours).
     shape = (m['bones'], m['groups'], m['meshes'], [(x.get('name'), x.get('shader')) for x in m['materials']])
@@ -1398,6 +1417,9 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 tot = sum(ws) or 1.0
                 joints.append(tuple(skin_list[k] if k < len(skin_list) else 0 for k in ids))
                 weights.append(tuple(x / tot for x in ws))
+        elif grp['bone'] in moving:
+            joints, weights = ridden(n, grp['bone'])
+        if joints is not None:
             jb = struct.pack('<%dH' % (4 * n), *[x for j in joints for x in j])
             jv = g.view(jb, 34962)
             g.j['accessors'].append(dict(bufferView=jv, componentType=5123, count=n, type='VEC4'))
