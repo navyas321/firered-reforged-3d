@@ -63,8 +63,7 @@ pub(super) fn update(
     mut draw: ResMut<FerryDraw>,
     field: Res<Field>,
     art: Res<Art>,
-    scenery: Res<models::Scenery>,
-    server: Res<AssetServer>,
+    catalog: Res<models::Catalog>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut placed: Query<(&mut Transform, &mut Visibility), (With<FerryPart>, Without<SceneCamera>)>,
@@ -95,8 +94,8 @@ pub(super) fn update(
         }
         // The ferry: a model or a built hull, drawn bow to the west; it is turned to its course when placed.
         let ship = c.spawn((Transform::default(), Visibility::Hidden, FerryPart, NotShadowCaster, NotShadowReceiver)).id();
-        if scenery.leaving_ships.contains(super::ss_anne_screen::LETS_GO_SHIP) {
-            let scene = models::load_glb(&server, bevy::gltf::GltfAssetLabel::Scene(0).from_asset(super::ss_anne_screen::LETS_GO_SHIP.to_owned()));
+        if catalog.has(super::ss_anne_screen::LETS_GO_SHIP) {
+            let scene = catalog.scene(super::ss_anne_screen::LETS_GO_SHIP);
             let model = c.spawn((SceneRoot(scene), Transform::from_scale(Vec3::splat(SHIP_SCALE)))).id();
             c.entity(ship).add_child(model);
         } else {
