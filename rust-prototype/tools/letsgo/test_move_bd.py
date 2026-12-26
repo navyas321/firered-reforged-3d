@@ -323,3 +323,35 @@ def test_a_keyword_the_shader_holds_no_variant_of_asks_nothing_and_can_be_switch
     monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'no_variant'})
     assert bd_particles.unknown_keywords(words) == {'combiner zoffset_water_alpha'}
     assert bd_particles.combiner_of({'_keywords': words}) == 'zoffset_water_alpha'
+
+
+def test_a_lit_materials_first_keys_say_how_its_two_light_tables_are_read(monkeypatch):
+    """SPIKES, ROLLOUT, AROMATHERAPY: `_COMBINER_LIGHTPARAM01` on a mesh reads Texture1 `x` further on and adds `y` of Texture2
+    (key `_CombinerAnim0_0`, the same numbers as Let's Go's twins' block at 0x680); keys that differ over the life are not read."""
+    from moves import bd_particles, lg_particles
+    floats = {'_keywords': {'_COMBINER_LIGHTPARAM01'}, '_dissolve_keys': [(0.3, 0.19, 0.0, 0.0), (0.3, 0.19, 0.0, 1.0)]}
+    e, unread = {'draw': 'mesh', 'colour': [[0, 1, 0, 0]], 'combine': 'mix'}, {'combiner lightparam01'}
+    bd_particles.light_bd(e, floats, unread, {'colour_2': [[0, 0, 1, 0]]})
+    assert e['lit'] == [0.3, 0.19] and e['colour_2'] == [[0, 0, 1, 0]] and unread == set()
+    for over in ({'draw': 'billboard'}, {'draw': 'mesh', 'differs': True}):
+        keys = [(0.3, 0.19, 0, 0), (0.5, 0.19, 0, 1)] if over.pop('differs', False) else floats['_dissolve_keys']
+        e, unread = dict(over), {'combiner lightparam01'}
+        bd_particles.light_bd(e, dict(floats, _dissolve_keys=keys), unread, {})
+        assert 'lit' not in e and unread == {'combiner lightparam01'}
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'light_bd'})
+    e, unread = {'draw': 'mesh'}, {'combiner lightparam01'}
+    bd_particles.light_bd(e, floats, unread, {})
+    assert 'lit' not in e and unread == {'combiner lightparam01'}
+
+
+def test_the_two_tables_make_the_one_light_picture_and_a_table_not_bound_is_white(tmp_path):
+    from PIL import Image
+    from moves import made
+    ramp = Image.new('RGBA', (256, 1))
+    ramp.putdata([(x, x, x, 255) for x in range(256)])
+    got = made.bd_light(({'image': ramp, 'wrap': 'clamp', 'name': 'ramp'}, None), [0.0, 0.2], str(tmp_path))
+    with Image.open(str(tmp_path / got['file'])) as img:
+        assert img.getpixel((0, 0)) == (0, 51, 0) and img.getpixel((255, 0)) == (255, 51, 0)
+    both = made.bd_light((None, None), [0.0, 1.0], str(tmp_path))
+    with Image.open(str(tmp_path / both['file'])) as img:
+        assert img.getpixel((0, 0)) == (255, 255, 0)
