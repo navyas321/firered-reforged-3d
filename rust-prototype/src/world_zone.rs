@@ -938,8 +938,7 @@ impl Fog {
 
 /// Whether FireRed's fog weather is drawn in a zone where its map's weather is fog: not where Let's Go's zone places a mist of its own.
 pub fn firered_fog(folder: &Path, zone: &str, foggy: bool) -> bool {
-    foggy && !std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+    foggy && !kept_json(&folder.join("zones").join(format!("{zone}.json"))).ok()
         .is_some_and(|json| json["effects"].as_array().is_some_and(|list| list.iter().any(|e| e["name"].as_str().is_some_and(|n| n.contains("_mist")))))
 }
 

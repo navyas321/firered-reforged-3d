@@ -1532,6 +1532,7 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         known.extend(ids.into_iter().filter_map(|(id, to)| cell_of(id).map(|from| (from, *to))));
         known.extend(layer.named.iter().map(|n| (Cell(n[0], n[1]), Cell(n[2], n[3]))));
         let mut new = place.clone();
+        new.laid_sky = Some(place.open_sky());      // (asked while the border and the tilesets that say it are still here)
         new.npcs = place.npcs.iter().filter_map(|n| {
             let at = born_at_a_door(layer, n.at).or_else(|| layer.cells.get(&format!("npc:{}", n.local_id)).copied()).or_else(|| plan_cell(&known, n.at))?;
             map.in_bounds(at).then(|| crate::Npc { at, ..n.clone() })
@@ -1821,6 +1822,24 @@ mod tests {
         ])).unwrap();
         let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
         assert_eq!(world.zone_cell("town", Cell(7, 7)), Cell(3, 2));
+    }
+
+    /// Navel Rock's summit, made: FireRed says it lies under the open sky by its border block and its tileset, and laying takes both away
+    /// with FireRed's cells. The place as it is played keeps the answer.
+    #[test]
+    fn a_made_place_is_under_the_open_sky_where_firered_s_is() {
+        for (border, open) in [([0x2B7u16; 4], true), ([0x30E; 4], false)] {
+            let (mut zones, layers, mut present) = made();
+            zones.maps[0].map_type = "MAP_TYPE_UNDERGROUND".into();
+            let town = &mut present.maps[0];
+            town.map_type = "MAP_TYPE_UNDERGROUND".into();
+            town.tilesets = vec!["primary/general".into(), "secondary/navel_rock".into()];
+            town.border = border.to_vec();
+            assert_eq!(town.open_sky(), open, "FireRed's own map");
+            let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+            assert!(world.map("town").border.is_empty() && !world.map("town").heights.is_empty(), "the made place");
+            assert_eq!(world.map("town").open_sky(), open);
+        }
     }
 
     #[test]
