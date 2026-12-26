@@ -1898,14 +1898,14 @@ mod view_fade_tests {
         assert_eq!(super::at_second(&[0, 1]), bevy::prelude::Vec4::new(1., 1., 0., 0.));
         assert_eq!(super::at_second(&[]), bevy::prelude::Vec4::ZERO);
         let shader = crate::made_material::WGSL;
-        assert!(shader.contains("var first = select(in.uv, second, p.places.x > 0.5);"));
+        assert!(shader.contains("var first = select(own_place, second, p.places.x > 0.5);"));
         assert!(shader.contains("laid(turned(first, p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy)"));
-        assert!(shader.contains("var own = select(in.uv, second, p.places.y > 0.5);"));
+        assert!(shader.contains("var own = select(own_place, second, p.places.y > 0.5);"));
         assert!(shader.contains("laid(turned(own, p.turn.y), p.over, p.wrap.zw)"));
         // The third joins what the first two made, after them.
         let joins = |text: &str| shader.find(text).unwrap_or_else(|| panic!("{text}"));
         assert!(joins("var t = one * two;") < joins("let joined = t;") && joins("let joined = t;") < joins("t.a = joined.a * three.a;"));
-        assert!(shader.contains("laid(turned(in.uv, p.turn.z), p.third, p.third_wrap.xy)"));
+        assert!(shader.contains("laid(turned(own_place, p.turn.z), p.third, p.third_wrap.xy)"));
         // A shifting card's mask is read where its own numbers say, unshifted.
         assert!(!shader.contains("p.third + vec4<f32>(0.0, 0.0, push)"));
     }

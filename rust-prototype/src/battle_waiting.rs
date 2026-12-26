@@ -721,7 +721,15 @@ mod tests {
             let (clips, ok) = fitted(&[first.clone(), close.clone(), other], &[pokemon(1.6, 0.8, true), foe], safe, &wall);
             assert_eq!(ok, [false, true, true], "a foe of {height} m: the wall hides the default");
             let opening = Waiting::default().pose(&clips, &ok, 0.);
-            assert_eq!(opening, stays.then(|| at(&carry(&close, &foe), 0.)), "a foe of {height} m");
+            let plain = at(&carry(&close, &foe), 0.);
+            if stays {
+                assert_eq!(opening, Some(plain), "a foe of {height} m");
+            } else {
+                // (a tall kind's close clip was left out for its cut head; a Pokemon's own clip now stands back until the head is in)
+                let back = opening.expect("the clip stood back opens");
+                assert!(back.eye[2] > plain.eye[2], "farther back than the plain clip: {:?}", back.eye);
+                assert!(!clips[1].cuts_head && keeps(&clips[1], &[(foe.at, foe.height)], safe), "a foe of {height} m: its head is in");
+            }
         }
     }
 
