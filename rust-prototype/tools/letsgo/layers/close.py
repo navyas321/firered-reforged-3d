@@ -1015,16 +1015,17 @@ def seal(leak, water=()):
     return sorted(more)
 
 
-def trim_lines(maps, zones, layer):
+def trim_lines(maps, zones, layer, rowed=()):
     """A story line's cell the ways are parted without comes off, the farthest from the line's own first: the scene starts where FireRed's
-    line lies, not far down the made ground beside it. A line FireRed parts nothing with cannot be judged and keeps its cells."""
+    line lies, not far down the made ground beside it. A line FireRed parts nothing with cannot be judged and keeps its cells, and so does
+    one a row lays (`rowed`: the events of each, as a tuple)."""
     import held
 
     for line in layer.get("triggers", []):
         own = {tuple(layer["cells"][e]) for e in line["events"] if e in layer["cells"]}
         leaks = lambda: any(g["line"] in line["events"] for g in held.story_leaks(maps, zones, [layer]))
         laid = line["cells"]
-        if not own or leaks():
+        if not own or tuple(line["events"]) in rowed or leaks():
             continue
         line["cells"] = [list(c) for c in sorted(own)]
         judged, line["cells"] = leaks(), laid
@@ -1236,7 +1237,7 @@ def lay(world, maps, field=None, hand=None, only=None):
             layer.clear()
             layer.update(kept)      # he holds something after all
         kept = copy.deepcopy(layer)
-        trim_lines(maps, zones, layer)
+        trim_lines(maps, zones, layer, {tuple(r["line"]) for r in alias.read(hand or alias.ROWS).files.get(layer["zone"], {}).get("rows", ()) if "line" in r})
         if layer != kept and set(walked_round(maps, zones, [layer], gates)) - set(walked_round(maps, zones, [kept], gates)):
             layer.clear()
             layer.update(kept)      # a gate's own line holds by those cells

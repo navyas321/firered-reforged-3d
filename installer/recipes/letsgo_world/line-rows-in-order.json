@@ -1,0 +1,16 @@
+{
+  "id": "line-rows-in-order",
+  "areas": [
+    "road022",
+    "road023",
+    "t003r0101",
+    "t006r0303",
+    "t011g0101",
+    "t011g0201",
+    "town001",
+    "town003"
+  ],
+  "changes": "On a road wider than FireRed's, each step of a line a scene starts from plays the same scene as FireRed's own step",
+  "gains": "Whoever walks up to you there stops beside you (Pewter City's runner with the shoes)",
+  "at": "2.2.2"
+}

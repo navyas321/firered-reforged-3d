@@ -3,5 +3,7 @@
  {"event": "npc:4", "cell": [21, 5]},
  {"event": "sign:4,4", "cell": [3, 5], "why": "Aerodactyl's bones hang over the west room, where FireRed reads it: by the stairs, not from the ticket line"},
  {"event": "sign:4,7", "cell": [9, 8], "why": "Kabutops' own stand, held there with the one above"},
- {"line": ["trigger:12,5", "trigger:13,5", "trigger:14,5"], "cells": [[14, 7], [14, 8], [14, 9], [14, 10], [15, 7], [16, 7], [17, 7]], "why": "the ticket is asked on the way past the counter, no wall of ours: inside the front door the scene fired on the first step"}
+ {"line": ["trigger:12,5", "trigger:13,5", "trigger:14,5"], "cells": [[14, 7], [14, 8], [14, 9], [14, 10], [16, 7], [17, 7], [15, 7]], "why": "the ticket is asked on the way past the counter, no wall of ours: inside the front door the scene fired on the first step"},
+ {"walk": "PewterCity_Museum_1F_Movement_ApproachCounterLeft", "actor": 255, "to": [17, 7], "why": "the ticket is bought at the counter"},
+ {"walk": "PewterCity_Museum_1F_Movement_ApproachCounterMid", "actor": 255, "to": [17, 7], "why": "the ticket is bought at the counter"}
  ]}

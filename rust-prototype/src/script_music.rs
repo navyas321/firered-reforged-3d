@@ -435,13 +435,23 @@ impl ScriptFade {
     }
 }
 
+impl ScriptFade {
+    /// What of it is drawn: the ferry's scene draws itself (`ferry_frames` frames of it are left).
+    pub fn shown(&self, ferry_frames: u32) -> (bool, f32) {
+        if ferry_frames > 0 && self.elapsed.is_none() {
+            return (false, 0.);
+        }
+        self.overlay()
+    }
+}
+
 #[derive(Component)]
 pub struct FadeOverlay;
 
 /// The colour over everything while a fade runs or holds: over the scene and the field's HUD, under the menus (as the way-through
 /// fade of fade.rs), so no layer changes its order.
 pub fn draw(mut c: Commands, field: Res<super::field_screen::Field>, mut overlay: Query<(Entity, &mut BackgroundColor), With<FadeOverlay>>) {
-    let (white, alpha) = field.fade.overlay();
+    let (white, alpha) = field.fade.shown(field.ferry_frames);
     match overlay.single_mut() {
         Ok((entity, mut fill)) => {
             if alpha <= 0. {
@@ -624,6 +634,14 @@ mod tests {
         assert_eq!(f.overlay(), (false, 1.));
         f.tick(23.);
         assert!(!f.active() && !f.is_held() && f.overlay().1 == 0.);
+        // The ferry's crossing (12-26): the script fades to black and runs DoSeagallopFerryScene under it; FireRed's scene sets its
+        // own palettes, so the held black is not drawn while it runs and is held again after it.
+        f.start(FADE_TO_BLACK, 0);
+        f.tick(23.);
+        assert_eq!(f.shown(400), (false, 0.), "the crossing is seen");
+        assert_eq!(f.shown(0), (false, 1.), "black again until the arrival fades in");
+        f.start(FADE_FROM_BLACK, 0);
+        f.tick(23.);
         // A fade out that the script's end releases.
         f.start(FADE_TO_WHITE, 0);
         f.tick(30.);
