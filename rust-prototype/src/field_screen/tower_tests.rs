@@ -196,6 +196,7 @@ fn catch_battle(app: &mut App) {
         session.state.selected_ball = ball;
         screen.act(super::super::battle_screen::Action::Catch, session);
         assert!(screen.battle.caught, "the ball did not catch: {}", screen.error);
+        println!("PROOF NOT PLAYED the Dex page and the nickname question are not played (no battle director in the windowless player)");
         screen.active = false;
     });
 }
