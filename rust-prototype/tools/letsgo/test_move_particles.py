@@ -1447,3 +1447,25 @@ def test_the_reader_asks_which_parts_are_born_together(monkeypatch):
     monkeypatch.setattr(lg_particles, 'born_together', lambda out, blocks: asked.append((len(out), [len(b) for b in blocks])))
     lg_particles.read(vfxb(block(), block()))
     assert asked == [(2, [lg_particles.BLOCK] * 2)]
+
+
+def test_times_a_parts_own_program_never_reads_are_not_applied():
+    """A mesh's program takes each picture's times from that picture's own set; a set it never takes lays its picture once."""
+    slide = lambda: {'slide': [[2.0, 1.0, 0.0, 0.0], [3.0, 2.0, 0.25, 0.0]]}
+    second = 'LDC.F32X4 R0, buf6[768];\nLDC.F32X4 R4, buf6[816];\n'
+    first = 'LDC.F32 R4.y, buf6[740];\n'
+    assert [lg_program.reads_times(second, at) for at in (736, 816)] == [False, True]
+    assert lg_program.reads_times(first) and not lg_program.reads_times(first, 816)
+    for vertex, left in ((second, [[1.0, 1.0, 0.0, 0.0], [3.0, 2.0, 0.25, 0.0]]), (first, [[2.0, 1.0, 0.0, 0.0], [1.0, 1.0, 0.25, 0.0]]),
+                         (None, slide()['slide'])):     # no program read: the file's numbers as they stand
+        e = slide()
+        lg_particles.times_read(e, vertex)
+        assert e['slide'] == left, vertex
+
+
+def test_the_reader_asks_each_meshs_program_which_times_it_reads(monkeypatch):
+    asked = []
+    monkeypatch.setattr(lg_particles, '_meshes', lambda data, flat: {0: {}})
+    monkeypatch.setattr(lg_particles, 'times_read', lambda e, vertex: asked.append(vertex))
+    lg_particles.read(vfxb(block(), block()))
+    assert asked == [None, None]
