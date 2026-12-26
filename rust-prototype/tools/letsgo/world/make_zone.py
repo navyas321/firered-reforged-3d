@@ -1609,6 +1609,34 @@ class Pieces:
                     self.made[key] = uri, worn(data), 0, True
         return self.made[key]
 
+    def plate(self, zone):
+        """One of Let's Go's own switch plates cut from the zone's model (the faces of its `switch` materials that stand together), as part()
+        gives one, its foot's height in `low`; None where the world or the model holds none. (BUG-5e1a7ba8: a block of ours in the plate's
+        picture showed the whole sheet of it, a flat grey square.)"""
+        key = ('plate', zone)
+        if key not in self.made:
+            self.made[key] = None
+            path = os.path.join(self.world, 'zones', zone + '.json')
+            source = None
+            if os.path.isfile(path):
+                with open(path, encoding='utf-8') as f:
+                    source = json.load(f).get('source')
+            if source:
+                model, materials, texdir = read_source(self.romfs, source, self.work)
+                own = {i for i, m in enumerate(model['materials']) if m['name'].startswith(plates.PLATE)}
+                only = dict(model, meshes=[dict(m, polys=[p for p in m['polys'] if p['material'] in own]) for m in model['meshes']])
+                faces, runs = runs_of(only, [g for g in only['groups'] if only['meshes'][g['mesh']]['polys']])
+                if runs:
+                    middle = lambda run: [sum(p[i] for n in run for p in faces[n][3]) / (3 * len(run)) for i in (0, 2)]
+                    at = middle(runs[0])      # the runs within a cell of the first are one plate: its rim and its top
+                    cut, (mx, mz), low = alone(only, faces, set().union(*[r for r in runs if max(abs(a - b) for a, b in zip(middle(r), at)) < 0.6]))
+                    data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': (mx, mz, 1, 1)})
+                    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+                    write(os.path.join(self.world, uri), data)
+                    self.made[key] = uri, worn(data), 0, False
+                    self.low[uri] = low
+        return self.made[key]
+
     def boulder(self, zone, which, skin=None):
         """One of the boulders of a Let's Go cave zone (`boulders`), as part() gives one; None where the world or the model holds none."""
         key = ('boulders', zone, skin)
@@ -4923,8 +4951,8 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
         if behavior in THIN_ICE:      # an act of the floor: cell_things() lays the ice
             continue
         if behavior in made_furniture.MADE_BY_RULE:
-            kind = made_furniture.MADE_BY_RULE[behavior]      # a switch of ours wears the picture of Let's Go's own plate
-            made = kind == 'floor_switch' and pieces.worn_rule(kind, zone['zone'], 'switch01') or pieces.by_rule(kind)
+            kind = made_furniture.MADE_BY_RULE[behavior]      # a switch where Let's Go has no plate is a copy of the zone's own plate
+            made = kind == 'floor_switch' and pieces.plate(zone['zone']) or pieces.by_rule(kind)
         else:
             source = made_furniture.source(behavior, (x, z), zone, furnished)
             if source is None and behavior == made_furniture.acts.COMPUTER:
@@ -4948,6 +4976,8 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
         scale = min(1, round(1 / wide, 4)) if wide and behavior not in made_furniture.OWN_SIZE else 1
         floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
         floor = round(floor + made_furniture.lift(behavior, (x, z), zone, pieces.low.get(uri, 0) * scale), 4)
+        if behavior in made_furniture.MADE_BY_RULE:      # a plate cut from another cell: its foot on this floor
+            floor = round(floor - pieces.low.get(uri, 0) * scale, 4)
         fitted = None      # where hung_fit() put it: nothing moves it from there
         back = row if dz < 0 else None      # the floor row whose north edge is the thing's wall
         if dz > 0 and not dx and zone['cells'][row][x] == '#' and any([x, row] in f['cells'] for f in zone.get('furniture', ())):

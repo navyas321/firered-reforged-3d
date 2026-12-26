@@ -283,8 +283,9 @@ def ways_shut(layer, place, zone, bits):
         gate = next((g for g in layer.get("gates", []) if near & {tuple(c) for c in g["cells"]}), None)
         if not gate or not gate.get("opens"):
             continue
-        way = [c for d in zone.get("doors", []) if list(cell) in d["cells"] for c in d["cells"]] or [list(cell)]
-        cells = [(x, y) for x, y in way if (x, y) not in taken and zone["cells"][y][x] == "."]
+        # the door the gate's cells lie in, and the warp's own cell: FireRed's warp may be laid a cell short of Let's Go's door (LANCE's room)
+        way = [c for d in zone.get("doors", []) if any(x in d["cells"] for x in gate["cells"]) for c in d["cells"]] + [list(cell)]
+        cells = list(dict.fromkeys((x, y) for x, y in way if (x, y) not in taken and zone["cells"][y][x] == "."))
         if cells:
             layer["gates"] = layer["gates"] + [{"cells": [list(c) for c in cells], "model": None, "opens": gate["opens"], "shut": True}]
             taken.update(cells)
