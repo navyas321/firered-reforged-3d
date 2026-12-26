@@ -2519,8 +2519,6 @@ fn on_zone(world: &firered_native_prototype::World, map: &str, x: u16, y: u16) -
     world.laid.as_ref().map_or(at, |laid| laid.exact(map, at))
 }
 
-/// Whether the script's next command, at `pc`, walks the player away: applymovement LOCALID_PLAYER with a list that takes a step.
-/// BUG-5e1a7b9a: a turn on the spot leaves no cell (Silph Co. 11F, RED faces GIOVANNI), so nobody may walk into his.
 /// What is left of a held meeting once the list of `walker` steps: nothing where he is RED or the one who came up.
 fn met<T>(held: Option<(u16, T)>, walker: u16) -> Option<(u16, T)> {
     held.filter(|(who, _)| walker != 0xff && walker != *who)
@@ -2532,6 +2530,8 @@ fn a_meeting_is_held_until_one_of_the_two_steps() {
     assert_eq!((met(Some((3, ())), 3), met(Some((3, ())), 0xff)), (None, None));
 }
 
+/// Whether the script's next command, at `pc`, walks the player away: applymovement LOCALID_PLAYER with a list that takes a step.
+/// BUG-5e1a7b9a: a turn on the spot leaves no cell (Silph Co. 11F, RED faces GIOVANNI), so nobody may walk into his.
 fn player_walks_next(handlers: &[String], bytes: &[u8], pc: Option<u32>) -> bool {
     let next = pc.and_then(|at| bytes.get(at as usize..at as usize + 7));
     next.is_some_and(|b| {
