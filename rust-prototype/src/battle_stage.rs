@@ -2535,9 +2535,11 @@ pub(super) fn camera(
                         let who = PathWho { user, target: tgt, lunge: lung };
                         state.path.keys = path_keys(class, layout, &heights, who, main, side_pose, &others, cards.as_ref());
                         // Out of doors the key the blow is seen from passes the sight test as the waiting shots do.
+                        let keys = state.path.keys;
                         if let (Some(o), false) = (state.outdoor.as_mut(), class == battle_camera::Class::SelfView) {
                             let both = [(real.battler(user), hu), (real.battler(tgt), heights[tgt])];
-                            state.path.keys = state.path.keys.map(|key| o.view(frame, key, FOV_Y_DEGREES, &both, &[], &[]).unwrap_or(main));
+                            let tried = keys.map(|key| o.view(frame, key, FOV_Y_DEGREES, &both, &[], &[]).unwrap_or(main));
+                            state.path.keys = tried;
                         }
                     }
                 }
