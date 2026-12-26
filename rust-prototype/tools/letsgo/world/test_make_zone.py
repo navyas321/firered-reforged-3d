@@ -5685,3 +5685,21 @@ def test_a_stand_row_s_kind_goes_with_its_ask_and_its_cell_stays_the_place_s_own
     (tmp_path / 'layers' / 'z.json').write_text(json.dumps({'zone': 'z', 'blocked': [{'cell': [2, 1], 'what': make_zone.LIES_ON, 'piece': 'table'}]}))
     assert ('stand:table', [2, 1]) in make_zone.asked_of(str(tmp_path), 'z')
     assert make_zone.busy_of(str(tmp_path), 'z') == {(2, 1)}
+
+
+def test_the_trainer_tower_s_computers_stand_on_a_counter():
+    """A thing that FireRed sets on its counter has a counter under it: the lobby's two counter parts stop short of the gap's computer."""
+    with open(os.path.join(os.path.dirname(__file__), 'dress.json'), encoding='utf-8') as fh:
+        rows = json.load(fh)['furnished']['trainer_tower_lobby']
+    def cells(row):
+        x, z, w, d = row['cells']
+        return {(cx, cz) for cx in range(x, x + w) for cz in range(z, z + max(d, 1))}
+    counter = set()
+    for row in rows:
+        if row.get('rule') == 'counter' or str(row.get('part', '')).startswith('bm_counter'):
+            counter |= cells(row)
+    for row in rows:
+        if row.get('part') == 'pc01_':
+            assert cells(row) <= counter, row
+    # FireRed's counter is shut from end to end of the row the computer stands in (cells 7, 8 and 11 of row 10 too).
+    assert {(x, 10) for x in (7, 8, 11)} <= counter
