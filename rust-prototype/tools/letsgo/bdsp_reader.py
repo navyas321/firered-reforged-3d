@@ -267,6 +267,10 @@ def write_model(skeleton, meshes, materials, clips, scale=1.0, tracks_of=None):
         if m.get('eye_closed'):
             lg['eye_closed'] = list(m['eye_closed'])      # BD-26: the UV step to the shut eye
         mat['extras'] = dict(lg=lg)
+        if m.get('iris'):      # the sliding iris: the two pictures the game composes the eye from (src/models/iris.rs)
+            iris = m['iris']
+            at = {k: g.texture(hashlib.sha256(iris[k]).hexdigest(), iris[k], m['name'] + '__iris_' + k, m['wrap']) for k in ('picture', 'layer')}
+            mat['extras']['lg_eye'] = dict(iris['record'], version=1, **at)
         g.j['materials'].append(mat)
         mat_ids.append(len(g.j['materials']) - 1)
     mesh_nodes = []
