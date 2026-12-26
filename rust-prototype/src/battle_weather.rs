@@ -81,6 +81,15 @@ mod tests {
     use crate::battle_director::{self, Beat, Player};
     use firered_native_prototype::show::ShowEvent;
 
+    #[test]
+    fn one_weathers_switch_turns_off_that_weather_alone() {
+        use battle_director::weather_held;
+        let rain_off = [true, false, true, true];
+        assert_eq!([0, 1, 2, 3, 4].map(|k| battle_stage::weather_on(k, rain_off)), [false, true, false, true, true]);
+        assert!(weather_held("B_ANIM_RAIN_CONTINUES", 0, rain_off) && weather_held("B_ANIM_WEATHER_END", 2, rain_off));
+        assert!(!weather_held("B_ANIM_WEATHER_END", 1, rain_off) && !weather_held("B_ANIM_SUN_CONTINUES", 0, rain_off) && !weather_held("TACKLE", 0, rain_off));
+    }
+
     /// Let's Go has no weather; Brilliant Diamond's sequence of the weather's start plays at the line that starts it, again at
     /// each turn end that says it goes on, and its ending sequence at the line that ends it.
     #[test]

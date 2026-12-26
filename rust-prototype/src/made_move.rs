@@ -2681,6 +2681,8 @@ mod tests {
     /// look of that way plays it, one stage or two, and a folder without them leaves the look ours.
     #[test]
     fn a_stat_changes_own_effect_is_taken_for_every_stat_of_its_way() {
+        assert_eq!([stat_way_under("STAT_UP_ATK", [false, true]), stat_way_under("STAT_DOWN_ATK", [false, true])], [None, Some("STAT_DOWN")], "rises off alone");
+        assert_eq!([stat_way_under("STAT_UP_ATK", [true, false]), stat_way_under("STAT_DOWN2_DEF", [true, false])], [Some("STAT_UP"), None], "falls off alone");
         let dir = std::env::temp_dir().join(format!("made-stats-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
         let one = |end: u32| format!(r#"{{"format":1,"move":{{"rate":60,"end":{end},"steps":[]}},"files":{{}}}}"#);
