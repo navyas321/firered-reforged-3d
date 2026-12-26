@@ -1,6 +1,8 @@
 """The boats of the made world: Let's Go's one ship (the hull of the S.S. ANNE's leaving), made as two things: the liner the two screens
 show, bow west as FireRed's ship sails, and the SEAGALLOP, half as long, with its bow where a model's front is (+z), so the object that
 moves by script turns as it walks."""
+import glob
+import json
 import math
 import os
 import re
@@ -62,3 +64,28 @@ def test_the_game_asks_for_the_models_the_maker_makes():
             return re.search(name + r': &str = "([^"]+)"', f.read()).group(1)
     assert named('ss_anne_screen.rs', 'LETS_GO_SHIP') == things.model_key('liner')
     assert named('people_models.rs', 'BOAT_KEY') == things.model_key('ferry')
+
+
+def unrowed(names, rows):
+    """The things of `names` no row of the people's recipes names: Setup on an update has no reason to make them."""
+    said = ' '.join(r.get('changes', '').lower() for r in rows)
+    return [n for n, word in names if word not in said]
+
+
+def test_each_thing_a_place_names_is_made_by_the_people_s_stage_and_has_a_row_in_its_recipes():
+    tools = os.path.dirname(os.path.abspath(things.__file__))
+    with open(things.TABLE, encoding='utf8') as f:
+        table = json.load(f)
+    named = sorted({r['object'] for r in table['kinds'].values() if r.get('object')})
+    exhibits = [r['name'] for r in table['exhibits'].values()]
+    assert set(named) <= {n for n, _ in things.THINGS} | {s[0] for s in things.SHIPS}
+    recipes = os.path.join(tools, '..', '..', '..', 'installer', 'recipes', 'letsgo_people')
+    rows = [json.load(open(p, encoding='utf8')) for p in glob.glob(os.path.join(recipes, '*.json')) if not p.endswith('_group.json')]
+    words = {'ferry': 'boat', 'fossil': 'fossil', 'amber': 'amber'}
+    wanted = [(n, words.get(n, n)) for n in named] + [(n, 'exhibits') for n in exhibits]
+    assert exhibits and not unrowed(wanted, rows), unrowed(wanted, rows)
+    assert unrowed([('kite', 'kite')], rows) == ['kite']
+    with open(os.path.join(recipes, '_group.json'), encoding='utf8') as f:
+        assert 'import_letsgo_trainers.py' in json.load(f)['stages']
+    with open(os.path.join(tools, 'import_letsgo_trainers.py'), encoding='utf8') as f:
+        assert 'import_letsgo_things.main(romfs)' in f.read()
