@@ -2785,8 +2785,8 @@ pub(super) fn sync(
         *MADE_GROUND.write().unwrap_or_else(std::sync::PoisonError::into_inner) = s.world.maps.iter().find(|m| m.id == s.game.map)
             .map(|m| zone_solid.as_ref().map_or_else(Default::default, |z| tall_cells(m, &z.beside)));
         let mut sight = None;
-        state.world = world_frame(&p, &s, &scenery, &screen, &field, zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path()), &mut sight);
-        state.outdoor = sight.zip(state.world).map(|((sight, cleared), frame)| Outdoor { sight, floor: frame.origin.y, seen: HashMap::new(), cleared });
+        state.world = world_frame(&p, &s, &scenery, &screen, &field, zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path()), &catalog, &mut sight);
+        state.outdoor = sight.zip(state.world).map(|((sight, cleared, tall, watching), frame)| Outdoor { tall, watching, sight, floor: frame.origin.y, seen: HashMap::new(), cleared });
         let surface = state.world.and(sea_level());
         if let Some(sea) = sea.as_mut() {
             let map = s.world.maps.iter().find(|m| m.id == s.game.map);
@@ -2861,14 +2861,25 @@ fn arc_room_for(s: &Simulation, p: &Preferences, scenery: &models::Scenery, scre
 fn outdoor_arc(o: &Outdoor, screen: &battle_screen::Screen, frame: Frame) -> f32 {
     let local = Layout { double: screen.battle.double, pair: screen.second_person(), frame: Frame::STAGE };
     let real = Layout { frame, ..local };
-    let shown: Vec<Stand> = (0..local.count())
-        .map(|b| (real.battler(b), 0.7))
-        .chain([(real.person(0), red_height())])
-        .chain(screen.trainer_graphics.is_some().then(|| (real.person(1), FOE_PERSON_HEIGHT)))
-        .map(|(feet, height)| Stand { feet, height, radius: half_width(height) })
+    let places: Vec<(Vec3, Vec3, f32)> = (0..local.count())
+        .map(|b| (local.battler(b), real.battler(b), o.tall[b % 2]))
+        .chain([(local.person(0), real.person(0), red_height())])
+        .chain(screen.trainer_graphics.is_some().then(|| (local.person(1), real.person(1), FOE_PERSON_HEIGHT)))
         .collect();
+    let shown: Vec<Stand> = places.iter().map(|&(_, feet, height)| Stand { feet, height, radius: half_width(height) }).collect();
+    let bodies: Vec<Stand> = shown.iter().copied().chain(o.watching.iter().map(|&feet| onlooker(feet))).collect();
+    let subjects: Vec<(Vec3, f32)> = places.iter().map(|&(at, _, height)| (at, height)).collect();
+    let cards = local.double.then(|| card_columns_for(window_size().0, window_size().1));
     let range = arc_range(local);
-    battle_camera::far_end(range, |degrees| o.sight.sees(frame.from_stage(arc_eye(local, degrees, range)), &shown, &[], &[], o.floor, &[]))
+    let view = |degrees: f32| {
+        let (eye, look) = main_view(arc_eye(local, degrees, range), local.aim(), &subjects, cards.as_ref());
+        Sighted { eye: frame.from_stage(eye), look: frame.from_stage(look), lens: local.lens() }
+    };
+    // (the arc is one shot: each step is asked with the step it comes from, so no face stands between them either)
+    battle_camera::far_end(range, |degrees| {
+        let frames = [view((degrees - battle_camera::ARC_STEP).max(0.)), view(degrees)];
+        o.sight.shot(&frames, &shown, &bodies, o.floor)
+    })
 }
 
 /// The free ground behind the foe's battlers (the least of them).
@@ -2906,7 +2917,7 @@ fn place_lifts(p: &Preferences, s: &Simulation, scenery: &models::Scenery, scree
 /// The strip of the world a battle at the player's place stands on (BS-2): the frame that lays the row on the ground RED stands on, turned
 /// to the nearest way (from the one the foe's person stands in, or the way RED faces) whose whole length is walkable, level and clear of
 /// solid scenery; None when the place is not outdoors or no turn fits (the far stage then, BS-3).
-pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Scenery, screen: &battle_screen::Screen, field: &field_screen::Field, zones: Option<&std::path::Path>, faces: &mut Option<(Sight, Vec<Vec3>)>) -> Option<Frame> {
+pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Scenery, screen: &battle_screen::Screen, field: &field_screen::Field, zones: Option<&std::path::Path>, catalog: &models::Catalog, faces: &mut Option<(Sight, Vec<Vec3>, [f32; 2], Vec<Vec3>)>) -> Option<Frame> {
     use firered_native_prototype::Cell;
     battle_strip::set_home(None);
     battle_strip::set_aside([0.; 8]);
@@ -2952,13 +2963,21 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
             surface.filter(|_| on_water).unwrap_or_else(|| scenery.ground(p.letsgo_scenery, &map.id, x, z))
         };
         let mons = vec![0.7; if double { 4 } else { 2 }];
-        let found = outdoor_row(red, way, double, person.is_some(), &mons, &sight, &walkable, &ground);
+        // Step 5: a turn must hold the tallest either party can send, past those who stand by (never the foe himself).
+        let parties = tallest(&screen.battle, |key| catalog.has(key).then(|| subject_height(catalog.height(key), catalog.float_height(key))));
+        let talked = screen.trainer_graphics.is_some().then(|| field.selected_person());
+        let watching: Vec<Vec3> = field.actors.shown()
+            .filter(|a| Some(a.object.local_id) != talked && !screen.foe_people.contains(&a.object.local_id))
+            .map(|a| Vec3::new(a.at.0 as f32, ground(a.at.0 as f32, a.at.1 as f32), a.at.1 as f32))
+            .filter(|at| at.distance(red) > 0.5)
+            .collect();
+        let found = outdoor_row(red, way, double, person.is_some(), &mons, &parties, &watching, &sight, &walkable, &ground);
         // (what was hooked comes up in the water, or there is no row)
         let found = found.filter(|row| !shore || on_cell(row, double, 1, &water));
         *SEA_LEVEL.write().unwrap_or_else(std::sync::PoisonError::into_inner) = surface.filter(|_| found.is_some());
         eprintln!("[battle-strip] {} ({}): outdoor row {:?}", map.id, map.map_type, found);
         let cleared = found.as_ref().map_or_else(Vec::new, |row| sight.grass_on(&row.under));
-        *faces = Some((sight, cleared));
+        *faces = Some((sight, cleared, parties, watching));
         return found.map(|row| {
             battle_strip::set_home(Some(row.eye));
             battle_strip::set_aside(row.aside);
@@ -3010,7 +3029,7 @@ fn on_cell(row: &Row, double: bool, b: usize, water: &dyn Fn(i32, i32) -> bool) 
 /// 1 m off RED's level and the home view, searched from its own place (`battle_sight::search`), shows everyone whole and clear.
 /// A place on a ledge's lip, on water or against a face first steps sideways, 0.5 then 1 m, either side. `mons` are the Pokemon's
 /// heights. None: the arena.
-pub(super) fn outdoor_row(red: Vec3, way: Vec2, double: bool, trainer: bool, mons: &[f32], sight: &Sight, walkable: &dyn Fn(i32, i32) -> bool, ground: &dyn Fn(f32, f32) -> f32) -> Option<Row> {
+pub(super) fn outdoor_row(red: Vec3, way: Vec2, double: bool, trainer: bool, mons: &[f32], tall: &[f32; 2], watching: &[Vec3], sight: &Sight, walkable: &dyn Fn(i32, i32) -> bool, ground: &dyn Fn(f32, f32) -> f32) -> Option<Row> {
     let wanted = Frame::yaw_towards(if way.length_squared() > 1e-6 { way.normalize() } else { Vec2::new(0., -1.) });
     let wide = if double { WIDE_DOUBLE } else { WIDE_SINGLE };
     let cards = double.then(|| card_columns_for(window_size().0, window_size().1));
@@ -3049,13 +3068,25 @@ pub(super) fn outdoor_row(red: Vec3, way: Vec2, double: bool, trainer: bool, mon
             let people: Option<Vec<Stand>> = people.iter().map(|(place, at, h)| stood(*place, *at).map(|feet| Stand { feet, height: *h, radius: PERSON_RADIUS })).collect();
             let (Some(mons), Some(people)) = (mons, people) else { continue };
             let shown: Vec<Stand> = mons.into_iter().chain(people).collect();
+            // (the same places with the tallest either side may send there, and those who stand by)
+            let grown: Vec<Stand> = shown.iter().enumerate().map(|(i, one)| {
+                let height = if i < spots.len() { one.height.max(tall[i % 2]) } else { one.height };
+                Stand { height, radius: if i < spots.len() { half_width(height) } else { one.radius }, ..*one }
+            }).collect();
+            let bodies: Vec<Stand> = grown.iter().copied().chain(watching.iter().map(|&feet| onlooker(feet))).collect();
+            let tallest: Vec<(Vec3, f32)> = grown.iter().map(|s| (s.feet, s.height)).collect();
             let subjects: Vec<(Vec3, f32)> = shown.iter().map(|s| (s.feet, s.height)).collect();
             let first = Sighted { eye: frame.world(wide.eye()), look: frame.world(wide.look), lens: wide.lens };
             // (nothing is ever taken away: a turn with no clear view is left, and no turn at all is the arena)
             let found = search(first, |v| {
                 // (the main view backs away as far as they all need: what is asked is what will be shown)
                 let (eye, look) = main_view(v.eye, v.look, &subjects, cards.as_ref());
-                sight.clear(Sighted { eye, look, lens: v.lens }, &shown, &shown, ground(eye.x, eye.z)) && fits(eye, look, &subjects, cards.as_ref())
+                if !(sight.clear(Sighted { eye, look, lens: v.lens }, &shown, &shown, ground(eye.x, eye.z)) && fits(eye, look, &subjects, cards.as_ref())) {
+                    return false;
+                }
+                // (and the view as it will stand once the tallest are out: nothing hidden, or the turn is left)
+                let (eye, look) = main_view(v.eye, v.look, &tallest, cards.as_ref());
+                sight.shot(&[Sighted { eye, look, lens: v.lens }], &grown, &bodies, ground(eye.x, eye.z))
             });
             if let Some(v) = found {
                 let back = Quat::from_rotation_y(-frame.yaw) * (v.eye - frame.origin);
@@ -3066,6 +3097,22 @@ pub(super) fn outdoor_row(red: Vec3, way: Vec2, double: bool, trainer: bool, mon
     }
     None
 }
+/// One of the map's people who stands by a battle on the spot: no view of it may be hidden behind them.
+fn onlooker(feet: Vec3) -> Stand {
+    Stand { feet, height: trainer_height(None), radius: PERSON_RADIUS }
+}
+
+/// The tallest each side may put out: every Pokemon of its party and those out now, by the drawn height `height` gives its
+/// model (0.7 m without one). The player's side first.
+fn tallest(battle: &firered_native_prototype::battle::Battle, height: impl Fn(&str) -> Option<f32>) -> [f32; 2] {
+    let of = |mon: &firered_native_prototype::battle::Mon| {
+        let kind = mon.kind_key();
+        let key = mon.form_key().map_or_else(|| kind.clone(), |form| super::models::drawn_key(&form, &kind));
+        height(&key).unwrap_or(0.7)
+    };
+    std::array::from_fn(|side| battle.party_order[side].iter().chain(battle.mons.iter().skip(side).step_by(2)).map(of).fold(0.7, f32::max))
+}
+
 /// Where an outdoor battle stands: the frame, the home view's eye and each place's sideways step (both in the frame's own places),
 /// and whether anything of the first place was moved for it.
 #[derive(Clone, Debug)]
@@ -3082,6 +3129,9 @@ const FOE_PERSON_HEIGHT: f32 = 1.6;
 
 /// What a battle out of doors on a made place asks each view against (D-1815, step 4), and the answers kept.
 struct Outdoor {
+    /// The tallest each side may put out, and those of the map who stand by (step 5).
+    tall: [f32; 2],
+    watching: Vec<Vec3>,
     sight: Sight,
     floor: f32,
     seen: HashMap<[i32; 8], Option<(Vec3, Vec3)>>,
@@ -4137,7 +4187,7 @@ mod tests {
         let water = |_: i32, z: i32| z < -3;
         let sight = Sight::new(Vec::new(), Vec3::ZERO);
         let ground = |_: f32, z: f32| if z.round() < -3. { -0.2 } else { 0. };
-        let row = outdoor_row(Vec3::ZERO, Vec2::new(0., -1.), false, false, &[0.7, 0.7], &sight, &|_, _| true, &ground).expect("an open shore has a row");
+        let row = outdoor_row(Vec3::ZERO, Vec2::new(0., -1.), false, false, &[0.7, 0.7], &[0.7; 2], &[], &sight, &|_, _| true, &ground).expect("an open shore has a row");
         assert!(on_cell(&row, false, 1, &water), "the foe is in the water: {:?}", cell_under(row.frame, row.aside[1], false, 1));
         assert!(!on_cell(&row, false, 0, &water), "and his own Pokemon on the bank");
     }
@@ -4190,7 +4240,7 @@ mod tests {
             let drawn: Vec<(String, Cell)> = std::iter::once((zone.to_owned(), Cell::default())).chain(map.joined.iter().cloned()).collect();
             let sight = super::Sight::new(world_zone::solid_triangles(&folder, &drawn), red);
             let walkable = |x: i32, z: i32| map.terrain_walkable(Cell(x, z));
-            let found = super::outdoor_row(red, bevy::math::Vec2::new(way.0, way.1), false, trainer, &[0.4, foe], &sight, &walkable, &ground);
+            let found = super::outdoor_row(red, bevy::math::Vec2::new(way.0, way.1), false, trainer, &[0.4, foe], &[0.4, foe], &[], &sight, &walkable, &ground);
             println!("{zone} ({x},{z}): {found:?}");
             // (step 5's pieces are tried in the pure tests; here the whole faces stand)
             if found.is_none() {
@@ -4231,7 +4281,7 @@ mod tests {
                     let red = bevy::math::Vec3::new(x as f32, ground(x as f32, z as f32), z as f32);
                     let sight = super::Sight::new(faces.iter().copied(), red);
                     for way in [(0., 1.), (0., -1.), (1., 0.), (-1., 0.)] {
-                        match super::outdoor_row(red, bevy::math::Vec2::new(way.0, way.1), false, false, &[0.4, 0.3], &sight, &walkable, &ground) {
+                        match super::outdoor_row(red, bevy::math::Vec2::new(way.0, way.1), false, false, &[0.4, 0.3], &[0.4, 0.3], &[], &sight, &walkable, &ground) {
                             Some(row) if !row.moved => first += 1,
                             Some(_) => moved += 1,
                             None => arena += 1,
@@ -4844,7 +4894,7 @@ mod tests {
         use super::{home_on_field, Frame, Outdoor, Sight, Stand, STAGE};
         let at = |x: f32, y: f32, z: f32| [STAGE.x + x, STAGE.y + y, STAGE.z + z];
         let wall = [[at(-0.8, 0., 3.), at(0.8, 0., 3.), at(0.8, 3., 3.)], [at(-0.8, 0., 3.), at(0.8, 3., 3.), at(-0.8, 3., 3.)]];
-        let mut o = Outdoor { sight: Sight::new(wall, STAGE), floor: STAGE.y, seen: Default::default(), cleared: Vec::new() };
+        let mut o = Outdoor { tall: [0.7; 2], watching: Vec::new(), sight: Sight::new(wall, STAGE), floor: STAGE.y, seen: Default::default(), cleared: Vec::new() };
         let home = (STAGE + Vec3::new(0., 1.5, 7.), STAGE + Vec3::new(0., 0.8, 0.));
         let shown = [(STAGE + Vec3::new(-0.5, 0., 0.), 1.), (STAGE + Vec3::new(0.5, 0., 0.), 1.)];
         let stands: Vec<Stand> = shown.iter().map(|(feet, height)| Stand { feet: *feet, height: *height, radius: 0.2 }).collect();
@@ -4862,7 +4912,7 @@ mod tests {
         let mut app = App::new();
         let under: Vec<Vec3> = (0..4).map(|i| STAGE + Vec3::X * i as f32).collect();
         let mut state = StageState::default();
-        state.outdoor = Some(Outdoor { sight: Sight::default(), floor: STAGE.y, seen: Default::default(), cleared: under.clone() });
+        state.outdoor = Some(Outdoor { tall: [0.7; 2], watching: Vec::new(), sight: Sight::default(), floor: STAGE.y, seen: Default::default(), cleared: under.clone() });
         app.insert_resource(state);
         let mut spawn = |at: Vec3| app.world_mut().spawn((super::super::zone_scene::ZonePiece(0), Transform::from_translation(at), Visibility::Inherited)).id();
         let pieces: Vec<_> = under.iter().copied().chain([STAGE + Vec3::Z * 3.]).map(&mut spawn).collect();
@@ -4883,7 +4933,7 @@ mod tests {
         let side = |a: (f32, f32), b: (f32, f32)| [at(a.0, 0., a.1), at(b.0, 0., b.1), at(b.0, 4., b.1), at(a.0, 4., a.1)];
         let round = [(-0.5, 7.5), (0.5, 7.5), (0.5, 8.5), (-0.5, 8.5)];
         let fir: Vec<[[f32; 3]; 3]> = (0..4).map(|i| side(round[i], round[(i + 1) % 4])).flat_map(|q| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]).collect();
-        let o = Outdoor { sight: Sight::new(fir, STAGE), floor: STAGE.y, seen: Default::default(), cleared: Vec::new() };
+        let o = Outdoor { tall: [0.7; 2], watching: Vec::new(), sight: Sight::new(fir, STAGE), floor: STAGE.y, seen: Default::default(), cleared: Vec::new() };
         let one = Stand { feet: STAGE, height: 1., radius: 0.3 };
         let asked = (STAGE + Vec3::new(0., 1.5, 4.), STAGE + Vec3::Y * 0.5);
         let wide = (STAGE + Vec3::new(9., 3., 0.), STAGE);
@@ -4905,7 +4955,7 @@ mod tests {
         };
         let walkable = |x: i32, z: i32| x.abs() <= 1 && (-8..=1).contains(&z);
         let ground = |_: f32, _: f32| 0.;
-        let row = |sight: &Sight| outdoor_row(Vec3::ZERO, Vec2::new(0., -1.), false, false, &[0.7, 0.7], sight, &walkable, &ground);
+        let row = |sight: &Sight| outdoor_row(Vec3::ZERO, Vec2::new(0., -1.), false, false, &[0.7, 0.7], &[0.7; 2], &[], sight, &walkable, &ground);
         assert!(row(&Sight::default()).is_some(), "the strip alone holds a row");
         let mut shut = Sight::new([block(-2.2, -2., -12., 0.6), block(2., 2.2, -12., 0.6)].concat(), Vec3::ZERO);
         for x in -2..=2 {
@@ -4913,6 +4963,27 @@ mod tests {
             shut.add_faces(block(x - 0.5, x + 0.5, 0.5, 0.7), Vec3::ZERO);
         }
         assert!(row(&shut).is_none(), "seen only with a fir taken away");
+    }
+
+    /// The wide view holds the tallest either party can send and hides them behind no one: a roof that would cover a tall one's
+    /// head leaves no row (the arena), and people standing in the way move the view.
+    #[test]
+    fn the_tallest_and_the_onlookers_are_asked_before_a_row_is_taken() {
+        use super::{outdoor_row, Sight};
+        let ground = |_: f32, _: f32| 0.;
+        let row = |tall: f32, watching: &[Vec3], sight: &Sight| outdoor_row(Vec3::ZERO, Vec2::new(0., -1.), false, false, &[0.7, 0.7], &[0.7, tall], watching, sight, &|_, _| true, &ground);
+        let open = Sight::default();
+        let first = row(0.7, &[], &open).expect("open ground");
+        assert!(row(3.0, &[], &open).is_some(), "open ground holds a tall one");
+        // A flat roof 4 m up over all: a small one is seen under it, a 6 m one's head is above it from below and its feet from above.
+        let roof = [[[-30., 4., -30.], [30., 4., -30.], [30., 4., 30.]], [[-30., 4., -30.], [30., 4., 30.], [-30., 4., 30.]]];
+        let covered = Sight::new(roof.to_vec(), Vec3::ZERO);
+        assert!(row(0.7, &[], &covered).is_some(), "the small ones stand under the roof");
+        assert!(row(6.0, &[], &covered).is_none(), "the tall one would be hidden at every turn");
+        // A line of people across, just behind RED.
+        let watching: Vec<Vec3> = (-8..=8).map(|i| Vec3::new(i as f32 * 0.25, 0., 1.2)).collect();
+        let past = row(0.7, &watching, &open);
+        assert!(past.is_none_or(|r| r.eye != first.eye || r.frame.yaw != first.frame.yaw), "the first view looks through them");
     }
 
     /// A light that hides the others for its own camera hides nobody under another view.
