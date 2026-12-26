@@ -51,8 +51,24 @@ def _whole(floor, cell):
     return set(beside) <= reached
 
 
+def _read_from(layer):
+    """[(the cells a thing is read or pressed from)] of a layer: what answers A from the south alone, and every sign."""
+    import acts
+    import cells      # (late: the reading above runs alone, under -I)
+    out = []
+    for a in layer.get('acts', []):
+        if a['behavior'] in cells.ANSWERS:
+            x, y = a['cell']
+            out.append([(x, y + 1)] if a['behavior'] in acts.FACING_NORTH else [(x + dx, y + dy) for dx, dy in STEPS])
+    for key, (x, y) in layer.get('cells', {}).items():
+        if key.startswith('sign:'):
+            out.append([(x + dx, y + dy) for dx, dy in STEPS])
+    return out
+
+
 def stand_under(world, maps):
-    """A thing off() names that would lie on the made floor: its cell is shut and the maker stands a table there, unless the floor would part.
+    """A thing off() names that would lie on the made floor: its cell is shut and the maker stands a table there, unless the floor would part, or a thing would
+    be left with no cell to be read from.
     (On a shut cell it is drawn on the top of what stands there.) -> [report line]."""
     said = []
     for name in sorted(os.listdir(os.path.join(world, 'layers'))):
@@ -76,7 +92,8 @@ def stand_under(world, maps):
                 here = [b for b in rows if tuple(b['cell']) == cell]
                 if cell not in walked or any(b['what'] not in ('under',) for b in here):
                     continue
-                if not here and not _whole(walked - {tuple(b['cell']) for b in rows}, cell):
+                left = walked - {tuple(b['cell']) for b in rows}
+                if not here and (not _whole(left, cell) or any(cell in r and not left.intersection(r) - {cell} for r in _read_from(layer))):
                     continue
                 layer['blocked'] = [b for b in rows if tuple(b['cell']) != cell] + [{'cell': list(cell), 'what': LIES_ON}]
                 stood.append('npc:%d' % ident)
