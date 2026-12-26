@@ -430,6 +430,12 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
         let mid = textureSampleLevel(t1_tex, t1_smp, vec2<f32>(at.x, 0.5), 0.0).rgb;
         col = max(ramp + (col - mid) * 0.5, vec3<f32>(0.0));
     }
+    // FieldTreeShader05 (rim.w 3): its program adds the rim colour in its band, plain, then shades the whole.
+    if (lg.kind == KIND_TREE && lg.rim.w > 2.5) {
+        let ndv = saturate(abs(dot(p.N, pbr_input.V)));
+        let band = saturate((1.0 - ndv - lg.rim.x) / max(max(lg.rim.x, lg.rim.y) - lg.rim.x, 1e-4)) * lg.rim.z;
+        col = col + lg.rim_color.rgb * band;
+    }
     let lit = 1.0 - smoothstep(0.3, 0.7, l.turn);
     let s = lg.shadow.rgb;
     let tint = s / max(dot(s, LUMA), 1e-4);
@@ -1289,6 +1295,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
         if (lg.kind == 0u && lg.rim.w > 1.5 && (lg.flags & F_LEAVES) != 0u && (lg.flags & F_CARD) == 0u) {
             edge = vec3<f32>(0.0);      // a leaf's rim is in its own colour
+        }
+        if (lg.kind == KIND_TREE && lg.rim.w > 2.5) {
+            edge = vec3<f32>(0.0);      // this crown's rim is in its own colour (foliage_shading)
         }
         if (lg.kind == KIND_CHAR && (lg.flags & F_CLASSIC_COLOUR) != 0u) {
             lit = classic_colour(lit, in, pbr_input);

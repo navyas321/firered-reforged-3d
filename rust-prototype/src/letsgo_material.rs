@@ -1365,7 +1365,7 @@ pub(super) fn swap(
             flags |= F_CARD;
         }
         // A made world's water reads Let's Go's own numbers into fields it has no other use for (`water_fields`).
-        let [rim_color, rim, scroll_b] = water_fields(kind, lg, [v4(&lg["rim_color"], 1.), v4(&lg["rim"], own_shading(lg)), Vec4::new(sc(4), sc(5), sc(6), sc(7))]);
+        let [rim_color, rim, scroll_b] = water_fields(kind, lg, [v4(&lg["rim_color"], 1.), v4(&lg["rim"], own_shading_of(kind, lg)), Vec4::new(sc(4), sc(5), sc(6), sc(7))]);
         let light = lights_only(std.alpha_mode);
         let handle = field.add(FieldMaterial {
             base: std,
@@ -1938,6 +1938,11 @@ fn soil_mask(lg: &serde_json::Value) -> f32 {
 /// 2.0.0: what `rim.w` carries for a made world's material: 1 its soil layer's mask (soil_mask), 2 Let's Go's object shading (`toon`).
 fn own_shading(lg: &serde_json::Value) -> f32 {
     if lg["toon"].as_u64() == Some(1) { 2. } else { soil_mask(lg) }
+}
+
+/// `rim.w` of a material: as `own_shading`, but 3 for a broadleaf crown of FieldTreeShader05, whose program adds its rim plain.
+fn own_shading_of(kind: u32, lg: &serde_json::Value) -> f32 {
+    if kind == KIND_TREE && lg["shader"].as_str() == Some("FieldTreeShader05") { 3. } else { own_shading(lg) }
 }
 
 /// 2.0.0: what `shadow.w` says, which no kind reads otherwise: 2 the file carries the shade tint (make_zone: `tint`), 1 it does not.
@@ -5288,6 +5293,20 @@ mod picture_turn_tests {
     }
 
     /// A leaf under the object shader takes Let's Go's rim: added plain, marked by its HighlightMap, shaded with the leaf.
+    #[test]
+    fn a_broadleaf_crown_of_the_fifth_program_adds_its_rim_plain_and_shades_it() {
+        use super::{own_shading_of, KIND_TREE};
+        let lg = serde_json::json!({"shader": "FieldTreeShader05"});
+        assert_eq!(own_shading_of(KIND_TREE, &lg), 3.0, "the mark the shader reads");
+        assert_eq!(own_shading_of(KIND_TREE, &serde_json::json!({"shader": "FieldTreeShader04"})), 0.0);
+        assert_eq!(own_shading_of(0, &lg), 0.0, "only on the path that draws a crown");
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let crown = shader.split("fn foliage_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        let (before_shade, _) = crown.split_once("let sdw = col * tint * FOLIAGE_SHADE;").expect("the shade");
+        assert!(before_shade.contains("col = col + lg.rim_color.rgb * band;"), "added plain, ahead of the shade: {before_shade}");
+        assert!(shader.contains("edge = vec3<f32>(0.0);      // this crown's rim is in its own colour"), "and not a second time");
+    }
+
     #[test]
     fn a_leaf_s_rim_is_added_plain_and_shaded_with_it() {
         let (body, rim_colour, band) = ([0.02, 0.07, 0.04], [0.0, 0.53, 0.381], [0.511, 1.0, 1.0]);
