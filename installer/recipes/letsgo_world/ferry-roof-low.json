@@ -1,7 +1,1 @@
-{
-  "id": "ferry-roof-low",
-  "areas": ["birth_island_exterior", "five_island", "four_island", "navel_rock_exterior", "one_island", "seven_island", "six_island", "three_isle_port", "two_island"],
-  "changes": "The harbours' ferry house stands low in the sea, its roof alone above",
-  "gains": "the house at a Sevii harbour no longer hides you at its door",
-  "at": "2.1.4"
-}
+{"id": "ferry-roof-low", "areas": ["birth_island_exterior", "five_island", "four_island", "navel_rock_exterior", "one_island", "seven_island", "six_island", "three_isle_port", "two_island"], "changes": "The harbour roofs of the Sevii Islands stand lower", "gains": "The roof over the water no longer covers who stands on the pier", "at": "2.2.1"}

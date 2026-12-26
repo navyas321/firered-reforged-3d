@@ -1,0 +1,7 @@
+{
+  "id": "walk-door-and-start",
+  "areas": ["one_island_center", "r025r0101", "road022", "s001r0101", "seven_island_house_room1", "t001r0301", "t006r0303", "t011r0201", "three_island", "town001", "town002", "town003", "town009", "town010", "two_island_game_corner"],
+  "changes": "Scripted walks end where FireRed's do: beside you, or in the doorway",
+  "gains": "people walk up beside you, and you walk into the door",
+  "at": "2.2.1"
+}

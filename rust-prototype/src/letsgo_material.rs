@@ -4343,30 +4343,39 @@ mod chain_tests {
     /// it is bound to the picture the card then holds. One that holds no such picture is left alone.
     #[test]
     fn a_material_is_marked_changed_when_its_picture_gets_its_chain() {
-        let (mut app, dir, _file, leaf, _ramp) = tree_app("--write-old", true);
+        let (mut app, dir, _file, leaf, _ramp) = tree_app("--write-old", false);
+        // (the chain starts only once the material is held: with it on from the start the chain could come back while the file was
+        // still being read, and the mark then fell in the first frame watched, red on a loaded machine)
         let (held, other) = {
             let mut materials = app.world_mut().resource_mut::<Assets<StandardMaterial>>();
             (materials.add(StandardMaterial { base_color_texture: Some(leaf.clone()), ..default() }), materials.add(StandardMaterial::default()))
         };
         app.world_mut().resource_mut::<LgImages>().seen.insert(leaf.id());
-        app.update();
-        let (mut for_held, mut for_other, mut chained) = (false, false, false);
-        let started = std::time::Instant::now();
-        while started.elapsed() < std::time::Duration::from_secs(180) {
+        app.insert_resource(ImagesOn(true));
+        // Every frame from the switch on is watched: a fast worker gives the chain back in the frame `images` starts it, and an
+        // unwatched first frame then showed the chain and the mark together (red on a loaded machine). The wait is by state, not by
+        // clock: while the leaf has no chain `images` must still hold the work for it (a worker's thread finishes it in its own time).
+        let (mut for_other, mut frames_to_mark) = (false, None);
+        loop {
             app.update();
-            let first_with_chain = !chained && app.world().resource::<Assets<Image>>().get(&leaf).is_some_and(|i| i.texture_descriptor.mip_level_count > 1);
-            chained |= first_with_chain;
+            let chained = app.world().resource::<Assets<Image>>().get(&leaf).is_some_and(|i| i.texture_descriptor.mip_level_count > 1);
             let seen: Vec<AssetEvent<StandardMaterial>> = app.world_mut().resource_mut::<bevy::ecs::message::Messages<AssetEvent<StandardMaterial>>>().drain().collect();
-            for_held |= seen.iter().any(|e| *e == AssetEvent::Modified { id: held.id() });
+            let for_held = seen.iter().any(|e| *e == AssetEvent::Modified { id: held.id() });
             for_other |= seen.iter().any(|e| *e == AssetEvent::Modified { id: other.id() });
-            assert!(!(first_with_chain && for_held), "not in the frame the chain is given back: the card may not hold it yet");
-            if for_held {
+            if let Some(frames) = frames_to_mark.as_mut() {
+                *frames += 1;
+                assert!(for_held, "the material that holds the leaf is marked changed in the frame after the leaf has its chain");
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            assert!(!for_held, "not in the frame the chain is given back, nor before it: the card may not hold it yet");
+            if chained {
+                frames_to_mark = Some(0);
+            } else {
+                assert!(app.world().resource::<MipWork>().0 > 0, "images holds no chain to build while the leaf has none");
+                std::thread::yield_now();
+            }
         }
-        assert!(for_held, "the material that holds the leaf is marked changed once the leaf has its chain");
-        assert!(chained, "it was marked for the chain, which the leaf has");
+        assert_eq!(frames_to_mark, Some(1), "it was marked for the chain, which the leaf has");
         assert!(!for_other, "a material with no picture is not");
         drop(app);
         let _ = std::fs::remove_dir_all(&*dir);
