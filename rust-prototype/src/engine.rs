@@ -18139,6 +18139,7 @@ pub(crate) mod tests {
                 let (mut b, d2) = engine_battle(&d, &all, seed, &["MOVE_FLY", "MOVE_GROWL"], &["MOVE_GROWL", "MOVE_TWISTER"]);
                 b.mons[0].stats[0] = 999;
                 b.mons[0].hp = 999;
+                b.mons[1].status2 |= 1 << 12; // (locked: the AI is not asked)
                 b.locked_move[1] = Some("MOVE_GROWL".into());
                 b.play(&d2, 0).unwrap();
                 assert_ne!(b.mons[0].status3 & (1 << 6), 0, "{way}: up in the air");
@@ -18146,6 +18147,7 @@ pub(crate) mod tests {
                     // (a flinch is this turn's: a faster foe's TWISTER, which reaches one in the air)
                     "flinch" => {
                         b.mons[1].stats[3] = 999;
+                        b.mons[1].status2 |= 1 << 12; // (locked: the AI is not asked)
                         b.locked_move[1] = Some("MOVE_TWISTER".into());
                     }
                     "sleep" => b.mons[0].status = 3,
