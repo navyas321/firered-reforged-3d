@@ -2094,11 +2094,13 @@ mod tests {
     /// group 3, number 9, cell 11, 6) and the credits' end at Pallet Town (group 3, number 0, cell 6, 8: HEAL_LOCATION_PALLET_TOWN); each is the
     /// `warp` command, a 0xFF warp number and the cell, then `return`, and a special's call into them comes back to the script's next command.
     #[test]
+    // (BUG-5e1a7b8a: the Plateau's cell is one south of the door, where FireRed's walk out of it leaves him; on the door itself BLUE, who
+    // comes out of it, stood on him)
     fn the_hall_of_fame_and_the_credits_warp_on_to_the_plateau_and_to_pallet() {
         let scripts = Scripts::source();
         let warp = scripts.handlers.iter().position(|h| h.strip_prefix("ScrCmd_") == Some("warp")).expect("FireRed has warp") as u8;
         let ret = scripts.handlers.iter().position(|h| h.strip_prefix("ScrCmd_") == Some("return")).expect("FireRed has return") as u8;
-        for (label, group, num, x, y) in [("OwnScene_HallOfFame_Warp", 3u8, 9u8, 11u16, 6u16), ("OwnScene_Credits_End", 3, 0, 6, 8)] {
+        for (label, group, num, x, y) in [("OwnScene_HallOfFame_Warp", 3u8, 9u8, 11u16, 7u16), ("OwnScene_Credits_End", 3, 0, 6, 8)] {
             let at = scripts.label(label).unwrap() as usize;
             let b = &scripts.bytes[at..at + 9];
             assert_eq!(b[0], warp, "{label}");

@@ -3,7 +3,7 @@
 //! `--trainer-look-every N` takes every Nth counted frame of the opening, from the first ring until the buttons are up (the cards have
 //! arrived), and one there. `--trainer-look-status own2:poison,foe1:sleep` gives a party member (1 the first) a status; a side short of
 //! the named member gets a twin of its first. `--trainer-look-person N` names the map's person who is the foe (else the nearest shown one
-//! within 6 cells). Which stage the battle stands on is the game's own switch, FR3D_BATTLE_STAGE. Pictures: looks-trainer-<n>.png beside
+//! within 6 cells). The battle stands where the game would stand it. Pictures: looks-trainer-<n>.png beside
 //! the exe.
 
 use bevy::prelude::*;

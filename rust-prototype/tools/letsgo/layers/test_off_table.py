@@ -1,6 +1,8 @@
 """A thing FireRed has on something (its cell shut, floor beside it: a table, a desk) stands on a made part that holds a thing."""
 import json
 
+import pytest
+
 import off_table
 
 PLACE = {'tiles': ['XXXX', '.X..', '....'], 'npcs': [{'local_id': 1, 'graphics': 'X_ITEM_BALL', 'at': [1, 1]}, {'local_id': 2, 'graphics': 'X_SCIENTIST', 'at': [1, 0]},
@@ -42,3 +44,15 @@ def test_a_thing_firered_has_on_something_and_that_would_lie_on_the_floor_gets_a
     layer["blocked"] = []
     (tmp_path / "layers" / "z.json").write_text(json.dumps(dict(layer, cells={"npc:1": [1, 1]})))
     assert off_table.stand_under(str(tmp_path), maps) == [], "the way goes through it"
+
+
+@pytest.mark.parametrize("read", [{"acts": [{"cell": [2, 0], "behavior": 0x85}]}, {"cells": {"npc:1": [2, 1], "sign:2,0": [2, 0]}}], ids=["a town map", "a sign"])
+def test_a_stand_never_shuts_the_only_cell_a_thing_is_read_from(tmp_path, read):
+    """A clipboard under FireRed's town map: the map is read from the clipboard's cell alone, so no stand is made there."""
+    (tmp_path / "layers").mkdir()
+    (tmp_path / "zones").mkdir()
+    (tmp_path / "zones" / "z.json").write_text(json.dumps({"cells": ["#####", ".....", "....."]}))
+    layer = dict({"zone": "z", "firered": "m", "cells": {"npc:1": [2, 1]}, "blocked": []}, **read)
+    (tmp_path / "layers" / "z.json").write_text(json.dumps(layer))
+    maps = {"m": {"tiles": [".....", ".XXX.", "....."], "npcs": [{"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_CLIPBOARD"}]}}
+    assert off_table.stand_under(str(tmp_path), maps) == []
