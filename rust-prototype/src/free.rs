@@ -733,7 +733,7 @@ impl Controller {
             .chain(m.signs.iter().map(|s| s.at))
             .chain(m.hidden.iter().map(|h| h.at))
             .collect();
-        candidates.extend(crate::bed_cells(&game.map));
+        candidates.extend(crate::beds(world, &game.map));
         // Everything `Game::interact_at` answers at is a candidate here too: people, signs, hidden items, and the cells
         // whose own tile answers A (field_control_avatar.c GetInteractedMetatileScript, metatile_scripts.rs): a PC, a bookshelf, a television.
         let by_people_and_events = candidates.clone();
