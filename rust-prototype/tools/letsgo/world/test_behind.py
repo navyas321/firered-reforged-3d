@@ -35,3 +35,24 @@ def test_what_the_layers_name_is_needed():
                  triggers=[dict(cells=[[0, 4]])], walks=[dict(ends=[dict({'from': [1, 4], 'to': [3, 4]})])])
     need = behind.needed(zone, [layer])
     assert {(2, 2), (2, 3), (0, 1), (1, 1), (3, 3), (4, 3), (4, 0), (0, 4), (1, 4), (2, 4), (3, 4)} <= need
+
+
+def test_every_door_person_sign_and_hidden_item_stays_reachable_as_it_was():
+    # a town with a pocket, a sign beside a passage and a hidden item behind a house: every walked cell hidden at once
+    cells = ['#..#....#', '#..#.##.#', '.......#.', '#.###..#.', '#...#....', '###.#.##.', '...........'[:9]]
+    walked = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.'}
+    need = {(1, 0), (6, 0), (1, 4), (7, 4)}
+
+    def reach(open_, start):
+        seen, todo = {start}, [start]
+        for x, z in todo:
+            for c in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if c in open_ and c not in seen:
+                    seen.add(c)
+                    todo.append(c)
+        return seen
+
+    shut = behind.closed(cells, set(walked), need)
+    assert shut and not shut & need
+    for thing in need:
+        assert reach(walked, thing) & need == reach(walked - shut, thing) & need
