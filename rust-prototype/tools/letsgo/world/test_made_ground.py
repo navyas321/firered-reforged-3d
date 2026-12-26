@@ -315,6 +315,15 @@ def test_two_sides_in_a_valley_share_every_row_point():
     assert edge(one) == edge(other) and len(edge(one)) == 6
 
 
+def test_a_cave_s_mass_is_not_brought_down_where_a_floor_at_its_own_height_ends():
+    """Seafoam B4F: the rock at an opening's side came down to the lower floor, and the ledge floor's corner stood over it as a white point."""
+    zone = _cave('....', '....', '....', '..##', '....', heights=[[100] * 4, [100] * 4, [75, 75, 100, 100], [25, 25, 0, 0], [0] * 4],
+                 floor=['gggg'] * 5, floor_kinds={'g': 'ground'})
+    got = made_ground.faces(zone, TOPS)
+    # the mass's own face starts at the floor's corner and runs south of it
+    assert any((2.0, 1.0, 3.0) in q and max(p[2] for p in q) > 3 for role, quads in got.items() if role != 'lid' for q in quads)
+
+
 def test_a_side_beside_a_slope_follows_its_foot():
     bands = made_ground.banded([(0, 0.5, 2.0), (0, 1.5, 1.5)], [(1, 0.0, 2.0), (1, 1.5, 1.5)], [a_profile()])
     ends = {p[0]: [] for p in rows_of(bands)}

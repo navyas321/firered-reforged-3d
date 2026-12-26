@@ -644,6 +644,10 @@ def faces(zone, tops, row=None):
         if not cave or half[q][1] != 'lid':
             return here
         round_ = [(a, b) for a in (vi - 1, vi) for b in (vj - 1, vj) if (a, b) in half]
+        # a floor at the mass's own height ends at this point: the mass stays up to it (brought down, the floor's corner stood alone over
+        # the sloped rock at an opening's side, a white point)
+        if any(half[o][1] not in ('lid', 'pit') and level(o, vj) >= here - EDGE for o in round_):
+            return here
         # a blank cell is open sky: the mass comes down to its height too, else its side stood open to it
         sky = [blank[a // 2, b // 2] for a in (vi - 1, vi) for b in (vj - 1, vj) if (a // 2, b // 2) in blank]
         return min([here] + sky + [level(o, vj) for o in round_ if half[o][1] != 'pit' and (o[0] // 2, o[1] // 2) not in upright])
