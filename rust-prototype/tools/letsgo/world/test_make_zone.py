@@ -2692,7 +2692,7 @@ def test_the_two_rooms_door_and_escalator_have_their_let_s_go_piece_on_fire_red_
     with open(make_zone.DRESS, encoding='utf-8') as f:
         rows = json.load(f)['furnished']
     assert [(r['from'], r['cells'], r.get('turn')) for r in rows['two_island_game_corner'] if r['part'] == 'door01_t007r0401'] == [('t007r0401', [5, 1, 1, 0], 270)]
-    assert [(r['from'], r['cells']) for r in rows['one_island_center'] if r['part'] == 'stairsup_1'] == [('t011r0402', [0, 4, 2, 3])]
+    assert [(r['from'], r['cells']) for r in rows['one_island_center'] if r['part'] == 'stairs_01_02_002'] == [('t007r0801', [0, 4, 2, 3])]
 
 
 def test_a_sheet_s_long_triangle_is_cut_at_the_zone_s_box_and_not_taken_or_left_whole(tmp_path):
@@ -2890,11 +2890,11 @@ def test_the_trainer_tower_s_stairs_stand_where_fire_red_s_do_and_a_stair_down_h
     of = lambda room: make_zone.furnished(dict(zone=room, width=19, height=17, cells=cells), Pieces(), print)
     stair = lambda rows, name: [(r['at'][0], r['at'][2], r['turn']) for r in rows if r['model'] == 'pieces/%s.glb' % name]
     rows, _, taken = of('trainer_tower_4f')
-    assert stair(rows, 'stairsdown_1') == [(3.0, 7.0, 90)] and stair(rows, 'stairsup_1') == [(14.0, 7.0, 90)]
+    assert stair(rows, 'floor_stairs') == [(3.0, 7.0, 90)] and stair(rows, 'stairs_01_02_002') == [(14.0, 7.0, 90)]
     wells = make_zone.stairwells(dict(zone='trainer_tower_4f'))
     assert wells == {(x, z) for x in (2, 3) for z in (6, 7)} and not wells & taken and (13, 6) in taken
-    assert stair(of('trainer_tower_lobby')[0], 'stairsup_1') == [(11.0, 2.0, 270)]
-    assert stair(of('trainer_tower_roof')[0], 'stairsdown_1') == [(3.0, 7.0, 90)]
+    assert stair(of('trainer_tower_lobby')[0], 'stairs_01_02_002') == [(11.0, 2.0, 270)]
+    assert stair(of('trainer_tower_roof')[0], 'floor_stairs') == [(3.0, 7.0, 90)]
     assert make_zone.stairwells(dict(zone='trainer_tower_lobby')) == set()
 
 
@@ -5401,10 +5401,11 @@ def test_the_tower_s_floor_is_a_floor_and_the_counters_are_let_s_go_s():
     with open(make_zone.DRESS, encoding='utf-8') as f:
         table = json.load(f)
     assert table['kinds']['room_gym']['floor'] == 'floor01_01_t009gym'
-    for room, counters in (('safari_center_rest_house', 2), ('celadon_prize_room', 2)):
+    # the Game Corner's long counters were pressed to a fifth: the Mart's own stand in lengths (test_furnished_sizes.py)
+    for room, counters in (('safari_center_rest_house', 3), ('celadon_prize_room', 5)):
         rows = table['furnished'][room]
         assert not [r for r in rows if r.get('rule') == 'counter'], room
-        assert sum(r.get('part') == 'bm_counter01_1' for r in rows) == counters, room
+        assert sum(r.get('part') == 'counter_01' for r in rows) == counters, room
 
 
 def test_the_secret_house_s_computers_stand_on_desks():
