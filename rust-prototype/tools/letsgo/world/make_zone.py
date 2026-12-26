@@ -1809,7 +1809,10 @@ class Pieces:
 def screen_tracks(romfs):
     """The heal's screen: of the healing machine's clip `_s`, the slides of the first pictures across (`Tex01_Translate_U`), as the game plays a
     material's clip (scene_anim.rs): {frames, fps, materials}; None where the files hold no such clip."""
-    path = os.path.join(romfs, 'bin', 'field', 'model', 'anm', 'pc_machine_s.gfbanm')
+    folder = os.path.join(romfs, 'bin', 'field', 'model', 'anm')
+    if not os.path.isdir(folder):
+        print('world: no folder bin/field/model/anm in the Let\'s Go files: the healing machine\'s screen slides nothing')
+    path = os.path.join(folder, 'pc_machine_s.gfbanm')
     if not os.path.isfile(path):
         return None
     with open(path, 'rb') as f:
