@@ -540,3 +540,14 @@ def test_one_who_stands_beside_a_shut_line_closes_it_on_the_plan_as_on_firered_s
     layer = {"zone": "z", "firered": "pallet", "cells": {"warp:0,0": [0, 0], "npc:1": [2, 1], "npc:2": [4, 0], "trigger:2,0": [2, 0]},
              "triggers": [{"events": ["trigger:2,0"], "cells": [[2, 0]]}]}
     assert not [f for f in held.gate_faults(maps, zones, [layer]) if "npc:2" in f]
+
+
+def test_a_switch_gate_with_a_way_round_it_parts_nothing_and_one_that_walls_the_row_does():
+    """A gate opened by hand is open in both of the story's walks: each switch state is walked by itself."""
+    maps = {"pallet": place("pallet", ["....."], npcs=[thing(1, 4, 0)], warps=[{"at": [0, 0], "map": "b"}])}
+    layer = {"zone": "z", "firered": "pallet", "cells": {"warp:0,0": [0, 0], "npc:1": [4, 0]}, "named": [[2, 0, 2, 0]],
+             "gates": [{"cells": [[2, 0]], "opens": [{"flag": 620, "set": True}]}]}
+    found = held.switch_faults(maps, {"z": zone("z", [".....", "....."])}, [layer])
+    assert found == ["GAME FAULT gate parts nothing: pallet from warp:0,0, no switch pressed: npc:1"], found
+    assert held.switch_faults(maps, {"z": zone("z", [".....", "#####"])}, [layer]) == []
+
