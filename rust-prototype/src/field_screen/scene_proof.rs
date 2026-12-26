@@ -452,7 +452,7 @@ fn water_at(world: &firered_native_prototype::World, map: &str, p: Cell) -> bool
 
 #[test]
 fn a_boat_past_the_map_s_edge_is_on_the_neighbour_s_water() {
-    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/world.json");
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/world.json");
     let world = firered_native_prototype::World::load(&data).unwrap();
     let east = world.map("cinnabar_island").width() as i32;
     assert!(water_at(&world, "cinnabar_island", Cell(east, 8)), "the sea of the route east of Cinnabar");
