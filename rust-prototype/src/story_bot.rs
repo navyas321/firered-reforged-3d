@@ -145,6 +145,9 @@ fn key_named(n: &str) -> Option<KeyCode> {
         "KeyX" => KeyCode::KeyX,
         "KeyI" => KeyCode::KeyI,
         "Backspace" => KeyCode::Backspace,
+        // (the HELP key in the field and over a screen)
+        "F" | "KeyF" => KeyCode::KeyF,
+        "F1" => KeyCode::F1,
         _ => return dir_key(&n.to_lowercase()),
     })
 }
