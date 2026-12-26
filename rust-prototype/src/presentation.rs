@@ -5531,6 +5531,13 @@ pub(super) fn pair_turn_seen(angle: f32, red: [f32; 2], other: [f32; 2], sees: i
     }
     pair_turn_to(angle, red, other, -first.signum()).filter(|&turn| sees(turn)).unwrap_or(0.)
 }
+/// Where the eye of a turned view of the pair stands as it is drawn: `adds`, the camera box's own (`box_adds`: pitch, distance,
+/// lens, the aim's lift and its way south, angle), on top of the place's `angle`, `pitch` and `boom`. The sight test takes this eye.
+pub(super) fn drawn_eye(heads: [Vec3; 2], angle: f32, pitch: f32, boom: f32, adds: [f32; 6], ground_at: impl Fn(f32, f32) -> f32) -> Vec3 {
+    let [add_pitch, add_boom, _, add_up, add_south, add_angle] = adds;
+    let aim = sighting_goal(heads[0] + Vec3::new(0., add_up, add_south), heads[1]);
+    eye_of(aim, boom_direction(angle + add_angle, pitch + add_pitch), boom + add_boom, ground_at)
+}
 /// Whether no line from `eye` to one of `heads` runs under the solid height of a cell it crosses (`top`, the camera's own measure,
 /// D-1561): from 0.8 off the head, so his own cell's eave hides nobody. A few hundred look-ups, so it may be asked every frame.
 pub(super) fn heads_seen(top: impl Fn(Cell) -> Option<f32>, eye: Vec3, heads: &[Vec3]) -> bool {
@@ -5609,6 +5616,16 @@ pub(super) mod scene_rig {
         assert!(apart(&walked(Some(1), true), 0.) > 0.08, "{}", apart(&walked(Some(1), true), 0.));
         assert!(apart(&walked(Some(1), false), 0.) < 0.01, "not while he only walks");
         assert!(apart(&walked(None, true), 0.) < 0.01, "a talk by RED's own press moves nothing");
+    }
+
+    // A zone with a camera box looks flatter than the place's own angle: a head a wall hides from that eye is hidden.
+    #[test]
+    fn a_head_hidden_from_the_eye_a_camera_box_draws_reads_hidden() {
+        let heads = [Vec3::new(0., 1.15, 0.), Vec3::new(0., 1.15, -1.)];
+        let wall = |c: Cell| (c == Cell(0, 2)).then_some(2.2);
+        let seen = |adds: [f32; 6]| heads_seen(wall, drawn_eye(heads, 0., 0.66, 10., adds, |_, _| 0.), &heads);
+        assert!(seen([0.; 6]), "the place's own eye looks over the wall");
+        assert!(!seen([-0.2, 0., 0., 0., 0., 0.]), "the box's flatter eye does not");
     }
 
     /// Pallet's first scene: RED on the trigger (9,0), OAK one south (9,1), the camera at home looking north at 32 degrees from 10.5.
@@ -6717,22 +6734,22 @@ pub(super) fn animate(
         // comes straight at him from ahead is behind RED), so the camera is turned about them (Let's Go turns the camera to the pair) and aims between them.
         let pair = look.0.filter(|_| focus.is_some() || field.active()).and_then(|id| field.actors.displayed(id))
             .filter(|(at, _)| pair_near([s.displayed.x, s.displayed.z], *at));
-        // (never to a view a piece stands in: both heads are looked for from the turned eye, at the place's own angle and distance)
+        // Let's Go's own camera of the spot he stands on, where the place has one: our figures give way to it, eased over the step.
+        // (a box of two eyes slides between them as he walks it: by where he is drawn, not by the cell's step)
+        let boxed = made.and_then(|_| firered_native_prototype::riding::camera_in(&s.world.map(&s.game.map).cameras, s.game.position)).map(|c| c.seen(s.displayed.z + 0.5));
+        let wanted = boxed.zip(row).map_or([0.; 6], |(c, row)| box_adds(&c, row, pitch - firered_native_prototype::riding::camera_pitch(p.pitch, Some(row)) - sky_pitch));
+        // (never to a view a piece stands in: both heads are looked for from the turned eye as it is drawn, the box's additions in)
         let turn = pair.map_or(0., |(at, _)| {
             let red = head_of(&scenery, p.letsgo_scenery, &s.game.map, [s.displayed.x, s.displayed.z]);
             let other = head_of(&scenery, p.letsgo_scenery, &s.game.map, at);
-            pair_turn_seen(p.angle, [s.displayed.x, s.displayed.z], at, |turn| {
+            pair_turn_seen(p.angle + wanted[5], [s.displayed.x, s.displayed.z], at, |turn| {
                 solid.as_deref().filter(|_| made.is_some()).is_none_or(|solid| {
-                    let eye = eye_of(sighting_goal(red, other), boom_direction(p.angle + turn, pitch), frame_boom, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
+                    let eye = drawn_eye([red, other], p.angle + turn, pitch, frame_boom, wanted, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
                     heads_seen(|cell| solid.tops.get(&cell).copied(), eye, &[red, other])
                 })
             })
         });
         rig.4 += (turn - rig.4) * (1. - (-4. * time.delta_secs().min(0.1)).exp());
-        // Let's Go's own camera of the spot he stands on, where the place has one: our figures give way to it, eased over the step.
-        // (a box of two eyes slides between them as he walks it: by where he is drawn, not by the cell's step)
-        let boxed = made.and_then(|_| firered_native_prototype::riding::camera_in(&s.world.map(&s.game.map).cameras, s.game.position)).map(|c| c.seen(s.displayed.z + 0.5));
-        let wanted = boxed.zip(row).map_or([0.; 6], |(c, row)| box_adds(&c, row, pitch - firered_native_prototype::riding::camera_pitch(p.pitch, Some(row)) - sky_pitch));
         // (walking over a join is no cut: the camera eases from one box to the next)
         let snap = cut || rig.0.is_none() || rig.2 != s.game.map && !(shift.is_changed() && shift.0 != Vec3::ZERO);
         let part = if snap { 1. } else { 1. - (-8. * time.delta_secs().min(0.1)).exp() };
