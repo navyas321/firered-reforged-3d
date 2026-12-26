@@ -1379,6 +1379,10 @@ impl App {
         if !s.finished {
             ui.label(&s.activity);
             bar(ui, s.fraction);
+            if !s.beside.is_empty() {
+                ui.label(&s.beside);
+                bar(ui, None);
+            }
             if let Some(t) = self.started {
                 let secs = t.elapsed().as_secs();
                 ui.label(RichText::new(format!("{}:{:02} elapsed", secs / 60, secs % 60)).small().color(DIM));

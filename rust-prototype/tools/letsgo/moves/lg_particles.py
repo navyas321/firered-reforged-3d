@@ -37,8 +37,9 @@ def _keys(b, where, wide):
 
 # how the picture is laid on what is behind it
 BLENDS = ('over', 'add', 'subtract', 'screen', 'multiply')
-# the volume particles are born in, by its number (circle: the edge; disc: all of it; ball: a filled sphere; drum: a filled cylinder)
-SHAPES = ('point', 'circle', 'circle', 'disc', 'sphere', 'sphere', 'sphere', 'ball', 'cylinder', 'drum', 'box', 'block', 'line', 'line',
+# the volume particles are born in, by its number (circle: the edge; disc: all of it; ball: a filled sphere; drum: a filled cylinder;
+# line_z: a line along the emitter's z, where Let's Go keeps a line's length, its x left at 1)
+SHAPES = ('point', 'circle', 'circle', 'disc', 'sphere', 'sphere', 'sphere', 'ball', 'cylinder', 'drum', 'box', 'block', 'line_z', 'line_z',
           'rectangle', 'mesh')
 
 
@@ -65,7 +66,7 @@ def said(block):
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`), 'bend' (a distortion emitter, 0x908 = 1: it paints nothing and bends what is behind it).
 # A kind that is not here is read and changes nothing (a distortion emitter then keeps its move from being made).
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'child_size'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size'))
 # How far a distortion's shift reaches: the number its program adds to the projected place, in units of the game's world.
 BEND_REACH = 25.0
 
@@ -282,7 +283,7 @@ def trail(e, tag, body, world=False):
         # EP03's first word: with 0 and 3 the file's own program runs the picture's u across the strip and its v from head to tail,
         # and with 3 it turns the strip by a formula of its own. The other words' and EP02's lines are not traced.
         word = struct.unpack_from('<I', body)[0]
-        if world and tag == 'EP03' and word in (0, 3):
+        if tag == 'EP03' and (word == 0 or world and word == 3):      # (a move's word 3 waits: none is made)
             e['trail']['lay'] = 'across'
             if word == 3:
                 e['trail']['facing'] = 'ribbon'
@@ -492,11 +493,14 @@ def own_turn(e, block):
     """A mesh's turn at birth is about its own axes (`turn3`), its z by chance turning it about its own length: left to the upright,
     a bolt made along z swung round and crossed the eye. About x and y the particle's turn (0x700, by chance 0x710) lies with the
     emitter's own (0x788, by chance 0x794, either way); about z the player turns it by the particle's turn and chance as it does a
-    card. A mesh born half turned has its `turn3` already."""
+    card. A mesh born half turned has its `turn3` already. The emitter's own turn is laid on a mesh only where its stand byte keeps
+    it in the emitter's frame (3 to 6); one that faces the eye (0, 2, 7: the stat rise's rings, which lie level) takes the
+    particle's turn and chance alone, and the emitter's turn places its births only."""
     if 'mesh' not in e or 'turn3' in e:
         return e
     born, chance = _three(block, 0x700), _three(block, 0x710)
-    emitter, either = _three(block, 0x788), _three(block, 0x794)
+    held = block[0x8aa] in (3, 4, 5, 6)
+    emitter, either = (_three(block, 0x788), _three(block, 0x794)) if held else ([0.0] * 3, [0.0] * 3)
     turn = []
     for k in (0, 1):
         high = born[k] + emitter[k] + abs(chance[k]) + abs(either[k])

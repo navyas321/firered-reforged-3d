@@ -157,3 +157,33 @@ def test_two_joined_places_meet_level_where_one_walks_across():
     high = {'cells': ['###', '..#', '###'], 'heights': [[81] * 3] * 3, 'joins': [], 'spots': []}
     zones = {'p': pool, 'c': high}
     assert added_cells.levelled(zones) == {'p'} and zones['p']['heights'][1] == [81, 50, 81, 81, 81], 'a pool goes up with its land'
+
+
+def test_a_shut_pool_lies_at_one_height_a_bank_under_its_lowest_walk(monkeypatch):
+    """A pool's cells are shut, so each took the highest walk beside it, as rock does: one pool at two heights, level with its floor."""
+    monkeypatch.setattr(added_cells, '_walked_heights', lambda *a: {(0, 0): 100, (3, 0): 50})
+    got = added_cells.table(place(['    '], {}), dict(zone(['.##.']), pools=[[1, 0], [2, 0]]))
+    assert got['heights'][0][1:3] == [50 - added_cells.BANK] * 2
+
+
+def test_a_pond_walked_through_is_a_hollow_with_its_water_under_the_lawn():
+    """Four Island: FireRed's small ponds (MB_PUDDLE) lay as flat panes on the lawn (BUG-5e1a7bba)."""
+    got = added_cells.applied(place(['...'], {(1, 0): 0x16}), dict(zone(['...']), spots=[{'cell': [1, 0], 'at': [1.5, 0, 0.5]}]))
+    assert got['heights'] == [[0, -added_cells.BATH, 0]]
+    assert got['spots'][0]['at'][1] == -added_cells.BATH / 100
+    assert 'bath' not in got, 'its water lies over the sunk floor, under the lawn, not at the rim'
+
+
+
+def test_a_walk_nothing_comes_to_at_the_edge_takes_the_height_of_the_rock_it_lies_in():
+    """Mt. Ember's way up to MOLTRES: four cells FireRed draws walked at the top edge, joined to nothing, lay at 0 and pulled the rock about
+    them down: the way out stood as an upright slab before open sky."""
+    rows = ['##.##', '#####', '#...#', '#.###', '#...#']
+    fm = place(['XX XX', 'XXXXX', 'X   X', 'X XXX', 'X   X'], {(1, 3): STAIRS})
+    fm['warps'] = [{'at': [1, 4], 'map': 'below'}]
+    got = added_cells.table(fm, zone(rows, 'cave'))
+    upper = got['heights'][2][2]
+    assert upper > got['heights'][4][2] and got['heights'][0] == [upper] * 5 and got['heights'][1] == [upper] * 5
+    # on a side another map joins, the walk goes on there: it keeps its own height
+    fm['connections'] = [{'direction': 'north', 'map': 'beyond'}]
+    assert added_cells.table(fm, zone(rows, 'cave'))['heights'][0][2] == 0

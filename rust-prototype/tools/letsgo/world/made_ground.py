@@ -29,9 +29,23 @@ def stair_rise(zone, stairs, x, z):
         z1 += 1
     high = lambda zz: zone['heights'][zz][x] / 100 if 'heights' in zone and 0 <= zz < len(zone['cells']) and zone['cells'][zz][x] != '#' else None
     north, south = high(z0 - 1), high(z1 + 1)
-    if north is None or south is None:
-        return 1.0
-    return (north - south) / (z1 - z0 + 1)
+    if north is not None and south is not None:
+        return (north - south) / (z1 - z0 + 1)
+    # an end is shut (a sign stone at the head): the column beside it in the same flight says the climb, or one flight had two heights
+    for way in (-1, 1):
+        n = x + way
+        while (n, z) in stairs:
+            a, b = z, z
+            while (n, a - 1) in stairs:
+                a -= 1
+            while (n, b + 1) in stairs:
+                b += 1
+            top = zone['heights'][a - 1][n] if 'heights' in zone and a > 0 and zone['cells'][a - 1][n] != '#' else None
+            foot = zone['heights'][b + 1][n] if 'heights' in zone and b + 1 < len(zone['cells']) and zone['cells'][b + 1][n] != '#' else None
+            if top is not None and foot is not None:
+                return (top - foot) / 100 / (b - a + 1)
+            n += way
+    return 1.0
 
 
 FALL_ROW = added_cells.OPEN_STEP / 100
@@ -123,6 +137,11 @@ def flights(zone, of='stairs'):
     stairs |= shut
     under = {x for x, _ in shut}
     return {(x, z): (heights[z][x] / 100, FALL_ROW if x in under else stair_rise(zone, stairs, x, z)) for x, z in stairs}
+
+
+def sunk_bed(zone):
+    """How far under its water's line a fall's ground lies: a bed, as under a pool; nothing where no water can be made (`dry_falls`)."""
+    return 0.0 if zone.get('dry_falls') else BED
 
 
 def carried(zone):
@@ -272,7 +291,12 @@ def rock_field(zone):
             top = heights[z][x] / 100 + abs(stairs[x, z][1]) / 2
             # its middle is written in hundredths: beside the walk at its head, that walk's height is the flight's top
             head = [heights[n][x] / 100 for n in (z - 1, z + 1) if 0 <= n < len(cells) and cells[n][x] not in '#~ ' and (x, n) not in stairs]
-            return round(next((h for h in head if abs(h - top) < 0.02), top), 4), plain
+            # and wears the ground of the walk at its head: lawn beside a flight that leaves rock was green shelves across it
+            z0 = z
+            while (x, z0 - 1) in stairs:
+                z0 -= 1
+            led = z0 - 1 >= 0 and floor and cells[z0 - 1][x] not in '#~ '
+            return round(next((h for h in head if abs(h - top) < 0.02), top), 4), kinds.get(floor[z0 - 1][x], plain) if led else plain
         return round(heights[z][x] / 100, 4), plain if not floor else kinds.get(floor[z][x], plain)
 
     def water(x, z):      # the height of the water's land beside, which keeps a patch from being a lump of one height
@@ -300,7 +324,21 @@ def rock_field(zone):
                     ring[x, z] = max(found, key=lambda f: (f[0], f[1] == 'rock', f[1]))
             out.update(ring)
             todo -= set(ring)
+    filled(tops, out, near)
     return tops, out
+
+
+def filled(tops, faces, near):
+    """A face cell with the rock of three sides standing half a course or more over it takes the lowest of the three: nearest-walk heights
+    left such a cell a dark square hole in the mass's top. Repeated while one is left."""
+    done = False
+    while not done:
+        done = True
+        for cell, (high, _) in list(faces.items()):
+            found = [f for n in near(*cell) if (f := (tops[n], 'rock') if n in tops else faces.get(n)) and f[0] >= high + 0.5]
+            if len(found) >= 3:
+                faces[cell] = min(found, key=lambda f: f[0])
+                done = False
 
 
 def doorways(zone):
@@ -329,6 +367,9 @@ def rocks(zone):
     if not walls or zone.get('kind') not in ('town', 'route'):
         return set()
     return {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c == '#' and walls[z][x] == 'r'}
+
+
+LEDGE = 0.5      # cells: the rise of a walk's own bank
 
 
 def lean_of(high, low, low_role):
@@ -382,7 +423,8 @@ def surface(zone, tops):
             elif (x, z) in stairs or (x, z) in falls:      # the north half higher; the cell's middle height between them
                 quarter = (stairs.get((x, z)) or falls[x, z])[1] / 4
                 role = 'waterfall' if (x, z) in falls else plain      # a flight is a slope of the ground, a fall a slope of water
-                here = [(h + quarter, role), (h - quarter, role)]
+                under = h - sunk_bed(zone) if (x, z) in falls else h      # whose ground is a bed under the water's line
+                here = [(under + quarter, role), (under - quarter, role)]
             else:
                 here = [(h, kind_at(x, z))] * 2
                 if cave and kind_at(x, z) == 'ladder':      # a ladder down stands in a pit in the cell's north half
@@ -503,6 +545,13 @@ def runs_of(sides_, slopes, stairs=(), half=()):
         for s in members[1:] + [None]:
             if s is not None and s['start'] - run[-1]['start'] - run[-1]['length'] < EDGE:
                 run.append(s)
+                continue
+            # half a course of rock that wears the lawn is the lawn's edge: it stands as the walk's own bank beside it does, or the
+            # edge is torn where a leaning piece meets an upright one (BUG-5e1a7bc1)
+            if not any((m['lo'][0] // 2, m['lo'][1] // 2) in slopes for m in run) and all(m.get('high_role') == 'grass' and m.get('low_role') != 'bed' and m['high'] - m['low'] <= LEDGE + EDGE for m in run):
+                for m in run:
+                    m['rock'] = False
+                run = [s]
                 continue
             cell = lambda m: (m['lo'][0] // 2, m['lo'][1] // 2)
             foot = min(land_over(m['low'], m['low_role']) for m in run)
@@ -742,7 +791,8 @@ def faces(zone, tops, row=None):
                 return
     across, down = len(zone['cells'][0]), len(zone['cells'])
     cave = zone.get('kind') == 'cave'
-    slopes = {**flights(zone), **flights(zone, 'waterfall')}
+    falls = flights(zone, 'waterfall')
+    slopes = {**flights(zone), **{c: (middle - sunk_bed(zone), rise) for c, (middle, rise) in falls.items()}}
     upright = doorways(zone)
     rock = rocks(zone)      # whose sides lean
     blank = {(x, z): zone['heights'][z][x] / 100 if zone.get('heights') else 0.0

@@ -7,6 +7,7 @@ MB_PUDDLE = 0x16
 MB_TALL_GRASS, MB_MOUNTAIN_TOP, MB_SHALLOW_WATER, MB_SAND, MB_ICE, MB_THIN_ICE, MB_ROCK_STAIRS = 0x02, 0x0C, 0x17, 0x21, 0x23, 0x26, 0x2A
 MB_LADDER, MB_FALL_WARP = 0x61, 0x66
 MB_HOT_SPRINGS = 0x28
+MB_PUDDLE = 0x16      # FireRed's small ponds, walked through (Four Island)
 BATH = 40      # in hundredths of a cell: a hot spring's floor lies so far under its rim, the bathers' legs under the water
 MB_WATERFALL = 0x13
 MB_OPEN_WATER = (0x10, 0x11, 0x12, 0x15)      # a shut cell of one of these is a rock standing in the water (R15: by itself, no land)
@@ -164,6 +165,23 @@ def _walked_heights(place, zone, walked, ledges, stairs):
     return out
 
 
+def _dead_ends(place, zone, walked, wet):
+    """The walked cells nothing comes to (no warp, no thing, on no side another map joins) that lie at the edge: FireRed's picture goes on
+    there. Their walk has no level of its own and lay at 0, and the rock about it took that: a stair stood upright before open sky."""
+    width, height = zone['width'], zone['height']
+    joined = {c['direction'] for c in place.get('connections', ())}
+    reached = {tuple(w['at']) for w in place.get('warps', ())} | {tuple(s['cell']) for s in zone.get('spots', ()) if s.get('cell')}
+    bodies = list(_bodies(walked | wet))
+    if not any(reached.intersection(body) for body in bodies):
+        return set()      # a place with no way in or thing of its own says nothing of which walk is reached
+    out = set()
+    for body in bodies:
+        sides = {side for x, z in body for side, at in (('west', x == 0), ('east', x == width - 1), ('north', z == 0), ('south', z == height - 1)) if at}
+        if sides and not sides & joined and not reached.intersection(body) and not wet.intersection(body):
+            out |= set(body)
+    return out
+
+
 def _bodies(wet):
     left = set(wet)
     while left:
@@ -243,10 +261,17 @@ def table(place, zone):
             if (x, z0 - 1) in wet and (x, z1 + 1) in wet:
                 upper, lower = heights[x, z0 - 1], heights[x, z1 + 1]
                 heights.update({(x, z): round(lower + (upper - lower) * (z1 - z + 0.5) / (z1 - z0 + 1)) for z in range(z0, z1 + 1)})
+    pools = {tuple(c) for c in zone.get('pools', ())}
+    falling = {c for c in walked if kinds[c] == 'waterfall'}
+    for body in _bodies(pools):      # a shut pool lies as one water, a bank under its lowest walk (else each cell took a walk's height)
+        shore = [heights[n] for c in body for n in _around(c) if n in heights and n not in pools and n not in falling]
+        heights.update({c: max(min(shore) - BANK, 0) if shore else 0 for c in body})
     under_rock = _lift_falls(place, zone, heights, _fall_blocks(place, width, height))
     walls = zone.get('walls')
     # outwards, a ring at a time: first from the walked cells through the shut ones, then from the water what no walk reaches (a rock in the sea)
-    for ring, reaches in ((set(heights) - wet, lambda c: not (walls and walls[c[1]][c[0]] == 'w')), (None, lambda c: True)):
+    for c in _dead_ends(place, zone, walked, wet):      # they take the height of the mass they lie in
+        heights.pop(c, None)
+    for ring, reaches in ((set(heights) - wet - pools, lambda c: not (walls and walls[c[1]][c[0]] == 'w')), (None, lambda c: True)):
         ring = set(heights) if ring is None else ring
         while ring:
             found = {}
@@ -265,6 +290,8 @@ def table(place, zone):
         shut += [(x, z) for x, z in block if rows[z][x] == '#']
     bath = sorted((c for c in walked if place['behaviors'][c[1] * width + c[0]] == MB_HOT_SPRINGS), key=lambda c: (c[1], c[0]))
     heights.update({c: heights.get(c, 0) - BATH for c in bath})
+    # a pond walked through is sunk the same way; its water lies over its own floor, so under the lawn (BUG-5e1a7bba)
+    heights.update({c: heights.get(c, 0) - BATH for c in walked if place['behaviors'][c[1] * width + c[0]] == MB_PUDDLE})
     plain = PLAIN.get(zone.get('kind'), 'ground')
     letters = [[' ' if rows[z][x] == '#' else LETTERS[kinds.get((x, z), plain)] for x in range(width)] for z in range(height)]
     used = {c for row in letters for c in row} - {' '}

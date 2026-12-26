@@ -44,9 +44,10 @@ def test_a_zone_s_fall_is_added_once_and_its_other_effects_stay(tmp_path):
     assert made_effects.named(str(tmp_path))[made_effects.FALL] == made_effects.FALL_FILE
 
 
-def test_the_slope_under_a_fall_wears_the_zone_s_own_wall_rock():
+def test_the_slope_under_a_fall_is_dressed_as_a_pool_s_bed():
+    # the ground under a fall was the wall's rock: seen as the fall itself. It is a bed under the water now, dressed as a pool's.
     chosen = {'ground': 'grass', 'wall': 'rock', 'lid': 'top'}
-    assert make_zone.wear_of(chosen, 'waterfall') == 'rock'
+    assert make_zone.wear_of(chosen, 'waterfall') == 'grass'
     assert [make_zone.wear_of(chosen, role) for role in ('wall', 'pit', 'path', 'shore', 'pier')] == ['rock', 'rock', 'grass', None, 'grass']
     assert not hasattr(made_ice, 'falls'), 'no blue of ours'
 
@@ -63,23 +64,6 @@ def _sheet(name):
     pos = [[-5.3, 38.8, -13.9], [5.3, 38.8, -13.9], [-5.3, 0.0, 13.9], [5.3, 0.0, 13.9]]
     uv = [[0.07, 0.0], [0.96, 0.0], [0.07, 1.0], [0.96, 1.0]]
     return dict(name=name, slide=[[0.7, 1.0, 0.0, 0.002]], mesh=dict(pos=pos, uv=uv, tris=[0, 2, 1, 1, 2, 3], alpha=[1.0, 0.0, 1.0, 0.0]))
-
-
-def test_let_s_go_s_sheets_lie_on_a_flat_face_over_the_fall_cells_and_nowhere_else():
-    """Three cells wide, three long, a drop of 1.5: the face's corners are the block's, every point of it is inside the block, and the
-    picture is repeated at the file's own size (0.106 cells across, 0.477 along the slope), never stretched."""
-    records = [_sheet('basecolor'), _sheet('center'), dict(name='waterfall'), dict(name='float_tubu'), dict(name='hamon')]
-    got = made_effects.sheets_over(records, 3, 1.5, 3)
-    assert [(e['name'], e['slide']) for e in got] == [('basecolor', records[0]['slide']), ('center', records[1]['slide'])]
-    mesh = got[0]['mesh']
-    pos = [[c / 100 for c in p] for p in mesh['pos']]
-    assert all(-1.5 - 1e-6 <= x <= 1.5 + 1e-6 and -1e-6 <= y <= 1.5 + 1e-6 and -1.5 - 1e-6 <= z <= 1.5 + 1e-6 for x, y, z in pos)
-    corners = {(round(x, 3), round(y, 3), round(z, 3)) for x, y, z in pos}
-    assert {(-1.5, 1.5, -1.5), (1.5, 1.5, -1.5), (-1.5, 0.0, 1.5), (1.5, 0.0, 1.5)} <= corners
-    assert all(abs((y - 0.75) * 3 + z * 1.5) < 1e-4 for _, y, z in pos), 'a flat face, from the top line to the foot line'
-    assert len(mesh['pos']) == 4 * 28 and len(mesh['tris']) == 6 * 28 and set(mesh['alpha']) == {1.0}
-    assert {u for u, _ in mesh['uv']} == {0.07, 0.96}
-    assert sorted({round(v, 3) for _, v in mesh['uv']}) == [0.0, round((1.5 ** 2 + 3 ** 2) ** 0.5 / (0.388 ** 2 + 0.2774 ** 2) ** 0.5, 3)]
 
 
 def test_the_cave_fall_s_three_foot_emitters_stand_once_per_foot_cell():
@@ -200,16 +184,25 @@ def test_where_diamond_is_at_hand_the_fall_is_diamond_s_and_the_old_name_is_nowh
     assert [e['name'] for e in effects[name]['emitters']] == ['base', 'edge', 'wave', 'splash', 'mist']
 
 
-def test_without_diamond_the_fall_is_let_s_go_s_face_and_feet_under_names_of_their_own(tmp_path):
+def test_let_s_go_s_branch_lays_no_thread_sheet_on_a_fall(tmp_path):
     effects = _world(tmp_path)
     made_effects.falls_table(str(tmp_path), effects, None)
-    face, foot = made_effects.FALL + '_3_1.5_3', made_effects.FALL_FOOT
-    assert [r['name'] for r in _rows(tmp_path)] == [face, foot, foot, foot]
-    assert sorted(effects) == [face, foot]
-    assert [e['name'] for e in effects[face]['emitters']] == ['basecolor', 'center']
+    foot = made_effects.FALL_FOOT
+    assert [r['name'] for r in _rows(tmp_path)] == [foot] * 3 and list(effects) == [foot]
     assert [e['name'] for e in effects[foot]['emitters']] == ['waterfall', 'float_tubu', 'hamon']
+
+
+def test_the_fall_step_without_diamond_ends_with_foot_rows_alone_and_changes_nothing_the_second_time(tmp_path):
+    first = _world(tmp_path)
+    records = dict(first[made_effects.FALL])
+    made_effects.falls_table(str(tmp_path), first, None)
+    once, said = _rows(tmp_path), dict(first)
     made_effects.add_falls(str(tmp_path))
     assert [r['name'] for r in _rows(tmp_path)] == [made_effects.FALL], 'a second make starts from the fall cells again'
+    again = {made_effects.FALL: records}
+    made_effects.falls_table(str(tmp_path), again, None)
+    assert _rows(tmp_path) == once and again == said
+    assert all(r['scale'] == [1, 1, 1] for r in once)
 
 
 def test_the_world_s_effects_take_diamond_s_fall_with_its_pictures(tmp_path, monkeypatch):
@@ -261,3 +254,81 @@ def test_no_made_zone_stops_the_maker_at_its_falls():
     for f in names:
         with open(os.path.join(top, f), encoding='utf-8') as fh:
             made_effects.falls_rows(json.load(fh), lambda line: None)
+
+
+def test_the_fall_step_runs_to_its_end_and_a_zone_with_no_water_material_keeps_its_ground(tmp_path, monkeypatch):
+    """The water step and the effect step over a fall between two pools, a fall out of the rock and a fall whose kind of water cannot be
+    had: sheet over the first two, one line for the third, and nothing stops the maker."""
+    from world.test_made_water import sea
+    (tmp_path / 'sea').mkdir()
+    (tmp_path / 'bad').mkdir()
+    good = sea(tmp_path / 'sea', [('sea_com2', 'FieldWaterShader01'), ('wave_com', 'FieldWaterShader02')])
+    bad = sea(tmp_path / 'bad', [('rock', 'FieldRockShader')])
+    kinds = {json.dumps({'pack': 'area02/sea_00'}, sort_keys=True): good, json.dumps({'room': 'f/r020d0104_1'}, sort_keys=True): bad}
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: kinds[json.dumps(source, sort_keys=True)])
+    monkeypatch.setattr(make_zone, 'kind_dress', lambda *a: None)
+    monkeypatch.setattr(make_zone.source_, 'locate', lambda romfs, name: ('f', {'room': 'f/' + name}))
+    lifted = dict(kind='cave', origin=[0, 0], cells=['~~~', '...', '~~~'], floor=['ggg', 'aaa', 'ggg'], floor_kinds={'g': 'ground', 'a': 'waterfall'},
+                  heights=[[300] * 3, [275] * 3, [250] * 3])
+    rocked = dict(kind='cave', origin=[0, 0], cells=['###', '###', '...'], floor=['   ', '   ', 'ggg'], floor_kinds={'g': 'ground'}, fall_shut=[[1, 1]],
+                  heights=[[200] * 3, [175] * 3, [150] * 3])
+    (tmp_path / 'zones').mkdir()
+    for name, zone in (('lifted', lifted), ('rocked', rocked), ('dry', dict(lifted, water_kind='poolice'))):
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone, zone=name, width=3, height=3)))
+    said = []
+    make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=said.append)
+    made_effects.add_falls(str(tmp_path), said.append)
+    for name, over in (('lifted', (0.0, 3.0)), ('rocked', None)):
+        model = json.loads((tmp_path / 'models' / (name + '.json')).read_text())
+        assert model['water'] == 1, (name, said)
+    assert 'water' not in json.loads((tmp_path / 'models' / 'dry.json').read_text())
+    assert len([line for line in said if 'the water of dry is not made' in line]) == 1, said
+    assert json.loads((tmp_path / 'zones' / 'rocked.json').read_text())['effects'], 'the effect step ran too'
+
+
+def test_diamond_s_cards_stand_at_their_own_place_across_and_over_the_foot():
+    part = dict(name='splash', at=[1.2, 0.3, -0.5])
+    for wide, across in ((3, 1.0), (4, 4 / 3)):
+        got, = made_effects.diamond_over([part], wide, 1.5, 3)
+        assert got['path'] == [[0, round(120 * across, 4), 30.0, 150 + 50.0]]
+
+
+def test_the_fall_step_with_diamond_ends_with_cards_alone_over_the_running_water(tmp_path, monkeypatch, capsys):
+    """Through `falls`, the function the maker calls, over made-up bundles: two masked meshes and two cards."""
+    from types import SimpleNamespace
+    obj = lambda i, tree: SimpleNamespace(path_id=i, tree=tree)
+    names = ('base', 'edge', 'splash', 'mist')
+    envs = [['_Texture0', dict(m_Texture=dict(m_PathID=1, name='ef_wavemask_05'))]]
+    held = {'GameObject': [obj(i, dict(m_Name=n)) for i, n in enumerate(names, 2)], 'Transform': [],
+            'ParticleSystemRenderer': [obj(10 + i, dict(m_GameObject={'m_PathID': i}, m_RenderMode=4 if i < 4 else 0, m_Materials=['worn'] if i < 4 else []))
+                                       for i in range(2, 6)],
+            'ParticleSystem': [obj(20 + i, dict(m_GameObject={'m_PathID': i})) for i in range(2, 6)]}
+    worn = obj(30, dict(m_SavedProperties=dict(m_TexEnvs=envs)))
+
+    class Bundles:
+        def __init__(self, files):
+            pass
+
+        def of_type(self, kind):
+            return held.get(kind, [])
+
+        def typetree(self, o):
+            return o.tree
+
+        def ref(self, holder, pointer):
+            return worn if pointer == 'worn' else SimpleNamespace(read=lambda: SimpleNamespace(m_Name=pointer['name']))
+
+    monkeypatch.setattr(bdsp_unity, 'Bundles', Bundles)
+    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *rest: {'name': name})
+    monkeypatch.setattr(bd_particles, 'fires', lambda made: True)
+    monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
+    (tmp_path / 'effects.json').write_text(json.dumps(dict(effects=_world(tmp_path), not_made=[])))
+    made_effects.falls(str(tmp_path), (b'prefab', []))
+    name = 'ef_f_bg_waterfall_01_3_1.5_3'
+    assert [r['name'] for r in _rows(tmp_path)] == [name]
+    effects = json.loads((tmp_path / 'effects.json').read_text())['effects']
+    assert list(effects) == [name] and [e['name'] for e in effects[name]['emitters']] == ['splash', 'mist']
+    assert capsys.readouterr().out.count('left out') == 2
+    before = {p: p.read_bytes() for p in (tmp_path / 'effects.json', tmp_path / 'zones' / 'isle.json')}
+    made_effects.falls(str(tmp_path), (b'prefab', []))
+    assert {p: p.read_bytes() for p in before} == before

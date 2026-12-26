@@ -460,6 +460,60 @@ def test_the_four_weathers_standing_effects_are_written_for_the_player():
     assert drop['count'] == 1.0 and 'count' not in ice
 
 
+def test_make_weather_writes_the_readers_rate():
+    import json
+    import os
+    import tempfile
+    from moves import bd_particles, made
+
+    def system(stem, images):
+        return [{'name': 'drop', 'count': 1.0, 'life': 30}]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        made.make_weather(system, tmp)
+        with open(os.path.join(tmp, 'weather.json'), encoding='utf-8') as f:
+            assert json.load(f)['rate'] == bd_particles.RATE == 30
+
+
+def test_the_reader_writes_a_systems_limit_and_prewarm():
+    from moves import bd_particles
+    from test_move_particles import system
+    made = system(looping=True, prewarm=True)
+    made['InitialModule']['maxNumParticles'] = 1000
+    e = bd_particles.emitter('drop', made)
+    assert (e['most'], e['prewarm']) == (1000, True)
+
+
+def test_a_standing_effects_root_scale_is_laid_on_its_emitters():
+    """A move's steps place its effect's root; a standing effect has no step, so its root's own scale is laid on."""
+    from moves import bd_particles
+
+    class Held:
+        def __init__(self, path_id, tree):
+            self.path_id, self.tree = path_id, tree
+
+    class Files:
+        def of_type(self, kind):
+            def at(path_id, go, father, place, scale):
+                return Held(path_id, {'m_GameObject': {'m_PathID': go}, 'm_Father': {'m_PathID': father},
+                                      'm_LocalPosition': dict(zip('xyz', place)), 'm_LocalRotation': dict(zip('xyzw', (0, 0, 0, 1))),
+                                      'm_LocalScale': dict(zip('xyz', scale))})
+            return [at(11, 1, 0, (5, 5, 5), (2, 2, 2)), at(12, 2, 11, (0, 1, 0), (1, 1, 1))]
+
+        def typetree(self, o):
+            return o.tree
+
+    def stood(chain):
+        e = {'size': [3.0, 3.0, 3.0], 'radius': [100.0, 100.0, 100.0]}
+        bd_particles.stand(e, chain)
+        return e
+
+    move = stood(bd_particles.chains(Files())[2])
+    assert (move['size'], move['radius'], move['path']) == ([3.0] * 3, [100.0] * 3, [[0, 0.0, 100.0, 0.0]])
+    standing = stood(bd_particles.chains(Files(), root=True)[2])
+    assert (standing['size'], standing['radius'], standing['path']) == ([6.0] * 3, [200.0] * 3, [[0, 0.0, 200.0, 0.0]])
+
+
 def test_the_ice_combiners_four_figures_go_to_the_player_from_a_mesh():
     """`_COMBINER_ICE01` (hail's stones) as Let's Go's twin emitters' program computes it: a rim of the second colour by how
     squarely the face is to the eye (a smooth step between the two `_FresnelAlphaRef` numbers, to the power of the first key,
@@ -522,3 +576,21 @@ def test_the_weathers_start_and_end_sequences_are_made_with_their_weather_step()
         with open(os.path.join(tmp, 'made', 'et001.json'), encoding='utf-8') as f:
             move = json.load(f)['move']
     assert [(s['do'], s['at'], s['weather']) for s in move['steps']] == [('weather', 20, 2)] and move['unread'] == []
+
+
+def test_a_particle_sets_turn_offset_is_read_as_a_turn_of_its_own():
+    move = bd.convert([command(15, 'ParticleRotateOffset', scale='-660.000000,400.000000,0.000000', relative='0', move='0')], 7)
+    assert [(s['do'], s['rot']) for s in move['steps']] == [('particle_turn_offset', [-660, 400, 0])]
+    assert made.lacks(move, {}, {}) == []
+
+
+def test_particles_born_on_a_mesh_are_born_at_its_points_and_fly_out_along_them():
+    """IRON DEFENSE, EARTHQUAKE, SURF: a shape of type 6, by its vertices (place 0): each vertex, scaled as the shape says, in our
+    mirrored space, with its normal for the way out. Another placing, or a turned shape, is not read."""
+    from moves import bd_particles
+    shape = {'type': 6, 'placementMode': 0, 'm_Scale': {'x': 0.01, 'y': 0.02, 'z': 0.01},
+             'm_Rotation': {'x': 0.0, 'y': 0.0, 'z': 0.0}}
+    got = bd_particles.born_points(shape, [(100.0, 100.0, 300.0)], [(1.0, 0.0, 0.0)])
+    assert got == [[-100.0, 200.0, 300.0, -1.0, 0.0, 0.0]]
+    assert bd_particles.born_points(dict(shape, placementMode=1), [(1, 1, 1)], [(0, 1, 0)]) is None
+    assert bd_particles.born_points(dict(shape, m_Rotation={'x': 90.0, 'y': 0.0, 'z': 0.0}), [(1, 1, 1)], [(0, 1, 0)]) is None

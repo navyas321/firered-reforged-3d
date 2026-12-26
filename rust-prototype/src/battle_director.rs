@@ -1799,6 +1799,11 @@ impl Player {
     pub fn waits_for_the_player(&self) -> bool {
         self.idle_or_done() || self.waiting_for_button() || self.choosing()
     }
+    /// Whether Let's Go's waiting views may play: while the battle opens or waits for the player. A turn being told is seen from the
+    /// view that holds both sides: a waiting view is often by one Pokemon alone, and stood on it while the other's HP bar fell.
+    pub fn waiting_views_play(&self) -> bool {
+        self.in_opening() || self.waits_for_the_player()
+    }
     /// Waiting for the player's choice (the buttons are up).
     pub fn choosing(&self) -> bool {
         matches!(self.current, Some(Beat::Choose))
@@ -6571,6 +6576,18 @@ RATTATA") } else { name.to_string() };
         p.current = Some(Beat::Recall(0, 4));
         assert!(!p.waits_for_the_player(), "a beat that plays");
         assert!(Player::default().waits_for_the_player(), "nothing left to play");
+    }
+
+    #[test]
+    fn a_turn_being_told_has_no_waiting_view() {
+        let mut p = Player::default();
+        p.current = Some(Beat::Recall(0, 4));
+        assert!(p.waiting_views_play(), "the battle's opening");
+        p.chosen(Vec::new());
+        p.current = Some(Beat::Recall(0, 4));
+        assert!(!p.waiting_views_play(), "a beat of a turn: the view holds both, the one whose bar falls with them");
+        p.current = Some(Beat::Choose);
+        assert!(p.waiting_views_play(), "the buttons are up");
     }
 
     #[test]

@@ -759,6 +759,14 @@ def _drop_gate(case):
     if sources & sinks or not _walk(floor, sources, sinks, (), pads):
         return
     cells = cut(floor, sources, sinks, floor - stay - sources - sinks, pads)
+    # a door of the town is not boxed by itself where that is the fewer cells (Cerulean's Mart): its way from the town joins what stays open
+    for _ in range(len(doors)):
+        lost = [d for d in sorted(doors) if cells and _walk(floor, on(near), on({d}), (), pads) and not _walk(floor - cells, on(near), on({d}), (), pads)]
+        if not lost:
+            break
+        for d in lost:
+            sources |= _walk(floor - sinks, on(near), on({d}), (), pads)
+        cells = cut(floor, sources, sinks, floor - stay - sources - sinks, pads)
     # what FireRed walks both ways stays walked before the flag too (behind the gate nobody is before it)
     walked = [(p, q) for p, q in pairs if q in both(p) and not (p in far and q in far) and _walk(floor, on({p}), on({q}), (), pads)]
     if cells and all(_walk(floor - cells, on({p}), on({q}), (), pads) for p, q in walked):
@@ -1060,6 +1068,28 @@ def turned_to_floor(layer, place, zone):
     for ident, way in anchors.turns(place, {k: tuple(v) for k, v in layer["cells"].items()}, walked - set(held),
                                     {i: layer.get("faces", {}).get(i) or spots.get(layer.get("spots", {}).get(i), {}).get("facing") for i in layer["cells"]}):
         layer.setdefault("faces", {})[ident] = way
+
+
+def turned_world(world, maps):
+    """turned_to_floor over every written layer, after the passes that move a person or shut a cell. -> report lines."""
+    folder, out = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(folder, name)
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        before = json.dumps(data, sort_keys=True)
+        for layer in [data] + data.get("also", []):
+            zone = os.path.join(world, "zones", "%s.json" % layer.get("zone"))
+            if layer.get("firered") in maps and os.path.isfile(zone):
+                with open(zone, encoding="utf-8") as f:
+                    turned_to_floor(layer, maps[layer["firered"]], json.load(f))
+        if json.dumps(data, sort_keys=True) != before:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+            out.append("%s: a trainer who faced a wall is turned to floor" % name[:-5])
+    return out
 
 
 def seen_again(layer, place, zone, holders=()):

@@ -275,11 +275,12 @@ def ice(e, floats, unread):
     unread.discard('combiner ice01')
 
 
-def picture_second(tables):
+def picture_second(tables, lit=None):
     """Whether the second table is a picture of its own that no rule reads, so the emitter is held: no 256 wide ramp, and not the
-    small 4 x 4 one (`light_third`, a reading: its middle row is what the light adds)."""
+    small 4 x 4 one (`light_third`, a reading: its middle row is what the light adds). With the key `lit` given: it is only ever
+    added times the second number, so at 0 it is nothing; else it is laid on the mesh (`light_shine`, a reading)."""
     from . import lg_particles
-    if tables[1] is None or tables[1]['image'].width == 256:
+    if tables[1] is None or tables[1]['image'].width == 256 or lit is not None and (not lit[1] or 'light_shine' in lg_particles.ON):
         return False
     return not ('light_third' in lg_particles.ON and tables[1]['image'].size == (4, 4))
 
@@ -306,8 +307,19 @@ def holds(name):
     return name in HOLDS or name.startswith('distortion ') or name.startswith('keyword ') or name.startswith('combiner ') and name != 'combiner motion'
 MODULES = (('SubModule', 'sub-emitter'), ('NoiseModule', 'noise'), ('CollisionModule', 'collision'))
 # (the start of a material number's name, the values that ask nothing, what is said of any other)
-NUMBERS = (('_TexRgbPowRef', (0, 1), 'picture power'), ('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'),
+NUMBERS = (('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'),
            ('_SoftParticlesEnabled', (0,), 'soft particle'))
+
+
+def numbers_of(tree):
+    """A material's numbers: its plain ones, and those of `NUMBERS`' names and the picture's power that the file keeps among its
+    colours (their first number)."""
+    held = tree['m_SavedProperties']
+    out = dict(held['m_Floats'])
+    for name, colour in dict(held.get('m_Colors') or ()).items():
+        if name in ('_TexRgbPowRef', '_CombinerAnim') or name.startswith('_UvScroll'):
+            out[name] = colour['r']
+    return out
 
 
 def trail_lay(e, turned):
@@ -353,12 +365,16 @@ def trail_said(e, trail, turned=None):
 
 def renderer_said(e, renderer):
     """How a particle is drawn, by its renderer's record; a billboard is not said."""
+    if renderer.get('m_SortingFudge'):      # of one file's parts the lower number is drawn over
+        e['order'] = round(renderer['m_SortingFudge'])
     draw = DRAWS.get(renderer.get('m_RenderMode', 0))
     if draw is None:
         e['unread'].add('render mode')
         return
     if draw != 'billboard':
         e['draw'] = draw
+    if draw == 'mesh' and renderer.get('m_RenderAlignment') == 0:    # Unity's View: the mesh turns with the camera
+        e['stands'] = 'view'
     pivot = [_n((renderer.get('m_Pivot') or {}).get(a, 0.0)) for a in 'xyz']
     if any(pivot):
         e['pivot'] = pivot
@@ -542,6 +558,17 @@ def worn(e, keys):
     return True
 
 
+def damps(module):
+    """The share of its speed a particle keeps each frame under a limit of nothing (Unity's limit velocity over lifetime: the file's
+    `dampen` of the speed over the limit is taken off a step, the whole speed here, what is laid on over its life with it); None
+    where the limit is something, is by axis, changes, or is a drag."""
+    most, drag = module.get('magnitude') or {}, module.get('drag') or {}
+    if (not module.get('enabled') or module.get('separateAxis') or most.get('minMaxState', 0) != 0 or most.get('scalar', 1.0) != 0
+            or drag.get('scalar', 0) != 0 or not module.get('dampen')):
+        return None
+    return _n(max(1.0 - module['dampen'], 0.001))
+
+
 def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     """One emitter's record of a system `t`, its `material`'s numbers, its `renderer`'s record, its picture's size and what turns its first
     picture (`turned`, `trail_lay`)."""
@@ -564,6 +591,9 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
          'life': round(life * RATE), 'life_random': life_random,
          'size': [_n(s * UNIT) for s, _ in sizes], 'size_random': [r for _, r in sizes],
          'speed': _n(_ends(start['startSpeed'])[0] * UNIT / RATE), 'follows': t['moveWithTransform'] == 0, 'unread': unread}
+    damp = damps(t.get('ClampVelocityModule') or {})
+    if damp:
+        e['drag'], e['damps_all'] = damp, True
     # (Unity's simulation space: 0 local, born particles go with their system; 1 world, they stay where born; 2 a transform of its own)
     if t['moveWithTransform'] == 2:
         unread.add('simulation space')
@@ -582,6 +612,10 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
         e['travels'], e['per_unit'] = True, _n(far / UNIT)
     if t.get('looping'):
         e['loop'] = True
+        if t.get('prewarm'):            # it starts as if it had already played a loop
+            e['prewarm'] = True
+    if start.get('maxNumParticles'):    # the system's own limit of particles alive
+        e['most'] = int(start['maxNumParticles'])
     force = t.get('ForceModule') or {}
     pull = [_ends(force[a])[0] if force.get('enabled') else 0.0 for a in 'xyz']
     fall = [round(f * UNIT / RATE / RATE, 2) + 0.0 for f in pull]
@@ -600,6 +634,8 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
         else:
             unread.add('blend pair')
         unread |= unknown_keywords(material.get('_keywords', ()))
+        if material.get('_TexRgbPowRef', 1) not in (0, 1):
+            e['picture_power'] = _n(material['_TexRgbPowRef'])
         for start_of, asks_nothing, said in NUMBERS:
             if any(k.startswith(start_of) and v not in asks_nothing for k, v in material.items()):
                 unread.add(said)
@@ -682,6 +718,8 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             e['arc'] = _n(arc * 3.14159265 / 180)
         r = shape['radius']['value'] * UNIT
         e['radius'] = [_n(r * shape['m_Scale'][a]) for a in 'xyz']
+        if shape.get('type') in (5, 15, 16):    # a box: the unit cube by the scale, its radius no part of it
+            e['radius'] = [_n(0.5 * UNIT * abs(shape['m_Scale'][a])) for a in 'xyz']
         e['position_random'] = _n(shape.get('randomPositionAmount', 0.0) * UNIT)
         at = shape.get('m_Position') or {}
         place = [round(at.get(a, 0.0) * UNIT * m, 4) + 0.0 for a, m in zip('xyz', (-1, 1, 1))]     # x mirrored, as every place is
@@ -693,7 +731,7 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             e['angle'] = _n(shape.get('angle', 25.0) * 3.14159265 / 180)
             e['hollow'] = _n(1 - shape.get('radiusThickness', 1.0))
             if shape.get('type') == 8:                  # born all along it, not only at its mouth
-                e['length'] = _n(shape.get('length', 5.0) * UNIT)
+                e['length'] = _n(shape.get('length', 5.0) * UNIT * abs(shape.get('m_Scale', {}).get('z', 1.0)))
             turn = shape.get('m_Rotation') or {}
             tilt = [_n(turn.get(a, 0.0) * 3.14159265 / 180) for a in 'xyz']
             if any(tilt):
@@ -725,6 +763,12 @@ def colour_env(material, name_of, part, log=print):
     if envs:
         log('world: the fall part %s has a flow map alone: left out' % part)
     return None
+
+
+def shaped(material, name_of):
+    """Whether a material binds a flow map (`_n`) or a mask (`mask` in its name): its pictures then only shape each other."""
+    names = [name_of(e) for _, e in material['m_SavedProperties']['m_TexEnvs'] if e['m_Texture']['m_PathID']]
+    return any(n.endswith('_n') or 'mask' in n for n in names)
 
 
 def main_texture(material):
@@ -879,12 +923,51 @@ def apart_of(bundles, material, tree, floats, k):
             getattr(held, 'm_ColorSpace', 1) == 0)
 
 
-def mesh_of(pos, uv, tris):
+def mesh_of(pos, uv, tris, colours=()):
     """A mesh particle's mesh as the made file holds it, from Unity's own values: in our right-handed space, the picture's
-    points from its top, `tris` in one list."""
+    points from its top, `tris` in one list; `colours`: the points' own, r g b a each (bytes or shares of one), which the
+    particle's colour is multiplied by (the sun's dome fades its rim so). A mesh whole everywhere says neither."""
     import bdsp_reader as br
-    return {'pos': [[_n(c) for c in br.convert_vertex(p)] for p in pos], 'uv': [[_n(u[0]), _n(1.0 - u[1])] for u in uv],
+    mesh = {'pos': [[_n(c) for c in br.convert_vertex(p)] for p in pos], 'uv': [[_n(u[0]), _n(1.0 - u[1])] for u in uv],
             'tris': [i for t in br.convert_triangles(tris) for i in t]}
+    if colours is not None and len(colours) == len(mesh['pos']) and len(colours):
+        whole = 255.0 if max(max(c) for c in colours) > 1.5 else 1.0
+        alpha = [round(c[3] / whole, 4) + 0.0 for c in colours]
+        rgb = [[round(c[k] / whole, 4) + 0.0 for k in range(3)] for c in colours]
+        if min(alpha) < 1.0:
+            mesh['alpha'] = alpha
+        if min(map(min, rgb)) < 0.98:
+            mesh['colour'] = rgb
+    return mesh
+
+
+def born_points(shape, vertices, normals):
+    """Where particles born on a mesh (`ShapeModule` type 6, `placementMode` 0: at its vertices) are born and the way they fly,
+    [x, y, z, nx, ny, nz] each in our space and units, or None: another placing, or a turned shape, is not read."""
+    import bdsp_reader as br
+    turned = shape.get('m_Rotation') or {}
+    if shape.get('placementMode', 0) != 0 or any(turned.get(a, 0.0) for a in 'xyz'):
+        return None
+    scale = [shape.get('m_Scale', {}).get(a, 1.0) for a in 'xyz']
+    out = []
+    for p, n in zip(vertices, normals):
+        way = [n[a] / (scale[a] or 1.0) for a in range(3)]
+        long = sum(w * w for w in way) ** 0.5 or 1.0
+        out.append([_n(c * UNIT) for c in br.convert_vertex([p[a] * scale[a] for a in range(3)])]
+                   + [_n(c) for c in br.convert_vertex([w / long for w in way])])
+    return out
+
+
+def shape_points(bundles, system, shape):
+    """`born_points` of the mesh a particle system's shape names, or None."""
+    import bdsp_unity
+    source = bundles.ref(system, shape['m_Mesh']) if shape.get('type') == 6 and shape.get('m_Mesh', {}).get('m_PathID') else None
+    if source is None:
+        return None
+    _, MeshHandler = bdsp_unity._unitypy()
+    h = MeshHandler(source.read())
+    h.process()
+    return born_points(shape, h.m_Vertices, h.m_Normals) if h.m_Normals else None
 
 
 def renderer_mesh(bundles, renderer, t):
@@ -902,7 +985,7 @@ def renderer_mesh(bundles, renderer, t):
         first = sm.firstByte // step
         indices = [h.m_IndexBuffer[first + k] + sm.baseVertex for k in range(sm.indexCount)]
         tris += [(indices[k], indices[k + 1], indices[k + 2]) for k in range(0, len(indices) - 2, 3)]
-    return mesh_of(h.m_Vertices, [(u[0], u[1]) for u in h.m_UV0], tris)
+    return mesh_of(h.m_Vertices, [(u[0], u[1]) for u in h.m_UV0], tris, h.m_Colors)
 
 
 def fires(e):
@@ -913,6 +996,20 @@ def fires(e):
 # Unity's sub-emitter events the player bears a child at, as the share of the parent particle's life: its birth and its death
 EVENTS = {0: 0.0, 2: 1.0}
 INHERITS = ((1, 'colour'), (2, 'size'), (4, 'rotation'))
+
+
+def floor_of(module, planes):
+    """The height of the one level plane that ends a particle of this collision module, in the record's units from the effect's
+    root; None where the particle goes on (a world's collision, a bounce that keeps life) or the plane is not level or not one.
+    `planes`: {a transform's id: (place, turn, scale)} (`chains`)."""
+    loss = module.get('m_EnergyLossOnCollision') or {}
+    if not module.get('enabled') or module.get('type', 0) != 0 or loss.get('minMaxState', 0) != 0 or loss.get('scalar', 0.0) < 1.0:
+        return None
+    held = [(module.get('plane%d' % k) or {}).get('m_PathID', 0) for k in range(6)]
+    held = [planes.get(p) for p in held if p]
+    if len(held) != 1 or held[0] is None or abs(held[0][1][3]) <= 0.99996:
+        return None
+    return round(held[0][0][1] * UNIT, 4) + 0.0
 
 
 def children(systems):
@@ -935,10 +1032,13 @@ def children(systems):
         for s in subs[i]:
             child = s['emitter']['m_PathID']
             # (two generations are played: a child of a child bears none)
-            if s.get('type', 0) not in EVENTS or named.count(child) > 1 or above.get(i) in borne:
+            # (type 1, the collision: borne where the parent's one floor is read; its child is born where the particle ends there)
+            hit = s.get('type', 0) == 1 and 'floor' in made
+            if not (hit or s.get('type', 0) in EVENTS) or named.count(child) > 1 or above.get(i) in borne:
                 whole = False
             elif child in place:
-                out[place[child]][2]['born_of'] = {'emitter': place[i], 'at': EVENTS[s.get('type', 0)],
+                out[place[child]][2]['born_of'] = {'emitter': place[i], 'at': 1.0 if hit else EVENTS[s.get('type', 0)],
+                                                   **({'hit': True} if hit else {}),
                                                    'inherit': [what for bit, what in INHERITS if s.get('properties', 0) & bit]}
         if whole and 'sub-emitter' in made.get('unread', ()):
             made['unread'].remove('sub-emitter')
@@ -996,17 +1096,19 @@ def _joined(q, r):
     return (d * x + a * w + b * z - c * y, d * y - a * z + b * w + c * x, d * z + a * y - b * x + c * w, d * w - a * x - b * y - c * z)
 
 
-def chains(bundles):
+def chains(bundles, root=False):
     """{game object's id: (place, turn, scale)} inside its effect: its transform and its parents', the effect's root left out (the move's
-    steps place that one)."""
+    steps place that one). With `root` (a standing effect, which no step places) the root's own turn and scale are laid on too."""
     trees = {o.path_id: bundles.typetree(o) for o in bundles.of_type('Transform')}
     out = {}
     for tree in trees.values():
         place, turn, scale, t = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), (1.0, 1.0, 1.0), tree
-        while t and t['m_Father']['m_PathID']:
+        while t and (root or t['m_Father']['m_PathID']):
             p, q, c = t['m_LocalPosition'], tuple(t['m_LocalRotation'][a] for a in 'xyzw'), [t['m_LocalScale'][a] for a in 'xyz']
             moved = _turned_by(q, [place[i] * c[i] for i in range(3)])
-            place = tuple(p[a] + moved[i] for i, a in enumerate('xyz'))
+            # (where the root itself stands is the field's to say)
+            own = p if t['m_Father']['m_PathID'] else {'x': 0.0, 'y': 0.0, 'z': 0.0}
+            place = tuple(own[a] + moved[i] for i, a in enumerate('xyz'))
             turn = _joined(q, turn)
             scale = tuple(scale[i] * c[i] for i in range(3))
             t = trees.get(t['m_Father']['m_PathID'])
@@ -1059,24 +1161,32 @@ def switched_off(bundles):
     return {go for go in on if off(go)}
 
 
-def read(data, shared=(), images=None, grids=None, colour=False):
+def read(data, shared=(), images=None, grids=None, colour=False, standing=False):
     """The emitters of a particle bundle's bytes (the root object that only holds the others is left out). With `images` (a dict),
     each emitter names its main picture in `texture` and `images` gets the pictures by name; `shared` are the bundles its
-    materials and pictures may lie in (effect_common, fxparticle). With `colour`, a flow map is no part's picture (colour_env)."""
+    materials and pictures may lie in (effect_common, fxparticle). With `colour` (a field effect), a flow map is no part's picture
+    (colour_env), and a mesh whose pictures shape each other (`shaped`) is left out, a mesh here being drawn with one. A
+    `standing` effect keeps its root's turn and scale (`chains`)."""
     import bdsp_unity
     bundles = bdsp_unity.Bundles([data, *shared])
     names = {o.path_id: o for o in bundles.of_type('GameObject')}
     tables = {}      # a lit material's two light tables, by its game object
     aparts = {}      # a picture held apart from the first (the sphere map's), by its game object
     worn = {}                                           # a game object's first material: its numbers and its picture's name
-    flow_only = set()                                   # game objects left out: nothing to colour them with
+    flow_only = set()                                   # game objects left out: nothing of ours can colour them
     for o in bundles.of_type('ParticleSystemRenderer'):
         t = bundles.typetree(o)
         material = next((m for m in (bundles.ref(o, p) for p in t['m_Materials']) if m), None)
         if not material:
             continue
         tree, picture, linear, raw = bundles.typetree(material), None, False, None
-        floats = dict(tree['m_SavedProperties']['m_Floats'])
+        if colour and t.get('m_RenderMode') == 4 and shaped(tree, lambda env: bundles.ref(material, env['m_Texture']).read().m_Name):
+            go = t['m_GameObject']['m_PathID']
+            print('world: the fall part %s is shaped by a flow map or a mask: left out'
+                  % (bundles.typetree(names[go])['m_Name'] if go in names else go))
+            flow_only.add(go)
+            continue
+        floats = numbers_of(tree)
         floats['_keywords'] = set(tree.get('m_ValidKeywords') or (tree.get('m_ShaderKeywords') or '').split())
         anim = dict(tree['m_SavedProperties'].get('m_Colors') or ())
         if '_FresnelAlphaRef' in anim:
@@ -1140,6 +1250,9 @@ def read(data, shared=(), images=None, grids=None, colour=False):
         go = names.get(t['m_GameObject']['m_PathID'])
         floats, picture, linear, mesh, renderer, size, raw = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None, None, None, None))
         made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size, turns.get(t['m_GameObject']['m_PathID']))
+        points = shape_points(bundles, o, t.get('ShapeModule') or {}) if made.get('shape') == 'mesh' else None
+        if points:                          # born at its vertices (moves/FORM.md, `points`)
+            made.update(shape='points', points=points, radius=[1.0, 1.0, 1.0])
         if grids is not None:
             grid_said(grids, raw, t, renderer)
             if raw and renderer and renderer.get('m_RenderMode') != 1:
@@ -1160,7 +1273,7 @@ def read(data, shared=(), images=None, grids=None, colour=False):
                 made['unapplied'] = True
         if 'lit' in made:
             own_tables = tables.get(t['m_GameObject']['m_PathID'], (None, None))
-            if mesh and picture and not picture_second(own_tables):
+            if mesh and picture and not picture_second(own_tables, made['lit']):
                 made['light_tables'] = own_tables
             else:
                 made['unread'] = sorted({*made.get('unread', ()), 'combiner lightparam01'})
@@ -1176,7 +1289,18 @@ def read(data, shared=(), images=None, grids=None, colour=False):
                     made['linear'] = True
         out.append((o.path_id, t, made))
     from . import lg_particles                              # (it imports this module)
-    where = chains(bundles) if 'stand' in lg_particles.ON else {}
+    colliding = [(t, made) for _i, t, made in out if (t.get('CollisionModule') or {}).get('enabled')]
+    if colliding:
+        stands = chains(bundles)
+        planes = {o.path_id: stands.get(bundles.typetree(o)['m_GameObject']['m_PathID']) for o in bundles.of_type('Transform')}
+        for t, made in colliding:
+            floor = floor_of(t['CollisionModule'], planes)
+            if floor is not None:
+                made['floor'] = floor
+                made['unread'] = [u for u in made.get('unread', ()) if u != 'collision']
+                if not made['unread']:
+                    del made['unread']
+    where = chains(bundles, standing) if 'stand' in lg_particles.ON else {}
     at = {o: t['m_GameObject']['m_PathID'] for o, t, _made in out}
     fired = children(out)
     for i, _t, made in out:

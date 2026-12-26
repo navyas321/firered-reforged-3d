@@ -198,6 +198,9 @@ pub struct Layer {
     pub doors_made: Vec<DoorMade>,
     #[serde(default)]
     pub pc: Option<Pc>,
+    /// FORM.md's `bed`: the made bed's cells, which A answers as FireRed's room's own do (`Laid::bed`).
+    #[serde(default)]
+    pub bed: Vec<Cell>,
     #[serde(default)]
     pub audience: Vec<Seat>,
     /// The zone's cells that are this place's, `[x0, z0, x1, z1]` (x1, z1 out), where the zone holds two places.
@@ -346,6 +349,12 @@ impl World {
 
     /// The cell a script's `setmetatile` sets: on a laid place only a cell the layer names.
     pub fn script_cell(&self, place: &str, at: Cell) -> Option<Cell> {
+        // The made Mansion's shutters are not FireRed's walls: its switch scripts (the statues' eyes too) write no cell the layer
+        // does not name outright, though a statue's cell is known as its sign's.
+        if let Some(laid) = self.laid.as_ref().filter(|laid| laid.switch_flag(place).is_some()) {
+            let mut named = laid.layers.iter().filter(|l| l.firered == place).flat_map(|l| &l.named);
+            return named.find(|n| Cell(n[0], n[1]) == at).map(|n| Cell(n[2], n[3]));
+        }
         match self.laid.as_ref().and_then(|laid| laid.known.get(place)) {
             Some(known) => known.iter().find(|(from, _)| *from == at).map(|(_, to)| *to),
             None => Some(at),
@@ -359,10 +368,36 @@ impl World {
     }
 }
 
+/// FLAG_POKEMON_MANSION_SWITCH_STATE (flags.h): the one switch of FireRed's Mansion, and the 1F switch of the made one.
+pub const MANSION_SWITCH: u16 = 0x26c;
+
+/// The flag of the switch of a Mansion floor in the made house, where each floor's statues turn its own shutters.
+pub fn mansion_switch_flag(place: &str) -> Option<u16> {
+    let own = |name| Some(crate::game_flags::id(name));
+    match place {
+        "pokemon_mansion_1f" => Some(MANSION_SWITCH),
+        "pokemon_mansion_2f" => own("FLAG_GAME_MANSION_2F"),
+        "pokemon_mansion_3f" => own("FLAG_GAME_MANSION_3F"),
+        "pokemon_mansion_b1f" => own("FLAG_GAME_MANSION_B1F"),
+        _ => None,
+    }
+}
+
 impl Laid {
+    /// What FireRed's one switch flag means on `place`: the floor's own, on a laid Mansion floor.
+    pub fn switch_flag(&self, place: &str) -> Option<u16> {
+        mansion_switch_flag(place).filter(|_| self.holds(place))
+    }
+
     /// Where one stands to use the PC at `cell` of `place`, where the layer says.
     pub fn pc_from(&self, place: &str, cell: Cell) -> Option<Cell> {
         self.layers.iter().filter(|l| l.firered == place).filter_map(|l| l.pc.as_ref()).find(|pc| pc.cell == cell).and_then(|pc| pc.from)
+    }
+
+    /// The bed's cells of `place` where its layers name one (`crate::beds`).
+    pub fn bed(&self, place: &str) -> Option<Vec<Cell>> {
+        let cells: Vec<Cell> = self.layers.iter().filter(|l| l.firered == place).flat_map(|l| l.bed.iter().copied()).collect();
+        (!cells.is_empty()).then_some(cells)
     }
 
     /// Whether the Safari game counts a step taken on `place`.
@@ -740,7 +775,8 @@ impl Laid {
         into_the_door().or_else(by_the_run).or_else(|| go(to)).or_else(|| {
             let door = map.warps.iter().any(|w| w.at == to);
             let mut sides = [NORTH, SOUTH, WEST, EAST].map(|d| (to.offset(d), d));
-            sides.sort_by_key(|(c, _)| (c.0 - from.0).abs() + (c.1 - from.1).abs());
+            // RED is walked off where he stands: "beside" that cell is no walk at all (the S.S. ANNE's SAILOR, who turns him back).
+            sides.sort_by_key(|(c, _)| (actor == 0xff && *c == from, (c.0 - from.0).abs() + (c.1 - from.1).abs()));
             sides.into_iter().filter(|(c, _)| map.terrain_walkable(*c) && !others.contains(c) && him != Some(*c)).find_map(|(side, d)| {
                 let mut way = if side == from { Vec::new() } else { go(side)? };
                 if door {
@@ -1200,7 +1236,7 @@ fn shift(layer: &mut Layer, by: Cell) {
         moved(&mut e.from, by);
         moved(&mut e.to, by);
     });
-    layer.triggers.iter_mut().flat_map(|t| t.cells.iter_mut()).chain(&mut layer.stands).chain(&mut layer.trees).chain(&mut layer.grass).chain(&mut layer.land).chain(&mut layer.open).for_each(|c| moved(c, by));
+    layer.triggers.iter_mut().flat_map(|t| t.cells.iter_mut()).chain(&mut layer.stands).chain(&mut layer.trees).chain(&mut layer.bed).chain(&mut layer.grass).chain(&mut layer.land).chain(&mut layer.open).for_each(|c| moved(c, by));
     layer.currents.iter_mut().chain(&mut layer.currents_stopped).for_each(|c| (c.0, c.1) = (c.0 + by.0, c.1 + by.1));
     layer.blocked.iter_mut().for_each(|b| moved(&mut b.cell, by));
     layer.poses.iter_mut().for_each(|p| moved(&mut p.cell, by));
@@ -1244,6 +1280,7 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
     layer.triggers.extend(other.triggers);
     layer.stands.extend(other.stands);
     layer.trees.extend(other.trees);
+    layer.bed.extend(other.bed);
     layer.grass.extend(other.grass);
     layer.land.extend(other.land);
     layer.open.extend(other.open);
@@ -1814,6 +1851,27 @@ mod tests {
         let mut whole = half(0.);
         append(&mut whole, half(5.), Cell(2, 0), Cell(0, 3));
         assert_eq!(whole.cameras.iter().map(|c| c.area).collect::<Vec<_>>(), [[2., 0., 3., 1.], [5., 3., 6., 4.]]);
+    }
+
+    #[test]
+    fn the_switch_scripts_write_no_cell_on_a_laid_floor() {
+        let (zones, _, mut present) = made();
+        let floor = "pokemon_mansion_2f";
+        // The statue's sign is on the cell the script turns its eyes on.
+        let layers: Vec<Layer> = serde_json::from_value(json!([
+            {"zone": "mt", "firered": floor, "cells": {"sign:2,15": [0, 3]}, "named": [[8, 0, 3, 3]]}
+        ])).unwrap();
+        present.maps = serde_json::from_value(json!([place(floor, json!([]), json!([]))])).unwrap();
+        present.respawns.clear();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let data = crate::field::Data::source();
+        let mut state = crate::core::State::new(&crate::core::Data::source(), 42, 1234);
+        for _ in 0..2 {
+            let cells = crate::field::tests::press_statue(&data, &mut state, "PokemonMansion_2F_EventScript_Statue", None);
+            assert!(cells.len() > 8, "FireRed's script ran: {cells:?}");
+            assert_eq!(cells.iter().filter(|&&c| world.script_cell(floor, c).is_some()).collect::<Vec<_>>(), Vec::<&Cell>::new(), "no cell of the switch");
+        }
+        assert_eq!(world.script_cell(floor, Cell(8, 0)), Some(Cell(3, 3)), "a cell the layer names is still set");
     }
 
     fn laid_world() -> World {
@@ -2501,6 +2559,28 @@ mod tests {
         assert_eq!(first.pc.map(|pc| (pc.cell, pc.from)), Some((Cell(1, 6), Some(Cell(1, 7)))), "a cut place's second grid moves both");
     }
 
+    /// The bed of a made room is where its layer says, not on FireRed's cells.
+    #[test]
+    fn a_made_bed_answers_on_its_layer_s_cells() {
+        let (zones, mut layers, present) = made();
+        let row: Layer = serde_json::from_value(json!({"zone": "mt", "firered": "town", "bed": [[1, 1]]})).unwrap();
+        layers[0].bed = row.bed.clone();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let mut game = crate::Game::new(&world, "town");
+        (game.position, game.facing, game.field_scripts) = (Cell(1, 2), NORTH, true);
+        game.interact(&world);
+        assert_eq!(game.pending_script.map(|s| s.0).as_deref(), Some(crate::BED_SCRIPT), "A on the made bed");
+        assert_eq!(crate::beds(&world, "town"), [Cell(1, 1)]);
+        let mut first = Layer::default();
+        absorb(&mut first, row, Cell(0, 5));
+        assert_eq!(first.bed, [Cell(1, 6)], "a cut place's second grid moves it");
+        // A made room whose layer names no bed keeps FireRed's cells: it never answers nowhere.
+        let (zones, layers, present) = made();
+        let bare = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        assert_eq!(crate::beds(&bare, "bedroom"), crate::bed_cells("bedroom"));
+        assert!(crate::beds(&bare, "town").is_empty(), "no bed where FireRed has none");
+    }
+
     /// FORM.md's `also` (D-1537): a zone that holds two FireRed places is one map for each, with its own cells and its own person 1.
     #[test]
     fn a_zone_that_holds_two_places_is_a_map_for_each() {
@@ -2723,6 +2803,24 @@ mod tests {
         // (two cells beside her are as near to him: either will do)
         let beside = end(&world, 70);
         assert!(beside == Some(Cell(2, 2)) || beside == Some(Cell(1, 3)), "beside the one who stands there, on his own side: {beside:?}");
+    }
+
+    /// The S.S. ANNE's SAILOR stood on the cell RED is walked back to, so "beside it" was RED's own cell and he stayed past the line.
+    #[test]
+    fn the_player_is_walked_away_when_one_stands_where_his_walk_ends() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 255, "movement": 31, "kind": "short", "steps": ["down"], "ends": [{"from": [2, 2], "to": [2, 3]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let stands: crate::Npc = serde_json::from_value(json!({"at": [2, 3], "name": "x", "lines": [], "script": "", "elevation": 3, "movement": "", "graphics": ""})).unwrap();
+        world.maps.iter_mut().find(|m| m.id == "town").unwrap().npcs.push(stands);
+        // (as the field asks: the player's own cell, and those who stand there now)
+        let way = laid.walk_to(&world, "town", 255, 31, Cell(2, 2), 3, Cell(2, 2), &[Cell(2, 3)]).expect("a way of the layer's");
+        let end = way.iter().fold(Cell(2, 2), |at, d| at.offset(*d));
+        assert!(end != Cell(2, 2) && end != Cell(2, 3) && (end.0 - 2).abs() + (end.1 - 3).abs() == 1, "beside the one who stands there, and away from where he was: {end:?}");
     }
 
     /// A walk into a door ends by FireRed's own last step into it, and the one who goes in ahead of him holds the cell below only

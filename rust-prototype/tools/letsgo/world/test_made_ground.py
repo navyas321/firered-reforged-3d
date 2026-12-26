@@ -261,9 +261,10 @@ def test_a_fall_is_a_slope_of_water_between_two_levels():
     zone = dict(kind='route', cells=['~', '.', '~'], walls=[' '] * 3, floor=['g', 'a', 'g'], floor_kinds={'g': 'grass', 'a': 'waterfall'},
                 heights=[[300], [150], [0]])
     half = made_ground.surface(zone, {'r': 1.0})
-    assert [half[0, 2], half[0, 3]] == [(2.25, 'waterfall'), (0.75, 'waterfall')]
+    bed = made_ground.BED      # the fall's ground is a bed under the water's line, as a pool's
+    assert [half[0, 2], half[0, 3]] == [(round(2.25 - bed, 4), 'waterfall'), (round(0.75 - bed, 4), 'waterfall')]
     top = [q for q in made_ground.faces(zone, {'r': 1.0})['waterfall'] if len({p[1] for p in q}) == 2 and len({p[2] for p in q}) == 2]
-    assert {p[1] for q in top for p in q} == {3.0, 1.5, 0.0}      # one slope, the upper water's edge to the lower's
+    assert {p[1] for q in top for p in q} == {round(h - bed, 4) for h in (3.0, 1.5, 0.0)}      # one slope, under the water's
     assert not made_ground.flights(zone), 'no stone stair is laid on a fall'
 
 
@@ -1411,3 +1412,51 @@ def test_a_lip_lies_on_a_level_crest_alone():
     uneven = ([(1, 0.0, 2.0), (1, 1.0, 2.0)], [(0, 0.0, 2.0), (0, 0.6, 2.0)])
     mesh = made_ground.model_of({'course_grass': [uneven]}, wear, donor)['meshes'][0]
     assert min(p[2] / 100 for p in struct.iter_unpack('<12f4B', mesh['data'])) >= 2.0 - made_ground.LIP_BAND - 0.01
+
+
+def test_the_ground_under_a_fall_is_a_bed_under_the_water_s_line():
+    zone = dict(kind='town', cells=['...', '...', '...'], floor=['ggg', 'aaa', 'ggg'], floor_kinds={'g': 'grass', 'a': 'waterfall'},
+                heights=[[300] * 3, [275] * 3, [250] * 3])
+    half = made_ground.surface(zone, {})
+    assert half[2, 2] == (round(2.875 - made_ground.BED, 4), 'waterfall')
+    assert half[2, 3] == (round(2.625 - made_ground.BED, 4), 'waterfall')
+
+
+def test_no_face_cell_stands_in_a_three_sided_hole_of_the_rock():
+    """Sevault Canyon and Mt. Ember: a face cell took the walk's height two cells in from it while the mass on three sides stood a course or
+    more over it: a dark square hole in the rock's top (BUG-5e1a7b8c)."""
+    zone = rock_zone(['#####', '####.', '#####'], [[131, 131, 131, 131, 131], [131, 131, 131, 131, 131], [131, 131, 131, 131, 131]],
+                     ['TT   ', 'TT   ', 'TT   '])
+    tops, faces = made_ground.rock_field(zone)
+    high = {**{c: v[0] for c, v in faces.items()}, **tops}
+    holes = [c for c, h in high.items() if sum(high.get(n, h) >= h + 0.5 for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1))) >= 3]
+    assert not holes, holes
+
+
+def test_a_flight_with_a_shut_cell_at_one_end_climbs_as_the_column_beside_it():
+    """One Island: a sign stone stands at the head of one column of the steps before the Center; that column climbed a whole step more than
+    its neighbours and the flight split in two, with a green gap between (BUG-5e1a7bc1)."""
+    zone = dict(cells=['..#.', '....', '....'], floor=['gg g', 'xxxg', 'gggg'], floor_kinds={'g': 'grass', 'x': 'stairs'},
+                heights=[[131, 131, 131, 0], [106] * 4, [81] * 4])
+    stairs = {(x, 1) for x in range(3)}
+    assert [made_ground.stair_rise(zone, stairs, x, 1) for x in range(3)] == [0.5] * 3
+
+
+def test_a_lawn_s_edge_of_rock_cells_and_walks_stands_one_way_and_a_tall_face_leans():
+    """Two Island: the lawn's edge is walked cells and cells FireRed draws as rock, half a course over the lawn below; the rock ones leaned
+    and the walked ones stood upright, so the edge was torn in short pieces with dark cuts between them (BUG-5e1a7bc1)."""
+    zone = dict(kind='town', cells=['......', '..#...', '......', '......'], walls=['      ', '  r   ', '      ', '      '],
+                floor=['gggggg'] * 4, floor_kinds={'g': 'grass'}, heights=[[81] * 6, [81] * 6, [31] * 6, [31] * 6])
+    south = [s for s in made_ground.sides(zone, {}) if s['turn'] == 0 and abs(s['line'] - 2) < 0.01]
+    assert south and {s['lean'] for s in south} == {0} and not any(s['rock'] for s in south), south
+    tall = dict(zone, heights=[[181] * 6, [181] * 6, [31] * 6, [31] * 6])
+    assert any(s['rock'] and s['lean'] > 0 for s in made_ground.sides(tall, {})), 'a cliff still slopes'
+
+
+def test_the_rock_beside_a_flight_wears_the_ground_of_the_walk_at_its_head():
+    """Kindle Road's long stair leaves bare rock: the faces beside it wore the zone's lawn, green shelves cutting across the flight."""
+    zone = dict(kind='route', cells=['#.#', '#.#', '#.#', '...'], walls=['r r', 'r r', 'r r', '   '],
+                floor=[' r ', ' x ', ' x ', 'sss'], floor_kinds={'r': 'rock', 'x': 'stairs', 's': 'sand', 'g': 'grass'},
+                heights=[[181] * 3, [181, 131, 181], [181, 56, 181], [31] * 3])
+    _, faced = made_ground.rock_field(zone)
+    assert faced and {kind for _, kind in faced.values()} <= {'rock', 'sand'}, faced

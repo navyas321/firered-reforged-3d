@@ -37,4 +37,4 @@ def test_the_fall_step_runs_to_its_end_over_a_lifted_fall_a_rock_fall_and_one_it
     from test_made_falls import _sheet
     effects = {made_effects.FALL: dict(emitters=[_sheet('basecolor'), _sheet('center'), dict(name='waterfall'), dict(name='float_tubu'), dict(name='hamon')])}
     made_effects.falls_table(str(tmp_path), effects, None)
-    assert len(effects) > 1
+    assert list(effects) == [made_effects.FALL_FOOT]

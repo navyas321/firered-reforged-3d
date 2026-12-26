@@ -283,9 +283,10 @@ impl Data {
         data.system = SYSTEM_TEXTS.iter().filter_map(|l| data.labels.get(*l).copied()).collect();
         data
     }
-    /// Whether the text at `address` is one of FireRed's system texts: said by the game, not by the person whose script shows it.
+    /// Whether the text at `address` is the game's own telling, not said by the person whose script shows it: one of FireRed's system
+    /// texts, or a line in any file that tells what the player did or got ("{PLAYER} handed ...", "Obtained the TRI-PASS!").
     pub fn is_system_text(&self, address: u32) -> bool {
-        self.system.contains(&address)
+        self.system.contains(&address) || self.texts.get(&address).is_some_and(|text| tells_of_the_player(text))
     }
     /// The game's own line for FireRed's text at `address`, when the table has one (OW-1).
     pub fn own_line(&self, address: u32) -> Option<&str> {
@@ -308,6 +309,11 @@ impl Data {
         })
     }
 }
+/// A line about the player: no one addresses him so ("{PLAYER}, ..." and "{PLAYER}! ..." are speech).
+fn tells_of_the_player(text: &str) -> bool {
+    ["{PLAYER} ", "{PLAYER}'s ", "Obtained ", "Received "].iter().any(|start| text.starts_with(start))
+}
+
 /// The music commands of a script, by what the C reads (scrcmd.c): the song numbers are the song table's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MusicCmd {
@@ -533,6 +539,9 @@ pub fn mons_state_to_doubles(party: &[crate::core::Pokemon]) -> u16 {
 pub struct Vm {
     pub pc: Option<u32>,
     pub comparison: u8,
+    /// What FireRed's one Mansion switch flag means where the player stands: a floor's own in the made house
+    /// (world_layer.rs `switch_flag`), FireRed's everywhere else (None).
+    pub switch_flag: Option<u16>,
     pub locals: [u32; 4],
     pub strings: [String; 3],
     stack: Vec<u32>,
@@ -657,6 +666,7 @@ impl Vm {
     pub fn start(data: &Data, label: &str) -> Result<Self, String> {
         Ok(Self {
             pc: Some(data.label(label)?),
+            switch_flag: None,
             comparison: 0,
             locals: [0; 4],
             strings: Default::default(),
@@ -958,7 +968,10 @@ impl Vm {
                 self.compare(u16::from(a), u16::from(b));
             }
             "setflag" | "clearflag" | "checkflag" => {
-                let id = self.half(data)?;
+                let mut id = self.half(data)?;
+                if id == crate::world_layer::MANSION_SWITCH {
+                    id = self.switch_flag.unwrap_or(id);
+                }
                 if aide.is_some() && id == FLAG_GOT_EXP_SHARE_FROM_OAKS_AIDE && name != "clearflag" {
                     let egg = crate::game_flags::id(crate::game_flags::LUCKY_EGG_FROM_OAKS_AIDE);
                     if name == "setflag" {
@@ -2086,6 +2099,46 @@ pub(crate) mod tests {
     use super::*;
     use crate::core::State;
 
+    /// Presses a Mansion statue's YES on the floor whose switch flag is `floor`; the cells its script set.
+    pub(crate) fn press_statue(data: &Data, state: &mut State, statue: &str, floor: Option<u16>) -> Vec<crate::Cell> {
+        let core = crate::core::Data::source();
+        let mut vm = Vm::start(data, statue).unwrap();
+        vm.switch_flag = floor;
+        let mut cells = vec![];
+        for _ in 0..200 {
+            match vm.run(data, &core, state, 64).unwrap_or_else(|e| panic!("{statue}: {e}")) {
+                Step::Host(Host::SetMetatile { x, y, .. }) => cells.push(crate::Cell(i32::from(x), i32::from(y))),
+                Step::Host(_) => {
+                    state.events.var_set(0x800d, 1).unwrap();
+                }
+                Step::End => return cells,
+                Step::Budget => {}
+            }
+        }
+        panic!("{statue}: no end");
+    }
+
+    /// Let's Go's rule: a statue turns the shutters of its own floor, whatever the other floors stand at.
+    #[test]
+    fn a_mansion_statue_flips_its_own_floor_only() {
+        let data = Data::source();
+        let floors = ["pokemon_mansion_1f", "pokemon_mansion_2f", "pokemon_mansion_3f", "pokemon_mansion_b1f"];
+        let flag = |f: &str| crate::world_layer::mansion_switch_flag(f).unwrap();
+        for (at, floor) in floors.iter().enumerate() {
+            let statue = format!("PokemonMansion_{}_EventScript_Statue", floor.rsplit('_').next().unwrap().to_uppercase());
+            let mut state = State::new(&crate::core::Data::source(), 42, 1234);
+            for pressed in [true, false] {
+                press_statue(&data, &mut state, &statue, Some(flag(floor)));
+                let set: Vec<bool> = floors.iter().map(|f| state.events.flag_get(flag(f))).collect();
+                assert_eq!(set, (0..floors.len()).map(|i| pressed && i == at).collect::<Vec<_>>(), "{floor}");
+            }
+        }
+        // FireRed's own house keeps its one flag.
+        let mut state = State::new(&crate::core::Data::source(), 42, 1234);
+        press_statue(&data, &mut state, "PokemonMansion_3F_EventScript_Statue", None);
+        assert!(state.events.flag_get(crate::world_layer::MANSION_SWITCH));
+    }
+
     /// The Team Rocket man on the bridge after Nugget Bridge (Route24_EventScript_Rocket*), run whole through the script runner.
     #[test]
     fn route24_rocket_trace() {
@@ -2526,6 +2579,21 @@ pub(crate) mod tests {
         // A sign's frame and a cry: no request, the script runs on to its end.
         assert!(!reach("PalletTown_EventScript_SignLadyShowSign", &|_| false));
         assert!(!reach("ViridianCity_House_EventScript_Speary", &|_| false));
+    }
+
+    /// BUG-5e1a7b9f: BILL's tag over "{PLAYER} accepted the METEORITE from BILL.", CELIO's over "Obtained the TRI-PASS!". Every text of
+    /// every file is walked, not a list of names.
+    #[test]
+    fn a_line_that_tells_what_the_player_did_or_got_is_no_one_s() {
+        let field = Data::source();
+        let telling: Vec<u32> = field.texts.iter().filter(|(_, t)| ["{PLAYER} ", "{PLAYER}'s ", "Obtained ", "Received "].iter().any(|s| t.starts_with(s))).map(|(at, _)| *at).collect();
+        assert!(telling.len() > 80, "{}", telling.len());
+        for label in ["OneIsland_PokemonCenter_1F_Text_AcceptedMeteoriteFromBill", "OneIsland_PokemonCenter_1F_Text_ObtainedTriPass"] {
+            assert!(telling.contains(&field.labels[label]), "{label}");
+        }
+        let tagged: Vec<&str> = telling.iter().filter(|at| !field.is_system_text(**at)).filter_map(|at| field.texts.get(at).map(String::as_str)).collect();
+        assert!(tagged.is_empty(), "{tagged:?}");
+        assert!(!tells_of_the_player("{PLAYER}, this is for you.") && !tells_of_the_player("{PLAYER}! Wait!"), "spoken to him");
     }
 
     /// The owner's 0.17.0 photo: "It was placed in BOX ..." carried the shop man's name tag. A system text (FireRed's pc_transfer.inc,

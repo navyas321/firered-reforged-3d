@@ -7,6 +7,8 @@ import re
 
 import anchors
 import close
+import walks
+import zone_form
 
 PIECES = ("door", "wall", "curtain", "gimmick")  # the zone's object models that shut a way
 NEAR = 2
@@ -230,6 +232,89 @@ def off_gates(layer, place, zone):
     return moved
 
 
+def unwritten(layer, rows, solid):
+    """The layer's `named` less every row whose FireRed cell a script writes solid (`solid`) where the made cell is walked floor off every
+    gate: the game would shut it there with nothing drawn. -> the rows taken out."""
+    gate = {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
+    out = [n for n in layer.get("named", []) if (n[0], n[1]) in solid and (n[2], n[3]) not in gate
+           and 0 <= n[3] < len(rows) and 0 <= n[2] < len(rows[n[3]]) and rows[n[3]][n[2]] != "#"]
+    if out:
+        layer["named"] = [n for n in layer["named"] if n not in out]
+    return out
+
+
+def unwritten_of(world, maps, field):
+    """`unwritten` over every written layer of the world, after every pass that moves a gate or shuts a cell. -> report lines."""
+    folder, lines = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            data = json.load(f)
+        out = []
+        for layer in [data] + data.get("also", []):
+            path = os.path.join(world, "zones", "%s.json" % layer.get("zone"))
+            if layer.get("firered") not in maps or not layer.get("named") or not os.path.isfile(path):
+                continue
+            solid = {c for c, bits in walks.read(maps[layer["firered"]], field).tiles.items() if 1 in bits}
+            with open(path, encoding="utf-8") as f:
+                out += unwritten(layer, json.load(f)["cells"], solid)
+        if out:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline=chr(10)) as f:
+                json.dump(data, f, separators=(",", ":"))
+            lines.append("%s: %d cells a script writes solid are laid nowhere (open floor off a gate)" % (name[:-5], len(out)))
+    return lines
+
+
+def ways_shut(layer, place, zone, bits):
+    """A warp of FireRed's that stands shut until a script opens it: every made cell of its way onward is shut with its gate, never open
+    floor in front of it (BUG-5e1a7bbe: the Elite Four walked past unbeaten). Those cells are a gate of their own with the same opening
+    and no piece: no script names them, so the save's flag opens them, and the shutter's gate keeps its doorway. `bits`: {FireRed cell:
+    the shut bits scripts write there}. -> the cells shut; changes layer."""
+    ground = zone_form.fr_grid(place)[0]
+    taken = {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
+    added = []
+    for warp in place.get("warps", []):
+        at = tuple(warp["at"])
+        cell = layer.get("cells", {}).get("warp:%d,%d" % at)
+        if at in ground or 0 not in bits.get(at, ()) or not cell:
+            continue
+        near = {(n[2], n[3]) for n in layer.get("named", []) if abs(n[0] - at[0]) + abs(n[1] - at[1]) <= 1}
+        gate = next((g for g in layer.get("gates", []) if near & {tuple(c) for c in g["cells"]}), None)
+        if not gate or not gate.get("opens"):
+            continue
+        # the door the gate's cells lie in, and the warp's own cell: FireRed's warp may be laid a cell short of Let's Go's door (LANCE's room)
+        way = [c for d in zone.get("doors", []) if any(x in d["cells"] for x in gate["cells"]) for c in d["cells"]] + [list(cell)]
+        cells = list(dict.fromkeys((x, y) for x, y in way if (x, y) not in taken and zone["cells"][y][x] == "."))
+        if cells:
+            layer["gates"] = layer["gates"] + [{"cells": [list(c) for c in cells], "model": None, "opens": gate["opens"], "shut": True}]
+            taken.update(cells)
+            added += cells
+    return added
+
+
+def ways_shut_of(world, maps, field):
+    """`ways_shut` over every written layer of the world. -> report lines."""
+    folder, lines = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            data = json.load(f)
+        added = []
+        for layer in [data] + data.get("also", []):
+            path = os.path.join(world, "zones", "%s.json" % layer.get("zone"))
+            if layer.get("firered") not in maps or not layer.get("gates") or not os.path.isfile(path):
+                continue
+            with open(path, encoding="utf-8") as f:
+                added += ways_shut(layer, maps[layer["firered"]], json.load(f), walks.read(maps[layer["firered"]], field).tiles)
+        if added:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline=chr(10)) as f:
+                json.dump(data, f, separators=(",", ":"))
+            lines.append("%s: a shut way onward lies on its gate %s" % (name[:-5], added))
+    return lines
+
+
 def off_gates_of(world, maps):
     """off_gates over every written layer of the world. -> report lines."""
     folder, out = os.path.join(world, "layers"), []
@@ -347,6 +432,22 @@ def seen_and_shut(layer, zone):
     beside = {(x + dx, z + dz) for g in gates_ if g.get("spot") in ways for x, z in ways[g["spot"]] for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))}
     out += [("wall", c) for c in sorted(walls & beside)]
     return sorted(set(out), key=str)
+
+
+def lets_go(zone, puzzle, tiles, named):
+    """(gates, named) of a floor Let's Go's own puzzle works (the rows file's `puzzle`, D-1971): one gate on each of the zone's shutters,
+    on its doorway, held by the floor's flag; open at a new game where `open_at_rest` names it. No cell FireRed's scripts set (`tiles`) is
+    named, so they write none."""
+    ground = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"}
+    out = []
+    for s in zone["spots"]:
+        way = doorways([s], ground)
+        if not way:
+            continue
+        shut = s["id"] not in puzzle["open_at_rest"]
+        out.append({"cells": [list(c) for c in sorted(way[0], key=lambda c: (c[1], c[0]))], "model": s["model"], "spot": s["id"], "at": s.get("at"),
+                    "turn": s.get("turn", 0), "opens": [{"flag": puzzle["flag"], "set": shut}], "shut": shut, "letsgo": True})
+    return sorted(out, key=lambda g: (g["cells"][0][1], g["cells"][0][0])), [n for n in named if (n[0], n[1]) not in tiles]
 
 
 def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watched=(), said=None, kept=()):

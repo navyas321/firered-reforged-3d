@@ -149,6 +149,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         t = vec4<f32>(joined.rgb * three.rgb, t.a);
     }
     // y: how the two colours meet the picture: 0 mixed by it, 1 the first times it, 2 that plus the second.
+    // The picture's colour raised to the material's power (shift.w), before the two colours meet.
+    if (p.shift.w > 0.0) {
+        t = vec4<f32>(pow(t.rgb, vec3<f32>(p.shift.w)), t.a);
+    }
     var colour = mix(p.second.rgb, p.first.rgb, t.rgb);
     if (p.added.y > 3.5) {
         // y 4: the ice combiner (`ice_colour`): third holds the rim's edges, its power and its share; the second picture is
@@ -275,6 +279,12 @@ pub(super) struct Particle {
 #[cfg(test)]
 pub(super) fn world_cut(colour: [f32; 3], soft: f32, world: f32, laid: f32) -> [f32; 3] {
     if soft > 0. && world > 0.5 && !(0.5..=2.5).contains(&laid) { colour.map(|c| c.min(1.)) } else { colour }
+}
+
+/// The shader's raising of a picture's colour, for the tests (0: none said).
+#[cfg(test)]
+pub(super) fn powered(value: f32, power: f32) -> f32 {
+    if power > 0. { value.powf(power) } else { value }
 }
 
 /// The shader's `turned`, for the tests: where on the unturned card the place `uv` of a card turned by `angle` reads.
@@ -867,6 +877,14 @@ mod cut_tests {
 
 #[cfg(test)]
 mod tests {
+    /// `_TexRgbPowRef` 2: a picture's 0.5 meets the two colours as 0.25.
+    #[test]
+    fn a_pictures_colour_is_raised_to_its_power_before_the_two_colours_meet() {
+        assert_eq!(super::powered(0.5, 2.), 0.25);
+        assert_eq!(super::powered(0.5, 0.), 0.5, "none said: the picture as it is");
+        assert!(super::WGSL.contains("pow(t.rgb"), "the shader raises it too");
+    }
+
     /// The floor of a part that takes away is drawn just after its part, in whatever order that part stands.
     #[test]
     fn a_sphere_maps_picture_is_read_where_the_surface_mirrors_the_eyes_ray() {

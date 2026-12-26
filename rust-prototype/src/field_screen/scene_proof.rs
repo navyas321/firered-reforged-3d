@@ -481,25 +481,31 @@ pub(super) fn hide_due(who: u16, hides: bool) {
     });
 }
 
-/// Whether the one who speaks is behind something in play's own view (the game's shot: the camera at home, a pair near him framed and
-/// turned to by the game's rule, and its own sight test on the drawn place's solid heights). `red` and `other`: ground position and
+/// Whether the one who speaks is still behind something in the view the game holds his talk in (presentation::talk_view, asked on the
+/// drawn place's solid heights). `red` and `other`: ground position and
 /// the ground's height there; `view`: the place's pitch and boom.
 fn speaker_hidden(top: impl Fn(Cell) -> Option<f32>, red: ([f32; 2], f32), other: ([f32; 2], f32), view: (f32, f32)) -> bool {
-    use crate::presentation::{boom_direction, eye_of, heads_seen, pair_near, pair_turn_seen, sighting_goal};
+    use crate::presentation::{boom_direction, eye_of, pair_turn, sighting_goal, talk_sees, talk_view};
     let head = |(at, ground): ([f32; 2], f32)| Vec3::new(at[0], ground + 1.15, at[1]);
     let (r, o) = (head(red), head(other));
-    let near = pair_near(red.0, other.0);
-    let aim = if near { sighting_goal(r, o) } else { r };
-    let eye = |turn: f32| eye_of(aim, boom_direction(turn, view.0), view.1, |_, _| 0.);
-    let turn = if near { pair_turn_seen(0., red.0, other.0, |turn| heads_seen(&top, eye(turn), &[r, o])) } else { 0. };
-    !heads_seen(&top, eye(turn), &[o])
+    let aim = sighting_goal(r, o);
+    let lens = firered_native_prototype::riding::camera_fov(None);
+    let seen = |turn: f32, pitch: f32, boom: f32| {
+        let eye = eye_of(aim, boom_direction(turn, pitch), boom, |_, _| 0.);
+        talk_sees(&top, eye, aim, lens, [r, o])
+    };
+    let (turn, pitch, boom) = talk_view(view.0, view.1, pair_turn(0., red.0, other.0), |_| view.1, seen);
+    !seen(turn, pitch, boom)
 }
 
 #[test]
 fn a_speaker_behind_a_wall_is_to_be_read() {
     let view = (32f32.to_radians(), 10.5);
     let (red, other) = (([9., 0.], 0.), ([9., 5.], 0.));
-    assert!(speaker_hidden(|c| (c == Cell(9, 6)).then_some(4.2), red, other, view), "behind the wall south of him");
+    // D-1917 (the talk camera's design): play's view no longer stands for a talk; the camera turns or rises until both are seen, so
+    // one behind a wall south of him is seen. Hidden is only one no view of the talk shows. (It read: "behind the wall south of him".)
+    assert!(!speaker_hidden(|c| (c == Cell(9, 6)).then_some(4.2), red, other, view), "the talk's view sees him past the wall");
+    assert!(speaker_hidden(|c| (c != Cell(9, 0) && c != Cell(9, 5)).then_some(60.), red, other, view), "walled in on every side");
     assert!(!speaker_hidden(|_| None, red, other, view), "nothing stands there");
 }
 
@@ -668,9 +674,11 @@ fn run_frame(app: &mut App, press: bool) {
         }
     }
     boulders(app);
-    // (the dock's truck, pushed and at rest, gives its place to what lay under it, as `drive` does)
+    // (the dock's truck, pushed and at rest, gives its place to what lay under it: `drive`'s own step, so that the statue stands here as there)
     app.world_mut().resource_scope::<Session, _>(|app_world, mut session| {
-        firered_native_prototype::mew_truck::settle(&mut app_world.resource_mut::<Field>().actors, &mut session.state);
+        app_world.resource_scope::<Field, _>(|app_world, mut field| {
+            super::super::surf_field::truck_comes_to_rest(&mut field, &mut app_world.resource_mut::<Simulation>(), &mut session.state);
+        });
     });
     // (there is no sound device here: the sound player's clock is advanced by hand)
     app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(1. / 60.);
@@ -2575,6 +2583,48 @@ fn a_walk_counts_a_push_as_one_press_and_asks_for_surf_at_the_water() {
     assert!(!at_the_water(1, 1, false) && !at_the_water(3, 3, false) && !at_the_water(3, 1, true));
 }
 #[test]
+fn a_battle_won_by_a_walk_s_own_key_counts_as_fought() {
+    let (mut app, _dir) = super::tower_tests::rig("pokemon_tower_3f", Cell(0, 0), false, &[]);
+    FOUGHT.set(false);
+    app.world_mut().resource_mut::<super::super::battle_screen::Screen>().active = true;
+    key(&mut app, None, false, false);
+    assert!(!battle_on(&app) && FOUGHT.get());
+}
+#[test]
+fn a_cell_a_walk_goes_through_is_one_it_has_got_to() {
+    let (mut app, _dir) = super::tower_tests::rig("pokemon_tower_3f", Cell(0, 0), false, &[]);
+    TROD.with_borrow_mut(|trod| trod.clear());
+    for cell in [Cell(4, 4), Cell(5, 4), Cell(4, 4)] {
+        super::tower_tests::at(&mut app, cell);
+        key(&mut app, None, false, false);
+    }
+    assert!(trodden("pokemon_tower_3f", Cell(5, 4)), "gone through and left again");
+    assert!(!trodden("pokemon_tower_3f", Cell(6, 4)) && !trodden("pallet", Cell(5, 4)));
+}
+#[test]
+fn a_walk_that_sets_the_repel_count_has_used_the_repel_it_holds() {
+    let data = firered_native_prototype::core::Data::source();
+    let mut state = firered_native_prototype::core::State::new(&data, 1, 2);
+    let id = data.ids["ITEM_SUPER_REPEL"];
+    assert!(state.bag.add(&data, &mut state.events, id, 2));
+    repel_of_the_count(&data, &mut state);
+    assert_eq!(state.last_repel, 0, "no count, no REPEL used");
+    state.events.var_set(0x4020, 1).unwrap();
+    repel_of_the_count(&data, &mut state);
+    assert_eq!(state.last_repel, id);
+}
+#[test]
+fn a_walk_whose_scene_names_a_wild_pokemon_meets_it_and_gets_no_repel() {
+    let (mut app, _dir) = super::tower_tests::rig("route1", Cell(10, 10), false, &[]);
+    app.world_mut().resource_mut::<Session>().state.events.var_set(0x4020, 9999).unwrap();
+    FOUGHT.set(false);
+    meet_wild(&mut app, &state_maker::Wild { species: "PIDGEY".into(), level: 5, surfing: false }).expect("met");
+    assert!(battle_on(&app));
+    assert_eq!(app.world().resource::<Session>().state.events.var_get(0x4020), Ok(0));
+    key(&mut app, None, false, false);
+    assert!(FOUGHT.get() && !battle_on(&app));
+}
+#[test]
 fn nobody_stops_a_puzzle_walk() {
     let mut events = firered_native_prototype::core::Events::default();
     clear_the_road(&mut events, false);
@@ -2727,13 +2777,35 @@ fn tick(app: &mut App, input: Input) {
     sim.game.tick(&sim.world, input);
 }
 
+thread_local! {
+    /// A battle was won in the walk in hand: one begun and won inside one line is over before the walk looks again.
+    static FOUGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The cells the walk in hand has stood on, by map: `goal not` is asked of every one, not of the last alone.
+    static TROD: std::cell::RefCell<std::collections::HashSet<(String, Cell)>> = std::cell::RefCell::new(Default::default());
+}
+
+fn tread(app: &App) {
+    let game = &app.world().resource::<Simulation>().game;
+    let at = (game.map.clone(), game.position);
+    TROD.with_borrow_mut(|trod| trod.insert(at));
+}
+
+/// The walk in hand has stood on that cell.
+fn trodden(map: &str, cell: Cell) -> bool {
+    TROD.with_borrow(|trod| trod.contains(&(map.to_owned(), cell)))
+}
+
 /// One tick of the player and one frame of the field; a battle that is open is won.
 fn key(app: &mut App, direction: Option<Cell>, interact: bool, press: bool) {
     if battle_on(app) {
+        FOUGHT.set(true);
         end_battle(app, 0);
     }
+    tread(app);
     tick(app, Input { direction, run: false, interact });
+    tread(app);
     run_frame(app, press);
+    tread(app);
 }
 
 /// What holds a scene that does not end, so that the next step is read and not guessed.
@@ -2969,6 +3041,31 @@ fn clear_the_road(events: &mut firered_native_prototype::core::Events, meets_one
         events.flag_set(trainer);
     }
 }
+/// A walk's own beat that sets the REPEL count stands for a REPEL used: the kind used is the one the bag holds, as `use_repel`
+/// leaves it, so that the question for the next one is asked when it wears off.
+fn repel_of_the_count(data: &firered_native_prototype::core::Data, state: &mut firered_native_prototype::core::State) {
+    if state.events.var_get(0x4020).unwrap_or(0) == 0 || state.last_repel != 0 {
+        return;
+    }
+    for name in ["ITEM_REPEL", "ITEM_SUPER_REPEL", "ITEM_MAX_REPEL"] {
+        if let Some(&id) = data.ids.get(name).filter(|&&id| state.bag.has(data, id, 1)) {
+            state.last_repel = id;
+            return;
+        }
+    }
+}
+/// The scene's own wild Pokemon, met at once as the film meets it, with no REPEL over the walk: it is there to fight it.
+fn meet_wild(app: &mut App, wild: &state_maker::Wild) -> Result<(), String> {
+    app.world_mut().resource_mut::<Session>().state.events.var_set(0x4020, 0)?;
+    app.world_mut().resource_scope(|world, mut field: Mut<Field>| {
+        world.resource_scope(|world, mut sim: Mut<Simulation>| {
+            world.resource_scope(|world, mut session: Mut<Session>| {
+                let mut battle = world.resource_mut::<super::super::battle_screen::Screen>();
+                super::begin_wild_battle(&wild.species, wild.level, 0, &mut field, &mut sim, &mut session, &mut battle)
+            })
+        })
+    })
+}
 /// The bot's script `lines` fed to the rig from the start `spec`. A walk ends early where a script takes over, as the bot's does.
 fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     let (mut app, _dir) = match stand(spec, on) {
@@ -2977,13 +3074,26 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     };
     CHOSEN.set(Default::default());
     let meets_one = lines.iter().any(|l| matches!(l, Line::Goal(Goal::Battle)));
-    clear_the_road(&mut app.world_mut().resource_mut::<Session>().state.events, meets_one);
+    {
+        let mut session = app.world_mut().resource_mut::<Session>();
+        let session = &mut *session;
+        repel_of_the_count(&session.data, &mut session.state);
+        clear_the_road(&mut session.state.events, meets_one);
+    }
+    FOUGHT.set(false);
+    TROD.with_borrow_mut(|trod| trod.clear());
     let before = events(&app);
     let place = |app: &App| {
         let game = &app.world().resource::<Simulation>().game;
         (game.map.clone(), game.position)
     };
     settled(&mut app);
+    if let Some(wild) = state_maker::wild_of(spec) {
+        if let Err(e) = meet_wild(&mut app, &wild) {
+            return End::NotJudged(format!("the wild {} did not start: {e}", wild.species));
+        }
+        settled(&mut app);
+    }
     // A walk that stops at a wall goes on, so that the whole of it is read; the first stop is a fault whatever was answered later
     // (12-25: seven puzzles stood as PLAYED behind the answered talk about STRENGTH).
     let mut stopped_at: Option<String> = None;
@@ -3111,6 +3221,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     if !settled(&mut app) {
         return End::Failed(format!("did not end: {}", holds(&app)));
     }
+    fought |= FOUGHT.get();
     if let Some(why) = stopped_at {
         return End::Failed(why);
     }
@@ -3140,7 +3251,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                 }
             }
             Goal::Off(name) => at.0.starts_with(name.as_str()).then(|| format!("he stands still at {} {},{}", at.0, at.1 .0, at.1 .1)),
-            Goal::Not(map, cell) => (at.0 == *map && at.1 == *cell).then(|| format!("he got to {map} {},{}, which is to be shut", cell.0, cell.1)),
+            Goal::Not(map, cell) => trodden(map, *cell).then(|| format!("he got to {map} {},{}, which is to be shut", cell.0, cell.1)),
         };
         if let Some(why) = short {
             return End::Failed(format!("the goal is not reached: {why}"));
