@@ -1536,6 +1536,22 @@ mod tests {
         assert!(crate::made_material::WGSL.contains("if (p.added.x > 5.5)"));
     }
 
+    /// Two of Brilliant Diamond's materials name a blend of their own (source, destination, operation): each is read by its
+    /// word, worn by the own material, and the pipeline blends as the file says. What is behind keeps its alpha.
+    #[test]
+    fn a_blend_the_file_states_is_laid_as_stated() {
+        use bevy::render::render_resource::{BlendFactor as F, BlendOperation as O};
+        let state = |b| crate::made_material::file_blend(b).map(|s| (s.color.src_factor, s.color.dst_factor, s.color.operation));
+        assert_eq!(state(Blend::Squared), Some((F::Src, F::OneMinusSrcAlpha, O::Add)));
+        assert_eq!(state(Blend::Reverse), Some((F::SrcAlpha, F::OneMinusSrcAlpha, O::ReverseSubtract)));
+        assert_eq!(state(Blend::Over), None);
+        for (word, blend) in [("squared", Blend::Squared), ("reverse", Blend::Reverse)] {
+            assert_eq!(serde_json::from_str::<Blend>(&format!("\"{word}\"")).unwrap(), blend);
+            let worn = laid_materials(blend, None, false, false).into_iter().map(|w| w.0).collect::<Vec<_>>();
+            assert_eq!(worn, [0.], "{word}: the own material, once");
+        }
+    }
+
     /// One sprite of an emitter that bends, laid: (bending entities, two-colour ones, plain ones).
     fn laid_bent(mesh: bool, strip: bool) -> (usize, usize, usize) {
         use bevy::ecs::system::RunSystemOnce;
@@ -1684,21 +1700,6 @@ mod view_fade_tests {
         assert_eq!(normals, 3);
         let shader = crate::made_material::WGSL;
         assert!(shader.contains("smoothstep(0.0, 1.0, (facing - p.soft.z) / (p.soft.w - p.soft.z))"));
-    }
-    /// Two of Brilliant Diamond's materials name a blend of their own (source, destination, operation): each is read by its
-    /// word, worn by the own material, and the pipeline blends as the file says. What is behind keeps its alpha.
-    #[test]
-    fn a_blend_the_file_states_is_laid_as_stated() {
-        use bevy::render::render_resource::{BlendFactor as F, BlendOperation as O};
-        let state = |b| crate::made_material::file_blend(b).map(|s| (s.color.src_factor, s.color.dst_factor, s.color.operation));
-        assert_eq!(state(Blend::Squared), Some((F::Src, F::OneMinusSrcAlpha, O::Add)));
-        assert_eq!(state(Blend::Reverse), Some((F::SrcAlpha, F::OneMinusSrcAlpha, O::ReverseSubtract)));
-        assert_eq!(state(Blend::Over), None);
-        for (word, blend) in [("squared", Blend::Squared), ("reverse", Blend::Reverse)] {
-            assert_eq!(serde_json::from_str::<Blend>(&format!("\"{word}\"")).unwrap(), blend);
-            let worn = laid_materials(blend, None, false, false).into_iter().map(|w| w.0).collect::<Vec<_>>();
-            assert_eq!(worn, [0.], "{word}: the own material, once");
-        }
     }
 
     /// The sphere map's pictures and the ice combiner reach a battle through the player: an emitter of a made file that says
