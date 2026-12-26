@@ -298,10 +298,41 @@ def surface(zone, tops):
             for half, (high, role) in enumerate(here):
                 for i in (2 * x, 2 * x + 1):
                     out[i, 2 * z + half] = round(high, 4), role
-    return seen_over(zone, out)
+    return walk_seen(zone, seen_over(zone, out))
 
 
 SHOWN_LINE = 0.0      # over the floor of one who stands: what is seen over the rock south of him is all of him, a ball to its foot
+
+
+VIEW = 32      # degrees: the camera's pitch out of doors (dress.json views.open)
+WALKED_OVER = 1.5      # cells (a course): the most a bare mass stands over a walk north of it, more as it lies farther south
+
+
+def walk_seen(zone, half):
+    """surface()'s half cells of a town or a route with no bare mass of rock hiding a walk north of it in its column: a shut cell stands at most
+    a course over that walk, and higher by the camera's line for each cell farther south. A mass walked on at that height is land and stays."""
+    cells = zone['cells']
+    if zone.get('kind') not in ('town', 'route'):
+        return half
+    heights = zone.get('heights') or [[0] * len(row) for row in cells]
+    rise = math.tan(math.radians(zone.get('pitch', VIEW)))
+    for z, row in enumerate(cells):
+        for x, c in enumerate(row):
+            if c in '#~ ':
+                continue
+            floor = heights[z][x] / 100
+            end = z + 1
+            while end < len(cells) and cells[end][x] == '#':
+                end += 1
+            land = heights[end][x] / 100 if end < len(cells) and cells[end][x] not in '~ ' else floor
+            for south in range(z + 1, end):
+                cap = math.floor((floor + WALKED_OVER + (south - z - 1) * rise) * 100) / 100
+                if land > cap:
+                    continue
+                for q in ((i, j) for i in (2 * x, 2 * x + 1) for j in (2 * south, 2 * south + 1)):
+                    if q in half and half[q][0] > cap:
+                        half[q] = cap, half[q][1]
+    return half
 
 
 def seen_over(zone, half):

@@ -1,0 +1,24 @@
+{
+ "id": "things-on-parts",
+ "areas": [
+  "dotted_hole_sapphire_room",
+  "four_island_lorelei_house",
+  "mt_ember_ruby_path_b5f",
+  "r003pc01",
+  "road012",
+  "rocket_warehouse",
+  "t001r0301",
+  "t003r0101",
+  "t006r0306",
+  "t006r0326",
+  "t006r0501",
+  "t007gym01",
+  "t007r0105",
+  "t007r0804",
+  "t009r0101",
+  "t009r0203"
+ ],
+ "changes": "What FireRed has on a table or a stand lies on the part in its cell; furniture one walked through is shut",
+ "gains": "Gems, papers, the Old Amber and dolls lie on their tables and stands, and you no longer walk through counters, cases and plants",
+ "at": "2.2.1"
+}

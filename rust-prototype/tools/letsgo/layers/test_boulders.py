@@ -84,3 +84,12 @@ def test_a_hole_only_a_boulder_with_no_flag_reaches_is_a_fault():
     cells = {"npc:2": [3, 0], "warp:0,0": [0, 0]}
     _, got, bad, _ = boulders.lay(two, ground, cells, [], None)
     assert any(n.startswith("hole") for n in bad), (got, bad)
+
+
+def test_a_hole_its_own_boulder_reaches_opens_no_wall():
+    """Seafoam B1F: both holes were reached on Let's Go's floor, and four cells of its ledge were cut so that the other boulder could too."""
+    ground = {(x, 0) for x in (0, 1, 2, 3, 6, 7, 8, 9)}
+    opened = []
+    cells, bad = boulders.place_goals(ground, [(1, 0), (8, 0)], {"a": None, "b": None}, {"a", "b"}, {"a": (2, 0), "b": (7, 0)}, [(0, 0), (9, 0)],
+                                      opened=opened, blank={(4, 0), (5, 0)})
+    assert (cells, bad, opened) == ({"a": (2, 0), "b": (7, 0)}, [], [])

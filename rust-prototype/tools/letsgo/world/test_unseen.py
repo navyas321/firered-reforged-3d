@@ -84,3 +84,12 @@ def test_a_wall_firered_does_not_draw_takes_no_block(tmp_path):
         assert unseen.cells(str(tmp_path), 'z', dict(cells=['.##'], doors=[]), drawn, [], own=False) == []
     finally:
         unseen.parts = real
+
+
+def test_the_rim_of_a_ledge_is_seen_by_the_drop_beside_it():
+    """BUG-5e1a7b72, Seafoam B4F: Let's Go's ledge rim, floored as the walk on it and dropping to the walk beside it, took a block
+    that stuck up over the floor with a white slit beside the ledge's end."""
+    floor = lambda y: ('ice', y)
+    walked, shut = {(0, 0), (2, 0)}, {(1, 0)}
+    assert unseen.alike(sorted(shut), walked, {(0, 0): floor(1.0), (1, 0): floor(1.0), (2, 0): floor(0.25)}) == []
+    assert unseen.alike(sorted(shut), walked, {(0, 0): floor(1.0), (1, 0): floor(1.0), (2, 0): floor(1.0)}) == [(1, 0)]

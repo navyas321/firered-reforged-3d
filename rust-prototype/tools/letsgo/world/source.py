@@ -232,6 +232,12 @@ def rows(b, record, number):
             box, eye = _child(b, holder, 2), _child(b, holder, 4)
             here['camera'] = {'half': tuple(flat.number(b, box, k) for k in (6, 7, 8)), 'eye': tuple(flat.number(b, eye, k) for k in (0, 1, 2)),
                               'look': (flat.number(b, holder, 8), flat.number(b, holder, 9)), 'fov': math.degrees(flat.number(b, holder, 5))}
+            # Kind 2 (field 10) slides along north to south: the eye above at the box's south end, a second eye and look at its north.
+            if 10 in holder and flat.u32(b, holder[10]) == 2 and 11 in holder:
+                second = _child(b, holder, 11)
+                if 1 in second or 2 in second:
+                    here['camera']['north'] = {'eye': tuple(flat.number(b, second, k) for k in (0, 1, 2)),
+                                               'look': (flat.number(b, holder, 15), flat.number(b, holder, 16))}
         if number == 28:                                    # a fog volume: its box, the distances it grows over and its colour
             box = _child(b, holder, 2)
             here['fog'] = {'half': tuple(flat.number(b, box, k) for k in (6, 7, 8)), 'near': flat.number(b, holder, 5),

@@ -122,3 +122,13 @@ def test_a_shut_cell_s_raised_ground_is_solid_at_its_top():
     cells, heights = ['.#'], [[0, 200]]
     top = [('FieldGroundShader01', [(1.1, 2.0, 0.1), (1.9, 2.0, 0.1), (1.5, 2.0, 0.9)])]
     assert stand.solids(cells, heights, top) == [[1, 0, 200]]
+
+
+def test_a_thing_stands_on_a_placed_piece_as_on_the_model_s_own_part():
+    """A gem on its placed stone, a ball on a placed table: drawn on the floor inside them, the model itself having no face there."""
+    slab = lambda x, y: ('stone', [[(x, y, 1.0), (x + 1, y, 1.0), (x, y, 2.0)], [(x + 1, y, 1.0), (x + 1, y, 2.0), (x, y, 2.0)]])
+    cells = ['...', '.#.', '...']
+    parts = [slab(1, 0.8), slab(0, 0.5)]
+    assert stand.raised([], parts, {(1, 1), (0, 1)}, cells, None) == [[1, 1, 80]], 'the shut cell a layer names; (0, 1) is walked'
+    assert stand.raised([[1, 1, 90], [2, 2, 40]], parts, {(1, 1)}, cells, None) == [[1, 1, 90], [2, 2, 40]], 'the highest of the two'
+    assert stand.raised([[1, 1, 30]], parts, set(), cells, None) == [[1, 1, 30]]
