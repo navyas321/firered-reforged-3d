@@ -359,6 +359,21 @@ pub(super) fn image_of(kit: &mut Kit, server: &AssetServer, root: &str, picture:
         .clone()
 }
 
+/// How far ahead of the lens Brilliant Diamond's screen cards stand: nearer than any Pokemon.
+const SCREEN_DEPTH: f32 = 0.3;
+
+/// A card of the screen view (200 cm tall, x right, y up, the middle at 0) as one `depth` metres ahead of a lens of `fov` radians:
+/// it fills the same share of the picture at any lens. On a window wider than 16:9 (`aspect`) it grows with the window, so the
+/// 16:9 box always covers it.
+fn in_view(s: &mut made_move::Sprite, fov: f32, aspect: f32, depth: f32) {
+    let by = depth * (fov * 0.5).tan() * (aspect * 9. / 16.).max(1.);
+    let place = |p: [f32; 3]| [p[0] * by, p[1] * by, depth];
+    s.pos = place(s.pos);
+    s.size = s.size.map(|v| v * by);
+    s.deep *= by;
+    s.strip.iter_mut().for_each(|point| point.0 = place(point.0));
+}
+
 /// How a particle's quad stands: facing the eye (`eye`: the camera's turn) and turned by its own turn; `flat` in the ground
 /// plane; `upright` facing the eye and staying upright; `stretched` with its long side along its flight, rolled about it to the eye (still: up).
 /// `pivot` moves it by shares of its size; `quarter` turns the picture's across to run along its length.
@@ -611,7 +626,21 @@ pub(super) fn draw(
     }
 
     // The particles, on the entities of the frame before as far as they go.
+    let (fov, aspect) = match &*camera.1 {
+        Projection::Perspective(p) => (p.fov, p.aspect_ratio),
+        _ => (42_f32.to_radians(), 16. / 9.),
+    };
+    // Behind the Pokemon: just before the plane the back colour lies on.
+    let behind = {
+        let (eye, forward) = (camera.0.translation, *camera.0.forward());
+        let battlers = [0, 1].map(|who| ((layout.battler(sides[who]) - eye).dot(forward), heights[who]));
+        super::move_screen::tint_distance(true, &battlers, super::battle_strip::back_room()) - 0.01
+    };
     let drawn = m.sprites(frame, anchor).into_iter().map(|mut s| {
+        if s.view {
+            let depth = if s.behind { behind } else { SCREEN_DEPTH };
+            in_view(&mut s, fov, aspect, depth);
+        }
         if s.lens {
             through_lens(&mut s.pos, &mut s.along, &mut s.strip, &camera.0);
         }
@@ -1197,7 +1226,7 @@ mod tests {
             file_place: None,
             file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 1.], deep: 1., rgba: [1.; 4], cell: 0, turn: 0.5, blend: made_move::Blend::Over,
             second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
-            lens: false, strip: Vec::new(), lie: None, apart: None, bend: 1.,
+            lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1.,
         };
         let eyes = [Quat::IDENTITY, Quat::from_rotation_y(1.2)];
         let [a, b] = eyes.map(|eye| drawn("own", [0.; 3], false, &s, eye).rotation);
@@ -1211,7 +1240,7 @@ mod tests {
         made_move::Sprite {
             file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 1.], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: made_move::Blend::Over,
             second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
-            lens: false, strip: vec![([0.; 3], [1.; 4]), (tail, [1.; 4])], lie: None, apart: None, bend: 1., file_place: None,
+            lens: false, view: false, behind: false, strip: vec![([0.; 3], [1.; 4]), (tail, [1.; 4])], lie: None, apart: None, bend: 1., file_place: None,
         }
     }
 
@@ -1272,7 +1301,7 @@ mod tests {
             file_place: None,
             file: "f".into(), emitter: 0, pos: [0., 1., -3.], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: made_move::Blend::Over,
             second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
-            lens: false, strip: vec![([0., 0., 0.], [1.; 4])], lie: None, apart: None, bend: 1.,
+            lens: false, view: false, behind: false, strip: vec![([0., 0., 0.], [1.; 4])], lie: None, apart: None, bend: 1.,
         };
         super::toward_eye(&mut s, 30., Quat::IDENTITY);
         assert!((s.pos[2] + 2.7).abs() < 1e-5 && (s.strip[0].0[2] - 0.3).abs() < 1e-5, "{:?}", s.pos);
@@ -1291,7 +1320,7 @@ mod tests {
             file_place: None,
             file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 5.], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: made_move::Blend::Over,
             second: None, combine: made_move::Combine::Product, screen: false, along: Some([0., 0., -1.]), turn3: None, cut: false, erode: None, through: false, view_fade: None,
-            lens: false, strip: Vec::new(), lie: None, apart: None, bend: 1.,
+            lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1.,
         };
         let back = Vec3::new(0.335, 0.084, 0.938).normalize();
         let eye = Quat::from_rotation_arc(Vec3::Z, back);
@@ -1328,7 +1357,7 @@ mod tests {
                 made_move::Emitter { picture: Some(picture()), ..Default::default() },
                 made_move::Emitter { picture: Some(picture()), bend: Some([0.1, 0.1]), ..Default::default() }])]);
             let sprite = |emitter| made_move::Sprite { file_place: None, file: "f".into(), emitter, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
-                second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: true, view_fade: None, lens: false, strip: Vec::new(), lie: None, apart: None, bend: 1. };
+                second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: true, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1. };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite(0), &files), (sprite(1), &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), held_two.iter_mut(), held_bend.iter_mut(), (), (&depth, false, false));
@@ -1363,7 +1392,7 @@ mod tests {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
             let files = std::collections::HashMap::from([("mist".to_string(), vec![made_move::Emitter { picture: Some(picture), soft, ..Default::default() }])]);
             let sprite = made_move::Sprite { file_place: None, file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend,
-                second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, strip: Vec::new(), lie: None, apart: None, bend: 1. };
+                second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: None, apart: None, bend: 1. };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&lent, fades, world_s));
@@ -1424,7 +1453,7 @@ mod tests {
             let files = std::collections::HashMap::from([("f".to_string(), vec![made_move::Emitter { picture: Some(picture), bend: Some([2., 2.]), bend_reach: 25., mesh: shape, ..Default::default() }])]);
             let line = if strip { vec![([0.; 3], [1.; 4]), ([0., 1., 0.], [1.; 4])] } else { Vec::new() };
             let sprite = made_move::Sprite { file_place: None, file: "f".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
-                second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, strip: line, lie: None, apart: None, bend: 1. };
+                second: None, combine: Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: line, lie: None, apart: None, bend: 1. };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
                 std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
@@ -1456,6 +1485,18 @@ mod tests {
     fn an_emitter_s_soft_distance_is_read_from_its_file() {
         let e: made_move::Emitter = serde_json::from_str(r#"{"soft":1.0}"#).unwrap();
         assert_eq!((e.soft, made_move::Emitter::default().soft), (Some(1.), None));
+    }
+
+    #[test]
+    fn a_screen_card_fills_the_same_share_of_the_picture_at_any_lens_and_window() {
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        for (aspect, size, up) in [(16. / 9., [1.0718, 0.5359], 0.2679), (21. / 9., [1.4067, 0.7034], 0.3517)] {
+            let mut s = strip_of([0.; 3]);
+            (s.pos, s.size) = ([0., 1., 0.], [4., 2.]);
+            super::in_view(&mut s, 30_f32.to_radians(), aspect, 1.);
+            assert!(near(s.size[0], size[0]) && near(s.size[1], size[1]), "{:?}", s.size);
+            assert!(near(s.pos[0], 0.) && near(s.pos[1], up) && near(s.pos[2], 1.), "{:?}", s.pos);
+        }
     }
 
     #[test]

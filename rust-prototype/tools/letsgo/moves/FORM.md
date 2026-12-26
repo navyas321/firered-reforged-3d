@@ -64,10 +64,11 @@ A reader passes over keys and kinds it does not know.
 | `camera_shake` | srate, erate, dec, axis, who | the camera shakes |
 | `camera_twist` | twist | the camera rolls |
 | `camera_file` | file | Let's Go: a camera file of its own starts; what it holds is not read |
+| `stencil` | on | Brilliant Diamond: while on, a screen particle lies behind the Pokemon |
 | `screen_colour`, `screen_colour_on` | colour, alpha; visible | a colour behind the Pokemon |
 | `feedback_on`, `feedback` | visible; weight, zoom, turn, bright, contrast, saturation, hue, way | the screen's feedback (Brilliant Diamond's alone): the last picture kept and laid over the new one, `weight` of it, at `zoom` of its size, turned by `turn`, its colour changed; `way` (the file's `move`, 0 to 9) is not understood. Drawn by `src/feedback.rs` (moves/FEEDBACK.md) |
 | `fade_in`, `fade_out` | type; colour, alpha | the whole screen |
-| `particle` | handle, file, `ahead` | a particle file starts and runs to `to`; `ahead` frames of it have already run when it starts (Let's Go, a reading) |
+| `particle` | handle, file, `ahead`, `draw_type` | a particle file starts and runs to `to`; `ahead` frames of it have already run when it starts (Let's Go, a reading); `draw_type` 1: on the screen, before the lens (2: by what places it; absent: in the world) |
 | `particle_auto_turn` | handle, on | while on, the emitter faces the way it is travelling (a reading of "auto rotate"). Brilliant Diamond's `ParticleSetAutoRotate`. Let's Go's 0x47 is A READING: one word, 1, where Brilliant Diamond's same move has that command (ABSORB, FLASH) |
 | `particle_stop` | handle | the particle fires no more; what it has fired lives out its life (until the particle's `to`). Brilliant Diamond's `ParticleStop`. Let's Go's 0x37 is A READING until a look in a video names it: it has no words, and it stands on the track of a particle that is running (321 times inside its frames, never before them) |
 | `particle_place` | handle, who, node, pos, rate, ease | where it stands or travels to |

@@ -175,7 +175,7 @@ def test_only_a_whole_move_goes_on_the_widened_list():
     hit = [('camera_to', {}), ('particle', {'file': 'a'}), ('knock_back', {}), ('motion', {'motion': 16}), ('damage', {}),
            ('sound', {'waves': ['made/sounds/lg-1.wav']})]
     files = {'a': [{'shape': 'cone'}, {'travels': True, 'per_unit': 0.1}]}
-    assert made.lacks(move(*hit, unread=['0x78', 'EffStencilBufferEnable']), files, {}) == []
+    assert made.lacks(move(*hit, unread=['0x78', 'DprCameraGroundCheckFlg']), files, {}) == []        # (the stencil is read now: a step)
     assert made.lacks(move(('turn_to', {}), ('camera_twist', {}), ('motion', {'motion': 7}), ('model', {'file': 'm'}), unread=['0x37x']), {}, {}) == [
         'a model not made', 'step camera_twist', 'step motion', 'unread 0x37x']
     assert made.lacks(move(('particle', {'file': 'b'}), ('particle', {'file': 'c'})), {'c': [{'shape': 'mesh'}, {'travels': True}]}, {}) == [
@@ -292,7 +292,8 @@ def test_a_cards_picture_that_lies_in_another_file_reaches_the_card(tmp_path, mo
     monkeypatch.setattr(made.lg_particles, 'read', lambda data, **_: [{'name': 'cloud', 'life': 16, 'size': [1.0, 1.0, 1.0]}])
     monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: {'pictures': {}, 'emitters': [{'name': 'cloud', 'slots': [sheet]}]})
 
-    def lend(waza, data, out_dir, infos, folder=None, further=None):
+    # (the maker also asks for the lent first pictures' own slots: none here)
+    def lend(waza, data, out_dir, infos, folder=None, further=None, first=None):
         assert folder is None
         further[(0, 'cloud')] = [away]
         return {}
@@ -1424,6 +1425,23 @@ def test_a_one_picture_card_with_times_or_a_place_is_laid_by_its_own_set(tmp_pat
     assert 'second' not in e['picture']
 
 
+def test_a_card_whose_picture_another_file_holds_is_laid_by_its_own_set(tmp_path):
+    # CRUNCH's teeth: their one picture lies in another particle file, so the list names no slot for them.
+    place = {'at': [0.5, 0.0], 'times': [2.0, 1.0]}
+    files, before, manifest, infos = _sky(tmp_path, places=[place, {}])
+    for record in (files['f.ptcl'][0], before['f.ptcl'][0]):
+        record.pop('pictures', None), record.pop('open_card', None)
+    files['f.ptcl'][0]['places'] = [place, {}]
+    emitter = manifest['f/f.ptcl']['emitters'][0]
+    lent = {'f.ptcl': {(0, emitter['name']): emitter['slots'][0]}}
+    emitter['slots'] = []
+    told = made.with_lent(manifest, lent)
+    assert emitter['slots'] == [], 'the list given is left as it was'
+    made.apart(files, before, told, infos, str(tmp_path))
+    e = files['f.ptcl'][0]
+    assert e['places'] == [place] and e['picture']['wrap'] == [['mirror', 'mirror']]
+
+
 def test_a_one_picture_card_that_only_turns_keeps_its_record(tmp_path):
     for place in ({'turn': [0.0, 0.0, 1.0]}, {'chance': [1.0, 1.0]}):
         e = _one_card(tmp_path, place)
@@ -1670,3 +1688,113 @@ def test_a_solid_card_the_lens_carries_is_a_tint_over_the_view(tmp_path):
     solid = {'picture': ringed(tmp_path, 255, 255)}
     made.open_cards({'a': [solid]}, str(tmp_path), lens={'a'})
     assert 'open_card' not in solid and opened(tmp_path, picture=ringed(tmp_path, 255, 255))
+
+
+def screen(tmp_path, size, scale=(1, 1, 1), place=(0, 0, 0), picture=None, **more):
+    """One screen card of `size` metres, its particle step scaled by `scale` and moved to `place` (centimetres): open or not."""
+    e = dict(picture=picture or ringed(tmp_path, 255, 255), size=[*size, size[1]], **more)
+    move = {'steps': [{'at': 0, 'to': 30, 'do': 'particle', 'handle': 1, 'file': 'a', 'draw_type': 1},
+                      {'at': 0, 'to': 0, 'do': 'particle_scale', 'handle': 1, 'scale': list(scale)},
+                      {'at': 0, 'to': 0, 'do': 'particle_move', 'handle': 1, 'pos': list(place)}]}
+    made.open_cards({'a': [e]}, str(tmp_path), screens=made.screen_cards(move))
+    return bool(e.get('open_card'))
+
+
+def test_a_screen_cards_edge_outside_the_view_is_not_seen(tmp_path):
+    """The view is 2 m tall and 3.56 wide at the card: a 4 x 2 m card has no edge in it, a 2 x 2 m card shows its sides."""
+    assert not screen(tmp_path, (2, 2), scale=(2, 1.01, 1))
+    assert screen(tmp_path, (2, 2))
+
+
+def test_a_screen_card_rooted_outside_the_view_shows_only_the_edge_inside(tmp_path):
+    """A picture full at its lower border alone, the card 7 x 1.5 m rooted (pivot) there: the root above the view, unseen; inside, seen."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures', exist_ok=True)
+    img = Image.new('RGBA', (4, 4), (255, 255, 255, 0))
+    img.paste((255, 255, 255, 255), (0, 3, 4, 4))
+    img.save(tmp_path / 'pictures' / 'ramp.png')
+    ramp = {'file': 'pictures/ramp.png', 'across': 1, 'down': 1}
+    assert not screen(tmp_path, (7, 1.5), place=(0, 160, 0), picture=dict(ramp), pivot=[0, 0.5, 0])
+    assert screen(tmp_path, (7, 1.5), place=(0, 10, 0), picture=dict(ramp), pivot=[0, 0.5, 0])
+
+
+def test_a_screen_card_with_no_placing_over_the_whole_view_is_not_open(tmp_path):
+    e = {'picture': ringed(tmp_path, 255, 255), 'size': [4, 4, 4]}
+    move = {'steps': [{'at': 0, 'to': 30, 'do': 'particle', 'handle': 1, 'file': 'a', 'draw_type': 2}]}
+    assert made.screen_cards(move) == {'a': [((0, 0), (1, 1))]}
+    made.open_cards({'a': [e]}, str(tmp_path), screens=made.screen_cards(move))
+    assert 'open_card' not in e
+    move['steps'].append({'at': 0, 'to': 0, 'do': 'particle_place', 'handle': 1, 'who': 1, 'node': 0, 'pos': [0, 0, 0]})
+    assert made.screen_cards(move) == {}
+
+
+def test_a_brilliant_diamond_world_card_is_drawn_whole_unless_something_of_its_picture_is_not_applied(tmp_path):
+    plain = {'picture': ringed(tmp_path, 255, 255), 'size': [1, 1, 1]}
+    left = {'picture': ringed(tmp_path, 255, 255), 'size': [1, 1, 1], 'unapplied': True}
+    made.open_cards({'a': [plain, left]}, str(tmp_path), unity=True)
+    assert 'open_card' not in plain and left.get('open_card') and 'unapplied' not in left
+
+
+def test_a_cards_component_scale_shows_that_share_of_its_picture_about_the_middle():
+    from PIL import Image
+    from moves import bd_particles
+    img = Image.new('RGBA', (10, 10), (0, 0, 0, 0))
+    img.putpixel((4, 5), (255, 0, 0, 255))
+    out = bd_particles.component_picture(img, 0.2, 0.2)
+    assert out.size == (2, 2) and out.getpixel((0, 1)) == (255, 0, 0, 255)
+    assert bd_particles.component_picture(img, -0.2, 0.2).getpixel((1, 1)) == (255, 0, 0, 255), 'below 0 it is mirrored'
+
+
+def marked(at, size=(4, 4)):
+    """A made-up picture, clear but for one red point at `at`."""
+    from PIL import Image
+    img = Image.new('RGBA', size, (0, 0, 0, 0))
+    img.putpixel(at, (255, 0, 0, 255))
+    return img
+
+
+def reds(img):
+    return sorted((x, y) for x in range(img.width) for y in range(img.height) if img.getpixel((x, y))[3])
+
+
+def test_a_component_scale_above_one_repeats_the_picture_from_its_lower_left_corner():
+    """ZAP CANNON's 2 x 2 and MEAN LOOK's 1.5: the card shows the picture that many times, as Unity lays it (from the lower left)."""
+    from moves import bd_particles
+    assert reds(bd_particles.component_picture(marked((1, 2)), 2, 1)) == [(1, 2), (5, 2)]
+    out = bd_particles.component_picture(marked((0, 3)), 1.5, 2)
+    assert out.size == (6, 8) and reds(out) == [(0, 3), (0, 7), (4, 3), (4, 7)]
+
+
+def test_a_sheets_cells_take_the_component_scale_each_by_itself():
+    from moves import bd_particles
+    img = marked((0, 0), (8, 4))
+    img.putpixel((4, 0), (255, 0, 0, 255))
+    assert reds(bd_particles.component_picture(img, -1, 1, across=2)) == [(3, 0), (7, 0)]
+
+
+def test_stretched_cards_and_meshes_take_the_component_scale_as_cards_do():
+    from moves import bd_particles
+    assert all(bd_particles.component_applies(mode, 0.0, 2.0, 1.0) for mode in (0, 1, 4))
+    assert not bd_particles.component_applies(0, 1.5708, 2.0, 1.0), 'a turn is not read for a card'
+    assert not bd_particles.component_applies(5, 0.0, 2.0, 1.0), 'an emitter that draws nothing has no picture to lay'
+
+
+def test_a_light_table_read_past_its_end_is_wrapped_as_its_slot_says(tmp_path):
+    """PAY DAY's coin reads its step table 0.9 further on, and the file wraps that table by mirroring: past the end it comes back
+    down to the dark part, where the second colour (deep orange) shows. Held at the end it was the first colour everywhere."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    step = Image.new('RGBA', (256, 1), (0, 0, 0, 255))
+    step.paste((253, 0, 0, 255), (144, 0, 256, 1))
+    step.save(tmp_path / 'pictures' / 'lt.png')
+
+    def read(wrap):
+        one = {'file': 'pictures/lt.png', **({'wrap': [wrap, wrap]} if wrap else {})}
+        got = made.light_picture(one, None, [0.9, 0.6], str(tmp_path))
+        with Image.open(tmp_path / got['file']) as img:
+            return [img.convert('RGB').getpixel((x, 0))[0] for x in (0, 25, 100, 170, 255)]
+
+    # x + 0.9: 230, 255, 330, 400 and 485 of 255; mirrored 230, 255, 180, 110 and 25; repeated 230, 255, 74, 144 and 229
+    assert read('mirror') == [253, 253, 253, 0, 0]
+    assert read('clamp') == read(None) == [253, 253, 253, 253, 253]
+    assert read('repeat') == [253, 253, 0, 253, 253]
