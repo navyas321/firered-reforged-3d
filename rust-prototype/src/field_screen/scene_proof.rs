@@ -674,9 +674,11 @@ fn run_frame(app: &mut App, press: bool) {
         }
     }
     boulders(app);
-    // (the dock's truck, pushed and at rest, gives its place to what lay under it, as `drive` does)
+    // (the dock's truck, pushed and at rest, gives its place to what lay under it: `drive`'s own step, so that the statue stands here as there)
     app.world_mut().resource_scope::<Session, _>(|app_world, mut session| {
-        firered_native_prototype::mew_truck::settle(&mut app_world.resource_mut::<Field>().actors, &mut session.state);
+        app_world.resource_scope::<Field, _>(|app_world, mut field| {
+            super::super::surf_field::truck_comes_to_rest(&mut field, &mut app_world.resource_mut::<Simulation>(), &mut session.state);
+        });
     });
     // (there is no sound device here: the sound player's clock is advanced by hand)
     app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(1. / 60.);
