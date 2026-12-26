@@ -907,8 +907,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             lg['light_color'] = list(colors.get('WaterLight_Color', (0.0, 0.0, 0.0))[:3])
             lg['fleck'] = [values.get(k, 0.0) for k in ('Min', 'Max', 'Strength')]
             lg['scroll'][4:6] = [values.get('tex03_U', 0.0), values.get('tex03_V', 0.0)]
-            if rates.get(s.get('name')):
-                lg['rate'] = rates[s.get('name')]
+            if s.get('rate') or rates.get(s.get('name')):
+                lg['rate'] = s.get('rate') or rates[s.get('name')]
         # A switch the material sets off (one it does not name keeps the game's way: it casts and receives).
         if switches.get('CastShadow') is False:
             lg['no_cast'] = 1
@@ -1470,7 +1470,14 @@ def water_piece(romfs, world, work, zone, cells, lakes, log, lies=None, rock=Non
         sheet, band = made_water.worn(model, made_water.SHEET), made_water.worn(model, made_water.BAND)
         if sheet is None:
             raise ValueError('its model has no water sheet')
-        parts = list(zip(made_water.shapes(zone, cells, lies, rock), (sheet, band)))
+        falling = []
+        pools, bank = made_water.shapes(zone, cells, lies, rock, fall=falling)
+        parts = [(pools, sheet), (bank, band)]
+        if falling:      # a fall's own sheet: the zone's, at the current's pace
+            named = settings[sheet]['name'] + made_water.FALL_SHEET
+            model = dict(model, materials=model['materials'] + [dict(model['materials'][sheet], name=named)])
+            settings = settings + [dict(settings[sheet], name=named, rate=made_water.FALL_RATE)]
+            parts.append((falling, len(settings) - 1))
         parts = [(corners, at) for corners, at in parts if corners and at is not None]
         shaped, wears = made_water.model_of(parts, (model, settings))
         data, _ = zone_glb(shaped, wears, Pictures(world, texdir), 'piece', {'piece': (0, 0, len(zone['cells'][0]), len(zone['cells']))})
