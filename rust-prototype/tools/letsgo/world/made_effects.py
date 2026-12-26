@@ -141,7 +141,8 @@ def grain(made, e, slots, infos, out_dir, shift=False):
     """A card of two pictures, one a shape and one a tiling grain, is drawn as the one laid over the other. Where the first is a shape
     drawn once (the forest's light shafts) the grain lies over it; where the first tiles and the second is a sheet of several shapes
     (Pokemon Tower's mist) the sheet's cells are what is drawn, each broken by the grain. One picture alone is a solid beam with cut
-    ends, or a slab with straight edges. How Let's Go slides the grain is not read: the grain lies still. `shift`: the emitter's program
+    ends, or a slab with straight edges. A grain laid here lies still: a shape drawn once
+    whose further pictures have their own scale or slide is kept apart instead (`laid_apart`). `shift`: the emitter's program
     reads the first picture only to shift where the sheet is read, and the card's cover is the sheet times the third picture.
     The shafts' own program (read): the colour is the shape times the grain plus the third picture, and the cover is the shape's
     alone."""
@@ -229,6 +230,19 @@ def grain(made, e, slots, infos, out_dir, shift=False):
     picture['file'] = rel
 
 
+def laid_apart(made, name, e, read, slots, infos, out_dir):
+    """The record of a card that is a shape drawn once under a tiling grain, with its pictures kept apart, each by its own numbers
+    (moves/FORM.md, `places`): the grain at the file's own scale, and whatever slides still sliding. `read` is the emitter as
+    `lg_particles.read(places=True)` gives it. None where no further picture has a scale or a slide of its own (one still says the
+    same), or where `moves/made` cannot keep them apart: that card is laid as one still picture (`grain`)."""
+    places = read.get('places') or []
+    if (len(slots) < 2 or slots[0].get('wrap') != ['clamp', 'clamp'] or slots[1].get('wrap') != ['repeat', 'repeat']
+            or not any(key in one for one in places[1:] for key in ('slide', 'times'))):
+        return None
+    told = dict(name=e.get('name'), slots=slots, unnamed=[])
+    return made._apart_one(name, {**e, 'said': read.get('said'), 'places': places}, told, infos, out_dir)
+
+
 def bare(e):
     """A world effect's stripe is drawn alone: the card at its head is the picture the stripe takes, and Let's Go shows no head (the
     Cycling Road's wind: one thin line a streak)."""
@@ -301,6 +315,7 @@ def make(romfs, world, log=print):
             # The moves' own words for joining an emitter's pictures (`said`) are a move's: a field effect keeps its pictures as
             # they are, shaped by the grain or sheet laid over them.
             records = [{k: v for k, v in e.items() if k != 'said'} for e in lg_particles.read(data, world=True)]
+            own = None      # each picture's own place, read only for a card that may be kept apart
             laid = made.merge(0, {key: records}, {key: {'emitters': told}})['files']
             for (i, emitter), picture in lent.items():
                 if i < len(laid[key]) and laid[key][i]['name'] == emitter:
@@ -316,7 +331,14 @@ def make(romfs, world, log=print):
                     slots = sorted(told[i]['slots'] + [shapes[i]], key=lambda s: s.get('slot', 0)) if i in shapes else told[i]['slots']
                     if i in thirds and slots and slots[0].get('wrap') == ['clamp', 'clamp']:      # a shape drawn once
                         slots = slots + [thirds[i]]
-                    grain(made, e, slots, {**r['pictures'], **more}, out_dir, shift=bool(told[i].get('first_shifts')))
+                    apart = None
+                    if len(slots) > 1 and slots[0].get('wrap') == ['clamp', 'clamp'] and slots[1].get('wrap') == ['repeat', 'repeat']:
+                        own = own or lg_particles.read(data, world=True, places=True)
+                        apart = laid_apart(made, key, e, own[i], slots, {**r['pictures'], **more}, out_dir)
+                    if apart is None:
+                        grain(made, e, slots, {**r['pictures'], **more}, out_dir, shift=bool(told[i].get('first_shifts')))
+                    else:
+                        laid[key][i] = apart
             steps = made.tables(data, r)
             for i, e in enumerate(laid[key]):
                 unpack(e, out_dir)
