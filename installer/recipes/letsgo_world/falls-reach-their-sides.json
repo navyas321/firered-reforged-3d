@@ -1,0 +1,11 @@
+{
+  "id": "falls-reach-their-sides",
+  "areas": [
+    "cape_brink",
+    "icefall_cave_entrance",
+    "kindle_road_ember_spa"
+  ],
+  "changes": "A waterfall's water runs on to the rock at its sides, and a pool beside cave rock is not sunk under its bed",
+  "gains": "Waterfalls with no strip of ground beside them, and Ember Spa's right fall reaches its pool",
+  "at": "2.2.3"
+}
