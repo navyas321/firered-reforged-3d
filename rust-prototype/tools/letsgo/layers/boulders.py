@@ -138,6 +138,10 @@ def place_goals(ground, boulders, goals, want, near, starts, opens=None, shut=()
     for name in left:
         x, y = near[name]
         goal = goals[name] if goals[name] is not None else (x, y)
+        # one a boulder reaches as the floor stands opens nothing: an opening another boulder would need is no wall to take down
+        if goal in ground and set(solve(ground, boulders, dict(cells, **{name: goal}), starts, opens)) >= set(cells) | {name}:
+            cells[name] = goal
+            continue
         free = [b for b in boulders if b != goal]
         ways_ = []
         for openable in (set(shut), set(shut) | set(blank)):  # Let's Go's walls first; its blank beside the floor where they do not do it
