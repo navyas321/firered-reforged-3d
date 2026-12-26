@@ -94,4 +94,4 @@ def test_the_pieces_one_walked_through_are_shut():
     shut = lambda z: {tuple(c) for r in alias.read().files[z]["rows"] if "block" in r for c in r["block"]}
     assert {(20, 4), (20, 5), (21, 5)} <= shut("t003r0101") and (21, 4) not in shut("t003r0101")
     assert {(12, 12), (13, 12), (12, 15)} <= shut("t009r0101") and (13, 4) in shut("t006r0306")
-    assert {(39, 13), (6, 17), (39, 20), (12, 22), (19, 27), (19, 28)} <= shut("t007gym01") and (6, 4) in shut("t009r0203")
+    assert {(39, 13), (6, 17), (39, 20), (12, 22), (19, 27), (19, 28), (41, 8), (41, 9), (41, 24), (41, 25)} <= shut("t007gym01") and (6, 4) in shut("t009r0203")
