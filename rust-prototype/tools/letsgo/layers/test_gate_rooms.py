@@ -184,3 +184,15 @@ def test_no_wall_parts_the_two_sides_of_a_switch_gate(monkeypatch):
     layer = {"zone": "z", "firered": "m", "cells": {}, "gates": [gate(True, 1), gate(False, 0)], "named": [[1, 0, 1, 0]]}
     rooms.part({"m": fr}, {"z": {"cells": ["..."], "source": "x"}}, [layer])
     assert seen == [[0, 0, 0x400]]
+
+
+def test_what_firered_reaches_with_the_switch_at_rest_we_reach_at_rest_too():
+    """Let's Go's own shutter can shut off a ball FireRed's gate leaves free (the Mansion's 2F): the ball takes the near side."""
+    zone_ = {"cells": [".......", "......."]}
+    layer = {"cells": {"warp:0,0": [0, 0], "npc:2": [5, 0], "npc:3": [6, 1]}, "named": [[1, 1, 3, 0], [1, 1, 3, 1]],
+             "gates": [{"cells": [[3, 0], [3, 1]], "opens": [{"flag": 620, "set": True}]}, {"cells": [[9, 9]], "opens": [{"flag": 620, "set": False}]}]}
+    place_ = {"npcs": [{"local_id": 2, "at": [5, 0]}, {"local_id": 3, "at": [6, 1]}]}
+    fr = {(x, y) for x in range(7) for y in (0, 1)}      # FireRed's gate shuts one cell of a wide floor: nothing is shut off
+    moved = gates.freed(layer, place_, zone_, fr)
+    assert {m[0] for m in moved} == {"npc:2", "npc:3"}
+    assert layer["cells"]["npc:2"][0] < 3 and layer["cells"]["npc:3"][0] < 3 and layer["cells"]["npc:2"] != layer["cells"]["npc:3"]
