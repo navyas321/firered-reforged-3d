@@ -3,10 +3,12 @@ import json
 import os
 
 import pytest
+from PIL import Image
 
 from world import made_effects
 import made_ice
 import make_zone
+import import_letsgo_world
 import bdsp_unity
 from moves import bd_particles
 
@@ -175,3 +177,64 @@ def test_diamond_s_particles_are_told_at_the_world_s_sixty_frames_a_second():
     assert made_effects.at_rate(e, 60) == e
     splash = next(p for p in made_effects.diamond_over([dict(e, at=[0, 0, 0])], 3, 1.5, 3) if p['name'] == 'splash')
     assert splash['life'] == 60
+
+
+def _world(tmp_path):
+    os.makedirs(tmp_path / 'zones')
+    (tmp_path / 'zones' / 'isle.json').write_text(json.dumps(dict(_zone(), effects=[])))
+    made_effects.add_falls(str(tmp_path))
+    records = [_sheet('basecolor'), _sheet('center'), dict(name='waterfall'), dict(name='float_tubu'), dict(name='hamon')]
+    return {made_effects.FALL: dict(emitters=records)}
+
+
+def _rows(tmp_path):
+    return json.loads((tmp_path / 'zones' / 'isle.json').read_text())['effects']
+
+
+def test_where_diamond_is_at_hand_the_fall_is_diamond_s_and_the_old_name_is_nowhere(tmp_path):
+    effects = _world(tmp_path)
+    for _ in range(2):
+        made_effects.falls_table(str(tmp_path), effects, _diamond())
+    name = 'ef_f_bg_waterfall_01_3_1.5_3'
+    assert [r['name'] for r in _rows(tmp_path)] == [name] and list(effects) == [name]
+    assert [e['name'] for e in effects[name]['emitters']] == ['base', 'edge', 'wave', 'splash', 'mist']
+
+
+def test_without_diamond_the_fall_is_let_s_go_s_face_and_feet_under_names_of_their_own(tmp_path):
+    effects = _world(tmp_path)
+    made_effects.falls_table(str(tmp_path), effects, None)
+    face, foot = made_effects.FALL + '_3_1.5_3', made_effects.FALL_FOOT
+    assert [r['name'] for r in _rows(tmp_path)] == [face, foot, foot, foot]
+    assert sorted(effects) == [face, foot]
+    assert [e['name'] for e in effects[face]['emitters']] == ['basecolor', 'center']
+    assert [e['name'] for e in effects[foot]['emitters']] == ['waterfall', 'float_tubu', 'hamon']
+    made_effects.add_falls(str(tmp_path))
+    assert [r['name'] for r in _rows(tmp_path)] == [made_effects.FALL], 'a second make starts from the fall cells again'
+
+
+def test_the_world_s_effects_take_diamond_s_fall_with_its_pictures(tmp_path, monkeypatch):
+    effects = _world(tmp_path)
+    (tmp_path / 'effects.json').write_text(json.dumps(dict(effects=effects, not_made=[])))
+    part = dict(_diamond()[0], texture='sheet', linear=True)
+
+    def field(data, shared=(), images=None):
+        assert (data, shared) == (b'prefab', [b'common'])
+        images['sheet'] = Image.new('RGBA', (4, 4))
+        return [dict(part)]
+
+    monkeypatch.setattr(bd_particles, 'field', field)
+    made_effects.falls(str(tmp_path), (b'prefab', [b'common']))
+    got = json.loads((tmp_path / 'effects.json').read_text())
+    (name, effect), = got['effects'].items()
+    assert name.startswith(made_effects.DIAMOND) and got['not_made'] == []
+    assert effect['emitters'][0]['picture'] == dict(file='made/pictures/bd-sheet.png', across=1, down=1, frames=1, linear=True)
+    assert (tmp_path / 'effects' / 'made' / 'pictures' / 'bd-sheet.png').is_file()
+
+
+def test_diamond_s_fall_is_read_from_the_unpacked_files_where_the_player_has_them(tmp_path):
+    at = tmp_path / 'Data' / 'StreamingAssets' / 'AssetAssistant' / 'Effects'
+    os.makedirs(at / 'effect' / 'prefab' / 'field')
+    (at / 'effect' / 'prefab' / 'field' / 'ef_f_bg_waterfall_01').write_bytes(b'prefab')
+    (at / 'fxparticle').write_bytes(b'common')
+    assert import_letsgo_world.diamond_fall(str(tmp_path), str(tmp_path / 'work'), print) == (b'prefab', [b'common'])
+    assert import_letsgo_world.diamond_fall(str(tmp_path / 'none'), str(tmp_path / 'work'), print) is None

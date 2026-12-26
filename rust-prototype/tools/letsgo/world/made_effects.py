@@ -46,6 +46,42 @@ def falls_rows(zone):
     return rows
 
 
+DIAMOND = 'ef_f_bg_waterfall_01'
+
+
+def falls_table(world, effects, parts):
+    """Names every zone's fall row by its own block (wide, drop, long) and writes what each plays into `effects` ({name: {"emitters"}}):
+    Diamond's parts (`parts`: bd_particles.field's, their pictures said) where they are at hand, else Let's Go's cave fall taken apart
+    (`effects[FALL]`: its records): its sheets on a face of that block, its other emitters at each foot cell. The name `FALL` is left
+    nowhere: what it played was the file's sheet as a thread in the middle of the block."""
+    records = effects.get(FALL, {}).get('emitters')
+    if not parts and records is None:
+        return
+    top = os.path.join(world, 'zones')
+    for f in sorted(os.listdir(top)):
+        if not f.endswith('.json'):
+            continue
+        path = os.path.join(top, f)
+        with open(path, encoding='utf-8') as fh:
+            zone = json.load(fh)
+        falls = [r for r in zone.get('effects', []) if r['name'] == FALL]
+        if not falls:
+            continue
+        rows = [r for r in zone['effects'] if r['name'] != FALL]
+        for row in falls:
+            wide, drop, long_ = row['wide'], round(row['top'][0] - row['foot'][0], 4), round(row['foot'][1] - row['top'][1], 4)
+            name = '%s_%g_%g_%g' % (DIAMOND if parts else FALL, wide, drop, long_)
+            rows.append(dict(row, name=name, **({'file': 'bd'} if parts else {})))
+            effects[name] = dict(emitters=diamond_over(parts, wide, drop, long_) if parts else sheets_over(records, wide, drop, long_))
+            if not parts:
+                rows += foot_rows(row)
+                effects[FALL_FOOT] = dict(emitters=foot_of(records))
+        zone['effects'] = rows
+        with open(path, 'w', encoding='utf-8', newline='\n') as fh:
+            json.dump(zone, fh, separators=(',', ':'))
+    effects.pop(FALL, None)
+
+
 # Where only Let's Go is at hand, its cave fall is taken apart: the two sheets lie on a flat face over the fall cells, the rest stands at
 # the foot, once per cell.
 FALL_FOOT = FALL + '_foot'
@@ -154,6 +190,31 @@ def diamond_over(parts, wide, drop, long_):
     return out
 
 
+def falls(world, diamond):
+    """world/effects.json's falls, and every zone's fall rows: `diamond`: (its outdoor fall's prefab, the shared bundles) as bytes, where
+    the player has Diamond's files, else None and Let's Go's cave fall is taken apart (`falls_table`)."""
+    from moves import bd_particles
+    path = os.path.join(world, 'effects.json')
+    with open(path, encoding='utf-8') as f:
+        table = json.load(f)
+    parts = None
+    if diamond:
+        images = {}
+        parts = bd_particles.field(*diamond, images=images)
+        folder = os.path.join(world, 'effects', 'made', 'pictures')
+        os.makedirs(folder, exist_ok=True)
+        for e in parts:
+            name, (across, down) = e.pop('texture', None), e.pop('sheet', (1, 1))
+            linear = e.pop('linear', False)
+            if name:
+                rel = 'made/pictures/bd-%s.png' % name
+                images[name].save(os.path.join(world, 'effects', rel))
+                e['picture'] = dict(file=rel, across=across, down=down, frames=across * down, **({'linear': True} if linear else {}))
+    falls_table(world, table['effects'], parts)
+    with open(path, 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(table, f, separators=(',', ':'))
+
+
 def add_falls(world):
     """Each zone file's falls, placed once: a second run changes nothing."""
     top = os.path.join(world, 'zones')
@@ -164,7 +225,7 @@ def add_falls(world):
         with open(path, encoding='utf-8') as fh:
             zone = json.load(fh)
         had = zone.get('effects', [])
-        now = [e for e in had if e['name'] != FALL] + falls_rows(zone)
+        now = [e for e in had if not e['name'].startswith((FALL, DIAMOND))] + falls_rows(zone)
         if now != had:
             zone['effects'] = now
             with open(path, 'w', encoding='utf-8', newline='\n') as fh:
