@@ -449,6 +449,8 @@ enum Goal {
     At(String, Cell),
     /// `goal off victory_road`: on no map whose name begins so.
     Off(String),
+    /// `goal not pewter_museum 11,6`: not on that cell, one the walk must not get to (the way there is to be shut).
+    Not(String, Cell),
 }
 
 /// A line of the QA bot's script (story_bot.rs) that the rig feeds as keys.
@@ -2339,6 +2341,10 @@ fn a_made_up_walk_is_fed_to_the_rig_and_a_blocked_way_is_told() {
     assert!(matches!(&short, End::Failed(why) if why.starts_with("the goal is not reached: var 0x4064")), "{short:?}");
     let elsewhere = walk(&spec, &bot_lines("goal at pallet 0,0\n").unwrap(), &on);
     assert!(matches!(&elsewhere, End::Failed(why) if why.contains("he stands at pallet")), "{elsewhere:?}");
+    // (a cell the walk must not get to: fine short of it, a fault on it)
+    assert!(matches!(walk(&spec, &bot_lines("goal not pallet 0,0\n").unwrap(), &on), End::Ran(_)));
+    let there = walk(&spec, &bot_lines(&format!("goal not pallet {},{}\n", beside.0, beside.1)).unwrap(), &on);
+    assert!(matches!(&there, End::Failed(why) if why.contains("which is to be shut")), "{there:?}");
     assert!(asks_no_goal("puzzle-01", &bot_lines("walk up 1\n").unwrap()) && !asks_no_goal("girl-walk", &[]) && !asks_no_goal("puzzle-01", &bot_lines("goal off x\n").unwrap()));
     assert!(matches!(talked, End::Ran(_)), "{talked:?}");
     // The man stands in the way: a walk into him is told.
@@ -2386,6 +2392,10 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
                     Some("flag") => Goal::Flag(hex(words.get(2))?),
                     Some("var") => Goal::Var(hex(words.get(2))?, count(words.get(3))? as u16),
                     Some("off") => Goal::Off(name(words.get(2))?),
+                    Some("not") => {
+                        let cell = words.get(3).and_then(|c| c.split_once(',')).and_then(|(x, y)| Some(Cell(x.parse().ok()?, y.parse().ok()?)));
+                        Goal::Not(name(words.get(2))?, cell.ok_or_else(|| format!("no cell: {raw}"))?)
+                    }
                     Some("at") => {
                         let cell = words.get(3).and_then(|c| c.split_once(',')).and_then(|(x, y)| Some(Cell(x.parse().ok()?, y.parse().ok()?)));
                         Goal::At(name(words.get(2))?, cell.ok_or_else(|| format!("no cell: {raw}"))?)
@@ -2780,6 +2790,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
             Goal::Var(v, n) => (state.events.var_get(*v) != Ok(*n)).then(|| format!("var 0x{v:x} is {:?}, not {n}", state.events.var_get(*v))),
             Goal::At(map, cell) => (at.0 != *map || at.1 != *cell).then(|| format!("he stands at {} {},{}, not {map} {},{}", at.0, at.1 .0, at.1 .1, cell.0, cell.1)),
             Goal::Off(name) => at.0.starts_with(name.as_str()).then(|| format!("he stands still at {} {},{}", at.0, at.1 .0, at.1 .1)),
+            Goal::Not(map, cell) => (at.0 == *map && at.1 == *cell).then(|| format!("he got to {map} {},{}, which is to be shut", cell.0, cell.1)),
         };
         if let Some(why) = short {
             return End::Failed(format!("the goal is not reached: {why}"));
