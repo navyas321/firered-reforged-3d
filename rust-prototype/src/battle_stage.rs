@@ -150,7 +150,7 @@ pub(super) fn tall_of(head: f32, tops: impl Iterator<Item = f32>) -> f32 {
 }
 
 /// The trainer's height for its shots: its own head bone, else a grown person's.
-fn trainer_height(head: Option<f32>) -> f32 {
+pub(super) fn trainer_height(head: Option<f32>) -> f32 {
     head.map_or(FALLBACK_HEIGHT, |y| (y + HEAD_TOP).clamp(0.5, 4.))
 }
 
@@ -1324,7 +1324,7 @@ pub(super) fn close_view(feet: Vec3, toward: Vec3, height: f32) -> (Vec3, Vec3) 
 }
 
 /// How tall the battle's views take a Pokemon to be: from the ground to its head where it floats in its idle.
-fn subject_height(rest: f32, float: f32) -> f32 {
+pub(super) fn subject_height(rest: f32, float: f32) -> f32 {
     rest + float
 }
 
@@ -1664,6 +1664,40 @@ pub(super) fn main_subjects(layout: Layout) -> Vec<(Vec3, f32)> {
     let mut subjects: Vec<(Vec3, f32)> = (0..layout.count()).map(|b| (layout.battler(b), 0.7)).collect();
     subjects.push((layout.person(0), red_height()));
     subjects
+}
+
+/// Every view the moves' own shots cut to on a Pokemon of one of `heights` (the player's side, the foe's), as (eye, look) in the
+/// stage's own frame. The wide view is the home view, where those who watch are meant to be seen, and is not among them.
+pub(super) fn shot_views(layout: Layout, heights: [&[f32]; 2]) -> Vec<(Vec3, Vec3)> {
+    use firered_native_prototype::big_moments::{self, Pick, ShotMod};
+    let layout = layout.local();
+    let mut mods: Vec<ShotMod> = Vec::new();
+    for style in big_moments::STYLES {
+        for (turn, face) in [(0, false), (1, false), (0, true)] {
+            for m in big_moments::style_mods(style, turn, face) {
+                if m.pick != Pick::Wide && !mods.contains(&m) {
+                    mods.push(m);
+                }
+            }
+        }
+    }
+    let mut views = Vec::new();
+    for b in 0..layout.count() {
+        for &h in heights[b & 1] {
+            for m in &mods {
+                // (a shot on the target is a front view of the Pokemon at `b` when it is the one aimed at)
+                let (eye, mut look) = match m.pick {
+                    Pick::Side => close_view(layout.battler(b), layout.battler(b ^ 1), h),
+                    _ => front_view(layout.battler(b), layout.battler(b ^ 1), h),
+                };
+                let mut eye = look + (eye - look) * (1. + m.back);
+                eye.y += m.up * h;
+                look.y += m.tilt * h;
+                views.push((eye, look));
+            }
+        }
+    }
+    views
 }
 
 /// The main view with every Pokemon on the stage whole above the text box: the given view backed away along its own
