@@ -514,3 +514,14 @@ def test_a_walk_the_script_plays_from_his_own_cell_starts_where_the_layer_has_le
     assert laid[1]["ends"] == [{"from": [8, 4], "to": [14, 9]}]
     assert laid[2]["ends"] == [{"from": [1, 1], "to": [1, 2]}]
     assert laid[3]["ends"] == [{"from": [12, 2], "to": [12, 3]}]
+
+
+def test_one_who_comes_to_the_player_from_a_ball_stands_on_firereds_side_of_him():
+    """Oak's lab (12-26): the rival walks to RED, who stands before a ball; the made end fell on another side of him."""
+    parts = {"Made_EventScript_Ball": [move(1, "Made_Movement_Come"), ("end",)], "Made_Movement_Come": [DOWN, DOWN, DOWN, 0xFE]}
+    fr = wide(npcs=[{"local_id": 1, "at": [3, 4], "script": "0x0"}], signs=[{"at": [4, 6], "script": "Made_EventScript_Ball"}])
+    for x, z in ((4, 5), (3, 6), (5, 6)):      # the table: RED stands south of the ball only
+        fr["cells"][z * len(fr["tiles"][0]) + x] = 0x0400
+    made = anchors.Anchored({"npc:1": (9, 2), "sign:4,6": (12, 8)}, {}, [])
+    zone = {"walked": {(x, y) for x in range(17) for y in range(13)} - {(12, 8)}, "spots": []}
+    assert [w.get("beside") for w in walks.lay(walks.read(fr, build(parts)), fr, zone, made).walks] == [[-1, 0]]

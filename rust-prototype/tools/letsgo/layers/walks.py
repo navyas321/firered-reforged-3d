@@ -598,6 +598,18 @@ def lay(found, place, zone, plan, rows=()):
                     break
             if "beside" in laid:
                 break
+        # One who comes to RED where no line says it (the rival to him before a ball, by a person or a sign): on FireRed's side of him,
+        # where each walk ends beside the cell its script ran for and all on the same side.
+        if "beside" not in laid and walk["actor"] != PLAYER and not shared and walk["steps"] and pairs:
+            on_line = {t for line in lines_of.values() for t in line}
+            doors = {tuple(w["at"]) for w in place.get("warps", [])}      # a scene run on the way in says nothing of where RED stands
+            met = [(p, [t for t in by.get(p, ()) if t not in doors and abs(p[1][0] - t[0]) + abs(p[1][1] - t[1]) == 1]) for p in pairs if p not in also]
+            sides = {(p[1][0] - t[0], p[1][1] - t[1]) for p, ts in met for t in ts}
+            if met and len(sides) == 1 and all(ts and not on_line & set(by[p]) for p, ts in met):
+                stood = [c for c in (_laid(t, events, plan, walked) for _, ts in met for t in ts) if c]
+                side = _floor_side(list(sides.pop()), stood, _laid(pairs[0][0], events, plan, walked), walked)
+                if side:
+                    laid["beside"] = side
         for k in ("after", "by", "also", "faces", "turns"):
             laid.pop(k, None)
         out[index] = laid
