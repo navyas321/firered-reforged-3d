@@ -567,6 +567,8 @@ enum Goal {
     Var(u16, u16),
     /// `goal at victory_road_1f 23,20`: the map and the cell.
     At(String, Cell),
+    /// `goal battle`: a battle was fought on the way.
+    Battle,
     /// `goal off victory_road`: on no map whose name begins so.
     Off(String),
     /// `goal not pewter_museum 11,6`: not on that cell, one the walk must not get to (the way there is to be shut).
@@ -2677,6 +2679,7 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
                     Some("flag") => Goal::Flag(hex(words.get(2))?),
                     Some("var") => Goal::Var(hex(words.get(2))?, count(words.get(3))? as u16),
                     Some("off") => Goal::Off(name(words.get(2))?),
+                    Some("battle") => Goal::Battle,
                     Some("not") => {
                         let cell = words.get(3).and_then(|c| c.split_once(',')).and_then(|(x, y)| Some(Cell(x.parse().ok()?, y.parse().ok()?)));
                         Goal::Not(name(words.get(2))?, cell.ok_or_else(|| format!("no cell: {raw}"))?)
@@ -2965,7 +2968,9 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     // (12-25: seven puzzles stood as PLAYED behind the answered talk about STRENGTH).
     let mut stopped_at: Option<String> = None;
     let mut goals = Vec::new();
+    let mut fought = false;
     for (number, line) in lines.iter().enumerate() {
+        fought |= battle_on(&app);
         match *line {
             Line::Walk(way, steps) | Line::Bump(way, steps) => {
                 for _ in 0..steps {
@@ -3081,6 +3086,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
             }
         }
     }
+    fought |= battle_on(&app);
     if !settled(&mut app) {
         return End::Failed(format!("did not end: {}", holds(&app)));
     }
@@ -3094,6 +3100,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
             Goal::Flag(f) => (!state.events.flag_get(*f)).then(|| format!("flag 0x{f:x} is not set")),
             Goal::Var(v, n) => (state.events.var_get(*v) != Ok(*n)).then(|| format!("var 0x{v:x} is {:?}, not {n}", state.events.var_get(*v))),
             Goal::At(map, cell) => (at.0 != *map || at.1 != *cell).then(|| format!("he stands at {} {},{}, not {map} {},{}", at.0, at.1 .0, at.1 .1, cell.0, cell.1)),
+            Goal::Battle => (!fought).then(|| "no battle was fought".to_owned()),
             Goal::Off(name) => at.0.starts_with(name.as_str()).then(|| format!("he stands still at {} {},{}", at.0, at.1 .0, at.1 .1)),
             Goal::Not(map, cell) => (at.0 == *map && at.1 == *cell).then(|| format!("he got to {map} {},{}, which is to be shut", cell.0, cell.1)),
         };
@@ -3229,12 +3236,16 @@ fn a_walk_picks_the_pokemon_a_chooser_asks_for() {
     let spec = format!("{}#care", list.display());
     let picked = walk(&spec, &bot_lines("choose 1\na\ntalk 30\ngoal var 0x8004 1\n").unwrap(), &on);
     let left = walk(&spec, &bot_lines("a\ntalk 30\ngoal var 0x8004 1\n").unwrap(), &on);
-    std::fs::remove_file(&list).unwrap();
     match picked {
         End::Ran(_) => {}
         End::Failed(why) | End::NotJudged(why) | End::Unlisted { why, .. } => panic!("{why}"),
     }
     assert!(matches!(&left, End::Failed(why) if why.contains("0x8004")), "{left:?}");
+    // `goal battle`: a walk that met none says so.
+    std::fs::write(&list, r#"{"scenes": {"still": {"about": "a test", "steps": [], "place": {"map": "pallet", "cell": [10, 8], "facing": [0, 1]}}}}"#).unwrap();
+    let quiet = walk(&format!("{}#still", list.display()), &bot_lines("wait 2\ngoal battle\n").unwrap(), &on);
+    std::fs::remove_file(&list).unwrap();
+    assert!(matches!(&quiet, End::Failed(why) if why.contains("no battle")), "{quiet:?}");
 }
 
 /// The story proof of 12-25 (17 scenes of Tanoby Key and Victory Road): the boulder brought to its switch was not in the player's way.
