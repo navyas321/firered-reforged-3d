@@ -697,7 +697,7 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             e['angle'] = _n(shape.get('angle', 25.0) * 3.14159265 / 180)
             e['hollow'] = _n(1 - shape.get('radiusThickness', 1.0))
             if shape.get('type') == 8:                  # born all along it, not only at its mouth
-                e['length'] = _n(shape.get('length', 5.0) * UNIT)
+                e['length'] = _n(shape.get('length', 5.0) * UNIT * abs(shape.get('m_Scale', {}).get('z', 1.0)))
             turn = shape.get('m_Rotation') or {}
             tilt = [_n(turn.get(a, 0.0) * 3.14159265 / 180) for a in 'xyz']
             if any(tilt):

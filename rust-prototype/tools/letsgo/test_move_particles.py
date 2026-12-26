@@ -1494,3 +1494,10 @@ def test_the_reader_asks_each_meshs_program_which_times_it_reads(monkeypatch):
     monkeypatch.setattr(lg_particles, 'times_read', lambda e, vertex: asked.append(vertex))
     lg_particles.read(vfxb(block(), block()))
     assert asked == [None, None]
+
+
+def test_a_cone_volumes_length_is_scaled_with_its_shape():
+    # SANDSTORM: a shape scaled by 0.01 says radius 1200 and length 400: 12 m across and 4 m long, not 400 m.
+    shape = {'enabled': True, 'type': 8, 'radius': {'value': 1200.0}, 'length': 400.0, 'angle': 0.0, 'm_Scale': {'x': 0.01, 'y': 0.01, 'z': 0.01}}
+    e = bd_particles.emitter('made', system(ShapeModule=shape))
+    assert e['length'] == 400.0 and e['radius'] == [1200.0, 1200.0, 1200.0]
