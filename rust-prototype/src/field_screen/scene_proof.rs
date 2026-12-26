@@ -653,6 +653,26 @@ fn reach(map: &firered_native_prototype::Map, to: Cell, stand: &std::collections
     reached
 }
 
+/// A trigger of the scene's own line: its cells are named apart by their place in it (BattleBikersTriggerLeft, ...MidRight).
+fn own_line(about: &str, script: &str) -> bool {
+    let stem = |name: &str| {
+        let mut name = name.rsplit("_EventScript_").next().unwrap_or(name);
+        while let Some(shorter) = ["Left", "Mid", "Right", "Top", "Bottom"].iter().find_map(|side| name.strip_suffix(side)) {
+            name = shorter;
+        }
+        name.to_owned()
+    };
+    let scene = about.split_once(": ").map(|(_, rest)| rest.split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or(""));
+    scene.is_some_and(|scene| !scene.is_empty() && stem(scene) == stem(script))
+}
+
+#[test]
+fn a_scene_s_own_trigger_line_is_not_in_its_way() {
+    let about = "three_island: BattleBikersTriggerLeft (walk into the line), at the start of leg";
+    assert!(own_line(about, "ThreeIsland_EventScript_BattleBikersTriggerMidRight"));
+    assert!(!own_line(about, "ThreeIsland_EventScript_BikerBossIntroTrigger"));
+}
+
 /// What a player walking in from a door meets on the way to a scene's start.
 #[derive(Debug, PartialEq)]
 enum WalkedIn {
@@ -1091,7 +1111,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 .flat_map(|a| (1..=i32::from(a.object.trainer_sight)).map(|k| (a.at.0 + a.facing.0 * k, a.at.1 + a.facing.1 * k))).collect();
             if let Some(line) = field.line_map(&came.0) {
                 let live = |c: &&firered_native_prototype::actors::Coord| matches!(line.coord_at(c.at, if c.elevation == 0 { given.1 } else { c.elevation }, &given.0), Ok(Some(_)));
-                acts.extend(line.coords.iter().filter(live).map(|c| (c.at.0, c.at.1)));
+                acts.extend(line.coords.iter().filter(live).filter(|c| !own_line(about, &c.script)).map(|c| (c.at.0, c.at.1)));
             }
             reached.stopped = stops_in(map, came.1, &stand, &acts);
             // (the first door whose way meets nothing that acts is walked with the keys)
@@ -1192,6 +1212,11 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                     let floor = m.terrain_walkable(game.position) || m.warps.iter().any(|w| w.at == game.position);
                     let others: Vec<Cell> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible).map(|a| a.at).collect();
                     stepped = bad_step(0xff, game.position, floor, &others);
+                    if stepped.is_some() {
+                        // (the player's too: the map and who stood there, without which a fault on each map cannot be told apart)
+                        let here: Vec<(u16, Cell)> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
+                        println!("{}", bump_line(&game.map, 0xff, game.position, &here, game.position));
+                    }
                 }
             }
             was = Some((game.map.clone(), game.position));
