@@ -35,10 +35,16 @@ def falls_rows(zone, log=print):
                 todo += [(c[0] + dx, c[1] + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))]
         xs, zs = [x for x, _ in block], [z for _, z in block]
         wide, long_ = max(xs) - min(xs) + 1, max(zs) - min(zs) + 1
-        # from the water above (the row north of the block) to the water below (the row south of it)
-        level = lambda x, z, other: zone['heights'][z][x] / 100 if 0 <= z < len(zone['heights']) and 0 <= x < len(zone['heights'][z]) else other
-        top = max(level(x, min(zs) - 1, h + climb / 4) for (x, _), (h, climb) in block.items())
-        foot = min(level(x, max(zs) + 1, h - climb / 4) for (x, _), (h, climb) in block.items())
+        # from the water above (the row north of the block) to the water below (the row south of it); where rock stands there instead,
+        # the block's own edge (a fall out of the rock)
+        def level(x, z, other, edge):
+            if not (0 <= z < len(zone['heights']) and 0 <= x < len(zone['heights'][z])):
+                return other
+            if 0 <= z < len(zone['cells']) and x < len(zone['cells'][z]) and zone['cells'][z][x] == '#' and (x, z) not in block:
+                return edge
+            return zone['heights'][z][x] / 100
+        top = max(level(x, min(zs) - 1, h + climb / 4, h + climb / 2) for (x, z), (h, climb) in block.items() if z == min(zs))
+        foot = min(level(x, max(zs) + 1, h - climb / 4, h - climb / 2) for (x, z), (h, climb) in block.items() if z == max(zs))
         if top <= foot:
             log('world: %s: the fall cells at (%d, %d) lie level: no falling water there' % (zone.get('zone'), min(xs), min(zs)))
             continue
