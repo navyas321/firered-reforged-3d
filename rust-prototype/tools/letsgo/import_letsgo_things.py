@@ -12,13 +12,15 @@ below). Let's Go's files are read in place; only the models made here are writte
 """
 import hashlib
 import json
+import math
 import os
 import shutil
 import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import bike_rule, bntx, gfbmdl, gfpak, import_letsgo_kit, model_records
+import bike_rule, bntx, gf2glb, gfbmdl, gfpak, import_letsgo_kit, model_records
+from gf2glb import decode_vertices
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -28,6 +30,28 @@ THINGS = [
     ('amber', 'obj_amber01'),
 ]
 TABLE = os.path.join(ROOT, 'people-models.json')
+
+# Let's Go's one ship, the hull of the S.S. ANNE's leaving (a demo's model, bow at -x), made twice: (name, length in cells, turn in
+# radians, height of its water line under the piece's ground). The liner is the two screens' (the crossing, the ANNE's leaving: bow west).
+# The ferry is the SEAGALLOP's object, which turns as it walks, so its bow is at the front of a model (+z).
+SHIP = ('demo', 'res', 'ev0440_ship', 'bg', 'model')
+SHIP_MODEL = 'ev0440_bg02_ship.gfbmdl'
+SHIPS = [('ferry', 4.0, math.pi / 2, -0.3), ('liner', 8.0, 0.0, 0.0)]
+
+
+def ship_model(path, texdir, out, length, turn, sink):
+    """The ship as a piece: `length` cells on its long side, its middle on the piece's cell, turned by `turn`, its water line `sink`
+    under the ground."""
+    with open(path, 'rb') as f:
+        m = gfbmdl.load(f.read())
+    points = [p for mesh in m['meshes'] for p in decode_vertices(mesh)[1][0]]
+    low, high = [min(p[i] for p in points) for i in range(3)], [max(p[i] for p in points) for i in range(3)]
+    scale = length / (high[0] - low[0])
+    cx, cz = (low[0] + high[0]) / 2, (low[2] + high[2]) / 2
+    # the whole model is turned about its origin, then moved: its middle goes back onto the piece's cell
+    place = ((-(cx * math.cos(turn) + cz * math.sin(turn)), sink / scale, -(-cx * math.sin(turn) + cz * math.cos(turn))), turn)
+    gf2glb.convert(path, texdir, out, root=(0.0, 0.0, scale), place=place)
+    return dict(size=[round((high[i] - low[i]) * scale, 2) for i in range(3)])
 
 
 def exhibits():
@@ -170,6 +194,20 @@ def main(romfs):
                     make(name, 'bin/field/model/%s.gfbmdl' % room_name, import_letsgo_kit.cut_material, (room_model, room_tex), (material,))
             finally:
                 shutil.rmtree(room_tex, ignore_errors=True)
+        demo = os.path.join(romfs, 'bin', *SHIP)
+        if os.path.exists(os.path.join(demo, SHIP_MODEL)):
+            ship_tex = tempfile.mkdtemp(prefix='ship_')
+            try:
+                for name in sorted(os.listdir(demo)):
+                    if name.endswith('.bntx'):
+                        with open(os.path.join(demo, name), 'rb') as f:
+                            bntx.export(f.read(), ship_tex)
+                for name, length, turn, sink in SHIPS:
+                    make(name, 'bin/%s/%s' % ('/'.join(SHIP), SHIP_MODEL), ship_model, (os.path.join(demo, SHIP_MODEL), ship_tex), (length, turn, sink))
+            finally:
+                shutil.rmtree(ship_tex, ignore_errors=True)
+        else:
+            failed.extend((model_key(n), 'no ship model in this RomFS') for n, _, _, _ in SHIPS)
     finally:
         shutil.rmtree(texdir, ignore_errors=True)
     bikes = bicycle(romfs, models, entries, failed)

@@ -1173,3 +1173,12 @@ def test_in_rooms_a_cut_that_no_two_walls_hold_is_left_and_said():
     before = json.loads(json.dumps(one["layer"]))
     left = close.widen([one])
     assert left and "not walled" in left[0][2] and one["layer"] == before
+
+
+def test_a_tree_a_row_clears_is_taken_back_and_no_other():
+    """Vermilion (checker, 12-25 18:08): the small cut tree grew into a tree of ours that holds no way."""
+    from types import SimpleNamespace
+
+    layer = {"zone": "z", "cells": {}, "trees": [[3, 3], [4, 4]], "blocked": [{"cell": [3, 3], "what": "tree"}, {"cell": [4, 4], "what": "tree"}]}
+    close.keep_rowed([layer], SimpleNamespace(files={"z": {"rows": [{"clear": [[3, 3]], "why": "holds nothing"}]}}))
+    assert layer["trees"] == [[4, 4]] and layer["blocked"] == [{"cell": [4, 4], "what": "tree"}]

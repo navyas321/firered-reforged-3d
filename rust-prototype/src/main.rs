@@ -1961,42 +1961,44 @@ fn main() {
         .add_systems(Update, (letsgo_material::swap, letsgo_material::pool_water, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::exit_pane_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye, letsgo_material::far_shadows).chain())
         .add_systems(Update, (world_material::shadows, world_material::cave_shadows.after(daynight_scene::where_am_i)).chain())
         .add_systems(Update, (letsgo_material::record_made_water, letsgo_material::outer_water_look).chain().after(letsgo_material::swap))
-        .add_systems(
-            Update,
-            (
-                (story_bot::run, smoke::replay).chain(),
-                battle_screen::replay,
-                field_screen::replay,
-                ((help_screen::input, help_screen::over_screens, menu_sounds::update).chain(), hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, (bag_screen::controls, bag_screen::demo_sync).chain(), (escape_scene::drive, itemfinder_scene::drive, vs_seeker_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, (trainer_card::controls, fame_screen::demo, fame_screen::controls, town_map_screen::controls, hall_of_fame_screen::controls).chain(), pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, (launcher::controls, launcher::title_cry).chain(), welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
-                (slice_start::update, slice_start::auto).chain(),
-                (battle_screen::controls, field_screen::send_in, scripted_battle::drive, teachy_tv_battle::drive, after_catch::drive, after_catch::effects, battle_director::run).chain(),
-                (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), slot_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),
-                field_screen::update,
-                roaming::update,
-                persistence::update,
-                presentation::rebuild.run_if(title_gate::world_may_start),
-                presentation::animate,
-                presentation::effects,
-                (battle_stage::update, battle_stage::clear_strip, battle_stage::lens_pieces.after(battle_stage::camera), battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, battle_stage::backdrop, billboard::follower_board, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model, battle_stage::shade_ball).chain(),
-                presentation::sway,
-                models::update,
-                (music::update, sound_device::output).chain(),
-                hud,
-                (battle_screen::draw, battle_screen::log_box_fit, battle_screen::forget_panel, level_up_panel::draw, battle_screen::caught_mark, battle_screen::cards, battle_screen::chooser_hint, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
-                (
-                    font_safe_text,
-                    font_safe_spans,
-                    // After every system that shows or hides UI panels, before the capture.
-                    screenshot_without_ui.run_if(|| std::env::args().any(|a| a == "--no-hud")),
-                    capture_frame,
-                )
-                    .chain(),
-            )
-                .chain(),
-        )
+        .add_systems(Update, frame_chain())
         .run();
     // The game ended by itself: no marker is left for the next start to find.
     firered_native_prototype::crash_log::clear_running(&base);
+}
+/// The frame's systems in the order they run. Its own function so that a test can initialise the schedule with no window: a
+/// system ordered against its own place in the chain stops the game at its first frame.
+fn frame_chain() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
+    (
+        (story_bot::run, smoke::replay).chain(),
+        battle_screen::replay,
+        field_screen::replay,
+        ((help_screen::input, help_screen::over_screens, menu_sounds::update).chain(), hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, (bag_screen::controls, bag_screen::demo_sync).chain(), (escape_scene::drive, itemfinder_scene::drive, vs_seeker_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, (trainer_card::controls, fame_screen::demo, fame_screen::controls, town_map_screen::controls, hall_of_fame_screen::controls).chain(), pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, (launcher::controls, launcher::title_cry).chain(), welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
+        (slice_start::update, slice_start::auto).chain(),
+        (battle_screen::controls, field_screen::send_in, scripted_battle::drive, teachy_tv_battle::drive, after_catch::drive, after_catch::effects, battle_director::run).chain(),
+        (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), slot_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),
+        field_screen::update,
+        roaming::update,
+        persistence::update,
+        presentation::rebuild.run_if(title_gate::world_may_start),
+        presentation::animate,
+        presentation::effects,
+        (battle_stage::update, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, battle_stage::lens_pieces, battle_stage::backdrop, billboard::follower_board, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model, battle_stage::shade_ball).chain(),
+        presentation::sway,
+        models::update,
+        (music::update, sound_device::output).chain(),
+        hud,
+        (battle_screen::draw, battle_screen::log_box_fit, battle_screen::forget_panel, level_up_panel::draw, battle_screen::caught_mark, battle_screen::cards, battle_screen::chooser_hint, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
+        (
+            font_safe_text,
+            font_safe_spans,
+            // After every system that shows or hides UI panels, before the capture.
+            screenshot_without_ui.run_if(|| std::env::args().any(|a| a == "--no-hud")),
+            capture_frame,
+        )
+            .chain(),
+    )
+        .chain()
 }
 fn input(
     keys: Res<ButtonInput<KeyCode>>,
@@ -3048,6 +3050,17 @@ fn font_safe_text(mut q: Query<&mut Text, Changed<Text>>) {
 #[cfg(test)]
 mod test_run_tests {
     use super::{TEST_FLAGS, test_run};
+
+    /// The game once stopped at its first frame: a system of the frame's chain was also ordered after one that the chain puts behind
+    /// it. No suite ran the schedule, so nothing saw it.
+    #[test]
+    fn the_frame_s_chain_of_systems_can_be_put_in_order() {
+        let mut schedule = bevy::ecs::schedule::Schedule::new(bevy::app::Update);
+        schedule.add_systems(super::frame_chain());
+        if let Err(e) = schedule.initialize(&mut bevy::ecs::world::World::new()) {
+            panic!("the frame's schedule cannot be built: {e:?}");
+        }
+    }
 
     #[test]
     fn every_test_flag_makes_a_silent_test_run_and_play_does_not() {
