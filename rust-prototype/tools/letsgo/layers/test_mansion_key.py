@@ -133,8 +133,7 @@ def test_the_story_walk_goes_in_to_the_key_and_out():
 @MADE
 def test_with_a_flag_a_floor_the_key_s_presses_are_3f_then_lewis_s_then_the_north_statue():
     _, floors, _ = mansion()
-    if len({f["flag"] for f in floors.values()}) < 4:
-        pytest.skip("the four floors hold one flag")
-    there = walk.walk(os.environ["FIRERED_MADE_WORLD"])[0]
+    assert {short(floors, z): f["flag"] for z, f in floors.items()} == {"1f": 0x26c, "2f": 0x0D2, "3f": 0x0D3, "b1f": 0x0D4}
+    there = walk.walk(os.environ["FIRERED_MADE_WORLD"], walk.SCENE)[0]
     presses = [(short(floors, state[0]), state[1]) for what, _, state in there if what == "press"]
     assert presses == [("3f", (20, 7)), ("b1f", (24, 28)), ("b1f", (27, 7))]
