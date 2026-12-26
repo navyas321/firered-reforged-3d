@@ -550,6 +550,41 @@ def gate_faults(maps, zones, layers):
             if theirs is not None and not ident.startswith("trigger:") and (place, ident) not in doors]
 
 
+def switch_faults(maps, zones, layers):
+    """One line for each thing a way in of a place reaches on the made world, with its switch gates as that state shuts them (every
+    switch at its start, then each one pressed), that FireRed does not reach in that state: that state's gate parts nothing."""
+    out, everything = [], {a for _, adds in STAGES for a in adds}
+    for layer in layers:
+        name, place = layer["firered"], maps.get(layer["firered"])
+        flags = sorted({o["flag"] for g in layer.get("gates", []) for o in g.get("opens", []) if "flag" in o})
+        if not place or not flags:
+            continue
+        back = {(n[2], n[3]): (n[0], n[1]) for n in layer.get("named", [])}
+        for pressed in (None, *flags):
+            open_now = lambda g: all((o["flag"] == pressed) == o["set"] for o in g.get("opens", []) if "flag" in o)
+            ours_shut = {tuple(c) for g in layer["gates"] if g.get("opens") and not open_now(g) for c in g["cells"]}
+            every = {tuple(c) for g in layer["gates"] for c in g["cells"]}
+            fr_grids, fr_edges, fr_events = fr_world({name: place}, {}, everything)
+            walked, ledges = fr_grids[name]
+            fr_grids[name] = ((walked | {back[c] for c in every if c in back}) - {back[c] for c in ours_shut if c in back}, ledges)
+            mine = [x for x in layers if x["zone"] == layer["zone"]]
+            grids, edges, events = plan_world(maps, {layer["zone"]: zones[layer["zone"]]}, mine, everything)
+            floor, drops = grids[layer["zone"]]
+            grids[layer["zone"]] = (floor - ours_shut, drops)
+            for w in place.get("warps", []):
+                way = "warp:%d,%d" % tuple(w["at"])
+                if way not in layer["cells"]:
+                    continue
+                theirs = reach(fr_grids, {name: [e for e in fr_edges.get(name, []) if e[1] == name]}, [(name, tuple(w["at"]))])
+                ours = reach(grids, edges, [(layer["zone"], tuple(layer["cells"][way]))])
+                early = sorted(i for (p, i), (a, c) in events.items() if p == name and met(ours, a, c)
+                               and (p, i) in fr_events and not met(theirs, *fr_events[(p, i)]))
+                if early:
+                    state = "no switch pressed" if pressed is None else "switch %d pressed" % pressed
+                    out.append("GAME FAULT gate parts nothing: %s from %s, %s: %s" % (name, way, state, " ".join(early)))
+    return out
+
+
 if __name__ == "__main__":  # python held.py <world folder> <data folder>
     import sys
 
@@ -558,6 +593,8 @@ if __name__ == "__main__":  # python held.py <world folder> <data folder>
     _, maps, zones, layers = things.read(sys.argv[1], sys.argv[2])
     found = gate_faults(maps, zones, layers)
     print("\n".join(found + ["gate walked round: %d" % len(found)]))
+    parts = switch_faults(maps, zones, layers)
+    print("\n".join(parts + ["gate parts nothing: %d" % len(parts)]))
 
 
 def live_cells(maps, gates, held):
