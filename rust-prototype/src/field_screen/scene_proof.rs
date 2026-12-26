@@ -2583,6 +2583,17 @@ fn a_battle_won_by_a_walk_s_own_key_counts_as_fought() {
     assert!(!battle_on(&app) && FOUGHT.get());
 }
 #[test]
+fn a_cell_a_walk_goes_through_is_one_it_has_got_to() {
+    let (mut app, _dir) = super::tower_tests::rig("pokemon_tower_3f", Cell(0, 0), false, &[]);
+    TROD.with_borrow_mut(|trod| trod.clear());
+    for cell in [Cell(4, 4), Cell(5, 4), Cell(4, 4)] {
+        super::tower_tests::at(&mut app, cell);
+        key(&mut app, None, false, false);
+    }
+    assert!(trodden("pokemon_tower_3f", Cell(5, 4)), "gone through and left again");
+    assert!(!trodden("pokemon_tower_3f", Cell(6, 4)) && !trodden("pallet", Cell(5, 4)));
+}
+#[test]
 fn a_walk_that_sets_the_repel_count_has_used_the_repel_it_holds() {
     let data = firered_native_prototype::core::Data::source();
     let mut state = firered_native_prototype::core::State::new(&data, 1, 2);
@@ -2750,6 +2761,19 @@ fn tick(app: &mut App, input: Input) {
 thread_local! {
     /// A battle was won in the walk in hand: one begun and won inside one line is over before the walk looks again.
     static FOUGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The cells the walk in hand has stood on, by map: `goal not` is asked of every one, not of the last alone.
+    static TROD: std::cell::RefCell<std::collections::HashSet<(String, Cell)>> = std::cell::RefCell::new(Default::default());
+}
+
+fn tread(app: &App) {
+    let game = &app.world().resource::<Simulation>().game;
+    let at = (game.map.clone(), game.position);
+    TROD.with_borrow_mut(|trod| trod.insert(at));
+}
+
+/// The walk in hand has stood on that cell.
+fn trodden(map: &str, cell: Cell) -> bool {
+    TROD.with_borrow(|trod| trod.contains(&(map.to_owned(), cell)))
 }
 
 /// One tick of the player and one frame of the field; a battle that is open is won.
@@ -2758,8 +2782,11 @@ fn key(app: &mut App, direction: Option<Cell>, interact: bool, press: bool) {
         FOUGHT.set(true);
         end_battle(app, 0);
     }
+    tread(app);
     tick(app, Input { direction, run: false, interact });
+    tread(app);
     run_frame(app, press);
+    tread(app);
 }
 
 /// What holds a scene that does not end, so that the next step is read and not guessed.
@@ -3023,6 +3050,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
         clear_the_road(&mut session.state.events, meets_one);
     }
     FOUGHT.set(false);
+    TROD.with_borrow_mut(|trod| trod.clear());
     let before = events(&app);
     let place = |app: &App| {
         let game = &app.world().resource::<Simulation>().game;
@@ -3186,7 +3214,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                 }
             }
             Goal::Off(name) => at.0.starts_with(name.as_str()).then(|| format!("he stands still at {} {},{}", at.0, at.1 .0, at.1 .1)),
-            Goal::Not(map, cell) => (at.0 == *map && at.1 == *cell).then(|| format!("he got to {map} {},{}, which is to be shut", cell.0, cell.1)),
+            Goal::Not(map, cell) => trodden(map, *cell).then(|| format!("he got to {map} {},{}, which is to be shut", cell.0, cell.1)),
         };
         if let Some(why) = short {
             return End::Failed(format!("the goal is not reached: {why}"));
