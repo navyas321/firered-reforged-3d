@@ -8,7 +8,7 @@ import sys
 
 import numpy as np
 
-from . import furniture, gfbcol, grid, made_fog, moved, placing, searocks, source, spots, zones
+from . import furniture, gfbcol, grid, haze, moved, placing, searocks, source, spots, zones
 
 WAVE0 = ('town001', 'road001', 't001r0101', 't001r0102', 't001r0201', 't001r0301')
 START = 't001r0102'                                     # the bedroom: a walk of the world alone begins here
@@ -175,7 +175,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
     doors = {name: [d for d in ways if d['to'] in wanted] for name, ways in doors.items()}
     joined = {name: [j for j in ways if j['to'] in wanted] for name, ways in joined.items()}
     lights = source.lights(romfs)
-    hazes = made_fog.rows()
+    hazes = haze.rows()
     for name in wanted:
         g, f = grids[name], frames[name]
         cells, kinds, floor_rows = grid.write_rows(g, walked[name])
@@ -193,7 +193,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             'grass': sorted([list(c) for c in g['grass'] if c in walked[name]]),
             **({'water_kind': water} if (water := water_of(meshes[name][0])) else {}),      # whose arena a battle on its water takes (arenas.py)
             **({'effects': found} if (found := placing.effects(lists.get(name, {}).get(placing.EFFECTS, []), f['origin'])) else {}),
-            **({'fog': fog} if (fog := made_fog.zone_fog(placing.fog(lists.get(name, {}).get(placing.FOG, []), f['origin']), name, f['width'], f['height'], hazes)) else {}),
+            **({'fog': fog} if (fog := haze.zone_fog(placing.fog(lists.get(name, {}).get(placing.FOG, []), f['origin']), name, f['width'], f['height'], hazes)) else {}),
             **({'sounds': heard} if (heard := placing.sounds(lists.get(name, {}).get(placing.SOUNDS, []), f['origin'])) else {}),
             **({'cameras': views} if (views := placing.cameras(lists.get(name, {}).get(placing.CAMERAS, []), f['origin'], walked[name] | {tuple(c) for c in shut(name, g, walked[name])})) else {}),
             'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
