@@ -86,6 +86,24 @@ pub(super) struct Stood(pub String);
 #[derive(Component)]
 pub(super) struct ZoneLater(Handle<Scene>, bool);
 
+type Clips = std::collections::HashMap<std::path::PathBuf, (std::time::SystemTime, u64, Option<std::sync::Arc<super::scene_anim::SceneAnimData>>)>;
+
+/// The zone's own moving materials, read once and kept while the file stays as it is.
+fn clip_of(folder: &std::path::Path, zone: &str) -> Option<std::sync::Arc<super::scene_anim::SceneAnimData>> {
+    static KEPT: std::sync::LazyLock<std::sync::Mutex<Clips>> = std::sync::LazyLock::new(Default::default);
+    let path = folder.join("models").join(format!("{zone}.anim.json"));
+    let now = std::fs::metadata(&path).and_then(|m| Ok((m.modified()?, m.len()))).ok()?;
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((when, long, clip)) = kept.get(&path) && (*when, *long) == now {
+        return clip.clone();
+    }
+    let clip = std::fs::read_to_string(&path).ok().and_then(|text| {
+        super::scene_anim::parse(&text).map_err(|e| error!("zone {zone}: its animation: {e}")).ok().map(std::sync::Arc::new)
+    });
+    kept.insert(path, (now.0, now.1, clip.clone()));
+    clip
+}
+
 /// The pieces one frame gives their scenes; a zone's own model is the only thing in its frame.
 const ROOTS_A_FRAME: usize = 8;
 
@@ -266,9 +284,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     placed.iter_mut().filter(|p| p.file == model).for_each(|p| p.file = shaped.clone());
                     model = shaped;
                 }
-                let clip = std::fs::read_to_string(folder.join("models").join(format!("{zone}.anim.json"))).ok().and_then(|text| {
-                    super::scene_anim::parse(&text).map_err(|e| error!("zone {zone}: its animation: {e}")).ok().map(std::sync::Arc::new)
-                });
+                let clip = clip_of(folder, &zone);
                 let doors = leaves(folder, &zone, offset).unwrap_or_else(|e| {
                     error!("zone {zone}: its doors' leaves: {e}");
                     Vec::new()
@@ -850,6 +866,8 @@ pub(super) fn make_zones_ahead(mut c: Commands, ahead: Res<ZonesAhead>, scenes: 
 /// scene is ready (a door's leaf, a gate, the healing machine, a model that moves), which the crossing makes as before.
 fn can_wait(folder: &std::path::Path, zone: &str, offset: Cell, gates: &[Vec3]) -> Vec<firered_native_prototype::world_zone::Placed> {
     let model = format!("models/{zone}.glb");
+    // (read now, on the way to the border, so that the crossing finds it kept)
+    clip_of(folder, zone);
     let moves = folder.join("models").join(format!("{zone}.anim.json")).is_file();
     let mut stands: Vec<Vec3> = gates.to_vec();
     stands.extend(leaves(folder, zone, offset).unwrap_or_default().into_iter().map(|(at, _)| Vec3::from(at)));
