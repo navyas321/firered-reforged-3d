@@ -549,6 +549,8 @@ def lay_again(world, name, zone, rows, drawn):
     new = dict(zone, **(drawn or {}))
     if rows:
         new['cells'] = rows
+    if not new.get('source') and new.get('cells'):      # a place Let's Go lacks: its path to each way out, as make() lays it
+        new = way_open(new)
     if new != zone:
         write(os.path.join(world, 'zones', name + '.json'), json.dumps(new).encode())
     if new.get('kind') in skirt.OUTDOOR and new.get('cells'):
@@ -2630,18 +2632,45 @@ def way_cells(zone):
     return out
 
 
+WAY_REACH = 6      # how far from a way out its path is looked for
+
+
 def way_open(zone):
-    """`zone` with its path run on to every way out: a way's cell of lawn whose cell before is trodden takes that ground. Two round
-    bushes across Berry Forest's way in, the path ending short of it, read as shut (BUG-5e1a7bc4)."""
-    floor, kinds = zone.get('floor'), zone.get('floor_kinds', {})
+    """`zone` with its path run on to every way out: a way's cell of lawn takes the trodden ground nearest it over walked cells, and so does the
+    lawn between. Two round bushes across Berry Forest's way in, the path ending short of it, read as shut; Green Path's lay three cells
+    beside its ways into Pattern Bush (BUG-5e1a7bc4)."""
+    floor, kinds, cells = zone.get('floor'), zone.get('floor_kinds', {}), zone.get('cells')
     if not floor:
         return zone
     rows = [list(r) for r in floor]
+
+    def at(x, z):
+        return 0 <= z < len(rows) and 0 <= x < len(rows[z])
+
     for d in zone.get('doors', ()):
-        for x, z in d['cells'] if d.get('dir') else ():
+        for door in d['cells'] if d.get('dir') else ():
             dx, dz = WAY[d['dir']]
-            if 0 <= z - dz < len(rows) and 0 <= x - dx < len(rows[0]) and kinds.get(rows[z][x]) == 'grass' and kinds.get(rows[z - dz][x - dx]) in TRODDEN:
-                rows[z][x] = rows[z - dz][x - dx]
+            start = tuple(door)
+            if not at(*start) or kinds.get(floor[start[1]][start[0]]) != 'grass':
+                continue
+            seen, queue, found = {start: None}, [(start, 0)], None
+            for (x, z), far in queue:      # (the queue grows as it is read: nearest first, straight back from the way before sideways)
+                for near in ((x - dx, z - dz), (x - dz, z - dx), (x + dz, z + dx), (x + dx, z + dz)):
+                    if near in seen or not at(*near) or (cells and cells[near[1]][near[0]] != '.'):
+                        continue
+                    kind = kinds.get(floor[near[1]][near[0]])
+                    if kind in TRODDEN:
+                        found = (x, z), floor[near[1]][near[0]]
+                        break
+                    if kind == 'grass' and far + 1 < WAY_REACH:
+                        seen[near] = (x, z)
+                        queue.append((near, far + 1))
+                if found:
+                    break
+            cell, ground = found or (None, None)
+            while cell:
+                rows[cell[1]][cell[0]] = ground
+                cell = seen[cell]
     out = [''.join(r) for r in rows]
     return zone if out == list(floor) else dict(zone, floor=out)
 
@@ -2895,6 +2924,13 @@ def furniture_rows(zone):
     return list(rows) + list(zone.get('tiled_rows', ()))
 
 
+def given_way(zone, asked):
+    """`asked` (the layers' answers for the zone) without the ones a row of `zone` marked `replaces` stands for: FireRed's one cabinet over two
+    cells was two of the behaviour's shelves, each squeezed into its cell, and the row's own piece was dropped for them (BUG-5e1a7b85)."""
+    cells = {(cx, cz) for row in furniture_rows(zone) if row.get('replaces') for x, z, w, d in [row['cells']] for cx in range(x, x + w) for cz in range(z, z + d)}
+    return [a for a in asked if not (a[0] == 'act' and tuple(a[1]['cell']) in cells)]
+
+
 def furnished(zone, pieces, log, solid=None, held=()):
     """(pieces, files, shut cells they stand in) for an added room FireRed furnishes and Let's Go has no copy of (dress.json `furnished`): Let's Go's own things
     of the nearest rooms on FireRed's plan (R15). A row: `cells` [x, z, w, d], the FireRed cells the thing stands on (made no wider or deeper
@@ -2930,7 +2966,7 @@ def furnished(zone, pieces, log, solid=None, held=()):
         uri, used, _, _ = made
         room = (99 if row.get('wall') else d, w) if turn in (90, 270) else (w, 99 if row.get('wall') else d)      # for its own x and z
         if 'rule' in row:
-            sx, sz = (w, d) if kind == 'rug' else (1, 1)
+            sx, sz = (w, d) if kind == 'rug' else (min(w, d) * 0.85,) * 2 if kind == 'ball_mark' else (1, 1)
         else:
             sx, sz = (min(1, round(have / size, 4)) if size else 1 for have, size in zip(room, pieces.size[uri]))
         face = south_face(cells, x, z, furnished_cells(zone)) if row.get('wall') and zone.get('kind') == 'room' else z
@@ -2954,7 +2990,7 @@ def furnished(zone, pieces, log, solid=None, held=()):
     return out, files, taken
 
 
-FLAT = ('rug', 'floor_arrow', 'floor_switch')      # made by rule, and walked over
+FLAT = ('rug', 'ball_mark', 'floor_arrow', 'floor_switch')      # made by rule, and walked over
 WELL = 1.2      # cells: how deep the stair that goes down stands (its well is closed from there)
 
 
@@ -4018,7 +4054,9 @@ def counter_patch(worn):
         return None
     (_, settings, pictures), number, repeat = worn
     maps = [m for m in settings[number].get('maps', ()) if m.get('picture')]
-    name = next((m['picture'] for m in maps if m['slot'] == 'Col0Tex'), maps[0]['picture'] if maps else None)
+    # its colour picture, never a toon table or the depth buffer: the Tower's cap lists those first, and its top wore the shadow table's bands
+    maps = [m for m in maps if not m['slot'].endswith('ToonTable') and m['slot'] != 'DepthBuffer']
+    name = next((m['picture'] for slot in ('Col0Tex', 'Texture01') for m in maps if m['slot'] == slot), maps[0]['picture'] if maps else None)
     path = name and os.path.join(pictures.texdir, name + '.png')
     if not (path and os.path.isfile(path)):
         return None
@@ -5729,7 +5767,7 @@ class Maker:
                     shut_rows = marked
                 signs = any(what == 'act' and a['behavior'] in made_furniture.SIGNS for what, a in asked[name])
                 planted = planted_cells(placed_, world, own, list(triangles(own, zones[name]['origin']))) if signs and key else frozenset()
-                things, theirs = make_things(asked[name], zones[name], model if key else None, materials if key else None,
+                things, theirs = make_things(given_way(zones[name], asked[name]), zones[name], model if key else None, materials if key else None,
                                              pictures if key else None, pieces, world, log, planted)
                 placed_, used = placed_ + by_our_rule(things), used | theirs
                 zone = zones[name]
@@ -5750,7 +5788,7 @@ class Maker:
                     if tiles and zone.get('tiled_rows') != tiled['rows']:      # in the zone's file: a later stage reads the same rows
                         zones[name] = zone = dict(zone, tiled_rows=tiled['rows'])
                         write(os.path.join(world, 'zones', name + '.json'), json.dumps(zone).encode())
-                    by_layers = {tuple(a['cell']) for what, a in asked[name] if what == 'act' and a['behavior'] != COUNTER_BEHAVIOUR}
+                    by_layers = {tuple(a['cell']) for what, a in given_way(zone, asked[name]) if what == 'act' and a['behavior'] != COUNTER_BEHAVIOUR}
                     by_layers |= {tuple(c) for what, c in asked[name] if what == 'pc'}
                     by_layers |= {(c[0] + k, c[1]) for what, c in asked[name] if what == 'healer' for k in (0, 1)}
                     room, room_files, filled = furnished(zone, pieces, log, solid_rows, by_layers)

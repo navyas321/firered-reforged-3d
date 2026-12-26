@@ -1453,6 +1453,10 @@ def test_the_rock_behind_and_beside_a_cave_mouth_stands_as_tall_as_its_gate():
     assert not tops, 'a walk just north of the mass would be hidden behind it'
 
 
+def test_the_rock_by_a_cave_mouth_stays_under_the_gates_lid():
+    """A rock top a little over the gate's roof showed through it as a square of dirt (Three Isle Port). The piece's top is 2.35 over its walk."""
+    assert 2.0 < made_ground.GATE_ROCK < 2.35
+
 def test_a_flight_with_a_shut_cell_at_one_end_climbs_as_the_column_beside_it():
     """One Island: a sign stone stands at the head of one column of the steps before the Center; that column climbed a whole step more than
     its neighbours and the flight split in two, with a green gap between (BUG-5e1a7bc1)."""

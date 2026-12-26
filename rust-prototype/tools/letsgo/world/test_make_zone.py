@@ -6022,3 +6022,61 @@ def test_let_s_go_s_doorway_is_shaded_by_its_second_picture(tmp_path):
     glb = struct.pack('<4sII', b'glTF', 2, 28 + len(said) + len(body)) + struct.pack('<I4s', len(said), b'JSON') + said + struct.pack('<I4s', len(body), b'BIN\0') + body
     got = make_zone.shaded_by_mask(glb, str(tmp_path))
     assert struct.unpack('<8f', got[-48:-16]) == (0, 0, 0, 1, 0.5, 0.25, 1, 0) and got[:-48] == glb[:-48] and got[-16:] == glb[-16:]
+
+
+def test_trainer_tower_s_floor_marks_are_balls_not_mats():
+    """FireRed draws three Poke Balls on the lobby's floor; they were plain red mats (BUG-5e1a7b85)."""
+    tiles = [[0, 0, 0], [0, 0x2D3, 0]]
+    assert [r['rule'] for r in made_tiled.of_tiles(tiles, 'trainer_tower')['rows']] == ['ball_mark']
+    parts = made_gates.parts('ball_mark', 1)
+    assert all(y1 <= 0.02 and x0 ** 2 + z0 ** 2 <= 0.5 and x1 ** 2 + z1 ** 2 <= 0.5 for _, (x0, x1, _, y1, z0, z1) in parts), 'flat and round'
+    assert {c for c, _ in parts} == {'mark_top', 'mark_low', 'mark_band'} and 'ball_mark' in make_zone.FLAT
+    assert max(x1 for _, (_, x1, _, _, _, z1) in parts) - min(x0 for _, (x0, *_) in parts) > 0.9
+
+
+def test_lorelei_s_house_has_her_bed_cabinet_drawers_and_bookcase():
+    """FireRed's three pieces on her wall were five of one locker-like shelf, and she had no bed (BUG-5e1a7b85)."""
+    rows = [r for r in make_zone.furniture_rows(dict(zone='four_island_lorelei_house')) if 'part' in r]
+    by_cell = {(x, z): r['part'] for r in rows for x in range(r['cells'][0], r['cells'][0] + r['cells'][2]) for z in range(r['cells'][1], r['cells'][1] + r['cells'][3])}
+    named = [by_cell.get(c) for c in ((3, 1), (8, 1), (9, 1), (1, 2))]
+    assert None not in named and len(set(named)) == 4 and 'bed' in by_cell[(1, 2)], named
+    asked = [('act', dict(cell=[x, 1], behavior=b)) for x, b in ((3, 0x89), (8, 0x8B), (9, 0x81), (5, 0x97))] + [('pc', [2, 2])]
+    left = make_zone.given_way(dict(zone='four_island_lorelei_house'), asked)
+    assert left == asked[3:], 'a named piece stands alone on its cells; every other thing stays'
+def test_the_path_runs_on_to_a_way_out_that_it_passes_by():
+    """Green Path's ways into Pattern Bush: the path lay three cells west of the way in, lawn between (BUG-5e1a7bc4)."""
+    zone = dict(zone='z', kind='route', cells=['##..##', '#...##', '......', '######'],
+                floor=['      ', ' ggg  ', 'pgggg ', '      '], floor_kinds={'g': 'grass', 'p': 'path'},
+                doors=[dict(cells=[[3, 0]], dir='north', to='w')])
+    got = make_zone.way_open(dict(zone, floor=['   g  ', ' ggg  ', 'pgggg ', '      ']))['floor']
+    reached, left = set(), [(3, 0)]
+    while left:
+        x, z = left.pop()
+        if (x, z) not in reached and 0 <= z < len(got) and 0 <= x < len(got[z]) and got[z][x] == 'p':
+            reached.add((x, z))
+            left += [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)]
+    assert (0, 2) in reached and len(reached) == 6, got      # the way's cell to the path, one cell wide
+    far = dict(zone, floor=['   g  '] + [' ggg  ', 'ggggg ', '      '])
+    assert make_zone.way_open(far) is far, 'no trodden ground near: nothing is laid'
+
+
+def test_a_place_that_is_not_made_again_keeps_its_path_to_the_way_out(tmp_path):
+    """The reader writes every zone file anew: Bond Bridge's lawn came back across its way into Berry Forest (BUG-5e1a7bc4)."""
+    os.makedirs(tmp_path / 'zones')
+    zone = dict(zone='z', kind='route', cells=['.', '.'], floor=['g', 'p'], floor_kinds={'g': 'grass', 'p': 'path'},
+                doors=[dict(cells=[[0, 0]], dir='north', to='w')])
+    make_zone.lay_again(str(tmp_path), 'z', zone, None, None)
+    with open(tmp_path / 'zones' / 'z.json', encoding='utf-8') as f:
+        assert json.load(f)['floor'] == ['p', 'p']
+def test_a_made_top_s_patch_is_cut_from_the_material_s_colour_picture_never_its_toon_table(tmp_path):
+    """The Tower's cap material lists its toon tables first and its picture as Texture01: the patch was cut from the shadow table, and the
+    roof and the lobby's blocks wore dark bands like stands (BUG-5e1a7b85)."""
+    class Seen:
+        texdir = str(tmp_path)
+    table = Image.new('RGB', (64, 64), (40, 40, 40))      # plain at its top left
+    table.save(tmp_path / 'shadowtable.png')
+    colour = Image.new('RGB', (64, 64))
+    colour.putdata([(200, 200, 200) if x >= 48 and y >= 48 else ((x * 37 + y * 91) % 256,) * 3 for y in range(64) for x in range(64)])
+    colour.save(tmp_path / 'frame.png')
+    maps = [dict(picture='shadowtable', slot='ShadowToonTable'), dict(picture='frame', slot='Texture01')]
+    assert make_zone.counter_patch((('m', [dict(maps=maps)], Seen), 0, 1.0)) == (0.75, 0.75, 0.25)
