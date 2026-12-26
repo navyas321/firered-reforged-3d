@@ -1,0 +1,7 @@
+{
+  "id": "moves-child-size",
+  "areas": "all",
+  "changes": "A spark born of another takes its size from it where the move says so: CONFUSION's ring shows at the hit and LEECH SEED's glints no longer cover the field",
+  "gains": "moves whose sparks were drawn far too small or far too large",
+  "at": "2.2.2"
+}

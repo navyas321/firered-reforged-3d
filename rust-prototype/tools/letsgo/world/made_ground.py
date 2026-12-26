@@ -181,6 +181,44 @@ def components(cells):
     return out
 
 
+def tiered(tops, rock, south):
+    """`tops` {top cell: height} stood in FireRed's drawn order: a patch is over another where a column runs from it down to that one over
+    nothing but rock, a south-wall row ('S' in `south`) among it, and stands TOP over the highest top under it, never under its own height.
+    Patches a run of bare rock joins with no such column stand level, at the higher; so do two each over the other."""
+    patches = components(set(tops))
+    of = {cell: n for n, patch in enumerate(patches) for cell in patch}
+    over, level = set(), set()
+    for (x, z), n in of.items():
+        for dx, dz in ((1, 0), (0, 1)):
+            a, b, wall = x + dx, z + dz, False
+            while (a, b) in rock and (a, b) not in of:
+                wall = wall or bool(dz) and south[b][a] == 'S'
+                a, b = a + dx, b + dz
+            if (a, b) != (x + dx, z + dz) and of.get((a, b), n) != n:
+                (over if wall else level).add((n, of[a, b]))
+    group = list(range(len(patches)))
+
+    def top_of(n):
+        while group[n] != n:
+            n = group[n]
+        return n
+    for a, b in level:
+        if (a, b) not in over and (b, a) not in over:
+            group[top_of(a)] = top_of(b)
+    for a, b in over:
+        if (b, a) in over:
+            group[top_of(a)] = top_of(b)
+    high = {}
+    for n, patch in enumerate(patches):
+        high[top_of(n)] = max(high.get(top_of(n), tops[min(patch)]), tops[min(patch)])
+    for _ in patches:      # as many rounds as there are patches: a ring of three ends there too
+        for a, b in over:
+            a, b = top_of(a), top_of(b)
+            if a != b:
+                high[a] = max(high[a], round(high[b] + TOP, 4))
+    return {cell: high[top_of(n)] for cell, n in of.items()}
+
+
 def rock_field(zone):
     """({top cell: its height}, {face cell: (its height, the ground it wears)}) of a town's or a route's rock. A cell of the zone's `tops` is a
     top: flat, all that touch at one height, a course over the highest walk nearest any of them (a rock cell's own height). Every other rock
@@ -200,6 +238,8 @@ def rock_field(zone):
     for patch in components(top):
         high = round(max(heights[z][x] for x, z in patch) / 100 + TOP, 4)
         tops.update({cell: high for cell in patch})
+    if zone.get('south_walls') is not None:
+        tops = tiered(tops, rock, zone['south_walls'])
     face = rock - top
     stairs, falls = flights(zone), flights(zone, 'waterfall')
     near = lambda x, z: ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))

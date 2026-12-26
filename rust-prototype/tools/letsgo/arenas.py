@@ -86,7 +86,8 @@ def name_zones(world, table):
         name, kind = os.path.splitext(file)[0], zone.get('kind')
         ground = KINDS.get(kind, 'grass')
         if not zone.get('source'):
-            ground = next((g for word, g in NAMED if word in name), ground)
+            # a cave stays a cave: a ruin's hall is a house's (BUG-5e1a7bb0)
+            ground = next((g for word, g in NAMED if word in name and not (kind == 'cave' and g == 'ruins')), ground)
         if zone.get('sky') and ground == 'cave':      # HO-OH's summit: open ground under the sky, never a cave's dark ring
             ground = 'mountain' if 'mountain' in table else 'grass'
         fallback = table.get(ground)
