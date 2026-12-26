@@ -62,27 +62,29 @@ fn body_measure(height: f32) -> f32 {
 }
 use std::collections::HashMap;
 
-/// The user's mouth and head as its model names them, held where they stood at the look's first frame.
+/// Both Pokemon's points as their models name them, held where they stood at the look's first frame.
 #[derive(Default)]
 pub(super) struct HeldHead {
     look: Option<u32>,
-    at: [Option<Vec3>; 2],
+    at: [[Option<Vec3>; 16]; 2],
 }
 
 impl HeldHead {
-    /// `named`: the model's points as they stand now; taken at a look's first frame only.
-    fn hold(&mut self, serial: u32, named: [Option<Vec3>; 16]) {
+    /// `named`: the two models' points as they stand now; taken at a look's first frame only.
+    fn hold(&mut self, serial: u32, named: [[Option<Vec3>; 16]; 2]) {
         if self.look != Some(serial) {
-            (self.look, self.at) = (Some(serial), [named[2], named[6]]);
+            (self.look, self.at) = (Some(serial), named);
         }
     }
-    fn point(&self, node: u32) -> Option<Vec3> {
-        match node {
-            2 => self.at[0],
-            6 => self.at[1],
-            _ => None,
-        }
+    fn point(&self, who: usize, node: u32) -> Option<Vec3> {
+        self.at[who.min(1)].get(node as usize).copied().flatten()
     }
+}
+
+/// Where a camera takes a point to be: the model's own point of that number where it names one, so that a camera and an effect
+/// that name one Pokemon and number are measured from one point.
+fn still_at(held: &HeldHead, who: usize, node: u32, spot: Vec3, side: usize, height: f32) -> Anchor {
+    anchor_at(spot, side, height, node, held.point(who, node))
 }
 
 /// Where a Pokemon's points are counted from when the model names none.
@@ -605,14 +607,13 @@ pub(super) fn draw(
         }
         at
     };
-    // A camera is placed by the points that hold still: one that rode a head's idle motion would sway. The user's mouth and
-    // head are the model's own, as they stood at the look's first frame.
-    held.hold(look.serial, points[0]);
+    // A camera is placed by the points that hold still: one that rode a head's idle motion would sway. A model's own points
+    // are taken as they stood at the look's first frame.
+    held.hold(look.serial, [points[0], points[1].map(|own| unpushed(own, by))]);
     let still = |who: usize, node: u32| {
         let who = who.min(1);
         let node = node & !made_move::AHEAD;
-        let own = held.point(node).filter(|_| who == 0);
-        anchor_at(hovering(layout.battler(sides[who]), floats[who], node), sides[who], heights[who], node, own)
+        still_at(&held, who, node, hovering(layout.battler(sides[who]), floats[who], node), sides[who], heights[who])
     };
     // The pace and lean of the two Pokemon (the others keep their own), and the trainers out of sight.
     let stage = m.stage(frame, anchor);
@@ -894,7 +895,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let light = emitter.light.as_ref().filter(|_| emitter.mesh.is_some());
         // The shift now, in shares of the picture, where the worn picture only shifts it.
         let push: [f32; 2] = emitter.shift.map_or([0., 0.], |own| own.map(|v| v * s.bend));
-        let own = strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || emitter.mesh.is_some() && !(emitter.sphere.is_empty() && emitter.ice.is_empty()) || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || stated || soft > 0. || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        let own = strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || emitter.mesh.is_some() && !(emitter.sphere.is_empty() && emitter.ice.is_empty()) || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || stated || soft > 0. || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some() || emitter.order != 0 || emitter.picture_power > 0.) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -935,14 +936,14 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let turn = Vec4::new(f32::from(stands[12]) / 64., f32::from(stands[13]) / 64., f32::from(stands[14]) / 64., 0.);
                     let [across, down] = picture.third_wraps();
                     let third_wrap = under.map_or(Vec4::ZERO, |t| Vec4::new(across, down, t.joined(), t.joined_colour()));
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if emitter.ice.len() == 4 { 4. } else if light.is_some() { 3. } else { f32::from(combine as u8) }, f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none())) + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), 0.), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), 0.), places: at_second(places) + Vec4::new(0., 0., emitter.mesh.as_ref().map_or(0., |_| sphere_place(&emitter.sphere)), 0.), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if emitter.ice.len() == 4 { 4. } else if light.is_some() { 3. } else { f32::from(combine as u8) }, f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none())) + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), 0.), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., emitter.mesh.as_ref().map_or(0., |_| sphere_place(&emitter.sphere)), 0.), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap };
                     TwoColour { particle, picture: image, worn, shine, last, through: s.through, blend: s.blend, depth: depth.clone(), order: 0. }
             };
             let mut part = 0;               // an ordered part's number among its file's and emitter's
-            let material = if s.file_place.is_none() && cover.is_none() {
+            let material = if s.file_place.is_none() && cover.is_none() && emitter.order == 0 {
                 made.two.entry(state.clone()).or_insert_with(|| twos.add(build())).clone()
             } else {
-                let order = order_bias(camera, s.file_place, cover, s.emitter, place.translation);
+                let order = order_bias(camera, s.file_place, cover, s.emitter, place.translation) + said_bias(emitter.order);
                 // (to the millimetre: a material is rewritten only where it changes)
                 let at = (order * 1000.).round() as i32;
                 let nth = ordered.entry((s.file.clone(), s.emitter)).or_default();
@@ -972,7 +973,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                 at.7 |= 128;
                 let mut own = twos.get(&material).cloned().expect("the material just made");
                 own.particle.added.x = 6.;
-                if s.file_place.is_none() {
+                if s.file_place.is_none() && emitter.order == 0 {
                     return made.two.entry(at).or_insert_with(|| twos.add(own)).clone();
                 }
                 // An ordered part's floor holds that part's order: its own entry, rewritten as the part's is.
@@ -1084,6 +1085,12 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
     }
 }
 
+/// What is added to a part's view depth for the order number its renderer says: the lower number is drawn later, whatever
+/// the distance between the two (Unity's sorting fudge).
+fn said_bias(order: i32) -> f32 {
+    -(order as f32) * 100.
+}
+
 /// What is added to a part's view depth so that it is drawn in its file's turn. A card of added light listed after a part that
 /// covers (`cover`, `nearest_cover`) is drawn over that part's nearest card, the later listed the nearer. A file that holds a stretched mesh is ordered as a whole, at the
 /// view depth of the place it stands at, 0.01 m toward the lens for each emitter number (lower numbers first). The tubes' own places
@@ -1143,6 +1150,13 @@ mod tests {
     /// HYPER BEAM's hit shot: the tubes' own places are behind the lens, the glow's on the target; the file's place orders both.
     /// HYPER BEAM's burst: its file lists the light (`flash`, added) after the smoke that covers, and Let's Go lays it over the
     /// clouds. By distance alone the clouds nearer the lens hid it.
+    /// FLAME WHEEL's black band (-5) is laid over its gold one (-1): the lower number the renderer says is drawn later.
+    #[test]
+    fn of_two_parts_at_one_place_the_lower_order_number_is_drawn_over() {
+        assert!(super::said_bias(-5) > super::said_bias(-1) && super::said_bias(-1) > super::said_bias(0));
+        assert_eq!(super::said_bias(0), 0., "a part that says none stands where its distance puts it");
+    }
+
     #[test]
     fn an_added_card_listed_after_a_covering_part_is_drawn_over_it() {
         let camera = Transform::from_xyz(0., 1., 6.).looking_at(Vec3::new(0., 1., 0.), Vec3::Y);
@@ -1346,16 +1360,56 @@ mod tests {
         let mut named = [None; 16];
         (named[2], named[6], named[5]) = (Some(mouth), Some(head), Some(Vec3::ONE));
         let mut held = HeldHead::default();
-        held.hold(1, named);
-        assert_eq!((held.point(2), held.point(6)), (Some(mouth), Some(head)));
-        assert_eq!(held.point(5), None, "the middle stays a share of the height");
+        held.hold(1, [named, [None; 16]]);
+        assert_eq!((held.point(0, 2), held.point(0, 6)), (Some(mouth), Some(head)));
+        assert_eq!(held.point(0, 5), Some(Vec3::ONE), "every number the model names is held, as the effects stand on it");
         named[2] = Some(mouth + Vec3::Y * 0.2);
-        held.hold(1, named);
-        assert_eq!(held.point(2), Some(mouth), "the same look: it rode the idle");
-        held.hold(2, named);
-        assert_eq!(held.point(2), Some(mouth + Vec3::Y * 0.2), "a new look takes the point anew");
-        held.hold(3, [None; 16]);
-        assert_eq!(held.point(2), None, "a model that names none keeps the share and its hover");
+        held.hold(1, [named, [None; 16]]);
+        assert_eq!(held.point(0, 2), Some(mouth), "the same look: it rode the idle");
+        held.hold(2, [named, [None; 16]]);
+        assert_eq!(held.point(0, 2), Some(mouth + Vec3::Y * 0.2), "a new look takes the point anew");
+        held.hold(3, [[None; 16]; 2]);
+        assert_eq!(held.point(0, 2), None, "a model that names none keeps the share and its hover");
+    }
+
+    /// SNORLAX's front point is 0.79 ahead of where it stands and 0.9 up, half its height is 1.01 up and 0 ahead.
+    #[test]
+    fn a_camera_placed_by_the_targets_front_is_measured_from_the_models_own_front_point() {
+        use super::HeldHead;
+        use bevy::prelude::Vec3;
+        let front = Vec3::new(0., 0.897, 0.79);
+        let mut named = [None; 16];
+        named[5] = Some(front);
+        let mut held = HeldHead::default();
+        held.hold(1, [[None; 16], named]);
+        assert_eq!((held.point(1, 5), held.point(0, 5)), (Some(front), None));
+    }
+
+    #[test]
+    fn a_camera_and_an_effect_on_one_node_stand_on_one_point() {
+        use super::{anchor_at, still_at, HeldHead};
+        use bevy::prelude::Vec3;
+        let (spot, front) = (Vec3::new(1., 0., 4.), Vec3::new(1., 0.897, 3.21));
+        let mut named = [None; 16];
+        named[5] = Some(front);
+        let mut held = HeldHead::default();
+        held.hold(1, [[None; 16], named]);
+        let effect = anchor_at(spot, 1, 2.03, 5, Some(front));
+        assert_eq!(still_at(&held, 1, 5, spot, 1, 2.03).pos, effect.pos);
+        assert_eq!(still_at(&held, 1, 0, spot, 1, 2.03).pos, spot.to_array(), "the ground stays where the Pokemon stands");
+    }
+
+    #[test]
+    fn a_held_point_keeps_still_while_its_bone_moves() {
+        use super::HeldHead;
+        use bevy::prelude::Vec3;
+        let mut named = [None; 16];
+        named[5] = Some(Vec3::ONE);
+        let mut held = HeldHead::default();
+        held.hold(1, [[None; 16], named]);
+        named[5] = Some(Vec3::ONE * 2.);
+        held.hold(1, [[None; 16], named]);
+        assert_eq!(held.point(1, 5), Some(Vec3::ONE));
     }
 
     /// A particle's picture is drawn far larger than its pixels: read with the loader's own default (nearest) its edges are steps.

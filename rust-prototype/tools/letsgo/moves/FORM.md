@@ -76,6 +76,7 @@ A reader passes over keys and kinds it does not know.
 | `particle_place` | handle, who, node, pos, rate, ease, `by_size` | where it stands or travels to. `by_size` 1 (word 7, a model's place too): `pos` and the set's scale are times that body's height |
 | `particle_move` | handle, pos, relative, ease | to a position: on from where it stands (`relative`), else in the field. Brilliant Diamond's `ParticleMovePosition`; Let's Go's 0x39 is taken for its twin by its layout, that of `model_move` (likely) |
 | `particle_scale`, `particle_turn` | handle, scale or rot, relative, ease | |
+| `particle_turn_offset` | handle, rot, relative, ease | degrees added to the set's turn, from the offset before it, over the step's span (a reading) |
 | `particle_turn_to`, `particle_follow`, `particle_shake` | handle and as above | it faces, follows, shakes. A `particle_follow` also carries `whom` (0 the user, 1 the target): a set with no place of its own stands at that one's point `node`, `offset` beside it |
 | `model` | handle, file | an effect model starts |
 | `model_place`, `model_move`, `model_scale`, `model_turn`, `model_visible` | handle and as the particle's | |
@@ -147,7 +148,10 @@ not give, or the reader does not know in that game, is left out.
 | `spin_across` | a mesh's spin about x and y, `[[a frame, by chance], [the same]]` (read; the player does not turn by it yet) |
 | `blend` | how the picture is laid on: `over`, `add`, `subtract`, `screen`, `multiply` |
 | `bright` | the colour is multiplied by this (Let's Go: likely) |
-| `shape`, `arc` | born in a `point`, on a `circle`, in a `disc`, on a `sphere`, in a `ball`, on a `cylinder`, in a `drum`, on a `box`, in a `block`, on a `line` or `rectangle` (Brilliant Diamond also `hemisphere`, `cone`, `donut`), a `mesh`; `arc` radians of the round ones, when not the whole way, and `arc_from` the angle it starts at (none: straight ahead) |
+| `order` | Brilliant Diamond: the renderer's sorting number; of one file's parts the lower one is drawn over; left out at 0 |
+| `picture_power` | Brilliant Diamond: the picture's colour is raised to this before the two colours meet (`_TexRgbPowRef`, a reading from the name) |
+| `shape`, `arc` | born in a `point`, on a `circle`, in a `disc`, on a `sphere`, in a `ball`, on a `cylinder`, in a `drum`, on a `box`, in a `block`, on a `line` or `rectangle` (Brilliant Diamond also `hemisphere`, `cone`, `donut`), a `mesh`, at its `points`; `arc` radians of the round ones, when not the whole way, and `arc_from` the angle it starts at (none: straight ahead) |
+| `points` | Brilliant Diamond's shape mesh, born at its vertices: each [x, y, z, nx, ny, nz], units from the emitter and the way it flies (radius 1); each particle takes one by chance |
 | `angle`, `length`, `hollow`, `tilt` | Brilliant Diamond's `cone`: radians its sides lean from its axis (+z), units it is filled along the axis, the share of the radius in from the edge that is empty, the shape's own turn in radians (z, then x, then y). Let's Go: `tilt` is a move emitter's own turn (0x788), its `direction` turned with it |
 | `rotation`, `rotation_random`, `spin` | Brilliant Diamond: radians at birth, the share it may fall short, radians a frame |
 | `turn_random` | Let's Go: each particle starts turned by up to this many radians |
