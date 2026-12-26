@@ -772,8 +772,11 @@ mod tests {
     #[test]
     fn the_things_importer_makes_what_the_table_names() {
         let source = std::fs::read_to_string("tools/letsgo/import_letsgo_things.py").unwrap();
-        let listed = source.split("THINGS = [").nth(1).and_then(|r| r.split(']').next()).unwrap();
-        let mut made: Vec<&str> = listed.split('(').skip(1).filter_map(|r| r.split('\'').nth(1)).collect();
+        // THINGS, and SHIPS: the ferry is a row of the table, the liner is the ship the S.S. Anne's screen sails.
+        let mut made: Vec<&str> = ["THINGS = [", "SHIPS = ["].iter().flat_map(|head| {
+            let listed = source.split(head).nth(1).and_then(|r| r.split(']').next()).unwrap();
+            listed.split('(').skip(1).filter_map(|r| r.split('\'').nth(1))
+        }).filter(|name| *name != "liner").collect();
         made.sort();
         let mut named: Vec<&str> = table().kinds.values().filter_map(|r| r.object.as_deref()).collect();
         named.sort();
