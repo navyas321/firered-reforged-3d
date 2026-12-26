@@ -304,6 +304,30 @@ def test_a_row_may_say_where_a_named_cell_lies_on_the_zone():
     assert walks.lay(found, fr, zone, plan, rows=[{"named": [3, 3], "to": [6, 4]}]).named == [[3, 3, 6, 4], [5, 3, 3, 1]]
 
 
+def test_a_boat_sails_its_own_steps_from_where_it_is_set():
+    """Cinnabar's SEAGALLOP was given ends on the road: a boat is on the water, and the game plays its steps as written."""
+    fr = place(npcs=[{"local_id": 1, "at": [3, 3], "graphics": "OBJ_EVENT_GFX_SEAGALLOP"}])
+    plan = anchors.Anchored({"npc:1": (3, 3)}, {}, [])
+    zone = {"walked": {(x, z) for x in range(12) for z in range(12)}, "spots": []}
+    found = walks.Found([{"actor": 1, "movement": 1, "label": "Sail", "kind": "straight", "steps": ["left", "left"], "ends": [((7, 3), (5, 3))]}], [])
+    assert walks.lay(found, fr, zone, plan).walks[0]["ends"] == []
+
+
+def test_cinnabar_s_boat_lies_on_the_water_east_of_the_walk_that_boards_it():
+    """The boat was set on land behind the Gym's sign and the two walked west along the road and vanished there. The sea east of the Gym
+    is from x 29 (road020_2), the zone's last walked column x 28: the boat sails five cells left and both walk to the shore beside it."""
+    with open(os.path.join(os.path.dirname(__file__), "rows", "town009.json"), encoding="utf-8") as f:
+        rows = json.load(f)["rows"]
+    set_at = {tuple(r["named"]): tuple(r["to"]) for r in rows if "named" in r}
+    assert set(set_at) == {(30, 8), (30, 12)}, "both places FireRed sets the boat"
+    moored = {(x - 5, z) for x, z in set_at.values()}
+    ends = {(r["walk"].split("Movement_")[1], r["actor"]): tuple(r["to"]) for r in rows if "walk" in r}
+    boarding = [end for (label, actor), end in ends.items() if "BoardBoat" in label]
+    assert len(boarding) == 4
+    for x, z in boarding:
+        assert x == 28 and any(bx == 29 and abs(bz - z) <= 1 for bx, bz in moored), (x, z)
+
+
 def test_the_made_cottages_rows_lay_firereds_machines_on_lets_gos_doors():
     """Let's Go's doors have their middles at x 6 and x 10; BILL the Pokemon, two cells under the right one, walks straight into it."""
     with open(os.path.join(os.path.dirname(__file__), "rows", "r025r0101.json"), encoding="utf-8") as f:

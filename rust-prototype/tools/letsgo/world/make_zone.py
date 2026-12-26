@@ -1917,6 +1917,16 @@ def computer(pieces, x, z, floor, turn=0, beside=None):
 SIGN = 0x87      # FireRed's behaviour of a sign that is read (made_furniture.FROM: its board)
 
 
+def things_in(world, zone, cell):
+    """Where layers/<zone>.json draws FireRed's things (`shown`) within `cell`."""
+    path = os.path.join(world, 'layers', str(zone) + '.json')
+    if not (world and os.path.isfile(path)):
+        return []
+    with open(path, encoding='utf-8') as f:
+        layer = json.load(f)
+    return [at for each in [layer] + layer.get('also', []) for at in each.get('shown', {}).values() if (int(at[0]), int(at[2])) == cell]
+
+
 def asked_of(world, zone):
     """[(what, cell)] that layers/<zone>.json asks to be made: `stands` (cells), `doors_made` ({cell, to, event}), `pc` ({cell, from}
     or null), `gates`, and of the zone's every place (`also`) its `acts`, `blocked` ({cell, what}), `grass` (cells) and `land` (cells of water to be made ground) rows."""
@@ -4326,6 +4336,8 @@ def made_blocked(rows, zone, pieces, log, hops=None):
                 out.append(dict(model=uri, at=[x + 0.5, round(height(x, z) - pieces.low.get(uri, 0) * scale, 4), z + 0.5], turn=(x + z) % 4 * 90, scale=[scale] * 3))
                 files.update([uri, *used])
                 continue
+        if what == 'wall' and row.get('rim'):      # unseen.rims: Let's Go's ledge is seen by its drop, and a block on it read as a slab
+            continue
         if what in ('rock', 'made_rock') and [x, z] in zone.get('hall_over', ()):      # under a neighbour's harbour hall
             continue
         if what == 'tree' and outdoor and 'floor' in zone and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'tile':
@@ -4693,6 +4705,10 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
             files.update([made[0]], made[1])
             continue
         if what == 'stand':
+            # Where the room's own model already stands under every thing drawn in this cell, no second table is made (Oak's).
+            things = things_in(world, zone.get('zone'), (x, z))
+            if things and model and all(stand.surface(triangles(model, zone['origin']), at[0], at[2], floor + 0.2, floor + 1.5) for at in things):
+                continue
             found = None
             if model:      # the highest flat thing on a cell beside: the table it stands by
                 beside = [stand.surface(triangles(model, zone['origin']), x + dx + 0.5, z + dz + 0.5, floor + 0.2, floor + 1.5)
@@ -5288,7 +5304,8 @@ class Maker:
                 solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)      # D-1561
                 blind = unseen.cells(world, name, zone, placed_, solid, own=bool(key))      # a wall nobody sees is stood up
                 if blind:
-                    hedges, theirs = made_blocked([dict(cell=list(c), what='wall') for c in blind], zone, pieces, log)
+                    rims = unseen.rims(world, name, zone, blind) if key else set()
+                    hedges, theirs = made_blocked([dict(cell=list(c), what='wall', rim=c in rims) for c in blind], zone, pieces, log)
                     placed_, used = placed_ + by_our_rule(hedges), used | set(theirs)
                     solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)
                 if outdoor:      # nobody stands in a tree's leaves

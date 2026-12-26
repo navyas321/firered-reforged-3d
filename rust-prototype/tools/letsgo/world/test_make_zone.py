@@ -2876,6 +2876,23 @@ def test_the_trainer_tower_s_stairs_stand_where_fire_red_s_do_and_a_stair_down_h
     assert make_zone.stairwells(dict(zone='trainer_tower_lobby')) == set()
 
 
+def test_a_rail_closes_the_shut_cells_under_the_trainer_tower_lobby_s_stairs():
+    """The lobby's two shut cells south of its stairs (10..11,3) held floor and nothing on it: bare floor nobody can walk on."""
+    class Pieces:
+        size = {}
+
+        def part(self, zone, word):
+            self.size['pieces/%s.glb' % word] = [3.0, 6.0]
+            return 'pieces/%s.glb' % word, set(), 3.0, False
+
+        def by_rule(self, kind, length=1):
+            self.size['pieces/%s.glb' % kind] = [float(length), 1.0]
+            return 'pieces/%s.glb' % kind, set(), 0, True
+    rows, _, taken = make_zone.furnished(dict(zone='trainer_tower_lobby', width=19, height=17, cells=['#' * 19] * 17), Pieces(), print)
+    assert [(r['at'][0], r['at'][2]) for r in rows if r['model'] == 'pieces/rail.glb' and r['at'][0] == 11.0] == [(11.0, 3.5)]
+    assert {(10, 3), (11, 3)} <= taken
+
+
 def test_pattern_bush_and_berry_forest_wear_viridian_forest_and_a_clump_of_one_material_is_taken_once():
     for name in ('pattern_bush', 'berry_forest'):
         assert make_zone.dress_kind(dict(zone=name, kind='route')) == 'forest'
@@ -5360,6 +5377,25 @@ def test_a_ferry_house_finds_the_water_past_the_pier_s_end_cells_and_hides_no_mo
     assert ridge <= 0.31 + 0.5 + 0.625 * 1.3
 
 
+def test_no_stand_is_made_for_a_thing_that_lies_on_the_room_s_own_table(tmp_path, monkeypatch):
+    """Oak's lab: the layers shut the cell a ball is drawn in; Let's Go's table already stands under the ball, so no second one is made."""
+    top = [(14.6, 0.52, 11.0), (16.4, 0.52, 11.0), (16.4, 0.52, 12.0), (14.6, 0.52, 12.0)]
+    table = [(0, (top[0], top[1], top[2]), ((0, 0), (1, 0), (1, 1))), (0, (top[0], top[2], top[3]), ((0, 0), (1, 1), (0, 1)))]
+    monkeypatch.setattr(make_zone, 'triangles', lambda model, origin: table)
+    monkeypatch.setattr(make_zone.stand, 'stand', lambda *a: None)
+    monkeypatch.setattr(make_zone, 'zone_glb', lambda *a, **k: (b'piece', None))
+    monkeypatch.setattr(make_zone, 'worn', lambda data: set())
+    (tmp_path / 'layers').mkdir()
+    zone = dict(zone='t001r0301', origin=[0, 0], cells=['.' * 20] * 20, heights=[[0] * 20] * 20)
+
+    def made(point):
+        (tmp_path / 'layers' / 't001r0301.json').write_text(json.dumps(dict(shown={'npc:5': point})), encoding='utf-8')
+        return make_zone.make_things([('stand', [14, 11])], zone, {'materials': []}, None, None, None, str(tmp_path), None)[0]
+
+    assert made([14.85, 0.52, 11.51]) == []
+    assert [p['at'] for p in made([14.3, 0.52, 11.51])] == [[14.5, 0.0, 11.5]]      # off the table: the thing still gets one
+
+
 def test_a_box_of_ours_wears_no_cliff_or_rock_blend(monkeypatch, tmp_path):
     """A cliff's or a rock's look lives in its mesh: on a box it drew one flat tone."""
     import numpy as np
@@ -5405,3 +5441,30 @@ def test_the_plain_patch_of_a_picture_holds_none_of_the_spot_painted_on_it():
                 picture.putpixel((x, y), (90, 215, 150))
     u, v = make_zone.plain_patch(picture, 0.25)
     assert picture.crop((round(u * 64), round(v * 64), round(u * 64) + 16, round(v * 64) + 16)).getcolors() == [(256, (80, 180, 170))]
+
+
+def test_a_wall_on_a_ledge_s_rim_over_water_is_a_rock_or_nothing_never_a_block(tmp_path):
+    """BUG-5e1a7b72: Let's Go's ledge is seen there by its drop; where its own rock stands for the wall, the rock stays."""
+    (tmp_path / 'models').mkdir()
+
+    class Pieces:
+        world = str(tmp_path)
+
+        def boulder(self, zone, which, skin=None):
+            return ('pieces/rock.glb', set(), 1.0, True) if zone == 'r010d0101' else None
+
+        def part(self, zone, word, one=False):
+            return 'pieces/rock.glb', set(), 1.0, True
+
+        def worn_rule(self, *a, **k):
+            raise AssertionError('a block: %r' % (a,))
+
+        def piece(self, *a):
+            raise AssertionError('a block: %r' % (a,))
+        low = {}
+    row = [dict(cell=[1, 1], what='wall', rim=True)]
+    cave = dict(zone='r010d0101', kind='cave', source=dict(room='x'), cells=['...'] * 3)
+    out, _ = make_zone.made_blocked(row, cave, Pieces(), print)
+    assert [r['model'] for r in out] == ['pieces/rock.glb'], 'the rock stays'
+    out, files = make_zone.made_blocked(row, dict(cave, source={}), Pieces(), print)
+    assert out == [] and not files

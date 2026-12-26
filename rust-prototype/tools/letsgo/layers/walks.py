@@ -517,6 +517,7 @@ def lay(found, place, zone, plan, rows=()):
         wants.setdefault(cell, set()).add(him and (him[0] + cell[0] - player[0], him[1] + cell[1] - player[1]))
     # Where the lines that turn him want two cells (Viridian's tutorial, triggers on both sides of the man), he stays where he lies.
     faced = {cell: want for cell, (want, *more) in wants.items() if not more and want in walked}
+    boats = {n["local_id"] for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith(("SEAGALLOP", "SS_ANNE"))}
     reached = {}  # (actor, movement, FireRed's start) -> the made cell that walk ends on: where its script's next walk of him starts
     out = {}
     waiting, order = list(range(len(found.walks))), []
@@ -572,7 +573,7 @@ def lay(found, place, zone, plan, rows=()):
             reached[who, walk.get("movement"), tuple(start)] = b
             if {"from": list(a), "to": list(b)} not in ends:
                 ends.append({"from": list(a), "to": list(b)})
-        laid = dict(walk, ends=[] if plays else ends)
+        laid = dict(walk, ends=[] if plays or who in boats else ends)      # a boat sails: no floor under its steps, played as written
         lines_of = {}  # the trigger cells by what they run on: one line's
         for c in place.get("coords", []):
             lines_of.setdefault((c.get("var"), c.get("var_value")), []).append(tuple(c["at"]))
