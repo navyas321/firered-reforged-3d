@@ -31,8 +31,17 @@ fn point_of(name: &str) -> Option<usize> {
 /// point of that number is now (none: the model names no such point, or the caller wants a point that holds still).
 pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32, own: Option<Vec3>) -> Anchor {
     let ahead = battle_stage::facing(side) * Vec3::Z;
+    let yaw = ahead.x.atan2(ahead.z);
+    if node & made_move::SIZE != 0 {
+        return Anchor { pos: [0., body_measure(height), 0.], yaw };
+    }
     let at = own.unwrap_or(spot + Vec3::Y * (height * node_height(node)));
-    Anchor { pos: at.to_array(), yaw: ahead.x.atan2(ahead.z) }
+    Anchor { pos: at.to_array(), yaw }
+}
+
+/// What a length sized by a body is times: the body's height in metres (a reading that one picture of the real game fits).
+fn body_measure(height: f32) -> f32 {
+    height
 }
 use std::collections::HashMap;
 
@@ -89,6 +98,14 @@ const GAME_LENS_DEGREES: f32 = 34.5;
 /// Where the camera stands, what it looks at and its lens for a move's shot; the battle's own (`own`) with none.
 fn shot_pose(shot: Option<Shot>, anchor: impl Fn(usize, u32) -> Anchor, own: (Vec3, Vec3, f32)) -> (Vec3, Vec3, f32) {
     shot.map_or(own, |s| {
+        // (a sized shot's place and look are times the body it is placed by)
+        let s = if s.node & made_move::SIZE != 0 {
+            let s = Shot { node: s.node & !made_move::SIZE, ..s };
+            let size = made_move::body_size(&anchor, s.who);
+            Shot { eye: s.eye.map(|v| v * size), look: s.look.map(|v| v * size), ..s }
+        } else {
+            s
+        };
         // Who 2: between the two, facing as the user does (`camera_spot`).
         let a = if s.who == 2 {
             let (user, target) = (anchor(0, s.node), anchor(1, s.node));

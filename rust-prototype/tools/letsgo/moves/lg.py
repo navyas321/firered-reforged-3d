@@ -24,6 +24,8 @@ def _values(kind, words):
     for name, sort, at, _ in kind.fields:
         if at is None or at + (3 if sort == '3' else 1) > len(words):
             continue
+        if name == 'by_size' and words[at] != 1:        # (absent: the file's own lengths)
+            continue
         out[name] = _int(words[at]) if sort == 'i' else _num(words[at]) if sort == 'f' else [_num(w) for w in words[at:at + 3]]
     return out
 

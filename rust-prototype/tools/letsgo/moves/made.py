@@ -1721,6 +1721,10 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             event = stem if stem in events.EVENTS else None
             if event:
                 move, marks = events.shape(event, move, bytes_)
+            # (a place or a camera the file sizes by the body it stands on: the player's `body_measure`)
+            if 'by_size' not in lg_particles.ON:
+                for step in move['steps']:
+                    step.pop('by_size', None)
             records, infos, lent, further, steps, lies = {}, {}, {}, {}, {}, {}
             for step in move['steps']:
                 if step['do'] == 'particle' and step['file'] not in records:

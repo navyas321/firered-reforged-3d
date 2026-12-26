@@ -54,7 +54,7 @@ A reader passes over keys and kinds it does not know.
 | `gauge`, `gauges` | who, visible | the HP bars hidden and shown |
 | `damage` | who | the moment the HP bar moves |
 | `trainers` | visible | the trainers hidden and shown (Brilliant Diamond's `TrainerDisp` names one place; taken for all, a reading) |
-| `camera_to` | who, node, pos, look, fov, rate, ease | the camera goes to a place measured from a Pokemon, looking at `look` from the same |
+| `camera_to` | who, node, pos, look, fov, rate, ease, `by_size` | the camera goes to a place measured from a Pokemon, looking at `look` from the same. `by_size` 1 (Let's Go, word 11): `pos` and `look` are times the height in metres of the body it is placed by (the measure is a reading that one picture fits) |
 | `camera_look_at` | `who`, ease | the camera keeps its place and lens; its look point glides to the middle of that Pokemon and holds until the next camera step. Let's Go's 0x29, Brilliant Diamond's `CameraRotatePosPoke` (a reading: seen in one clip of a third game) |
 | `camera_spot` | `spot`, pos, look, fov, ease | a `camera_to` measured from a standing place instead of a Pokemon's point: `spot` 0 the user's on the ground, 1 the target's, 2 between them; x to the side, y up, z toward the opponent, the move's centimetres, not scaled by size. Let's Go's 0x25, Brilliant Diamond's `CameraMoveSpecialPos` (spot 0 seen; 1 and 2 a reading) |
 | `camera_pan` | `angle`, ease | the view that stands is turned about the camera's own place by `angle` degrees about the upright, toward the side its target stands on, until the next camera step. Brilliant Diamond's `CameraRotatePos` (a reading) |
@@ -71,10 +71,10 @@ A reader passes over keys and kinds it does not know.
 | `particle` | handle, file, `ahead`, `draw_type` | a particle file starts and runs to `to`; `ahead` frames of it have already run when it starts (Let's Go, a reading); `draw_type` 1: on the screen, before the lens (2: by what places it; absent: in the world) |
 | `particle_auto_turn` | handle, on | while on, the emitter faces the way it is travelling (a reading of "auto rotate"). Brilliant Diamond's `ParticleSetAutoRotate`. Let's Go's 0x47 is A READING: one word, 1, where Brilliant Diamond's same move has that command (ABSORB, FLASH) |
 | `particle_stop` | handle | the particle fires no more; what it has fired lives out its life (until the particle's `to`). Brilliant Diamond's `ParticleStop`. Let's Go's 0x37 is A READING until a look in a video names it: it has no words, and it stands on the track of a particle that is running (321 times inside its frames, never before them) |
-| `particle_place` | handle, who, node, pos, rate, ease | where it stands or travels to |
+| `particle_place` | handle, who, node, pos, rate, ease, `by_size` | where it stands or travels to. `by_size` 1 (word 7, a model's place too): `pos` and the set's scale are times that body's height |
 | `particle_move` | handle, pos, relative, ease | to a position: on from where it stands (`relative`), else in the field. Brilliant Diamond's `ParticleMovePosition`; Let's Go's 0x39 is taken for its twin by its layout, that of `model_move` (likely) |
 | `particle_scale`, `particle_turn` | handle, scale or rot, relative, ease | |
-| `particle_turn_to`, `particle_follow`, `particle_shake` | handle and as above | it faces, follows, shakes |
+| `particle_turn_to`, `particle_follow`, `particle_shake` | handle and as above | it faces, follows, shakes. A `particle_follow` also carries `whom` (0 the user, 1 the target): a set with no place of its own stands at that one's point `node`, `offset` beside it |
 | `model` | handle, file | an effect model starts |
 | `model_place`, `model_move`, `model_scale`, `model_turn`, `model_visible` | handle and as the particle's | |
 | `particle_length` | handle, who, node, base | the particle stretched along its length to reach `who`'s node: by that distance over `base` (the game's units). Let's Go's 0x43, `ParticleLengthScale` |

@@ -35,6 +35,13 @@ pub struct Step {
     pub node: u32,
     pub pos: [f32; 3],
     pub look: [f32; 3],
+    /// Let's Go: this place or camera is times the size of the body it stands on (`body_size`).
+    pub by_size: u32,
+    /// `particle_follow`: whose point the particle stands at when nothing else places it.
+    pub whom: Option<u32>,
+    /// Set as a particle is drawn: what its set's scale is times (its place's `by_size`; 0: nothing).
+    #[serde(skip)]
+    pub sized: f32,
     pub fov: f32,
     pub handle: u32,
     pub file: String,
@@ -640,6 +647,12 @@ impl Anchor {
 /// A point's way: `anchor(who, node | AHEAD)` is a metre ahead of the node, the way the node faces (the point itself
 /// where a model names no way).
 pub const AHEAD: u32 = 0x100;
+/// A body's size: `anchor(who, SIZE).pos[1]` is what a length sized by that body is times.
+pub const SIZE: u32 = 0x200;
+
+pub fn body_size(anchor: &dyn Fn(usize, u32) -> Anchor, who: usize) -> f32 {
+    anchor(who.min(1), SIZE).pos[1]
+}
 /// The game's number for the mouth.
 const MOUTH: u32 = 2;
 /// A trainer's waist, in the game's units (Brilliant Diamond places the far point of the ball's light at 120).
@@ -1257,7 +1270,7 @@ impl Made {
                 continue;
             }
             let to = match s.what.as_str() {
-                "camera_to" => Some(Shot { who: s.who, node: s.node, eye: s.pos, look: s.look, fov: s.fov, own: false }),
+                "camera_to" => Some(Shot { who: s.who, node: if s.by_size != 0 { s.node | SIZE } else { s.node }, eye: s.pos, look: s.look, fov: s.fov, own: false }),
                 // From a standing place: the user's (0), the target's (1), between them (2), by the place's own node.
                 "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false }),
                 "camera_reset" => None,
@@ -1636,7 +1649,10 @@ impl Made {
                 file: file.clone(),
                 pos,
                 rot: [tip + x, yaw + y, z],
-                scale: self.along("model_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]),
+                scale: {
+                    let size = self.sized_by("model_place", s.handle, frame, &anchor);
+                    self.along("model_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]).map(|v| v * size)
+                },
                 clip,
                 light: self.light(s.handle, frame, anchor(0, 0).yaw),
                 secs: self.animated.contains(file).then(|| (frame - began) / self.rate * self.along("model_speed", s.handle, frame, |p| [p.speed; 3], [1.; 3])[0]),
@@ -1657,7 +1673,8 @@ impl Made {
                 Some("_place") => {
                     let beside = anchor(s.who, s.node);
                     yaw = beside.yaw;
-                    beside.place(s.pos)
+                    let size = if s.by_size != 0 { body_size(anchor, s.who) } else { 1. };
+                    beside.place(s.pos.map(|v| v * size))
                 }
                 Some("_move") if s.relative != 0 => Anchor { pos: now.unwrap_or(user.pos), yaw }.place(s.pos),
                 Some("_move") => field.place(s.pos),
@@ -1671,6 +1688,12 @@ impl Made {
                 // A model that goes with a Pokemon's point: there while it is on. Let go (`on` 0: no arm), it stays.
                 Some("_follow") if kind == "model" && s.on != 0 => {
                     let beside = anchor(s.who, s.node);
+                    yaw = beside.yaw;
+                    beside.place(s.offset)
+                }
+                Some("_follow") if kind == "particle" && s.on != 0 && self.only_follows(handle) => {
+                    let Some(whom) = s.whom else { continue };
+                    let beside = anchor((whom as usize).min(1), s.node);
                     yaw = beside.yaw;
                     beside.place(s.offset)
                 }
@@ -1738,6 +1761,7 @@ impl Made {
         let mut out = Vec::new();
         for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && s.from <= frame && frame <= s.to.max(s.at)) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
+            let s = &Step { sized: self.sized_by("particle_place", s.handle, frame, &anchor), ..s.clone() };
             let lens = self.before_lens(s, frame);
             let middle = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
             let origin = |f: f32| {
@@ -1803,6 +1827,17 @@ impl Made {
         out
     }
 
+    /// What a handle's scale is times at `frame`: the size of the body its latest place stands on, where that place says so.
+    fn sized_by(&self, place: &str, handle: u32, frame: f32, anchor: &dyn Fn(usize, u32) -> Anchor) -> f32 {
+        let latest = self.steps.iter().rev().find(|p| p.what == place && p.handle == handle && p.at <= frame);
+        latest.filter(|p| p.by_size != 0).map_or(1., |p| body_size(anchor, p.who))
+    }
+
+    /// Whether nothing but a follow record says where the particle handle stands.
+    fn only_follows(&self, handle: u32) -> bool {
+        !self.steps.iter().any(|p| p.handle == handle && matches!(p.what.as_str(), "particle_place" | "particle_move" | "particle_to_point" | "particle_to_model" | "particle_follow_model"))
+    }
+
     /// A particle whose length is stretched to a Pokemon's point (`particle_length`): its card starts where its place is, lies
     /// toward that point and is at the step's end as long as the way there. Before the step it keeps its own length.
     fn reach(&self, handle: u32, frame: f32, anchor: &dyn Fn(usize, u32) -> Anchor, sprites: &mut [Sprite]) {
@@ -1855,6 +1890,8 @@ impl Made {
     /// How large an emitter is made at a frame (`now`: the frame being drawn).
     fn emitter_scale(&self, s: &Step, when: f32, now: f32) -> [f32; 3] {
         let own = self.along("particle_scale", s.handle, when, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
+        let sized = if s.sized > 0. { s.sized } else { 1. };
+        let own = own.map(|v| v * sized);
         match self.followed("particle", s.handle, now).filter(|p| p.on_scale != 0) {
             Some(p) => {
                 let model = self.along("model_scale", p.model as u32, now, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);

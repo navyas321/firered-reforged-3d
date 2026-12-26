@@ -39,7 +39,7 @@ def shaken(at=0):
 
 
 def placed():
-    return [who(0), ('node', 'i', 1, 'node'), ('pos', '3', 2, 'pos'), ('rate', 'i', 5, 'rate'), ease(6)]
+    return [who(0), ('node', 'i', 1, 'node'), ('pos', '3', 2, 'pos'), ('rate', 'i', 5, 'rate'), ease(6), ('by_size', 'i', 7, None)]
 
 
 KINDS = [
@@ -69,7 +69,8 @@ KINDS = [
     K('damage', 0x7e, 'GaugeDamage', [who()]),
     K('trainers', 0xa7, 'TrainerDispAll', [('visible', 'i', 0, 'isDisp')], True),
     K('camera_to', 0x24, 'CameraMoveRelativePoke', [who(0, 'poke'), ('node', 'i', 1, 'node'), ('pos', '3', 2, 'pos'), ('look', '3', 5, 'trg'),
-                                                   ('fov', 'f', 8, 'fov'), ('rate', 'i', 9, 'rate'), ease(14)], True),
+                                                   ('fov', 'f', 8, 'fov'), ('rate', 'i', 9, 'rate'), ease(14),
+                                                   ('by_size', 'i', 11, None)], True),
     K('camera_pos', 0x23, 'CameraMovePosition', [('pos', '3', 0, 'pos'), ('look', '3', 3, 'trg'), ('fov', 'f', 6, 'fov'), ease(7),
                                                 ('relative', 'i', 8, 'relative')], True),
     K('camera_reset', 0x26, 'CameraReset', [ease(0)], True),
@@ -110,7 +111,7 @@ KINDS = [
                                                          ('frames', 'i', None, 'frames')]),
     # A reading for Let's Go: its 0x47 stands where Brilliant Diamond's same move has this (ABSORB, FLASH: the same moment).
     K('particle_auto_turn', 0x47, 'ParticleSetAutoRotate', [('on', 'i', 0, 'isEnable')], True),
-    K('particle_follow', 0x45, 'ParticleFollowPoke', [('on', 'i', 0, 'isEnable'), ('node', 'i', 2, 'node'), ('offset', '3', 3, 'posOfs')], True),
+    K('particle_follow', 0x45, 'ParticleFollowPoke', [('on', 'i', 0, 'isEnable'), ('whom', 'i', 1, None), ('node', 'i', 2, 'node'), ('offset', '3', 3, 'posOfs')], True),
     K('particle_shake', 0x4b, 'ParticleSpMoveShake', shaken()),
     K('particle_to_model', 0x3c, 'DprParticleMoveRelativeModel', [('model', 'i', 0, 'grpNo')], True),
     K('particle_follow_model', 0x44, 'DprParticleFollowModel', [('model', 'i', 0, 'grpNo'), ('on_pos', 'i', 9, 'isPos'), ('on_turn', 'i', 10, 'isRot'),
