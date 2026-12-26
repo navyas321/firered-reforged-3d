@@ -1460,17 +1460,17 @@ fn turn(action: u8, face: &mut Cell, at: Cell, original: Cell, player: Cell) {
     }
 }
 
-/// A zone's way with the delays of FireRed's own movement list (`bytes` from `pc`) kept in it: each of the list's delay actions
-/// (MOVEMENT_ACTION_DELAY_1 to _16) holds the walker after as many of the way's cells as the list had stepped before it, one
-/// entry of no direction a frame. Those who walk out one behind the other, as FireRed's delays set them, do not meet. Its
-/// set_invisible and set_visible are kept the same way (`HIDE`, `SHOW`: cinnabar_center-1, BILL gone at the door), and what
-/// stands after the list's last step stays after the way's last.
-
 /// Whether the movement list at `pc` takes a step: a walk, run, slide or jump to another cell (never a face, a delay, an emote or a
 /// walk or jump in place).
 pub fn takes_a_step(bytes: &[u8], pc: u32) -> bool {
     bytes.get(pc as usize..).unwrap_or(&[]).iter().take_while(|&&a| a != 0xfe).any(|a| matches!(a, 0x08..=0x17 | 0x1d..=0x20 | 0x35..=0x40 | 0x9b..=0x9e))
 }
+
+/// A zone's way with the delays of FireRed's own movement list (`bytes` from `pc`) kept in it: each of the list's delay actions
+/// (MOVEMENT_ACTION_DELAY_1 to _16) holds the walker after as many of the way's cells as the list had stepped before it, one
+/// entry of no direction a frame. Those who walk out one behind the other, as FireRed's delays set them, do not meet. Its
+/// set_invisible and set_visible are kept the same way (`HIDE`, `SHOW`: cinnabar_center-1, BILL gone at the door), and what
+/// stands after the list's last step stays after the way's last.
 
 pub fn keep_delays(way: Vec<Cell>, bytes: &[u8], pc: u32) -> Vec<Cell> {
     let (mut held, mut stepped): (Vec<(usize, Cell, usize)>, usize) = (Vec::new(), 0);
