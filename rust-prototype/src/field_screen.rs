@@ -222,8 +222,9 @@ pub(super) struct Field {
     moved: u16,
     /// The person the running script last WALKED (an `applymovement` of a person; a turn is not one): who came to RED, for the camera.
     came: u16,
-    /// One who came up to RED on another side than FireRed's and the way RED looks at him, until one of the two steps (`met`).
-    meet: Option<(u16, firered_native_prototype::Cell)>,
+    /// One who came up to RED on another side than FireRed's, until one of the two steps (`met`): the way RED looks at him, the
+    /// way FireRed's RED looked at him, and whether RED has yet to be turned (`held_turn`).
+    meet: Option<(u16, (firered_native_prototype::Cell, firered_native_prototype::Cell, bool))>,
     /// Who a script's movement has walked, and the one walking out of view before the script takes them away.
     walked: Vec<u16>,
     leaving: Option<u16>,
@@ -2528,6 +2529,20 @@ fn met<T>(held: Option<(u16, T)>, walker: u16) -> Option<(u16, T)> {
 fn a_meeting_is_held_until_one_of_the_two_steps() {
     assert_eq!(met(Some((3, ())), 5), Some((3, ())), "somebody else walks");
     assert_eq!((met(Some((3, ())), 3), met(Some((3, ())), 0xff)), (None, None));
+}
+
+/// Where RED is turned at the end of a wait while a meeting is held: to the one who came up (`red`), the first time and whenever
+/// his own list has turned him to FireRed's side of that one (`theirs`: Pewter's aide). A turn anywhere else is the story's: kept.
+fn held_turn<T: Copy + PartialEq>(red: T, theirs: T, facing: T, fresh: bool) -> Option<T> {
+    (fresh || facing == theirs || facing == red).then_some(red)
+}
+
+#[test]
+fn a_turn_the_story_wants_is_kept_while_two_have_met() {
+    let (red, theirs, door) = ('n', 'w', 's');
+    assert_eq!(held_turn(red, theirs, door, true), Some(red), "the first time, however he walked in");
+    assert_eq!((held_turn(red, theirs, theirs, false), held_turn(red, theirs, red, false)), (Some(red), Some(red)));
+    assert_eq!(held_turn(red, theirs, door, false), None, "a third person, a door, an item");
 }
 
 /// Whether the script's next command, at `pc`, walks the player away: applymovement LOCALID_PLAYER with a list that takes a step.
@@ -5246,8 +5261,12 @@ pub(super) fn update(
                     if !field.actors.finished(id) || field.meet.is_some() && !field.actors.finished(0xff) {
                         return Ok(());
                     }
-                    if let Some((_, red)) = field.meet {
-                        simulation.game.facing = red;
+                    if let Some((who, (red, theirs, fresh))) = field.meet {
+                        let held = held_turn(red, theirs, simulation.game.facing, fresh);
+                        if let Some(way) = held {
+                            simulation.game.facing = way;
+                        }
+                        field.meet = held.map(|_| (who, (red, theirs, false)));
                     }
                 }
                 Host::WaitMessage | Host::WaitButton => {
@@ -5686,9 +5705,11 @@ pub(super) fn update(
                                     let mut way = keep_delays(way, &field.data.bytes, address);
                                     let comes = id != 0xff && simulation.world.laid.as_ref().is_some_and(|l| l.approaches(&simulation.game.map, u16::from(id as u8), address));
                                     let end = comes.then(|| field.actors.stands(id, &simulation.game)).flatten().map(|from| way_end(from, &way));
-                                    if let Some((action, red)) = end.and_then(|end| meet(end, simulation.game.position, list_faces(&field.data.bytes, address))) {
+                                    let faces = list_faces(&field.data.bytes, address);
+                                    if let Some((action, red)) = end.and_then(|end| meet(end, simulation.game.position, faces)) {
                                         way.push(turned(action));
-                                        field.meet = red.map(|red| (u16::from(id as u8), red));
+                                        // (RED's own lists turn him to where FireRed has the walker: opposite the way that one looks there)
+                                        field.meet = red.zip(faces).map(|(red, f)| (u16::from(id as u8), (red, firered_native_prototype::Cell(-f.0, -f.1), true)));
                                     }
                                     field.actors.apply_way(id, way, &simulation.game)
                                 }
