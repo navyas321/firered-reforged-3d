@@ -5837,3 +5837,24 @@ def test_a_folder_with_no_clips_says_the_heals_screen_slides_nothing(tmp_path, c
     (tmp_path / 'bin' / 'field' / 'model' / 'anm').mkdir(parents=True)
     assert make_zone.screen_tracks(str(tmp_path)) is None
     assert capsys.readouterr().out == ''
+
+
+def test_a_tanoby_chamber_has_fire_red_s_sandy_floor_and_jade_stone(tmp_path, monkeypatch):
+    """BUG-5e1a7bb9: it wore Pokemon Tower's own pictures, a bright green grid and near-black blocks."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    assert table['kinds']['room_tanoby']['skin'] == 'tanoby'
+    rows = {row['over'][0]: row for row in table['skins']['tanoby']}
+    assert set(rows) == {'floor01_t005r03', 'wall01_t005r03'}
+    world, theirs, out = tmp_path / 'world', tmp_path / 'theirs', tmp_path / 'out'
+    for folder in (world / 'zones', theirs, out):
+        folder.mkdir(parents=True)
+    for row in rows.values():
+        (world / 'zones' / (row['from'] + '.json')).write_text(json.dumps(dict(source=dict(pack=row['from']))))
+        Image.new('RGBA', (2, 2), (200, 200, 200, 255)).save(theirs / (row['picture'] + '.png'))
+    for name in rows:
+        Image.new('RGBA', (2, 2), (0, 0, 0, 255)).save(out / (name + '.png'))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (None, None, str(theirs)))
+    make_zone.skinned('romfs', str(world), str(tmp_path), str(out), 'tanoby')
+    assert Image.open(out / 'floor01_t005r03.png').getpixel((0, 0)) == (200, 200, 200, 255)
+    assert Image.open(out / 'wall01_t005r03.png').getpixel((0, 0)) == (160, 156, 156, 255), 'one gain a colour'
