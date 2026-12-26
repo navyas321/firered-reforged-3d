@@ -88,3 +88,26 @@ def test_the_block_is_written_into_the_model_s_scene():
     data, _ = br.write_model(sk, [mesh], [eye], {})
     faces = br.parse_glb(data)[0]['scenes'][0]['extras']['lg_faces']
     assert faces['blink'] == [[0.0, -0.5, 2]] and list(faces['parts']) == ['Eye']
+
+
+# The layer's node of TREECKO's eye (CusAnimMat_LEye_UV_Layer1UVTranslate), as a clip keys it: aside for ten frames, then back.
+ASIDE = Held(8, [0.0] * 10 + [0.0005] * 10 + [0.0] * 10)
+
+
+def test_treecko_s_iris_moves_in_its_attack_and_not_at_rest():
+    v = bdsp_faces.values((8, (0.0, 0.0), [0.0] * 3, 'Layer1UVTranslate'), {'Attack': ASIDE, 'Idle': Held(8, [0.0] * 30)}, None, None, {})
+    got = bdsp_faces.iris_clips(v, (0.0, 0.0))
+    assert list(got) == ['Attack'] and got['Attack']['fps'] == 30
+    moved = bdsp_faces.layer_shift((0.0, 0.0), v['tracks']['Attack'][10])
+    assert moved != [0.0, 0.0] and got['Attack']['keys'] == [[0, 0.0, 0.0], [10, moved[0], -moved[1]], [20, 0.0, 0.0]]
+
+
+def test_the_iris_record_lays_the_game_s_compose_over_the_baked_cells():
+    # covering: a raw (u, v) to the baked picture's glTF (u, v) is (au * u + bu, av * v + bv), V down (bdsp_eyes.baked_uv)
+    got = bdsp_faces.iris_record((0.5, 0.25, -0.5, 0.75), [(0.0, 0.0), (1.0, 0.5)], layer_scale=(2.0, 2.0), layer_at=(0.1, 0.2),
+                                 layer_wrap=(1, 2), under=False, lerp=0.8, tint=(1.0, 0.5, 0.25),
+                                 rows=[(0, (0.1, 0.2)), (36, (0.1, 0.45))], row_h=32)
+    assert got['scale'] == [0.5, 0.5] and got['written'] == [0.25, 0.25] and got['range'] == [0.0, 0.0, 1.0, 0.5]
+    assert got['rows'] == [[0, 0.0, 0.0], [36, 0.0, 0.25]] and got['row_h'] == 32 and got['flip_v'] is True
+    assert got['layer_scale'] == [2.0, 2.0] and got['layer_translate'] == [0.1, 0.2] and got['wrap'] == [1, 1] and got['layer_wrap'] == [1, 2]
+    assert got['under'] is False and got['lerp'] == 0.8 and got['tint'] == [1.0, 0.5, 0.25] and got['add'] == [0.0, 0.0, 0.0]
