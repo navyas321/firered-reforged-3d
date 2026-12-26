@@ -1,3 +1,3 @@
-{"zone": "t009r0203", "firered": "pokemon_mansion_3f", "puzzle": {"of": "letsgo", "flag": 211, "open_at_rest": ["t009r0203:object:1"]}, "rows": [
+{"zone": "t009r0203", "firered": "pokemon_mansion_3f", "puzzle": {"of": "letsgo", "flag": 237, "open_at_rest": ["t009r0203:object:1"]}, "rows": [
  {"block": [[6, 4]], "what": "let's go's own", "why": "a shelf stands there and FireRed shuts the cell"}
 ]}
