@@ -2144,7 +2144,16 @@ pub(super) fn path_keys(class: battle_camera::Class, layout: Layout, heights: &[
     let struck = [(layout.battler(tgt), heights[tgt])];
     // (drawn back along a line that looks up, the eye would sink under the floor: such a shot is none)
     let over = |k: &(Vec3, Vec3)| k.0.y > 0.3;
-    keys.map(|(e, l)| if fits(e, l, &struck, cards) { (e, l) } else { fit(e, l, &pair(user, tgt)).filter(over).or_else(|| fit(e, l, &struck).filter(over)).unwrap_or(main) })
+    let holds = keys.map(|(e, l)| fits(e, l, &struck, cards));
+    // Where either key would lose the one struck, ONE view stands for the whole path: a blend between a swapped view and the other
+    // key is a turn of any size at the blow.
+    let swapped = |(e, l): (Vec3, Vec3)| fit(e, l, &pair(user, tgt)).filter(over).or_else(|| fit(e, l, &struck).filter(over)).unwrap_or(main);
+    match holds {
+        [true, true] => keys,
+        [false, true] => [keys[1]; 2],
+        [true, false] => [keys[0]; 2],
+        [false, false] => [swapped(keys[1]); 2],
+    }
 }
 
 /// FR3D_CAMERA_LOG: one line for a part of the battle that has ended.
