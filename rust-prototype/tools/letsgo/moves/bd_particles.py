@@ -686,6 +686,8 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             e['arc'] = _n(arc * 3.14159265 / 180)
         r = shape['radius']['value'] * UNIT
         e['radius'] = [_n(r * shape['m_Scale'][a]) for a in 'xyz']
+        if shape.get('type') in (5, 15, 16):    # a box: the unit cube by the scale, its radius no part of it
+            e['radius'] = [_n(0.5 * UNIT * abs(shape['m_Scale'][a])) for a in 'xyz']
         e['position_random'] = _n(shape.get('randomPositionAmount', 0.0) * UNIT)
         at = shape.get('m_Position') or {}
         place = [round(at.get(a, 0.0) * UNIT * m, 4) + 0.0 for a, m in zip('xyz', (-1, 1, 1))]     # x mirrored, as every place is

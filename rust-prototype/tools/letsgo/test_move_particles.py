@@ -1501,3 +1501,10 @@ def test_a_cone_volumes_length_is_scaled_with_its_shape():
     shape = {'enabled': True, 'type': 8, 'radius': {'value': 1200.0}, 'length': 400.0, 'angle': 0.0, 'm_Scale': {'x': 0.01, 'y': 0.01, 'z': 0.01}}
     e = bd_particles.emitter('made', system(ShapeModule=shape))
     assert e['length'] == 400.0 and e['radius'] == [1200.0, 1200.0, 1200.0]
+
+
+def test_a_box_is_its_shapes_scale_across_whatever_its_radius_says():
+    # Unity's box is a cube of one unit laid out by the shape's scale; its radius is no part of it (SWIFT's kind: radius 14.29).
+    for radius in (0.0, 1.0, 14.29):
+        shape = {'enabled': True, 'type': 5, 'radius': {'value': radius}, 'm_Scale': {'x': 1.0, 'y': 0.2, 'z': 0.5}}
+        assert bd_particles.emitter('made', system(ShapeModule=shape))['radius'] == [50.0, 10.0, 25.0], radius
