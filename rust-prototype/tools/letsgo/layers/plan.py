@@ -365,7 +365,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     posts = walks.posted(field, "%s_OnTransition" % place.get("source")) if field else {}
     for ident in anchors.aside(place, made.cells, posts, laid.named, zone["walked"], held):
         made.spot_of.pop(ident, None)
-    gated = gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field), watched=checks.watched(place, made.cells), said={**key_doors, **{tuple(r["door"]): r for r in file["rows"] if "door" in r}}), laid.named, walked)
+    gated = gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field), watched=checks.watched(place, made.cells), kept=[(tuple(map(int, k.split(':')[1].split(','))), tuple(v)) for k, v in made.cells.items() if k.startswith('warp:')], said={**key_doors, **{tuple(r["door"]): r for r in file["rows"] if "door" in r}}), laid.named, walked)
     # a shut gate is a wall to a trainer too: FireRed's own door may lie further from him than the zone's does
     shut = [c for g in gated if g.get("shut") for c in g["cells"]]
     for ident in anchors.seeing(place, made.cells, zone["walked"], data[zone_id]["cells"], tuple(zone_from), held + shut, triggers, under=anchors.furnished(data[zone_id].get("furniture", ()))):
@@ -384,6 +384,13 @@ def _lay(key, place, table, zone_id, data, firered, field):
         blocked.append((cell, "let's go's own"))
         zone["walked"] -= {cell}
     anchors.computers(place, made.cells, made.spot_of, data[zone_id].get("furniture", ()))
+    walled = {(x, z) for z, row in enumerate(data[zone_id]["cells"]) for x, c in enumerate(row) if c == "#"} - zone["walked"] | {c for c, _ in blocked}
+    for ident in anchors.on_pieces(place, made.cells, zone["walked"], walled, {r.get("event") for r in file["rows"]}):
+        made.spot_of.pop(ident, None)
+    for cell in anchors.posts_shut(place, made.cells, zone["walked"], {tuple(s["cell"]) for s in data[zone_id]["spots"] if s["kind"] == "a"},
+                                   {tuple(c) for g in gated for c in g["cells"]} | {tuple(v) for k, v in made.cells.items() if k.startswith("warp:")}):
+        blocked.append((cell, "let's go's own"))      # its board is drawn: the maker stands none over it
+        zone["walked"] -= {cell}
     hand_placed = final_rows(file, made.cells, made.spot_of)
     things = ["npc:%d" % n["local_id"] for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith(anchors.THINGS + anchors.OBSTACLES)]
     lines.near_its_person(triggers, place, made, zone["walked"])
