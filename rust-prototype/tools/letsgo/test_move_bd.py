@@ -154,3 +154,18 @@ def test_a_particle_started_on_the_screen_says_so():
 def test_the_stencil_commands_are_steps_that_say_on_or_off():
     move = bd.convert([command(0, 'EffStencilBufferEnable'), command(52, 'EffStencilBufferDisable')], 7)
     assert [(s['at'], s['do'], s['on']) for s in move['steps']] == [(0, 'stencil', 1), (52, 'stencil', 0)] and move['unread'] == []
+
+
+def test_a_particle_put_at_a_standing_spot_is_read_and_can_be_switched_off():
+    move = bd.convert([command(6, 'ParticleCreate', group=2, end=30, file='made_hit.ptcl'),
+                       command(6, 'ParticleMoveSpecialPos', group=2, pos='2', ofs='0,5,700', move='0', isFlip='1', isRot='1')], 7)
+    assert move['unread'] == []
+    assert move['steps'][1] == {'at': 6, 'to': 6, 'do': 'particle_spot', 'handle': 2, 'spot': 2, 'pos': [0.0, 5.0, 700.0], 'ease': 0}
+    lacking = {'steps': [{'do': 'particle_spot', 'handle': 2}], 'unread': []}
+    assert made.lacks(lacking, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'particle_spot'}
+        assert made.lacks(lacking, {}, {}) == ['step particle_spot']
+    finally:
+        made.lg_particles.ON = on

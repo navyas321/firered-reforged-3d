@@ -3127,6 +3127,19 @@ mod tests {
     }
 
     #[test]
+    fn a_particle_at_a_standing_spot_is_on_the_users_the_targets_or_between_them() {
+        let at = |spot: u32| {
+            let text = format!(r#"{{"format":1,"move":{{"rate":30,"end":60,"steps":[{{"at":0,"to":0,"do":"particle_spot","handle":2,"spot":{spot},"pos":[0,100,200]}}]}},"files":{{}}}}"#);
+            Made::parse(&text).expect("the made-up move reads").placed("particle", 2, 5., &anchor).0
+        };
+        // The height over the spot's point, and ahead the way the one it is measured from faces (between them: as the user does).
+        for (spot, want) in [(0, [0., 2., -1.]), (1, [0., 2., 0.]), (2, [0., 2., -2.5])] {
+            let got = at(spot);
+            assert!((0..3).all(|i| (got[i] - want[i]).abs() < 1e-4), "{spot}: {got:?}");
+        }
+    }
+
+    #[test]
     fn an_effect_model_stands_where_its_steps_place_it_grows_turns_and_goes() {
         let m = Made::parse(
             r#"{"format":1,"move":{"rate":60,"end":90,"steps":[
