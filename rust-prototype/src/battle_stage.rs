@@ -5566,6 +5566,21 @@ mod tests {
         }
     }
 
+    /// Let's Go's battlers stand 5.4 m apart in the middle of nine frames of the game (4.0 to 7.3). The user's side keeps its
+    /// place before the camera, so it is the foe's that stands farther; the row found in a room or on the field reaches past
+    /// the foe's person, and the shortest one still holds the foe's Pokemon and a metre round it.
+    #[test]
+    fn the_battlers_stand_as_far_apart_as_let_s_go_s() {
+        assert!((SINGLE_SPOTS[0].z - SINGLE_SPOTS[1].z - 5.4).abs() < 1e-3, "{}", SINGLE_SPOTS[0].z - SINGLE_SPOTS[1].z);
+        assert!((SINGLE_SPOTS[0].z - 1.6).abs() < 1e-3, "the user's side keeps its place");
+        for (person, battler) in SINGLE_PEOPLE.iter().zip(SINGLE_SPOTS) {
+            assert!(((person.z - battler.z).abs() - 2.3).abs() < 1e-3, "a person stands 2.3 m behind its Pokemon: {person} {battler}");
+        }
+        let far = SINGLE_PEOPLE[1].z.min(DOUBLE_PEOPLE[2].z).min(DOUBLE_LONE_PERSON.z);
+        assert!(super::super::battle_strip::REACH_FRONT <= far - 0.5, "the row ends before the foe's person at {far}");
+        assert!(super::super::battle_strip::REACH_FRONT_SHORT <= SINGLE_SPOTS[1].z - 1.0, "the shortest row ends before the foe");
+    }
+
     /// The double's places are the design's: partners 2.0 m apart, the player's right one 0.4 m nearer the camera and the foe's right
     /// 0.4 m farther, each foe person 2.3 m behind its Pokemon and 0.3 m outward, RED 2.3 m behind his row; and from the double's eye
     /// the four stand across the picture in order, none covering another (-0.37, +0.41 and -0.18, +0.19 of the half-width at 16:9).
