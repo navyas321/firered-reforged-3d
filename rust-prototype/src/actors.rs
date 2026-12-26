@@ -895,10 +895,21 @@ impl Actors {
     pub fn apply_way(&mut self, id: u16, way: Vec<Cell>, game: &Game) {
         let id = id as u8 as u16;
         self.last_moving = id;
+        let steps = way.iter().filter(|d| !is_mark(**d)).count();
         let task = |from: Cell| Task { pc: 0, remaining: 0, duration: 0, from, to: from, native: Some(0), way: way.into(), cut: false, jump: false, hop: false, locked: false, made: true };
         if id == 0xff {
             if self.player.is_none() {
                 self.player = Some(task(game.position));
+                // One who came out on his own cell (BLUE at the Plateau's door) and this way goes round, the made floor having one
+                // way out where FireRed parts them at once: he waits the two steps it takes to leave it.
+                if steps > 1 {
+                    for a in self.actors.iter_mut().filter(|a| a.present && a.at == game.position) {
+                        let at = a.at;
+                        if let Some(t) = a.task.as_mut().filter(|t| t.native.is_none() && t.remaining == 0) {
+                            (t.from, t.to, t.duration, t.remaining, t.made) = (at, at, 32, 32, true);
+                        }
+                    }
+                }
             }
         } else if let Some(a) = self.actors.iter_mut().find(|a| a.object.local_id == id && a.present && a.task.is_none()) {
             a.task = Some(task(a.at));
@@ -1847,6 +1858,34 @@ mod tests {
             actors.tick(&scripts, &mut game, &Around { world: &world, frozen: true, selected: 0 }).unwrap();
         }
         assert_eq!((actors.actors[0].at, actors.actors[0].facing), (Cell(5, 7), Cell(1, 0)));
+    }
+
+    /// The ending at Indigo Plateau's door: BLUE comes out on RED's cell and both lists start together. The made door has one way out,
+    /// so RED's push goes down and then left: BLUE's step down waits until he has left.
+    #[test]
+    fn one_who_comes_out_on_the_player_s_cell_waits_for_him_to_leave_the_only_way() {
+        use super::{Actor, Actors, Around, Object};
+        use crate::Cell;
+        let (south, west) = (Cell(0, 1), Cell(-1, 0));
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
+        let scripts = crate::field::Data::source();
+        let object = serde_json::from_value::<Object>(serde_json::json!({
+            "local_id": 1, "at": [12, 2], "movement": 8, "graphics": "0", "script": "0", "flag": 0, "trainer_type": 0, "trainer_sight": 0, "range": [0, 0], "elevation": 3
+        })).unwrap();
+        let mut actors = Actors::default();
+        actors.actors = vec![Actor::new(object, true, true)];
+        let mut game = crate::Game::new(&world, "pallet");
+        game.position = Cell(12, 2);
+        actors.apply(1, scripts.labels["IndigoPlateau_Exterior_Movement_RivalExitBuilding"], &game);
+        actors.apply_way(0xff, vec![south, west], &game);
+        for frame in 0..120 {
+            actors.tick(&scripts, &mut game, &Around { world: &world, frozen: true, selected: 0 }).unwrap();
+            assert!(game.position == Cell(12, 2) || actors.actors[0].at != game.position, "frame {frame}: two on {:?}", game.position);
+            if actors.finished(0) {
+                break;
+            }
+        }
+        assert_eq!((game.position, actors.actors[0].at), (Cell(11, 3), Cell(12, 3)), "both walks done when the wait ends");
     }
 
     /// The same scene: `waitmovement 0` waited for the player, moved last, and BLUE's box opened while he was still out of the picture.
