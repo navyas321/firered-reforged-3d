@@ -180,6 +180,8 @@ pub(super) fn weather_on(kind: u8, switches: [bool; 4]) -> bool {
 pub(super) struct StagePart;
 #[derive(Resource, Default)]
 pub(super) struct StageState {
+    /// The colour past a cave arena's rock wall in this battle (`wall_colour`).
+    behind: Option<Color>,
     spawned: bool,
     /// The battle's place was settled (at its first frame): the world where the player stands (`world`) or the far stage (BS-1).
     decided: bool,
@@ -285,6 +287,9 @@ struct ArcState {
 }
 
 impl StageState {
+    pub(super) fn behind_the_wall(&self) -> Option<Color> {
+        self.behind.filter(|_| self.spawned)
+    }
     /// The stage camera is moving on purpose: the intro sweep (it ends 2.2 s in) or a hit shake.
     pub(super) fn animating(&self, now: f32) -> bool {
         self.spawned && (now - self.started < 2.3 || now - self.shake < 0.4 || (self.side_k > 0.01 && self.side_k < 0.99))
@@ -302,6 +307,49 @@ pub(super) fn setup(mut c: Commands) {
     c.insert_resource(StageState::default());
     c.insert_resource(Hands::default());
     c.insert_resource(Heads::default());
+}
+
+/// The mean colour of a cave ring's cliff pictures (Let's Go's own, in the arena's file: KTX2, RGBA bytes, zlib or plain), each
+/// picture once. None where the file holds none that reads so.
+fn wall_colour(glb: &[u8]) -> Option<Color> {
+    let word = |b: &[u8], at: usize| Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?) as usize);
+    let long = |b: &[u8], at: usize| Some(u64::from_le_bytes(b.get(at..at + 8)?.try_into().ok()?) as usize);
+    (glb.get(..4)? == b"glTF").then_some(())?;
+    let len = word(glb, 12)?;
+    let json: serde_json::Value = serde_json::from_slice(glb.get(20..20 + len)?).ok()?;
+    let bin = glb.get(28 + len..)?;
+    let index = |v: &serde_json::Value| v.as_u64().map(|i| i as usize);
+    let pictures: std::collections::BTreeSet<usize> = json["materials"].as_array()?.iter()
+        .filter(|m| m["name"].as_str().is_some_and(|n| n.starts_with("cliff")))
+        .filter_map(|m| index(&m["pbrMetallicRoughness"]["baseColorTexture"]["index"]))
+        .filter_map(|t| index(&json["textures"][t]["source"]).or_else(|| index(&json["textures"][t]["extensions"]["KHR_texture_basisu"]["source"])))
+        .collect();
+    let (mut sum, mut count) = ([0u64; 3], 0u64);
+    for picture in pictures {
+        let view = &json["bufferViews"][index(&json["images"][picture]["bufferView"])?];
+        let at = index(&view["byteOffset"]).unwrap_or(0);
+        let ktx = bin.get(at..at + index(&view["byteLength"])?)?;
+        // (RGBA8, plain or sRGB; level 0's place and size in the level index)
+        if !matches!(word(ktx, 12)?, 37 | 43) {
+            continue;
+        }
+        let level = ktx.get(long(ktx, 80)?..long(ktx, 80)? + long(ktx, 88)?)?;
+        let pixels = match word(ktx, 44)? {
+            0 => level.to_vec(),
+            3 => {
+                let mut out = Vec::new();
+                std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(level), &mut out).ok()?;
+                out
+            }
+            _ => continue,
+        };
+        for p in pixels.chunks_exact(4).filter(|p| p[3] > 0) {
+            sum = std::array::from_fn(|c| sum[c] + u64::from(p[c]));
+            count += 1;
+        }
+    }
+    let [r, g, b] = sum.map(|v| v.checked_div(count).map(|v| v as u8));
+    Some(Color::srgb_u8(r?, g?, b?))
 }
 
 /// The arenas battle.json lists: the files' names only.
@@ -986,6 +1034,8 @@ pub(super) fn update(
             _ => Some(stages.by_map.get(&s.game.map).cloned().unwrap_or_else(|| "btl_N_grass".into())),
         };
         let arena = arena_named(screen.film.is_some(), arena);
+        state.behind = arena.as_ref().filter(|name| set == FarSet::Cave && name.starts_with("btl_N_cave")).and_then(|name| stages.far.get(name))
+            .and_then(|file| std::fs::read(super::models::asset_root().join(file)).ok()).and_then(|bytes| wall_colour(&bytes));
         state.wait_walls = arena.as_ref().filter(|_| state.world.is_none()).and_then(|name| stages.files.get(name)).map_or_else(Vec::new, |file| firered_native_prototype::world_zone::model_faces(&super::models::asset_root().join(file)));
         if state.world.is_none() && arena.is_none() {
             spawn_far_set(&mut c, &mut meshes, &mut materials, set);
@@ -4356,6 +4406,39 @@ mod tests {
 
     /// Under the ground Let's Go stands the cave's own far ring behind its arena, a rock wall to the picture's top; the arena's own
     /// pieces reach no higher than 7 m, so without it black stands behind them. No sky; a room has neither.
+    #[test]
+    fn a_cave_ring_s_colour_is_its_cliff_pictures_mean() {
+        use std::io::Write;
+        let ktx = |pixels: &[u8]| {
+            let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+            z.write_all(pixels).unwrap();
+            let data = z.finish().unwrap();
+            let mut k = vec![0u8; 104];
+            k[12..16].copy_from_slice(&37u32.to_le_bytes());
+            k[44..48].copy_from_slice(&3u32.to_le_bytes());
+            k[80..88].copy_from_slice(&104u64.to_le_bytes());
+            k[88..96].copy_from_slice(&(data.len() as u64).to_le_bytes());
+            k.extend(data);
+            k
+        };
+        let (rock, fog) = (ktx(&[10, 20, 30, 255, 30, 40, 50, 255, 200, 200, 200, 0]), ktx(&[250, 250, 250, 255]));
+        let json = serde_json::json!({
+            "materials": [{"name": "cliff1", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}},
+                          {"name": "fog01", "pbrMetallicRoughness": {"baseColorTexture": {"index": 1}}}],
+            "textures": [{"source": 0}, {"source": 1}], "images": [{"bufferView": 0}, {"bufferView": 1}],
+            "bufferViews": [{"byteOffset": 0, "byteLength": rock.len()}, {"byteOffset": rock.len(), "byteLength": fog.len()}]
+        }).to_string();
+        let mut glb = b"glTF".to_vec();
+        for n in [2u32, 0, json.len() as u32, 0] {
+            glb.extend(n.to_le_bytes());
+        }
+        glb.extend(json.as_bytes());
+        glb.extend([0u8; 8]);
+        glb.extend(rock.iter().chain(&fog));
+        assert_eq!(super::wall_colour(&glb), Some(Color::srgb_u8(20, 30, 40)));
+        assert_eq!(super::wall_colour(b"nothing"), None);
+    }
+
     #[test]
     fn a_cave_arena_has_its_rock_wall_and_no_sky() {
         let stages = read_stages(&serde_json::json!({ "btl_sky": { "path": "sky.glb" }, "btl_N_cave": { "path": "cave.glb", "far": "wall.glb" },
