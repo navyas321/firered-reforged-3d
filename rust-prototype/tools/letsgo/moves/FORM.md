@@ -26,8 +26,9 @@ A reader passes over keys and kinds it does not know.
 
 - `who`: 0 the user, 1 its target; other numbers as the game has them.
 - `ease`: the game's own number of how a change runs from `at` to `to` (0 at once or even; which curve the others are is not known).
-- `node`: the game's own number of the place on a Pokemon (the player takes the model's own point for 2 the mouth, 4 over the head, 5
-  the body's middle, 6 the head, 7 the eyes; all but 2 are readings from the moves that name them; the others are taken by height). `pos`, `offset`, `look`: `[x, y, z]` in the game's units (both games
+- `node`: the game's own number of the place on a Pokemon (the player takes the model's own point for 2 the mouth, 3 the waist, 4
+  the head, 5 its front, 7 the eyes, 8 the mouth, 9 to 14 horn, tail, hands and feet, 15 its middle: Brilliant Diamond's `SEQ_DEF_NODE`
+  names, each where the model holds that bone; 2 is its SHOOT, 6 its FACE, the head's middle). `pos`, `offset`, `look`: `[x, y, z]` in the game's units (both games
   write the same scale). `rate`: per cent.
 - `handle`: ties a particle's or a model's steps to it, within this move.
 - `variant`: Let's Go gives some steps twice at one frame with two numbers (112 and 113, 110 and 111, 20 and 21, 10 and 13). A player takes

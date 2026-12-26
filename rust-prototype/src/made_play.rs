@@ -16,15 +16,31 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode};
 use firered_native_prototype::made_move::{self, Anchor, Blend, Combine, Look, Shot};
 
-/// The game's numbers for a Pokemon's points that Let's Go's models name. No file of either game says which number is which
-/// name: 2 is the mouth (every voice and breath starts there); 4 over the head (powders and stones fall from it), 5 the middle of
-/// the body (what a hit lands on), 6 the head (a headbutt, a slap) and 7 the eyes (every glare and glance) are read from the
-/// moves that name them.
-const POINTS: [(u32, &str); 5] = [(2, "EffMouth01"), (4, "EffOverHead01"), (5, "EffCenter01"), (6, "EffHeadCenter01"), (7, "EffEye01")];
+/// The game's numbers for a Pokemon's points: each with the bone of the game's own name for it (Brilliant Diamond's
+/// `SEQ_DEF_NODE`: 2 SHOOT, 3 WAIST, 4 HEAD, 5 FRONT, 6 FACE, 7 EYE, 8 MOUTH, 9 HORN, 10 TAIL, 11 and 12 the hands, 13 and 14 the
+/// feet, 15 CENTER; Let's Go's files use the same numbers) and the bone it takes where the model holds none of that name ("": it
+/// is taken by height). 0 (the ground under it) is by height alone: a floating model's `Origin` floats with it.
+const POINTS: [(usize, &str, &str); 14] = [
+    (2, "EffShoot01_01", "EffMouth01"), (3, "Waist", ""), (4, "Head", "EffOverHead01"), (5, "EffFront01", "EffCenter01"),
+    (6, "", "EffHeadCenter01"), (7, "EffEye01", ""), (8, "EffMouth01", ""), (9, "EffHorn01", ""), (10, "EffTail01", ""),
+    (11, "EffHand01", ""), (12, "EffHand02", ""), (13, "EffFoot01", ""), (14, "EffFoot02", ""), (15, "EffCenter01", ""),
+];
 
-/// The number of the point a model's node is named for.
-fn point_of(name: &str) -> Option<usize> {
-    POINTS.iter().find(|p| p.1 == name).map(|p| p.0 as usize)
+/// The one switch of the table's names: off, each number takes only the bone it took before.
+const GAMES_NAMES: bool = true;
+
+/// A model's node, `value` of it kept at each number it stands for: the game's name for the number goes ahead of the bone it took
+/// before (`by_name` holds which numbers have theirs). The numbers it was taken for.
+fn take<T: Copy>(at: &mut [Option<T>; 16], by_name: &mut [bool; 16], name: &str, value: T) -> Vec<usize> {
+    let mut taken = Vec::new();
+    for &(n, own, before) in &POINTS {
+        let named = GAMES_NAMES && name == own;
+        if named || (name == before && !by_name[n]) {
+            (at[n], by_name[n]) = (Some(value), by_name[n] || named);
+            taken.push(n);
+        }
+    }
+    taken
 }
 
 /// A Pokemon's point in the world: `spot` where it stands, `side` whose it is, `height` its model's, `own` where its model's own
@@ -54,7 +70,7 @@ pub(super) struct HeldHead {
 
 impl HeldHead {
     /// `named`: the model's points as they stand now; taken at a look's first frame only.
-    fn hold(&mut self, serial: u32, named: [Option<Vec3>; 8]) {
+    fn hold(&mut self, serial: u32, named: [Option<Vec3>; 16]) {
         if self.look != Some(serial) {
             (self.look, self.at) = (Some(serial), [named[2], named[6]]);
         }
@@ -531,14 +547,13 @@ pub(super) fn draw(
         if catalog.has(&key) { catalog.float_height(&key) } else { 0. }
     });
     // Beside each point the way its node faces (its own forward in the model's file).
-    let mut ways = [[None; 8]; 2];
+    let mut ways = [[None; 16]; 2];
     let mut who = 0;
     let points = sides.map(|b| {
-        let mut at = [None; 8];
+        let (mut at, mut by_name) = ([None; 16], [false; 16]);
         if let Some((root, _)) = pokemon.iter().find(|(_, ch)| ch.battle_side() == Some(b) && !ch.is_trainer()) {
             for (name, place) in parts.iter_descendants(root).filter_map(|e| bones.get(e).ok()) {
-                if let Some(n) = point_of(name.as_str()) {
-                    at[n] = Some(place.translation());
+                for n in take(&mut at, &mut by_name, name.as_str(), place.translation()) {
                     ways[who][n] = Some(place.rotation() * Vec3::Z);
                 }
             }
@@ -1247,7 +1262,7 @@ mod tests {
         use super::HeldHead;
         use bevy::prelude::Vec3;
         let (mouth, head) = (Vec3::new(0., 2.06, 0.33), Vec3::new(0., 2.4, 0.2));
-        let mut named = [None; 8];
+        let mut named = [None; 16];
         (named[2], named[6], named[5]) = (Some(mouth), Some(head), Some(Vec3::ONE));
         let mut held = HeldHead::default();
         held.hold(1, named);
@@ -1258,7 +1273,7 @@ mod tests {
         assert_eq!(held.point(2), Some(mouth), "the same look: it rode the idle");
         held.hold(2, named);
         assert_eq!(held.point(2), Some(mouth + Vec3::Y * 0.2), "a new look takes the point anew");
-        held.hold(3, [None; 8]);
+        held.hold(3, [None; 16]);
         assert_eq!(held.point(2), None, "a model that names none keeps the share and its hover");
     }
 
