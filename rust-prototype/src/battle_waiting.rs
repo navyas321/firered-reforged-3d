@@ -26,6 +26,9 @@ pub struct Clip {
     /// A clip by one of them that cuts its head off (`fitted`): a battle does not open on it.
     #[serde(skip)]
     pub cuts_head: bool,
+    /// As this battle plays it, a foe is not whole in it (`fitted`): a battle does not open on it.
+    #[serde(skip)]
+    pub hides_foe: bool,
 }
 
 /// One who stands in the battle: where (its feet, from the arena's middle), which way it faces (radians about y; 0 looks along +z), how
@@ -51,15 +54,20 @@ pub fn fitted_by(clips: &[Clip], battlers: &[Battler], safe: Safe, walls: &[[[f3
     // Only what stands high enough to stand in front of a body: the floor and what lies on it hide no one.
     let walls: Vec<[[f32; 3]; 3]> = walls.iter().copied().filter(|t| t.iter().any(|v| v[1] > WALL_OVER)).collect();
     let pokemon: Vec<([f32; 3], f32)> = battlers.iter().filter(|b| !b.trainer).map(|b| (b.at, b.height)).collect();
+    let foes: Vec<([f32; 3], f32)> = battlers.iter().filter(|b| !b.trainer && !b.own).map(|b| (b.at, b.height)).collect();
     clips
         .iter()
         .map(|clip| {
+            let asked = |mut played: Clip, may: bool| {
+                played.hides_foe = !keeps(&played, &foes, safe);
+                (played, may)
+            };
             if clip.subject == 0 {
                 // The first view draws back from a tall head (the line's rule), and the sight test then judges what will be played.
                 let drawn = if clip.name == FIRST && !keeps(clip, &pokemon, safe) { drawn_back(clip, &pokemon) } else { clip.clone() };
                 let all: Vec<Battler> = battlers.iter().filter(|b| !b.trainer).copied().collect();
                 let (played, may) = also(&drawn, &all);
-                return (played, may && keeps(&drawn, &pokemon, safe) && clear(&drawn, &pokemon, &walls));
+                return asked(played, may && keeps(&drawn, &pokemon, safe) && clear(&drawn, &pokemon, &walls));
             }
             let (trainer, side) = (clip.subject % 2 == 0, (clip.subject - 1) / 2);
             let may = |b: &&Battler| b.trainer == trainer && (side >= 2 || b.own == (side == 0));
@@ -71,7 +79,7 @@ pub fn fitted_by(clips: &[Clip], battlers: &[Battler], safe: Safe, walls: &[[[f3
                     let (mut played, may) = also(&carried, std::slice::from_ref(b));
                     if may {
                         played.cuts_head = !inside(&carried, &[(b.at, b.height)], safe, true);
-                        return (played, true);
+                        return asked(played, true);
                     }
                 }
             }
@@ -283,11 +291,11 @@ pub fn at_ball(clip: &Clip, frame: f32, ground: [f32; 3], toward: [f32; 3]) -> P
 const FIRST: &str = "w_f_default";
 
 /// The clip after `now`, of those that may be played (`ok`): the next in turn, by name, that `now` lets follow it; else the next that
-/// may be played at all (itself, when it is the only one).
-fn after(clips: &[Clip], ok: &[bool], now: usize) -> usize {
+/// may be played at all. Never `now` itself: None when there is no other.
+fn after(clips: &[Clip], ok: &[bool], now: usize) -> Option<usize> {
     let n = clips.len();
     let turn = || (1..=n).map(|k| (now + k) % n).filter(|&i| ok.get(i) == Some(&true));
-    turn().find(|&i| i != now && !clips[now].avoid.contains(&clips[i].name)).or_else(|| turn().next()).unwrap_or(now)
+    turn().find(|&i| i != now && !clips[now].avoid.contains(&clips[i].name)).or_else(|| turn().find(|&i| i != now))
 }
 
 /// `v` turned by the quaternion `q` (x, y, z, w).
@@ -380,10 +388,17 @@ impl Waiting {
         self.pose(clips, ok, dt)
     }
 
-    /// `dt` seconds on, where the camera is, of the clips that may be played (`ok`, by `keeps`); None without a table or with none that may.
+    /// `dt` seconds on, where the camera is, of the clips that may be played (`ok`, by `keeps`). None, and the game's own arc has the
+    /// camera: without a table, with fewer than two clips that may (one alone would play after itself), or where none may open.
     pub fn pose(&mut self, clips: &[Clip], ok: &[bool], dt: f32) -> Option<Pose> {
         let may = |i: usize| i < clips.len() && ok.get(i) == Some(&true);
-        let first = || clips.iter().position(|c| c.name == FIRST).filter(|&i| may(i)).or_else(|| (0..clips.len()).find(|&i| may(i) && !clips[i].cuts_head));
+        if (0..clips.len()).filter(|&i| may(i)).nth(1).is_none() {
+            *self = Waiting::default();
+            return None;
+        }
+        // A battle opens only on a view with the foe whole.
+        let opens = |i: usize| may(i) && !clips[i].hides_foe;
+        let first = || clips.iter().position(|c| c.name == FIRST).filter(|&i| opens(i)).or_else(|| (0..clips.len()).find(|&i| opens(i) && !clips[i].cuts_head));
         let mut now = match self.now {
             Some(i) if may(i) => i,
             _ => {
@@ -397,7 +412,7 @@ impl Waiting {
         // (One clip a call at the most: a long pause is not played through.)
         if self.t >= long(&clips[now]) {
             self.t = (self.t - long(&clips[now])).min(dt.max(0.)).min(0.1);
-            now = after(clips, ok, now);
+            now = after(clips, ok, now)?;
             self.now = Some(now);
         }
         Some(at(&clips[now], self.t * clips[now].fps))
@@ -556,8 +571,8 @@ mod tests {
         let clips = made_up();
         // By name: 101, 102, the default. Without the default the battle starts on the first that may be played.
         let mut w = Waiting::default();
-        assert_eq!(w.pose(&clips, &[false, true, false], 0.).unwrap().eye[0], 20.);
-        assert_eq!(w.pose(&clips, &[false, true, false], 1.).unwrap().eye[0], 20., "the only one is played again");
+        // (BUG-5e1a7ba0: one clip alone played after itself, the view snapping back every few seconds; the arc plays instead.)
+        assert_eq!((w.pose(&clips, &[false, true, false], 0.), w.pose(&clips, &[false, true, false], 1.)), (None, None));
         // Two that may not follow each other still take turns when there is no third.
         let mut w = Waiting::default();
         assert_eq!(w.pose(&clips, &[true, false, true], 0.).unwrap().eye[0], 0.);
@@ -682,11 +697,48 @@ mod tests {
         for (height, stays) in [(0.5, true), (1.2, true), (3.5, false)] {
             let pokemon = |z: f32, height: f32, own: bool| Battler { at: [0., 0., z], yaw: 0., height, own, trainer: false };
             let foe = pokemon(-2.2, height, false);
-            let (clips, ok) = fitted(&[first.clone(), close.clone()], &[pokemon(1.6, 0.8, true), foe], safe, &wall);
-            assert_eq!(ok, [false, true], "a foe of {height} m: the wall hides the default");
+            // (two close clips: one alone is never played, BUG-5e1a7ba0)
+            let other = Clip { name: "w_p_302".into(), ..close.clone() };
+            let (clips, ok) = fitted(&[first.clone(), close.clone(), other], &[pokemon(1.6, 0.8, true), foe], safe, &wall);
+            assert_eq!(ok, [false, true, true], "a foe of {height} m: the wall hides the default");
             let opening = Waiting::default().pose(&clips, &ok, 0.);
             assert_eq!(opening, stays.then(|| at(&carry(&close, &foe), 0.)), "a foe of {height} m");
         }
+    }
+
+    /// BUG-5e1a7ba0 (Route 1 on the spot): the one clip allowed was told from the player's own Pokemon; "Wild RATICATE appeared!"
+    /// stood over an empty lawn.
+    #[test]
+    fn a_battle_opens_only_on_a_view_with_the_foe_whole() {
+        let safe = Safe { aspect: 16. / 9., bottom: 0.74, cards: [(0., 0.3, 0.2), (0.7, 1., 0.2)] };
+        let pokemon = |z: f32, own: bool| Battler { at: [0., 0., z], yaw: 0., height: 0.8, own, trainer: false };
+        let both = [pokemon(1.6, true), pokemon(-2.2, false)];
+        // Two clips by the player's own, three metres from it and turned away from the foe; one of the arena that holds both.
+        let own = |name: &str| Clip { name: name.into(), fps: 1., fov: Lens::One(0.8), position: vec![[0., 0., -3.]], rotation: vec![[0., 1., 0., 0.]], subject: 1, anchor: 2, size: [1.; 4], ..Clip::default() };
+        let wide = Clip { name: "w_f_101".into(), fps: 1., fov: Lens::One(0.8), position: vec![[0., 1., 9.]], rotation: vec![[0., 0., 0., 1.]], ..Clip::default() };
+        let (clips, ok) = fitted(&[own("w_p_101"), own("w_p_102")], &both, safe, &[]);
+        assert_eq!((ok.clone(), clips.iter().map(|c| c.hides_foe).collect::<Vec<_>>()), (vec![true, true], vec![true, true]));
+        assert_eq!(Waiting::default().pose(&clips, &ok, 0.), None, "no view with the foe: the arc opens the battle");
+        let (clips, ok) = fitted(&[own("w_p_101"), wide], &both, safe, &[]);
+        assert_eq!(Waiting::default().pose(&clips, &ok, 0.), Some(at(&clips[1], 0.)), "the one with the foe in it");
+    }
+
+    #[test]
+    fn a_waiting_clip_never_follows_itself() {
+        let clips = made_up();
+        for now in 0..3 {
+            let alone: Vec<bool> = (0..3).map(|i| i == now).collect();
+            assert_eq!(after(&clips, &alone, now), None, "{now} alone");
+            assert_ne!(after(&clips, &[true; 3], now), Some(now));
+        }
+    }
+
+    #[test]
+    fn with_one_clip_allowed_the_arc_plays() {
+        let clips = made_up();
+        let mut w = Waiting::default();
+        assert_eq!([0., 0.5, 3.].map(|dt| w.pose(&clips, &[false, false, true], dt)), [None; 3]);
+        assert_eq!(w.now, None);
     }
 
     #[test]
