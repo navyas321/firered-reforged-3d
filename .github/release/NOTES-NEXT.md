@@ -68,3 +68,4 @@ Outdoor battles are back on Let's Go's own field with a calm camera, more moves 
 **Setup**
 
 - Setup asks for about 10 GB of free space instead of 13.
+- Updating from an earlier version no longer stops while building the world.
