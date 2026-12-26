@@ -1607,7 +1607,9 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         for i in (0..new.warps.len()).rev() {
             if only_lands(place, &new.warps[i], present, &laid.layers) {
                 new.warps.remove(i);
-                new.door_faces.remove(i);
+                if i < new.door_faces.len() {
+                    new.door_faces.remove(i);
+                }
             }
         }
         new.warps.iter_mut().enumerate().filter(|(_, w)| w.source_index != LANE).for_each(|(i, w)| w.source_index = i);
