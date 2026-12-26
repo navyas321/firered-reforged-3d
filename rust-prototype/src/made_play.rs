@@ -829,7 +829,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         // Two colours are laid on by the own material, as is every particle whose colours are screen values (the picture and
         // the colours meet there before they are made linear); subtracting and multiplying ones keep their one colour. A
         // subtracting part is always the own material's: the plain one cannot take light away.
-        let second = s.second.filter(|_| matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        let stated = crate::made_material::file_blend(s.blend).is_some();
+        let second = s.second.filter(|_| stated || matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         // (a soft particle's thinning is the own material's work too, whatever its blend: a plain one is cut hard by the floor)
         let soft = emitter.soft.filter(|d| fades && *d > 0.).unwrap_or(0.);
         // (a part whose program reads a picture at its second places is the own material's work)
@@ -838,7 +839,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let light = emitter.light.as_ref().filter(|_| emitter.mesh.is_some());
         // The shift now, in shares of the picture, where the worn picture only shifts it.
         let push: [f32; 2] = emitter.shift.map_or([0., 0.], |own| own.map(|v| v * s.bend));
-        let own = strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || emitter.mesh.is_some() && !(emitter.sphere.is_empty() && emitter.ice.is_empty()) || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || soft > 0. || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        let own = strip && second.is_some() || !strip && (emitter.shift.is_some() || second.is_some() || light.is_some() || emitter.mesh.is_some() && !(emitter.sphere.is_empty() && emitter.ice.is_empty()) || (!places.is_empty() || coloured) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen) || s.blend == Blend::Subtract || stated || soft > 0. || (s.screen || s.cut || s.erode.is_some() || s.through || s.lie.is_some() || s.view_fade.is_some() || s.file_place.is_some() || cover.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -880,7 +881,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let [across, down] = picture.third_wraps();
                     let third_wrap = under.map_or(Vec4::ZERO, |t| Vec4::new(across, down, t.joined(), t.joined_colour()));
                     let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if emitter.ice.len() == 4 { 4. } else if light.is_some() { 3. } else { f32::from(combine as u8) }, f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none())) + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), 0.), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), 0.), places: at_second(places) + Vec4::new(0., 0., emitter.mesh.as_ref().map_or(0., |_| sphere_place(&emitter.sphere)), 0.), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap };
-                    TwoColour { particle, picture: image, worn, shine, last, through: s.through, depth: depth.clone(), order: 0. }
+                    TwoColour { particle, picture: image, worn, shine, last, through: s.through, blend: s.blend, depth: depth.clone(), order: 0. }
             };
             let mut part = 0;               // an ordered part's number among its file's and emitter's
             let material = if s.file_place.is_none() && cover.is_none() {
@@ -963,7 +964,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                 }
                 // The material cannot take light away: a subtracting picture darkens by its shape instead.
                 let ([r, g, b], alpha_mode) = match s.blend {
-                    Blend::Over => ([r, g, b], AlphaMode::Blend),
+                    // (the two blends of the file's own are the own material's always: never here)
+                    Blend::Over | Blend::Squared | Blend::Reverse => ([r, g, b], AlphaMode::Blend),
                     Blend::Add | Blend::Screen => ([r, g, b], AlphaMode::Add),
                     Blend::Subtract => ([0.; 3], AlphaMode::Blend),
                     Blend::Multiply => ([r, g, b], AlphaMode::Multiply),
@@ -1072,7 +1074,8 @@ fn laid_with(blend: Blend, premultiplied: bool, solid: bool) -> u8 {
     match blend {
         Blend::Over if premultiplied => 3,
         Blend::Over if solid => 2,
-        Blend::Over => 0,
+        // (the last two take their blend from `made_material::file_blend`)
+        Blend::Over | Blend::Squared | Blend::Reverse => 0,
         // What is behind, less its colour (`made_material::takes_away`).
         Blend::Subtract => 5,
         Blend::Add | Blend::Screen => 1,
@@ -1682,17 +1685,16 @@ mod view_fade_tests {
         let shader = crate::made_material::WGSL;
         assert!(shader.contains("smoothstep(0.0, 1.0, (facing - p.soft.z) / (p.soft.w - p.soft.z))"));
     }
-    /// Three of Brilliant Diamond's materials name a blend of their own (source, destination, operation): each is read by its
+    /// Two of Brilliant Diamond's materials name a blend of their own (source, destination, operation): each is read by its
     /// word, worn by the own material, and the pipeline blends as the file says. What is behind keeps its alpha.
     #[test]
     fn a_blend_the_file_states_is_laid_as_stated() {
         use bevy::render::render_resource::{BlendFactor as F, BlendOperation as O};
         let state = |b| crate::made_material::file_blend(b).map(|s| (s.color.src_factor, s.color.dst_factor, s.color.operation));
         assert_eq!(state(Blend::Squared), Some((F::Src, F::OneMinusSrcAlpha, O::Add)));
-        assert_eq!(state(Blend::Replace), Some((F::SrcAlpha, F::Zero, O::Add)));
         assert_eq!(state(Blend::Reverse), Some((F::SrcAlpha, F::OneMinusSrcAlpha, O::ReverseSubtract)));
         assert_eq!(state(Blend::Over), None);
-        for (word, blend) in [("squared", Blend::Squared), ("replace", Blend::Replace), ("reverse", Blend::Reverse)] {
+        for (word, blend) in [("squared", Blend::Squared), ("reverse", Blend::Reverse)] {
             assert_eq!(serde_json::from_str::<Blend>(&format!("\"{word}\"")).unwrap(), blend);
             let worn = laid_materials(blend, None, false, false).into_iter().map(|w| w.0).collect::<Vec<_>>();
             assert_eq!(worn, [0.], "{word}: the own material, once");

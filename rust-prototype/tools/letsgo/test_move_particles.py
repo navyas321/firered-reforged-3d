@@ -493,7 +493,7 @@ def test_the_material_says_how_the_two_colours_and_the_picture_combine():
         e = bd_particles.emitter('made', system(CustomDataModule=custom()), {'_ColorTextureExpression': float(expression)})
         assert (e['combine'], 'colour_2' in e) == (word, second)
     assert 'combine' in bd_particles.emitter('made', system(), {'_ColorTextureExpression': 4.0})['unread']
-    assert 'blend pair' in bd_particles.emitter('made', system(), {'_SrcColor': 3.0, '_DestColor': 10.0})['unread']  # (1, 1) is read since the design's section 8
+    assert 'blend pair' in bd_particles.emitter('made', system(), {'_SrcColor': 2.0, '_DestColor': 6.0})['unread']  # a pair no word names: (3, 10) is read since the shader's pass states it
 
 
 def test_a_mesh_particles_whole_start_turn_and_the_velocity_module_are_read():
@@ -514,11 +514,11 @@ def test_a_blend_is_read_from_its_pair_and_its_op():
     assert (of(1, 0)['blend'], of(1, 0)['solid']) == ('over', True)
     assert (of(1, 10)['blend'], of(1, 10)['premultiplied']) == ('over', True)
     assert (of(1, 1)['blend'], of(1, 1)['solid']) == ('add', True)
-    # the particle shader's pass takes its blend from these three numbers: three pairs more, said by name
-    for pair, word in (((3, 10), 'squared'), ((5, 0), 'replace'), ((5, 10, 2), 'reverse')):
+    # the particle shader's pass takes its blend from these three numbers: two pairs more, said by name
+    for pair, word in (((3, 10), 'squared'), ((5, 10, 2), 'reverse')):
         e = of(*pair)
         assert (e['blend'], 'unread' in e) == (word, False), pair
-    assert 'blend pair' in of(2, 6)['unread']
+    assert 'blend pair' in of(2, 6)['unread'] and 'blend pair' in of(5, 0)['unread']      # asks an alpha test too
 
 
 def test_a_grid_that_is_not_stretched_is_as_said_whatever_its_cells_shape():

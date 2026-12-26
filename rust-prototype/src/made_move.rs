@@ -264,6 +264,10 @@ pub enum Blend {
     Subtract,
     Screen,
     Multiply,
+    /// The colour times itself, over what is behind by one less alpha (`made_material::file_blend`, as is the one below).
+    Squared,
+    /// What is behind by one less alpha, less the colour by its alpha.
+    Reverse,
 }
 
 /// A strip behind a particle: `life` its length as a share of the particle's life, `width` its width in the particle's sizes,
