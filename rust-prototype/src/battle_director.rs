@@ -2180,7 +2180,7 @@ impl Player {
                 if self.battle_scenes == firered_native_prototype::big_moments::Scenes::Off {
                     return;
                 }
-                if is_weather_look(&move_id) && firered_native_prototype::made_move::plays(&move_id, false).is_none() {
+                if is_weather_look(&move_id) && (!crate::battle_stage::BATTLE_WEATHER || firered_native_prototype::made_move::plays(&move_id, false).is_none()) {
                     return;
                 }
                 // The view the battle had comes back when the look ends or is cut (one rule, at the end of a step).

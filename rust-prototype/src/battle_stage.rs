@@ -161,7 +161,7 @@ pub(super) struct Stages {
     /// Its send-out and entrance tracks (the same file).
     views: Vec<battle_waiting::Clip>,
 }
-/// The weather's standing effect is drawn on the field (a switch: off, a weather is its lines alone).
+/// The weather's standing effect is drawn on the field and its own sequences play (a switch: off, a weather is its lines alone).
 pub(super) const BATTLE_WEATHER: bool = true;
 
 #[derive(Component)]
