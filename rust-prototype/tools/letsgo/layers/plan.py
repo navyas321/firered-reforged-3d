@@ -56,6 +56,7 @@ class Place(NamedTuple):
     off: dict = {}  # keepers drawn off their cell's middle, where Let's Go's own stands: {event: [dx, dz]}
     things: list = []  # events of what lies or is in the way (balls, trees, rocks): no crown moves them (crowns.py)
     hand: list = []  # events a final rows file placed: no later step moves them
+    lifted: list = []  # spots of Let's Go's shutters no gate wears: not stood
     parts: list = []  # parts of the room's own model a zone's rows move for the maker: [{"part": [names], "by": [dx, dz]}]
 
 
@@ -402,7 +403,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
                  land, flows,
                  still,
                  off=anchors.keepers_off(place, made.cells, made.spot_of, data[zone_id]["spots"]),
-                 reach=checks.reach(place, zone, made.cells, made.spot_of, turned, walked), things=things, hand=hand_placed)
+                 reach=checks.reach(place, zone, made.cells, made.spot_of, turned, walked), things=things, hand=hand_placed, lifted=gates.lifted(data[zone_id], gated))
 
 
 LEDGE = {">": (1, 0), "<": (-1, 0), "v": (0, 1), "^": (0, -1)}
@@ -576,6 +577,8 @@ def write(got, folder):
             made["acts"] = p.acts
         if p.gates:
             made["gates"] = p.gates
+        if p.lifted:
+            made["lifted"] = p.lifted
         if p.shown:
             made["shown"] = p.shown
         if p.reach:
