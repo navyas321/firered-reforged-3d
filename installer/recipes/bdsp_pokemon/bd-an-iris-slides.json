@@ -1,6 +1,7 @@
 {
   "id": "bd-an-iris-slides",
   "areas": "all",
+  "why": "Which Pokemon's motions slide an iris is told only by reading each one's motion files, so every one is made again",
   "changes": "Where a motion of Brilliant Diamond's slides a Pokémon's iris, its eyes now do",
   "gains": "Brilliant Diamond Pokémon whose irises move inside motions",
   "at": "2.2.1"
