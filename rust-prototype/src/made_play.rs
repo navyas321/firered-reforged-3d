@@ -359,9 +359,6 @@ pub(super) fn image_of(kit: &mut Kit, server: &AssetServer, root: &str, picture:
         .clone()
 }
 
-/// How a particle's quad stands: facing the eye (`eye`: the camera's turn) and turned by its own turn; `flat` in the ground
-/// plane; `upright` facing the eye and staying upright; `stretched` with its long side along its flight, rolled about it to the eye (still: up).
-/// `pivot` moves it by shares of its size; `quarter` turns the picture's across to run along its length.
 /// How far ahead of the lens Brilliant Diamond's screen cards stand: nearer than any Pokemon.
 const SCREEN_DEPTH: f32 = 0.3;
 
@@ -377,6 +374,9 @@ fn in_view(s: &mut made_move::Sprite, fov: f32, aspect: f32, depth: f32) {
     s.strip.iter_mut().for_each(|point| point.0 = place(point.0));
 }
 
+/// How a particle's quad stands: facing the eye (`eye`: the camera's turn) and turned by its own turn; `flat` in the ground
+/// plane; `upright` facing the eye and staying upright; `stretched` with its long side along its flight, rolled about it to the eye (still: up).
+/// `pivot` moves it by shares of its size; `quarter` turns the picture's across to run along its length.
 /// What is said in the lens's own space (x right, y up, z ahead) put into the world as the camera stands.
 fn through_lens(pos: &mut [f32; 3], along: &mut Option<[f32; 3]>, strip: &mut [([f32; 3], [f32; 4])], camera: &Transform) {
     let way = |[x, y, z]: [f32; 3]| camera.rotation * Vec3::new(x, y, -z);
