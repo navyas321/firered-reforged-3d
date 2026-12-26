@@ -1,0 +1,7 @@
+{
+ "id": "cut-tree-on-foot",
+ "areas": ["town006"],
+ "changes": "A Cut tree shuts its way on foot: a way round by water, which is crossed only later, no longer counts",
+ "gains": "Vermilion City's Gym is reached only with Cut",
+ "at": "2.2.2"
+}

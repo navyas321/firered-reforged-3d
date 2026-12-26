@@ -3290,6 +3290,12 @@ fn first_seeing(actors: &Actors, data: &Data, world: &firered_native_prototype::
         for d in 1..=actor.object.trainer_sight as i32 {
             let check = firered_native_prototype::Cell(actor.at.0 + actor.facing.0 * d, actor.at.1 + actor.facing.1 * d);
             if check == player {
+                // CheckPathBetweenTrainerAndPlayer's last cell: an elevation mismatch is answered before who stands there.
+                let m = world.map(map);
+                let (his, theirs) = (actor.current_elevation(m), m.elevation(player));
+                if his != 0 && theirs != 0 && theirs != 15 && his != theirs {
+                    break;
+                }
                 return Some((i, d));
             }
             let step = firered_native_prototype::Cell(actor.at.0 + actor.facing.0 * (d - 1), actor.at.1 + actor.facing.1 * (d - 1));
@@ -14152,6 +14158,8 @@ mod gym_leader_text_tests {
 
 #[cfg(test)]
 mod tower_tests;
+#[cfg(test)]
+mod swimmer_sight_tests;
 #[cfg(test)]
 mod scene_proof;
 
