@@ -255,6 +255,16 @@ def plan_world(maps, zones, layers, held):
             for ident, script in scripts.items():
                 if line_needs(script) and line_needs(script) not in held and ident in layer["cells"]:
                     shut.add(tuple(layer["cells"][ident]))
+            # who stands beside a shut line closes its last cell, as in FireRed's walk (fr_world: checks.closers)
+            line_cells = {tuple(t["at"]) for t in place.get("coords", []) if line_needs(t.get("script")) and line_needs(t.get("script")) not in held}
+            beside = {tuple(n["at"]) for n in place.get("npcs", []) if any(abs(n["at"][0] - x) + abs(n["at"][1] - y) == 1 for x, y in line_cells)}
+            for t in place.get("coords", []):
+                if tuple(t["at"]) in line_cells:
+                    beside |= checks.closers(place, [{"at": tuple(t["at"]), "kind": "trigger"}])
+            for n in place.get("npcs", []):
+                at = layer["cells"].get("npc:%d" % n["local_id"])
+                if at and tuple(n["at"]) in beside:
+                    shut.add(tuple(at))
         grids[name] = (walked - shut, _flow(z["ledges"], by_zone.get(name, []), "waterfall" in held))
     for (place, ident), where in cell_of.items():
         events[(place, ident)] = where

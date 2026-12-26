@@ -529,3 +529,14 @@ def test_a_gate_with_an_open_cell_beside_it_is_a_game_fault_and_one_walled_is_no
     assert "GAME FAULT gate walked round: pallet npc:2 reached at 'the start' (FireRed: 'CUT and the bicycle')" in found, found
     walled = dict(layer, blocked=[{"cell": [x, 1], "what": "wall"} for x in range(5)], trees=[[2, 0]])
     assert held.gate_faults(maps, zones, [walled]) == []
+
+
+def test_one_who_stands_beside_a_shut_line_closes_it_on_the_plan_as_on_firered_s_map():
+    """A guard beside his step line (Route 23's badge guards): the line alone leaves his own cell to walk round by."""
+    man = lambda i, x, z: dict(thing(i, x, z), script="s")
+    line = {"at": [2, 0], "script": "X_EventScript_GuardTriggerLeft"}
+    maps = {"pallet": place("pallet", [".....", "#...#"], npcs=[man(1, 2, 1), man(2, 4, 0)], coords=[line], warps=[{"at": [0, 0], "map": "b"}])}
+    zones = {"z": zone("z", [".....", "#...#"])}
+    layer = {"zone": "z", "firered": "pallet", "cells": {"warp:0,0": [0, 0], "npc:1": [2, 1], "npc:2": [4, 0], "trigger:2,0": [2, 0]},
+             "triggers": [{"events": ["trigger:2,0"], "cells": [[2, 0]]}]}
+    assert not [f for f in held.gate_faults(maps, zones, [layer]) if "npc:2" in f]
