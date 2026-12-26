@@ -273,7 +273,7 @@ def test_a_counter_s_top_wears_one_plain_patch_of_its_picture():
 # Trainer Tower and the rest houses, one design (12-26): tests of it, the pure maker's part.
 def test_only_counter_cells_are_counter():
     cells = ['#####', '#.#.#', '#.##.', '#...#']
-    got = made_rooms.field(cells, {(2, 2)}, 2.6, 26.0)
+    got = made_rooms.field(cells, {(2, 2)}, 2.6, 26.0, beside=False)      # the rooms whose counter cells are read from their tiles
     assert [c for c, (kind, _) in got.items() if kind == 'counter'] == [(2, 2)], 'a shut cell beside a counter is no counter'
 
 
