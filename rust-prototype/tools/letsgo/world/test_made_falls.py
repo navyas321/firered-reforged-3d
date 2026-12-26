@@ -7,6 +7,8 @@ import pytest
 from world import made_effects
 import made_ice
 import make_zone
+import bdsp_unity
+from moves import bd_particles
 
 
 def _zone():
@@ -85,3 +87,42 @@ def test_the_cave_fall_s_three_foot_emitters_stand_once_per_foot_cell():
     assert {(r['name'], r['file']) for r in got} == {(made_effects.FALL_FOOT, made_effects.FALL_FILE)}
     records = [_sheet('basecolor'), dict(name='waterfall'), dict(name='float_tubu'), dict(name='hamon')]
     assert [e['name'] for e in made_effects.foot_of(records)] == ['waterfall', 'float_tubu', 'hamon']
+
+
+class _Object:
+    def __init__(self, path_id, tree):
+        self.path_id, self.tree = path_id, tree
+
+
+def _field_bundle(monkeypatch):
+    """Diamond's outdoor fall in small: a root, its sheet and its splash (0.4 out from it), the sheet with its scroll."""
+    go = lambda n: {'m_PathID': n}
+    spot = lambda g, father, z: dict(m_GameObject=go(g), m_Father={'m_PathID': father}, m_LocalPosition=dict(x=0.0, y=0.0, z=z),
+                                     m_LocalRotation=dict(x=0.0, y=0.0, z=0.0, w=1.0), m_LocalScale=dict(x=1.0, y=1.0, z=1.0))
+    held = {'GameObject': [_Object(1, dict(m_Name='root')), _Object(2, dict(m_Name='base')), _Object(3, dict(m_Name='splash'))],
+            'Transform': [_Object(11, spot(1, 0, 0.0)), _Object(12, spot(2, 11, 0.0)), _Object(13, spot(3, 11, -0.4))],
+            'MonoBehaviour': [_Object(21, dict(m_GameObject=go(2), _UvScroll0=[dict(x=0.0, y=1.5), dict(x=0.0, y=-0.5)],
+                                               _UvScroll1=[dict(x=0.1, y=0.0), dict(x=0.0, y=-3.0)]))]}
+
+    class Bundles:
+        def __init__(self, files):
+            pass
+
+        def of_type(self, name):
+            return held.get(name, [])
+
+        def typetree(self, o):
+            return o.tree
+
+    monkeypatch.setattr(bdsp_unity, 'Bundles', Bundles)
+    mesh = dict(pos=[[-1.5, -2.375, 0.0], [1.5, 2.375, 0.0]])
+    monkeypatch.setattr(bd_particles, 'read', lambda data, shared=(), images=None, grids=None: [dict(name='base', blend='over', mesh=mesh), dict(name='splash', blend='over')])
+
+
+def test_a_field_prefab_s_parts_say_their_mesh_their_place_their_blend_and_their_scroll(monkeypatch):
+    _field_bundle(monkeypatch)
+    base, splash = bd_particles.field(b'prefab')
+    assert (base['name'], base['blend'], base['at']) == ('base', 'over', [0.0, 0.0, 0.0])
+    assert [(min(c), max(c)) for c in zip(*base['mesh']['pos'])] == [(-1.5, 1.5), (-2.375, 2.375), (0.0, 0.0)]
+    assert base['scroll'] == [[[0.0, 1.5], [0.0, -0.5]], [[0.1, 0.0], [0.0, -3.0]]]
+    assert splash['at'] == [0.0, 0.0, -0.4] and 'scroll' not in splash
