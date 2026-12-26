@@ -274,6 +274,15 @@ def test_a_walk_that_ends_where_it_starts_stays_on_his_shut_cell():
     assert laid.faults == [] and laid.walks[0]["ends"] == [{"from": [2, 2], "to": [2, 2]}]
 
 
+def test_a_walk_starts_too_where_the_maps_entering_script_stands_him():
+    """One Island: the entering script stands BILL a cell lower for the scene he walks out in; the template's start alone ends him two cells from the player."""
+    parts = {"Made_OnTransition": [("setobjectxyperm", (2, 1), (2, 5), (2, 2)), ("end",)],
+             "Made_EventScript_Trigger": [move(1, "Made_Movement_Out"), ("end",)],
+             "Made_Movement_Out": [LEFT, LEFT, DOWN, 0xFE]}
+    town = wide(npcs=[{"local_id": 1, "at": [5, 1], "script": "0x0"}], coords=[{"at": [3, 4], "script": "Made_EventScript_Trigger"}])
+    assert ends_of(town, parts, 1)["Made_Movement_Out"] == [((5, 1), (3, 2)), ((5, 2), (3, 3))]
+
+
 def test_one_who_comes_to_the_player_ends_on_floor_beside_him_in_the_made_room():
     """Silph 11F: Giovanni ends north of the player in FireRed; the made room's line lies under its wall there."""
     parts = {"Made_EventScript_Trigger": [move(1, "Made_Movement_Come"), ("end",)], "Made_Movement_Come": [DOWN, DOWN, DOWN, 0xFE]}
@@ -383,3 +392,55 @@ def test_the_cottages_pokemon_takes_her_last_step_one_cell_inside_the_machine():
     door = next(r["to"] for r in rows if r.get("named") == [10, 3])
     wait = next(r["cell"] for r in rows if r.get("event") == "npc:2")
     assert [wait[0], wait[1] - 3] == [door[0], door[1] - 1]
+
+
+def test_a_walk_of_the_players_that_ends_on_a_door_ends_on_the_made_door():
+    """The Safari gate: two steps up into the way in. The made door lies a cell aside of where the two steps lead."""
+    parts = {"Made_EventScript_Trigger": [move(0xFF, "Made_Movement_In"), ("end",)], "Made_Movement_In": [UP, UP, 0xFE]}
+    fr = wide(coords=[{"at": [4, 5], "script": "Made_EventScript_Trigger"}], warps=[{"at": [4, 3], "map": "made_park"}])
+    made = anchors.Anchored({"warp:4,3": (9, 4), "trigger:4,5": (10, 6)}, {}, [])
+    walked = {(x, y) for x in range(17) for y in range(13)}
+    laid = walks.lay(walks.read(fr, build(parts)), fr, {"walked": walked, "spots": []}, made)
+    assert laid.walks[0]["ends"] == [{"from": [10, 6], "to": [9, 4]}]
+
+
+def test_the_middle_one_of_three_trigger_cells_keeps_his_side_of_the_player():
+    """Route 22: BLUE ends north of the player on the line's last cell, which is beside its two neighbours too; only that cell plays it."""
+    parts = {"Made_EventScript_Other": [("end",)],
+             "Made_EventScript_Bottom": [("setobjectxyperm", (2, 1), (2, 0), (2, 5)), move(1, "Made_Movement_Come"), ("end",)],
+             "Made_Movement_Come": [RIGHT, RIGHT, RIGHT, 0xFE]}
+    line = [{"at": [3, y], "var": "A", "script": "Made_EventScript_%s" % ("Bottom" if y == 6 else "Other")} for y in (4, 5, 6)]
+    fr = wide(npcs=[{"local_id": 1, "at": [0, 4], "script": "0x0"}], coords=line)
+    made = anchors.Anchored({"npc:1": (2, 2), "trigger:3,4": (8, 7), "trigger:3,5": (8, 8), "trigger:3,6": (8, 9)}, {}, [])
+    walked = {(x, y) for x in range(17) for y in range(13)}
+    laid = walks.lay(walks.read(fr, build(parts)), fr, {"walked": walked, "spots": []}, made)
+    assert laid.walks[0]["beside"] == [0, -1]
+
+
+def test_one_a_script_sets_beside_the_player_and_turns_to_him_is_laid_beside_him():
+    """Pallet's sign lady: a trigger nearer by name is as near her cell; the one whose script turns her is the one she stands beside."""
+    parts = {"Made_OnTransition": [("setobjectxyperm", (2, 1), (2, 3), (2, 5)), ("end",)],
+             "Made_EventScript_Sign": [move(1, "Made_Movement_Turn"), ("end",)],
+             "Made_EventScript_Other": [("end",)],
+             "Made_Movement_Turn": [0x01, 0x62, 0xFE]}
+    fr = wide(npcs=[{"local_id": 1, "at": [8, 8], "script": "0x0"}],
+              coords=[{"at": [3, 4], "script": "Made_EventScript_Other"}, {"at": [4, 5], "script": "Made_EventScript_Sign"}])
+    made = anchors.Anchored({"npc:1": (14, 10), "trigger:3,4": (9, 0), "trigger:4,5": (11, 6)}, {}, [])
+    walked = {(x, y) for x in range(17) for y in range(13)}
+    laid = walks.lay(walks.read(fr, build(parts)), fr, {"walked": walked, "spots": []}, made)
+    assert [3, 5, 10, 6] in laid.named
+    assert not any("turned_beside" in w for w in laid.walks), "he is laid beside the one who turns him"
+
+
+def test_one_turned_from_both_sides_of_him_says_that_firered_has_them_side_by_side():
+    """Viridian's tutorial man: triggers on both sides of him, so no one cell is beside both."""
+    parts = {"Made_OnTransition": [("setobjectxyperm", (2, 1), (2, 4), (2, 5)), ("end",)],
+             "Made_EventScript_West": [move(1, "Made_Movement_Turn"), ("end",)],
+             "Made_EventScript_East": [move(1, "Made_Movement_Turn"), ("end",)],
+             "Made_Movement_Turn": [0x01, 0x62, 0xFE]}
+    fr = wide(npcs=[{"local_id": 1, "at": [8, 8], "script": "0x0"}],
+              coords=[{"at": [3, 5], "script": "Made_EventScript_West"}, {"at": [5, 5], "script": "Made_EventScript_East"}])
+    made = anchors.Anchored({"npc:1": (14, 10), "trigger:3,5": (8, 5), "trigger:5,5": (12, 5)}, {}, [])
+    walked = {(x, y) for x in range(17) for y in range(13)}
+    laid = walks.lay(walks.read(fr, build(parts)), fr, {"walked": walked, "spots": []}, made)
+    assert [w.get("turned_beside") for w in laid.walks if w["actor"] == 1] == [True]
