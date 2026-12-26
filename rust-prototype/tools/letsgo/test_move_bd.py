@@ -237,3 +237,18 @@ def test_a_model_made_in_one_frame_stands_until_it_is_deleted():
         assert made.lacks(move, {}, {}) == ['step model_delete']
     finally:
         made.lg_particles.ON = on
+
+
+def test_the_order_of_a_bodys_turns_says_nothing_where_it_turns_about_one_axis_alone():
+    order = command(0, 'PokemonRotateOrder', rotOrder='3', trgPoke='0')
+    turn = lambda at, scale: command(at, 'PokemonRotate', end=at + 7, relative='1', scale=scale, trg='0')
+    move = bd.convert([order, turn(10, '0.000000,0.000000,-10.000000'), turn(20, '0.000000,0.000000,20.000000')], 7)
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'one_axis_order'}
+        assert made.lacks(move, {}, {}) == ['unread PokemonRotateOrder']
+    finally:
+        made.lg_particles.ON = on
+    two = bd.convert([order, turn(10, '0.000000,0.000000,-10.000000'), turn(20, '30.000000,0.000000,0.000000')], 7)
+    assert made.lacks(two, {}, {}) == ['unread PokemonRotateOrder']      # two axes: which is turned first is not read
