@@ -1,7 +1,7 @@
 {
   "id": "boulder-fields-in-rock",
-  "areas": "all",
-  "changes": "Rock cells that stood up as hedge take a boulder",
+  "areas": ["birth_island_exterior", "bond_bridge", "cape_brink", "five_island", "five_isle_meadow", "four_island", "green_path", "kindle_road", "memorial_pillar", "mt_ember_exterior", "navel_rock_exterior", "one_island", "outcast_island", "resort_gorgeous", "ruin_valley", "safari_zone_center", "safari_zone_east", "safari_zone_north", "safari_zone_west", "sevault_canyon", "sevault_canyon_entrance", "seven_island", "seven_island_trainer_tower", "six_island", "tanoby_ruins", "three_island", "three_isle_port", "treasure_beach", "two_island", "water_labyrinth", "water_path"],
+  "changes": "FireRed's boulders stand as brown rocks; cliffs keep what they wore",
   "gains": "FireRed's boulder fields are rocks, not green shrubs",
   "at": "2.2.3"
 }

@@ -990,6 +990,8 @@ fn birth(shape: &str, arc: f32, from: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) 
         "drum" => ([level[0] * r[2].sqrt(), side(r[3]), level[2] * r[2].sqrt()], level),
         "box" | "block" => ([side(r[1]), side(r[2]), side(r[3])], any),
         "line" => ([side(r[2]), 0., 0.], any),
+        // Let's Go's: its length is along the emitter's own z.
+        "line_z" => ([0., 0., side(r[2])], any),
         _ => (times(any, r[2].cbrt()), any),
     }
 }
@@ -3109,6 +3111,26 @@ mod tests {
             let apart = (turns[(i + 1) % 5] - turns[i]).rem_euclid(360.);
             assert!((apart - 72.).abs() < 1., "{turns:?}");
         }
+    }
+
+    /// How far the births of forty lie apart on each axis.
+    fn born_over(emitter: &str) -> [f32; 3] {
+        let at: Vec<[f32; 3]> = lone(emitter).sprites(0., anchor).iter().map(|s| s.pos).collect();
+        assert_eq!(at.len(), 40);
+        std::array::from_fn(|a| at.iter().map(|p| p[a]).fold(f32::MIN, f32::max) - at.iter().map(|p| p[a]).fold(f32::MAX, f32::min))
+    }
+
+    #[test]
+    fn a_lets_go_line_under_a_quarter_turn_about_x_bears_up_and_down() {
+        // The stat rise's rings: its line's length is on z, and the file's quarter turn stands it upright.
+        let over = born_over(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"line_z","radius":[1,1,354],"tilt":[-1.5708,0,0]}"#);
+        assert!(over[1] > 6. && over[0] < 0.02 && over[2] < 0.02, "{over:?}"); // metres
+    }
+
+    #[test]
+    fn brilliant_diamonds_line_lies_along_x_as_before() {
+        let over = born_over(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"line","radius":[180,0,0]}"#);
+        assert!(over[0] > 3. && over[1] < 0.01 && over[2] < 0.01, "{over:?}"); // metres
     }
 
     #[test]

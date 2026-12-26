@@ -3621,20 +3621,40 @@ def test_a_rock_a_layer_shuts_on_land_is_a_boulder_and_only_in_water_a_sea_rock(
     assert [p['model'] for p in made if p['at'][0] > 2] == ['searock']
 
 
-def test_a_boulder_field_nobody_sees_stands_up_in_rock_and_takes_no_plant():
+def test_a_boulder_field_nobody_sees_stands_up_in_brown_rock_and_a_cliff_does_not():
     """Kindle Road: FireRed's field of boulders lies level with the walk, so its cells were walls nobody saw and each wore the town's
-    hedge: green shrubs where boulders stand (BUG-5e1a7bbb)."""
+    hedge: green shrubs where boulders stand (BUG-5e1a7bbb). Cape Brink has no boulder: its banks' stone cells are cliff, and took Victory
+    Road's grey rock as slabs along the water."""
+    asked = []
+
     class Pieces:
         made, low = {('dress', 'town'): (dict(wall='tree', edges=dict(b=dict(model='hedge', length=1, top=0))), set())}, {}
 
         def boulder(self, zone, which):
+            asked.append(zone)
             return 'pieces/boulder.glb', set(), 0, True
 
         def piece(self, *a, **k):
             return None
-    zone = dict(zone='z', kind='route', cells=['##..', '....'], walls=['rw  ', '    '], heights=[[31] * 4] * 2)
-    made, _ = make_zone.made_blocked([dict(cell=[0, 0], what='wall'), dict(cell=[1, 0], what='wall')], zone, Pieces(), print)
-    assert [p['model'] for p in made] == ['pieces/boulder.glb'] * 2, made
+
+    def stand(zone, cells):
+        del asked[:]
+        made, _ = make_zone.made_blocked([dict(cell=c, what='wall') for c in cells], zone, Pieces(), lambda line: None)
+        return [p['model'] for p in made if p['model'] == 'pieces/boulder.glb']
+    field = dict(zone='z', kind='route', cells=['##..', '....'], walls=['rr  ', '    '], heights=[[31] * 4] * 2)
+    assert len(stand(field, [[0, 0], [1, 0]])) == 2 and asked == ['r004d0101'] * 2, asked
+    cliff = dict(zone='z', kind='route', cells=['#' * 13, '.' * 13], walls=['r' * 13, ' ' * 13])
+    assert stand(cliff, [[0, 0], [5, 0]]) == [] and asked == [], 'a mass of rock is no field of boulders'
+    hedge = dict(zone='z', kind='route', cells=['##..', '....'], walls=['bb  ', '    '])
+    assert stand(hedge, [[0, 0], [1, 0]]) == [] and asked == [], 'a hedge stays a plant'
+    shore = dict(zone='z', kind='route', cells=['~#..', '....'], walls=[' r  ', '    '])
+    assert len(stand(shore, [[1, 0]])) == 1 and asked == ['r004d0101'], 'a stone on land beside water is the land\'s rock'
+
+
+def test_the_grey_boulder_is_a_cave_s():
+    assert make_zone.land_boulder(dict(kind='cave', walls=['r'])) == 'r023d0101'
+    assert make_zone.land_boulder(dict(kind='route')) == 'r023d0101', 'a place of Let\'s Go\'s keeps its own mountain (Route 23)'
+    assert make_zone.land_boulder(dict(kind='route', walls=['r'])) == 'r004d0101'
 
 
 def test_a_lift_wears_the_wall_of_the_room_behind_its_door_and_another_room_keeps_its_kind_s(monkeypatch):
@@ -5863,3 +5883,42 @@ def test_a_third_switch_is_a_copy_of_the_zone_s_own_plate_standing_on_its_floor(
     out, _ = make_zone.make_things([('act', dict(cell=[1, 1], behavior=0x20))], zone, None, [], None, pieces, str(tmp_path), lambda *a: None)
     stood = next(p for p in out if p['model'] == made[0])
     assert stood['at'][1] + box[2] == pytest.approx(1.0)      # its foot on the cell's floor
+
+
+@pytest.mark.parametrize('south, stands', [(3, 'low'), (8, 'tall')])
+def test_a_house_that_hides_a_door_south_of_it_is_let_s_go_s_one_storey_house(tmp_path, south, stands):
+    """Seven Island: the two-storey house 3 cells south of the Center's door hid the door and the Center's lower half from play's camera, and the
+    Center read as sunk into the ground. One 8 cells south hides nothing of it."""
+    import numpy as np
+
+    def box(tall):      # a house's north wall, top and south wall, cells about its door cell's middle: z from -3.5 to 0
+        quad = lambda a, b, c, d: [[a, b, c], [a, c, d]]
+        return np.array(quad([-2.6, 0, -3.5], [2.6, 0, -3.5], [2.6, tall, -3.5], [-2.6, tall, -3.5]) +
+                        quad([-2.6, tall, -3.5], [2.6, tall, -3.5], [2.6, tall, 0], [-2.6, tall, 0]) +
+                        quad([-2.6, 0, 0], [2.6, 0, 0], [2.6, tall, 0], [-2.6, tall, 0]), float)
+
+    class Houses:
+        def building(self, source, to, *cut):
+            with open(make_zone.DRESS, encoding='utf-8') as f:
+                low = json.load(f)['buildings']['house_low']
+            name = 'low' if (source, to) == (low['from'], low['door']) else 'tall'
+            return 'pieces/%s.glb' % name, set(), (-2.5, -3.0, 2.5, 0.5), 0.0, None
+
+        def triangles(self, uri):
+            return [box(4.2 if 'tall' in uri else 2.4)]
+
+        def piece(self, *a, **k):
+            return None
+
+        def doorway(self, *a):
+            return None
+    door_z = 2
+    house_z = door_z + south + 4      # the house's door cell: its north wall `south` cells from the other door
+    cells = ['#' * 9] * (house_z + 2)      # nothing walked: the house keeps its full size
+    zone = dict(zone='isle', kind='town', width=9, height=len(cells), cells=cells,
+                doors=[dict(id='isle:door:0', cells=[[4, house_z]], to='isle_house'), dict(id='isle:door:1', cells=[[4, door_z]], to='isle_pc01')])
+    zones = {'isle': zone, 'isle_house': dict(kind='room'), 'isle_pc01': dict(kind='room')}
+    rows, _, _ = make_zone.buildings(zone, zones, Houses())
+    house = next(row for row in rows if row.get('house') == 'isle:door:0')
+    assert house['model'] == 'pieces/%s.glb' % stands
+    assert house['at'][0] == 4.5      # its own door cell and plot
