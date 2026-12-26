@@ -357,6 +357,7 @@ def game_blends(lg, made):
 
 # The healing machine's screen pane, by its material's name.
 PANE = 'disp_sha'
+BALL = 'ball_sha'      # and its balls' material, whose program adds a rim to the picture and mixes that by its emission
 
 # What makes ground; how near its cell's height a face is the ground walked on, and how far above it one hides the player. Cells.
 GROUND_SHADERS = ('FieldGroundShader', 'FieldCliffShader', 'FieldRockShader')
@@ -819,6 +820,15 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             if at >= 0:
                 lg['tex'][3 if lg['kind'] == gf2glb.KIND_CLIFF else 5] = at
                 lg['gleam'] = [*light[:3], values.get('HighrightMap_Val', values.get('Hilight_Strength', 1.0))]
+        # The healing machine's ball and pane, by name: what their own programs read, as the file has it (letsgo_field.wgsl).
+        own = {m['slot']: m for m in s['maps'] if m['picture']}
+        if s['name'] == BALL and 'HighlightMap' in own:
+            lg['tex'][5] = texture(own['HighlightMap']['picture'], wraps_of(own['HighlightMap']['sampler']))
+            lg['ball'] = [round(values.get('Emissive_Intensity', 1.0), 4), *(round(v, 4) for v in s['colors']['EmissionColor'][:3])]
+        if s['name'] == PANE and 'HighlightMap' in own and 'Reflection_tex' in own:
+            lg['tex'][1] = texture(own['Reflection_tex']['picture'], wraps_of(own['Reflection_tex']['sampler']))
+            lg['tex'][5] = texture(own['HighlightMap']['picture'], wraps_of(own['HighlightMap']['sampler']))
+            lg['pane'] = [round(values.get('Reflection_Level', 1.0), 4), round(values.get('Reflection_tex_size', 1.0), 4)]
         if values.get('MipMapBias'):      # how much sharper the material's pictures are read (the game: `mip_bias`)
             lg['mip_bias'] = values['MipMapBias']
         pbr = dict(metallicFactor=0.0, roughnessFactor=1.0)

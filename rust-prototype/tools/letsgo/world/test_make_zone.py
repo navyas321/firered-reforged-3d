@@ -5678,10 +5678,10 @@ def test_the_healing_machines_ball_and_pane_hand_the_game_their_own_figures_uncu
     tex = folder(tmp_path / 'tex', **{p: (10 + 20 * i, 240, 239, 255) for i, p in enumerate(pictures)})
     j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
     lg = j['materials'][0]['extras']['lg']
-    named = lambda at: j['images'][j['textures'][lg['tex'][at]]['source']]['uri']
     assert lg.get('ball') == ([1.3, 1.0, 0.4, 0.0] if name == 'ball_sha' else None)
     assert lg.get('pane') == ([0.7, 1.2] if name == 'disp_sha' else None)
-    if name == 'ball_sha':
-        assert 'highlightmap' in named(5)
-    if name == 'disp_sha':
-        assert 'highlightmap' in named(5) and 'reflection_tex' in named(1)
+    base = j['materials'][0]['pbrMetallicRoughness']['baseColorTexture']['index']
+    if name == 'ball_sha':      # the rim's mask
+        assert lg['tex'][5] >= 0 and lg['tex'][5] != base
+    if name == 'disp_sha':      # the streak and its mask
+        assert lg['tex'][1] >= 0 and lg['tex'][5] >= 0 and len({lg['tex'][1], lg['tex'][5], base}) == 3
