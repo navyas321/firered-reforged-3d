@@ -51,7 +51,7 @@ def test_an_end_a_later_pass_shut_goes_onto_the_floor(tmp_path):
     (tmp_path / "layers" / "z.json").write_text(json.dumps(layer))
     said = walks.ground_ends(str(tmp_path))
     ends = [w["ends"][0]["to"] for w in json.loads((tmp_path / "layers" / "z.json").read_text())["walks"]]
-    assert ends[0] in ([2, 0], [1, 1], [3, 1]) and ends[1:] == [[0, 2], [2, 1]] and len(said) == 1
+    assert ends[0] == [2, 0] and ends[1:] == [[0, 2], [2, 1]] and len(said) == 1
 
 
 def test_a_wall_in_a_walk_is_found():

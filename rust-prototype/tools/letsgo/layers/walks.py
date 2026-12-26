@@ -527,7 +527,9 @@ def ground_ends(world):
                 for end in walk.get("ends", []) if walk.get("kind") != "still" else []:
                     a, b = tuple(end["from"]), tuple(end["to"])
                     if a != b and 0 <= b[1] < len(rows) and 0 <= b[0] < len(rows[b[1]]) and b not in floor and b not in ways:
-                        end["to"] = list(anchors._free(floor, set(), b))
+                        sides = [s for s in ((b[0], b[1] - 1), (b[0], b[1] + 1), (b[0] - 1, b[1]), (b[0] + 1, b[1])) if s in floor]
+                        # the side the game stops him on: nearest to where he comes from, of equals north, south, west, east
+                        end["to"] = list(min(sides, key=lambda s: abs(s[0] - a[0]) + abs(s[1] - a[1])) if sides else anchors._free(floor, set(), b))
                         said.append("%s: %s ends on %s, the nearest walked cell to %s" % (layer.get("firered"), walk["label"], tuple(end["to"]), b))
         if len(said) > count:
             with open(path, "w", encoding="utf-8", newline="\n") as f:
