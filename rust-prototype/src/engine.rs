@@ -18127,8 +18127,8 @@ pub(crate) mod tests {
         assert_eq!(flat(&b.log), vec!["BULBASAUR used MUD-SLAP!", "Foe PIDGEY makes GROUND moves miss with LEVITATE!"]);
     }
 
-    /// A charge stopped on its second turn (a flinch, sleep, full paralysis) brings its user back, and the show is told: what a made
-    /// move's file hid on the first turn is seen again.
+    /// A charge stopped on its second turn by a flinch or full paralysis brings its user back, and the show is told: what a made
+    /// move's file hid on the first turn is seen again. Sleep's canceller ends nothing, as FireRed's.
     #[test]
     fn a_stopped_second_turn_shows_the_user_again() {
         let (d, all) = data();
@@ -18159,6 +18159,12 @@ pub(crate) mod tests {
                 b.log.iter().any(|l| l.contains(said)).then_some(b)
             });
             let b = stopped.unwrap_or_else(|| panic!("{way}: never stopped the move"));
+            // (CANCELLER_ASLEEP ends no charge, battle_util.c 1289-1296: every way of falling asleep has ended it before; the flinch's
+            // canceller, 1366, and the paralysis script's cancelmultiturnmoves do)
+            if way == "sleep" {
+                assert_ne!(b.mons[0].status3 & battle::SEMI_INVULNERABLE, 0, "{way}");
+                continue;
+            }
             assert_eq!(b.mons[0].status3 & battle::SEMI_INVULNERABLE, 0, "{way}");
             assert!(b.events.iter().any(|e| matches!(e, crate::show::ShowEvent::AwayChanged { side: 0, away: false })), "{way}: {:?}", b.events);
         }
