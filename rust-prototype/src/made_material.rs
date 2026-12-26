@@ -830,6 +830,13 @@ mod tests {
         assert!(WGSL.contains("fn sphere_at(") && WGSL.contains("p.places.z > 0.5"));
     }
 
+    /// Which picture the sphere map places, as the shader reads it: none, the first, or the one worn over it.
+    #[test]
+    fn a_sphere_maps_slot_says_which_picture_it_places() {
+        assert_eq!([sphere_place(&[]), sphere_place(&[0]), sphere_place(&[1]), sphere_place(&[2])], [0., 1., 2., 2.]);
+        assert!(WGSL.contains("p.places.z > 1.5"));
+    }
+
     #[test]
     fn the_floor_of_an_ordered_part_stands_just_after_it() {
         assert_eq!((super::drawn_at(2., 5.), super::drawn_at(2., 6.), super::drawn_at(0., 6.)), (2., 2.01, 0.01));

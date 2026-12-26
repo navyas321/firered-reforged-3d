@@ -383,3 +383,17 @@ def test_a_meshs_first_picture_on_the_sphere_map_is_said_and_a_card_is_held(monk
     e, unread = {'draw': 'mesh'}, {said}
     bd_particles.sphere(e, floats, unread)
     assert 'sphere' not in e and unread == {said}
+
+
+def test_a_further_picture_on_the_sphere_map_is_held_apart_and_joined_by_its_own_blends():
+    """STEEL WING's mirror sheen lies on the sphere map and is taken away from the first picture: it is not joined into it,
+    since the two are read at different places. It is the second picture the player samples, joined as the material says."""
+    from moves import bd_particles, made
+    floats = {'_keywords': ['_SPHEREMAPENABLED_TEX1_ON'], '_MultiTextureMode': 2.0, '_ColorTexture1BlendType': 2.0}
+    e, unread = {'draw': 'mesh'}, {'keyword spheremapenabled_tex1_on'}
+    bd_particles.sphere(e, floats, unread)
+    assert e['sphere'] == [1] and unread == set()
+    assert bd_particles.sphere_apart(floats) == 1
+    assert bd_particles.sphere_apart({'_keywords': ['_SPHEREMAPENABLED_TEX0_ON']}) is None
+    assert bd_particles.multiplied(floats, bd_particles.sphere_apart(floats)) == []
+    assert made.bd_second('made/pictures/bd-x.png', 2, 0) == {'file': 'made/pictures/bd-x.png', 'across': 1, 'down': 1, 'frames': 1, 'colour_join': 'subtract'}
