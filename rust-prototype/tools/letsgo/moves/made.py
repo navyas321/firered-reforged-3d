@@ -1722,7 +1722,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             if event:
                 move, marks = events.shape(event, move, bytes_)
             # (a place or a camera the file sizes by the body it stands on: the player's `body_measure`)
-            if 'by_size' not in lg_particles.ON:
+            if event or 'by_size' not in lg_particles.ON:     # (the five events keep the file's lengths: the design counts moves)
                 for step in move['steps']:
                     step.pop('by_size', None)
             records, infos, lent, further, steps, lies = {}, {}, {}, {}, {}, {}
