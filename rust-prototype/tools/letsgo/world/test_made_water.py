@@ -153,3 +153,10 @@ def test_a_fall_s_water_runs_on_to_the_rock_faces_at_its_sides():
     assert {a for _, _, a in sheet} == {made_water.ALPHA} and not band, 'no band lies over a fall: its sides are no thinner than its middle'
     open_side = dict(zone, cells=['#~.', '#..', '#~.'])
     assert {p[0] for p, _, _ in made_water.shapes(open_side, {(1, 1)})[0]} == {0.5, 2.0}, 'no face there: the water keeps the line'
+
+
+def test_a_cave_s_rock_is_no_low_shore_of_a_fall_s_pool():
+    # Ember Spa: the pool a fall lands in lies at 0.69; a rock cell beside it whose height the grid leaves at 0 sank the sheet to -0.12,
+    # under its own bed, and the fall's water ran into the ground half way down.
+    zone = dict(kind='cave', cells=['##~#', '##~#'], heights=[[0, 100, 69, 0], [0, 100, 69, 0]])
+    assert made_water.levels(zone) == {(2, 0): 0.69, (2, 1): 0.69}

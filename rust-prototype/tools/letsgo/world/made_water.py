@@ -77,6 +77,8 @@ def levels(zone):
                         body.add(n)
                         left.append(n)
                 elif n not in wet and n not in falls and 0 <= n[1] < len(rows) and 0 <= n[0] < len(rows[n[1]]):
+                    if zone.get('kind') == 'cave' and rows[n[1]][n[0]] == '#' and height(n) < height(first):
+                        continue      # a cave's shut cell is rock standing up, whatever height the grid says: no low shore (Ember Spa's pool)
                     shore.append(height(n) - SINK)
         # water that runs off the zone at the ground is one sheet with the next zone's: as far under as water with a shore
         if height(first) == 0 and any(x in (0, len(rows[z]) - 1) or z in (0, len(rows) - 1) for x, z in body):
