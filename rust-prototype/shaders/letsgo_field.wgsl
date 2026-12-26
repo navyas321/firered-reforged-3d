@@ -81,6 +81,7 @@ struct LgParams {
     auto_range: vec4<f32>, // x Shadow_Min, y Shadow_Max
     glass_top: vec4<f32>, // FieldWindowShader: rgb Color01 - Color02; w 1 marks the material (letsgo_material.rs `glass`)
     glass_edge: vec4<f32>, // x Min, y Max, z Intensity
+    own_law: vec4<f32>, // the healing machine's ball (w 1: x glow strength) or screen pane (w 2: y streak level, z size)
 }
 
 // TD-7: a field of stars over the dome, by direction (so they stand still in the world while the camera turns): one possible star
@@ -430,6 +431,18 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
         let mid = textureSampleLevel(t1_tex, t1_smp, vec2<f32>(at.x, 0.5), 0.0).rgb;
         col = max(ramp + (col - mid) * 0.5, vec3<f32>(0.0));
     }
+    // rim.w -1 (FieldTreeShader01, 04, 05): the program adds the rim colour in its band, plain (the hedge times the vertex colour), then shades.
+    if (lg.rim.w < -0.5) {
+        let ndv = saturate(abs(dot(p.N, pbr_input.V)));
+        let band = saturate((1.0 - ndv - lg.rim.x) / max(max(lg.rim.x, lg.rim.y) - lg.rim.x, 1e-4)) * lg.rim.z;
+        var added = lg.rim_color.rgb * band;
+#ifdef VERTEX_COLORS
+        if ((lg.flags & F_HEDGE) != 0u) {
+            added = added * in.color.rgb;
+        }
+#endif
+        col = col + added;
+    }
     let lit = 1.0 - smoothstep(0.3, 0.7, l.turn);
     let s = lg.shadow.rgb;
     let tint = s / max(dot(s, LUMA), 1e-4);
@@ -445,12 +458,6 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
         let at = vec2<f32>(clamp(1.0 - l.turn, 0.002, 0.998), 0.5);
         let high = srgb_encode(textureSampleLevel(t3_tex, t3_smp, at, 0.0).rgb).r;
         seen = col * mix(lg.shadow.rgb, vec3<f32>(1.0), high) * level;
-    }
-    if ((lg.flags & F_HEDGE) != 0u) {
-        // vp-hedge-cards: a hedge's picture has no baked ramp, so its cards are the dark atlas; the file's own rim colour (yellow-green) is
-        // added at the edge facing away, as the character rim is, at the leaf's own level (both faces of a card count).
-        let ndv = saturate(abs(dot(p.N, pbr_input.V)));
-        seen = seen + col * lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * clamp(lg.rim.z, 0.0, 1.0) * level;
     }
     return seen;
 }
@@ -566,6 +573,19 @@ fn object_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     if (fade_data.f.x < 1.0) {
         col = col * mix(vec3<f32>(1.0), lg.auto_colour.rgb, auto_shade(normalize(in.world_normal)));
     }
+    // A leaf's rim, as Let's Go's program adds it: the material's rim colour, plain, where its HighlightMap (slot 1) marks it, at the
+    // file's band and strength, and shaded below with the leaf.
+    if ((lg.flags & F_LEAVES) != 0u && (lg.flags & F_CARD) == 0u && (lg.flags & F_ON) != 0u) {
+        let ndv = saturate(abs(dot(normalize(pbr_input.N), normalize(pbr_input.V))));
+        let band = saturate((1.0 - ndv - lg.rim.x) / max(max(lg.rim.x, lg.rim.y) - lg.rim.x, 1e-4)) * lg.rim.z;
+        var mark = 1.0;
+#ifdef VERTEX_UVS_B
+        if ((lg.flags & F_T1) != 0u) {
+            mark = textureSampleBias(t1_tex, t1_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y), lg.mip_bias).a;
+        }
+#endif
+        col = col + lg.rim_color.rgb * band * mark;
+    }
     let l = char_light(pbr_input);
     let h = clamp(1.0 - l.turn, 0.002, 0.998);
     var high = 0.0;
@@ -585,6 +605,36 @@ fn shade_tinted(seen: vec3<f32>, pbr_input: PbrInput) -> vec3<f32> {
     let lit = min(smoothstep(0.35, 0.65, 1.0 - l.turn), l.open);
     let hue = lg.shadow.rgb / max(dot(lg.shadow.rgb, LUMA), 1e-4);
     return seen * mix(hue, vec3<f32>(1.0), lit);
+}
+
+// The healing machine's ball and screen pane, by their own programs (letsgo_material.rs `ball_glow`, `streak_uv`): unlit, at the
+// scene's white, and what is over 1 stays for the camera's bloom. The ball's rim mask and glow mask are one picture (slot 5); the
+// pane's streak (slot 1) is shown where that mask is, and tinted by the corners. OUR READING, not the file's: the streak's picture
+// is read from the top (1 - v), as the first set is, where the material says so (make_zone `STREAK_FROM_TOP`: own_law.x).
+fn machine_own(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
+    let base = pbr_input.material.base_color;
+    let eye = normalize(pbr_input.V);
+    let n = normalize(in.world_normal);
+    var mask = 1.0;
+#ifdef VERTEX_UVS_A
+    mask = textureSampleBias(t5_tex, t5_smp, in.uv, lg.mip_bias).r;
+#endif
+    var colour = base.rgb;
+    if (lg.own_law.w < 1.5) {
+        let rim = saturate((1.0 - saturate(dot(n, eye)) - lg.rim.x) / max(lg.rim.y - lg.rim.x, 1e-4)) * lg.rim.z;
+        let c = base.rgb + mask * lg.rim_color.rgb * rim;
+        colour = mix(c, lg.own_law.x * c + pbr_input.material.emissive.rgb, mask);
+    } else {
+#ifdef VERTEX_UVS_B
+        let at = vec2<f32>(lg.own_law.z * in.uv_b.x + n.x + lg.own_law.y * (1.0 - eye.x), n.z + lg.own_law.y * (1.0 - eye.z) - lg.own_law.z * in.uv_b.y);
+        var tint = vec3<f32>(1.0);
+#ifdef VERTEX_COLORS
+        tint = in.color.rgb;
+#endif
+        colour = base.rgb + mask * textureSampleBias(t1_tex, t1_smp, vec2<f32>(at.x, select(at.y, 1.0 - at.y, lg.own_law.x > 0.5)), lg.mip_bias).rgb * tint;
+#endif
+    }
+    return vec4<f32>(colour * lg.light_ref, base.a);
 }
 
 // Let's Go's highlight picture (HighlightMap, HightlightMap: slot 3 on a cliff or a rock, else 5): grey, laid as the surface's own picture;
@@ -1192,7 +1242,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         out.color = vec4<f32>(f, f, f, 1.0);
         return out;
     }
-    if (lg.kind == KIND_SKY) {
+    if (lg.own_law.w > 0.5) {
+        out.color = machine_own(in, pbr_input);
+    } else if (lg.kind == KIND_SKY) {
         // Sky dome: unlit texture, scaled to the scene's sun-lit white level.
         out.color = vec4<f32>(pbr_input.material.base_color.rgb * lg.light_ref, 1.0);
         if (lg.white.y > 0.0) {
@@ -1247,7 +1299,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             }
         }
     }
-    if (lg.kind != KIND_SKY && on && !toon && !own_water && lg.conifer_green.w < 0.5 && lg.glass_top.w < 0.5) {
+    if (lg.kind != KIND_SKY && on && !toon && !own_water && lg.conifer_green.w < 0.5 && lg.own_law.w < 0.5 && lg.glass_top.w < 0.5) {
         // A leaf face turned from the eye is an edge, not a face with the whole rim.
         let facing_eye = dot(normalize(pbr_input.N), normalize(pbr_input.V));
         let ndv = saturate(select(facing_eye, abs(facing_eye), (lg.flags & F_FOLIAGE) != 0u));
@@ -1273,6 +1325,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // shaded sides read its shade colour with nothing added, and ours read lighter by each material's own rim colour.
         if (lg.kind == 0u && lg.rim.w > 1.5 && !plant) {
             edge = rim * object_lit(char_light(pbr_input));
+        }
+        if (lg.kind == 0u && lg.rim.w > 1.5 && (lg.flags & F_LEAVES) != 0u && (lg.flags & F_CARD) == 0u) {
+            edge = vec3<f32>(0.0);      // a leaf's rim is in its own colour
+        }
+        if (lg.rim.w < -0.5) {
+            edge = vec3<f32>(0.0);      // this crown's rim is in its own colour (foliage_shading)
+            if ((lg.flags & F_FOLIAGE) == 0u) {
+                // FieldGrassShader02's cards are lit elsewhere: the rim is added here, in its band, at the lit share.
+                let band = saturate((1.0 - ndv - lg.rim.x) / max(max(lg.rim.x, lg.rim.y) - lg.rim.x, 1e-4)) * lg.rim.z;
+                edge = lg.rim_color.rgb * band * object_lit(char_light(pbr_input));
+            }
         }
         if (lg.kind == KIND_CHAR && (lg.flags & F_CLASSIC_COLOUR) != 0u) {
             lit = classic_colour(lit, in, pbr_input);

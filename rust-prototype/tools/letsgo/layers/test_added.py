@@ -1,9 +1,14 @@
 """The maker of added zones, first piece: a place Let's Go lacks, made of FireRed's own cells in the form of any zone."""
+import glob
 import json
+import os
+
+import pytest
 
 import anchors
 import zone_form
 from added import make
+import walks
 from test_walks import build
 
 W, H = 6, 5
@@ -408,3 +413,30 @@ def test_a_place_with_no_way_in_of_its_own_keeps_all_its_cells(tmp_path):
     shut = lambda name: json.loads((tmp_path / "layers" / (name + ".json")).read_text()).get("blocked", [])
     assert shut("lift") == []
     assert sorted(tuple(b["cell"]) for b in shut("pond")) == [(3, 0), (3, 1), (4, 0), (4, 1)], "water behind rocks in a place with a door stays shut"
+
+
+def test_floor_a_fire_red_walk_crosses_is_never_shut_as_water_behind_the_rocks(tmp_path):
+    """Two Island's Daddy paces behind his counter, where no door's ground reaches: shut, the walk stood him in a wall."""
+    (tmp_path / "zones").mkdir()
+    (tmp_path / "layers").mkdir()
+    walk = {"actor": 1, "kind": "turn", "steps": ["left", "right", "right"], "ends": [{"from": [4, 0], "to": [5, 0]}]}
+    (tmp_path / "zones" / "room.json").write_text(json.dumps({"zone": "room", "cells": ["..#...", "..####"], "joins": []}))
+    (tmp_path / "layers" / "room.json").write_text(json.dumps({"cells": {"warp:0": [0, 0]}, "walks": [walk, {"actor": walks.CAMERA, "kind": "straight", "steps": ["right"], "ends": [{"from": [3, 1], "to": [4, 1]}]}]}))
+    make.behind(str(tmp_path), ["room"])
+    shut = json.loads((tmp_path / "layers" / "room.json").read_text()).get("blocked", [])
+    assert shut == [], "every cell of the row is the walk's"
+
+
+@pytest.mark.skipif(not os.environ.get("FIRERED_MADE_WORLD"), reason="FIRERED_MADE_WORLD names no made world")
+def test_in_no_made_place_does_a_walk_cross_a_cell_shut_as_water_behind_the_rocks():
+    world = os.environ["FIRERED_MADE_WORLD"]
+    lost = []
+    for path in glob.glob(os.path.join(world, "layers", "*.json")):
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        shut = {tuple(b["cell"]) for b in data.get("blocked", []) if b["what"] == make.BEHIND}
+        for walk in data.get("walks", []) if shut else []:
+            for end in walk["ends"] if walk["actor"] != walks.CAMERA else []:
+                path_cells = [tuple(end["from"])] + [walks._after(end["from"], walk["steps"][:i + 1]) for i in range(len(walk["steps"]))]
+                lost += [(data["zone"], walk.get("label"), c) for c in path_cells if c in shut]
+    assert not lost, "%d: %s" % (len(lost), lost)

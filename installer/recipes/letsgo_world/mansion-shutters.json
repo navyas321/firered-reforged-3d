@@ -1,0 +1,1 @@
+{"id": "mansion-shutters", "areas": ["t007r0801", "t009r0201", "t009r0202", "t009r0203", "t009r0204"], "changes": "A shutter shuts its own doorway, and one no script works stands open", "gains": "The Mansion doors shut where they are drawn, so nothing is walked through", "at": "2.2.2"}

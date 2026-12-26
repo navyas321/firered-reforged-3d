@@ -24,6 +24,8 @@ def _values(kind, words):
     for name, sort, at, _ in kind.fields:
         if at is None or at + (3 if sort == '3' else 1) > len(words):
             continue
+        if name == 'by_size' and words[at] != 1:        # (absent: the file's own lengths)
+            continue
         out[name] = _int(words[at]) if sort == 'i' else _num(words[at]) if sort == 'f' else [_num(w) for w in words[at:at + 3]]
     return out
 
@@ -77,6 +79,8 @@ def step(record):
         base['file'] = name
         # A particle's record holds five words after its path; the fifth is the frames the file has already run (a reading).
         words = timeline.words(record.params)
+        if record.op == 0x36 and len(words) > 66 and words[66]:        # the third: how it is drawn (0, the world's, is not said)
+            base['draw_type'] = _int(words[66])
         if record.op == 0x36 and len(words) > 68 and words[68]:
             base['ahead'] = _int(words[68])
     else:
@@ -87,6 +91,8 @@ def step(record):
             base['point_of'] = point
     if record.op == 0x3d:                                                     # words 1 to 11: the trainer's joint, by name
         base['joint'] = b''.join(struct.pack('<I', w) for w in timeline.words(record.params)[1:12]).split(b'\0')[0].decode('latin1')
+    if record.op == 0xa6 and base.get('trainer') not in (0, 1, 2, 3):          # (4 is not read)
+        return None
     if record.track >> 16:                              # two records of one frame for two settings: which is which is not known
         base['variant'] = record.track >> 16
     if kind.likely:

@@ -1,10 +1,11 @@
-#![windows_subsystem = "windows"]
+#![cfg_attr(not(test), windows_subsystem = "windows")]
 /// Every line the game prints also goes into the memory of its last lines that a report of a problem carries (RP-4, report.rs): the
 /// game's one `eprintln!` is the base package's (app-base), which stands in for std's in every module of this program.
 #[macro_use]
 extern crate fr3d_app_base;
 mod asset_read;
 mod zone_effects;
+mod battle_weather;
 mod cell_screen;
 mod zone_scene;
 mod bag_draw;
@@ -1353,7 +1354,6 @@ fn main() {
         .insert_resource(story_smoke::StorySmoke::new(args.iter().any(|a| a == "--story-smoke"), base.join("story-smoke-result.json"), base.join("story-smoke-saves")))
         .add_systems(PreUpdate, story_smoke::forget_due_still.before(story_smoke::drive))
         .add_systems(PreUpdate, story_smoke::drive.after(gamepad::translate))
-        .add_systems(Update, story_smoke::take_still.after(hud))
         .insert_resource(story_watch::StoryWatch::new(args.iter().any(|a| a == "--story-smoke"), base.clone()))
         .add_systems(PreUpdate, story_watch::watch.after(story_smoke::drive))
         .insert_resource(battle)
@@ -1393,10 +1393,6 @@ fn main() {
             shot_frame: None,
         })
         .insert_resource(gamepad::PadSmoke::new(pad_smoke, base.join("pad-smoke-result.json")))
-        .add_systems(Update, gamepad::pad_smoke)
-        // `--max-fps <n>` (test runs, from tools/run-smoke.ps1): the smokes count frames, and were written
-        // at the display's 240 a second; without a cap and without vsync they ran at 300 to 400 and a wait
-        // of a few frames no longer outlasted a step (BL-3019).
         .insert_resource(MaxFps(args.iter().position(|a| a == "--max-fps").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f64>().ok()).filter(|n| *n >= 1.)))
         .add_systems(Last, max_fps)
         .add_systems(Last, crossing_log::frame_end)
@@ -1493,22 +1489,17 @@ fn main() {
         .add_plugins(gpu_uploads::GpuUploadsPlugin(qa))
         .add_systems(Last, flat_check::release_shots)
         .insert_resource(film)
-        .add_systems(Update, (intro_film_play::drive.before(launcher::controls).before(launcher::mouse).before(launcher::draw), intro_film_play::cards.after(intro_film_play::drive), intro_film_play::stills.after(intro_film_play::drive), intro_film_play::fight.after(intro_film_play::drive).after(battle_director::run).before(battle_stage::update).before(models::update), intro_film_play::bits.after(intro_film_play::fight)))
         .add_plugins(title_gate::TitleGatePlugin(launcher_smoke || (!qa && !args.iter().any(|a| a == "--launcher"))))
         .insert_resource(title_gate::ShowWindow::new(player_start))
         .insert_resource(gpu_watch::Forced(
             args.iter().position(|a| a == gpu_watch::FORCE).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
         ))
-        .add_systems(Update, (gpu_watch::force, gpu_watch::memory_minute))
         .add_systems(PostUpdate, gpu_watch::no_indirect_drawing.run_if({
             let on = args.iter().any(|a| a == gpu_watch::NO_INDIRECT);
             move || on
         }))
         .add_systems(Startup, presentation::setup)
-        .add_systems(Update, presentation::animate_water)
-        .add_systems(Update, presentation::unsettle_modified_scenes)
         .add_systems(Startup, models::setup)
-        .add_systems(Update, models::dress_player.before(models::update))
         .insert_resource(zone_scene::ZoneScenes::new(zones.as_deref(), &asset_root))
         .add_systems(Startup, zone_scene::heights.after(models::setup))
         .add_systems(PostUpdate, sun_log::log.run_if(sun_log::wanted).after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
@@ -1532,13 +1523,10 @@ fn main() {
         .add_plugins(made_material::bend_plugin())
         .add_plugins(made_light::plugin())
         .add_systems(Startup, made_light::setup)
-        .add_systems(Update, made_light::apply.after(made_play::draw))
-        .add_systems(Update, made_light::shadows.after(made_play::draw))
         .add_systems(Startup, made_material::setup)
         // The field poison's mosaic pulse (BL-3217).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<mosaic::MosaicMaterial>::default())
         .add_systems(Startup, mosaic::setup)
-        .add_systems(Update, mosaic::update.after(roaming::update))
         .init_resource::<mosaic::Mosaic>()
         // Darkness in a dark map: a pool of light round RED, the exits marked (0.15.0, R-1). After the frame's transforms are
         // propagated, so the pool sits on RED exactly as the camera draws him.
@@ -1550,7 +1538,6 @@ fn main() {
         .add_systems(Startup, battle_start::setup)
         .add_plugins(versus_backdrop::plugin())
         .add_systems(Startup, versus_backdrop::setup)
-        .add_systems(Update, (battle_start::update.after(battle_director::run), battle_start::warm))
         .init_resource::<battle_start::StartFx>()
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
         .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))
@@ -1561,7 +1548,6 @@ fn main() {
         .insert_resource(bevy::render::render_asset::RenderAssetBytesPerFrame::new(RENDER_ASSET_BYTES_PER_FRAME))
         // The particle library and the OPTION row's setting (after DefaultPlugins: it reads the render device in finish).
         .add_plugins(dense::DensePlugin)
-        .add_systems(Update, dense::follow_option)
         .insert_resource(dense_smoke::DenseSmoke::new(dense_smoke.clone(), base.join("dense-smoke-result.json")))
         .add_systems(PreUpdate, dense_smoke::drive.after(gamepad::translate))
         .init_resource::<letsgo_material::LgImages>()
@@ -1579,7 +1565,6 @@ fn main() {
         .init_resource::<screens_up::ScreensUp>()
         .init_resource::<field_hud::BoxPrinter>()
         .add_systems(PreUpdate, screens_up::sample.after(gamepad::translate))
-        .add_systems(Update, screens_up::shut_for_battle.before(roaming::update).before(models::update))
         .init_resource::<pokemon_screen::PokemonScreen>()
         .init_resource::<hand_back::HandBack>()
         .init_resource::<bag_screen::BagScreen>()
@@ -1595,9 +1580,6 @@ fn main() {
         .init_resource::<diploma_screen::DiplomaScreen>()
         .init_resource::<help_screen::HelpScreen>()
         .init_resource::<hall_of_fame_screen::HallOfFameScreen>()
-        .add_systems(Update, hall_of_fame_screen::draw)
-        .add_systems(Update, party_balls::draw.after(battle_screen::cards))
-        .add_systems(Update, league_light::apply)
         .init_resource::<pokedex_screen::PokedexScreen>()
         .init_resource::<option_screen::OptionScreen>()
         .init_resource::<field_hud::FieldHud>()
@@ -1605,40 +1587,15 @@ fn main() {
         .init_resource::<slot_screen::SlotDraw>()
         .init_resource::<evolution_screen::Evolution>()
         .init_resource::<evolution_screen::ClockHeld>()
-        .add_systems(Update, after_catch::draw)
-        .add_systems(Update, closing_card::draw)
-        .add_systems(Update, (ui_cries::summary, ui_cries::dex, ui_cries::learned_fanfare))
-        .add_systems(Update, keep_region_section)
         .init_resource::<evolution_screen::Stage>()
         .init_resource::<trade_cable_screen::CableUi>()
         .init_resource::<trade_scene::TradeScene>()
-        .add_systems(Update, trade_cable_screen::draw.after(evolution_screen::update))
-        .add_systems(Update, evolution_screen::stage.after(evolution_screen::update))
-        .add_systems(Update, trade_scene::update.after(evolution_screen::stage))
         .init_resource::<hatch_screen::HatchStage>()
-        .add_systems(Update, hatch_screen::update.after(evolution_screen::update))
-        .add_systems(Update, hatch_screen::stage.after(hatch_screen::update))
-        .add_systems(Update, hatch_screen::draw.after(evolution_screen::draw))
         .init_resource::<boxes_screen::BoxesScreen>()
         .init_resource::<ride_field::RideAsk>()
         .init_resource::<ride_field::SelectPicker>()
-        // The party screen draws after the keys that change HP (the use frame shows the old HP, the next one the first step: party_menu.c
-        // 1674-1717), never before them by the scheduler's chance.
-        .add_systems(Update, ((start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw.after(team_screen::controls).after(bag_screen::controls), bag_draw::draw, shop_draw::draw, trainer_card::draw).chain(), (fame_screen::draw, town_map_screen::draw, diploma_screen::draw, help_screen::open_from_menu, help_screen::draw, slot_screen::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain()).chain())
-        .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
-        .add_systems(Update, braille_window::draw.after(hud).before(panel_cue))
-        .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue), ui_parts::pulse_move_halos))
-        .add_systems(Update, battle_stage::track_safe_bottom)
-        .add_systems(Update, fade::update_after_every_warp())
-        .add_systems(Update, (field_screen::sweet_tint, field_screen::sweet_tint_plain, field_screen::sweet_keep_player))
-        .add_systems(Update, battle_blur::update)
-        // The white bars and the slice a TEACHY TV lesson's battle begins with (battle_wipes.rs).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<battle_wipes::SliceMaterial>::default())
         .add_systems(Startup, battle_wipes::setup)
-        .add_systems(Update, battle_wipes::update)
-        // The TEACHY TV's frame behind its list (teachy_tv_screen.rs).
-        .add_systems(Update, teachy_tv_screen::update)
-        .add_systems(Update, script_music::draw.after(field_screen::update))
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
@@ -1662,19 +1619,13 @@ fn main() {
         .add_plugins(money_sign::MoneySignPlugin)
         .insert_resource(grass_smoke::GrassSmoke::new(grass_smoke, grass_mode, base.join("grass-smoke-result.json")))
         .add_systems(PreUpdate, grass_smoke::drive.after(gamepad::translate))
-        .add_systems(Update, (grass_smoke::lose, grass_smoke::check))
         .insert_resource(roaming::Roamers::new(if roam_smoke { 1234 } else { roam_seed }))
         .insert_resource(roam_smoke::RoamSmoke::new(roam_smoke, roam_mode, base.join("roam-smoke-result.json")))
         .insert_resource(walk_stills::WalkStills::new((roam_mode == roam_smoke::Mode::Stills).then(|| {
             args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 2)).map_or_else(|| base.join("walk-stills"), PathBuf::from)
         }), base.join("roam-smoke-result.json")))
         .add_systems(PreUpdate, walk_stills::drive.after(gamepad::translate))
-        .add_systems(Update, (models::swim_rings, models::swim_tubes).after(models::update))
         .init_resource::<models::SeaStage>()
-        .add_systems(Update, models::sea_rafts.after(models::update))
-        .add_systems(Update, models::afloat_casts_no_shadow.after(models::update))
-        .add_systems(Update, walk_stills::capture.after(models::update))
-        .add_systems(Update, door_panels::animate.after(models::update))
         .insert_resource({
             // --roam-smoke script-walk <dir> <map> <x> <y> <dx> <dy>
             let at = |n: usize| args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + n)).cloned();
@@ -1692,13 +1643,10 @@ fn main() {
             script_stills::ScriptStills::new(dir, place, at(8).as_deref() == Some("played"), at(8).as_deref() == Some("stand"), battle, base.join("roam-smoke-result.json"))
         })
         .add_systems(PreUpdate, script_stills::drive.after(gamepad::translate))
-        .add_systems(Update, script_stills::capture.after(models::update))
-        .add_systems(Update, battle_stage::strip_census_run)
         .insert_resource(talk_stills::TalkStills::new((roam_mode == roam_smoke::Mode::Talk).then(|| {
             args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 2)).map_or_else(|| base.join("talk-stills"), PathBuf::from)
         }), base.join("roam-smoke-result.json")))
         .add_systems(PreUpdate, talk_stills::drive.after(gamepad::translate))
-        .add_systems(Update, talk_stills::capture.after(models::update))
         .init_resource::<exhibit::View>()
         // Day and night (0.20.0): the clock, the hour's light on the sun, the ambient light, the haze and the dome. After the field (it
         // says whether the player can walk) and the exhibit (its dimming); before the sky, the haze's fog and the dome are written.
@@ -1710,60 +1658,20 @@ fn main() {
         .init_resource::<weather_screen::Weather>()
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<weather_screen::WeatherMaterial>::default())
         .add_systems(Startup, weather_screen::setup)
-        .add_systems(Update, (weather_screen::step, weather_screen::shade_plain, weather_screen::fog_layer).chain().after(field_screen::update).after(field_screen::sweet_tint_plain))
-        .add_systems(Update, zone_scene::play_machines.after(field_screen::update))
-        .add_systems(Update, zone_scene::retry_failed_zone_files.after(field_screen::update))
         .init_resource::<zone_scene::ZonesAhead>()
-        .add_systems(Update, zone_scene::ask_zones_ahead.after(presentation::rebuild))
-        .add_systems(Update, zone_scene::give_zone_scenes.after(presentation::rebuild))
-        .add_systems(Update, zone_scene::make_zones_ahead.after(zone_scene::ask_zones_ahead))
         .add_observer(zone_scene::count_piece)
         .init_resource::<zone_scene::ZoneSolid>()
-        .add_systems(Update, zone_scene::zone_solid.after(field_screen::update))
         .init_resource::<zone_scene::ZoneFog>()
-        .add_systems(Update, zone_scene::zone_fog.after(zone_scene::zone_sun).after(daynight_scene::haze).after(presentation::effects))
         .init_resource::<zone_scene::ZoneSun>()
-        .add_systems(Update, zone_scene::zone_sun.after(field_screen::update).before(daynight_scene::shine))
-        .add_systems(Update, zone_scene::zone_sounds.after(field_screen::update))
         .insert_resource(daynight_scene::HourPin(reel::hour(&args, reel_film.as_ref().map(|f| f.shot))))
-        .add_systems(
-            Update,
-            (daynight_scene::gate, daynight_scene::where_am_i, daynight_scene::clock, daynight_scene::shine, daynight_scene::haze, daynight_scene::exit_light, letsgo_material::tint_skies)
-                .chain()
-                .after(field_screen::update)
-                .after(exhibit::drive)
-                .before(presentation::effects)
-                .before(letsgo_material::sky),
-        )
-        .add_systems(Update, (exhibit::track, exhibit::drive, exhibit::see_through).chain().after(field_screen::update).before(presentation::animate))
         .init_resource::<heal_screen::Heal>()
-        .add_systems(Update, heal_screen::update.after(models::update))
         .add_systems(Startup, move_look::setup)
-        .add_systems(Update, move_look::hold_look_files.before(move_look::warm))
-        .add_systems(Update, move_look::warm)
-        .add_systems(Update, move_look::widen_grey_pictures)
-        .add_systems(Update, (battle_stage::sync, battle_stage::hold_reveal).chain().after(battle_director::run).before(battle_stage::update).before(move_look::body).before(models::update))
-        .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
-        .add_systems(Update, (shiny_sparkle::battle_stars, shiny_sparkle::field_stars).after(battle_director::run).after(roaming::update))
-        .add_systems(Update, size_aura::field_auras.after(roaming::update))
-        .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).after(battle_stage::camera).before(models::update))
         .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate).after(bevy::camera::visibility::VisibilitySystems::CheckVisibility))
         .add_systems(PostUpdate, move_look::marks.after(bevy::transform::TransformSystems::Propagate))
-        .add_systems(Update, move_look::models_on_look.after(move_look::body))
-        .add_systems(Update, made_play::draw.after(battle_stage::camera).before(move_screen::update))
-        .add_systems(Update, made_play::pose.after(made_play::draw))
-        .add_systems(Update, made_play::glow.before(letsgo_material::swap))
-        // The screen's feedback of a made move (feedback.rs).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<feedback::FeedbackMaterial>::default())
         .add_systems(Startup, feedback::setup)
-        .add_systems(Update, feedback::update.after(made_play::draw))
-        .add_systems(Update, made_play::glare)
-        .add_systems(Update, zone_effects::draw.after(made_play::draw))
-        .add_systems(Update, cell_screen::update.after(presentation::animate).after(battle_stage::camera).after(zone_effects::draw).after(models::update).after(models::ride_mount).after(models::follower_ball).before(teleporter_screen::update))
         .init_resource::<feedback::Kept>()
-        .add_systems(Update, move_look::tint_look_models.after(move_look::models_on_look))
         .init_resource::<pc_screen::PcDraw>()
-        .add_systems(Update, pc_screen::update.after(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
         .insert_resource(model_probe::Probe::new(model_probe.clone()))
         .insert_resource(look_sheet::LookSheet::new(look_sheet.clone()))
@@ -1774,7 +1682,6 @@ fn main() {
         // The real player's walk along given legs (--capture <dir> --walk <file>, S-10).
         .insert_resource(walk_check::Walk::from_args(&args))
         .insert_resource(scene_chain::Running(scenes))
-        .add_systems(Update, scene_chain::drive)
         .insert_resource(long_run::LongRun::from_args(&args))
         .add_systems(PreUpdate, long_run::drive.after(gamepad::translate))
         .add_systems(PreUpdate, walk_check::drive.after(gamepad::translate))
@@ -1782,9 +1689,7 @@ fn main() {
         .add_systems(Startup, (style_sheet::setup, ui_icons::setup))
         .init_resource::<portraits::Portraits>()
         .init_resource::<item_balls::ItemPictures>()
-        .add_systems(Update, (item_balls::set_up, item_balls::draw_while_shown))
         .init_resource::<portraits::BoxPortraits>()
-        .add_systems(Update, (portraits::update, portraits::box_feed, portraits::box_update))
         .add_systems(PreUpdate, style_sheet::drive.after(gamepad::translate))
         .add_systems(PreUpdate, look_sheet::drive.after(gamepad::translate))
         .add_systems(PreUpdate, roam_smoke::drive.after(gamepad::translate))
@@ -1839,18 +1744,8 @@ fn main() {
         .add_systems(PreUpdate, pc_smoke::drive.after(gamepad::translate))
         .init_resource::<teleporter_screen::TeleporterDraw>()
         .init_resource::<cell_screen::CellPlay>()
-        .add_systems(Update, cell_screen::seen_where_they_go.after(cell_screen::update))
-        .add_systems(Update, cell_screen::shift_moved.after(cell_screen::update))
-        .add_systems(Update, cell_screen::find_players.before(cell_screen::update))
-        .add_systems(Update, teleporter_screen::update.after(models::update))
         .init_resource::<ss_anne_screen::ShipDraw>()
-        .add_systems(Update, ss_anne_screen::update.after(models::update))
-        .add_systems(Update, truck_draw::update.after(models::update))
-        .add_systems(Update, desk_egg::update.after(models::update))
         .init_resource::<ferry_screen::FerryDraw>()
-        .add_systems(Update, ferry_screen::update.after(presentation::animate).after(battle_stage::camera))
-        .add_systems(Update, roam_smoke::check)
-        .add_systems(Update, model_sheet::run.after(models::update))
         .add_systems(Last, persistence::on_exit)
         // E-2: the base stats follow the rules before anything this frame reads a Pokemon's stats.
         .add_systems(PreUpdate, persistence::follow_rules)
@@ -1863,15 +1758,155 @@ fn main() {
         .init_resource::<battle_wipes::Wipe>()
 
         .init_resource::<easy_chat_draw::EasyChatDraw>()
-        .add_systems(Update, easy_chat_draw::draw)
         .init_resource::<mail_card::MailCard>()
-        .add_systems(Update, (mail_card::update, mail_card::draw).chain())
         .insert_resource(softlock::Mode { fault_run: qa })
-        .add_systems(Update, softlock::watch)
         .init_resource::<after_catch::DexPage>()
         .init_resource::<script_music::ScriptMusic>()
         .init_resource::<models::KindGraphs>()
         .insert_resource(models::Warmer::new(model_sheet.is_none() && model_probe.is_none() && !args.iter().any(|a| a == "--no-warm")))
+        .init_resource::<models::CryHeard>()
+        .init_resource::<follow_field::Follow>()
+        .init_resource::<follow_field::DayCareScene>()
+        .init_resource::<field_fx_draw::FxState>()
+        .insert_resource(report::game_log().clone())
+        .init_resource::<report::ReportScreen>()
+        .add_systems(PreUpdate, report::controls.after(gamepad::translate).after(launcher_smoke::drive))
+        .add_plugins(cpu_copies::HandOver)
+        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<recap::GrayMaterial>::default())
+        .add_systems(Startup, recap::setup)
+        .add_systems(Last, fade::drawn)
+        .add_systems(bevy::app::SpawnScene, stutter_smoke::mark_scene_start.before(bevy::scene::scene_spawner_system))
+        .add_systems(bevy::app::SpawnScene, stutter_smoke::mark_scene_end.after(bevy::scene::scene_spawner_system))
+        .add_systems(PreUpdate, letsgo_material::hold_textures.after(bevy::asset::handle_internal_asset_events).before(bevy::asset::AssetTrackingSystems))
+        .add_systems(PostUpdate, letsgo_material::arrived_with_chain.after(bevy::asset::AssetEventSystems))
+        .init_resource::<cpu_copies::MeshBounds>()
+        .add_plugins(cpu_copies::GpuWatch { on: qa })
+        .add_plugins(picture_share::PictureShare)
+        .insert_resource(sky_band::SkyBand::new(qa && !stutter_smoke))
+        .add_systems(PostUpdate, world_material::roof_shadows.after(bevy::transform::TransformSystems::Propagate).after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).before(bevy::camera::visibility::VisibilitySystems::CheckVisibility))
+        .add_systems(PostUpdate, sky_band::note.after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).before(cpu_copies::release))
+        .add_systems(PostUpdate, (cpu_copies::release, cpu_copies::restore).chain().after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).after(bevy::asset::AssetEventSystems))
+        .init_resource::<letsgo_material::MipWork>()
+        .init_resource::<scenery_loaded::SceneryLoaded>()
+        .add_systems(PostUpdate, display::pointer)
+        .add_plugins(update_systems)
+        .run();
+    // The game ended by itself: no marker is left for the next start to find.
+    firered_native_prototype::crash_log::clear_running(&base);
+}
+/// Every system of the Update schedule, in one place: the game adds it, and a test builds the same schedule with no window, so
+/// that no two orders that contradict each other can pass the suite and stop the game at its first frame.
+fn update_systems(app: &mut App) {
+    app
+        .add_systems(Update, story_smoke::take_still.after(hud))
+        .add_systems(Update, gamepad::pad_smoke)
+        // `--max-fps <n>` (test runs, from tools/run-smoke.ps1): the smokes count frames, and were written
+        // at the display's 240 a second; without a cap and without vsync they ran at 300 to 400 and a wait
+        // of a few frames no longer outlasted a step (BL-3019).
+        .add_systems(Update, (intro_film_play::drive.before(launcher::controls).before(launcher::mouse).before(launcher::draw), intro_film_play::cards.after(intro_film_play::drive), intro_film_play::stills.after(intro_film_play::drive), intro_film_play::fight.after(intro_film_play::drive).after(battle_director::run).before(battle_stage::update).before(models::update), intro_film_play::bits.after(intro_film_play::fight)))
+        .add_systems(Update, (gpu_watch::force, gpu_watch::memory_minute))
+        .add_systems(Update, presentation::animate_water)
+        .add_systems(Update, presentation::unsettle_modified_scenes)
+        .add_systems(Update, models::dress_player.before(models::update))
+        .add_systems(Update, made_light::apply.after(made_play::draw))
+        .add_systems(Update, made_light::shadows.after(made_play::draw))
+        .add_systems(Update, mosaic::update.after(roaming::update))
+        .add_systems(Update, (battle_start::update.after(battle_director::run), battle_start::warm))
+        .add_systems(Update, dense::follow_option)
+        .add_systems(Update, screens_up::shut_for_battle.before(roaming::update).before(models::update))
+        .add_systems(Update, hall_of_fame_screen::draw)
+        .add_systems(Update, party_balls::draw.after(battle_screen::cards))
+        .add_systems(Update, league_light::apply)
+        .add_systems(Update, after_catch::draw)
+        .add_systems(Update, closing_card::draw)
+        .add_systems(Update, (ui_cries::summary, ui_cries::dex, ui_cries::learned_fanfare))
+        .add_systems(Update, keep_region_section)
+        .add_systems(Update, trade_cable_screen::draw.after(evolution_screen::update))
+        .add_systems(Update, evolution_screen::stage.after(evolution_screen::update))
+        .add_systems(Update, trade_scene::update.after(evolution_screen::stage))
+        .add_systems(Update, hatch_screen::update.after(evolution_screen::update))
+        .add_systems(Update, hatch_screen::stage.after(hatch_screen::update))
+        .add_systems(Update, hatch_screen::draw.after(evolution_screen::draw))
+        // The party screen draws after the keys that change HP (the use frame shows the old HP, the next one the first step: party_menu.c
+        // 1674-1717), never before them by the scheduler's chance.
+        .add_systems(Update, ((start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw.after(team_screen::controls).after(bag_screen::controls), bag_draw::draw, shop_draw::draw, trainer_card::draw).chain(), (fame_screen::draw, town_map_screen::draw, diploma_screen::draw, help_screen::open_from_menu, help_screen::draw, slot_screen::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain()).chain())
+        .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
+        .add_systems(Update, braille_window::draw.after(hud).before(panel_cue))
+        .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue), ui_parts::pulse_move_halos))
+        .add_systems(Update, battle_stage::track_safe_bottom)
+        .add_systems(Update, fade::update_after_every_warp())
+        .add_systems(Update, (field_screen::sweet_tint, field_screen::sweet_tint_plain, field_screen::sweet_keep_player))
+        .add_systems(Update, battle_blur::update)
+        // The white bars and the slice a TEACHY TV lesson's battle begins with (battle_wipes.rs).
+        .add_systems(Update, battle_wipes::update)
+        // The TEACHY TV's frame behind its list (teachy_tv_screen.rs).
+        .add_systems(Update, teachy_tv_screen::update)
+        .add_systems(Update, script_music::draw.after(field_screen::update))
+        .add_systems(Update, (grass_smoke::lose, grass_smoke::check))
+        .add_systems(Update, (models::swim_rings, models::swim_tubes).after(models::update))
+        .add_systems(Update, models::sea_rafts.after(models::update))
+        .add_systems(Update, models::afloat_casts_no_shadow.after(models::update))
+        .add_systems(Update, walk_stills::capture.after(models::update))
+        .add_systems(Update, door_panels::animate.after(models::update))
+        .add_systems(Update, script_stills::capture.after(models::update))
+        .add_systems(Update, battle_stage::strip_census_run)
+        .add_systems(Update, talk_stills::capture.after(models::update))
+        .add_systems(Update, (weather_screen::step, weather_screen::shade_plain, weather_screen::fog_layer).chain().after(field_screen::update).after(field_screen::sweet_tint_plain))
+        .add_systems(Update, zone_scene::play_machines.after(field_screen::update))
+        .add_systems(Update, zone_scene::retry_failed_zone_files.after(field_screen::update))
+        .add_systems(Update, zone_scene::ask_zones_ahead.after(presentation::rebuild))
+        .add_systems(Update, zone_scene::give_zone_scenes.after(presentation::rebuild))
+        .add_systems(Update, zone_scene::make_zones_ahead.after(zone_scene::ask_zones_ahead))
+        .add_systems(Update, zone_scene::zone_solid.after(field_screen::update))
+        .add_systems(Update, zone_scene::zone_fog.after(zone_scene::zone_sun).after(daynight_scene::haze).after(presentation::effects))
+        .add_systems(Update, zone_scene::zone_sun.after(field_screen::update).before(daynight_scene::shine))
+        .add_systems(Update, zone_scene::zone_sounds.after(field_screen::update))
+        .add_systems(
+            Update,
+            (daynight_scene::gate, daynight_scene::where_am_i, daynight_scene::clock, daynight_scene::shine, daynight_scene::haze, daynight_scene::exit_light, letsgo_material::tint_skies)
+                .chain()
+                .after(field_screen::update)
+                .after(exhibit::drive)
+                .before(presentation::effects)
+                .before(letsgo_material::sky),
+        )
+        .add_systems(Update, (exhibit::track, exhibit::drive, exhibit::see_through).chain().after(field_screen::update).before(presentation::animate))
+        .add_systems(Update, heal_screen::update.after(models::update))
+        .add_systems(Update, move_look::hold_look_files.before(move_look::warm))
+        .add_systems(Update, move_look::warm)
+        .add_systems(Update, move_look::widen_grey_pictures)
+        .add_systems(Update, (battle_stage::sync, battle_stage::hold_reveal).chain().after(battle_director::run).before(battle_stage::update).before(move_look::body).before(models::update))
+        .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
+        .add_systems(Update, (shiny_sparkle::battle_stars, shiny_sparkle::field_stars).after(battle_director::run).after(roaming::update))
+        .add_systems(Update, size_aura::field_auras.after(roaming::update))
+        .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).after(battle_stage::camera).before(models::update))
+        .add_systems(Update, move_look::models_on_look.after(move_look::body))
+        .add_systems(Update, made_play::draw.after(battle_stage::camera).before(move_screen::update))
+        .add_systems(Update, made_play::pose.after(made_play::draw))
+        .add_systems(Update, made_play::glow.before(letsgo_material::swap))
+        // The screen's feedback of a made move (feedback.rs).
+        .add_systems(Update, feedback::update.after(made_play::draw))
+        .add_systems(Update, made_play::glare)
+        .add_systems(Update, (zone_effects::draw, battle_weather::draw).after(made_play::draw))
+        .add_systems(Update, cell_screen::update.after(presentation::animate).after(battle_stage::camera).after(zone_effects::draw).after(models::update).after(models::ride_mount).after(models::follower_ball).before(teleporter_screen::update))
+        .add_systems(Update, move_look::tint_look_models.after(move_look::models_on_look))
+        .add_systems(Update, pc_screen::update.after(models::update))
+        .add_systems(Update, scene_chain::drive)
+        .add_systems(Update, (item_balls::set_up, item_balls::draw_while_shown))
+        .add_systems(Update, (portraits::update, portraits::box_feed, portraits::box_update))
+        .add_systems(Update, cell_screen::seen_where_they_go.after(cell_screen::update))
+        .add_systems(Update, cell_screen::shift_moved.after(cell_screen::update))
+        .add_systems(Update, cell_screen::find_players.before(cell_screen::update))
+        .add_systems(Update, teleporter_screen::update.after(models::update))
+        .add_systems(Update, ss_anne_screen::update.after(models::update))
+        .add_systems(Update, truck_draw::update.after(models::update))
+        .add_systems(Update, desk_egg::update.after(models::update))
+        .add_systems(Update, ferry_screen::update.after(presentation::animate).after(battle_stage::camera))
+        .add_systems(Update, roam_smoke::check)
+        .add_systems(Update, model_sheet::run.after(models::update))
+        .add_systems(Update, easy_chat_draw::draw)
+        .add_systems(Update, (mail_card::update, mail_card::draw).chain())
+        .add_systems(Update, softlock::watch)
         .add_systems(Update, models::cache.after(models::update))
         .add_systems(Update, models::watch_loads.before(fade::update))
         .add_systems(Update, models::warm.after(models::cache))
@@ -1885,12 +1920,8 @@ fn main() {
                 firered_native_prototype::crash_log::set_map(&last);
             }
         })
-        .init_resource::<models::CryHeard>()
         .add_systems(Update, (models::eye_scan, models::face_scan, models::cry_listen, models::face_play, models::film_faces, models::sleep_eyes, models::sleep_zzz).chain().after(models::update))
         .add_systems(Update, (models::iris_scan, models::iris_play).chain().after(models::update))
-        .init_resource::<follow_field::Follow>()
-        .init_resource::<follow_field::DayCareScene>()
-        .init_resource::<field_fx_draw::FxState>()
         .add_systems(Update, field_fx_draw::update.after(field_screen::update))
         .add_systems(Update, follow_field::observe.after(advance).after(field_screen::update).before(models::update))
         .add_systems(Update, follow_field::talk.after(input).before(advance))
@@ -1903,20 +1934,14 @@ fn main() {
         .add_systems(Update, models::follow_scenery_flag.before(field_screen::update))
         .add_systems(Update, models::fill_bases.after(models::follow_scenery_flag))
         .add_systems(Update, models::follow_scenery_blocks.after(models::follow_scenery_flag).before(field_screen::update))
-        .insert_resource(report::game_log().clone())
         .add_systems(Update, (report::press, report::draw))
-        .init_resource::<report::ReportScreen>()
-        .add_systems(PreUpdate, report::controls.after(gamepad::translate).after(launcher_smoke::drive))
         .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
         // A LOAD GAME / CONTINUE runs inside `input` (it sets the map and marks the world dirty): the scenes of that map are asked for after it, the same frame,
         // so `rebuild` finds them (a rebuild with none drew the map without its trees and gate houses: look-viridian-forest-drawn-without-trees).
         .add_systems(Update, presentation::keep_scenes.after(input).before(presentation::rebuild).run_if(title_gate::world_may_start))
-        .add_plugins(cpu_copies::HandOver)
         .add_systems(Update, fade::upload_limit.after(fade::update))
         .add_systems(Update, fade::tell_the_game.after(fade::update))
-        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<recap::GrayMaterial>::default())
-        .add_systems(Startup, recap::setup)
         .add_systems(Update, (recap::keys, recap::draw))
         .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
         // #746 (Opus read): the ahead work (terrain, pieces and people, border fill) runs after everything that moves the player and marks the
@@ -1930,28 +1955,13 @@ fn main() {
         .add_systems(Update, presentation::hide_ahead_pieces.after(presentation::build_ahead_scenery))
         .add_systems(Update, presentation::release_pieces.after(presentation::rebuild))
         .add_systems(Update, presentation::settle_queued.after(presentation::release_pieces))
-        .add_systems(Last, fade::drawn)
         .add_systems(Update, stutter_smoke::mark_rebuild_start.before(presentation::rebuild))
         .add_systems(Update, stutter_smoke::mark_rebuild_end.after(presentation::rebuild))
-        .add_systems(bevy::app::SpawnScene, stutter_smoke::mark_scene_start.before(bevy::scene::scene_spawner_system))
-        .add_systems(bevy::app::SpawnScene, stutter_smoke::mark_scene_end.after(bevy::scene::scene_spawner_system))
         .add_systems(Update, legend_look::update.after(presentation::animate))
         .add_systems(Update, letsgo_material::stand_in_for_lost_pictures)
-        .add_systems(PreUpdate, letsgo_material::hold_textures.after(bevy::asset::handle_internal_asset_events).before(bevy::asset::AssetTrackingSystems))
-        .add_systems(PostUpdate, letsgo_material::arrived_with_chain.after(bevy::asset::AssetEventSystems))
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
-        .init_resource::<cpu_copies::MeshBounds>()
-        .add_plugins(cpu_copies::GpuWatch { on: qa })
-        .add_plugins(picture_share::PictureShare)
-        .insert_resource(sky_band::SkyBand::new(qa && !stutter_smoke))
-        .add_systems(PostUpdate, world_material::roof_shadows.after(bevy::transform::TransformSystems::Propagate).after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).before(bevy::camera::visibility::VisibilitySystems::CheckVisibility))
-        .add_systems(PostUpdate, sky_band::note.after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).before(cpu_copies::release))
-        .add_systems(PostUpdate, (cpu_copies::release, cpu_copies::restore).chain().after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).after(bevy::asset::AssetEventSystems))
-        .init_resource::<letsgo_material::MipWork>()
-        .init_resource::<scenery_loaded::SceneryLoaded>()
         .add_systems(Update, scenery_loaded::track.after(scenery_fit::fit).after(presentation::release_pieces))
         .add_systems(Update, scenery_loaded::tour_counts.after(scenery_loaded::track))
-        .add_systems(PostUpdate, display::pointer)
         .add_systems(Update, scene_anim::play.after(letsgo_material::swap))
         .add_systems(Update, letsgo_material::water_ready.after(letsgo_material::swap))
         .add_systems(Update, letsgo_material::side_uv_cliffs.after(letsgo_material::swap))
@@ -1961,11 +1971,9 @@ fn main() {
         .add_systems(Update, (letsgo_material::swap, letsgo_material::pool_water, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::exit_pane_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye, letsgo_material::far_shadows).chain())
         .add_systems(Update, (world_material::shadows, world_material::cave_shadows.after(daynight_scene::where_am_i)).chain())
         .add_systems(Update, (letsgo_material::record_made_water, letsgo_material::outer_water_look).chain().after(letsgo_material::swap))
-        .add_systems(Update, frame_chain())
-        .run();
-    // The game ended by itself: no marker is left for the next start to find.
-    firered_native_prototype::crash_log::clear_running(&base);
+        .add_systems(Update, frame_chain());
 }
+
 /// The frame's systems in the order they run. Its own function so that a test can initialise the schedule with no window: a
 /// system ordered against its own place in the chain stops the game at its first frame.
 fn frame_chain() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
@@ -3052,14 +3060,16 @@ mod test_run_tests {
     use super::{TEST_FLAGS, test_run};
 
     /// The game once stopped at its first frame: a system of the frame's chain was also ordered after one that the chain puts behind
-    /// it. No suite ran the schedule, so nothing saw it.
+    /// it. No suite built the schedule, so nothing saw it. This builds the whole Update schedule the game adds, with no window.
     #[test]
-    fn the_frame_s_chain_of_systems_can_be_put_in_order() {
-        let mut schedule = bevy::ecs::schedule::Schedule::new(bevy::app::Update);
-        schedule.add_systems(super::frame_chain());
-        if let Err(e) = schedule.initialize(&mut bevy::ecs::world::World::new()) {
-            panic!("the frame's schedule cannot be built: {e:?}");
-        }
+    fn every_system_of_the_update_schedule_can_be_put_in_order() {
+        let mut app = bevy::app::App::new();
+        app.add_plugins(super::update_systems);
+        app.world_mut().schedule_scope(bevy::app::Update, |world, schedule| {
+            if let Err(e) = schedule.initialize(world) {
+                panic!("the Update schedule cannot be built: {e:?}");
+            }
+        });
     }
 
     #[test]
@@ -3069,6 +3079,7 @@ mod test_run_tests {
             assert!(run(&["game.exe", flag]), "{flag} is not a test run");
         }
         assert!(run(&["game.exe", "--battle-smoke"]) && run(&["game.exe", "--battle-turns"]));
+        assert!(run(&["game.exe", "--check"]), "the install check shows no message box");
         assert!(!run(&["game.exe"]));
         assert!(!run(&["game.exe", "--fullscreen"]) && !run(&["game.exe", "--windowed"]));
     }
@@ -3704,5 +3715,18 @@ mod scene_order_tests {
         let src = include_str!("main.rs");
         let line = src.lines().find(|l| l.contains(".add_systems(Update, letsgo_material::plain_broadleaf_trees")).expect("main() adds plain_broadleaf_trees to the schedule");
         assert!(line.contains("plain_broadleaf_trees.after(letsgo_material::swap)"), "plain_broadleaf_trees must follow swap, as side_uv_cliffs does: {line}");
+    }
+}
+
+// The tests' program holds a console, so that the helpers the tests start open no window of their own; the game holds none.
+#[cfg(all(test, windows))]
+mod window_tests {
+    #[test]
+    fn the_test_program_is_no_window_program() {
+        let exe = std::fs::read(std::env::current_exe().expect("this program")).expect("read");
+        let header = u32::from_le_bytes(exe[0x3c..0x40].try_into().expect("four")) as usize;
+        // The optional header's Subsystem: 2 a window program, 3 a console one.
+        assert_eq!(u16::from_le_bytes(exe[header + 92..header + 94].try_into().expect("two")), 3);
+        assert!(include_str!("main.rs").starts_with("#![cfg_attr(not(test), windows_subsystem = \"windows\")]"), "the game stays a window program");
     }
 }

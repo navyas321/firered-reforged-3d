@@ -2,11 +2,12 @@
 the commands; load() takes them from the game's file through bdsp_unity."""
 import os
 
-from . import form
+from . import form, lg_particles
 
 LEFT = ('DummyLabel',)                                  # marks of the game's own tool: nothing to play
 # commands of Brilliant Diamond's own whose names say which kind they are: (kind, what is added)
 ALSO = {'CameraResetFieldAll': ('CameraReset', {'all': 1}), 'DprPokemonVisibleOther': ('PokemonVisibleOther', {}),
+        'EffStencilBufferEnable': ('EffStencilBufferEnable', {'on': 1}), 'EffStencilBufferDisable': ('EffStencilBufferEnable', {'on': 0}),
         'TrainerDisp': ('TrainerDispAll', {})}       # one trainer's place (`trg`), taken for them all: a reading
 VOICE = 'Sound3DPlayVoice'
 SOUND = 'Sound3DPostEvent', 'SoundPostEvent'            # kept as times only; the rest of the sound commands are the sound's set-up
@@ -53,6 +54,8 @@ def convert(commands, number):
             hits = [w for w in windows if w[1] > 0]
             continue
         same, more = ALSO.get(name, (name, {}))
+        if name == 'DprPokemonMoveResetAll' and 'move_reset_all' in lg_particles.ON:      # both Pokemon back, by its name
+            same = 'PokemonMoveResetAll'
         kind = form.BY_COMMAND.get(same)
         if kind is None:
             unread.append((name, at))
@@ -68,11 +71,17 @@ def convert(commands, number):
         # Its point on the model, by a number that is not read; 0 is taken for the model's own place.
         if kind.do == 'particle_follow_model' and values.get('nodeIndex', ['0'])[0] != '0' and base.get('model', -1) >= 0:
             base['point_of'] = '#' + values['nodeIndex'][0]
+        if base.get('draw_type') == 0:          # the world's, as a particle with no word is
+            del base['draw_type']
         if name in ALSO:
             base.update(more)
             if 'trg' in values:
                 base['who'] = _number('i', values['trg'])
         steps.append(base)
+    for gone in (s for s in steps if s['do'] == 'model_delete'):
+        for s in steps:
+            if s['do'] == 'model' and s['handle'] == gone['handle'] and s['at'] <= gone['at']:
+                s['to'] = max(s['to'], gone['at'])
     move = form.move(number, 'bdsp', end, steps, unread)
     if hits:
         move['hits'] = hits

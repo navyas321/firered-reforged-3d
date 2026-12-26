@@ -79,9 +79,25 @@ def _ground(layer, zone, arrivals):
     taken = {tuple(v) for v in layer.get("cells", {}).values()} | doors | set(arrivals.get(layer["zone"], ()))
     taken |= {tuple(c) for t in layer.get("triggers", []) for c in t["cells"]}
     taken |= {tuple(c) for c in layer.get("trees", [])} | {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
+    # where a script walks the player to (the Museum's way back out from the counter)
+    taken |= {tuple(e["to"]) for w in layer.get("walks", []) if w["actor"] == 255 for e in w.get("ends", [])}
     # as FireRed's own (anchors.off_furniture): nobody in the furniture, a seat is for one who sits
     under = anchors.furnished(zone.get("furniture", [])) | {tuple(s["cell"]) for s in zone.get("spots", []) if str(s.get("pose", "")).startswith("chair")}
     return walk, _flood(walk, seeds or walk), taken | under
+
+
+def _before(place, layer):
+    """The cells the place's trainers look along: one of ours standing there is all a trainer then sees."""
+    out, sides = set(), {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        cell, sight = layer.get("cells", {}).get(ident), int(n.get("trainer_sight") or 0)
+        if not cell or sight <= 0:
+            continue
+        face = layer.get("faces", {}).get(ident)
+        for dx, dz in list(anchors.ways(n.get("movement"))) + ([sides[face]] if face in sides else []):
+            out |= {(cell[0] + dx * k, cell[1] + dz * k) for k in range(1, sight + 1)}
+    return out
 
 
 def _open(ours, seen):
@@ -90,7 +106,7 @@ def _open(ours, seen):
     return all(any((x + dx, y + dy) in free for dx, dy in STEPS) for x, y in ours if (x, y) in seen)
 
 
-def _fits(cells, seen, taken, stood, firm=frozenset(), water=frozenset()):
+def _fits(cells, seen, taken, stood, firm=frozenset(), water=frozenset(), lines=frozenset()):
     """Every part on free floor one walks to, a free cell beside one of them, and nothing shut off behind them."""
     if any(c not in seen or c in taken or c in stood for c in cells):
         return False
@@ -104,7 +120,7 @@ def _fits(cells, seen, taken, stood, firm=frozenset(), water=frozenset()):
         by = {(x + dx, y + dy) for dx, dy in STEPS} & (seen - stood - firm)
         if by and not by - mine:
             return False
-    return _open(mine | stood, seen) and all(_parts(g - mine - stood) <= _parts(g - stood) for g in (ground, ground | (water - firm)))
+    return _open(mine | stood, seen) and all(_parts(g - mine - stood) <= _parts(g - stood) for g in (ground, ground - lines, ground | (water - firm)))
 
 
 def _at_desk(cells, on, desk, seen, used):
@@ -127,12 +143,14 @@ def lay_place(people, place, layer, zone, arrivals):
     walk, seen, taken = _ground(layer, zone, arrivals)
     water = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "~" and _inside(layer, (x, z))}
     water -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+    lines = {tuple(c) for t in layer.get("triggers", []) for c in t["cells"]}      # shut till their scene has played
     stood, left, groups = set(), {}, collections.defaultdict(list)
     firm = {tuple(layer["cells"]["npc:%d" % n["local_id"]]) for n in place.get("npcs", []) if str(n.get("flag", "0")) in ("0", "None")
             and not str(n.get("graphics", "")).endswith(anchors.THINGS + anchors.OBSTACLES) and "npc:%d" % n["local_id"] in layer.get("cells", {})}
     for p in people:
         key = next((names for names in TOGETHER if p["id"].startswith(names)), None)
         groups[key or p["id"]].append(p)
+    before, full = _before(place, layer), taken
     for group in groups.values():
         first = group[0]
         start = plan_cell(known, tuple(first["at"])) or min(seen or {(0, 0)})
@@ -147,20 +165,31 @@ def lay_place(people, place, layer, zone, arrivals):
             # one STRENGTH pushes east (the dock's truck) has free floor behind it, where RED stands to push
             behind = [(-1, 0)] if ground else []
             fits = lambda b: (all((b[0] + dx, b[1] + dz) in seen - taken - stood for dx, dz in behind)
-                              and _fits(list({(b[0] + dx, b[1] + dz) for dx, dz in off + ground}), seen, taken, stood, firm, water))
+                              and _fits(list({(b[0] + dx, b[1] + dz) for dx, dz in off + ground}), seen, taken, stood, firm, water, lines))
         def nearest():
             everywhere = seen | desk | {(x - dx, z - dz) for x, z in desk for dx, dz in off}
-            return next((b for b in sorted(everywhere, key=lambda c: (abs(c[0] - start[0]) + abs(c[1] - start[1]), c[1], c[0])) if fits(b)), None)
+            return next((b for b in sorted(everywhere, key=lambda c: (floored(c), abs(c[0] - start[0]) + abs(c[1] - start[1]), c[1], c[0])) if fits(b)), None)
+
+        def floored(b):
+            """How many of our desk's parts this base puts on floor one walks: a part of a piece lies on the piece, not before it."""
+            return sum((b[0] + dx, b[1] + dz) in seen for (dx, dz), d in zip(off, on) if d)
 
         base = None
         if len(group) == 1 and not any(on) and _on_the_sea(place, first["at"]):      # a swimmer of ours stands on made water, as FireRed's do
             used = taken | stood | {tuple(v) for v in layer.get("cells", {}).values()}
             water = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "~" and _inside(layer, (x, z))} - used
             base = min(water, key=lambda c: (abs(c[0] - start[0]) + abs(c[1] - start[1]), c[1], c[0]), default=None)
+        if not base:      # out of the trainers' lines where the floor has room for that
+            taken = full | before
+            base = nearest()
+            taken = full
         base = base or nearest()
-        if base is None and any(on):  # no two cells of a desk free side by side: ours runs back from the one who sits at it
+        if any(on):  # ours runs back from the one who sits at it where that leaves fewer of its cells on floor, or where no two lie side by side
+            side, held_by, flat = off, base, floored(base) if base else None
             off = [(0, -sum(on[:n + 1]) if d else 0) for n, d in enumerate(on)]
             base = nearest()
+            if held_by and (base is None or floored(base) >= flat):
+                off, base = side, held_by
         for p, (dx, dz) in zip(group, off):
             if base is None:
                 left[p["local_id"]] = start  # keeps the game's own guess

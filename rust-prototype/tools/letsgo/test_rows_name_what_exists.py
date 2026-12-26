@@ -18,6 +18,9 @@ SINCE = (1, 3, 2)
 STAGES = ('kit', 'battle', 'spawns')
 # A row that makes its whole group, and why it must.
 WHOLE_GROUP = {
+    # (the reason for the row below: no number is known before the motions are read)
+    'bd-mouth-at-a-cry': "which species have a textured mouth their roar opens is told only by reading each one's files",
+    'bd-an-iris-slides': "which species' motions slide an iris is told only by reading each one's motion files",
     'bd-trainer-classes-people': "Brilliant Diamond's areas are national numbers; the row adds trainers' bodies, which no number names",
     'a-brilliant-diamond-short-legged-follower-bounds': 'every Brilliant Diamond species has its walking and running clips measured again',
     'a-brilliant-diamond-pokemons-feet-are-measured': 'the measure reads every model whole: each species is measured again',

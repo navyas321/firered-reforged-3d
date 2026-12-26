@@ -40,6 +40,8 @@ pub struct Walk {
     pub movement: u32,
     pub kind: String,
     #[serde(default)]
+    pub label: String,
+    #[serde(default)]
     pub steps: Vec<String>,
     #[serde(default)]
     pub ends: Vec<WalkEnd>,
@@ -583,6 +585,12 @@ impl Laid {
         walked_near(map, found).unwrap_or(found)
     }
 
+    /// Where a script sets a person or a thing (`setobjectxy`, `setobjectxyperm`): a person on a walked cell (`cell`); a thing
+    /// that is no walker where the layer lays it, walked or not (Cinnabar's boat on the sea east of the map).
+    pub fn object_cell(&self, map: &Map, at: Cell, walker: bool) -> Cell {
+        if walker { self.cell(map, at) } else { self.exact(&map.id, at) }
+    }
+
     /// Where a scene starts that begins at FireRed's cell `at`, looking or walking `facing` (`walked_before`).
     pub fn cell_before(&self, map: &Map, at: Cell, facing: Cell) -> Cell {
         let Some(known) = self.known.get(&map.id) else { return at };
@@ -591,7 +599,7 @@ impl Laid {
     }
 
     /// The way to walk in place of a script's movement list, or None to play the list as it is: `still` always; `short` while the
-    /// cells its own steps cross are walked; else to the end written for the nearest start, by the path finder.
+    /// cells its own steps cross are walked and they arrive at the end written for that start; else to the end written for the nearest start, by the path finder.
     pub fn walk(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8) -> Option<Vec<Cell>> {
         self.path(world, place, actor, movement, from, elevation, None, &[])
     }
@@ -635,7 +643,11 @@ impl Laid {
                 // Nor through one who stands there now: on a made room the list's cells are not FireRed's.
                 map.terrain_walkable(at) && !others.contains(&at) && player != Some(at)
             });
-            if free {
+            // The list is stepped as written only where it arrives: an end written for this very start, on a walked cell the
+            // steps do not reach, is walked to instead (Pewter Museum's counter).
+            let own = walk.ends.iter().any(|e| e.from == from);
+            let missed = end_from(&walk.ends, from).is_some_and(|to| own && to != at && map.terrain_walkable(to));
+            if free && !missed {
                 return None;
             }
         }
@@ -703,7 +715,29 @@ impl Laid {
                 Some(way)
             })
         };
-        by_the_run().or_else(|| go(to)).or_else(|| {
+        // A walk into a door goes in by the list's last step, from the cell that step is taken on. One who stands there goes through the
+        // door ahead of him (BILL, OAK): he is not gone round.
+        let into_the_door = || {
+            let d = match walk.steps.last().filter(|_| beside.is_none() && map.warps.iter().any(|w| w.at == to))?.as_str() {
+                "up" => NORTH,
+                "down" => SOUTH,
+                "left" => WEST,
+                "right" => EAST,
+                _ => return None,
+            };
+            let side = Cell(to.0 - d.0, to.1 - d.1);
+            if !map.terrain_walkable(side) || him == Some(side) {
+                return None;
+            }
+            let mut way = Vec::new();
+            if side != from {
+                let shut: Vec<Cell> = people.iter().copied().filter(|c| *c != side).collect();
+                way = route::route_round(world, &at, place, Some(side), &shut)?;
+            }
+            way.push(d);
+            Some(way)
+        };
+        into_the_door().or_else(by_the_run).or_else(|| go(to)).or_else(|| {
             let door = map.warps.iter().any(|w| w.at == to);
             let mut sides = [NORTH, SOUTH, WEST, EAST].map(|d| (to.offset(d), d));
             sides.sort_by_key(|(c, _)| (c.0 - from.0).abs() + (c.1 - from.1).abs());
@@ -725,6 +759,12 @@ impl Laid {
         let map = world.map(place);
         let doors: Vec<Cell> = map.warps.iter().map(|w| w.at).collect();
         way_out(|c| map.terrain_walkable(c), &doors, from, him, others)
+    }
+
+    /// Whether the list brings its walker up to the player (FireRed's Approach and Enter lists that end beside him).
+    pub fn approaches(&self, place: &str, actor: u16, movement: u32) -> bool {
+        let walk = self.layers.iter().find(|l| l.firered == place).and_then(|l| l.walks.iter().find(|w| w.actor == actor && w.movement == movement));
+        walk.is_some_and(|w| w.beside.is_some() && (w.label.contains("Approach") || w.label.contains("Enter")))
     }
 
     /// `walk`, for one who comes to the player at `him`, among `others` standing on their cells.
@@ -806,6 +846,12 @@ fn born_at_a_door(layer: &Layer, at: Cell) -> Option<Cell> {
     layer.cells.get(&event("warp", at)).copied()
 }
 
+/// The event cell `k` of a step line fires (lines.py `event_of` lays by the same). A line shorter than twice FireRed's gives each event its
+/// own row in order and the rows beyond are the last's; a longer one shares its cells out evenly.
+fn line_event(k: usize, events: usize, cells: usize) -> usize {
+    if events < cells && cells < 2 * events { k.min(events - 1) } else { k * events / cells }
+}
+
 /// One place of the actor data; `events` are the known pairs of the place's warps, signs, hidden items and `named` cells.
 fn lay_actors(map: &mut actors::Map, layer: &Layer, events: &[(Cell, Cell)]) {
     let person = |id: u16| layer.cells.get(&format!("npc:{id}")).copied();
@@ -825,10 +871,10 @@ fn lay_actors(map: &mut actors::Map, layer: &Layer, events: &[(Cell, Cell)]) {
     let mut lines = Vec::new();
     for coord in &mut map.coords {
         let id = event("trigger", coord.at);
-        // On a line, cell k of it is event `k * events / cells`'s own (FORM.md): each cell fires one script.
+        // On a line each cell fires one script, the one `line_event` names.
         let mine: Vec<Cell> = layer.triggers.iter().find_map(|t| {
             let e = t.events.iter().position(|e| *e == id)?;
-            Some(t.cells.iter().enumerate().filter(|(k, _)| k * t.events.len() / t.cells.len() == e).map(|(_, c)| *c).collect())
+            Some(t.cells.iter().enumerate().filter(|(k, _)| line_event(*k, t.events.len(), t.cells.len()) == e).map(|(_, c)| *c).collect())
         }).unwrap_or_default();
         match mine.split_first() {
             Some((first, rest)) => {
@@ -2577,7 +2623,8 @@ mod tests {
         let mut world = laid_world();
         let walks: Vec<Walk> = serde_json::from_value(json!([
             {"actor": 1, "movement": 10, "kind": "still", "steps": [], "ends": []},
-            {"actor": 1, "movement": 20, "kind": "short", "steps": ["right"], "ends": [{"from": [0, 1], "to": [0, 3]}]},
+            // (its end is where its one step goes: an end the step does not reach is walked to, the next test)
+            {"actor": 1, "movement": 20, "kind": "short", "steps": ["right"], "ends": [{"from": [0, 1], "to": [1, 1]}, {"from": [4, 1], "to": [0, 3]}]},
             {"actor": 1, "movement": 30, "kind": "turn", "steps": ["up", "left"], "ends": [{"from": [0, 1], "to": [2, 3]}, {"from": [3, 3], "to": [3, 1]}]}
         ])).unwrap();
         let mut laid = (**world.laid.as_ref().unwrap()).clone();
@@ -2592,6 +2639,34 @@ mod tests {
         assert_eq!(turn.iter().fold(Cell(3, 3), |at, d| at.offset(*d)), Cell(3, 1), "the end written for the nearest start");
         assert_eq!(turn.len(), 2);
         assert_eq!(walk(99, Cell(0, 1)), None, "a list the layer does not name");
+    }
+
+    /// Pewter Museum (12-26): RED's two free steps to the counter ended one cell short of it on the made room.
+    #[test]
+    fn a_short_walk_whose_free_steps_miss_its_end_goes_the_layer_s_way() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 1, "movement": 25, "kind": "short", "steps": ["right", "right"], "ends": [{"from": [0, 1], "to": [3, 1]}]},
+            {"actor": 1, "movement": 26, "kind": "short", "steps": ["right", "right"], "ends": [{"from": [0, 1], "to": [2, 1]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let way = laid.walk(&world, "town", 1, 25, Cell(0, 1), 3).expect("the layer's way");
+        assert_eq!(way.iter().fold(Cell(0, 1), |at, d| at.offset(*d)), Cell(3, 1), "it ends at the counter");
+        assert_eq!(laid.walk(&world, "town", 1, 26, Cell(0, 1), 3), None, "steps that meet its end are stepped as before");
+    }
+
+    /// Cinnabar's boat (12-26): the layer lays FireRed's sea cell past the zone's east edge; moved to the nearest walked cell it
+    /// started on the shore and its five steps west ran over the lawn into the Poke Mart.
+    #[test]
+    fn a_script_sets_the_boat_on_the_sea_the_layer_names_past_the_edge() {
+        let world = laid_world();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.known.get_mut("town").unwrap().push((Cell(30, 8), Cell(34, 1)));
+        let map = world.map("town");
+        assert_eq!(laid.object_cell(map, Cell(30, 8), false), Cell(34, 1), "the boat: the sea the layer names");
+        assert!(map.terrain_walkable(laid.object_cell(map, Cell(30, 8), true)), "a person is set on a walked cell");
     }
 
     /// Viridian's tutorial man (12-25): FireRed turns him beside RED; laid one cell further off, he spoke across the gap.
@@ -2648,6 +2723,25 @@ mod tests {
         // (two cells beside her are as near to him: either will do)
         let beside = end(&world, 70);
         assert!(beside == Some(Cell(2, 2)) || beside == Some(Cell(1, 3)), "beside the one who stands there, on his own side: {beside:?}");
+    }
+
+    /// A walk into a door ends by FireRed's own last step into it, and the one who goes in ahead of him holds the cell below only
+    /// until the two walk (12-26): RED turned into Pallet's lab from the side; One Island's Center is the same scene.
+    #[test]
+    fn a_walk_into_a_door_goes_in_by_its_list_s_last_step() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 255, "movement": 23, "kind": "turn", "steps": ["right", "up"], "ends": [{"from": [1, 1], "to": [2, 0]}]},
+            {"actor": 255, "movement": 27, "kind": "turn", "steps": ["up", "up"], "ends": [{"from": [2, 2], "to": [2, 0]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let goes = |movement: u32, from: Cell, others: &[Cell]| laid.walk_to(&world, "town", 255, movement, from, 3, from, others);
+        for others in [&[][..], &[Cell(2, 1)][..]] {
+            assert_eq!(goes(23, Cell(1, 1), others), Some(vec![EAST, NORTH]), "the lab's door, {others:?}");
+            assert_eq!(goes(27, Cell(2, 2), others), Some(vec![NORTH, NORTH]), "the Center's door, {others:?}");
+        }
     }
 
     /// The story proof of 12-24 (Three Island's bikers): a short list was replayed through one who stood on its cells.
@@ -3002,7 +3096,7 @@ mod tests {
         let near = |a: Cell, b: Cell| (a.0 - b.0).abs() + (a.1 - b.1).abs();
         let mut wrong: Vec<String> = Vec::new();
         for (k, &player) in line.cells.iter().enumerate() {
-            let event = line.events[k * line.events.len() / line.cells.len()].as_str();
+            let event = line.events[super::line_event(k, line.events.len(), line.cells.len())].as_str();
             // (Oak's approach, his walk to the lab and the player's: FireRed's own offsets in field.json)
             let (approach, lead, follow) = match event {
                 "trigger:12,1" => (23870, 23889, 23933),
@@ -3101,7 +3195,7 @@ mod tests {
         laid.lay_actors(&mut data);
         let mut cells: Vec<(i32, &str)> = data.maps["town"].coords.iter().map(|c| (c.at.0, c.script.as_str())).collect();
         cells.sort();
-        assert_eq!(cells, [(1, "Left"), (2, "Left"), (3, "Right")], "cell k is event k * events / cells");
+        assert_eq!(cells, [(1, "Left"), (2, "Right"), (3, "Right")], "a line shorter than twice FireRed's: each event its own row in order, the rest the last's");
     }
 
     /// A place of our own (OWN_PLACES: the Safari Zone's meadow) has no script of FireRed's: the entry asks find none, instead of an

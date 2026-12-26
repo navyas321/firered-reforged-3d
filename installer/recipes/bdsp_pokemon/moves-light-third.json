@@ -1,0 +1,7 @@
+{
+  "id": "moves-light-third",
+  "areas": ["moves"],
+  "changes": "Rock Smash and Rock Blast's rocks are lit from their own small picture, so those moves are made from Brilliant Diamond's files",
+  "gains": "Rock Smash and Rock Blast drawn as Brilliant Diamond draws them",
+  "at": "2.2.2"
+}

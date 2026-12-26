@@ -9,6 +9,9 @@ New-Item -ItemType Directory -Force $captures | Out-Null
 $run=Join-Path $PSScriptRoot 'run-smoke.ps1'
 # A build with uncommitted changes counts only for the quick gate: its runs go to runs-quick.
 $q = @{}; if (git -C $root status --porcelain -- src shaders app app-base build.rs Cargo.toml Cargo.lock) { $q.Quick = $true }
+# The captures below start this build's program hidden. Windows turns Auto HDR on for a new copy of a game at its first picture,
+# which switches a sleeping display on: off for this copy's path first (never an installed game's).
+$null = & $run -Mode check -AutoHdrOffFor $exe
 foreach ($mode in @('smoke','diagonal-smoke','free-smoke','battle-smoke')) {
     & $run -Mode $mode -Exe $exe -Log (Join-Path $captures "$mode-battle-build") @q | Out-Null
 }

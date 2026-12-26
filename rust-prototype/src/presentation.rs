@@ -96,6 +96,7 @@ impl Art {
 #[derive(Resource, Default)]
 pub(super) struct Art {
     cube: Handle<Mesh>,
+    gem: Handle<Mesh>,
     kit_grass: Handle<StandardMaterial>,
     kit_path: Handle<StandardMaterial>,
     /// Soil laid over the grass with its alpha from the mesh's colours: soft path edges (owner).
@@ -654,6 +655,7 @@ pub(super) fn setup(
         beam_core: materials.add(StandardMaterial { base_color: Color::srgb(1., 0.98, 0.85), unlit: true, ..default() }),
         beam_half: materials.add(StandardMaterial { base_color: Color::srgb(0.85, 0.5, 0.12), unlit: true, ..default() }),
         mat_border: materials.add(StandardMaterial { base_color: Color::srgb(0.96, 0.84, 0.70), perceptual_roughness: 1., reflectance: 0., ..default() }),
+        gem: meshes.add(gem_mesh()),
         thing_map: materials.add(StandardMaterial { base_color: Color::srgb(0.77, 0.84, 0.63), perceptual_roughness: 1., reflectance: 0., ..default() }),
     });
     c.insert_resource(AmbientLight {
@@ -1175,6 +1177,44 @@ fn furniture(c: &mut Commands, a: &Art, p: &Prop) {
         _ => {}
     }
 }
+/// A cut gem 0.34 across and 0.28 high, its point at the origin: eight sides, a flat table on top, the crown down to the girdle and
+/// the pavilion down to the point. Every face has its own corners, so that each catches the light on its own.
+fn gem_mesh() -> Mesh {
+    const SIDES: usize = 8;
+    const GIRDLE: (f32, f32) = (0.17, 0.17);
+    const TABLE: (f32, f32) = (0.095, 0.28);
+    let ring = |(radius, height): (f32, f32), i: usize| {
+        let turn = i as f32 / SIDES as f32 * std::f32::consts::TAU;
+        Vec3::new(radius * turn.cos(), height, radius * turn.sin())
+    };
+    let mut faces: Vec<[Vec3; 3]> = Vec::new();
+    for i in 0..SIDES {
+        let (g0, g1) = (ring(GIRDLE, i), ring(GIRDLE, i + 1));
+        let (t0, t1) = (ring(TABLE, i), ring(TABLE, i + 1));
+        faces.push([Vec3::ZERO, g0, g1]);
+        faces.push([g0, t0, t1]);
+        faces.push([g0, t1, g1]);
+        faces.push([Vec3::new(0., TABLE.1, 0.), t1, t0]);
+    }
+    let positions: Vec<[f32; 3]> = faces.iter().flatten().map(|v| v.to_array()).collect();
+    let normals: Vec<[f32; 3]> = faces.iter().flat_map(|[a, b, c]| [(*b - *a).cross(*c - *a).normalize().to_array(); 3]).collect();
+    let uvs = vec![[0.0f32, 0.0]; positions.len()];
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+}
+
+#[test]
+fn a_gem_s_faces_all_look_outward() {
+    let mesh = gem_mesh();
+    let of = |name| mesh.attribute(name).and_then(|a| a.as_float3()).expect("made with it").to_vec();
+    for (at, normal) in of(Mesh::ATTRIBUTE_POSITION).iter().zip(of(Mesh::ATTRIBUTE_NORMAL)) {
+        let outward = Vec3::from_array(*at) - Vec3::new(0., 0.15, 0.);
+        assert!(outward.dot(Vec3::from_array(normal)) > 0., "a face at {at:?} looks inward");
+    }
+}
+
 /// BL-3184 (people-models.json, one table): a thing or a Pokemon FireRed places, drawn as what it is and never as a person. What is
 /// drawn is `people_models::plan`'s decision, carried out here: its model where the player has it, a flat slab (the TOWN MAP: a plain
 /// slab the game draws, not a picture of a map), or a small neutral post. A Pokemon also gets the post, shown while the POKEMON
@@ -1198,6 +1238,25 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
         (pokemon, model) = (true, Some(entity));
     }
     if matches!(drawn, Plan::Nothing) {
+        return None;
+    }
+    if let Plan::Gem([r, g, b]) = drawn {
+        // A gem lies with its point on what holds it, as high as a ball lies.
+        let offset = Vec3::new(shift.x, at.y + rest + firered_native_prototype::furniture_plan::thing_lift(rest), shift.y);
+        let base = Vec3::new(at.x - shift.x, 0., at.z - shift.y);
+        let colour = Color::srgb_u8(r, g, b);
+        // (a little of its own light, so that it reads as blue or red in a cave)
+        let part = c.spawn((geo(), Mesh3d(a.gem.clone()), Transform::from_translation(base + offset + origin()))).id();
+        c.queue(move |world: &mut bevy::ecs::world::World| {
+            let material = world.resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial {
+                base_color: colour,
+                emissive: colour.to_linear() * 0.35,
+                perceptual_roughness: 0.15,
+                ..default()
+            });
+            world.entity_mut(part).insert(MeshMaterial3d(material));
+        });
+        c.entity(part).try_insert(NpcPart { id, offset, emote: false, kind: 0, tilt: 0., marker: false, model: None, pokemon: false });
         return None;
     }
     // A slab or a post (and a Pokemon's, for when its models are off): they stand on the ground, rest on their furniture, and follow
@@ -5469,6 +5528,13 @@ fn scene_aim(scripted: Option<Vec3>, other: Option<Vec3>, red: Vec3) -> Vec3 {
 fn talk_walker(came: Option<u16>, line_up: bool, active: bool) -> Option<u16> {
     came.filter(|_| line_up && active)
 }
+/// `walker`, unless the running script has already shown a view of its own (`framed`, kept in `viewed`): after the Center's
+/// machine the nurse, who only turned to it, is no new one to frame.
+fn walker_after(walker: Option<u16>, viewed: &mut bool, framed: bool, active: bool) -> Option<u16> {
+    *viewed = active && (*viewed || framed);
+    walker.filter(|_| !*viewed)
+}
+
 /// The boat a script's camera holds: `(id, its line was up)`. A boat a script moves is looked at from its first step until the message
 /// that follows it closes (Cinnabar: BILL speaks of the boat, which lies out of the picture); a script's end lets go of it too.
 /// `sailing`: the boat walking now.
@@ -5523,6 +5589,13 @@ pub(super) fn pair_turn_seen(angle: f32, red: [f32; 2], other: [f32; 2], sees: i
         return first;
     }
     pair_turn_to(angle, red, other, -first.signum()).filter(|&turn| sees(turn)).unwrap_or(0.)
+}
+/// Where the eye of a turned view of the pair stands as it is drawn: `adds`, the camera box's own (`box_adds`: pitch, distance,
+/// lens, the aim's lift and its way south, angle), on top of the place's `angle`, `pitch` and `boom`. The sight test takes this eye.
+pub(super) fn drawn_eye(heads: [Vec3; 2], angle: f32, pitch: f32, boom: f32, adds: [f32; 6], ground_at: impl Fn(f32, f32) -> f32) -> Vec3 {
+    let [add_pitch, add_boom, _, add_up, add_south, add_angle] = adds;
+    let aim = sighting_goal(heads[0] + Vec3::new(0., add_up, add_south), heads[1]);
+    eye_of(aim, boom_direction(angle + add_angle, pitch + add_pitch), boom + add_boom, ground_at)
 }
 /// Whether no line from `eye` to one of `heads` runs under the solid height of a cell it crosses (`top`, the camera's own measure,
 /// D-1561): from 0.8 off the head, so his own cell's eave hides nobody. A few hundred look-ups, so it may be asked every frame.
@@ -5602,6 +5675,16 @@ pub(super) mod scene_rig {
         assert!(apart(&walked(Some(1), true), 0.) > 0.08, "{}", apart(&walked(Some(1), true), 0.));
         assert!(apart(&walked(Some(1), false), 0.) < 0.01, "not while he only walks");
         assert!(apart(&walked(None, true), 0.) < 0.01, "a talk by RED's own press moves nothing");
+    }
+
+    // A zone with a camera box looks flatter than the place's own angle: a head a wall hides from that eye is hidden.
+    #[test]
+    fn a_head_hidden_from_the_eye_a_camera_box_draws_reads_hidden() {
+        let heads = [Vec3::new(0., 1.15, 0.), Vec3::new(0., 1.15, -1.)];
+        let wall = |c: Cell| (c == Cell(0, 2)).then_some(2.2);
+        let seen = |adds: [f32; 6]| heads_seen(wall, drawn_eye(heads, 0., 0.66, 10., adds, |_, _| 0.), &heads);
+        assert!(seen([0.; 6]), "the place's own eye looks over the wall");
+        assert!(!seen([-0.2, 0., 0., 0., 0., 0.]), "the box's flatter eye does not");
     }
 
     /// Pallet's first scene: RED on the trigger (9,0), OAK one south (9,1), the camera at home looking north at 32 degrees from 10.5.
@@ -6576,7 +6659,7 @@ pub(super) fn animate(
     mut close: ResMut<CameraClose>,
     mut view: ResMut<super::world_shots::ViewOverride>,
     exhibit: Res<super::exhibit::View>,
-    (catalog, solid): (Res<models::Catalog>, Option<Res<super::zone_scene::ZoneSolid>>),
+    (catalog, solid, mut viewed): (Res<models::Catalog>, Option<Res<super::zone_scene::ZoneSolid>>, Local<bool>),
 ) {
     // A script's turn of the camera (world_shots::ViewOverride::cut): taken this frame, with no easing.
     let cut = std::mem::take(&mut view.cut);
@@ -6674,6 +6757,8 @@ pub(super) fn animate(
             Visibility::Inherited
         };
     }
+    // (noted ahead of the return below, which the view it notes takes)
+    walker_after(None, &mut viewed, exhibit.framed.is_some(), field.active());
     // A close look at a thing (exhibit.rs): the camera frames it while FireRed's script shows its picture, and is the world's own
     // again the frame after (nothing is kept).
     if let Some(look) = exhibit.closeup.or(exhibit.framed) {
@@ -6700,7 +6785,7 @@ pub(super) fn animate(
         // Before the camera has drawn a frame (a game that starts in a trainer's sight) there is no picture to be out of: not
         // decided yet. The first frame frames the player, and the look is taken from the next.
         // Someone who walked in the script (BLUE on Nugget Bridge) is framed from his first line on, as a sighting's trainer is.
-        let walker = talk_walker(field.came(), s.game.dialogue.is_some(), field.active());
+        let walker = walker_after(talk_walker(field.came(), s.game.dialogue.is_some(), field.active()), &mut viewed, false, field.active());
         *look = next_look(*look, focus.map(|f| f.0), rig.0.is_some(), field.active(), walker, |id| {
             field.actors.displayed(id).is_some_and(|(at, _)| !in_picture(&camera.0, head_of(&scenery, p.letsgo_scenery, &s.game.map, at)))
         });
@@ -6708,22 +6793,22 @@ pub(super) fn animate(
         // comes straight at him from ahead is behind RED), so the camera is turned about them (Let's Go turns the camera to the pair) and aims between them.
         let pair = look.0.filter(|_| focus.is_some() || field.active()).and_then(|id| field.actors.displayed(id))
             .filter(|(at, _)| pair_near([s.displayed.x, s.displayed.z], *at));
-        // (never to a view a piece stands in: both heads are looked for from the turned eye, at the place's own angle and distance)
+        // Let's Go's own camera of the spot he stands on, where the place has one: our figures give way to it, eased over the step.
+        // (a box of two eyes slides between them as he walks it: by where he is drawn, not by the cell's step)
+        let boxed = made.and_then(|_| firered_native_prototype::riding::camera_in(&s.world.map(&s.game.map).cameras, s.game.position)).map(|c| c.seen(s.displayed.z + 0.5));
+        let wanted = boxed.zip(row).map_or([0.; 6], |(c, row)| box_adds(&c, row, pitch - firered_native_prototype::riding::camera_pitch(p.pitch, Some(row)) - sky_pitch));
+        // (never to a view a piece stands in: both heads are looked for from the turned eye as it is drawn, the box's additions in)
         let turn = pair.map_or(0., |(at, _)| {
             let red = head_of(&scenery, p.letsgo_scenery, &s.game.map, [s.displayed.x, s.displayed.z]);
             let other = head_of(&scenery, p.letsgo_scenery, &s.game.map, at);
-            pair_turn_seen(p.angle, [s.displayed.x, s.displayed.z], at, |turn| {
+            pair_turn_seen(p.angle + wanted[5], [s.displayed.x, s.displayed.z], at, |turn| {
                 solid.as_deref().filter(|_| made.is_some()).is_none_or(|solid| {
-                    let eye = eye_of(sighting_goal(red, other), boom_direction(p.angle + turn, pitch), frame_boom, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
+                    let eye = drawn_eye([red, other], p.angle + turn, pitch, frame_boom, wanted, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
                     heads_seen(|cell| solid.tops.get(&cell).copied(), eye, &[red, other])
                 })
             })
         });
         rig.4 += (turn - rig.4) * (1. - (-4. * time.delta_secs().min(0.1)).exp());
-        // Let's Go's own camera of the spot he stands on, where the place has one: our figures give way to it, eased over the step.
-        // (a box of two eyes slides between them as he walks it: by where he is drawn, not by the cell's step)
-        let boxed = made.and_then(|_| firered_native_prototype::riding::camera_in(&s.world.map(&s.game.map).cameras, s.game.position)).map(|c| c.seen(s.displayed.z + 0.5));
-        let wanted = boxed.zip(row).map_or([0.; 6], |(c, row)| box_adds(&c, row, pitch - firered_native_prototype::riding::camera_pitch(p.pitch, Some(row)) - sky_pitch));
         // (walking over a join is no cut: the camera eases from one box to the next)
         let snap = cut || rig.0.is_none() || rig.2 != s.game.map && !(shift.is_changed() && shift.0 != Vec3::ZERO);
         let part = if snap { 1. } else { 1. - (-8. * time.delta_secs().min(0.1)).exp() };
@@ -7163,6 +7248,18 @@ mod tests {
 
     /// The four ways the map tour turns the camera (ride_smoke's VIEWS n, e, s, w: the camera south, east, north and west of RED).
     const TOUR_ANGLES: [(&str, f32); 4] = [("n", 0.), ("e", std::f32::consts::FRAC_PI_2), ("s", std::f32::consts::PI), ("w", 3. * std::f32::consts::FRAC_PI_2)];
+
+    /// After a view the script framed for itself (the Center's machine), nobody who only moved in it is framed anew: the camera
+    /// is the one held when it began. The next script frames as ever.
+    #[test]
+    fn no_new_look_begins_after_a_framed_view_in_the_same_script() {
+        let mut viewed = false;
+        assert_eq!(walker_after(None, &mut viewed, false, true), None, "her words before it: nobody walked");
+        assert_eq!(walker_after(Some(1), &mut viewed, true, true), None, "the framed view");
+        assert_eq!(walker_after(Some(1), &mut viewed, false, true), None, "she speaks on: the held camera stays");
+        assert_eq!(walker_after(None, &mut viewed, false, false), None);
+        assert_eq!(walker_after(Some(3), &mut viewed, false, true), Some(3), "another script");
+    }
 
     #[test]
     fn a_boat_a_script_moves_is_looked_at_until_the_line_after_it_closes() {

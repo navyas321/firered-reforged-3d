@@ -105,6 +105,13 @@ fn stepped_onto<T: PartialEq>(set_down: &mut Option<T>, here: &T) -> bool {
     set_down.is_none()
 }
 
+/// The name on an ordinary trainer's box: class and name, as FireRed's own challenge line has them (YOUNGSTER BEN). The leaders,
+/// the ELITE FOUR, the CHAMPION, the rival and TEAM ROCKET's boss keep the names they are known by.
+fn trainer_tag(trainer: &firered_native_prototype::core::Trainer) -> Option<String> {
+    let known = ["LEADER", "ELITE FOUR", "CHAMPION", "RIVAL", "BOSS"].contains(&trainer.cls.as_str());
+    (!known && !trainer.cls.is_empty() && !trainer.name.is_empty()).then(|| format!("{} {}", trainer.cls, trainer.name))
+}
+
 /// Whom a script names by its command (D-569): the person an `applymovement` moves or a `turnobject` turns; nothing else names anyone.
 fn host_speaker(map: &firered_native_prototype::Map, host: &Host) -> Option<String> {
     match host {
@@ -123,7 +130,7 @@ fn person_name(map: &firered_native_prototype::Map, id: u16) -> Option<String> {
 /// person, one name, so the box reads what the line says, on every map, and the other lines of his scene read the same (the map's PROF OAK
 /// is the line's OAK). A box with no speaker (a sign, the game's own line) stays without one unless the line's name is a person's there.
 fn line_speaker(page: &str, map: &firered_native_prototype::Map, names: &[String; 2], rule: &str) -> String {
-    let as_lines = |name: &str| if name.eq_ignore_ascii_case("prof oak") { "OAK".to_string() } else { name.to_string() };
+    let as_lines = |name: &str| if name.replace('.', "").eq_ignore_ascii_case("prof oak") { "OAK".to_string() } else { name.to_string() };
     let Some((said, _)) = page.split_once(": ") else { return as_lines(rule) };
     let rival = said.eq_ignore_ascii_case(&names[1]);
     let capitals = said.len() <= 16 && said.chars().any(char::is_alphabetic) && said.chars().all(|c| c.is_uppercase() || " .'\u{2019}".contains(c));
@@ -215,6 +222,9 @@ pub(super) struct Field {
     moved: u16,
     /// The person the running script last WALKED (an `applymovement` of a person; a turn is not one): who came to RED, for the camera.
     came: u16,
+    /// One who came up to RED on another side than FireRed's, until one of the two steps (`met`): the way RED looks at him, the
+    /// way FireRed's RED looked at him, and whether RED has yet to be turned (`held_turn`).
+    meet: Option<(u16, (firered_native_prototype::Cell, firered_native_prototype::Cell, bool))>,
     /// Who a script's movement has walked, and the one walking out of view before the script takes them away.
     walked: Vec<u16>,
     leaving: Option<u16>,
@@ -578,6 +588,7 @@ impl Field {
             selected: 0,
             moved: 0,
             came: 0,
+            meet: None,
             walked: Vec::new(),
             leaving: None,
             door_open: false,
@@ -1008,6 +1019,7 @@ impl Field {
             if self.actors.map != map || !self.actors.fixture || warped {
                 self.actors.send_home(&mut simulation.world);
                 self.actors.load_fixture(&self.actor_data, &map, &mut simulation.world);
+                self.actors.add_own(&self.actor_data, &session.state, &mut simulation.world);
                 simulation.dirty = true;
             }
             self.taken_in = map;
@@ -2509,10 +2521,72 @@ fn on_zone(world: &firered_native_prototype::World, map: &str, x: u16, y: u16) -
     world.laid.as_ref().map_or(at, |laid| laid.exact(map, at))
 }
 
-/// Whether the script's next command, at `pc`, is a movement of the player's own (applymovement LOCALID_PLAYER).
+/// The whiteout's two lines ("... whited out!", "... scurried back home ..."): nobody speaks them, so no name tag (BUG-5e1a7b9f).
+fn whiteout_box(pages: Vec<String>) -> (String, Vec<String>, usize) {
+    (String::new(), pages, 0)
+}
+
+#[test]
+fn the_whiteout_s_lines_wear_no_name() {
+    assert_eq!(whiteout_box(vec!["AAA whited out!".into()]), (String::new(), vec!["AAA whited out!".to_owned()], 0));
+}
+
+/// The closing lines: nobody speaks them, so they wear no name (BUG-5e1a7b9f: PROF. OAK's stayed on them); whoever spoke last
+/// (`speaker`, `auto`) is let go of.
+fn credits_lines(speaker: &mut String, auto: &mut bool, player: &str) -> (String, Vec<String>, usize) {
+    speaker.clear();
+    *auto = false;
+    let pages = vec![
+        "THE END".to_string(),
+        format!("{player} is the POKéMON LEAGUE CHAMPION!"),
+        "POKéMON FIRERED REFORGED 3D, a fan-made game with FireRed's own world, people and rules.".to_string(),
+        "The world is read from the pret/pokefirered decompilation.".to_string(),
+        format!("Thank you for playing, {player}!"),
+    ];
+    (speaker.clone(), pages, 0)
+}
+
+#[test]
+fn the_credits_lines_wear_no_name() {
+    let (mut speaker, mut auto) = ("PROF. OAK".to_string(), true);
+    let (name, pages, at) = credits_lines(&mut speaker, &mut auto, "AAA");
+    assert_eq!((name.as_str(), speaker.as_str(), auto, at), ("", "", false, 0));
+    assert_eq!((pages.len(), pages[4].as_str()), (5, "Thank you for playing, AAA!"));
+}
+
+/// What is left of a held meeting once the list of `walker` steps: nothing where he is RED or the one who came up.
+fn met<T>(held: Option<(u16, T)>, walker: u16) -> Option<(u16, T)> {
+    held.filter(|(who, _)| walker != 0xff && walker != *who)
+}
+
+#[test]
+fn a_meeting_is_held_until_one_of_the_two_steps() {
+    assert_eq!(met(Some((3, ())), 5), Some((3, ())), "somebody else walks");
+    assert_eq!((met(Some((3, ())), 3), met(Some((3, ())), 0xff)), (None, None));
+}
+
+/// Where RED is turned at the end of a wait while a meeting is held: to the one who came up (`red`), the first time and whenever
+/// his own list has turned him to FireRed's side of that one (`theirs`: Pewter's aide). A turn anywhere else is the story's: kept.
+fn held_turn<T: Copy + PartialEq>(red: T, theirs: T, facing: T, fresh: bool) -> Option<T> {
+    (fresh || facing == theirs || facing == red).then_some(red)
+}
+
+#[test]
+fn a_turn_the_story_wants_is_kept_while_two_have_met() {
+    let (red, theirs, door) = ('n', 'w', 's');
+    assert_eq!(held_turn(red, theirs, door, true), Some(red), "the first time, however he walked in");
+    assert_eq!((held_turn(red, theirs, theirs, false), held_turn(red, theirs, red, false)), (Some(red), Some(red)));
+    assert_eq!(held_turn(red, theirs, door, false), None, "a third person, a door, an item");
+}
+
+/// Whether the script's next command, at `pc`, walks the player away: applymovement LOCALID_PLAYER with a list that takes a step.
+/// BUG-5e1a7b9a: a turn on the spot leaves no cell (Silph Co. 11F, RED faces GIOVANNI), so nobody may walk into his.
 fn player_walks_next(handlers: &[String], bytes: &[u8], pc: Option<u32>) -> bool {
-    let next = pc.and_then(|at| bytes.get(at as usize..at as usize + 3));
-    next.is_some_and(|b| handlers.get(usize::from(b[0])).is_some_and(|h| h == "ScrCmd_applymovement") && u16::from_le_bytes([b[1], b[2]]) == 0xff)
+    let next = pc.and_then(|at| bytes.get(at as usize..at as usize + 7));
+    next.is_some_and(|b| {
+        handlers.get(usize::from(b[0])).is_some_and(|h| h == "ScrCmd_applymovement") && u16::from_le_bytes([b[1], b[2]]) == 0xff
+            && firered_native_prototype::actors::takes_a_step(bytes, u32::from_le_bytes([b[3], b[4], b[5], b[6]]))
+    })
 }
 
 /// BUG-5e1a7b8a: the credits on the Plateau order BLUE out of the door and RED out of his way in two commands, one after the other.
@@ -2529,6 +2603,35 @@ fn a_walk_of_red_s_that_comes_next_is_seen_ahead_of_it() {
     assert!(!next(first + 14), "after RED's, the wait");
     assert!(!next(first), "a person's is none of his");
     assert!(!player_walks_next(&scripts.handlers, &scripts.bytes, None));
+}
+
+/// BUG-5e1a7b9a, over every command of the player's own that is read: a turn on the spot is no walking away.
+#[cfg(test)]
+#[test]
+fn a_turn_on_the_spot_is_no_walk_of_red_s() {
+    let scripts = firered_native_prototype::field::Data::source();
+    let op = scripts.handlers.iter().position(|h| h == "ScrCmd_applymovement").expect("FireRed has applymovement") as u8;
+    let list = scripts.label("SilphCo_11F_Movement_PlayerFaceGiovanni").expect("RED's turn to GIOVANNI");
+    let want: Vec<u8> = [op, 0xff, 0].into_iter().chain(list.to_le_bytes()).collect();
+    let sites: Vec<usize> = scripts.bytes.windows(want.len()).enumerate().filter(|(_, w)| *w == want.as_slice()).map(|(at, _)| at).collect();
+    assert!(!sites.is_empty(), "the command is in FireRed's scripts");
+    for at in sites {
+        assert!(!player_walks_next(&scripts.handlers, &scripts.bytes, Some(at as u32)), "a turn leaves no cell (at {at:#x})");
+    }
+    // Every pair in FireRed's scripts, another's movement and then the player's: what is taken walks, what is refused watches.
+    let lists: std::collections::HashMap<u32, &str> = scripts.labels.iter().filter(|(n, _)| n.contains("Movement")).map(|(n, &at)| (at, n.as_str())).collect();
+    let (mut taken, mut refused) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+    for (at, w) in scripts.bytes.windows(14).enumerate() {
+        let list = u32::from_le_bytes([w[10], w[11], w[12], w[13]]);
+        let pair = w[0] == op && w[1..3] != [0xff, 0] && w[7..10] == [op, 0xff, 0];
+        if let Some(&name) = pair.then(|| lists.get(&list)).flatten() {
+            if player_walks_next(&scripts.handlers, &scripts.bytes, Some(at as u32 + 7)) { taken.insert(name) } else { refused.insert(name) };
+        }
+    }
+    println!("walks away: {taken:?}\nstays: {refused:?}");
+    assert!(refused.contains("SilphCo_11F_Movement_PlayerFaceGiovanni") && !taken.is_empty());
+    assert!(refused.iter().all(|n| n.contains("Watch") || n.contains("Face") || n.contains("WalkInPlace")), "stays: {refused:?}");
+    assert!(taken.iter().all(|n| !n.contains("WalkInPlace")), "walks away: {taken:?}");
 }
 
 fn warp_by_script(field: &mut Field, simulation: &mut Simulation, session: &mut Session, number: [u8; 2], x: u16, y: u16) -> Result<(), String> {
@@ -3187,6 +3290,12 @@ fn first_seeing(actors: &Actors, data: &Data, world: &firered_native_prototype::
         for d in 1..=actor.object.trainer_sight as i32 {
             let check = firered_native_prototype::Cell(actor.at.0 + actor.facing.0 * d, actor.at.1 + actor.facing.1 * d);
             if check == player {
+                // CheckPathBetweenTrainerAndPlayer's last cell: an elevation mismatch is answered before who stands there.
+                let m = world.map(map);
+                let (his, theirs) = (actor.current_elevation(m), m.elevation(player));
+                if his != 0 && theirs != 0 && theirs != 15 && his != theirs {
+                    break;
+                }
                 return Some((i, d));
             }
             let step = firered_native_prototype::Cell(actor.at.0 + actor.facing.0 * (d - 1), actor.at.1 + actor.facing.1 * (d - 1));
@@ -4741,6 +4850,7 @@ pub(super) fn update(
         let _ = session.state.events.var_set(0x800f, field.selected);
         field.moved = 0;
         field.came = 0;
+        field.meet = None;
         // A hidden item pressed: its flag, item and quantity where EventScript_HiddenItemScript reads them.
         if let Some(h) = simulation.game.pending_hidden.take() {
             let Session { data, state, .. } = &mut *session;
@@ -4751,6 +4861,10 @@ pub(super) fn update(
         field.script_label = script.clone();
         field.name_auto = name == SPEAKER_FROM_SCRIPT;
         field.name = if field.name_auto { person_name(simulation.world.map(&simulation.game.map), field.selected).unwrap_or_default() } else { name };
+        // A trainer whose own battle names him wears that name, talked to or coming up to the player, and keeps it through his script.
+        if let Some(tag) = field.trainer_of(&script).and_then(|t| session.data.trainer(t)).and_then(trainer_tag) {
+            (field.name, field.name_auto) = (tag, false);
+        }
         match Vm::start(&field.data, &script) {
             Ok(mut vm) => {
                 // InitScriptContext clears locals/stack, but preserves comparisonResult.
@@ -5074,7 +5188,7 @@ pub(super) fn update(
                 }
             } else if winner == 1 {
                 let (pages, problem) = white_out(&mut simulation, state, core_data, &mut field);
-                simulation.game.dialogue = Some(("Whiteout".into(), pages, 0));
+                simulation.game.dialogue = Some(whiteout_box(pages));
                 if let Some(e) = problem {
                     session.error = e;
                 }
@@ -5184,8 +5298,15 @@ pub(super) fn update(
             match wait {
                 Host::WaitMovement { id, map } => {
                     field.target(map)?;
-                    if !field.actors.finished(id) {
+                    if !field.actors.finished(id) || field.meet.is_some() && !field.actors.finished(0xff) {
                         return Ok(());
+                    }
+                    if let Some((who, (red, theirs, fresh))) = field.meet {
+                        let held = held_turn(red, theirs, simulation.game.facing, fresh);
+                        if let Some(way) = held {
+                            simulation.game.facing = way;
+                        }
+                        field.meet = held.map(|_| (who, (red, theirs, false)));
                     }
                 }
                 Host::WaitMessage | Host::WaitButton => {
@@ -5355,7 +5476,7 @@ pub(super) fn update(
                                 if let Some(e) = problem {
                                     session.error = e;
                                 }
-                                simulation.game.dialogue = Some(("Whiteout".into(), pages, 0));
+                                simulation.game.dialogue = Some(whiteout_box(pages));
                                 field.stop();
                                 simulation.game.script_locked = false;
                                 mirror(&session, &mut simulation.game);
@@ -5590,6 +5711,11 @@ pub(super) fn update(
                             }
                         }
                         field.count_bows(id, address);
+                        let steps = firered_native_prototype::actors::takes_a_step(&field.data.bytes, address);
+                        if steps {
+                            field.meet = met(field.meet, u16::from(id as u8));
+                        }
+                        field.actors.sets_off(u16::from(id as u8), steps);
                         field.moves(id);
                         field.came = id;
                         field.walked.push(u16::from(id as u8));
@@ -5617,7 +5743,16 @@ pub(super) fn update(
                             scene_proof::hide_due(u16::from(id as u8), firered_native_prototype::actors::ends_hidden(&field.data.bytes, address));
                             match way {
                                 Some(way) => {
-                                    let way = firered_native_prototype::actors::keep_delays(way, &field.data.bytes, address);
+                                    use firered_native_prototype::actors::{keep_delays, list_faces, meet, turned, way_end};
+                                    let mut way = keep_delays(way, &field.data.bytes, address);
+                                    let comes = id != 0xff && simulation.world.laid.as_ref().is_some_and(|l| l.approaches(&simulation.game.map, u16::from(id as u8), address));
+                                    let end = comes.then(|| field.actors.stands(id, &simulation.game)).flatten().map(|from| way_end(from, &way));
+                                    let faces = list_faces(&field.data.bytes, address);
+                                    if let Some((action, red)) = end.and_then(|end| meet(end, simulation.game.position, faces)) {
+                                        way.push(turned(action));
+                                        // (RED's own lists turn him to where FireRed has the walker: opposite the way that one looks there)
+                                        field.meet = red.zip(faces).map(|(red, f)| (u16::from(id as u8), (red, firered_native_prototype::Cell(-f.0, -f.1), true)));
+                                    }
                                     field.actors.apply_way(id, way, &simulation.game)
                                 }
                                 None => field.actors.apply(id, address, &simulation.game),
@@ -5677,7 +5812,8 @@ pub(super) fn update(
                             // A cell a script names is FireRed's: on a laid zone it is the zone's (world_layer.rs).
                             let mut values = values;
                             if let (true, Some(laid)) = (command.starts_with("setobjectxy"), &simulation.world.laid) {
-                                let to = laid.cell(simulation.world.map(&simulation.game.map), firered_native_prototype::Cell(values[0] as i16 as i32, values[1] as i16 as i32));
+                                let walker = field.actors.object(id as u8 as u16).is_none_or(|a| firered_native_prototype::actors::Data::is_walker(&a.object.graphics));
+                                let to = laid.object_cell(simulation.world.map(&simulation.game.map), firered_native_prototype::Cell(values[0] as i16 as i32, values[1] as i16 as i32), walker);
                                 (values[0], values[1]) = (to.0 as u16, to.1 as u16);
                             }
                             if !field.actors.command(&mut session.state, &command, id, &values)? {
@@ -5732,10 +5868,8 @@ pub(super) fn update(
                     // fanfare; the nurse's script waits for it. Every other effect is read and left.
                     Host::DoFieldEffect(FLDEFF_POKECENTER_HEAL) => {
                         sound.sounds.heal_effect(session.state.party.len().max(1));
-                        // FireRed's script closes no message before the effect: the line said last stays in the box through it.
-                        if !field.last_page.is_empty() {
-                            simulation.game.dialogue = Some((field.speaker.clone(), vec![field.last_page.clone()], 0));
-                        }
+                        // As Let's Go: no box while the machine works (FireRed leaves her last line in it).
+                        simulation.game.dialogue = None;
                     }
                     Host::WaitFieldEffect(effect @ (FLDEFF_POKECENTER_HEAL | FLDEFF_HALL_OF_FAME_RECORD)) => {
                         if sound.sounds.heal_effect_waiting() {
@@ -7131,14 +7265,8 @@ pub(super) fn update(
                         // soft reset, which here is the player's own door in Pallet Town (the HEAL_LOCATION_PALLET_TOWN of the Hall of Fame's setrespawn).
                         "DoCredits" => {
                             let player = session.state.player_name().to_string();
-                            let pages = vec![
-                                "THE END".to_string(),
-                                format!("{player} is the POKéMON LEAGUE CHAMPION!"),
-                                "POKéMON FIRERED REFORGED 3D, a fan-made game with FireRed's own world, people and rules.".to_string(),
-                                "The world is read from the pret/pokefirered decompilation.".to_string(),
-                                format!("Thank you for playing, {player}!"),
-                            ];
-                            simulation.game.dialogue = Some((field.name.clone(), pages, 0));
+                            let Field { name, name_auto, .. } = &mut *field;
+                            simulation.game.dialogue = Some(credits_lines(name, name_auto, &player));
                             field.message_ack = false;
                             field.card_armed = true;
                             field.waiting = Some(Host::WaitButton);
@@ -9325,6 +9453,23 @@ pub(crate) mod trainer_battle_tests {
             assert!(!line.contains("Original map scene"), "{line}");
         }
     }
+    /// BUG-5e1a7b93: over every person of world.json whose script battles a trainer.
+    #[test]
+    fn an_ordinary_trainer_s_box_names_his_class_and_name() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let field = firered_native_prototype::field::Data::source();
+        let core = firered_native_prototype::core::Data::source();
+        let tags: Vec<String> = world.maps.iter().flat_map(|m| &m.npcs)
+            .filter_map(|n| Vm::start(&field, &n.script).ok().and_then(|vm| vm.peek_trainer(&field)))
+            .filter_map(|t| core.trainer(t)).filter_map(trainer_tag).collect();
+        assert!(tags.len() > 200, "{}", tags.len());
+        for tag in &tags {
+            let last = tag.rsplit(' ').next().unwrap_or("");
+            assert!(tag.contains(' ') && last.len() > 1 && !last.chars().any(|c| c.is_ascii_digit()), "{tag:?}");
+        }
+        assert!(tags.iter().any(|t| t == "YOUNGSTER BEN") && !tags.iter().any(|t| t.starts_with("LEADER ")), "{:?}", &tags[..8]);
+    }
+
     /// D-569 (the owner: "that original map scene as the speaker in a LOT of places"): a scene that starts by itself names who speaks from its own
     /// script, as the game plays it: the Vermilion pier's ticket check gives the SAILOR it turns, a trainer's sighting gives the trainer's class, a
     /// sign (no person in it) gives no tag.
@@ -11437,6 +11582,24 @@ pub(crate) mod chooser_tests {
         assert!(said.iter().any(|l| l.contains("That's no ABRA!")), "{said:?}");
         let session = app.world().resource::<Session>();
         assert!(session.state.party.iter().all(|m| m.ot_name.is_none()) && !session.state.events.flag_get(FLAG_DID_MIMIEN_TRADE));
+    }
+
+    /// MAP SCENES off turns off FireRed's map scenes and nothing this game adds: its own people stand on the map as the
+    /// world is loaded (the REMAKER at his desk, the two halves of the desk beside him that the egg rests on).
+    #[test]
+    fn with_map_scenes_off_the_games_own_people_stand_on_the_map() {
+        let mut app = app_in("CeladonCity_Condominiums_3F", &[("CHARMANDER", 12)], &[], &[]);
+        for _ in 0..2 {
+            app.update();
+        }
+        let field = app.world().resource::<Field>();
+        for id in [742, 743, 744] {
+            assert!(field.actors.displayed(id).is_some(), "{id} is not loaded");
+        }
+        let people = &app.world().resource::<Simulation>().world.map("celadon_condo_3f").npcs;
+        let remaker = people.iter().filter(|n| n.local_id == 742).collect::<Vec<_>>();
+        assert_eq!(remaker.len(), 1, "{:?}", people.iter().map(|n| n.local_id).collect::<Vec<_>>());
+        assert_eq!((remaker[0].at, remaker[0].invisible), (firered_native_prototype::Cell(6, 14), false));
     }
 
     /// Puts the game's own people of the map the player stands on among its people (what the field's actors do each frame with the
@@ -13996,6 +14159,8 @@ mod gym_leader_text_tests {
 #[cfg(test)]
 mod tower_tests;
 #[cfg(test)]
+mod swimmer_sight_tests;
+#[cfg(test)]
 mod scene_proof;
 
 #[cfg(test)]
@@ -14022,6 +14187,9 @@ mod safari_tests;
 
 #[cfg(test)]
 mod lift_tests;
+#[cfg(test)]
+#[path = "field_screen/heal_tests.rs"]
+mod heal_tests;
 
 #[cfg(test)]
 mod puzzle_cells;

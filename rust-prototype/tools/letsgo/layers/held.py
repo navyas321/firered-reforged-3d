@@ -6,6 +6,7 @@ import re
 import anchors
 import gates as gates_of
 import ledges as fr_drops
+import lines
 import collections
 
 import boulders
@@ -254,13 +255,23 @@ def plan_world(maps, zones, layers, held):
             for ident, script in scripts.items():
                 if line_needs(script) and line_needs(script) not in held and ident in layer["cells"]:
                     shut.add(tuple(layer["cells"][ident]))
+            # who stands beside a shut line closes its last cell, as in FireRed's walk (fr_world: checks.closers)
+            line_cells = {tuple(t["at"]) for t in place.get("coords", []) if line_needs(t.get("script")) and line_needs(t.get("script")) not in held}
+            beside = {tuple(n["at"]) for n in place.get("npcs", []) if any(abs(n["at"][0] - x) + abs(n["at"][1] - y) == 1 for x, y in line_cells)}
+            for t in place.get("coords", []):
+                if tuple(t["at"]) in line_cells:
+                    beside |= checks.closers(place, [{"at": tuple(t["at"]), "kind": "trigger"}])
+            for n in place.get("npcs", []):
+                at = layer["cells"].get("npc:%d" % n["local_id"])
+                if at and tuple(n["at"]) in beside:
+                    shut.add(tuple(at))
         grids[name] = (walked - shut, _flow(z["ledges"], by_zone.get(name, []), "waterfall" in held))
     for (place, ident), where in cell_of.items():
         events[(place, ident)] = where
-    for layer in layers:  # the game fires a line's cell k with event k * events // cells (world_layer.rs lay_actors): met on its own share
+    for layer in layers:  # the game fires a line's cell k with lines.event_of's event (world_layer.rs line_event): met on its own share
         for line in layer.get("triggers", []):
             for e, ident in enumerate(line["events"]):
-                mine = frozenset(tuple(c) for k, c in enumerate(line["cells"]) if k * len(line["events"]) // len(line["cells"]) == e)
+                mine = frozenset(tuple(c) for k, c in enumerate(line["cells"]) if lines.event_of(k, len(line["events"]), len(line["cells"])) == e)
                 if mine and (layer["firered"], ident) in events:
                     events[(layer["firered"], ident)] = (layer["zone"], mine)
     for layer in layers:  # a clerk or a nurse is talked to across the counter before them (world_layer.rs `counters`)
@@ -495,9 +506,9 @@ def _beat(need):
     return next(i for i, (_, adds) in enumerate(STAGES) if need in adds)
 
 
-def late(maps, zones, layers):
-    """The whole world walked from Pallet's two doors (and every harbour once there is a ferry; Fly left out): what the layers' plan reaches
-    later than FireRed, or never. -> {(place, id): (FireRed's step, the plan's step or None)}; those nobody talks to and who see nobody need no way."""
+def order(maps, zones, layers):
+    """The whole world walked from Pallet's two doors (and every harbour once there is a ferry; Fly left out). -> (earlier, later) as `walk`
+    gives them; those nobody talks to and who see nobody need no way."""
     gates = {}
     for layer in layers:
         back = {(x[2], x[3]): (x[0], x[1]) for x in layer.get("named", [])}
@@ -517,9 +528,73 @@ def late(maps, zones, layers):
                     out.append(cellof[(name, ident)])
         return out
 
-    _, later = walk(lambda held: fr_world({k: v for k, v in maps.items() if k in laid}, gates, held), lambda held: plan_world(maps, zones, layers, held), seeds)
+    got = walk(lambda held: fr_world({k: v for k, v in maps.items() if k in laid}, gates, held), lambda held: plan_world(maps, zones, layers, held), seeds)
     mute = {(n, "npc:%d" % p["local_id"]) for n in maps for p in maps[n].get("npcs", []) if p.get("script") == "0x0" and not int(p.get("trainer_sight") or 0)}
-    return {key: step for key, step in later.items() if key not in mute}
+    return tuple({key: step for key, step in half.items() if key not in mute} for half in got)
+
+
+def late(maps, zones, layers):
+    """What the layers' plan reaches later than FireRed, or never. -> {(place, id): (FireRed's step, the plan's step or None)}."""
+    return order(maps, zones, layers)[1]
+
+
+def gate_faults(maps, zones, layers):
+    """One line for each thing the plan reaches in an earlier step of the story than FireRed does: a tree, guard or line walked round. What
+    FireRed's own walk never reaches (our own people, scenery) is not asked; nor is a gate that opens by hand (open in both walks)."""
+    steps = [s[0] for s in STAGES]
+    # a step's line is where the walk is stopped, not a thing past it; a sign laid on a card key door's cell is read from outside
+    doors = {(l["firered"], "sign:%d,%d" % (x[0], x[1])) for l in layers if gate_needs(l["firered"])
+             for x in l.get("named", []) if [x[2], x[3]] in [c for g in l.get("gates", []) for c in g["cells"]]}
+    return ["GAME FAULT gate walked round: %s %s reached at '%s' (FireRed: '%s')" % (place, ident, steps[ours], steps[theirs])
+            for (place, ident), (ours, theirs) in sorted(order(maps, zones, layers)[0].items())
+            if theirs is not None and not ident.startswith("trigger:") and (place, ident) not in doors]
+
+
+def switch_faults(maps, zones, layers):
+    """One line for each thing a way in of a place reaches on the made world, with its switch gates as that state shuts them (every
+    switch at its start, then each one pressed), that FireRed does not reach in that state: that state's gate parts nothing."""
+    out, everything = [], {a for _, adds in STAGES for a in adds}
+    for layer in layers:
+        name, place = layer["firered"], maps.get(layer["firered"])
+        flags = sorted({o["flag"] for g in layer.get("gates", []) for o in g.get("opens", []) if "flag" in o})
+        if not place or not flags:
+            continue
+        back = {(n[2], n[3]): (n[0], n[1]) for n in layer.get("named", [])}
+        for pressed in (None, *flags):
+            open_now = lambda g: all((o["flag"] == pressed) == o["set"] for o in g.get("opens", []) if "flag" in o)
+            ours_shut = {tuple(c) for g in layer["gates"] if g.get("opens") and not open_now(g) for c in g["cells"]}
+            every = {tuple(c) for g in layer["gates"] for c in g["cells"]}
+            fr_grids, fr_edges, fr_events = fr_world({name: place}, {}, everything)
+            walked, ledges = fr_grids[name]
+            fr_grids[name] = ((walked | {back[c] for c in every if c in back}) - {back[c] for c in ours_shut if c in back}, ledges)
+            mine = [x for x in layers if x["zone"] == layer["zone"]]
+            grids, edges, events = plan_world(maps, {layer["zone"]: zones[layer["zone"]]}, mine, everything)
+            floor, drops = grids[layer["zone"]]
+            grids[layer["zone"]] = (floor - ours_shut, drops)
+            for w in place.get("warps", []):
+                way = "warp:%d,%d" % tuple(w["at"])
+                if way not in layer["cells"]:
+                    continue
+                theirs = reach(fr_grids, {name: [e for e in fr_edges.get(name, []) if e[1] == name]}, [(name, tuple(w["at"]))])
+                ours = reach(grids, edges, [(layer["zone"], tuple(layer["cells"][way]))])
+                early = sorted(i for (p, i), (a, c) in events.items() if p == name and met(ours, a, c)
+                               and (p, i) in fr_events and not met(theirs, *fr_events[(p, i)]))
+                if early:
+                    state = "no switch pressed" if pressed is None else "switch %d pressed" % pressed
+                    out.append("GAME FAULT gate parts nothing: %s from %s, %s: %s" % (name, way, state, " ".join(early)))
+    return out
+
+
+if __name__ == "__main__":  # python held.py <world folder> <data folder>
+    import sys
+
+    import things
+
+    _, maps, zones, layers = things.read(sys.argv[1], sys.argv[2])
+    found = gate_faults(maps, zones, layers)
+    print("\n".join(found + ["gate walked round: %d" % len(found)]))
+    parts = switch_faults(maps, zones, layers)
+    print("\n".join(parts + ["gate parts nothing: %d" % len(parts)]))
 
 
 def live_cells(maps, gates, held):

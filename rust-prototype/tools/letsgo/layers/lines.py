@@ -72,8 +72,19 @@ def _shut_in_place(place, found, others, zone, plan, fr_walked, fr_entrance, zon
     Let's Go's own spot does not, it goes to the nearest one walked cell that does; none: it stays, and the check says so.
     A cut tree first takes a cell of Let's Go's own cut tree that shuts the same: Let's Go laid its gap there (D-1743)."""
     theirs = {s["id"]: s for s in zone.get("cut_trees", ())}
+    wet = {(x, y) for y, row in enumerate(place.get("tiles") or ()) for x, c in enumerate(row) if c == "W"}
+    both, swum = zone, fr_walked
     for block in (e for e in found if e["kind"] in checks.BLOCKS and e["id"] in plan.cells and e["id"] not in hand):      # a row's blocker stays
-        parted = _parted(fr_walked, fr_ledges, {block["at"]}, tuple(fr_entrance), {e["id"]: e["at"] for e in others if e["id"] in plan.cells})
+        fr_walked, zone = swum, both
+        ways = {e["id"]: e["at"] for e in others if e["id"] in plan.cells}
+        parted = _parted(fr_walked, fr_ledges, {block["at"]}, tuple(fr_entrance), ways)
+        # CUT comes before SURF: a tree that shuts nothing only for a way round by water, and a door on foot, shuts that door
+        if block["kind"] == "cut_tree" and not parted and wet:
+            fr_walked = swum - wet
+            dry = _parted(fr_walked, fr_ledges, {block["at"]}, tuple(fr_entrance), ways)
+            if any(ident.startswith("warp:") for ident in dry):
+                parted = dry
+                zone = dict(both, walked=both["walked"] - both.get("water", set()))
         there = {e["id"]: plan.cells[e["id"]] for e in others if e["id"] in plan.cells}
         here = plan.cells[block["id"]]
 
@@ -201,6 +212,12 @@ def _afloat(water, cells, line):
     return sorted(found, key=lambda c: (c[1], c[0]))
 
 
+def event_of(k, events, cells):
+    """The event cell `k` of a line fires, as the game gives it out (world_layer.rs `line_event`). A line shorter than twice FireRed's gives
+    each event its own row in order and the rows beyond are the last's (Pewter's aide: a road one row wider than FireRed's three)."""
+    return min(k, events - 1) if events < cells < 2 * events else k * events // cells
+
+
 def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None, rows=()):
     """Lays each line on the zone (the trigger events' cells in `plan` are set to it): [{"events", "cells"}]. A row {"line": [events],
     "cells"} of the zone's rows file names the run itself."""
@@ -300,7 +317,8 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
             cells = sorted({plan.cells[e["id"]] for e in line}, key=lambda c: (c[1], c[0]))
         else:
             for i, e in enumerate(line):
-                first = -(-i * len(cells) // len(line)) if len(cells) > len(line) else i * len(cells) // len(line)  # the first cell the game gives it
+                first = (next(k for k in range(len(cells)) if event_of(k, len(line), len(cells)) == i) if len(cells) > len(line)
+                         else i * len(cells) // len(line))  # the first cell the game gives it
                 plan.cells[e["id"]] = cells[first]
         if parted:
             laid.append((fr_shut, set(cells)))
@@ -308,7 +326,8 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
         if water and all(tuple(e["at"]) in surfed for e in line):
             cells = _afloat(water, cells, line)
             for i, e in enumerate(line):
-                plan.cells[e["id"]] = cells[i * len(cells) // len(line)]
+                first = next((k for k in range(len(cells)) if event_of(k, len(line), len(cells)) == i), i * len(cells) // len(line))
+                plan.cells[e["id"]] = cells[first]
         out.append({"events": [e["id"] for e in line], "cells": cells})
     _apart(out, zone, plan)
     return out

@@ -131,8 +131,6 @@ pub(super) struct Character {
     attacked: bool,
     /// A person: the bows its script movement has made it take that were played (the Bow clip, once each).
     bows_seen: u32,
-    /// When the hit that blinks this Pokemon began (the game's seconds), for the 32 frames of FireRed's blink.
-    hit_at: Option<f32>,
     /// The last clip asking of a made move that was taken up (`Player::made_clip`).
     clip_seen: u32,
     /// The last run of a made move that was taken up (`Player::made_run`).
@@ -3490,6 +3488,8 @@ pub(super) fn update(
     mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
+    // Until the battle's own scene is up (its rings and smear are still over the field) the field is drawn as it stood.
+    let away = battle_stage::scene_up(&battle, &director);
     // What the director has asked the stage for since the last frame (W-1): its events are the only thing the stage
     // reacts to; no HP number and no line's text is read here.
     let directed = battle.active && director.directing();
@@ -3542,10 +3542,23 @@ pub(super) fn update(
         let cells: Vec<(i32, i32)> = people.iter().map(|p| p.2).collect();
         let stage_local = layout.local();
         let battlers: Vec<Vec3> = (0..stage_local.count()).map(|b| stage_local.battler(b)).chain((0..if layout.double { 3 } else { 2 }).map(|i| stage_local.person(i))).collect();
-        let view = battle_onlookers::View { middle: Vec3::new(0., 0., -0.3), eye: stage_local.eye(), aim: stage_local.aim(), lens: stage_local.lens(), battlers: &battlers };
+        // Those who watch yield to the moves' own shots, for every size the two parties have (D-1931).
+        let tall = |key: String| if catalog.has(&key) { battle_stage::subject_height(catalog.height(&key), catalog.float_height(&key)) } else { 0.7 };
+        let sizes = |mut all: Vec<f32>| {
+            all.iter_mut().for_each(|h| *h = (*h * 10.).ceil() / 10.);
+            all.sort_by(f32::total_cmp);
+            all.dedup();
+            all
+        };
+        let mine = sizes(session.iter().flat_map(|s| s.state.party.iter().filter(|m| m.species != 0).map(|m| tall(mon_key(&s.data, m)))).collect());
+        let theirs = sizes(battle.battle.mons.iter().skip(1).step_by(2).chain(&battle.battle.foe_bench)
+            .map(|m| tall(m.form_key().map_or_else(|| m.kind_key(), |form| drawn_key(&form, &m.kind_key())))).collect());
+        let shots = battle_stage::shot_views(layout, [&mine, &theirs]);
+        let body = (battle_stage::PERSON_RADIUS / layout.frame.scale, battle_stage::trainer_height(None));
+        let view = battle_onlookers::View { middle: Vec3::new(0., 0., -0.3), eye: stage_local.eye(), aim: stage_local.aim(), lens: stage_local.lens(), battlers: &battlers, shots: &shots, body };
         // Turned so that the foe the map shows lies ahead, as in the arena; else the way RED faces.
         let foe = talked.and_then(|id| field.actors.actors.iter().find(|a| a.object.local_id == id && a.present)).map(|a| (a.at.0 - red.0, a.at.1 - red.1)).filter(|w| *w != (0, 0));
-        battle_onlookers::ring(&cells, red, foe.unwrap_or((s.game.facing.0 as i32, s.game.facing.1 as i32)), &view)
+        battle_onlookers::ring_held(&cells, red, foe.unwrap_or((s.game.facing.0 as i32, s.game.facing.1 as i32)), &view)
             .into_iter()
             .map(|o| (people[o.who].0, people[o.who].1.to_string(), layout.frame.world(o.at), layout.frame.rot() * o.facing))
             .collect()
@@ -3569,7 +3582,7 @@ pub(super) fn update(
                 transform.rotation = if root.previous.is_none() { goal }
                     else { transform.rotation.slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
                 // Not drawn while the camera is pushed right up to him (presentation (MIN_BOOM: it never is)).
-                p.red_model && !close.0 && !field.warp_hidden() && !s.game.door_hidden && !(battle.active && battle_stage::world_battle())
+                p.red_model && !close.0 && !field.warp_hidden() && !s.game.door_hidden && !(away && battle_stage::world_battle())
             }
             Role::FieldMove => {
                 let Some(fx) = field.fx.as_ref() else {
@@ -3597,7 +3610,7 @@ pub(super) fn update(
                     root.action = Some((3, now + ATTACK_LIMIT_SECS));
                     root.acting = true;
                 }
-                p.pokemon_models && !battle.active
+                p.pokemon_models && !away
             }
             Role::Npc(id) => {
                 // Every person is drawn where its own movement or a script has it (PA-5: MAP SCENES no
@@ -3725,11 +3738,11 @@ pub(super) fn update(
                 };
                 // A battle on the world draws the foe's person as its own (the stage's person stands where the strip puts it): the one
                 // the field draws is not drawn twice.
-                shown &= !(battle.active && battle_stage::world_battle() && battle.trainer_graphics.is_some() && field.selected_person() == id);
+                shown &= !(away && battle_stage::world_battle() && battle.trainer_graphics.is_some() && field.selected_person() == id);
                 // The person who walked up to the player is the foe of the battle: his field model is not drawn beside the stage's, whichever
                 // object the script was about (C9: his shoes showed at the camera). Another person of his kind standing close to the player
                 // is the one: a person of the foe's own model within three cells of the player (`foe_is_here`).
-                shown &= !(battle.active && battle_stage::world_battle() && foe_is_here(foe_trainer, &root.key, transform.translation, s.displayed));
+                shown &= !(away && battle_stage::world_battle() && foe_is_here(foe_trainer, &root.key, transform.translation, s.displayed));
                 // A tree being cut (MOVEMENT_ACTION_CUT_TREE): it splits and falls over the animation's frames, then blinks away.
                 if let Some(f) = field.actors.cut_frames(id) {
                     let split = (f as f32 / firered_native_prototype::actors::CUT_TREE_ANIMATION as f32).min(1.);
@@ -3840,19 +3853,21 @@ pub(super) fn update(
                             AttackClass::Physical => 3,
                             AttackClass::Special | AttackClass::Status => 6,
                         };
-                        let clip = attack_clip(move_id, class_clip);
+                        // A made move that names the user's clip by its slot has that one.
+                        let asked = firered_native_prototype::made_move::plays(move_id, false).and_then(|m| m.slot_clip(0, 0));
+                        let clip = asked.map_or_else(|| attack_clip(move_id, class_clip), |(_, clip)| clip);
                         let _ = at_self;
                         // Its whole clip: it ends by itself (`finished` below), or at this limit.
                         root.action = Some((clip, now + ATTACK_LIMIT_SECS));
                         root.acting = true;
                     }
+                    Some(battle_director::Act::Clip { side, clip }) if *side == i => {
+                        root.action = Some((*clip, now + ATTACK_LIMIT_SECS));
+                        root.acting = true;
+                    }
                     // The battle's own blink comes with every hit; a made move's own hurt clip stands in for ours.
                     Some(battle_director::Act::Hit { side }) if *side == i => {
-                        if !director.player.made_hurt[i] {
-                            root.action = Some((4, now + HURT_SECS));
-                            root.acting = true;
-                        }
-                        root.hit_at = Some(now);
+                        struck(&mut root, director.player.made_hurt[i], now);
                     }
                     Some(battle_director::Act::Faint { side }) if *side == i => {
                         root.action = Some((5, f32::MAX));
@@ -3990,15 +4005,7 @@ pub(super) fn update(
             }
         };
         // (a person made ahead of a border stays hidden until the crossing: `presentation::AheadPerson`)
-        // FireRed's hit blink (DoHitAnimBlinkSpriteEffect): hidden and shown every 4 frames for 32, from the frame of the hit sound.
-        let blinking = root.hit_at.is_some_and(|at| {
-            let frames = ((now - at).max(0.) * 60. * game_speed) as u32;
-            frames < battle_director::HIT_BLINK_FRAMES && battle_director::hit_blink_hidden(frames)
-        });
-        if root.hit_at.is_some_and(|at| ((now - at).max(0.) * 60. * game_speed) as u32 >= battle_director::HIT_BLINK_FRAMES) {
-            root.hit_at = None;
-        }
-        *visibility = if enabled && root.ready && !root.veiled && !held.contains(entity) && !blinking { Visibility::Inherited } else { Visibility::Hidden };
+        *visibility = body_visibility(&root, enabled, held.contains(entity));
         let distance = root.previous.map_or(0., |at| {
             let delta = transform.translation - at;
             Vec2::new(delta.x, delta.z).length()
@@ -4050,7 +4057,7 @@ pub(super) fn update(
         root.mover = mover;
         // Riding (R6): RED plays his rider motion for the mount, raised to sit on it (the mount follows him, ride_mount).
         if matches!(root.role, Role::Player) {
-            match firered_native_prototype::riding::rider_shown(true, battle.active).then(|| catalog.carrier(&s.game)).flatten() {
+            match firered_native_prototype::riding::rider_shown(true, away).then(|| catalog.carrier(&s.game)).flatten() {
                 Some((species, r)) => {
                     let (lift, native) = (catalog.lift_of(r.lift, &root.key), r.speed);
                     let walking = root.motion != 0;
@@ -4305,6 +4312,7 @@ pub(super) fn ride_mount(
     s: Res<Simulation>,
     catalog: Res<Catalog>,
     battle: Res<battle_screen::Screen>,
+    director: Res<super::battle_director::Director>,
     mut roots: Query<(Entity, &mut Character, &mut Transform, &mut Visibility)>,
 ) {
     let wanted = catalog.carrier(&s.game).map(|(_, r)| r);
@@ -4326,7 +4334,7 @@ pub(super) fn ride_mount(
                 transform.translation = at.translation - Vec3::Y * *lift;
                 transform.rotation = at.rotation;
                 transform.scale = Vec3::splat(*scale);
-                *visibility = if !firered_native_prototype::riding::rider_shown(true, battle.active) || *shown == Visibility::Hidden { Visibility::Hidden } else { Visibility::Inherited };
+                *visibility = mount_visibility(*shown, &battle, &director);
                 root.ride = Some((if walking.unwrap_or(false) { "RideWalk" } else { "RideIdle" }.to_owned(), None));
                 root.ride_rate = *rate;
             }
@@ -4338,6 +4346,24 @@ pub(super) fn ride_mount(
         c.entity(e).try_insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
     }
 }
+/// Whether the ridden Pokemon is drawn: with its rider, until the battle's own scene is up.
+fn mount_visibility(rider: Visibility, battle: &battle_screen::Screen, director: &super::battle_director::Director) -> Visibility {
+    let away = battle_stage::scene_up(battle, director);
+    if !firered_native_prototype::riding::rider_shown(true, away) || rider == Visibility::Hidden { Visibility::Hidden } else { Visibility::Inherited }
+}
+
+/// A battle asked for while he surfs, the field still drawn: the ride stays under him until the battle's scene is up.
+#[test]
+fn the_ride_is_drawn_while_the_field_still_is_at_a_battle_s_start() {
+    let mut screen = battle_screen::Screen::new(true);
+    let director = super::battle_director::Director::default();
+    screen.integrated = true;
+    assert_eq!(mount_visibility(Visibility::Inherited, &screen, &director), Visibility::Inherited, "the opening has not covered the field");
+    assert_eq!(mount_visibility(Visibility::Hidden, &screen, &director), Visibility::Hidden, "no rider, no ride");
+    screen.integrated = false;
+    assert_eq!(mount_visibility(Visibility::Inherited, &screen, &director), Visibility::Hidden, "the battle's own scene is up");
+}
+
 /// The pair moves on one clock (BUG-63a0ecd6): RED's riding clip and the mount's are one take of Let's Go's, the same length, and
 /// each bobs (10 cm idle, 21 cm moving, on LAPRAS). The mount's player starts its clip when its own model is ready, later than
 /// RED's, so left to itself it runs out of step and there is air under him, or he sinks into it. It is put at RED's moment of the clip.
@@ -4709,7 +4735,7 @@ impl Character {
         }
     }
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, water_y: 0., gliding: false, sway: 0., floating: 0., tube: None, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, mood: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, in_light: false, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
+        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, water_y: 0., gliding: false, sway: 0., floating: 0., tube: None, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, mood: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, clip_seen: 0, run_seen: 0, in_light: false, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -4736,6 +4762,13 @@ impl Character {
     pub(super) fn is_trainer(&self) -> bool {
         matches!(self.role, Role::Trainer(_))
     }
+    /// The side a trainer's model stands on: 0 RED's, 1 the other (the person the battle is with, a double's second foe).
+    pub(super) fn trainer_side(&self) -> Option<usize> {
+        match self.role {
+            Role::Trainer(i) => Some(usize::from(i != 0)),
+            _ => None,
+        }
+    }
     pub(super) fn battle_side(&self) -> Option<usize> {
         match self.role {
             Role::Battle(i) => Some(i),
@@ -4757,6 +4790,7 @@ pub(super) fn hands(
     roots: Query<(Entity, &Character)>,
     children: Query<&Children>,
     bones: Query<(&Name, &GlobalTransform)>,
+    drawn: Query<(&bevy::camera::primitives::Aabb, &GlobalTransform), With<Mesh3d>>,
 ) {
     let mut found = [None; 3];
     let mut tall = [None; 3];
@@ -4783,6 +4817,10 @@ pub(super) fn hands(
             }
         }
         found[side] = hand;
+        // (hair or a hat over the head: the drawn meshes' highest points)
+        let tops = children.iter_descendants(entity).filter_map(|mesh| drawn.get(mesh).ok())
+            .map(|(aabb, at)| at.transform_point(Vec3::from(aabb.center + aabb.half_extents)).y - battle_stage::current_origin_y());
+        tall[side] = tall[side].map(|head| battle_stage::tall_of(head, tops));
     }
     if hands.0 != found {
         hands.0 = found;
@@ -4981,11 +5019,39 @@ pub(super) fn eye_scan(mut c: Commands, parts: Query<(Entity, &bevy::gltf::GltfM
     }
 }
 
+/// A battler was hit: it is asked for its hurt clip, unless the move's own look asks for one.
+fn struck(root: &mut Character, made_hurt: bool, now: f32) {
+    if !made_hurt {
+        root.action = Some((4, now + HURT_SECS));
+        root.acting = true;
+    }
+}
+
+/// Whether a model's body is drawn this picture. A hit hides nothing: FireRed blinks its flat sprite, which on a model empties the
+/// picture, and Let's Go's struck Pokemon never goes (BUG-5e1a7baa). The hurt clip and the shut eyes carry the hit.
+fn body_visibility(root: &Character, enabled: bool, held: bool) -> Visibility {
+    if enabled && root.ready && !root.veiled && !held { Visibility::Inherited } else { Visibility::Hidden }
+}
+
+/// BUG-5e1a7baa: after every hit the struck Pokemon was gone four times for four pictures.
+#[test]
+fn a_struck_pokemon_is_drawn_at_every_picture_and_asked_for_its_hurt_clip() {
+    let mut root = Character::new("snorlax", Role::Battle(1));
+    root.ready = true;
+    struck(&mut root, false, 10.);
+    assert!(matches!(root.action, Some((4, _))) && root.acting, "its hurt clip");
+    assert_eq!(body_visibility(&root, true, false), Visibility::Inherited, "drawn: nothing of the hit hides it");
+}
+
 /// Whether a Pokemon's eyes are shut this moment: a sleeping battler's are; an awake one's for the length of a blink, never while it lies
 /// asleep, or attacks, is hurt or faints (those clips may hold their own eyes).
 fn eyes_shut(root: &Character, t: f32, seed: u64) -> bool {
     if root.asleep {
         return matches!(root.role, Role::Battle(_));
+    }
+    // Struck: its face is screwed up while it is hurt.
+    if root.motion == 4 || root.action.is_some_and(|(clip, _)| clip == 4) {
+        return true;
     }
     !at_a_motion(root) && firered_native_prototype::sleep_look::blinking(t, seed)
 }
@@ -5436,6 +5502,13 @@ mod tests {
         app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(firered_native_prototype::sleep_look::BLINK_SECONDS + 0.01));
         app.update();
         assert_eq!(shown(&mut app), open, "and the blink is over");
+        // Struck, it screws up its face: its eyes are shut for as long as it is hurt (BUG-5e1a7baa).
+        app.world_mut().get_mut::<Character>(root).unwrap().motion = 4;
+        app.update();
+        assert_eq!(shown(&mut app), shut, "hurt");
+        app.world_mut().get_mut::<Character>(root).unwrap().motion = 0;
+        app.update();
+        assert_eq!(shown(&mut app), open);
         // The SNORLAX FireRed places asleep is asleep from the moment it is made, and rests as a sleeping battler does; a follower,
         // a wild one or another placed Pokemon is not (people_models::lies_asleep).
         assert!(Character::new("snorlax", Role::Npc(10)).asleep, "the sleeping SNORLAX of Routes 12 and 16");

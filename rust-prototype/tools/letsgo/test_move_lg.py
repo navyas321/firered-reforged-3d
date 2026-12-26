@@ -27,7 +27,7 @@ def test_a_camera_gives_whom_it_looks_from_its_place_and_its_time():
     words = (1, 5, f(280), f(80), f(400), f(0), f(30), f(0), f(0), 100, 1, 1, 1, 0, 3, 1, 1, 1, 1, 1, 1)
     move = lg.read(timeline(record(21, 27, 0x70000A, 0x24, words)), 7)
     assert move['steps'] == [{'at': 21, 'to': 27, 'do': 'camera_to', 'who': 1, 'node': 5, 'pos': [280.0, 80.0, 400.0],
-                              'look': [0.0, 30.0, 0.0], 'fov': 0.0, 'rate': 100, 'ease': 3, 'variant': 0x70}]
+                              'look': [0.0, 30.0, 0.0], 'fov': 0.0, 'rate': 100, 'ease': 3, 'by_size': 1, 'variant': 0x70}]
 
 
 def test_a_particle_carries_its_handle_and_its_place_is_bound_to_it():
@@ -36,7 +36,7 @@ def test_a_particle_carries_its_handle_and_its_place_is_bound_to_it():
                             record(49, 49, 12, 0x3a, place),
                             record(49, 49, 12, 0x3e, (f(0.5), f(0.5), f(0.5), 1, 0))), 999)
     assert move['steps'] == [
-        {'at': 49, 'to': 84, 'do': 'particle', 'handle': 12, 'file': 'ew999_hit.ptcl'},
+        {'at': 49, 'to': 84, 'do': 'particle', 'handle': 12, 'file': 'ew999_hit.ptcl', 'draw_type': 2},      # (the record's third word: how it is drawn)
         {'at': 49, 'to': 49, 'do': 'particle_place', 'handle': 12, 'who': 1, 'node': 5, 'pos': [0.0, 10.0, 0.0], 'rate': 100, 'ease': 0},
         {'at': 49, 'to': 49, 'do': 'particle_scale', 'handle': 12, 'scale': [0.5, 0.5, 0.5], 'relative': 1, 'ease': 0}]
 
@@ -202,3 +202,47 @@ def test_the_look_at_camera_reads_the_same_from_both_games():
     wanted = {'at': 0, 'to': 33, 'do': 'camera_look_at', 'who': 1, 'ease': 8}
     assert [{k: v for k, v in s.items() if k != 'likely'} for s in lets_go['steps']] == [wanted]
     assert bd.convert([command], 70)['steps'] == [wanted]
+
+
+def test_a_particle_records_third_word_after_its_path_is_how_it_is_drawn():
+    def of(words):
+        return lg.read(timeline(record(43, 89, 4, 0x36, words, text='data:/bin/battle/waza/particle/ew153/ew153_gamen_bom.ptcl')), 153)['steps'][0]
+    assert of((0, 0, 1, 6, 0))['draw_type'] == 1
+    assert 'draw_type' not in of((0, 0, 0, 6, 0))
+
+
+def test_a_places_size_word_is_read():
+    """Word 7 of a place record (0x3a, 0x51) and word 11 of a camera's (0x24): 1 sizes it by the body it stands on; 0 is not said."""
+    def place(flag):
+        return (1, 5, f(0), f(10), f(0), 100, 0, flag, 1, 1, 0, 0, 1, 1, 0)
+    camera = (1, 5, f(280), f(80), f(400), f(0), f(30), f(0), f(0), 100, 1, 0, 1, 0, 3, 1, 1, 1, 1, 1, 1)
+    steps = lg.read(timeline(record(1, 1, 12, 0x3a, place(1)), record(2, 2, 12, 0x3a, place(0)), record(3, 3, 13, 0x51, place(1)),
+                             record(4, 4, 0x70000A, 0x24, camera)), 7)['steps']
+    assert [s.get('by_size') for s in steps] == [1, None, 1, None]
+
+
+def test_a_follow_record_names_its_pokemon():
+    """Word 1 of 0x45 is the Pokemon whose point the particle stands at."""
+    step = lg.read(timeline(record(10, 10, 12, 0x45, (1, 1, 15, f(0), f(0), f(5), 0, 1))), 7)['steps'][0]
+    assert (step['do'], step['whom'], step['node'], step['offset']) == ('particle_follow', 1, 15, [0.0, 0.0, 5.0])
+
+
+def test_record_0x6e_shakes_a_model():
+    move = lg.read(timeline(record(24, 39, 10, 0x6e, (f(150), f(150), f(0), f(0.5), 1))), 7)
+    assert move['steps'] == [{'at': 24, 'to': 39, 'do': 'model_shake', 'handle': 10, 'srate': 150.0, 'erate': 150.0, 'sdec': 0.0,
+                              'edec': 0.5, 'axis': 1}]
+
+
+def test_one_trainer_is_put_out_of_sight_by_its_number_and_shown_again():
+    from moves import form, made
+
+    move = lg.read(timeline(record(0, 0, 0, 0xa6, (0, 0)), record(0, 0, 0, 0xa6, (2, 0)), record(110, 110, 0, 0xa6, (0, 1))), 339)
+    assert [(s['do'], s['trainer'], s['visible']) for s in move['steps']] == [('trainer_seen', 0, 0), ('trainer_seen', 2, 0), ('trainer_seen', 0, 1)]
+    assert move['unread'] == [] and form.check(move) == [] and made.lacks(move, {}, {}) == []
+    assert [u['code'] for u in lg.read(timeline(record(0, 0, 0, 0xa6, (4, 1))), 58)['unread']] == ['0xa6']
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'trainer_seen'}
+        assert made.lacks(move, {}, {}) == ['step trainer_seen']
+    finally:
+        made.lg_particles.ON = on

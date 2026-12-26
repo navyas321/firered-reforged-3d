@@ -1,0 +1,7 @@
+{
+  "id": "moves-screen-cards-lg",
+  "areas": "all",
+  "changes": "A screen card is held by its edge only where the view shows it",
+  "gains": "Explosion plays with its own effects where its screen part covers the view",
+  "at": "2.2.2"
+}

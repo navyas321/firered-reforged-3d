@@ -143,3 +143,382 @@ def test_the_cameras_pan_and_orbit_are_read():
     assert move['unread'] == []
     assert [(s['do'], s['at'], s['to'], s['angle'], s['ease']) for s in move['steps']] == [('camera_pan', 41, 59, 7.0, 6), ('camera_orbit', 70, 70, -80.0, 2)]
     assert made.lacks({'steps': move['steps'], 'unread': []}, {}, {}) == []
+
+
+def test_a_particle_started_on_the_screen_says_so():
+    of = lambda kind: bd.convert([command(1, 'ParticleCreate', group=3, end=9, file='made_screen.ptcl', drawType=kind)], 7)['steps'][0]
+    assert of('1')['draw_type'] == 1 and of('2')['draw_type'] == 2
+    assert 'draw_type' not in of('0')
+
+
+def test_the_stencil_commands_are_steps_that_say_on_or_off():
+    move = bd.convert([command(0, 'EffStencilBufferEnable'), command(52, 'EffStencilBufferDisable')], 7)
+    assert [(s['at'], s['do'], s['on']) for s in move['steps']] == [(0, 'stencil', 1), (52, 'stencil', 0)] and move['unread'] == []
+
+
+def test_a_particle_put_at_a_standing_spot_is_read_and_can_be_switched_off():
+    move = bd.convert([command(6, 'ParticleCreate', group=2, end=30, file='made_hit.ptcl'),
+                       command(6, 'ParticleMoveSpecialPos', group=2, pos='2', ofs='0,5,700', move='0', isFlip='1', isRot='1')], 7)
+    assert move['unread'] == []
+    assert move['steps'][1] == {'at': 6, 'to': 6, 'do': 'particle_spot', 'handle': 2, 'spot': 2, 'pos': [0.0, 5.0, 700.0], 'ease': 0}
+    lacking = {'steps': [{'do': 'particle_spot', 'handle': 2}], 'unread': []}
+    assert made.lacks(lacking, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'particle_spot'}
+        assert made.lacks(lacking, {}, {}) == ['step particle_spot']
+    finally:
+        made.lg_particles.ON = on
+
+
+def test_the_hiding_of_the_scenes_own_effects_draws_nothing_and_can_be_switched_off():
+    move = bd.convert([command(0, 'SpecialObjectRenderVisible', end=40, background='1', fieldEff='0', groundEff='0', trgRender='0')], 7)
+    assert [u['code'] for u in move['unread']] == ['SpecialObjectRenderVisible']
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'scene_hidden'}
+        assert made.lacks(move, {}, {}) == ['unread SpecialObjectRenderVisible']
+    finally:
+        made.lg_particles.ON = on
+
+
+def test_the_scaling_of_a_blur_we_do_not_draw_holds_no_move_back_and_can_be_switched_off():
+    move = bd.convert([command(12, 'DprSetDOFSensorScale', move='0', scale='0.000000')], 7)
+    assert [u['code'] for u in move['unread']] == ['DprSetDOFSensorScale']
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'blur_not_drawn'}
+        assert made.lacks(move, {}, {}) == ['unread DprSetDOFSensorScale']
+    finally:
+        made.lg_particles.ON = on
+
+
+def test_a_motion_by_its_slot_in_the_models_clip_list_is_the_attack_or_the_special_clip():
+    # A Brilliant Diamond Pokemon's animation player holds its clips in fixed slots: 5 is ba20_buturi01, 8 is ba21_tokusyu01.
+    move = bd.convert([command(12, 'DprPokemonMotionIndex', trg='0', index='5', startTime='0.000000', duration='0.000000'),
+                       command(38, 'DprPokemonMotionIndex', trg='1', index='8', startTime='0.000000', duration='0.000000')], 7)
+    assert [(s['do'], s['who'], s['index']) for s in move['steps']] == [('clip_slot', 0, 5), ('clip_slot', 1, 8)]
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'clip_slot'}
+        assert made.lacks(move, {}, {}) == ['step clip_slot']
+    finally:
+        made.lg_particles.ON = on
+    other = bd.convert([command(12, 'DprPokemonMotionIndex', trg='0', index='24', startTime='0.000000', duration='0.000000')], 7)
+    assert made.lacks(other, {}, {}) == ['step clip_slot']           # a slot whose clip is not one of the two
+    late = bd.convert([command(12, 'DprPokemonMotionIndex', trg='0', index='5', startTime='0.500000', duration='0.000000')], 7)
+    assert made.lacks(late, {}, {}) == ['step clip_slot']            # a clip begun part way through is not played
+
+
+def test_a_model_at_a_standing_spot_is_read_as_a_particle_set_there_is():
+    move = bd.convert([command(1, 'ModelMoveSpecialPos', pos='2', ofs='0.000000,200.000000,-150.000000', move='0')], 7)
+    assert [(s['do'], s['spot'], s['pos']) for s in move['steps']] == [('model_spot', 2, [0, 200, -150])]
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'model_spot'}
+        assert made.lacks(move, {}, {}) == ['step model_spot']
+    finally:
+        made.lg_particles.ON = on
+
+
+def test_a_model_made_in_one_frame_stands_until_it_is_deleted():
+    move = bd.convert([command(9, 'ModelCreate', group=50, file='cmn_locator/cmn_locator.gfbmdl', drawType='0'),
+                       command(106, 'ModelDelete', group=50)], 7)
+    model = [s for s in move['steps'] if s['do'] == 'model']
+    assert [(s['at'], s['to'], s['handle']) for s in model] == [(9, 106, 50)]
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'model_delete'}
+        assert made.lacks(move, {}, {}) == ['step model_delete']
+    finally:
+        made.lg_particles.ON = on
+
+
+def test_the_order_of_a_bodys_turns_says_nothing_where_it_turns_about_one_axis_alone():
+    order = command(0, 'PokemonRotateOrder', rotOrder='3', trgPoke='0')
+    turn = lambda at, scale: command(at, 'PokemonRotate', end=at + 7, relative='1', scale=scale, trg='0')
+    move = bd.convert([order, turn(10, '0.000000,0.000000,-10.000000'), turn(20, '0.000000,0.000000,20.000000')], 7)
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'one_axis_order'}
+        assert made.lacks(move, {}, {}) == ['unread PokemonRotateOrder']
+    finally:
+        made.lg_particles.ON = on
+    two = bd.convert([order, turn(10, '0.000000,0.000000,-10.000000'), turn(20, '30.000000,0.000000,0.000000')], 7)
+    assert made.lacks(two, {}, {}) == ['unread PokemonRotateOrder']      # two axes: which is turned first is not read
+
+
+def test_a_colour_change_of_one_particle_set_fades_that_set_alone():
+    move = bd.convert([command(82, 'ParticleColorChange', group=10, end=90, col='0.000000,0.000000,0.000000', alpha='0.000000', reset='0', move='0')], 7)
+    assert [(s['do'], s['handle'], s['alpha'], s['reset']) for s in move['steps']] == [('particle_colour', 10, 0, 0)]
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'particle_colour'}
+        assert made.lacks(move, {}, {}) == ['step particle_colour']
+    finally:
+        made.lg_particles.ON = on
+
+
+def test_the_other_sides_trainer_can_be_put_out_of_sight_alone():
+    move = bd.convert([command(21, 'TrainerDispOther', isDisp='0'), command(60, 'TrainerDispOther', isDisp='1')], 7)
+    assert [(s['do'], s['visible']) for s in move['steps']] == [('trainers_other', 0), ('trainers_other', 1)]
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'trainers_other'}
+        assert made.lacks(move, {}, {}) == ['step trainers_other']
+    finally:
+        made.lg_particles.ON = on
+
+
+def test_a_motion_config_neither_game_holds_holds_no_move_back_and_can_be_switched_off():
+    move = bd.convert([command(32, 'PokemonSetAnimationConfig', trg='0', cfgfile='a.gfbanmcfg', pakfile='a.gfpak')], 291)
+    assert [u['code'] for u in move['unread']] == ['PokemonSetAnimationConfig']
+    assert made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'animation_config'}
+        assert made.lacks(move, {}, {}) == ['unread PokemonSetAnimationConfig']
+    finally:
+        made.lg_particles.ON = on
+
+
+def test_every_pokemons_reset_by_brilliant_diamonds_name_is_read_and_can_be_switched_off():
+    move = bd.convert([command(97, 'DprPokemonMoveResetAll', place='0')], 237)
+    assert [(s['do'], s['at']) for s in move['steps']] == [('move_back_all', 97)] and move['unread'] == []
+    on = bd.lg_particles.ON
+    try:
+        bd.lg_particles.ON = on - {'move_reset_all'}
+        assert [u['code'] for u in bd.convert([command(97, 'DprPokemonMoveResetAll', place='0')], 237)['unread']] == ['DprPokemonMoveResetAll']
+    finally:
+        bd.lg_particles.ON = on
+
+
+def test_the_battles_fog_is_put_out_of_sight_and_back_by_its_command_and_can_be_switched_off():
+    move = bd.convert([command(33, 'EffFogFlg', visible='0', isReset='0', subCamera='1'),
+                       command(39, 'EffFogFlg', visible='0', isReset='1', subCamera='0')], 248)
+    assert [(s['do'], s['at'], s['visible'], s['reset'], s['sub_camera']) for s in move['steps']] == [('field_fog', 33, 0, 0, 1), ('field_fog', 39, 0, 1, 0)]
+    assert move['unread'] == [] and form.check(move) == [] and made.lacks(move, {}, {}) == []
+    on = made.lg_particles.ON
+    try:
+        made.lg_particles.ON = on - {'field_fog'}
+        assert made.lacks(move, {}, {}) == ['step field_fog']
+    finally:
+        made.lg_particles.ON = on
+
+
+def test_a_keyword_the_shader_holds_no_variant_of_asks_nothing_and_can_be_switched_off(monkeypatch):
+    """WHIRLPOOL's and HYDRO CANNON's materials say `_COMBINER_ZOFFSET_WATER_ALPHA`; no variant of the game's shader has it, so it
+    changes nothing on screen: the emitter is drawn as any other and holds its move for nothing."""
+    from moves import bd_particles, lg_particles
+    words = {'_COMBINER_ZOFFSET_WATER_ALPHA'}
+    assert bd_particles.unknown_keywords(words) == set() and bd_particles.combiner_of({'_keywords': words}) is None
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'no_variant'})
+    assert bd_particles.unknown_keywords(words) == {'combiner zoffset_water_alpha'}
+    assert bd_particles.combiner_of({'_keywords': words}) == 'zoffset_water_alpha'
+
+
+def test_a_lit_materials_first_keys_say_how_its_two_light_tables_are_read(monkeypatch):
+    """SPIKES, ROLLOUT, AROMATHERAPY: `_COMBINER_LIGHTPARAM01` on a mesh reads Texture1 `x` further on and adds `y` of Texture2
+    (key `_CombinerAnim0_0`, the same numbers as Let's Go's twins' block at 0x680); keys that differ over the life are not read."""
+    from moves import bd_particles, lg_particles
+    floats = {'_keywords': {'_COMBINER_LIGHTPARAM01'}, '_dissolve_keys': [(0.3, 0.19, 0.0, 0.0), (0.3, 0.19, 0.0, 1.0)]}
+    e, unread = {'draw': 'mesh', 'colour': [[0, 1, 0, 0]], 'combine': 'mix'}, {'combiner lightparam01'}
+    bd_particles.light_bd(e, floats, unread, {'colour_2': [[0, 0, 1, 0]]})
+    assert e['lit'] == [0.3, 0.19] and e['colour_2'] == [[0, 0, 1, 0]] and unread == set()
+    for over in ({'draw': 'billboard'}, {'draw': 'mesh', 'differs': True}):
+        keys = [(0.3, 0.19, 0, 0), (0.5, 0.19, 0, 1)] if over.pop('differs', False) else floats['_dissolve_keys']
+        e, unread = dict(over), {'combiner lightparam01'}
+        bd_particles.light_bd(e, dict(floats, _dissolve_keys=keys), unread, {})
+        assert 'lit' not in e and unread == {'combiner lightparam01'}
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'light_bd'})
+    e, unread = {'draw': 'mesh'}, {'combiner lightparam01'}
+    bd_particles.light_bd(e, floats, unread, {})
+    assert 'lit' not in e and unread == {'combiner lightparam01'}
+
+
+def test_the_two_tables_make_the_one_light_picture_and_a_table_not_bound_is_white(tmp_path):
+    from PIL import Image
+    from moves import made
+    ramp = Image.new('RGBA', (256, 1))
+    ramp.putdata([(x, x, x, 255) for x in range(256)])
+    got = made.bd_light(({'image': ramp, 'wrap': 'clamp', 'name': 'ramp'}, None), [0.0, 0.2], str(tmp_path))
+    with Image.open(str(tmp_path / got['file'])) as img:
+        assert img.getpixel((0, 0)) == (0, 51, 0) and img.getpixel((255, 0)) == (255, 51, 0)
+    both = made.bd_light((None, None), [0.0, 1.0], str(tmp_path))
+    with Image.open(str(tmp_path / both['file'])) as img:
+        assert img.getpixel((0, 0)) == (255, 255, 0)
+
+
+def test_a_second_table_that_is_a_picture_of_its_own_holds_the_emitter():
+    """ROCK SMASH's and ROCK BLAST's second table is no ramp: whether the light or the mesh's places read it is not decided."""
+    from PIL import Image
+    from moves import bd_particles
+    ramp = {'image': Image.new('RGBA', (256, 8)), 'wrap': 'clamp', 'name': 'a'}
+    own = {'image': Image.new('RGBA', (32, 32)), 'wrap': 'mirror', 'name': 'b'}
+    assert [bd_particles.picture_second(t) for t in ((ramp, ramp), (ramp, None), (None, None), (ramp, own))] == [False, False, False, True]
+
+
+def test_a_meshs_first_picture_on_the_sphere_map_is_said_and_a_card_is_held(monkeypatch):
+    """`_SPHEREMAPENABLED_TEX0_ON` on a mesh: the player places the first picture by the surface. A card, or a sphere map on another
+    slot, is not read; the switch takes it back."""
+    from moves import bd_particles, lg_particles
+    floats = {'_keywords': ['_SPHEREMAPENABLED_TEX0_ON']}
+    said = 'keyword spheremapenabled_tex0_on'
+    e, unread = {'draw': 'mesh'}, {said}
+    bd_particles.sphere(e, floats, unread)
+    assert e['sphere'] == [0] and unread == set()
+    for held, words in (({'draw': 'billboard'}, floats), ({'draw': 'mesh'}, {'_keywords': ['_SPHEREMAPENABLED_TEX0_ON', '_SPHEREMAPENABLED_TEX1_ON']})):
+        unread = {said}
+        bd_particles.sphere(held, words, unread)
+        assert 'sphere' not in held and unread == {said}
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'sphere'})
+    e, unread = {'draw': 'mesh'}, {said}
+    bd_particles.sphere(e, floats, unread)
+    assert 'sphere' not in e and unread == {said}
+
+
+def test_a_further_picture_on_the_sphere_map_is_held_apart_and_joined_by_its_own_blends():
+    """STEEL WING's mirror sheen lies on the sphere map and is taken away from the first picture: it is not joined into it,
+    since the two are read at different places. It is the second picture the player samples, joined as the material says."""
+    from moves import bd_particles, made
+    floats = {'_keywords': ['_SPHEREMAPENABLED_TEX1_ON'], '_MultiTextureMode': 2.0, '_ColorTexture1BlendType': 2.0}
+    e, unread = {'draw': 'mesh'}, {'keyword spheremapenabled_tex1_on'}
+    bd_particles.sphere(e, floats, unread)
+    assert e['sphere'] == [1] and unread == set()
+    assert bd_particles.sphere_apart(floats) == 1
+    assert bd_particles.sphere_apart({'_keywords': ['_SPHEREMAPENABLED_TEX0_ON']}) is None
+    assert bd_particles.multiplied(floats, bd_particles.sphere_apart(floats)) == []
+    assert made.bd_second('made/pictures/bd-x.png', 2, 0) == {'file': 'made/pictures/bd-x.png', 'across': 1, 'down': 1, 'frames': 1, 'colour_join': 'subtract'}
+
+
+def test_an_object_switched_off_in_its_file_or_under_one_that_is_holds_no_emitter_that_plays():
+    """The sandstorm's second sheet (`sand2`) is switched off in the file, and 24 moves hold such objects: Unity draws neither
+    them nor what hangs under them."""
+    from moves import bd_particles
+
+    class Held:
+        def __init__(self, path_id, tree):
+            self.path_id, self.tree = path_id, tree
+
+    class Files:
+        def __init__(self, **kinds):
+            self.kinds = kinds
+
+        def of_type(self, kind):
+            return self.kinds[kind]
+
+        def typetree(self, o):
+            return o.tree
+
+    def thing(go, on):
+        return Held(go, {'m_Name': str(go), 'm_IsActive': on})
+
+    def place(path_id, go, father):
+        return Held(path_id, {'m_GameObject': {'m_PathID': go}, 'm_Father': {'m_PathID': father}})
+
+    # 1 (on) holds 2 (off), which holds 3 (on); 4 (on) hangs under 1
+    files = Files(GameObject=[thing(1, True), thing(2, False), thing(3, True), thing(4, True)],
+                  Transform=[place(11, 1, 0), place(12, 2, 11), place(13, 3, 12), place(14, 4, 11)])
+    assert bd_particles.switched_off(files) == {2, 3}
+
+
+def test_the_four_weathers_standing_effects_are_written_for_the_player():
+    """Brilliant Diamond stands one looping effect in the field for each weather. They are written as the world's effects are
+    (effects.json's form), by the weather's name; an emitter with something we cannot draw bears nothing and keeps its place
+    (another is born of emitters by their place); a weather whose file the game does not hold is left out."""
+    import json
+    import os
+    import tempfile
+    from PIL import Image
+    from moves import made
+    asked = []
+
+    def system(stem, images):
+        asked.append(stem)
+        if stem == 'et004_sunny01':
+            raise FileNotFoundError(stem)
+        images['drop'] = Image.new('RGBA', (4, 4), (255, 255, 255, 255))
+        one = {'name': 'drop', 'count': 1.0, 'life': 30, 'texture': 'drop'}
+        return [dict(one), dict(one, name='ice', unread=['combiner ice01'])]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        done = made.make_weather(system, tmp)
+        with open(os.path.join(tmp, 'weather.json'), encoding='utf-8') as f:
+            out = json.load(f)['effects']
+        assert os.path.isfile(os.path.join(tmp, out['rain']['emitters'][0]['picture']['file']))
+    assert asked == ['et001_rain01', 'et004_sunny01', 'et002_hail01', 'et003_sandstorm01']
+    assert done == ['rain', 'hail', 'sand'] == list(out)
+    drop, ice = out['rain']['emitters']
+    assert drop['count'] == 1.0 and 'count' not in ice
+
+
+def test_the_ice_combiners_four_figures_go_to_the_player_from_a_mesh():
+    """`_COMBINER_ICE01` (hail's stones) as Let's Go's twin emitters' program computes it: a rim of the second colour by how
+    squarely the face is to the eye (a smooth step between the two `_FresnelAlphaRef` numbers, to the power of the first key,
+    times the second key), over the two colours mixed by the first picture, plus the second picture. A card, or keys that
+    change over the life, are held."""
+    from moves import bd_particles, lg_particles
+    floats = {'_keywords': ['_COMBINER_ICE01'], '_fresnel': [1.0, 0.0], '_dissolve_keys': [(2.0, 1.0, 2.0, 0.0)] * 8}
+    e, unread = {'draw': 'mesh'}, {'combiner ice01'}
+    bd_particles.ice(e, floats, unread)
+    assert e['ice'] == [1.0, 0.0, 2.0, 1.0] and unread == set()
+    moving = dict(floats, _dissolve_keys=[(2.0, 1.0, 0.0, 0.0)] * 7 + [(3.0, 1.0, 0.0, 0.0)])
+    for held, words in (({'draw': 'billboard'}, floats), ({'draw': 'mesh'}, moving)):
+        unread = {'combiner ice01'}
+        bd_particles.ice(held, words, unread)
+        assert 'ice' not in held and unread == {'combiner ice01'}
+    assert 'ice01' in lg_particles.ON
+
+
+def test_a_weathers_stretched_sheet_is_laid_as_its_own_grid_says():
+    """The sun's shafts hold one cell of a sheet two across and three down (`sun`, stretched; no other emitter lays that
+    picture): the tiles are Unity's own, in the picture's space, so the grid is taken as the emitter says it."""
+    import json
+    import os
+    import tempfile
+    from PIL import Image
+    from moves import lg_particles, made
+
+    def system(stem, images):
+        if stem != 'et004_sunny01':
+            raise FileNotFoundError(stem)
+        images['shaft'] = Image.new('RGBA', (8, 6), (255, 255, 255, 255))
+        return [{'name': 'sun', 'count': 1.0, 'life': 180, 'draw': 'stretched', 'texture': 'shaft', 'sheet': [2, 3], 'play': 'random',
+                 'grid_of': ['shaft', 2, 3], 'unread': ['sheet grid', 'soft particle']}]
+
+    assert 'own_grid' in lg_particles.ON
+    with tempfile.TemporaryDirectory() as tmp:
+        assert made.make_weather(system, tmp) == ['sun']
+        with open(os.path.join(tmp, 'weather.json'), encoding='utf-8') as f:
+            sun = json.load(f)['effects']['sun']['emitters'][0]
+    assert sun['count'] == 1.0 and (sun['picture']['across'], sun['picture']['down']) == (2, 3)
+    assert 'grid_of' not in sun and sun['unread'] == ['soft particle']
+
+
+def test_the_weathers_start_and_end_sequences_are_made_with_their_weather_step():
+    """et000 to et004: the backdrop darkens, `SpecialChangeWeather` says at its frame which weather stands from there (0: it
+    ends), and each is made under its sequence's name for the player. One the game does not hold is left out."""
+    import json
+    import os
+    import tempfile
+    from moves import made
+
+    def sequence(stem):
+        if stem != 'et001':
+            raise FileNotFoundError(stem)
+        return [{'IsActive': 1, 'StartFrame': 20, 'EndFrame': 20, 'group': 0,
+                 'Macro': {'Name': 'SpecialChangeWeather', 'Values': [{'Name': 'type', 'Values': ['2']}]}}]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        assert made.make_weather_moves(sequence, tmp) == ['et001']
+        with open(os.path.join(tmp, 'made', 'et001.json'), encoding='utf-8') as f:
+            move = json.load(f)['move']
+    assert [(s['do'], s['at'], s['weather']) for s in move['steps']] == [('weather', 20, 2)] and move['unread'] == []

@@ -2613,6 +2613,13 @@ pub struct ScriptedThrow {
     pub pause_frames: u16,
 }
 
+/// The kind of the weather bits, in Brilliant Diamond's numbers (`ShowEvent::WeatherChanged`); snow, an added weather, wears
+/// hail's.
+fn weather_kind(weather: u16) -> u8 {
+    use crate::engine::{WEATHER_HAIL, WEATHER_RAIN, WEATHER_SANDSTORM, WEATHER_SNOW, WEATHER_SUN};
+    [(WEATHER_SUN, 1), (WEATHER_RAIN, 2), (WEATHER_HAIL | WEATHER_SNOW, 3), (WEATHER_SANDSTORM, 4)].iter().find(|(bits, _)| weather & bits != 0).map_or(0, |&(_, kind)| kind)
+}
+
 /// A battler's number is FireRed's (include/constants/battle.h 28-31): 0 player left, 1 foe left, 2 player right, 3 foe
 /// right. The side is bit 0 (BIT_SIDE) and the partner is the other flank, bit 1 (BIT_FLANK). A single battle is battlers 0
 /// and 1, so `side_of(b) == b` there and every side-indexed array reads exactly as it did.
@@ -2836,6 +2843,9 @@ pub struct Battle {
     /// How many of the log's lines `events` already holds as `Line` events.
     #[serde(skip)]
     pub events_synced: usize,
+    /// The weather's kind the show was last told (`ShowEvent::WeatherChanged`).
+    #[serde(skip)]
+    pub shown_weather: u8,
     /// Which side the show last said is away from the stage (semi-invulnerable: FLY, DIG, DIVE, BOUNCE), so an event says each change.
     pub away: [bool; 4],
     /// A test's record of every show command the scripts ran, by name (the events must name the same ones).
@@ -3461,6 +3471,7 @@ impl Battle {
             caught: false,
             log_starts: 0,
             events: Vec::new(),
+            shown_weather: 0,
             events_synced: 0,
             away: [false; 4],
             show_trace: None,
@@ -3675,6 +3686,7 @@ impl Battle {
             caught: false,
             log_starts: 0,
             events: Vec::new(),
+            shown_weather: 0,
             events_synced: 0,
             away: [false; 4],
             show_trace: None,
@@ -3879,6 +3891,7 @@ impl Battle {
             caught: false,
             log_starts: 0,
             events: Vec::new(),
+            shown_weather: 0,
             // The announce line is the opening's to say (battle_director::opening_lines): it stays in the log for the plain battle box and
             // is no show event, or it is typed a second time after the HP cards.
             events_synced: 1,
@@ -5309,6 +5322,11 @@ impl Battle {
     }
     /// A show command ran: the lines said before it first, then its event.
     pub fn show(&mut self, event: crate::show::ShowEvent) {
+        let kind = weather_kind(self.weather);
+        if kind != self.shown_weather {
+            self.shown_weather = kind;
+            self.events.push(crate::show::ShowEvent::WeatherChanged { kind });
+        }
         self.note_line(None);
         self.sync_away();
         self.events.push(event);

@@ -4,6 +4,7 @@ import random
 
 import pytest
 
+import plan
 import rooms
 import things
 import walks
@@ -302,3 +303,61 @@ def test_an_item_ball_laid_in_the_other_room_does_not_cost_the_wall():
     floor = {(x, y) for x in range(7) for y in range(3)} - {(3, 0)}
     cells = {"warp:0,0": (0, 0), "warp:4,0": (6, 0), "npc:9": (0, 2)}
     assert rooms.walls(fr, cells, floor) and len(rooms.walls(fr, cells, floor)) <= 3
+
+
+def test_behind_a_key_door_the_room_s_own_things_go_in_and_the_hall_s_come_out():
+    """A hall with the way out and a room behind a key door that has no way of its own."""
+    fr = place(["...#...", ".......", "...#..."], [(0, 0)], [(1, (5, 1)), (2, (1, 2))])
+    walked = {(x, y) for x in range(7) for y in range(3)} - {(3, 0), (3, 2)}
+    cells = {"warp:0,0": (0, 0), "npc:1": (1, 1), "npc:2": (5, 1)}
+    doors = {(3, 1): {"cells": [[3, 1]]}}
+    assert rooms.own(fr, cells, walked, doors=doors) == ["npc:1", "npc:2"]
+    assert cells["npc:1"][0] > 3 and cells["npc:2"][0] < 3 and {cells["npc:1"], cells["npc:2"]} <= walked - {(3, 1)}
+    assert rooms.own(fr, cells, walked, doors=doors) == []
+
+
+def test_a_door_two_cells_deep_still_opens_on_the_room_behind_it():
+    """Silph 11F (12-26): FireRed's key door is two rows deep and each of its cells touches one side alone, so the room behind it was
+    paired with none and GIOVANNI stayed past its wall."""
+    fr = dict(place(["...##..", ".......", "...##.."], [(0, 0)], [(1, (5, 1))]), signs=[{"at": [4, 1]}])
+    walked = {(x, y) for x in range(7) for y in range(3)} - {(3, 0), (3, 2)}
+    cells = {"warp:0,0": (0, 0), "npc:1": (1, 1), "sign:4,1": (0, 1)}
+    doors = {(3, 1): {"cells": [[3, 1]]}, (4, 1): {"cells": [[3, 1]]}}
+    assert rooms.own(fr, cells, walked, doors=doors) == ["npc:1", "sign:4,1"]
+    assert cells["npc:1"][0] > 3 and cells["sign:4,1"] == (3, 1), "its card reader stays on the doorway"
+
+
+@pytest.mark.skipif(not os.environ.get("FIRERED_MADE_WORLD"), reason="FIRERED_MADE_WORLD names no made world")
+def test_silph_11f_s_giovanni_is_laid_where_his_walks_reach_the_player():
+    world = os.environ["FIRERED_MADE_WORLD"]
+    data = os.path.join(world, "..", "..", "..", "data")
+    with open(os.path.join(data, "world.json"), encoding="utf-8") as f:
+        maps = {m["id"]: m for m in json.load(f)["maps"]}
+    with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
+        field = json.load(f)
+    got = plan.run(world, maps, field=field, only={"t011r0411"})
+    assert [f for f in got.places["silph_co_11f"].faults if "cannot be reached" in f] == []
+
+
+@pytest.mark.skipif(not os.environ.get("FIRERED_MADE_WORLD"), reason="FIRERED_MADE_WORLD names no made world")
+def test_every_scripted_walk_of_every_made_place_reaches_where_it_ends():
+    """Silph 11F was caught by nothing: the maker says a walk that cannot be walked, and no test asked any place."""
+    world = os.environ["FIRERED_MADE_WORLD"]
+    data = os.path.join(world, "..", "..", "..", "data")
+    with open(os.path.join(data, "world.json"), encoding="utf-8") as f:
+        maps = {m["id"]: m for m in json.load(f)["maps"]}
+    with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
+        field = json.load(f)
+    got = plan.run(world, maps, field=field)
+    assert sorted("%s: %s" % (k, f) for k, p in got.places.items() for f in p.faults if "cannot be reached" in f) == []
+
+
+def test_a_wall_s_sign_is_read_from_the_side_fire_red_reads_it():
+    """Pewter's Museum: the journal of the back room lay on the wall before the front room, and was read there without CUT."""
+    fr = dict(place(["###.###", "...#...", "...#..."], [(0, 2), (6, 2)], []), map_type="MAP_TYPE_INDOOR")
+    fr["signs"] = [{"at": [5, 0], "facing": "north", "script": "x"}]
+    walked = {(x, y) for x in (0, 1, 2) for y in (1, 3)} | {(x, y) for x in (0, 1, 2) for y in (2,)} | {(x, y) for x in (5, 6, 7) for y in (1, 2, 3)}
+    cells = {"warp:0,2": (0, 3), "warp:6,2": (7, 3), "sign:5,0": (1, 0)}
+    assert rooms.own(fr, cells, walked) == ["sign:5,0"]
+    x, y = cells["sign:5,0"]
+    assert x >= 5 and y == 0 and (x, y + 1) in walked, "on a wall before its own room's floor"
