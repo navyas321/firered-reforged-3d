@@ -328,6 +328,32 @@ fn bump_line(map: &str, who: u16, to: Cell, here: &[(u16, Cell)], player: Cell) 
     let all: Vec<String> = here.iter().map(|p| format!("{}@{},{}", p.0, p.1 .0, p.1 .1)).collect();
     format!("PROOF BUMP {map} person {who} at {},{} | people there {on:?}, player there {} | all {}", to.0, to.1, player == to, all.join(" "))
 }
+/// The cells a step may not end on: for the player everybody's, for a person the others' and the player's. The credits' people
+/// start on one cell and leave the Plateau's one door together (FireRed's HallOfFame lists), so there, after the HALL OF FAME,
+/// a person on a person says nothing of a world; the player on a person, or a person on the player, still does.
+fn others_of(credits: bool, map: &str, who: u16, here: &[(u16, Cell)], player: Cell) -> Vec<Cell> {
+    if who == 0xff {
+        return here.iter().map(|p| p.1).collect();
+    }
+    let stacked = credits && map == "indigo_plateau";
+    here.iter().filter(|p| !stacked && p.0 != who).map(|p| p.1).chain([player]).collect()
+}
+
+#[test]
+fn after_the_hall_of_fame_a_person_may_stand_on_a_person_on_the_plateau() {
+    let (at, here) = (Cell(12, 2), [(1, Cell(12, 2)), (2, Cell(12, 2))]);
+    assert_eq!(bad_step(2, at, true, &others_of(true, "indigo_plateau", 2, &here, Cell(9, 9))), None);
+    assert!(bad_step(2, at, true, &others_of(false, "indigo_plateau", 2, &here, Cell(9, 9))).is_some(), "not the credits");
+    assert!(bad_step(2, at, true, &others_of(true, "pallet", 2, &here, Cell(9, 9))).is_some(), "not the Plateau");
+}
+
+#[test]
+fn after_the_hall_of_fame_the_player_and_a_person_still_never_share_a_cell() {
+    let (at, here) = (Cell(12, 2), [(1, Cell(12, 2))]);
+    assert!(bad_step(0xff, at, true, &others_of(true, "indigo_plateau", 0xff, &here, at)).is_some(), "the player onto a person");
+    assert!(bad_step(1, at, true, &others_of(true, "indigo_plateau", 1, &here, at)).is_some(), "a person onto the player's cell");
+}
+
 /// Whether a step's cell holds the one who took it: floor, or any cell for those who fly in (Ho-Oh, Lugia).
 fn step_stands(graphics: &str, floor: bool) -> bool {
     floor || matches!(graphics, "OBJ_EVENT_GFX_HO_OH" | "OBJ_EVENT_GFX_LUGIA")
@@ -1232,6 +1258,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     // Things the player uses after the first script has ended (`| THEN: script, script`): a PC, a machine, the same person again.
     let mut then: std::collections::VecDeque<&str> = then_of(about).into();
     let mut since = 0;
+    let mut credits = false; // (the HALL OF FAME has been gone through: what follows on the Plateau is the credits)
     for n in 0..CAP {
         started |= !idle(&app) || battle_on(&app);
         if !expects.is_empty() && app.world().resource::<Field>().active() {
@@ -1241,6 +1268,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         // (the HALL OF FAME's record screen is not in the rig: gone through with A, it is put away as the screen itself does)
         if n % 4 == 0 && app.world().resource::<Field>().hall_of_fame != 0 {
             app.world_mut().resource_mut::<Field>().hall_of_fame = 0;
+            credits = true;
         }
         {
             let game = &app.world().resource::<Simulation>().game;
@@ -1252,8 +1280,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 let sim = app.world().resource::<Simulation>();
                 if let Some(m) = sim.world.maps.iter().find(|m| m.id == game.map) {
                     let floor = m.terrain_walkable(game.position) || m.warps.iter().any(|w| w.at == game.position);
-                    let others: Vec<Cell> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible).map(|a| a.at).collect();
-                    stepped = bad_step(0xff, game.position, floor, &others);
+                    let people: Vec<(u16, Cell)> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
+                    stepped = bad_step(0xff, game.position, floor, &others_of(credits, &game.map, 0xff, &people, game.position));
                     if stepped.is_some() {
                         // (the player's too: the map and who stood there, without which a fault on each map cannot be told apart)
                         let here: Vec<(u16, Cell)> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
@@ -1345,8 +1373,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                     // (a door's own cell is floor to a walker too, and so is the way through a machine's door the script has opened)
                     let floor = !steps_are_judged(&on.world) || through_opened(|c| field.teleporter.opened(c), at) || sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at) || m.warps.iter().any(|w| w.at == at));
                     let flies = field.actors.actors.iter().any(|a| a.object.local_id == id && step_stands(&a.object.graphics, false));
-                    let others: Vec<Cell> = here.iter().filter(|p| p.0 != id).map(|p| p.1).chain([sim.game.position]).collect();
-                    stepped = bad_step(id, at, floor || flies, &others);
+                    stepped = bad_step(id, at, floor || flies, &others_of(credits, &sim.game.map, id, &here, sim.game.position));
                     if stepped.is_some() {
                         println!("{}", bump_line(&sim.game.map, id, at, &here, sim.game.position));
                     }
