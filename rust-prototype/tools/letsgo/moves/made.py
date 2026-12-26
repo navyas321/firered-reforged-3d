@@ -1397,14 +1397,31 @@ def black_part(models, held, materials):
     return False
 
 
-def unshaded_part(models, held, materials):
-    """Whether one of the move's `models` has a part shaded by a table of its own (`ShadowToonTable`), which is not read: its
-    picture is drawn flat, and a white one is lost in the light the move puts behind it."""
-    for name in models:
-        for m in materials(held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']):
-            if (m.get('shader') or '').startswith('Fx') and any(slot == 'ShadowToonTable' for slot, *_ in m.get('maps', ())):
-                return True
+def unshaded_part(models, held, materials, out_dir=None):
+    """Whether one of the move's `models` has a part shaded by a table of its own (`ShadowToonTable`) that is not read: its
+    picture is drawn flat, and a white one is lost in the light the move puts behind it. A part with no picture of its own is
+    read: the made model under `out_dir` then carries the table's bands."""
+    for name, file in models.items():
+        shaded = [m for m in materials(held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source'])
+                  if (m.get('shader') or '').startswith('Fx') and any(slot == 'ShadowToonTable' for slot, *_ in m.get('maps', ()))]
+        if shaded and not all(drawn_by_table(out_dir, file, m) for m in shaded):
+            return True
     return False
+
+
+def drawn_by_table(out_dir, file, material):
+    """Whether the made model `file` draws `material` by its shade table: the table's bands are among its pictures and the
+    material wears no picture of its own."""
+    import struct
+    if out_dir is None or not os.path.isfile(os.path.join(out_dir, file)):
+        return False
+    with open(os.path.join(out_dir, file), 'rb') as f:
+        made = json.loads(f.read(struct.unpack_from('<I', f.read(20), 12)[0]))
+    table = next(material['textures'][i] for slot, i, *_ in material['maps'] if slot == 'ShadowToonTable')
+    if not any(table + '-bands' in (i.get('uri') or i.get('name') or '') for i in made.get('images', [])):
+        return False
+    worn = [m for m in made.get('materials', []) if m.get('name') == material.get('name')]
+    return bool(worn) and not any('baseColorTexture' in m.get('pbrMetallicRoughness', {}) for m in worn)
 
 
 def glint_part(models, held, materials, table=lambda source, name: None):
@@ -1960,7 +1977,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                                                      if black_part({n: made['models'][n]}, manifest.get('models', {}), lambda source: materials_of(waza, source))])
         if gated and (number in HELD or lacks(made['move'], made['files'], made['models'], made['states'],
                            black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
-                           unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
+                           unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source), out_dir),
                            'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source),
                                                                lambda source, name: table_picture(waza, source, name, out_dir)))):
             held.add(number)
