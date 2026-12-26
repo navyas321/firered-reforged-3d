@@ -1801,7 +1801,12 @@ fn unmet(expects: &[&str], seen: &Seen, flag: impl Fn(u16) -> bool, has: impl Fn
             "onward" => a.parse().is_ok_and(|id| !seen.turned.contains(&id)),
             _ => false,
         }
-    }).map(|e| format!("not so after it: {e}"))
+    }).map(|e| {
+        // (the cells an expectation read, so that a wrong figure and a wrong end are told apart)
+        let cells: Vec<String> = e.split_whitespace().skip(1).filter_map(|id| id.parse().ok()).filter_map(|id: u16| seen.last.get(&id).map(|c| format!("{id} at {},{}", c.0, c.1))).collect();
+        let cells = if e.starts_with("beside") || e.starts_with("water") { format!(" ({})", cells.join(", ")) } else { String::new() };
+        format!("not so after it: {e}{cells}")
+    })
 }
 
 #[test]
@@ -2129,7 +2134,9 @@ fn recipe_of(start: &serde_json::Value) -> Result<serde_json::Value, String> {
         step["dex_owned"] = json!(n);
     }
     Ok(json!({"about": start["about"], "place": start["place"], "starter": "CHARMANDER", "money": 50000,
-        "party": [{"species": "SPECIES_CHARIZARD", "level": 70}], "steps": [step]}))
+        "party": [{"species": "SPECIES_CHARIZARD", "level": 70}],
+        // (the start's own steps stand after the conditions': the masters' list beats a dojo's trainers so)
+        "steps": std::iter::once(step).chain(start["steps"].as_array().into_iter().flatten().cloned()).collect::<Vec<_>>()}))
 }
 
 /// Every scene of `list` on the two grids: its id and verdict line.
@@ -2405,6 +2412,8 @@ fn the_story_is_played_scene_by_scene() {
 /// The game's own scenes are played from the conditions their people stand under, each kind of condition set as the game keeps it.
 #[test]
 fn a_start_told_by_its_conditions_is_made_a_recipe() {
+    let own = recipe_of(&serde_json::json!({"about": "a", "place": {}, "conditions": [], "steps": [{"beat": "beaten", "trainers": ["TRAINER_BLACK_BELT_HITOSHI"]}]})).unwrap();
+    assert_eq!(own["steps"][1]["trainers"][0], "TRAINER_BLACK_BELT_HITOSHI", "the start's own steps are kept: {own}");
     let start = serde_json::json!({"about": "a: OwnScene_A (press A)", "place": {"map": "pallet", "cell": [1, 1], "facing": [0, -1]}, "conditions": [
         {"flag": "FLAG_SYS_NATIONAL_DEX", "set": true}, {"flag": "FLAG_GAME_LEGEND_MEW", "set": false},
         {"var": "VAR_GAME_MEGA_GIFT_STEP", "op": "ge", "value": 1}, {"var": "VAR_GAME_MEGA_GIFT_STEP", "op": "lt", "value": 5},
