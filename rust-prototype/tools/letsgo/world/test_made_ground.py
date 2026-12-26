@@ -1308,3 +1308,25 @@ def test_a_bare_mass_south_of_a_walk_leaves_who_walks_there_seen_and_a_walked_on
     got = made_ground.walk_seen(zone, dict(half))
     assert got[0, 2][0] == 1.5 and got[0, 4][0] == math.floor((1.5 + math.tan(math.radians(32))) * 100) / 100
     assert got[2, 2][0] == got[3, 4][0] == 3.0, 'walked on at that height behind: it is land'
+
+
+def test_a_harbour_hall_s_cells_are_laid_as_pier_at_the_door_s_height():
+    """The Sevii ferry house stood in the sea with no floor: its hall (FireRed's shut block) is a deck at the door cell's height."""
+    zone = dict(zone='isle', kind='town', cells=['~...~', '~###~', '~~~~~'], walls=['     ', ' www ', '     '], floor=['ggggg', 'ggggg', 'ggggg'],
+                floor_kinds={'g': 'grass'}, heights=[[0, 31, 31, 31, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]],
+                hall_deck=[[x, 1, 31] for x in (1, 2, 3)])
+    half = made_ground.surface(made_ground.laid(zone), {})
+    assert {half[i, j] for i in range(2, 8) for j in (2, 3)} == {(0.31, 'plank')}
+    assert {half[i, j][1] for i in range(2, 8) for j in (4, 5)} == {'bed'}, 'the water south stays water'
+    assert zone['cells'][1] == '~###~', 'the zone itself is not changed'
+
+
+def test_two_places_that_share_one_deck_show_no_pier_wall_on_their_join():
+    """One Island: the hall's deck lies half in the town and half in Treasure Beach: no wood wall stands across it."""
+    def place(cells, row):
+        return dict(zone='z', kind='town', cells=cells, walls=[' ' * 5] * 2, tops=[' ' * 5] * 2, floor=['ggggg'] * 2, floor_kinds={'g': 'grass'},
+                    heights=[[0] * 5] * 2, hall_deck=[[x, row, 31] for x in (1, 2, 3)])
+    for zone, edge in ((place(['~~~~~', '~###~'], 1), 2.0), (place(['~###~', '~~~~~'], 0), 0.0)):
+        strips = made_ground.faces(made_ground.laid(zone), {}, lambda role: 'grass').get('pier', [])
+        assert not [q for q in strips if all(abs(p[2] - edge) < 0.25 for p in q)], edge
+        assert strips, 'the deck still has its wood toward the water'
