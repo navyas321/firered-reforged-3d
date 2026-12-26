@@ -17,6 +17,8 @@ SIZES = {
     ('t007r0601', 'poster_01'): (0.66, 0.0), ('t007r0601', 'poster_02'): (0.64, 0.0), ('t007r0601', 'table1'): (1.32, 1.90),
     ('four_island_mart', 'counter_01'): (0.80, 2.80), ('t004r0101', 'window05_01'): (0.0, 0.81), ('t001r0102', 'floor_stairs'): (1.50, 1.50),
     ('t007r0801', 'stairs_01_02_002'): (1.50, 2.50), ('t011r0501', 'statue01_02'): (0.71, 0.66),
+    ('t001r0101', 'shelf03'): (1.50, 0.65), ('t001r0201', 'shelf05_1'): (0.76, 0.69), ('t008r0101', 'shelf05_7'): (1.90, 0.64),
+    ('t001r0102', 'bm_bed01'): (1.32, 2.21),
     # the room holds no such part: a row that names it stands nothing
     ('t009r0201', 'statue01'): (),
     # the wide ones: they fit few rows or none
