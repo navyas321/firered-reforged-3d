@@ -5253,7 +5253,7 @@ mod tests {
     /// is. He is not counted against a view that holds him.
     #[test]
     fn the_foe_s_trainer_stands_by_every_view_but_one_that_holds_him() {
-        use super::{bystanders, with_foes, Frame, Layout};
+        use super::{bystanders, with_foes, Frame, Layout, Stand};
         let real = Layout { double: true, pair: true, frame: Frame::STAGE };
         assert_eq!(with_foes(Vec::new(), real, false), Vec::<Vec3>::new(), "a wild battle");
         assert_eq!(with_foes(vec![Vec3::ZERO], real, true), [Vec3::ZERO, real.person(1), real.person(2)]);
