@@ -2180,7 +2180,8 @@ impl Player {
                 // The effect leaves the attacker only when the attacker's own clip lets the move go (never at the move's start).
                 let release = self.model_kind(side).and_then(|k| self.attack_release.get(&k).copied()).map_or(0., |r| if matches!(class, AttackClass::Physical) { r[0] } else { r[1] });
                 // A move played as its game made it (made_move.rs) has its own times from the first frame on.
-                let made = firered_native_prototype::made_move::plays(&move_id, charging).filter(|_| !own);
+                // A stat change's look, though it is no attack, plays its game's own effect where it is made.
+                let made = firered_native_prototype::made_move::plays(&move_id, charging).filter(|_| !own || firered_native_prototype::move_looks::is_stat_look(&move_id));
                 let delay = match row.as_ref().and_then(|r| r.launch_secs()) {
                     // No clip plays for a look of its own: nothing to wait for.
                     _ if own || made.is_some() => 0.,

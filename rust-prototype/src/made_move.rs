@@ -2297,6 +2297,18 @@ const STATUS_FILES: [(&str, &str); 7] = [
     ("es007", "B_ANIM_STATUS_INFATUATION"),
 ];
 
+/// Let's Go's own effects of a stat's change, one each for every stat, under the name every stat look of that way plays
+/// (`stat_way`).
+const STAT_FILES: [(&str, &str); 2] = [("es008", "STAT_UP"), ("es009", "STAT_DOWN")];
+
+/// A stat change plays its game's own effect in place of FireRed's stripes (a switch: off, the stripes are back).
+const STAT_CHANGE_OWN: bool = true;
+
+/// The name of `STAT_FILES` a stat look's id plays; None for any other id.
+fn stat_way(id: &str) -> Option<&'static str> {
+    crate::move_looks::is_stat_look(id).then(|| if id.starts_with("STAT_DOWN") { "STAT_DOWN" } else { "STAT_UP" }).filter(|_| STAT_CHANGE_OWN)
+}
+
 /// Let's Go's own sequences of the ball's light: the two send-outs at a battle's start, the one in mid battle, the recall at a
 /// switch and the return at a faint. Each is played under its own name.
 const EVENT_FILES: [&str; 5] = ["ee410", "ee420", "ee630", "ee610", "ee620"];
@@ -2308,6 +2320,7 @@ fn made_files(made: &std::path::Path) -> Vec<(&'static str, String)> {
     let Ok(entries) = std::fs::read_dir(made) else { return Vec::new() };
     let stems: Vec<String> = entries.filter_map(|e| Some(e.ok()?.file_name().to_str()?.strip_suffix(".json")?.to_string())).collect();
     let mut out: Vec<(&'static str, String)> = STATUS_FILES.iter().filter(|(stem, _)| stems.iter().any(|s| s == stem)).map(|&(stem, name)| (name, stem.to_string())).collect();
+    out.extend(STAT_FILES.iter().filter(|(stem, _)| stems.iter().any(|s| s == stem)).map(|&(stem, name)| (name, stem.to_string())));
     out.extend(EVENT_FILES.iter().filter(|name| stems.iter().any(|s| s == *name)).map(|&name| (name, name.to_string())));
     let numbers: Vec<u32> = stems.iter().filter_map(|s| s.parse().ok()).collect();
     if !numbers.is_empty() {
@@ -2366,6 +2379,9 @@ pub fn plays(move_id: &str, charging: bool) -> Option<&'static Made> {
 /// The made file `move_id` plays of `made`: its own, else the one of the move its look is borrowed from (an added move that
 /// Setup made no file for).
 fn made_for<'a>(made: &'a HashMap<&'static str, Made>, move_id: &str) -> Option<&'a Made> {
+    if let Some(way) = stat_way(move_id) {
+        return made.get(way);
+    }
     made.get(move_id).or_else(|| made.get(crate::move_looks::looks().moves.get(move_id)?.like.as_str()))
 }
 
