@@ -4668,6 +4668,14 @@ pub(super) fn follower_ball(
 }
 
 impl Character {
+    /// A battle's own Pokemon (`Some(false)`) or one of the people behind them (`Some(true)`); None for anything else.
+    pub(super) fn stands(&self) -> Option<bool> {
+        match self.role {
+            Role::Battle(_) => Some(false),
+            Role::Trainer(_) => Some(true),
+            _ => None,
+        }
+    }
     /// What this model was stood for, and the person's local id where it is a person of the field (the drawn log).
     pub(super) fn stood_for(&self) -> (&'static str, Option<u16>) {
         match self.role {

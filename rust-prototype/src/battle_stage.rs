@@ -3,6 +3,7 @@
 //! (bin/archive/background), both Pokemon and the trainer on the field, an intro camera
 //! sweep and small hit shakes. The battle UI turns into a translucent overlay.
 use super::*;
+use bevy::mesh::skinning::SkinnedMesh;
 use firered_native_prototype::battle_camera;
 use firered_native_prototype::battle_waiting;
 use firered_native_prototype::camera_measure;
@@ -203,6 +204,9 @@ pub(super) struct StageState {
     /// it is in the camera.
     clear: (Option<u32>, Option<(Vec3, Vec3)>),
     clear_k: f32,
+    /// What each drawn model has taken past its feet of late (sideways, up), battlers first, then people: eased down slowly, so a
+    /// clip's swing does not move the camera to and fro.
+    drawn_hold: Vec<(f32, f32)>,
 }
 
 /// One look's camera path: key 0 and key 1 as (eye, look) in the stage's frame, fitted once when the look began (BC-16).
@@ -1381,6 +1385,108 @@ pub(super) fn past_the_user(eye: Vec3, look: Vec3, blockers: &[Body], target: Bo
     (eye, look)
 }
 
+/// How near a drawn body the eye may come: a hand.
+const HAND: f32 = 0.2;
+
+/// The room a drawn Pokemon or person takes, for the eye alone: a cylinder on its feet by the model's own reach and top, with no cap.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Drawn {
+    pub feet: Vec3,
+    pub reach: f32,
+    pub top: f32,
+}
+impl Drawn {
+    /// Is the eye within a hand of it?
+    fn holds(&self, eye: Vec3) -> bool {
+        Vec2::new(eye.x - self.feet.x, eye.z - self.feet.z).length() < self.reach + HAND && eye.y > self.feet.y - HAND && eye.y < self.feet.y + self.top + HAND
+    }
+}
+
+/// No battle view has its eye within a hand of a drawn body: the view itself when its eye is free, else the nearest free one that
+/// shows `keep` whole, turned about the point looked at, raised, drawn back; with no such place, straight up over what holds it.
+pub(super) fn kept_out(eye: Vec3, look: Vec3, drawn: &[Drawn], keep: &[(Vec3, f32)], cards: Option<&CardColumns>) -> (Vec3, Vec3) {
+    let free = |e: Vec3| drawn.iter().all(|d| !d.holds(e));
+    if free(eye) {
+        return (eye, look);
+    }
+    let mut tries: Vec<(f32, f32, f32)> = Vec::new();
+    for turn in 0..=18 {
+        for side in [1_f32, -1.] {
+            for rise in 0..=4 {
+                for back in [1_f32, 1.25, 1.6, 2., 2.6, 3.4] {
+                    tries.push((side * turn as f32 * 10., rise as f32 * 0.4, back));
+                }
+            }
+        }
+    }
+    let cost = |t: &(f32, f32, f32)| t.0.abs() / 10. + t.1 / 0.4 + (t.2 - 1.) * 4.;
+    tries.sort_by(|a, b| cost(a).total_cmp(&cost(b)));
+    for (degrees, rise, back) in tries {
+        let from = look + Quat::from_rotation_y(degrees.to_radians()) * (eye - look) * back + Vec3::Y * rise;
+        if !free(from) {
+            continue;
+        }
+        let (e, l) = main_view(from, look, keep, cards);
+        if e.is_finite() && l.is_finite() && free(e) && fits(e, l, keep, cards) {
+            return (e, l);
+        }
+    }
+    let over = drawn
+        .iter()
+        .filter(|d| Vec2::new(eye.x - d.feet.x, eye.z - d.feet.z).length() < d.reach + HAND)
+        .fold(eye.y, |y, d| y.max(d.feet.y + d.top + HAND + 0.05));
+    (Vec3::new(eye.x, over, eye.z), look)
+}
+
+/// `kept_out` for a view as it stands: what it shows whole now is what the moved one must show, else the subject nearest the point
+/// looked at.
+fn kept_of(eye: Vec3, look: Vec3, drawn: &[Drawn], subjects: &[(Vec3, f32)], cards: Option<&CardColumns>) -> (Vec3, Vec3) {
+    if drawn.iter().all(|d| !d.holds(eye)) {
+        return (eye, look);
+    }
+    let mut keep: Vec<(Vec3, f32)> = subjects.iter().copied().filter(|s| fits(eye, look, &[*s], None)).collect();
+    if keep.is_empty() {
+        let off = |s: &(Vec3, f32)| (s.0 + Vec3::Y * 0.5 * s.1 - look).length_squared();
+        keep.extend(subjects.iter().copied().min_by(|a, b| off(a).total_cmp(&off(b))));
+    }
+    kept_out(eye, look, drawn, &keep, cards)
+}
+
+/// How far a model's surface is taken to lie past its outermost bone.
+const SKIN: f32 = 0.25;
+
+/// What each model drawn now takes past its feet, by its bones as its clip has posed them: the farthest sideways and the highest.
+/// A Pokemon or person belongs to the place it stands nearest; whatever else wears bones (scenery) is not asked.
+fn posed(feet: &[Vec3], frame: Frame, models: &DrawnModels) -> Vec<(f32, f32)> {
+    let (characters, children, skins, joints) = models;
+    let flat = |a: Vec3, b: Vec3| Vec2::new(a.x - b.x, a.z - b.z).length();
+    let mut out = vec![(0_f32, 0_f32); feet.len()];
+    for (entity, one, stands, seen) in characters.iter() {
+        if one.stands().is_none() || !seen.get() {
+            continue;
+        }
+        let root = frame.to_stage(stands.translation());
+        let Some((i, at)) = feet.iter().copied().enumerate().min_by(|a, b| flat(root, a.1).total_cmp(&flat(root, b.1))) else { continue };
+        if flat(root, at) > 3. {
+            continue;
+        }
+        for skin in children.iter_descendants(entity).filter_map(|child| skins.get(child).ok()) {
+            for bone in skin.joints.iter().filter_map(|&j| joints.get(j).ok()).map(|g| frame.to_stage(g.translation())) {
+                out[i] = (out[i].0.max(flat(bone, at) + SKIN), out[i].1.max(bone.y - at.y + SKIN));
+            }
+        }
+    }
+    out
+}
+
+/// The Pokemon and people drawn, their parts, and the bones of those that wear any.
+type DrawnModels<'w, 's> = (
+    Query<'w, 's, (Entity, &'static models::Character, &'static GlobalTransform, &'static InheritedVisibility)>,
+    Query<'w, 's, &'static Children>,
+    Query<'w, 's, &'static SkinnedMesh>,
+    Query<'w, 's, &'static GlobalTransform>,
+);
+
 /// The widest a body is taken to be, a side: the import's turning reach (RAPIDASH's is 2.7 m, flames and all) is more than the body.
 const MAX_RADIUS: f32 = 1.2;
 /// The farthest the camera stands from the middle of the stage, sideways, in a side view.
@@ -1925,6 +2031,7 @@ pub(super) fn camera(
     time: Res<Time>,
     mut camera: Single<(&mut Transform, &mut Projection, Option<&mut DistanceFog>), With<SceneCamera>>,
     ball: Query<(&BallPart, &Transform), Without<SceneCamera>>,
+    models_drawn: DrawnModels,
 ) {
     // `--battle-flow-ball-close` (hidden runs only): the camera stands near the ball while one is shown, to take its pictures.
     if std::env::args().any(|a| a == "--battle-flow-ball-close") && screen.active && director.player.ball.is_some() {
@@ -1960,6 +2067,29 @@ pub(super) fn camera(
     if !on || p.menu {
         return;
     }
+    // What the drawn Pokemon and people take this frame, for the eye: by the import's reach and by the bones as they are posed.
+    let people_here = if layout.pair { 3 } else { 2 };
+    let spots: Vec<Vec3> = (0..layout.count()).map(|b| frame.to_stage(real.battler(b))).chain((0..people_here).map(|i| frame.to_stage(real.person(i)))).collect();
+    let now = posed(&spots, frame, &models_drawn);
+    let ease = time.delta_secs().min(0.1) * 0.5;
+    state.drawn_hold.resize(spots.len(), (0., 0.));
+    for (held, now) in state.drawn_hold.iter_mut().zip(&now) {
+        *held = (now.0.max(held.0 - ease), now.1.max(held.1 - ease));
+    }
+    let mut drawn: Vec<Drawn> = Vec::new();
+    let mut mons: Vec<(Vec3, f32)> = Vec::new();
+    for b in (0..layout.count()).filter(|b| !director.player.gone[*b]) {
+        let key = director.player.kind_on(b, director.directing(), &screen.battle);
+        let height = if catalog.has(&key) { subject_height(catalog.height(&key), catalog.float_height(&key)) } else { 0.7 };
+        let (reach, top) = catalog.turn_envelope(&key).map_or((half_width(height), height), |e| (e.0, e.2.max(height)));
+        drawn.push(Drawn { feet: spots[b], reach: (reach / frame.scale).max(state.drawn_hold[b].0), top: top.max(state.drawn_hold[b].1) });
+        mons.push((spots[b], height));
+    }
+    for i in (0..people_here).filter(|i| *i == 0 || heads.0[*i].is_some()) {
+        let at = layout.count() + i;
+        drawn.push(Drawn { feet: spots[at], reach: (PERSON_RADIUS / frame.scale).max(state.drawn_hold[at].0), top: trainer_height(heads.0[i]).max(state.drawn_hold[at].1) });
+    }
+    let kept_cards = layout.double.then(|| card_columns_for(window_size().0, window_size().1));
     // The intro film's own shots; at its end the eye goes half the way in on the two.
     if let Some(frame) = screen.film {
         use firered_native_prototype::intro_film as film;
@@ -2017,6 +2147,7 @@ pub(super) fn camera(
                 aim = eye + Vec3::from(p.forward);
                 fov = p.fov;
             }
+            let (eye, aim) = kept_of(eye, aim, &drawn, &mons, kept_cards.as_ref());
             *camera.0 = Transform::from_translation(world(eye)).looking_at(world(aim), Vec3::Y);
             *camera.1 = Projection::Perspective(PerspectiveProjection { fov, near: 0.01, far: 600., ..default() });
             return;
@@ -2146,6 +2277,7 @@ pub(super) fn camera(
     let held = director.player.look.as_ref().filter(|l| l.delay <= 0.).and_then(|l| firered_native_prototype::made_move::plays(&l.move_id, l.charging).map(|m| m.seen_by(l.side)));
     if held.is_some_and(|m| !m.places_camera() && m.view.is_none()) {
         let (eye, look) = arc_view(&state.arc.table, layout, 0., 0., &subjects);
+        let (eye, look) = kept_of(eye, look, &drawn, &mons, kept_cards.as_ref());
         *camera.0 = Transform::from_translation(world(eye)).looking_at(world(look), Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: 0.05, far: 600., ..default() });
         return;
@@ -2423,6 +2555,8 @@ pub(super) fn camera(
     // FireRed's whole-screen shakes (the screen tasks that shake every sprite), nothing else.
     let shake = director.player.screen_fx.camera;
     eye += right * shake[0] + up * shake[1] - forward * shake[2];
+    // Last of all, whatever view it is: the eye stands in nobody's drawn body.
+    let (eye, look) = kept_of(eye, look, &drawn, &mons, kept_cards.as_ref());
     // BC-28: `--battle-camera-log <file>` writes one line a frame for the checker (hidden runs).
     let sink = log.get_or_insert_with(|| {
         let args: Vec<String> = std::env::args().collect();
@@ -3557,6 +3691,47 @@ pub(super) fn hud_style(
 #[cfg(test)]
 mod tests {
     /// DRAGONITE hovers in its idle: the battle's views took it to be as tall as it rests and its head left the frame.
+    /// (height, the model's own reach): VENUSAUR, SNORLAX, ONIX, GYARADOS and a WAILORD-sized one, the widest and longest.
+    const BIG: [(f32, f32); 5] = [(1.79, 1.43), (2.02, 1.18), (2.2, 1.49), (2.2, 3.26), (2.2, 2.6)];
+    const SMALL: (f32, f32) = (0.36, 0.25);
+
+    #[test]
+    fn no_battle_view_has_its_eye_in_a_drawn_body() {
+        use super::{close_view, fits, front_view, kept_out, side_view, Body, Drawn, Layout, PERSON_RADIUS};
+        let layout = Layout { double: false, pair: false, frame: super::Frame::STAGE };
+        let mut held = 0;
+        for big in BIG {
+            for big_side in 0..2 {
+                let sizes = if big_side == 0 { [big, SMALL] } else { [SMALL, big] };
+                let mut drawn: Vec<Drawn> = (0..2).map(|b| Drawn { feet: layout.battler(b), reach: sizes[b].1, top: sizes[b].0 }).collect();
+                drawn.extend((0..2).map(|i| Drawn { feet: layout.person(i), reach: PERSON_RADIUS, top: 1.7 }));
+                for user in 0..2 {
+                    let (at, other, h) = (layout.battler(user), layout.battler(user ^ 1), sizes[user].0);
+                    let beside: Vec<Body> = vec![Body::new(other, sizes[user ^ 1].0, Some(sizes[user ^ 1].1))];
+                    let views = [
+                        ("front", front_view(at, other, h)),
+                        ("close", close_view(at, other, h)),
+                        ("side", side_view(Body::new(at, h, Some(sizes[user].1)), other, &beside, None)),
+                        ("home", (layout.eye(), layout.aim())),
+                    ];
+                    for (name, (eye, look)) in views {
+                        held += usize::from(drawn.iter().any(|d| d.holds(eye)));
+                        let keep = [(at, h)];
+                        let (e, l) = kept_out(eye, look, &drawn, &keep, None);
+                        assert!(e.is_finite() && l.is_finite());
+                        for (i, d) in drawn.iter().enumerate() {
+                            assert!(!d.holds(e), "{name} of battler {user}, sizes {sizes:?}: the eye {e} is within a hand of body {i} at {}", d.feet);
+                        }
+                        if (e, l) != (eye, look) {
+                            assert!(fits(e, l, &keep, None), "{name} of battler {user}, sizes {sizes:?}: the moved view does not hold its subject whole");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(held > 0, "no view stood in a body to begin with: the test holds nothing");
+    }
+
     #[test]
     fn a_hovering_models_head_is_in_the_battles_view() {
         use bevy::prelude::Vec3;
