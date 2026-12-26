@@ -4106,7 +4106,6 @@ def test_a_cave_s_made_ground_wears_the_course_s_own_top_and_its_pit(tmp_path, m
     monkeypatch.setattr(make_zone.made_land, 'sample', lambda model, wanted: (0, 'its rows') if wanted(model['materials'][0]) else None)
     monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [])
     monkeypatch.setattr(make_zone.made_ice, 'step_edge', lambda: (None, {}, None))
-    monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: (None, {}, None))
     monkeypatch.setattr(make_zone, 'Pictures', lambda world, folder: None)
     worn = {role: w for donor, wear in make_zone.ground_wear('r', str(tmp_path), 'w', dict(rock=dict(material='cliff001_01'), **{'from': 'a', 'floor': 'f'}), {}) for role, w in wear.items()}
     assert worn['lid'] == (7, 'its rows', 0.5) and worn['wall'] == (7, None, 0.5) and worn['pit'] == (7, None, 0.5)
@@ -4124,7 +4123,6 @@ def test_a_cave_s_lid_wears_the_course_s_upper_ground_not_its_foot_s(tmp_path, m
     monkeypatch.setattr(make_zone.made_land, 'sample', lambda model, wanted: next((None, m['name']) for m in model['materials'] if wanted(m)))
     monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [])
     monkeypatch.setattr(make_zone.made_ice, 'step_edge', lambda: (None, {}, None))
-    monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: (None, {}, None))
     monkeypatch.setattr(make_zone, 'worn_of', lambda world, model, settings, texdir, found: ('rock', found, 0.5))
     monkeypatch.setattr(make_zone, 'repeat_of', lambda triangles, material: 0.25)
     monkeypatch.setattr(make_zone, 'Pictures', lambda world, folder: None)
@@ -4805,7 +4803,6 @@ def test_a_cave_s_made_ground_reads_the_rows_of_its_rock_s_course(tmp_path, monk
     monkeypatch.setattr(make_zone, 'let_go', lambda source: None)
     monkeypatch.setattr(make_zone.made_land, 'sample', lambda model, wanted: None)
     monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [])
-    monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: (None, {}, None))
     monkeypatch.setattr(make_zone, 'Pictures', lambda world, folder: None)
     entry = dict(rock=dict(material='cliff03_com', **rock), **{'from': 'a', 'floor': 'f'})
     worn = {role: w for donor, wear in make_zone.ground_wear('r', str(tmp_path), 'w', entry, {}) for role, w in wear.items()}
@@ -5368,7 +5365,6 @@ def test_grass_on_a_mountain_lies_on_let_s_go_s_lawn_and_stands_its_tufts(monkey
     lawn = dict(materials=[dict(name='grass01_com_soil01_com')])
     monkeypatch.setattr(make_zone, 'edge_source', lambda r, w, k, asked: (lawn, 'settings', 'textures') if asked.get('material') == entry['lawn']['material'] else None)
     monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [('brown', {'rock': (3, None, 1.0)})])
-    monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: (None, None, 'falls'))
     monkeypatch.setattr(make_zone, 'material_of', lambda model, name: 0 if model is lawn and name == entry['lawn']['material'] else None)
     monkeypatch.setattr(make_zone, 'worn_of', lambda world, model, settings, texdir, found: ('green', 7, 0.5))
     monkeypatch.setattr(make_zone, 'let_go', lambda source: None)

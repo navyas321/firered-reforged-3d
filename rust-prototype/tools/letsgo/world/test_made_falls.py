@@ -2,10 +2,11 @@
 import json
 import os
 
-from PIL import Image
+import pytest
 
 from world import made_effects
 import made_ice
+import make_zone
 
 
 def _zone():
@@ -14,12 +15,18 @@ def _zone():
                 floor_kinds={'g': 'grass', 'a': 'waterfall'}, heights=[[300] * 5, [331, 275, 275, 275, 331], [225] * 5, [175] * 5, [150] * 5])
 
 
-def test_let_s_go_s_falling_sheet_covers_the_fall_cells():
+def test_a_fall_s_row_says_where_it_tops_and_lands():
+    """The block's two lines, from the water above (north edge) to the water below (south edge); nothing of the file is stretched."""
     rows = made_effects.falls_rows(_zone())
     assert [(r['name'], r['file'], r['at'], r['turn']) for r in rows] == [(made_effects.FALL, made_effects.FALL_FILE, [2.5, 1.5, 2.5], 0.0)]
-    wide, tall, long_ = (s * of for s, of in zip(rows[0]['scale'], made_effects.SHEET))
-    assert (round(wide, 2), round(tall, 2), round(long_, 2)) == (3.0, 1.5, 3.0)
+    assert (rows[0]['top'], rows[0]['foot'], rows[0]['wide'], rows[0]['scale']) == ([3.0, 1.0], [1.5, 4.0], 3, [1, 1, 1])
     assert made_effects.falls_rows(dict(_zone(), floor=['ggggg'] * 5)) == []
+
+
+def test_a_fall_block_with_no_drop_stops_the_maker_by_name():
+    flat = dict(_zone(), heights=[[150] * 5 for _ in range(5)])
+    with pytest.raises(ValueError, match='isle.*1, 1'):
+        made_effects.falls_rows(flat)
 
 
 def test_a_zone_s_fall_is_added_once_and_its_other_effects_stay(tmp_path):
@@ -33,11 +40,11 @@ def test_a_zone_s_fall_is_added_once_and_its_other_effects_stay(tmp_path):
     assert made_effects.named(str(tmp_path))[made_effects.FALL] == made_effects.FALL_FILE
 
 
-def test_under_the_sheet_the_slope_is_plain_water():
-    """The hard pale strokes of our own drawing read as a printed code (BUG-5e1a7b92): the slope is one blue, Let's Go's sheet moves over it."""
-    _, _, folder = made_ice.falls()
-    with Image.open(os.path.join(folder, 'falls.png')) as img:
-        assert img.convert('RGB').getcolors(4) is not None and len(img.convert('RGB').getcolors(4)) == 1
+def test_the_slope_under_a_fall_wears_the_zone_s_own_wall_rock():
+    chosen = {'ground': 'grass', 'wall': 'rock', 'lid': 'top'}
+    assert make_zone.wear_of(chosen, 'waterfall') == 'rock'
+    assert [make_zone.wear_of(chosen, role) for role in ('wall', 'pit', 'path', 'shore', 'pier')] == ['rock', 'rock', 'grass', None, 'grass']
+    assert not hasattr(made_ice, 'falls'), 'no blue of ours'
 
 
 def test_the_made_fall_holds_every_emitter_of_let_s_go_s_file():

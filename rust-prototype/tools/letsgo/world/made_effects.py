@@ -19,8 +19,9 @@ SHEET = (0.1062, 0.388, 0.2774)      # its sheet as the file places it, in cells
 
 
 def falls_rows(zone):
-    """The effect rows of a zone's waterfalls: one for each block of its fall cells, at the foot's middle (the sheet's own zero), scaled
-    to the block's width, drop and length. The sheet's top lies north, its foot south, as FireRed's falls run."""
+    """The effect rows of a zone's waterfalls: one for each block of its fall cells, with the line it tops on (`top`: [y, z], the water
+    above, the block's north edge), the line it lands on (`foot`, its south edge) and how many cells it is wide. Nothing of the file is
+    stretched (`scale` 1). A block with no drop is a fault of the place and stops the maker."""
     import made_ground
     left = dict(made_ground.flights(zone, 'waterfall')) if zone.get('cells') else {}
     rows = []
@@ -38,9 +39,9 @@ def falls_rows(zone):
         top = max(level(x, min(zs) - 1, h + climb / 4) for (x, _), (h, climb) in block.items())
         foot = min(level(x, max(zs) + 1, h - climb / 4) for (x, _), (h, climb) in block.items())
         if top <= foot:
-            continue
-        rows.append(dict(name=FALL, file=FALL_FILE, at=[min(xs) + wide / 2, round(foot, 4), min(zs) + long_ / 2], turn=0.0,
-                         scale=[round(have / own, 4) for have, own in zip((wide, top - foot, long_), SHEET)]))
+            raise ValueError('%s: the fall at (%d, %d) has no drop' % (zone.get('zone'), min(xs), min(zs)))
+        rows.append(dict(name=FALL, file=FALL_FILE, at=[min(xs) + wide / 2, round(foot, 4), min(zs) + long_ / 2], turn=0.0, scale=[1, 1, 1],
+                         top=[round(top, 4), float(min(zs))], foot=[round(foot, 4), float(max(zs) + 1)], wide=wide))
     return rows
 
 
