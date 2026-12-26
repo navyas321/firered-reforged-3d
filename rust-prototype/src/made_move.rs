@@ -4316,6 +4316,14 @@ mod tests {
     }
 
     #[test]
+    fn a_child_of_a_child_is_born_where_its_own_parents_particles_are() {
+        let m = parent_and(r#"{"born_of":{"emitter":0,"at":0},"count":1,"every":5,"duration":20,"life":30,"size":[1,1,1]},{"born_of":{"emitter":1,"at":0},"count":1,"every":50,"duration":20,"life":30,"size":[1,1,1]}"#);
+        let mut at: Vec<f32> = m.sprites(15., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().filter(|s| s.emitter == 2).map(|s| (s.pos[0] * 100.).round() / 100.).collect();
+        at.sort_by(f32::total_cmp);
+        assert_eq!(at, [0., 0.5, 1., 1.5]);
+    }
+
+    #[test]
     fn a_child_emitter_starts_at_its_share_of_the_parents_life() {
         let m = parent_and(r#"{"born_of":{"emitter":0,"at":1},"count":1,"every":50,"duration":20,"life":30,"size":[1,1,1]}"#);
         assert!(trail_at(&m, 19.).is_empty());

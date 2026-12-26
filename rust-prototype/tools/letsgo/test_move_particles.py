@@ -580,13 +580,17 @@ def test_a_sub_emitters_child_says_whose_particles_it_is_born_of():
     one, two = read(sub(2, 0, 5))
     assert 'unread' not in one and two['born_of'] == {'emitter': 0, 'at': 0.0, 'inherit': ['colour', 'rotation']}
     assert read(sub(2, 2, 2))[1]['born_of'] == {'emitter': 0, 'at': 1.0, 'inherit': ['size']}
-    # born at a collision, a child of a child, and one system borne by two are not played: the parent says so
+    # born at a collision and one system borne by two are not played: the parent says so
     for held in (read(sub(2, 1)), read(sub(2), sub(2, 2))):
         assert held[0]['unread'] == ['sub-emitter'] and 'born_of' not in held[1]
-    grandchild = system(SubModule={'enabled': True, 'subEmitters': [sub(3)]})
-    out = bd_particles.children([(i, t, bd_particles.emitter(str(i), t)) for i, t in
-                                 ((1, system(SubModule={'enabled': True, 'subEmitters': [sub(2)]})), (2, grandchild), (3, system()))])
-    assert out[1]['unread'] == ['sub-emitter'] and 'born_of' not in out[2]
+    holds = lambda to: system(SubModule={'enabled': True, 'subEmitters': [sub(to)]})
+    chain = lambda *trees: bd_particles.children([(i, t, bd_particles.emitter(str(i), t)) for i, t in enumerate(trees, 1)])
+    # a child of a child is read (CHARM's hearts, born of their carriers, bear their own stars and dots)
+    out = chain(holds(2), holds(3), system())
+    assert not any('unread' in e for e in out) and out[1]['born_of']['emitter'] == 0 and out[2]['born_of']['emitter'] == 1
+    # a third generation is not played: the parent that would bear it says so
+    out = chain(holds(2), holds(3), holds(4), system())
+    assert out[2]['unread'] == ['sub-emitter'] and 'born_of' not in out[3]
 
 
 def test_an_empty_sub_emitter_slot_is_no_child():
