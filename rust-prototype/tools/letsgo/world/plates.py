@@ -41,7 +41,8 @@ def of(world, zone):
     if not os.path.isfile(path):
         return set()
     with open(path, 'rb') as f:
-        return cells(f.read())
+        data = f.read()
+    return cells(data) if data[:4] == b'glTF' else set()      # (a made-up world's model is any bytes)
 
 
 def unmade(asked, found):

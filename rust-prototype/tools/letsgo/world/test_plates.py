@@ -21,6 +21,12 @@ def test_the_cells_the_plates_lie_in_are_read_from_the_model():
     assert plates.cells(data) == {(5, 32), (17, 33)}
 
 
+def test_a_model_that_is_no_glb_holds_no_plate(tmp_path):
+    (tmp_path / "models").mkdir()
+    (tmp_path / "models" / "z.glb").write_bytes(b"model of z")
+    assert plates.of(str(tmp_path), "z") == set()
+
+
 def test_no_switch_of_ours_is_made_on_a_plate():
     asked = [("act", {"cell": [5, 32], "behavior": 0x20}), ("act", {"cell": [21, 25], "behavior": 0x20}), ("act", {"cell": [5, 32], "behavior": 0x66})]
     assert plates.unmade(asked, {(5, 32)}) == asked[1:]
