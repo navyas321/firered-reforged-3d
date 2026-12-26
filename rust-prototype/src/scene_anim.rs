@@ -280,6 +280,19 @@ mod tests {
     }
 
     /// BUG-96368d14: a screen's `Transparent` track fades its alpha and a lamp's `Emissive_Intensity` track makes it glow, as Let's Go plays them.
+    /// A colour of the file's clip is played: the machine's ball glows orange, then cyan (`EmissionColor`), and its rim goes red to teal.
+    #[test]
+    fn a_colour_track_sets_the_glow_and_the_rim() {
+        let d = parse(r#"{"frames":2,"fps":30,"materials":{"ball":{"EmissionColor":{"kind":2,"keys":[[0,[1.0,0.5,0.0]],[1,[0.0,0.5,1.0]]]},
+            "RimColor":{"kind":2,"keys":[[0,[0.7,0.1,0.1]],[1,[0.3,0.7,0.6]]]}}}}"#).unwrap();
+        let mut base = StandardMaterial::default();
+        assert!(d.apply("ball", 0., false, &mut base));
+        assert_eq!(base.emissive, LinearRgba::new(1., 0.5, 0., 1.));
+        d.apply("ball", 1. / 30., false, &mut base);
+        assert_eq!(base.emissive, LinearRgba::new(0., 0.5, 1., 1.));
+        assert_eq!((d.rim("ball", 0.), d.rim("ball", 1. / 30.), d.rim("other", 0.)), (Some(Vec3::new(0.7, 0.1, 0.1)), Some(Vec3::new(0.3, 0.7, 0.6)), None));
+    }
+
     #[test]
     fn transparent_fades_the_alpha_and_emissive_intensity_makes_the_picture_glow() {
         let d = parse(r#"{"frames":4,"fps":4,"materials":{"lamp":{"Emissive_Intensity":{"kind":2,"keys":[[0,0.4],[1,0.6],[2,1.0],[3,0.6]]}},"screen":{"Transparent":{"kind":3,"keys":[[0,0.0],[3,1.0]]}}}}"#).unwrap();

@@ -1370,6 +1370,22 @@ def test_the_heal_screen_slides_the_way_a_still_picture_is_moved(tmp_path, monke
     assert keys == [[0, -0.0625], [59, -1.0]]
 
 
+def test_the_heal_screen_keeps_the_colours_its_clip_turns(tmp_path, monkeypatch):
+    """The ball and its rings turn cyan with the screen: the clip's `EmissionColor` and `RimColor` go to the game as the file has them
+    (only a coordinate's move is turned in sign)."""
+    anm = tmp_path / 'bin' / 'field' / 'model' / 'anm'
+    anm.mkdir(parents=True)
+    (anm / 'pc_machine_s.gfbanm').write_bytes(b'x')
+    colour = dict(kind=2, keys=[[0, [1.0, 0.443, 0.0]], [59, [0.0, 0.635, 1.0]]])
+    monkeypatch.setattr(make_zone.material_anim, 'decode', lambda data: dict(frames=60, fps=30, materials={
+        'ball_sha': {'Tex01_Translate_U': dict(kind=2, keys=[[0, 0.04], [59, 1.0]]), 'EmissionColor': colour, 'RimColor': colour,
+                     'Tex01_Translate_V': dict(kind=2, keys=[[0, 0.0], [59, 0.0]])}}))
+    ball = make_zone.screen_tracks(str(tmp_path))['materials']['ball_sha']
+    assert sorted(ball) == ['EmissionColor', 'RimColor', 'Tex01_Translate_U']
+    assert ball['EmissionColor'] == colour and ball['RimColor'] == colour
+    assert ball['Tex01_Translate_U']['keys'] == [[0, -0.04], [59, -1.0]]
+
+
 @pytest.mark.parametrize('glow, shaded', [(None, True), ([1.0, 0.5, 0.0], False)])
 def test_an_emission_object_that_glows_nowhere_is_shaded_as_an_object(tmp_path, glow, shaded):
     """BUG-7387c648, the Center's counter salmon for Let's Go's deep red: FieldObjectShader_Emission wears the object's shadow ramp, and

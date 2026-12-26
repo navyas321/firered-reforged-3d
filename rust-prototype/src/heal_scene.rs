@@ -237,8 +237,16 @@ mod tests {
         assert_eq!(t.card(t.placed_at(1) + CARD_RISE / 2, 1), Some((0.5, 0.)));
         assert_eq!(t.card(t.placed_at(1) + CARD_RISE, 1), Some((1., 0.)), "at its place");
         let j = t.light_from();
-        assert_eq!(t.card(j + CARD_GO / 2, 0), Some((1., 0.5)), "half way to the middle");
-        assert_eq!(t.card(j + CARD_GO, 0), None, "gone");
+        // (the cards' own clip, pc_poke_s: held at their places with their full size to its frame 54 of 60 at 30 a second, gone at 59)
+        assert_eq!(t.card(j + 108, 0), Some((1., 0.)), "still at its place, whole");
+        assert_eq!(t.card(j + 113, 0), Some((1., 0.5)), "half way out");
+        assert_eq!(t.card(j + 118, 0), None, "gone");
+        // It breathes while it waits: 1.07 every sixth of a second, to frame 40 of the clip.
+        assert!((card_bounce(10) - 1.07).abs() < 1e-5 && (card_bounce(20) - 1.).abs() < 1e-5 && (card_bounce(30) - 1.07).abs() < 1e-5);
+        assert_eq!((card_bounce(80), card_bounce(90), card_bounce(105)), (1., 1., 1.));
+        // And fades as it goes: the file's alpha is the smooth step.
+        assert_eq!((card_alpha(0.), card_alpha(1.)), (1., 0.));
+        assert!((card_alpha(0.2) - 0.896).abs() < 1e-5 && (card_alpha(0.8) - 0.104).abs() < 1e-5);
         assert_eq!(t.card(10, 3), None, "no card without a member");
         assert_eq!(t.screen(j - 1), None);
         assert_eq!(t.screen(j), Some(0.));
@@ -278,14 +286,23 @@ mod tests {
         assert_eq!(glass([parts[0]]), None);
     }
 
-    /// Let's Go's pictures lie flat on the glass, each whole inside it: square, 0.17 of its height, three columns and two rows.
+    /// The screen's shell has walls and no floor, so from above an eye looks under it: a floor lies at its foot, from its back to the glass.
+    #[test]
+    fn a_floor_closes_the_screens_shell_from_its_back_to_the_glass() {
+        let shell = Glass { lo: [-3., -1., -2.7], hi: [3., 4., -1.] };
+        let pane = Glass { lo: [-2., 1., 0.04], hi: [2., 3., 0.04] };
+        assert_eq!(shell_floor(&shell, &pane), Glass { lo: [-3., -1., -2.7], hi: [3., -1., 0.04] });
+    }
+
+    /// Let's Go's pictures lie flat on the glass, each whole inside it: square, its drawing as high as Let's Go's (the icon's frame 0.29
+    /// of the glass), three columns and two rows.
     #[test]
     fn six_pictures_lie_whole_on_the_glass() {
         let g = Glass { lo: [-2., 1., 0.], hi: [2., 3., 0.] };
         let got = card_boxes(&g, [0., 1.], 6);
         assert_eq!(got.len(), 6);
         for (centre, side) in &got {
-            assert!((side - 0.34).abs() < 1e-5, "0.17 of 2");
+            assert!((side - 0.58).abs() < 1e-5, "0.29 of 2");
             assert!(centre[0] - side / 2. >= g.lo[0] && centre[0] + side / 2. <= g.hi[0] && centre[1] - side / 2. >= g.lo[1] && centre[1] + side / 2. <= g.hi[1]);
             assert!(centre[2] > 0. && centre[2] < 0.02, "just before the glass");
         }
