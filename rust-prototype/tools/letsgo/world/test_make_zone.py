@@ -5052,7 +5052,10 @@ def test_the_sea_under_a_harbour_hall_reaches_into_the_next_place_south():
     make_zone.hall_over(zones)
     under = {tuple(c) for c in zones['beach']['hall_over']}
     assert under == {(x, z) for x in range(3, 8) for z in range(0, 3)}, under
-    assert under <= make_zone.harbour_feet(zones['beach']) and zones['isle'] is town
+    assert under <= make_zone.harbour_feet(zones['beach'])
+    # the hall's own cells in both places are a deck at the door's height (0 where no place says heights)
+    assert zones['isle']['hall_deck'] == [[x, 2, 0] for x in (4, 5, 6)]
+    assert sorted(map(tuple, zones['beach']['hall_deck'])) == [(x, z, 0) for x in (4, 5, 6) for z in (0, 1, 2)]
 
     class Pieces:
         def sea_rock(self, zone, material):
@@ -5522,3 +5525,13 @@ def test_a_harbour_hall_is_fire_red_s_whole_shut_block_followed_over_the_south_j
     assert got == dict(isle={(x, 2) for x in range(2, 7)}, beach={(x, z) for x in range(2, 7) for z in (0, 1)})
     lone = dict(town, joins=[])
     assert make_zone.hall_block(dict(isle=lone), lone, lone['doors'][0]) == dict(isle={(x, 2) for x in range(2, 7)})
+
+
+def test_no_rock_or_wall_piece_stands_on_a_harbour_hall_s_deck():
+    """The deck is planks: no sea rock comes up through it and no wall letter of FireRed's hall stays for a piece to stand by."""
+    town = dict(zone='isle', kind='town', width=9, height=3, cells=['~~~~.~~~~', '~~~~.~~~~', '~~~~###~~'], walls=['         '] * 2 + ['    www  '],
+                searocks=[[5, 2], [8, 0]], doors=[dict(cells=[[4, 1]], to='isle_harbor', dir='south')], joins=[])
+    zones = dict(isle=town)
+    make_zone.hall_over(zones)
+    assert zones['isle']['searocks'] == [[8, 0]] and zones['isle']['walls'][2] == '         '
+    assert town['walls'][2] == '    www  ', 'the zone read is not changed'

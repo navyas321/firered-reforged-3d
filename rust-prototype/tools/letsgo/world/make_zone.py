@@ -2780,6 +2780,14 @@ def hall_over(zones):
             foot, _ = hall_cells(zone.get('cells', []), *door['cells'][0])
             if not foot:
                 continue
+            x, z = door['cells'][0]
+            high = zone['heights'][z][x] if 'heights' in zone else 0      # FireRed's hall is a deck at the door's height, in both places
+            for name, block in hall_block(zones, zone, door).items():
+                zones[name] = dict(zones[name], hall_deck=[[u, v, high] for u, v in sorted(block, key=lambda c: (c[1], c[0]))])
+                if 'walls' in zones[name]:      # planks alone: no rock or wall piece of FireRed's shut cells stands on the deck
+                    zones[name]['walls'] = [''.join(' ' if (u, v) in block else c for u, c in enumerate(row)) for v, row in enumerate(zones[name]['walls'])]
+                if 'searocks' in zones[name]:
+                    zones[name]['searocks'] = [c for c in zones[name]['searocks'] if tuple(c) not in block]
             across, top = [x for x, _ in foot], min(z for _, z in foot)
             for join in zone.get('joins', []):
                 other = zones.get(join['to'])
@@ -5282,7 +5290,7 @@ class Maker:
                     busy = busy_of(world, name)
                     walled_in = lift_dress(romfs, world, work, name, zones, dress)
                     def whole(cells):      # the place's pieces over one layout of its cells: the dress's, on the made ground or between the made walls
-                        wet = harbour_feet(zone)
+                        wet = harbour_feet(zone) - {(x, z) for x, z, _ in zone.get('hall_deck', ())}      # (the hall itself is a deck)
                         cells = made_water.under_rocks(dict(zone, cells=cells))['cells'] if sea else cells      # a whole rock: no side under it
                         laid = dict(zone, cells=flooded(floored(cells, filled), wet))
                         if zone.get('hall_over') and 'walls' in laid:      # no side or rock of FireRed's shut cells under the hall
