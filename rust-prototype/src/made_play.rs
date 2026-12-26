@@ -638,7 +638,8 @@ pub(super) fn draw(
     };
     let drawn = m.sprites(frame, anchor).into_iter().map(|mut s| {
         if s.view {
-            in_view(&mut s, fov, aspect, if s.behind { behind } else { SCREEN_DEPTH });
+            let depth = if s.behind { behind } else { SCREEN_DEPTH };
+            in_view(&mut s, fov, aspect, depth);
         }
         if s.lens {
             through_lens(&mut s.pos, &mut s.along, &mut s.strip, &camera.0);
