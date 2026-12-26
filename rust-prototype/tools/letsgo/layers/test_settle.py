@@ -109,7 +109,7 @@ def test_the_rule_is_the_last_mover_of_a_lay(tmp_path, monkeypatch):
     (tmp_path / "field.json").write_text("{}")
     done = []
     movers = {"plan": ("run", "write", "report"), "close": ("lay", "turned_world"), "bed_row": ("lay",), "own_people": ("lay",), "pads": ("keep_rooms_world",), "met": ("mend_world",),
-              "anchors": ("penned_world", "off_rocks_world", "flanked_world"), "gates": ("signs_on_doors_of", "off_gates_of", "apart_of", "freed_of", "settle_of"),
+              "anchors": ("penned_world", "off_rocks_world", "flanked_world", "walk_ends_world"), "gates": ("signs_on_doors_of", "off_gates_of", "apart_of", "freed_of", "settle_of"),
               "alias": ("read",), "way": ("clear",), "off_table": ("stand_under",), "poses": ("lay",), "audience": ("lay",), "unseen_walls": ("lay",),
               "walks": ("ground_ends",)}
     for module, names in movers.items():

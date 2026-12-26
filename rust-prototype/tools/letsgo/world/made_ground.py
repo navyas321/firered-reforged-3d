@@ -305,7 +305,21 @@ def rock_field(zone):
                     ring[x, z] = max(found, key=lambda f: (f[0], f[1] == 'rock', f[1]))
             out.update(ring)
             todo -= set(ring)
+    filled(tops, out, near)
     return tops, out
+
+
+def filled(tops, faces, near):
+    """A face cell with the rock of three sides standing half a course or more over it takes the lowest of the three: nearest-walk heights
+    left such a cell a dark square hole in the mass's top. Repeated while one is left."""
+    done = False
+    while not done:
+        done = True
+        for cell, (high, _) in list(faces.items()):
+            found = [f for n in near(*cell) if (f := (tops[n], 'rock') if n in tops else faces.get(n)) and f[0] >= high + 0.5]
+            if len(found) >= 3:
+                faces[cell] = min(found, key=lambda f: f[0])
+                done = False
 
 
 def doorways(zone):

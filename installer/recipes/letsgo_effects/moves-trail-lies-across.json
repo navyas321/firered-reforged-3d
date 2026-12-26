@@ -1,0 +1,7 @@
+{
+  "id": "moves-trail-lies-across",
+  "areas": "all",
+  "changes": "A move's streak lies along its way, as Let's Go's own program lays it",
+  "gains": "The streaks of Ember, Solar Beam and Calm Mind are thin and pointed, not broad ovals",
+  "at": "2.2.3"
+}

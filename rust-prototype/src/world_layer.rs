@@ -198,6 +198,9 @@ pub struct Layer {
     pub doors_made: Vec<DoorMade>,
     #[serde(default)]
     pub pc: Option<Pc>,
+    /// FORM.md's `bed`: the made bed's cells, which A answers as FireRed's room's own do (`Laid::bed`).
+    #[serde(default)]
+    pub bed: Vec<Cell>,
     #[serde(default)]
     pub audience: Vec<Seat>,
     /// The zone's cells that are this place's, `[x0, z0, x1, z1]` (x1, z1 out), where the zone holds two places.
@@ -363,6 +366,12 @@ impl Laid {
     /// Where one stands to use the PC at `cell` of `place`, where the layer says.
     pub fn pc_from(&self, place: &str, cell: Cell) -> Option<Cell> {
         self.layers.iter().filter(|l| l.firered == place).filter_map(|l| l.pc.as_ref()).find(|pc| pc.cell == cell).and_then(|pc| pc.from)
+    }
+
+    /// The bed's cells of `place` where its layers name one (`crate::beds`).
+    pub fn bed(&self, place: &str) -> Option<Vec<Cell>> {
+        let cells: Vec<Cell> = self.layers.iter().filter(|l| l.firered == place).flat_map(|l| l.bed.iter().copied()).collect();
+        (!cells.is_empty()).then_some(cells)
     }
 
     /// Whether the Safari game counts a step taken on `place`.
@@ -1200,7 +1209,7 @@ fn shift(layer: &mut Layer, by: Cell) {
         moved(&mut e.from, by);
         moved(&mut e.to, by);
     });
-    layer.triggers.iter_mut().flat_map(|t| t.cells.iter_mut()).chain(&mut layer.stands).chain(&mut layer.trees).chain(&mut layer.grass).chain(&mut layer.land).chain(&mut layer.open).for_each(|c| moved(c, by));
+    layer.triggers.iter_mut().flat_map(|t| t.cells.iter_mut()).chain(&mut layer.stands).chain(&mut layer.trees).chain(&mut layer.bed).chain(&mut layer.grass).chain(&mut layer.land).chain(&mut layer.open).for_each(|c| moved(c, by));
     layer.currents.iter_mut().chain(&mut layer.currents_stopped).for_each(|c| (c.0, c.1) = (c.0 + by.0, c.1 + by.1));
     layer.blocked.iter_mut().for_each(|b| moved(&mut b.cell, by));
     layer.poses.iter_mut().for_each(|p| moved(&mut p.cell, by));
@@ -1244,6 +1253,7 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
     layer.triggers.extend(other.triggers);
     layer.stands.extend(other.stands);
     layer.trees.extend(other.trees);
+    layer.bed.extend(other.bed);
     layer.grass.extend(other.grass);
     layer.land.extend(other.land);
     layer.open.extend(other.open);
@@ -2499,6 +2509,28 @@ mod tests {
         let mut first = Layer::default();
         absorb(&mut first, row, Cell(0, 5));
         assert_eq!(first.pc.map(|pc| (pc.cell, pc.from)), Some((Cell(1, 6), Some(Cell(1, 7)))), "a cut place's second grid moves both");
+    }
+
+    /// The bed of a made room is where its layer says, not on FireRed's cells.
+    #[test]
+    fn a_made_bed_answers_on_its_layer_s_cells() {
+        let (zones, mut layers, present) = made();
+        let row: Layer = serde_json::from_value(json!({"zone": "mt", "firered": "town", "bed": [[1, 1]]})).unwrap();
+        layers[0].bed = row.bed.clone();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let mut game = crate::Game::new(&world, "town");
+        (game.position, game.facing, game.field_scripts) = (Cell(1, 2), NORTH, true);
+        game.interact(&world);
+        assert_eq!(game.pending_script.map(|s| s.0).as_deref(), Some(crate::BED_SCRIPT), "A on the made bed");
+        assert_eq!(crate::beds(&world, "town"), [Cell(1, 1)]);
+        let mut first = Layer::default();
+        absorb(&mut first, row, Cell(0, 5));
+        assert_eq!(first.bed, [Cell(1, 6)], "a cut place's second grid moves it");
+        // A made room whose layer names no bed keeps FireRed's cells: it never answers nowhere.
+        let (zones, layers, present) = made();
+        let bare = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        assert_eq!(crate::beds(&bare, "bedroom"), crate::bed_cells("bedroom"));
+        assert!(crate::beds(&bare, "town").is_empty(), "no bed where FireRed has none");
     }
 
     /// FORM.md's `also` (D-1537): a zone that holds two FireRed places is one map for each, with its own cells and its own person 1.

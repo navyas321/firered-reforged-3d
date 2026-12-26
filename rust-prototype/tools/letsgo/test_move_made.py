@@ -1174,15 +1174,18 @@ def test_a_lets_go_sliding_mesh_says_how_its_second_pictures_alpha_joins(tmp_pat
     assert laid({'_ColorTexture1BlendType': 2}) == (None, 'subtract')
 
 
-def test_a_join_that_would_leave_a_card_open_at_its_edge_keeps_that_pieces_picture(tmp_path):
-    """D-1713: TRI ATTACK, MEGAHORN and SUPERPOWER each hold a card ('tubu') whose joined second picture leaves it cut straight at its
-    edge: that piece keeps its picture as before, and every other piece of the move is joined as its file says."""
+def test_a_join_that_would_leave_a_card_open_at_its_edge_is_held_within_its_first_picture(tmp_path):
+    """TRI ATTACK, MEGAHORN and SUPERPOWER each hold a card ('tubu') whose cloud picture, added to the alpha of a round one, would
+    draw it as a square. D-1713 dropped that whole join, which left a smooth ball: the joined alpha is held within twice the first
+    picture's own instead, so the cloud breaks the edge and nothing shows outside the first picture."""
     from PIL import Image
     os.makedirs(tmp_path / 'pictures')
     round_ = Image.new('RGBA', (8, 8), (100, 100, 100, 0))
     round_.paste((100, 100, 100, 100), (2, 2, 6, 6))
     round_.save(tmp_path / 'pictures' / 'p.png')
-    Image.new('RGBA', (8, 8), (100, 100, 100, 100)).save(tmp_path / 'pictures' / 'full.png')
+    cloud = Image.new('RGBA', (8, 8), (100, 100, 100, 200))
+    cloud.paste((100, 100, 100, 20), (4, 0, 8, 8))
+    cloud.save(tmp_path / 'pictures' / 'full.png')
     infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in ('p', 'full')}
     one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1}
     said = {'_AlphaTexture1BlendType': 1}
@@ -1191,7 +1194,11 @@ def test_a_join_that_would_leave_a_card_open_at_its_edge_keeps_that_pieces_pictu
     files = {'ew161_fire_tail.ptcl': [tubu, other]}
     made.lay(files, {'ew161_fire_tail.ptcl': infos}, str(tmp_path))
     made.open_cards(files, str(tmp_path))
-    assert tubu['picture']['file'] == 'pictures/p.png'
+    assert tubu['picture']['file'].startswith('made/pictures/p-x') and tubu['picture']['file'].endswith('-held.png')
+    with Image.open(tmp_path / tubu['picture']['file']) as img:
+        alpha = img.convert('RGBA').getchannel('A')
+    # thick cloud: twice the first's 100; thin cloud: the sum; outside the first picture: nothing
+    assert (alpha.getpixel((2, 3)), alpha.getpixel((5, 3)), alpha.getpixel((0, 3)), alpha.getpixel((3, 0))) == (200, 120, 0, 0)
     assert other['picture']['file'].startswith('made/pictures/p-x')
     assert not any(e.get('open_card') for e in (tubu, other))
 
@@ -1960,3 +1967,37 @@ def test_a_small_third_picture_gives_its_middle_row_to_what_is_added(tmp_path, m
         assert img.convert('RGB').getpixel((10, 0))[1] == 100 and img.convert('RGB').getpixel((250, 0))[1] == 100
     monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'light_third'})
     assert bd_particles.picture_second((white, third))
+
+
+def test_a_second_table_times_nothing_holds_no_emitter(tmp_path):
+    """ROCK SMASH and ROCK TOMB: the key's second number is 0, and the second table is only ever added times it."""
+    from PIL import Image
+    from moves import bd_particles
+    ramp = {'image': Image.new('RGBA', (256, 8)), 'wrap': 'clamp', 'name': 'fxpt_cmn_lt001_m'}
+    own = {'image': Image.new('RGBA', (128, 128), (200, 200, 200, 255)), 'wrap': 'clamp', 'name': 'spot'}
+    assert not bd_particles.picture_second((ramp, own), [0.0, 0.0])
+    emitters = {'x': [{'draw': 'mesh', 'mesh': {}, 'lit': [0.0, 0.0], 'light_tables': (ramp, own)}]}
+    made.bd_pictures(emitters, {}, str(tmp_path))
+    e = emitters['x'][0]
+    assert 'shine' not in e
+    with Image.open(tmp_path / e['light']['file']) as img:
+        assert img.convert('RGB').getpixel((200, 0))[1] == 0
+
+
+def test_a_second_table_that_is_a_picture_is_laid_on_the_mesh_as_lets_gos_is(tmp_path, monkeypatch):
+    """ROCK BLAST (a reading, as Let's Go's lit meshes whose twins hold the same numbers): a second table that is no ramp is
+    added where the mesh's places say, its red times the key's second number, and is not read across as a ramp."""
+    from PIL import Image
+    from moves import bd_particles, lg_particles
+    ramp = {'image': Image.new('RGBA', (256, 8)), 'wrap': 'clamp', 'name': 'fxpt_cmn_lt001_m'}
+    own = {'image': Image.new('RGBA', (32, 32), (200, 0, 0, 255)), 'wrap': 'mirror', 'name': 'spot'}
+    assert not bd_particles.picture_second((ramp, own), [0.3, 0.19])
+    emitters = {'x': [{'draw': 'mesh', 'mesh': {}, 'lit': [0.3, 0.19], 'light_tables': (ramp, own)}]}
+    made.bd_pictures(emitters, {}, str(tmp_path))
+    e = emitters['x'][0]
+    with Image.open(tmp_path / e['shine']['file']) as img:
+        assert img.convert('RGB').getpixel((4, 4)) == (38, 38, 38)
+    with Image.open(tmp_path / e['light']['file']) as img:
+        assert img.convert('RGB').getpixel((200, 0))[1] == 0
+    monkeypatch.setattr(lg_particles, 'ON', lg_particles.ON - {'light_shine'})
+    assert bd_particles.picture_second((ramp, own), [0.3, 0.19])

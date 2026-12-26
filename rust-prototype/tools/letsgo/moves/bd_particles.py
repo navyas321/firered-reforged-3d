@@ -275,11 +275,12 @@ def ice(e, floats, unread):
     unread.discard('combiner ice01')
 
 
-def picture_second(tables):
+def picture_second(tables, lit=None):
     """Whether the second table is a picture of its own that no rule reads, so the emitter is held: no 256 wide ramp, and not the
-    small 4 x 4 one (`light_third`, a reading: its middle row is what the light adds)."""
+    small 4 x 4 one (`light_third`, a reading: its middle row is what the light adds). With the key `lit` given: it is only ever
+    added times the second number, so at 0 it is nothing; else it is laid on the mesh (`light_shine`, a reading)."""
     from . import lg_particles
-    if tables[1] is None or tables[1]['image'].width == 256:
+    if tables[1] is None or tables[1]['image'].width == 256 or lit is not None and (not lit[1] or 'light_shine' in lg_particles.ON):
         return False
     return not ('light_third' in lg_particles.ON and tables[1]['image'].size == (4, 4))
 
@@ -306,8 +307,19 @@ def holds(name):
     return name in HOLDS or name.startswith('distortion ') or name.startswith('keyword ') or name.startswith('combiner ') and name != 'combiner motion'
 MODULES = (('SubModule', 'sub-emitter'), ('NoiseModule', 'noise'), ('CollisionModule', 'collision'))
 # (the start of a material number's name, the values that ask nothing, what is said of any other)
-NUMBERS = (('_TexRgbPowRef', (0, 1), 'picture power'), ('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'),
+NUMBERS = (('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'),
            ('_SoftParticlesEnabled', (0,), 'soft particle'))
+
+
+def numbers_of(tree):
+    """A material's numbers: its plain ones, and those of `NUMBERS`' names and the picture's power that the file keeps among its
+    colours (their first number)."""
+    held = tree['m_SavedProperties']
+    out = dict(held['m_Floats'])
+    for name, colour in dict(held.get('m_Colors') or ()).items():
+        if name in ('_TexRgbPowRef', '_CombinerAnim') or name.startswith('_UvScroll'):
+            out[name] = colour['r']
+    return out
 
 
 def trail_lay(e, turned):
@@ -353,6 +365,8 @@ def trail_said(e, trail, turned=None):
 
 def renderer_said(e, renderer):
     """How a particle is drawn, by its renderer's record; a billboard is not said."""
+    if renderer.get('m_SortingFudge'):      # of one file's parts the lower number is drawn over
+        e['order'] = round(renderer['m_SortingFudge'])
     draw = DRAWS.get(renderer.get('m_RenderMode', 0))
     if draw is None:
         e['unread'].add('render mode')
@@ -600,6 +614,8 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
         else:
             unread.add('blend pair')
         unread |= unknown_keywords(material.get('_keywords', ()))
+        if material.get('_TexRgbPowRef', 1) not in (0, 1):
+            e['picture_power'] = _n(material['_TexRgbPowRef'])
         for start_of, asks_nothing, said in NUMBERS:
             if any(k.startswith(start_of) and v not in asks_nothing for k, v in material.items()):
                 unread.add(said)
@@ -887,6 +903,35 @@ def mesh_of(pos, uv, tris):
             'tris': [i for t in br.convert_triangles(tris) for i in t]}
 
 
+def born_points(shape, vertices, normals):
+    """Where particles born on a mesh (`ShapeModule` type 6, `placementMode` 0: at its vertices) are born and the way they fly,
+    [x, y, z, nx, ny, nz] each in our space and units, or None: another placing, or a turned shape, is not read."""
+    import bdsp_reader as br
+    turned = shape.get('m_Rotation') or {}
+    if shape.get('placementMode', 0) != 0 or any(turned.get(a, 0.0) for a in 'xyz'):
+        return None
+    scale = [shape.get('m_Scale', {}).get(a, 1.0) for a in 'xyz']
+    out = []
+    for p, n in zip(vertices, normals):
+        way = [n[a] / (scale[a] or 1.0) for a in range(3)]
+        long = sum(w * w for w in way) ** 0.5 or 1.0
+        out.append([_n(c * UNIT) for c in br.convert_vertex([p[a] * scale[a] for a in range(3)])]
+                   + [_n(c) for c in br.convert_vertex([w / long for w in way])])
+    return out
+
+
+def shape_points(bundles, system, shape):
+    """`born_points` of the mesh a particle system's shape names, or None."""
+    import bdsp_unity
+    source = bundles.ref(system, shape['m_Mesh']) if shape.get('type') == 6 and shape.get('m_Mesh', {}).get('m_PathID') else None
+    if source is None:
+        return None
+    _, MeshHandler = bdsp_unity._unitypy()
+    h = MeshHandler(source.read())
+    h.process()
+    return born_points(shape, h.m_Vertices, h.m_Normals) if h.m_Normals else None
+
+
 def renderer_mesh(bundles, renderer, t):
     """mesh_of the mesh a particle renderer draws its particles as (`m_RenderMode` 4), or None."""
     import bdsp_unity
@@ -1076,7 +1121,7 @@ def read(data, shared=(), images=None, grids=None, colour=False):
         if not material:
             continue
         tree, picture, linear, raw = bundles.typetree(material), None, False, None
-        floats = dict(tree['m_SavedProperties']['m_Floats'])
+        floats = numbers_of(tree)
         floats['_keywords'] = set(tree.get('m_ValidKeywords') or (tree.get('m_ShaderKeywords') or '').split())
         anim = dict(tree['m_SavedProperties'].get('m_Colors') or ())
         if '_FresnelAlphaRef' in anim:
@@ -1140,6 +1185,9 @@ def read(data, shared=(), images=None, grids=None, colour=False):
         go = names.get(t['m_GameObject']['m_PathID'])
         floats, picture, linear, mesh, renderer, size, raw = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None, None, None, None))
         made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size, turns.get(t['m_GameObject']['m_PathID']))
+        points = shape_points(bundles, o, t.get('ShapeModule') or {}) if made.get('shape') == 'mesh' else None
+        if points:                          # born at its vertices (moves/FORM.md, `points`)
+            made.update(shape='points', points=points, radius=[1.0, 1.0, 1.0])
         if grids is not None:
             grid_said(grids, raw, t, renderer)
             if raw and renderer and renderer.get('m_RenderMode') != 1:
@@ -1160,7 +1208,7 @@ def read(data, shared=(), images=None, grids=None, colour=False):
                 made['unapplied'] = True
         if 'lit' in made:
             own_tables = tables.get(t['m_GameObject']['m_PathID'], (None, None))
-            if mesh and picture and not picture_second(own_tables):
+            if mesh and picture and not picture_second(own_tables, made['lit']):
                 made['light_tables'] = own_tables
             else:
                 made['unread'] = sorted({*made.get('unread', ()), 'combiner lightparam01'})
