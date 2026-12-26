@@ -1516,10 +1516,29 @@ def test_a_streak_of_a_held_move_is_laid_apart_with_its_card_twin(tmp_path):
 
 
 def test_a_streak_of_a_move_with_nothing_open_stays_as_it_was(tmp_path):
-    files, before, manifest, infos = _sky(tmp_path, draw='stretched')
+    # (where its blocks say nothing of a picture's place)
+    files, before, manifest, infos = _sky(tmp_path, draw='stretched', places=[{}, {}, {}])
     del files['f.ptcl'][0]['open_card']
     made.apart(files, before, manifest, infos, str(tmp_path))
     assert 'second' not in files['f.ptcl'][0]['picture'] and 'places' not in files['f.ptcl'][0]
+
+
+def test_a_streak_of_a_passing_move_lays_its_pictures_by_their_own_blocks(tmp_path):
+    places = [{'slide': [0.0, -0.036]}, {'at': [0.25, 0.0]}, {}]
+    files, before, manifest, infos = _sky(tmp_path, draw='stretched', places=places)
+    del files['f.ptcl'][0]['open_card']
+    made.apart(files, before, manifest, infos, str(tmp_path))
+    e = files['f.ptcl'][0]
+    assert e['places'] == places[:2] and e['picture']['second']['file'] == 'pictures/shut.png'
+
+
+def test_a_streak_takes_only_the_blocks_its_program_reads():
+    where = [{'slide': [0.0, 0.3]}, {'at': [0.25, 0.0]}, {'at': [0.5, 0.0]}]
+    first = 'LDC.F32X4 R1, buf6[704];'
+    assert made.lg_particles.read_places(where, first + ' LDC.F32X4 R2, buf6[784];') == [where[0], where[1], {}]
+    assert made.lg_particles.read_places(where, first) == [where[0], {}, {}]
+    assert made.lg_particles.read_places(where, 'MOV.F R0, R1;') is None
+    assert made.lg_particles.read_places(where, None) is None
 
 
 def _shifting(third=None, unnamed=(), **said):
