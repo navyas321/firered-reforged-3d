@@ -230,6 +230,9 @@ mod tests {
         // The shots of a SNORLAX-sized foe and a PIKACHU-sized Pokemon, over the arena page's battles: nobody fills any of them.
         let shots = crate::battle_stage::shot_views(crate::battle_stage::Layout::SINGLE, [&[0.5], &[2.1]]);
         assert!(!shots.is_empty());
+        // The camera eases from the home view to a cut and back: the quarters of each way are asked too, the cut last.
+        let layout = crate::battle_stage::Layout::SINGLE;
+        assert!(shots.len() % 4 == 0 && shots.chunks(4).all(|way| way[1].0.distance(layout.eye().lerp(way[3].0, 0.5)) < 1e-4 && way[1].1.distance(layout.aim().lerp(way[3].1, 0.5)) < 1e-4));
         for (toward, people) in BATTLES {
             for o in ring(people, (0, 0), toward, &View { shots: &shots, ..view() }) {
                 assert!(shots.iter().all(|s| share(s.0, s.1, 42., o.at, (0.35, 1.7)) <= ONLOOKER_SHARE), "{:?}", o.at);
