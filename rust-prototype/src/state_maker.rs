@@ -1132,7 +1132,8 @@ pub(super) fn other_line_cells(spec: &str, about: &str, world: &World, intro: &I
     let Some(people) = data.maps.get(&game.map) else { return Vec::new() };
     let map = world.map(&game.map);
     let line: Vec<Cell> = people.coords.iter().filter(|c| c.script.ends_with(name)).map(|c| c.at).collect();
-    let free = |c: Cell| map.terrain_walkable(c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
+    // (no line cell in the water for one who does not surf: a player cannot be there that early, cerulean-1)
+    let free = |c: Cell| map.terrain_walkable(c) && (game.surf.is_some() || !firered_native_prototype::surfable_behavior(map.behavior(c))) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
     let ahead = game.position.offset(game.facing);
     enterable(&line, free).into_iter().filter(|&c| c != ahead).map(|c| (c.0, c.1)).collect()
 }

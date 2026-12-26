@@ -6371,6 +6371,7 @@ pub(super) fn rebuild(
                     let out = (level, super::zone_scene::outside_zones(strip, offset, &lie));
                     // The sea carried past a zone's side wears that zone's own water, where its model holds it.
                     let own = drawn.iter().map(|(zone, _)| zone).find(|zone| holding.contains(zone) && !firered_native_prototype::world_zone::sea(folder, zone).is_empty());
+                    let out = (super::zone_scene::carried_level(out.0, own.is_some()), out.1);
                     spawn_pond_sheets(&mut c, &a, &mut meshes, &[out], own.map_or(donor, |zone| zone.as_str()), "zone");
                 }
             }

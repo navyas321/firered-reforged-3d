@@ -110,15 +110,15 @@ def test_a_ladder_cell_has_let_s_go_s_ladder_and_thin_ice_its_states(tmp_path, m
     pieces = make_zone.Pieces('romfs', str(tmp_path), str(tmp_path))
     asked = []
 
-    def ladder(donor):
-        asked.append(donor)
-        if donor != make_zone.LADDER_FROM:
-            return None      # the kind's donor has none: Victory Road's
+    def ladder(donor, down=False):
+        asked.append((donor, down))
+        if donor != make_zone.LADDER_DOWN_FROM:
+            return None
         pieces.low['pieces/ladder.glb'], pieces.size['pieces/ladder.glb'] = -1.0, (0.6, 0.4)
         return 'pieces/ladder.glb', {'pieces/ladder.png'}, 0.6, False
     monkeypatch.setattr(pieces, 'ladder', ladder)
     placed_, shown, files = make_zone.cell_things(zone, pieces)
-    assert asked == ['r010d0101', 'r023d0101'] and placed_[0] == dict(model='pieces/ladder.glb', at=[0.5, 0.0, 0.2], turn=0, scale=[1, 1, 1])
+    assert asked == [(make_zone.LADDER_DOWN_FROM, True)] and placed_[0] == dict(model='pieces/ladder.glb', at=[0.5, 0.0, 0.2], turn=0, scale=[1, 1, 1])
     assert placed_[1]['at'] == [1.5, 0.5, 0.5] and placed_[0]['model'] != placed_[1]['model']
     assert [r['shown_when'] for r in shown] == [[dict(cell=[2, 0], ice=state)] for state in ('cracked', 'broken')]
     assert len({r['model'] for r in shown}) == 2 and {p['model'] for p in placed_ + shown} | {'pieces/ladder.png'} <= files
