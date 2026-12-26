@@ -1331,6 +1331,36 @@ def posts_shut(place, cells, walked, talk, held=()):
     return out
 
 
+def behind_water(place, cells, walked, water):
+    """A hidden item whose ground FireRed reaches by water alone (no door and no map edge on it) lies on the made water nearest its cell where
+    Let's Go's ground brings a walker from a door to it. Moves `cells`; -> the events moved."""
+    if not place.get("tiles") or not place.get("terrains"):
+        return []
+    width, height = len(place["tiles"][0]), len(place["tiles"])
+    dry = {(x, y) for y in range(height) for x in range(width) if not (place["cells"][y * width + x] >> 10) & 3 and not place["terrains"][y * width + x] & 2}
+    doors = [tuple(w["at"]) for w in place.get("warps", [])]
+    made = [tuple(cells["warp:%d,%d" % d]) for d in doors if "warp:%d,%d" % d in cells]
+    steps = ((0, -1), (0, 1), (-1, 0), (1, 0))
+    out = []
+    for h in place.get("hidden_items", []):
+        ident, at = "hidden:%d,%d" % tuple(h["at"]), tuple(h["at"])
+        if ident not in cells or not water or at not in dry:
+            continue
+        theirs = distances(dry, at)
+        if any(d in theirs or any((d[0] + a, d[1] + b) in theirs for a, b in steps) for d in doors) or any(x in (0, width - 1) or y in (0, height - 1) for x, y in theirs):
+            continue
+        here = tuple(cells[ident])
+        ours = distances(set(walked), here) if here in walked else {}
+        if not any(d in ours or any((d[0] + a, d[1] + b) in ours for a, b in steps) for d in made):
+            continue
+        taken = {tuple(c) for c in cells.values()}
+        free = sorted(water - taken, key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
+        if free:
+            cells[ident] = free[0]
+            out.append(ident)
+    return out
+
+
 def computers(place, cells, spot_of, furniture):
     """A computer one reads with no piece of the room at it or beside it is read before the nearest computer the zone draws (`bm_pc`), a free
     cell. Moves `cells`; -> the events moved."""
