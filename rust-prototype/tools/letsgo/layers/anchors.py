@@ -789,7 +789,7 @@ def turns(place, cells, floor, faced):
         face = face or (looks[0] if len(looks) == 1 else None)
         if face is None or here is None or sight <= 0:
             continue
-        free = floor - {tuple(c) for i, c in cells.items() if i != ident and not i.startswith("trigger:")}   # one who sees somebody's back sees no floor
+        free = floor - {tuple(c) for i, c in cells.items() if i != ident and not i.startswith(("trigger:", "hidden:"))}   # one who sees somebody's back sees no floor (a hidden item is no body)
 
         def run(way):
             k = 0

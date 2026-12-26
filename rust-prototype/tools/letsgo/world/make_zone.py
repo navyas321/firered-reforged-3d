@@ -4577,14 +4577,25 @@ SMALLEST = 0.4       # of its own size: the least a hung thing is made to fit it
 CLEAR_TOP = 1.7      # cells: the highest thing a hung one is lifted over; above that the wall behind a room's shelves and fridge ends
 
 
-def stands_to(tris, x, row):
-    """How high the room's furniture reaches in front of the wall at the north edge of cell (x, row) (0: nothing stands there)."""
+def stands_to(tris, x, row, behind=0.1):
+    """How high the room's furniture reaches in front of the wall at the north edge of cell (x, row) (0: nothing stands there); `behind`:
+    how far past that edge is still looked at."""
     top = 0.0
     for corners in tris:
         xs, ys, zs = ([c[k] for c in corners] for k in range(3))
-        if min(xs) < x + 0.8 and max(xs) > x + 0.2 and min(zs) < row + 1.2 and max(zs) > row - 0.1:
+        if min(xs) < x + 0.8 and max(xs) > x + 0.2 and min(zs) < row + 1.2 and max(zs) > row - behind:
             top = max(top, max(ys))
     return top
+
+
+def taken_up_to(tris, x, row):
+    """How high the wall of cell (x, row) is taken for a hung thing: by furniture before it, or by a picture lying on the wall itself (up to
+    ON_WALL behind the edge) that reaches above what a thing is lifted over."""
+    on_wall = stands_to(tris, x, row, ON_WALL)
+    return on_wall if on_wall > CLEAR_TOP else stands_to(tris, x, row)
+
+
+ON_WALL = 0.6      # cells: Let's Go's painting in the Saffron house lies 0.48 behind the row's edge
 
 
 def over_furniture(tris, x, row, foot):
@@ -4603,7 +4614,7 @@ def hung_place(tris, cells, x, row, foot, taken=(), span=1):
     wall = {c for c in range(len(cells[row - 1]) if row else 0) if cells[row - 1][c] == '#'}
     for c in sorted({x, *wall}, key=lambda c: (abs(c - x), c)):
         covered = range(c, c + span)
-        if (c == x or wall.issuperset(covered)) and not any(k in taken or stands_to(tris, k, row) > CLEAR_TOP for k in covered):
+        if (c == x or wall.issuperset(covered)) and not any(k in taken or taken_up_to(tris, k, row) > CLEAR_TOP for k in covered):
             return c, max(over_furniture(tris, k, row, foot) for k in covered)
     return x, foot
 
@@ -4635,7 +4646,7 @@ def hung_fit(tris, cells, x, row, foot, ceiling, wide, tall, taken=()):
     for n in range(1, math.ceil(wide - 0.05) + 1):
         for c in wall:
             if all(k in wall for k in range(c, c + n)):
-                top = max(foot, *(stands_to(tris, k, row) for k in range(c, c + n)))
+                top = max(foot, *(taken_up_to(tris, k, row) for k in range(c, c + n)))
                 size = min(1.0, (ceiling - top) / tall, n / wide)
                 found = (round(size, 2), -abs(c + n / 2 - x - 0.5), c + n / 2, round(top, 4), round(size, 4))
                 best = max(best or found, found)
@@ -4736,7 +4747,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log, pla
                 across = math.ceil(x + span / 2 + wide / 2 - 0.05) - first
             tris = list(furniture_faces(model, zone['origin']))
             got, raised = hung_place(tris, zone['cells'], first, back, foot, hung_at, across)
-            if behavior in made_furniture.OWN_SIZE and any(k in hung_at or stands_to(tris, k, back) > CLEAR_TOP for k in range(got, got + across)):
+            if behavior in made_furniture.OWN_SIZE and any(k in hung_at or taken_up_to(tris, k, back) > CLEAR_TOP for k in range(got, got + across)):
                 ceiling, tall = wall_top(model, zone['origin']), pieces.tall.get(uri)
                 fitted = ceiling and tall and hung_fit(tris, zone['cells'], x, back, foot, ceiling, wide, tall, hung_at)
             if fitted:      # no column is free for it at its own size: smaller, on the wall above what stands there
