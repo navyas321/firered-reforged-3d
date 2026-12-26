@@ -3364,7 +3364,7 @@ mod tests {
     }
 
     /// The counter clerks FireRed draws as workmen (12-25: three helmets behind the Prize Room's counter), in the four made rooms, as the
-    /// place holds them when it is laid: with no script run.
+    /// place holds them when it is laid, so that the first frame the room is drawn has them: no script run.
     #[test]
     fn the_made_worlds_counter_workers_are_dressed_as_clerks() {
         if crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)).is_none() {
