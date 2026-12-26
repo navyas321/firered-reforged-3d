@@ -4,7 +4,7 @@
 use super::made_light;
 use super::presentation::SceneSun;
 use super::letsgo_material::LgSeen;
-use super::made_material::{lit_way, Bend, Bending, Glow, Glowing, Particle, TwoColour};
+use super::made_material::{lit_way, sphere_place, Bend, Bending, Glow, Glowing, Particle, TwoColour};
 use bevy::gltf::GltfMaterialName;
 use super::move_kit::Kit;
 use super::*;
@@ -847,7 +847,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
                     let [x, y, z] = dark.map(|v| f32::from(v) / 16.);
                     // A lit mesh wears its light tables (it has no second sliding picture).
-                    let worn = light.or(picture.second.as_deref().filter(|_| s.lie.is_some())).map(|second| image_of(kit, server, root, second));
+                    let worn = light.or(picture.second.as_deref().filter(|_| s.lie.is_some() || !emitter.sphere.is_empty())).map(|second| image_of(kit, server, root, second));
                     let shine = emitter.shine.as_ref().filter(|_| light.is_some()).map(|own| image_of(kit, server, root, own));
                     let [one, over] = std::array::from_fn(|k| Vec4::from_array(std::array::from_fn(|i| f32::from(stands[4 * k + i]) / 64.)));
                     let wrap = if s.lie.is_some() { Vec4::from_array(picture.wraps()) } else { Vec4::ZERO };
@@ -857,7 +857,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let turn = Vec4::new(f32::from(stands[12]) / 64., f32::from(stands[13]) / 64., f32::from(stands[14]) / 64., 0.);
                     let [across, down] = picture.third_wraps();
                     let third_wrap = under.map_or(Vec4::ZERO, |t| Vec4::new(across, down, t.joined(), t.joined_colour()));
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if light.is_some() { 3. } else { f32::from(combine as u8) }, f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| s.lie.is_some() && emitter.shift.is_none())) + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), 0.), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), 0.), places: at_second(places) + Vec4::new(0., 0., f32::from(u8::from(emitter.mesh.is_some() && emitter.sphere.contains(&0))), 0.), third, turn, third_wrap };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if light.is_some() { 3. } else { f32::from(combine as u8) }, f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none())) + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), 0.), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), 0.), places: at_second(places) + Vec4::new(0., 0., emitter.mesh.as_ref().map_or(0., |_| sphere_place(&emitter.sphere)), 0.), third, turn, third_wrap };
                     TwoColour { particle, picture: image, worn, shine, last, through: s.through, depth: depth.clone(), order: 0. }
             };
             let mut part = 0;               // an ordered part's number among its file's and emitter's

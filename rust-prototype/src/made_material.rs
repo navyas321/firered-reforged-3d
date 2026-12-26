@@ -82,7 +82,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let second = in.uv;
 #endif
     // With no second picture the texture is plain white and changes nothing.
-    var two = textureSample(worn, worn_sampler, laid(turned(select(in.uv, second, p.places.y > 0.5), p.turn.y), p.over, p.wrap.zw));
+    // Where the sphere map reads: z 1 places the first picture by it, z 2 the one worn over it.
+    var ball = vec2<f32>(0.0);
+    if (p.places.z > 0.5) {
+        let n = normalize((view.view_from_world * vec4<f32>(normalize(in.world_normal), 0.0)).xyz);
+        ball = sphere_at(n, normalize((view.view_from_world * vec4<f32>(in.world_position.xyz, 1.0)).xyz));
+    }
+    var own = select(in.uv, second, p.places.y > 0.5);
+    if (p.places.z > 1.5) {
+        own = ball;
+    }
+    var two = textureSample(worn, worn_sampler, laid(turned(own, p.turn.y), p.over, p.wrap.zw));
     // shift.z above a half: the worn picture is no layer but a map that shifts where the first is read, by shift.xy.
     var push = vec2<f32>(0.0);
     if (p.shift.z > 0.5) {
@@ -101,11 +111,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         table = textureSampleLevel(worn, worn_sampler, vec2<f32>(across, 0.5), 0.0).rg;
         two = vec4<f32>(1.0);
     }
-    // z above a half: the first picture is placed by the sphere map, then laid by its own numbers as any other.
+    // z 1: the first picture is placed by the sphere map (`ball`), then laid by its own numbers as any other.
     var first = select(in.uv, second, p.places.x > 0.5);
-    if (p.places.z > 0.5) {
-        let n = normalize((view.view_from_world * vec4<f32>(normalize(in.world_normal), 0.0)).xyz);
-        first = sphere_at(n, normalize((view.view_from_world * vec4<f32>(in.world_position.xyz, 1.0)).xyz));
+    if (p.places.z > 0.5 && p.places.z < 1.5) {
+        first = ball;
     }
     let one = textureSample(picture, picture_sampler, laid(turned(first, p.turn.x), p.lie + vec4<f32>(0.0, 0.0, push), p.wrap.xy) * p.cell.zw + p.cell.xy);
     // (plain white where there is none)
@@ -513,6 +522,18 @@ pub(super) fn sphere_at(n: Vec3, e: Vec3) -> Vec2 {
     let r = e - 2. * h.dot(e) * h;
     let m = 2. * (r + Vec3::Z).length();
     Vec2::new(0.5 + r.x / m, 0.5 - r.y / m)
+}
+
+/// Which picture a mesh's sphere map places, as the shader reads it (`Particle::places.z`): 0 none, 1 the first, 2 the one
+/// worn over it.
+pub(super) fn sphere_place(slots: &[u32]) -> f32 {
+    if slots.contains(&0) {
+        1.
+    } else if slots.is_empty() {
+        0.
+    } else {
+        2.
+    }
 }
 
 /// The gloss added at a point: the picture times the mirrored light met by the eye, to `power`, times how squarely it faces the light.

@@ -2,6 +2,6 @@
   "id": "moves-sphere-map",
   "areas": ["moves"],
   "changes": "Solid shapes whose picture is placed by a sphere map are read and drawn so",
-  "gains": "Cross Chop plays as Brilliant Diamond draws it",
+  "gains": "Cross Chop and Steel Wing play as Brilliant Diamond draws them",
   "at": "2.2.2"
 }

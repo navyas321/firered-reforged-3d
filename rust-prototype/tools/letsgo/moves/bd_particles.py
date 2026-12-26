@@ -234,15 +234,28 @@ def light_bd(e, floats, unread, second):
     unread.discard('combiner lightparam01')
 
 
-def sphere(e, floats, unread):
-    """A mesh's first picture on the sphere map (`sphere`): the player places it by how the surface mirrors the eye's ray (the formula
-    of Let's Go's bubbles, whose twins say the same word; taken as Brilliant Diamond's: a reading). A card, or another slot, is held."""
+def sphere_slots(floats):
+    """Which pictures the material's words place by the sphere map."""
+    return sorted(int(w[len('_SPHEREMAPENABLED_TEX')]) for w in floats.get('_keywords', ()) if w.startswith('_SPHEREMAPENABLED_TEX') and w.endswith('_ON'))
+
+
+def sphere_apart(floats):
+    """The further picture the sphere map places, None else: it is read at another place than the first, so it is not joined
+    into it (`apart_of`)."""
     from . import lg_particles
-    on = {w for w in floats.get('_keywords', ()) if w.startswith('_SPHEREMAPENABLED_') and w.endswith('_ON')}
-    if on != {'_SPHEREMAPENABLED_TEX0_ON'} or e.get('draw') != 'mesh' or 'sphere' not in lg_particles.ON:
+    slots = sphere_slots(floats)
+    return slots[0] if len(slots) == 1 and slots[0] in (1, 2) and 'sphere' in lg_particles.ON else None
+
+
+def sphere(e, floats, unread):
+    """A mesh's picture on the sphere map (`sphere`, the slot): the player places it by how the surface mirrors the eye's ray (the formula
+    of Let's Go's bubbles, whose twins say the same word; taken as Brilliant Diamond's: a reading). A card, or two slots, is held."""
+    from . import lg_particles
+    slots = sphere_slots(floats)
+    if len(slots) != 1 or e.get('draw') != 'mesh' or 'sphere' not in lg_particles.ON:
         return
-    e['sphere'] = [0]
-    unread.discard('keyword spheremapenabled_tex0_on')
+    e['sphere'] = slots
+    unread.discard('keyword spheremapenabled_tex%d_on' % slots[0])
 
 
 def picture_second(tables):
@@ -752,14 +765,14 @@ def picture_of(image, floats, k=0):
     return ALPHA_CHANNELS[alpha] + COLOUR_CHANNELS[colour], Image.merge('RGBA', (*rgb, own))
 
 
-def multiplied(floats):
+def multiplied(floats, apart=None):
     """The further pictures the material's mode counts (`_MultiTextureMode`: Tex1 0 and 1, one picture; Tex2 2 to 5, two; Tex3 6 to
     13, three). One bound past the count is left over from the effect tool and is not drawn. None where a combiner keyword is in
-    force: its pictures are not layers."""
+    force: its pictures are not layers. Without `apart`, which is read at a place of its own."""
     if combiner_of(floats):
         return []
     mode = int(floats.get('_MultiTextureMode', 0))
-    return ['_Texture%d' % k for k in range(1, 1 if mode < 2 else 2 if mode < 6 else 3)]
+    return ['_Texture%d' % k for k in range(1, 1 if mode < 2 else 2 if mode < 6 else 3) if k != apart]
 
 
 def combined(image, layers):
@@ -782,12 +795,12 @@ def combined(image, layers):
     return out
 
 
-def layers_of(bundles, material, tree, floats):
+def layers_of(bundles, material, tree, floats, apart=None):
     """(what the picture's name is followed by, the layers `combined` joins to it) of a material."""
     import hashlib
     envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
     layers, said = [], []
-    for name in multiplied(floats):
+    for name in multiplied(floats, apart):
         env = envs.get(name)
         texture = bundles.ref(material, env['m_Texture']) if env and env['m_Texture']['m_PathID'] else None
         if texture:
@@ -802,6 +815,28 @@ def layers_of(bundles, material, tree, floats):
             layers.append((image, (1, 1) if moved else scale, *blends))
             said.append('%s%s:%g:%g:%d%d%s' % (held.m_Name, channels, *scale, *blends, moved))
     return ('-x' + hashlib.sha1('|'.join(said).encode()).hexdigest()[:6] if said else ''), layers
+
+
+def apart_of(bundles, material, tree, floats, k):
+    """(name, picture, colour join, alpha join, linear) of the material's picture `k` where it is held apart from the first,
+    laid its own times over the mesh; None where none is bound or counted."""
+    from PIL import Image
+    env = dict(tree['m_SavedProperties']['m_TexEnvs']).get('_Texture%d' % k)
+    if '_Texture%d' % k not in multiplied(floats) or not env or not env['m_Texture']['m_PathID']:
+        return None
+    texture = bundles.ref(material, env['m_Texture'])
+    if not texture:
+        return None
+    held = texture.read()
+    scale, offset, wrap = placing(env, held)
+    channels, image = picture_of(picture_held(held), floats, k)
+    said = held.m_Name + channels
+    if scale != (1, 1) or offset != (0, 0):
+        image = image.convert('RGBA')
+        image = combined(Image.new('RGBA', image.size, (255, 255, 255, 255)), [(image, scale)])
+        said += '-t%g,%g' % scale
+    return (said, image, int(floats.get('_ColorTexture%dBlendType' % k, 0)), int(floats.get('_AlphaTexture%dBlendType' % k, 0)),
+            getattr(held, 'm_ColorSpace', 1) == 0)
 
 
 def mesh_of(pos, uv, tris):
@@ -971,6 +1006,7 @@ def read(data, shared=(), images=None, grids=None):
     bundles = bdsp_unity.Bundles([data, *shared])
     names = {o.path_id: o for o in bundles.of_type('GameObject')}
     tables = {}      # a lit material's two light tables, by its game object
+    aparts = {}      # a picture held apart from the first (the sphere map's), by its game object
     worn = {}                                           # a game object's first material: its numbers and its picture's name
     for o in bundles.of_type('ParticleSystemRenderer'):
         t = bundles.typetree(o)
@@ -1005,7 +1041,13 @@ def read(data, shared=(), images=None, grids=None):
             if moved:
                 image = placed(image, scale, offset, wrap)
                 suffix += '-st%g,%g,%g,%g,%d%d' % (*scale, *offset, *wrap)
-            more, layers = layers_of(bundles, material, tree, floats)
+            apart = sphere_apart(floats) if t.get('m_RenderMode') == 4 else None
+            held_apart = apart and apart_of(bundles, material, tree, floats, apart)
+            if held_apart:
+                name, sheet, *joins = held_apart
+                images.setdefault(name, sheet)
+                aparts[t['m_GameObject']['m_PathID']] = [name, *joins]
+            more, layers = layers_of(bundles, material, tree, floats, apart)
             if layers:
                 image = combined(image, layers)
             picture = held.m_Name + suffix + more
@@ -1058,6 +1100,8 @@ def read(data, shared=(), images=None, grids=None):
                 made['mesh'] = mesh
             if picture:
                 made['texture'] = picture
+                if t['m_GameObject']['m_PathID'] in aparts:
+                    made['apart'] = aparts[t['m_GameObject']['m_PathID']]
                 if linear:
                     made['linear'] = True
         out.append((o.path_id, t, made))

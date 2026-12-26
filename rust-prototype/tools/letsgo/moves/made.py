@@ -1616,6 +1616,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                     lit, tables = e.pop('lit', None), e.pop('light_tables', None)
                     if lit and tables:
                         e['light'] = bd_light(tables, lit, out_dir)
+                    apart = e.pop('apart', None)
                     cells = {k: e.pop(k) for k in ('quarter', 'reversed', 'play', 'first', 'frames_at', 'first_random', 'fps') if k in e}
                     if name:
                         rel = 'made/pictures/bd-%s.png' % name
@@ -1623,6 +1624,12 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                         e['picture'] = {'file': rel, 'across': across, 'down': down, 'frames': across * down, **cells}
                         if linear:
                             e['picture']['linear'] = True
+                        if apart:
+                            other, colour, alpha, linear_too = apart
+                            images[other].save(os.path.join(out_dir, 'made/pictures/bd-%s.png' % other))
+                            e['picture']['second'] = bd_second('made/pictures/bd-%s.png' % other, colour, alpha)
+                            if linear_too:
+                                e['picture']['second']['linear'] = True
         except Exception as e:                          # the move keeps our look; Setup goes on
             print('  move not made:', number, type(e).__name__, e)
             continue
@@ -1644,6 +1651,17 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
     if absent:
         print('  named by moves and not in the game, so nothing is shown for them (%d): %s' % (len(absent), ', '.join(sorted(absent))))
     return done
+
+
+def bd_second(file, colour, alpha):
+    """The player's second picture of a material's further one held apart, joined by its blends (0 multiplied, 1 added, 2 taken
+    away)."""
+    words = {1: 'add', 2: 'subtract'}
+    out = {'file': file, 'across': 1, 'down': 1, 'frames': 1}
+    for key, blend in (('colour_join', colour), ('join', alpha)):
+        if blend in words:
+            out[key] = words[blend]
+    return out
 
 
 def make_bd_from(romfs, out_dir, moves=None):
