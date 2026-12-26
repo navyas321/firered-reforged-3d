@@ -171,8 +171,11 @@ def _dead_ends(place, zone, walked, wet):
     width, height = zone['width'], zone['height']
     joined = {c['direction'] for c in place.get('connections', ())}
     reached = {tuple(w['at']) for w in place.get('warps', ())} | {tuple(s['cell']) for s in zone.get('spots', ()) if s.get('cell')}
+    bodies = list(_bodies(walked | wet))
+    if not any(reached.intersection(body) for body in bodies):
+        return set()      # a place with no way in or thing of its own says nothing of which walk is reached
     out = set()
-    for body in _bodies(walked | wet):
+    for body in bodies:
         sides = {side for x, z in body for side, at in (('west', x == 0), ('east', x == width - 1), ('north', z == 0), ('south', z == height - 1)) if at}
         if sides and not sides & joined and not reached.intersection(body) and not wet.intersection(body):
             out |= set(body)
