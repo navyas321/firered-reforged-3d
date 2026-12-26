@@ -5469,6 +5469,19 @@ fn scene_aim(scripted: Option<Vec3>, other: Option<Vec3>, red: Vec3) -> Vec3 {
 fn talk_walker(came: Option<u16>, line_up: bool, active: bool) -> Option<u16> {
     came.filter(|_| line_up && active)
 }
+/// The boat a script's camera holds: `(id, its line was up)`. A boat a script moves is looked at from its first step until the message
+/// that follows it closes (Cinnabar: BILL speaks of the boat, which lies out of the picture); a script's end lets go of it too.
+/// `sailing`: the boat walking now.
+fn boat_look(held: Option<(u16, bool)>, sailing: Option<u16>, line_up: bool, active: bool) -> Option<(u16, bool)> {
+    if !active {
+        return None;
+    }
+    match (sailing, held) {
+        (Some(id), _) => Some((id, false)),
+        (None, Some((id, said))) if line_up || !said => Some((id, line_up)),
+        _ => None,
+    }
+}
 /// How near a trainer is to RED for the two to be framed as a pair (its walk-up and its talk).
 pub(super) const PAIR_RANGE: f32 = 3.5;
 /// The turn (radians, added to the camera's `angle`) that takes RED and a trainer near him out of one line of sight: when the line between them lies within 50 degrees of the
@@ -6553,7 +6566,8 @@ pub(super) fn animate(
     >,
     time: Res<Time>,
     // The last: what one of Let's Go's own cameras adds to the place's view (`box_adds`), eased.
-    mut rig: Local<(Option<Vec3>, f32, String, f32, f32, [f32; 6])>,
+    // (the seventh: the boat a script's camera holds, `boat_look`)
+    mut rig: Local<(Option<Vec3>, f32, String, f32, f32, [f32; 6], Option<(u16, bool)>)>,
     // TS-4: the trainer of the sighting under way, and whether it was out of the picture when it saw the player.
     mut look: Local<(Option<u16>, bool)>,
     shift: Res<WorldShift>,
@@ -6728,10 +6742,14 @@ pub(super) fn animate(
         let red = s.displayed + Vec3::Y * (frame_height + add_up) + Vec3::Z * add_south;
         // A sighting shows the trainer WITH RED; a script's camera object is looked at alone.
         let paired = pair.map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
-        let goal = scene_aim(scripted, trainer.or(paired), red);
-        // While it shows a trainer, the camera turns (eased) and never cuts.
-        let reset = cut || (!look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.));
-        let rate = if look.1 { 4. } else { 14. };
+        // On a made zone a boat a script moves is looked at as its camera object is.
+        rig.6 = boat_look(rig.6, field.actors.boat_walking().filter(|_| made.is_some()), s.game.dialogue.is_some(), field.active());
+        let boat = rig.6.and_then(|(id, _)| field.actors.displayed(id)).map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
+        let goal = scene_aim(scripted.or(boat), trainer.or(paired), red);
+        // While it shows a trainer or turns to a boat, the camera turns (eased) and never cuts.
+        let eased = look.1 || boat.is_some();
+        let reset = cut || (!eased && rig.0.is_none_or(|t| t.distance(goal) > 3.));
+        let rate = if eased { 4. } else { 14. };
         let target = rig.0.filter(|_| !reset).map_or(goal, |t| t.lerp(goal, 1. - (-rate * dt).exp()));
         rig.0 = Some(target);
         // D-1146: arriving at a warp's cell in or touching a building's box, the building he has come out of is no wall for the boom; any other
@@ -7144,6 +7162,22 @@ mod tests {
 
     /// The four ways the map tour turns the camera (ride_smoke's VIEWS n, e, s, w: the camera south, east, north and west of RED).
     const TOUR_ANGLES: [(&str, f32); 4] = [("n", 0.), ("e", std::f32::consts::FRAC_PI_2), ("s", std::f32::consts::PI), ("w", 3. * std::f32::consts::FRAC_PI_2)];
+
+    #[test]
+    fn a_boat_a_script_moves_is_looked_at_until_the_line_after_it_closes() {
+        let mut held = boat_look(None, None, false, true);
+        assert_eq!(held, None, "no boat moves");
+        held = boat_look(held, Some(4), false, true);
+        assert_eq!(held, Some((4, false)), "it sails in");
+        held = boat_look(held, None, false, true);
+        assert_eq!(held, Some((4, false)), "arrived, the line not yet up");
+        held = boat_look(held, None, true, true);
+        assert_eq!(held, Some((4, true)), "the line about the boat");
+        held = boat_look(held, None, false, true);
+        assert_eq!(held, None, "the line closed: RED again");
+        assert_eq!(boat_look(Some((4, false)), None, false, false), None, "the script is over");
+        assert_eq!(boat_look(None, Some(4), false, false), None, "a boat that moves by no script");
+    }
 
     #[test]
     fn who_walked_up_in_a_script_is_framed_once_he_speaks() {
