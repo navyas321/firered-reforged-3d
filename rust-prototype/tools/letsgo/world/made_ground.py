@@ -226,6 +226,9 @@ def rock_field(zone):
             ring = {}
             for x, z in todo:
                 found = [f for n in near(x, z) if (f := out.get(n) if n in patch else source(*n))]
+                # FireRed draws a mass with top tiles and corner tiles: a cell that touches a top by a corner alone, rock between, is of it
+                found += [(tops[x + dx, z + dz], 'rock') for dx in (-1, 1) for dz in (-1, 1)
+                          if (x + dx, z + dz) in tops and (x + dx, z) in rock and (x, z + dz) in rock]
                 if found:
                     ring[x, z] = max(found, key=lambda f: (f[0], f[1] == 'rock', f[1]))
             out.update(ring)
@@ -987,11 +990,17 @@ def course_mesh(courses, wear):
                 # the camera looks north: a face that looks north is never seen, and its lip with it. The lip's own band is laid again,
                 # turned out on its crest, where Let's Go's strip shows on a north edge
                 top = max(p[1] for p in q)
+                # (a lip lies on a level crest alone: where one line ends lower, its point was thrown out by the difference)
+                crest = (q[2][0] - q[3][0], q[2][2] - q[3][2])      # the crest's line: the lip turns out at right angles to it
+                long_ = math.hypot(*crest)
                 if (role != 'course_cave' and band['course'] == len(made) - 1 and n[2] < 0 and -n[2] >= abs(n[0])
-                        and (1 - rows[0]['up']) * made[-1]['high'] <= LIP_BAND):
+                        and abs(q[2][1] - q[3][1]) < EDGE and long_ > EDGE and (1 - rows[0]['up']) * made[-1]['high'] <= LIP_BAND):
+                    out_ = (-crest[1] / long_, crest[0] / long_)
+                    if out_[0] * n[0] + out_[1] * n[2] < 0:
+                        out_ = (-out_[0], -out_[1])
                     flat = math.hypot(n[0], n[2])
-                    turned = [(round(p[0] + n[0] / flat * (top - p[1]), 4), round(top - (top - p[1]) * LIP_FALL, 4),
-                               round(p[2] + n[2] / flat * (top - p[1]), 4)) for p in q]
+                    turned = [(round(p[0] + out_[0] * (top - p[1]), 4), round(top - (top - p[1]) * LIP_FALL, 4),
+                               round(p[2] + out_[1] * (top - p[1]), 4)) for p in q]
                     for p in set(turned):
                         normals.setdefault(p, [n[0] / flat, 4.0, n[2] / flat])      # up and out, held to a side's limit below
                     lips.append((turned, rows, worn, along, made[band['course']], None))

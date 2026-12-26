@@ -4,6 +4,7 @@ import os
 import sys
 import re
 import json
+from pathlib import Path
 import math
 import struct
 import shutil
@@ -2010,6 +2011,25 @@ def test_a_small_thing_lies_on_the_holder_under_it_or_on_the_floor():
     assert made_furniture.lift(0x9B, (5, 2), zone, 0.8) == -0.8   # nothing under it: down to the floor
     assert made_furniture.lift(0x85, (5, 2), zone, 1.4) == 0      # a hung thing stays on its wall
     assert made_furniture.lacking([{"cell": [3, 2], "behavior": 0x9B}], {"furniture": [{"name": "made/cup01", "cells": [[5, 0]]}]}) == []
+
+
+def test_a_cup_on_a_cell_the_desk_s_top_does_not_reach_stands_on_the_desk_beside_it(monkeypatch):
+    """Cinnabar's Lab: a desk's box took in the chair's cell beside it, and the cup hung at desk height over the chair's seat."""
+    class Fake:
+        low, size, wide = {'cup': 0.65}, {}, {}
+
+        def part(self, zone, word, one=False):
+            return 'cup', [], 0.3, False
+
+    top = [((0.0, 0.67, 1.0), (1.0, 0.67, 1.0), (1.0, 0.67, 2.0)), ((0.0, 0.67, 1.0), (1.0, 0.67, 2.0), (0.0, 0.67, 2.0))]      # over cell (0, 1) alone
+    monkeypatch.setattr(make_zone, 'furniture_faces', lambda model, origin: iter(top))
+    zone = {'zone': 'made', 'origin': [0, 0], 'cells': ['...', '.#.', '...'], 'furniture': [{'name': 'made_obj/desk02', 'cells': [[0, 1], [1, 1]]}]}
+    cup = [('act', {'cell': [1, 1], 'behavior': 0x9B})]
+    out, _ = make_zone.make_things(cup, zone, {'materials': []}, None, None, Fake(), 'nowhere', print)
+    assert [(p['model'], p['at']) for p in out] == [('cup', [0.75, 0.0, 1.5])]      # the nearest spot the desk's top holds it whole
+    monkeypatch.setattr(make_zone, 'furniture_faces', lambda model, origin: iter([]))
+    out, _ = make_zone.make_things(cup, zone, {'materials': []}, None, None, Fake(), 'nowhere', print)
+    assert [p['at'] for p in out] == [[1.5, 0.0, 1.5]], 'no surface read anywhere: it stays where FireRed has it'
 
 
 def test_firered_s_computer_is_the_centers_pc_on_its_desk_at_their_own_size():
@@ -4862,6 +4882,25 @@ def test_a_thick_cave_wall_carries_boulders_along_its_middle():
     assert rows and all(3 <= r['at'][0] - 0.5 <= 10 and 3 <= r['at'][2] - 0.5 <= 10 for r in rows)
 
 
+def test_a_cave_s_rock_row_is_one_of_let_s_go_s_rocks_not_a_block():
+    """Cerulean Cave 2F: the rocks round a thing FireRed keeps behind rocks stood as nine plain boxes."""
+    asked = []
+
+    class Pieces:
+        low = {}
+
+        def boulder(self, source, n):
+            asked.append(source)
+            return 'pieces/b.glb', set(), 1.0, False
+
+        def part(self, source, name):
+            asked.append(source)
+            return 'pieces/b.glb', set(), 1.0, False
+    zone = dict(zone='t004d0102', kind='cave', source=dict(pack='t004d01/t004d0102_00'), cells=['...'] * 3, heights=[[0] * 3] * 3)
+    out, _ = make_zone.made_blocked([dict(cell=[1, 1], what='rock')], zone, Pieces(), print)
+    assert asked and [r['model'] for r in out] == ['pieces/b.glb']
+
+
 def test_a_cave_course_s_crest_wears_the_top_s_own_rim(tmp_path):
     """The donor's foot material up to the seam, the upper one above it with the rim at the crest: the piece's rim layer is the upper one's."""
     names = ('cliff_grd002', 'cliff_grd004')
@@ -5104,8 +5143,9 @@ def test_a_shut_cell_of_a_place_of_let_s_go_s_wears_that_place_s_own_wall(monkey
     for name, (kind, material) in wanted.items():
         for source in (dict(pack='p'), dict(room='r/r_00')):
             zone = dict(zone=name, kind=kind, cells=['.....', '..#..', '.....'], source=source)
-            # (a cave's WALL row is Let's Go's own boulders since design 12-25, D-1891, no box: its other rows still wear the place's own)
-            rows, files = make_zone.made_blocked([dict(cell=[2, 1], what='rock' if kind == 'cave' else 'wall')], zone, Pieces(), print)
+            # (a cave's WALL and ROCK rows are Let's Go's own boulders, design 12-25, D-1891, and Cerulean Cave's nine boxes of 12-26: what
+            # still takes a block there wears the place's own)
+            rows, files = make_zone.made_blocked([dict(cell=[2, 1], what='made_rock' if kind == 'cave' else 'wall')], zone, Pieces(), print)
             assert [r['model'] for r in rows] == ['pieces/%s-%s.glb' % (name, material)] and 'a.png' in files, name
     made = dict(zone='path', kind='route', cells=['.....', '..#..', '.....'])
     rows, _ = make_zone.made_blocked([dict(cell=[2, 1], what='wall')], made, Pieces(), print)
@@ -5332,17 +5372,25 @@ def test_navel_rock_wears_the_cave_s_pieces_under_a_grey_stone_s_picture(tmp_pat
     assert at('kept') == (10, 20, 60, 255)
 
 
-def test_grass_on_bare_stone_lies_in_the_brown_ground_and_stands_its_tufts(monkeypatch):
-    """Mt. Ember (37..39,10): FireRed's three grass cells wore the mountain dress's floor, Victory Road's cave floor, grey with no grass."""
+def test_grass_on_a_mountain_lies_on_let_s_go_s_lawn_and_stands_its_tufts(monkeypatch):
+    """Mt. Ember: FireRed's grass cells wore the mountain dress's floor (grey cave stone); then, on the reading that they are grass on bare stone,
+    the place's brown ground, and the tufts stood on bare earth. FireRed's own tiles draw them as green lawn (only its paths are bare): they wear
+    the routes' lawn."""
     with open(make_zone.DRESS, encoding='utf-8') as f:
-        entry = json.load(f)['kinds']['mountain']
+        table = json.load(f)
+    entry = table['kinds']['mountain']
     assert entry['tuft']['from'] == 'road003'
-    assert entry['tuft']['material'] == 'grass08_3_com'      # a material of road003's own: any other name stands no tuft and says nothing
-    monkeypatch.setattr(make_zone, 'edge_source', lambda *a: None)
+    assert entry['lawn'] == dict(zip(('from', 'material'), (table['kinds']['route']['from'], table['kinds']['route']['floor'])))
+    lawn = dict(materials=[dict(name='grass01_com_soil01_com')])
+    monkeypatch.setattr(make_zone, 'edge_source', lambda r, w, k, asked: (lawn, 'settings', 'textures') if asked.get('material') == entry['lawn']['material'] else None)
     monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [('brown', {'rock': (3, None, 1.0)})])
     monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: (None, None, 'falls'))
+    monkeypatch.setattr(make_zone, 'material_of', lambda model, name: 0 if model is lawn and name == entry['lawn']['material'] else None)
+    monkeypatch.setattr(make_zone, 'worn_of', lambda world, model, settings, texdir, found: ('green', 7, 0.5))
+    monkeypatch.setattr(make_zone, 'let_go', lambda source: None)
+    monkeypatch.setattr(make_zone.made_land, 'sample', lambda model, wanted: ('uv', 'rows'))
     worn = make_zone.ground_wear('romfs', 'world', 'work', entry, dict(edges={}))
-    assert [(d, w['grass']) for d, w in worn if 'grass' in w] == [('brown', (3, None, 1.0))]
+    assert [(d, w['grass']) for d, w in worn if 'grass' in w] == [('green', (7, 'rows', 0.5))]
     zone = dict(zone='isle', kind='route', cells=['.....'], floor=['rgggr'], floor_kinds={'g': 'grass', 'r': 'rock'})
     out = make_zone.dressed(zone, dict(floor={'ground': 'g'}, wall='w', tuft=('t', 0.01)), ground=False)
     assert sorted(int(r['at'][0]) for r in out if r['model'] == 't') == [1, 1, 2, 2, 3, 3]
@@ -5563,6 +5611,17 @@ def test_no_rock_or_wall_piece_stands_on_a_harbour_hall_s_deck():
     assert town['walls'][2] == '    www  ', 'the zone read is not changed'
 
 
+def test_a_worker_of_a_run_on_several_processes_lays_the_harbour_hall_too(tmp_path):
+    """One Island, Five Island, Birth Island: a world run on several processes read its zones anew in each worker, without the hall's marks, so
+    no hall was a deck: the ferry house's frame lay on the water, and Treasure Beach's lawn and rocks stood through the house."""
+    town = dict(zone='isle', kind='town', width=9, height=3, cells=['~~~~.~~~~', '~~~~.~~~~', '~~~~###~~'],
+                doors=[dict(cells=[[4, 1]], to='isle_harbor', dir='south')], joins=[])
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'isle.json').write_text(json.dumps(town))
+    worker = make_zone.Maker(None, str(tmp_path), str(tmp_path), {}, {}, None)
+    assert worker.zones['isle'].get('hall_deck') == [[x, 2, 0] for x in (4, 5, 6)]
+
+
 def test_a_way_down_takes_let_s_go_s_short_ladder_and_a_way_up_its_tall_one(tmp_path, monkeypatch):
     """A down ladder was the donor's up ladder sunk by the pit: posts 2.2 cells over the hole at Navel Rock. Let's Go's own stand 0.47 over it."""
     def upright(x, high):
@@ -5621,6 +5680,26 @@ def test_the_tower_floors_statues_are_let_s_go_s_own():
     assert not [r for r in rows if r.get('rule') == 'column']
     assert [(r['cells'][0], r['cells'][1], r['from']) for r in rows if r.get('part') == 'statue01'] == [(x, z, 't009r0201') for x in (3, 9, 15) for z in (10, 14)]
     assert [furnished['trainer_tower_%df' % n] for n in range(2, 9)] == ['trainer_tower_1f'] * 7
+
+
+def test_no_room_hangs_the_game_corner_s_torn_poster():
+    """The Game Corner's poster_03 and poster_04 are a poster torn to white scraps (their picture's cell is mostly clear): a room of ours takes
+    one of the whole ones."""
+    rooms = json.loads((Path(make_zone.__file__).parent / 'dress.json').read_text(encoding='utf-8'))
+    hung = []
+
+    def walk(node, at):
+        if isinstance(node, dict):
+            if node.get('from') == 't007r0601' and str(node.get('part', '')).startswith('poster_'):
+                hung.append((at, node['part']))
+            for key, value in node.items():
+                walk(value, key)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value, at)
+
+    walk(rooms, '')
+    assert hung and not [h for h in hung if h[1] in ('poster_03', 'poster_04')], hung
 
 
 @pytest.mark.parametrize("kind", ["round_table", "table", "display_stand", "stone_stand"])
@@ -5701,3 +5780,21 @@ def test_reading_the_panes_streak_from_the_top_is_said_by_a_switch_of_its_own(tm
     tex = folder(tmp_path / 'tex', **{s.lower(): (10 + 20 * i, 240, 239, 255) for i, s in enumerate(slots)})
     j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
     assert j['materials'][0]['extras']['lg'].get('streak_from_top') == (1 if switch else None)
+
+
+def test_the_trainer_tower_s_computers_stand_on_a_counter():
+    """A thing that FireRed sets on its counter has a counter under it: the lobby's two counter parts stop short of the gap's computer."""
+    with open(os.path.join(os.path.dirname(__file__), 'dress.json'), encoding='utf-8') as fh:
+        rows = json.load(fh)['furnished']['trainer_tower_lobby']
+    def cells(row):
+        x, z, w, d = row['cells']
+        return {(cx, cz) for cx in range(x, x + w) for cz in range(z, z + max(d, 1))}
+    counter = set()
+    for row in rows:
+        if row.get('rule') == 'counter' or str(row.get('part', '')).startswith('bm_counter'):
+            counter |= cells(row)
+    for row in rows:
+        if row.get('part') == 'pc01_':
+            assert cells(row) <= counter, row
+    # FireRed's counter is shut from end to end of the row the computer stands in (cells 7, 8 and 11 of row 10 too).
+    assert {(x, 10) for x in (7, 8, 11)} <= counter

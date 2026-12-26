@@ -123,6 +123,20 @@ def rims(world, name, zone, cells):
     return {c for c, ns in beside.items() if c in own and any(own[c][1] - level[n] >= LEVEL for n in ns)}
 
 
+def on_ground(world, name, zone, cells):
+    """`zone` with the height of each of `cells` raised to the ground Let's Go's own model of the zone `name` draws there: a shut cell's
+    height is 0, and a block stood at it under a ledge that draws higher was buried. `zone` itself where the place has no model of its own."""
+    glb = os.path.join(world, 'models', name + '.glb')
+    if 'heights' not in zone or not os.path.isfile(glb):
+        return zone
+    own = tops(parts(glb), set(cells))
+    heights = [list(row) for row in zone['heights']]
+    for x, z in cells:
+        if (x, z) in own:
+            heights[z][x] = max(heights[z][x], round(own[x, z][1] * 100))
+    return dict(zone, heights=heights)
+
+
 def cells(world, name, zone, rows, solid, own=True):
     """The unseen shut cells of the zone `name`, in reading order: `rows` its placed pieces, `solid` its stand.solids, `own` whether it has a
     model of its own (models/<name>.glb)."""
