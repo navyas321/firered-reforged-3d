@@ -349,6 +349,12 @@ impl World {
 
     /// The cell a script's `setmetatile` sets: on a laid place only a cell the layer names.
     pub fn script_cell(&self, place: &str, at: Cell) -> Option<Cell> {
+        // The made Mansion's shutters are not FireRed's walls: its switch scripts (the statues' eyes too) write no cell the layer
+        // does not name outright, though a statue's cell is known as its sign's.
+        if let Some(laid) = self.laid.as_ref().filter(|laid| laid.switch_flag(place).is_some()) {
+            let mut named = laid.layers.iter().filter(|l| l.firered == place).flat_map(|l| &l.named);
+            return named.find(|n| Cell(n[0], n[1]) == at).map(|n| Cell(n[2], n[3]));
+        }
         match self.laid.as_ref().and_then(|laid| laid.known.get(place)) {
             Some(known) => known.iter().find(|(from, _)| *from == at).map(|(_, to)| *to),
             None => Some(at),
@@ -362,7 +368,27 @@ impl World {
     }
 }
 
+/// FLAG_POKEMON_MANSION_SWITCH_STATE (flags.h): the one switch of FireRed's Mansion, and the 1F switch of the made one.
+pub const MANSION_SWITCH: u16 = 0x26c;
+
+/// The flag of the switch of a Mansion floor in the made house, where each floor's statues turn its own shutters.
+pub fn mansion_switch_flag(place: &str) -> Option<u16> {
+    let own = |name| Some(crate::game_flags::id(name));
+    match place {
+        "pokemon_mansion_1f" => Some(MANSION_SWITCH),
+        "pokemon_mansion_2f" => own("FLAG_GAME_MANSION_2F"),
+        "pokemon_mansion_3f" => own("FLAG_GAME_MANSION_3F"),
+        "pokemon_mansion_b1f" => own("FLAG_GAME_MANSION_B1F"),
+        _ => None,
+    }
+}
+
 impl Laid {
+    /// What FireRed's one switch flag means on `place`: the floor's own, on a laid Mansion floor.
+    pub fn switch_flag(&self, place: &str) -> Option<u16> {
+        mansion_switch_flag(place).filter(|_| self.holds(place))
+    }
+
     /// Where one stands to use the PC at `cell` of `place`, where the layer says.
     pub fn pc_from(&self, place: &str, cell: Cell) -> Option<Cell> {
         self.layers.iter().filter(|l| l.firered == place).filter_map(|l| l.pc.as_ref()).find(|pc| pc.cell == cell).and_then(|pc| pc.from)
@@ -997,16 +1023,6 @@ fn stand_things(map: &mut Map, layer: &Layer) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether the zone's way `out` of `place` goes back up a way FireRed has in one direction only: FireRed takes one from there to
-/// `place` at the very cell the way arrives on, and no warp of `place` FireRed takes leads back.
-fn only_lands(place: &Map, out: &crate::Warp, present: &World, layers: &[Layer]) -> bool {
-    let Some(from) = present.maps.iter().find(|m| m.id == out.map) else { return false };
-    !place.warps.iter().any(|w| w.map == from.id && place.fires(w))
-        && from.warps.iter().any(|w| {
-            w.map == place.id && from.fires(w) && layers.iter().filter(|l| l.firered == from.id).any(|l| l.cells.get(&event("warp", w.at)) == Some(&out.to))
-        })
-}
-
 /// A made cell holds one warp. A door of the zone's can be two cells wide with one of them the made door's cell (Silph Co.'s 10th
 /// floor: the stairs' and the lift's), and the first warp of a cell is the one taken: the zone's door gives that cell up and keeps
 /// its others. A way that stands on this cell alone is left.
@@ -1614,16 +1630,6 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
             (map.spawn, std::mem::take(&mut map.tiles), std::mem::take(&mut map.cells), std::mem::take(&mut map.behaviors), std::mem::take(&mut map.encounter_types));
         (new.warps, new.door_faces, new.connections, new.joined, new.heights) =
             (std::mem::take(&mut map.warps), std::mem::take(&mut map.door_faces), std::mem::take(&mut map.connections), std::mem::take(&mut map.joined), std::mem::take(&mut map.heights));
-        // A way FireRed only brings one in by takes nobody back (the Mansion: FireRed drops from 3F, Let's Go climbs there by a ladder).
-        for i in (0..new.warps.len()).rev() {
-            if only_lands(place, &new.warps[i], present, &laid.layers) {
-                new.warps.remove(i);
-                if i < new.door_faces.len() {
-                    new.door_faces.remove(i);
-                }
-            }
-        }
-        new.warps.iter_mut().enumerate().filter(|(_, w)| w.source_index != LANE).for_each(|(i, w)| w.source_index = i);
         new.arenas = std::mem::take(&mut map.arenas);
         // (and Let's Go's own cameras of its parts: their boxes are of the zone's cells)
         new.cameras = std::mem::take(&mut map.cameras);
@@ -1847,26 +1853,30 @@ mod tests {
         assert_eq!(whole.cameras.iter().map(|c| c.area).collect::<Vec<_>>(), [[2., 0., 3., 1.], [5., 3., 6., 4.]]);
     }
 
+    #[test]
+    fn the_switch_scripts_write_no_cell_on_a_laid_floor() {
+        let (zones, _, mut present) = made();
+        let floor = "pokemon_mansion_2f";
+        // The statue's sign is on the cell the script turns its eyes on.
+        let layers: Vec<Layer> = serde_json::from_value(json!([
+            {"zone": "mt", "firered": floor, "cells": {"sign:5,4": [0, 3]}, "named": [[8, 0, 3, 3]]}
+        ])).unwrap();
+        present.maps = serde_json::from_value(json!([place(floor, json!([]), json!([]))])).unwrap();
+        present.respawns.clear();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let data = crate::field::Data::source();
+        let mut state = crate::core::State::new(&crate::core::Data::source(), 42, 1234);
+        for _ in 0..2 {
+            let cells = crate::field::tests::press_statue(&data, &mut state, "PokemonMansion_2F_EventScript_Statue", None);
+            assert!(cells.len() > 8, "FireRed's script ran: {cells:?}");
+            assert_eq!(cells.iter().filter(|&&c| world.script_cell(floor, c).is_some()).collect::<Vec<_>>(), Vec::<&Cell>::new(), "no cell of the switch");
+        }
+        assert_eq!(world.script_cell(floor, Cell(8, 0)), Some(Cell(3, 3)), "a cell the layer names is still set");
+    }
+
     fn laid_world() -> World {
         let (zones, layers, present) = made();
         lay(zones, layers, &present, &HashMap::from([("mh".to_owned(), Cell(3, 1))]), &HashMap::new()).unwrap()
-    }
-
-    /// D-1961, the Mansion's ladder: FireRed only drops one from the house into the town, so the town's way up to where the drop
-    /// begins takes nobody anywhere; with a way of FireRed's own back it stands.
-    #[test]
-    fn a_way_firered_only_brings_one_in_by_takes_nobody_back() {
-        for both_ways in [false, true] {
-            let (zones, layers, mut present) = made();
-            let warp = |x: i32, map: &str| crate::Warp { at: Cell(x, 0), map: map.into(), to: Cell(0, 0), source_index: 0, to_indoor: None };
-            present.maps[1].warps = vec![warp(9, "town")];
-            present.maps[1].behaviors[9] = 0x66;
-            present.maps[0].warps = if both_ways { vec![warp(8, "house")] } else { Vec::new() };
-            present.maps[0].behaviors[8] = 0x66;
-            let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
-            assert_eq!(world.map("town").warps.iter().any(|w| w.map == "house"), both_ways, "the way up");
-            assert!(world.map("house").warps.iter().any(|w| w.map == "town"), "the drop stays");
-        }
     }
 
     /// D-1666 (the Centers' upper floors): a place no zone holds is not in the game, no way leads to it, and the log names both.
