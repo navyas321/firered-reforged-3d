@@ -5004,7 +5004,7 @@ def idle(world, zone, taken):
         layer = json.load(f)
     if not any(each.get('firered') for each in [layer] + layer.get('also', [])):
         return set()
-    return {s['id'] for s in zone.get('spots', []) if str(s.get('model', '')).startswith(('iaigiri_tree', 'kairiki_rock'))
+    return set(layer.get('lifted', ())) | {s['id'] for s in zone.get('spots', []) if str(s.get('model', '')).startswith(('iaigiri_tree', 'kairiki_rock'))
             and s['id'] not in taken and zone['cells'][s['cell'][1]][s['cell'][0]] != '#'}
 
 

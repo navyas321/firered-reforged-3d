@@ -340,3 +340,11 @@ def test_a_gate_s_cells_matched_onto_a_stair_fire_red_leaves_open_are_set_off_it
     assert [5, 2] not in got[0]["cells"] and len(got[0]["cells"]) == 4
     own = gates.lay({c: {1} for c in piece}, [list(n) for n in named], zone, set(piece), kept=[((21, 20), (5, 2))])
     assert own == gates.lay({c: {1} for c in piece}, [list(n) for n in named], zone, set(piece)), "a door among FireRed's own cells moves no gate"
+
+
+def test_only_a_room_s_shutter_no_gate_wears_is_lifted():
+    door = shutter("z:object:4", (28, 15))
+    town = dict(shutter("z:object:5", (3, 3)), model="town002_gym_door01.gfbmdl")
+    zone = {"kind": "room", "spots": [shutter("z:object:3", (15, 8)), door, town]}
+    assert gates.lifted(zone, [{"spot": "z:object:3"}]) == ["z:object:4"]
+    assert gates.lifted(dict(zone, kind="town"), []) == []

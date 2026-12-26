@@ -320,6 +320,13 @@ def posts(tiles, named, piece, to, ground, walked):
                 break
 
 
+def lifted(zone, gated):
+    """A room's shutters of Let's Go's that no gate wears: they stand open for good (the maker stands none)."""
+    worn = {g.get("spot") for g in gated}
+    return [s["id"] for s in zone.get("spots", []) if zone.get("kind") == "room" and s["kind"] == "object" and "door01" in str(s.get("model"))
+            and "gym_door" not in str(s.get("model")) and s.get("conditioned") and s["id"] not in worn]
+
+
 def seen_and_shut(layer, zone):
     """What a gate state shows against what it shuts, the statues' flag off and on: [("unseen", cell)] a shut cell under no drawn piece,
     [("walked through", spot, cell)] a drawn shutter over a walked cell, [("wall", cell)] a wall of ours beside a gate's doorway."""
