@@ -1284,6 +1284,45 @@ def water_of(romfs, area, work):
     return out
 
 
+def lights_ended(model, settings, texdir, ends):
+    """`model` with the light it lays flat on the floor cut where the floor ends southward: `ends` {column: edge} in cells of the area's frame.
+    What reached past the front wall lay over the dark outside (the Mansion's window light); a column with no floor keeps its light. `model`
+    itself where no light reaches that far."""
+    def lays_light(index):
+        source, said_ = model['materials'][index], settings[index]
+        first = next((m['picture'] for m in said_['maps'] if m['slot'] == 'Texture01' and m['picture']), None)
+        return ((source['shader'] or '').startswith('FieldObjectShader') and said(said_, 'values').get('BlendMode', 0) == 5 and first
+                and is_light_patch(os.path.join(texdir, first + '.png')))
+    meshes, groups, changed = list(model['meshes']), [], False
+    for group in model['groups']:
+        mesh, bone = model['meshes'][group['mesh']], group['bone']
+        lit, rest, cols = [], [], None
+        for poly in mesh['polys']:
+            if poly['faces'] and lays_light(poly['material']):
+                cols = cols or gf2glb.decoded(mesh)[1]
+                at = [tuple(c / UNITS for c in placed(model['bones'], bone, cols[0][v][:3])) for v in poly['faces']]
+                across = range(math.floor(min(p[0] for p in at)), math.ceil(max(p[0] for p in at)))
+                south = max(p[2] for p in at)
+                if max(p[1] for p in at) < 0.1 and any(south > ends.get(x, south) for x in across):
+                    lit.append((poly, across, south))
+                    continue
+            rest.append(poly)
+        if not lit:
+            groups.append(group)
+            continue
+        changed = True
+        if rest:
+            meshes.append(dict(mesh, polys=rest))
+            groups.append(dict(group, mesh=len(meshes) - 1))
+        for poly, across, south in lit:
+            for x in across:
+                cut = cut_to_box(dict(mesh, polys=[poly]), model['bones'], bone, (x, -10000.0, 1, ends.get(x, south) + 10000.0))
+                if cut:
+                    meshes.append(cut)
+                    groups.append(dict(group, mesh=len(meshes) - 1))
+    return dict(model, meshes=meshes, groups=groups) if changed else model
+
+
 def cut_to_box(mesh, bones, bone, box):
     """`mesh` with its triangles cut at `box` (x0, z0, width, height in cells, as part `bone` stands them): what lies inside stays, a
     triangle that crosses a side is cut there, its new corners' attributes between the two they lie between. None when nothing is inside."""
@@ -2000,7 +2039,8 @@ def free_place(cells, covers, want, taken, from_z=None):
 
 
 FERRY_LEAST = 0.6      # the ferry house is never drawn smaller than this of Let's Go's own (SIZES' least)
-FERRY_SINK = 2.4       # and stands this far under the water (cells at its full size): its roof alone above, FireRed's roof over the sea
+FERRY_SINK = 3.2       # and stands this far under the water (cells at its full size): its roof alone above, FireRed's roof over the sea,
+                       # low enough that it covers no more than the shins of who walks the pier north of it (32 degrees down)
 WAYS = dict(north=(0, -1), south=(0, 1), west=(-1, 0), east=(1, 0))      # the way an arrow door is walked through
 
 
@@ -2061,7 +2101,8 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             at_z = z + 1 + size * (covers[3] - 0.5)
             # on the water, not at the pier's height: the cells under it are water (sunk)
             height = heights[max(c[1] for c in foot)][x] / UNITS if heights else 0.0
-            sea = [heights[v][u] for a, b in foot for u, v in ((a + 1, b), (a - 1, b), (a, b + 1))
+            # two cells round, as rocks and the pier's end cells can lie between the hall and the water (One Island)
+            sea = [heights[v][u] for a, b in foot for u, v in ((a + i, b + j) for i in range(-2, 3) for j in range(0, 3))
                    if 0 <= v < len(zone.get('cells', [])) and 0 <= u < len(zone['cells'][v]) and zone['cells'][v][u] == '~'] if heights else []
             height = min(sea) / UNITS if sea else height
             rows.append(dict(model=uri, at=[round(at_x, 4), round(height + (lift - FERRY_SINK) * size, 4), round(at_z, 4)], turn=180, scale=[size, size, size], house=door['id']))
@@ -4980,6 +5021,10 @@ class Maker:
                             waters[area] = water_of(romfs, area, work)
                         cut = water_boxes(zones, name) if zones[name].get('kind') in skirt.OUTDOOR else [boxes[name]]
                         whole, wears = with_water(own, materials, texdir, waters[area], cut[0], cut[1:])
+                    if zones[name].get('kind') == 'room':
+                        x0, z0 = boxes[name][:2]      # each column's floor ends under its last walked cell
+                        ends = {x0 + x: z0 + z + 1 for z, row in enumerate(zones[name].get('cells', ())) for x, c in enumerate(row) if c == '.'}
+                        whole = lights_ended(whole, wears, texdir, ends)
                     if zones[name].get('kind') == 'town' and not any('~' in row for row in zones[name].get('cells', ())):
                         watered = drawn_water(zones[name], list(triangles(whole, zones[name]['origin'])), whole)
                         if watered is not zones[name]:
