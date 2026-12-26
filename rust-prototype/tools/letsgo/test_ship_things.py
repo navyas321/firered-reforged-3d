@@ -48,6 +48,13 @@ def test_the_liner_is_eight_cells_long_its_bow_west(monkeypatch):
     assert max(info['size']) == pytest.approx(8.0)
 
 
+def test_the_ferry_s_water_line_is_under_its_lowest_porthole():
+    """One model stands at every harbour and at Cinnabar: its root on the water, so its line alone says whether the portholes are over it
+    (BUG-5e1a7b96: at 0.3 up the model, over the lowest row, she read as sinking). The lowest porthole of Let's Go's hull is 0.22 cells up."""
+    sink = next(s for n, _, _, s in things.SHIPS if n == 'ferry')
+    assert 0 < -sink < 0.22 - 0.05, "the line a hand under the portholes, the hull's foot in the water"
+
+
 def test_the_game_asks_for_the_models_the_maker_makes():
     """The two screens' ship and the SEAGALLOP's boat are named by the keys the maker writes them under."""
     def named(source, name):
