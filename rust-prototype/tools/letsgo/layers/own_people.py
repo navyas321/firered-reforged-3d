@@ -6,6 +6,7 @@ import json
 import os
 import re
 
+import alias
 import anchors
 
 STEPS = ((1, 0), (-1, 0), (0, 1), (0, -1))
@@ -137,8 +138,9 @@ def _on_the_sea(place, at):
     return bool(terrains) and 0 <= at[0] < len(place["tiles"][0]) and 0 <= at[1] < len(place["tiles"]) and terrains[at[1] * len(place["tiles"][0]) + at[0]] == 2
 
 
-def lay_place(people, place, layer, zone, arrivals):
-    """Writes `layer`'s cells for `people` (rows of own-scenes.json on this place). -> {local id: cell} of those it could not stand."""
+def lay_place(people, place, layer, zone, arrivals, told=None):
+    """Writes `layer`'s cells for `people` (rows of own-scenes.json on this place). -> {local id: cell} of those it could not stand.
+    `told`: {local id: the made cell the zone's rows file gives one of ours}."""
     known = known_of(place, layer)
     walk, seen, taken = _ground(layer, zone, arrivals)
     water = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "~" and _inside(layer, (x, z))}
@@ -153,7 +155,7 @@ def lay_place(people, place, layer, zone, arrivals):
     before, full = _before(place, layer), taken
     for group in groups.values():
         first = group[0]
-        start = plan_cell(known, tuple(first["at"])) or min(seen or {(0, 0)})
+        start = tuple((told or {}).get(first["local_id"]) or plan_cell(known, tuple(first["at"])) or min(seen or {(0, 0)}))
         off = [(p["at"][0] - first["at"][0], p["at"][1] - first["at"][1]) for p in group]
         ground = TRUCK_GROUND if first["script"] == PUSHED else []  # what the truck's own picture covers, shut as FireRed's is
         # our own desk is a desk of the zone's own: its parts on the desk, the one who sits at it on the floor beside, as in FireRed
@@ -242,12 +244,14 @@ def lay(world, maps, table=TABLE):
     for name, data in files.items():
         for layer in [data] + data.get("also", []):
             by_place[layer["firered"]].append((name, layer))
+    said = alias.read().files      # a floor Let's Go's puzzle works names no script cell to measure from: the rows file gives ours their cell
     report, touched = [], set()
     for place_id, people in sorted(ours.items()):
         if place_id not in maps or place_id not in by_place:
             continue
         for (name, layer), mine in halves(people, maps[place_id], by_place[place_id]):
-            left = lay_place(mine, maps[place_id], layer, zones[layer["zone"]], arrivals)
+            told = said.get(layer["zone"], {}).get("puzzle", {}).get("ours", {})
+            left = lay_place(mine, maps[place_id], layer, zones[layer["zone"]], arrivals, {int(k): v for k, v in told.items()})
             touched.add(name)
             report += ["own people: %s: %d has no floor to stand on" % (place_id, i) for i in sorted(left)]
     for name in touched:

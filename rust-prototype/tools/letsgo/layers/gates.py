@@ -384,6 +384,22 @@ def seen_and_shut(layer, zone):
     return sorted(set(out), key=str)
 
 
+def lets_go(zone, puzzle, tiles, named):
+    """(gates, named) of a floor Let's Go's own puzzle works (the rows file's `puzzle`, D-1971): one gate on each of the zone's shutters,
+    on its doorway, held by the floor's flag; open at a new game where `open_at_rest` names it. No cell FireRed's scripts set (`tiles`) is
+    named, so they write none."""
+    ground = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c in ".~"}
+    out = []
+    for s in zone["spots"]:
+        way = doorways([s], ground)
+        if not way:
+            continue
+        shut = s["id"] not in puzzle["open_at_rest"]
+        out.append({"cells": [list(c) for c in sorted(way[0], key=lambda c: (c[1], c[0]))], "model": s["model"], "spot": s["id"], "at": s.get("at"),
+                    "turn": s.get("turn", 0), "opens": [{"flag": puzzle["flag"], "set": shut}], "shut": shut, "letsgo": True})
+    return sorted(out, key=lambda g: (g["cells"][0][1], g["cells"][0][0])), [n for n in named if (n[0], n[1]) not in tiles]
+
+
 def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watched=(), said=None, kept=()):
     """`tiles`: {FireRed cell: the shut bits scripts set there}; `named`: [[FireRed x, y, zone x, z]]; `walked`: FireRed's walked cells.
     `kept`: [(FireRed cell, zone cell)] of doors and stairs: a gate lies over one only if the cell is its own in FireRed.

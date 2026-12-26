@@ -370,6 +370,8 @@ def part(maps, zones, layers):
             continue
         floor = ground(zone, layer)
         gates = layer.get("gates", [])
+        if any(g.get("letsgo") for g in gates):      # Let's Go's own rooms, by its own shutters
+            continue
         gated = {tuple(c) for g in gates for c in g["cells"]}
         start = floor - {tuple(c) for g in gates if g.get("shut") for c in g["cells"]}
         cells = {i: tuple(c) for i, c in layer["cells"].items()}
