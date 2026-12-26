@@ -2933,9 +2933,9 @@ pub(crate) mod tests {
                 Step::Host(Host::WaitMessage) => marks.push("waited"),
                 Step::Host(Host::DoFieldEffect(_)) => marks.push("machine"),
                 Step::Host(Host::WaitFieldEffect(_)) => marks.push("done"),
-                Step::Host(Host::Choice(Request::Multichoice { .. })) => state.events.var_set(0x800d, 0).unwrap(),
-                Step::Host(Host::Special { name, destination }) if name == "IsPlayerNotInTrainerTowerLobby" => state.events.var_set(destination.unwrap_or(0x800d), 1).unwrap(),
-                Step::Host(Host::Special { name, destination }) if name == "BufferUnionRoomPlayerName" => state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap(),
+                Step::Host(Host::Choice(Request::Multichoice { .. })) => { state.events.var_set(0x800d, 0).unwrap(); }
+                Step::Host(Host::Special { name, destination }) if name == "IsPlayerNotInTrainerTowerLobby" => { state.events.var_set(destination.unwrap_or(0x800d), 1).unwrap(); }
+                Step::Host(Host::Special { name, destination }) if name == "BufferUnionRoomPlayerName" => { state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap(); }
                 Step::Host(_) => {}
             }
         }
