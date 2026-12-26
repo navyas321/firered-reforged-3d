@@ -2614,13 +2614,46 @@ def coursed_cave(zone, dress):
     return zone.get('kind') == 'cave' and any('course_cave' in wear for _, wear in dress.get('ground') or ())
 
 
+WAY = dict(north=(0, -1), south=(0, 1), east=(1, 0), west=(-1, 0))
+PLANTS = 'tb'      # the walls' letters that wear a tree or a bush
+TRODDEN = ('path', 'sand', 'rock', 'plank')
+
+
+def way_cells(zone):
+    """{(x, z)}: the cells of every way out of `zone` (a door with a `dir`) and the one past each: no plant stands there."""
+    out = set()
+    for d in zone.get('doors', ()):
+        if d.get('dir'):
+            dx, dz = WAY[d['dir']]
+            out.update((x + dx * k, z + dz * k) for x, z in d['cells'] for k in (0, 1))
+    return out
+
+
+def way_open(zone):
+    """`zone` with its path run on to every way out: a way's cell of lawn whose cell before is trodden takes that ground. Two round
+    bushes across Berry Forest's way in, the path ending short of it, read as shut (BUG-5e1a7bc4)."""
+    floor, kinds = zone.get('floor'), zone.get('floor_kinds', {})
+    if not floor:
+        return zone
+    rows = [list(r) for r in floor]
+    for d in zone.get('doors', ()):
+        for x, z in d['cells'] if d.get('dir') else ():
+            dx, dz = WAY[d['dir']]
+            if 0 <= z - dz < len(rows) and 0 <= x - dx < len(rows[0]) and kinds.get(rows[z][x]) == 'grass' and kinds.get(rows[z - dz][x - dx]) in TRODDEN:
+                rows[z][x] = rows[z - dz][x - dx]
+    out = [''.join(r) for r in rows]
+    return zone if out == list(floor) else dict(zone, floor=out)
+
+
 def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     """(FORM.md, "Added zones") The pieces of a place Let's Go lacks: a floor piece in every cell that is not '#' or water, its floor kind's,
     and a wall piece in every '#' cell beside one by a side that is not `taken` (a building stands there). `dress`: {"floor": {floor kind: piece}, "wall": piece}.
     `busy`: cells where something stands or answers, which take no litter (`litter`). Without `ground` the place wears a made ground
     (made_ground.py): no floor piece and no lid; a path's cells that meet grass keep their edge tile, laid a hair over the made one."""
     cells, out = zone.get('cells', []), []
-    taken = set(taken) | made_ground.pier_heads(zone) | {(x, z) for x, z, _ in zone.get('hall_deck', ())}      # (a harbour hall's deck is pier: no wall piece)
+    # a way out takes no plant, neither the kind's own length nor its block: its cell and the one past it stay open lawn or path
+    open_ways = {(x, z) for x, z in way_cells(zone) if zone.get('walls') and 0 <= z < len(zone['walls']) and 0 <= x < len(zone['walls'][z]) and zone['walls'][z][x] in PLANTS}
+    taken = set(taken) | open_ways | made_ground.pier_heads(zone) | {(x, z) for x, z, _ in zone.get('hall_deck', ())}      # (a harbour hall's deck is pier: no wall piece)
     open_ = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# ~'}
     wet = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
@@ -5705,6 +5738,9 @@ class Maker:
                 placed_, used = placed_ + by_our_rule(things), used | theirs
                 zone = zones[name]
                 if not key and zone.get('cells'):      # a place Let's Go lacks: its floor and walls are pieces
+                    if way_open(zone) is not zone:
+                        zones[name] = zone = way_open(zone)
+                        write(os.path.join(world, 'zones', name + '.json'), json.dumps(zone).encode())
                     kind = dress_kind(zone)
                     if kind not in dresses:
                         dresses[kind] = kind_dress(romfs, world, work, kind) or plain_dress(world)
@@ -5815,6 +5851,8 @@ class Maker:
                     log('world: %s: %d cells behind our houses closed' % (name, len(shut_in)))
                 solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)      # D-1561
                 blind = unseen.cells(world, name, zone, placed_, solid, own=bool(key))      # a wall nobody sees is stood up
+                if zone.get('walls') and not key:      # a way out is no wall nobody sees: a hedge there shut it (BUG-5e1a7bc4)
+                    blind = [c for c in blind if tuple(c) not in way_cells(zone) or zone['walls'][c[1]][c[0]] not in PLANTS]
                 if blind:
                     rims = unseen.rims(world, name, zone, blind) if key else set()
                     ground = unseen.on_ground(world, name, zone, blind) if key else zone      # on a ledge, not under it
