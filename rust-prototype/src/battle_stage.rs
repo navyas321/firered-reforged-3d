@@ -2035,6 +2035,29 @@ pub(super) struct PathWho {
     pub lunge: f32,
 }
 
+/// The least height of any battle shot's eye over the arena's lawn, metres (a hand): from under it the grass covers the picture.
+const OVER_LAWN: f32 = 0.2;
+
+/// Where the camera stands for a shot whose eye is `eye`: on the arena no lower than the lawn allows (the aim stays). On the
+/// field the ground is the place's own, held elsewhere.
+fn over_lawn(eye: Vec3, on_field: bool) -> Vec3 {
+    if on_field {
+        eye
+    } else {
+        eye.with_y(eye.y.max(STAGE.y + OVER_LAWN))
+    }
+}
+
+#[test]
+fn no_shot_s_eye_lies_under_the_arena_s_lawn() {
+    // The eye the camera log showed after a hit: two hundredths under the floor.
+    let low = STAGE + Vec3::new(-1.86, -0.021, 0.73);
+    let up = over_lawn(low, false);
+    assert!(up.y >= STAGE.y + OVER_LAWN && (up.x, up.z) == (low.x, low.z), "{up:?}");
+    let high = STAGE + Vec3::new(0., 1.2, 3.);
+    assert_eq!((over_lawn(high, false), over_lawn(low, true)), (high, low));
+}
+
 /// The two keys of a look's path, (eye, look) each, fitted once when the look begins (BC-10 to BC-16). Key 0 is the side view (`side_pose`) for
 /// Contact, Travel and Self and the arc pose `main` for the others; key 1 is the class's own place, passed through `main_view` with the
 /// battlers it must show whole (in a double also breaking none of the side view's conditions: `others` are the bodies in the way), else
@@ -2220,7 +2243,7 @@ pub(super) fn camera(
             (push > 0.).then(|| ((STAGE + MAIN_EYE).lerp(aim, 0.5 * push), aim, CATCH_FOV_DEGREES.to_radians()))
         });
         if let Some((eye, look, fov)) = shot {
-            *camera.0 = Transform::from_translation(world(eye)).looking_at(world(look), Vec3::Y);
+            *camera.0 = Transform::from_translation(world(over_lawn(eye, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
             *camera.1 = Projection::Perspective(PerspectiveProjection { fov, near: 0.01, far: 600., ..default() });
             return;
         }
@@ -2269,7 +2292,7 @@ pub(super) fn camera(
                 fov = p.fov;
             }
             let (eye, aim) = kept_of(eye, aim, &drawn, &mons, kept_cards.as_ref());
-            *camera.0 = Transform::from_translation(world(eye)).looking_at(world(aim), Vec3::Y);
+            *camera.0 = Transform::from_translation(world(over_lawn(eye, battle_strip::in_world()))).looking_at(world(aim), Vec3::Y);
             *camera.1 = Projection::Perspective(PerspectiveProjection { fov, near: 0.01, far: 600., ..default() });
             return;
         }
@@ -2297,7 +2320,7 @@ pub(super) fn camera(
             let home = (layout.eye(), layout.aim());
             (shot.eye, shot.look) = o.view(frame, (shot.eye, shot.look), shot.fov.to_degrees(), &shown, &[], &[]).unwrap_or(home);
         }
-        *camera.0 = Transform::from_translation(world(shot.eye)).looking_at(world(shot.look), Vec3::Y);
+        *camera.0 = Transform::from_translation(world(over_lawn(shot.eye, battle_strip::in_world()))).looking_at(world(shot.look), Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: shot.fov, near: 0.05, far: 600., ..default() });
         return;
     }
@@ -2402,7 +2425,7 @@ pub(super) fn camera(
         let (eye, look) = home_on_field(state.outdoor.as_mut(), frame, home, &shown);
         let keep = to_keep(eye, look, &mons);
         let (eye, look) = kept_held(&mut state.kept, time.delta_secs(), eye, look, &drawn, &keep, kept_cards.as_ref());
-        *camera.0 = Transform::from_translation(world(eye)).looking_at(world(look), Vec3::Y);
+        *camera.0 = Transform::from_translation(world(over_lawn(eye, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: 0.05, far: 600., ..default() });
         return;
     }
@@ -2721,7 +2744,7 @@ pub(super) fn camera(
         );
         let _ = out.flush();
     }
-    *camera.0 = Transform::from_translation(world(eye)).looking_at(world(look), Vec3::Y);
+    *camera.0 = Transform::from_translation(world(over_lawn(eye, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
     let front = matches!(director.player.view, Some(super::battle_director::View::Front(_)));
     let away = if front { 1. } else { state.side_k.max(state.path.move_k).max(big.0) };
     let fov = battle_waiting::lens(clip.map(|p| p.fov), FOV_Y_DEGREES.to_radians(), away);
