@@ -1282,6 +1282,18 @@ pub fn solid_triangles(folder: &Path, drawn: &[(String, Cell)]) -> Vec<[[f32; 3]
     drawn.iter().flat_map(|(zone, by)| stood(folder, &drawing(folder, zone, *by).unwrap_or_default())).collect()
 }
 
+/// Each thing the drawn zones stand, with its solid faces: whether it is a zone's own model, where it stands, its triangles.
+pub fn solid_pieces(folder: &Path, drawn: &[(String, Cell)]) -> Vec<(bool, [f32; 3], Vec<[[f32; 3]; 3]>)> {
+    drawn
+        .iter()
+        .flat_map(|(zone, by)| {
+            let model = format!("models/{zone}.glb");
+            drawing(folder, zone, *by).unwrap_or_default().into_iter().map(move |p| (p.file == model, p))
+        })
+        .map(|(model, p)| (model, p.at, stood(folder, std::slice::from_ref(&p))))
+        .collect()
+}
+
 /// `solid_triangles` in two lots: Let's Go's (the zone's model and what it placed) and ours (RED hidden, D-1848: whose piece hides him).
 pub fn solid_lots(folder: &Path, drawn: &[(String, Cell)]) -> [Vec<[[f32; 3]; 3]>; 2] {
     let mut lots: [Vec<[[f32; 3]; 3]>; 2] = Default::default();
