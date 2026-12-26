@@ -1,0 +1,7 @@
+{
+  "id": "ice-toward-eye",
+  "areas": ["road010_2"],
+  "changes": "Route 10's ice effect is drawn as far nearer the eye as its file says",
+  "gains": "the effect as Let's Go lays it",
+  "at": "2.2.1"
+}

@@ -5934,8 +5934,10 @@ fn scene_maps_via(world: &firered_native_prototype::World, map: &str, via: &str,
 }
 /// The neighbour across the nearest border a player at `at` on `map` is within `AHEAD_FAR` tiles of; `held_via`'s own border is let go
 /// only beyond `AHEAD_FAR_DROP`.
-pub(super) fn border_ahead(world: &firered_native_prototype::World, map: &str, at: (i32, i32), held_via: Option<&str>) -> Option<String> {
-    nearest_border(world, map, at, held_via, &|via| if held_via == Some(via) { AHEAD_FAR_DROP } else { AHEAD_FAR })
+pub(super) fn border_ahead(world: &firered_native_prototype::World, map: &str, at: (i32, i32), held_via: Option<&str>, duration: u8) -> Option<String> {
+    // The line lies farther the faster he goes (design crossing-pause, card D): the files get the time a walk gives them.
+    let line = ahead_reach(AHEAD_FAR, duration);
+    nearest_border(world, map, at, held_via, &|via| if held_via == Some(via) { line + AHEAD_SWITCH } else { line })
 }
 /// The maps whose scene files are asked ahead for a player at `at` on `map`: those in view of the neighbour across the NEAREST border he is
 /// within its line of (`limit_for`: 16 to ask, 20 to let go, per border), not in view of `map`, that have scene files. Nothing indoors.
@@ -6113,7 +6115,7 @@ pub(super) fn rebuild(
     mut shift: ResMut<WorldShift>,
     kit: Res<models::Kit>,
     (mut clear, mut sun, mut roles, look): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>, Query<&mut models::Character>, Res<super::daynight_scene::DayLook>),
-    (field, session, residency, zones, server, stood): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, Option<Res<super::zone_scene::ZoneScenes>>, Res<AssetServer>, Query<(Entity, &super::zone_scene::Stood)>),
+    (field, session, residency, zones, server, stood): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, Option<Res<super::zone_scene::ZoneScenes>>, Res<AssetServer>, Query<(Entity, &super::zone_scene::Stood, Has<super::zone_scene::MadeAhead>)>),
     (mut trees, fade, mut ahead, mut scene_ahead, mut border_ahead): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>, ResMut<BorderAhead>),
 ) {
     let _slow = Slow::new("rebuild");
@@ -6381,11 +6383,15 @@ pub(super) fn rebuild(
     }
     // What stands of the made world is kept where it is still drawn; the rest of it goes.
     let mut standing: std::collections::HashMap<String, Vec<Entity>> = Default::default();
-    for (e, thing) in &stood {
+    let mut ahead: std::collections::HashSet<Entity> = Default::default();
+    for (e, thing, waits) in &stood {
         standing.entry(thing.0.clone()).or_default().push(e);
+        if waits {
+            ahead.insert(e);
+        }
     }
     if let (true, Some(zones)) = (zone, &zones) {
-        super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref(), &mut standing, s.game.position);
+        super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref(), &mut standing, &ahead, s.game.position);
     }
     for e in standing.into_values().flatten() {
         c.entity(e).despawn();
@@ -6700,8 +6706,9 @@ pub(super) fn animate(
         });
         rig.4 += (turn - rig.4) * (1. - (-4. * time.delta_secs().min(0.1)).exp());
         // Let's Go's own camera of the spot he stands on, where the place has one: our figures give way to it, eased over the step.
-        let boxed = made.and_then(|_| firered_native_prototype::riding::camera_in(&s.world.map(&s.game.map).cameras, s.game.position));
-        let wanted = boxed.zip(row).map_or([0.; 6], |(c, row)| box_adds(c, row, pitch - firered_native_prototype::riding::camera_pitch(p.pitch, Some(row)) - sky_pitch));
+        // (a box of two eyes slides between them as he walks it: by where he is drawn, not by the cell's step)
+        let boxed = made.and_then(|_| firered_native_prototype::riding::camera_in(&s.world.map(&s.game.map).cameras, s.game.position)).map(|c| c.seen(s.displayed.z + 0.5));
+        let wanted = boxed.zip(row).map_or([0.; 6], |(c, row)| box_adds(&c, row, pitch - firered_native_prototype::riding::camera_pitch(p.pitch, Some(row)) - sky_pitch));
         // (walking over a join is no cut: the camera eases from one box to the next)
         let snap = cut || rig.0.is_none() || rig.2 != s.game.map && !(shift.is_changed() && shift.0 != Vec3::ZERO);
         let part = if snap { 1. } else { 1. - (-8. * time.delta_secs().min(0.1)).exp() };
@@ -7585,7 +7592,7 @@ mod solid_camera_tests {
     fn a_spot_s_own_camera_takes_the_place_of_its_view() {
         use firered_native_prototype::riding::{camera_fov, PlaceCamera};
         let row = seen_as("a_house");
-        let spot = PlaceCamera { area: [0., 0., 4., 4.], eye: [0., 7., 7.], look: [1., 0.], fov: 35. };
+        let spot = PlaceCamera { area: [0., 0., 4., 4.], eye: [0., 7., 7.], look: [1., 0.], fov: 35., north: None };
         let [pitch, boom, fov, up, south, turn] = box_adds(&spot, row, 0.1);
         // (the eye is the file's from his feet: 6 up and 7 south of the point looked at, which is 1 above them)
         assert!((row.pitch + 0.1 + pitch - (6f32 / 7.).atan()).abs() < 1e-5, "the box's angle, whatever the room had added");
