@@ -80,7 +80,9 @@ pub(super) fn update(
         *visibility = if shown { Visibility::Inherited } else { Visibility::Hidden };
         present |= shown;
         if shown && field.departure.active() {
-            draw.water = Some(firered_native_prototype::ss_anne_scene::wake_effect(t.translation.to_array()));
+            let sea = scenery.zones.get(HARBOUR).and_then(|m| firered_native_prototype::world_zone::float_level(m, t.translation.x, t.translation.z));
+            let turn = t.rotation.to_euler(EulerRot::YXZ).0;
+            draw.water = Some(firered_native_prototype::ss_anne_scene::wake_effect(t.translation.to_array(), turn, sea.unwrap_or(t.translation.y)));
             draw.smoke = ship.1.map(|funnel| firered_native_prototype::ss_anne_scene::smoke_effect(t.transform_point(funnel).to_array()));
         }
     }
