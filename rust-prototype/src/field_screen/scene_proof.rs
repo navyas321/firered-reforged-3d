@@ -1685,7 +1685,7 @@ fn go_to_the_sign(app: &mut App, name: &str) {
     let people: Vec<Cell> = actors.iter().filter(|a| a.present && a.visible).map(|a| a.at).collect();
     let watched: Vec<Cell> = actors.iter().filter(|a| a.present && a.visible && a.object.trainer_type != 0)
         .flat_map(|a| (1..=i32::from(a.object.trainer_sight)).map(|k| Cell(a.at.0 + a.facing.0 * k, a.at.1 + a.facing.1 * k))).collect();
-    let mut sim = app.world_mut().resource_mut::<Simulation>();
+    let sim = app.world().resource::<Simulation>();
     let map = sim.world.map(&sim.game.map);
     let mut signs = signs_of(map.signs.iter().map(|s| (s.script.as_str(), (s.at, s.facing.as_deref()))), name);
     // (of several signs that say one script, the one the scene starts beside)
@@ -1706,13 +1706,32 @@ fn go_to_the_sign(app: &mut App, name: &str) {
             sides.extend(ways.iter().map(|&d| (Cell(at.0 - d.0, at.1 - d.1), d)).filter(|(c, _)| map.terrain_walkable(*c) && !people.contains(c)));
         }
     }
-    let found = sides.iter().find(|s| !watched.contains(&s.0)).or_else(|| sides.first()).copied();
-    if let Some((near, d)) = found {
+    // (nor on a step box: its script would run in the press's place, as at the museum's Aerodactyl, whose south side is the
+    // entrance's own box on the made floor)
+    let (state, game_map) = (&app.world().resource::<Session>().state, sim.game.map.clone());
+    let line = app.world().resource::<Field>().line_map(&game_map);
+    let boxed: Vec<Cell> = sides.iter().map(|s| s.0).filter(|c| line.is_some_and(|m| !matches!(m.coord_at(*c, map.elevation(*c), state), Ok(None)))).collect();
+    if let Some((near, d)) = side_of_a_sign(&sides, &watched, &boxed) {
         let elevation = map.elevation(near);
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
         (sim.game.position, sim.game.facing, sim.game.elevation) = (near, d, elevation);
         let free = firered_native_prototype::free::Controller::new(&sim.game);
         sim.free = free;
     }
+}
+
+/// The side a sign is pressed from: the first nobody looks on and that is no step box; else the first that is no step box.
+fn side_of_a_sign(sides: &[(Cell, Cell)], watched: &[Cell], boxed: &[Cell]) -> Option<(Cell, Cell)> {
+    let open = |s: &&(Cell, Cell)| !boxed.contains(&s.0);
+    sides.iter().find(|s| open(s) && !watched.contains(&s.0)).or_else(|| sides.iter().find(open)).or_else(|| sides.first()).copied()
+}
+
+#[test]
+fn a_sign_is_not_pressed_from_a_step_box() {
+    let (south, west) = ((Cell(5, 7), Cell(0, -1)), (Cell(4, 6), Cell(1, 0)));
+    assert_eq!(side_of_a_sign(&[south, west], &[], &[south.0]), Some(west));
+    assert_eq!(side_of_a_sign(&[south, west], &[west.0], &[south.0]), Some(west));
+    assert_eq!(side_of_a_sign(&[south, west], &[], &[]), Some(south));
 }
 
 /// The signs a recipe's `name` names: those of that very script; else (a recipe numbers the second of two signs with one script:
