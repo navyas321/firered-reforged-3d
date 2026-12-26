@@ -4115,6 +4115,9 @@ def upright_faces(world, name):
     return out
 
 
+BESIDE = 5      # cells about a wall of ours whose upright faces say what it wears
+
+
 def own_material(world, name):
     """The material of the zone `name`'s written model that a block of its own wears: its wall's, else its cliff's or rock's, else the one most
     of its upright faces wear (Fuchsia Gym's wood; its floor's tint is commoner), else its commonest (never the black plane, a cave's ceiling,
@@ -4126,6 +4129,26 @@ def own_material(world, name):
             return max(sorted(named), key=named.get)
     faces = {m: n for m, n in upright_faces(world, name).items() if m in faces and n} or faces
     return max(sorted(faces), key=faces.get) if faces else None
+
+
+def beside_material(world, name, cells, level):
+    """The material of the zone `name`'s written model that a wall of ours across `cells` (their floor at `level`) wears: what stands upright
+    near them at wall height, a wall's, a roof's, a cliff's, a rock's or a fence's before anything else's. None where nothing stands there."""
+    path = os.path.join(world or '', 'models', name + '.glb')
+    xs, zs = [c[0] for c in cells], [c[1] for c in cells]
+    near = {}
+    for worn_, t in unseen.parts(path) if os.path.isfile(path) else ():
+        worn_ = worn_.split('|')[0]
+        if not len(t) or worn_.startswith(('bm_combg', 'tenjo', 'light', 'background')):
+            continue
+        n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+        size, mid = np.linalg.norm(n, axis=1), t.mean(axis=1)
+        here = ((np.abs(n[:, 1]) < 0.4 * size) & (mid[:, 1] > level + 0.05) & (mid[:, 1] < level + 1.6) &
+                (mid[:, 0] > min(xs) - BESIDE) & (mid[:, 0] < max(xs) + 1 + BESIDE) & (mid[:, 2] > min(zs) - BESIDE) & (mid[:, 2] < max(zs) + 1 + BESIDE))
+        if here.any():
+            near[worn_] = near.get(worn_, 0) + float(size[here].sum()) / 2
+    walls = {m: a for m, a in near.items() if m.startswith(('wall', 'rooftop', 'cliff', 'rock', 'fence'))} or near
+    return max(sorted(walls), key=walls.get) if walls else None
 
 
 def garden(world, name):
@@ -4259,6 +4282,8 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         # BUG-3a6e2412, BUG-5e1a7b72: Oak's lab's mint wall and Mt. Moon's tan stood where a place had none named)
         if what != 'tree' and zone.get('source'):
             worn_material = own_material(pieces.world, zone['zone'])
+            if worn_material and what == 'wall' and not outdoor:
+                worn_material = beside_material(pieces.world, zone['zone'], [(x, z)], height(x, z)) or worn_material
             made = worn_material and pieces.worn_rule('dress_wall', zone['zone'], worn_material)
             if made and what == 'wall' and not outdoor:      # a wall of ours is one piece a straight run, not a block a cell (BUG-20759543)
                 walls.setdefault(round(height(x, z), 2), []).append((x, z))
@@ -4284,7 +4309,8 @@ def made_blocked(rows, zone, pieces, log, hops=None):
             out.append(dict(model=edge['model'], at=[x, round(h + edge.get('lift', 0), 4), z], turn=turn, scale=[scale, 1, 1]))
     for level, cells_ in sorted(walls.items()):      # a run breaks where the floor's height changes
         for run, turn in runs(cells_):
-            made = pieces.worn_rule('dress_wall', zone['zone'], own_material(pieces.world, zone['zone']), len(run))
+            worn_material = beside_material(pieces.world, zone['zone'], run, level) or own_material(pieces.world, zone['zone'])
+            made = pieces.worn_rule('dress_wall', zone['zone'], worn_material, len(run))
             out.append(dict(model=made[0], at=[sum(c[0] for c in run) / len(run) + 0.5, level, sum(c[1] for c in run) / len(run) + 0.5],
                             turn=turn, scale=[1, 1, 1]))
             files.update([made[0], *made[1]])
