@@ -6001,3 +6001,30 @@ def test_let_s_go_s_doorway_is_shaded_by_its_second_picture(tmp_path):
     glb = struct.pack('<4sII', b'glTF', 2, 28 + len(said) + len(body)) + struct.pack('<I4s', len(said), b'JSON') + said + struct.pack('<I4s', len(body), b'BIN\0') + body
     got = make_zone.shaded_by_mask(glb, str(tmp_path))
     assert struct.unpack('<8f', got[-48:-16]) == (0, 0, 0, 1, 0.5, 0.25, 1, 0) and got[:-48] == glb[:-48] and got[-16:] == glb[-16:]
+
+
+def test_the_path_runs_on_to_a_way_out_that_it_passes_by():
+    """Green Path's ways into Pattern Bush: the path lay three cells west of the way in, lawn between (BUG-5e1a7bc4)."""
+    zone = dict(zone='z', kind='route', cells=['##..##', '#...##', '......', '######'],
+                floor=['      ', ' ggg  ', 'pgggg ', '      '], floor_kinds={'g': 'grass', 'p': 'path'},
+                doors=[dict(cells=[[3, 0]], dir='north', to='w')])
+    got = make_zone.way_open(dict(zone, floor=['   g  ', ' ggg  ', 'pgggg ', '      ']))['floor']
+    reached, left = set(), [(3, 0)]
+    while left:
+        x, z = left.pop()
+        if (x, z) not in reached and 0 <= z < len(got) and 0 <= x < len(got[z]) and got[z][x] == 'p':
+            reached.add((x, z))
+            left += [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)]
+    assert (0, 2) in reached and len(reached) == 6, got      # the way's cell to the path, one cell wide
+    far = dict(zone, floor=['   g  '] + [' ggg  ', 'ggggg ', '      '])
+    assert make_zone.way_open(far) is far, 'no trodden ground near: nothing is laid'
+
+
+def test_a_place_that_is_not_made_again_keeps_its_path_to_the_way_out(tmp_path):
+    """The reader writes every zone file anew: Bond Bridge's lawn came back across its way into Berry Forest (BUG-5e1a7bc4)."""
+    os.makedirs(tmp_path / 'zones')
+    zone = dict(zone='z', kind='route', cells=['.', '.'], floor=['g', 'p'], floor_kinds={'g': 'grass', 'p': 'path'},
+                doors=[dict(cells=[[0, 0]], dir='north', to='w')])
+    make_zone.lay_again(str(tmp_path), 'z', zone, None, None)
+    with open(tmp_path / 'zones' / 'z.json', encoding='utf-8') as f:
+        assert json.load(f)['floor'] == ['p', 'p']
