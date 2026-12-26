@@ -18,38 +18,6 @@
       "in_readme": false
     },
     {
-      "id": "made-house-door-open",
-      "area": "Maps",
-      "sees": "A house's door can stand open while nobody goes in or out.",
-      "since": "2.0.0",
-      "kind": "fault",
-      "in_readme": false
-    },
-    {
-      "id": "made-starter-balls",
-      "area": "Pallet Town",
-      "sees": "At the choice of your first Pokémon you stand one ball to the right of the one you take. The card shows the right Pokémon.",
-      "since": "2.0.0",
-      "kind": "fault",
-      "in_readme": false
-    },
-    {
-      "id": "made-water-looks",
-      "area": "Maps",
-      "sees": "Water differs from Let's Go's: Cerulean City's Gym pool is washed out, square patches lie in Seafoam Islands' water, and ponds look flat.",
-      "since": "2.0.0",
-      "kind": "fault",
-      "in_readme": false
-    },
-    {
-      "id": "made-loose-pieces",
-      "area": "Maps",
-      "sees": "In a few rooms loose panels or doors stand where nothing belongs, as in Silph Co. and the Pokémon Mansion.",
-      "since": "2.0.0",
-      "kind": "fault",
-      "in_readme": false
-    },
-    {
       "id": "made-cave-battle-sky",
       "area": "Battle",
       "sees": "A battle in a cave can show a blue sky behind it.",
@@ -66,15 +34,6 @@
       "in_readme": false
     },
     {
-      "id": "far-sea-flat-sheet",
-      "area": "Maps",
-      "sees": "Past some maps' edges the sea is a flat sheet or ends in a hard straight line, as on Route 14 and past Vermilion City's harbor.",
-      "since": "1.3.0",
-      "kind": "fault",
-      "in_readme": false,
-      "mended": true
-    },
-    {
       "id": "lips-over-walked-cells",
       "area": "Maps",
       "sees": "In some places a ledge of grass or rock hides RED's feet.",
@@ -84,39 +43,12 @@
       "mended": true
     },
     {
-      "id": "ssanne-jetty-torn",
-      "area": "Maps",
-      "sees": "At the S.S. ANNE's jetty the far half is broken, with gaps and coloured pieces, a loose board lies on the water, and a flat yellow patch of sand lies at the near end, and a yellow rock sits on the planks.",
-      "since": "1.3.2",
-      "kind": "fault",
-      "in_readme": false,
-      "mended": true
-    },
-    {
       "id": "bug-catcher-net-cone",
       "area": "Maps",
       "sees": "A Bug Catcher's net is a solid grey cone.",
       "since": "1.4.0",
-      "kind": "fault",
+      "kind": "left-out",
       "in_readme": false
-    },
-    {
-      "id": "center-outer-door-open",
-      "area": "Maps",
-      "sees": "Outside, a Pokémon Center's door stands open beside its doorway, as on Route 4.",
-      "since": "1.4.0",
-      "kind": "fault",
-      "in_readme": false,
-      "mended": true
-    },
-    {
-      "id": "ember-spa-flat-water",
-      "area": "Maps",
-      "sees": "The Ember Spa's hot springs are flat blue sheets with no rim between tall flat walls.",
-      "since": "1.3.2",
-      "kind": "fault",
-      "in_readme": false,
-      "mended": true
     },
     {
       "id": "sevii-made-by-rule",
@@ -130,14 +62,6 @@
       "id": "map-crossing-pause",
       "area": "Game",
       "sees": "A short pause can show as you cross between maps, most of all when a town with many buildings comes into view.",
-      "since": "1.3.2",
-      "kind": "fault",
-      "in_readme": false
-    },
-    {
-      "id": "audio-not-firered",
-      "area": "Game",
-      "sees": "Some music and sounds still differ from FireRed's.",
       "since": "1.3.2",
       "kind": "fault",
       "in_readme": false
@@ -170,15 +94,6 @@
       "id": "sevii-cliff-black-slits",
       "area": "Sevii Islands",
       "sees": "On some Sevii Islands cliff faces show black slits and torn slabs, as at Cape Brink, and torn pieces of cliff and lawn hang over the ground.",
-      "since": "1.3.2",
-      "kind": "fault",
-      "in_readme": false,
-      "mended": true
-    },
-    {
-      "id": "sevii-rock-steps-flat",
-      "area": "Sevii Islands",
-      "sees": "On the Sevii Islands FireRed's rock steps are drawn as flat brown ground.",
       "since": "1.3.2",
       "kind": "fault",
       "in_readme": false,
