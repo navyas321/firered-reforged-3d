@@ -135,7 +135,9 @@ def test_a_beam_shuts_the_whole_way_it_stands_in():
 
 WORLD = os.environ.get("FIRERED_MADE_WORLD")
 # each boulder switch and the landings FireRed presses it from (Victory Road)
-SWITCHES = {"r023d0101": ((23, 21), [(14, 24)]), "r023d0102": ((5, 31), [(4, 20)]), "r023d0103": ((10, 15), None)}
+# 3F: the two ladders from 2F that FireRed can solve from; its ladders (39,17) and (37,10) lie in a pocket its own boulder (35,13) shuts
+# from inside too, and ours keeps that shape
+SWITCHES = {"r023d0101": ((23, 21), [(14, 24)]), "r023d0102": ((5, 31), [(4, 20)]), "r023d0103": ((10, 15), [(36, 18), (8, 10)])}
 
 
 def floor_of(layers, zones, layer, open_vars=()):
